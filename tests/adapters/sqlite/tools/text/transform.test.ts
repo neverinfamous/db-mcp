@@ -135,6 +135,27 @@ describe("Text Transform Tools", () => {
       expect(wrRes.success).toBe(true);
       expect(wrRes.rows[0]?.rowid).toBe("X'CAFE'");
       expect(wrRes.rows[0]?.parts).toEqual(["😀", "🎉"]);
+
+      // Implicit rowid column support on rowid tables, rejected on WITHOUT ROWID
+      const rowidSplit = (await tools.get("sqlite_text_split")?.({
+        table: "texts",
+        column: "rowid",
+        delimiter: "",
+        conditions: { id: 1 },
+      })) as {
+        success: boolean;
+        rows: { rowid: number | string; parts: string[] }[];
+      };
+      expect(rowidSplit.success).toBe(true);
+      expect(rowidSplit.rows[0]?.parts).toEqual(["1"]);
+
+      const wrRowidSplit = (await tools.get("sqlite_text_split")?.({
+        table: "wr_blob",
+        column: "rowid",
+        delimiter: "",
+      })) as { success: boolean; code?: string };
+      expect(wrRowidSplit.success).toBe(false);
+      expect(wrRowidSplit.code).toBe("COLUMN_NOT_FOUND");
     });
   });
 
@@ -195,6 +216,38 @@ describe("Text Transform Tools", () => {
       expect(concatRes.success).toBe(true);
       expect(concatRes.rows[0]?.rowid).toBe('["p1",1]');
       expect(concatRes.rows[0]?.value).toBe('   123   |{"a":   1}');
+
+      // Comma-separated string, JSON array string, single-column alias, and implicit rowid
+      const csvConcat = (await tools.get("sqlite_text_concat")?.({
+        table: "texts",
+        col: "rowid, name",
+        separator: ":",
+        conditions: { id: 1 },
+      })) as {
+        success: boolean;
+        rows: { rowid: number | string; value: string }[];
+      };
+      expect(csvConcat.success).toBe(true);
+      expect(csvConcat.rows[0]?.value).toBe("1:Alice Smith");
+
+      const jsonStrConcat = (await tools.get("sqlite_text_concat")?.({
+        table: "texts",
+        columns: '["name","email"]',
+        separator: " | ",
+        conditions: { id: 1 },
+      })) as {
+        success: boolean;
+        rows: { rowid: number | string; value: string }[];
+      };
+      expect(jsonStrConcat.success).toBe(true);
+      expect(jsonStrConcat.rows[0]?.value).toBe("Alice Smith | alice@example.com");
+
+      const wrRowidConcat = (await tools.get("sqlite_text_concat")?.({
+        table: "json_like",
+        columns: ["rowid", "b"],
+      })) as { success: boolean; code?: string };
+      expect(wrRowidConcat.success).toBe(false);
+      expect(wrRowidConcat.code).toBe("COLUMN_NOT_FOUND");
 
       await adapter.executeWriteQuery(
         "CREATE TEMP TABLE texts (id INTEGER PRIMARY KEY, name TEXT, email TEXT)",

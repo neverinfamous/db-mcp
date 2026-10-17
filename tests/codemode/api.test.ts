@@ -1995,6 +1995,16 @@ describe("codemode api", () => {
         },
         expect.any(Object),
       );
+
+      await textApi["concat"]?.("users", "first", "last", " ");
+      expect(concatTool.handler).toHaveBeenCalledWith(
+        {
+          table: "users",
+          columns: ["first", "last"],
+          separator: " ",
+        },
+        expect.any(Object),
+      );
     });
 
     it("should disambiguate positional arguments for text.case, text.upper, text.lower, and text.substring", async () => {

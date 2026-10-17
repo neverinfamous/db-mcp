@@ -25,6 +25,30 @@ const coerceBoolean = (val: unknown): unknown => {
   }
   return val;
 };
+const coerceConcatColumns = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed === "") return [val];
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) return parsed;
+      } catch {
+        /* ignore */
+      }
+    }
+    if (
+      trimmed.includes(",") &&
+      !trimmed.startsWith('"') &&
+      !trimmed.startsWith("'") &&
+      !trimmed.startsWith("`")
+    ) {
+      return trimmed.split(",").map((s) => s.trim());
+    }
+    return [val];
+  }
+  return val;
+};
 export const TextNormalizeOutputSchema = z
   .object({
     success: z.boolean(),
@@ -144,16 +168,20 @@ export const TextConcatSchema = z.object({
     })
     .describe("Table name"),
   columns: z
-    .array(
+    .preprocess(
+      coerceConcatColumns,
       z
-        .string()
-        .min(1, "Column name cannot be empty")
-        .refine((c) => c.trim().length > 0, {
-          message: "Column name cannot be empty",
-        }),
+        .array(
+          z
+            .string()
+            .min(1, "Column name cannot be empty")
+            .refine((c) => c.trim().length > 0, {
+              message: "Column name cannot be empty",
+            }),
+        )
+        .min(1)
+        .max(100),
     )
-    .min(1)
-    .max(100)
     .describe("Columns to concatenate"),
   separator: z
     .string()

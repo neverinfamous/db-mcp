@@ -22,9 +22,13 @@ import { buildWhereClause, getWhereClause, type WhereCondition } from "../../../
 import { isDbMcpError } from "../../../../utils/errors/index.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { normalizeConvenienceConditions } from "../core/convenience.js";
-import { validateTableExists, validateColumnExists, validateColumnsExist } from "../column-validation.js";
+import {
+  validateTableExists,
+  validateColumnExists as baseValidateColumnExists,
+  validateColumnsExist as baseValidateColumnsExist,
+} from "../column-validation.js";
 
-export { validateTableExists, validateColumnExists, validateColumnsExist };
+export { validateTableExists };
 
 const ROWID_ALIASES = ["rowid", "_rowid_", "oid"] as const;
 const REGEX_PARAM_ALIASES: Record<string, string> = {
@@ -44,6 +48,7 @@ const SPLIT_PARAM_ALIASES: Record<string, string> = {
 const CONCAT_PARAM_ALIASES: Record<string, string> = {
   tableName: "table", name: "table",
   columnNames: "columns", cols: "columns", fields: "columns",
+  column: "columns", columnName: "columns", col: "columns", field: "columns",
   sep: "separator", delim: "separator", delimiter: "separator",
   condition: "conditions", filter: "conditions", where: "whereClause",
 };
@@ -373,6 +378,89 @@ export function resolveBareColumnName(
     : rawUnquoted;
 }
 
+async function hasImplicitRowid(
+  adapter: SqliteAdapter,
+  rawTableInput: string,
+  resolved: { schema: string; table: string },
+  rowidCol: string,
+): Promise<boolean> {
+  const safeTable = formatRegexTable(rawTableInput, resolved);
+  const lower = rowidCol.toLowerCase();
+  const safeCol = (ROWID_ALIASES as readonly string[]).includes(lower)
+    ? lower
+    : quoteSingleIdentifier(rowidCol);
+  try {
+    await adapter.executeReadQuery(
+      `SELECT ${safeCol} FROM ${safeTable} LIMIT 0`,
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function validateColumnExists(
+  adapter: SqliteAdapter,
+  tableName: string,
+  columnName: string,
+): Promise<string> {
+  try {
+    return await baseValidateColumnExists(adapter, tableName, columnName);
+  } catch (err: unknown) {
+    const resolved = await validateTableExists(adapter, tableName);
+    const bareCol = resolveBareColumnName(columnName, resolved.table);
+    if (
+      (ROWID_ALIASES as readonly string[]).includes(bareCol.toLowerCase()) &&
+      (await hasImplicitRowid(adapter, tableName, resolved, bareCol))
+    ) {
+      return bareCol;
+    }
+    throw err;
+  }
+}
+
+export async function validateColumnsExist(
+  adapter: SqliteAdapter,
+  tableName: string,
+  columnNames: string[],
+): Promise<string[]> {
+  try {
+    return await baseValidateColumnsExist(adapter, tableName, columnNames);
+  } catch (err: unknown) {
+    const resolved = await validateTableExists(adapter, tableName);
+    const nonRowidCols: string[] = [];
+    const nonRowidIndices: number[] = [];
+    const finalCols = new Array<string>(columnNames.length).fill("");
+    for (let i = 0; i < columnNames.length; i++) {
+      const col = columnNames[i] ?? "";
+      const bareCol = resolveBareColumnName(col, resolved.table);
+      if (
+        (ROWID_ALIASES as readonly string[]).includes(bareCol.toLowerCase()) &&
+        (await hasImplicitRowid(adapter, tableName, resolved, bareCol))
+      ) {
+        finalCols[i] = bareCol;
+        continue;
+      }
+      nonRowidCols.push(col);
+      nonRowidIndices.push(i);
+    }
+    if (nonRowidCols.length === 0) return finalCols;
+    if (nonRowidCols.length < columnNames.length) {
+      const resolvedNonRowid = await baseValidateColumnsExist(
+        adapter,
+        tableName,
+        nonRowidCols,
+      );
+      for (let j = 0; j < nonRowidIndices.length; j++) {
+        const idx = nonRowidIndices[j];
+        if (idx !== undefined) finalCols[idx] = resolvedNonRowid[j] ?? "";
+      }
+      return finalCols;
+    }
+    throw err;
+  }
+}
+
 /**
  * Extract normalized rowid from a result row.
  */
@@ -486,7 +574,7 @@ export async function buildRegexSelectSql(
 export async function buildRegexWhereClause(
   adapter: SqliteAdapter,
   rawTableInput: string,
-  tableSql: string,
+  _tableSql: string,
   resolvedTableName: string,
   input: {
     conditions?: WhereCondition[] | undefined;
@@ -502,28 +590,7 @@ export async function buildRegexWhereClause(
       .filter((c) => !c.isExpression)
       .map((c) => c.column);
     if (nonExprCols.length > 0) {
-      const regularCols: string[] = [];
-      for (const col of nonExprCols) {
-        const bareCol = resolveBareColumnName(
-          col,
-          resolvedTableName,
-          existingColumns,
-        ).toLowerCase();
-        if ((ROWID_ALIASES as readonly string[]).includes(bareCol)) {
-          try {
-            await adapter.executeReadQuery(
-              `SELECT ${quoteSingleIdentifier(bareCol)} FROM ${tableSql} LIMIT 0`,
-            );
-            continue;
-          } catch {
-            // Fall through to standard column validation
-          }
-        }
-        regularCols.push(col);
-      }
-      if (regularCols.length > 0) {
-        await validateColumnsExist(adapter, rawTableInput, regularCols);
-      }
+      await validateColumnsExist(adapter, rawTableInput, nonExprCols);
     }
 
     const preResolvedConditions = input.conditions.map((cond) => {
