@@ -407,7 +407,7 @@ describe("Text Search Tools", () => {
         `CREATE TABLE norm_edge (id BLOB PRIMARY KEY, rowid TEXT, val TEXT) WITHOUT ROWID`,
       );
       await adapter.executeWriteQuery(
-        `INSERT INTO norm_edge VALUES (X'CAFE', 'shadow_id', '   {"Café":   123}   ')`,
+        `INSERT INTO norm_edge VALUES (X'CAFE', 'shadow_id', '   {"Café":   123}   '), (X'BEEF', 'hangul', '한글')`,
       );
 
       const result = (await tools.get("sqlite_text_normalize")?.({
@@ -426,6 +426,31 @@ describe("Text Search Tools", () => {
       expect(result.rows[0]?.rowid).toBe("X'CAFE'");
       expect(result.rows[0]?.original).toBe('   {"Café":   123}   ');
       expect(result.rows[0]?.normalized).toBe('   {"Cafe":   123}   ');
+
+      const hangulRes = (await tools.get("sqlite_text_normalize")?.({
+        table: "norm_edge",
+        column: "val",
+        mode: "strip_accents",
+        conditions: { rowid: "hangul" },
+      })) as {
+        success: boolean;
+        rows: { rowid: string; original?: string; normalized: string; matches: boolean }[];
+      };
+      expect(hangulRes.success).toBe(true);
+      expect(hangulRes.rows[0]?.normalized).toBe("한글");
+      expect(hangulRes.rows[0]?.matches).toBe(true);
+      expect(hangulRes.rows[0]?.original).toBeUndefined();
+
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const normalizeFn = api.text["normalize"];
+      const posOptsNorm = (await normalizeFn?.(
+        "norm_edge",
+        "val",
+        "nfc",
+        { form: "strip_accents", limit: 1 },
+      )) as { success: boolean; rowCount: number };
+      expect(posOptsNorm.success).toBe(true);
+      expect(posOptsNorm.rowCount).toBe(1);
 
       const badLimit = (await tools.get("sqlite_text_normalize")?.({
         table: "texts",
@@ -449,12 +474,12 @@ describe("Text Search Tools", () => {
       expect(result.validCount).toBe(result.totalRows);
     });
 
-    it("should validate custom pattern with flags, reject whitespace URLs and padded numeric JSON literals", async () => {
+    it("should validate custom pattern with flags, reject whitespace URLs and padded numeric JSON literals, and support Code Mode positional options", async () => {
       await adapter.executeWriteQuery(
-        `CREATE TABLE val_edge (k1 TEXT, k2 BLOB, rowid TEXT, val TEXT, url_col TEXT, PRIMARY KEY (k1, k2)) WITHOUT ROWID`,
+        `CREATE TABLE val_edge (k1 TEXT, k2 BLOB, rowid TEXT, val TEXT, url_col TEXT, phone_col TEXT, PRIMARY KEY (k1, k2)) WITHOUT ROWID`,
       );
       await adapter.executeWriteQuery(
-        `INSERT INTO val_edge VALUES ('p1', X'ABCD', 'shadow', '   123   ', 'http://a ')`,
+        `INSERT INTO val_edge VALUES ('p1', X'ABCD', 'shadow', '   123   ', 'http://a ', '+1 (555) 123-4567')`,
       );
 
       const numRes = (await tools.get("sqlite_text_validate")?.({
@@ -473,6 +498,15 @@ describe("Text Search Tools", () => {
       expect(numRes.invalidCount).toBe(1);
       expect(numRes.invalidRows[0]?.rowid).toBe(`["p1","X'ABCD'"]`);
       expect(numRes.invalidRows[0]?.value).toBe("   123   ");
+
+      const phoneRes = (await tools.get("sqlite_text_validate")?.({
+        table: "val_edge",
+        column: "phone_col",
+        pattern: "phone",
+      })) as { success: boolean; validCount: number; invalidCount: number };
+      expect(phoneRes.success).toBe(true);
+      expect(phoneRes.validCount).toBe(1);
+      expect(phoneRes.invalidCount).toBe(0);
 
       const urlRes = (await tools.get("sqlite_text_validate")?.({
         table: "val_edge",
@@ -495,6 +529,39 @@ describe("Text Search Tools", () => {
       expect(customRes.success).toBe(true);
       expect(customRes.totalRows).toBe(1);
       expect(customRes.validCount).toBe(1);
+
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const validateFn = api.text["validate"];
+      const posOptsVal = (await validateFn?.(
+        "texts",
+        "email",
+        "email",
+        { maxInvalid: 5, limit: 2 },
+      )) as { success: boolean; totalRows: number; validCount: number };
+      expect(posOptsVal.success).toBe(true);
+      expect(posOptsVal.totalRows).toBe(2);
+      expect(posOptsVal.validCount).toBe(2);
+
+      const posCustomOptsVal = (await validateFn?.(
+        "texts",
+        "email",
+        "custom",
+        { customPattern: "^[a-z]+@", customFlags: "i", maxInvalid: 5 },
+      )) as { success: boolean; validCount: number };
+      expect(posCustomOptsVal.success).toBe(true);
+      expect(posCustomOptsVal.validCount).toBeGreaterThan(0);
+
+      const posUndefFlagsVal = (await validateFn?.(
+        "texts",
+        "email",
+        "custom",
+        "^[a-z]+@",
+        undefined,
+        [{ column: "id", operator: "=", value: 1 }],
+      )) as { success: boolean; totalRows: number; validCount: number };
+      expect(posUndefFlagsVal.success).toBe(true);
+      expect(posUndefFlagsVal.totalRows).toBe(1);
+      expect(posUndefFlagsVal.validCount).toBe(1);
     });
   });
 

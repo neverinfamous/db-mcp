@@ -2284,15 +2284,29 @@ function normalizeParams(
       methodName === "textNormalize" ||
       scopedKey === "text.normalize" ||
       scopedKey === "text.textNormalize") &&
+    groupName !== "vector" &&
+    groupName !== "json" &&
     scopedKey !== "vector.normalize" &&
     scopedKey !== "json.normalize"
   ) {
-    const isWhereString = (v: unknown): boolean =>
-      typeof v === "string" &&
-      !/[;]|--|\/\*/.test(v) &&
-      (/[a-zA-Z0-9_"'\s]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i.test(
-        v,
-      ));
+    const isWhereString = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const trimmed = v.trim();
+      if (
+        (trimmed.startsWith("[") &&
+          trimmed.endsWith("]") &&
+          trimmed.includes("{")) ||
+        (trimmed.startsWith("{") && trimmed.endsWith("}"))
+      ) {
+        return true;
+      }
+      return (
+        !/[;]|--|\/\*/.test(v) &&
+        /[a-zA-Z0-9_"'\s]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i.test(
+          v,
+        )
+      );
+    };
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
       (typeof v === "string" &&
@@ -2305,7 +2319,10 @@ function normalizeParams(
       const restKeys = ["conditions", "limit", "offset"];
       for (let i = 3; i < args.length; i++) {
         const arg = args[i];
-        if (isNumericArg(arg)) {
+        if (arg === undefined) {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        } else if (isNumericArg(arg)) {
           if (!dynamicMapping.includes("limit")) {
             dynamicMapping.push("limit");
           } else if (!dynamicMapping.includes("offset")) {
@@ -2334,14 +2351,27 @@ function normalizeParams(
       methodName === "textValidate" ||
       scopedKey === "text.validate" ||
       scopedKey === "text.textValidate") &&
+    groupName !== "json" &&
     scopedKey !== "json.validate"
   ) {
-    const isWhereString = (v: unknown): boolean =>
-      typeof v === "string" &&
-      !/[;]|--|\/\*/.test(v) &&
-      (/[a-zA-Z0-9_"'\s]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i.test(
-        v,
-      ));
+    const isWhereString = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const trimmed = v.trim();
+      if (
+        (trimmed.startsWith("[") &&
+          trimmed.endsWith("]") &&
+          trimmed.includes("{")) ||
+        (trimmed.startsWith("{") && trimmed.endsWith("}"))
+      ) {
+        return true;
+      }
+      return (
+        !/[;]|--|\/\*/.test(v) &&
+        /[a-zA-Z0-9_"'\s]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i.test(
+          v,
+        )
+      );
+    };
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
       (typeof v === "string" &&
@@ -2358,13 +2388,17 @@ function normalizeParams(
         : ["conditions", "limit", "offset", "maxInvalid"];
       for (let i = 3; i < args.length; i++) {
         const arg = args[i];
-        if (isNumericArg(arg)) {
-          if (!dynamicMapping.includes("limit")) {
-            dynamicMapping.push("limit");
-          } else if (!dynamicMapping.includes("offset")) {
-            dynamicMapping.push("offset");
-          } else if (!dynamicMapping.includes("maxInvalid")) {
-            dynamicMapping.push("maxInvalid");
+        if (arg === undefined) {
+          const hasLaterCondition =
+            !isCustomPattern &&
+            !dynamicMapping.includes("conditions") &&
+            args
+              .slice(i + 1)
+              .some((a) => Array.isArray(a) || isRecord(a) || isWhereString(a));
+          if (hasLaterCondition && !dynamicMapping.includes("customPattern")) {
+            dynamicMapping.push("customPattern");
+          } else if (hasLaterCondition && !dynamicMapping.includes("customFlags")) {
+            dynamicMapping.push("customFlags");
           } else {
             const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
             if (fallback !== undefined) dynamicMapping.push(fallback);
@@ -2375,6 +2409,17 @@ function normalizeParams(
           !dynamicMapping.includes("customPattern")
         ) {
           dynamicMapping.push("customPattern");
+        } else if (isNumericArg(arg)) {
+          if (!dynamicMapping.includes("limit")) {
+            dynamicMapping.push("limit");
+          } else if (!dynamicMapping.includes("offset")) {
+            dynamicMapping.push("offset");
+          } else if (!dynamicMapping.includes("maxInvalid")) {
+            dynamicMapping.push("maxInvalid");
+          } else {
+            const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+            if (fallback !== undefined) dynamicMapping.push(fallback);
+          }
         } else if (
           (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
           !dynamicMapping.includes("conditions")
@@ -6271,7 +6316,62 @@ function normalizeParams(
                                       ]
                                     : []),
                                 ])
-                              : methodName === "storageInfo" ||
+                              : (methodName === "normalize" ||
+                                    methodName === "textNormalize" ||
+                                    scopedKey === "text.normalize" ||
+                                    scopedKey === "text.textNormalize") &&
+                                  groupName !== "vector" &&
+                                  groupName !== "json" &&
+                                  scopedKey !== "vector.normalize" &&
+                                  scopedKey !== "json.normalize"
+                                ? new Set([
+                                    "conditions",
+                                    "condition",
+                                    "filter",
+                                    "where",
+                                    "whereClause",
+                                    "limit",
+                                    "offset",
+                                    "mode",
+                                    "form",
+                                    "normalization",
+                                    ...(result["mode"] === undefined
+                                      ? ["type", "operation", "action", "format"]
+                                      : []),
+                                  ])
+                                : (methodName === "validate" ||
+                                      methodName === "textValidate" ||
+                                      scopedKey === "text.validate" ||
+                                      scopedKey === "text.textValidate") &&
+                                    groupName !== "json" &&
+                                    scopedKey !== "json.validate"
+                                  ? new Set([
+                                      "conditions",
+                                      "condition",
+                                      "filter",
+                                      "where",
+                                      "whereClause",
+                                      "limit",
+                                      "offset",
+                                      "maxInvalid",
+                                      "maxInvalidRows",
+                                      "customPattern",
+                                      "regex",
+                                      "regexp",
+                                      "customRegex",
+                                      "expr",
+                                      "expression",
+                                      "customFlags",
+                                      "flags",
+                                      "regexFlags",
+                                      "pattern",
+                                      "validationType",
+                                      "validator",
+                                      ...(result["pattern"] === undefined
+                                        ? ["type", "format", "mode", "rule"]
+                                        : []),
+                                    ])
+                                  : methodName === "storageInfo" ||
                         scopedKey === "json.storageInfo" ||
                         (groupName === "json" && methodName === "storage") ||
                         scopedKey === "json.storage" ||
