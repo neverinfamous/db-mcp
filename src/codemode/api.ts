@@ -4625,14 +4625,14 @@ function normalizeParams(
         ? ["table", "column", "amount", "unit"]
         : ["table", "column1", "column2", "unit"];
     if (args.length >= 5 && typeof args[4] === "number") {
-      effectiveParamMapping = [...baseKeys, "limit", "selectColumns"];
+      effectiveParamMapping = [...baseKeys, "limit", "selectColumns", "conditions"];
     } else if (
       args.length >= 5 &&
       Array.isArray(args[4]) &&
       args[4].length > 0 &&
       args[4].every((item) => typeof item === "string")
     ) {
-      effectiveParamMapping = [...baseKeys, "selectColumns", "limit"];
+      effectiveParamMapping = [...baseKeys, "selectColumns", "limit", "conditions"];
     } else if (
       args.length >= 6 &&
       Array.isArray(args[5]) &&
@@ -6825,18 +6825,42 @@ function normalizeParams(
                         "col",
                       ])
                     : methodName === "checkVersion" ||
-                    scopedKey === "core.checkVersion"
+                    scopedKey === "core.checkVersion" ||
+                    methodName === "conditionalUpdate" ||
+                    scopedKey === "core.conditionalUpdate"
                   ? new Set([
                       "conditions",
                       "condition",
                       "filter",
                       "where",
                       "whereClause",
+                      "expectedVersion",
+                      "version",
                       "rowId",
                       "idColumn",
                       "pk",
                       "primaryKey",
                     ])
+                  : methodName === "dateAdd" ||
+                      scopedKey === "core.dateAdd" ||
+                      methodName === "addDate" ||
+                      scopedKey === "core.addDate" ||
+                      methodName === "dateDiff" ||
+                      scopedKey === "core.dateDiff" ||
+                      methodName === "diffDate" ||
+                      scopedKey === "core.diffDate"
+                    ? new Set([
+                        "conditions",
+                        "condition",
+                        "filter",
+                        "where",
+                        "whereClause",
+                        "limit",
+                        "selectColumns",
+                        "returnColumns",
+                        "columns",
+                        "select",
+                      ])
                   : methodName === "set" ||
                       methodName === "put" ||
                       scopedKey === "json.set" ||

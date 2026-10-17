@@ -502,6 +502,18 @@ const coerceDateUnit = (val: unknown): unknown => {
 
 const coerceSelectColumns = (val: unknown): unknown => {
   if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) return parsed;
+      } catch {
+        // fall through
+      }
+    }
+    if (trimmed.includes(",")) {
+      return trimmed.split(",").map((s) => s.trim());
+    }
     return [val];
   }
   return val;
@@ -521,11 +533,14 @@ export const DateAddSchema = z.preprocess(
       copy["columns"].length === 1
     ) {
       copy["column"] = copy["columns"][0];
-    } else if (
-      copy["selectColumns"] === undefined &&
-      copy["columns"] !== undefined
-    ) {
-      copy["selectColumns"] = copy["columns"];
+    } else if (copy["selectColumns"] === undefined) {
+      if (copy["columns"] !== undefined) {
+        copy["selectColumns"] = copy["columns"];
+      } else if (copy["returnColumns"] !== undefined) {
+        copy["selectColumns"] = copy["returnColumns"];
+      } else if (copy["select"] !== undefined) {
+        copy["selectColumns"] = copy["select"];
+      }
     }
     return copy;
   },
@@ -607,11 +622,14 @@ export const DateDiffSchema = z.preprocess(
     ) {
       copy["column1"] = copy["columns"][0];
       copy["column2"] = copy["columns"][1];
-    } else if (
-      copy["selectColumns"] === undefined &&
-      copy["columns"] !== undefined
-    ) {
-      copy["selectColumns"] = copy["columns"];
+    } else if (copy["selectColumns"] === undefined) {
+      if (copy["columns"] !== undefined) {
+        copy["selectColumns"] = copy["columns"];
+      } else if (copy["returnColumns"] !== undefined) {
+        copy["selectColumns"] = copy["returnColumns"];
+      } else if (copy["select"] !== undefined) {
+        copy["selectColumns"] = copy["select"];
+      }
     }
     return copy;
   },

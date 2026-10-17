@@ -414,6 +414,75 @@ describe("Core Tools - Datetime", () => {
       expect(addRes.rows?.[0]?.["rowid"]).toBe(1);
       expect(addRes.rows?.[0]?.["date_add_result"]).toBe("2023-01-02 12:00:00");
     });
+
+    it("should preserve condition objects with keys like type/mode in Code Mode and support unquoted ISO literals and CSV selectColumns", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE test_events_dt (id INTEGER PRIMARY KEY, type TEXT, mode TEXT, dt TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO test_events_dt VALUES (1, 'login', 'fast', '2024-02-28 00:00:00'), (2, 'logout', 'slow', '2024-02-29 00:00:00')",
+      );
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      type DateMathRes = {
+        success: boolean;
+        count: number;
+        rows?: Record<string, unknown>[];
+      };
+
+      const resTypeCond = (await api.core["dateAdd"]?.(
+        "test_events_dt",
+        "dt",
+        1,
+        "days",
+        { type: "login" },
+      )) as DateMathRes;
+      expect(resTypeCond.success).toBe(true);
+      expect(resTypeCond.count).toBe(1);
+      expect(resTypeCond.rows?.[0]?.["date_add_result"]).toBe(
+        "2024-02-29 00:00:00",
+      );
+
+      const resSevenArgs = (await api.core["dateAdd"]?.(
+        "test_events_dt",
+        "dt",
+        1,
+        "days",
+        5,
+        ["id", "type"],
+        { mode: "slow" },
+      )) as DateMathRes;
+      expect(resSevenArgs.success).toBe(true);
+      expect(resSevenArgs.count).toBe(1);
+      expect(resSevenArgs.rows?.[0]?.["id"]).toBe(2);
+      expect(resSevenArgs.rows?.[0]?.["date_add_result"]).toBe(
+        "2024-03-01 00:00:00",
+      );
+
+      const resUnquotedIso = (await tools.get("sqlite_date_add")?.({
+        table: "test_events_dt",
+        column: "2024-02-28",
+        amount: 1,
+        unit: "days",
+        conditions: { id: 1 },
+        selectColumns: "id, type",
+      })) as DateMathRes;
+      expect(resUnquotedIso.success).toBe(true);
+      expect(resUnquotedIso.rows?.[0]?.["type"]).toBe("login");
+      expect(resUnquotedIso.rows?.[0]?.["date_add_result"]).toBe(
+        "2024-02-29 00:00:00",
+      );
+
+      const resReturnColsAlias = (await tools.get("sqlite_date_diff")?.({
+        table: "test_events_dt",
+        column1: "2024-03-01 00:00:00",
+        column2: "dt",
+        unit: "days",
+        conditions: { id: 1 },
+        returnColumns: '["id", "mode"]',
+      })) as DateMathRes;
+      expect(resReturnColsAlias.success).toBe(true);
+      expect(resReturnColsAlias.rows?.[0]?.["mode"]).toBe("fast");
+      expect(resReturnColsAlias.rows?.[0]?.["date_diff_result"]).toBe(2);
+    });
   });
 });
-

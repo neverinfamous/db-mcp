@@ -25,6 +25,9 @@ import {
 } from "./convenience.js";
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 
+const ISO_DATE_LITERAL_REGEX =
+  /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+
 function isDateLiteral(val: string): boolean {
   if (!val || val.trim() === "") return false;
   const trimmed = val.trim();
@@ -35,6 +38,7 @@ function isDateLiteral(val: string): boolean {
     if (!withoutPairs.includes("'")) return true;
   }
   if (/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(trimmed)) return true;
+  if (ISO_DATE_LITERAL_REGEX.test(trimmed)) return true;
   const upper = trimmed.toUpperCase();
   if (
     upper === "CURRENT_TIMESTAMP" ||
@@ -53,6 +57,7 @@ function formatDateOperand(val: string, resolvedTableName: string): string {
       return trimmed;
     }
     if (/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(trimmed)) return trimmed;
+    if (ISO_DATE_LITERAL_REGEX.test(trimmed)) return `'${trimmed}'`;
     const upper = trimmed.toUpperCase();
     if (
       upper === "CURRENT_TIMESTAMP" ||
