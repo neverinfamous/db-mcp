@@ -1863,12 +1863,18 @@ function normalizeParams(
     methodName === "textReplace" ||
     scopedKey === "text.textReplace"
   ) {
+    const isNumericArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        !/^0[xbo]/i.test(v.trim()) &&
+        Number.isFinite(Number(v.trim())));
     if (args.length > 4) {
       const dynamicMapping: string[] = ["table", "column", "search", "replacement"];
       const restKeys = ["conditions", "expectedVersion"];
       for (let i = 4; i < args.length; i++) {
         const arg = args[i];
-        if (typeof arg === "number" && !dynamicMapping.includes("expectedVersion")) {
+        if (isNumericArg(arg) && !dynamicMapping.includes("expectedVersion")) {
           dynamicMapping.push("expectedVersion");
         } else if (!dynamicMapping.includes("conditions")) {
           dynamicMapping.push("conditions");
@@ -1886,18 +1892,27 @@ function normalizeParams(
     methodName === "textTrim" ||
     scopedKey === "text.textTrim"
   ) {
+    const isNumericArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        !/^0[xbo]/i.test(v.trim()) &&
+        Number.isFinite(Number(v.trim())));
     const isWhereString = (v: unknown): boolean =>
       typeof v === "string" &&
       !/[;]|--|\/\*/.test(v) &&
-      (/[a-zA-Z0-9_"'\s]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i.test(
+      /^\s*(?:"[^"]+"|[a-zA-Z_][a-zA-Z0-9_.]*)\s*(?:(?:[=<>!]+)\s*(?:'[^']*'|"[^"]*"|-?\d+(?:\.\d+)?\b)|\s+(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s+(?:'[^']*'|"[^"]*"|[a-zA-Z0-9_(+-]))/i.test(
         v,
-      ));
+      );
     if (args.length >= 3) {
       const dynamicMapping: string[] = ["table", "column"];
       const restKeys = ["mode", "characters", "conditions", "limit", "offset"];
       for (let i = 2; i < args.length; i++) {
         const arg = args[i];
-        if (typeof arg === "number") {
+        if (
+          typeof arg === "number" ||
+          (dynamicMapping.includes("characters") && isNumericArg(arg))
+        ) {
           if (!dynamicMapping.includes("limit")) {
             dynamicMapping.push("limit");
           } else if (!dynamicMapping.includes("offset")) {
@@ -6052,7 +6067,11 @@ function normalizeParams(
                       methodName === "convert" ||
                       scopedKey === "json.convert" ||
                       methodName === "toJsonb" ||
-                      scopedKey === "json.toJsonb"
+                      scopedKey === "json.toJsonb" ||
+                      methodName === "replace" ||
+                      scopedKey === "text.replace" ||
+                      methodName === "textReplace" ||
+                      scopedKey === "text.textReplace"
                     ? new Set([
                         "conditions",
                         "condition",
@@ -6062,7 +6081,26 @@ function normalizeParams(
                         "expectedVersion",
                         "version",
                       ])
-                    : methodName === "storageInfo" ||
+                    : methodName === "trim" ||
+                        scopedKey === "text.trim" ||
+                        methodName === "textTrim" ||
+                        scopedKey === "text.textTrim"
+                      ? new Set([
+                          "conditions",
+                          "condition",
+                          "filter",
+                          "where",
+                          "whereClause",
+                          "limit",
+                          "offset",
+                          ...(result["mode"] !== undefined
+                            ? []
+                            : ["mode", "side"]),
+                          ...(result["characters"] !== undefined
+                            ? []
+                            : ["characters", "chars", "char", "trimChars"]),
+                        ])
+                      : methodName === "storageInfo" ||
                         scopedKey === "json.storageInfo" ||
                         (groupName === "json" && methodName === "storage") ||
                         scopedKey === "json.storage" ||

@@ -1000,12 +1000,42 @@ describe("codemode api", () => {
         expect.any(Object),
       );
 
+      await (api2.text as any).replace("test_users", "bio", "old", "new", { type: "click" }, "3");
+      expect(replaceTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          table: "test_users",
+          column: "bio",
+          search: "old",
+          replacement: "new",
+          conditions: [{ column: "type", operator: "=", value: "click" }],
+          expectedVersion: "3",
+        }),
+        expect.any(Object),
+      );
+
       await (api2.text as any).trim("test_users", "name", { id: 1 });
       expect(trimTool.handler).toHaveBeenCalledWith(
         expect.objectContaining({
           table: "test_users",
           column: "name",
           conditions: [{ column: "id", operator: "=", value: 1 }],
+        }),
+        expect.any(Object),
+      );
+
+      await (api2.text as any).trim("test_users", "name", "both", " = ", { type: "click", mode: "dark" }, "5", "1");
+      expect(trimTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          table: "test_users",
+          column: "name",
+          mode: "both",
+          characters: " = ",
+          conditions: [
+            { column: "type", operator: "=", value: "click" },
+            { column: "mode", operator: "=", value: "dark" },
+          ],
+          limit: "5",
+          offset: "1",
         }),
         expect.any(Object),
       );

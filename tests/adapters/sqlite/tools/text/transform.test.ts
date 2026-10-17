@@ -382,6 +382,49 @@ describe("Text Transform Tools", () => {
       );
       expect(occRow.rows?.[0]?.val).toBe("final v1");
       expect(occRow.rows?.[0]?._version).toBe(2);
+
+      // Multi-row OCC conflict must reject without partial updates
+      await adapter.executeWriteQuery(
+        "INSERT INTO occ_rep VALUES (2, 'final v1', 1)",
+      );
+      const multiConflict = (await tools.get("sqlite_text_replace")?.({
+        table: "occ_rep",
+        column: "val",
+        search: "final",
+        replacement: "published",
+        expectedVersion: 2,
+      })) as { success: boolean; code?: string };
+      expect(multiConflict.success).toBe(false);
+      expect(multiConflict.code).toBe("CONFLICT_ERROR");
+
+      const afterConflict = await adapter.executeReadQuery(
+        "SELECT id, val, _version FROM occ_rep ORDER BY id",
+      );
+      expect(afterConflict.rows?.[0]?.val).toBe("final v1");
+      expect(afterConflict.rows?.[0]?._version).toBe(2);
+      expect(afterConflict.rows?.[1]?.val).toBe("final v1");
+      expect(afterConflict.rows?.[1]?._version).toBe(1);
+
+      // Implicit rowid as target column must be rejected
+      const implicitRowidTarget = (await tools.get("sqlite_text_replace")?.({
+        table: "occ_rep",
+        column: "rowid",
+        search: "1",
+        replacement: "99",
+      })) as { success: boolean; code?: string };
+      expect(implicitRowidTarget.success).toBe(false);
+      expect(implicitRowidTarget.code).toBe("COLUMN_NOT_FOUND");
+
+      // expectedVersion >= MAX_SAFE_INTEGER must be rejected
+      const unsafeVersion = (await tools.get("sqlite_text_replace")?.({
+        table: "occ_rep",
+        column: "val",
+        search: "final",
+        replacement: "x",
+        expectedVersion: Number.MAX_SAFE_INTEGER,
+      })) as { success: boolean; code?: string };
+      expect(unsafeVersion.success).toBe(false);
+      expect(unsafeVersion.code).toBe("VALIDATION_ERROR");
     });
   });
 
@@ -422,8 +465,20 @@ describe("Text Transform Tools", () => {
         'CREATE TABLE "trim.tbl" (id INTEGER PRIMARY KEY, rowid TEXT, "trim.tbl.val" TEXT, jb BLOB)',
       );
       await adapter.executeWriteQuery(
-        `INSERT INTO "trim.tbl" VALUES (7, 'custom_rowid', '   123   ', jsonb('"  padded  "')), (8, 'r2', '  {"a":   1}  ', NULL)`,
+        `INSERT INTO "trim.tbl" VALUES (7, 'custom_rowid', '   123   ', jsonb('"  padded  "')), (8, 'r2', '  {"a":   1}  ', NULL), (9, 'r3', '\t\n\r\u00A0padded_ws\u00A0\r\n\t', NULL)`,
       );
+
+      const defaultUnicodeWs = (await tools.get("sqlite_text_trim")?.({
+        table: "trim.tbl",
+        column: "trim.tbl.val",
+        mode: "both",
+        conditions: { id: 9 },
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; trimmed: string }[];
+      };
+      expect(defaultUnicodeWs.success).toBe(true);
+      expect(defaultUnicodeWs.results[0]?.trimmed).toBe("padded_ws");
 
       const leftJsonLiteral = (await tools.get("sqlite_text_trim")?.({
         tableName: "trim.tbl",

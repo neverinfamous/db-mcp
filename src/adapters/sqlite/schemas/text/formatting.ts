@@ -251,7 +251,20 @@ export const TextReplaceSchema = z.object({
     .optional()
     .describe("Deprecated: Use conditions instead"),
   expectedVersion: z
-    .preprocess(coerceNumber, z.number().int().optional())
+    .preprocess(
+      coerceNumber,
+      z
+        .number()
+        .int()
+        .refine(
+          (n) => Number.isSafeInteger(n) && n < Number.MAX_SAFE_INTEGER,
+          {
+            message:
+              "expectedVersion must be a safe integer less than MAX_SAFE_INTEGER",
+          },
+        )
+        .optional(),
+    )
     .describe("Expected row version for optimistic concurrency control"),
 });
 

@@ -1,12 +1,12 @@
 import {
   validateTableExists,
-  validateColumnExists,
   preprocessReplaceParams,
   getTableColumnSet,
   formatRegexTable,
   resolveBareColumnName,
   buildRegexWhereClause,
 } from "./helpers.js";
+import { validateColumnExists } from "../column-validation.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
@@ -47,7 +47,7 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
         const searchStr = input.search;
         const replaceStr = input.replacement;
 
-        // Validate and quote identifiers, then verify column exists
+        // Validate and quote identifiers, then verify target column exists in table schema
         const tableCheck = await validateTableExists(adapter, tableStr);
         await validateColumnExists(adapter, tableStr, columnStr);
 
@@ -121,7 +121,18 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
           queryParams.push(...whereParams);
         }
         if (input.expectedVersion !== undefined) {
-          whereParts.push(`_version = ?`);
+          whereParts.push(`typeof(_version) = 'integer' AND _version = ?`);
+          queryParams.push(input.expectedVersion);
+          const notExistsWhere =
+            whereSql !== ""
+              ? `(${whereSql}) AND (_version IS NULL OR typeof(_version) != 'integer' OR _version != ?)`
+              : `(_version IS NULL OR typeof(_version) != 'integer' OR _version != ?)`;
+          whereParts.push(
+            `NOT EXISTS (SELECT 1 FROM ${table} WHERE ${notExistsWhere})`,
+          );
+          if (whereSql !== "") {
+            queryParams.push(...whereParams);
+          }
           queryParams.push(input.expectedVersion);
         }
         whereParts.push(`instr(${valExpr}, ?) > 0`);
@@ -132,17 +143,23 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
         const result = await adapter.executeWriteQuery(sql, queryParams);
 
         if (result.rowsAffected === 0 && input.expectedVersion !== undefined) {
-          const checkParts: string[] = [];
-          const checkParams: unknown[] = [];
-          if (whereSql !== "") {
-            checkParts.push(`(${whereSql})`);
-            checkParams.push(...whereParams);
-          }
-          checkParts.push(`_version = ?`);
-          checkParams.push(input.expectedVersion);
-          const checkSql = `SELECT 1 FROM ${table} WHERE ${checkParts.join(" AND ")} LIMIT 1`;
-          const checkRes = await adapter.executeReadQuery(checkSql, checkParams);
-          if ((checkRes.rows ?? []).length === 0) {
+          const checkSql =
+            whereSql !== ""
+              ? `SELECT _version, typeof(_version) AS vtype FROM ${table} WHERE ${whereSql}`
+              : `SELECT _version, typeof(_version) AS vtype FROM ${table}`;
+          const checkRes = await adapter.executeReadQuery(
+            checkSql,
+            whereSql !== "" ? whereParams : [],
+          );
+          const matchedRows = checkRes.rows ?? [];
+          const hasConflictOrNotFound =
+            matchedRows.length === 0 ||
+            matchedRows.some(
+              (r) =>
+                r["vtype"] !== "integer" ||
+                Number(r["_version"]) !== input.expectedVersion,
+            );
+          if (hasConflictOrNotFound) {
             throw new ConflictError(
               `Version conflict or row not found. expectedVersion ${String(input.expectedVersion)} was provided but no matching row with that version exists.`,
               "CONFLICT_ERROR",

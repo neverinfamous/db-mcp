@@ -172,6 +172,9 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
 
 export { createTextReplaceTool } from "./replace.js";
 
+const DEFAULT_TRIM_WHITESPACE =
+  " \t\n\r\x0b\x0c\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
+
 /**
  * Trim whitespace
  */
@@ -228,13 +231,9 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const valExpr = `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) ELSE ${column} END`;
-        const trimExpr =
-          input.characters !== undefined
-            ? `${trimFunc}(${valExpr}, ?) AS trimmed`
-            : `${trimFunc}(${valExpr}) AS trimmed`;
-        if (input.characters !== undefined) {
-          queryParams.push(input.characters);
-        }
+        const effectiveChars = input.characters ?? DEFAULT_TRIM_WHITESPACE;
+        const trimExpr = `${trimFunc}(${valExpr}, ?) AS trimmed`;
+        queryParams.push(effectiveChars);
 
         let sql = await buildRegexSelectSql(
           adapter,
@@ -276,8 +275,20 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
                 trimmed.length > 300000 ? trimmed.subarray(0, 300000) : trimmed;
               trimmed = new TextDecoder().decode(slice);
             }
-            if (typeof trimmed === "string" && trimmed.length > 10000) {
-              trimmed = trimmed.substring(0, 10000);
+            if (typeof trimmed === "string") {
+              let trimmedStr = trimmed;
+              if (input.characters === undefined) {
+                trimmedStr =
+                  normalizedMode === "left"
+                    ? trimmedStr.trimStart()
+                    : normalizedMode === "right"
+                      ? trimmedStr.trimEnd()
+                      : trimmedStr.trim();
+              }
+              if (trimmedStr.length > 10000) {
+                trimmedStr = trimmedStr.substring(0, 10000);
+              }
+              trimmed = trimmedStr;
             }
             results.push({ rowid, trimmed });
           }
