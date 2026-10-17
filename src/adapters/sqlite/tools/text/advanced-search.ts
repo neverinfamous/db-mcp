@@ -38,9 +38,11 @@ function computeFuzzySimilarity(
   const lenDiff = Math.abs(a.length - b.length);
   const lengthBoundSim = 1 - lenDiff / maxFullLen;
   if (lengthBoundSim < threshold) return 0;
-  const compMaxLen = Math.max(Math.min(255, a.length), Math.min(255, b.length));
+  const aComp = a.length > 255 ? a.slice(0, 255) : a;
+  const bComp = b.length > 255 ? b.slice(0, 255) : b;
+  const compMaxLen = Math.max(aComp.length, bComp.length);
   const maxDist = Math.ceil(compMaxLen * (1 - threshold));
-  const distance = levenshtein(a, b, maxDist);
+  const distance = levenshtein(aComp, bComp, maxDist);
   if (distance > maxDist) return 0;
   return Math.min(lengthBoundSim, 1 - distance / compMaxLen);
 }
@@ -89,7 +91,11 @@ export function createAdvancedSearchTool(
           tableCheck.table,
           validColumns,
         );
-        const column = quoteSingleIdentifier(bareCol);
+        const column =
+          !validColumns.has(bareCol.toLowerCase()) &&
+          ["rowid", "_rowid_", "oid"].includes(bareCol.toLowerCase())
+            ? bareCol.toLowerCase()
+            : quoteSingleIdentifier(bareCol);
 
         // Validate conditions/whereClause even when searchTerm is whitespace-only
         const { whereSql, whereParams } = await buildRegexWhereClause(
@@ -101,7 +107,7 @@ export function createAdvancedSearchTool(
           validColumns,
         );
 
-        const trimmedSearch = input.searchTerm.trim();
+        const trimmedSearch = input.searchTerm.replaceAll("\x00", "").trim();
         if (trimmedSearch.length === 0) {
           return {
             success: true,
@@ -145,9 +151,11 @@ export function createAdvancedSearchTool(
         const rawSearchLower = input.searchTerm.toLowerCase();
         const trimmedSearchLower = trimmedSearch.toLowerCase();
         const searchTerms = trimmedSearch.split(/\s+/).filter(Boolean).slice(0, 50);
-        const searchSoundexes = trimmedSearch
+        const cleanSearchTokens = trimmedSearch
           .split(/[\s\p{P}]+/u)
           .filter(Boolean)
+          .slice(0, 50);
+        const searchSoundexes = cleanSearchTokens
           .map((w) => soundex(w))
           .filter((s) => s !== "0000");
 
@@ -233,9 +241,10 @@ export function createAdvancedSearchTool(
                 if (bestSim === 1) break;
               }
               if (bestSim < 1) {
+                const cleanSingle = cleanSearchTokens[0] ?? singleTerm;
                 for (const token of cleanTokens) {
                   const similarity = computeFuzzySimilarity(
-                    singleTerm,
+                    cleanSingle,
                     token,
                     input.fuzzyThreshold,
                   );
@@ -243,16 +252,32 @@ export function createAdvancedSearchTool(
                   if (bestSim === 1) break;
                 }
               }
-            } else if (n > 1 && words.length >= n) {
-              for (let i = 0; i <= words.length - n; i++) {
-                const phrase = words.slice(i, i + n).join(" ");
-                const similarity = computeFuzzySimilarity(
-                  trimmedSearch,
-                  phrase,
-                  input.fuzzyThreshold,
-                );
-                if (similarity > bestSim) bestSim = similarity;
-                if (bestSim === 1) break;
+            } else if (n > 1) {
+              if (words.length >= n) {
+                for (let i = 0; i <= words.length - n; i++) {
+                  const phrase = words.slice(i, i + n).join(" ");
+                  const similarity = computeFuzzySimilarity(
+                    trimmedSearch,
+                    phrase,
+                    input.fuzzyThreshold,
+                  );
+                  if (similarity > bestSim) bestSim = similarity;
+                  if (bestSim === 1) break;
+                }
+              }
+              const cn = cleanSearchTokens.length;
+              if (bestSim < 1 && cn > 0 && cleanTokens.length >= cn) {
+                const cleanSearchPhrase = cleanSearchTokens.join(" ");
+                for (let i = 0; i <= cleanTokens.length - cn; i++) {
+                  const phrase = cleanTokens.slice(i, i + cn).join(" ");
+                  const similarity = computeFuzzySimilarity(
+                    cleanSearchPhrase,
+                    phrase,
+                    input.fuzzyThreshold,
+                  );
+                  if (similarity > bestSim) bestSim = similarity;
+                  if (bestSim === 1) break;
+                }
               }
             }
             const fullSim = computeFuzzySimilarity(

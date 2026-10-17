@@ -33,7 +33,12 @@ import {
   parseVector,
 } from "../vector/helpers.js";
 import { validateDimensions } from "../vector/storage.js";
-import { verifyFts5Table } from "./fts-utils.js";
+import {
+  verifyFts5Table,
+  handleFtsQueryError,
+  isFts5UnavailableError,
+  createFts5UnavailableError,
+} from "./fts-utils.js";
 import { isJsonbSupported } from "../../json-utils.js";
 
 /**
@@ -58,7 +63,10 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Support both (table, vectorColumn, query, queryVector) and (table, query, vectorColumn, queryVector)
         let rawVectorCol = input.vectorColumn;
-        let rawQuery = input.query;
+        let rawQuery = input.query.replaceAll("\x00", "");
+        let rawFtsTable = input.ftsTable;
+        const hasVector =
+          input.queryVector !== undefined && input.queryVector.length > 0;
         if (rawVectorCol !== undefined) {
           const candidateCol = resolveBareColumnName(
             rawVectorCol,
@@ -77,7 +85,21 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
             if (validColumns.has(swapCandidate.toLowerCase())) {
               const prevVectorCol = rawVectorCol;
               rawVectorCol = rawQuery;
-              rawQuery = prevVectorCol;
+              rawQuery = prevVectorCol.replaceAll("\x00", "");
+            } else if (!hasVector && rawFtsTable === undefined) {
+              // Check if positional (table, query, ftsTable) mapped query -> vectorColumn and ftsTable -> query
+              try {
+                const ftsCandidateCheck = await validateTableExists(
+                  adapter,
+                  rawQuery,
+                );
+                await verifyFts5Table(adapter, rawQuery, ftsCandidateCheck);
+                rawFtsTable = rawQuery;
+                rawQuery = rawVectorCol.replaceAll("\x00", "");
+                rawVectorCol = undefined;
+              } catch {
+                // Keep original assignment so validateColumnExists reports COLUMN_NOT_FOUND
+              }
             }
           }
         }
@@ -95,8 +117,6 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const hasQuery = rawQuery.trim().length > 0;
-        const hasVector =
-          input.queryVector !== undefined && input.queryVector.length > 0;
         if (!hasQuery && !hasVector) {
           throw new ValidationError(
             "Either a non-empty 'query' or 'queryVector' must be provided",
@@ -175,29 +195,36 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         let textResults: { id: number | string; rank: number }[] = [];
-        if (hasQuery || input.ftsTable !== undefined) {
+        if (hasQuery || rawFtsTable !== undefined) {
           let resolvedFts: { schema: string; table: string } | undefined;
           let ftsTableSql: string | undefined;
+          let ftsCreateSql: string | undefined;
 
-          if (input.ftsTable !== undefined) {
+          if (rawFtsTable !== undefined) {
             const ftsTableCheck = await validateTableExists(
               adapter,
-              input.ftsTable,
+              rawFtsTable,
             );
-            await verifyFts5Table(adapter, input.ftsTable, ftsTableCheck);
+            ftsCreateSql = await verifyFts5Table(
+              adapter,
+              rawFtsTable,
+              ftsTableCheck,
+            );
             resolvedFts = ftsTableCheck;
-            ftsTableSql = formatRegexTable(input.ftsTable, ftsTableCheck);
+            ftsTableSql = formatRegexTable(rawFtsTable, ftsTableCheck);
           } else if (hasQuery) {
             try {
-              await verifyFts5Table(adapter, input.table, tableCheck);
+              ftsCreateSql = await verifyFts5Table(
+                adapter,
+                input.table,
+                tableCheck,
+              );
               resolvedFts = tableCheck;
               ftsTableSql = table;
             } catch {
               const companionName = `${tableCheck.table}_fts`;
               const companionRef =
-                tableCheck.schema &&
-                tableCheck.schema.toLowerCase() !== "main" &&
-                tableCheck.schema.toLowerCase() !== "temp"
+                tableCheck.schema !== ""
                   ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(companionName)}`
                   : quoteSingleIdentifier(companionName);
               try {
@@ -205,11 +232,15 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
                   adapter,
                   companionRef,
                 );
-                await verifyFts5Table(adapter, companionRef, companionCheck);
+                ftsCreateSql = await verifyFts5Table(
+                  adapter,
+                  companionRef,
+                  companionCheck,
+                );
                 resolvedFts = companionCheck;
                 ftsTableSql = formatRegexTable(companionRef, companionCheck);
               } catch {
-                if (!hasVector) {
+                if (!hasVector || vectorWeight === 0) {
                   throw new ValidationError(
                     `Table '${input.table}' is not an FTS5 virtual table and no companion '${companionName}' table was found. Provide 'ftsTable' or 'queryVector'.`,
                   );
@@ -222,9 +253,7 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
             try {
               const ftsBaseName = quoteSingleIdentifier(resolvedFts.table);
               const pragmaSchema =
-                resolvedFts.schema &&
-                resolvedFts.schema.toLowerCase() !== "main" &&
-                resolvedFts.schema.toLowerCase() !== "temp"
+                resolvedFts.schema !== ""
                   ? `${quoteSingleIdentifier(resolvedFts.schema)}.`
                   : "";
               const pragmaQueryValidCols = `PRAGMA ${pragmaSchema}table_info(${ftsBaseName})`;
@@ -251,25 +280,32 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
                   if (r) {
                     const rawId = r["id"] ?? r["rowid"];
                     textResults.push({
-                      id:
-                        typeof rawId === "number"
-                          ? rawId
-                          : typeof rawId === "string"
-                            ? rawId
-                            : typeof rawId === "bigint"
-                              ? String(rawId)
-                              : Number(rawId),
+                      id: extractRowId({ __mcp_rowid__: rawId }, i + 1),
                       rank: i + 1,
                     });
                   }
                 }
               }
             } catch (err: unknown) {
-              if (input.ftsTable !== undefined || !hasVector) {
-                throw err;
+              if (isFts5UnavailableError(err)) {
+                throw createFts5UnavailableError();
               }
-              if (getErrorCode(err) === "FTS_SYNTAX_ERROR") {
-                throw err;
+              const handledErr = await handleFtsQueryError(
+                err,
+                adapter,
+                resolvedFts.table,
+                ftsCreateSql,
+              );
+              const errCode = getErrorCode(handledErr);
+              if (
+                rawFtsTable !== undefined ||
+                !hasVector ||
+                vectorWeight === 0 ||
+                errCode === "FTS_SYNTAX_ERROR" ||
+                errCode === "FTS_UNSUPPORTED_QUERY" ||
+                errCode === "FTS_INVALID_FILTER"
+              ) {
+                throw handledErr;
               }
             }
           }
@@ -336,6 +372,9 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
                 default:
                   score = cosineSimilarity(queryVector, storedVector);
                   break;
+              }
+              if (!Number.isFinite(score)) {
+                throw new Error("Non-finite similarity score");
               }
               const id = extractRowId(row, i + 1);
               vecScored.push({ id, score });
@@ -427,7 +466,9 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
             ftsRank: r.ftsRank,
             vectorSimilarity:
               r.vectorSimilarity !== null
-                ? Math.round(r.vectorSimilarity * 10000) / 10000
+                ? Math.abs(r.vectorSimilarity) < 1e290
+                  ? Math.round(r.vectorSimilarity * 10000) / 10000
+                  : r.vectorSimilarity
                 : null,
           }));
 

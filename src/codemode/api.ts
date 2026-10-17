@@ -2852,12 +2852,27 @@ function normalizeParams(
       (Array.isArray(v) &&
         (v.length === 0 || typeof v[0] !== "object" || v[0] === null)) ||
       ArrayBuffer.isView(v) ||
+      v instanceof ArrayBuffer ||
       (typeof v === "string" && /^\s*\[[\d\s,eE.+-]*\]\s*$/.test(v));
 
+    const isMetricLikeArg = (v: unknown): boolean =>
+      typeof v === "string" &&
+      /^(cosine|l2|euclidean|dot|inner_product|ip|manhattan)$/i.test(v.trim());
+
+    const isSqlConditionLikeArg = (v: unknown): boolean =>
+      typeof v === "string" &&
+      /[=<>!]|\b(is|in|like|between|and|or|not|null)\b/i.test(v);
+
     const hasAnyVectorArg = args.slice(1).some(isVectorLikeArg);
-    const stringArgCount = args
+    const nonConditionStringArgCount = args
       .slice(1)
-      .filter((v) => typeof v === "string" && !isVectorLikeArg(v)).length;
+      .filter(
+        (v) =>
+          typeof v === "string" &&
+          !isVectorLikeArg(v) &&
+          !isMetricLikeArg(v) &&
+          !isSqlConditionLikeArg(v),
+      ).length;
 
     const dynamicMapping: string[] = ["table"];
     let assignedVectorColumn = false;
@@ -2885,24 +2900,34 @@ function normalizeParams(
         dynamicMapping.push("conditions");
         assignedConditions = true;
       } else if (typeof arg === "string") {
-        if (!assignedVectorColumn && (hasAnyVectorArg || stringArgCount >= 2)) {
+        if (
+          isMetricLikeArg(arg) &&
+          !assignedMetric &&
+          hasAnyVectorArg &&
+          (assignedQuery || assignedQueryVector)
+        ) {
+          dynamicMapping.push("metric");
+          assignedMetric = true;
+        } else if (
+          isSqlConditionLikeArg(arg) &&
+          !assignedConditions &&
+          (assignedQuery || assignedVectorColumn)
+        ) {
+          dynamicMapping.push("conditions");
+          assignedConditions = true;
+        } else if (
+          !assignedVectorColumn &&
+          (hasAnyVectorArg || nonConditionStringArgCount >= 2)
+        ) {
           dynamicMapping.push("vectorColumn");
           assignedVectorColumn = true;
         } else if (!assignedQuery) {
           dynamicMapping.push("query");
           assignedQuery = true;
-        } else if (
-          /^(cosine|l2|euclidean|dot|inner_product|ip|manhattan)$/i.test(
-            arg.trim(),
-          ) &&
-          !assignedMetric
-        ) {
+        } else if (isMetricLikeArg(arg) && !assignedMetric) {
           dynamicMapping.push("metric");
           assignedMetric = true;
-        } else if (
-          /[=<>!]|\b(is|in|like|between|and|or|not|null)\b/i.test(arg) &&
-          !assignedConditions
-        ) {
+        } else if (isSqlConditionLikeArg(arg) && !assignedConditions) {
           dynamicMapping.push("conditions");
           assignedConditions = true;
         } else if (!assignedFtsTable) {

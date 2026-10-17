@@ -638,6 +638,44 @@ describe("Text Search Tools", () => {
       })) as { success: boolean; matchCount: number };
       expect(longRes.success).toBe(true);
       expect(longRes.matchCount).toBe(0);
+
+      // >255 char strings that share the first 255 chars and are within threshold should match
+      const longNearMatch = "A".repeat(260) + "B".repeat(10);
+      await adapter.executeWriteQuery(
+        `INSERT INTO adv_edge VALUES (X'FACE', 'shadow3', '${longNearMatch}')`,
+      );
+      const longMatchRes = (await tools.get("sqlite_advanced_search")?.({
+        table: "",
+        tableName: "adv_edge",
+        column: "   ",
+        columnName: "val",
+        searchTerm: "",
+        query: longPrefix + "\x00",
+        techniques: ["fuzzy"],
+        fuzzyThreshold: 0.9,
+      })) as { success: boolean; matchCount: number };
+      expect(longMatchRes.success).toBe(true);
+      expect(longMatchRes.matchCount).toBe(1);
+
+      // Implicit rowid column and multi-word punctuation-stripped fuzzy phrase matching
+      const rowidRes = (await tools.get("sqlite_advanced_search")?.({
+        table: "texts",
+        column: "rowid",
+        searchTerm: "1",
+        techniques: ["exact"],
+      })) as { success: boolean; matchCount: number };
+      expect(rowidRes.success).toBe(true);
+      expect(rowidRes.matchCount).toBe(1);
+
+      const multiPhraseRes = (await tools.get("sqlite_advanced_search")?.({
+        table: "adv_edge",
+        column: "val",
+        searchTerm: "Hello world",
+        techniques: ["fuzzy"],
+        fuzzyThreshold: 0.9,
+      })) as { success: boolean; matchCount: number };
+      expect(multiPhraseRes.success).toBe(true);
+      expect(multiPhraseRes.matchCount).toBe(1);
     });
   });
 
@@ -725,6 +763,118 @@ describe("Text Search Tools", () => {
       })) as { success: boolean; code?: string };
       expect(zeroWeights.success).toBe(false);
       expect(zeroWeights.code).toBe("VALIDATION_ERROR");
+    });
+
+    it("should handle binary queryVector buffers, detail=none FTS5 errors, dot overflow skipping, and Code Mode positional args", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE VIRTUAL TABLE vector_docs_fts USING fts5(title, content='vector_docs', content_rowid='id')`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO vector_docs_fts(rowid, title) SELECT id, title FROM vector_docs`,
+      );
+
+      // Raw Float32 Uint8Array and trailing-comma bracketed CSV string
+      const f32 = new Float32Array([1.0, 0.0, 0.0]);
+      const rawBytes = new Uint8Array(
+        f32.buffer,
+        f32.byteOffset,
+        f32.byteLength,
+      );
+      const binRes = (await tools.get("sqlite_hybrid_search")?.({
+        table: "",
+        tableName: "vector_docs",
+        vectorCol: "embedding",
+        vector: rawBytes,
+        limit: 2,
+      })) as { success: boolean; matchCount: number };
+      expect(binRes.success).toBe(true);
+      expect(binRes.matchCount).toBe(3);
+
+      const trailingCommaRes = (await tools.get("sqlite_hybrid_search")?.({
+        table: "vector_docs",
+        vectorColumn: "embedding",
+        queryVector: "[1.0, 0.0, 0.0,]",
+      })) as { success: boolean; matchCount: number };
+      expect(trailingCommaRes.success).toBe(true);
+      expect(trailingCommaRes.matchCount).toBe(3);
+
+      const unclosedBracketRes = (await tools.get("sqlite_hybrid_search")?.({
+        table: "vector_docs",
+        vectorColumn: "embedding",
+        queryVector: "[1.0, 0.0, 0.0",
+      })) as { success: boolean; code?: string };
+      expect(unclosedBracketRes.success).toBe(false);
+      expect(unclosedBracketRes.code).toBe("VALIDATION_ERROR");
+
+      // detail=none FTS5 phrase query error translation
+      await adapter.executeWriteQuery(
+        `CREATE VIRTUAL TABLE fts_none USING fts5(title, detail=none)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO fts_none(rowid, title) VALUES (1, 'Database Systems')`,
+      );
+      const detailNoneErr = (await tools.get("sqlite_hybrid_search")?.({
+        table: "vector_docs",
+        ftsTable: "fts_none",
+        query: '"Database Systems"',
+        vectorColumn: "embedding",
+        queryVector: [1.0, 0.0, 0.0],
+      })) as { success: boolean; code?: string };
+      expect(detailNoneErr.success).toBe(false);
+      expect(detailNoneErr.code).toBe("FTS_UNSUPPORTED_QUERY");
+
+      // Dot product float overflow (NaN / Infinity) should be skipped, not ranked #1
+      await adapter.executeWriteQuery(
+        `INSERT INTO vector_docs (id, title, embedding) VALUES (4, 'Overflow Row', '[1e200, -1e200, 1e200]')`,
+      );
+      const dotOverflowRes = (await tools.get("sqlite_hybrid_search")?.({
+        table: "vector_docs",
+        vectorColumn: "embedding",
+        queryVector: [1e200, 1e200, 1e200],
+        metric: "dot",
+      })) as {
+        success: boolean;
+        skipped?: number;
+        results: { rowid: number; vectorSimilarity: number | null }[];
+      };
+      expect(dotOverflowRes.success).toBe(true);
+      expect(dotOverflowRes.skipped).toBe(1);
+      expect(
+        dotOverflowRes.results.every(
+          (r) =>
+            r.vectorSimilarity === null || Number.isFinite(r.vectorSimilarity),
+        ),
+      ).toBe(true);
+
+      // Code Mode positional disambiguation
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const hybridFn = api.text["hybridSearch"];
+
+      const posMetricRes = (await hybridFn?.(
+        "vector_docs",
+        "embedding",
+        [1.0, 0.0, 0.0],
+        "euclidean",
+        2,
+      )) as { success: boolean; results: unknown[] };
+      expect(posMetricRes.success).toBe(true);
+      expect(posMetricRes.results.length).toBe(2);
+
+      const posWhereRes = (await hybridFn?.(
+        "vector_docs",
+        "Database",
+        "id = 1",
+      )) as { success: boolean; matchCount: number };
+      expect(posWhereRes.success).toBe(true);
+      expect(posWhereRes.matchCount).toBe(1);
+
+      const posFtsTableRes = (await hybridFn?.(
+        "vector_docs",
+        "Database",
+        "vector_docs_fts",
+      )) as { success: boolean; matchCount: number };
+      expect(posFtsTableRes.success).toBe(true);
+      expect(posFtsTableRes.matchCount).toBe(1);
     });
 
     it("should handle edge case rrfK values", async () => {

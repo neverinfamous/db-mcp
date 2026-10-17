@@ -26,6 +26,33 @@ const coerceBoolean = (val: unknown): unknown => {
   return val;
 };
 
+const isRawArrayBuffer = (val: unknown): val is ArrayBuffer =>
+  val instanceof ArrayBuffer ||
+  Object.prototype.toString.call(val) === "[object ArrayBuffer]" ||
+  Object.prototype.toString.call(val) === "[object SharedArrayBuffer]";
+
+const isBinaryBufferOrView = (
+  val: unknown,
+): val is ArrayBuffer | ArrayBufferView => {
+  if (val === null || typeof val !== "object") return false;
+  if (
+    (typeof Buffer !== "undefined" && Buffer.isBuffer(val)) ||
+    val instanceof Uint8Array ||
+    val instanceof ArrayBuffer ||
+    ArrayBuffer.isView(val)
+  ) {
+    return true;
+  }
+  const tag = Object.prototype.toString.call(val);
+  return (
+    tag === "[object Uint8Array]" ||
+    tag === "[object ArrayBuffer]" ||
+    tag === "[object SharedArrayBuffer]" ||
+    tag === "[object DataView]" ||
+    /^\[object (?:Int|Uint|Float)(?:8|16|32|64)(?:Clamped)?Array\]$/.test(tag)
+  );
+};
+
 const coerceNumberArray = (val: unknown): unknown => {
   if (Array.isArray(val)) {
     return (val as unknown[]).map(coerceNumber);
@@ -42,11 +69,57 @@ const coerceNumberArray = (val: unknown): unknown => {
       /* ignore */
     }
     if (trimmed.includes(",")) {
-      const parts = trimmed.split(",").map((s) => s.trim());
-      return parts.map(coerceNumber);
+      const hasOpen = trimmed.startsWith("[");
+      const hasClose = trimmed.endsWith("]");
+      if (hasOpen !== hasClose) return val;
+      const cleaned = hasOpen && hasClose ? trimmed.slice(1, -1) : trimmed;
+      const parts = cleaned
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+      if (parts.length > 0) {
+        return parts.map(coerceNumber);
+      }
     }
-  } else if (val instanceof Float32Array || val instanceof Float64Array) {
-    return Array.from(val);
+  } else if (
+    val instanceof Float32Array ||
+    val instanceof Float64Array ||
+    (val !== null &&
+      typeof val === "object" &&
+      (Object.prototype.toString.call(val) === "[object Float32Array]" ||
+        Object.prototype.toString.call(val) === "[object Float64Array]"))
+  ) {
+    return Array.from(val as ArrayLike<number>).map(coerceNumber);
+  } else if (isBinaryBufferOrView(val)) {
+    try {
+      const bytes = isRawArrayBuffer(val)
+        ? new Uint8Array(val)
+        : new Uint8Array(val.buffer, val.byteOffset, val.byteLength);
+      const str =
+        bytes.byteLength > 10 * 1024 * 1024
+          ? new TextDecoder().decode(bytes.subarray(0, 1024))
+          : new TextDecoder().decode(bytes);
+      try {
+        const parsed: unknown = JSON.parse(str);
+        if (Array.isArray(parsed)) {
+          return (parsed as unknown[]).map(coerceNumber);
+        }
+        return val;
+      } catch {
+        const isPrintableAscii = /^[\x20-\x7E]*$/.test(str);
+        if (isPrintableAscii && !str.includes("\uFFFD")) {
+          return val;
+        }
+      }
+      const buffer = bytes.buffer.slice(
+        bytes.byteOffset,
+        bytes.byteOffset + bytes.byteLength,
+      );
+      const floatArray = new Float32Array(buffer);
+      if (floatArray.length > 0) return Array.from(floatArray).map(coerceNumber);
+    } catch {
+      /* ignore */
+    }
   }
   return val;
 };
@@ -350,24 +423,48 @@ const normalizeWherePolymorphism = (res: Record<string, unknown>): void => {
   }
 };
 
+const pickAliasValue = (...vals: unknown[]): unknown => {
+  for (const v of vals) {
+    if (v !== undefined && !(typeof v === "string" && v.trim() === "")) {
+      return v;
+    }
+  }
+  return vals.find((v) => v !== undefined);
+};
+
 const resolveAdvancedSearchAliases = (val: unknown): unknown => {
   if (isRecord(val)) {
     const res: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(val)) {
       res[k.replace(/_([a-z])/g, (_, l: string) => l.toUpperCase())] = v;
     }
-    const table = res["table"] ?? res["tableName"] ?? res["name"] ?? res["tbl"];
-    const column = res["column"] ?? res["columnName"] ?? res["col"] ?? res["field"];
-    const searchTerm =
-      res["searchTerm"] ??
-      res["query"] ??
-      res["search"] ??
-      res["term"] ??
-      res["q"] ??
-      res["text"] ??
-      res["value"];
-    const techniques =
-      res["techniques"] ?? res["technique"] ?? res["methods"] ?? res["method"];
+    const table = pickAliasValue(
+      res["table"],
+      res["tableName"],
+      res["name"],
+      res["tbl"],
+    );
+    const column = pickAliasValue(
+      res["column"],
+      res["columnName"],
+      res["col"],
+      res["field"],
+    );
+    const searchTerm = pickAliasValue(
+      res["searchTerm"],
+      res["query"],
+      res["search"],
+      res["term"],
+      res["q"],
+      res["text"],
+      res["value"],
+    );
+    const techniques = pickAliasValue(
+      res["techniques"],
+      res["technique"],
+      res["methods"],
+      res["method"],
+    );
     const fuzzyThreshold =
       res["fuzzyThreshold"] ??
       res["threshold"] ??
@@ -474,40 +571,64 @@ const resolveHybridSearchAliases = (val: unknown): unknown => {
     for (const [k, v] of Object.entries(val)) {
       res[k.replace(/_([a-z])/g, (_, l: string) => l.toUpperCase())] = v;
     }
-    const table = res["table"] ?? res["tableName"] ?? res["name"] ?? res["tbl"];
-    const query =
-      res["query"] ??
-      res["searchTerm"] ??
-      res["search"] ??
-      res["text"] ??
-      res["term"] ??
-      res["q"];
-    let vectorColumn =
-      res["vectorColumn"] ??
-      res["embeddingColumn"] ??
-      res["vecColumn"] ??
-      res["column"] ??
-      res["columnName"] ??
-      res["col"];
+    const table = pickAliasValue(
+      res["table"],
+      res["tableName"],
+      res["name"],
+      res["tbl"],
+    );
+    const query = pickAliasValue(
+      res["query"],
+      res["searchTerm"],
+      res["search"],
+      res["text"],
+      res["term"],
+      res["q"],
+    );
+    let vectorColumn = pickAliasValue(
+      res["vectorColumn"],
+      res["vectorCol"],
+      res["vecCol"],
+      res["embeddingColumn"],
+      res["vecColumn"],
+      res["column"],
+      res["columnName"],
+      res["col"],
+    );
     let queryVector = res["queryVector"] ?? res["embedding"] ?? res["vec"];
     if (res["vector"] !== undefined) {
-      if (typeof res["vector"] === "string" && !res["vector"].trim().startsWith("[") && !res["vector"].includes(",") && vectorColumn === undefined) {
+      if (
+        typeof res["vector"] === "string" &&
+        !res["vector"].trim().startsWith("[") &&
+        !res["vector"].includes(",") &&
+        vectorColumn === undefined
+      ) {
         vectorColumn = res["vector"];
       } else if (
         (Array.isArray(res["vector"]) ||
-          res["vector"] instanceof Float32Array ||
-          res["vector"] instanceof Float64Array ||
-          (typeof res["vector"] === "string" && (res["vector"].trim().startsWith("[") || res["vector"].includes(",")))) &&
+          isBinaryBufferOrView(res["vector"]) ||
+          (typeof res["vector"] === "string" &&
+            (res["vector"].trim().startsWith("[") ||
+              res["vector"].includes(",")))) &&
         queryVector === undefined
       ) {
         queryVector = res["vector"];
       }
     }
-    const ftsTable = res["ftsTable"] ?? res["fts"] ?? res["ftsIndex"];
+    const ftsTable = pickAliasValue(
+      res["ftsTable"],
+      res["fts"],
+      res["ftsIndex"],
+    );
     const rrfK = res["rrfK"] ?? res["k"];
     const ftsWeight = res["ftsWeight"] ?? res["textWeight"];
-    const vectorWeight = res["vectorWeight"] ?? res["vecWeight"] ?? res["embeddingWeight"];
-    const metric = res["metric"] ?? res["distanceMetric"] ?? res["similarityMetric"];
+    const vectorWeight =
+      res["vectorWeight"] ?? res["vecWeight"] ?? res["embeddingWeight"];
+    const metric = pickAliasValue(
+      res["metric"],
+      res["distanceMetric"],
+      res["similarityMetric"],
+    );
     const limit = res["limit"] ?? res["maxResults"] ?? res["topK"];
     const offset = res["offset"] ?? res["skip"];
 
