@@ -75,8 +75,9 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
           return formatHandlerError(createFts5UnavailableError());
         }
 
-        const targetTableName = input.tableName || input.ftsTable;
-        if (!targetTableName || targetTableName.trim().length === 0) {
+        const rawTargetTableName = input.tableName || input.ftsTable;
+        const targetTableName = rawTargetTableName?.trim();
+        if (!targetTableName || targetTableName.length === 0) {
           throw new ValidationError("Must provide either tableName or ftsTable");
         }
         validateIdentifierReference(targetTableName);
@@ -98,7 +99,9 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Use contentTable if specified, otherwise use sourceTable
-        const effectiveContentTable = input.contentTable ?? input.sourceTable;
+        const rawContentTable = input.contentTable ?? input.sourceTable;
+        const effectiveContentTable = rawContentTable?.trim();
+        const trimmedInputColumns = input.columns.map((c) => c.trim());
 
         if (effectiveContentTable?.toLowerCase() === targetTableName.toLowerCase()) {
           throw new ValidationError(
@@ -181,6 +184,7 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
 
         let resolvedContentTable: string | undefined;
         let safeContentTable: string | undefined;
+        let safeContentRowidExpr = "rowid";
         let triggersCreated: string[] = [];
         let cleanColumns: string[];
 
@@ -219,13 +223,13 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
           }
 
           // Pre-validate that the content table and columns exist before mutating
-          await validateColumnsExist(adapter, resolvedContentTable, input.columns);
+          await validateColumnsExist(adapter, resolvedContentTable, trimmedInputColumns);
 
           const existingColumns = await getTableColumnSet(
             adapter,
             resolvedContent,
           );
-          cleanColumns = input.columns.map((c) =>
+          cleanColumns = trimmedInputColumns.map((c) =>
             resolveBareColumnName(c, baseContentName, existingColumns),
           );
 
@@ -257,11 +261,55 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
               );
             }
           }
+
+          // Check if the content table has a user-defined 'rowid' column that shadows the native rowid
+          const colInfoQuery = await adapter.executeReadQuery(
+            `SELECT name, type, pk FROM ${quoteSingleIdentifier(effectiveCSchema)}.pragma_table_info(?)`,
+            [baseContentName],
+          );
+          const colInfos = colInfoQuery.rows ?? [];
+          const rowidColInfo = colInfos.find(
+            (r) => String(r["name"]).toLowerCase() === "rowid",
+          );
+          if (rowidColInfo !== undefined) {
+            const rowidTypeStr =
+              typeof rowidColInfo["type"] === "string"
+                ? rowidColInfo["type"].trim()
+                : "";
+            const isRowidIpk =
+              Number(rowidColInfo["pk"]) === 1 &&
+              /^integer$/i.test(rowidTypeStr);
+            if (!isRowidIpk) {
+              const ipkCol = colInfos.find((r) => {
+                const tStr =
+                  typeof r["type"] === "string" ? r["type"].trim() : "";
+                return Number(r["pk"]) === 1 && /^integer$/i.test(tStr);
+              });
+              const existingLowerNames = new Set(
+                colInfos.map((r) => String(r["name"]).toLowerCase()),
+              );
+              let fallbackRowidCol: string | undefined;
+              if (ipkCol !== undefined) {
+                fallbackRowidCol = String(ipkCol["name"]);
+              } else if (!existingLowerNames.has("_rowid_")) {
+                fallbackRowidCol = "_rowid_";
+              } else if (!existingLowerNames.has("oid")) {
+                fallbackRowidCol = "oid";
+              }
+              if (fallbackRowidCol === undefined) {
+                throw new ValidationError(
+                  `Source table '${effectiveContentTable}' shadows 'rowid', '_rowid_', and 'oid' without an INTEGER PRIMARY KEY required by FTS5.`,
+                );
+              }
+              safeContentRowidExpr = quoteSingleIdentifier(fallbackRowidCol);
+              options += `, content_rowid=${safeContentRowidExpr}`;
+            }
+          }
         } else {
-          for (const col of input.columns) {
+          for (const col of trimmedInputColumns) {
             validateIdentifierReference(col);
           }
-          cleanColumns = input.columns.map((c) => unquoteIdentifier(c.trim()));
+          cleanColumns = trimmedInputColumns.map((c) => unquoteIdentifier(c));
         }
 
         const lowerColumns = cleanColumns.map((c) => c.toLowerCase());
@@ -269,6 +317,22 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
           throw new ValidationError(
             "Duplicate column names are not allowed in 'columns'",
           );
+        }
+
+        // Pre-validate reserved FTS5 column names before dropping any existing FTS5 table
+        const lowerTargetBase = targetTableBaseName.toLowerCase();
+        for (const col of cleanColumns) {
+          const lowerCol = col.toLowerCase();
+          if (lowerCol === "rowid" || lowerCol === "rank") {
+            throw new ValidationError(
+              `Column name '${col}' is reserved by FTS5 and cannot be indexed directly.`,
+            );
+          }
+          if (lowerCol === lowerTargetBase) {
+            throw new ValidationError(
+              `Column name '${col}' cannot be the same as the FTS5 table name '${targetTableBaseName}'.`,
+            );
+          }
         }
 
         const safeColumns = cleanColumns.map((c) => quoteSingleIdentifier(c));
@@ -304,6 +368,7 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
               tSchema,
               targetTableBaseName,
               safeContentTable,
+              safeContentRowidExpr,
             );
           }
 
@@ -346,6 +411,7 @@ async function createSyncTriggers(
   tSchema?: string | null,
   targetTableBaseName?: string,
   safeContentTableArg?: string,
+  safeRowidExpr = "rowid",
 ): Promise<string[]> {
   const triggersCreated: string[] = [];
 
@@ -374,7 +440,7 @@ async function createSyncTriggers(
   const safeInsertTriggerName = `${safeSchemaPrefix}${quoteSingleIdentifier(`${ftsTableBaseName}_ai`)}`;
   const insertTrigger = `
     CREATE TRIGGER IF NOT EXISTS ${safeInsertTriggerName} AFTER INSERT ON ${safeContentTable} BEGIN
-      INSERT INTO ${safeFtsTableTriggerBody}(rowid, ${colList}) VALUES (NEW.rowid, ${newColList});
+      INSERT INTO ${safeFtsTableTriggerBody}(rowid, ${colList}) VALUES (NEW.${safeRowidExpr}, ${newColList});
     END;
   `;
   await adapter.rawQuery(insertTrigger, undefined);
@@ -385,7 +451,7 @@ async function createSyncTriggers(
   const safeDeleteTriggerName = `${safeSchemaPrefix}${quoteSingleIdentifier(`${ftsTableBaseName}_ad`)}`;
   const deleteTrigger = `
     CREATE TRIGGER IF NOT EXISTS ${safeDeleteTriggerName} AFTER DELETE ON ${safeContentTable} BEGIN
-      INSERT INTO ${safeFtsTableTriggerBody}(${safeFtsTableCol}, rowid, ${colList}) VALUES('delete', OLD.rowid, ${oldColList});
+      INSERT INTO ${safeFtsTableTriggerBody}(${safeFtsTableCol}, rowid, ${colList}) VALUES('delete', OLD.${safeRowidExpr}, ${oldColList});
     END;
   `;
   await adapter.rawQuery(deleteTrigger, undefined);
@@ -396,8 +462,8 @@ async function createSyncTriggers(
   const safeUpdateTriggerName = `${safeSchemaPrefix}${quoteSingleIdentifier(`${ftsTableBaseName}_au`)}`;
   const updateTrigger = `
     CREATE TRIGGER IF NOT EXISTS ${safeUpdateTriggerName} AFTER UPDATE ON ${safeContentTable} BEGIN
-      INSERT INTO ${safeFtsTableTriggerBody}(${safeFtsTableCol}, rowid, ${colList}) VALUES('delete', OLD.rowid, ${oldColList});
-      INSERT INTO ${safeFtsTableTriggerBody}(rowid, ${colList}) VALUES (NEW.rowid, ${newColList});
+      INSERT INTO ${safeFtsTableTriggerBody}(${safeFtsTableCol}, rowid, ${colList}) VALUES('delete', OLD.${safeRowidExpr}, ${oldColList});
+      INSERT INTO ${safeFtsTableTriggerBody}(rowid, ${colList}) VALUES (NEW.${safeRowidExpr}, ${newColList});
     END;
   `;
   await adapter.rawQuery(updateTrigger, undefined);

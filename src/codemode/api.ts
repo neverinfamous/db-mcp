@@ -543,7 +543,10 @@ function normalizeParams(
     if (
       args.length >= 2 &&
       typeof args[0] === "string" &&
-      typeof args[1] === "boolean"
+      (typeof args[1] === "boolean" ||
+        (typeof args[1] === "string" &&
+          /^(?:true|false)$/i.test(args[1].trim()) &&
+          (args.length === 2 || /\s/.test(args[0].trim()))))
     ) {
       const result: Record<string, unknown> = {
         text: args[0],
@@ -562,6 +565,31 @@ function normalizeParams(
       return result;
     }
     if (
+      args.length === 2 &&
+      typeof args[0] === "string" &&
+      isRecord(args[1]) &&
+      !("text" in args[1]) &&
+      ("column" in args[1] ||
+        "columnName" in args[1] ||
+        "column_name" in args[1] ||
+        "col" in args[1] ||
+        "field" in args[1])
+    ) {
+      const result: Record<string, unknown> = {
+        table: args[0],
+      };
+      for (const [k, v] of Object.entries(args[1])) {
+        const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>
+          letter.toUpperCase(),
+        );
+        if (camelKey !== "table") {
+          result[camelKey] = v;
+        }
+      }
+      applyConditionPolymorphism(result);
+      return result;
+    }
+    if (
       args.length >= 2 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string"
@@ -570,17 +598,16 @@ function normalizeParams(
         table: args[0],
         column: args[1],
       };
-      const isWhereString = (v: unknown): boolean =>
-        typeof v === "string" &&
-        !/[;]|--|\/\*/.test(v) &&
-        (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
       const sentimentOptionKeys = new Set([
         "returnWords",
         "words",
         "includeWords",
         "matchedWords",
         "limit",
+        "maxResults",
+        "topK",
         "offset",
+        "skip",
         "conditions",
         "condition",
         "filter",
@@ -588,6 +615,7 @@ function normalizeParams(
         "whereClause",
         "table",
         "tableName",
+        "tbl",
         "name",
         "column",
         "columnName",
@@ -597,16 +625,23 @@ function normalizeParams(
       ]);
       for (let i = 2; i < args.length; i++) {
         const arg = args[i];
-        if (typeof arg === "boolean" && result["returnWords"] === undefined) {
+        if (
+          (typeof arg === "boolean" ||
+            (typeof arg === "string" && /^(?:true|false)$/i.test(arg.trim()))) &&
+          result["returnWords"] === undefined
+        ) {
           result["returnWords"] = arg;
-        } else if (typeof arg === "number") {
+        } else if (
+          typeof arg === "number" ||
+          (typeof arg === "string" && /^-?\d+$/.test(arg.trim()))
+        ) {
           if (result["limit"] === undefined) {
             result["limit"] = arg;
           } else if (result["offset"] === undefined) {
             result["offset"] = arg;
           }
         } else if (
-          (Array.isArray(arg) || isWhereString(arg)) &&
+          (Array.isArray(arg) || typeof arg === "string") &&
           result["conditions"] === undefined
         ) {
           result["conditions"] = arg;
@@ -1481,7 +1516,13 @@ function normalizeParams(
     methodName === "fts" ||
     scopedKey === "text.fts"
   ) {
-    const isStandalonePositional = args.length >= 2 && Array.isArray(args[1]);
+    const isStandalonePositional =
+      args.length >= 2 &&
+      (Array.isArray(args[1]) ||
+        (typeof args[1] === "string" &&
+          (args.length === 2 ||
+            args[1].includes(",") ||
+            /^\s*\[\s*["']/.test(args[1]))));
     const dynamicMapping: string[] = isStandalonePositional
       ? ["tableName", "columns"]
       : ["tableName", "sourceTable", "columns"];
@@ -1495,15 +1536,61 @@ function normalizeParams(
     ];
     for (let i = startIdx; i < args.length; i++) {
       const arg = args[i];
-      if (typeof arg === "boolean" && !dynamicMapping.includes("createTriggers")) {
+      const trimmedStr = typeof arg === "string" ? arg.trim().toLowerCase() : "";
+      if (
+        (typeof arg === "boolean" ||
+          trimmedStr === "true" ||
+          trimmedStr === "false") &&
+        !dynamicMapping.includes("createTriggers")
+      ) {
         dynamicMapping.push("createTriggers");
+      } else if (
+        typeof arg === "string" &&
+        (trimmedStr === "full" ||
+          trimmedStr === "column" ||
+          trimmedStr === "none") &&
+        !dynamicMapping.includes("detail")
+      ) {
+        dynamicMapping.push("detail");
+      } else if (
+        typeof arg === "string" &&
+        /^(?:unicode61|ascii|porter|trigram)(?:\s|$)/i.test(trimmedStr) &&
+        !dynamicMapping.includes("tokenizer")
+      ) {
+        dynamicMapping.push("tokenizer");
+      } else if (typeof arg === "string" && /^\d+(?:[\s,]+\d+)*$/.test(trimmedStr)) {
+        if (
+          (trimmedStr === "0" ||
+            (trimmedStr === "1" && dynamicMapping.includes("prefix"))) &&
+          !dynamicMapping.includes("columnsize")
+        ) {
+          dynamicMapping.push("columnsize");
+        } else if (!dynamicMapping.includes("prefix")) {
+          dynamicMapping.push("prefix");
+        } else if (!dynamicMapping.includes("columnsize")) {
+          dynamicMapping.push("columnsize");
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      } else if (typeof arg === "number") {
+        if (
+          (arg === 0 || (arg === 1 && dynamicMapping.includes("prefix"))) &&
+          !dynamicMapping.includes("columnsize")
+        ) {
+          dynamicMapping.push("columnsize");
+        } else if (!dynamicMapping.includes("prefix")) {
+          dynamicMapping.push("prefix");
+        } else if (!dynamicMapping.includes("columnsize")) {
+          dynamicMapping.push("columnsize");
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      } else if (Array.isArray(arg) && !dynamicMapping.includes("prefix")) {
+        dynamicMapping.push("prefix");
       } else if (typeof arg === "string" && !dynamicMapping.includes("tokenizer")) {
         dynamicMapping.push("tokenizer");
-      } else if (
-        (typeof arg === "number" || Array.isArray(arg)) &&
-        !dynamicMapping.includes("prefix")
-      ) {
-        dynamicMapping.push("prefix");
       } else {
         const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
         if (fallback !== undefined) dynamicMapping.push(fallback);

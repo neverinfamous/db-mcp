@@ -109,6 +109,15 @@ export const FtsHeadlineOutputSchema = z
 
 
 
+const pickFtsAlias = (...vals: unknown[]): unknown => {
+  for (const v of vals) {
+    if (v !== undefined && !(typeof v === "string" && v.trim() === "")) {
+      return v;
+    }
+  }
+  return vals.find((v) => v !== undefined);
+};
+
 const resolveFtsCreateAliases = (val: unknown): unknown => {
   if (isRecord(val)) {
     const normalized: Record<string, unknown> = {};
@@ -120,39 +129,75 @@ const resolveFtsCreateAliases = (val: unknown): unknown => {
         normalized[camelKey] = value;
       }
     }
-    const table =
-      normalized["tableName"] ??
-      normalized["ftsTable"] ??
-      normalized["table"] ??
-      normalized["name"];
-    const source =
-      normalized["sourceTable"] ??
-      normalized["contentTable"] ??
-      normalized["source"] ??
-      normalized["content"];
-    const columns =
-      normalized["columns"] ??
-      normalized["cols"] ??
-      normalized["columnNames"] ??
-      (typeof normalized["column"] === "string"
-        ? [normalized["column"]]
-        : Array.isArray(normalized["column"])
-          ? normalized["column"]
-          : undefined);
-    const tokenizer = normalized["tokenizer"] ?? normalized["tokenize"];
+    const table = pickFtsAlias(
+      normalized["tableName"],
+      normalized["ftsTable"],
+      normalized["table"],
+      normalized["name"],
+      normalized["tbl"],
+    );
+    const source = pickFtsAlias(
+      normalized["sourceTable"],
+      normalized["contentTable"],
+      normalized["source"],
+      normalized["content"],
+    );
+    const rawColumns = pickFtsAlias(
+      normalized["columns"],
+      normalized["cols"],
+      normalized["columnNames"],
+      normalized["column"],
+      normalized["col"],
+      normalized["field"],
+    );
+    let columns: unknown = rawColumns;
+    if (typeof rawColumns === "string") {
+      const trimmed = rawColumns.trim();
+      if (trimmed === "") {
+        columns = [];
+      } else if (
+        trimmed.startsWith("[") &&
+        trimmed.endsWith("]") &&
+        (trimmed.includes('"') || trimmed.includes(",") || trimmed === "[]")
+      ) {
+        try {
+          const parsed: unknown = JSON.parse(trimmed);
+          columns = Array.isArray(parsed) ? parsed : [rawColumns];
+        } catch {
+          columns = [rawColumns];
+        }
+      } else if (
+        trimmed.includes(",") &&
+        !trimmed.startsWith('"') &&
+        !trimmed.startsWith("'") &&
+        !trimmed.startsWith("`") &&
+        !trimmed.startsWith("[")
+      ) {
+        columns = trimmed
+          .split(",")
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0);
+      } else {
+        columns = [rawColumns];
+      }
+    }
+    const tokenizer = pickFtsAlias(
+      normalized["tokenizer"],
+      normalized["tokenize"],
+    );
     const createTriggers =
       normalized["createTriggers"] ?? normalized["triggers"];
     const res: Record<string, unknown> = { ...normalized };
-    if (table !== undefined && normalized["tableName"] === undefined) {
+    if (table !== undefined) {
       res["tableName"] = table;
     }
-    if (source !== undefined && normalized["sourceTable"] === undefined) {
+    if (source !== undefined) {
       res["sourceTable"] = source;
     }
-    if (columns !== undefined && normalized["columns"] === undefined) {
+    if (columns !== undefined) {
       res["columns"] = columns;
     }
-    if (tokenizer !== undefined && normalized["tokenizer"] === undefined) {
+    if (tokenizer !== undefined) {
       res["tokenizer"] = tokenizer;
     }
     if (
@@ -184,6 +229,7 @@ export const FtsCreateSchema = z.preprocess(
         ),
       sourceTable: z
         .string()
+        .refine((s) => s.trim().length > 0, "Source table name cannot be empty")
         .optional()
         .describe("Source table to index (optional for standalone FTS tables)"),
       columns: z
@@ -199,6 +245,7 @@ export const FtsCreateSchema = z.preprocess(
         .describe("Columns to include in the index"),
       contentTable: z
         .string()
+        .refine((s) => s.trim().length > 0, "Content table name cannot be empty")
         .optional()
         .describe(
           "Content table for external content FTS (alias for sourceTable)",
@@ -240,7 +287,10 @@ export const FtsCreateSchema = z.preprocess(
     })
     .refine(
       (data) => {
-        const target = data.tableName ?? data.ftsTable;
+        const target =
+          data.tableName && data.tableName.trim().length > 0
+            ? data.tableName
+            : data.ftsTable;
         return typeof target === "string" && target.trim().length > 0;
       },
       {

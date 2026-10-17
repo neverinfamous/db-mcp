@@ -133,7 +133,9 @@ export function createTextSentimentTool(
             original.length > 10000
               ? original.substring(0, 10000).toLowerCase()
               : original.toLowerCase();
-          const words = textStr.split(/[\s,.;:!?()[\]{}"<>/\\|+=*&^%$#@~`]+/);
+          const words = textStr.split(
+            /[\s,.;:!?()[\]{}"<>/\\|+=*&^%$#@~`\-_\u2013\u2014]+/,
+          );
           const matchedPositive: string[] = [];
           const matchedNegative: string[] = [];
 
@@ -194,20 +196,22 @@ export function createTextSentimentTool(
           };
         }
 
-        if (!parsed.table || !parsed.column) {
+        const rawTable = parsed.table?.trim();
+        const rawColumn = parsed.column?.trim();
+        if (!rawTable || !rawColumn) {
           throw new ValidationError(
             "Must provide either 'text' or both 'table' and 'column'",
           );
         }
 
         // Table mode
-        const tableCheck = await validateTableExists(adapter, parsed.table);
-        await validateColumnExists(adapter, parsed.table, parsed.column);
+        const tableCheck = await validateTableExists(adapter, rawTable);
+        await validateColumnExists(adapter, rawTable, rawColumn);
 
-        const table = formatRegexTable(parsed.table, tableCheck);
+        const table = formatRegexTable(rawTable, tableCheck);
         const existingColumns = await getTableColumnSet(adapter, tableCheck);
         const colName = resolveBareColumnName(
-          parsed.column,
+          rawColumn,
           tableCheck.table,
           existingColumns,
         );
@@ -228,7 +232,7 @@ export function createTextSentimentTool(
         ) {
           const { whereSql, whereParams } = await buildRegexWhereClause(
             adapter,
-            parsed.table,
+            rawTable,
             table,
             tableCheck.table,
             parsed,

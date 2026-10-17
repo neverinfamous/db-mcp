@@ -112,9 +112,10 @@ const VALIDATE_PARAM_ALIASES: Record<string, string> = {
   condition: "conditions", filter: "conditions", where: "whereClause",
 };
 const SENTIMENT_PARAM_ALIASES: Record<string, string> = {
-  tableName: "table", name: "table",
+  tableName: "table", name: "table", tbl: "table",
   columnName: "column", col: "column", field: "column",
   words: "returnWords", includeWords: "returnWords", matchedWords: "returnWords",
+  maxResults: "limit", topK: "limit", skip: "offset",
   condition: "conditions", filter: "conditions", where: "whereClause",
 };
 

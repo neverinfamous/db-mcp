@@ -750,11 +750,21 @@ const resolveSentimentAliases = (val: unknown): unknown => {
     for (const [k, v] of Object.entries(val)) {
       res[k.replace(/_([a-z])/g, (_, l: string) => l.toUpperCase())] = v;
     }
-    const table = res["table"] ?? res["tableName"] ?? res["name"] ?? res["tbl"];
-    const column = res["column"] ?? res["columnName"] ?? res["col"] ?? res["field"];
+    const table = pickAliasValue(
+      res["table"],
+      res["tableName"],
+      res["name"],
+      res["tbl"],
+    );
+    const column = pickAliasValue(
+      res["column"],
+      res["columnName"],
+      res["col"],
+      res["field"],
+    );
     const returnWords =
       res["returnWords"] ?? res["words"] ?? res["includeWords"] ?? res["matchedWords"];
-    const limit = res["limit"] ?? res["maxResults"];
+    const limit = res["limit"] ?? res["maxResults"] ?? res["topK"];
     const offset = res["offset"] ?? res["skip"];
 
     if (table !== undefined) res["table"] = table;
@@ -807,9 +817,10 @@ export const TextSentimentSchema = z.preprocess(
     ),
   }).refine(data => {
     const hasText = data.text !== undefined;
-    const hasTableOrColumn = data.table !== undefined || data.column !== undefined;
-    const hasTableAndColumn = Boolean(data.table && data.column);
-    return (hasText && !hasTableOrColumn) || (!hasText && hasTableAndColumn);
+    const hasTable = data.table !== undefined && data.table.trim().length > 0;
+    const hasColumn = data.column !== undefined && data.column.trim().length > 0;
+    const hasAnyTableOrColumnArg = data.table !== undefined || data.column !== undefined;
+    return (hasText && !hasAnyTableOrColumnArg) || (!hasText && hasTable && hasColumn);
   }, {
     message: "Must provide EITHER 'text' OR both 'table' and 'column', but not both",
     path: []

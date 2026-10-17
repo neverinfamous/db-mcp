@@ -422,5 +422,63 @@ describe("Text Sentiment Tool", () => {
       expect(jbRows[0]?.["matchedPositive"]).toContain("great");
       await adapter.executeWriteQuery(`DROP TABLE "dot.sent"`, []);
     });
+
+    it("should split hyphenated, dashed, and underscore-joined words and handle empty canonical + valid alias", async () => {
+      const textRes = (await sentimentTool({
+        text: "great-looking love\u2014hate good\u2013bad very_good",
+        returnWords: true,
+      })) as SentimentResult;
+      expect(textRes.success).toBe(true);
+      expect(textRes.matchedPositive).toEqual(
+        expect.arrayContaining(["great", "love", "good"]),
+      );
+      expect(textRes.matchedNegative).toEqual(
+        expect.arrayContaining(["hate", "bad"]),
+      );
+
+      const aliasRes = (await sentimentTool({
+        table: "",
+        tableName: "  feedback  ",
+        column: "   ",
+        col: "  msg  ",
+        maxResults: 1,
+        skip: 1,
+      })) as Record<string, unknown>;
+      expect(aliasRes["success"]).toBe(true);
+      expect(aliasRes["rowCount"]).toBe(1);
+
+      const { createSqliteApi } = await import(
+        "../../../../../src/codemode/api.js"
+      );
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      } as never);
+      const textApi = api.createSandboxBindings()["text"] as Record<
+        string,
+        (...args: unknown[]) => Promise<Record<string, unknown>>
+      >;
+      const mixedSent = await textApi["sentiment"]?.("feedback", {
+        column: "msg",
+        returnWords: true,
+      });
+      expect(mixedSent?.["success"]).toBe(true);
+      expect(mixedSent?.["rowCount"]).toBe(3);
+
+      const unsafeSent = await textApi["sentiment"]?.(
+        "feedback",
+        "msg",
+        "1=1; DROP TABLE x",
+      );
+      expect(unsafeSent?.["success"]).toBe(false);
+
+      const posFts = await textApi["ftsCreate"]?.(
+        "standalone_fts",
+        "title, body",
+        "porter",
+        "none",
+        0,
+      );
+      expect(posFts?.["success"]).toBe(true);
+    });
   });
 });

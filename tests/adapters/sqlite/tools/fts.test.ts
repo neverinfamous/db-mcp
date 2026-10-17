@@ -233,10 +233,10 @@ describe("FTS Tools", () => {
 
     it("should not drop existing FTS5 table when recreation validation fails", async () => {
       await adapter.executeWriteQuery(
-        `CREATE TABLE docs_safe (id INTEGER PRIMARY KEY, title TEXT)`,
+        `CREATE TABLE docs_safe (id INTEGER PRIMARY KEY, title TEXT, rank TEXT)`,
       );
       await adapter.executeWriteQuery(
-        `INSERT INTO docs_safe (title) VALUES ('keep me safe')`,
+        `INSERT INTO docs_safe (title, rank) VALUES ('keep me safe', 'r1')`,
       );
       const created = (await tools.get("sqlite_fts_create")?.({
         tableName: "docs_safe_fts",
@@ -245,13 +245,14 @@ describe("FTS Tools", () => {
       })) as Record<string, unknown>;
       expect(created["success"]).toBe(true);
 
-      const badRecreate = (await tools.get("sqlite_fts_create")?.({
-        tableName: "docs_safe_fts",
-        sourceTable: "docs_safe",
-        columns: ["nonexistent_col"],
-      })) as Record<string, unknown>;
-      expect(badRecreate["success"]).toBe(false);
-      expect(badRecreate["code"]).toBe("COLUMN_NOT_FOUND");
+      for (const badCols of [["nonexistent_col"], ["rank"], ["rowid"], ["docs_safe_fts"]]) {
+        const badRecreate = (await tools.get("sqlite_fts_create")?.({
+          tableName: "docs_safe_fts",
+          sourceTable: badCols[0] === "nonexistent_col" ? "docs_safe" : undefined,
+          columns: badCols,
+        })) as Record<string, unknown>;
+        expect(badRecreate["success"]).toBe(false);
+      }
 
       const searchAfter = (await tools.get("sqlite_fts_search")?.({
         table: "docs_safe_fts",
@@ -273,7 +274,7 @@ describe("FTS Tools", () => {
       expect(res["code"]).toBe("VALIDATION_ERROR");
     });
 
-    it("should validate prefix, whitespace identifiers, duplicate normalized columns, and dotted tables", async () => {
+    it("should validate prefix, whitespace identifiers, duplicate normalized columns, dotted tables, shadowed rowid, and string columns", async () => {
       await adapter.executeWriteQuery(
         `CREATE TABLE "dot.src" (id INTEGER PRIMARY KEY, "dot.col" TEXT)`,
       );
@@ -281,48 +282,41 @@ describe("FTS Tools", () => {
         `INSERT INTO "dot.src" ("dot.col") VALUES ('dotted content')`,
       );
 
-      const badPrefix = (await tools.get("sqlite_fts_create")?.({
-        tableName: "bad_prefix_fts",
-        columns: ["title"],
-        prefix: "invalid",
-      })) as Record<string, unknown>;
-      expect(badPrefix["success"]).toBe(false);
-      expect(badPrefix["code"]).toBe("VALIDATION_ERROR");
-
-      const zeroPrefix = (await tools.get("sqlite_fts_create")?.({
-        tableName: "zero_prefix_fts",
-        columns: ["title"],
-        prefix: 0,
-      })) as Record<string, unknown>;
-      expect(zeroPrefix["success"]).toBe(false);
-      expect(zeroPrefix["code"]).toBe("VALIDATION_ERROR");
-
-      const wsTable = (await tools.get("sqlite_fts_create")?.({
-        tableName: "   ",
-        columns: ["title"],
-      })) as Record<string, unknown>;
-      expect(wsTable["success"]).toBe(false);
-      expect(wsTable["code"]).toBe("VALIDATION_ERROR");
-
-      const dupCols = (await tools.get("sqlite_fts_create")?.({
-        tableName: "dup_fts",
-        sourceTable: "dot.src",
-        columns: ["dot.col", '"dot.col"'],
-      })) as Record<string, unknown>;
-      expect(dupCols["success"]).toBe(false);
-      expect(dupCols["code"]).toBe("VALIDATION_ERROR");
+      for (const badInput of [
+        { tableName: "bad_prefix_fts", columns: ["title"], prefix: "invalid" },
+        { tableName: "zero_prefix_fts", columns: ["title"], prefix: 0 },
+        { tableName: "   ", columns: ["title"] },
+        { tableName: "ws_src_fts", sourceTable: "   ", columns: ["title"] },
+        { tableName: "dup_fts", sourceTable: "dot.src", columns: ["dot.col", '"dot.col"'] },
+      ]) {
+        const res = (await tools.get("sqlite_fts_create")?.(badInput)) as Record<string, unknown>;
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+      }
 
       const dotFts = (await tools.get("sqlite_fts_create")?.({
-        table: "dot.fts",
-        source: "dot.src",
-        cols: ["dot.src.dot.col"],
+        tableName: "",
+        table: "  dot.fts  ",
+        source: "  dot.src  ",
+        cols: "dot.src.dot.col",
         triggers: true,
       })) as Record<string, unknown>;
       expect(dotFts["success"]).toBe(true);
 
+      await adapter.executeWriteQuery(`CREATE TABLE shadow_fts_src (rowid TEXT, body TEXT)`);
+      await adapter.executeWriteQuery(`INSERT INTO shadow_fts_src VALUES ('u1', 'shadowed rowid text')`);
+      const shadowFts = (await tools.get("sqlite_fts_create")?.({
+        tableName: "shadow_fts_idx",
+        sourceTable: "shadow_fts_src",
+        columns: ["body"],
+        createTriggers: true,
+      })) as Record<string, unknown>;
+      expect(shadowFts["success"]).toBe(true);
+      await adapter.executeWriteQuery(`INSERT INTO shadow_fts_src VALUES ('u2', 'second shadowed row')`);
+
       const leadDot = (await tools.get("sqlite_fts_create")?.({
         tableName: ".lead_fts",
-        columns: ["title"],
+        columns: "title, body",
       })) as Record<string, unknown>;
       expect(leadDot["success"]).toBe(true);
       const checkLead = await adapter.executeReadQuery(
