@@ -565,6 +565,34 @@ describe("Admin Tools", () => {
 
       expect(result.success).toBe(true);
     });
+
+    it("should accept schema parameter and reject nonexistent database", async () => {
+      const mainRes = (await tools.get("sqlite_pragma_optimize")?.({
+        mask: 1,
+        schema: "main",
+      })) as {
+        success: boolean;
+        message: string;
+        queries?: string[];
+      };
+      expect(mainRes.success).toBe(true);
+      expect(mainRes.message).toBe("Optimization analysis complete");
+      expect(Array.isArray(mainRes.queries)).toBe(true);
+
+      const missingRes = (await tools.get("sqlite_pragma_optimize")?.({
+        mask: 1,
+        database: "no_such_db",
+      })) as {
+        success: boolean;
+        code?: string;
+        category?: string;
+        details?: { resourceName?: string };
+      };
+      expect(missingRes.success).toBe(false);
+      expect(missingRes.code).toBe("DATABASE_NOT_FOUND");
+      expect(missingRes.category).toBe("resource");
+      expect(missingRes.details?.resourceName).toBe("no_such_db");
+    });
   });
 
   describe("sqlite_pragma_settings", () => {
@@ -580,6 +608,42 @@ describe("Admin Tools", () => {
       expect(result.success).toBe(true);
       expect(result.pragma).toBe("cache_size");
       expect(result.value).toBeDefined();
+    });
+
+    it("should support schema parameter, parameter aliases, and balanced outer quotes", async () => {
+      const aliasRes = (await tools.get("sqlite_pragma_settings")?.({
+        name: '"journal_mode"',
+        database: '"temp"',
+      })) as {
+        success: boolean;
+        pragma: string;
+        value: string;
+      };
+      expect(aliasRes.success).toBe(true);
+      expect(aliasRes.pragma).toBe("temp.journal_mode");
+      expect(typeof aliasRes.value).toBe("string");
+
+      const fnListRes = (await tools.get("sqlite_pragma_settings")?.({
+        setting: "function_list",
+      })) as {
+        success: boolean;
+        value: { name: string; builtin?: number }[];
+      };
+      expect(fnListRes.success).toBe(true);
+      expect(Array.isArray(fnListRes.value)).toBe(true);
+      const names = fnListRes.value.map((r) => r.name.toLowerCase());
+      expect(new Set(names).size).toBe(names.length);
+
+      const missingDbRes = (await tools.get("sqlite_pragma_settings")?.({
+        pragma: "no_such_db.key",
+      })) as {
+        success: boolean;
+        code?: string;
+        category?: string;
+      };
+      expect(missingDbRes.success).toBe(false);
+      expect(missingDbRes.code).toBe("DATABASE_NOT_FOUND");
+      expect(missingDbRes.category).toBe("resource");
     });
 
     it("should reject invalid PRAGMA names", async () => {

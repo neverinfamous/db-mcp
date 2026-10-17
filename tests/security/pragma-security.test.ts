@@ -306,6 +306,27 @@ describe("Security: PRAGMA Operations", () => {
       })) as { success: boolean; error: string };
       expect(badBusy.success).toBe(false);
 
+      const overflowBusy = (await getTool("sqlite_pragma_settings")({
+        pragma: "busy_timeout",
+        value: 3000000000,
+      })) as { success: boolean; error: string };
+      expect(overflowBusy.success).toBe(false);
+      expect(overflowBusy.error).toMatch(/32-bit signed integer/i);
+
+      const negWalAuto = (await getTool("sqlite_pragma_settings")({
+        pragma: "wal_autocheckpoint",
+        value: -500,
+      })) as { success: boolean; error: string };
+      expect(negWalAuto.success).toBe(false);
+      expect(negWalAuto.error).toMatch(/non-negative integer/i);
+
+      const overflowCache = (await getTool("sqlite_pragma_settings")({
+        pragma: "cache_size",
+        value: 3000000000,
+      })) as { success: boolean; error: string };
+      expect(overflowCache.success).toBe(false);
+      expect(overflowCache.error).toMatch(/32-bit signed integer/i);
+
       const badCache = (await getTool("sqlite_pragma_settings")({
         pragma: "cache_size",
         value: "not_a_number",
@@ -313,13 +334,20 @@ describe("Security: PRAGMA Operations", () => {
       expect(badCache.success).toBe(false);
     });
 
-    it("should support newValue alias, sensitive redaction, and empty array results in pragma_settings", async () => {
+    it("should support newValue alias, outer-quoted values, sensitive redaction, and empty array results in pragma_settings", async () => {
       const aliasRes = (await getTool("sqlite_pragma_settings")({
         pragma: "cache_size",
         newValue: -2000,
       })) as { success: boolean; newValue: number };
       expect(aliasRes.success).toBe(true);
       expect(aliasRes.newValue).toBe(-2000);
+
+      const quotedValRes = (await getTool("sqlite_pragma_settings")({
+        pragma: "synchronous",
+        val: "'NORMAL'",
+      })) as { success: boolean; newValue: number };
+      expect(quotedValRes.success).toBe(true);
+      expect(quotedValRes.newValue).toBe(1);
 
       const fkBoolRes = (await getTool("sqlite_pragma_settings")({
         pragma: "foreign_keys",

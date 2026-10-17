@@ -397,7 +397,8 @@ function wrapReadonlyGuards(
       const hasWriteProp = (obj: object): boolean =>
         ("value" in obj && obj.value !== undefined) ||
         ("newValue" in obj && obj.newValue !== undefined) ||
-        ("new_value" in obj && obj.new_value !== undefined);
+        ("new_value" in obj && obj.new_value !== undefined) ||
+        ("val" in obj && obj.val !== undefined);
       guard = (...args: unknown[]) => {
         let isWrite = false;
         let pragmaStr: string | undefined;
@@ -405,9 +406,17 @@ function wrapReadonlyGuards(
           const arg0 = args[0];
           if (typeof arg0 === "string") {
             pragmaStr = arg0;
-          } else if (typeof arg0 === "object" && arg0 !== null && !Array.isArray(arg0)) {
+          } else if (
+            typeof arg0 === "object" &&
+            arg0 !== null &&
+            !Array.isArray(arg0)
+          ) {
             if ("pragma" in arg0 && typeof arg0.pragma === "string") {
               pragmaStr = arg0.pragma;
+            } else if ("name" in arg0 && typeof arg0.name === "string") {
+              pragmaStr = arg0.name;
+            } else if ("setting" in arg0 && typeof arg0.setting === "string") {
+              pragmaStr = arg0.setting;
             }
             if (hasWriteProp(arg0)) {
               isWrite = true;
@@ -416,7 +425,11 @@ function wrapReadonlyGuards(
         }
         if (!isWrite && args.length > 1) {
           const arg1 = args[1];
-          if (typeof arg1 === "object" && arg1 !== null && !Array.isArray(arg1)) {
+          if (
+            typeof arg1 === "object" &&
+            arg1 !== null &&
+            !Array.isArray(arg1)
+          ) {
             isWrite = hasWriteProp(arg1);
           } else if (arg1 !== undefined) {
             isWrite = true;
@@ -425,7 +438,12 @@ function wrapReadonlyGuards(
         if (!isWrite && pragmaStr !== undefined) {
           const parts = pragmaStr.trim().split(".");
           const baseName = (parts.length === 2 ? parts[1] : parts[0]) ?? "";
-          if (mutatingReadlessPragmas.has(baseName.toLowerCase())) {
+          const cleanBase = baseName
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+            .toLowerCase();
+          if (mutatingReadlessPragmas.has(cleanBase)) {
             isWrite = true;
           }
         }
@@ -437,6 +455,60 @@ function wrapReadonlyGuards(
             category: "permission",
             suggestion:
               "Remove readonly: true or set readonly: false to access write operations.",
+            recoverable: false,
+          });
+        }
+        if (originalMethod !== undefined) {
+          return originalMethod(...args);
+        }
+        return Promise.resolve(createReadonlyGuard(methodName)(...args));
+      };
+    } else if (
+      tool.name === "sqlite_pragma_optimize" &&
+      groupApi !== undefined
+    ) {
+      const originalMethod = groupApi[methodName] as
+        | ((...args: unknown[]) => Promise<unknown>)
+        | undefined;
+      const parseMask = (val: unknown): number | undefined => {
+        if (typeof val === "number" && Number.isInteger(val)) return val;
+        if (typeof val === "string" && /^\d+$/.test(val.trim())) {
+          return Number(val.trim());
+        }
+        return undefined;
+      };
+      guard = (...args: unknown[]) => {
+        let maskVal: number | undefined;
+        if (args.length > 0) {
+          const arg0 = args[0];
+          if (
+            typeof arg0 === "object" &&
+            arg0 !== null &&
+            !Array.isArray(arg0)
+          ) {
+            if ("mask" in arg0) {
+              maskVal = parseMask(arg0.mask);
+            }
+          } else {
+            maskVal = parseMask(arg0);
+            if (maskVal === undefined && args.length > 1) {
+              maskVal = parseMask(args[1]);
+            }
+          }
+        }
+        const isDryRunAnalysis =
+          maskVal !== undefined &&
+          maskVal >= 0 &&
+          maskVal <= 2147483647 &&
+          (maskVal & 0x01) !== 0;
+        if (!isDryRunAnalysis) {
+          return Promise.resolve({
+            success: false,
+            error: `Method '${methodName}' is not available in readonly mode. Set readonly: false to use write operations.`,
+            code: "CODEMODE_READONLY_VIOLATION",
+            category: "permission",
+            suggestion:
+              "Remove readonly: true, set readonly: false, or pass a dry-run analysis mask with bit 0x01 set (e.g., mask: 1).",
             recoverable: false,
           });
         }

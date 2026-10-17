@@ -127,8 +127,29 @@ export function getPragmaValue(
     return rows.map((r) => r[key]);
   }
 
+  if (target === "function_list") {
+    const hasBuiltinFlag = rows.some((r) => r["builtin"] === 1);
+    const filtered = hasBuiltinFlag
+      ? rows.filter((r) => r["builtin"] === 1)
+      : rows;
+    const seen = new Set<string>();
+    const deduped: Record<string, unknown>[] = [];
+    for (const r of filtered) {
+      const fnName =
+        typeof r["name"] === "string" ? r["name"].toLowerCase() : "";
+      if (fnName === "" || !seen.has(fnName)) {
+        if (fnName !== "") seen.add(fnName);
+        deduped.push(r);
+      }
+    }
+    return deduped;
+  }
+
   return rows;
 }
+
+const MAX_INT32 = 2147483647;
+const MIN_INT32 = -2147483648;
 
 /**
  * Validate and format a PRAGMA write value for SQL execution.
@@ -138,7 +159,18 @@ export function validateAndFormatPragmaValue(
   basePragmaName: string,
   value: string | number | boolean,
 ): string | number {
-  const strTrimmed = typeof value === "string" ? value.trim() : "";
+  const rawTrimmed = typeof value === "string" ? value.trim() : "";
+  const isBalancedQuoted =
+    rawTrimmed.length >= 2 &&
+    ((rawTrimmed.startsWith("'") &&
+      rawTrimmed.endsWith("'") &&
+      !rawTrimmed.slice(1, -1).includes("'")) ||
+      (rawTrimmed.startsWith('"') &&
+        rawTrimmed.endsWith('"') &&
+        !rawTrimmed.slice(1, -1).includes('"')));
+  const strTrimmed = isBalancedQuoted
+    ? rawTrimmed.slice(1, -1).trim()
+    : rawTrimmed;
   const strLower = strTrimmed.toLowerCase();
 
   switch (basePragmaName) {
@@ -147,7 +179,10 @@ export function validateAndFormatPragmaValue(
         throw new ValidationError(
           `Invalid value for PRAGMA '${pragmaInput}'. Must be one of: DELETE, TRUNCATE, PERSIST, MEMORY, WAL, OFF`,
           "VALIDATION_ERROR",
-          { suggestion: "Provide a valid journal_mode (e.g., 'WAL' or 'DELETE')" },
+          {
+            suggestion:
+              "Provide a valid journal_mode (e.g., 'WAL' or 'DELETE')",
+          },
         );
       }
       return `'${strTrimmed}'`;
@@ -164,7 +199,10 @@ export function validateAndFormatPragmaValue(
         throw new ValidationError(
           `Invalid value for PRAGMA '${pragmaInput}'. Must be 0-3 or one of: OFF, NORMAL, FULL, EXTRA`,
           "VALIDATION_ERROR",
-          { suggestion: "Provide a valid synchronous mode (e.g., 'NORMAL', 'FULL', or 1)" },
+          {
+            suggestion:
+              "Provide a valid synchronous mode (e.g., 'NORMAL', 'FULL', or 1)",
+          },
         );
       }
       return typeof value === "number" ? value : `'${strTrimmed}'`;
@@ -181,7 +219,10 @@ export function validateAndFormatPragmaValue(
         throw new ValidationError(
           `Invalid value for PRAGMA '${pragmaInput}'. Must be 0-2 or one of: DEFAULT, FILE, MEMORY`,
           "VALIDATION_ERROR",
-          { suggestion: "Provide a valid temp_store mode (e.g., 'DEFAULT', 'FILE', or 'MEMORY')" },
+          {
+            suggestion:
+              "Provide a valid temp_store mode (e.g., 'DEFAULT', 'FILE', or 'MEMORY')",
+          },
         );
       }
       return typeof value === "number" ? value : `'${strTrimmed}'`;
@@ -214,12 +255,14 @@ export function validateAndFormatPragmaValue(
         throw new ValidationError(
           `Invalid value for PRAGMA '${pragmaInput}'. Must be a power of 2 between 512 and 65536`,
           "VALIDATION_ERROR",
-          { suggestion: "Provide a valid page size (512, 1024, 2048, 4096, 8192, 16384, 32768, or 65536)" },
+          {
+            suggestion:
+              "Provide a valid page size (512, 1024, 2048, 4096, 8192, 16384, 32768, or 65536)",
+          },
         );
       }
       return numVal;
     }
-    case "busy_timeout":
     case "mmap_size": {
       const numVal =
         typeof value === "number"
@@ -236,8 +279,33 @@ export function validateAndFormatPragmaValue(
       }
       return numVal;
     }
+    case "busy_timeout":
+    case "wal_autocheckpoint": {
+      const numVal =
+        typeof value === "number"
+          ? value
+          : typeof value === "string" && /^\d+$/.test(strTrimmed)
+            ? Number(strTrimmed)
+            : NaN;
+      if (!Number.isSafeInteger(numVal) || numVal < 0) {
+        throw new ValidationError(
+          `Invalid value for PRAGMA '${pragmaInput}'. Must be a non-negative integer`,
+          "VALIDATION_ERROR",
+          { suggestion: "Provide a non-negative integer value" },
+        );
+      }
+      if (numVal > MAX_INT32) {
+        throw new ValidationError(
+          `Invalid value for PRAGMA '${pragmaInput}'. Exceeds maximum 32-bit signed integer (${MAX_INT32})`,
+          "VALIDATION_ERROR",
+          {
+            suggestion: `Provide an integer between 0 and ${MAX_INT32}`,
+          },
+        );
+      }
+      return numVal;
+    }
     case "cache_size":
-    case "wal_autocheckpoint":
     default: {
       const numVal =
         typeof value === "number"
@@ -250,6 +318,15 @@ export function validateAndFormatPragmaValue(
           `Invalid value for PRAGMA '${pragmaInput}'. Must be an integer`,
           "VALIDATION_ERROR",
           { suggestion: "Provide an integer value" },
+        );
+      }
+      if (numVal < MIN_INT32 || numVal > MAX_INT32) {
+        throw new ValidationError(
+          `Invalid value for PRAGMA '${pragmaInput}'. Must be a 32-bit signed integer (${MIN_INT32} to ${MAX_INT32})`,
+          "VALIDATION_ERROR",
+          {
+            suggestion: `Provide an integer between ${MIN_INT32} and ${MAX_INT32}`,
+          },
         );
       }
       return numVal;
@@ -532,7 +609,12 @@ export function enrichAdminResourceError(
                   : "collation" in params &&
                       typeof params.collation === "string"
                     ? params.collation
-                    : undefined
+                    : "pragma" in params && typeof params.pragma === "string"
+                      ? params.pragma
+                      : "setting" in params &&
+                          typeof params.setting === "string"
+                        ? params.setting
+                        : undefined
       : undefined;
 
   const schemaParam =

@@ -1543,6 +1543,16 @@ function normalizeParams(
     effectiveParamMapping = ["schema", "table"];
   }
   if (
+    (methodName === "pragmaOptimize" ||
+      scopedKey === "admin.pragmaOptimize") &&
+    args.length >= 1 &&
+    typeof args[0] === "string" &&
+    !/^-?\d+$/.test(args[0].trim()) &&
+    !/^0[xbo]/i.test(args[0].trim())
+  ) {
+    effectiveParamMapping = ["schema", "mask"];
+  }
+  if (
     methodName === "integrityCheck" ||
     methodName === "check" ||
     scopedKey === "admin.integrityCheck" ||

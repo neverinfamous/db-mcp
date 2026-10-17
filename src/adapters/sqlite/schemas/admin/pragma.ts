@@ -27,36 +27,6 @@ const PragmaTableInfoColumnSchema = z.object({
   pk: z.number(),
 });
 
-export const PragmaOptimizeSchema = z.object({
-  mask: z.preprocess(
-    coerceNumber,
-    z
-      .number()
-      .int("Mask must be an integer")
-      .min(0, "Mask must be a non-negative integer")
-      .max(2147483647, "Mask exceeds maximum 32-bit signed integer (2147483647)")
-      .optional()
-      .describe("Optional optimization mask (default: 0xfffe)"),
-  ),
-}).strict();
-
-export const PragmaSettingsSchema = z.object({
-  pragma: z
-    .string()
-    .trim()
-    .min(1, "PRAGMA name cannot be empty")
-    .max(100, "PRAGMA name exceeds maximum allowed length of 100 characters")
-    .describe("PRAGMA name (e.g., 'cache_size', 'journal_mode')"),
-  value: z
-    .union([z.string(), z.number(), z.boolean()])
-    .optional()
-    .describe("Value to set (omit to only read)"),
-  newValue: z
-    .union([z.string(), z.number(), z.boolean()])
-    .optional()
-    .describe("Alias for value"),
-}).strict();
-
 const pragmaTableField = z
   .string()
   .trim()
@@ -68,6 +38,83 @@ const pragmaSchemaField = z
   .trim()
   .min(1, "Schema cannot be empty")
   .max(100, "Schema name exceeds maximum allowed length of 100 characters");
+
+const pragmaNameField = z
+  .string()
+  .trim()
+  .min(1, "PRAGMA name cannot be empty")
+  .max(100, "PRAGMA name exceeds maximum allowed length of 100 characters");
+
+const pragmaValueField = z
+  .union([z.string(), z.number(), z.boolean()])
+  .optional();
+
+export const PragmaOptimizeSchema = z.preprocess(
+  (val) =>
+    resolveAliases(val, {
+      database: "schema",
+      db: "schema",
+      alias: "schema",
+    }),
+  z
+    .object({
+      mask: z.preprocess(
+        coerceNumber,
+        z
+          .number()
+          .int("Mask must be an integer")
+          .min(0, "Mask must be a non-negative integer")
+          .max(
+            2147483647,
+            "Mask exceeds maximum 32-bit signed integer (2147483647)",
+          )
+          .optional()
+          .describe("Optional optimization mask (default: 0xfffe)"),
+      ),
+      schema: pragmaSchemaField
+        .optional()
+        .describe(
+          "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
+        ),
+      database: pragmaSchemaField.optional().describe("Alias for schema"),
+      db: pragmaSchemaField.optional().describe("Alias for schema"),
+      alias: pragmaSchemaField.optional().describe("Alias for schema"),
+    })
+    .strict(),
+);
+
+export const PragmaSettingsSchema = z.preprocess(
+  (val) =>
+    resolveAliases(val, {
+      name: "pragma",
+      setting: "pragma",
+      newValue: "value",
+      val: "value",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
+    }),
+  z
+    .object({
+      pragma: pragmaNameField.describe(
+        "PRAGMA name (e.g., 'cache_size', 'journal_mode')",
+      ),
+      name: pragmaNameField.optional().describe("Alias for pragma"),
+      setting: pragmaNameField.optional().describe("Alias for pragma"),
+      value: pragmaValueField.describe("Value to set (omit to only read)"),
+      newValue: pragmaValueField.describe("Alias for value"),
+      val: pragmaValueField.describe("Alias for value"),
+      schema: pragmaSchemaField
+        .optional()
+        .describe(
+          "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
+        ),
+      database: pragmaSchemaField.optional().describe("Alias for schema"),
+      db: pragmaSchemaField.optional().describe("Alias for schema"),
+      alias: pragmaSchemaField.optional().describe("Alias for schema"),
+    })
+    .strict(),
+);
 
 export const PragmaTableInfoSchema = z.preprocess(
   (val) =>
