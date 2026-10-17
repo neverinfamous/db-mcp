@@ -40,17 +40,23 @@ export { validateTableExists };
 
 const ROWID_ALIASES = new Set(["rowid", "_rowid_", "oid"]);
 
-function extractBareColumnName(
+export function extractBareColumnName(
   columnName: string,
   resolvedTable: string,
 ): string {
   const colParsed = parseTableReference(columnName);
-  if (
-    colParsed.schema !== undefined &&
-    colParsed.schema !== "" &&
-    colParsed.schema.toLowerCase() === resolvedTable.toLowerCase()
-  ) {
-    return colParsed.table;
+  if (colParsed.schema !== undefined && colParsed.schema !== "") {
+    if (colParsed.schema.toLowerCase() === resolvedTable.toLowerCase()) {
+      return colParsed.table;
+    }
+    const rawUnquoted = unquoteIdentifier(columnName);
+    const tablePrefix = `${resolvedTable.toLowerCase()}.`;
+    if (
+      rawUnquoted.toLowerCase().startsWith(tablePrefix) &&
+      rawUnquoted.length > tablePrefix.length
+    ) {
+      return unquoteIdentifier(rawUnquoted.slice(tablePrefix.length));
+    }
   }
   return unquoteIdentifier(columnName);
 }
@@ -286,12 +292,11 @@ export async function validateNumericColumn(
     }
   }
 
-  const colParsed = parseTableReference(columnName);
   const unquotedCol = unquoteIdentifier(columnName).toLowerCase();
-  const parsedCol =
-    colParsed.schema?.toLowerCase() === resolved.table.toLowerCase()
-      ? colParsed.table.toLowerCase()
-      : unquotedCol;
+  const parsedCol = extractBareColumnName(
+    columnName,
+    resolved.table,
+  ).toLowerCase();
   const colType =
     columnMap.get(columnName.toLowerCase()) ??
     columnMap.get(unquotedCol) ??

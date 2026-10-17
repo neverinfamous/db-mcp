@@ -4,6 +4,7 @@ import {
   validateTableExists,
   formatStatTable,
   buildStatWhereClause,
+  quoteTableColumn,
 } from "./helpers.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -12,11 +13,6 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import {
-  quoteSingleIdentifier,
-  parseTableReference,
-  unquoteIdentifier,
-} from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -50,6 +46,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
           numBuckets: "buckets",
           bins: "buckets",
           bucketCount: "buckets",
+          binCount: "buckets",
         });
         aliasedParams = resolveAliases(aliasedParams, {
           condition: "conditions",
@@ -62,12 +59,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
         await validateNumericColumn(adapter, input.table, input.column);
 
         const table = formatStatTable(input.table, tableCheck);
-
-        const colParsed = parseTableReference(input.column);
-        const column =
-          colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
-            ? quoteSingleIdentifier(colParsed.table)
-            : quoteSingleIdentifier(unquoteIdentifier(input.column));
+        const column = quoteTableColumn(input.column, tableCheck.table);
 
         const { whereSql: whereClauseSql, whereParams } =
           await buildStatWhereClause(
@@ -106,9 +98,12 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
 
         const minVal = rowNumber(minMaxResult.rows?.[0], "min_val");
         const maxVal = rowNumber(minMaxResult.rows?.[0], "max_val");
-        const range = maxVal - minVal;
+        const rawRange = maxVal - minVal;
+        const bucketSize = Number.isFinite(rawRange)
+          ? rawRange / input.buckets
+          : maxVal / input.buckets - minVal / input.buckets;
 
-        if (!Number.isFinite(range)) {
+        if (!Number.isFinite(bucketSize)) {
           throw new ValidationError(
             `Data range is too large to calculate buckets for column '${input.column}' in table '${input.table}'`,
             "VALIDATION_ERROR",
@@ -121,8 +116,6 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
             },
           );
         }
-
-        const bucketSize = range / input.buckets;
 
         if (bucketSize === 0 || minVal + bucketSize === minVal) {
           // Uniform data: all values are the same — single bucket with actual count
@@ -137,10 +130,21 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
+        const getBucketBoundary = (k: number): number => {
+          if (k <= 0) return minVal;
+          if (k >= input.buckets) return maxVal;
+          const direct = minVal + k * bucketSize;
+          const interpolated = Number.isFinite(direct)
+            ? direct
+            : ((input.buckets - k) / input.buckets) * minVal +
+              (k / input.buckets) * maxVal;
+          return Math.min(maxVal, Math.max(minVal, interpolated));
+        };
+
         const bucketCases = [];
         for (let i = 0; i < input.buckets; i++) {
-          const bucketMin = minVal + i * bucketSize;
-          const bucketMax = minVal + (i + 1) * bucketSize;
+          const bucketMin = getBucketBoundary(i);
+          const bucketMax = getBucketBoundary(i + 1);
           let caseSql: string;
           if (input.buckets === 1) {
             caseSql = `SUM(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN 1 ELSE 0 END) as bucket_${i}`;
@@ -163,8 +167,8 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
 
         const buckets = [];
         for (let i = 0; i < input.buckets; i++) {
-          const bucketMin = minVal + i * bucketSize;
-          const bucketMax = minVal + (i + 1) * bucketSize;
+          const bucketMin = getBucketBoundary(i);
+          const bucketMax = getBucketBoundary(i + 1);
           buckets.push({
             bucket: i,
             min: bucketMin,

@@ -2931,27 +2931,64 @@ function normalizeParams(
         "groupColumn" in v ||
         "group_column" in v ||
         "by" in v);
+    const isStatWord = (v: unknown): boolean =>
+      typeof v === "string" &&
+      /^(?:sum|avg|min|max|count)$/i.test(v.trim());
+    const isOrderByWord = (v: unknown): boolean =>
+      typeof v === "string" && /^(?:value|group)$/i.test(v.trim());
+    const isOrderDirWord = (v: unknown): boolean =>
+      typeof v === "string" && /^(?:asc|desc)$/i.test(v.trim());
+    const isCondArg = (v: unknown): boolean =>
+      Array.isArray(v) ||
+      isWhereString(v) ||
+      (isRecord(v) && !hasGroupOption(v));
 
     if (args.length === 2 && typeof args[1] === "string") {
       effectiveParamMapping = ["table", "groupByColumn"];
-    } else if (
-      args.length === 3 &&
-      typeof args[1] === "string" &&
-      (Array.isArray(args[2]) ||
-        isWhereString(args[2]) ||
-        (isRecord(args[2]) && !hasGroupOption(args[2])))
-    ) {
-      effectiveParamMapping = ["table", "groupByColumn", "conditions"];
-    } else if (
-      args.length >= 4 &&
-      (Array.isArray(args[3]) || isRecord(args[3]) || isWhereString(args[3]))
-    ) {
-      effectiveParamMapping = [
-        "table",
-        "valueColumn",
-        "groupByColumn",
+    } else if (args.length >= 3 && typeof args[1] === "string") {
+      const thirdIsOption =
+        (typeof args[2] === "string" &&
+          args[2].trim().toLowerCase() === "count") ||
+        isOrderByWord(args[2]) ||
+        isOrderDirWord(args[2]) ||
+        typeof args[2] === "number" ||
+        isCondArg(args[2]);
+
+      const mapping: string[] = thirdIsOption
+        ? ["table", "groupByColumn"]
+        : ["table", "valueColumn", "groupByColumn"];
+      const startIdx = thirdIsOption ? 2 : 3;
+      const fallbackOrder = [
+        "stat",
         "conditions",
+        "orderBy",
+        "orderDirection",
+        "limit",
       ];
+
+      for (let i = startIdx; i < args.length; i++) {
+        const arg = args[i];
+        if (isRecord(arg) && hasGroupOption(arg)) {
+          break;
+        }
+        if (typeof arg === "number" && !mapping.includes("limit")) {
+          mapping.push("limit");
+        } else if (isCondArg(arg) && !mapping.includes("conditions")) {
+          mapping.push("conditions");
+        } else if (isStatWord(arg) && !mapping.includes("stat")) {
+          mapping.push("stat");
+        } else if (isOrderByWord(arg) && !mapping.includes("orderBy")) {
+          mapping.push("orderBy");
+        } else if (isOrderDirWord(arg) && !mapping.includes("orderDirection")) {
+          mapping.push("orderDirection");
+        } else {
+          const nextKey = fallbackOrder.find((k) => !mapping.includes(k));
+          if (nextKey !== undefined) {
+            mapping.push(nextKey);
+          }
+        }
+      }
+      effectiveParamMapping = mapping;
     }
   }
 
@@ -2969,7 +3006,7 @@ function normalizeParams(
       args.length >= 3 &&
       (Array.isArray(args[2]) || isRecord(args[2]) || isWhereString(args[2]))
     ) {
-      effectiveParamMapping = ["table", "column", "conditions"];
+      effectiveParamMapping = ["table", "column", "conditions", "buckets"];
     }
   }
 

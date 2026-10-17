@@ -7,6 +7,7 @@ import {
   formatCellValue,
   formatStatTable,
   buildStatWhereClause,
+  quoteTableColumn,
 } from "./helpers.js";
 /**
  * Basic Statistics Tools
@@ -21,7 +22,6 @@ import type {
 } from "../../../../types/index.js";
 import { resolveAliases } from "../../types.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier, parseTableReference, unquoteIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -70,11 +70,7 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
         await validateNumericColumn(adapter, input.table, input.column);
 
         const table = formatStatTable(input.table, tableCheck);
-
-        const colParsed = parseTableReference(input.column);
-        const column = (colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase())
-          ? quoteSingleIdentifier(colParsed.table)
-          : quoteSingleIdentifier(unquoteIdentifier(input.column));
+        const column = quoteTableColumn(input.column, tableCheck.table);
 
         let sql = `SELECT
                   COUNT(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as count,
@@ -198,10 +194,7 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
           input.column !== "*" &&
           input.column !== "1"
         ) {
-          const colParsed = parseTableReference(input.column);
-          const colIdentifier = (colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase())
-            ? quoteSingleIdentifier(colParsed.table)
-            : quoteSingleIdentifier(unquoteIdentifier(input.column));
+          const colIdentifier = quoteTableColumn(input.column, tableCheck.table);
           countExpr = input.distinct
             ? `COUNT(DISTINCT ${colIdentifier})`
             : `COUNT(${colIdentifier})`;
@@ -261,7 +254,10 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
           groupColumn: "groupBy",
           by: "groupBy",
           statistic: "stat",
+          sort: "orderBy",
           direction: "orderDirection",
+          order: "orderDirection",
+          maxGroups: "limit",
         });
         aliasedParams = resolveAliases(aliasedParams, {
           condition: "conditions",
@@ -276,6 +272,17 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const rawStat = input.stat ?? input.statistic ?? "count";
         const statType = rawStat.trim().toLowerCase();
 
+        // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
+        if (
+          !VALID_STAT_TYPES.includes(
+            statType as (typeof VALID_STAT_TYPES)[number],
+          )
+        ) {
+          throw new ValidationError(
+            `Invalid stat '${rawStat}'. Must be one of: ${VALID_STAT_TYPES.join(", ")}`,
+          );
+        }
+
         const valueCol =
           (rawValueCol === undefined || rawValueCol === null) &&
           statType === "count"
@@ -288,17 +295,6 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
           throw new ValidationError("valueColumn (or column) is required");
         if (groupByCol === undefined || groupByCol === null)
           throw new ValidationError("groupByColumn (or groupBy) is required");
-
-        // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
-        if (
-          !VALID_STAT_TYPES.includes(
-            statType as (typeof VALID_STAT_TYPES)[number],
-          )
-        ) {
-          throw new ValidationError(
-            `Invalid stat '${rawStat}'. Must be one of: ${VALID_STAT_TYPES.join(", ")}`,
-          );
-        }
 
         const tableCheck = await validateTableExists(adapter, tableName);
         const colsToValidate = [groupByCol];
@@ -325,19 +321,13 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
         const formatCol = (colStr: string): string => {
           if (colStr === "*" || colStr === "1") return colStr;
-          const parsed = parseTableReference(colStr);
-          if (parsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()) {
-            return quoteSingleIdentifier(parsed.table);
-          }
-          return quoteSingleIdentifier(unquoteIdentifier(colStr));
+          return quoteTableColumn(colStr, tableCheck.table);
         };
 
         const valueColumn = formatCol(valueCol);
         const groupByColumn = formatCol(groupByCol);
 
         const statFunc = statType.toUpperCase();
-        const orderCol =
-          input.orderBy === "value" ? "_mcp_stat_value" : groupByColumn;
 
         let sql = `SELECT ${groupByColumn}, `;
         if (statType === "avg") {
@@ -363,7 +353,11 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const orderDirection = input.orderDirection === "asc" ? "ASC" : "DESC";
-        sql += ` GROUP BY ${groupByColumn} ORDER BY ${orderCol} ${orderDirection} LIMIT ${input.limit}`;
+        const orderClause =
+          input.orderBy === "value"
+            ? `CASE WHEN _mcp_stat_value IS NULL THEN 1 ELSE 0 END, _mcp_stat_value ${orderDirection}`
+            : `${groupByColumn} ${orderDirection}`;
+        sql += ` GROUP BY ${groupByColumn} ORDER BY ${orderClause} LIMIT ${input.limit}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 

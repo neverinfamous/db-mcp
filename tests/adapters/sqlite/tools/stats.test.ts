@@ -175,6 +175,101 @@ describe("Statistics Tools", () => {
 
       expect(result.success).toBe(true);
     });
+
+    it("should resolve table-qualified columns on dotted tables, outer-quoted prefixed columns, and aliases", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.tbl" ("id" INTEGER PRIMARY KEY, "grp" TEXT, "price" REAL, "my.col" REAL)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.tbl" VALUES (1, 'A', 10, 100), (2, 'A', 20, 200), (3, 'B', 30, 300)`,
+      );
+
+      const qualRes = (await tools.get("sqlite_stats_group_by")?.({
+        name: "dot.tbl",
+        col: "dot.tbl.price",
+        by: "dot.tbl.grp",
+        statistic: " SUM ",
+        sort: " VALUE ",
+        order: " ASC ",
+        maxGroups: "2",
+      })) as {
+        success: boolean;
+        rowCount: number;
+        results: { grp: string; _mcp_stat_value: number }[];
+      };
+      expect(qualRes.success).toBe(true);
+      expect(qualRes.rowCount).toBe(2);
+      expect(qualRes.results).toEqual([
+        { grp: "A", _mcp_stat_value: 30 },
+        { grp: "B", _mcp_stat_value: 30 },
+      ]);
+
+      // Reject non-numeric table-qualified column on dotted table
+      const badQualRes = (await tools.get("sqlite_stats_group_by")?.({
+        table: "dot.tbl",
+        valueColumn: "dot.tbl.grp",
+        groupByColumn: "grp",
+        stat: "avg",
+      })) as { success: boolean; code: string };
+      expect(badQualRes.success).toBe(false);
+      expect(badQualRes.code).toBe("VALIDATION_ERROR");
+
+      // Outer-quoted literal column name starting with table prefix
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "pref_tbl" ("pref_tbl.val" REAL, "pref_tbl.grp" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "pref_tbl" VALUES (15, 'X'), (25, 'X')`,
+      );
+      const prefRes = (await tools.get("sqlite_stats_group_by")?.({
+        table: "pref_tbl",
+        valueColumn: '"pref_tbl.val"',
+        groupByColumn: '"pref_tbl.grp"',
+        stat: "avg",
+      })) as {
+        success: boolean;
+        results: Record<string, unknown>[];
+      };
+      expect(prefRes.success).toBe(true);
+      expect(prefRes.results[0]?.["_mcp_stat_value"]).toBe(20);
+    });
+
+    it("should place NULL stat values last when ordering by value ascending and validate stat enum first", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE gb_nulls (grp TEXT, val REAL)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO gb_nulls VALUES ('G_NULL', NULL), ('G_20', 20), ('G_10', 10)",
+      );
+
+      const ascRes = (await tools.get("sqlite_stats_group_by")?.({
+        table: "gb_nulls",
+        valueColumn: "val",
+        groupByColumn: "grp",
+        stat: "avg",
+        orderBy: "value",
+        orderDirection: "asc",
+      })) as {
+        success: boolean;
+        results: { grp: string; _mcp_stat_value: number | null }[];
+      };
+      expect(ascRes.success).toBe(true);
+      expect(ascRes.results).toEqual([
+        { grp: "G_10", _mcp_stat_value: 10 },
+        { grp: "G_20", _mcp_stat_value: 20 },
+        { grp: "G_NULL", _mcp_stat_value: null },
+      ]);
+
+      // Invalid stat without valueColumn should report invalid stat directly
+      const invalidStatRes = (await tools.get("sqlite_stats_group_by")?.({
+        table: "gb_nulls",
+        groupByColumn: "grp",
+        stat: "median",
+      })) as { success: boolean; code: string; error: string };
+      expect(invalidStatRes.success).toBe(false);
+      expect(invalidStatRes.code).toBe("VALIDATION_ERROR");
+      expect(invalidStatRes.error).toContain("Invalid stat 'median'");
+    });
   });
 
   describe("sqlite_stats_histogram", () => {
@@ -235,6 +330,90 @@ describe("Statistics Tools", () => {
       expect(result.buckets.length).toBe(1);
       expect(result.buckets[0].count).toBe(3);
       expect(result.buckets[0].min).toBe(10);
+    });
+
+    it("should handle extreme floats without overflowing bucket boundaries and support dotted table-qualified columns", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.hist" ("grp" TEXT, "val" REAL)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.hist" VALUES
+          ('max_pos', 0),
+          ('max_pos', 1.7976931348623157e308),
+          ('opp_sign', -1e308),
+          ('opp_sign', 1e308),
+          ('subnormal', 5e-324),
+          ('subnormal', 1e-322)`,
+      );
+
+      // 0 to Number.MAX_VALUE with 3 buckets: last bucket max must stay finite and equal Number.MAX_VALUE
+      const maxPosRes = (await tools.get("sqlite_stats_histogram")?.({
+        name: "dot.hist",
+        col: "dot.hist.val",
+        binCount: 3,
+        filter: [{ column: "grp", operator: "=", value: "max_pos" }],
+      })) as {
+        success: boolean;
+        range: { min: number; max: number };
+        bucketSize: number;
+        buckets: { bucket: number; min: number; max: number; count: number }[];
+      };
+      expect(maxPosRes.success).toBe(true);
+      expect(maxPosRes.buckets.length).toBe(3);
+      expect(Number.isFinite(maxPosRes.buckets[2]?.max)).toBe(true);
+      expect(maxPosRes.buckets[2]?.max).toBe(maxPosRes.range.max);
+      expect(
+        maxPosRes.buckets.reduce((acc, b) => acc + b.count, 0),
+      ).toBe(2);
+
+      // -1e308 to 1e308 with 10 buckets: bucketSize = 2e307 is finite and all boundaries are finite
+      const oppSignRes = (await tools.get("sqlite_stats_histogram")?.({
+        table: "dot.hist",
+        column: "val",
+        buckets: 10,
+        conditions: [{ column: "grp", operator: "=", value: "opp_sign" }],
+      })) as {
+        success: boolean;
+        bucketSize: number;
+        buckets: { bucket: number; min: number; max: number; count: number }[];
+      };
+      expect(oppSignRes.success).toBe(true);
+      expect(oppSignRes.bucketSize).toBe(2e307);
+      expect(oppSignRes.buckets.every((b) => Number.isFinite(b.min) && Number.isFinite(b.max))).toBe(true);
+      expect(oppSignRes.buckets[0]?.min).toBe(-1e308);
+      expect(oppSignRes.buckets[9]?.max).toBe(1e308);
+
+      // -1e308 to 1e308 with 1 bucket: bucketSize itself overflows IEEE-754 double -> VALIDATION_ERROR
+      const oppSignOneBucket = (await tools.get("sqlite_stats_histogram")?.({
+        table: "dot.hist",
+        column: "val",
+        buckets: 1,
+        conditions: [{ column: "grp", operator: "=", value: "opp_sign" }],
+      })) as { success: boolean; code: string };
+      expect(oppSignOneBucket.success).toBe(false);
+      expect(oppSignOneBucket.code).toBe("VALIDATION_ERROR");
+
+      // Subnormal values: last bucket max must equal range.max without float rounding overshoot
+      const subRes = (await tools.get("sqlite_stats_histogram")?.({
+        table: "dot.hist",
+        column: "val",
+        buckets: 5,
+        conditions: [{ column: "grp", operator: "=", value: "subnormal" }],
+      })) as {
+        success: boolean;
+        range: { min: number; max: number };
+        buckets: { bucket: number; min: number; max: number; count: number }[];
+      };
+      expect(subRes.success).toBe(true);
+      expect(subRes.buckets[4]?.max).toBe(subRes.range.max);
+
+      // Non-numeric table-qualified column on dotted table should fail validation
+      const badColRes = (await tools.get("sqlite_stats_histogram")?.({
+        table: "dot.hist",
+        column: "dot.hist.grp",
+      })) as { success: boolean; code: string };
+      expect(badColRes.success).toBe(false);
+      expect(badColRes.code).toBe("VALIDATION_ERROR");
     });
   });
 
