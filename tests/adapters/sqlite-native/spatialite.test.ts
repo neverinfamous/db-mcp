@@ -627,6 +627,48 @@ describe("createSpatialIndexTool", () => {
     expect(createRes.success).toBe(true);
     expect(createRes.alreadyExists).toBeUndefined();
     expect(createRes.indexed).toBe(true);
+
+    // 3. Reject when temp table shadows main table during create
+    const tempShadowAdapter = createMockAdapter();
+    tempShadowAdapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("geometry_columns")) {
+        return Promise.resolve({ rows: [{ spatial_index_enabled: 0 }] });
+      }
+      if (sql.includes("sqlite_temp_master")) {
+        return Promise.resolve({ rows: [{ name: "places", type: "table" }] });
+      }
+      if (sql.includes("sqlite_master")) {
+        return Promise.resolve({ rows: [{ name: "places" }] });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+    const tempShadowRes = (await createSpatialIndexTool(tempShadowAdapter).handler(
+      { tableName: "places", geometryColumn: null, action: null },
+      ctx,
+    )) as any;
+    expect(tempShadowRes.success).toBe(false);
+    expect(tempShadowRes.code).toBe("VALIDATION_ERROR");
+
+    // 4. Reject when physical geometry column is missing (orphaned geometry_columns metadata)
+    const orphanColAdapter = createMockAdapter();
+    orphanColAdapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("geometry_columns")) {
+        return Promise.resolve({ rows: [{ spatial_index_enabled: 0 }] });
+      }
+      if (sql.includes("pragma_table_info")) {
+        return Promise.resolve({ rows: [{ name: "id" }, { name: "label" }] });
+      }
+      if (sql.includes("sqlite_master")) {
+        return Promise.resolve({ rows: [{ name: "places" }] });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+    const orphanColRes = (await createSpatialIndexTool(orphanColAdapter).handler(
+      { tableName: "places", geometryColumn: "geom", action: '"check"' },
+      ctx,
+    )) as any;
+    expect(orphanColRes.success).toBe(false);
+    expect(orphanColRes.code).toBe("COLUMN_NOT_FOUND");
   });
 });
 
@@ -1212,6 +1254,39 @@ describe("createGeometryTransformTool", () => {
     expect(geojsonRes.success).toBe(true);
     expect(geojsonRes.operation).toBe("buffer");
     expect(geojsonRes.result).toContain("POLYGON");
+
+    // Simplify operation using simplifyTolerance when distance is omitted, plus FeatureCollection unwrapping
+    adapter.executeReadQuery.mockResolvedValueOnce({
+      rows: [{ result: "LINESTRING(0 0, 3 0)" }],
+    });
+    const simpTolRes = (await tool.handler(
+      {
+        operation: "simplify",
+        geometry1: {
+          type: "FeatureCollection",
+          features: [
+            {
+              type: "Feature",
+              geometry: {
+                type: "LineString",
+                coordinates: [[0, 0], [1, 0.1], [2, -0.1], [3, 0]],
+              },
+              properties: {},
+            },
+          ],
+        },
+        simplifyTolerance: 0.5,
+        geometry2: null,
+        srid: null,
+      },
+      ctx,
+    )) as any;
+    expect(simpTolRes.success).toBe(true);
+    expect(simpTolRes.result).toBe("LINESTRING(0 0, 3 0)");
+    expect(adapter.executeReadQuery).toHaveBeenLastCalledWith(
+      expect.stringContaining("Simplify("),
+      ['{"type":"LineString","coordinates":[[0,0],[1,0.1],[2,-0.1],[3,0]]}', 4326, 0.5],
+    );
   });
 });
 

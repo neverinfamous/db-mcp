@@ -827,7 +827,7 @@ function normalizeParams(
 
   // Array mapping — map positional args to named params
   const result: Record<string, unknown> = {};
-  const objectParams = new Set(["data", "value", "sets", "otherColumns", "mergeData", "metadata", "json", "filterPaths", "parameters", "params", "additionalData", "conditions", "baseline", "target", "indexes"]);
+  const objectParams = new Set(["data", "value", "sets", "otherColumns", "mergeData", "metadata", "json", "filterPaths", "parameters", "params", "additionalData", "conditions", "baseline", "target", "indexes", "geometry1", "geometry2"]);
 
   let effectiveParamMapping = paramMapping;
   if (isListTables) {
@@ -2931,12 +2931,46 @@ function normalizeParams(
     methodName === "transform" ||
     scopedKey === "geo.transform"
   ) {
-    const rawOp =
-      typeof args[0] === "string" ? args[0].toLowerCase().trim() : "";
-    const normOp = rawOp.startsWith("st_") ? rawOp.slice(3) : rawOp;
-    if (["intersection", "union", "difference"].includes(normOp)) {
+    const normalizeTransformOp = (v: unknown): string => {
+      if (typeof v !== "string") return "";
+      const s = v
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+      return s.startsWith("st_") ? s.slice(3) : s;
+    };
+    const knownTransformOps = [
+      "buffer",
+      "intersection",
+      "union",
+      "difference",
+      "centroid",
+      "envelope",
+      "simplify",
+    ];
+    const normOp0 = normalizeTransformOp(args[0]);
+    const normOp1 = normalizeTransformOp(args[1]);
+    if (
+      !knownTransformOps.includes(normOp0) &&
+      knownTransformOps.includes(normOp1)
+    ) {
+      if (["intersection", "union", "difference"].includes(normOp1)) {
+        effectiveParamMapping = ["geometry1", "operation", "geometry2", "srid"];
+      } else if (["centroid", "envelope"].includes(normOp1)) {
+        effectiveParamMapping = ["geometry1", "operation", "srid"];
+      } else {
+        effectiveParamMapping = [
+          "geometry1",
+          "operation",
+          "distance",
+          "srid",
+          "simplifyTolerance",
+        ];
+      }
+    } else if (["intersection", "union", "difference"].includes(normOp0)) {
       effectiveParamMapping = ["operation", "geometry1", "geometry2", "srid"];
-    } else if (["centroid", "envelope"].includes(normOp)) {
+    } else if (["centroid", "envelope"].includes(normOp0)) {
       effectiveParamMapping = ["operation", "geometry1", "srid"];
     }
   }
@@ -6522,6 +6556,20 @@ function normalizeParams(
       // If the expected parameter is not typically an object, treat this as the options object
       if (key === undefined || !objectParams.has(key)) {
         break; // Stop positional mapping, handle as options
+      }
+      if (key === "geometry1" || key === "geometry2") {
+        const isGeoJsonLike =
+          "coordinates" in arg ||
+          "geometries" in arg ||
+          "features" in arg ||
+          ("type" in arg &&
+            typeof arg.type === "string" &&
+            /^(point|linestring|polygon|multipoint|multilinestring|multipolygon|geometrycollection|feature|featurecollection)$/i.test(
+              arg.type.trim(),
+            ));
+        if (!isGeoJsonLike) {
+          break; // It contains tool options rather than a GeoJSON geometry object
+        }
       }
       if (key === "indexes") {
         const isSingleIndexObj =

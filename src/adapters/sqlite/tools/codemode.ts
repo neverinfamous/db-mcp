@@ -575,6 +575,14 @@ function wrapReadonlyGuards(
         if ("type" in obj && obj.type !== undefined) return obj.type;
         return undefined;
       };
+      const normalizeActionStr = (val: unknown): string | undefined => {
+        if (typeof val !== "string") return undefined;
+        return val
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim()
+          .toLowerCase();
+      };
       guard = (...args: unknown[]) => {
         let action: unknown = undefined;
         if (args.length > 0) {
@@ -591,7 +599,9 @@ function wrapReadonlyGuards(
           } else if (
             args.length === 2 &&
             typeof args[1] === "string" &&
-            ["create", "drop", "check"].includes(args[1].toLowerCase().trim())
+            ["create", "drop", "check"].includes(
+              normalizeActionStr(args[1]) ?? "",
+            )
           ) {
             action = args[1];
           } else if (
@@ -601,10 +611,18 @@ function wrapReadonlyGuards(
             !Array.isArray(lastArg)
           ) {
             action = extractActionProp(lastArg);
+            if (action === undefined) {
+              const normArg1 = normalizeActionStr(args[1]);
+              if (
+                normArg1 !== undefined &&
+                ["create", "drop", "check"].includes(normArg1)
+              ) {
+                action = normArg1;
+              }
+            }
           }
         }
-        const isWrite =
-          typeof action !== "string" || action.toLowerCase().trim() !== "check";
+        const isWrite = normalizeActionStr(action) !== "check";
         if (isWrite) {
           return Promise.resolve({
             success: false,

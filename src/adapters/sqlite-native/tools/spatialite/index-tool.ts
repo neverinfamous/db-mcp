@@ -115,7 +115,9 @@ export function createSpatialIndexTool(
           );
         }
 
-        const normalizedAction = input.action.toLowerCase().trim();
+        const normalizedAction = unquoteIdentifier(input.action.trim())
+          .trim()
+          .toLowerCase();
 
         // Handler-level enum validation (schema uses z.string() to avoid silent coercion)
         if (
@@ -174,6 +176,31 @@ export function createSpatialIndexTool(
           );
         }
 
+        // Verify the physical geometry column actually exists on main.<tableName>
+        // (guards against orphaned geometry_columns metadata if the column was dropped)
+        const colInfo = await adapter.executeReadQuery(
+          `SELECT name FROM pragma_table_info(?, 'main')`,
+          [tableName],
+        );
+        if (
+          colInfo.rows !== undefined &&
+          colInfo.rows.length > 0 &&
+          !colInfo.rows.some(
+            (r) =>
+              typeof r["name"] === "string" &&
+              r["name"].toLowerCase() === geometryColumn.toLowerCase(),
+          )
+        ) {
+          throw new ResourceNotFoundError(
+            `Geometry column '${geometryColumn}' does not exist in table '${tableName}' (orphaned spatial metadata in geometry_columns)`,
+            "COLUMN_NOT_FOUND",
+            {
+              resourceType: "column",
+              resourceName: geometryColumn,
+            },
+          );
+        }
+
         const indexExists = (): boolean => {
           const val = geoCol["spatial_index_enabled"];
           return val === 1 || val === "1";
@@ -190,6 +217,19 @@ export function createSpatialIndexTool(
 
         switch (normalizedAction) {
           case "create": {
+            // Guard against temp schema shadowing: SpatiaLite's CreateSpatialIndex issues
+            // unqualified SQL against tableName which SQLite resolves against temp before main.
+            const tempCheck = await adapter.executeReadQuery(
+              `SELECT name, type FROM sqlite_temp_master WHERE type IN ('table', 'view') AND LOWER(name) = LOWER(?)`,
+              [tableName],
+            );
+            if (tempCheck.rows !== undefined && tempCheck.rows.length > 0) {
+              throw new ValidationError(
+                `Cannot create spatial index on table '${tableName}' because a temporary table or view with that name exists in the temp schema and would shadow SpatiaLite DDL operations.`,
+                "VALIDATION_ERROR",
+              );
+            }
+
             if (indexExists()) {
               if (await hasVirtualTable()) {
                 return {

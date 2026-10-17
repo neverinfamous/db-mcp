@@ -32,6 +32,29 @@ function prepareGeometryInput(
         isRecord(parsed["geometry"])
       ) {
         geoJsonStr = JSON.stringify(parsed["geometry"]);
+      } else if (
+        isRecord(parsed) &&
+        parsed["type"] === "FeatureCollection" &&
+        Array.isArray(parsed["features"]) &&
+        parsed["features"].length > 0
+      ) {
+        const geometries: Record<string, unknown>[] = [];
+        for (const feat of parsed["features"]) {
+          if (isRecord(feat) && isRecord(feat["geometry"])) {
+            geometries.push(feat["geometry"]);
+          } else {
+            geometries.length = 0;
+            break;
+          }
+        }
+        if (geometries.length === 1) {
+          geoJsonStr = JSON.stringify(geometries[0]);
+        } else if (geometries.length > 1) {
+          geoJsonStr = JSON.stringify({
+            type: "GeometryCollection",
+            geometries,
+          });
+        }
       }
     } catch {
       // Let SpatiaLite GeomFromGeoJSON reject invalid JSON
@@ -105,12 +128,24 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
           simplify: "simplifyTolerance",
         });
         const sridWasExplicit =
-          isRecord(aliased) && aliased["srid"] !== undefined;
+          isRecord(aliased) &&
+          aliased["srid"] !== undefined &&
+          aliased["srid"] !== null &&
+          aliased["srid"] !== "";
+        const distanceWasExplicit =
+          isRecord(aliased) &&
+          (aliased["distance"] !== undefined &&
+            aliased["distance"] !== null &&
+            aliased["distance"] !== "");
         const input = GeometryTransformSchema.parse(aliased);
 
         ensureSpatialite(adapter);
 
-        const rawOp = input.operation.trim().toLowerCase();
+        const rawOp = input.operation
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim()
+          .toLowerCase();
         const normalizedOp = rawOp.startsWith("st_")
           ? rawOp.slice(3)
           : rawOp;
@@ -150,6 +185,10 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
         // M-1b: Use parameterized queries for WKT geometry strings (CWE-89 remediation)
         let query: string;
         let bufferTolerance = 0;
+        const simplifyDist =
+          !distanceWasExplicit && input.simplifyTolerance !== undefined
+            ? input.simplifyTolerance
+            : input.distance;
 
         switch (normalizedOp) {
           case "buffer": {
@@ -240,15 +279,15 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
           }
 
           case "simplify": {
-            if (input.distance < 0 || input.distance > 1e6) {
+            if (simplifyDist < 0 || simplifyDist > 1e6) {
               throw new ValidationError(
-                `Invalid distance: '${input.distance}'. Simplify tolerance must be between 0 and 1e6.`,
+                `Invalid distance: '${simplifyDist}'. Simplify tolerance must be between 0 and 1e6.`,
                 "VALIDATION_ERROR"
               );
             }
             const simplifyGeom = `Simplify(${g1.sqlExpr}, ?)`;
             query = `SELECT AsText(${simplifyGeom}) as result`;
-            queryParams.push(g1.textParam, g1.sridParam, input.distance);
+            queryParams.push(g1.textParam, g1.sridParam, simplifyDist);
             break;
           }
 
@@ -314,7 +353,7 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
           if (normalizedOp === "simplify") {
             const fallbackRes = await adapter.executeReadQuery(
               `SELECT AsText(SimplifyPreserveTopology(${g1.sqlExpr}, ?)) as result`,
-              [g1.textParam, g1.sridParam, input.distance],
+              [g1.textParam, g1.sridParam, simplifyDist],
             );
             const fallbackWkt = rowStringOrNull(fallbackRes.rows?.[0], "result");
             if (fallbackWkt !== null && fallbackWkt !== undefined) {

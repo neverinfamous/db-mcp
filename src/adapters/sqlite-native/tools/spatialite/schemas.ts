@@ -10,6 +10,7 @@ import { z } from "zod";
  * Coerce string-typed numbers to actual numbers, rejecting hex/binary/octal literals.
  */
 const coerceNumber = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
@@ -252,16 +253,22 @@ export const SpatialAnalysisSchema = z.object({
 
 export const SpatialIndexSchema = z.object({
   tableName: z.string().describe("Name of the spatial table"),
-  geometryColumn: z
-    .string()
-    .optional()
-    .default("geom")
-    .describe("Geometry column name"),
-  action: z
-    .string()
-    .optional()
-    .default("create")
-    .describe("Action to perform: create, drop, check"),
+  geometryColumn: z.preprocess(
+    (val: unknown) => (val === null ? undefined : val),
+    z
+      .string()
+      .optional()
+      .default("geom")
+      .describe("Geometry column name"),
+  ),
+  action: z.preprocess(
+    (val: unknown) => (val === null ? undefined : val),
+    z
+      .string()
+      .optional()
+      .default("create")
+      .describe("Action to perform: create, drop, check"),
+  ),
 });
 
 /**
@@ -307,7 +314,7 @@ export const GeometryTransformSchema = z.preprocess(
         .describe("First geometry (WKT format)"),
     ),
     geometry2: z.preprocess(
-      coerceGeometryData,
+      (val: unknown) => (val === null ? undefined : coerceGeometryData(val)),
       z
         .string()
         .max(50000, "WKT geometry exceeds maximum length of 50,000 characters")

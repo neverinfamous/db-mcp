@@ -2753,6 +2753,67 @@ describe("codemode api", () => {
         },
         expect.any(Object),
       );
+
+      // spatialiteTransform with positional GeoJSON objects and swapped (geometry1, operation)
+      const transformTool: ToolDefinition = {
+        name: "sqlite_spatialite_transform",
+        description: "Spatialite Transform",
+        group: "geo",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const indexTool: ToolDefinition = {
+        name: "sqlite_spatialite_index",
+        description: "Spatialite Index",
+        group: "geo",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const spGeoApi = createSqliteApi([transformTool, indexTool]).geo as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+      const ptObj = { type: "Point", coordinates: [5, 5] };
+      const polyObj = {
+        type: "Polygon",
+        coordinates: [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]],
+      };
+      await spGeoApi["spatialiteTransform"]?.("centroid", ptObj);
+      expect(transformTool.handler).toHaveBeenCalledWith(
+        {
+          operation: "centroid",
+          geometry1: ptObj,
+        },
+        expect.any(Object),
+      );
+
+      await spGeoApi["spatialiteTransform"]?.("intersection", ptObj, polyObj);
+      expect(transformTool.handler).toHaveBeenCalledWith(
+        {
+          operation: "intersection",
+          geometry1: ptObj,
+          geometry2: polyObj,
+        },
+        expect.any(Object),
+      );
+
+      await spGeoApi["spatialiteTransform"]?.("POINT(0 0)", "buffer", 10);
+      expect(transformTool.handler).toHaveBeenCalledWith(
+        {
+          geometry1: "POINT(0 0)",
+          operation: "buffer",
+          distance: 10,
+        },
+        expect.any(Object),
+      );
+
+      await spGeoApi["spatialiteIndex"]?.("places", "check", { column: "geom" });
+      expect(indexTool.handler).toHaveBeenCalledWith(
+        {
+          tableName: "places",
+          action: "check",
+          column: "geom",
+        },
+        expect.any(Object),
+      );
     });
   });
 
