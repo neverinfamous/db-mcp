@@ -11,11 +11,7 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
-import {
-  quoteSingleIdentifier,
-  parseTableReference,
-  unquoteIdentifier,
-} from "../../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../../utils/index.js";
 import {
   formatHandlerError,
   DbMcpError,
@@ -82,42 +78,37 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
         } else if (input.testType === "chi_square" && input.groupColumn) {
           colsToValidate.push(input.groupColumn);
         }
-        await validateColumnsExist(adapter, input.table, colsToValidate);
+        const resolvedCols = await validateColumnsExist(
+          adapter,
+          input.table,
+          colsToValidate,
+        );
 
         const safeTable = formatStatTable(input.table, tableCheck);
+        const resolvedColumn = resolvedCols[0] ?? input.column;
+        const safeColumn = quoteSingleIdentifier(resolvedColumn);
 
-        const colParsed = parseTableReference(input.column);
-        const safeColumn =
-          colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
-            ? quoteSingleIdentifier(colParsed.table)
-            : quoteSingleIdentifier(unquoteIdentifier(input.column));
+        const resolvedCol2 =
+          input.testType === "ttest_two" && input.column2
+            ? (resolvedCols[1] ?? input.column2)
+            : undefined;
+        const safeColumn2 = resolvedCol2
+          ? quoteSingleIdentifier(resolvedCol2)
+          : "";
 
-        const inputCol2 = input.column2;
-        const col2Parsed = inputCol2 ? parseTableReference(inputCol2) : undefined;
-        const safeColumn2 =
-          inputCol2 && col2Parsed
-            ? col2Parsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
-              ? quoteSingleIdentifier(col2Parsed.table)
-              : quoteSingleIdentifier(unquoteIdentifier(inputCol2))
-            : "";
-
-        const inputGroupCol = input.groupColumn;
-        const groupColParsed = inputGroupCol
-          ? parseTableReference(inputGroupCol)
-          : undefined;
-        const safeGroupColumn =
-          inputGroupCol && groupColParsed
-            ? groupColParsed.schema?.toLowerCase() ===
-              tableCheck.table.toLowerCase()
-              ? quoteSingleIdentifier(groupColParsed.table)
-              : quoteSingleIdentifier(unquoteIdentifier(inputGroupCol))
-            : "";
+        const resolvedGroup =
+          input.testType === "chi_square" && input.groupColumn
+            ? (resolvedCols[1] ?? input.groupColumn)
+            : undefined;
+        const safeGroupColumn = resolvedGroup
+          ? quoteSingleIdentifier(resolvedGroup)
+          : "";
 
         // Only validate numeric column for t-tests — chi-square operates on categorical data
         if (input.testType !== "chi_square") {
-          await validateNumericColumn(adapter, input.table, input.column);
-          if (input.testType === "ttest_two" && input.column2) {
-            await validateNumericColumn(adapter, input.table, input.column2);
+          await validateNumericColumn(adapter, input.table, resolvedColumn);
+          if (input.testType === "ttest_two" && resolvedCol2) {
+            await validateNumericColumn(adapter, input.table, resolvedCol2);
           }
         }
 

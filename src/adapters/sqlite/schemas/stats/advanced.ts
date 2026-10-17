@@ -188,29 +188,38 @@ const TEST_TYPE_MAP: Record<string, string> = {
   "ttest_one": "ttest_one",
   "one_sample_t": "ttest_one",
   "one_sample": "ttest_one",
-  "ttest-one": "ttest_one",
+  "one_sample_ttest": "ttest_one",
+  "one_sample_t_test": "ttest_one",
+  "1_sample_ttest": "ttest_one",
+  "t_test_one": "ttest_one",
+  "ttest_1": "ttest_one",
   "ttest1": "ttest_one",
   "t_one": "ttest_one",
   "ttest": "ttest_one",
+  "t_test": "ttest_one",
   "ttest_two": "ttest_two",
   "two_sample_t": "ttest_two",
   "two_sample": "ttest_two",
-  "ttest-two": "ttest_two",
+  "two_sample_ttest": "ttest_two",
+  "two_sample_t_test": "ttest_two",
+  "2_sample_ttest": "ttest_two",
+  "t_test_two": "ttest_two",
+  "ttest_2": "ttest_two",
   "ttest2": "ttest_two",
   "t_two": "ttest_two",
+  "independent_ttest": "ttest_two",
+  "unpaired_ttest": "ttest_two",
   "chi_square": "chi_square",
   "chi_squared": "chi_square",
   "chisquare": "chi_square",
   "chisquared": "chi_square",
-  "chi-square": "chi_square",
-  "chi-squared": "chi_square",
   "chisq": "chi_square",
   "chi2": "chi_square",
 };
 
 const coerceTestType = (val: unknown): unknown => {
   if (typeof val === "string") {
-    const normalized = val.trim().toLowerCase();
+    const normalized = val.trim().toLowerCase().replace(/[\s-]+/g, "_");
     return TEST_TYPE_MAP[normalized] ?? val;
   }
   return val;
@@ -516,8 +525,10 @@ const resolveWindowRowNumberAliases = (raw: unknown): unknown => {
   if (obj["order"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["order"];
   if (obj["sort"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sort"];
   if (obj["sortBy"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sortBy"];
+  if (obj["orderColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["orderColumn"];
   if (obj["column"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["column"];
   if (obj["partition"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["partition"];
+  if (obj["partitionColumn"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["partitionColumn"];
   if (obj["groupBy"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupBy"];
   if (obj["groupByColumn"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupByColumn"];
   if (obj["groupColumn"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupColumn"];
@@ -556,6 +567,16 @@ const resolveWindowRowNumberAliases = (raw: unknown): unknown => {
   }
   if (Array.isArray(obj["orderBy"]) && obj["orderBy"].every((v) => typeof v === "string")) {
     obj["orderBy"] = obj["orderBy"].join(", ");
+  }
+  const dir = obj["direction"] ?? obj["orderDirection"];
+  if (
+    typeof obj["orderBy"] === "string" &&
+    typeof dir === "string" &&
+    /^(asc|desc)$/i.test(dir.trim()) &&
+    !/\b(asc|desc)\b/i.test(obj["orderBy"]) &&
+    !obj["orderBy"].includes(",")
+  ) {
+    obj["orderBy"] = `${obj["orderBy"].trim()} ${dir.trim().toUpperCase()}`;
   }
   if (Array.isArray(obj["partitionBy"]) && obj["partitionBy"].every((v) => typeof v === "string")) {
     obj["partitionBy"] = obj["partitionBy"].join(", ");

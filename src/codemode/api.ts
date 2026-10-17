@@ -3350,7 +3350,11 @@ function normalizeParams(
         [
           "ttest_one",
           "one_sample_ttest",
+          "one_sample_t",
+          "one_sample",
           "ttest_1",
+          "ttest1",
+          "t_one",
           "1_sample_ttest",
           "t_test_one",
           "one_sample_t_test",
@@ -3364,7 +3368,11 @@ function normalizeParams(
         [
           "ttest_two",
           "two_sample_ttest",
+          "two_sample_t",
+          "two_sample",
           "ttest_2",
+          "ttest2",
+          "t_two",
           "2_sample_ttest",
           "t_test_two",
           "two_sample_t_test",
@@ -3374,7 +3382,16 @@ function normalizeParams(
       ) {
         return "ttest_two";
       }
-      if (["chi_square", "chi_squared", "chisq", "chi2"].includes(s)) {
+      if (
+        [
+          "chi_square",
+          "chi_squared",
+          "chisquare",
+          "chisquared",
+          "chisq",
+          "chi2",
+        ].includes(s)
+      ) {
         return "chi_square";
       }
       return undefined;
@@ -3460,12 +3477,34 @@ function normalizeParams(
       v.length > 0 &&
       v.every((item) => typeof item === "string");
 
+    const hasOrderByOption =
+      isRecord(args[2]) &&
+      ("orderBy" in args[2] ||
+        "order_by" in args[2] ||
+        "order" in args[2] ||
+        "sort" in args[2] ||
+        "sortBy" in args[2] ||
+        "sort_by" in args[2] ||
+        "orderColumn" in args[2] ||
+        "order_column" in args[2]) &&
+      !(
+        "partitionBy" in args[2] ||
+        "partition_by" in args[2] ||
+        "partition" in args[2] ||
+        "partitionColumn" in args[2] ||
+        "partition_column" in args[2] ||
+        "groupBy" in args[2] ||
+        "group_by" in args[2] ||
+        "groupColumn" in args[2] ||
+        "group_column" in args[2]
+      );
+
     const isSwappedPartitionOrder =
       args.length >= 3 &&
       typeof args[1] === "string" &&
-      typeof args[2] === "string" &&
-      /\b(asc|desc|nulls)\b/i.test(args[2]) &&
-      !/\b(asc|desc|nulls)\b/i.test(args[1]);
+      !/\b(asc|desc|nulls)\b/i.test(args[1]) &&
+      ((typeof args[2] === "string" && /\b(asc|desc|nulls)\b/i.test(args[2])) ||
+        (args.length === 3 && hasOrderByOption));
 
     const dynamicMapping: string[] = isSwappedPartitionOrder
       ? ["table", "partitionBy", "orderBy"]
