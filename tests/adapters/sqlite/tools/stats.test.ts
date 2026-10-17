@@ -1456,6 +1456,31 @@ describe("Statistics Tools", () => {
       })) as { success: boolean; code: string };
       expect(badCol.success).toBe(false);
       expect(badCol.code).toBe("COLUMN_NOT_FOUND");
+
+      // Literal table-prefixed dotted columns and JSON array selectColumns
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "pref_sample" ("id" INTEGER PRIMARY KEY, "pref_sample.col" REAL, "pref_sample.grp" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'INSERT INTO "pref_sample" VALUES (1, 10, \'A\'), (2, 20, \'A\'), (3, 30, \'B\'), (4, 40, \'B\')',
+      );
+      const prefRes = (await tools.get("sqlite_stats_sample")?.({
+        table: "pref_sample",
+        method: "stratified",
+        strataColumn: "pref_sample.grp",
+        selectColumns: '["id", "pref_sample.col", "pref_sample.grp"]',
+        conditions: [{ column: "pref_sample.col", operator: ">", value: 5 }],
+        sampleSize: 2,
+        seed: 42,
+      })) as {
+        success: boolean;
+        sampleSize: number;
+        rows: Record<string, unknown>[];
+      };
+      expect(prefRes.success).toBe(true);
+      expect(prefRes.sampleSize).toBe(2);
+      expect(prefRes.rows[0]).toHaveProperty("pref_sample.col");
+      expect(prefRes.rows[0]).toHaveProperty("pref_sample.grp");
     });
   });
 

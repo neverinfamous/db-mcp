@@ -3,10 +3,14 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
-import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
+import {
+  buildWhereClause,
+  getWhereClause,
+  type WhereCondition,
+} from "../../../../utils/where-clause.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import { resolveAliases } from "../../../sqlite/types.js";
 import { WindowNtileOutputSchema } from "../../../sqlite/schemas/index.js";
 import { NtileSchema } from "./schemas.js";
@@ -16,14 +20,11 @@ import {
   validateOrderByColumns,
   validatePartitionByColumns,
   resolveSelectColumns,
-  sanitizePartitionBy,
-  sanitizeOrderByExpr,
 } from "./helpers.js";
 import {
   formatCellValue,
   formatStatTable,
 } from "../../../sqlite/tools/stats/helpers.js";
-import { normalizeConvenienceConditions } from "../../../sqlite/tools/core/convenience.js";
 
 /**
  * NTILE (divide into buckets/quantiles)
@@ -51,14 +52,18 @@ export function createNtileTool(adapter: NativeSqliteAdapter): ToolDefinition {
         const queryParams: unknown[] = [];
 
         const tableCheck = await validateWindowTableExists(adapter, input.table);
-        await validateOrderByColumns(adapter, input.table, input.orderBy);
-        if (input.partitionBy) {
-          await validatePartitionByColumns(
-            adapter,
-            input.table,
-            input.partitionBy,
-          );
-        }
+        const orderByExpr = await validateOrderByColumns(
+          adapter,
+          input.table,
+          input.orderBy,
+        );
+        const sanitizedPartition = input.partitionBy
+          ? await validatePartitionByColumns(
+              adapter,
+              input.table,
+              input.partitionBy,
+            )
+          : "";
 
         const { columnList: columns, hint } = await resolveSelectColumns(
           adapter,
@@ -66,13 +71,9 @@ export function createNtileTool(adapter: NativeSqliteAdapter): ToolDefinition {
           input.selectColumns,
           "ntile",
         );
-        const sanitizedPartition = input.partitionBy
-          ? sanitizePartitionBy(input.partitionBy, tableCheck.table)
-          : "";
         const partition = sanitizedPartition
           ? `PARTITION BY ${sanitizedPartition}`
           : "";
-        const orderByExpr = sanitizeOrderByExpr(input.orderBy, tableCheck.table);
         const safeTable = formatStatTable(input.table, {
           schema: tableCheck.schema ?? "",
           table: tableCheck.table,
@@ -85,16 +86,33 @@ export function createNtileTool(adapter: NativeSqliteAdapter): ToolDefinition {
             `;
 
         if (input.conditions || ("whereClause" in input && input.whereClause)) {
+          let normalizedConditions: WhereCondition[] | undefined;
           if (input.conditions && input.conditions.length > 0) {
+            normalizedConditions = [];
             for (const cond of input.conditions) {
-              if (!cond.isExpression) {
-                await validateColumnInTable(adapter, input.table, cond.column);
+              if (cond.isExpression) {
+                normalizedConditions.push(cond);
+              } else {
+                const resolvedCondCol = await validateColumnInTable(
+                  adapter,
+                  input.table,
+                  cond.column,
+                );
+                if (/^(rowid|_rowid_|oid)$/i.test(resolvedCondCol)) {
+                  normalizedConditions.push({
+                    ...cond,
+                    column: resolvedCondCol.toLowerCase(),
+                    isExpression: true,
+                  });
+                } else {
+                  normalizedConditions.push({
+                    ...cond,
+                    column: quoteSingleIdentifier(resolvedCondCol),
+                  });
+                }
               }
             }
           }
-          const normalizedConditions = input.conditions
-            ? normalizeConvenienceConditions(input.conditions, tableCheck.table)
-            : undefined;
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             normalizedConditions,
             getWhereClause(input),

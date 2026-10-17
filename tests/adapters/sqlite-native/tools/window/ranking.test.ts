@@ -506,6 +506,35 @@ describe("Window Function Tools - Ranking", () => {
       )) as { success: boolean; code: string };
       expect(badCond.success).toBe(false);
       expect(badCond.code).toBe("COLUMN_NOT_FOUND");
+
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "pref_ntile" ("id" INTEGER PRIMARY KEY, "pref_ntile.col" REAL, "pref_ntile.grp" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'INSERT INTO "pref_ntile" VALUES (1, 10, \'A\'), (2, 20, \'A\'), (3, 30, \'B\'), (4, 40, \'B\')',
+      );
+      const prefRes = (await getTool().handler(
+        {
+          table: "pref_ntile",
+          buckets: 2,
+          orderBy: '"pref_ntile.col" DESC',
+          partitionBy: '"pref_ntile.grp"',
+          selectColumns: '["id", "pref_ntile.col", "pref_ntile.grp"]',
+          conditions: [
+            { column: "pref_ntile.col", operator: ">", value: 5 },
+            { column: "rowid", operator: ">=", value: 1 },
+          ],
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        rowCount: number;
+        rows: Record<string, unknown>[];
+      };
+      expect(prefRes.success).toBe(true);
+      expect(prefRes.rowCount).toBe(4);
+      expect(prefRes.rows[0]?.["pref_ntile.col"]).toBe(20);
+      expect(prefRes.rows[0]?.["ntile"]).toBe(1);
     });
   });
 });

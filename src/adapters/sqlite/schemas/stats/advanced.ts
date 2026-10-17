@@ -340,6 +340,31 @@ const coerceSamplingMethod = (val: unknown): unknown => {
   return val;
 };
 
+const parseSelectColumnsString = (raw: string): unknown => {
+  const trimmed = raw.trim();
+  if (trimmed === "") return [];
+  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) return parsed;
+    } catch {
+      /* fall through */
+    }
+  }
+  if (
+    trimmed.includes(",") &&
+    !trimmed.startsWith('"') &&
+    !trimmed.startsWith("'") &&
+    !trimmed.startsWith("`")
+  ) {
+    return trimmed
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  return [trimmed];
+};
+
 const resolveSampleAliases = (raw: unknown): unknown => {
   if (typeof raw !== "object" || raw === null) return raw;
   const obj = { ...(raw as Record<string, unknown>) };
@@ -395,10 +420,7 @@ const resolveSampleAliases = (raw: unknown): unknown => {
     }
   }
   if (typeof obj["selectColumns"] === "string") {
-    obj["selectColumns"] = obj["selectColumns"]
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
+    obj["selectColumns"] = parseSelectColumnsString(obj["selectColumns"]);
   }
   return obj;
 };
@@ -582,10 +604,7 @@ const resolveWindowRowNumberAliases = (raw: unknown): unknown => {
     obj["partitionBy"] = obj["partitionBy"].join(", ");
   }
   if (typeof obj["selectColumns"] === "string") {
-    obj["selectColumns"] = obj["selectColumns"]
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
+    obj["selectColumns"] = parseSelectColumnsString(obj["selectColumns"]);
   }
   return obj;
 };
@@ -684,10 +703,7 @@ const resolveWindowLagLeadAliases = (raw: unknown): unknown => {
     obj["partitionBy"] = obj["partitionBy"].join(", ");
   }
   if (typeof obj["selectColumns"] === "string") {
-    obj["selectColumns"] = obj["selectColumns"]
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
+    obj["selectColumns"] = parseSelectColumnsString(obj["selectColumns"]);
   }
   return obj;
 };
@@ -882,10 +898,7 @@ const resolveWindowRunningTotalAliases = (raw: unknown): unknown => {
     obj["partitionBy"] = obj["partitionBy"].join(", ");
   }
   if (typeof obj["selectColumns"] === "string") {
-    obj["selectColumns"] = obj["selectColumns"]
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
+    obj["selectColumns"] = parseSelectColumnsString(obj["selectColumns"]);
   }
   return obj;
 };

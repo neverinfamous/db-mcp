@@ -5,7 +5,6 @@ import {
   validateColumnsExist,
   formatStatTable,
   buildStatWhereClause,
-  quoteTableColumn,
 } from "./helpers.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
@@ -47,6 +46,7 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
         const tableCheck = await validateTableExists(adapter, input.table);
         const table = formatStatTable(input.table, tableCheck);
 
+        let resolvedStrataCol: string | undefined;
         if (input.method === "stratified") {
           if (input.strataColumn === undefined || input.strataColumn === "") {
             throw new ValidationError(
@@ -54,19 +54,37 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
               "VALIDATION_ERROR",
             );
           }
-          await validateColumnExists(adapter, input.table, input.strataColumn);
+          resolvedStrataCol = await validateColumnExists(
+            adapter,
+            input.table,
+            input.strataColumn,
+          );
         }
 
         // Build column list
         let columnList = "*";
         let hint: string | undefined;
         if (input.selectColumns && input.selectColumns.length > 0) {
-          const colsToValidate = input.selectColumns.filter((c) => c !== "*");
+          const colsToValidate = input.selectColumns
+            .map((c) => c.trim())
+            .filter((c) => c !== "*");
+          let resolvedSelectCols: string[] = [];
           if (colsToValidate.length > 0) {
-            await validateColumnsExist(adapter, input.table, colsToValidate);
+            resolvedSelectCols = await validateColumnsExist(
+              adapter,
+              input.table,
+              colsToValidate,
+            );
           }
+          let resolvedIdx = 0;
           columnList = input.selectColumns
-            .map((c) => (c === "*" ? "*" : quoteTableColumn(c, tableCheck.table)))
+            .map((c) => {
+              const trimmed = c.trim();
+              if (trimmed === "*") return "*";
+              return quoteSingleIdentifier(
+                resolvedSelectCols[resolvedIdx++] ?? trimmed,
+              );
+            })
             .join(", ");
         } else {
           // Auto-limit: exclude TEXT/BLOB columns likely to hold long content
@@ -282,9 +300,8 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
             sql = `SELECT * FROM (SELECT ${columnList} FROM ${table}${whereSqlStr}) WHERE (abs(random()) % 1000000) < ${threshold} LIMIT ${MAX_SAMPLE_SIZE}`;
           }
         } else if (method === "stratified") {
-          const strataCol = quoteTableColumn(
-            input.strataColumn ?? "",
-            tableCheck.table,
+          const strataCol = quoteSingleIdentifier(
+            resolvedStrataCol ?? input.strataColumn ?? "",
           );
           const distinctResult = await adapter.executeReadQuery(
             `SELECT COUNT(*) as num_strata FROM (SELECT DISTINCT ${strataCol} FROM ${table}${whereSqlStr})`,
