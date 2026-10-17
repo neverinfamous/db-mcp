@@ -294,6 +294,13 @@ test.describe("Payload Contracts: Admin + Introspection + Migration", () => {
       );
       expectSuccess(setPayload);
       expect(setPayload.message).toContain("debug");
+
+      // 3. Restore original logLevel to prevent debug log flooding
+      await callToolAndParse(client, "sqlite_server_config", {
+        action: "set",
+        setting: "logLevel",
+        value: configObj.logLevel,
+      });
     } finally {
       await client.close();
     }

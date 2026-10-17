@@ -19,6 +19,7 @@ import {
   startServer,
   stopServer,
   createClient,
+  getBaseURL,
   callToolAndParse,
   expectHandlerError,
 } from "./helpers.js";
@@ -26,17 +27,14 @@ import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 
 test.describe.configure({ mode: "serial" });
 
-let BACKUP_PORT_BASE = 3160;
-
-function auditDir(suffix: string): string {
-  return join(tmpdir(), `sqlite-backup-e2e-${suffix}-${Date.now()}`);
-}
+const BACKUP_PORT_BASE = 3160;
+const sharedDir = join(tmpdir(), "sqlite-backup-e2e-shared");
 
 async function waitForSnapshots(
   client: Client,
   minCount: number,
-  maxAttempts = 20,
-  intervalMs = 500,
+  maxAttempts = 100,
+  intervalMs = 50,
 ): Promise<Record<string, unknown>> {
   for (let i = 0; i < maxAttempts; i++) {
     const result = await callToolAndParse(client, "sqlite_audit_list_backups", {});
@@ -51,21 +49,16 @@ async function waitForSnapshots(
 }
 
 test.describe("Audit Log & Backup Integration", () => {
-  test.beforeAll(({}, testInfo) => {
-    const isNative = testInfo.project.name === "native";
-    BACKUP_PORT_BASE = isNative ? 3260 : 3160;
-  });
-
-  test("truncate produces snapshot and list_backups returns it", async () => {
-    const TEMP_TABLE = "e2e_backup_truncate";
-    const port = BACKUP_PORT_BASE;
-    const dir = auditDir("list");
-    await mkdir(dir, { recursive: true });
-    // Note: audit-log uses .db file, but backup snapshots are stored in the dir alongside it
-    const logPath = join(dir, "audit.db");
+  test.beforeAll(async () => {
+    await mkdir(sharedDir, { recursive: true });
+    await rm(join(sharedDir, "backups"), { recursive: true, force: true }).catch(
+      () => {},
+    );
+    await mkdir(join(sharedDir, "backups"), { recursive: true });
+    const logPath = join(sharedDir, "audit.db");
 
     await startServer(
-      port,
+      BACKUP_PORT_BASE,
       [
         "--audit-log",
         logPath,
@@ -73,13 +66,19 @@ test.describe("Audit Log & Backup Integration", () => {
         "--tool-filter",
         "core,schema,admin",
       ],
-      "backup-list",
+      "backup-shared",
     );
+  });
 
-    let client: Client | undefined;
+  test.afterAll(async () => {
+    await stopServer(BACKUP_PORT_BASE);
+    await rm(sharedDir, { recursive: true, force: true }).catch(() => {});
+  });
+
+  test("truncate produces snapshot and list_backups returns it", async () => {
+    const TEMP_TABLE = "e2e_backup_truncate";
+    const client = await createClient(`http://127.0.0.1:${BACKUP_PORT_BASE}`);
     try {
-      client = await createClient(`http://127.0.0.1:${port}`);
-
       await callToolAndParse(client, "sqlite_create_table", {
         table: TEMP_TABLE,
         columns: [
@@ -110,46 +109,15 @@ test.describe("Audit Log & Backup Integration", () => {
       expect(typeof snap.target).toBe("string");
       expect(typeof snap.timestamp).toBe("string");
       expect(typeof snap.filename).toBe("string");
-
     } finally {
-      try {
-        if (client) {
-          await callToolAndParse(client, "sqlite_drop_table", {
-            table: TEMP_TABLE,
-          });
-        }
-      } catch {
-        // ignore
-      }
-      if (client) await client.close();
-      stopServer(port);
-      await rm(dir, { recursive: true, force: true }).catch(() => {});
+      await client.close();
     }
   });
 
   test("diff_backup returns snapshot and current DDL for comparison", async () => {
     const TEMP_TABLE = "e2e_backup_diff";
-    const port = BACKUP_PORT_BASE + 1;
-    const dir = auditDir("diff");
-    await mkdir(dir, { recursive: true });
-    const logPath = join(dir, "audit.db");
-
-    await startServer(
-      port,
-      [
-        "--audit-log",
-        logPath,
-        "--audit-backup",
-        "--tool-filter",
-        "core,schema,admin",
-      ],
-      "backup-diff",
-    );
-
-    let client: Client | undefined;
+    const client = await createClient(`http://127.0.0.1:${BACKUP_PORT_BASE}`);
     try {
-      client = await createClient(`http://127.0.0.1:${port}`);
-
       await callToolAndParse(client, "sqlite_create_table", {
         table: TEMP_TABLE,
         columns: [
@@ -160,13 +128,13 @@ test.describe("Audit Log & Backup Integration", () => {
 
       await callToolAndParse(client, "sqlite_drop_table", { table: TEMP_TABLE });
 
-      const listResult = await waitForSnapshots(client, 1);
+      const listResult = await waitForSnapshots(client, 2);
       const snapshots = (
         listResult.snapshots as Array<Record<string, unknown>>
-      ).filter((s) => s.tool === "sqlite_drop_table");
+      ).filter((s) => s.tool === "sqlite_drop_table" && s.target === TEMP_TABLE);
       expect(snapshots.length).toBeGreaterThanOrEqual(1);
 
-      const filename = snapshots[snapshots.length - 1]!.filename as string;
+      const filename = snapshots[0]!.filename as string;
 
       const diffResult = await callToolAndParse(
         client,
@@ -188,44 +156,14 @@ test.describe("Audit Log & Backup Integration", () => {
       const tempTableDiffs = diffs.filter(d => d.object === TEMP_TABLE);
       expect(tempTableDiffs.length).toBeGreaterThan(0);
     } finally {
-      try {
-        if (client) {
-          await callToolAndParse(client, "sqlite_drop_table", {
-            table: TEMP_TABLE,
-          });
-        }
-      } catch {
-        // ignore
-      }
-      if (client) await client.close();
-      stopServer(port);
-      await rm(dir, { recursive: true, force: true }).catch(() => {});
+      await client.close();
     }
   });
 
   test("restore_backup dryRun previews DDL without executing", async () => {
     const TEMP_TABLE = "e2e_backup_restore";
-    const port = BACKUP_PORT_BASE + 2;
-    const dir = auditDir("restore");
-    await mkdir(dir, { recursive: true });
-    const logPath = join(dir, "audit.db");
-
-    await startServer(
-      port,
-      [
-        "--audit-log",
-        logPath,
-        "--audit-backup",
-        "--tool-filter",
-        "core,schema,admin",
-      ],
-      "backup-restore",
-    );
-
-    let client: Client | undefined;
+    const client = await createClient(`http://127.0.0.1:${BACKUP_PORT_BASE}`);
     try {
-      client = await createClient(`http://127.0.0.1:${port}`);
-
       await callToolAndParse(client, "sqlite_create_table", {
         table: TEMP_TABLE,
         columns: [
@@ -236,11 +174,11 @@ test.describe("Audit Log & Backup Integration", () => {
 
       await callToolAndParse(client, "sqlite_drop_table", { table: TEMP_TABLE });
 
-      const listResult = await waitForSnapshots(client, 1);
+      const listResult = await waitForSnapshots(client, 3);
       const snapshots = (
         listResult.snapshots as Array<Record<string, unknown>>
-      ).filter((s) => s.tool === "sqlite_drop_table");
-      const filename = snapshots[snapshots.length - 1]!.filename as string;
+      ).filter((s) => s.tool === "sqlite_drop_table" && s.target === TEMP_TABLE);
+      const filename = snapshots[0]!.filename as string;
 
       const restoreResult = await callToolAndParse(
         client,
@@ -258,25 +196,13 @@ test.describe("Audit Log & Backup Integration", () => {
       });
       expect(descResult.success).toBe(false);
     } finally {
-      if (client) await client.close();
-      stopServer(port);
-      await rm(dir, { recursive: true, force: true }).catch(() => {});
+      await client.close();
     }
   });
 
-  test("tools return structured error when backup is not enabled", async () => {
-    const port = BACKUP_PORT_BASE + 3;
-
-    await startServer(
-      port,
-      ["--tool-filter", "core,schema,admin"],
-      "backup-disabled",
-    );
-
-    let client: Client | undefined;
+  test("tools return structured error when backup is not enabled", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
     try {
-      client = await createClient(`http://127.0.0.1:${port}`);
-
       const listRes = await client.callTool({ name: "sqlite_audit_list_backups", arguments: {} });
       expect(listRes.isError).toBe(true);
       expect((listRes.content[0] as any).text).toContain("not found");
@@ -287,10 +213,7 @@ test.describe("Audit Log & Backup Integration", () => {
       const restoreRes = await client.callTool({ name: "sqlite_audit_restore_backup", arguments: { filename: "fake.snapshot.json.gz" } });
       expect(restoreRes.isError).toBe(true);
     } finally {
-      if (client) await client.close();
-      stopServer(port);
+      await client.close();
     }
   });
-
-
 });

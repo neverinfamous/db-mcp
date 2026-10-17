@@ -21,22 +21,30 @@ import {
   createClient,
   callToolRaw,
 } from "./helpers.js";
-import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import Database from "better-sqlite3";
 
 test.describe.configure({ mode: "serial" });
 
-let AUDIT_PORT_BASE = 3150;
+const AUDIT_PORT_BASE = 3150;
 const AUDIT_FILTER = "core,transactions,schema";
+const writeLogPath = join(tmpdir(), "sqlite-audit-e2e-write.db");
+const redactLogPath = join(tmpdir(), "sqlite-audit-e2e-redact.db");
+const readsLogPath = join(tmpdir(), "sqlite-audit-e2e-reads.db");
 
-function auditLogPath(suffix: string): string {
-  return join(tmpdir(), `sqlite-audit-e2e-${suffix}-${Date.now()}.db`);
+function clearAuditDb(path: string): void {
+  try {
+    const db = new Database(path);
+    db.exec("DELETE FROM audit_logs");
+    db.close();
+  } catch {
+    // DB or table may not exist yet
+  }
 }
 
 async function readAuditLogWithRetry(
   path: string,
-  maxAttempts = 15,
-  intervalMs = 500,
+  maxAttempts = 100,
+  intervalMs = 50,
 ): Promise<Array<Record<string, unknown>>> {
   for (let i = 0; i < maxAttempts; i++) {
     try {
@@ -60,29 +68,49 @@ async function readAuditLogWithRetry(
 }
 
 test.describe("Audit Log", () => {
-  test.beforeAll(({}, testInfo) => {
-    const isNative = testInfo.project.name === "native";
-    AUDIT_PORT_BASE = isNative ? 3250 : 3150;
+  test.beforeAll(async () => {
+    await Promise.all([
+      startServer(
+        AUDIT_PORT_BASE,
+        ["--audit-log", writeLogPath, "--tool-filter", AUDIT_FILTER],
+        "audit-write",
+      ),
+      startServer(
+        AUDIT_PORT_BASE + 1,
+        ["--audit-log", redactLogPath, "--audit-redact", "--tool-filter", AUDIT_FILTER],
+        "audit-redact",
+      ),
+      startServer(
+        AUDIT_PORT_BASE + 2,
+        ["--audit-log", readsLogPath, "--audit-reads", "--tool-filter", AUDIT_FILTER],
+        "audit-reads",
+      ),
+    ]);
+    clearAuditDb(writeLogPath);
+    clearAuditDb(redactLogPath);
+    clearAuditDb(readsLogPath);
+  });
+
+  test.afterAll(async () => {
+    await Promise.all([
+      stopServer(AUDIT_PORT_BASE),
+      stopServer(AUDIT_PORT_BASE + 1),
+      stopServer(AUDIT_PORT_BASE + 2),
+    ]);
+    await Promise.all([
+      rm(writeLogPath, { force: true }).catch(() => {}),
+      rm(redactLogPath, { force: true }).catch(() => {}),
+      rm(readsLogPath, { force: true }).catch(() => {}),
+    ]);
   });
 
   test("write-scoped tool calls produce audit entries", async () => {
-    const port = AUDIT_PORT_BASE;
-    const logPath = auditLogPath("write");
-
-    await startServer(
-      port,
-      ["--audit-log", logPath, "--tool-filter", AUDIT_FILTER],
-      "audit-write",
-    );
-
-    let client: Client | undefined;
+    const client = await createClient(`http://127.0.0.1:${AUDIT_PORT_BASE}`);
     try {
-      client = await createClient(`http://127.0.0.1:${port}`);
-
       // Execute write query (write scope) — should be logged
       await callToolRaw(client, "sqlite_write_query", { query: "INSERT INTO test_audit (id) VALUES (1)" });
 
-      const entries = await readAuditLogWithRetry(logPath);
+      const entries = await readAuditLogWithRetry(writeLogPath);
       expect(entries.length).toBeGreaterThanOrEqual(1);
 
       const entry = entries[entries.length - 1]!;
@@ -92,38 +120,24 @@ test.describe("Audit Log", () => {
       expect(typeof entry.timestamp).toBe("string");
       expect(typeof entry.durationMs).toBe("number");
       expect(entry.args).toBeUndefined();
-
-
     } finally {
-      if (client) await client.close();
-      stopServer(port);
-      await rm(logPath, { force: true }).catch(() => {});
+      await client.close();
     }
   });
 
   test("read-scoped tool calls are NOT logged", async () => {
-    const port = AUDIT_PORT_BASE + 1;
-    const logPath = auditLogPath("readonly");
-
-    await startServer(
-      port,
-      ["--audit-log", logPath, "--tool-filter", AUDIT_FILTER],
-      "audit-readonly",
-    );
-
-    let client: Client | undefined;
+    // Runs on AUDIT_PORT_BASE + 1 before any write query is sent to it
+    const client = await createClient(`http://127.0.0.1:${AUDIT_PORT_BASE + 1}`);
     try {
-      client = await createClient(`http://127.0.0.1:${port}`);
-
       // Execute only read-scope tools
       await callToolRaw(client, "sqlite_read_query", { query: "SELECT 1 AS n" });
       await callToolRaw(client, "sqlite_list_tables", {});
 
-      await delay(2000);
+      await delay(250);
 
       let entries = [];
       try {
-        const db = new Database(logPath, { readonly: true });
+        const db = new Database(redactLogPath, { readonly: true });
         entries = db.prepare("SELECT * FROM audit_logs").all();
         db.close();
       } catch {
@@ -131,28 +145,15 @@ test.describe("Audit Log", () => {
       }
       expect(entries.length).toBe(0);
     } finally {
-      if (client) await client.close();
-      stopServer(port);
-      await rm(logPath, { force: true }).catch(() => {});
+      await client.close();
     }
   });
 
   test("sqlite://audit resource returns recent entries", async () => {
-    const port = AUDIT_PORT_BASE + 2;
-    const logPath = auditLogPath("resource");
-
-    await startServer(
-      port,
-      ["--audit-log", logPath, "--tool-filter", AUDIT_FILTER],
-      "audit-resource",
-    );
-
-    let client: Client | undefined;
+    const client = await createClient(`http://127.0.0.1:${AUDIT_PORT_BASE}`);
     try {
-      client = await createClient(`http://127.0.0.1:${port}`);
-
       await callToolRaw(client, "sqlite_write_query", { query: "INSERT INTO test_audit (id) VALUES (1)" });
-      await readAuditLogWithRetry(logPath);
+      await readAuditLogWithRetry(writeLogPath);
 
       // Read the audit resource
       const resource = await client.readResource({ uri: "sqlite://audit" });
@@ -167,64 +168,34 @@ test.describe("Audit Log", () => {
       expect(body.entries.length).toBeGreaterThanOrEqual(1);
       expect(body.stats.totalEntries).toBeGreaterThanOrEqual(1);
       expect(body.entries[body.entries.length - 1]!.tool).toBe("sqlite_write_query");
-
-
     } finally {
-      if (client) await client.close();
-      stopServer(port);
-      await rm(logPath, { force: true }).catch(() => {});
+      await client.close();
     }
   });
 
   test("--audit-redact omits tool arguments from entries", async () => {
-    const port = AUDIT_PORT_BASE + 3;
-    const logPath = auditLogPath("redact");
-
-    await startServer(
-      port,
-      ["--audit-log", logPath, "--audit-redact", "--tool-filter", AUDIT_FILTER],
-      "audit-redact",
-    );
-
-    let client: Client | undefined;
+    const client = await createClient(`http://127.0.0.1:${AUDIT_PORT_BASE + 1}`);
     try {
-      client = await createClient(`http://127.0.0.1:${port}`);
-
       await callToolRaw(client, "sqlite_write_query", { query: "INSERT INTO test_audit (id) VALUES (1)" });
 
-      const entries = await readAuditLogWithRetry(logPath);
+      const entries = await readAuditLogWithRetry(redactLogPath);
       expect(entries.length).toBeGreaterThanOrEqual(1);
 
       const entry = entries[entries.length - 1]!;
       expect(entry.tool).toBe("sqlite_write_query");
       expect(entry.success).toBe(1);
       expect(entry.args).toBeUndefined();
-
-
     } finally {
-      if (client) await client.close();
-      stopServer(port);
-      await rm(logPath, { force: true }).catch(() => {});
+      await client.close();
     }
   });
 
   test("--audit-reads logs read-scoped tools with compact entries", async () => {
-    const port = AUDIT_PORT_BASE + 4;
-    const logPath = auditLogPath("reads");
-
-    await startServer(
-      port,
-      ["--audit-log", logPath, "--audit-reads", "--tool-filter", AUDIT_FILTER],
-      "audit-reads",
-    );
-
-    let client: Client | undefined;
+    const client = await createClient(`http://127.0.0.1:${AUDIT_PORT_BASE + 2}`);
     try {
-      client = await createClient(`http://127.0.0.1:${port}`);
-
       await callToolRaw(client, "sqlite_read_query", { query: "SELECT 1 AS n" });
 
-      const entries = await readAuditLogWithRetry(logPath);
+      const entries = await readAuditLogWithRetry(readsLogPath);
       expect(entries.length).toBeGreaterThanOrEqual(1);
 
       const readEntry = entries.find((e) => e.tool === "sqlite_read_query");
@@ -233,43 +204,17 @@ test.describe("Audit Log", () => {
       expect(readEntry!.success).toBe(1);
       expect(readEntry!.args).toBeUndefined();
     } finally {
-      if (client) await client.close();
-      stopServer(port);
-      await rm(logPath, { force: true }).catch(() => {});
+      await client.close();
     }
   });
 
   test("audit entries include tokenEstimate > 0", async () => {
-    const port = AUDIT_PORT_BASE + 5;
-    const logPath = auditLogPath("tokens");
+    const entries = await readAuditLogWithRetry(writeLogPath);
+    expect(entries.length).toBeGreaterThanOrEqual(1);
 
-    await startServer(
-      port,
-      ["--audit-log", logPath, "--tool-filter", AUDIT_FILTER],
-      "audit-tokens",
-    );
-
-    let client: Client | undefined;
-    try {
-      client = await createClient(`http://127.0.0.1:${port}`);
-
-      await callToolRaw(client, "sqlite_write_query", { query: "INSERT INTO test_audit (id) VALUES (1)" });
-
-      const entries = await readAuditLogWithRetry(logPath);
-      expect(entries.length).toBeGreaterThanOrEqual(1);
-
-      const entry = entries[entries.length - 1]!;
-      expect(entry.tool).toBe("sqlite_write_query");
-      expect(typeof entry.tokenEstimate).toBe("number");
-      expect(entry.tokenEstimate as number).toBeGreaterThan(0);
-
-
-    } finally {
-      if (client) await client.close();
-      stopServer(port);
-      await rm(logPath, { force: true }).catch(() => {});
-    }
+    const entry = entries[entries.length - 1]!;
+    expect(entry.tool).toBe("sqlite_write_query");
+    expect(typeof entry.tokenEstimate).toBe("number");
+    expect(entry.tokenEstimate as number).toBeGreaterThan(0);
   });
-
-
 });

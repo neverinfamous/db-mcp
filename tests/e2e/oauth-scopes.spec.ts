@@ -13,41 +13,27 @@
  */
 
 import { test, expect } from "@playwright/test";
-import { type ChildProcess, spawn } from "node:child_process";
 import { createServer, type Server } from "node:http";
-import { setTimeout as delay } from "node:timers/promises";
 import { Buffer } from "node:buffer";
 import * as jose from "jose";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import fs from "node:fs/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { startServer, stopServer } from "./helpers.js";
 
-let MCP_PORT = 3157;
+const MCP_PORT = 3157;
 let JWKS_PORT = 0;
 const ISSUER = "https://auth.example.com/sqlite-scope-test";
 const AUDIENCE = "db-mcp-server";
 
+let jwksServer: Server | undefined;
+let readToken: string;
+let writeToken: string;
+let adminToken: string;
+let expiredToken: string;
+
 test.describe.configure({ mode: "serial" });
 
 test.describe.serial("OAuth 2.1 Scope Enforcement E2E", () => {
-  let serverProcess: ChildProcess;
-  let jwksServer: Server;
-
-  test.beforeAll(async ({}, testInfo) => {
-    const isNative = testInfo.project.name === "native";
-    MCP_PORT = isNative ? 3177 : 3157;
-  });
-
-  // JWTs
-  let readToken: string;
-  let writeToken: string;
-  let adminToken: string;
-  let expiredToken: string;
-  let invalidSignatureToken: string;
-  let invalidScopeToken: string;
-
   test.beforeAll(async () => {
     // 1. Generate RS256 keypair
     const keypair = await jose.generateKeyPair("RS256");
@@ -77,7 +63,7 @@ test.describe.serial("OAuth 2.1 Scope Enforcement E2E", () => {
         }
       });
       jwksServer.listen(0, "127.0.0.1", () => {
-        JWKS_PORT = (jwksServer.address() as any).port;
+        JWKS_PORT = (jwksServer!.address() as any).port;
         resolve();
       });
     });
@@ -95,7 +81,6 @@ test.describe.serial("OAuth 2.1 Scope Enforcement E2E", () => {
     readToken = await makeToken("read");
     writeToken = await makeToken("read write");
     adminToken = await makeToken("read write admin");
-    invalidScopeToken = await makeToken("other:scope");
 
     // Token that expired 1 hour ago
     expiredToken = await new jose.SignJWT({ scope: "read" })
@@ -106,87 +91,25 @@ test.describe.serial("OAuth 2.1 Scope Enforcement E2E", () => {
       .setExpirationTime(Math.floor(Date.now() / 1000) - 3600)
       .sign(keypair.privateKey);
 
-    // Token with invalid signature
-    const badKeypair = await jose.generateKeyPair("RS256");
-    invalidSignatureToken = await new jose.SignJWT({ scope: "read" })
-      .setProtectedHeader({ alg: "RS256", kid: "scope-test-kid-1" })
-      .setIssuedAt()
-      .setIssuer(ISSUER)
-      .setAudience(AUDIENCE)
-      .setExpirationTime("1h")
-      .sign(badKeypair.privateKey);
-
-    // 4. Start db-mcp with OAuth enabled
-    const dbPath = path.join(tmpdir(), `oauth-test-${Date.now()}.db`);
-    await fs.writeFile(dbPath, ""); // Create empty db
-
-    // Use absolute path to cli.js to avoid dist vs build/src issues
-    const cliPath = path.join(process.cwd(), "dist", "cli.js");
-
-    serverProcess = spawn(
-      "node",
-      [
-        cliPath,
-        "--sqlite",
-        dbPath,
-        "--transport",
-        "http",
-        "--port",
-        String(MCP_PORT),
-        "--log-level",
-        "debug",
-        "--tool-filter",
-        "+all",
-        "--oauth-enabled",
-        "--oauth-issuer",
-        ISSUER,
-        "--oauth-audience",
-        AUDIENCE,
-        "--oauth-jwks-uri",
-        `http://127.0.0.1:${JWKS_PORT}/jwks`,
-      ],
-      {
-        cwd: process.cwd(),
-        stdio: "pipe",
-        env: {
-          ...process.env,
-          MCP_RATE_LIMIT_MAX: "10000",
-          FORCE_IN_MEMORY_RATE_LIMIT: "true",
-        NODE_ENV: "test",
-          ALLOWED_IO_ROOTS: `${process.cwd()},${tmpdir()}`,
-        },
-      },
-    );
-
-    serverProcess.stdout?.on("data", (d) => process.stdout.write(`[MCP] ${d}`));
-    serverProcess.stderr?.on("data", (d) => process.stderr.write(`[MCP] ${d}`));
-
-    // Wait for server readiness
-    let isReady = false;
-    for (let i = 0; i < 60; i++) {
-      try {
-        const res = await fetch(`http://127.0.0.1:${MCP_PORT}/health`);
-        if (res.ok) {
-          isReady = true;
-          break;
-        }
-      } catch {
-        // Not ready yet
-      }
-      await delay(500);
-    }
-    
-    if (!isReady) {
-      throw new Error(`MCP Server failed to start on port ${MCP_PORT} within 30 seconds.`);
-    }
+    // 4. Start db-mcp with OAuth enabled in-process
+    await startServer(MCP_PORT, [
+      "--tool-filter",
+      "+all",
+      "--oauth-enabled",
+      "--oauth-issuer",
+      ISSUER,
+      "--oauth-audience",
+      AUDIENCE,
+      "--oauth-jwks-uri",
+      `http://127.0.0.1:${JWKS_PORT}/jwks`,
+    ]);
   });
 
   test.afterAll(async () => {
-    if (serverProcess) {
-      serverProcess.kill("SIGTERM");
-    }
+    await stopServer(MCP_PORT);
     if (jwksServer) {
-      await new Promise<void>((resolve) => jwksServer.close(() => resolve()));
+      await new Promise<void>((resolve) => jwksServer!.close(() => resolve()));
+      jwksServer = undefined;
     }
   });
 
@@ -203,13 +126,22 @@ test.describe.serial("OAuth 2.1 Scope Enforcement E2E", () => {
       { capabilities: {} }
     );
     await client.connect(transport);
+    const originalClose = client.close.bind(client);
+    client.close = async () => {
+      try {
+        await transport.terminateSession();
+      } catch {
+        // Ignore termination errors
+      }
+      await originalClose();
+    };
     return { client, transport };
   }
 
   // ─── Tests ──────────────────────────────────────────────────────────────────
 
   test("read token can call read-scoped tools but is blocked from write and admin tools", async () => {
-    const { client, transport } = await createClient(readToken);
+    const { client } = await createClient(readToken);
     try {
       // ✅ ALLOWED: sqlite_list_tables (core group → read scope)
       const listResult = await client.callTool({ name: "sqlite_list_tables", arguments: {} });
@@ -295,7 +227,7 @@ test.describe.serial("OAuth 2.1 Scope Enforcement E2E", () => {
     const { client } = await createClient(writeToken);
     try {
       // ✅ ALLOWED: write tool
-      const createResult = await client.callTool({ name: "sqlite_create_table", arguments: { tableName: "test_write", columns: [{ name: "id", type: "INTEGER" }] } });
+      const createResult = await client.callTool({ name: "sqlite_create_table", arguments: { tableName: "test_write", columns: [{ name: "id", type: "INTEGER" }], ifNotExists: true } });
       expect(createResult.isError).toBeUndefined();
 
       // ❌ DENIED: destructive tool (admin scope)

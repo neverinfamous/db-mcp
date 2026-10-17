@@ -13,88 +13,80 @@ import { startServer, stopServer, createClient } from "./helpers.js";
 // Force sequential execution to prevent parallel workers from colliding on manual ports/files
 test.describe.configure({ mode: "serial" });
 
-let FILTER_PORT_BASE = 3310;
+const FILTER_PORT_BASE = 3310;
 
 test.describe("Tool Filter Runtime Behavior", () => {
-  test.beforeAll(({}, testInfo) => {
-    const isNative = testInfo.project.name === "native";
-    FILTER_PORT_BASE = isNative ? 3410 : 3310;
+  test.beforeAll(async () => {
+    await Promise.all([
+      startServer(FILTER_PORT_BASE, ["--tool-filter", "core"], "filter-core"),
+      startServer(
+        FILTER_PORT_BASE + 2,
+        ["--tool-filter", "core,-codemode"],
+        "filter-no-codemode",
+      ),
+      startServer(
+        FILTER_PORT_BASE + 3,
+        ["--tool-filter", "sqlite_read_query,sqlite_list_tables"],
+        "filter-whitelist",
+      ),
+    ]);
+  });
+
+  test.afterAll(async () => {
+    await Promise.all([
+      stopServer(FILTER_PORT_BASE),
+      stopServer(FILTER_PORT_BASE + 2),
+      stopServer(FILTER_PORT_BASE + 3),
+    ]);
   });
 
   test("--tool-filter core exposes only core + codemode tools", async () => {
-    const port = FILTER_PORT_BASE;
-    await startServer(port, ["--tool-filter", "core"], "filter-core");
-
+    const client = await createClient(`http://127.0.0.1:${FILTER_PORT_BASE}`);
     try {
-      const client = await createClient(`http://127.0.0.1:${port}`);
-      try {
-        const list = await client.listTools();
-        const names = list.tools.map((t) => t.name);
+      const list = await client.listTools();
+      const names = list.tools.map((t) => t.name);
 
-        // Core group has several tools + codemode has 1
-        expect(names).toContain("sqlite_read_query");
-        expect(names).toContain("sqlite_count");
-        expect(names).toContain("sqlite_execute_code");
+      // Core group has several tools + codemode has 1
+      expect(names).toContain("sqlite_read_query");
+      expect(names).toContain("sqlite_count");
+      expect(names).toContain("sqlite_execute_code");
 
-        // Should NOT contain tools from other groups like vector, text
-        expect(names).not.toContain("sqlite_vector_search");
-        expect(names).not.toContain("sqlite_text_search");
-      } finally {
-        await client.close();
-      }
+      // Should NOT contain tools from other groups like vector, text
+      expect(names).not.toContain("sqlite_vector_search");
+      expect(names).not.toContain("sqlite_text_search");
     } finally {
-      stopServer(port);
+      await client.close();
     }
   });
 
   test("--tool-filter core,-codemode excludes sqlite_execute_code", async () => {
-    const port = FILTER_PORT_BASE + 2;
-    await startServer(
-      port,
-      ["--tool-filter", "core,-codemode"],
-      "filter-no-codemode",
-    );
-
+    const client = await createClient(`http://127.0.0.1:${FILTER_PORT_BASE + 2}`);
     try {
-      const client = await createClient(`http://127.0.0.1:${port}`);
-      try {
-        const list = await client.listTools();
-        const names = list.tools.map((t) => t.name);
+      const list = await client.listTools();
+      const names = list.tools.map((t) => t.name);
 
-        expect(names).toContain("sqlite_read_query");
-        expect(names).not.toContain("sqlite_execute_code");
-      } finally {
-        await client.close();
-      }
+      expect(names).toContain("sqlite_read_query");
+      expect(names).not.toContain("sqlite_execute_code");
     } finally {
-      stopServer(port);
+      await client.close();
     }
   });
 
   test("--tool-filter with individual tools exposes exact whitelist", async () => {
-    const port = FILTER_PORT_BASE + 3;
-    await startServer(
-      port,
-      ["--tool-filter", "sqlite_read_query,sqlite_list_tables"],
-      "filter-whitelist",
-    );
-
+    const client = await createClient(`http://127.0.0.1:${FILTER_PORT_BASE + 3}`);
     try {
-      const client = await createClient(`http://127.0.0.1:${port}`);
-      try {
-        const list = await client.listTools();
-        const names = list.tools.map((t) => t.name);
+      const list = await client.listTools();
+      const names = list.tools.map((t) => t.name);
 
-        expect(names).toContain("sqlite_read_query");
-        expect(names).toContain("sqlite_list_tables");
-        // codemode is always included alongside explicit tools unless explicitly excluded
-        const adapterTools = names.filter(n => n.startsWith("sqlite_") && !n.startsWith("sqlite_audit_"));
-        expect(adapterTools.length).toBeLessThanOrEqual(3);
-      } finally {
-        await client.close();
-      }
+      expect(names).toContain("sqlite_read_query");
+      expect(names).toContain("sqlite_list_tables");
+      // codemode is always included alongside explicit tools unless explicitly excluded
+      const adapterTools = names.filter(
+        (n) => n.startsWith("sqlite_") && !n.startsWith("sqlite_audit_"),
+      );
+      expect(adapterTools.length).toBeLessThanOrEqual(3);
     } finally {
-      stopServer(port);
+      await client.close();
     }
   });
 });

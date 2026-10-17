@@ -7,21 +7,11 @@
  */
 
 import { test, expect } from "@playwright/test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { createClient } from "./helpers.js";
 
 test.describe.configure({ mode: "serial" });
 
 test.describe("Native-Only Tools (via MCP SDK Client)", () => {
-  async function createClient(baseURL: string) {
-    const transport = new StreamableHTTPClientTransport(new URL(`${baseURL}/mcp`));
-    const client = new Client(
-      { name: "playwright-native-test", version: "1.0.0" },
-      { capabilities: {} },
-    );
-    await client.connect(transport);
-    return client;
-  }
 
   test("should begin and rollback transaction (admin: transactions)", async ({}, testInfo) => {
     const baseURL = testInfo.project.use.baseURL as string;

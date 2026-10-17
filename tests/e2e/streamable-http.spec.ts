@@ -7,23 +7,11 @@
  */
 
 import { test, expect } from "@playwright/test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { createClient } from "./helpers.js";
 
 test.describe.configure({ mode: "serial" });
 
 test.describe("Streamable HTTP Transport (MCP 2025-03-26)", () => {
-  async function createClient(baseURL: string) {
-    const transport = new StreamableHTTPClientTransport(
-      new URL(`${baseURL}/mcp`),
-    );
-    const client = new Client(
-      { name: "playwright-streamable-test", version: "1.0.0" },
-      { capabilities: {} },
-    );
-    await client.connect(transport);
-    return client;
-  }
 
   test("should initialize via Streamable HTTP", async ({}, testInfo) => {
     const baseURL = testInfo.project.use.baseURL as string;

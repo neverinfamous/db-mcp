@@ -133,14 +133,13 @@ test.describe("HTTP Transport Security & Limits", () => {
     expect(headers["strict-transport-security"]).toBeUndefined();
   });
 
-  test("should include HSTS header when --enable-hsts is configured", async ({}, testInfo) => {
-    const isNative = testInfo.project.name === "native";
-    const HSTS_PORT = isNative ? 3026 : 3006;
+  test("should include HSTS header when --enable-hsts is configured", async () => {
+    const HSTS_PORT = 3006;
 
     await startServer(HSTS_PORT, ["--enable-hsts"], "hsts");
 
     try {
-      const response = await fetch(`http://localhost:${HSTS_PORT}/health`);
+      const response = await fetch(`http://127.0.0.1:${HSTS_PORT}/health`);
       expect(response.status).toBe(200);
 
       const hsts = response.headers.get("strict-transport-security");
@@ -148,7 +147,7 @@ test.describe("HTTP Transport Security & Limits", () => {
       expect(hsts).toContain("max-age=");
       expect(hsts).toContain("includeSubDomains");
     } finally {
-      stopServer(HSTS_PORT);
+      await stopServer(HSTS_PORT);
     }
   });
 
@@ -170,8 +169,10 @@ test.describe("HTTP Transport Security & Limits", () => {
         "http",
         "--port",
         portStr,
-        "--sqlite",
+        "--sqlite-native",
         ":memory:",
+        "--config",
+        ".test-output/empty-config.json",
       ],
       { cwd: process.cwd(), env, stdio: "ignore" },
     );

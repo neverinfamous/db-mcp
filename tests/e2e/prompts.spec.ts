@@ -6,21 +6,11 @@
  */
 
 import { test, expect } from "@playwright/test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { createClient } from "./helpers.js";
 
 test.describe.configure({ mode: "serial" });
 
 test.describe("E2E Prompt Reads (via MCP SDK Client)", () => {
-  async function createClient(baseURL: string) {
-    const transport = new StreamableHTTPClientTransport(new URL(`${baseURL}/mcp`));
-    const client = new Client(
-      { name: "playwright-prompt-test", version: "1.0.0" },
-      { capabilities: {} },
-    );
-    await client.connect(transport);
-    return client;
-  }
 
   const EXPECTED_PROMPTS = [
     "sqlite_explain_schema",

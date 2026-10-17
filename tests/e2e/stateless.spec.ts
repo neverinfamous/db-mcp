@@ -6,72 +6,18 @@
  */
 
 import { test, expect } from "@playwright/test";
-import { type ChildProcess, spawn } from "node:child_process";
-import { setTimeout as delay } from "node:timers/promises";
+import { startServer, stopServer } from "./helpers.js";
 
-let STATELESS_PORT = 3002;
-let STATELESS_BASE = `http://localhost:${STATELESS_PORT}`;
-
-let serverProcess: ChildProcess | null = null;
-
-async function startStatelessServer(isNative: boolean = false): Promise<void> {
-  STATELESS_PORT = isNative ? 3022 : 3002;
-  STATELESS_BASE = `http://localhost:${STATELESS_PORT}`;
-  serverProcess = spawn(
-    "node",
-    [
-      "dist/cli.js",
-      "--transport",
-      "http",
-      "--port",
-      String(STATELESS_PORT),
-      "--sqlite",
-      "./test-e2e-stateless.db",
-      "--stateless",
-      "--tool-filter",
-      "starter",
-      "--no-auth-enforcement",
-    ],
-    {
-      cwd: process.cwd(),
-      stdio: "pipe",
-      env: {
-        ...process.env,
-        FORCE_IN_MEMORY_RATE_LIMIT: "true",
-        NODE_ENV: "test",
-          ALLOWED_IO_ROOTS: process.cwd(),
-      },
-    },
-  );
-
-  const maxAttempts = 30;
-  for (let i = 0; i < maxAttempts; i++) {
-    try {
-      const res = await fetch(`${STATELESS_BASE}/health`);
-      if (res.ok) return;
-    } catch {
-      // Server not ready yet
-    }
-    await delay(500);
-  }
-  throw new Error("Stateless server did not start within timeout");
-}
-
-function stopStatelessServer(): void {
-  if (serverProcess) {
-    serverProcess.kill("SIGTERM");
-    serverProcess = null;
-  }
-}
+const STATELESS_PORT = 3002;
+const STATELESS_BASE = `http://127.0.0.1:${STATELESS_PORT}`;
 
 test.describe("Stateless HTTP Mode", () => {
-  test.beforeAll(async ({}, testInfo) => {
-    const isNative = testInfo.project.name === "native";
-    await startStatelessServer(isNative);
+  test.beforeAll(async () => {
+    await startServer(STATELESS_PORT, ["--stateless"], "stateless");
   });
 
-  test.afterAll(() => {
-    stopStatelessServer();
+  test.afterAll(async () => {
+    await stopServer(STATELESS_PORT);
   });
 
   test("POST /mcp should accept requests without session ID (stateless)", async () => {

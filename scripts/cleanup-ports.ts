@@ -5,31 +5,37 @@ const ports = [3000, 3001];
 
 console.log(`[cleanup] Checking for orphaned test servers on ports: ${ports.join(", ")}...`);
 
-for (const port of ports) {
+if (os.platform() === "win32") {
   try {
-    if (os.platform() === "win32") {
-      const output = execSync(`netstat -ano | findstr :${port}`).toString();
-      const lines = output.split('\n');
+    const output = execSync("netstat -ano -p tcp").toString();
+    const lines = output.split("\n");
+    for (const port of ports) {
       for (const line of lines) {
-        if (line.includes(`:${port}`) && line.includes('LISTENING')) {
+        if (line.includes(`:${port}`) && line.includes("LISTENING")) {
           const parts = line.trim().split(/\s+/);
           const pid = parts[parts.length - 1];
           if (pid) {
             console.log(`[cleanup] Killing orphaned process ${pid} on port ${port}...`);
             try {
-                execSync(`taskkill /F /PID ${pid}`, { stdio: "ignore" });
-            } catch (e) {
-                // Process might have already terminated
+              execSync(`taskkill /F /PID ${pid}`, { stdio: "ignore" });
+            } catch {
+              // Process might have already terminated
             }
           }
         }
       }
-    } else {
+    }
+  } catch {
+    // Ignore errors
+  }
+} else {
+  for (const port of ports) {
+    try {
       const cmd = `lsof -ti:${port} | xargs kill -9`;
       execSync(cmd, { stdio: "ignore" });
+    } catch {
+      // Ignore errors, port is likely free
     }
-  } catch (e) {
-    // Ignore errors, port is likely free
   }
 }
 

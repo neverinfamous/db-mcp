@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 
 import yaml from "yaml";
+import Database from "better-sqlite3";
 import { test, expect } from "@playwright/test";
 import {
   startServer,
@@ -18,43 +19,42 @@ import {
   createClient,
   callToolAndParse,
 } from "./helpers.js";
-import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 
-let AUDIT_PORT_BASE = 3180;
+const AUDIT_PORT_BASE = 3180;
 const AUDIT_FILTER = "core,transactions,introspection,schema";
-
-function auditLogPath(suffix: string): string {
-  return join(tmpdir(), `sqlite-audit-summary-${suffix}-${Date.now()}.db`);
-}
+const logPath = join(tmpdir(), "sqlite-audit-summary-shared.db");
 
 test.describe.configure({ mode: "serial" });
 
 test.describe("Audit Token Summary Accuracy", () => {
-  test.beforeAll(({}, testInfo) => {
-    const isNative = testInfo.project.name === "native";
-    AUDIT_PORT_BASE = isNative ? 3280 : 3180;
-  });
-
-  test("sqlite://audit summary accurately aggregates tool token estimates", async () => {
-    const port = AUDIT_PORT_BASE + 1;
-    const logPath = auditLogPath("accuracy");
-
-    // Enable audit reads so read-scoped tools are also logged
+  test.beforeAll(async () => {
     await startServer(
-      port,
+      AUDIT_PORT_BASE + 1,
       ["--audit-log", logPath, "--audit-reads", "--tool-filter", AUDIT_FILTER],
       "audit-accuracy",
     );
-
-    let client: Client | undefined;
     try {
-      client = await createClient(`http://127.0.0.1:${port}`);
+      const db = new Database(logPath);
+      db.exec("DELETE FROM audit_logs");
+      db.close();
+    } catch {
+      // DB or table may not exist yet
+    }
+  });
 
+  test.afterAll(async () => {
+    await stopServer(AUDIT_PORT_BASE + 1);
+    await rm(logPath, { force: true }).catch(() => {});
+  });
+
+  test("sqlite://audit summary accurately aggregates tool token estimates", async () => {
+    const client = await createClient(`http://127.0.0.1:${AUDIT_PORT_BASE + 1}`);
+    try {
       const toolsToCall: Array<{
         name: string;
         args: Record<string, unknown>;
       }> = [
-        { name: "sqlite_create_table", args: { table: "test_audit", columns: [{ name: "id", type: "INTEGER" }] } },
+        { name: "sqlite_create_table", args: { table: "test_audit", columns: [{ name: "id", type: "INTEGER" }], ifNotExists: true } },
         { name: "sqlite_read_query", args: { query: "SELECT 1 AS test_val" } },
         { name: "sqlite_list_tables", args: {} },
         { name: "sqlite_write_query", args: { query: "INSERT INTO test_audit (id) VALUES (1)" } },
@@ -75,10 +75,9 @@ test.describe("Audit Token Summary Accuracy", () => {
         expectedTotalTokens += tokens;
         expectedTokensByTool[t.name] =
           (expectedTokensByTool[t.name] || 0) + tokens;
-
-        // Brief delay to ensure async audit log write
-        await new Promise((r) => setTimeout(r, 100));
       }
+
+      await new Promise((r) => setTimeout(r, 150));
 
       // Read the audit resource
       const resource = await client.readResource({ uri: "sqlite://audit" });
@@ -109,29 +108,14 @@ test.describe("Audit Token Summary Accuracy", () => {
 
       // Total tokens must accurately match the sums from individual _meta payloads
       expect(totalTokens).toBeGreaterThanOrEqual(expectedTotalTokens);
-
     } finally {
-      if (client) await client.close();
-      stopServer(port);
-      await rm(logPath, { force: true }).catch(() => {});
+      await client.close();
     }
   });
 
   test("high-cost operations reflect accurately in summary total and rank top", async () => {
-    const port = AUDIT_PORT_BASE + 2;
-    const logPath = auditLogPath("highcost");
-
-    // Enable audit reads
-    await startServer(
-      port,
-      ["--audit-log", logPath, "--audit-reads", "--tool-filter", AUDIT_FILTER],
-      "audit-highcost",
-    );
-
-    let client: Client | undefined;
+    const client = await createClient(`http://127.0.0.1:${AUDIT_PORT_BASE + 1}`);
     try {
-      client = await createClient(`http://127.0.0.1:${port}`);
-
       // Call low cost tools
       await callToolAndParse(client, "sqlite_read_query", { query: "SELECT 1" });
       await callToolAndParse(client, "sqlite_read_query", { query: "SELECT 2" });
@@ -149,7 +133,7 @@ test.describe("Audit Token Summary Accuracy", () => {
       expect(highCostEstimate).toBeGreaterThan(50);
 
       // Flush delay
-      await new Promise((r) => setTimeout(r, 600));
+      await new Promise((r) => setTimeout(r, 150));
 
       const resource = await client.readResource({ uri: "sqlite://audit" });
       const body = yaml.parse((resource.contents[0] as any).text!) as any;
@@ -173,9 +157,7 @@ test.describe("Audit Token Summary Accuracy", () => {
       expect(topTools[0].tool).toBe("sqlite_schema_snapshot");
       expect(totalTokens).toBeGreaterThan(highCostEstimate);
     } finally {
-      if (client) await client.close();
-      stopServer(port);
-      await rm(logPath, { force: true }).catch(() => {});
+      await client.close();
     }
   });
 });
