@@ -41,6 +41,7 @@ async function resolveFallbackRowIdExpr(
   adapter: NativeSqliteAdapter,
   tableInfo: ResolvedSpatialTable,
   expectedGeomCol: string,
+  allowRowidProbe = false,
 ): Promise<{ exprForAlias: (a: string) => string }> {
   const pragmaRes = await adapter.executeReadQuery(
     "SELECT name, pk FROM pragma_table_info(?, ?)",
@@ -119,6 +120,44 @@ async function resolveFallbackRowIdExpr(
     const quotedId = quoteSingleIdentifier(idCol);
     return {
       exprForAlias: (a: string) => `${a}.${quotedId}`,
+    };
+  }
+
+  if (allowRowidProbe) {
+    try {
+      await adapter.executeReadQuery(
+        `SELECT rowid FROM ${tableInfo.sqlExpr} LIMIT 0`,
+      );
+      return {
+        exprForAlias: (a: string) => `${a}.rowid`,
+      };
+    } catch {
+      // Table or view does not support .rowid pseudocolumn
+    }
+  }
+
+  const nonGeomCols = colNames.filter(
+    (c) => c.toLowerCase() !== expectedGeomCol.toLowerCase(),
+  );
+  if (nonGeomCols.length === 1 && nonGeomCols[0] !== undefined) {
+    const quotedCol = quoteSingleIdentifier(nonGeomCols[0]);
+    return {
+      exprForAlias: (a: string) => `${a}.${quotedCol}`,
+    };
+  }
+  const keyCol = nonGeomCols.find((c) =>
+    /(?:^|_)(?:id|key|code|uuid|name|label)$/i.test(c),
+  );
+  if (keyCol !== undefined) {
+    const quotedKey = quoteSingleIdentifier(keyCol);
+    return {
+      exprForAlias: (a: string) => `${a}.${quotedKey}`,
+    };
+  }
+  if (nonGeomCols.length > 1) {
+    return {
+      exprForAlias: (a: string) =>
+        `json_array(${nonGeomCols.map((c) => `${a}.${quoteSingleIdentifier(c)}`).join(", ")})`,
     };
   }
 
@@ -349,11 +388,18 @@ export function createSpatialAnalysisTool(
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : String(err);
           // Fallback when source or target is a WITHOUT ROWID table or VIEW (no .rowid pseudocolumn)
-          if (/\b(?:[stab]\.)?rowid\b/i.test(msg)) {
+          const rowidErrMatch = /\b(?:([stab])\.)?rowid\b/i.exec(msg);
+          if (rowidErrMatch) {
+            const failedAlias = rowidErrMatch[1]?.toLowerCase();
+            const srcAllowRowid =
+              !sameTable && (failedAlias === "t" || failedAlias === "b");
+            const tgtAllowRowid =
+              !sameTable && (failedAlias === "s" || failedAlias === "a");
             const srcFallback = await resolveFallbackRowIdExpr(
               adapter,
               srcTableInfo,
               geomColInfo.colName,
+              srcAllowRowid,
             );
             const tgtFallback = sameTable
               ? srcFallback
@@ -361,6 +407,7 @@ export function createSpatialAnalysisTool(
                   adapter,
                   effectiveTgtTable,
                   effectiveTgtGeom.colName,
+                  tgtAllowRowid,
                 );
             sameTable =
               srcTableInfo.canonicalKey === effectiveTgtTable.canonicalKey;

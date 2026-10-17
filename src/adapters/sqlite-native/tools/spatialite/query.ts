@@ -33,6 +33,7 @@ import { stripSqlComments } from "../../../sqlite-helpers.js";
 import {
   hasBalancedParentheses,
   validateQuery,
+  validateReadOnlySpatialFunctions,
 } from "../../../query-validation.js";
 import { resolveAliases } from "../../../sqlite/types.js";
 
@@ -55,8 +56,10 @@ export function createSpatialQueryTool(
       try {
         const aliased = resolveAliases(params, {
           sql: "query",
+          statement: "query",
           parameters: "params",
           values: "params",
+          args: "params",
           maxRows: "limit",
         });
         const input = SpatialQuerySchema.parse(aliased);
@@ -78,8 +81,9 @@ export function createSpatialQueryTool(
         }
 
         // Pre-validate unwrapped query so CTE writes (WITH ... DELETE/INSERT/UPDATE),
-        // stacked statements, and mutating PRAGMAs are caught before subquery wrapping.
+        // stacked statements, mutating PRAGMAs, and mutating SpatiaLite functions are caught before subquery wrapping.
         validateQuery(finalQuery, true);
+        validateReadOnlySpatialFunctions(finalQuery);
 
         if (!hasBalancedParentheses(finalQuery)) {
           throw new ValidationError(

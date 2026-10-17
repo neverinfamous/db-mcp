@@ -354,6 +354,42 @@ describe("createSpatialQueryTool", () => {
       expect(pragmaRes.success).toBe(false);
       expect(pragmaRes.code).toBe("QUERY_NOT_SELECT");
     }
+
+    // Support statement and args aliases and allow function names inside string literals
+    const stmtAliasRes = (await tool.handler(
+      {
+        statement: "SELECT 'DropTable(1)' AS note WHERE ? = 1",
+        args: [1],
+      },
+      ctx,
+    )) as any;
+    expect(stmtAliasRes.success).toBe(true);
+
+    // Reject mutating SpatiaLite SQL functions in read-only queries
+    for (const mutatingFnSql of [
+      "SELECT DropTable(NULL, 'places')",
+      "SELECT DropGeoTable('places')",
+      "SELECT AddGeometryColumn('places', 'g2', 4326, 'POINT', 'XY')",
+      "SELECT DiscardGeometryColumn('places', 'geom')",
+      "SELECT CreateSpatialIndex('places', 'geom')",
+      "SELECT DisableSpatialIndex('places', 'geom')",
+      "SELECT InitSpatialMetaData(1)",
+    ]) {
+      const fnRes = (await tool.handler({ query: mutatingFnSql }, ctx)) as any;
+      expect(fnRes.success).toBe(false);
+      expect(fnRes.code).toBe("QUERY_NOT_SELECT");
+    }
+
+    // Reject SpatiaLite file-I/O functions
+    for (const unsafeIoSql of [
+      "SELECT BlobFromFile('/tmp/secret')",
+      "SELECT BlobToFile('/tmp/out', X'00')",
+      "SELECT ExportGeoJSON('places', 'geom', '/tmp/out.geojson')",
+    ]) {
+      const ioRes = (await tool.handler({ query: unsafeIoSql }, ctx)) as any;
+      expect(ioRes.success).toBe(false);
+      expect(ioRes.code).toBe("DB_DANGEROUS_PATTERN");
+    }
   });
 });
 
@@ -875,6 +911,53 @@ describe("createSpatialAnalysisTool", () => {
     expect(tempWrRes.results[0].source_id).toBe("T1");
     expect(adapterTempWr.executeReadQuery).toHaveBeenCalledWith(
       expect.stringContaining('s."id" != t."id"'),
+      [],
+    );
+
+    // Verify cross-table analysis preserves s.rowid on normal table without explicit PK when target is a view with a single non-geometry column
+    const adapterCrossView = createMockAdapter();
+    adapterCrossView.executeReadQuery.mockImplementation(
+      (sql: string, params?: unknown[]) => {
+        if (sql.includes("t.rowid")) {
+          return Promise.reject(new Error("no such column: t.rowid"));
+        }
+        if (sql.includes("pragma_table_info")) {
+          if (Array.isArray(params) && params[0] === "pts_no_pk") {
+            return Promise.resolve({
+              rows: [
+                { name: "label", pk: 0 },
+                { name: "geom", pk: 0 },
+              ],
+            });
+          }
+          return Promise.resolve({
+            rows: [
+              { name: "zone_label", pk: 0 },
+              { name: "geom", pk: 0 },
+            ],
+          });
+        }
+        if (sql.includes('SELECT rowid FROM "pts_no_pk" LIMIT 0')) {
+          return Promise.resolve({ rows: [] });
+        }
+        return Promise.resolve({
+          rows: [{ source_id: 1, target_id: "Z1", distance: 0 }],
+        });
+      },
+    );
+    const toolCrossView = createSpatialAnalysisTool(adapterCrossView);
+    const crossViewRes = (await toolCrossView.handler(
+      {
+        analysisType: "nearest_neighbor",
+        sourceTable: "pts_no_pk",
+        targetTable: "view_zones",
+        geometryColumn: "geom",
+      },
+      ctx,
+    )) as any;
+    expect(crossViewRes.success).toBe(true);
+    expect(adapterCrossView.executeReadQuery).toHaveBeenCalledWith(
+      expect.stringContaining('s.rowid as source_id, t."zone_label" as target_id'),
       [],
     );
   });

@@ -17,7 +17,48 @@ const UNSAFE_FUNCTIONS = new Set([
   "LOAD_EXTENSION",
   "WRITEFILE",
   "READFILE",
+  "BLOBFROMFILE",
+  "BLOBTOFILE",
+  "IMPORTSHP",
+  "EXPORTSHP",
+  "EXPORTGEOJSON",
+  "EXPORTGEOJSON2",
+  "EXPORTKML",
+  "EXPORTGML",
+  "EXPORTDXF",
+  "IMPORTDXF",
+  "IMPORTDBF",
+  "EXPORTDBF",
+  "IMPORTWFS",
+  "IMPORTZIPSHP",
+  "IMPORTXLS",
 ]);
+
+/**
+ * SpatiaLite SQL functions that mutate schema or table data despite being invoked via SELECT.
+ */
+const MUTATING_SPATIALITE_FUNCTIONS = [
+  "DropTable",
+  "DropGeoTable",
+  "CloneTable",
+  "AddGeometryColumn",
+  "DiscardGeometryColumn",
+  "RecoverGeometryColumn",
+  "CreateSpatialIndex",
+  "DisableSpatialIndex",
+  "RebuildGeometryTriggers",
+  "UpgradeGeometryTriggers",
+  "InitSpatialMetaData",
+  "InitSpatialMetaDataFull",
+  "InsertEpsgSrid",
+  "UpdateLayerStatistics",
+  "InvalidateLayerStatistics",
+] as const;
+
+const MUTATING_SPATIALITE_FN_PATTERN = new RegExp(
+  `\\b(${MUTATING_SPATIALITE_FUNCTIONS.join("|")})\\s*\\(`,
+  "i",
+);
 
 /**
  * Security-sensitive PRAGMAs that must be blocked globally.
@@ -426,3 +467,75 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
     );
   }
 }
+
+/**
+ * Reject SpatiaLite functions that mutate schema or table data when called via SELECT
+ * in user-facing read-only query tools (sqlite_spatialite_query, sqlite_read_query).
+ */
+export function validateReadOnlySpatialFunctions(sql: string): void {
+  if (!sql || sql.trim() === "") {
+    return;
+  }
+
+  let stripped = "";
+  let inSingleQuote = false;
+  let inBlockComment = false;
+  let inLineComment = false;
+
+  for (let i = 0; i < sql.length; i++) {
+    const c = sql[i];
+    const next = sql[i + 1] ?? "";
+
+    if (inBlockComment) {
+      if (c === "*" && next === "/") {
+        inBlockComment = false;
+        stripped += " ";
+        i++;
+      }
+      continue;
+    }
+    if (inLineComment) {
+      if (c === "\n") {
+        inLineComment = false;
+        stripped += "\n";
+      }
+      continue;
+    }
+    if (inSingleQuote) {
+      if (c === "'") {
+        if (next === "'") {
+          i++;
+        } else {
+          inSingleQuote = false;
+        }
+      }
+      continue;
+    }
+    if (c === "'") {
+      inSingleQuote = true;
+      continue;
+    }
+    if (c === "-" && next === "-") {
+      inLineComment = true;
+      i++;
+      continue;
+    }
+    if (c === "/" && next === "*") {
+      inBlockComment = true;
+      i++;
+      continue;
+    }
+    if (c !== '"' && c !== "`" && c !== "[" && c !== "]") {
+      stripped += c;
+    }
+  }
+
+  const fnMatch = MUTATING_SPATIALITE_FN_PATTERN.exec(stripped);
+  if (fnMatch?.[1] !== undefined) {
+    throw new ValidationError(
+      `Read-only mode: mutating SpatiaLite function '${fnMatch[1]}' is not allowed in read-only queries`,
+      "DB_READ_ONLY_VIOLATION",
+    );
+  }
+}
+

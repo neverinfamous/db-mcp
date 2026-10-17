@@ -152,7 +152,7 @@ src/
 │
 ├── adapters/
 │   ├── database-adapter.ts         # Abstract DatabaseAdapter base class
-│   ├── query-validation.ts         # Shared query validation (SELECT vs write detection)
+│   ├── query-validation.ts         # Shared query validation (SELECT vs write detection, SpatiaLite file-I/O & mutating function guards)
 │   ├── sqlite-helpers.ts           # Shared SQLite helper utilities
 │   │
 │   ├── sqlite/                     # ── WASM adapter (sql.js) ──

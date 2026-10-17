@@ -11,6 +11,7 @@ import {
   extractMainStatementAfterWith,
   hasBalancedParentheses,
   validateQuery,
+  validateReadOnlySpatialFunctions,
 } from "../../../query-validation.js";
 import { parseLeadingStatement } from "./sql-ast.js";
 
@@ -37,7 +38,15 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
         limit?: number | undefined;
       };
       try {
-        input = ReadQuerySchema.parse(resolveAliases(params, { sql: "query", parameters: "params" }));
+        input = ReadQuerySchema.parse(
+          resolveAliases(params, {
+            sql: "query",
+            statement: "query",
+            parameters: "params",
+            values: "params",
+            args: "params",
+          }),
+        );
       } catch (error: unknown) {
         return {
           ...formatHandlerError(error),
@@ -277,8 +286,9 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Pre-validate the unwrapped query so stacked statements (e.g., SELECT 1; VALUES (2))
-        // are caught by AST/regex validation before subquery wrapping.
+        // and mutating SpatiaLite functions are caught before subquery wrapping.
         validateQuery(finalQuery, true);
+        validateReadOnlySpatialFunctions(finalQuery);
 
         if (!hasBalancedParentheses(finalQuery)) {
           throw new ValidationError(
