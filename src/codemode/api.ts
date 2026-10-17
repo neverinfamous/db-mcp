@@ -3589,14 +3589,37 @@ function normalizeParams(
       v.length > 0 &&
       v.every((item) => typeof item === "string");
 
+    const hasOrderByOption =
+      isRecord(args[3]) &&
+      ("orderBy" in args[3] ||
+        "order_by" in args[3] ||
+        "order" in args[3] ||
+        "sort" in args[3] ||
+        "sortBy" in args[3] ||
+        "sort_by" in args[3] ||
+        "orderColumn" in args[3] ||
+        "order_column" in args[3]) &&
+      !(
+        "partitionBy" in args[3] ||
+        "partition_by" in args[3] ||
+        "partition" in args[3] ||
+        "partitionColumn" in args[3] ||
+        "partition_column" in args[3] ||
+        "groupBy" in args[3] ||
+        "group_by" in args[3] ||
+        "groupColumn" in args[3] ||
+        "group_column" in args[3]
+      );
+
     const isSwappedPartitionOrder =
       args.length >= 4 &&
       typeof args[2] === "string" &&
-      typeof args[3] === "string" &&
       !isNumericArg(args[2]) &&
-      !isNumericArg(args[3]) &&
-      /\b(asc|desc|nulls)\b/i.test(args[3]) &&
-      !/\b(asc|desc|nulls)\b/i.test(args[2]);
+      !/\b(asc|desc|nulls)\b/i.test(args[2]) &&
+      ((typeof args[3] === "string" &&
+        !isNumericArg(args[3]) &&
+        /\b(asc|desc|nulls)\b/i.test(args[3])) ||
+        (args.length === 4 && hasOrderByOption));
 
     const dynamicMapping: string[] = isSwappedPartitionOrder
       ? ["table", "column", "partitionBy", "orderBy"]
@@ -3682,20 +3705,69 @@ function normalizeParams(
       Array.isArray(v) &&
       v.length > 0 &&
       v.every((item) => typeof item === "string");
+    const hasOrderByOptionAt = (idx: number): boolean =>
+      isRecord(args[idx]) &&
+      ("orderBy" in args[idx] ||
+        "order_by" in args[idx] ||
+        "order" in args[idx] ||
+        "sort" in args[idx] ||
+        "sortBy" in args[idx] ||
+        "sort_by" in args[idx] ||
+        "orderColumn" in args[idx] ||
+        "order_column" in args[idx]) &&
+      !(
+        "partitionBy" in args[idx] ||
+        "partition_by" in args[idx] ||
+        "partition" in args[idx] ||
+        "partitionColumn" in args[idx] ||
+        "partition_column" in args[idx] ||
+        "groupBy" in args[idx] ||
+        "group_by" in args[idx] ||
+        "groupColumn" in args[idx] ||
+        "group_column" in args[idx]
+      );
 
-    const isSwappedPartitionOrder =
-      args.length >= 4 &&
-      typeof args[2] === "string" &&
-      typeof args[3] === "string" &&
-      !isNumericArg(args[2]) &&
-      !isNumericArg(args[3]) &&
-      /\b(asc|desc|nulls)\b/i.test(args[3]) &&
-      !/\b(asc|desc|nulls)\b/i.test(args[2]);
-
-    const dynamicMapping: string[] = isSwappedPartitionOrder
-      ? ["table", "column", "partitionBy", "orderBy"]
-      : ["table", "column", "orderBy"];
-    const startIdx = isSwappedPartitionOrder ? 4 : 3;
+    let dynamicMapping: string[];
+    if (args.length >= 3 && isNumericArg(args[2])) {
+      const isSwappedAfterWindowSize =
+        args.length >= 5 &&
+        typeof args[3] === "string" &&
+        !isNumericArg(args[3]) &&
+        !/\b(asc|desc|nulls)\b/i.test(args[3]) &&
+        ((typeof args[4] === "string" &&
+          !isNumericArg(args[4]) &&
+          /\b(asc|desc|nulls)\b/i.test(args[4])) ||
+          (args.length === 5 && hasOrderByOptionAt(4)));
+      dynamicMapping = isSwappedAfterWindowSize
+        ? ["table", "column", "windowSize", "partitionBy", "orderBy"]
+        : ["table", "column", "windowSize", "orderBy"];
+    } else {
+      const isSwappedPartitionOrder =
+        args.length >= 4 &&
+        typeof args[2] === "string" &&
+        !isNumericArg(args[2]) &&
+        !/\b(asc|desc|nulls)\b/i.test(args[2]) &&
+        ((typeof args[3] === "string" &&
+          !isNumericArg(args[3]) &&
+          /\b(asc|desc|nulls)\b/i.test(args[3])) ||
+          (args.length === 4 && hasOrderByOptionAt(3)));
+      const isPartitionWindowSizeOrder =
+        args.length >= 5 &&
+        typeof args[2] === "string" &&
+        !isNumericArg(args[2]) &&
+        !/\b(asc|desc|nulls)\b/i.test(args[2]) &&
+        isNumericArg(args[3]) &&
+        ((typeof args[4] === "string" &&
+          !isNumericArg(args[4]) &&
+          /\b(asc|desc|nulls)\b/i.test(args[4])) ||
+          (args.length === 5 && hasOrderByOptionAt(4)));
+      dynamicMapping = isPartitionWindowSizeOrder
+        ? ["table", "column", "partitionBy", "windowSize", "orderBy"]
+        : isSwappedPartitionOrder
+          ? ["table", "column", "partitionBy", "orderBy"]
+          : ["table", "column", "orderBy"];
+    }
+    const startIdx = dynamicMapping.length;
     const restKeys = [
       "windowSize",
       "partitionBy",

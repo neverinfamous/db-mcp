@@ -1881,6 +1881,41 @@ describe("codemode api", () => {
         },
         expect.any(Object),
       );
+
+      await statsApi["windowRunningTotal"]?.("sales", "amount", "region", { orderBy: "id DESC", limit: 3 });
+      expect(rtTool.handler).toHaveBeenCalledWith(
+        {
+          table: "sales",
+          column: "amount",
+          partitionBy: "region",
+          orderBy: "id DESC",
+          limit: 3,
+        },
+        expect.any(Object),
+      );
+
+      await statsApi["windowMovingAvg"]?.("sales", "amount", 3, "id DESC");
+      expect(maTool.handler).toHaveBeenCalledWith(
+        {
+          table: "sales",
+          column: "amount",
+          windowSize: 3,
+          orderBy: "id DESC",
+        },
+        expect.any(Object),
+      );
+
+      await statsApi["windowMovingAvg"]?.("sales", "amount", "region", { orderBy: "id DESC", windowSize: 3 });
+      expect(maTool.handler).toHaveBeenCalledWith(
+        {
+          table: "sales",
+          column: "amount",
+          partitionBy: "region",
+          orderBy: "id DESC",
+          windowSize: 3,
+        },
+        expect.any(Object),
+      );
     });
 
     it("should disambiguate positional arguments for text.split and text.concat", async () => {

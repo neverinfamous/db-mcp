@@ -164,7 +164,7 @@ export async function validateColumnInTable(
   adapter: NativeSqliteAdapter,
   table: string,
   column: string,
-): Promise<void> {
+): Promise<string> {
   const tableCheck = await validateWindowTableExists(adapter, table);
   const resolvedTable = tableCheck.table;
   const resolvedSchema = tableCheck.schema ?? null;
@@ -194,10 +194,10 @@ export async function validateColumnInTable(
       ? colParsed.table
       : unquotedCol;
 
-  let tableInfo: { rows?: unknown[] } | undefined;
+  let tableInfo: { rows?: Record<string, unknown>[] } | undefined;
   try {
     tableInfo = await adapter.executeReadQuery(
-      `SELECT name FROM pragma_table_xinfo(?, ?) WHERE LOWER(name) = LOWER(?) OR LOWER(name) = LOWER(?) LIMIT 1`,
+      `SELECT name FROM pragma_table_xinfo(?, ?) WHERE LOWER(name) = LOWER(?) OR LOWER(name) = LOWER(?)`,
       [resolvedTable, resolvedSchema, unquotedCol, bareCol],
     );
   } catch {
@@ -206,7 +206,7 @@ export async function validateColumnInTable(
   if (!tableInfo?.rows || tableInfo.rows.length === 0) {
     try {
       tableInfo = await adapter.executeReadQuery(
-        `SELECT name FROM pragma_table_info(?, ?) WHERE LOWER(name) = LOWER(?) OR LOWER(name) = LOWER(?) LIMIT 1`,
+        `SELECT name FROM pragma_table_info(?, ?) WHERE LOWER(name) = LOWER(?) OR LOWER(name) = LOWER(?)`,
         [resolvedTable, resolvedSchema, unquotedCol, bareCol],
       );
     } catch {
@@ -214,7 +214,20 @@ export async function validateColumnInTable(
     }
   }
   if (tableInfo?.rows && tableInfo.rows.length > 0) {
-    return;
+    const exactMatch = tableInfo.rows.find(
+      (r) => rowString(r, "name").toLowerCase() === unquotedCol.toLowerCase(),
+    );
+    if (exactMatch) {
+      return rowString(exactMatch, "name");
+    }
+    const bareMatch = tableInfo.rows.find(
+      (r) => rowString(r, "name").toLowerCase() === bareCol.toLowerCase(),
+    );
+    if (bareMatch) {
+      return rowString(bareMatch, "name");
+    }
+    const firstName = rowString(tableInfo.rows[0] ?? {}, "name");
+    return firstName !== "" ? firstName : bareCol;
   }
 
   // Support implicit SQLite rowid aliases (rowid, _rowid_, oid) on rowid tables
@@ -226,7 +239,7 @@ export async function validateColumnInTable(
       await adapter.executeReadQuery(
         `SELECT ${quoteSingleIdentifier(bareCol)} FROM ${safeTable} LIMIT 0`,
       );
-      return;
+      return bareCol;
     } catch {
       // WITHOUT ROWID table or invalid
     }
@@ -253,7 +266,7 @@ export async function validateOrderByColumns(
   adapter: NativeSqliteAdapter,
   table: string,
   orderBy: string,
-): Promise<void> {
+): Promise<string> {
   const masked = orderBy.replace(/"[^"]*"|`[^`]*`|\[[^\]]*\]/g, "col");
   if (
     masked.trim().startsWith(",") ||
@@ -268,6 +281,7 @@ export async function validateOrderByColumns(
 
   const parts = orderBy.match(/(?:[^,`"[]|"[^"]*"|`[^`]*`|\[[^\]]*\])+/g) ?? [];
   let validColumnCount = 0;
+  const sanitizedParts: string[] = [];
   for (const part of parts) {
     const tokens = part.trim().match(/(?:"[^"]*"|`[^`]*`|\[[^\]]*\]|\S)+/g) ?? [];
     const firstToken = tokens[0];
@@ -301,7 +315,11 @@ export async function validateOrderByColumns(
       }
     }
 
-    await validateColumnInTable(adapter, table, firstToken);
+    const resolvedCol = await validateColumnInTable(adapter, table, firstToken);
+    const quotedCol = quoteSingleIdentifier(resolvedCol);
+    sanitizedParts.push(
+      restTokens.length > 0 ? `${quotedCol} ${restTokens.join(" ")}` : quotedCol,
+    );
   }
 
   if (validColumnCount === 0) {
@@ -310,6 +328,8 @@ export async function validateOrderByColumns(
       "INVALID_INPUT",
     );
   }
+
+  return sanitizedParts.join(", ");
 }
 
 /**
@@ -319,7 +339,7 @@ export async function validatePartitionByColumns(
   adapter: NativeSqliteAdapter,
   table: string,
   partitionBy: string,
-): Promise<void> {
+): Promise<string> {
   const masked = partitionBy.replace(/"[^"]*"|`[^`]*`|\[[^\]]*\]/g, "col");
   if (
     masked.trim().startsWith(",") ||
@@ -343,6 +363,7 @@ export async function validatePartitionByColumns(
     );
   }
 
+  const sanitizedCols: string[] = [];
   for (const col of columns) {
     const colName = col.replace(/^["`[]|["`\]]$/g, "");
 
@@ -354,8 +375,11 @@ export async function validatePartitionByColumns(
       );
     }
 
-    await validateColumnInTable(adapter, table, col);
+    const resolvedCol = await validateColumnInTable(adapter, table, col);
+    sanitizedCols.push(quoteSingleIdentifier(resolvedCol));
   }
+
+  return sanitizedCols.join(", ");
 }
 
 /**
@@ -379,8 +403,8 @@ export async function resolveSelectColumns(
         sanitizedCols.push("*");
         continue;
       }
-      await validateColumnInTable(adapter, table, trimmed);
-      sanitizedCols.push(quoteTableColumn(trimmed, resolvedTable));
+      const resolvedCol = await validateColumnInTable(adapter, table, trimmed);
+      sanitizedCols.push(quoteSingleIdentifier(resolvedCol));
     }
     return {
       columnList: sanitizedCols.join(", "),
@@ -446,6 +470,7 @@ export async function resolveSelectColumns(
   const excluded: string[] = [];
   const included: string[] = [];
 
+  const unquotedRankCol = rankCol ? unquoteIdentifier(rankCol).toLowerCase() : undefined;
   const normalizedRankCol = rankCol
     ? unquoteIdentifier(quoteTableColumn(rankCol, resolvedTable)).toLowerCase()
     : undefined;
@@ -459,7 +484,8 @@ export async function resolveSelectColumns(
       (t) => colType === t || colType.startsWith(t),
     );
     const isRankCol =
-      normalizedRankCol !== undefined ? nameLower === normalizedRankCol : false;
+      (unquotedRankCol !== undefined && nameLower === unquotedRankCol) ||
+      (normalizedRankCol !== undefined && nameLower === normalizedRankCol);
     const isLongContent =
       LONG_CONTENT_PATTERNS.some(
         (p) =>

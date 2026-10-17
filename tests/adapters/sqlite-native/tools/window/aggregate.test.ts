@@ -371,5 +371,65 @@ describe("Window Function Tools - Aggregate", () => {
       expect(res.rows[2].moving_avg).toBeCloseTo(5e307, -295);
       expect(res.rows[3].moving_avg).toBeCloseTo(15, 5);
     });
+
+    it("should preserve literal column names prefixed with a dotted table name in running_total and moving_avg", async () => {
+      await adapter.executeWriteQuery(`
+        CREATE TABLE "dot.rt" (
+          "dot.rt.id" INTEGER PRIMARY KEY,
+          "dot.rt.part" TEXT,
+          "dot.rt.val" REAL
+        )
+      `);
+      await adapter.executeWriteQuery(`
+        INSERT INTO "dot.rt" VALUES (1, 'A', 10), (2, 'A', 20), (3, 'B', 30)
+      `);
+
+      const rtTool = tools.find((t) => t.name === "sqlite_window_running_total")!;
+      const rtRes = (await rtTool.handler(
+        {
+          table: "dot.rt",
+          column: "dot.rt.val",
+          orderBy: "dot.rt.id ASC",
+          partitionBy: "dot.rt.part",
+          selectColumns: ["dot.rt.id", "dot.rt.val"],
+          conditions: [{ column: "dot.rt.part", operator: "=", value: "A" }],
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        valueColumn: string;
+        rows: { "dot.rt.id": number; running_total: number }[];
+      };
+
+      expect(rtRes.success).toBe(true);
+      expect(rtRes.valueColumn).toBe("dot.rt.val");
+      expect(rtRes.rows).toHaveLength(2);
+      expect(rtRes.rows[0].running_total).toBe(10);
+      expect(rtRes.rows[1].running_total).toBe(30);
+
+      const maRes = (await getTool().handler(
+        {
+          table: "dot.rt",
+          column: "dot.rt.val",
+          orderBy: "dot.rt.id ASC",
+          partitionBy: "dot.rt.part",
+          windowSize: 2,
+          selectColumns: ["dot.rt.id", "dot.rt.val"],
+          conditions: [{ column: "dot.rt.part", operator: "=", value: "A" }],
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        valueColumn: string;
+        rows: { "dot.rt.id": number; moving_avg: number }[];
+      };
+
+      expect(maRes.success).toBe(true);
+      expect(maRes.valueColumn).toBe("dot.rt.val");
+      expect(maRes.rows).toHaveLength(2);
+      expect(maRes.rows[0].moving_avg).toBe(10);
+      expect(maRes.rows[1].moving_avg).toBe(15);
+    });
   });
 });
+

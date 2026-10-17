@@ -1,7 +1,7 @@
-import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import {
   validateTableExists,
   validateColumnExists,
+  validateNumericColumn,
   formatCellValue,
   formatStatTable,
   buildStatWhereClause,
@@ -131,8 +131,8 @@ async function getWindowColumnList(
         continue;
       }
       if (resolvedTableName !== undefined) {
-        await validateColumnExists(adapter, table, trimmed);
-        sanitizedCols.push(quoteTableColumn(trimmed, resolvedTableName));
+        const resolvedCol = await validateColumnExists(adapter, table, trimmed);
+        sanitizedCols.push(quoteSingleIdentifier(resolvedCol));
       } else if (/^["`[].*["`\]]$/.test(trimmed)) {
         sanitizedCols.push(quoteSingleIdentifier(unquoteIdentifier(trimmed)));
       } else {
@@ -402,30 +402,38 @@ export function createWindowRunningTotalTool(adapter: SqliteAdapter): ToolDefini
         const input = WindowRunningTotalSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
         const tableCheck = await validateTableExists(adapter, input.table);
+        const resolvedCol = await validateColumnExists(adapter, input.table, input.column);
+        await validateNumericColumn(adapter, input.table, resolvedCol);
 
-        const table = tableCheck.schema ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}` : quoteSingleIdentifier(tableCheck.table);
-        const col = quoteSingleIdentifier(unquoteIdentifier(input.column));
-        const partitionSql = input.partitionBy ? `PARTITION BY ${sanitizePartitionBy(input.partitionBy)}` : "";
-        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${sanitizeOrderByExpr(input.orderBy)} ROWS UNBOUNDED PRECEDING)`;
+        const table = formatStatTable(input.table, tableCheck);
+        const col = quoteSingleIdentifier(resolvedCol);
+        const partitionSql = input.partitionBy ? `PARTITION BY ${sanitizePartitionBy(input.partitionBy, tableCheck.table)}` : "";
+        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${sanitizeOrderByExpr(input.orderBy, tableCheck.table)} ROWS UNBOUNDED PRECEDING)`;
 
-        const { columnList, hint } = await getWindowColumnList(adapter, input.table, input.selectColumns);
+        const { columnList, hint } = await getWindowColumnList(
+          adapter,
+          input.table,
+          input.selectColumns,
+          tableCheck.table,
+          resolvedCol,
+        );
 
         let sql = `SELECT ${columnList}, SUM(${col}) ${overClause} as running_total FROM ${table}`;
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            getWhereClause(input),
-          );
-          if (whereSql) {
-            sql += ` WHERE ${whereSql}`;
-            queryParams.push(...whereParams);
-          }
+        const { whereSql, whereParams } = await buildStatWhereClause(
+          adapter,
+          input.table,
+          tableCheck.table,
+          input,
+        );
+        if (whereSql !== "") {
+          sql += ` WHERE ${whereSql}`;
+          queryParams.push(...whereParams);
         }
         if (input.limit) sql += ` LIMIT ${input.limit}`;
         if (input.offset !== undefined && input.offset > 0) sql += ` OFFSET ${input.offset}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
-        return { success: true, valueColumn: input.column, rowCount: result.rows?.length ?? 0, rows: result.rows?.map(row => { const formatted: Record<string, unknown> = {}; for (const k in row) { formatted[k] = formatCellValue(row[k]); } return formatted; }) ?? [], ...(hint ? { hint } : {}) };
+        return { success: true, valueColumn: resolvedCol, rowCount: result.rows?.length ?? 0, rows: result.rows?.map(row => { const formatted: Record<string, unknown> = {}; for (const k in row) { formatted[k] = formatCellValue(row[k]); } return formatted; }) ?? [], ...(hint ? { hint } : {}) };
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -448,10 +456,12 @@ export function createWindowMovingAvgTool(adapter: SqliteAdapter): ToolDefinitio
         const input = WindowMovingAvgSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
         const tableCheck = await validateTableExists(adapter, input.table);
+        const resolvedCol = await validateColumnExists(adapter, input.table, input.column);
+        await validateNumericColumn(adapter, input.table, resolvedCol);
 
-        const table = tableCheck.schema ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}` : quoteSingleIdentifier(tableCheck.table);
-        const col = quoteSingleIdentifier(unquoteIdentifier(input.column));
-        const partitionSql = input.partitionBy ? `PARTITION BY ${sanitizePartitionBy(input.partitionBy)}` : "";
+        const table = formatStatTable(input.table, tableCheck);
+        const col = quoteSingleIdentifier(resolvedCol);
+        const partitionSql = input.partitionBy ? `PARTITION BY ${sanitizePartitionBy(input.partitionBy, tableCheck.table)}` : "";
         const preceding = input.preceding ?? (input.windowSize - 1);
         const following = input.following ?? 0;
         let frameClause = "";
@@ -464,26 +474,32 @@ export function createWindowMovingAvgTool(adapter: SqliteAdapter): ToolDefinitio
         } else {
           frameClause = `ROWS BETWEEN CURRENT ROW AND CURRENT ROW`;
         }
-        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${sanitizeOrderByExpr(input.orderBy)} ${frameClause})`;
+        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${sanitizeOrderByExpr(input.orderBy, tableCheck.table)} ${frameClause})`;
 
-        const { columnList, hint } = await getWindowColumnList(adapter, input.table, input.selectColumns);
+        const { columnList, hint } = await getWindowColumnList(
+          adapter,
+          input.table,
+          input.selectColumns,
+          tableCheck.table,
+          resolvedCol,
+        );
 
         let sql = `SELECT ${columnList}, AVG(${col}) ${overClause} as moving_avg FROM ${table}`;
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            getWhereClause(input),
-          );
-          if (whereSql) {
-            sql += ` WHERE ${whereSql}`;
-            queryParams.push(...whereParams);
-          }
+        const { whereSql, whereParams } = await buildStatWhereClause(
+          adapter,
+          input.table,
+          tableCheck.table,
+          input,
+        );
+        if (whereSql !== "") {
+          sql += ` WHERE ${whereSql}`;
+          queryParams.push(...whereParams);
         }
         if (input.limit) sql += ` LIMIT ${input.limit}`;
         if (input.offset !== undefined && input.offset > 0) sql += ` OFFSET ${input.offset}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
-        return { success: true, valueColumn: input.column, windowSize: input.windowSize, ...(input.preceding !== undefined ? { preceding: input.preceding } : {}), ...(input.following !== undefined ? { following: input.following } : {}), rowCount: result.rows?.length ?? 0, rows: result.rows?.map(row => { const formatted: Record<string, unknown> = {}; for (const k in row) { formatted[k] = formatCellValue(row[k]); } return formatted; }) ?? [], ...(hint ? { hint } : {}) };
+        return { success: true, valueColumn: resolvedCol, windowSize: input.windowSize, ...(input.preceding !== undefined ? { preceding: input.preceding } : {}), ...(input.following !== undefined ? { following: input.following } : {}), rowCount: result.rows?.length ?? 0, rows: result.rows?.map(row => { const formatted: Record<string, unknown> = {}; for (const k in row) { formatted[k] = formatCellValue(row[k]); } return formatted; }) ?? [], ...(hint ? { hint } : {}) };
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
