@@ -4656,10 +4656,16 @@ function normalizeParams(
   }
 
   if (methodName === "checkVersion" || scopedKey === "core.checkVersion") {
+    const isConditionString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      ((v.trim().startsWith("{") && v.trim().endsWith("}")) ||
+        (v.trim().startsWith("[") && v.trim().endsWith("]")) ||
+        /[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
     if (
       args.length >= 2 &&
       (Array.isArray(args[1]) ||
-        (typeof args[1] === "object" && args[1] !== null))
+        (typeof args[1] === "object" && args[1] !== null) ||
+        (args.length === 2 && isConditionString(args[1])))
     ) {
       effectiveParamMapping = ["table", "conditions"];
     } else if (

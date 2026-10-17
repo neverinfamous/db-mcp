@@ -6,6 +6,7 @@ import type {
 import { readOnly, write } from "../../../../utils/annotations.js";
 import {
   formatHandlerError,
+  DbMcpError,
   ValidationError,
   ConflictError,
   ResourceNotFoundError,
@@ -445,10 +446,36 @@ export function createDisableVersioningTool(
           } catch (dropError: unknown) {
             if (typeof savedTriggerSql === "string" && savedTriggerSql !== "") {
               try {
-                await adapter.executeWriteQuery(savedTriggerSql);
+                const qualifiedTriggerSql = savedTriggerSql.replace(
+                  /^(\s*CREATE\s+TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?)/i,
+                  (prefix: string) =>
+                    savedTriggerSql.slice(prefix.length).startsWith(`${safeSchema}.`)
+                      ? prefix
+                      : `${prefix}${safeSchema}.`,
+                );
+                await adapter.executeWriteQuery(qualifiedTriggerSql);
               } catch {
                 // Ignore restoration error
               }
+            }
+            if (
+              dropError instanceof DbMcpError &&
+              dropError.code === "COLUMN_NOT_FOUND" &&
+              dropError.cause instanceof Error &&
+              /error in (?:index|trigger|view|table)\b/i.test(
+                dropError.cause.message,
+              )
+            ) {
+              throw new ValidationError(
+                `Write query failed: ${dropError.cause.message}`,
+                "DROP_COLUMN_FAILED",
+                {
+                  suggestion:
+                    "Cannot drop a column that is referenced by an index, CHECK constraint, foreign key, view, or trigger. Drop those dependent objects first.",
+                  details: dropError.details,
+                  cause: dropError.cause,
+                },
+              );
             }
             throw dropError;
           }

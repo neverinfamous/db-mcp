@@ -614,6 +614,63 @@ describe("Core Tools - Versioning", () => {
         "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='idx_guarded'",
       );
       expect(restoredTrig.rows?.length).toBe(1);
+
+      // 5. Restore trigger in attached database and shadowed main/temp schema when DROP COLUMN fails
+      await tools.get("sqlite_attach_database")?.({
+        path: ":memory:",
+        alias: "aux_ver",
+      });
+      try {
+        await adapter.executeWriteQuery(
+          "CREATE TABLE aux_ver.att_guarded (id INTEGER PRIMARY KEY, val TEXT)",
+        );
+        await tools.get("sqlite_enable_versioning")?.({
+          table: "aux_ver.att_guarded",
+        });
+        await adapter.executeWriteQuery(
+          "CREATE INDEX aux_ver.idx_att_ver ON att_guarded(_version)",
+        );
+        const failAttDis = (await tools.get("sqlite_disable_versioning")?.({
+          table: "aux_ver.att_guarded",
+        })) as { success: boolean; code?: string };
+        expect(failAttDis.success).toBe(false);
+        expect(failAttDis.code).toBe("DROP_COLUMN_FAILED");
+
+        const restoredAttTrig = await adapter.executeReadQuery(
+          "SELECT name FROM aux_ver.sqlite_schema WHERE type='trigger' AND tbl_name='att_guarded'",
+        );
+        expect(restoredAttTrig.rows?.length).toBe(1);
+      } finally {
+        await tools.get("sqlite_detach_database")?.({ alias: "aux_ver" });
+      }
+
+      // Shadowed main table (when temp table of same name exists without _version)
+      await adapter.executeWriteQuery(
+        "CREATE TABLE main.shadow_guarded (id INTEGER PRIMARY KEY, val TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TABLE shadow_guarded (id INTEGER PRIMARY KEY, val TEXT)",
+      );
+      await tools.get("sqlite_enable_versioning")?.({
+        table: "main.shadow_guarded",
+      });
+      await adapter.executeWriteQuery(
+        "CREATE INDEX main.idx_shadow_ver ON shadow_guarded(_version)",
+      );
+      const failShadowDis = (await tools.get("sqlite_disable_versioning")?.({
+        table: "main.shadow_guarded",
+      })) as { success: boolean; code?: string };
+      expect(failShadowDis.success).toBe(false);
+      expect(failShadowDis.code).toBe("DROP_COLUMN_FAILED");
+
+      const mainShadowTrig = await adapter.executeReadQuery(
+        "SELECT name FROM main.sqlite_schema WHERE type='trigger' AND tbl_name='shadow_guarded'",
+      );
+      const tempShadowTrig = await adapter.executeReadQuery(
+        "SELECT name FROM temp.sqlite_schema WHERE type='trigger' AND tbl_name='shadow_guarded'",
+      );
+      expect(mainShadowTrig.rows?.length).toBe(1);
+      expect(tempShadowTrig.rows?.length).toBe(0);
     });
 
     it("should handle checkVersion with whereClause, NULL conditions, float/non-int _version rejection, and Code Mode positional args", async () => {
@@ -682,6 +739,20 @@ describe("Core Tools - Versioning", () => {
       })) as { success: boolean; version?: number };
       expect(posMap.success).toBe(true);
       expect(posMap.version).toBe(1);
+
+      const posSqlStr = (await api.core["checkVersion"]?.(
+        "cv_edge",
+        "id = 1",
+      )) as { success: boolean; version?: number };
+      expect(posSqlStr.success).toBe(true);
+      expect(posSqlStr.version).toBe(1);
+
+      const posJsonStr = (await api.core["checkVersion"]?.(
+        "cv_edge",
+        '{"id": 1}',
+      )) as { success: boolean; version?: number };
+      expect(posJsonStr.success).toBe(true);
+      expect(posJsonStr.version).toBe(1);
     });
 
     it("should harden conditionalUpdate against partial NULL/corrupt _version updates, _version key bypasses, DataView conditions, whereClause/rowId, and Code Mode positional args", async () => {
