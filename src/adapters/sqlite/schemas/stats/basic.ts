@@ -35,7 +35,27 @@ const coerceEnumValues =
 const coerceSelectColumns = (val: unknown): unknown => {
   if (typeof val === "string") {
     const trimmed = val.trim();
-    return trimmed === "" ? [] : [trimmed];
+    if (trimmed === "") return [];
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) return parsed;
+      } catch {
+        /* ignore */
+      }
+    }
+    if (
+      trimmed.includes(",") &&
+      !trimmed.startsWith('"') &&
+      !trimmed.startsWith("'") &&
+      !trimmed.startsWith("`")
+    ) {
+      return trimmed
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s !== "");
+    }
+    return [trimmed];
   }
   return val;
 };

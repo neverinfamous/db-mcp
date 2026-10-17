@@ -191,6 +191,83 @@ describe("Stats Tools", () => {
       // First should be 50 (lowest)
       expect(result.rows[0]?.["amount"]).toBe(50);
     });
+
+    it("should resolve table-qualified columns on dotted tables, literal table-prefixed columns, CSV/JSON selectColumns, and reject rowid on WITHOUT ROWID/views", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.topn" ("id" INTEGER PRIMARY KEY, "my.col" REAL, "body" TEXT, "description" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.topn" VALUES (1, 10.5, 'b1', 'd1'), (2, 30.5, 'b2', 'd2')`,
+      );
+
+      const qualRes = (await tools.get("sqlite_stats_top_n")?.({
+        table: "dot.topn",
+        column: "dot.topn.my.col",
+        selectColumns: "dot.topn.id, dot.topn.my.col",
+        where: [{ column: "dot.topn.id", operator: ">", value: 0 }],
+      })) as {
+        success: boolean;
+        rows: Record<string, unknown>[];
+      };
+      expect(qualRes.success).toBe(true);
+      expect(qualRes.rows).toEqual([
+        { id: 2, "my.col": 30.5 },
+        { id: 1, "my.col": 10.5 },
+      ]);
+
+      // Table-qualified long-content rank column on dotted table without selectColumns
+      const longRankRes = (await tools.get("sqlite_stats_top_n")?.({
+        table: "dot.topn",
+        column: "dot.topn.body",
+        n: 1,
+      })) as {
+        success: boolean;
+        rows: Record<string, unknown>[];
+        hint?: string;
+      };
+      expect(longRankRes.success).toBe(true);
+      expect(longRankRes.rows[0]?.["body"]).toBe("b2");
+      expect(longRankRes.hint).toContain("description");
+
+      // Unquoted literal column starting with table prefix
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "pref_topn" ("id" INTEGER PRIMARY KEY, "pref_topn.val" REAL)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "pref_topn" VALUES (1, 15), (2, 25)`,
+      );
+      const prefRes = (await tools.get("sqlite_stats_top_n")?.({
+        table: "pref_topn",
+        column: "pref_topn.val",
+        selectColumns: '["id", "pref_topn.val"]',
+        conditions: "id >= 1",
+      })) as {
+        success: boolean;
+        rows: Record<string, unknown>[];
+      };
+      expect(prefRes.success).toBe(true);
+      expect(prefRes.rows[0]?.["pref_topn.val"]).toBe(25);
+
+      // Reject rowid on WITHOUT ROWID table and VIEW
+      await adapter.executeWriteQuery(
+        "CREATE TABLE no_rowid_topn (k TEXT PRIMARY KEY, v INTEGER) WITHOUT ROWID",
+      );
+      await adapter.executeWriteQuery("CREATE VIEW v_sales AS SELECT id, amount FROM sales");
+      const noRowidCol = (await tools.get("sqlite_stats_top_n")?.({
+        table: "no_rowid_topn",
+        column: "rowid",
+      })) as { success: boolean; code: string };
+      expect(noRowidCol.success).toBe(false);
+      expect(noRowidCol.code).toBe("COLUMN_NOT_FOUND");
+
+      const viewRowidSel = (await tools.get("sqlite_stats_top_n")?.({
+        table: "v_sales",
+        column: "amount",
+        selectColumns: ["id", "rowid"],
+      })) as { success: boolean; code: string };
+      expect(viewRowidSel.success).toBe(false);
+      expect(viewRowidSel.code).toBe("COLUMN_NOT_FOUND");
+    });
   });
 
   describe("sqlite_stats_distinct", () => {
@@ -203,6 +280,56 @@ describe("Stats Tools", () => {
       expect(result.values).toContain("Electronics");
       expect(result.values).toContain("Gadgets");
       expect(result.values).toHaveLength(2);
+    });
+
+    it("should resolve table-qualified columns on dotted tables, literal table-prefixed columns, where polymorphism, and reject rowid on WITHOUT ROWID/views", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.dist2" ("my.col" TEXT, "dot.dist2.lit" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.dist2" VALUES ('a', 'L1'), ('b', 'L2'), ('a', 'L1')`,
+      );
+
+      const qualRes = (await tools.get("sqlite_stats_distinct")?.({
+        table: "dot.dist2",
+        column: "dot.dist2.my.col",
+        where: { "dot.dist2.lit": "L1" },
+      })) as {
+        success: boolean;
+        distinctCount: number;
+        values: string[];
+      };
+      expect(qualRes.success).toBe(true);
+      expect(qualRes.distinctCount).toBe(1);
+      expect(qualRes.values).toEqual(["a"]);
+
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "pref_dist" ("pref_dist.val" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "pref_dist" VALUES ('x'), ('y'), ('x')`,
+      );
+      const prefRes = (await tools.get("sqlite_stats_distinct")?.({
+        table: "pref_dist",
+        column: "pref_dist.val",
+      })) as {
+        success: boolean;
+        distinctCount: number;
+        values: string[];
+      };
+      expect(prefRes.success).toBe(true);
+      expect(prefRes.distinctCount).toBe(2);
+      expect(prefRes.values).toEqual(["x", "y"]);
+
+      await adapter.executeWriteQuery(
+        "CREATE TABLE no_rowid_dist (k TEXT PRIMARY KEY) WITHOUT ROWID",
+      );
+      const noRowidDist = (await tools.get("sqlite_stats_distinct")?.({
+        table: "no_rowid_dist",
+        column: "rowid",
+      })) as { success: boolean; code: string };
+      expect(noRowidDist.success).toBe(false);
+      expect(noRowidDist.code).toBe("COLUMN_NOT_FOUND");
     });
   });
 

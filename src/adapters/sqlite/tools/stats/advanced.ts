@@ -6,6 +6,7 @@ import {
   formatCellValue,
   formatStatTable,
   buildStatWhereClause,
+  resolveStatWhereAliases,
 } from "./helpers.js";
 /**
  * Advanced Statistics Tools
@@ -59,7 +60,7 @@ export function createDistinctValuesTool(
     annotations: readOnly("Distinct Values"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const aliasedParams = resolveAliases(params, {
+        let aliasedParams = resolveAliases(params, {
           tableName: "table",
           name: "table",
           columnName: "column",
@@ -68,10 +69,8 @@ export function createDistinctValuesTool(
           top: "limit",
           count: "limit",
           max: "limit",
-          condition: "conditions",
-          filter: "conditions",
-          where: "whereClause",
         });
+        aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = DistinctValuesSchema.parse(aliasedParams);
 
         const tableName = input.table ?? input.tableName;
@@ -81,16 +80,11 @@ export function createDistinctValuesTool(
         if (columnName === undefined || columnName === null) throw new ValidationError("column is required");
 
         const tableCheck = await validateTableExists(adapter, tableName);
-
-        const colParsed = parseTableReference(columnName);
-        const rawColName =
-          colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
-            ? colParsed.table
-            : unquoteIdentifier(columnName);
-
-        if (!["rowid", "oid", "_rowid_"].includes(rawColName.toLowerCase())) {
-          await validateColumnExists(adapter, tableName, columnName);
-        }
+        const rawColName = await validateColumnExists(
+          adapter,
+          tableName,
+          columnName,
+        );
 
         const table = formatStatTable(tableName, tableCheck);
         const column = quoteSingleIdentifier(rawColName);

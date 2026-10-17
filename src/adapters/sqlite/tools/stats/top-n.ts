@@ -5,6 +5,8 @@ import {
   formatCellValue,
   formatStatTable,
   buildStatWhereClause,
+  extractBareColumnName,
+  resolveStatWhereAliases,
 } from "./helpers.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -14,11 +16,7 @@ import type {
 } from "../../../../types/index.js";
 import { resolveAliases } from "../../types.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import {
-  quoteSingleIdentifier,
-  parseTableReference,
-  unquoteIdentifier,
-} from "../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -55,11 +53,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
           columns: "selectColumns",
           select: "selectColumns",
         });
-        aliasedParams = resolveAliases(aliasedParams, {
-          condition: "conditions",
-          filter: "conditions",
-          where: "whereClause",
-        });
+        aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = TopNSchema.parse(aliasedParams);
 
         const tableName = input.table ?? input.tableName;
@@ -69,28 +63,20 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
         if (columnName === undefined || columnName === null) throw new ValidationError("column is required");
 
         const tableCheck = await validateTableExists(adapter, tableName);
-        const colParsed = parseTableReference(columnName);
-        const rawRankColName =
-          colParsed.schema !== undefined &&
-          colParsed.schema !== "" &&
-          colParsed.schema.toLowerCase() === tableCheck.table.toLowerCase()
-            ? colParsed.table
-            : unquoteIdentifier(columnName);
-        if (
-          !["rowid", "oid", "_rowid_"].includes(rawRankColName.toLowerCase())
-        ) {
-          await validateColumnExists(adapter, tableName, columnName);
-        }
+        const rawRankColName = await validateColumnExists(
+          adapter,
+          tableName,
+          columnName,
+        );
+        let resolvedSelectCols: string[] = [];
         if (input.selectColumns && input.selectColumns.length > 0) {
-          const colsToValidate = input.selectColumns.filter(
-            (c) =>
-              c !== "*" &&
-              !["rowid", "oid", "_rowid_"].includes(
-                unquoteIdentifier(c).toLowerCase(),
-              ),
-          );
+          const colsToValidate = input.selectColumns.filter((c) => c !== "*");
           if (colsToValidate.length > 0) {
-            await validateColumnsExist(adapter, tableName, colsToValidate);
+            resolvedSelectCols = await validateColumnsExist(
+              adapter,
+              tableName,
+              colsToValidate,
+            );
           }
         }
 
@@ -102,19 +88,15 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
         let hint: string | undefined;
 
         if (input.selectColumns && input.selectColumns.length > 0) {
-          // Explicit column selection — use as-is
+          // Explicit column selection — use resolved column names
+          let resolvedIdx = 0;
           columnList = input.selectColumns
             .map((col) => {
               if (col === "*") return "*";
-              const parsed = parseTableReference(col);
-              if (
-                parsed.schema !== undefined &&
-                parsed.schema !== "" &&
-                parsed.schema.toLowerCase() === tableCheck.table.toLowerCase()
-              ) {
-                return quoteSingleIdentifier(parsed.table);
-              }
-              return quoteSingleIdentifier(unquoteIdentifier(col));
+              const resolvedCol =
+                resolvedSelectCols[resolvedIdx++] ??
+                extractBareColumnName(col, tableCheck.table);
+              return quoteSingleIdentifier(resolvedCol);
             })
             .join(", ");
         } else {
@@ -142,7 +124,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
             cols = [];
           }
           if (cols.length === 0) {
-            const tableInfo = await adapter.describeTable(tableName);
+            const tableInfo = await adapter.describeTable(tableCheck.table);
             cols = tableInfo.columns ?? [];
           }
           const TEXT_TYPES = new Set([

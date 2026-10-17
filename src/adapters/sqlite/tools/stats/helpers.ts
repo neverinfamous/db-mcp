@@ -70,6 +70,48 @@ export function quoteTableColumn(
   );
 }
 
+import { isRecord } from "../../../../utils/type-guards.js";
+
+export function resolveStatWhereAliases(raw: unknown): unknown {
+  if (!isRecord(raw)) {
+    return raw;
+  }
+  const obj: Record<string, unknown> = { ...raw };
+  if (obj["condition"] !== undefined && obj["conditions"] === undefined) {
+    obj["conditions"] = obj["condition"];
+  }
+  if (obj["filter"] !== undefined && obj["conditions"] === undefined) {
+    obj["conditions"] = obj["filter"];
+  }
+  if (obj["where"] !== undefined) {
+    if (typeof obj["where"] === "string" && obj["whereClause"] === undefined) {
+      obj["whereClause"] = obj["where"];
+    } else if (obj["conditions"] === undefined) {
+      obj["conditions"] = obj["where"];
+    }
+  }
+  if (typeof obj["whereClause"] === "object" && obj["whereClause"] !== null) {
+    if (obj["conditions"] === undefined) obj["conditions"] = obj["whereClause"];
+    delete obj["whereClause"];
+  }
+  if (
+    typeof obj["conditions"] === "string" &&
+    obj["whereClause"] === undefined
+  ) {
+    try {
+      const parsed: unknown = JSON.parse(obj["conditions"]);
+      if (typeof parsed !== "object" || parsed === null) {
+        obj["whereClause"] = obj["conditions"];
+        delete obj["conditions"];
+      }
+    } catch {
+      obj["whereClause"] = obj["conditions"];
+      delete obj["conditions"];
+    }
+  }
+  return obj;
+}
+
 async function hasImplicitRowid(
   adapter: SqliteAdapter,
   rawTableInput: string,
@@ -77,7 +119,9 @@ async function hasImplicitRowid(
   rowidCol: string,
 ): Promise<boolean> {
   const safeTable = formatStatTable(rawTableInput, resolved);
-  const safeCol = quoteSingleIdentifier(rowidCol);
+  const safeCol = ROWID_ALIASES.has(rowidCol.toLowerCase())
+    ? rowidCol.toLowerCase()
+    : quoteSingleIdentifier(rowidCol);
   try {
     await adapter.executeReadQuery(
       `SELECT ${safeCol} FROM ${safeTable} LIMIT 0`,
@@ -210,17 +254,21 @@ export async function buildStatWhereClause(
       );
     }
     let resolvedIdx = 0;
-    const preResolvedConditions = input.conditions.map((c) => {
+    const normalizedConditions = input.conditions.map((c) => {
       if (c.isExpression) return c;
       const resolvedCol = resolvedCondCols[resolvedIdx++];
-      return resolvedCol !== undefined && resolvedCol !== ""
-        ? { ...c, column: quoteSingleIdentifier(resolvedCol) }
-        : c;
+      if (resolvedCol !== undefined && resolvedCol !== "") {
+        if (ROWID_ALIASES.has(resolvedCol.toLowerCase())) {
+          return {
+            ...c,
+            column: resolvedCol.toLowerCase(),
+            isExpression: true,
+          };
+        }
+        return { ...c, column: quoteSingleIdentifier(resolvedCol) };
+      }
+      return normalizeConvenienceConditions([c], resolvedTableName)[0] ?? c;
     });
-    const normalizedConditions = normalizeConvenienceConditions(
-      preResolvedConditions,
-      resolvedTableName,
-    );
     const { sql: condSql, params: condParams } =
       buildWhereClause(normalizedConditions);
     if (condSql !== "") {
