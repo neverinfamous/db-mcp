@@ -396,6 +396,24 @@ describe("Admin Tools - Backup Create & Vacuum Into", () => {
       })) as { success: boolean; code?: string };
       expect(nullByte.success).toBe(false);
       expect(nullByte.code).toBe("VALIDATION_ERROR");
+
+      const trailingDot = (await tools.get("sqlite_vacuum_into")?.({
+        outputPath: vacuumTarget,
+        schema: "main.",
+      })) as { success: boolean; code?: string };
+      expect(trailingDot.success).toBe(false);
+      expect(trailingDot.code).toBe("VALIDATION_ERROR");
+    });
+
+    it("should reject vacuuming the temp schema instead of silently succeeding without creating a file", async () => {
+      const tempRes = (await tools.get("sqlite_vacuum_into")?.({
+        outputPath: vacuumTarget,
+        schema: "temp",
+      })) as { success: boolean; code?: string; error?: string };
+      expect(tempRes.success).toBe(false);
+      expect(tempRes.code).toBe("VALIDATION_ERROR");
+      expect(tempRes.error).toContain("Cannot vacuum the temp database");
+      expect(fs.existsSync(vacuumTarget)).toBe(false);
     });
   });
 });

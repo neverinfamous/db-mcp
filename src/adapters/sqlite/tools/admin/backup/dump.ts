@@ -238,10 +238,14 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
 
               if (isVirtual) {
                 const upperSql = cleanSql.toUpperCase();
-                if (/\bUSING\s+(FTS|RTREE|GEOPOLY|VEC0)/.test(upperSql)) {
+                if (
+                  /\bUSING\s+(FTS[345]?\b|RTREE\b|GEOPOLY\b|VEC0\b)/.test(
+                    upperSql,
+                  )
+                ) {
                   shouldDumpData = true;
                   if (
-                    /\bUSING\s+FTS5\b/i.test(cleanSql) &&
+                    /\bUSING\s+FTS[45]\b/i.test(cleanSql) &&
                     /\bCONTENT\s*=\s*(?:''|"")/i.test(sqlStr)
                   ) {
                     shouldDumpData = false;
@@ -337,7 +341,12 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
                 queryParams.push(lastRowid);
               }
               query += ` ORDER BY ${rowidCol} ASC LIMIT ${limit}`;
-            } else if (pkCols.length > 0) {
+            } else if (
+              tableObj.isWithoutRowid &&
+              pkCols.length > 0 &&
+              (lastPkVals === null ||
+                lastPkVals.every((v) => v !== null && v !== undefined))
+            ) {
               query = `SELECT ${colsSelectStr} FROM ${quotedTable}`;
               if (lastPkVals?.length === pkCols.length) {
                 const cols = pkCols.map((c) => quoteColumnIdentifier(c)).join(", ");
@@ -347,6 +356,9 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
               }
               const order = pkCols.map((c) => `${quoteColumnIdentifier(c)} ASC`).join(", ");
               query += ` ORDER BY ${order} LIMIT ${limit}`;
+            } else if (pkCols.length > 0) {
+              const order = pkCols.map((c) => `${quoteColumnIdentifier(c)} ASC`).join(", ");
+              query = `SELECT ${colsSelectStr} FROM ${quotedTable} ORDER BY ${order} LIMIT ${limit} OFFSET ${offset}`;
             } else {
               query = `SELECT ${colsSelectStr} FROM ${quotedTable} LIMIT ${limit} OFFSET ${offset}`;
             }
@@ -385,7 +397,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
                 lastRowid = lastRowidValue;
               } else if (useRowid) {
                 useRowid = false;
-              } else if (pkCols.length > 0) {
+              } else if (tableObj.isWithoutRowid && pkCols.length > 0) {
                 lastPkVals = pkCols.map((c) => lastRow[c]);
               }
             }

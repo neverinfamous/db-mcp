@@ -311,7 +311,21 @@ export function quoteColumnIdentifier(name: string): string {
 }
 
 function escapeSqlString(str: string): string {
-  return "'" + str.replace(/'/g, "''") + "'";
+  if (!str.includes("\0")) {
+    return "'" + str.replace(/'/g, "''") + "'";
+  }
+  const parts = str.split("\0");
+  const tokens: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    if (i > 0) {
+      tokens.push("char(0)");
+    }
+    const part = parts[i];
+    if (part !== undefined && part.length > 0) {
+      tokens.push("'" + part.replace(/'/g, "''") + "'");
+    }
+  }
+  return tokens.join(" || ");
 }
 
 export function formatSqlValue(val: unknown): string {

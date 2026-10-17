@@ -1545,7 +1545,8 @@ function normalizeParams(
     !/\.(db|sqlite|sqlite3)$/i.test(args[0].trim()) &&
     (args[1].includes("/") ||
       args[1].includes("\\") ||
-      /\.(db|sqlite|sqlite3)$/i.test(args[1].trim()))
+      /\.(db|sqlite|sqlite3)$/i.test(args[1].trim()) ||
+      (!args[0].includes(".") && args[1].includes(".")))
   ) {
     effectiveParamMapping = ["schema", "outputPath"];
   }

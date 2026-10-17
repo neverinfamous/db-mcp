@@ -378,6 +378,32 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       try {
+        const dbListResult = await adapter.executeQuery("PRAGMA database_list");
+        for (const row of dbListResult.rows ?? []) {
+          const attachedFile = rowString(row, "file");
+          if (attachedFile) {
+            const resolvedAttached = nodePath.resolve(attachedFile);
+            const matchesAttached =
+              process.platform === "win32"
+                ? resolvedPath.toLowerCase() === resolvedAttached.toLowerCase()
+                : resolvedPath === resolvedAttached;
+            if (matchesAttached) {
+              return {
+                ...formatHandlerError(
+                  new ValidationError(
+                    "Cannot vacuum into a currently attached database file. Detach it first or specify a different output path.",
+                  ),
+                ),
+                outputPath: input.outputPath,
+              };
+            }
+          }
+        }
+      } catch {
+        // Ignore if PRAGMA database_list is unavailable
+      }
+
+      try {
         const fs = await import("node:fs/promises");
         
         const dir = nodePath.dirname(resolvedPath);
@@ -426,7 +452,26 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
 
       let cleanSchema: string | undefined;
       if (input.schema !== undefined) {
-        cleanSchema = unquoteIdentifier(input.schema).trim();
+        const rawTrimmed = input.schema.trim();
+        cleanSchema = unquoteIdentifier(rawTrimmed).trim();
+        if (
+          cleanSchema === rawTrimmed &&
+          (rawTrimmed.startsWith(".") || rawTrimmed.endsWith("."))
+        ) {
+          return {
+            ...formatHandlerError(
+              new ValidationError(
+                `Invalid schema identifier '${input.schema}': leading or trailing dot is not allowed.`,
+                "VALIDATION_ERROR",
+                {
+                  suggestion:
+                    "Specify a valid schema name (e.g., 'main' or an attached database name).",
+                },
+              ),
+            ),
+            outputPath: input.outputPath,
+          };
+        }
         try {
           quoteSingleIdentifier(cleanSchema);
         } catch (e: unknown) {
@@ -442,6 +487,21 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
                         "Specify a valid schema name (e.g., 'main' or an attached database name).",
                     },
                   ),
+            ),
+            outputPath: input.outputPath,
+          };
+        }
+        if (cleanSchema.toLowerCase() === "temp") {
+          return {
+            ...formatHandlerError(
+              new ValidationError(
+                "Cannot vacuum the temp database.",
+                "VALIDATION_ERROR",
+                {
+                  suggestion:
+                    "Vacuum the main database or an attached database instead.",
+                },
+              ),
             ),
             outputPath: input.outputPath,
           };

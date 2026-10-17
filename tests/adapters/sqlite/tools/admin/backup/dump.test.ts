@@ -191,5 +191,31 @@ describe("Admin Tools - Dump", () => {
       expect(dumpContent).not.toContain(`"gen_virt"`);
       expect(dumpContent).not.toContain(`"gen_stored"`);
     });
+
+    it("should encode NUL bytes via char(0) concatenation and skip data INSERTs for fts5vocab virtual tables", async () => {
+      await adapter.executeWriteQuery(
+        "INSERT INTO test_data (num, flag, str) VALUES (99, true, 'before' || char(0) || 'after')",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE VIRTUAL TABLE ft_base USING fts5(body)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO ft_base (body) VALUES ('hello world')",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE VIRTUAL TABLE ft_vocab USING fts5vocab('ft_base', 'row')",
+      );
+
+      const res = (await tools.get("sqlite_dump")?.({
+        outputPath: dumpTarget,
+      })) as { success: boolean };
+      expect(res.success).toBe(true);
+
+      const dumpContent = fs.readFileSync(dumpTarget, "utf8");
+      expect(dumpContent).toContain("'before' || char(0) || 'after'");
+      expect(dumpContent.includes("\0")).toBe(false);
+      expect(dumpContent).toContain("CREATE VIRTUAL TABLE ft_vocab USING fts5vocab");
+      expect(dumpContent).not.toContain('INSERT INTO "ft_vocab"');
+    });
   });
 });
