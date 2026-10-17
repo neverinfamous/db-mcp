@@ -261,8 +261,8 @@ export const SummaryStatsSchema = z.object({
   tableName: z.string().trim().min(1).optional().describe("Alias for table name"),
   columns: z
     .preprocess(
-      (val: unknown) => (typeof val === "string" ? [val] : val),
-      z.array(z.string().trim().min(1)).max(100).optional(),
+      coerceSelectColumns,
+      z.array(z.string().trim().min(1)).min(1).max(100).optional(),
     )
     .describe("Columns to summarize (default: all numeric)"),
   conditions: z

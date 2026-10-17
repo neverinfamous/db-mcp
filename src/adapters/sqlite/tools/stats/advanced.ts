@@ -21,11 +21,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import {
-  quoteSingleIdentifier,
-  parseTableReference,
-  unquoteIdentifier,
-} from "../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -145,14 +141,13 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
           column: "columns",
           columnName: "columns",
           col: "columns",
+          cols: "columns",
+          columnNames: "columns",
+          fields: "columns",
           selectColumns: "columns",
           select: "columns",
         });
-        aliasedParams = resolveAliases(aliasedParams, {
-          condition: "conditions",
-          filter: "conditions",
-          where: "whereClause",
-        });
+        aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = SummaryStatsSchema.parse(aliasedParams);
 
         const tableName = input.table ?? input.tableName;
@@ -206,36 +201,16 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
         let resolvedCols: { outputName: string; sqlCol: string; type: string }[];
         if (input.columns !== undefined) {
-          const colsToValidate = input.columns.filter((col) => {
-            const colParsed = parseTableReference(col);
-            const rawColName =
-              colParsed.schema !== undefined &&
-              colParsed.schema !== "" &&
-              colParsed.schema.toLowerCase() === tableCheck.table.toLowerCase()
-                ? colParsed.table
-                : unquoteIdentifier(col);
-            return !["rowid", "oid", "_rowid_"].includes(
-              rawColName.toLowerCase(),
-            );
-          });
-          if (colsToValidate.length > 0) {
-            await validateColumnsExist(adapter, tableName, colsToValidate);
-          }
-          resolvedCols = input.columns.map((col) => {
-            const colParsed = parseTableReference(col);
-            const rawColName =
-              colParsed.schema !== undefined &&
-              colParsed.schema !== "" &&
-              colParsed.schema.toLowerCase() === tableCheck.table.toLowerCase()
-                ? colParsed.table
-                : unquoteIdentifier(col);
+          const validatedCols = await validateColumnsExist(
+            adapter,
+            tableName,
+            input.columns,
+          );
+          resolvedCols = validatedCols.map((rawColName) => {
             const isRowid = ["rowid", "oid", "_rowid_"].includes(
               rawColName.toLowerCase(),
             );
-            const matched =
-              columnTypeMap.get(rawColName.toLowerCase()) ??
-              columnTypeMap.get(unquoteIdentifier(col).toLowerCase()) ??
-              columnTypeMap.get(col.toLowerCase());
+            const matched = columnTypeMap.get(rawColName.toLowerCase());
             const canonicalName = matched?.canonicalName ?? rawColName;
             return {
               outputName: canonicalName,
@@ -283,14 +258,30 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
           error?: string;
         }[] = [];
 
-        const validColumns: { outputName: string; sqlCol: string }[] = [];
-        for (const col of resolvedCols) {
-          if (!isNumericType(col.type)) {
-            summaries.push({ column: col.outputName, error: "Not numeric" });
-          } else {
-            validColumns.push(col);
+        const validColumns: {
+          index: number;
+          outputName: string;
+          sqlCol: string;
+        }[] = [];
+        for (const [index, col] of resolvedCols.entries()) {
+          if (isNumericType(col.type)) {
+            validColumns.push({
+              index,
+              outputName: col.outputName,
+              sqlCol: col.sqlCol,
+            });
           }
         }
+
+        const numericResults = new Map<
+          number,
+          {
+            count: number;
+            avg: number | null;
+            min: number | null;
+            max: number | null;
+          }
+        >();
 
         if (validColumns.length > 0) {
           const selectParts = validColumns.map((col, i) => {
@@ -322,13 +313,24 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
             const min = row[`min_${i}`];
             const max = row[`max_${i}`];
 
-            summaries.push({
-              column: col.outputName,
+            numericResults.set(col.index, {
               count,
               avg: toNumberOrNull(avg),
               min: toNumberOrNull(min),
               max: toNumberOrNull(max),
             });
+          }
+        }
+
+        for (const [index, col] of resolvedCols.entries()) {
+          const numRes = numericResults.get(index);
+          if (numRes !== undefined) {
+            summaries.push({
+              column: col.outputName,
+              ...numRes,
+            });
+          } else {
+            summaries.push({ column: col.outputName, error: "Not numeric" });
           }
         }
 
@@ -368,11 +370,7 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
           count: "limit",
           max: "limit",
         });
-        aliasedParams = resolveAliases(aliasedParams, {
-          condition: "conditions",
-          filter: "conditions",
-          where: "whereClause",
-        });
+        aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = FrequencySchema.parse(aliasedParams);
 
         const tableName = input.table ?? input.tableName;
@@ -384,16 +382,11 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
           throw new ValidationError("column is required");
 
         const tableCheck = await validateTableExists(adapter, tableName);
-
-        const colParsed = parseTableReference(columnName);
-        const rawColName =
-          colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
-            ? colParsed.table
-            : unquoteIdentifier(columnName);
-
-        if (!["rowid", "oid", "_rowid_"].includes(rawColName.toLowerCase())) {
-          await validateColumnExists(adapter, tableName, columnName);
-        }
+        const rawColName = await validateColumnExists(
+          adapter,
+          tableName,
+          columnName,
+        );
 
         const table = formatStatTable(tableName, tableCheck);
         const column = quoteSingleIdentifier(rawColName);

@@ -825,15 +825,27 @@ describe("Statistics Tools", () => {
       ]);
 
       const singleAlias = (await tools.get("sqlite_stats_summary")?.({
-        table: "sales",
-        col: "sales.price",
+        table: "dot.sum",
+        cols: "dot.sum.my.num, tag.col, big.val",
+        where: { "tag.col": "a" },
       })) as {
         success: boolean;
-        summaries: { column: string; count: number }[];
+        summaries: { column: string; count?: number; error?: string }[];
       };
       expect(singleAlias.success).toBe(true);
-      expect(singleAlias.summaries[0]?.column).toBe("price");
-      expect(singleAlias.summaries[0]?.count).toBe(10);
+      expect(singleAlias.summaries.map((s) => s.column)).toEqual([
+        "my.num",
+        "tag.col",
+        "big.val",
+      ]);
+      expect(singleAlias.summaries[1]?.error).toBe("Not numeric");
+
+      const emptyCols = (await tools.get("sqlite_stats_summary")?.({
+        table: "sales",
+        columns: [],
+      })) as { success: boolean; code: string };
+      expect(emptyCols.success).toBe(false);
+      expect(emptyCols.code).toBe("VALIDATION_ERROR");
 
       const badCond = (await tools.get("sqlite_stats_summary")?.({
         table: "sales",
@@ -869,9 +881,9 @@ describe("Statistics Tools", () => {
 
       const dotRes = (await tools.get("sqlite_stats_frequency")?.({
         name: "dot.freq",
-        col: "my.cat",
+        col: "dot.freq.my.cat",
         top: 1,
-        filter: [{ column: "other.col", operator: "=", value: "a" }],
+        where: { "other.col": "a" },
       })) as {
         success: boolean;
         distinctValues: number;
@@ -880,6 +892,16 @@ describe("Statistics Tools", () => {
       expect(dotRes.success).toBe(true);
       expect(dotRes.distinctValues).toBe(2);
       expect(dotRes.distribution).toEqual([{ value: "x", frequency: 2 }]);
+
+      await adapter.executeWriteQuery(
+        "CREATE TABLE nr_freq (k TEXT PRIMARY KEY, v INT) WITHOUT ROWID",
+      );
+      const nrRowid = (await tools.get("sqlite_stats_frequency")?.({
+        table: "nr_freq",
+        column: "rowid",
+      })) as { success: boolean; code: string };
+      expect(nrRowid.success).toBe(false);
+      expect(nrRowid.code).toBe("COLUMN_NOT_FOUND");
 
       const badCond = (await tools.get("sqlite_stats_frequency")?.({
         table: "sales",

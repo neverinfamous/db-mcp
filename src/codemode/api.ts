@@ -3134,10 +3134,22 @@ function normalizeParams(
     methodName === "freq" ||
     scopedKey === "stats.freq"
   ) {
-    const isWhereString = (v: unknown): boolean =>
-      typeof v === "string" &&
-      !/[;]|--|\/\*/.test(v) &&
-      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    const isWhereString = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const trimmed = v.trim();
+      if (
+        (trimmed.startsWith("[") &&
+          trimmed.endsWith("]") &&
+          trimmed.includes("{")) ||
+        (trimmed.startsWith("{") && trimmed.endsWith("}"))
+      ) {
+        return true;
+      }
+      return (
+        !/[;]|--|\/\*/.test(v) &&
+        (/[=<>!]|\b(?:is|in|like|glob|between|and|or|not|null)\b/i.test(v))
+      );
+    };
     if (
       args.length >= 3 &&
       (Array.isArray(args[2]) || isRecord(args[2]) || isWhereString(args[2]))
@@ -3153,10 +3165,22 @@ function normalizeParams(
     scopedKey === "stats.summary" ||
     scopedKey === "stats.describe"
   ) {
-    const isWhereString = (v: unknown): boolean =>
-      typeof v === "string" &&
-      !/[;]|--|\/\*/.test(v) &&
-      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    const isWhereString = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const trimmed = v.trim();
+      if (
+        (trimmed.startsWith("[") &&
+          trimmed.endsWith("]") &&
+          trimmed.includes("{")) ||
+        (trimmed.startsWith("{") && trimmed.endsWith("}"))
+      ) {
+        return true;
+      }
+      return (
+        !/[;]|--|\/\*/.test(v) &&
+        (/[=<>!]|\b(?:is|in|like|glob|between|and|or|not|null)\b/i.test(v))
+      );
+    };
     const isStringArray = (v: unknown): boolean =>
       Array.isArray(v) && v.every((item) => typeof item === "string");
     if (
@@ -3166,6 +3190,23 @@ function normalizeParams(
         isWhereString(args[1]))
     ) {
       effectiveParamMapping = ["table", "conditions", "columns"];
+    } else if (
+      args.length >= 3 &&
+      typeof args[1] === "string" &&
+      !isWhereString(args[1]) &&
+      typeof args[2] === "string" &&
+      !isWhereString(args[2])
+    ) {
+      const colArgs: string[] = [];
+      for (let i = 1; i < args.length; i++) {
+        const arg = args[i];
+        if (typeof arg === "string" && !isWhereString(arg)) {
+          colArgs.push(arg);
+        } else {
+          break;
+        }
+      }
+      args.splice(1, colArgs.length, colArgs);
     }
   }
 
