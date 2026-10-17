@@ -1634,8 +1634,18 @@ function normalizeParams(
           if (nextBool !== undefined) {
             dynamicMapping.push(nextBool);
           }
-        } else if (typeof arg === "string" && !dynamicMapping.includes("cursor")) {
-          dynamicMapping.push("cursor");
+        } else if (typeof arg === "string") {
+          if (
+            i === 2 &&
+            !dynamicMapping.includes("columns") &&
+            !/^eyJ[A-Za-z0-9+/=_-]+$/.test(arg.trim())
+          ) {
+            dynamicMapping.push("columns");
+          } else if (!dynamicMapping.includes("cursor")) {
+            dynamicMapping.push("cursor");
+          } else if (!dynamicMapping.includes("columns")) {
+            dynamicMapping.push("columns");
+          }
         } else {
           const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
           if (fallback !== undefined) dynamicMapping.push(fallback);

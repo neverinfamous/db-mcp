@@ -355,17 +355,30 @@ describe("FTS Tools", () => {
       expect(sysRebuild["success"]).toBe(false);
       expect(sysRebuild["code"]).toBe("VALIDATION_ERROR");
 
-      // Table-qualified columns and '1'/'0' boolean coercion
+      // Table-qualified columns, comma-separated/JSON string columns, and '1'/'0' boolean coercion
       const qualSearch = (await tools.get("sqlite_fts_search")?.({
         table: "ext_docs_fts",
         query: "Alpha",
-        columns: ["ext_docs_fts.title"],
+        columns: "ext_docs_fts.title, body",
         includeFacets: "1",
         highlight: "1",
       })) as Record<string, unknown>;
       expect(qualSearch["success"]).toBe(true);
       expect(qualSearch["rowCount"]).toBe(1);
       expect((qualSearch["facets"] as Record<string, number>)["title"]).toBe(1);
+
+      // Hidden FTS5 columns (rank, tableName) and empty string columns should fail validation/lookup even on wildcard query
+      for (const badCol of ["rank", "ext_docs_fts", "rowid", ""]) {
+        const badColRes = (await tools.get("sqlite_fts_search")?.({
+          table: "ext_docs_fts",
+          query: "*",
+          columns: badCol === "" ? "" : [badCol],
+        })) as Record<string, unknown>;
+        expect(badColRes["success"]).toBe(false);
+        expect(badColRes["code"]).toBe(
+          badCol === "" ? "VALIDATION_ERROR" : "COLUMN_NOT_FOUND",
+        );
+      }
 
       // detail=none column filter should return VALIDATION_ERROR
       await tools.get("sqlite_fts_create")?.({
@@ -391,13 +404,18 @@ describe("FTS Tools", () => {
       expect(contentlessRebuild["success"]).toBe(false);
       expect(contentlessRebuild["code"]).toBe("VALIDATION_ERROR");
 
-      // Dropped external content table rebuild should return TABLE_NOT_FOUND
+      // Dropped external content table rebuild should return TABLE_NOT_FOUND with unquoted resourceName
       await adapter.executeWriteQuery(`DROP TABLE ext_docs`);
       const droppedExtRebuild = (await tools.get("sqlite_fts_rebuild")?.({
         table: "ext_docs_fts",
       })) as Record<string, unknown>;
       expect(droppedExtRebuild["success"]).toBe(false);
       expect(droppedExtRebuild["code"]).toBe("TABLE_NOT_FOUND");
+      expect(
+        (droppedExtRebuild["details"] as Record<string, unknown>)?.[
+          "resourceName"
+        ],
+      ).toBe("ext_docs");
 
       // Dropped external content table in ftsHeadline should also return TABLE_NOT_FOUND
       const droppedExtHeadline = (await tools.get("sqlite_fts_headline")?.({

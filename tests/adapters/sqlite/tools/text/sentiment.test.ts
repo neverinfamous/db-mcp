@@ -479,6 +479,13 @@ describe("Text Sentiment Tool", () => {
         0,
       );
       expect(posFts?.["success"]).toBe(true);
+
+      const posSearchStrCol = await textApi["ftsSearch"]?.(
+        "standalone_fts",
+        "*",
+        "title, body",
+      );
+      expect(posSearchStrCol?.["success"]).toBe(true);
     });
   });
 });

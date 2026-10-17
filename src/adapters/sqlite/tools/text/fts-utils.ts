@@ -208,18 +208,22 @@ export async function handleFtsQueryError(
         const rawSql = createSqlRes.rows?.[0]?.["sql"];
         sqlText = typeof rawSql === "string" ? rawSql : "";
       }
-      const contentMatch = /content\s*=\s*['"]([^'"]+)['"]/i.exec(sqlText);
+      const contentMatch = /\bcontent\s*=\s*('(?:[^']|'')*'|"(?:[^"]|"")*"|\[[^\]]*\]|`[^`]*`|[a-zA-Z0-9_$.]+)(?=\s*(?:,|\)))/i.exec(
+        sqlText,
+      );
       if (contentMatch?.[1]) {
-        const sourceTable = contentMatch[1];
-        return new ResourceNotFoundError(
-          `Source content table '${sourceTable}' not found for external content FTS table '${tableName}'`,
-          "TABLE_NOT_FOUND",
-          {
-            resourceType: "table",
-            resourceName: sourceTable,
-            suggestion: `Recreate the missing content table '${sourceTable}' or drop the FTS index '${tableName}'.`,
-          },
-        );
+        const sourceTable = unquoteIdentifier(contentMatch[1]);
+        if (sourceTable !== "") {
+          return new ResourceNotFoundError(
+            `Source content table '${sourceTable}' not found for external content FTS table '${tableName}'`,
+            "TABLE_NOT_FOUND",
+            {
+              resourceType: "table",
+              resourceName: sourceTable,
+              suggestion: `Recreate the missing content table '${sourceTable}' or drop the FTS index '${tableName}'.`,
+            },
+          );
+        }
       }
     }
   }

@@ -312,39 +312,61 @@ const resolveTableAlias = (val: unknown): unknown => {
         normalized[camelKey] = value;
       }
     }
-    const curTable = normalized["table"];
-    const table =
-      (typeof curTable === "string" && curTable.trim() === ""
-        ? undefined
-        : curTable) ??
-      normalized["tableName"] ??
-      normalized["ftsTable"] ??
-      normalized["name"] ??
-      normalized["tbl"];
-    const curQuery = normalized["query"];
-    const query =
-      (typeof curQuery === "string" && curQuery.trim() === ""
-        ? undefined
-        : curQuery) ??
-      normalized["search"] ??
-      normalized["searchTerm"] ??
-      normalized["term"] ??
-      normalized["q"] ??
-      normalized["text"] ??
-      normalized["match"];
-    const rawColumns =
-      normalized["columns"] ??
-      normalized["cols"] ??
-      normalized["columnNames"] ??
-      normalized["column"] ??
-      normalized["col"] ??
-      normalized["field"];
-    const columns =
-      typeof rawColumns === "string"
-        ? rawColumns.trim() === ""
-          ? []
-          : [rawColumns]
-        : rawColumns;
+    const table = pickFtsAlias(
+      normalized["table"],
+      normalized["tableName"],
+      normalized["ftsTable"],
+      normalized["name"],
+      normalized["tbl"],
+    );
+    const query = pickFtsAlias(
+      normalized["query"],
+      normalized["search"],
+      normalized["searchTerm"],
+      normalized["term"],
+      normalized["q"],
+      normalized["text"],
+      normalized["match"],
+    );
+    const rawColumns = pickFtsAlias(
+      normalized["columns"],
+      normalized["cols"],
+      normalized["columnNames"],
+      normalized["column"],
+      normalized["col"],
+      normalized["field"],
+    );
+    let columns: unknown = rawColumns;
+    if (typeof rawColumns === "string") {
+      const trimmed = rawColumns.trim();
+      if (trimmed === "") {
+        columns = [rawColumns];
+      } else if (
+        trimmed.startsWith("[") &&
+        trimmed.endsWith("]") &&
+        (trimmed.includes('"') || trimmed.includes(",") || trimmed === "[]")
+      ) {
+        try {
+          const parsed: unknown = JSON.parse(trimmed);
+          columns = Array.isArray(parsed) ? parsed : [rawColumns];
+        } catch {
+          columns = [rawColumns];
+        }
+      } else if (
+        trimmed.includes(",") &&
+        !trimmed.startsWith('"') &&
+        !trimmed.startsWith("'") &&
+        !trimmed.startsWith("`") &&
+        !trimmed.startsWith("[")
+      ) {
+        columns = trimmed
+          .split(",")
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0);
+      } else {
+        columns = [rawColumns];
+      }
+    }
     const highlight =
       normalized["highlight"] ??
       normalized["snippets"] ??

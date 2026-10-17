@@ -3,7 +3,7 @@ import type { ToolDefinition, RequestContext } from "../../../../types/index.js"
 import { readOnly } from "../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
-import { validateTableExists, validateColumnsExist } from "../column-validation.js";
+import { validateTableExists } from "../column-validation.js";
 import {
   FtsSearchSchema,
   FtsMatchInfoSchema,
@@ -11,7 +11,7 @@ import {
   FtsHeadlineOutputSchema,
 } from "../../schemas/fts.js";
 import { FtsHeadlineSchema } from "../../schemas/text.js";
-import { resolveBareColumnName, sanitizeFtsQuery } from "./helpers.js";
+import { sanitizeFtsQuery } from "./helpers.js";
 import {
   isFts5Available,
   isFts5UnavailableError,
@@ -62,9 +62,6 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
           index: i,
         }));
         const validColumnsSearch = allCols.map((c) => c.name);
-        const existingColumnSet = new Set(
-          validColumnsSearch.map((c) => c.toLowerCase()),
-        );
 
         // Validate and resolve columns if specified
         let canonicalColumns: string[] | undefined;
@@ -77,19 +74,10 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
               ...(input.includeFacets ? { facets: {} } : {}),
             };
           }
-          await validateColumnsExist(adapter, input.table, input.columns);
-          canonicalColumns = input.columns.map((col) => {
-            const bare = resolveBareColumnName(
-              col,
-              resolved.table,
-              existingColumnSet,
-            );
-            return (
-              validColumnsSearch.find(
-                (vc) => vc.toLowerCase() === bare.toLowerCase(),
-              ) ?? bare
-            );
-          });
+          canonicalColumns = input.columns.map(
+            (col) =>
+              resolveFtsColumn(col, validColumnsSearch, resolved.table).bareCol,
+          );
           if (
             input.query.trim() !== "*" &&
             /\bdetail\s*=\s*['"]?none['"]?(?:\s*,|\s*\))/i.test(createSql)
@@ -210,7 +198,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
           }
 
           for (const col of columnsToFacet) {
-            selectClause += `, highlight(${safeTableBaseName}, ${col.index}, '\x02', '\x03') as _facet_${col.index}`;
+            selectClause += `, highlight(${safeTableBaseName}, ${col.index}, '\x02', '\x03') as __mcp_facet_${col.index}__`;
           }
         }
 
@@ -232,12 +220,12 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
           }
           for (const row of result.rows) {
             for (const col of columnsToFacet) {
-              const val = row[`_facet_${col.index}`];
+              const val = row[`__mcp_facet_${col.index}__`];
               if (typeof val === "string" && val.includes("\x02")) {
                 facets[col.name] = (facets[col.name] ?? 0) + 1;
               }
               // Clean up the facet column from the final output
-              Reflect.deleteProperty(row, `_facet_${col.index}`);
+              Reflect.deleteProperty(row, `__mcp_facet_${col.index}__`);
             }
           }
         }
