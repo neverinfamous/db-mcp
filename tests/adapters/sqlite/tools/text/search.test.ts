@@ -10,6 +10,7 @@ import {
   createTestAdapter,
   type TestAdapter,
 } from "../../../../utils/test-adapter.js";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
 
 describe("Text Search Tools", () => {
   let adapter: TestAdapter;
@@ -167,6 +168,80 @@ describe("Text Search Tools", () => {
       expect(filtered.matchCount).toBe(1);
       expect(filtered.matches[0]?.rowid).toBe(4);
     });
+
+    it("should support implicit rowid column and Code Mode positional condition disambiguation", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE fuzzy_conds (id INTEGER PRIMARY KEY, name TEXT, type TEXT, mode TEXT, value TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO fuzzy_conds VALUES (1, 'Alice Smith', 'vip', 'fast', 'val1'), (2, 'Allice Smyth', 'regular', 'slow', 'val2')`,
+      );
+
+      // Implicit rowid column
+      const rowidRes = (await tools.get("sqlite_fuzzy_match")?.({
+        table: "fuzzy_conds",
+        column: "rowid",
+        search: "1",
+        maxDistance: 0,
+      })) as {
+        success: boolean;
+        matchCount: number;
+        matches: { rowid: number; value: string }[];
+      };
+      expect(rowidRes.success).toBe(true);
+      expect(rowidRes.matchCount).toBe(1);
+      expect(rowidRes.matches[0]?.rowid).toBe(1);
+      expect(rowidRes.matches[0]?.value).toBe("1");
+
+      // Code Mode positional disambiguation
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const fuzzyFn = api.text["fuzzyMatch"];
+      expect(fuzzyFn).toBeDefined();
+
+      const byType = (await fuzzyFn?.("fuzzy_conds", "name", "Alice", {
+        type: "vip",
+      })) as { matchCount: number; matches: { rowid: number }[] };
+      expect(byType.matchCount).toBe(1);
+      expect(byType.matches[0]?.rowid).toBe(1);
+
+      const byMode = (await fuzzyFn?.(
+        "fuzzy_conds",
+        "name",
+        "Alice",
+        2,
+        true,
+        { mode: "slow" },
+      )) as { matchCount: number; matches: { rowid: number }[] };
+      expect(byMode.matchCount).toBe(1);
+      expect(byMode.matches[0]?.rowid).toBe(2);
+
+      const byUndefSlot = (await fuzzyFn?.(
+        "fuzzy_conds",
+        "name",
+        "Alice",
+        undefined,
+        "true",
+        { value: "val2" },
+      )) as {
+        tokenized: boolean;
+        matchCount: number;
+        matches: { rowid: number }[];
+      };
+      expect(byUndefSlot.tokenized).toBe(true);
+      expect(byUndefSlot.matchCount).toBe(1);
+      expect(byUndefSlot.matches[0]?.rowid).toBe(2);
+
+      const byLimitAfterCond = (await fuzzyFn?.(
+        "fuzzy_conds",
+        "name",
+        "Alice",
+        { id: 1 },
+        5,
+        0,
+      )) as { matchCount: number; matches: { rowid: number }[] };
+      expect(byLimitAfterCond.matchCount).toBe(1);
+      expect(byLimitAfterCond.matches[0]?.rowid).toBe(1);
+    });
   });
 
   describe("sqlite_phonetic_match", () => {
@@ -236,6 +311,81 @@ describe("Text Search Tools", () => {
       expect(blobRes.matchCount).toBe(1);
       expect(blobRes.matches[0]?.rowid).toBe("X'CAFE'");
       expect(blobRes.matches[0]?.row?.["raw_blob"]).toBe("[Blob: 4 bytes]");
+    });
+
+    it("should support implicit rowid column and Code Mode positional condition disambiguation", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE phonetic_conds (id INTEGER PRIMARY KEY, name TEXT, type TEXT, mode TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO phonetic_conds VALUES (1, 'Stephen', 'vip', 'fast'), (2, 'Steven', 'regular', 'slow')`,
+      );
+
+      const rowidRes = (await tools.get("sqlite_phonetic_match")?.({
+        table: "phonetic_conds",
+        column: "rowid",
+        search: "Stephen",
+        algorithm: "soundex",
+      })) as {
+        success: boolean;
+        matchCount: number;
+        matches: { rowid: number; value: string }[];
+      };
+      expect(rowidRes.success).toBe(true);
+      expect(rowidRes.matchCount).toBe(0);
+
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const phoneticFn = api.text["phoneticMatch"];
+      expect(phoneticFn).toBeDefined();
+
+      // { type: 'vip' } should be treated as conditions, not { algorithm: 'vip' }
+      const byType = (await phoneticFn?.("phonetic_conds", "name", "Stephen", {
+        type: "vip",
+      })) as {
+        success: boolean;
+        matchCount: number;
+        matches: { rowid: number }[];
+      };
+      expect(byType.success).toBe(true);
+      expect(byType.matchCount).toBe(1);
+      expect(byType.matches[0]?.rowid).toBe(1);
+
+      // JSON condition string and string boolean positional args
+      const byJsonStr = (await phoneticFn?.(
+        "phonetic_conds",
+        "name",
+        "Stephen",
+        '{"mode":"slow"}',
+        "true",
+      )) as {
+        success: boolean;
+        matchCount: number;
+        matches: { rowid: number; row?: Record<string, unknown> }[];
+      };
+      expect(byJsonStr.success).toBe(true);
+      expect(byJsonStr.matchCount).toBe(1);
+      expect(byJsonStr.matches[0]?.rowid).toBe(2);
+      expect(byJsonStr.matches[0]?.row).toBeDefined();
+
+      // undefined placeholder before conditions
+      const byUndef = (await phoneticFn?.(
+        "phonetic_conds",
+        "name",
+        "Stephen",
+        undefined,
+        { id: 1 },
+        5,
+        0,
+        true,
+      )) as {
+        success: boolean;
+        matchCount: number;
+        matches: { rowid: number; row?: Record<string, unknown> }[];
+      };
+      expect(byUndef.success).toBe(true);
+      expect(byUndef.matchCount).toBe(1);
+      expect(byUndef.matches[0]?.rowid).toBe(1);
+      expect(byUndef.matches[0]?.row).toBeDefined();
     });
   });
 

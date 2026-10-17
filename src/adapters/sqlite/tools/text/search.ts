@@ -101,7 +101,11 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
           tableCheck.table,
           existingColumns,
         );
-        const column = quoteSingleIdentifier(colName);
+        const column =
+          !existingColumns.has(colName.toLowerCase()) &&
+          ["rowid", "_rowid_", "oid"].includes(colName.toLowerCase())
+            ? colName.toLowerCase()
+            : quoteSingleIdentifier(colName);
 
         const { whereSql: extraWhereSql, whereParams } =
           await buildRegexWhereClause(
@@ -298,7 +302,11 @@ export function createPhoneticMatchTool(
           tableCheck.table,
           existingColumns,
         );
-        const column = quoteSingleIdentifier(colName);
+        const column =
+          !existingColumns.has(colName.toLowerCase()) &&
+          ["rowid", "_rowid_", "oid"].includes(colName.toLowerCase())
+            ? colName.toLowerCase()
+            : quoteSingleIdentifier(colName);
 
         const { whereSql: extraWhereSql, whereParams } =
           await buildRegexWhereClause(

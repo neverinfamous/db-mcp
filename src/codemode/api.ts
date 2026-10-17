@@ -2124,18 +2124,33 @@ function normalizeParams(
     methodName === "fuzzy" ||
     scopedKey === "text.fuzzy"
   ) {
-    const isWhereString = (v: unknown): boolean =>
-      typeof v === "string" &&
-      !/[;]|--|\/\*/.test(v) &&
-      (/[a-zA-Z0-9_"'\s]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i.test(
-        v,
-      ));
+    const isWhereString = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const trimmed = v.trim();
+      if (
+        (trimmed.startsWith("[") &&
+          trimmed.endsWith("]") &&
+          trimmed.includes("{")) ||
+        (trimmed.startsWith("{") && trimmed.endsWith("}"))
+      ) {
+        return true;
+      }
+      return (
+        !/[;]|--|\/\*/.test(v) &&
+        /[a-zA-Z0-9_"'\s]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i.test(
+          v,
+        )
+      );
+    };
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
         Number.isFinite(Number(v.trim())));
+    const isBooleanArg = (v: unknown): boolean =>
+      typeof v === "boolean" ||
+      (typeof v === "string" && /^(true|false)$/i.test(v.trim()));
 
     if (args.length >= 4) {
       const dynamicMapping: string[] = ["table", "column", "search"];
@@ -2148,7 +2163,10 @@ function normalizeParams(
       ];
       for (let i = 3; i < args.length; i++) {
         const arg = args[i];
-        if (typeof arg === "boolean" && !dynamicMapping.includes("tokenize")) {
+        if (arg === undefined) {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        } else if (isBooleanArg(arg) && !dynamicMapping.includes("tokenize")) {
           dynamicMapping.push("tokenize");
         } else if (
           (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
@@ -2156,7 +2174,10 @@ function normalizeParams(
         ) {
           dynamicMapping.push("conditions");
         } else if (isNumericArg(arg)) {
-          if (!dynamicMapping.includes("maxDistance")) {
+          if (
+            !dynamicMapping.includes("maxDistance") &&
+            !dynamicMapping.includes("conditions")
+          ) {
             dynamicMapping.push("maxDistance");
           } else if (!dynamicMapping.includes("limit")) {
             dynamicMapping.push("limit");
@@ -2182,18 +2203,33 @@ function normalizeParams(
     methodName === "phonetic" ||
     scopedKey === "text.phonetic"
   ) {
-    const isWhereString = (v: unknown): boolean =>
-      typeof v === "string" &&
-      !/[;]|--|\/\*/.test(v) &&
-      (/[a-zA-Z0-9_"'\s]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i.test(
-        v,
-      ));
+    const isWhereString = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const trimmed = v.trim();
+      if (
+        (trimmed.startsWith("[") &&
+          trimmed.endsWith("]") &&
+          trimmed.includes("{")) ||
+        (trimmed.startsWith("{") && trimmed.endsWith("}"))
+      ) {
+        return true;
+      }
+      return (
+        !/[;]|--|\/\*/.test(v) &&
+        /[a-zA-Z0-9_"'\s]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i.test(
+          v,
+        )
+      );
+    };
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
         Number.isFinite(Number(v.trim())));
+    const isBooleanArg = (v: unknown): boolean =>
+      typeof v === "boolean" ||
+      (typeof v === "string" && /^(true|false)$/i.test(v.trim()));
 
     if (args.length >= 4) {
       const dynamicMapping: string[] = ["table", "column", "search"];
@@ -2206,8 +2242,11 @@ function normalizeParams(
       ];
       for (let i = 3; i < args.length; i++) {
         const arg = args[i];
-        if (
-          typeof arg === "boolean" &&
+        if (arg === undefined) {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        } else if (
+          isBooleanArg(arg) &&
           !dynamicMapping.includes("includeRowData")
         ) {
           dynamicMapping.push("includeRowData");
@@ -6179,7 +6218,60 @@ function normalizeParams(
                                 ? ["length", "len", "count"]
                                 : []),
                             ])
-                          : methodName === "storageInfo" ||
+                          : methodName === "fuzzyMatch" ||
+                              scopedKey === "text.fuzzyMatch" ||
+                              methodName === "fuzzy" ||
+                              scopedKey === "text.fuzzy"
+                            ? new Set([
+                                "conditions",
+                                "condition",
+                                "filter",
+                                "where",
+                                "whereClause",
+                                "limit",
+                                "offset",
+                                ...(result["maxDistance"] === undefined
+                                  ? [
+                                      "maxDistance",
+                                      "distance",
+                                      "maxDist",
+                                      "editDistance",
+                                      "threshold",
+                                    ]
+                                  : []),
+                                ...(result["tokenize"] === undefined
+                                  ? ["tokenize", "tokenized", "splitWords"]
+                                  : []),
+                              ])
+                            : methodName === "phoneticMatch" ||
+                                scopedKey === "text.phoneticMatch" ||
+                                methodName === "phonetic" ||
+                                scopedKey === "text.phonetic"
+                              ? new Set([
+                                  "conditions",
+                                  "condition",
+                                  "filter",
+                                  "where",
+                                  "whereClause",
+                                  "limit",
+                                  "offset",
+                                  ...(result["includeRowData"] === undefined
+                                    ? [
+                                        "includeRowData",
+                                        "includeRow",
+                                        "returnRowData",
+                                        "fullRow",
+                                      ]
+                                    : []),
+                                  ...(result["algorithm"] === undefined
+                                    ? [
+                                        "algorithm",
+                                        "algo",
+                                        "phoneticAlgorithm",
+                                      ]
+                                    : []),
+                                ])
+                              : methodName === "storageInfo" ||
                         scopedKey === "json.storageInfo" ||
                         (groupName === "json" && methodName === "storage") ||
                         scopedKey === "json.storage" ||
