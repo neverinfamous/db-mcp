@@ -71,13 +71,29 @@ export const CreateTriggerSchema = z.preprocess(
       trigger: "name",
       tableName: "table",
       updateColumns: "columns",
+      cols: "columns",
+      col: "columns",
+      column: "columns",
       when: "whenClause",
+      where: "whenClause",
+      whereClause: "whenClause",
+      condition: "whenClause",
+      sql: "body",
+      statement: "body",
+      statements: "body",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
     }),
   z.object({
     name: z.string().describe("Trigger name"),
     triggerName: z.string().optional().describe("Alias for name"),
     table: z.string().describe("Table the trigger is attached to"),
     tableName: z.string().optional().describe("Alias for table"),
+    schema: z
+      .string()
+      .optional()
+      .describe("Optional database schema alias (e.g., 'main', 'temp', or attached database)"),
     timing: z
       .preprocess(
         (val) =>
@@ -156,11 +172,22 @@ export const CreateTriggerOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const DropTriggerSchema = z.preprocess(
-  (val) => resolveAliases(val, { triggerName: "name", trigger: "name" }),
+  (val) =>
+    resolveAliases(val, {
+      triggerName: "name",
+      trigger: "name",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
+    }),
   z.object({
     name: z.string().describe("Trigger name to drop"),
     triggerName: z.string().optional().describe("Alias for name"),
     trigger: z.string().optional().describe("Alias for name"),
+    schema: z
+      .string()
+      .optional()
+      .describe("Optional database schema alias (e.g., 'main', 'temp', or attached database)"),
     ifExists: z.preprocess(
       coerceBoolean,
       z.boolean().optional().default(false)

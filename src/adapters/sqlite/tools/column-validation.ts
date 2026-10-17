@@ -264,7 +264,7 @@ export async function validateColumnsExist(
   adapter: SqliteAdapter,
   tableName: string,
   columnNames: string[],
-): Promise<void> {
+): Promise<string[]> {
   // Validate table existence once
   const resolved = await validateTableExists(adapter, tableName);
   const schema: string | null = resolved.schema;
@@ -284,10 +284,10 @@ export async function validateColumnsExist(
   } catch {
     pragmaResult = { rows: [] };
   }
-  const existingColumns = new Set<string>();
+  const existingColumns = new Map<string, string>();
   for (const row of pragmaResult.rows ?? []) {
     if (typeof row["name"] === "string") {
-      existingColumns.add(row["name"].toLowerCase());
+      existingColumns.set(row["name"].toLowerCase(), row["name"]);
     }
   }
 
@@ -296,12 +296,14 @@ export async function validateColumnsExist(
     try {
       const desc = await adapter.describeTable(tableName);
       for (const col of desc.columns ?? []) {
-        existingColumns.add(col.name.toLowerCase());
+        existingColumns.set(col.name.toLowerCase(), col.name);
       }
     } catch {
       // ignore
     }
   }
+
+  const resolvedColumns: string[] = [];
 
   for (const col of columnNames) {
     validateIdentifierReference(col);
@@ -318,40 +320,62 @@ export async function validateColumnsExist(
       );
     }
 
-    const unquoted = unquoteIdentifier(col).toLowerCase();
-    if (!existingColumns.has(colNameToCheck.toLowerCase()) && !existingColumns.has(unquoted) && !existingColumns.has(col.toLowerCase())) {
+    const rawUnquoted = unquoteIdentifier(col);
+    const unquoted = rawUnquoted.toLowerCase();
+    const candidateLower = colNameToCheck.toLowerCase();
+    const colLower = col.toLowerCase();
+
+    if (
+      !existingColumns.has(candidateLower) &&
+      !existingColumns.has(unquoted) &&
+      !existingColumns.has(colLower)
+    ) {
       // One last check: try describeTable if we haven't already
       try {
         const desc = await adapter.describeTable(tableName);
-        const exists = (desc.columns ?? []).some((c) => {
-          const cName = c.name.toLowerCase();
-          return cName === colNameToCheck.toLowerCase() || cName === unquoted || cName === col.toLowerCase();
-        });
-        if (exists) {
-          existingColumns.add(colNameToCheck.toLowerCase());
-          continue;
+        for (const c of desc.columns ?? []) {
+          existingColumns.set(c.name.toLowerCase(), c.name);
         }
       } catch {
         // ignore
       }
-
-      const reportedCol =
-        colParsed.schema !== undefined &&
-        colParsed.schema !== "" &&
-        colParsed.schema.toLowerCase() !== table.toLowerCase() &&
-        !unquoted.startsWith(`${table.toLowerCase()}.`)
-          ? unquoteIdentifier(col)
-          : colNameToCheck;
-      throw new ResourceNotFoundError(
-        `Column '${reportedCol}' not found in table '${tableName}'`,
-        "COLUMN_NOT_FOUND",
-        {
-          suggestion:
-            "Column not found. Use sqlite_describe_table to see available columns.",
-          resourceType: "column",
-          resourceName: reportedCol,
-        },
-      );
     }
+
+    if (colParsed.schema === "" && existingColumns.has(unquoted)) {
+      resolvedColumns.push(existingColumns.get(unquoted) ?? rawUnquoted);
+      continue;
+    }
+    if (existingColumns.has(candidateLower)) {
+      resolvedColumns.push(existingColumns.get(candidateLower) ?? colNameToCheck);
+      continue;
+    }
+    if (existingColumns.has(unquoted)) {
+      resolvedColumns.push(existingColumns.get(unquoted) ?? rawUnquoted);
+      continue;
+    }
+    if (existingColumns.has(colLower)) {
+      resolvedColumns.push(existingColumns.get(colLower) ?? col);
+      continue;
+    }
+
+    const reportedCol =
+      colParsed.schema !== undefined &&
+      colParsed.schema !== "" &&
+      colParsed.schema.toLowerCase() !== table.toLowerCase() &&
+      !unquoted.startsWith(`${table.toLowerCase()}.`)
+        ? rawUnquoted
+        : colNameToCheck;
+    throw new ResourceNotFoundError(
+      `Column '${reportedCol}' not found in table '${tableName}'`,
+      "COLUMN_NOT_FOUND",
+      {
+        suggestion:
+          "Column not found. Use sqlite_describe_table to see available columns.",
+        resourceType: "column",
+        resourceName: reportedCol,
+      },
+    );
   }
+
+  return resolvedColumns;
 }

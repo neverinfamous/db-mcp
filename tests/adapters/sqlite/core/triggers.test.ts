@@ -400,6 +400,139 @@ describe("Core Tools - Triggers", () => {
       })) as { success: boolean; code: string };
       expect(shadowRes.success).toBe(false);
       expect(shadowRes.code).toBe("SQLITE_LIMITATION");
+
+      const reservedRes = (await tools.get("sqlite_create_trigger")?.({
+        name: "sqlite_reserved_trig",
+        table: "test_create",
+        event: "INSERT",
+        body: "SELECT 1;",
+      })) as { success: boolean; code: string };
+      expect(reservedRes.success).toBe(false);
+      expect(reservedRes.code).toBe("RESERVED_NAME");
+    });
+
+    it("should resolve UPDATE OF columns on dotted tables and literal table-prefixed columns so triggers fire", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.t3" (id INTEGER PRIMARY KEY, val TEXT, hit INTEGER DEFAULT 0)',
+      );
+      await adapter.executeWriteQuery(
+        'CREATE TABLE t3_pref (id INTEGER PRIMARY KEY, "t3_pref.col" TEXT, hit INTEGER DEFAULT 0)',
+      );
+
+      const dotTableTrig = (await tools.get("sqlite_create_trigger")?.({
+        name: "trig_dot_t3",
+        table: "dot.t3",
+        timing: "AFTER",
+        event: "UPDATE",
+        columns: ["dot.t3.val"],
+        body: 'UPDATE "dot.t3" SET hit = hit + 1 WHERE id = NEW.id;',
+      })) as { success: boolean; sql: string };
+      expect(dotTableTrig.success).toBe(true);
+      expect(dotTableTrig.sql).toContain('UPDATE OF "val"');
+
+      await adapter.executeWriteQuery('INSERT INTO "dot.t3" (id, val) VALUES (1, \'a\')');
+      await adapter.executeWriteQuery('UPDATE "dot.t3" SET val = \'b\' WHERE id = 1');
+      const dotCheck = await adapter.executeReadQuery('SELECT hit FROM "dot.t3" WHERE id = 1');
+      expect(dotCheck.rows?.[0]?.["hit"]).toBe(1);
+
+      const litColTrig = (await tools.get("sqlite_create_trigger")?.({
+        name: "trig_t3_pref",
+        table: "t3_pref",
+        timing: "AFTER",
+        event: "UPDATE",
+        columns: ["t3_pref.col"],
+        body: "UPDATE t3_pref SET hit = hit + 1 WHERE id = NEW.id;",
+      })) as { success: boolean; sql: string };
+      expect(litColTrig.success).toBe(true);
+      expect(litColTrig.sql).toContain('UPDATE OF "t3_pref.col"');
+
+      await adapter.executeWriteQuery('INSERT INTO t3_pref (id, "t3_pref.col") VALUES (1, \'a\')');
+      await adapter.executeWriteQuery('UPDATE t3_pref SET "t3_pref.col" = \'b\' WHERE id = 1');
+      const litCheck = await adapter.executeReadQuery("SELECT hit FROM t3_pref WHERE id = 1");
+      expect(litCheck.rows?.[0]?.["hit"]).toBe(1);
+    });
+
+    it("should reject comment-only, semicolon-containing, or unbalanced WHEN clauses and unclosed quotes in body", async () => {
+      for (const badWhen of [
+        "WHEN -- comment only",
+        "/* block comment only */",
+        "NEW.id > 0; DROP TABLE test_create",
+        "(NEW.id > 0",
+        "NEW.id > 0)",
+        "NEW.ts = 'unclosed",
+      ]) {
+        const res = (await tools.get("sqlite_create_trigger")?.({
+          name: "bad_when_lex_trig",
+          table: "test_create",
+          event: "INSERT",
+          whenClause: badWhen,
+          body: "SELECT 1;",
+        })) as { success: boolean; code: string };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("VALIDATION_ERROR");
+      }
+
+      for (const badBody of ["SELECT 'unclosed;", "SELECT /* unclosed comment"]) {
+        const res = (await tools.get("sqlite_create_trigger")?.({
+          name: "bad_body_lex_trig",
+          table: "test_create",
+          event: "INSERT",
+          body: badBody,
+        })) as { success: boolean; code: string };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("VALIDATION_ERROR");
+      }
+    });
+
+    it("should support schema parameter, temp. prefix with temporary: true, and reject nonexistent or mismatched schemas", async () => {
+      const tempQual = (await tools.get("sqlite_create_trigger")?.({
+        name: "temp.temp_qual_trig",
+        table: "test_create",
+        event: "INSERT",
+        temporary: true,
+        body: "SELECT 1;",
+      })) as { success: boolean; sql: string };
+      expect(tempQual.success).toBe(true);
+      expect(tempQual.sql).toContain('CREATE\nTEMP\nTRIGGER\nIF NOT EXISTS\n"temp_qual_trig"');
+
+      const badTempQual = (await tools.get("sqlite_create_trigger")?.({
+        name: "main.temp_qual_trig2",
+        table: "test_create",
+        event: "INSERT",
+        temporary: true,
+        body: "SELECT 1;",
+      })) as { success: boolean; code: string };
+      expect(badTempQual.success).toBe(false);
+      expect(badTempQual.code).toBe("VALIDATION_ERROR");
+
+      const noSchema = (await tools.get("sqlite_create_trigger")?.({
+        name: "no_such_db.trig",
+        table: "test_create",
+        event: "INSERT",
+        body: "SELECT 1;",
+      })) as { success: boolean; code: string };
+      expect(noSchema.success).toBe(false);
+      expect(noSchema.code).toBe("SCHEMA_NOT_FOUND");
+
+      const noExplicitSchema = (await tools.get("sqlite_create_trigger")?.({
+        name: "trig_explicit_bad",
+        table: "test_create",
+        event: "INSERT",
+        schema: "no_such_db",
+        body: "SELECT 1;",
+      })) as { success: boolean; code: string };
+      expect(noExplicitSchema.success).toBe(false);
+      expect(noExplicitSchema.code).toBe("DATABASE_NOT_FOUND");
+
+      const mismatchSchema = (await tools.get("sqlite_create_trigger")?.({
+        name: "temp.trig_mismatch",
+        table: "test_create",
+        event: "INSERT",
+        schema: "main",
+        body: "SELECT 1;",
+      })) as { success: boolean; code: string };
+      expect(mismatchSchema.success).toBe(false);
+      expect(mismatchSchema.code).toBe("VALIDATION_ERROR");
     });
   });
 
@@ -470,6 +603,21 @@ describe("Core Tools - Triggers", () => {
       })) as { success: boolean; code: string };
       expect(badSchema.success).toBe(false);
       expect(badSchema.code).toBe("SCHEMA_NOT_FOUND");
+
+      const explicitBadSchema = (await tools.get("sqlite_drop_trigger")?.({
+        name: "to_drop",
+        schema: "no_such_schema",
+        ifExists: true,
+      })) as { success: boolean; code: string };
+      expect(explicitBadSchema.success).toBe(false);
+      expect(explicitBadSchema.code).toBe("SCHEMA_NOT_FOUND");
+
+      const mismatchDropSchema = (await tools.get("sqlite_drop_trigger")?.({
+        name: "temp.to_drop",
+        schema: "main",
+      })) as { success: boolean; code: string };
+      expect(mismatchDropSchema.success).toBe(false);
+      expect(mismatchDropSchema.code).toBe("VALIDATION_ERROR");
 
       const wsSchema = (await tools.get("sqlite_drop_trigger")?.({
         name: '"   ".some_trig',
