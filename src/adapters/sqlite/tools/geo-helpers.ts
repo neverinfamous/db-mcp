@@ -100,7 +100,7 @@ export function parseCoordinateValue(raw: unknown, min: number, max: number): nu
  */
 export function numericCoordSqlFilter(safeCol: string): string {
   const s = `TRIM(${safeCol})`;
-  return `(${safeCol} IS NOT NULL AND (typeof(${safeCol}) IN ('integer', 'real') OR (typeof(${safeCol}) = 'text' AND ${s} != '' AND ${s} NOT GLOB '*[^0-9.+-eE]*' AND ${s} GLOB '*[0-9]*' AND ${s} NOT GLOB '*.*.*' AND ${s} NOT GLOB '*[eE]*[eE]*' AND ${s} NOT GLOB '*[eE]*.*' AND ${s} NOT GLOB '[eE]*' AND ${s} NOT GLOB '[-+][eE]*' AND ${s} NOT GLOB '.[eE]*' AND ${s} NOT GLOB '[-+].[eE]*' AND ${s} NOT GLOB '*[eE+-]' AND REPLACE(REPLACE(REPLACE(REPLACE(SUBSTR(${s}, 2), 'e+', 'e'), 'e-', 'e'), 'E+', 'E'), 'E-', 'E') NOT GLOB '*[+-]*')))`;
+  return `(${safeCol} IS NOT NULL AND (typeof(${safeCol}) IN ('integer', 'real') OR (typeof(${safeCol}) = 'text' AND ${s} != '' AND ${s} NOT GLOB '*[^0-9.+-eE]*' AND ${s} GLOB '*[0-9]*' AND ${s} NOT GLOB '*.*.*' AND ${s} NOT GLOB '*[eE]*[eE]*' AND ${s} NOT GLOB '*[eE]*.*' AND ${s} NOT GLOB '[eE]*' AND ${s} NOT GLOB '[-+][eE]*' AND ${s} NOT GLOB '.[eE]*' AND ${s} NOT GLOB '[-+].[eE]*' AND ${s} NOT GLOB '*[eE+-]' AND REPLACE(REPLACE(REPLACE(REPLACE(SUBSTR(${s}, 2), 'e+', 'e0'), 'e-', 'e0'), 'E+', 'e0'), 'E-', 'e0') NOT GLOB '*[+-]*')))`;
 }
 
 /**
@@ -228,6 +228,7 @@ export async function resolveGeoTableAndColumns(
     ...(conditionColumns ?? []),
   ];
   const tablePrefix = `${resolvedTable.toLowerCase()}.`;
+  const effectiveSchema = (schema !== "" ? schema : "main").toLowerCase();
   const extractCandidate = (colRef: string): { candidate: string; validQualifier: boolean } => {
     const rawUnquoted = unquoteIdentifier(colRef);
     if (rawUnquoted.toLowerCase().startsWith(tablePrefix) && rawUnquoted.length > tablePrefix.length) {
@@ -235,9 +236,21 @@ export async function resolveGeoTableAndColumns(
     }
     const colParsed = parseTableReference(colRef.trim());
     if (colParsed.schema !== undefined && colParsed.schema !== "") {
+      if (colParsed.schema.toLowerCase() === resolvedTable.toLowerCase()) {
+        return { candidate: colParsed.table, validQualifier: true };
+      }
+      if (colParsed.schema.toLowerCase() === effectiveSchema) {
+        if (colParsed.table.toLowerCase().startsWith(tablePrefix) && colParsed.table.length > tablePrefix.length) {
+          return { candidate: unquoteIdentifier(colParsed.table.slice(tablePrefix.length)), validQualifier: true };
+        }
+        const innerParsed = parseTableReference(colParsed.table.trim());
+        if (innerParsed.schema?.toLowerCase() === resolvedTable.toLowerCase()) {
+          return { candidate: innerParsed.table, validQualifier: true };
+        }
+      }
       return {
-        candidate: colParsed.schema.toLowerCase() === resolvedTable.toLowerCase() ? colParsed.table : rawUnquoted,
-        validQualifier: colParsed.schema.toLowerCase() === resolvedTable.toLowerCase(),
+        candidate: rawUnquoted,
+        validQualifier: false,
       };
     }
     return { candidate: colParsed.schema === "" ? rawUnquoted : colParsed.table, validQualifier: true };
@@ -440,7 +453,12 @@ export function resolveGeoTableAliases(params: unknown): unknown {
 
     for (const k of ["lat", "latitude"]) {
       if (rec[k] !== undefined) {
-        if (rec["latColumn"] === undefined && isColumnName(rec[k])) {
+        if (
+          rec["latColumn"] === undefined &&
+          (isColumnName(rec[k]) ||
+            (typeof rec[k] === "string" &&
+              (rec["centerLat"] !== undefined || rec["radius"] === undefined)))
+        ) {
           rec["latColumn"] = rec[k];
           rec[k] = undefined;
         } else if (rec["centerLat"] === undefined) {
@@ -451,7 +469,12 @@ export function resolveGeoTableAliases(params: unknown): unknown {
     }
     for (const k of ["lon", "lng", "longitude"]) {
       if (rec[k] !== undefined) {
-        if (rec["lonColumn"] === undefined && isColumnName(rec[k])) {
+        if (
+          rec["lonColumn"] === undefined &&
+          (isColumnName(rec[k]) ||
+            (typeof rec[k] === "string" &&
+              (rec["centerLon"] !== undefined || rec["radius"] === undefined)))
+        ) {
           rec["lonColumn"] = rec[k];
           rec[k] = undefined;
         } else if (rec["centerLon"] === undefined) {

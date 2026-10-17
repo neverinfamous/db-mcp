@@ -4836,13 +4836,17 @@ function normalizeParams(
           /[=<>!()]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(t)
         );
       };
+      const isNumericLikeStr = (s: string): boolean =>
+        /^\s*[-+]?(?:(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|0[xXbBoO][0-9a-fA-F]+|Infinity)\s*$/i.test(
+          s,
+        );
       const dynamicMapping = [...baseNearby];
       const restKeys = ["unit", "limit", "returnColumns", "conditions"];
       for (let i = 6; i < args.length; i++) {
         const arg = args[i];
         if (
           (typeof arg === "number" ||
-            (typeof arg === "string" && /^\s*[-+]?\d+\s*$/.test(arg))) &&
+            (typeof arg === "string" && isNumericLikeStr(arg))) &&
           !dynamicMapping.includes("limit")
         ) {
           dynamicMapping.push("limit");
@@ -4903,13 +4907,17 @@ function normalizeParams(
           /[=<>!()]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(t)
         );
       };
+      const isNumericLikeStr = (s: string): boolean =>
+        /^\s*[-+]?(?:(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|0[xXbBoO][0-9a-fA-F]+|Infinity)\s*$/i.test(
+          s,
+        );
       const dynamicMapping = [...baseBbox];
       const restKeys = ["limit", "returnColumns", "conditions"];
       for (let i = 7; i < args.length; i++) {
         const arg = args[i];
         if (
           (typeof arg === "number" ||
-            (typeof arg === "string" && /^\s*[-+]?\d+\s*$/.test(arg))) &&
+            (typeof arg === "string" && isNumericLikeStr(arg))) &&
           !dynamicMapping.includes("limit")
         ) {
           dynamicMapping.push("limit");
@@ -4952,11 +4960,26 @@ function normalizeParams(
   ) {
     const baseCluster = ["table", "latColumn", "lonColumn"];
     if (args.length > 3) {
+      const isSqlCondStr = (s: string): boolean => {
+        const t = s.trim();
+        return (
+          t.startsWith("{") ||
+          t.startsWith("[") ||
+          /[=<>!()]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(t)
+        );
+      };
+      const isNumericLikeStr = (s: string): boolean =>
+        /^\s*[-+]?(?:(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|0[xXbBoO][0-9a-fA-F]+|Infinity)\s*$/i.test(
+          s,
+        );
       const dynamicMapping = [...baseCluster];
       const restKeys = ["gridSize", "limit", "conditions"];
       for (let i = 3; i < args.length; i++) {
         const arg = args[i];
-        if (typeof arg === "number") {
+        if (
+          typeof arg === "number" ||
+          (typeof arg === "string" && isNumericLikeStr(arg))
+        ) {
           if (!dynamicMapping.includes("gridSize")) {
             dynamicMapping.push("gridSize");
           } else if (!dynamicMapping.includes("limit")) {
@@ -4967,8 +4990,7 @@ function normalizeParams(
         } else if (
           (Array.isArray(arg) ||
             isRecord(arg) ||
-            (typeof arg === "string" &&
-              (arg.trim() === "" || isNaN(Number(arg.trim()))))) &&
+            (typeof arg === "string" && isSqlCondStr(arg))) &&
           !dynamicMapping.includes("conditions")
         ) {
           dynamicMapping.push("conditions");
@@ -7160,61 +7182,139 @@ function normalizeParams(
                               "deepMerge",
                               "recursive",
                             ])
-                          : groupName === "geo" ||
-                      methodName === "nearby" ||
-                      methodName === "near" ||
-                      methodName === "geoNearby" ||
-                      methodName === "withinRadius" ||
-                      methodName === "boundingBox" ||
+                          : methodName === "boundingBox" ||
                       methodName === "bbox" ||
                       methodName === "geoBoundingBox" ||
-                      methodName === "cluster" ||
-                      methodName === "geoCluster"
+                      scopedKey === "geo.boundingBox" ||
+                      scopedKey === "geo.bbox" ||
+                      scopedKey === "geo.geoBoundingBox"
                     ? new Set([
                         "conditions",
                         "condition",
                         "filter",
                         "where",
                         "whereClause",
-                        "unit",
-                        "units",
-                        "limit",
-                        "returnColumns",
-                        "selectColumns",
-                        "columns",
-                        "gridSize",
-                        "grid",
-                        "cellSize",
-                        "size",
-                        "resolution",
-                        "minLat",
-                        "maxLat",
-                        "minLon",
-                        "maxLon",
-                        "minLatitude",
-                        "maxLatitude",
-                        "minLongitude",
-                        "maxLongitude",
-                        "minLng",
-                        "maxLng",
-                        "south",
-                        "north",
-                        "west",
-                        "east",
-                        "centerLat",
-                        "centerLon",
-                        "centerLng",
-                        "centerLatitude",
-                        "centerLongitude",
-                        "radius",
-                        "latColumn",
-                        "lonColumn",
-                        "latCol",
-                        "lonCol",
-                        "latitudeColumn",
-                        "longitudeColumn",
-                        "lngCol",
-                        "lngColumn",
+                        ...(result["limit"] === undefined ? ["limit"] : []),
+                        ...(result["returnColumns"] === undefined
+                          ? ["returnColumns", "selectColumns", "columns"]
+                          : []),
+                        ...(result["minLat"] === undefined ||
+                        result["maxLat"] === undefined ||
+                        result["minLon"] === undefined ||
+                        result["maxLon"] === undefined
+                          ? [
+                              "minLat",
+                              "maxLat",
+                              "minLon",
+                              "maxLon",
+                              "minLatitude",
+                              "maxLatitude",
+                              "minLongitude",
+                              "maxLongitude",
+                              "minLng",
+                              "maxLng",
+                              "south",
+                              "north",
+                              "west",
+                              "east",
+                            ]
+                          : []),
+                        ...(result["latColumn"] === undefined ||
+                        result["lonColumn"] === undefined
+                          ? [
+                              "latColumn",
+                              "lonColumn",
+                              "latCol",
+                              "lonCol",
+                              "latitudeColumn",
+                              "longitudeColumn",
+                              "lngCol",
+                              "lngColumn",
+                            ]
+                          : []),
+                      ])
+                    : methodName === "cluster" ||
+                      methodName === "geoCluster" ||
+                      scopedKey === "geo.cluster" ||
+                      scopedKey === "geo.geoCluster"
+                    ? new Set([
+                        "conditions",
+                        "condition",
+                        "filter",
+                        "where",
+                        "whereClause",
+                        ...(result["limit"] === undefined ? ["limit"] : []),
+                        ...(result["gridSize"] === undefined
+                          ? [
+                              "gridSize",
+                              "cellSize",
+                              ...(["grid", "size", "resolution"].filter((k) => {
+                                const v: unknown = Reflect.get(arg, k);
+                                return (
+                                  typeof v === "number" ||
+                                  (typeof v === "string" &&
+                                    /^\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\s*$/.test(
+                                      v,
+                                    ))
+                                );
+                              })),
+                            ]
+                          : []),
+                        ...(result["latColumn"] === undefined ||
+                        result["lonColumn"] === undefined
+                          ? [
+                              "latColumn",
+                              "lonColumn",
+                              "latCol",
+                              "lonCol",
+                              "latitudeColumn",
+                              "longitudeColumn",
+                              "lngCol",
+                              "lngColumn",
+                            ]
+                          : []),
+                      ])
+                    : groupName === "geo" ||
+                      methodName === "nearby" ||
+                      methodName === "near" ||
+                      methodName === "geoNearby" ||
+                      methodName === "withinRadius"
+                    ? new Set([
+                        "conditions",
+                        "condition",
+                        "filter",
+                        "where",
+                        "whereClause",
+                        ...(result["unit"] === undefined ? ["unit", "units"] : []),
+                        ...(result["limit"] === undefined ? ["limit"] : []),
+                        ...(result["returnColumns"] === undefined
+                          ? ["returnColumns", "selectColumns", "columns"]
+                          : []),
+                        ...(result["centerLat"] === undefined ||
+                        result["centerLon"] === undefined ||
+                        result["radius"] === undefined
+                          ? [
+                              "centerLat",
+                              "centerLon",
+                              "centerLng",
+                              "centerLatitude",
+                              "centerLongitude",
+                              "radius",
+                            ]
+                          : []),
+                        ...(result["latColumn"] === undefined ||
+                        result["lonColumn"] === undefined
+                          ? [
+                              "latColumn",
+                              "lonColumn",
+                              "latCol",
+                              "lonCol",
+                              "latitudeColumn",
+                              "longitudeColumn",
+                              "lngCol",
+                              "lngColumn",
+                            ]
+                          : []),
                       ])
                     : new Set([
                     "conditions",

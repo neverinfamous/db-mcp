@@ -127,6 +127,14 @@ const coerceReturnColumns = (val: unknown): unknown => {
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return [];
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      try {
+        const parsed = JSON.parse(trimmed) as unknown;
+        if (Array.isArray(parsed)) return parsed;
+      } catch {
+        // Fall through to comma-split
+      }
+    }
     return trimmed
       .split(",")
       .map((s) => s.trim())

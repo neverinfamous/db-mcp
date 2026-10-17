@@ -218,7 +218,9 @@ describe("Geo Tools - Regions", () => {
           ('40-74', '-73.98'),
           ('40.75.1', '-73.98'),
           ('--40.75', '-73.98'),
-          ('40.75e', '-73.98')
+          ('40.75e', '-73.98'),
+          ('40.75e+-99', '-73.98'),
+          ('40.75E--99', '-73.98')
       `);
 
       const result = (await getTool().handler(
@@ -278,6 +280,84 @@ describe("Geo Tools - Regions", () => {
         "id",
         "name",
       ]);
+    });
+
+    it("should support 3-part schema.table.column references, JSON-array returnColumns, and Code Mode condition maps with option-like keys", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE sized_stores (id INTEGER PRIMARY KEY, name TEXT, size TEXT, unit TEXT, latitude REAL, longitude REAL)`,
+      );
+      await adapter.executeWriteQuery(`
+        INSERT INTO sized_stores (name, size, unit, latitude, longitude) VALUES
+          ('Store A', 'large', 'B2', 40.75, -73.98),
+          ('Store B', 'small', 'A1', 40.76, -73.99)
+      `);
+
+      const threePartRes = (await getTool().handler(
+        {
+          table: "sized_stores",
+          latColumn: "main.sized_stores.latitude",
+          lonColumn: "main.sized_stores.longitude",
+          minLat: 40.0,
+          maxLat: 41.0,
+          minLon: -75.0,
+          maxLon: -73.0,
+          returnColumns: '["id", "name"]',
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        rowCount: number;
+        results: Record<string, unknown>[];
+      };
+
+      expect(threePartRes.success).toBe(true);
+      expect(threePartRes.rowCount).toBe(2);
+      expect(Object.keys(threePartRes.results[0] ?? {}).sort()).toEqual([
+        "id",
+        "name",
+      ]);
+
+      const emptyLatAlias = (await getTool().handler(
+        {
+          table: "sized_stores",
+          lat: "   ",
+          lon: "longitude",
+          minLat: 40.0,
+          maxLat: 41.0,
+          minLon: -75.0,
+          maxLon: -73.0,
+        },
+        mockContext,
+      )) as { success: boolean; code: string };
+      expect(emptyLatAlias.success).toBe(false);
+      expect(emptyLatAlias.code).toBe("INVALID_IDENTIFIER");
+
+      const api = new SqliteApi(tools, mockContext);
+      const sizeFilterRes = (await api.geo.boundingBox(
+        "sized_stores",
+        "latitude",
+        "longitude",
+        40.0,
+        41.0,
+        -75.0,
+        -73.0,
+        { size: "large", unit: "B2" },
+      )) as { success: boolean; rowCount: number };
+      expect(sizeFilterRes.success).toBe(true);
+      expect(sizeFilterRes.rowCount).toBe(1);
+
+      const floatLimitRes = (await api.geo.boundingBox(
+        "sized_stores",
+        "latitude",
+        "longitude",
+        40.0,
+        41.0,
+        -75.0,
+        -73.0,
+        "2.5",
+      )) as { success: boolean; code: string };
+      expect(floatLimitRes.success).toBe(false);
+      expect(floatLimitRes.code).toBe("VALIDATION_ERROR");
     });
   });
 
@@ -553,6 +633,80 @@ describe("Geo Tools - Regions", () => {
       // 7 distinct points must remain in 7 separate clusters instead of collapsing via Infinity
       expect(result.clusters).toHaveLength(7);
       expect(result.clusters.every((c) => c.pointCount === 1)).toBe(true);
+    });
+
+    it("should not fold Prime Meridian cell points into 180.0 antimeridian cell when 180 < gridSize < 360, and should disambiguate Code Mode cluster args", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE atlantic_stores (id INTEGER PRIMARY KEY, name TEXT, size TEXT, unit TEXT, latitude REAL, longitude REAL)`,
+      );
+      await adapter.executeWriteQuery(`
+        INSERT INTO atlantic_stores (name, size, unit, latitude, longitude) VALUES
+          ('New York', 'large', 'B2', 40.75, -73.98),
+          ('Paris', 'small', 'A1', 48.86, 2.33)
+      `);
+
+      const g350Res = (await getTool().handler(
+        {
+          table: "atlantic_stores",
+          latColumn: "latitude",
+          lonColumn: "longitude",
+          gridSize: 350,
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        clusters: {
+          pointCount: number;
+          center: { latitude: number; longitude: number };
+        }[];
+      };
+      expect(g350Res.success).toBe(true);
+      expect(g350Res.clusters).toHaveLength(1);
+      expect(g350Res.clusters[0].pointCount).toBe(2);
+      expect(g350Res.clusters[0].center.longitude).toBeCloseTo(-35.825, 3);
+
+      const g358Res = (await getTool().handler(
+        {
+          table: "atlantic_stores",
+          latColumn: "latitude",
+          lonColumn: "longitude",
+          gridSize: 358,
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        clusters: {
+          pointCount: number;
+          center: { latitude: number; longitude: number };
+        }[];
+      };
+      expect(g358Res.success).toBe(true);
+      expect(g358Res.clusters).toHaveLength(1);
+      expect(g358Res.clusters[0].pointCount).toBe(2);
+      expect(g358Res.clusters[0].center.longitude).toBeCloseTo(-35.825, 3);
+
+      const api = new SqliteApi(tools, mockContext);
+      const condRes = (await api.geo.cluster(
+        "atlantic_stores",
+        "latitude",
+        "longitude",
+        { size: "large", unit: "B2" },
+      )) as {
+        success: boolean;
+        clusters: { pointCount: number }[];
+      };
+      expect(condRes.success).toBe(true);
+      expect(condRes.clusters).toHaveLength(1);
+      expect(condRes.clusters[0].pointCount).toBe(1);
+
+      const invalidGridRes = (await api.geo.cluster(
+        "atlantic_stores",
+        "latitude",
+        "longitude",
+        "invalid_grid",
+      )) as { success: boolean; code: string };
+      expect(invalidGridRes.success).toBe(false);
+      expect(invalidGridRes.code).toBe("VALIDATION_ERROR");
     });
   });
 });
