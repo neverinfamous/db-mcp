@@ -3,6 +3,7 @@ import {
   createTestAdapter,
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
 
 describe("Core Tools - Convenience", () => {
   let adapter: TestAdapter;
@@ -362,6 +363,163 @@ describe("Core Tools - Convenience", () => {
       })) as { success: boolean; code?: string };
       expect(resBadVer.success).toBe(false);
       expect(resBadVer.code).toBe("CONFIG_ERROR");
+    });
+
+    it("should handle uppercase _VERSION, generated/PK/corrupted/default-less _version, comma/JSON column lists, BigInt bounds, undefined keys, and Code Mode options", async () => {
+      // 1. Uppercase "_VERSION" column with expectedVersion
+      await adapter.executeWriteQuery(
+        'CREATE TABLE upsert_upper_ver (id INTEGER PRIMARY KEY, val TEXT, "_VERSION" INTEGER NOT NULL DEFAULT 1)',
+      );
+      const resUpperIns = (await tools.get("sqlite_upsert")?.({
+        table: "upsert_upper_ver",
+        data: { id: 1, val: "init" },
+        conflictColumns: ["id"],
+        expectedVersion: 0,
+        returning: "1",
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(resUpperIns.success).toBe(true);
+      expect(resUpperIns.rows?.[0]).toEqual({ id: 1, val: "init", _VERSION: 1 });
+
+      const resUpperUpd = (await tools.get("sqlite_upsert")?.({
+        table: "upsert_upper_ver",
+        data: { id: 1, val: "updated" },
+        conflictColumns: ["id"],
+        expectedVersion: 1,
+        returning: ["val"],
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(resUpperUpd.success).toBe(true);
+      expect(resUpperUpd.rows?.[0]).toEqual({ val: "updated" });
+
+      // 2. Generated _version column must return CONFIG_ERROR on upsert and CONFLICT_ERROR on batchInsert REPLACE
+      await adapter.executeWriteQuery(
+        "CREATE TABLE upsert_gen_ver (id INTEGER PRIMARY KEY, val TEXT, _version INTEGER GENERATED ALWAYS AS (1) STORED)",
+      );
+      const resGenUpsert = (await tools.get("sqlite_upsert")?.({
+        table: "upsert_gen_ver",
+        data: { id: 1, val: "a" },
+        conflictColumns: ["id"],
+        expectedVersion: 1,
+      })) as { success: boolean; code?: string };
+      expect(resGenUpsert.success).toBe(false);
+      expect(resGenUpsert.code).toBe("CONFIG_ERROR");
+
+      const resGenBatchReplace = (await tools.get("sqlite_batch_insert")?.({
+        table: "upsert_gen_ver",
+        rows: [{ id: 1, val: "a" }],
+        onConflict: "REPLACE",
+      })) as { success: boolean; code?: string };
+      expect(resGenBatchReplace.success).toBe(false);
+      expect(resGenBatchReplace.code).toBe("CONFLICT_ERROR");
+
+      // 3. Primary-key _version column must return CONFIG_ERROR on upsert
+      await adapter.executeWriteQuery(
+        "CREATE TABLE upsert_pk_ver (_version INTEGER PRIMARY KEY, val TEXT)",
+      );
+      const resPkUpsert = (await tools.get("sqlite_upsert")?.({
+        table: "upsert_pk_ver",
+        data: { val: "a" },
+        conflictColumns: ["val"],
+        expectedVersion: 1,
+      })) as { success: boolean; code?: string };
+      expect(resPkUpsert.success).toBe(false);
+      expect(resPkUpsert.code).toBe("CONFIG_ERROR");
+
+      // 4. Default-less _version column initializes to 1 on insert, and detects NULL/string/float corrupted values
+      await adapter.executeWriteQuery(
+        "CREATE TABLE upsert_no_dflt_ver (id INTEGER PRIMARY KEY, val TEXT, _version INTEGER)",
+      );
+      const resNoDfltIns = (await tools.get("sqlite_upsert")?.({
+        table: "upsert_no_dflt_ver",
+        data: { id: 1, val: "v1" },
+        conflictColumns: ["id"],
+        expectedVersion: 0,
+        returning: " * ",
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(resNoDfltIns.success).toBe(true);
+      expect(resNoDfltIns.rows?.[0]?.["_version"]).toBe(1);
+
+      await adapter.executeWriteQuery(
+        "INSERT INTO upsert_no_dflt_ver (id, val, _version) VALUES (2, 'null_v', NULL), (3, 'str_v', 'corrupt'), (4, 'flt_v', 1.5)",
+      );
+      for (const badId of [2, 3, 4]) {
+        const resCorruptRow = (await tools.get("sqlite_upsert")?.({
+          table: "upsert_no_dflt_ver",
+          data: { id: badId, val: "attempt" },
+          conflictColumns: ["id"],
+          expectedVersion: 1,
+        })) as { success: boolean; code?: string };
+        expect(resCorruptRow.success).toBe(false);
+        expect(resCorruptRow.code).toBe("CONFIG_ERROR");
+      }
+
+      // 5. Comma-separated and JSON array strings in conflictColumns, updateColumns, and returning
+      await adapter.executeWriteQuery(
+        "CREATE TABLE upsert_comp_csv (k1 TEXT, k2 TEXT, val1 TEXT, val2 INTEGER, PRIMARY KEY (k1, k2))",
+      );
+      const resCsvIns = (await tools.get("sqlite_upsert")?.({
+        table: "upsert_comp_csv",
+        data: { k1: "A", k2: "1", val1: "init", val2: 10 },
+        conflictColumns: "k1, k2",
+        updateColumns: "val1, val2",
+        returning: "k1, val1",
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(resCsvIns.success).toBe(true);
+      expect(resCsvIns.rows).toEqual([{ k1: "A", val1: "init" }]);
+
+      const resJsonArrUpd = (await tools.get("sqlite_upsert")?.({
+        table: "upsert_comp_csv",
+        data: { k1: "A", k2: "1", val1: "mod", val2: 99 },
+        conflictColumns: '["k1", "k2"]',
+        updateColumns: '["val1"]',
+        returning: '["k1", "val1", "val2"]',
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(resJsonArrUpd.success).toBe(true);
+      expect(resJsonArrUpd.rows).toEqual([{ k1: "A", val1: "mod", val2: 10 }]);
+
+      // 6. Undefined duplicate column omission vs _version: undefined rejection, plus BigInt bounds
+      const resBatchUndefDup = (await tools.get("sqlite_batch_insert")?.({
+        table: "upsert_comp_csv",
+        rows: [
+          {
+            k1: "B",
+            k2: "1",
+            val1: undefined,
+            VAL1: "kept",
+            val2: 9007199254740993n,
+          },
+        ],
+        returning: "k1, val1, val2",
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(resBatchUndefDup.success).toBe(true);
+      expect(resBatchUndefDup.rows?.[0]?.["val1"]).toBe("kept");
+
+      const resUpsertUndefVer = (await tools.get("sqlite_upsert")?.({
+        table: "upsert_comp_csv",
+        data: { k1: "B", k2: "2", val1: "x", _version: undefined },
+      })) as { success: boolean; code?: string };
+      expect(resUpsertUndefVer.success).toBe(false);
+      expect(resUpsertUndefVer.code).toBe("VALIDATION_ERROR");
+
+      const resBigIntOverflow = (await tools.get("sqlite_upsert")?.({
+        table: "upsert_comp_csv",
+        data: { k1: "B", k2: "3", val1: "x", val2: 9223372036854775808n },
+      })) as { success: boolean; code?: string };
+      expect(resBigIntOverflow.success).toBe(false);
+      expect(resBigIntOverflow.code).toBe("VALIDATION_ERROR");
+
+      // 7. Code Mode positional table + options object with onConflict
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        timestamp: new Date(),
+        requestId: "test",
+        scopes: ["read", "write", "admin"],
+      } as never);
+      const resApiOpts = (await api.core["upsert"]?.("upsert_comp_csv", {
+        data: { k1: "A", k2: "1", val1: "via_api", val2: 55 },
+        onConflict: ["k1", "k2"],
+        returning: ["k1", "val1", "val2"],
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(resApiOpts.success).toBe(true);
+      expect(resApiOpts.rows).toEqual([{ k1: "A", val1: "via_api", val2: 55 }]);
     });
   });
 

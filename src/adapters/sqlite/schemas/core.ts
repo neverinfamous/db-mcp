@@ -174,13 +174,51 @@ export const WriteQuerySchema = z.preprocess(
 export type ReadQueryInput = z.infer<typeof ReadQuerySchema>;
 export type WriteQueryInput = z.infer<typeof WriteQuerySchema>;
 
+const parseColumnListString = (raw: string): string[] | undefined => {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (
+        Array.isArray(parsed) &&
+        parsed.every((item): item is string => typeof item === "string")
+      ) {
+        return parsed;
+      }
+    } catch {
+      /* fall through */
+    }
+  }
+  if (
+    trimmed.includes(",") &&
+    !trimmed.startsWith('"') &&
+    !trimmed.startsWith("'") &&
+    !trimmed.startsWith("`") &&
+    !trimmed.startsWith("[")
+  ) {
+    const parts = trimmed
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length > 0) return parts;
+  }
+  return undefined;
+};
+
+const coerceColumnList = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    return parseColumnListString(val) ?? val;
+  }
+  return val;
+};
+
 const coerceReturning = (val: unknown): unknown => {
   if (typeof val === "string") {
     const trimmed = val.trim();
     const lower = trimmed.toLowerCase();
-    if (lower === "true") return true;
-    if (lower === "false") return false;
-    if (trimmed !== "") return [val];
+    if (lower === "true" || lower === "1") return true;
+    if (lower === "false" || lower === "0") return false;
+    if (trimmed !== "") return parseColumnListString(val) ?? [val];
   }
   return coerceBoolean(val);
 };
@@ -210,24 +248,32 @@ export const UpsertSchema = z.preprocess(
       .optional()
       .describe("Alias for data"),
     conflictColumns: z
-      .union([z.array(z.string()), z.string()])
-      .optional()
+      .preprocess(
+        coerceColumnList,
+        z.union([z.array(z.string()), z.string()]).optional(),
+      )
       .describe(
         "Columns that form the unique constraint (ON CONFLICT). If omitted, falls back to INSERT OR REPLACE.",
       ),
     conflictColumn: z
-      .union([z.string(), z.array(z.string())])
-      .optional()
+      .preprocess(
+        coerceColumnList,
+        z.union([z.string(), z.array(z.string())]).optional(),
+      )
       .describe("Alias for conflictColumns"),
     updateColumns: z
-      .union([z.array(z.string()), z.string()])
-      .optional()
+      .preprocess(
+        coerceColumnList,
+        z.union([z.array(z.string()), z.string()]).optional(),
+      )
       .describe(
         "Columns to update on conflict (default: all except conflict columns). Only used if conflictColumns is provided.",
       ),
     updateColumn: z
-      .union([z.string(), z.array(z.string())])
-      .optional()
+      .preprocess(
+        coerceColumnList,
+        z.union([z.string(), z.array(z.string())]).optional(),
+      )
       .describe("Alias for updateColumns"),
     returning: z
       .preprocess(

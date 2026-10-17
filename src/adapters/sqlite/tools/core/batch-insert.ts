@@ -72,7 +72,7 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
       if (input.onConflict === "REPLACE") {
         try {
           const pragmaCheck = await adapter.executeReadQuery(
-            `SELECT * FROM pragma_table_info(?, ?)`,
+            `SELECT * FROM pragma_table_xinfo(?, ?) WHERE hidden != 1`,
             [table, schema],
           );
           const isVersioned = (pragmaCheck.rows ?? []).some(
@@ -131,16 +131,17 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
                 "Cannot manually insert _version column. It is managed automatically by OCC triggers.",
               );
             }
+            if (row[k] === undefined) {
+              continue;
+            }
             if (seenLower.has(canonicalLower)) {
               throw new ValidationError(
                 `Duplicate column '${k}' in batch insert row`,
               );
             }
             seenLower.add(canonicalLower);
-            if (row[k] !== undefined) {
-              normalizedRow[canonicalLower] = row[k];
-              colMeta.push({ lower: canonicalLower, safeCol });
-            }
+            normalizedRow[canonicalLower] = row[k];
+            colMeta.push({ lower: canonicalLower, safeCol });
           }
 
           if (colMeta.length === 0) {
@@ -214,7 +215,7 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
                 input.returning.length > 0
               ) {
                 const safeReturning = input.returning.map((c) =>
-                  c === "*" ? "*" : quoteTableColumn(c, table),
+                  c.trim() === "*" ? "*" : quoteTableColumn(c, table),
                 );
                 sql += ` RETURNING ${safeReturning.join(", ")}`;
               }

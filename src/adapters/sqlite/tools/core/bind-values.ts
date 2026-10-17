@@ -68,12 +68,23 @@ function stringifyObject(value: object): string {
  * - Other objects → JSON string
  * - Primitives → unchanged
  */
+const MIN_SQLITE_INT64 = -9223372036854775808n;
+const MAX_SQLITE_INT64 = 9223372036854775807n;
+
 export function normalizeBindValue(v: unknown): unknown {
   if (v === null || v === undefined) return null;
   if (typeof v === "number" && !Number.isFinite(v)) {
     throw new ValidationError(
       `Invalid numeric value (${String(v)}): must be a finite number`,
     );
+  }
+  if (typeof v === "bigint") {
+    if (v < MIN_SQLITE_INT64 || v > MAX_SQLITE_INT64) {
+      throw new ValidationError(
+        `BigInt value (${v.toString()}) exceeds SQLite 64-bit signed integer range`,
+      );
+    }
+    return v;
   }
   if (isDate(v)) {
     if (isNaN(v.getTime())) throw new ValidationError("Invalid Date provided to normalizeValue");

@@ -6588,9 +6588,13 @@ function normalizeParams(
             "conflictColumns" in arg ||
             "conflict_columns" in arg ||
             "conflictColumn" in arg ||
+            "conflict_column" in arg ||
+            "onConflict" in arg ||
+            "on_conflict" in arg ||
             "updateColumns" in arg ||
             "update_columns" in arg ||
             "updateColumn" in arg ||
+            "update_column" in arg ||
             "returning" in arg ||
             "rowId" in arg ||
             "row_id" in arg)

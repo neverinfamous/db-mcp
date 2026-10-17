@@ -8,7 +8,6 @@ import {
   formatHandlerError,
   ValidationError,
   ConflictError,
-  ConfigurationError,
 } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
 
@@ -17,6 +16,8 @@ import {
   WriteQueryOutputSchema,
 } from "../../schemas/core.js";
 import {
+  checkUpsertVersionCorruption,
+  inspectUpsertVersionColumn,
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "./convenience-schemas.js";
@@ -42,6 +43,7 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       const queryParams: unknown[] = [];
       let input;
+      let rawDataKeys: string[];
       try {
         const aliasedParams = resolveAliases(params, {
           tableName: "table",
@@ -57,6 +59,7 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
         });
         const parsed = UpsertSchema.parse(aliasedParams);
         const rawData = parsed.data ?? parsed.values ?? {};
+        rawDataKeys = Object.keys(rawData);
         const definedData: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(rawData)) {
           if (v !== undefined) {
@@ -97,7 +100,7 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
       const safeColumnByLower = new Map<string, string>();
 
       try {
-        for (const k of rawColumns) {
+        for (const k of rawDataKeys) {
           const safeCol = quoteTableColumn(k, table);
           const unquotedLower = unquoteIdentifier(safeCol).toLowerCase();
           if (unquotedLower === "_version") {
@@ -105,6 +108,10 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
               "Cannot manually update _version column. It is managed automatically by OCC triggers.",
             );
           }
+        }
+        for (const k of rawColumns) {
+          const safeCol = quoteTableColumn(k, table);
+          const unquotedLower = unquoteIdentifier(safeCol).toLowerCase();
           if (columnsLowerMap.has(unquotedLower)) {
             throw new ValidationError(
               `Duplicate column '${k}' in data (conflicts with '${columnsLowerMap.get(unquotedLower) ?? k}')`,
@@ -162,68 +169,17 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
 
       const isDoNothing = input.conflictColumns.length > 0 && colsToUpdateLower.length === 0;
 
-      if (!isDoNothing || input.expectedVersion !== undefined) {
-        try {
-          const pragmaCheck = await adapter.executeReadQuery(
-            `SELECT * FROM pragma_table_info(?, ?)`,
-            [table, schema],
-          );
-          const pragmaRows = pragmaCheck.rows ?? [];
-          const versionColObj = pragmaRows.find(
-            (col: Record<string, unknown>) =>
-              String(col["name"]).toLowerCase() === "_version",
-          );
-          const isVersioned = versionColObj !== undefined;
-          if (versionColObj) {
-            const colType =
-              typeof versionColObj["type"] === "string"
-                ? versionColObj["type"].toUpperCase()
-                : "";
-            if (
-              colType !== "" &&
-              !colType.includes("INT") &&
-              colType !== "NUMERIC"
-            ) {
-              return {
-                ...formatHandlerError(
-                  new ConfigurationError(
-                    `Table '${input.table}' has a corrupted _version column (type is '${colType}', expected 'INTEGER').`,
-                  ),
-                ),
-                rowsAffected: 0,
-              };
-            }
-          }
-          if (isVersioned && input.expectedVersion === undefined && !isDoNothing) {
-            return {
-              ...formatHandlerError(
-                new ConflictError(
-                  `expectedVersion is required when updating versioned table '${input.table}'`,
-                  "CONFLICT_ERROR",
-                  {
-                    conflictType: "missing_expected_version",
-                    suggestion:
-                      "Use sqlite_check_version to get the current version, then include expectedVersion in your request.",
-                  },
-                ),
-              ),
-              rowsAffected: 0,
-            };
-          }
-          if (!isVersioned && input.expectedVersion !== undefined) {
-            return {
-              ...formatHandlerError(
-                new ConfigurationError(
-                  `Table '${input.table}' does not appear to have versioning enabled (missing _version column).`
-                )
-              ),
-              rowsAffected: 0,
-            };
-          }
-        } catch {
-          // Ignore
-        }
-      }
+      const versionInfo = await inspectUpsertVersionColumn(
+        adapter,
+        input.table,
+        table,
+        schema,
+        isDoNothing,
+        input.expectedVersion,
+      );
+      if (versionInfo.error) return versionInfo.error;
+      const { safeVersionCol, missingDefault: versionColMissingDefault } =
+        versionInfo;
 
       let values: unknown[];
       try {
@@ -231,7 +187,13 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
       } catch (error: unknown) {
         return { ...formatHandlerError(error), rowsAffected: 0 };
       }
-      const placeholders = rawColumns.map(() => "?").join(", ");
+
+      const insertSafeColumns = [...safeColumns];
+      if (versionColMissingDefault && input.expectedVersion !== undefined) {
+        insertSafeColumns.push(safeVersionCol);
+        values.push(1);
+      }
+      const placeholders = insertSafeColumns.map(() => "?").join(", ");
 
       let savepointName = "";
       if (input.expectedVersion !== undefined) {
@@ -244,7 +206,7 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       try {
-        let sql = `INSERT INTO ${safeTable} (${safeColumns.join(", ")}) VALUES (${placeholders})`;
+        let sql = `INSERT INTO ${safeTable} (${insertSafeColumns.join(", ")}) VALUES (${placeholders})`;
         queryParams.push(...values);
 
         if (input.conflictColumns.length > 0) {
@@ -280,7 +242,7 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
               .join(", ");
 
             if (input.expectedVersion !== undefined) {
-              updateSets += `, _version = _version + 1`;
+              updateSets += `, ${safeVersionCol} = ${safeVersionCol} + 1`;
             }
 
             let updateClause = ` ON CONFLICT (${conflictCols}) DO UPDATE SET ${updateSets}`;
@@ -289,7 +251,7 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
               updateClause +=
                 input.expectedVersion === 0
                   ? ` WHERE 0`
-                  : ` WHERE _version = ${input.expectedVersion}`;
+                  : ` WHERE ${safeVersionCol} = ${input.expectedVersion} AND typeof(${safeVersionCol}) = 'integer'`;
             }
             sql += updateClause;
           } else {
@@ -337,7 +299,7 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
           }
 
           // Fallback to INSERT OR REPLACE if no conflict columns are provided
-          sql = `INSERT OR REPLACE INTO ${safeTable} (${safeColumns.join(", ")}) VALUES (${placeholders})`;
+          sql = `INSERT OR REPLACE INTO ${safeTable} (${insertSafeColumns.join(", ")}) VALUES (${placeholders})`;
         }
 
         const isEmptyReturning =
@@ -352,11 +314,11 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
             input.returning.length > 0
           ) {
             const safeReturning = input.returning.map((c) =>
-              c === "*" ? "*" : quoteTableColumn(c, table),
+              c.trim() === "*" ? "*" : quoteTableColumn(c, table),
             );
             const hasExplicitVersion = input.returning.some(
               (c) =>
-                c === "*" ||
+                c.trim() === "*" ||
                 unquoteIdentifier(quoteTableColumn(c, table)).toLowerCase() === "_version",
             );
             if (
@@ -364,25 +326,52 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
               savepointName &&
               !hasExplicitVersion
             ) {
-              safeReturning.push(`"_version"`);
+              safeReturning.push(safeVersionCol);
               stripVersionFromReturning = true;
             }
             sql += ` RETURNING ${safeReturning.join(", ")}`;
           } else if (input.expectedVersion !== undefined && savepointName) {
-            sql += ` RETURNING _version`;
+            sql += ` RETURNING ${safeVersionCol}`;
           }
         } else if (input.expectedVersion !== undefined && savepointName) {
-          sql += ` RETURNING _version`;
+          sql += ` RETURNING ${safeVersionCol}`;
         }
 
         const result = await adapter.executeWriteQuery(sql, queryParams);
 
         if (input.expectedVersion !== undefined) {
+          const corruptionError = await checkUpsertVersionCorruption(
+            adapter,
+            input.table,
+            safeTable,
+            safeVersionCol,
+            conflictColsLower,
+            columnsLowerMap,
+            safeColumnByLower,
+            input.data,
+            result.rowsAffected === 0 ? undefined : result.rows?.[0],
+          );
+          if (corruptionError) {
+            if (savepointName) {
+              await adapter.executeWriteQuery(`ROLLBACK TO SAVEPOINT ${savepointName}`);
+              await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`);
+            }
+            return {
+              ...formatHandlerError(corruptionError),
+              rowsAffected: 0,
+            };
+          }
+
           let conflict = false;
           if (result.rowsAffected === 0) {
             conflict = true;
           } else if (savepointName && result.rows && result.rows.length > 0 && result.rows[0]) {
-            const returnedVersion = Number(result.rows[0]["_version"]);
+            const firstRow = result.rows[0];
+            const vKey = Object.keys(firstRow).find(
+              (k) => k.toLowerCase() === "_version",
+            );
+            const returnedVersion =
+              vKey !== undefined ? Number(firstRow[vKey]) : NaN;
             const expectedNext = input.expectedVersion === 0 ? 1 : input.expectedVersion + 1;
             if (returnedVersion !== expectedNext) {
               conflict = true;
