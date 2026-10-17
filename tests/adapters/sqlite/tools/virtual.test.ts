@@ -362,6 +362,55 @@ describe("Virtual Table Tools", () => {
       })) as { success: boolean; code?: string };
       expect(emptySchemaRes.success).toBe(false);
       expect(emptySchemaRes.code).toBe("INVALID_IDENTIFIER");
+
+      const dotBoundedSchemaRes = (await tools.get("sqlite_dbstat")?.({
+        schema: "main.",
+      })) as { success: boolean; code?: string };
+      expect(dotBoundedSchemaRes.success).toBe(false);
+      expect(dotBoundedSchemaRes.code).toBe("INVALID_IDENTIFIER");
+
+      const aliasRes = (await tools.get("sqlite_dbstat")?.({
+        db: "temp",
+        includeSystemTables: true,
+        summary: true,
+        maxRows: 5,
+      })) as {
+        success: boolean;
+        summarized?: boolean;
+      };
+      expect(aliasRes.success).toBe(true);
+      expect(aliasRes.summarized).toBe(true);
+
+      // Temp table shadowing main table when schema is omitted
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TABLE items (id INTEGER PRIMARY KEY, extra TEXT)",
+      );
+      for (let i = 0; i < 50; i++) {
+        await adapter.executeWriteQuery(
+          `INSERT INTO temp.items VALUES (${i + 1}, '${"x".repeat(200)}')`,
+        );
+      }
+      const shadowedRes = (await tools.get("sqlite_dbstat")?.({
+        table: "items",
+        summarize: true,
+      })) as {
+        success: boolean;
+        objects?: { name: string; pageCount: number; totalCells: number }[];
+      };
+      const explicitTempRes = (await tools.get("sqlite_dbstat")?.({
+        table: "items",
+        alias: "temp",
+        includeSystem: false,
+        summarize: true,
+      })) as {
+        success: boolean;
+        objects?: { name: string; pageCount: number; totalCells: number }[];
+      };
+      expect(shadowedRes.success).toBe(true);
+      expect(explicitTempRes.success).toBe(true);
+      expect(shadowedRes.objects?.[0]?.totalCells).toBe(
+        explicitTempRes.objects?.[0]?.totalCells,
+      );
     });
   });
 

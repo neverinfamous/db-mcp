@@ -790,6 +790,26 @@ describe("Admin Tools", () => {
       })) as { success: boolean; code?: string };
       expect(emptySchemaRes.success).toBe(false);
       expect(emptySchemaRes.code).toBe("INVALID_IDENTIFIER");
+
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TABLE gen_cols_ti (id INTEGER PRIMARY KEY, a INT NOT NULL, b INT GENERATED ALWAYS AS (a * 2) STORED, c TEXT GENERATED ALWAYS AS ('v_' || a) VIRTUAL)",
+      );
+      const genRes = (await tools.get("sqlite_pragma_table_info")?.({
+        table: "gen_cols_ti",
+        db: "temp",
+      })) as {
+        success: boolean;
+        columns: { name: string; type: string }[];
+      };
+      expect(genRes.success).toBe(true);
+      expect(genRes.columns.map((c) => c.name)).toEqual(["id", "a", "b", "c"]);
+
+      const aliasSchemaRes = (await tools.get("sqlite_pragma_table_info")?.({
+        table: ".lead_ti",
+        alias: "main",
+      })) as { success: boolean; columns: { name: string }[] };
+      expect(aliasSchemaRes.success).toBe(true);
+      expect(aliasSchemaRes.columns.map((c) => c.name)).toEqual(["id", "label"]);
     });
   });
 

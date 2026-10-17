@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "./error-mixin.js";
+import { isRecord } from "../../../utils/type-guards.js";
 import { resolveAliases } from "../types.js";
 
 const coerceNumber = (val: unknown): unknown => {
@@ -144,14 +145,48 @@ export const CreateSeriesTableOutputSchema = z
 
 
 export const DbStatSchema = z.preprocess(
-  (val) =>
-    resolveAliases(val, {
+  (val) => {
+    const resolved = resolveAliases(val, {
       tableName: "table",
       target: "table",
       name: "table",
       database: "schema",
+      db: "schema",
+      alias: "schema",
       excludeSystem: "excludeSystemTables",
-    }),
+    });
+    if (isRecord(resolved)) {
+      if (resolved["excludeSystemTables"] === undefined) {
+        const inc =
+          resolved["includeSystemTables"] ?? resolved["includeSystem"];
+        if (inc !== undefined) {
+          const coerced = coerceBoolean(inc);
+          resolved["excludeSystemTables"] =
+            typeof coerced === "boolean" ? !coerced : inc;
+        }
+      }
+      if (resolved["summarize"] === undefined) {
+        const sumAlias =
+          resolved["summary"] ?? resolved["aggregate"] ?? resolved["group"];
+        if (sumAlias !== undefined) {
+          resolved["summarize"] = sumAlias;
+        }
+      }
+      if (
+        resolved["limit"] === undefined &&
+        resolved["maxRows"] !== undefined
+      ) {
+        resolved["limit"] = resolved["maxRows"];
+      }
+      delete resolved["includeSystemTables"];
+      delete resolved["includeSystem"];
+      delete resolved["summary"];
+      delete resolved["aggregate"];
+      delete resolved["group"];
+      delete resolved["maxRows"];
+    }
+    return resolved;
+  },
   z
     .object({
       table: z
@@ -192,6 +227,20 @@ export const DbStatSchema = z.preprocess(
           "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
         ),
       database: z
+        .string()
+        .trim()
+        .min(1, "Schema name cannot be empty")
+        .max(100, "Schema name exceeds maximum allowed length of 100 characters")
+        .optional()
+        .describe("Alias for schema"),
+      db: z
+        .string()
+        .trim()
+        .min(1, "Schema name cannot be empty")
+        .max(100, "Schema name exceeds maximum allowed length of 100 characters")
+        .optional()
+        .describe("Alias for schema"),
+      alias: z
         .string()
         .trim()
         .min(1, "Schema name cannot be empty")

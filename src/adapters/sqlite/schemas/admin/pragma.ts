@@ -123,6 +123,8 @@ export const PragmaTableInfoSchema = z.preprocess(
       target: "table",
       name: "table",
       database: "schema",
+      db: "schema",
+      alias: "schema",
     }),
   z
     .object({
@@ -138,6 +140,8 @@ export const PragmaTableInfoSchema = z.preprocess(
           "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
         ),
       database: pragmaSchemaField.optional().describe("Alias for schema"),
+      db: pragmaSchemaField.optional().describe("Alias for schema"),
+      alias: pragmaSchemaField.optional().describe("Alias for schema"),
     })
     .strict(),
 );

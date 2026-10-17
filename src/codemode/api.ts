@@ -397,15 +397,30 @@ function normalizeParams(
           }
         }
         if (methodName === "dbstat" || scopedKey === "admin.dbstat") {
-          if (typeof arg === "boolean") {
+          if (
+            typeof arg === "boolean" ||
+            (typeof arg === "string" &&
+              ["true", "false"].includes(arg.trim().toLowerCase()))
+          ) {
             return { summarize: arg };
           }
-          if (typeof arg === "number") {
+          if (
+            typeof arg === "number" ||
+            (typeof arg === "string" &&
+              arg.trim() !== "" &&
+              /^-?\d+$/.test(arg.trim()))
+          ) {
             return { limit: arg };
           }
           if (
             typeof arg === "string" &&
-            ["main", "temp"].includes(arg.trim().toLowerCase())
+            ["main", "temp"].includes(
+              arg
+                .trim()
+                .replace(/^["'`[]|["'`\]]$/g, "")
+                .trim()
+                .toLowerCase(),
+            )
           ) {
             return { schema: arg };
           }
@@ -1126,24 +1141,44 @@ function normalizeParams(
   if (methodName === "dbstat" || scopedKey === "admin.dbstat") {
     const dynamicMapping: string[] = [];
     const boolKeys = ["summarize", "excludeSystemTables"];
-    const stringArgs = args.filter((a): a is string => typeof a === "string");
+    const isBoolStr = (s: string): boolean =>
+      ["true", "false"].includes(s.trim().toLowerCase());
+    const isNumStr = (s: string): boolean =>
+      s.trim() !== "" && !isBoolStr(s) && /^-?\d+$/.test(s.trim());
+    const cleanSchemaStr = (s: string): string =>
+      s
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+    const stringArgs = args.filter(
+      (a): a is string =>
+        typeof a === "string" && !isBoolStr(a) && !isNumStr(a),
+    );
+    const cleanStr0 =
+      stringArgs[0] !== undefined ? cleanSchemaStr(stringArgs[0]) : "";
+    const cleanStr1 =
+      stringArgs[1] !== undefined ? cleanSchemaStr(stringArgs[1]) : "";
+    const str0IsSchema = ["main", "temp"].includes(cleanStr0.toLowerCase());
+    const str1IsSchema = ["main", "temp"].includes(cleanStr1.toLowerCase());
     const firstStrIsSchema =
       stringArgs.length >= 2 &&
-      stringArgs[0] !== undefined &&
-      stringArgs[1] !== undefined &&
-      ["main", "temp"].includes(stringArgs[0].trim().toLowerCase()) &&
-      !["main", "temp"].includes(stringArgs[1].trim().toLowerCase());
-    const singleStrIsSchema =
-      stringArgs.length === 1 &&
-      stringArgs[0] !== undefined &&
-      ["main", "temp"].includes(stringArgs[0].trim().toLowerCase());
+      ((str0IsSchema && !str1IsSchema) ||
+        (!str1IsSchema && !cleanStr0.includes(".") && cleanStr1.includes(".")));
+    const singleStrIsSchema = stringArgs.length === 1 && str0IsSchema;
     for (const arg of args) {
-      if (typeof arg === "boolean") {
+      if (
+        typeof arg === "boolean" ||
+        (typeof arg === "string" && isBoolStr(arg))
+      ) {
         const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
         if (nextBool !== undefined) {
           dynamicMapping.push(nextBool);
         }
-      } else if (typeof arg === "number" && !dynamicMapping.includes("limit")) {
+      } else if (
+        (typeof arg === "number" ||
+          (typeof arg === "string" && isNumStr(arg))) &&
+        !dynamicMapping.includes("limit")
+      ) {
         dynamicMapping.push("limit");
       } else if (typeof arg === "string") {
         if (singleStrIsSchema && !dynamicMapping.includes("schema")) {
@@ -1536,11 +1571,28 @@ function normalizeParams(
       scopedKey === "admin.tableInfo") &&
     args.length >= 2 &&
     typeof args[0] === "string" &&
-    typeof args[1] === "string" &&
-    ["main", "temp"].includes(args[0].trim().toLowerCase()) &&
-    !["main", "temp"].includes(args[1].trim().toLowerCase())
+    typeof args[1] === "string"
   ) {
-    effectiveParamMapping = ["schema", "table"];
+    const cleanArg0 = args[0]
+      .trim()
+      .replace(/^["'`[]|["'`\]]$/g, "")
+      .trim();
+    const cleanArg1 = args[1]
+      .trim()
+      .replace(/^["'`[]|["'`\]]$/g, "")
+      .trim();
+    const arg0IsKnownSchema = ["main", "temp"].includes(
+      cleanArg0.toLowerCase(),
+    );
+    const arg1IsKnownSchema = ["main", "temp"].includes(
+      cleanArg1.toLowerCase(),
+    );
+    if (
+      (arg0IsKnownSchema && !arg1IsKnownSchema) ||
+      (!arg1IsKnownSchema && !cleanArg0.includes(".") && cleanArg1.includes("."))
+    ) {
+      effectiveParamMapping = ["schema", "table"];
+    }
   }
   if (
     (methodName === "pragmaOptimize" ||

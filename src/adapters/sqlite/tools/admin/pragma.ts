@@ -463,28 +463,44 @@ export function createPragmaTableInfoTool(
         let rows: Record<string, unknown>[] = [];
         const quotedTable = `'${actualTarget.replace(/'/g, "''")}'`;
 
+        const queryTableColumns = async (
+          schemaClause: string,
+          tableExpr: string,
+        ): Promise<Record<string, unknown>[]> => {
+          try {
+            const xinfoResult = await adapter.executeQuery(
+              `PRAGMA ${schemaClause}table_xinfo(${tableExpr})`,
+            );
+            if (xinfoResult.rows !== undefined && xinfoResult.rows.length > 0) {
+              return xinfoResult.rows.filter(
+                (r) => rowNumber(r, "hidden", 0) !== 1,
+              );
+            }
+          } catch {
+            /* fallback to table_info */
+          }
+          try {
+            const infoResult = await adapter.executeQuery(
+              `PRAGMA ${schemaClause}table_info(${tableExpr})`,
+            );
+            return infoResult.rows ?? [];
+          } catch {
+            return [];
+          }
+        };
+
         if (targetSchema !== undefined) {
           const schema = quoteSingleIdentifier(targetSchema);
-          try {
-            const schemaResult = await adapter.executeQuery(
-              `PRAGMA ${schema}.table_info(${quotedTable})`,
-            );
-            rows = schemaResult.rows ?? [];
-          } catch {
-            /* ignore unknown schema so it falls through to TABLE_NOT_FOUND */
-          }
+          rows = await queryTableColumns(`${schema}.`, quotedTable);
         }
 
         // Fallback to exact match using single identifier (no splitting on dots)
         if (rows.length === 0 && input.schema === undefined) {
           const rawUnquotedTable = unquoteIdentifier(input.table);
-          const exactTableQuery = `PRAGMA table_info('${rawUnquotedTable.replace(/'/g, "''")}')`;
-          try {
-            const result = await adapter.executeQuery(exactTableQuery);
-            rows = result.rows ?? [];
-          } catch {
-            /* ignore */
-          }
+          rows = await queryTableColumns(
+            "",
+            `'${rawUnquotedTable.replace(/'/g, "''")}'`,
+          );
         }
 
         const n = rows.length;
