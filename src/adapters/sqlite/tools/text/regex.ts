@@ -201,7 +201,10 @@ async function runChunkedRegexOperation(
     existingColumns,
   );
   const quotedCol = quoteSingleIdentifier(colName);
-  const selectCols = input.includeRowData ? "*" : quotedCol;
+  const colExpr = `CASE WHEN typeof(${quotedCol}) = 'blob' AND COALESCE(json_valid(${quotedCol}, 8), 0) = 1 THEN json(${quotedCol}) ELSE ${quotedCol} END`;
+  const selectCols = input.includeRowData
+    ? `*, ${colExpr} AS __mcp_regex_col__`
+    : `${colExpr} AS ${quotedCol}`;
   let sql = await buildRegexSelectSql(adapter, table, tableCheck, selectCols);
 
   if (input.conditions || input.whereClause) {
@@ -257,6 +260,23 @@ async function runChunkedRegexOperation(
         matchesFound++;
         if (matchesFound > targetOffset) {
           const cleanRow = { ...row };
+          if (cleanRow["__mcp_regex_col__"] !== undefined) {
+            const colKey =
+              Object.keys(cleanRow).find(
+                (k) =>
+                  k !== "__mcp_regex_col__" &&
+                  k.toLowerCase() === colName.toLowerCase(),
+              ) ?? colName;
+            if (
+              typeof cleanRow["__mcp_regex_col__"] === "string" &&
+              (cleanRow[colKey] instanceof Uint8Array ||
+                (typeof Buffer !== "undefined" &&
+                  Buffer.isBuffer(cleanRow[colKey])))
+            ) {
+              cleanRow[colKey] = cleanRow["__mcp_regex_col__"];
+            }
+            delete cleanRow["__mcp_regex_col__"];
+          }
           if (cleanRow["__mcp_rowid__"] !== undefined) {
             if (cleanRow["rowid"] === undefined) {
               cleanRow["rowid"] = cleanRow["__mcp_rowid__"];

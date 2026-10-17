@@ -110,7 +110,10 @@ function applyConditionPolymorphism(target: Record<string, unknown>): void {
 
   if (isRecord(target["conditions"])) {
     const cond = target["conditions"];
-    if (("column" in cond || "field" in cond) && "operator" in cond) {
+    if (
+      ("column" in cond || "field" in cond || "col" in cond) &&
+      ("operator" in cond || "op" in cond)
+    ) {
       target["conditions"] = [cond];
     } else {
       target["conditions"] = Object.entries(cond).map(([column, value]) => ({
@@ -609,7 +612,8 @@ function normalizeParams(
           result["conditions"] = arg;
         } else if (isRecord(arg)) {
           const isWhereCond =
-            ("column" in arg || "field" in arg) && "operator" in arg;
+            ("column" in arg || "field" in arg || "col" in arg) &&
+            ("operator" in arg || "op" in arg);
           const argKeys = Object.keys(arg);
           const isOptionsObj =
             !isWhereCond &&
@@ -4082,7 +4086,9 @@ function normalizeParams(
     const isExplicitCondArg = (v: unknown): boolean =>
       Array.isArray(v) ||
       typeof v === "string" ||
-      (isRecord(v) && ("column" in v || "field" in v) && "operator" in v);
+      (isRecord(v) &&
+        ("column" in v || "field" in v || "col" in v) &&
+        ("operator" in v || "op" in v));
 
     if (args.length >= 4) {
       if (
@@ -5397,7 +5403,9 @@ function normalizeParams(
         Number.isFinite(Number(v.trim())));
     const isWhereCond = (v: unknown): boolean =>
       Array.isArray(v) ||
-      (isRecord(v) && ("column" in v || "field" in v) && "operator" in v);
+      (isRecord(v) &&
+        ("column" in v || "field" in v || "col" in v) &&
+        ("operator" in v || "op" in v));
     if (args.length >= 2) {
       const dynamicMapping: string[] = ["table"];
       for (let i = 1; i < args.length; i++) {
@@ -5436,7 +5444,9 @@ function normalizeParams(
         Number.isFinite(Number(v.trim())));
     const isWhereCond = (v: unknown): boolean =>
       Array.isArray(v) ||
-      (isRecord(v) && ("column" in v || "field" in v) && "operator" in v);
+      (isRecord(v) &&
+        ("column" in v || "field" in v || "col" in v) &&
+        ("operator" in v || "op" in v));
     if (args.length >= 2) {
       const dynamicMapping: string[] = ["table"];
       for (let i = 1; i < args.length; i++) {
@@ -5971,7 +5981,8 @@ function normalizeParams(
       }
       if (key === "conditions") {
         const isWhereCond =
-          ("column" in arg || "field" in arg) && "operator" in arg;
+          ("column" in arg || "field" in arg || "col" in arg) &&
+          ("operator" in arg || "op" in arg);
         if (!isWhereCond) {
           const argKeys = Object.keys(arg);
           const conditionOptionKeys =

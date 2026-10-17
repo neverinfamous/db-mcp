@@ -362,5 +362,45 @@ describe("Text Regex Tools", () => {
       expect(badCondCol.success).toBe(false);
       expect(badCondCol.code).toBe("COLUMN_NOT_FOUND");
     });
+
+    it("should decode SQLite JSONB binary columns and support field/col/op/val condition aliases", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE jsonb_docs (id INTEGER PRIMARY KEY, doc BLOB)",
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO jsonb_docs VALUES (1, jsonb('{"type":"profile","name":"Alice"}')), (2, jsonb('{"type":"article","title":"SQLite Guide"}'))`,
+      );
+
+      const matchRes = (await tools.get("sqlite_regex_match")?.({
+        table: "jsonb_docs",
+        column: "doc",
+        pattern: '"type"\\s*:\\s*"profile"',
+        where: { field: "id", op: "<=", val: 2 },
+      })) as {
+        success: boolean;
+        rowCount: number;
+        matches: Record<string, unknown>[];
+      };
+      expect(matchRes.success).toBe(true);
+      expect(matchRes.rowCount).toBe(1);
+      expect(matchRes.matches[0]?.["doc"]).toContain('"Alice"');
+
+      const extractRes = (await tools.get("sqlite_regex_extract")?.({
+        table: "jsonb_docs",
+        column: "doc",
+        pattern: '"type"\\s*:\\s*"([^"]+)"',
+        groupIndex: 1,
+        includeRowData: false,
+        where: [{ col: "id", op: "=", val: 2 }],
+      })) as {
+        success: boolean;
+        rowCount: number;
+        matches: Record<string, unknown>[];
+      };
+      expect(extractRes.success).toBe(true);
+      expect(extractRes.rowCount).toBe(1);
+      expect(extractRes.matches[0]?.["extracted"]).toBe("article");
+    });
   });
 });
+

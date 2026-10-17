@@ -586,9 +586,14 @@ export function extractCellStringValues(
   return rawRows.map((row) => {
     const colKey =
       Object.keys(row).find(
-        (k) => k.toLowerCase() === colName.toLowerCase(),
+        (k) =>
+          k !== "__mcp_regex_col__" &&
+          k.toLowerCase() === colName.toLowerCase(),
       ) ?? colName;
-    const rawValue = row[colKey];
+    const rawValue =
+      row["__mcp_regex_col__"] !== undefined
+        ? row["__mcp_regex_col__"]
+        : row[colKey];
     if (rawValue === null || rawValue === undefined) {
       return null;
     }

@@ -38,9 +38,22 @@ const coerceOperator = (val: unknown): unknown => {
 const normalizeConditionItem = (item: unknown): unknown => {
   if (typeof item === "object" && item !== null && !Array.isArray(item)) {
     const record = { ...(item as Record<string, unknown>) };
-    if ("field" in record && !("column" in record) && typeof record["field"] === "string") {
-      record["column"] = record["field"];
-      delete record["field"];
+    if (!("column" in record)) {
+      if ("field" in record && typeof record["field"] === "string") {
+        record["column"] = record["field"];
+        delete record["field"];
+      } else if ("col" in record && typeof record["col"] === "string") {
+        record["column"] = record["col"];
+        delete record["col"];
+      }
+    }
+    if (!("operator" in record) && "op" in record) {
+      record["operator"] = record["op"];
+      delete record["op"];
+    }
+    if (!("value" in record) && "val" in record) {
+      record["value"] = record["val"];
+      delete record["val"];
     }
     if (record["value"] === null && typeof record["operator"] === "string") {
       const op = coerceOperator(record["operator"]);
