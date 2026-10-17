@@ -11,7 +11,6 @@ import {
 import {
   InvalidIdentifierError,
   parseTableReference,
-  quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../../utils/index.js";
 import { stripSqlComments } from "../../../../sqlite-helpers.js";
@@ -20,6 +19,7 @@ import {
   ListVirtualTablesOutputSchema,
 } from "../../../schemas/virtual.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
+import { validateAdminSchemaIdentifier } from "../../admin/helpers.js";
 import { extractVirtualTableModule } from "../helpers.js";
 
 export function createListVirtualTablesTool(
@@ -46,14 +46,29 @@ export function createListVirtualTablesTool(
 
         let normalizedSchema: string | undefined;
         if (input.schema !== undefined) {
-          normalizedSchema = unquoteIdentifier(input.schema).trim();
-          quoteSingleIdentifier(normalizedSchema);
+          normalizedSchema = validateAdminSchemaIdentifier(input.schema);
         }
 
+        const runCatalogRead = async (
+          sql: string,
+          queryParams?: unknown[],
+        ): Promise<{ rows?: Record<string, unknown>[] }> => {
+          const readRes =
+            queryParams !== undefined
+              ? await adapter.executeReadQuery(sql, queryParams)
+              : await adapter.executeReadQuery(sql);
+          if (readRes?.rows !== undefined) {
+            return readRes;
+          }
+          const writeRes =
+            queryParams !== undefined
+              ? await adapter.executeWriteQuery(sql, queryParams)
+              : await adapter.executeWriteQuery(sql);
+          return writeRes ?? {};
+        };
+
         // Retrieve all databases (main, temp, attached)
-        // Use executeWriteQuery (writer connection) because attached databases are connection-scoped to the writer
-        // and adapter.executeQuery routes SELECT/PRAGMA to the reader pool
-        const dbsRes = await adapter.executeWriteQuery("PRAGMA database_list");
+        const dbsRes = await runCatalogRead("PRAGMA database_list");
         const databases =
           dbsRes.rows?.map((r) => rowString(r, "name")) ?? ["main"];
 
@@ -93,25 +108,53 @@ export function createListVirtualTablesTool(
           sql: string;
         }[] = [];
 
+        const addPatternCandidate = (
+          candidates: string[],
+          candidate: string,
+        ): void => {
+          if (candidate.length === 0) return;
+          if (!candidates.includes(candidate)) {
+            candidates.push(candidate);
+          }
+          if (candidate.includes("*")) {
+            const globConverted = candidate.replace(/\*/g, "%");
+            if (!candidates.includes(globConverted)) {
+              candidates.push(globConverted);
+            }
+          }
+        };
+
         for (const dbName of targetDatabases) {
           let sql = `SELECT name, sql FROM "${dbName.replace(/"/g, '""')}".sqlite_master WHERE type = 'table' AND sql LIKE '%VIRTUAL%'`;
           const queryParams: unknown[] = [];
 
           if (input.pattern !== undefined) {
-            if (
-              parsedPattern?.schema?.toLowerCase() === dbName.toLowerCase()
-            ) {
-              sql += ` AND (name LIKE ? OR name LIKE ?)`;
-              queryParams.push(input.pattern, parsedPattern.table);
-            } else {
+            const candidates: string[] = [];
+            addPatternCandidate(candidates, input.pattern);
+            const unquotedPat = unquoteIdentifier(input.pattern.trim());
+            if (unquotedPat !== input.pattern) {
+              addPatternCandidate(candidates, unquotedPat);
+            }
+            if (parsedPattern?.schema?.toLowerCase() === dbName.toLowerCase()) {
+              addPatternCandidate(candidates, parsedPattern.table);
+              addPatternCandidate(
+                candidates,
+                unquoteIdentifier(parsedPattern.table.trim()),
+              );
+            }
+
+            if (candidates.length === 1) {
               sql += ` AND name LIKE ?`;
-              queryParams.push(input.pattern);
+              queryParams.push(candidates[0]);
+            } else if (candidates.length > 1) {
+              sql += ` AND (${candidates.map(() => "name LIKE ?").join(" OR ")})`;
+              queryParams.push(...candidates);
             }
           }
 
           let rows: Record<string, unknown>[] = [];
           try {
-            const result = await adapter.executeWriteQuery(sql, queryParams);
+            const result = await runCatalogRead(sql, queryParams);
             rows = result.rows ?? [];
           } catch {
             // Ignore errors for unreadable attached databases

@@ -166,6 +166,7 @@ export const METHOD_ALIASES: Record<string, Record<string, string>> = {
     tables: "listVirtualTables",
     virtualTables: "listVirtualTables",
     vtables: "listVirtualTables",
+    listVtables: "listVirtualTables",
     vtableInfo: "virtualTableInfo",
     dropVtable: "dropVirtualTable",
     createCsv: "createCsvTable",

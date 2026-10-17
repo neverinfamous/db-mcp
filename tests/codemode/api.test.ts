@@ -2425,6 +2425,62 @@ describe("codemode api", () => {
       );
     });
 
+    it("should disambiguate positional arguments and aliases for admin.vacuum and admin.listVirtualTables", async () => {
+      const vacuumTool: ToolDefinition = {
+        name: "sqlite_vacuum",
+        description: "Vacuum database",
+        group: "admin",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const listVtTool: ToolDefinition = {
+        name: "sqlite_list_virtual_tables",
+        description: "List virtual tables",
+        group: "admin",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([vacuumTool, listVtTool]);
+      const adminApi = api.admin as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      // vacuum("false") -> { analyze: "false" }
+      await adminApi["vacuum"]?.("false");
+      expect(vacuumTool.handler).toHaveBeenCalledWith(
+        { analyze: "false" },
+        expect.any(Object),
+      );
+
+      // vacuum(0, "main") -> { analyze: 0, schema: "main" }
+      await adminApi["vacuum"]?.(0, "main");
+      expect(vacuumTool.handler).toHaveBeenCalledWith(
+        { analyze: 0, schema: "main" },
+        expect.any(Object),
+      );
+
+      // listVirtualTables('"main"') -> { schema: '"main"' }
+      await adminApi["listVirtualTables"]?.('"main"');
+      expect(listVtTool.handler).toHaveBeenCalledWith(
+        { schema: '"main"' },
+        expect.any(Object),
+      );
+
+      // vtables("main", "test_articles*") -> { schema: "main", pattern: "test_articles*" }
+      await adminApi["vtables"]?.("main", "test_articles*");
+      expect(listVtTool.handler).toHaveBeenCalledWith(
+        { schema: "main", pattern: "test_articles*" },
+        expect.any(Object),
+      );
+
+      // listVtables("test_articles*", "main") -> { pattern: "test_articles*", schema: "main" }
+      await adminApi["listVtables"]?.("test_articles*", "main");
+      expect(listVtTool.handler).toHaveBeenCalledWith(
+        { pattern: "test_articles*", schema: "main" },
+        expect.any(Object),
+      );
+    });
+
     it("should disambiguate positional arguments for admin.attachDatabase and admin.detachDatabase", async () => {
       const attachTool: ToolDefinition = {
         name: "sqlite_attach_database",

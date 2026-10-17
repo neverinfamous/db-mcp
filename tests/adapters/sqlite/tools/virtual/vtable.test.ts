@@ -215,6 +215,65 @@ describe("createListVirtualTablesTool", () => {
     expect(missingSchemaRes.success).toBe(false);
     expect(missingSchemaRes.code).toBe("DATABASE_NOT_FOUND");
     expect(missingSchemaRes.details?.resourceName).toBe("nonexistent_db");
+
+    const dotBoundedSchemaRes = (await tool.handler(
+      { schema: "main." },
+      ctx,
+    )) as {
+      success: boolean;
+      code?: string;
+    };
+    expect(dotBoundedSchemaRes.success).toBe(false);
+    expect(dotBoundedSchemaRes.code).toBe("INVALID_IDENTIFIER");
+
+    const outerQuotedPatternRes = (await tool.handler(
+      { schema: "main", pattern: '"main_fts"' },
+      ctx,
+    )) as {
+      success: boolean;
+      count: number;
+    };
+    expect(outerQuotedPatternRes.success).toBe(true);
+    expect(outerQuotedPatternRes.count).toBe(1);
+
+    const globPatternRes = (await tool.handler(
+      { schema: "main", pattern: "main*" },
+      ctx,
+    )) as {
+      success: boolean;
+      count: number;
+    };
+    expect(globPatternRes.success).toBe(true);
+    expect(globPatternRes.count).toBe(1);
+  });
+
+  it("should prefer executeReadQuery when available to avoid write-query row caps", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql === "PRAGMA database_list") {
+        return Promise.resolve({
+          rows: [{ name: "main" }],
+        });
+      }
+      return Promise.resolve({
+        rows: [
+          {
+            name: "read_fts",
+            sql: "CREATE VIRTUAL TABLE read_fts USING fts5(body)",
+          },
+        ],
+      });
+    });
+    const tool = createListVirtualTablesTool(adapter);
+    const res = (await tool.handler({ schema: "main" }, ctx)) as {
+      success: boolean;
+      count: number;
+      virtualTables: { name: string }[];
+    };
+    expect(res.success).toBe(true);
+    expect(res.count).toBe(1);
+    expect(res.virtualTables[0]?.name).toBe("read_fts");
+    expect(adapter.executeWriteQuery).not.toHaveBeenCalled();
   });
 });
 

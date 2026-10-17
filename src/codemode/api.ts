@@ -326,7 +326,13 @@ function normalizeParams(
         return { [paramMapping]: arg };
       }
       if (Array.isArray(paramMapping) && paramMapping[0] !== undefined) {
-        if (methodName === "vacuum" && typeof arg === "boolean") {
+        if (
+          (methodName === "vacuum" || scopedKey === "admin.vacuum") &&
+          (typeof arg === "boolean" ||
+            typeof arg === "number" ||
+            (typeof arg === "string" &&
+              ["true", "false"].includes(arg.trim().toLowerCase())))
+        ) {
           return { analyze: arg };
         }
         if (
@@ -562,7 +568,13 @@ function normalizeParams(
         if (
           isListVirtualTables &&
           typeof arg === "string" &&
-          ["main", "temp"].includes(arg.trim().toLowerCase())
+          ["main", "temp"].includes(
+            arg
+              .trim()
+              .replace(/^["'`[]|["'`\]]$/g, "")
+              .trim()
+              .toLowerCase(),
+          )
         ) {
           return { schema: arg };
         }
@@ -6168,7 +6180,10 @@ function normalizeParams(
 
   if (
     (methodName === "vacuum" || scopedKey === "admin.vacuum") &&
-    typeof args[0] === "boolean"
+    (typeof args[0] === "boolean" ||
+      typeof args[0] === "number" ||
+      (typeof args[0] === "string" &&
+        ["true", "false"].includes(args[0].trim().toLowerCase())))
   ) {
     effectiveParamMapping = ["analyze", "schema"];
   }
@@ -6179,13 +6194,26 @@ function normalizeParams(
     typeof args[0] === "string" &&
     typeof args[1] === "string"
   ) {
-    const firstLower = args[0].trim().toLowerCase();
+    const firstLower = args[0]
+      .trim()
+      .replace(/^["'`[]|["'`\]]$/g, "")
+      .trim()
+      .toLowerCase();
+    const secondLower = args[1]
+      .trim()
+      .replace(/^["'`[]|["'`\]]$/g, "")
+      .trim()
+      .toLowerCase();
     if (
-      firstLower === "main" ||
-      firstLower === "temp" ||
+      ((firstLower === "main" || firstLower === "temp") &&
+        secondLower !== "main" &&
+        secondLower !== "temp") ||
       (!args[0].includes("%") &&
         !args[0].includes("_") &&
-        (args[1].includes("%") || args[1].includes("_")))
+        !args[0].includes("*") &&
+        (args[1].includes("%") ||
+          args[1].includes("_") ||
+          args[1].includes("*")))
     ) {
       effectiveParamMapping = ["schema", "pattern"];
     }

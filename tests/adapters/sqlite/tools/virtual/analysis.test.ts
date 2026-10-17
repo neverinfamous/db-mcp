@@ -162,6 +162,16 @@ describe("Analysis Tools", () => {
       expect(missingDbRes.success).toBe(false);
       expect(missingDbRes.code).toBe("DATABASE_NOT_FOUND");
       expect(missingDbRes.details?.resourceName).toBe("missing_db");
+
+      const dotBoundedRes = (await tool.handler(
+        { schema: "main." },
+        mockContext,
+      )) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(dotBoundedRes.success).toBe(false);
+      expect(dotBoundedRes.code).toBe("INVALID_IDENTIFIER");
     });
   });
 });

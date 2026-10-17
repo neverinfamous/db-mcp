@@ -641,8 +641,7 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         input = VacuumSchema.parse(params);
         if (input.schema !== undefined) {
-          normalizedSchema = unquoteIdentifier(input.schema).trim();
-          quoteSingleIdentifier(normalizedSchema);
+          normalizedSchema = validateAdminSchemaIdentifier(input.schema);
         }
       } catch (error: unknown) {
         return formatHandlerError(error);
