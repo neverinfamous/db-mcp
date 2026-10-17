@@ -1069,6 +1069,96 @@ describe("Core Tools - Versioning", () => {
       expect(dupColRes.success).toBe(false);
       expect(dupColRes.code).toBe("VALIDATION_ERROR");
       expect(dupColRes.error).toContain("Duplicate column");
+
+      // 8. Undefined values in data: all-undefined rejected, partial-undefined stripped without NULL overwrite, qualified _version: undefined rejected
+      const allUndefRes = (await tools.get("sqlite_conditional_update")?.({
+        table: "custom_pk_cv",
+        rowId: 42,
+        expectedVersion: 7,
+        data: { val: undefined },
+      })) as { success: boolean; code?: string; error?: string };
+      expect(allUndefRes.success).toBe(false);
+      expect(allUndefRes.code).toBe("VALIDATION_ERROR");
+
+      const qualUndefVerRes = (await tools.get("sqlite_conditional_update")?.({
+        table: "custom_pk_cv",
+        rowId: 42,
+        expectedVersion: 7,
+        data: { "custom_pk_cv._version": undefined, val: "x5" },
+      })) as { success: boolean; code?: string };
+      expect(qualUndefVerRes.success).toBe(false);
+      expect(qualUndefVerRes.code).toBe("VALIDATION_ERROR");
+
+      await adapter.executeWriteQuery(
+        "CREATE TABLE str_pk_cu (code TEXT PRIMARY KEY, name TEXT, score INTEGER, _version INTEGER DEFAULT 1)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO str_pk_cu (code, name, score, _version) VALUES ('B2', 'Bob', 20, 1)",
+      );
+
+      const partialUndefRes = (await tools.get("sqlite_conditional_update")?.({
+        table: "str_pk_cu",
+        rowId: "B2",
+        expectedVersion: 1,
+        data: { name: "Bob V2", score: undefined },
+      })) as {
+        success: boolean;
+        currentVersion?: number;
+        rows?: Record<string, unknown>[];
+      };
+      expect(partialUndefRes.success).toBe(true);
+      expect(partialUndefRes.currentVersion).toBe(2);
+      expect(partialUndefRes.rows?.[0]?.["name"]).toBe("Bob V2");
+      expect(partialUndefRes.rows?.[0]?.["score"]).toBe(20);
+
+      // 9. Code Mode string rowId and 5-arg idColumn positional permutations
+      const posStrRow1 = (await api.core["conditionalUpdate"]?.(
+        "str_pk_cu",
+        { name: "Bob V3" },
+        "B2",
+        2,
+        "code",
+      )) as { success: boolean; currentVersion?: number };
+      expect(posStrRow1.success).toBe(true);
+      expect(posStrRow1.currentVersion).toBe(3);
+
+      const posStrRow2 = (await api.core["conditionalUpdate"]?.(
+        "str_pk_cu",
+        "B2",
+        { name: "Bob V4" },
+        3,
+        "code",
+      )) as { success: boolean; currentVersion?: number };
+      expect(posStrRow2.success).toBe(true);
+      expect(posStrRow2.currentVersion).toBe(4);
+
+      const posStrRow3 = (await api.core["conditionalUpdate"]?.(
+        "str_pk_cu",
+        "B2",
+        4,
+        { name: "Bob V5" },
+        "code",
+      )) as { success: boolean; currentVersion?: number };
+      expect(posStrRow3.success).toBe(true);
+      expect(posStrRow3.currentVersion).toBe(5);
+
+      const posStrRow4 = (await api.core["conditionalUpdate"]?.(
+        "str_pk_cu",
+        { name: "Bob V6" },
+        5,
+        "B2",
+        "code",
+      )) as { success: boolean; currentVersion?: number };
+      expect(posStrRow4.success).toBe(true);
+      expect(posStrRow4.currentVersion).toBe(6);
+
+      const posStrRow3ArgOpts = (await api.core["conditionalUpdate"]?.(
+        "str_pk_cu",
+        "B2",
+        { data: { name: "Bob V7" }, expectedVersion: 6, idColumn: "code" },
+      )) as { success: boolean; currentVersion?: number };
+      expect(posStrRow3ArgOpts.success).toBe(true);
+      expect(posStrRow3ArgOpts.currentVersion).toBe(7);
     });
   });
 });

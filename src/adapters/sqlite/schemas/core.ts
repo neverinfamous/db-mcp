@@ -858,9 +858,6 @@ export const ConditionalUpdateSchema = z.preprocess(
       tableName: z.string().optional().describe("Alias for table"),
       data: z
         .record(z.string(), z.unknown())
-        .refine((d) => Object.keys(d).length > 0, {
-          message: "Update data cannot be empty",
-        })
         .refine(
           (d) =>
             !Object.keys(d).some(
@@ -871,6 +868,9 @@ export const ConditionalUpdateSchema = z.preprocess(
               "Cannot manually update _version column. It is managed automatically by OCC triggers.",
           },
         )
+        .refine((d) => Object.values(d).some((v) => v !== undefined), {
+          message: "Update data cannot be empty",
+        })
         .describe("Column-value pairs to update"),
       conditions: OptionalWhereConditionsSchema.describe(
         "WHERE conditions to locate the row (e.g. id = 1)",

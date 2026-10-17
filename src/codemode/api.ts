@@ -4686,16 +4686,24 @@ function normalizeParams(
     const isNumericVersionArg = (v: unknown): boolean =>
       typeof v === "number" ||
       (typeof v === "string" && v.trim() !== "" && !isNaN(Number(v)));
+    const isConditionString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      ((v.trim().startsWith("{") && v.trim().endsWith("}")) ||
+        (v.trim().startsWith("[") && v.trim().endsWith("]")) ||
+        /[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    const isRowIdScalarArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      (typeof v === "string" && v.trim() !== "" && !isConditionString(v));
     const isExplicitCondArg = (v: unknown): boolean =>
       Array.isArray(v) ||
-      typeof v === "string" ||
+      isConditionString(v) ||
       (isRecord(v) &&
         ("column" in v || "field" in v || "col" in v) &&
         ("operator" in v || "op" in v));
 
     if (args.length >= 4) {
       if (
-        isNumericVersionArg(args[1]) &&
+        isRowIdScalarArg(args[1]) &&
         isNumericVersionArg(args[3]) &&
         isRecord(args[2]) &&
         !isExplicitCondArg(args[2])
@@ -4708,7 +4716,7 @@ function normalizeParams(
           "idColumn",
         ];
       } else if (
-        isNumericVersionArg(args[1]) &&
+        isRowIdScalarArg(args[1]) &&
         isNumericVersionArg(args[2]) &&
         isRecord(args[3]) &&
         !isExplicitCondArg(args[3])
@@ -4721,7 +4729,7 @@ function normalizeParams(
           "idColumn",
         ];
       } else if (
-        isNumericVersionArg(args[2]) &&
+        isRowIdScalarArg(args[2]) &&
         isNumericVersionArg(args[3]) &&
         isRecord(args[1]) &&
         !isExplicitCondArg(args[1])
@@ -4731,6 +4739,19 @@ function normalizeParams(
           "data",
           "rowId",
           "expectedVersion",
+          "idColumn",
+        ];
+      } else if (
+        isRecord(args[1]) &&
+        !isExplicitCondArg(args[1]) &&
+        isNumericVersionArg(args[2]) &&
+        isRowIdScalarArg(args[3])
+      ) {
+        effectiveParamMapping = [
+          "table",
+          "data",
+          "expectedVersion",
+          "rowId",
           "idColumn",
         ];
       } else if (isNumericVersionArg(args[2])) {
@@ -4746,6 +4767,8 @@ function normalizeParams(
       }
     } else if (args.length === 3 && isExplicitCondArg(args[1])) {
       effectiveParamMapping = ["table", "conditions", "data"];
+    } else if (args.length === 3 && isRowIdScalarArg(args[1])) {
+      effectiveParamMapping = ["table", "rowId", "data"];
     }
   }
 

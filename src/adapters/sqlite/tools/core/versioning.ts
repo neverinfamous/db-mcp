@@ -784,7 +784,8 @@ export function createConditionalUpdateTool(
         }
       }
 
-      const hasVersionKey = Object.keys(input.data).some(
+      const rawColumns = Object.keys(input.data);
+      const hasVersionKey = rawColumns.some(
         (k) => k.toLowerCase() === "_version",
       );
       if (hasVersionKey) {
@@ -795,12 +796,16 @@ export function createConditionalUpdateTool(
         );
       }
 
-      const columns = Object.keys(input.data);
-      if (columns.length === 0) {
+      const definedEntries = Object.entries(input.data).filter(
+        ([, v]) => v !== undefined,
+      );
+      if (definedEntries.length === 0) {
         return formatHandlerError(
           new ValidationError("Update data cannot be empty"),
         );
       }
+      const columns = definedEntries.map(([k]) => k);
+      const definedValues = definedEntries.map(([, v]) => v);
 
       const hasWhereClause =
         input.whereClause !== undefined && input.whereClause.trim().length > 0;
@@ -870,9 +875,11 @@ export function createConditionalUpdateTool(
         const versionColName = String(versionColObj["name"]);
         const safeVersionCol = quoteSingleIdentifier(versionColName);
 
-        const quotedColumns = columns.map((c) => quoteTableColumn(c, table));
+        const rawQuotedColumns = rawColumns.map((c) =>
+          quoteTableColumn(c, table),
+        );
         if (
-          quotedColumns.some(
+          rawQuotedColumns.some(
             (qc) => qc.toLowerCase() === safeVersionCol.toLowerCase(),
           )
         ) {
@@ -883,6 +890,7 @@ export function createConditionalUpdateTool(
           );
         }
 
+        const quotedColumns = columns.map((c) => quoteTableColumn(c, table));
         const seenColumns = new Set<string>();
         for (const qc of quotedColumns) {
           const lower = qc.toLowerCase();
@@ -900,7 +908,7 @@ export function createConditionalUpdateTool(
         const setClauses =
           quotedColumns.map((qc) => `${qc} = ?`).join(", ") +
           `, ${safeVersionCol} = ?`;
-        queryParams.push(...Object.values(input.data).map(normalizeValue));
+        queryParams.push(...definedValues.map(normalizeValue));
 
         // Append new version for the SET clause
         queryParams.push(input.expectedVersion + 1);
