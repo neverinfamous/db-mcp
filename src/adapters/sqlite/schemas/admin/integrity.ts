@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
+import { isRecord } from "../../../../utils/type-guards.js";
 import { resolveAliases } from "../../types.js";
 
 const coerceBoolean = (val: unknown): unknown => {
@@ -103,8 +104,8 @@ export const IntegrityCheckSchema = z.preprocess(
 );
 
 export const IndexStatsSchema = z.preprocess(
-  (val) =>
-    resolveAliases(val, {
+  (val) => {
+    const resolved = resolveAliases(val, {
       tableName: "table",
       target: "table",
       name: "table",
@@ -112,7 +113,21 @@ export const IndexStatsSchema = z.preprocess(
       db: "schema",
       alias: "schema",
       excludeSystem: "excludeSystemIndexes",
-    }),
+    });
+    if (isRecord(resolved)) {
+      if (resolved["excludeSystemIndexes"] === undefined) {
+        const inc = resolved["includeSystemIndexes"] ?? resolved["includeSystem"];
+        if (inc !== undefined) {
+          const coerced = coerceBoolean(inc);
+          resolved["excludeSystemIndexes"] =
+            typeof coerced === "boolean" ? !coerced : inc;
+        }
+      }
+      delete resolved["includeSystemIndexes"];
+      delete resolved["includeSystem"];
+    }
+    return resolved;
+  },
   z
     .object({
       table: integrityTableField

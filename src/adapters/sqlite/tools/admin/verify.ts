@@ -16,7 +16,6 @@ import {
   validateSameDirPath,
   assertSafeIoPath,
   quoteSingleIdentifier,
-  unquoteIdentifier,
 } from "../../../../utils/index.js";
 import {
   formatHandlerError,
@@ -37,7 +36,11 @@ import {
   IndexStatsSchema,
 } from "../../schemas/admin.js";
 import { assertNoActiveTransaction } from "./backup/restore-helpers.js";
-import { getAttachedDatabaseNames, resolveAdminTarget } from "./helpers.js";
+import {
+  getAttachedDatabaseNames,
+  resolveAdminTarget,
+  validateAdminSchemaIdentifier,
+} from "./helpers.js";
 
 export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
   return {
@@ -275,15 +278,12 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const input = IndexStatsSchema.parse(params);
         const targetTable =
           input.table ?? input.tableName ?? input.target ?? input.name;
-        const targetSchema = input.schema ?? input.database;
+        const targetSchema =
+          input.schema ?? input.database ?? input.db ?? input.alias;
 
         let validatedSchema: string | undefined;
         if (targetSchema !== undefined) {
-          const rawSchema = unquoteIdentifier(targetSchema).trim();
-          if (rawSchema === "") {
-            quoteSingleIdentifier("");
-          }
-          quoteSingleIdentifier(rawSchema);
+          const rawSchema = validateAdminSchemaIdentifier(targetSchema);
           const dbNames = await getAttachedDatabaseNames(adapter);
           const matchedDb = dbNames.find(
             (n) => n.toLowerCase() === rawSchema.toLowerCase(),
@@ -379,11 +379,33 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
           columns: { name: string; seqno: number }[];
         }[] = [];
 
-        const rawIndexes = result.rows ?? [];
+        const rawIndexes = [...(result.rows ?? [])];
         const columnsByIndex = new Map<string, { name: string; seqno: number }[]>();
         const BATCH_SIZE = 50;
         const toIndexKey = (schema: string, name: string): string =>
           JSON.stringify([schema.toLowerCase(), name.toLowerCase()]);
+
+        if (!input.excludeSystemIndexes && tableNameStr !== undefined) {
+          const sch = schemas[0] ?? "main";
+          const existingKeys = new Set(
+            rawIndexes.map((r) => toIndexKey(rowString(r, "schema"), rowString(r, "name"))),
+          );
+          try {
+            const escapedTable = tableNameStr.replace(/'/g, "''");
+            const escapedSch = sch.replace(/'/g, "''");
+            const listRes = await adapter.executeQuery(
+              `SELECT name FROM pragma_index_list('${escapedTable}', '${escapedSch}')`,
+            );
+            for (const lRow of listRes.rows ?? []) {
+              const idxName = rowString(lRow, "name");
+              if (idxName && !existingKeys.has(toIndexKey(sch, idxName))) {
+                rawIndexes.push({ schema: sch, name: idxName, table: tableNameStr, sql: null });
+              }
+            }
+          } catch {
+            // Ignore when pragma_index_list is unavailable
+          }
+        }
 
         // Filter out system indexes first to avoid unnecessary queries
         const validIndexes = [];

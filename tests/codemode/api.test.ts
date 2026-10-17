@@ -444,6 +444,26 @@ describe("codemode api", () => {
         { table: "test_users", schema: "temp", excludeSystemIndexes: false },
         expect.any(Object),
       );
+
+      // single-arg schema -> { schema }
+      await api.admin.indexStats("temp");
+      expect(indexStatsTool.handler).toHaveBeenCalledWith(
+        { schema: "temp" },
+        expect.any(Object),
+      );
+
+      // multi-arg -> (schema, table) and (excludeSystemIndexes, schema)
+      await api.admin.indexStats("temp", "test_users");
+      expect(indexStatsTool.handler).toHaveBeenCalledWith(
+        { schema: "temp", table: "test_users" },
+        expect.any(Object),
+      );
+
+      await api.admin.indexStats(false, "main");
+      expect(indexStatsTool.handler).toHaveBeenCalledWith(
+        { excludeSystemIndexes: false, schema: "main" },
+        expect.any(Object),
+      );
     });
 
     it("should handle json.diff positional arguments", async () => {

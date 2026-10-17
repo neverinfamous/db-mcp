@@ -453,6 +453,33 @@ describe("Admin Tools", () => {
       expect(badSchemaRes.success).toBe(false);
       expect(badSchemaRes.code).toBe("DATABASE_NOT_FOUND");
       expect(badSchemaRes.details?.resourceName).toBe("no_such_schema");
+
+      // Unquoted dot-bounded schema returns INVALID_IDENTIFIER
+      const dotSchemaRes = (await tools.get("sqlite_index_stats")?.({
+        schema: "main.",
+      })) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(dotSchemaRes.success).toBe(false);
+      expect(dotSchemaRes.code).toBe("INVALID_IDENTIFIER");
+
+      // WITHOUT ROWID table includes PK autoindex when includeSystemIndexes: true
+      await adapter.executeWriteQuery(
+        "CREATE TABLE without_rowid_idx (id TEXT PRIMARY KEY, val TEXT) WITHOUT ROWID",
+      );
+      const wrRes = (await tools.get("sqlite_index_stats")?.({
+        table: "without_rowid_idx",
+        includeSystemIndexes: true,
+      })) as {
+        success: boolean;
+        indexes: { name: string; unique: boolean; columns: { name: string }[] }[];
+      };
+      expect(wrRes.success).toBe(true);
+      expect(wrRes.indexes).toHaveLength(1);
+      expect(wrRes.indexes[0]?.name).toBe("sqlite_autoindex_without_rowid_idx_1");
+      expect(wrRes.indexes[0]?.unique).toBe(true);
+      expect(wrRes.indexes[0]?.columns.map((c) => c.name)).toEqual(["id"]);
     });
   });
 
