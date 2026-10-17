@@ -372,11 +372,25 @@ export function resolveBareColumnName(
     return unquoteIdentifier(rawUnquoted.slice(prefix.length));
   }
   const colParsed = parseTableReference(colRef);
-  return colParsed.schema !== undefined &&
-    colParsed.schema !== "" &&
-    colParsed.schema.toLowerCase() === resolvedTableName.toLowerCase()
-    ? colParsed.table
-    : rawUnquoted;
+  if (colParsed.schema !== undefined && colParsed.schema !== "") {
+    if (colParsed.schema.toLowerCase() === resolvedTableName.toLowerCase()) {
+      return colParsed.table;
+    }
+    const innerUnquoted = unquoteIdentifier(colParsed.table);
+    if (
+      innerUnquoted.toLowerCase().startsWith(prefix) &&
+      innerUnquoted.length > prefix.length
+    ) {
+      return unquoteIdentifier(innerUnquoted.slice(prefix.length));
+    }
+    const innerParsed = parseTableReference(colParsed.table);
+    if (
+      innerParsed.schema?.toLowerCase() === resolvedTableName.toLowerCase()
+    ) {
+      return innerParsed.table;
+    }
+  }
+  return rawUnquoted;
 }
 
 async function hasImplicitRowid(

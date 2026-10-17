@@ -1673,11 +1673,30 @@ function normalizeParams(
       ];
       for (let i = 2; i < args.length; i++) {
         const arg = args[i];
-        if (Array.isArray(arg) && !dynamicMapping.includes("bm25Weights")) {
+        const trimmedStr = typeof arg === "string" ? arg.trim() : "";
+        const isWeightLikeStr =
+          typeof arg === "string" &&
+          (trimmedStr.startsWith("[") ||
+            (trimmedStr.includes(",") && /^[+-]?\d/.test(trimmedStr)));
+        const isBoolStr =
+          typeof arg === "string" && /^(?:true|false)$/i.test(trimmedStr);
+        const isNumericStr =
+          typeof arg === "string" && /^[+-]?\d+$/.test(trimmedStr);
+
+        if (
+          (Array.isArray(arg) ||
+            arg instanceof Float32Array ||
+            arg instanceof Float64Array ||
+            isWeightLikeStr) &&
+          !dynamicMapping.includes("bm25Weights")
+        ) {
           dynamicMapping.push("bm25Weights");
-        } else if (typeof arg === "string" && !dynamicMapping.includes("format")) {
-          dynamicMapping.push("format");
-        } else if (typeof arg === "number") {
+        } else if (
+          (typeof arg === "boolean" || isBoolStr) &&
+          !dynamicMapping.includes("includeRowData")
+        ) {
+          dynamicMapping.push("includeRowData");
+        } else if (typeof arg === "number" || isNumericStr) {
           if (!dynamicMapping.includes("limit")) {
             dynamicMapping.push("limit");
           } else if (!dynamicMapping.includes("offset")) {
@@ -1686,8 +1705,8 @@ function normalizeParams(
             const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
             if (fallback !== undefined) dynamicMapping.push(fallback);
           }
-        } else if (typeof arg === "boolean" && !dynamicMapping.includes("includeRowData")) {
-          dynamicMapping.push("includeRowData");
+        } else if (typeof arg === "string" && !dynamicMapping.includes("format")) {
+          dynamicMapping.push("format");
         } else {
           const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
           if (fallback !== undefined) dynamicMapping.push(fallback);
@@ -1719,9 +1738,24 @@ function normalizeParams(
       ];
       for (let i = 2; i < args.length; i++) {
         const arg = args[i];
-        if (typeof arg === "boolean" && !dynamicMapping.includes("includeRowData")) {
+        const trimmedStr = typeof arg === "string" ? arg.trim() : "";
+        const isBoolStr =
+          typeof arg === "string" && /^(?:true|false)$/i.test(trimmedStr);
+        const isNumericStr =
+          typeof arg === "string" && /^[+-]?\d+$/.test(trimmedStr);
+
+        if (
+          (typeof arg === "boolean" || isBoolStr) &&
+          !dynamicMapping.includes("includeRowData")
+        ) {
           dynamicMapping.push("includeRowData");
-        } else if (typeof arg === "number") {
+        } else if (
+          Array.isArray(arg) &&
+          !dynamicMapping.includes("column") &&
+          !dynamicMapping.includes("columns")
+        ) {
+          dynamicMapping.push("columns");
+        } else if (typeof arg === "number" || isNumericStr) {
           if (
             dynamicMapping.includes("stopSel") &&
             !dynamicMapping.includes("snippetWords")
@@ -1738,9 +1772,19 @@ function normalizeParams(
             if (fallback !== undefined) dynamicMapping.push(fallback);
           }
         } else if (typeof arg === "string") {
-          const isMarkerLike = /^<[^>]+>$|^\[.*\]$|^[*_~`>|]+$/.test(arg.trim());
+          const nextArg = args[i + 1];
+          const nextTrimmed =
+            typeof nextArg === "string" ? nextArg.trim() : undefined;
+          const isBracketTagPair =
+            /^\[[^\]]+\]$/.test(trimmedStr) &&
+            nextTrimmed !== undefined &&
+            /^\[\/?[^\]]*\]$/.test(nextTrimmed);
+          const isMarkerLike =
+            /^<[^>]+>$|^[*_~`>|<={}[\]()]+$/.test(trimmedStr) ||
+            isBracketTagPair;
           if (
             !dynamicMapping.includes("column") &&
+            !dynamicMapping.includes("columns") &&
             !dynamicMapping.includes("startSel") &&
             !isMarkerLike
           ) {

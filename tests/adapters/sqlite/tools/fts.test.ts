@@ -417,13 +417,25 @@ describe("FTS Tools", () => {
         ],
       ).toBe("ext_docs");
 
-      // Dropped external content table in ftsHeadline should also return TABLE_NOT_FOUND
+      // Dropped external content table in ftsHeadline and ftsMatchInfo should also return TABLE_NOT_FOUND
       const droppedExtHeadline = (await tools.get("sqlite_fts_headline")?.({
         table: "ext_docs_fts",
         query: "SQLite",
       })) as Record<string, unknown>;
       expect(droppedExtHeadline["success"]).toBe(false);
       expect(droppedExtHeadline["code"]).toBe("TABLE_NOT_FOUND");
+
+      const droppedExtMatch = (await tools.get("sqlite_fts_match_info")?.({
+        table: "ext_docs_fts",
+        query: "Alpha",
+      })) as Record<string, unknown>;
+      expect(droppedExtMatch["success"]).toBe(false);
+      expect(droppedExtMatch["code"]).toBe("TABLE_NOT_FOUND");
+      expect(
+        (droppedExtMatch["details"] as Record<string, unknown>)?.[
+          "resourceName"
+        ],
+      ).toBe("ext_docs");
     });
 
     it("should validate fts_match_info and fts_headline edge cases, aliases, detail modes, and dotted columns", async () => {
@@ -456,7 +468,20 @@ describe("FTS Tools", () => {
       })) as Record<string, unknown>;
       expect(headLeadCol["success"]).toBe(true);
 
-      // Empty/whitespace validation and null-byte markers in fts_headline
+      // 3-part schema.table.column and columns string alias in fts_headline
+      const headSchemaCol = (await tools.get("sqlite_fts_headline")?.({
+        table: "dot.fts",
+        query: "search",
+        columns: 'main."dot.fts".".lead"',
+      })) as Record<string, unknown>;
+      expect(headSchemaCol["success"]).toBe(true);
+      expect(
+        (headSchemaCol["results"] as Record<string, unknown>[])[0]?.[
+          "headline"
+        ],
+      ).toBe("full text <b>search</b>");
+
+      // Empty/whitespace validation, multi-column rejection, and null-byte markers in fts_headline
       for (const badInput of [
         { table: "", query: "database" },
         { table: "   ", query: "database" },
@@ -466,6 +491,8 @@ describe("FTS Tools", () => {
         { table: "dot.fts", query: "database", column: "   " },
         { table: "dot.fts", query: "database", column: '""' },
         { table: "dot.fts", query: "database", column: "title\0" },
+        { table: "dot.fts", query: "database", columns: [] },
+        { table: "dot.fts", query: "database", columns: ["col.one", ".lead"] },
         { table: "dot.fts", query: "database", startSel: "<b>\0" },
         { table: "dot.fts", query: "database", stopSel: "</b>\0" },
       ]) {
@@ -476,7 +503,7 @@ describe("FTS Tools", () => {
         expect(res["category"]).toBe("validation");
       }
 
-      // fts_match_info aliases, whitespace format, and empty bm25Weights validation
+      // fts_match_info aliases, whitespace format, bm25Weights string/TypedArray coercion, and empty bm25Weights validation
       const matchAlias = (await tools.get("sqlite_fts_match_info")?.({
         fts_table: "dot.fts",
         search: "database",
@@ -484,6 +511,31 @@ describe("FTS Tools", () => {
         weights: undefined,
       })) as Record<string, unknown>;
       expect(matchAlias["success"]).toBe(true);
+
+      const coercedWeights = (await tools.get("sqlite_fts_match_info")?.({
+        table: "dot.fts",
+        query: "database",
+        bm25Weights: "[2.0, 1.0]",
+      })) as Record<string, unknown>;
+      expect(coercedWeights["success"]).toBe(true);
+
+      // User column named bm25 should not shadow ORDER BY bm25(...) ranking
+      await adapter.executeWriteQuery(
+        `CREATE VIRTUAL TABLE bm25_shadow_fts USING fts5(title, bm25)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO bm25_shadow_fts(rowid, title, bm25) VALUES (1, 'sqlite database guide', 'zzz'), (2, 'sqlite sqlite sqlite database', 'aaa')`,
+      );
+      const shadowMatch = (await tools.get("sqlite_fts_match_info")?.({
+        table: "bm25_shadow_fts",
+        query: "sqlite",
+        format: "bm25",
+        includeRowData: true,
+      })) as Record<string, unknown>;
+      expect(shadowMatch["success"]).toBe(true);
+      const shadowRows = shadowMatch["results"] as Record<string, unknown>[];
+      expect(shadowRows[0]?.["rowid"]).toBe(2);
+      expect(typeof shadowRows[0]?.["bm25"]).toBe("number");
 
       const emptyWeights = (await tools.get("sqlite_fts_match_info")?.({
         table: "dot.fts",

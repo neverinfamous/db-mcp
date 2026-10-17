@@ -859,16 +859,45 @@ const resolveTableAlias = (val: unknown): unknown => {
       normalized["text"] ??
       normalized["match"];
     const rawCols = normalized["columns"] ?? normalized["cols"];
-    const singleFromCols =
-      Array.isArray(rawCols) && rawCols.length === 1 && typeof rawCols[0] === "string"
-        ? rawCols[0]
-        : undefined;
-    const column =
-      normalized["column"] ??
-      normalized["columnName"] ??
-      normalized["col"] ??
-      normalized["field"] ??
-      singleFromCols;
+    let resolvedFromCols: unknown;
+    if (typeof rawCols === "string") {
+      const trimmed = rawCols.trim();
+      if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+        try {
+          const parsed: unknown = JSON.parse(trimmed);
+          if (Array.isArray(parsed)) {
+            resolvedFromCols =
+              parsed.length === 1 && typeof parsed[0] === "string"
+                ? parsed[0]
+                : parsed.length === 0
+                  ? ""
+                  : parsed;
+          } else {
+            resolvedFromCols = rawCols;
+          }
+        } catch {
+          resolvedFromCols = rawCols;
+        }
+      } else {
+        resolvedFromCols = rawCols;
+      }
+    } else if (Array.isArray(rawCols)) {
+      resolvedFromCols =
+        rawCols.length === 1 && typeof rawCols[0] === "string"
+          ? rawCols[0]
+          : rawCols.length === 0
+            ? ""
+            : rawCols;
+    } else if (rawCols !== undefined) {
+      resolvedFromCols = rawCols;
+    }
+    const column = pickAliasValue(
+      normalized["column"],
+      normalized["columnName"],
+      normalized["col"],
+      normalized["field"],
+      resolvedFromCols,
+    );
     const startSel =
       normalized["startSel"] ??
       normalized["startMarker"] ??

@@ -198,7 +198,10 @@ export async function handleFtsQueryError(
         "FTS_INVALID_FILTER",
       );
     }
-    if (err.message.includes("SQL logic error")) {
+    if (
+      err.message.includes("SQL logic error") ||
+      /no such table|Table '.*' not found/i.test(err.message)
+    ) {
       let sqlText = createSql ?? "";
       if (!sqlText) {
         const createSqlRes = await adapter.executeReadQuery(

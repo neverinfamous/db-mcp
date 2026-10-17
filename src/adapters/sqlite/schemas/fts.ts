@@ -39,6 +39,53 @@ const coerceBoolean = (val: unknown): unknown => {
   return val;
 };
 
+const coerceNumberArray = (val: unknown): unknown => {
+  if (Array.isArray(val)) {
+    return (val as unknown[]).map((item) =>
+      typeof item === "string" && item.trim() === "" ? item : coerceNumber(item),
+    );
+  }
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed === "") return [];
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        return (parsed as unknown[]).map((item) =>
+          typeof item === "string" && item.trim() === ""
+            ? item
+            : coerceNumber(item),
+        );
+      }
+    } catch {
+      /* ignore */
+    }
+    if (trimmed.includes(",")) {
+      const hasOpen = trimmed.startsWith("[");
+      const hasClose = trimmed.endsWith("]");
+      if (hasOpen !== hasClose) return val;
+      const cleaned = hasOpen && hasClose ? trimmed.slice(1, -1) : trimmed;
+      const parts = cleaned
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+      if (parts.length > 0) {
+        return parts.map(coerceNumber);
+      }
+    }
+  } else if (
+    val instanceof Float32Array ||
+    val instanceof Float64Array ||
+    (val !== null &&
+      typeof val === "object" &&
+      (Object.prototype.toString.call(val) === "[object Float32Array]" ||
+        Object.prototype.toString.call(val) === "[object Float64Array]"))
+  ) {
+    return Array.from(val as ArrayLike<number>).map(coerceNumber);
+  }
+  return val;
+};
+
 export const FtsCreateOutputSchema = z
   .object({
     success: z.boolean(),
@@ -514,10 +561,13 @@ export const FtsMatchInfoSchema = z.preprocess(
       coerceEnumValues(["bm25", "rank"]),
       z.enum(["bm25", "rank"]).optional().default("bm25")
     ),
-    bm25Weights: z
-      .array(z.number())
-      .optional()
-      .describe("Optional weights for bm25 ranking algorithm, one per column in the FTS table"),
+    bm25Weights: z.preprocess(
+      coerceNumberArray,
+      z
+        .array(z.number())
+        .optional()
+        .describe("Optional weights for bm25 ranking algorithm, one per column in the FTS table"),
+    ),
     includeRowData: z.preprocess(
       coerceBoolean,
       z
