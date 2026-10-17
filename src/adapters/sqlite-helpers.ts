@@ -12,7 +12,45 @@ import {
 import type { ModuleLogger } from "../utils/logger/index.js";
 import { ValidationError } from "../utils/errors/index.js";
 
+function isArrayBuffer(value: unknown): value is ArrayBuffer {
+  return (
+    value instanceof ArrayBuffer ||
+    Object.prototype.toString.call(value) === "[object ArrayBuffer]"
+  );
+}
+
+function isDate(value: unknown): value is Date {
+  return (
+    value instanceof Date ||
+    Object.prototype.toString.call(value) === "[object Date]"
+  );
+}
+
+function isByteValues(data: unknown[]): data is number[] {
+  return data.every(
+    (n: unknown) =>
+      typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 255,
+  );
+}
+
+function decodeSerializedUint8Array(data: unknown): Uint8Array {
+  if (!Array.isArray(data)) {
+    throw new ValidationError(
+      "Malformed buffer object in query parameters: 'data' must be an array of integers",
+      "VALIDATION_ERROR",
+    );
+  }
+  if (!isByteValues(data)) {
+    throw new ValidationError(
+      "Malformed buffer object in query parameters: 'data' array contains invalid integers (must be 0-255)",
+      "VALIDATION_ERROR",
+    );
+  }
+  return new Uint8Array(data);
+}
+
 function normalizeSingleParamValue(p: unknown): unknown {
+  if (p === null || p === undefined) return null;
   if (typeof p === "boolean") return p ? 1 : 0;
   if (typeof p === "number" && !Number.isFinite(p)) {
     throw new ValidationError(
@@ -20,34 +58,49 @@ function normalizeSingleParamValue(p: unknown): unknown {
       "VALIDATION_ERROR",
     );
   }
-  if (
-    p instanceof Date ||
-    Object.prototype.toString.call(p) === "[object Date]"
-  ) {
-    const time = (p as Date).getTime();
+  if (isDate(p)) {
+    const time = p.getTime();
     if (Number.isNaN(time)) {
       throw new ValidationError(
         "Invalid Date value in query parameters",
         "VALIDATION_ERROR",
       );
     }
-    return (p as Date).toISOString();
+    return p.toISOString();
   }
 
-  if (p !== null && typeof p === "object" && !(p instanceof Uint8Array)) {
+  if (typeof p === "object" && !(p instanceof Uint8Array)) {
     if (Buffer.isBuffer(p)) {
       return new Uint8Array(p);
     }
-    if (
-      p instanceof ArrayBuffer ||
-      Object.prototype.toString.call(p) === "[object ArrayBuffer]"
-    ) {
-      return new Uint8Array(p as ArrayBuffer);
+    if (isArrayBuffer(p)) {
+      return new Uint8Array(p);
     }
     if (ArrayBuffer.isView(p)) {
       return new Uint8Array(p.buffer, p.byteOffset, p.byteLength);
     }
-    return JSON.stringify(p);
+    if (
+      "buffer" in p &&
+      "byteLength" in p &&
+      "byteOffset" in p &&
+      isArrayBuffer(p.buffer) &&
+      typeof p.byteOffset === "number" &&
+      typeof p.byteLength === "number"
+    ) {
+      return new Uint8Array(p.buffer, p.byteOffset, p.byteLength);
+    }
+    if ("type" in p && p.type === "Buffer" && "data" in p) {
+      return decodeSerializedUint8Array(p.data);
+    }
+    try {
+      return JSON.stringify(p);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new ValidationError(
+        `Invalid object value in query parameters: ${msg}`,
+        "VALIDATION_ERROR",
+      );
+    }
   }
 
   return p;

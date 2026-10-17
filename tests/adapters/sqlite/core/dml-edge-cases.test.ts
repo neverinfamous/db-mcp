@@ -123,6 +123,64 @@ describe("Core Tools - DML Edge Cases", () => {
       expect(badDateRes.code).toBe("VALIDATION_ERROR");
       expect(badDateRes.category).toBe("validation");
     });
+
+    it("should allow read-only introspection PRAGMAs (function_list, module_list, pragma_list, data_version)", async () => {
+      for (const pragmaSql of [
+        "PRAGMA function_list",
+        "PRAGMA module_list",
+        "PRAGMA pragma_list",
+        "PRAGMA data_version",
+      ]) {
+        const res = (await tools.get("sqlite_read_query")?.({
+          query: pragmaSql,
+        })) as { success: boolean; rows: unknown[] };
+        expect(res.success).toBe(true);
+        expect(res.rows.length).toBeGreaterThan(0);
+      }
+    });
+
+    it("should normalize undefined to null, decode serialized Buffer objects, and reject malformed Buffer or circular objects in params", async () => {
+      const undefRes = (await tools.get("sqlite_read_query")?.({
+        query: "SELECT ? AS val, typeof(?) AS t",
+        params: [undefined, undefined],
+      })) as { success: boolean; rows: Record<string, unknown>[] };
+      expect(undefRes.success).toBe(true);
+      expect(undefRes.rows[0]?.["val"]).toBeNull();
+      expect(undefRes.rows[0]?.["t"]).toBe("null");
+
+      const bufObjRes = (await tools.get("sqlite_read_query")?.({
+        query: "SELECT hex(?) AS h, typeof(?) AS t",
+        params: [
+          { type: "Buffer", data: [1, 2, 255] },
+          { type: "Buffer", data: [1, 2, 255] },
+        ],
+      })) as { success: boolean; rows: Record<string, unknown>[] };
+      expect(bufObjRes.success).toBe(true);
+      expect(bufObjRes.rows[0]?.["h"]).toBe("0102FF");
+      expect(bufObjRes.rows[0]?.["t"]).toBe("blob");
+
+      for (const badParam of [
+        { type: "Buffer", data: [999] },
+        { type: "Buffer", data: "not-an-array" },
+        { big: BigInt(10) },
+      ]) {
+        const badRes = (await tools.get("sqlite_read_query")?.({
+          query: "SELECT ?",
+          params: [badParam],
+        })) as { success: boolean; code?: string };
+        expect(badRes.success).toBe(false);
+        expect(badRes.code).toBe("VALIDATION_ERROR");
+      }
+
+      const circular: Record<string, unknown> = { a: 1 };
+      circular["self"] = circular;
+      const circRes = (await tools.get("sqlite_read_query")?.({
+        query: "SELECT ?",
+        params: [circular],
+      })) as { success: boolean; code?: string };
+      expect(circRes.success).toBe(false);
+      expect(circRes.code).toBe("VALIDATION_ERROR");
+    });
   });
 
   describe("sqlite_write_query edge cases", () => {
@@ -181,6 +239,57 @@ describe("Core Tools - DML Edge Cases", () => {
         expect(res.code).toBe("VALIDATION_ERROR");
         expect(res.category).toBe("validation");
       }
+    });
+
+    it("should reject expectedVersion WHERE spoofing on INSERT ... ON CONFLICT DO UPDATE, REPLACE, and plain INSERT", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE occ_spoof (id INTEGER PRIMARY KEY, val TEXT, _version INTEGER DEFAULT 1)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO occ_spoof (id, val, _version) VALUES (1, 'v2_row', 2), (2, 'v1_row', 1)",
+      );
+
+      // 1. SELECT ... WHERE _version = 1 before ON CONFLICT DO UPDATE (without DO UPDATE WHERE) must fail
+      const selectWhereSpoof = (await tools.get("sqlite_write_query")?.({
+        query:
+          "INSERT INTO occ_spoof (id, val) SELECT 1, 'spoof' FROM occ_spoof WHERE id = 2 AND _version = 1 ON CONFLICT(id) DO UPDATE SET val = excluded.val",
+        expectedVersion: 1,
+      })) as { success: boolean; code?: string };
+      expect(selectWhereSpoof.success).toBe(false);
+      expect(selectWhereSpoof.code).toBe("VALIDATION_ERROR");
+
+      // 2. Conflict-target predicate WHERE _version = 1 before DO UPDATE (without DO UPDATE WHERE) must fail
+      const conflictTargetSpoof = (await tools.get("sqlite_write_query")?.({
+        query:
+          "INSERT INTO occ_spoof (id, val) VALUES (1, 'spoof') ON CONFLICT(id) WHERE _version = 1 DO UPDATE SET val = excluded.val",
+        expectedVersion: 1,
+      })) as { success: boolean; code?: string };
+      expect(conflictTargetSpoof.success).toBe(false);
+      expect(conflictTargetSpoof.code).toBe("VALIDATION_ERROR");
+
+      // 3. REPLACE INTO / INSERT OR REPLACE / plain INSERT with expectedVersion must fail
+      for (const query of [
+        "REPLACE INTO occ_spoof (id, val) SELECT 1, 'spoof' FROM occ_spoof WHERE id = 2 AND _version = 1",
+        "INSERT OR REPLACE INTO occ_spoof (id, val) SELECT 1, 'spoof' FROM occ_spoof WHERE id = 2 AND _version = 1",
+        "INSERT INTO occ_spoof (id, val) SELECT 3, 'spoof' FROM occ_spoof WHERE id = 2 AND _version = 1",
+      ]) {
+        const repRes = (await tools.get("sqlite_write_query")?.({
+          query,
+          expectedVersion: 1,
+        })) as { success: boolean; code?: string };
+        expect(repRes.success).toBe(false);
+        expect(repRes.code).toBe("VALIDATION_ERROR");
+      }
+
+      // 4. Legitimate ON CONFLICT DO UPDATE with WHERE _version = ? after DO UPDATE should succeed when version matches
+      const validDoUpdate = (await tools.get("sqlite_write_query")?.({
+        query:
+          "INSERT INTO occ_spoof (id, val) VALUES (1, 'updated_v2') ON CONFLICT(id) DO UPDATE SET val = excluded.val, _version = _version + 1 WHERE occ_spoof._version = ?",
+        params: [2],
+        expectedVersion: 2,
+      })) as { success: boolean; rowsAffected: number };
+      expect(validDoUpdate.success).toBe(true);
+      expect(validDoUpdate.rowsAffected).toBe(1);
     });
   });
 });

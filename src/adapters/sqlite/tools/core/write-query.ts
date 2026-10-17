@@ -220,32 +220,55 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
         }
       } else {
         const queryUpper = queryForStructure.toUpperCase();
-        
-        // Find top-level WHERE by tracking parenthesis depth
+
+        // Find top-level WHERE, DO UPDATE, and RETURNING by tracking parenthesis depth
         let depth = 0;
         let whereIndex = -1;
+        let doUpdateIndex = -1;
         let returningIndex = -1;
         for (let i = 0; i < queryUpper.length; i++) {
-          if (queryUpper[i] === '(') depth++;
-          else if (queryUpper[i] === ')') depth--;
+          if (queryUpper[i] === "(") depth++;
+          else if (queryUpper[i] === ")") depth--;
           else if (depth === 0) {
             if (queryUpper.startsWith("WHERE", i)) {
               // Ensure word boundary
-              if ((i === 0 || /\s/.test(queryUpper[i - 1] ?? "")) &&
-                  (i + 5 === queryUpper.length || /[\s(]/.test(queryUpper[i + 5] ?? ""))) {
+              if (
+                (i === 0 || /\s/.test(queryUpper[i - 1] ?? "")) &&
+                (i + 5 === queryUpper.length ||
+                  /[\s(]/.test(queryUpper[i + 5] ?? ""))
+              ) {
                 whereIndex = i;
               }
+            } else if (queryUpper.startsWith("DO", i)) {
+              if (
+                (i === 0 || /\s/.test(queryUpper[i - 1] ?? "")) &&
+                /^DO\s+UPDATE\b/.test(queryUpper.slice(i))
+              ) {
+                doUpdateIndex = i;
+              }
             } else if (queryUpper.startsWith("RETURNING", i)) {
-              if ((i === 0 || /\s/.test(queryUpper[i - 1] ?? "")) &&
-                  (i + 9 === queryUpper.length || /[\s(]/.test(queryUpper[i + 9] ?? ""))) {
+              if (
+                (i === 0 || /\s/.test(queryUpper[i - 1] ?? "")) &&
+                (i + 9 === queryUpper.length ||
+                  /[\s(]/.test(queryUpper[i + 9] ?? ""))
+              ) {
                 returningIndex = i;
               }
             }
           }
         }
-        
+
+        const isReplaceOrPlainInsert =
+          leadingKeyword === "REPLACE" ||
+          /\bINSERT\s+OR\s+REPLACE\b/i.test(queryForStructure) ||
+          (leadingKeyword === "INSERT" && doUpdateIndex === -1);
+
         let validWhere = false;
-        if (whereIndex !== -1) {
+        if (
+          !isReplaceOrPlainInsert &&
+          whereIndex !== -1 &&
+          (doUpdateIndex === -1 || whereIndex > doUpdateIndex)
+        ) {
           const endIdx = returningIndex > whereIndex ? returningIndex : queryWithoutStringLiterals.length;
           const whereIdentifiersSlice = queryWithoutStringLiterals.slice(whereIndex, endIdx);
           const whereStructureSlice = queryForStructure.slice(whereIndex, endIdx);

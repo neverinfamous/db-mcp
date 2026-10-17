@@ -372,7 +372,7 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
       );
 
     // Exception for read-only PRAGMAs that take arguments like PRAGMA schema.table_info('table')
-    const isReadOnlyPragmaFn = /^\s*PRAGMA\s+(?:(?:["'`[]?[\w_]+["'`\]]?)\s*\.\s*)?["'`[]?(?:table_info|table_xinfo|table_list|index_list|index_info|index_xinfo|foreign_key_list|foreign_key_check|integrity_check|quick_check)["'`\]]?\s*\(/i.test(
+    const isReadOnlyPragmaFn = /^\s*PRAGMA\s+(?:(?:["'`[]?[\w_]+["'`\]]?)\s*\.\s*)?["'`[]?(?:table_info|table_xinfo|table_list|index_list|index_info|index_xinfo|foreign_key_list|foreign_key_check|database_list|compile_options|function_list|module_list|pragma_list|collation_list|integrity_check|quick_check)["'`\]]?\s*\(/i.test(
       pragmaTargetStringsOnly,
     );
 
