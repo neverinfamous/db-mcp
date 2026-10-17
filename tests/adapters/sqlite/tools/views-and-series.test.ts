@@ -490,6 +490,168 @@ describe("Generate Series and View Tools Edge Cases", () => {
         success: boolean;
       };
       expect(dropSchemaPos.success).toBe(true);
+
+      await schemaApi["createView"]?.("cm_temp_v", "SELECT 3 AS z", "temp");
+      const listSchemaSinglePos = (await schemaApi["listViews"]?.("temp")) as {
+        success: boolean;
+        count: number;
+        views: { name: string }[];
+      };
+      expect(listSchemaSinglePos.success).toBe(true);
+      expect(listSchemaSinglePos.count).toBe(1);
+      expect(listSchemaSinglePos.views[0]?.name).toBe("temp.cm_temp_v");
+
+      const listSchemaFirstMultiPos = (await schemaApi["listViews"]?.(
+        "temp",
+        "%cm_temp%",
+      )) as {
+        success: boolean;
+        count: number;
+        views: { name: string }[];
+      };
+      expect(listSchemaFirstMultiPos.success).toBe(true);
+      expect(listSchemaFirstMultiPos.count).toBe(1);
+
+      const dropSchemaFirstPos = (await schemaApi["dropView"]?.(
+        "temp",
+        "cm_temp_v",
+        true,
+      )) as {
+        success: boolean;
+      };
+      expect(dropSchemaFirstPos.success).toBe(true);
+    });
+
+    it("should handle cross-schema table shadowing in dropView without failing with TABLE_ALREADY_EXISTS", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TABLE temp_shadow_v (id INT)",
+      );
+      await tools.get("sqlite_create_view")?.({
+        viewName: "temp_shadow_v",
+        selectQuery: "SELECT 1 AS a",
+        schema: "main",
+      });
+
+      const dropRes = (await tools.get("sqlite_drop_view")?.({
+        viewName: "temp_shadow_v",
+      })) as {
+        success: boolean;
+        message: string;
+      };
+      expect(dropRes.success).toBe(true);
+      expect(dropRes.message).toContain("dropped");
+
+      await adapter.executeWriteQuery(
+        'CREATE TEMP TABLE "dot.shadow_v" (id INT)',
+      );
+      await tools.get("sqlite_create_view")?.({
+        viewName: '"dot.shadow_v"',
+        selectQuery: "SELECT 1 AS a",
+        schema: "main",
+      });
+
+      const dropDottedRes = (await tools.get("sqlite_drop_view")?.({
+        viewName: "dot.shadow_v",
+      })) as {
+        success: boolean;
+        message: string;
+      };
+      expect(dropDottedRes.success).toBe(true);
+      expect(dropDottedRes.message).toContain("dropped");
+    });
+
+    it("should handle literal dotted views when explicit schema parameter is provided", async () => {
+      await tools.get("sqlite_create_view")?.({
+        viewName: '"main.dot_view"',
+        selectQuery: "SELECT 1 AS a",
+        schema: "main",
+      });
+      const replaceSameSchema = (await tools.get("sqlite_create_view")?.({
+        viewName: "main.dot_view",
+        selectQuery: "SELECT 2 AS a",
+        schema: "main",
+        replace: true,
+      })) as {
+        success: boolean;
+      };
+      expect(replaceSameSchema.success).toBe(true);
+
+      const dropSameSchema = (await tools.get("sqlite_drop_view")?.({
+        viewName: "main.dot_view",
+        schema: "main",
+      })) as {
+        success: boolean;
+      };
+      expect(dropSameSchema.success).toBe(true);
+
+      await tools.get("sqlite_create_view")?.({
+        viewName: '"temp.literal_in_main"',
+        selectQuery: "SELECT 1 AS a",
+        schema: "main",
+      });
+      const replaceCrossSchemaLiteral = (await tools.get(
+        "sqlite_create_view",
+      )?.({
+        viewName: "temp.literal_in_main",
+        selectQuery: "SELECT 2 AS a",
+        schema: "main",
+        replace: true,
+      })) as {
+        success: boolean;
+      };
+      expect(replaceCrossSchemaLiteral.success).toBe(true);
+
+      const dropCrossSchemaLiteral = (await tools.get("sqlite_drop_view")?.({
+        viewName: "temp.literal_in_main",
+        schema: "main",
+      })) as {
+        success: boolean;
+      };
+      expect(dropCrossSchemaLiteral.success).toBe(true);
+    });
+
+    it("should support outer-quoted patterns, glob wildcards (*), padded schemas, and ignoreMissing/includeSystemViews aliases", async () => {
+      await tools.get("sqlite_create_view")?.({
+        viewName: "v_quote_test",
+        selectQuery: "SELECT 1 AS a",
+        schema: " main ",
+      });
+
+      for (const pat of [
+        '"v_quote_test"',
+        "[v_quote_test]",
+        "`v_quote_test`",
+        '"%quote_test%"',
+        "*quote_test*",
+        '"main"."v_quote_test"',
+      ]) {
+        const res = (await tools.get("sqlite_list_views")?.({
+          pattern: pat,
+          schema: ' "main" ',
+        })) as {
+          success: boolean;
+          count: number;
+        };
+        expect(res.success).toBe(true);
+        expect(res.count).toBe(1);
+      }
+
+      const dropRes = (await tools.get("sqlite_drop_view")?.({
+        viewName: "v_quote_test",
+        schema: " main ",
+      })) as {
+        success: boolean;
+      };
+      expect(dropRes.success).toBe(true);
+
+      const ignoreMissingRes = (await tools.get("sqlite_drop_view")?.({
+        viewName: "v_quote_test",
+        ignoreMissing: true,
+      })) as {
+        success: boolean;
+      };
+      expect(ignoreMissingRes.success).toBe(true);
     });
   });
 });
+

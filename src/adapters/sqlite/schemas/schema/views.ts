@@ -98,8 +98,8 @@ const coerceDecimalNumber = (val: unknown): unknown => {
 };
 
 export const ListViewsSchema = z.preprocess(
-  (val) =>
-    resolveAliases(val, {
+  (val) => {
+    const resolved = resolveAliases(val, {
       filter: "pattern",
       like: "pattern",
       query: "pattern",
@@ -108,10 +108,27 @@ export const ListViewsSchema = z.preprocess(
       where: "pattern",
       whereClause: "pattern",
       excludeSystem: "excludeSystemViews",
+      excludeSystemTables: "excludeSystemViews",
       database: "schema",
       db: "schema",
       alias: "schema",
-    }),
+    });
+    if (
+      typeof resolved === "object" &&
+      resolved !== null &&
+      !Array.isArray(resolved)
+    ) {
+      const rec = resolved as Record<string, unknown>;
+      if (rec["excludeSystemViews"] === undefined) {
+        const inc = rec["includeSystemViews"] ?? rec["includeSystem"];
+        const coerced = coerceBoolean(inc);
+        if (typeof coerced === "boolean") {
+          rec["excludeSystemViews"] = !coerced;
+        }
+      }
+    }
+    return resolved;
+  },
   z.object({
     pattern: z
       .string()
@@ -178,6 +195,8 @@ export const DropViewSchema = z.preprocess(
       database: "schema",
       db: "schema",
       alias: "schema",
+      if_exists: "ifExists",
+      ignoreMissing: "ifExists",
     }),
   z.object({
     viewName: z.string().describe("Name of the view to drop"),
@@ -197,6 +216,9 @@ export const DropViewSchema = z.preprocess(
     ifExists: z
       .preprocess(coerceBoolean, z.boolean().optional().default(false))
       .describe("Whether to use IF EXISTS to silently ignore missing views"),
+    ignoreMissing: z
+      .preprocess(coerceBoolean, z.boolean().optional())
+      .describe("Alias for ifExists"),
   }),
 );
 

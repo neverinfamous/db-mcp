@@ -10,12 +10,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { idempotent } from "../../../../utils/annotations.js";
-import {
-  quoteIdentifier,
-  parseTableReference,
-  quoteSingleIdentifier,
-  unquoteIdentifier,
-} from "../../../../utils/identifiers.js";
+import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -34,7 +29,10 @@ import {
   isSpatialiteSystemView,
   validateTargetIdentifier,
 } from "./system-filters.js";
-import { resolveDottedViewInMaster } from "./views-list-drop.js";
+import {
+  getMasterTableForSchema,
+  resolveViewTarget,
+} from "./views-list-drop.js";
 
 export { createGenerateSeriesTool } from "./generate-series.js";
 export {
@@ -105,13 +103,9 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = CreateViewSchema.parse(params);
-        const rawUnquotedView = unquoteIdentifier(input.viewName);
 
-        // Validate and quote view name
-        let viewName: string;
         try {
           validateTargetIdentifier(input.viewName, "View");
-          viewName = quoteIdentifier(input.viewName);
         } catch (err: unknown) {
           const truncatedName =
             input.viewName.substring(0, 50) +
@@ -138,65 +132,20 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        let parsed = parseTableReference(input.viewName);
-        if (parsed.schema === "") {
-          parsed = { table: rawUnquotedView };
-          viewName = quoteSingleIdentifier(rawUnquotedView);
-        }
-
-        const dbListRes = await adapter.executeQuery("PRAGMA database_list");
-        const dbNames =
-          dbListRes.rows?.map((r) => String(r["name"])) ?? ["main", "temp"];
-        if (!dbNames.some((n) => n.toLowerCase() === "temp")) {
-          dbNames.push("temp");
-        }
-        const dbNamesLower = dbNames.map((n) => n.toLowerCase());
-
-        if (input.schema !== undefined && parsed.schema !== undefined) {
-          if (
-            unquoteIdentifier(input.schema).toLowerCase() !==
-            parsed.schema.toLowerCase()
-          ) {
-            if (dbNamesLower.includes(parsed.schema.toLowerCase())) {
-              return formatHandlerError(
-                new ValidationError(
-                  `Conflicting schema definitions: '${input.schema}' vs '${parsed.schema}'`,
-                  "VALIDATION_ERROR",
-                ),
-              );
-            }
-            const explicitSchema = unquoteIdentifier(input.schema);
-            parsed = { schema: explicitSchema, table: rawUnquotedView };
-            viewName = `${quoteSingleIdentifier(explicitSchema)}.${quoteSingleIdentifier(rawUnquotedView)}`;
-          }
-        }
-
-        if (
-          input.schema === undefined &&
-          parsed.schema !== undefined &&
-          !dbNamesLower.includes(parsed.schema.toLowerCase())
-        ) {
-          const resolvedLiteral = await resolveDottedViewInMaster(
-            adapter,
-            rawUnquotedView,
-            dbNames,
-          );
-          if (resolvedLiteral) {
-            parsed = resolvedLiteral;
-            viewName = parsed.schema
-              ? `${quoteSingleIdentifier(parsed.schema)}.${quoteSingleIdentifier(parsed.table)}`
-              : quoteSingleIdentifier(parsed.table);
-          }
-        }
-
-        if (input.schema !== undefined && parsed.schema === undefined) {
-          const explicitSchema = unquoteIdentifier(input.schema);
-          parsed = { schema: explicitSchema, table: parsed.table };
-          viewName = `${quoteSingleIdentifier(explicitSchema)}.${quoteSingleIdentifier(parsed.table)}`;
-        }
+        const target = await resolveViewTarget(
+          adapter,
+          input.viewName,
+          input.schema,
+          {
+            checkLiteralOnConflict: input.replace || input.ifNotExists,
+            viewOnly: false,
+          },
+        );
+        const { rawUnquotedView, parsed, dbNamesLower } = target;
+        let { viewName } = target;
 
         const schemaPrefix = parsed.schema ?? null;
-        const actualViewName = parsed.table;
+        let actualViewName = parsed.table;
 
         // Check for SpatiaLite system views or SQLite internal views
         if (
@@ -293,19 +242,30 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
             ? "temp"
             : "main";
         const targetDbLower = targetDb.toLowerCase();
-        const targetMaster =
-          targetDbLower === "temp"
-            ? "sqlite_temp_master"
-            : targetDbLower === "main"
-              ? "sqlite_master"
-              : `${quoteSingleIdentifier(targetDb)}.sqlite_master`;
+        const targetMaster = getMasterTableForSchema(targetDb);
 
         let viewExisted = false;
         try {
-          const existsRes = await adapter.executeQuery(
+          let existsRes = await adapter.executeQuery(
             `SELECT type FROM ${targetMaster} WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE`,
             [actualViewName],
           );
+          if (
+            (existsRes.rows?.length ?? 0) === 0 &&
+            parsed.schema !== undefined &&
+            actualViewName !== rawUnquotedView &&
+            (input.replace || input.ifNotExists)
+          ) {
+            const litRes = await adapter.executeQuery(
+              `SELECT type FROM ${targetMaster} WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE`,
+              [rawUnquotedView],
+            );
+            if ((litRes.rows?.length ?? 0) > 0) {
+              existsRes = litRes;
+              actualViewName = rawUnquotedView;
+              viewName = `${quoteSingleIdentifier(targetDb)}.${quoteSingleIdentifier(rawUnquotedView)}`;
+            }
+          }
           const existingType = existsRes.rows?.[0]?.["type"];
           if (existingType === "table") {
             return formatHandlerError(

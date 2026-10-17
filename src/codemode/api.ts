@@ -487,6 +487,18 @@ function normalizeParams(
           if (typeof arg === "number") {
             return { limit: arg };
           }
+          if (
+            typeof arg === "string" &&
+            ["main", "temp"].includes(
+              arg
+                .trim()
+                .replace(/^["'`[]|["'`\]]$/g, "")
+                .trim()
+                .toLowerCase(),
+            )
+          ) {
+            return { schema: arg };
+          }
         }
         if (
           isListVirtualTables &&
@@ -4950,10 +4962,22 @@ function normalizeParams(
   if (isListViews) {
     const dynamicMapping: string[] = [];
     for (const arg of args) {
-      if (typeof arg === "string" && !dynamicMapping.includes("pattern")) {
-        dynamicMapping.push("pattern");
-      } else if (typeof arg === "string" && !dynamicMapping.includes("schema")) {
-        dynamicMapping.push("schema");
+      if (typeof arg === "string") {
+        const cleaned = arg
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim()
+          .toLowerCase();
+        if (
+          (cleaned === "main" || cleaned === "temp") &&
+          !dynamicMapping.includes("schema")
+        ) {
+          dynamicMapping.push("schema");
+        } else if (!dynamicMapping.includes("pattern")) {
+          dynamicMapping.push("pattern");
+        } else if (!dynamicMapping.includes("schema")) {
+          dynamicMapping.push("schema");
+        }
       } else if (
         typeof arg === "boolean" &&
         !dynamicMapping.includes("excludeSystemViews")
@@ -4995,11 +5019,25 @@ function normalizeParams(
   }
 
   if (methodName === "dropView" || scopedKey === "schema.dropView") {
-    if (
-      typeof args[1] === "string" &&
-      !["true", "false", "1", "0"].includes(args[1].trim().toLowerCase())
-    ) {
-      effectiveParamMapping = ["viewName", "schema", "ifExists"];
+    if (typeof args[0] === "string" && typeof args[1] === "string") {
+      const firstLower = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+      const secondLower = args[1]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+      if (
+        (firstLower === "main" || firstLower === "temp") &&
+        !["true", "false", "1", "0", "main", "temp"].includes(secondLower)
+      ) {
+        effectiveParamMapping = ["schema", "viewName", "ifExists"];
+      } else if (!["true", "false", "1", "0"].includes(secondLower)) {
+        effectiveParamMapping = ["viewName", "schema", "ifExists"];
+      }
     }
   }
 
