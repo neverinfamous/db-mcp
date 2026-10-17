@@ -17,6 +17,7 @@ import {
   isSpatialiteSystemTrigger,
   validateTargetIdentifier,
   getDatabaseSchemas,
+  resolveExplicitSchema,
 } from "./system-filters.js";
 import {
   formatHandlerError,
@@ -130,11 +131,22 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
             tableName: "table",
             name: "table",
             excludeSystem: "excludeSystemTriggers",
+            database: "schema",
+            db: "schema",
+            alias: "schema",
           }),
         );
 
         let schemaPrefix: string | null = null;
         let actualTableName: string | undefined = input.table;
+
+        if (input.schema !== undefined) {
+          try {
+            schemaPrefix = await resolveExplicitSchema(adapter, input.schema);
+          } catch (error: unknown) {
+            return formatHandlerError(error);
+          }
+        }
 
         if (input.table !== undefined) {
           if (typeof input.table !== "string" || input.table.trim() === "") {
@@ -154,15 +166,38 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
           }
 
           const parsed = parseTableReference(input.table);
+          const knownSchemas = await getDatabaseSchemas(adapter);
+          const hasKnownTableSchema =
+            parsed.schema !== undefined &&
+            parsed.schema !== "" &&
+            knownSchemas.some((s) => s.toLowerCase() === parsed.schema?.toLowerCase());
+
+          if (
+            schemaPrefix !== null &&
+            hasKnownTableSchema &&
+            parsed.schema !== undefined &&
+            parsed.schema.toLowerCase() !== schemaPrefix.toLowerCase()
+          ) {
+            return formatHandlerError(
+              new ValidationError(
+                `Schema mismatch: table schema '${parsed.schema}' does not match schema '${schemaPrefix}'`,
+              ),
+            );
+          }
+
+          const tableRefToValidate =
+            schemaPrefix !== null && !hasKnownTableSchema
+              ? `${quoteSingleIdentifier(schemaPrefix)}.${quoteSingleIdentifier(unquoteIdentifier(input.table))}`
+              : input.table;
+
           try {
-            const resolved = await validateTableExists(adapter, input.table);
+            const resolved = await validateTableExists(adapter, tableRefToValidate);
             actualTableName = resolved.table;
-            // Only restrict trigger search to a single schema when the user explicitly
-            // supplied a valid schema prefix (not a literal dotted table name in main).
             if (
-              parsed.schema !== undefined &&
-              parsed.schema !== "" &&
-              resolved.table.toLowerCase() === parsed.table.toLowerCase()
+              schemaPrefix !== null ||
+              (parsed.schema !== undefined &&
+                parsed.schema !== "" &&
+                resolved.table.toLowerCase() === parsed.table.toLowerCase())
             ) {
               schemaPrefix = resolved.schema;
             }

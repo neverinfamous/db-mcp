@@ -21,6 +21,9 @@ export const ListTriggersSchema = z.preprocess(
       tableName: "table",
       name: "table",
       excludeSystem: "excludeSystemTriggers",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
     }),
   z.object({
     table: z
@@ -28,6 +31,10 @@ export const ListTriggersSchema = z.preprocess(
       .optional()
       .describe("Filter triggers by associated table name"),
     tableName: z.string().optional().describe("Alias for table"),
+    schema: z
+      .string()
+      .optional()
+      .describe("Database schema name (e.g., 'main', 'temp', or attached database)"),
     excludeSystemTriggers: z.preprocess(
       coerceBoolean,
       z.boolean().optional().default(true)

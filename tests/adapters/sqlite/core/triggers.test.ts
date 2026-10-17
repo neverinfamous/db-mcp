@@ -128,6 +128,37 @@ describe("Core Tools - Triggers", () => {
         expect(res.code).toBe("VALIDATION_ERROR");
       }
     });
+
+    it("should support explicit schema parameter, database alias, and dotted table names with schema", async () => {
+      await adapter.executeWriteQuery("CREATE TEMP TABLE temp_tr_tbl (id INTEGER)");
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TRIGGER temp_only_tr AFTER INSERT ON temp_tr_tbl BEGIN SELECT 1; END;",
+      );
+      await adapter.executeWriteQuery('CREATE TABLE "dot.schema_tbl" (id INTEGER)');
+      await adapter.executeWriteQuery(
+        'CREATE TRIGGER "dot.schema_tr" AFTER DELETE ON "dot.schema_tbl" BEGIN SELECT 1; END;',
+      );
+
+      const tempRes = (await tools.get("sqlite_list_triggers")?.({
+        database: "temp",
+      })) as { success: boolean; triggers: Array<{ name: string }> };
+      expect(tempRes.success).toBe(true);
+      expect(tempRes.triggers.map((t) => t.name)).toEqual(["temp_only_tr"]);
+
+      const dotWithSchema = (await tools.get("sqlite_list_triggers")?.({
+        table: "dot.schema_tbl",
+        schema: "main",
+      })) as { success: boolean; triggers: Array<{ name: string }> };
+      expect(dotWithSchema.success).toBe(true);
+      expect(dotWithSchema.triggers.map((t) => t.name)).toEqual(["dot.schema_tr"]);
+
+      const mismatchRes = (await tools.get("sqlite_list_triggers")?.({
+        table: "temp.temp_tr_tbl",
+        schema: "main",
+      })) as { success: boolean; code: string };
+      expect(mismatchRes.success).toBe(false);
+      expect(mismatchRes.code).toBe("VALIDATION_ERROR");
+    });
   });
 
   describe("sqlite_create_trigger", () => {

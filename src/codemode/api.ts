@@ -767,6 +767,28 @@ function normalizeParams(
       }
     }
   }
+  if (
+    methodName === "listTriggers" ||
+    methodName === "triggers" ||
+    scopedKey === "schema.listTriggers" ||
+    scopedKey === "schema.triggers" ||
+    scopedKey === "core.listTriggers" ||
+    scopedKey === "core.triggers"
+  ) {
+    if (typeof args[0] === "boolean") {
+      effectiveParamMapping = ["excludeSystemTriggers", "table", "schema"];
+    } else if (typeof args[0] === "string" && typeof args[1] === "string") {
+      const lower1 = args[1].trim().toLowerCase();
+      if (
+        lower1 !== "true" &&
+        lower1 !== "false" &&
+        lower1 !== "1" &&
+        lower1 !== "0"
+      ) {
+        effectiveParamMapping = ["table", "schema", "excludeSystemTriggers"];
+      }
+    }
+  }
   if (methodName === "indexStats" || scopedKey === "admin.indexStats") {
     if (typeof args[0] === "boolean") {
       effectiveParamMapping = ["excludeSystemIndexes", "table", "schema"];
@@ -4954,6 +4976,27 @@ function normalizeParams(
       !["true", "false", "1", "0"].includes(args[1].trim().toLowerCase())
     ) {
       effectiveParamMapping = ["viewName", "schema", "ifExists"];
+    }
+  }
+
+  if (methodName === "dropIndex" || scopedKey === "schema.dropIndex") {
+    if (typeof args[0] === "string" && typeof args[1] === "string") {
+      const firstLower = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .toLowerCase();
+      const secondLower = args[1]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .toLowerCase();
+      if (
+        (firstLower === "main" || firstLower === "temp") &&
+        !["true", "false", "1", "0", "main", "temp"].includes(secondLower)
+      ) {
+        effectiveParamMapping = ["schema", "indexName", "ifExists"];
+      } else if (!["true", "false", "1", "0"].includes(secondLower)) {
+        effectiveParamMapping = ["indexName", "schema", "ifExists"];
+      }
     }
   }
 

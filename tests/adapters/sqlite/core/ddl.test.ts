@@ -490,14 +490,21 @@ describe("Core Tools - DDL", () => {
       expect(result.error).toContain("does not exist");
     });
 
-    it("should handle single-quoted schema prefixes and literal main.idx names in drop_index", async () => {
+    it("should handle single-quoted schema prefixes, dotted names with explicit schema, and system table protection in drop_index", async () => {
       await adapter.executeWriteQuery("CREATE TABLE idx_edge (id INTEGER)");
       await adapter.executeWriteQuery('CREATE INDEX "main.lit_idx" ON idx_edge(id)');
+      await adapter.executeWriteQuery('CREATE INDEX "dot.explicit_idx" ON idx_edge(id)');
 
       const dropLit = (await tools.get("sqlite_drop_index")?.({ indexName: '"main.lit_idx"' })) as {
         success: boolean;
       };
       expect(dropLit.success).toBe(true);
+
+      const dropDotWithSchema = (await tools.get("sqlite_drop_index")?.({
+        indexName: "dot.explicit_idx",
+        schema: "main",
+      })) as { success: boolean };
+      expect(dropDotWithSchema.success).toBe(true);
 
       const badSchema = (await tools.get("sqlite_drop_index")?.({ indexName: '"bad\'schema".some_idx' })) as {
         success: boolean;
