@@ -4,6 +4,8 @@ import {
   validateTableExists,
   formatStatTable,
   buildStatWhereClause,
+  resolveStatWhereAliases,
+  extractBareColumnName,
 } from "../helpers.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type {
@@ -11,11 +13,7 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
-import {
-  quoteSingleIdentifier,
-  parseTableReference,
-  unquoteIdentifier,
-} from "../../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../../utils/index.js";
 import { resolveAliases } from "../../../types.js";
 import {
   formatHandlerError,
@@ -98,11 +96,7 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           col2: "yColumn",
           columnName2: "yColumn",
         });
-        aliasedParams = resolveAliases(aliasedParams, {
-          condition: "conditions",
-          filter: "conditions",
-          where: "whereClause",
-        });
+        aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = RegressionSchema.parse(aliasedParams);
 
         if (input.degree < 1 || input.degree > 3) {
@@ -113,24 +107,22 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const tableCheck = await validateTableExists(adapter, input.table);
-        await validateColumnsExist(adapter, input.table, [
-          input.xColumn,
-          input.yColumn,
-        ]);
+        const [resolvedXCol, resolvedYCol] = await validateColumnsExist(
+          adapter,
+          input.table,
+          [input.xColumn, input.yColumn],
+        );
+        const xColumnName =
+          resolvedXCol ?? extractBareColumnName(input.xColumn, tableCheck.table);
+        const yColumnName =
+          resolvedYCol ?? extractBareColumnName(input.yColumn, tableCheck.table);
 
-        await validateNumericColumn(adapter, input.table, input.xColumn);
-        await validateNumericColumn(adapter, input.table, input.yColumn);
+        await validateNumericColumn(adapter, input.table, xColumnName);
+        await validateNumericColumn(adapter, input.table, yColumnName);
 
         const safeTable = formatStatTable(input.table, tableCheck);
-        const formatCol = (colStr: string): string => {
-          const parsed = parseTableReference(colStr);
-          if (parsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()) {
-            return quoteSingleIdentifier(parsed.table);
-          }
-          return quoteSingleIdentifier(unquoteIdentifier(colStr));
-        };
-        const safeXColumn = formatCol(input.xColumn);
-        const safeYColumn = formatCol(input.yColumn);
+        const safeXColumn = quoteSingleIdentifier(xColumnName);
+        const safeYColumn = quoteSingleIdentifier(yColumnName);
 
         const { whereSql, whereParams } = await buildStatWhereClause(
           adapter,
@@ -273,14 +265,6 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
             ? 1
             : computeSpreadPowerOf2Scale(deltaY);
 
-        if (degree >= 2 && !Number.isFinite(Math.pow(scaleX, degree))) {
-          throw new DbMcpError(
-            "Regression calculation produced invalid numeric values (NaN or Infinity). The data may contain extreme values or lack variance.",
-            "MATH_INVALID_RESULT",
-            ErrorCategory.VALIDATION,
-          );
-        }
-
         // Pass 2: Compute centered and scaled moments in [-2, 2]
         const uExpr =
           maxAbsX > 1e150
@@ -342,8 +326,12 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const UtUInv = matrixInverse(UtU);
-        const tildeGamma = matrixMultiply(UtUInv, UtV).map(
+        const rawTildeGamma = matrixMultiply(UtUInv, UtV).map(
           (r: number[]) => r[0] ?? 0,
+        );
+        const maxGamma = Math.max(0, ...rawTildeGamma.map(Math.abs));
+        const tildeGamma = rawTildeGamma.map((val) =>
+          maxGamma > 0 && Math.abs(val) <= maxGamma * 1e-12 ? 0 : val,
         );
 
         const meanV = sum_v / n;
@@ -365,17 +353,25 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
         const g3 = tildeGamma[3] ?? 0;
         const b = -x0 / scaleX;
 
+        const c1 = g1 + b * (2 * g2 + 3 * b * g3);
+        const c2 = g2 + 3 * b * g3;
+        const c3 = g3;
+        const scaleRatio = scaleY / scaleX;
+
         const beta0 =
           y0 + scaleY * (g0 + b * (g1 + b * (g2 + b * g3)));
-        const beta1 =
-          (scaleY / scaleX) * (g1 + b * (2 * g2 + 3 * b * g3));
+        const beta1 = c1 === 0 ? 0 : c1 * scaleRatio;
         const beta2 =
           degree >= 2
-            ? (scaleY / (scaleX * scaleX)) * (g2 + 3 * b * g3)
+            ? c2 === 0
+              ? 0
+              : (c2 * scaleRatio) / scaleX
             : 0;
         const beta3 =
           degree >= 3
-            ? (scaleY / (scaleX * scaleX * scaleX)) * g3
+            ? c3 === 0
+              ? 0
+              : ((c3 * scaleRatio) / scaleX) / scaleX
             : 0;
 
         const beta: number[] = [beta0, beta1, beta2, beta3];
@@ -393,7 +389,7 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
         if (degree >= 2) coefficients.quadratic = beta2;
         if (degree >= 3) coefficients.cubic = beta3;
 
-        // Prevent NaN/Infinity from being serialized as null and violating the schema
+        // Prevent NaN/Infinity or IEEE-754 underflow to zero from returning invalid coefficients
         if (
           !Number.isFinite(coefficients.intercept) ||
           (coefficients.linear !== undefined &&
@@ -402,6 +398,9 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
             !Number.isFinite(coefficients.quadratic)) ||
           (coefficients.cubic !== undefined &&
             !Number.isFinite(coefficients.cubic)) ||
+          (c1 !== 0 && beta1 === 0) ||
+          (degree >= 2 && c2 !== 0 && beta2 === 0) ||
+          (degree >= 3 && c3 !== 0 && beta3 === 0) ||
           !Number.isFinite(rSquared)
         ) {
           throw new DbMcpError(

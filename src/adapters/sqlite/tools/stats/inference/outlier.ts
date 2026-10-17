@@ -4,6 +4,7 @@ import {
   validateTableExists,
   formatStatTable,
   buildStatWhereClause,
+  resolveStatWhereAliases,
 } from "../helpers.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type {
@@ -11,11 +12,7 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
-import {
-  quoteSingleIdentifier,
-  parseTableReference,
-  unquoteIdentifier,
-} from "../../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../../utils/index.js";
 import { resolveAliases } from "../../../types.js";
 import {
   formatHandlerError,
@@ -151,11 +148,7 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
           max: "maxOutliers",
           maxResults: "maxOutliers",
         });
-        aliasedParams = resolveAliases(aliasedParams, {
-          condition: "conditions",
-          filter: "conditions",
-          where: "whereClause",
-        });
+        aliasedParams = resolveStatWhereAliases(aliasedParams);
 
         const rawObj =
           typeof aliasedParams === "object" && aliasedParams !== null
@@ -178,15 +171,15 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const tableCheck = await validateTableExists(adapter, input.table);
-        await validateColumnExists(adapter, input.table, input.column);
+        const resolvedCol = await validateColumnExists(
+          adapter,
+          input.table,
+          input.column,
+        );
         await validateNumericColumn(adapter, input.table, input.column);
 
         const safeTable = formatStatTable(input.table, tableCheck);
-        const colParsed = parseTableReference(input.column);
-        const safeColumn =
-          colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
-            ? quoteSingleIdentifier(colParsed.table)
-            : quoteSingleIdentifier(unquoteIdentifier(input.column));
+        const safeColumn = quoteSingleIdentifier(resolvedCol);
 
         const effectiveMax =
           hasExplicitLimit && hasExplicitMaxOutliers

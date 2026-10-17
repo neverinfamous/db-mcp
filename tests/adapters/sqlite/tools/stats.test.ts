@@ -963,11 +963,11 @@ describe("Statistics Tools", () => {
 
       const zRes = (await tools.get("sqlite_stats_outliers")?.({
         name: "dot.out",
-        col: "val.col",
+        col: "dot.out.val.col",
         method: " z-score ",
         threshold: 1.5,
         limit: 1,
-        filter: [{ column: "tag.col", operator: "=", value: "a" }],
+        where: { "tag.col": "a" },
       })) as {
         success: boolean;
         outlierCount: number;
@@ -1036,13 +1036,13 @@ describe("Statistics Tools", () => {
           (2026, 999, 'b')`,
       );
 
-      // Exact cubic y = (x - 2020)^3 + 10 for years 2020..2025
+      // Exact cubic y = (x - 2020)^3 + 10 for years 2020..2025 with table-qualified dotted columns
       const cubicRes = (await tools.get("sqlite_stats_regression")?.({
         name: "dot.reg",
-        x: "year.col",
-        y: "rev.col",
+        x: "dot.reg.year.col",
+        y: '"dot.reg"."rev.col"',
         degree: 3,
-        filter: [{ column: "tag.col", operator: "=", value: "a" }],
+        where: { "tag.col": "a" },
       })) as {
         success: boolean;
         type: string;
@@ -1060,12 +1060,17 @@ describe("Statistics Tools", () => {
       expect(cubicRes.coefficients.cubic).toBeCloseTo(1, 5);
       expect(cubicRes.coefficients.quadratic).toBeCloseTo(-6060, 2);
 
-      // Extreme float linear regression (1e155)
+      // Extreme float linear and degree-2 regression (1e155 and 1e-200) and large-offset degree-3
       await adapter.executeWriteQuery(
-        "CREATE TABLE extreme_reg (x REAL, y REAL)",
+        "CREATE TABLE extreme_reg (x REAL, y REAL, tiny_x REAL, tiny_y REAL, off_x REAL, off_y REAL)",
       );
       await adapter.executeWriteQuery(
-        "INSERT INTO extreme_reg VALUES (1e155, 2e155), (2e155, 4e155), (3e155, 6e155)",
+        `INSERT INTO extreme_reg VALUES
+          (1e155, 2e155, 1e-200, 3e-200, 1000000000001.0, 2000000000002.0),
+          (2e155, 4e155, 2e-200, 6e-200, 1000000000002.0, 2000000000004.0),
+          (3e155, 6e155, 3e-200, 9e-200, 1000000000003.0, 2000000000006.0),
+          (4e155, 8e155, 4e-200, 12e-200, 1000000000004.0, 2000000000008.0),
+          (5e155, 10e155, 5e-200, 15e-200, 1000000000005.0, 2000000000010.0)`,
       );
       const extremeRes = (await tools.get("sqlite_stats_regression")?.({
         table: "extreme_reg",
@@ -1079,6 +1084,43 @@ describe("Statistics Tools", () => {
       expect(extremeRes.success).toBe(true);
       expect(extremeRes.rSquared).toBe(1);
       expect(extremeRes.coefficients.linear).toBeCloseTo(2, 5);
+
+      const tinyQuadRes = (await tools.get("sqlite_stats_regression")?.({
+        table: "extreme_reg",
+        xColumn: "tiny_x",
+        yColumn: "tiny_y",
+        degree: 2,
+      })) as {
+        success: boolean;
+        rSquared: number;
+        coefficients: { intercept: number; linear: number; quadratic: number };
+      };
+      expect(tinyQuadRes.success).toBe(true);
+      expect(tinyQuadRes.rSquared).toBe(1);
+      expect(tinyQuadRes.coefficients.linear).toBeCloseTo(3, 5);
+      expect(tinyQuadRes.coefficients.quadratic).toBe(0);
+
+      const offsetCubicRes = (await tools.get("sqlite_stats_regression")?.({
+        table: "extreme_reg",
+        xColumn: "off_x",
+        yColumn: "off_y",
+        degree: 3,
+      })) as {
+        success: boolean;
+        rSquared: number;
+        coefficients: {
+          intercept: number;
+          linear: number;
+          quadratic: number;
+          cubic: number;
+        };
+      };
+      expect(offsetCubicRes.success).toBe(true);
+      expect(offsetCubicRes.rSquared).toBe(1);
+      expect(offsetCubicRes.coefficients.intercept).toBeCloseTo(0, 2);
+      expect(offsetCubicRes.coefficients.linear).toBeCloseTo(2, 5);
+      expect(offsetCubicRes.coefficients.quadratic).toBe(0);
+      expect(offsetCubicRes.coefficients.cubic).toBe(0);
 
       const hexDeg = (await tools.get("sqlite_stats_regression")?.({
         table: "sales",
