@@ -371,23 +371,58 @@ export const VectorStoreSchema = z.preprocess(
   }),
 );
 
+const normalizeVectorWhereFields = (val: unknown): unknown => {
+  if (typeof val !== "object" || val === null || Array.isArray(val)) {
+    return val;
+  }
+  const obj = { ...(val as Record<string, unknown>) };
+  if (
+    typeof obj["whereClause"] === "object" &&
+    obj["whereClause"] !== null &&
+    obj["conditions"] === undefined
+  ) {
+    obj["conditions"] = obj["whereClause"];
+    delete obj["whereClause"];
+  }
+  if (
+    typeof obj["conditions"] === "string" &&
+    obj["whereClause"] === undefined
+  ) {
+    const trimmed = obj["conditions"].trim();
+    const isJsonCond =
+      (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
+      (trimmed.startsWith("{") && trimmed.endsWith("}"));
+    if (
+      !isJsonCond &&
+      trimmed !== "" &&
+      /(?:[=<>!]+|\s+(?:is|not|in|like|glob|between|and|or)\s+)/i.test(trimmed)
+    ) {
+      obj["whereClause"] = obj["conditions"];
+      delete obj["conditions"];
+    }
+  }
+  return obj;
+};
+
 export const VectorSearchSchema = z.preprocess(
   (val) =>
-    resolveAliases(val, {
-      tableName: "table",
-      name: "table",
-      vectorCol: "vectorColumn",
-      embeddingColumn: "vectorColumn",
-      vecColumn: "vectorColumn",
-      vector: "queryVector",
-      vec: "queryVector",
-      embedding: "queryVector",
-      selectColumns: "returnColumns",
-      columns: "returnColumns",
-      condition: "conditions",
-      filter: "conditions",
-      where: "whereClause",
-    }),
+    normalizeVectorWhereFields(
+      resolveAliases(val, {
+        tableName: "table",
+        name: "table",
+        vectorCol: "vectorColumn",
+        embeddingColumn: "vectorColumn",
+        vecColumn: "vectorColumn",
+        vector: "queryVector",
+        vec: "queryVector",
+        embedding: "queryVector",
+        selectColumns: "returnColumns",
+        columns: "returnColumns",
+        condition: "conditions",
+        filter: "conditions",
+        where: "whereClause",
+      }),
+    ),
   z.object({
     table: z.string().describe("Table name"),
     vectorColumn: z
@@ -647,17 +682,22 @@ export const VectorGetSchema = z.preprocess(
 
 export const VectorCountSchema = z.preprocess(
   (val) =>
-    resolveAliases(val, {
-      tableName: "table",
-      name: "table",
-      vectorCol: "vectorColumn",
-      embeddingColumn: "vectorColumn",
-      vecColumn: "vectorColumn",
-      column: "vectorColumn",
-      col: "vectorColumn",
-      dims: "dimensions",
-      dimension: "dimensions",
-    }),
+    normalizeVectorWhereFields(
+      resolveAliases(val, {
+        tableName: "table",
+        name: "table",
+        vectorCol: "vectorColumn",
+        embeddingColumn: "vectorColumn",
+        vecColumn: "vectorColumn",
+        column: "vectorColumn",
+        col: "vectorColumn",
+        dims: "dimensions",
+        dimension: "dimensions",
+        condition: "conditions",
+        filter: "conditions",
+        where: "whereClause",
+      }),
+    ),
   z.object({
     table: z.string().describe("Table name"),
     vectorColumn: z
@@ -682,18 +722,23 @@ export const VectorCountSchema = z.preprocess(
 
 export const VectorStatsSchema = z.preprocess(
   (val) =>
-    resolveAliases(val, {
-      tableName: "table",
-      name: "table",
-      vectorCol: "vectorColumn",
-      embeddingColumn: "vectorColumn",
-      vecColumn: "vectorColumn",
-      column: "vectorColumn",
-      col: "vectorColumn",
-      sample: "sampleSize",
-      limit: "sampleSize",
-      maxRows: "sampleSize",
-    }),
+    normalizeVectorWhereFields(
+      resolveAliases(val, {
+        tableName: "table",
+        name: "table",
+        vectorCol: "vectorColumn",
+        embeddingColumn: "vectorColumn",
+        vecColumn: "vectorColumn",
+        column: "vectorColumn",
+        col: "vectorColumn",
+        sample: "sampleSize",
+        limit: "sampleSize",
+        maxRows: "sampleSize",
+        condition: "conditions",
+        filter: "conditions",
+        where: "whereClause",
+      }),
+    ),
   z.object({
     table: z.string().describe("Table name"),
     vectorColumn: z

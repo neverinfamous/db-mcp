@@ -5827,11 +5827,24 @@ function normalizeParams(
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
         Number.isFinite(Number(v.trim())));
+    const isWhereString = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const trimmed = v.trim();
+      if (
+        (trimmed.startsWith("[") &&
+          trimmed.endsWith("]") &&
+          trimmed.includes("{")) ||
+        (trimmed.startsWith("{") && trimmed.endsWith("}"))
+      ) {
+        return true;
+      }
+      return (
+        !/[;]|--|\/\*/.test(v) &&
+        /(?:[=<>!]+|\s+(?:is|not|in|like|glob|between|and|or)\s+)/i.test(v)
+      );
+    };
     const isWhereCond = (v: unknown): boolean =>
-      Array.isArray(v) ||
-      (isRecord(v) &&
-        ("column" in v || "field" in v || "col" in v) &&
-        ("operator" in v || "op" in v));
+      Array.isArray(v) || isRecord(v) || isWhereString(v);
     if (args.length >= 2) {
       const dynamicMapping: string[] = ["table"];
       for (let i = 1; i < args.length; i++) {
@@ -5849,6 +5862,8 @@ function normalizeParams(
           dynamicMapping.push("dimensions");
         } else if (!dynamicMapping.includes("vectorColumn")) {
           dynamicMapping.push("vectorColumn");
+        } else if (!dynamicMapping.includes("conditions")) {
+          dynamicMapping.push("conditions");
         }
       }
       effectiveParamMapping = dynamicMapping;
@@ -5868,11 +5883,24 @@ function normalizeParams(
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
         Number.isFinite(Number(v.trim())));
+    const isWhereString = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const trimmed = v.trim();
+      if (
+        (trimmed.startsWith("[") &&
+          trimmed.endsWith("]") &&
+          trimmed.includes("{")) ||
+        (trimmed.startsWith("{") && trimmed.endsWith("}"))
+      ) {
+        return true;
+      }
+      return (
+        !/[;]|--|\/\*/.test(v) &&
+        /(?:[=<>!]+|\s+(?:is|not|in|like|glob|between|and|or)\s+)/i.test(v)
+      );
+    };
     const isWhereCond = (v: unknown): boolean =>
-      Array.isArray(v) ||
-      (isRecord(v) &&
-        ("column" in v || "field" in v || "col" in v) &&
-        ("operator" in v || "op" in v));
+      Array.isArray(v) || isRecord(v) || isWhereString(v);
     if (args.length >= 2) {
       const dynamicMapping: string[] = ["table"];
       for (let i = 1; i < args.length; i++) {
@@ -5886,10 +5914,12 @@ function normalizeParams(
           !dynamicMapping.includes("vectorColumn")
         ) {
           dynamicMapping.push("vectorColumn");
-        } else if (!dynamicMapping.includes("sampleSize")) {
-          dynamicMapping.push("sampleSize");
         } else if (!dynamicMapping.includes("vectorColumn")) {
           dynamicMapping.push("vectorColumn");
+        } else if (!dynamicMapping.includes("sampleSize")) {
+          dynamicMapping.push("sampleSize");
+        } else if (!dynamicMapping.includes("conditions")) {
+          dynamicMapping.push("conditions");
         }
       }
       effectiveParamMapping = dynamicMapping;
@@ -6434,7 +6464,49 @@ function normalizeParams(
                     "columnName",
                     "distinct",
                   ])
-                : methodName === "checkVersion" ||
+                : (groupName === "vector" && methodName === "count") ||
+                    scopedKey === "vector.count" ||
+                    methodName === "vectorCount" ||
+                    scopedKey === "vector.vectorCount"
+                  ? new Set([
+                      "conditions",
+                      "condition",
+                      "filter",
+                      "where",
+                      "whereClause",
+                      "dimensions",
+                      "dims",
+                      "dimension",
+                      "vectorColumn",
+                      "vectorCol",
+                      "embeddingColumn",
+                      "vecColumn",
+                      "column",
+                      "col",
+                    ])
+                  : (groupName === "vector" && methodName === "stats") ||
+                      scopedKey === "vector.stats" ||
+                      methodName === "vectorStats" ||
+                      scopedKey === "vector.vectorStats" ||
+                      (groupName !== "monitoring" && methodName === "stats")
+                    ? new Set([
+                        "conditions",
+                        "condition",
+                        "filter",
+                        "where",
+                        "whereClause",
+                        "sampleSize",
+                        "sample",
+                        "limit",
+                        "maxRows",
+                        "vectorColumn",
+                        "vectorCol",
+                        "embeddingColumn",
+                        "vecColumn",
+                        "column",
+                        "col",
+                      ])
+                    : methodName === "checkVersion" ||
                     scopedKey === "core.checkVersion"
                   ? new Set([
                       "conditions",

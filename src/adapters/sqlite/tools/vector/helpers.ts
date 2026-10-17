@@ -306,3 +306,27 @@ export function getJsonArrayValidCondition(col: string): string {
   }
   return `(CASE WHEN json_valid(${col}) THEN json_type(${col}) = 'array' ELSE 0 END)`;
 }
+
+/**
+ * Get the SQL condition to check if a value is a raw binary vector BLOB (not a JSONB value).
+ */
+export function getBlobVectorValidCondition(col: string): string {
+  if (isJsonbSupported()) {
+    return `(typeof(${col}) = 'blob' AND NOT json_valid(${col}, 9))`;
+  }
+  return `(typeof(${col}) = 'blob' AND NOT json_valid(${col}))`;
+}
+
+/**
+ * Get the SQL SELECT expression for reading a vector column:
+ * - Valid JSON/JSONB arrays are converted to JSON text via json(col)
+ * - Valid JSON/JSONB non-arrays (e.g. JSONB objects/scalars) evaluate to '{}' so parseVector rejects them as VECTOR_INVALID
+ * - NULL or raw binary BLOBs are returned as-is
+ */
+export function getVectorSelectExpression(col: string): string {
+  if (isJsonbSupported()) {
+    return `CASE WHEN json_valid(${col}, 9) THEN CASE WHEN json_type(${col}) = 'array' THEN json(${col}) ELSE '{}' END ELSE ${col} END`;
+  }
+  return `CASE WHEN json_valid(${col}) THEN CASE WHEN json_type(${col}) = 'array' THEN json(${col}) ELSE '{}' END ELSE ${col} END`;
+}
+

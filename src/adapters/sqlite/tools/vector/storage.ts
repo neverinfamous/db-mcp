@@ -5,7 +5,10 @@ import { CreateTableOutputSchema } from "../../schemas/schema.js";
  * Create, store, batch store, and delete vectors.
  */
 
-import { parseVector , getJsonArrayValidCondition } from "./helpers.js";
+import {
+  parseVector,
+  getVectorSelectExpression,
+} from "./helpers.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
@@ -57,11 +60,26 @@ export async function resolveVectorTableTarget(
   }
   quoteSingleIdentifier(rawUnquoted);
   const parsed = parseTableReference(tableName);
-  if (parsed.schema === "") {
-    throw new InvalidIdentifierError(tableName, "Schema name cannot be empty");
-  }
   if (parsed.table.trim() === "") {
     throw new InvalidIdentifierError(tableName, "Table name cannot be empty");
+  }
+  if (parsed.schema === "") {
+    if (/^(""|''|``|\[\])\./.test(tableName.trim())) {
+      throw new InvalidIdentifierError(tableName, "Schema name cannot be empty");
+    }
+    try {
+      const resolved = await resolveConvenienceTableTarget(adapter, tableName);
+      return {
+        safeTable: resolved.safeTable,
+        ...(resolved.schema !== undefined ? { schema: resolved.schema } : {}),
+        table: resolved.table,
+      };
+    } catch {
+      return {
+        safeTable: quoteSingleIdentifier(rawUnquoted),
+        table: rawUnquoted,
+      };
+    }
   }
   if (parsed.schema !== undefined) {
     quoteSingleIdentifier(parsed.schema);
@@ -332,9 +350,16 @@ export async function validateDimensions(
   tableName: string,
   quotedTable: string,
   vectorColumn?: string,
-): Promise<{ expectedDims?: number; hasDimsColumn: boolean; inferred: boolean; uniform?: boolean }> {
+): Promise<{
+  expectedDims?: number;
+  hasDimsColumn: boolean;
+  hasStandardVectorCol?: boolean;
+  inferred: boolean;
+  uniform?: boolean;
+}> {
   let expectedDims: number | undefined;
   let hasDimsColumn = false;
+  let hasStandardVectorCol = false;
   let inferred = false;
 
   const { schema, table } = parseTableReference(quotedTable || tableName);
@@ -347,7 +372,7 @@ export async function validateDimensions(
   );
   
   if (pragmaResult.rows) {
-    const hasStandardVectorCol = pragmaResult.rows.some(
+    hasStandardVectorCol = pragmaResult.rows.some(
       (r: Record<string, unknown>) =>
         typeof r["name"] === "string" && r["name"].toLowerCase() === "vector",
     );
@@ -419,7 +444,7 @@ export async function validateDimensions(
   if (expectedDims === undefined && rawVectorCol) {
     const quotedVecCol = quoteSingleIdentifier(rawVectorCol);
     const vecCheck = await adapter.executeReadQuery(
-      `SELECT CASE WHEN ${getJsonArrayValidCondition(quotedVecCol)} THEN json(${quotedVecCol}) ELSE ${quotedVecCol} END as _vec FROM ${quotedTable} WHERE ${quotedVecCol} IS NOT NULL LIMIT 50`,
+      `SELECT ${getVectorSelectExpression(quotedVecCol)} as _vec FROM ${quotedTable} WHERE ${quotedVecCol} IS NOT NULL LIMIT 50`,
     );
     if (vecCheck.rows && vecCheck.rows.length > 0) {
       let inferredDim: number | undefined;
@@ -445,6 +470,7 @@ export async function validateDimensions(
       if (!uniform) {
         return {
           hasDimsColumn,
+          hasStandardVectorCol,
           inferred: false,
           uniform: false,
         };
@@ -455,6 +481,7 @@ export async function validateDimensions(
         return {
           expectedDims,
           hasDimsColumn,
+          hasStandardVectorCol,
           inferred,
           uniform: true,
         };
@@ -462,6 +489,7 @@ export async function validateDimensions(
       if (!hasDimsColumn) {
         return {
           hasDimsColumn,
+          hasStandardVectorCol,
           inferred,
           uniform,
         };
@@ -478,6 +506,7 @@ export async function validateDimensions(
       if (dimCheck.rows && dimCheck.rows.length > 1) {
         return {
           hasDimsColumn,
+          hasStandardVectorCol,
           inferred: false,
           uniform: false,
         };
@@ -498,6 +527,7 @@ export async function validateDimensions(
   return {
     ...(expectedDims !== undefined ? { expectedDims } : {}),
     hasDimsColumn,
+    hasStandardVectorCol,
     inferred,
   };
 }

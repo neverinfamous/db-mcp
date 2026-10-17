@@ -11,6 +11,7 @@ import {
   createTestAdapter,
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
 
 describe("Vector Tools", () => {
   let adapter: TestAdapter;
@@ -959,6 +960,123 @@ describe("Vector Tools", () => {
       })) as { success: boolean; code?: string };
       expect(wsTblStats.success).toBe(false);
       expect(wsTblStats.code).toBe("INVALID_IDENTIFIER");
+    });
+
+    it("should exclude JSONB non-array objects and invalid binary BLOBs, support leading-dot tables, and filter dimensions on 'vector' column when vectorColumn is omitted", async () => {
+      // Create a leading-dot table via raw SQL containing JSONB objects, NaN/Infinity Float32 blobs, ASCII text blobs, and valid vectors
+      await adapter.executeQuery(
+        'CREATE TABLE ".lead_vec" (id INTEGER PRIMARY KEY, vector ANY, dimensions INTEGER, category TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'INSERT INTO ".lead_vec" (id, vector, dimensions, category) VALUES ' +
+          "(1, '[3, 4, 0]', 3, 'valid_json'), " +
+          "(2, jsonb('[0, 6, 8, 0]'), NULL, 'valid_jsonb_array'), " +
+          "(3, jsonb('{\"a\": 1234}'), NULL, 'jsonb_object'), " +
+          "(4, CAST('not_a_vector' AS BLOB), NULL, 'ascii_blob')",
+      );
+
+      const nanBuf = new Uint8Array(new Float32Array([Number.NaN, 1, 2]).buffer);
+      const infBuf = new Uint8Array(
+        new Float32Array([Number.POSITIVE_INFINITY, 1, 2]).buffer,
+      );
+      const validBuf = new Uint8Array(new Float32Array([1, 2, 2]).buffer);
+      await adapter.executeWriteQuery(
+        'INSERT INTO ".lead_vec" (id, vector, dimensions, category) VALUES (?, ?, NULL, ?), (?, ?, NULL, ?), (?, ?, 3, ?)',
+        [5, nanBuf, "nan_blob", 6, infBuf, "inf_blob", 7, validBuf, "valid_blob"],
+      );
+
+      // Total valid vectors in ".lead_vec" should be 3 (ids 1, 2, 7)
+      const countAll = (await tools.get("sqlite_vector_count")?.({
+        table: ".lead_vec",
+        vectorColumn: "vector",
+      })) as { success: boolean; count: number };
+      expect(countAll.success).toBe(true);
+      expect(countAll.count).toBe(3);
+
+      // Dimensions filter with omitted vectorColumn should inspect `vector` column when `dimensions IS NULL` (id 2 is 4D)
+      const count4D = (await tools.get("sqlite_vector_count")?.({
+        table: ".lead_vec",
+        dimensions: 4,
+      })) as { success: boolean; count: number };
+      expect(count4D.success).toBe(true);
+      expect(count4D.count).toBe(1);
+
+      const count3D = (await tools.get("sqlite_vector_count")?.({
+        table: ".lead_vec",
+        dimensions: 3,
+      })) as { success: boolean; count: number };
+      expect(count3D.success).toBe(true);
+      expect(count3D.count).toBe(2);
+
+      // Stats on ".lead_vec" should sample only the 3 valid vectors and support condition/filter/where aliases
+      const statsAll = (await tools.get("sqlite_vector_stats")?.({
+        table: ".lead_vec",
+      })) as {
+        success: boolean;
+        sampleSize: number;
+        magnitudeStats: { min: number; max: number; avg: number };
+      };
+      expect(statsAll.success).toBe(true);
+      expect(statsAll.sampleSize).toBe(3);
+      expect(statsAll.magnitudeStats.min).toBeCloseTo(3);
+      expect(statsAll.magnitudeStats.max).toBeCloseTo(10);
+
+      const statsFiltered = (await tools.get("sqlite_vector_stats")?.({
+        table: ".lead_vec",
+        where: "category = 'valid_blob'",
+      })) as {
+        success: boolean;
+        sampleSize: number;
+        dimensions: number;
+        magnitudeStats: { min: number; max: number; avg: number };
+      };
+      expect(statsFiltered.success).toBe(true);
+      expect(statsFiltered.sampleSize).toBe(1);
+      expect(statsFiltered.dimensions).toBe(3);
+      expect(statsFiltered.magnitudeStats.avg).toBeCloseTo(3);
+
+      // Test Code Mode positional disambiguation for vector.count and vector.stats
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      } as never);
+      const cmCountWhere = (await api.vector["count"]?.(
+        ".lead_vec",
+        "category = 'valid_json'",
+      )) as { success: boolean; count: number };
+      expect(cmCountWhere.success).toBe(true);
+      expect(cmCountWhere.count).toBe(1);
+
+      const cmCountObj = (await api.vector["count"]?.(".lead_vec", {
+        category: "valid_blob",
+      })) as { success: boolean; count: number };
+      expect(cmCountObj.success).toBe(true);
+      expect(cmCountObj.count).toBe(1);
+
+      const cmCount4Args = (await api.vector["count"]?.(
+        ".lead_vec",
+        3,
+        "vector",
+        "id = 1",
+      )) as { success: boolean; count: number };
+      expect(cmCount4Args.success).toBe(true);
+      expect(cmCount4Args.count).toBe(1);
+
+      const cmStatsWhere = (await api.vector["stats"]?.(
+        ".lead_vec",
+        "vector",
+        "id = 1",
+      )) as { success: boolean; sampleSize: number };
+      expect(cmStatsWhere.success).toBe(true);
+      expect(cmStatsWhere.sampleSize).toBe(1);
+
+      const cmStats4Args = (await api.vector["stats"]?.(
+        ".lead_vec",
+        "vector",
+        10,
+        { category: "valid_blob" },
+      )) as { success: boolean; sampleSize: number };
+      expect(cmStats4Args.success).toBe(true);
+      expect(cmStats4Args.sampleSize).toBe(1);
     });
   });
 });

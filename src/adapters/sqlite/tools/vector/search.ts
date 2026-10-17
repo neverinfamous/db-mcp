@@ -4,7 +4,8 @@ import {
   euclideanDistance,
   dotProduct,
   parseVector,
-  getJsonArrayValidCondition } from "./helpers.js";
+  getVectorSelectExpression,
+} from "./helpers.js";
 import { validateDimensions, resolveVectorTableTarget } from "./storage.js";
 /**
  * Vector Search Tool Implementations
@@ -148,7 +149,7 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
 
         const vectorAlias = `__mcp_vec_${Math.random().toString(36).slice(2)}`;
         // Always fetch vector column for similarity calculation, but may remove from results
-        let sql = `SELECT ${selectCols}, CASE WHEN ${getJsonArrayValidCondition(vectorColumn)} THEN json(${vectorColumn}) ELSE ${vectorColumn} END as ${vectorAlias} FROM ${table}`;
+        let sql = `SELECT ${selectCols}, ${getVectorSelectExpression(vectorColumn)} as ${vectorAlias} FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const normalizedConditions = input.conditions
             ? normalizeConvenienceConditions(
@@ -376,7 +377,7 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const vectorAlias = `__mcp_vec_${Math.random().toString(36).slice(2)}`;
-        const sql = `SELECT *, CASE WHEN ${getJsonArrayValidCondition(vectorColumn)} THEN json(${vectorColumn}) ELSE ${vectorColumn} END as ${vectorAlias} FROM ${table} WHERE ${idColumn} = ? LIMIT 1`;
+        const sql = `SELECT *, ${getVectorSelectExpression(vectorColumn)} as ${vectorAlias} FROM ${table} WHERE ${idColumn} = ? LIMIT 1`;
 
         let result;
         try {

@@ -216,6 +216,32 @@ describe("Vector Schemas Coercion", () => {
     expect(dimsAliases.table).toBe("alias_dims");
     expect(dimsAliases.vectorColumn).toBe("emb_col");
 
+    // VectorCountSchema and VectorStatsSchema: condition/filter/where aliases
+    expect(
+      VectorCountSchema.parse({
+        table: "t",
+        where: "category = 'tech'",
+      }).whereClause,
+    ).toBe("category = 'tech'");
+    expect(
+      VectorCountSchema.parse({
+        table: "t",
+        filter: { category: "tech" },
+      }).conditions,
+    ).toEqual([{ column: "category", operator: "=", value: "tech" }]);
+    expect(
+      VectorStatsSchema.parse({
+        table: "t",
+        condition: "id > 5",
+      }).whereClause,
+    ).toBe("id > 5");
+    expect(
+      VectorStatsSchema.parse({
+        table: "t",
+        where: { category: "science" },
+      }).conditions,
+    ).toEqual([{ column: "category", operator: "=", value: "science" }]);
+
     // VectorNormalizeSchema: embedding/values/data/input aliases and DataView/bracketed CSV coercion
     expect(VectorNormalizeSchema.parse({ embedding: [3, 4] }).vector).toEqual([
       3, 4,

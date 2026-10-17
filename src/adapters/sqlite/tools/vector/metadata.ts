@@ -2,7 +2,9 @@ import {
   euclideanDistance,
   dotProduct,
   cosineSimilarity,
+  getBlobVectorValidCondition,
   getJsonArrayValidCondition,
+  getVectorSelectExpression,
   normalizeVector,
   parseVector,
   vectorMagnitude,
@@ -75,23 +77,24 @@ export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
           input.table,
         );
         const table = resolvedTable.safeTable;
-        const vc =
+        let vc =
           input.vectorColumn !== undefined
             ? quoteTableColumn(input.vectorColumn, resolvedTable.table)
             : undefined;
         const rawVectorCol =
           vc !== undefined ? unquoteIdentifier(vc) : undefined;
 
-        let sql = `SELECT COUNT(*) as count FROM ${table}`;
         const whereParts: string[] = [];
+        let blobCond: string | undefined;
 
         if (input.dimensions !== undefined) {
           if (vc !== undefined) {
+            blobCond = `${getBlobVectorValidCondition(vc)} AND length(${vc}) = ${input.dimensions * 4}`;
             whereParts.push(
-              `CASE WHEN ${getJsonArrayValidCondition(vc)} THEN json_array_length(${vc}) = ${input.dimensions} AND NOT EXISTS (SELECT 1 FROM json_each(${vc}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vc}) = 'blob' THEN length(${vc}) = ${input.dimensions * 4} ELSE 0 END`,
+              `CASE WHEN ${getJsonArrayValidCondition(vc)} THEN json_array_length(${vc}) = ${input.dimensions} AND NOT EXISTS (SELECT 1 FROM json_each(${vc}) WHERE type NOT IN ('integer', 'real')) WHEN ${getBlobVectorValidCondition(vc)} THEN length(${vc}) = ${input.dimensions * 4} ELSE 0 END`,
             );
           } else {
-            // Verify table has a dimensions column before querying
+            // Verify table has a dimensions column (or fallback 'vector' column) before querying
             const dims = await validateDimensions(
               adapter,
               input.table,
@@ -99,7 +102,23 @@ export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
               rawVectorCol,
             );
             if (dims.hasDimsColumn) {
-              whereParts.push(`dimensions = ${input.dimensions}`);
+              if (dims.hasStandardVectorCol === true) {
+                const stdVec = quoteSingleIdentifier("vector");
+                vc = stdVec;
+                blobCond = `dimensions IS NULL AND ${getBlobVectorValidCondition(stdVec)} AND length(${stdVec}) = ${input.dimensions * 4}`;
+                whereParts.push(
+                  `CASE WHEN dimensions IS NOT NULL THEN dimensions = ${input.dimensions} WHEN ${getJsonArrayValidCondition(stdVec)} THEN json_array_length(${stdVec}) = ${input.dimensions} AND NOT EXISTS (SELECT 1 FROM json_each(${stdVec}) WHERE type NOT IN ('integer', 'real')) WHEN ${getBlobVectorValidCondition(stdVec)} THEN length(${stdVec}) = ${input.dimensions * 4} ELSE 0 END`,
+                );
+              } else {
+                whereParts.push(`dimensions = ${input.dimensions}`);
+              }
+            } else if (dims.hasStandardVectorCol === true) {
+              const stdVec = quoteSingleIdentifier("vector");
+              vc = stdVec;
+              blobCond = `${getBlobVectorValidCondition(stdVec)} AND length(${stdVec}) = ${input.dimensions * 4}`;
+              whereParts.push(
+                `CASE WHEN ${getJsonArrayValidCondition(stdVec)} THEN json_array_length(${stdVec}) = ${input.dimensions} AND NOT EXISTS (SELECT 1 FROM json_each(${stdVec}) WHERE type NOT IN ('integer', 'real')) WHEN ${getBlobVectorValidCondition(stdVec)} THEN length(${stdVec}) = ${input.dimensions * 4} ELSE 0 END`,
+              );
             } else {
               // Ensure table actually exists so missing tables report TABLE_NOT_FOUND
               await adapter.executeReadQuery(`SELECT 1 FROM ${table} LIMIT 0`);
@@ -109,11 +128,13 @@ export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
         } else if (vc !== undefined) {
+          blobCond = `${getBlobVectorValidCondition(vc)} AND length(${vc}) % 4 = 0 AND length(${vc}) > 0`;
           whereParts.push(
-            `CASE WHEN ${getJsonArrayValidCondition(vc)} THEN json_array_length(${vc}) > 0 AND NOT EXISTS (SELECT 1 FROM json_each(${vc}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vc}) = 'blob' THEN length(${vc}) % 4 = 0 AND length(${vc}) > 0 ELSE 0 END`,
+            `CASE WHEN ${getJsonArrayValidCondition(vc)} THEN json_array_length(${vc}) > 0 AND NOT EXISTS (SELECT 1 FROM json_each(${vc}) WHERE type NOT IN ('integer', 'real')) WHEN ${getBlobVectorValidCondition(vc)} THEN length(${vc}) % 4 = 0 AND length(${vc}) > 0 ELSE 0 END`,
           );
         }
 
+        let userWhereSql = "";
         if (input.conditions || input.whereClause) {
           const normalizedConditions = input.conditions
             ? normalizeConvenienceConditions(
@@ -126,20 +147,50 @@ export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
             getWhereClause(input),
           );
           if (whereSql !== "") {
+            userWhereSql = whereSql;
             whereParts.push(`(${whereSql})`);
             queryParams.push(...whereParams);
           }
         }
+
+        let sql =
+          blobCond !== undefined
+            ? `SELECT COUNT(*) as count, COALESCE(SUM(CASE WHEN ${blobCond} THEN 1 ELSE 0 END), 0) as _blob_count FROM ${table}`
+            : `SELECT COUNT(*) as count FROM ${table}`;
 
         if (whereParts.length > 0) {
           sql += ` WHERE ${whereParts.join(" AND ")}`;
         }
 
         const result = await adapter.executeReadQuery(sql, queryParams);
+        let count = Number(result.rows?.[0]?.["count"] ?? 0);
+        const blobCount = Number(result.rows?.[0]?.["_blob_count"] ?? 0);
+
+        if (vc !== undefined && blobCond !== undefined && blobCount > 0) {
+          const blobWhereParts = [
+            blobCond,
+            ...(userWhereSql !== "" ? [`(${userWhereSql})`] : []),
+          ];
+          const blobSql = `SELECT ${vc} as _vec FROM ${table} WHERE ${blobWhereParts.join(" AND ")}`;
+          const blobRows = await adapter.executeReadQuery(blobSql, queryParams);
+          for (const row of blobRows.rows ?? []) {
+            try {
+              const parsed = parseVector(row["_vec"]);
+              if (
+                input.dimensions !== undefined &&
+                parsed.length !== input.dimensions
+              ) {
+                count--;
+              }
+            } catch {
+              count--;
+            }
+          }
+        }
 
         return {
           success: true,
-          count: result.rows?.[0]?.["count"] ?? 0,
+          count,
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -195,8 +246,8 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
         const condition =
           expectedDims !== undefined
-            ? `CASE WHEN ${getJsonArrayValidCondition(vectorColumn)} THEN json_array_length(${vectorColumn}) = ${expectedDims} AND NOT EXISTS (SELECT 1 FROM json_each(${vectorColumn}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vectorColumn}) = 'blob' THEN length(${vectorColumn}) = ${expectedDims * 4} ELSE 0 END`
-            : `CASE WHEN ${getJsonArrayValidCondition(vectorColumn)} THEN json_array_length(${vectorColumn}) > 0 AND NOT EXISTS (SELECT 1 FROM json_each(${vectorColumn}) WHERE type NOT IN ('integer', 'real')) WHEN typeof(${vectorColumn}) = 'blob' THEN length(${vectorColumn}) % 4 = 0 AND length(${vectorColumn}) > 0 ELSE 0 END`;
+            ? `CASE WHEN ${getJsonArrayValidCondition(vectorColumn)} THEN json_array_length(${vectorColumn}) = ${expectedDims} AND NOT EXISTS (SELECT 1 FROM json_each(${vectorColumn}) WHERE type NOT IN ('integer', 'real')) WHEN ${getBlobVectorValidCondition(vectorColumn)} THEN length(${vectorColumn}) = ${expectedDims * 4} ELSE 0 END`
+            : `CASE WHEN ${getJsonArrayValidCondition(vectorColumn)} THEN json_array_length(${vectorColumn}) > 0 AND NOT EXISTS (SELECT 1 FROM json_each(${vectorColumn}) WHERE type NOT IN ('integer', 'real')) WHEN ${getBlobVectorValidCondition(vectorColumn)} THEN length(${vectorColumn}) % 4 = 0 AND length(${vectorColumn}) > 0 ELSE 0 END`;
 
         const whereParts: string[] = [condition];
         if (input.conditions || input.whereClause) {
@@ -218,7 +269,7 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Fetch sample of vectors (allowing headroom in case binary BLOBs contain non-finite floats)
         const fetchLimit = Math.min(input.sampleSize * 2, 100000);
-        const sql = `SELECT CASE WHEN ${getJsonArrayValidCondition(vectorColumn)} THEN json(${vectorColumn}) ELSE ${vectorColumn} END as _vec FROM ${table} WHERE ${whereParts.join(" AND ")} LIMIT ${fetchLimit}`;
+        const sql = `SELECT ${getVectorSelectExpression(vectorColumn)} as _vec FROM ${table} WHERE ${whereParts.join(" AND ")} LIMIT ${fetchLimit}`;
         const result = await adapter.executeReadQuery(sql, queryParams);
 
         let validCount = 0;
