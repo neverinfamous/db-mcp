@@ -241,9 +241,10 @@ export function validateSafeExpression(expr: string, param = "expression"): void
     );
   }
 
-  // Verify balanced quotes and parentheses before stripping literals
+  // Verify balanced quotes and parentheses while stripping literals in a single pass
   let inQuote: string | null = null;
   let parenDepth = 0;
+  let strippedExpr = "";
   for (let i = 0; i < expr.length; i++) {
     const ch = expr[i];
     if (inQuote !== null) {
@@ -252,23 +253,28 @@ export function validateSafeExpression(expr: string, param = "expression"): void
           i++; // escaped quote
         } else {
           inQuote = null;
+          strippedExpr += " ";
         }
       } else if (inQuote === "[" && ch === "]") {
         inQuote = null;
+        strippedExpr += " ";
       }
     } else {
       if (ch === "'" || ch === '"' || ch === "`" || ch === "[") {
         inQuote = ch;
-      } else if (ch === "(") {
-        parenDepth++;
-      } else if (ch === ")") {
-        parenDepth--;
-        if (parenDepth < 0) {
-          throw new ValidationError(
-            `Invalid ${param}: unbalanced parentheses in expression`,
-            "INVALID_EXPRESSION",
-          );
+      } else {
+        if (ch === "(") {
+          parenDepth++;
+        } else if (ch === ")") {
+          parenDepth--;
+          if (parenDepth < 0) {
+            throw new ValidationError(
+              `Invalid ${param}: unbalanced parentheses in expression`,
+              "INVALID_EXPRESSION",
+            );
+          }
         }
+        strippedExpr += ch ?? "";
       }
     }
   }
@@ -284,13 +290,6 @@ export function validateSafeExpression(expr: string, param = "expression"): void
       "INVALID_EXPRESSION",
     );
   }
-
-  // Strip string literals and quoted identifiers to avoid false positives
-  const strippedExpr = expr
-    .replace(/'(?:[^']|'')*'/g, "") // string literals
-    .replace(/"(?:[^"]|"")*"/g, "") // double quoted identifiers
-    .replace(/\[[^\]]*\]/g, "") // bracket identifiers
-    .replace(/`(?:[^`]|``)*`/g, ""); // backtick identifiers
 
   // Disallow forbidden SQL keywords
   if (

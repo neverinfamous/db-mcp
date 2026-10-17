@@ -377,11 +377,44 @@ describe("Core Tools - Introspection", () => {
       })) as { success: boolean; code?: string };
       expect(invalidTbl.success).toBe(false);
       expect(invalidTbl.code).toBe("VALIDATION_ERROR");
+
+      // Exclude internal _mcp_ tables on unfiltered get_indexes when excludeSystemIndexes is true
+      await adapter.executeWriteQuery(
+        "CREATE TABLE _mcp_internal (id INTEGER, token TEXT UNIQUE)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE INDEX idx_mcp_internal_tok ON _mcp_internal(token)",
+      );
+      const defaultFiltered = (await tools.get("sqlite_get_indexes")?.({})) as {
+        indexes: { name: string; table: string }[];
+      };
+      expect(
+        defaultFiltered.indexes.some((i) => i.table === "_mcp_internal"),
+      ).toBe(false);
+
+      const explicitMcpTbl = (await tools.get("sqlite_get_indexes")?.({
+        table: "_mcp_internal",
+      })) as { indexes: { name: string }[] };
+      expect(
+        explicitMcpTbl.indexes.some((i) => i.name === "idx_mcp_internal_tok"),
+      ).toBe(true);
+
+      // Filter by schema parameter (main vs temp vs nonexistent)
+      const tempOnly = (await tools.get("sqlite_get_indexes")?.({
+        schema: "temp",
+      })) as { indexes: { name: string }[] };
+      expect(tempOnly.indexes.map((i) => i.name)).toEqual(["idx_tmp_val"]);
+
+      const badSchema = (await tools.get("sqlite_get_indexes")?.({
+        database: "nonexistent_db",
+      })) as { success: boolean; code?: string };
+      expect(badSchema.success).toBe(false);
+      expect(badSchema.code).toBe("DATABASE_NOT_FOUND");
     });
   });
 
   describe("sqlite_create_index validation and formatting", () => {
-    it("should reject reserved/system index names and validate columns even when ifNotExists hits an existing index", async () => {
+    it("should reject reserved/system index names and validate columns/expressions/WHERE even when ifNotExists hits an existing index", async () => {
       await adapter.executeWriteQuery(
         "CREATE TABLE idx_val_tbl (id INTEGER, name TEXT)",
       );
@@ -416,22 +449,107 @@ describe("Core Tools - Introspection", () => {
       })) as { success: boolean; code?: string };
       expect(badColRes.success).toBe(false);
       expect(badColRes.code).toBe("COLUMN_NOT_FOUND");
+
+      // Implicit rowid cannot be indexed in SQLite and must fail even when indexExisted is true
+      const rowidRes = (await tools.get("sqlite_create_index")?.({
+        indexName: "idx_existing",
+        table: "idx_val_tbl",
+        columns: ["rowid"],
+        ifNotExists: true,
+      })) as { success: boolean; code?: string };
+      expect(rowidRes.success).toBe(false);
+      expect(rowidRes.code).toBe("COLUMN_NOT_FOUND");
+
+      // Expressions and WHERE conditions with nonexistent columns must fail even when indexExisted is true
+      const badExprRes = (await tools.get("sqlite_create_index")?.({
+        indexName: "idx_existing",
+        table: "idx_val_tbl",
+        columns: ["lower(nonexistent_col)"],
+        ifNotExists: true,
+      })) as { success: boolean; code?: string };
+      expect(badExprRes.success).toBe(false);
+      expect(badExprRes.code).toBe("COLUMN_NOT_FOUND");
+
+      const badWhereRes = (await tools.get("sqlite_create_index")?.({
+        indexName: "idx_existing",
+        table: "idx_val_tbl",
+        columns: ["name"],
+        condition: "nonexistent_col IS NOT NULL",
+        ifNotExists: true,
+      })) as { success: boolean; code?: string };
+      expect(badWhereRes.success).toBe(false);
+      expect(badWhereRes.code).toBe("COLUMN_NOT_FOUND");
     });
 
-    it("should support COLLATE/ASC/DESC modifiers, expressions, dotted index names, and parameter aliases", async () => {
+    it("should support COLLATE/ASC/DESC, table-qualified columns, single-string column coercion, and mixed quotes in WHERE", async () => {
       await adapter.executeWriteQuery(
-        "CREATE TABLE idx_fmt_tbl (id INTEGER, name TEXT)",
+        'CREATE TABLE idx_fmt_tbl (id INTEGER, name TEXT, "o\'brien" TEXT)',
       );
 
       const createRes = (await tools.get("sqlite_create_index")?.({
         name: "my.dotted_idx",
         tableName: "idx_fmt_tbl",
-        cols: ["name COLLATE NOCASE DESC", "LOWER(name)", "id + 1"],
-        whereClause: "id > 0",
+        cols: [
+          "idx_fmt_tbl.name COLLATE NOCASE DESC",
+          '"idx_fmt_tbl"."o\'brien" ASC',
+          "LOWER(name)",
+          "id + 1",
+        ],
+        whereClause: '"o\'brien" IS NOT NULL AND name != \' select \'',
         ifNotExists: "  true  ",
       })) as { success: boolean; sql?: string };
       expect(createRes.success).toBe(true);
       expect(createRes.sql).toContain('"name" COLLATE NOCASE DESC');
+      expect(createRes.sql).toContain('"o\'brien" ASC');
+
+      // Single-string column alias coercion
+      const singleColRes = (await tools.get("sqlite_create_index")?.({
+        index: "idx_single_col_coerced",
+        table: "idx_fmt_tbl",
+        column: "name",
+      })) as { success: boolean };
+      expect(singleColRes.success).toBe(true);
+
+      // Bare numeric constant literal should be rejected
+      const constNumRes = (await tools.get("sqlite_create_index")?.({
+        indexName: "idx_const_num",
+        table: "idx_fmt_tbl",
+        columns: ["42"],
+      })) as { success: boolean; code?: string };
+      expect(constNumRes.success).toBe(false);
+      expect(constNumRes.code).toBe("INVALID_EXPRESSION");
+
+      // Unknown collation sequence and partial index bind parameters should return VALIDATION_ERROR
+      const badCollate = (await tools.get("sqlite_create_index")?.({
+        indexName: "idx_bad_coll",
+        table: "idx_fmt_tbl",
+        columns: ["name COLLATE NO_SUCH_COLLATION"],
+      })) as { success: boolean; code?: string };
+      expect(badCollate.success).toBe(false);
+      expect(badCollate.code).toBe("VALIDATION_ERROR");
+
+      const badParamWhere = (await tools.get("sqlite_create_index")?.({
+        indexName: "idx_bad_param",
+        table: "idx_fmt_tbl",
+        columns: ["name"],
+        condition: "id > ?1",
+      })) as { success: boolean; code?: string };
+      expect(badParamWhere.success).toBe(false);
+      expect(badParamWhere.code).toBe("VALIDATION_ERROR");
+
+      // Index name colliding with an existing table name populates resourceName
+      const tblCollision = (await tools.get("sqlite_create_index")?.({
+        indexName: "idx_fmt_tbl",
+        table: "idx_fmt_tbl",
+        columns: ["name"],
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceName?: string };
+      };
+      expect(tblCollision.success).toBe(false);
+      expect(tblCollision.code).toBe("TABLE_ALREADY_EXISTS");
+      expect(tblCollision.details?.resourceName).toBe("idx_fmt_tbl");
     });
   });
 });

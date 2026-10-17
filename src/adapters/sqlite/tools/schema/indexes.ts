@@ -1,33 +1,18 @@
+/**
+ * Core Index Management Tools — Get, create, and drop indexes.
+ */
+
+import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
+import { readOnly, idempotent, destructive } from "../../../../utils/annotations.js";
+import { quoteIdentifier, quoteSingleIdentifier, parseTableReference, unquoteIdentifier } from "../../../../utils/index.js";
+import { validateTableExists } from "../column-validation.js";
+import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
+import { validateSafeExpression } from "../../../../utils/validate-json-path.js";
 import {
   GetIndexesSchema,
   CreateIndexSchema,
   DropIndexSchema,
-} from "../../schemas/schema.js";
-/**
- * Core Index Management Tools
- *
- * Get, create, and drop indexes.
- */
-
-import type { SqliteAdapter } from "../../sqlite-adapter.js";
-import type {
-  ToolDefinition,
-  RequestContext,
-} from "../../../../types/index.js";
-import {
-  readOnly,
-  idempotent,
-  destructive,
-} from "../../../../utils/annotations.js";
-import { quoteIdentifier, quoteSingleIdentifier, parseTableReference, unquoteIdentifier } from "../../../../utils/index.js";
-import { validateTableExists } from "../column-validation.js";
-import {
-  formatHandlerError,
-  ValidationError,
-  ResourceNotFoundError,
-} from "../../../../utils/errors/index.js";
-import { validateSafeExpression } from "../../../../utils/validate-json-path.js";
-import {
   GetIndexesOutputSchema,
   CreateIndexOutputSchema,
   DropIndexOutputSchema,
@@ -39,21 +24,16 @@ import {
   formatIndexColumn,
   getDatabaseSchemas,
   loadIndexTableMetadata,
+  resolveExplicitSchema,
+  validateExistingIndexTarget,
 } from "./system-filters.js";
-import {
-  isUniqueIndexSql,
-  isPartialIndexSql,
-} from "../introspection/diagnostics/helpers.js";
+import { isUniqueIndexSql, isPartialIndexSql } from "../introspection/diagnostics/helpers.js";
 import { rowString, rowStringOrNull } from "../../../../utils/row-accessors.js";
 
-/**
- * Get indexes
- */
 export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
   return {
     name: "sqlite_get_indexes",
-    description:
-      "List all indexes in the database, optionally filtered by table.",
+    description: "List all indexes in the database, optionally filtered by table.",
     group: "schema",
     inputSchema: GetIndexesSchema,
     outputSchema: GetIndexesOutputSchema,
@@ -70,6 +50,14 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
       let schemaPrefix: string | null = null;
       let actualTableName: string | undefined = undefined;
 
+      if (input.schema !== undefined) {
+        try {
+          schemaPrefix = await resolveExplicitSchema(adapter, input.schema);
+        } catch (error: unknown) {
+          return formatHandlerError(error);
+        }
+      }
+
       if (input.table !== undefined) {
         try {
           validateTargetIdentifier(input.table, "Table");
@@ -81,8 +69,25 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
           return formatHandlerError(new ValidationError(errorMsg));
         }
 
+        const parsedTable = parseTableReference(input.table);
+        if (
+          schemaPrefix !== null &&
+          parsedTable.schema !== undefined &&
+          parsedTable.schema !== "" &&
+          parsedTable.schema.toLowerCase() !== schemaPrefix.toLowerCase()
+        ) {
+          return formatHandlerError(
+            new ValidationError(`Schema mismatch: table schema '${parsedTable.schema}' does not match schema '${schemaPrefix}'`),
+          );
+        }
+
+        const tableRefToValidate =
+          schemaPrefix !== null && (parsedTable.schema === undefined || parsedTable.schema === "")
+            ? `${quoteSingleIdentifier(schemaPrefix)}.${quoteSingleIdentifier(unquoteIdentifier(input.table))}`
+            : input.table;
+
         try {
-          const resolved = await validateTableExists(adapter, input.table);
+          const resolved = await validateTableExists(adapter, tableRefToValidate);
           schemaPrefix = resolved.schema;
           actualTableName = resolved.table;
         } catch (error: unknown) {
@@ -114,10 +119,7 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
 
       let result;
       try {
-        result = await adapter.executeReadQuery(
-          sql,
-          queryParams.length > 0 ? queryParams : undefined,
-        );
+        result = await adapter.executeReadQuery(sql, queryParams.length > 0 ? queryParams : undefined);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -139,15 +141,17 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
         const unique =
           name.startsWith("sqlite_autoindex_") ||
           (idxSql !== null && idxSql !== "" && isUniqueIndexSql(idxSql));
-        const partial =
-          idxSql !== null && idxSql !== "" ? isPartialIndexSql(idxSql) : false;
+        const partial = idxSql !== null && idxSql !== "" ? isPartialIndexSql(idxSql) : false;
 
         indexes.push({ name, table, unique, partial, sql: idxSql ?? "" });
       }
 
       if (input.excludeSystemIndexes) {
         indexes = indexes.filter(
-          (idx) => !isSpatialiteSystemIndex(idx.name) && !isSpatialiteSystemTable(idx.table),
+          (idx) =>
+            !isSpatialiteSystemIndex(idx.name) &&
+            !isSpatialiteSystemTable(idx.table) &&
+            (input.table !== undefined || !idx.table.toLowerCase().startsWith("_mcp_")),
         );
       }
 
@@ -162,8 +166,7 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
 export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
   return {
     name: "sqlite_create_index",
-    description:
-      "Create an index on one or more columns to improve query performance.",
+    description: "Create an index on one or more columns to improve query performance.",
     group: "schema",
     inputSchema: CreateIndexSchema,
     outputSchema: CreateIndexOutputSchema,
@@ -177,11 +180,7 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
         return formatHandlerError(error);
       }
       if (input.columns.length === 0) {
-        return formatHandlerError(
-          new ValidationError(
-            "At least one column is required to create an index",
-          ),
-        );
+        return formatHandlerError(new ValidationError("At least one column is required to create an index"));
       }
 
       try {
@@ -195,33 +194,53 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
         return formatHandlerError(new ValidationError(errorMsg));
       }
 
+      let explicitSchema: string | undefined = undefined;
+      if (input.schema !== undefined) {
+        try {
+          explicitSchema = await resolveExplicitSchema(adapter, input.schema);
+        } catch (error: unknown) {
+          return formatHandlerError(error);
+        }
+      }
+
       const rawUnquotedIndex = unquoteIdentifier(input.indexName);
       const parsedIndex = parseTableReference(input.indexName);
-      let actualIndexName =
-        parsedIndex.schema === "" ? rawUnquotedIndex : parsedIndex.table;
+      let actualIndexName = parsedIndex.schema === "" ? rawUnquotedIndex : parsedIndex.table;
       let indexSchema =
         parsedIndex.schema !== undefined && parsedIndex.schema !== ""
           ? parsedIndex.schema
-          : undefined;
+          : explicitSchema;
+
+      if (
+        explicitSchema !== undefined &&
+        parsedIndex.schema !== undefined &&
+        parsedIndex.schema !== "" &&
+        parsedIndex.schema.toLowerCase() !== explicitSchema.toLowerCase()
+      ) {
+        return formatHandlerError(
+          new ValidationError(`Schema mismatch: index schema '${parsedIndex.schema}' does not match schema '${explicitSchema}'`),
+        );
+      }
+
+      const parsedTableInput = parseTableReference(input.table);
+      const tableRefToValidate =
+        explicitSchema !== undefined && (parsedTableInput.schema === undefined || parsedTableInput.schema === "")
+          ? `${quoteSingleIdentifier(explicitSchema)}.${quoteSingleIdentifier(unquoteIdentifier(input.table))}`
+          : input.table;
 
       let targetSchema: string;
       let actualTableName: string;
       try {
-        const resolved = await validateTableExists(adapter, input.table);
+        const resolved = await validateTableExists(adapter, tableRefToValidate);
         targetSchema = resolved.schema;
         actualTableName = resolved.table;
-        if (
-          indexSchema !== undefined &&
-          indexSchema.toLowerCase() !== targetSchema.toLowerCase()
-        ) {
+        if (indexSchema !== undefined && indexSchema.toLowerCase() !== targetSchema.toLowerCase()) {
           const schemas = await getDatabaseSchemas(adapter);
           const knownSchemas = new Set(schemas.map((s) => s.toLowerCase()));
           knownSchemas.add("main");
           if (knownSchemas.has(indexSchema.toLowerCase())) {
             return formatHandlerError(
-              new ValidationError(
-                `Schema mismatch: table schema '${targetSchema}' does not match index schema '${indexSchema}'`,
-              ),
+              new ValidationError(`Schema mismatch: table schema '${targetSchema}' does not match index schema '${indexSchema}'`),
             );
           }
           actualIndexName = rawUnquotedIndex;
@@ -241,38 +260,28 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
       }
       if (isSpatialiteSystemIndex(actualIndexName)) {
         return formatHandlerError(
-          new ValidationError(
-            `Cannot create system index '${input.indexName}'`,
-            "SYSTEM_INDEX_PROTECTED",
-          ),
+          new ValidationError(`Cannot create system index '${input.indexName}'`, "SYSTEM_INDEX_PROTECTED"),
         );
       }
 
-      const { tableColumnsLower, fullIndexPrefix } =
-        await loadIndexTableMetadata(
-          adapter,
-          targetSchema,
-          actualTableName,
-          input.table,
-          indexSchema,
-        );
+      const { tableColumnsLower, fullIndexPrefix } = await loadIndexTableMetadata(
+        adapter,
+        targetSchema,
+        actualTableName,
+        tableRefToValidate,
+        indexSchema,
+      );
       const fullIndexName = `${fullIndexPrefix}${quoteSingleIdentifier(actualIndexName)}`;
 
       const unique = input.unique ? "UNIQUE " : "";
       const ifNotExists = input.ifNotExists ? "IF NOT EXISTS " : "";
-      let formattedColumns: { sql: string; columnName?: string }[];
+      let formattedColumns: { sql: string; exprSql: string; columnName?: string }[];
       let columns: string;
       let condition: string;
       try {
-        formattedColumns = input.columns.map((col) =>
-          formatIndexColumn(col, tableColumnsLower),
-        );
+        formattedColumns = input.columns.map((col) => formatIndexColumn(col, tableColumnsLower, actualTableName));
         columns = formattedColumns.map((c) => c.sql).join(", ");
-
-        const trimmedCondition =
-          input.condition !== undefined && input.condition !== null
-            ? input.condition.trim()
-            : "";
+        const trimmedCondition = input.condition !== undefined && input.condition !== null ? input.condition.trim() : "";
         if (trimmedCondition !== "") {
           validateSafeExpression(trimmedCondition, "where condition");
         }
@@ -313,34 +322,16 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
 
       const sql = `CREATE ${unique}INDEX ${ifNotExists}${fullIndexName} ON ${quoteSingleIdentifier(actualTableName)} (${columns})${condition}`;
 
-      if (indexExisted && tableColumnsLower.size > 3) {
-        for (const item of formattedColumns) {
-          if (
-            item.columnName !== undefined &&
-            !tableColumnsLower.has(item.columnName.toLowerCase())
-          ) {
-            return {
-              ...formatHandlerError(
-                new ResourceNotFoundError(
-                  `Column '${item.columnName}' not found in table '${actualTableName}'`,
-                  "COLUMN_NOT_FOUND",
-                  {
-                    suggestion:
-                      "Column not found. Use sqlite_describe_table to see available columns.",
-                    resourceType: "column",
-                    resourceName: item.columnName,
-                  },
-                ),
-              ),
-              sql,
-            };
-          }
+      if (indexExisted) {
+        try {
+          await validateExistingIndexTarget(adapter, targetSchema, actualTableName, tableColumnsLower, formattedColumns, condition);
+        } catch (error: unknown) {
+          return { ...formatHandlerError(error), sql };
         }
       }
 
       try {
         await adapter.executeQuery(sql);
-
         return {
           success: true,
           message: indexExisted
@@ -385,6 +376,9 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         validateTargetIdentifier(input.indexName, "Index");
+        if (input.schema !== undefined) {
+          validateTargetIdentifier(input.schema, "Schema");
+        }
       } catch (err: unknown) {
         const truncated = input.indexName.length > 50 ? input.indexName.substring(0, 50) + "..." : input.indexName;
         const reason = err instanceof Error ? err.message : "must be a valid identifier";
@@ -395,6 +389,16 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
       const parsed = parseTableReference(input.indexName);
       let actualIndexName = parsed.schema === "" ? rawUnquotedIndex : parsed.table;
       let schemaPrefix = parsed.schema !== undefined && parsed.schema !== "" ? parsed.schema : null;
+
+      if (input.schema !== undefined) {
+        const rawSchema = unquoteIdentifier(input.schema).trim();
+        if (schemaPrefix !== null && schemaPrefix.toLowerCase() !== rawSchema.toLowerCase()) {
+          return formatHandlerError(
+            new ValidationError(`Schema mismatch: index schema '${schemaPrefix}' does not match schema '${rawSchema}'`),
+          );
+        }
+        schemaPrefix = rawSchema;
+      }
 
       if (isSpatialiteSystemIndex(actualIndexName) || isSpatialiteSystemIndex(rawUnquotedIndex)) {
         return formatHandlerError(

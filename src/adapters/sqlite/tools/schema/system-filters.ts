@@ -4,7 +4,10 @@ import {
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/identifiers.js";
-import { ValidationError } from "../../../../utils/errors/index.js";
+import {
+  ValidationError,
+  ResourceNotFoundError,
+} from "../../../../utils/errors/index.js";
 import { validateSafeExpression } from "../../../../utils/validate-json-path.js";
 /**
  * SpatiaLite system table prefixes to exclude when filtering
@@ -179,7 +182,8 @@ export function validateTargetIdentifier(raw: string, label: string): void {
 export function formatIndexColumn(
   rawCol: string,
   tableColumnsLower: Set<string>,
-): { sql: string; columnName?: string } {
+  actualTableName?: string,
+): { sql: string; exprSql: string; columnName?: string } {
   const trimmed = rawCol.trim();
   if (trimmed === "" || trimmed.includes("\0")) {
     throw new ValidationError(
@@ -193,7 +197,8 @@ export function formatIndexColumn(
         "Invalid index column: column name cannot be empty or whitespace",
       );
     }
-    return { sql: quoteSingleIdentifier(unquoted), columnName: unquoted };
+    const quoted = quoteSingleIdentifier(unquoted);
+    return { sql: quoted, exprSql: quoted, columnName: unquoted };
   }
 
   let working = trimmed;
@@ -229,10 +234,33 @@ export function formatIndexColumn(
         "Invalid index column: column name cannot be empty or whitespace",
       );
     }
+    const quoted = quoteSingleIdentifier(unquoted);
     return {
-      sql: `${quoteSingleIdentifier(unquoted)}${collateSuffix}${dirSuffix}`,
+      sql: `${quoted}${collateSuffix}${dirSuffix}`,
+      exprSql: quoted,
       columnName: unquoted,
     };
+  }
+
+  // Strip redundant table qualifier (e.g. "users.email" or '"users"."email"') when it matches the target table
+  // and the table does not have a literal column with that dotted name.
+  if (
+    actualTableName !== undefined &&
+    !tableColumnsLower.has(working.toLowerCase()) &&
+    !working.includes("(")
+  ) {
+    const parsedCol = parseTableReference(working);
+    if (
+      parsedCol.schema?.toLowerCase() === actualTableName.toLowerCase() &&
+      parsedCol.table.trim() !== ""
+    ) {
+      const quoted = quoteSingleIdentifier(parsedCol.table);
+      return {
+        sql: `${quoted}${collateSuffix}${dirSuffix}`,
+        exprSql: quoted,
+        columnName: parsedCol.table,
+      };
+    }
   }
 
   if (
@@ -250,14 +278,29 @@ export function formatIndexColumn(
       !working.endsWith(".") &&
       !working.includes(".."))
   ) {
+    const quoted = quoteSingleIdentifier(working);
     return {
-      sql: `${quoteSingleIdentifier(working)}${collateSuffix}${dirSuffix}`,
+      sql: `${quoted}${collateSuffix}${dirSuffix}`,
+      exprSql: quoted,
       columnName: working,
     };
   }
 
+  if (
+    /^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i.test(working) ||
+    /^0x[0-9a-f]+$/i.test(working)
+  ) {
+    throw new ValidationError(
+      `Invalid index column '${rawCol}': index column cannot be a constant numeric literal`,
+      "INVALID_EXPRESSION",
+    );
+  }
+
   validateSafeExpression(working, "index column");
-  return { sql: `${working}${collateSuffix}${dirSuffix}` };
+  return {
+    sql: `${working}${collateSuffix}${dirSuffix}`,
+    exprSql: working,
+  };
 }
 
 export async function getDatabaseSchemas(adapter: {
@@ -288,7 +331,7 @@ export async function loadIndexTableMetadata(
   rawTableInput: string,
   indexSchema: string | undefined,
 ): Promise<{ tableColumnsLower: Set<string>; fullIndexPrefix: string }> {
-  const tableColumnsLower = new Set<string>(["rowid", "_rowid_", "oid"]);
+  const tableColumnsLower = new Set<string>();
   try {
     const escapedTable = actualTableName.replace(/"/g, '""');
     const colInfo = await adapter.executeReadQuery(
@@ -328,4 +371,84 @@ export async function loadIndexTableMetadata(
       : "";
 
   return { tableColumnsLower, fullIndexPrefix };
+}
+
+export async function resolveExplicitSchema(
+  adapter: {
+    executeReadQuery: (
+      sql: string,
+      params?: unknown[],
+    ) => Promise<{ rows?: Record<string, unknown>[] }>;
+  },
+  rawSchemaInput: string,
+): Promise<string> {
+  try {
+    validateTargetIdentifier(rawSchemaInput, "Schema");
+  } catch (err: unknown) {
+    const errorMsg =
+      err instanceof Error
+        ? err.message
+        : `Invalid schema name '${rawSchemaInput}': must be a non-empty string without null bytes`;
+    throw new ValidationError(errorMsg);
+  }
+  const rawSchema = unquoteIdentifier(rawSchemaInput).trim();
+  const schemas = await getDatabaseSchemas(adapter);
+  const matched = schemas.find(
+    (s) => s.toLowerCase() === rawSchema.toLowerCase(),
+  );
+  if (matched === undefined) {
+    throw new ResourceNotFoundError(
+      `Database '${rawSchema}' not found`,
+      "DATABASE_NOT_FOUND",
+      {
+        suggestion:
+          "Database alias not found. Check if the database was attached or if the alias is correct.",
+        resourceType: "database",
+        resourceName: rawSchema,
+      },
+    );
+  }
+  return matched;
+}
+
+export async function validateExistingIndexTarget(
+  adapter: {
+    executeReadQuery: (
+      sql: string,
+      params?: unknown[],
+    ) => Promise<{ rows?: Record<string, unknown>[] }>;
+  },
+  targetSchema: string,
+  actualTableName: string,
+  tableColumnsLower: Set<string>,
+  formattedColumns: { sql: string; exprSql: string; columnName?: string }[],
+  condition: string,
+): Promise<void> {
+  if (tableColumnsLower.size > 0) {
+    for (const item of formattedColumns) {
+      if (
+        item.columnName !== undefined &&
+        !tableColumnsLower.has(item.columnName.toLowerCase())
+      ) {
+        throw new ResourceNotFoundError(
+          `Column '${item.columnName}' not found in table '${actualTableName}'`,
+          "COLUMN_NOT_FOUND",
+          {
+            suggestion:
+              "Column not found. Use sqlite_describe_table to see available columns.",
+            resourceType: "column",
+            resourceName: item.columnName,
+          },
+        );
+      }
+    }
+  }
+  if (
+    condition !== "" ||
+    formattedColumns.some((c) => c.columnName === undefined)
+  ) {
+    const exprList = formattedColumns.map((c) => c.exprSql).join(", ");
+    const probeSql = `EXPLAIN QUERY PLAN SELECT ${exprList} FROM ${quoteSingleIdentifier(targetSchema)}.${quoteSingleIdentifier(actualTableName)}${condition}`;
+    await adapter.executeReadQuery(probeSql);
+  }
 }

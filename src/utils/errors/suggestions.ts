@@ -148,7 +148,7 @@ const ERROR_SUGGESTIONS: {
     code: "SQLITE_LIMITATION",
   },
   {
-    pattern: /parameters prohibited in index/i,
+    pattern: /parameters prohibited in (?:partial )?index/i,
     suggestion:
       "Bind parameters (?, :name, @name, $name) are not allowed in index expressions or partial index WHERE clauses.",
     category: ErrorCategory.VALIDATION,
@@ -158,6 +158,13 @@ const ERROR_SUGGESTIONS: {
     pattern: /subqueries prohibited in (?:index expressions|partial index)/i,
     suggestion:
       "Subqueries are not allowed in index expressions or partial index WHERE clauses.",
+    category: ErrorCategory.VALIDATION,
+    code: "VALIDATION_ERROR",
+  },
+  {
+    pattern: /no such collation sequence/i,
+    suggestion:
+      "The specified collation sequence does not exist. Built-in SQLite collations are BINARY, NOCASE, and RTRIM.",
     category: ErrorCategory.VALIDATION,
     code: "VALIDATION_ERROR",
   },
@@ -260,7 +267,8 @@ const ERROR_SUGGESTIONS: {
     code: "TABLE_ALREADY_EXISTS",
   },
   {
-    pattern: /already another table or index with this name|there is already a table named/i,
+    pattern:
+      /(?:already another table or index with this name|there is already a (?:table|index) named)(?:[:\s]+(['"]?)([^\s'"]+)\1)?/i,
     suggestion:
       "A table or index with this name already exists. SQLite table names are case-insensitive.",
     category: ErrorCategory.RESOURCE,

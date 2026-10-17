@@ -55,6 +55,13 @@ export const DropIndexOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
+const coerceColumns = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    return [val];
+  }
+  return val;
+};
+
 export const CreateIndexSchema = z.preprocess(
   (val) =>
     resolveAliases(val, {
@@ -62,17 +69,26 @@ export const CreateIndexSchema = z.preprocess(
       name: "indexName",
       index: "indexName",
       cols: "columns",
+      col: "columns",
+      column: "columns",
       where: "condition",
       whereClause: "condition",
       filter: "condition",
       conditions: "condition",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
     }),
   z.object({
     indexName: z.string().describe("Name of the index"),
     name: z.string().optional().describe("Alias for indexName"),
     table: z.string().describe("Table to create index on"),
     tableName: z.string().optional().describe("Alias for table"),
-    columns: z.array(z.string()).describe("Columns to index"),
+    schema: z
+      .string()
+      .optional()
+      .describe("Optional database schema alias (e.g., 'main', 'temp', or attached database)"),
+    columns: z.preprocess(coerceColumns, z.array(z.string())).describe("Columns to index"),
     unique: z.preprocess(coerceBoolean, z.boolean().optional().default(false)).describe("Create unique index"),
     ifNotExists: z.preprocess(coerceBoolean, z.boolean().optional().default(true)),
     condition: z.string().optional().describe("Optional WHERE condition for partial indexes"),
@@ -86,10 +102,17 @@ export const GetIndexesSchema = z.preprocess(
       tableName: "table",
       name: "table",
       excludeSystem: "excludeSystemIndexes",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
     }),
   z.object({
     table: z.string().optional().describe("Filter indexes by table name"),
     tableName: z.string().optional().describe("Alias for table"),
+    schema: z
+      .string()
+      .optional()
+      .describe("Filter indexes by database schema (e.g., 'main', 'temp', or attached database)"),
     excludeSystemIndexes: z.preprocess(coerceBoolean, z.boolean().optional().default(true))
       .describe(
         "Exclude SpatiaLite system indexes (idx_spatial_ref_sys, idx_srid_geocols, etc.)",
@@ -98,10 +121,21 @@ export const GetIndexesSchema = z.preprocess(
 );
 
 export const DropIndexSchema = z.preprocess(
-  (val) => resolveAliases(val, { name: "indexName", index: "indexName" }),
+  (val) =>
+    resolveAliases(val, {
+      name: "indexName",
+      index: "indexName",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
+    }),
   z.object({
     indexName: z.string().describe("Name of the index to drop"),
     name: z.string().optional().describe("Alias for indexName"),
+    schema: z
+      .string()
+      .optional()
+      .describe("Optional database schema alias (e.g., 'main', 'temp', or attached database)"),
     ifExists: z.preprocess(coerceBoolean, z.boolean().optional().default(false))
       .describe("Add IF EXISTS clause"),
   })

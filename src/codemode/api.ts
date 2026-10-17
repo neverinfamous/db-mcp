@@ -744,17 +744,28 @@ function normalizeParams(
     effectiveParamMapping = dynamicMapping;
   }
   if (
-    (methodName === "getIndexes" ||
-      methodName === "listIndexes" ||
-      scopedKey === "schema.getIndexes" ||
-      scopedKey === "schema.indexes" ||
-      scopedKey === "schema.listIndexes" ||
-      scopedKey === "core.getIndexes" ||
-      scopedKey === "core.indexes" ||
-      scopedKey === "core.listIndexes") &&
-    typeof args[0] === "boolean"
+    methodName === "getIndexes" ||
+    methodName === "listIndexes" ||
+    scopedKey === "schema.getIndexes" ||
+    scopedKey === "schema.indexes" ||
+    scopedKey === "schema.listIndexes" ||
+    scopedKey === "core.getIndexes" ||
+    scopedKey === "core.indexes" ||
+    scopedKey === "core.listIndexes"
   ) {
-    effectiveParamMapping = ["excludeSystemIndexes", "table"];
+    if (typeof args[0] === "boolean") {
+      effectiveParamMapping = ["excludeSystemIndexes", "table", "schema"];
+    } else if (typeof args[0] === "string" && typeof args[1] === "string") {
+      const lower1 = args[1].trim().toLowerCase();
+      if (
+        lower1 !== "true" &&
+        lower1 !== "false" &&
+        lower1 !== "1" &&
+        lower1 !== "0"
+      ) {
+        effectiveParamMapping = ["table", "schema", "excludeSystemIndexes"];
+      }
+    }
   }
   if (methodName === "indexStats" || scopedKey === "admin.indexStats") {
     if (typeof args[0] === "boolean") {
@@ -772,13 +783,17 @@ function normalizeParams(
     }
   }
   if (isCreateIndex) {
-    const baseMapping =
+    const isIndexFirst =
       args.length >= 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
-      Array.isArray(args[2])
-        ? ["indexName", "table", "columns"]
-        : ["table", "columns", "indexName"];
+      (Array.isArray(args[2]) ||
+        (typeof args[2] === "string" &&
+          /^idx[_-]|[_-]idx$/i.test(args[0].trim()) &&
+          !/^idx[_-]|[_-]idx$/i.test(args[2].trim())));
+    const baseMapping = isIndexFirst
+      ? ["indexName", "table", "columns"]
+      : ["table", "columns", "indexName"];
     if (args.length > 3) {
       const dynamicMapping = [...baseMapping];
       const boolKeys = ["unique", "ifNotExists"];
