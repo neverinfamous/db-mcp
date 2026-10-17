@@ -1766,19 +1766,34 @@ function normalizeParams(
     const actionArg =
       typeof args[0] === "string" ? stripQuotes(args[0]).toLowerCase() : "";
     const validModes = ["PASSIVE", "FULL", "RESTART", "TRUNCATE"];
+    const secondArg =
+      args.length >= 2 && typeof args[1] === "string"
+        ? stripQuotes(args[1]).toUpperCase()
+        : "";
+    const thirdArg =
+      args.length >= 3 && typeof args[2] === "string"
+        ? stripQuotes(args[2]).toUpperCase()
+        : "";
     if (
       actionArg === "status" ||
       actionArg === "enable" ||
       actionArg === "disable"
     ) {
-      effectiveParamMapping = ["action", "schema"];
+      if (
+        args.length >= 3 &&
+        (args[1] === undefined || validModes.includes(secondArg))
+      ) {
+        effectiveParamMapping = ["action", "checkpointMode", "schema"];
+      } else if (
+        args.length >= 3 &&
+        validModes.includes(thirdArg) &&
+        !validModes.includes(secondArg)
+      ) {
+        effectiveParamMapping = ["action", "schema", "checkpointMode"];
+      } else {
+        effectiveParamMapping = ["action", "schema"];
+      }
     } else if (actionArg === "checkpoint" && args.length >= 2) {
-      const secondArg =
-        typeof args[1] === "string" ? stripQuotes(args[1]).toUpperCase() : "";
-      const thirdArg =
-        args.length >= 3 && typeof args[2] === "string"
-          ? stripQuotes(args[2]).toUpperCase()
-          : "";
       if (
         !validModes.includes(secondArg) &&
         (validModes.includes(thirdArg) ||

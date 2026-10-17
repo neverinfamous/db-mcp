@@ -240,12 +240,19 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
                     ? params.alias
                     : undefined
             : undefined;
-        if (response.category === "resource" && rawSchema !== undefined) {
-          const clean = unquoteIdentifier(rawSchema).trim();
-          response.details = {
-            ...response.details,
-            resourceName: clean || rawSchema,
-          };
+        if (response.category === "resource") {
+          if (rawSchema !== undefined) {
+            const clean = unquoteIdentifier(rawSchema).trim();
+            response.details = {
+              ...response.details,
+              resourceName: clean || rawSchema,
+            };
+          } else if (response.details?.["resourceName"] === "unknown") {
+            response.details = {
+              ...response.details,
+              resourceName: "main",
+            };
+          }
         }
         return response;
       }

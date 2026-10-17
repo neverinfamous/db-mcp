@@ -1,4 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
+import { ResourceNotFoundError } from "../../../../../src/utils/errors/index.js";
 import {
   createTestAdapter,
   type TestAdapter,
@@ -193,6 +195,48 @@ describe("Admin Tools - WAL Management", () => {
       })) as { success: boolean; journalMode: string };
       expect(cpRes.success).toBe(true);
       expect(cpRes.journalMode.toLowerCase()).toBe("wal");
+    });
+
+    it("should support 2-arg and 3-arg positional calls in Code Mode and default resourceName to 'main'", async () => {
+      await adapter.rawQuery("PRAGMA journal_mode=WAL");
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const adminGroup = api.createSandboxBindings()["admin"] as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+      const walFn = adminGroup["wal"];
+
+      const res2Arg = (await walFn?.("status", "main")) as {
+        success: boolean;
+        journalMode: string;
+      };
+      expect(res2Arg.success).toBe(true);
+      expect(res2Arg.journalMode.toLowerCase()).toBe("wal");
+
+      const res3Arg = (await walFn?.("status", "PASSIVE", "main")) as {
+        success: boolean;
+        journalMode: string;
+      };
+      expect(res3Arg.success).toBe(true);
+      expect(res3Arg.journalMode.toLowerCase()).toBe("wal");
+
+      const spy = vi
+        .spyOn(adapter, "executeQuery")
+        .mockRejectedValueOnce(
+          new ResourceNotFoundError("database is locked", "DB_LOCKED", {
+            resourceType: "resource",
+            resourceName: "unknown",
+          }),
+        );
+      const lockedRes = (await tools.get("sqlite_wal")?.({
+        action: "status",
+      })) as {
+        success: boolean;
+        details?: { resourceName?: string };
+      };
+      expect(lockedRes.success).toBe(false);
+      expect(lockedRes.details?.resourceName).toBe("main");
+      spy.mockRestore();
     });
   });
 });
