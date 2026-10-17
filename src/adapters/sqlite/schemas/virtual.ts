@@ -392,6 +392,8 @@ export const DropVirtualTableSchema = z.preprocess(
       database: "schema",
       db: "schema",
       alias: "schema",
+      if_exists: "ifExists",
+      ignoreMissing: "ifExists",
     }),
   z
     .object({
@@ -414,6 +416,10 @@ export const DropVirtualTableSchema = z.preprocess(
           .optional()
           .default(false)
           .describe("If true, do not error if the virtual table does not exist"),
+      ),
+      ignoreMissing: z.preprocess(
+        coerceBoolean,
+        z.boolean().optional().describe("Alias for ifExists"),
       ),
     })
     .strict(),

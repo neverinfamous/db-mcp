@@ -436,10 +436,15 @@ describe("createVirtualTableInfoTool", () => {
 
     for (const invalidInput of [
       { tableName: '""."my_vt"' },
+      { tableName: '"" .my_vt' },
       { tableName: '"main".""' },
+      { tableName: 'main. ""' },
       { tableName: '"   "' },
       { tableName: "main." },
       { tableName: "my_vt", schema: '"   "' },
+      { tableName: "my_vt", schema: "main." },
+      { tableName: "my_vt", schema: ".main" },
+      { tableName: "my_vt", schema: "." },
     ]) {
       const errRes = (await tool.handler(invalidInput, ctx)) as {
         success: boolean;
@@ -584,11 +589,23 @@ describe("createDropVirtualTableTool", () => {
     expect(sameSchemaDrop.success).toBe(true);
     expect(sameSchemaDrop.message).toBe("Dropped virtual table 'main.vtbl'");
 
+    const ignoreMissingDrop = (await tool.handler(
+      { tableName: "missing_vtbl", ignoreMissing: true },
+      ctx,
+    )) as { success: boolean; message?: string };
+    expect(ignoreMissingDrop.success).toBe(true);
+    expect(ignoreMissingDrop.message).toContain("did not exist");
+
     for (const invalidInput of [
       { tableName: '""."vtbl"', ifExists: true },
+      { tableName: '"" .vtbl', ifExists: true },
       { tableName: '"main".""', ifExists: true },
+      { tableName: 'main. ""', ifExists: true },
       { tableName: '"   "', ifExists: true },
       { tableName: "vtbl", schema: '"   "', ifExists: true },
+      { tableName: "vtbl", schema: "main.", ifExists: true },
+      { tableName: "vtbl", schema: ".main", ifExists: true },
+      { tableName: "vtbl", schema: ".", ifExists: true },
     ]) {
       const errRes = (await tool.handler(invalidInput, ctx)) as {
         success: boolean;

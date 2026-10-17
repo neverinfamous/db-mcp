@@ -41,11 +41,18 @@ export async function lookupVirtualTable(
     );
   }
 
-  const parsed = parseTableReference(rawName);
+  const parsedRaw = parseTableReference(rawName);
+  const parsed =
+    parsedRaw.schema !== undefined
+      ? {
+          schema: unquoteIdentifier(parsedRaw.schema.trim()),
+          table: unquoteIdentifier(parsedRaw.table.trim()),
+        }
+      : parsedRaw;
   if (parsed.schema !== undefined) {
     if (
-      /^(""|''|``|\[\])\./.test(rawName) ||
-      (parsed.schema !== "" && parsed.schema.trim() === "")
+      /^(""|''|``|\[\])\s*\./.test(rawName) ||
+      (parsedRaw.schema !== "" && parsed.schema.trim() === "")
     ) {
       throw new InvalidIdentifierError(
         input.tableName,
@@ -76,7 +83,22 @@ export async function lookupVirtualTable(
 
   let explicitSchema: string | undefined;
   if (input.schema !== undefined) {
-    explicitSchema = unquoteIdentifier(input.schema).trim();
+    const trimmedSchema = input.schema.trim();
+    const isQuotedSchema =
+      (trimmedSchema.startsWith('"') && trimmedSchema.endsWith('"')) ||
+      (trimmedSchema.startsWith("'") && trimmedSchema.endsWith("'")) ||
+      (trimmedSchema.startsWith("`") && trimmedSchema.endsWith("`")) ||
+      (trimmedSchema.startsWith("[") && trimmedSchema.endsWith("]"));
+    if (
+      !isQuotedSchema &&
+      (trimmedSchema.startsWith(".") || trimmedSchema.endsWith("."))
+    ) {
+      throw new InvalidIdentifierError(
+        input.schema,
+        "Schema name cannot start or end with an unquoted dot",
+      );
+    }
+    explicitSchema = unquoteIdentifier(trimmedSchema).trim();
     if (explicitSchema === "") {
       throw new InvalidIdentifierError(
         input.schema,
@@ -119,6 +141,9 @@ export async function lookupVirtualTable(
     if (name !== "temp" && name !== "main") {
       defaultSchemas.push(name);
     }
+  }
+  if (defaultSchemas.length === 0) {
+    defaultSchemas.push("main");
   }
 
   let sqlResult: { rows?: Record<string, unknown>[] } = { rows: [] };
