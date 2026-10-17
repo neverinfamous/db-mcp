@@ -1424,6 +1424,36 @@ function normalizeParams(
     }
   }
   if (
+    ((methodName === "analyze" &&
+      groupName !== "geo" &&
+      scopedKey !== "geo.analyze") ||
+      scopedKey === "admin.analyze") &&
+    args.length >= 2 &&
+    typeof args[0] === "string" &&
+    typeof args[1] === "string"
+  ) {
+    const cleanArg0 = args[0]
+      .trim()
+      .replace(/^["'`[]|["'`\]]$/g, "")
+      .trim();
+    const cleanArg1 = args[1]
+      .trim()
+      .replace(/^["'`[]|["'`\]]$/g, "")
+      .trim();
+    const arg0IsKnownSchema = ["main", "temp"].includes(
+      cleanArg0.toLowerCase(),
+    );
+    const arg1IsKnownSchema = ["main", "temp"].includes(
+      cleanArg1.toLowerCase(),
+    );
+    if (
+      (arg0IsKnownSchema && !arg1IsKnownSchema) ||
+      (!arg1IsKnownSchema && !cleanArg0.includes(".") && cleanArg1.includes("."))
+    ) {
+      effectiveParamMapping = ["schema", "table"];
+    }
+  }
+  if (
     (methodName === "pragmaTableInfo" ||
       methodName === "tableInfo" ||
       scopedKey === "admin.pragmaTableInfo" ||

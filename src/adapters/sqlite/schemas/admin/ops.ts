@@ -35,6 +35,8 @@ export const AnalyzeSchema = z.preprocess(
       indexName: "table",
       name: "table",
       database: "schema",
+      db: "schema",
+      alias: "schema",
     }),
   z
     .object({
@@ -52,6 +54,8 @@ export const AnalyzeSchema = z.preprocess(
           "Specific schema to analyze within (e.g., 'main', 'temp', or an attached database name).",
         ),
       database: analyzeSchemaField.optional().describe("Alias for schema"),
+      db: analyzeSchemaField.optional().describe("Alias for schema"),
+      alias: analyzeSchemaField.optional().describe("Alias for schema"),
     })
     .strict(),
 );
@@ -63,6 +67,8 @@ export const OptimizeSchema = z.preprocess(
       target: "table",
       name: "table",
       database: "schema",
+      db: "schema",
+      alias: "schema",
     }),
   z
     .object({
@@ -78,6 +84,8 @@ export const OptimizeSchema = z.preprocess(
           "Specific schema to optimize within (e.g., 'main', 'temp', or an attached database name).",
         ),
       database: analyzeSchemaField.optional().describe("Alias for schema"),
+      db: analyzeSchemaField.optional().describe("Alias for schema"),
+      alias: analyzeSchemaField.optional().describe("Alias for schema"),
       reindex: z
         .preprocess(coerceBoolean, z.boolean().optional().default(false))
         .describe("Whether to reindex the database or table"),

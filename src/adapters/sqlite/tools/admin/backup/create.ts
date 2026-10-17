@@ -128,7 +128,7 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       try {
-        const dbListResult = await adapter.executeReadQuery("PRAGMA database_list");
+        const dbListResult = await adapter.executeQuery("PRAGMA database_list");
         for (const row of dbListResult.rows ?? []) {
           const attachedFile = rowString(row, "file");
           if (attachedFile) {
@@ -176,7 +176,12 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
         const stats = await fs.stat(resolvedPath);
         if (stats.isDirectory()) {
           return {
-            ...formatHandlerError(new ValidationError("Target path is a directory. Backup requires a file path.")),
+            ...formatHandlerError(
+              new ValidationError(
+                "Target path is a directory. Backup requires a file path.",
+                "IS_DIRECTORY",
+              ),
+            ),
             path: input.targetPath,
           };
         }
@@ -213,7 +218,7 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
           
           let journalMode = "delete";
           try {
-            const modeResult = await adapter.executeReadQuery("PRAGMA journal_mode");
+            const modeResult = await adapter.executeQuery("PRAGMA journal_mode");
             journalMode = rowString(modeResult.rows?.[0], "journal_mode", "delete").toLowerCase();
           } catch {
             // ignore

@@ -133,12 +133,33 @@ describe("Admin Tools - Backup Create & Vacuum Into", () => {
       }
     });
 
-    it("should accept outputPath, filePath, filepath, and path parameter aliases", async () => {
+    it("should accept outputPath, filePath, filepath, path, and backupPath parameter aliases", async () => {
       const res = (await tools.get("sqlite_backup")?.({
         filePath: backupTarget,
       })) as { success: boolean; path?: string };
       expect(res.success).toBe(true);
       expect(res.path).toBe(backupTarget);
+
+      if (fs.existsSync(backupTarget)) fs.unlinkSync(backupTarget);
+      const aliasRes = (await tools.get("sqlite_backup")?.({
+        backupPath: backupTarget,
+      })) as { success: boolean; path?: string };
+      expect(aliasRes.success).toBe(true);
+      expect(aliasRes.path).toBe(backupTarget);
+    });
+
+    it("should reject directory target path with IS_DIRECTORY", async () => {
+      const dirTarget = path.resolve(process.cwd(), "tmp", "dir_target.db");
+      fs.mkdirSync(dirTarget, { recursive: true });
+      try {
+        const res = (await tools.get("sqlite_backup")?.({
+          targetPath: dirTarget,
+        })) as { success: boolean; code?: string };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("IS_DIRECTORY");
+      } finally {
+        fs.rmSync(dirTarget, { recursive: true, force: true });
+      }
     });
 
     it("should reject non-database file extensions (.sql, .csv)", async () => {
@@ -206,6 +227,54 @@ describe("Admin Tools - Backup Create & Vacuum Into", () => {
       })) as { success: boolean; message?: string };
       expect(schemaOnlyRes.success).toBe(true);
       expect(schemaOnlyRes.message).toBe("Table 'main' analyzed");
+    });
+
+    it("should analyze unquoted tables in main starting with main. or temp. and support db/alias schema aliases", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "main.dot_an" (id INTEGER PRIMARY KEY, val TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "temp.in_main_an" (id INTEGER PRIMARY KEY, val TEXT)',
+      );
+
+      const mainDotRes = (await tools.get("sqlite_analyze")?.({
+        table: "main.dot_an",
+      })) as { success: boolean; message?: string };
+      expect(mainDotRes.success).toBe(true);
+      expect(mainDotRes.message).toBe("Table 'main.dot_an' analyzed");
+
+      const tempInMainRes = (await tools.get("sqlite_analyze")?.({
+        table: "temp.in_main_an",
+      })) as { success: boolean; message?: string };
+      expect(tempInMainRes.success).toBe(true);
+      expect(tempInMainRes.message).toBe("Table 'temp.in_main_an' analyzed");
+
+      const dbAliasRes = (await tools.get("sqlite_analyze")?.({
+        table: "test_data",
+        db: "main",
+      })) as { success: boolean; message?: string };
+      expect(dbAliasRes.success).toBe(true);
+      expect(dbAliasRes.message).toBe("Table 'main.test_data' analyzed");
+    });
+
+    it("should reject invalid identifiers and nonexistent schemas in sqlite_analyze", async () => {
+      const emptySchemaRes = (await tools.get("sqlite_analyze")?.({
+        table: '""."test_data"',
+      })) as { success: boolean; code?: string };
+      expect(emptySchemaRes.success).toBe(false);
+      expect(emptySchemaRes.code).toBe("INVALID_IDENTIFIER");
+
+      const trailingDotSchemaRes = (await tools.get("sqlite_analyze")?.({
+        schema: "main.",
+      })) as { success: boolean; code?: string };
+      expect(trailingDotSchemaRes.success).toBe(false);
+      expect(trailingDotSchemaRes.code).toBe("INVALID_IDENTIFIER");
+
+      const badSchemaOnlyRes = (await tools.get("sqlite_analyze")?.({
+        schema: "nonexistent_db",
+      })) as { success: boolean; code?: string };
+      expect(badSchemaOnlyRes.success).toBe(false);
+      expect(badSchemaOnlyRes.code).toBe("DATABASE_NOT_FOUND");
     });
 
     it("should include target table in details.resourceName when schema does not exist", async () => {

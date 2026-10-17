@@ -12,6 +12,7 @@ const backupPathField = z
 export const BackupSchema = z.preprocess(
   (val) =>
     resolveAliases(val, {
+      backupPath: "targetPath",
       outputPath: "targetPath",
       filePath: "targetPath",
       filepath: "targetPath",
@@ -20,6 +21,7 @@ export const BackupSchema = z.preprocess(
   z
     .object({
       targetPath: backupPathField.describe("Path for backup file"),
+      backupPath: backupPathField.optional().describe("Alias for targetPath"),
       outputPath: backupPathField.optional().describe("Alias for targetPath"),
       filePath: backupPathField.optional().describe("Alias for targetPath"),
       filepath: backupPathField.optional().describe("Alias for targetPath"),
