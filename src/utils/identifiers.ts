@@ -456,17 +456,29 @@ export function unquoteIdentifier(name: string): string {
   const first = name[0];
   const last = name[name.length - 1];
 
+  if (first === "[" && last === "]") {
+    const inner = name.slice(1, -1);
+    return inner.includes("]") ? name : inner;
+  }
+
   if (
     (first === '"' && last === '"') ||
     (first === "'" && last === "'") ||
-    (first === '`' && last === '`') ||
-    (first === '[' && last === ']')
+    (first === '`' && last === '`')
   ) {
     const inner = name.slice(1, -1);
+    for (let i = 0; i < inner.length; i++) {
+      if (inner[i] === first) {
+        if (inner[i + 1] === first) {
+          i++;
+        } else {
+          return name;
+        }
+      }
+    }
     if (first === '"') return inner.replace(/""/g, '"');
     if (first === "'") return inner.replace(/''/g, "'");
     if (first === '`') return inner.replace(/``/g, '`');
-    if (first === '[') return inner; // SQLite typically doesn't escape brackets inside brackets
   }
   return name;
 }

@@ -157,8 +157,9 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
         quoteIdentifier(input.table);
 
         parsed = parseTableReference(input.table);
-        if (parsed.schema === "") {
+        if (parsed.schema?.trim() === "") {
           if (
+            parsed.schema === "" &&
             input.table.trim().startsWith(".") &&
             rawUnquotedTable.slice(1).trim() !== ""
           ) {
@@ -715,6 +716,11 @@ export function extractGeneratedExpression(
 ): string | undefined {
   if (!ddl || !colName) return undefined;
 
+  const cleanDdl = ddl.replace(
+    /('(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[(?:]]|[^\]])*\])|--[^\r\n]*|\/\*[\s\S]*?\*\//g,
+    (_match, quoted: string | undefined) => quoted ?? " ",
+  );
+
   const doubleQuoted = colName.replace(/"/g, '""').replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const backticked = colName.replace(/`/g, '``').replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const bracketed = colName.replace(/]/g, ']]').replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -725,7 +731,7 @@ export function extractGeneratedExpression(
     "i",
   );
 
-  const match = colPattern.exec(ddl);
+  const match = colPattern.exec(cleanDdl);
   if (!match) return undefined;
 
   const startIndex = match.index + match[0].length;
@@ -736,9 +742,9 @@ export function extractGeneratedExpression(
   let inBracket = false;
   let i = startIndex;
 
-  while (i < ddl.length && depth > 0) {
-    const char = ddl[i];
-    const nextChar = i + 1 < ddl.length ? (ddl[i + 1] ?? "") : "";
+  while (i < cleanDdl.length && depth > 0) {
+    const char = cleanDdl[i];
+    const nextChar = i + 1 < cleanDdl.length ? (cleanDdl[i + 1] ?? "") : "";
 
     if (inSingleQuote) {
       if (char === "'") {
@@ -758,11 +764,19 @@ export function extractGeneratedExpression(
       }
     } else if (inBacktick) {
       if (char === "`") {
-        inBacktick = false;
+        if (nextChar === "`") {
+          i++;
+        } else {
+          inBacktick = false;
+        }
       }
     } else if (inBracket) {
       if (char === "]") {
-        inBracket = false;
+        if (nextChar === "]") {
+          i++;
+        } else {
+          inBracket = false;
+        }
       }
     } else {
       if (char === "'") inSingleQuote = true;
@@ -773,7 +787,7 @@ export function extractGeneratedExpression(
       else if (char === ")") {
         depth--;
         if (depth === 0) {
-          return ddl.substring(startIndex, i).trim();
+          return cleanDdl.substring(startIndex, i).trim();
         }
       }
     }
@@ -821,8 +835,9 @@ export function createDescribeTableTool(
         quoteIdentifier(input.table);
 
         const parsedValidation = parseTableReference(input.table);
-        if (parsedValidation.schema === "") {
+        if (parsedValidation.schema?.trim() === "") {
           if (
+            parsedValidation.schema !== "" ||
             !input.table.trim().startsWith(".") ||
             rawUnquotedTable.slice(1).trim() === ""
           ) {
@@ -897,6 +912,31 @@ export function createDescribeTableTool(
                 );
                 if ((tempCheck.rows?.length ?? 0) > 0) {
                   parsed = { table: unquotedTable };
+                  resolvedLiteral = true;
+                }
+              } catch {
+                // ignore
+              }
+            }
+            if (
+              !resolvedLiteral &&
+              parsed.schema &&
+              parsed.schema.toLowerCase() !== "temp"
+            ) {
+              try {
+                const dbList = await adapter.executeReadQuery(
+                  "PRAGMA database_list",
+                );
+                if (dbList.rows && dbList.rows.length > 0) {
+                  const knownSchemas = new Set(
+                    dbList.rows
+                      .map((r) => rowString(r, "name").toLowerCase())
+                      .filter(Boolean),
+                  );
+                  const targetSchema = parsed.schema.toLowerCase();
+                  if (!knownSchemas.has(targetSchema)) {
+                    parsed = { table: unquotedTable };
+                  }
                 }
               } catch {
                 // ignore

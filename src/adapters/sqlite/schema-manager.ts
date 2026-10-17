@@ -13,7 +13,7 @@ import type {
   ColumnInfo,
 } from "../../types/index.js";
 import { DbMcpError, ErrorCategory, suggestTableName } from "../../utils/errors/index.js";
-import { quoteIdentifier, quoteSingleIdentifier, parseTableReference, unquoteIdentifier } from "../../utils/index.js";
+import { quoteSingleIdentifier, parseTableReference, unquoteIdentifier } from "../../utils/index.js";
 import { metrics } from "../../observability/metrics.js";
 import { rowNumber, rowString, rowStringOrNull } from "../../utils/row-accessors.js";
 
@@ -199,8 +199,18 @@ export class SchemaManager {
       // Hide FTS tables and their shadow tables
       if (ftsTables.has(name) || isShadowTable) continue;
 
-      const strict = /\bSTRICT\b/i.test(sql);
-      const withoutRowid = /\bWITHOUT\s+ROWID\b/i.test(sql);
+      const unquotedNoComments =
+        type === "table" && !isVirtual
+          ? sql.replace(
+              /('(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|--[^\r\n]*|\/\*[\s\S]*?\*\/)/g,
+              " ",
+            )
+          : "";
+      const lastParenIdx = unquotedNoComments.lastIndexOf(")");
+      const tableOptionsSuffix =
+        lastParenIdx !== -1 ? unquotedNoComments.slice(lastParenIdx + 1) : "";
+      const strict = /\bSTRICT\b/i.test(tableOptionsSuffix);
+      const withoutRowid = /\bWITHOUT\s+ROWID\b/i.test(tableOptionsSuffix);
 
       tableMap.set(name, { name, type, strict, withoutRowid, columns: [] });
 
@@ -450,11 +460,22 @@ export class SchemaManager {
     }
 
     if (!result.rows || result.rows.length === 0) {
-      let checkQuery = "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')";
+      let tablesResult;
       if (parsed.schema) {
-        checkQuery = `SELECT name FROM ${quoteSingleIdentifier(parsed.schema)}.sqlite_master WHERE type IN ('table', 'view')`;
+        try {
+          tablesResult = await this.executor.executeReadQuery(
+            `SELECT name FROM ${quoteSingleIdentifier(parsed.schema)}.sqlite_master WHERE type IN ('table', 'view')`,
+          );
+        } catch {
+          tablesResult = await this.executor.executeReadQuery(
+            "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')",
+          );
+        }
+      } else {
+        tablesResult = await this.executor.executeReadQuery(
+          "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')",
+        );
       }
-      const tablesResult = await this.executor.executeReadQuery(checkQuery);
       const allTables = (tablesResult.rows ?? []).map((r) => rowString(r, "name"));
       
       const parsedTableName = parsed.table;
@@ -495,7 +516,7 @@ export class SchemaManager {
     try {
       let listQuery = `PRAGMA table_list(${safeTable})`;
       if (parsed.schema) {
-        listQuery = `PRAGMA ${quoteIdentifier(parsed.schema)}.table_list(${safeTable})`;
+        listQuery = `PRAGMA ${quoteSingleIdentifier(parsed.schema)}.table_list(${safeTable})`;
       }
       const listResult = await this.executor.executeReadQuery(listQuery);
       if (listResult.rows && listResult.rows.length > 0) {
@@ -519,15 +540,22 @@ export class SchemaManager {
         let masterQuery = "SELECT sql FROM sqlite_master WHERE type IN ('table', 'view') AND name = ?";
         let masterArgs = [parsed.table];
         if (parsed.schema) {
-           masterQuery = `SELECT sql FROM ${quoteIdentifier(parsed.schema)}.sqlite_master WHERE type IN ('table', 'view') AND name = ?`;
+           masterQuery = `SELECT sql FROM ${quoteSingleIdentifier(parsed.schema)}.sqlite_master WHERE type IN ('table', 'view') AND name = ?`;
            masterArgs = [parsed.table];
         }
         const ddlResult = await this.executor.executeReadQuery(masterQuery, masterArgs);
         const ddl = rowString(ddlResult.rows?.[0], "sql");
-        if (/\bSTRICT\b/i.test(ddl)) {
+        const unquotedNoComments = ddl.replace(
+          /('(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|--[^\r\n]*|\/\*[\s\S]*?\*\/)/g,
+          " ",
+        );
+        const lastParenIdx = unquotedNoComments.lastIndexOf(")");
+        const tableOptionsSuffix =
+          lastParenIdx !== -1 ? unquotedNoComments.slice(lastParenIdx + 1) : "";
+        if (/\bSTRICT\b/i.test(tableOptionsSuffix)) {
           strict = true;
         }
-        if (/\bWITHOUT\s+ROWID\b/i.test(ddl)) {
+        if (/\bWITHOUT\s+ROWID\b/i.test(tableOptionsSuffix)) {
           withoutRowid = true;
         }
       } catch {

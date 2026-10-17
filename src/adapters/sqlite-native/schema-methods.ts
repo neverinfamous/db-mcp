@@ -47,8 +47,18 @@ export async function listTables(
     if (name.endsWith("_fts") || name.includes("_fts_")) continue;
     
     const isVirtual = sql.toUpperCase().includes("VIRTUAL TABLE");
-    const strict = /\bSTRICT\b/i.test(sql);
-    const withoutRowid = /\bWITHOUT\s+ROWID\b/i.test(sql);
+    const unquotedNoComments =
+      type === "table" && !isVirtual
+        ? sql.replace(
+            /('(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|--[^\r\n]*|\/\*[\s\S]*?\*\/)/g,
+            " ",
+          )
+        : "";
+    const lastParenIdx = unquotedNoComments.lastIndexOf(")");
+    const tableOptionsSuffix =
+      lastParenIdx !== -1 ? unquotedNoComments.slice(lastParenIdx + 1) : "";
+    const strict = /\bSTRICT\b/i.test(tableOptionsSuffix);
+    const withoutRowid = /\bWITHOUT\s+ROWID\b/i.test(tableOptionsSuffix);
     
     tableMap.set(name, { name, type, strict, withoutRowid, columns: [] });
     if (isVirtual) {

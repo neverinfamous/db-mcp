@@ -44,11 +44,21 @@ export async function fallBackListTables(
     const columnName = rowStringOrNull(row, "columnName");
 
     if (!tableMap.has(name)) {
+      const unquotedNoComments =
+        type === "table" && !sqlDef.toUpperCase().includes("VIRTUAL TABLE")
+          ? sqlDef.replace(
+              /('(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|--[^\r\n]*|\/\*[\s\S]*?\*\/)/g,
+              " ",
+            )
+          : "";
+      const lastParenIdx = unquotedNoComments.lastIndexOf(")");
+      const tableOptionsSuffix =
+        lastParenIdx !== -1 ? unquotedNoComments.slice(lastParenIdx + 1) : "";
       tableMap.set(name, {
         name,
         type,
-        strict: /\bSTRICT\b/i.test(sqlDef),
-        withoutRowid: /\bWITHOUT\s+ROWID\b/i.test(sqlDef),
+        strict: /\bSTRICT\b/i.test(tableOptionsSuffix),
+        withoutRowid: /\bWITHOUT\s+ROWID\b/i.test(tableOptionsSuffix),
         columns: [],
       });
     }

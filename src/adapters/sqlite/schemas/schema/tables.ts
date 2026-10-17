@@ -171,7 +171,13 @@ export const DescribeTableSchema = z.preprocess(
 );
 
 export const DropTableSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table", name: "table" }),
+  (val) =>
+    resolveAliases(val, {
+      tableName: "table",
+      name: "table",
+      if_exists: "ifExists",
+      ignoreMissing: "ifExists",
+    }),
   z.object({
     table: z.string().min(1, "Table name cannot be empty").describe("Name of the table to drop"),
     tableName: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),

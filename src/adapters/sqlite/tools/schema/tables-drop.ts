@@ -26,7 +26,12 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
       let input;
       try {
         input = DropTableSchema.parse(
-          resolveAliases(params, { tableName: "table", name: "table" }),
+          resolveAliases(params, {
+            tableName: "table",
+            name: "table",
+            if_exists: "ifExists",
+            ignoreMissing: "ifExists",
+          }),
         );
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -44,8 +49,9 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
         quoteIdentifier(input.table);
 
         parsed = parseTableReference(input.table);
-        if (parsed.schema === "") {
+        if (parsed.schema?.trim() === "") {
           if (
+            parsed.schema === "" &&
             input.table.trim().startsWith(".") &&
             rawUnquotedTable.slice(1).trim() !== ""
           ) {
