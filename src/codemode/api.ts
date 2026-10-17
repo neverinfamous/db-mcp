@@ -5613,6 +5613,25 @@ function normalizeParams(
   ) {
     if (args.length >= 2 && args.length <= 3 && Array.isArray(args[1])) {
       effectiveParamMapping = ["table", "items"];
+    } else if (
+      args.length >= 3 &&
+      args.length <= 4 &&
+      typeof args[1] === "string" &&
+      Array.isArray(args[2])
+    ) {
+      const colLower = args[1]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .toLowerCase();
+      effectiveParamMapping =
+        colLower === "id" ||
+        colLower === "rowid" ||
+        colLower === "_rowid_" ||
+        colLower === "oid" ||
+        colLower.endsWith(".id") ||
+        colLower.endsWith("_id")
+          ? ["table", "idColumn", "items"]
+          : ["table", "vectorColumn", "items"];
     }
   }
 
@@ -5624,22 +5643,130 @@ function normalizeParams(
     methodName === "vectorSearch" ||
     scopedKey === "vector.vectorSearch"
   ) {
-    if (
-      args.length >= 2 &&
-      (Array.isArray(args[1]) || ArrayBuffer.isView(args[1]))
-    ) {
-      effectiveParamMapping = [
-        "table",
-        "queryVector",
-        "metric",
-        "limit",
-        "conditions",
-        "whereClause",
-        "minSimilarity",
-        "maxDistance",
-        "returnColumns",
-        "includeVector",
-      ];
+    const isVectorArg = (v: unknown): boolean =>
+      Array.isArray(v) ||
+      ArrayBuffer.isView(v) ||
+      v instanceof ArrayBuffer ||
+      Object.prototype.toString.call(v) === "[object ArrayBuffer]" ||
+      (typeof v === "string" &&
+        (/^\[[\s\d.,eE+-]*\]$/.test(v.trim()) ||
+          (v.includes(",") && /^[\s\d.,eE+-]+$/.test(v))));
+    const isNumericArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      (typeof v === "string" && /^[+-]?\d+$/.test(v.trim()));
+
+    if (args.length >= 2 && isVectorArg(args[1])) {
+      if (args.length >= 3 && isNumericArg(args[2])) {
+        effectiveParamMapping =
+          typeof args[3] === "string"
+            ? [
+                "table",
+                "queryVector",
+                "limit",
+                "metric",
+                "conditions",
+                "whereClause",
+                "minSimilarity",
+                "maxDistance",
+                "returnColumns",
+                "includeVector",
+              ]
+            : [
+                "table",
+                "queryVector",
+                "limit",
+                "conditions",
+                "whereClause",
+                "minSimilarity",
+                "maxDistance",
+                "returnColumns",
+                "includeVector",
+              ];
+      } else if (args.length >= 3 && typeof args[2] === "string") {
+        effectiveParamMapping = [
+          "table",
+          "queryVector",
+          "metric",
+          "limit",
+          "conditions",
+          "whereClause",
+          "minSimilarity",
+          "maxDistance",
+          "returnColumns",
+          "includeVector",
+        ];
+      } else {
+        effectiveParamMapping = [
+          "table",
+          "queryVector",
+          "conditions",
+          "whereClause",
+          "minSimilarity",
+          "maxDistance",
+          "returnColumns",
+          "includeVector",
+        ];
+      }
+    } else if (args.length >= 3 && typeof args[1] === "string") {
+      if (
+        args.length >= 4 &&
+        typeof args[3] === "string" &&
+        !isNumericArg(args[3])
+      ) {
+        effectiveParamMapping = [
+          "table",
+          "vectorColumn",
+          "queryVector",
+          "metric",
+          "limit",
+          "conditions",
+          "whereClause",
+          "minSimilarity",
+          "maxDistance",
+          "returnColumns",
+          "includeVector",
+        ];
+      } else if (args.length >= 4 && isNumericArg(args[3])) {
+        effectiveParamMapping =
+          typeof args[4] === "string"
+            ? [
+                "table",
+                "vectorColumn",
+                "queryVector",
+                "limit",
+                "metric",
+                "conditions",
+                "whereClause",
+                "minSimilarity",
+                "maxDistance",
+                "returnColumns",
+                "includeVector",
+              ]
+            : [
+                "table",
+                "vectorColumn",
+                "queryVector",
+                "limit",
+                "conditions",
+                "whereClause",
+                "minSimilarity",
+                "maxDistance",
+                "returnColumns",
+                "includeVector",
+              ];
+      } else {
+        effectiveParamMapping = [
+          "table",
+          "vectorColumn",
+          "queryVector",
+          "conditions",
+          "whereClause",
+          "minSimilarity",
+          "maxDistance",
+          "returnColumns",
+          "includeVector",
+        ];
+      }
     }
   }
 
@@ -6912,11 +7039,14 @@ function normalizeParams(
                     "embeddingWeight",
                     "embeddingColumn",
                     "vecColumn",
+                    "vectorCol",
                     "metric",
                     "distanceMetric",
                     "similarityMetric",
                     "embedding",
                     "vec",
+                    "vector",
+                    "includeVector",
                   ]);
           if (
             argKeys.length > 0 &&

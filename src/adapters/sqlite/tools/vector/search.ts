@@ -123,11 +123,26 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
         // Determine if vector column should be included in final results
         // Exclude by default to prevent massive payload bloat, unless explicitly requested
 
+        const effectiveReturnColumns =
+          input.returnColumns &&
+          input.returnColumns.length > 0 &&
+          !input.returnColumns.some((c) => {
+            const trimmed = unquoteIdentifier(c).trim();
+            return trimmed === "*" || trimmed.endsWith(".*");
+          })
+            ? input.returnColumns
+            : undefined;
+
         let selectCols = "*";
-        if (input.returnColumns && input.returnColumns.length > 0) {
-          const quotedCols = input.returnColumns.map((c) =>
-            quoteTableColumn(c, resolvedTable.table),
-          );
+        if (effectiveReturnColumns) {
+          const quotedCols = effectiveReturnColumns.map((c) => {
+            const quoted = quoteTableColumn(c, resolvedTable.table);
+            const bare = unquoteIdentifier(quoted);
+            if (/^(rowid|_rowid_|oid)$/i.test(bare)) {
+              return `${quoted} AS ${quoted}`;
+            }
+            return quoted;
+          });
           selectCols = quotedCols.join(", ");
         }
 
@@ -243,10 +258,10 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
         const results = limited.map((row) => {
           const rowData = row;
 
-          if (input.returnColumns && input.returnColumns.length > 0) {
+          if (effectiveReturnColumns) {
             // Build filtered result with only requested columns
             const filtered: Record<string, unknown> = {};
-            for (const col of input.returnColumns) {
+            for (const col of effectiveReturnColumns) {
               const expectedCol = unquoteIdentifier(
                 quoteTableColumn(col, resolvedTable.table),
               );

@@ -654,6 +654,135 @@ describe("Vector Tools", () => {
       })) as { success: boolean; code?: string };
       expect(nanMeta.success).toBe(false);
       expect(nanMeta.code).toBe("VALIDATION_ERROR");
+
+      const rowidMetaStore = (await tools.get("sqlite_vector_store")?.({
+        table: "batch_guard_vecs",
+        id: 1,
+        vector: [1, 0, 0],
+        metadata: { rowid: 999 },
+      })) as { success: boolean; code?: string };
+      expect(rowidMetaStore.success).toBe(false);
+      expect(rowidMetaStore.code).toBe("INVALID_METADATA");
+
+      const rowidMetaBatch = (await tools.get("sqlite_vector_batch_store")?.({
+        table: "batch_guard_vecs",
+        items: [{ id: 1, vector: [1, 0, 0], metadata: { _rowid_: 999 } }],
+      })) as { success: boolean; code?: string };
+      expect(rowidMetaBatch.success).toBe(false);
+      expect(rowidMetaBatch.code).toBe("INVALID_METADATA");
+    });
+
+    it("should preserve write order for duplicate IDs across metadata groups, support 3-part column identifiers, printable-ASCII Float32 buffers, and returnColumns/rowid/wildcard/aliases in search", async () => {
+      await tools.get("sqlite_vector_create_table")?.({
+        tableName: "order_vec_tbl",
+        dimensions: 3,
+        additionalColumns: [
+          { name: "label", type: "TEXT" },
+          { name: "score", type: "REAL" },
+        ],
+      });
+
+      const f32Ascii = new Float32Array([0.65, 0.65, 0.65]);
+      const u8Ascii = new Uint8Array(f32Ascii.buffer);
+
+      // Item 0 (group ["label"]) -> Item 1 (group ["score"]) -> Item 2 (group ["label"])
+      const batchRes = (await tools.get("sqlite_vector_batch_store")?.({
+        table: "main.order_vec_tbl",
+        idColumn: "main.order_vec_tbl.id",
+        vectorColumn: "main.order_vec_tbl.vector",
+        items: [
+          {
+            id: 1,
+            vector: [1, 0, 0],
+            metadata: { "main.order_vec_tbl.label": "first" },
+          },
+          {
+            id: 1,
+            vector: [0, 1, 0],
+            metadata: { "main.order_vec_tbl.score": 10 },
+          },
+          {
+            id: 1,
+            vector: [0, 0, 1],
+            metadata: { label: "third" },
+          },
+          {
+            id: 2,
+            vector: u8Ascii,
+            metadata: { label: "ascii_float32", score: 20 },
+          },
+        ],
+      })) as { success: boolean; stored: number };
+      expect(batchRes.success).toBe(true);
+      expect(batchRes.stored).toBe(4);
+
+      const getId1 = (await tools.get("sqlite_vector_get")?.({
+        table: "order_vec_tbl",
+        id: 1,
+      })) as {
+        success: boolean;
+        vector: number[];
+        metadata: Record<string, unknown>;
+      };
+      expect(getId1.success).toBe(true);
+      expect(getId1.vector).toEqual([0, 0, 1]);
+      expect(getId1.metadata["label"]).toBe("third");
+      expect(getId1.metadata["score"]).toBe(10);
+
+      // Search with binary Uint8Array whose Float32 bytes are printable ASCII, 3-part columns, rowid/_rowid_/oid in returnColumns, and filter alias
+      const searchRowid = (await tools.get("sqlite_vector_search")?.({
+        table: "main.order_vec_tbl",
+        vectorColumn: "main.order_vec_tbl.vector",
+        queryVector: u8Ascii,
+        returnColumns: [
+          "rowid",
+          "_rowid_",
+          "oid",
+          "main.order_vec_tbl.id",
+          "main.order_vec_tbl.label",
+        ],
+        filter: { "main.order_vec_tbl.id": 2 },
+      })) as {
+        success: boolean;
+        count: number;
+        rows: Record<string, unknown>[];
+      };
+      expect(searchRowid.success).toBe(true);
+      expect(searchRowid.count).toBe(1);
+      expect(searchRowid.rows[0]?.["rowid"]).toBe(2);
+      expect(searchRowid.rows[0]?.["_rowid_"]).toBe(2);
+      expect(searchRowid.rows[0]?.["oid"]).toBe(2);
+      expect(searchRowid.rows[0]?.["id"]).toBe(2);
+      expect(searchRowid.rows[0]?.["label"]).toBe("ascii_float32");
+
+      // Search with comma-separated returnColumns string and wildcard ["*"]
+      const searchCsvCols = (await tools.get("sqlite_vector_search")?.({
+        table: "order_vec_tbl",
+        queryVector: [0, 0, 1],
+        returnColumns: "id, label",
+        limit: 1,
+      })) as {
+        success: boolean;
+        rows: Record<string, unknown>[];
+      };
+      expect(searchCsvCols.success).toBe(true);
+      expect(searchCsvCols.rows[0]?.["id"]).toBe(1);
+      expect(searchCsvCols.rows[0]?.["label"]).toBe("third");
+      expect(searchCsvCols.rows[0]?.["score"]).toBeUndefined();
+
+      const searchStarCols = (await tools.get("sqlite_vector_search")?.({
+        table: "order_vec_tbl",
+        queryVector: [0, 0, 1],
+        returnColumns: ["*"],
+        limit: 1,
+      })) as {
+        success: boolean;
+        rows: Record<string, unknown>[];
+      };
+      expect(searchStarCols.success).toBe(true);
+      expect(searchStarCols.rows[0]?.["id"]).toBe(1);
+      expect(searchStarCols.rows[0]?.["label"]).toBe("third");
+      expect(searchStarCols.rows[0]?.["score"]).toBe(10);
     });
   });
 

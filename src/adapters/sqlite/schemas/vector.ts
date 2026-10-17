@@ -101,9 +101,14 @@ const coerceNumberArray = (val: unknown): unknown => {
         return val;
       } catch {
         // If JSON parsing fails, check if it's clearly a text string before falling back to binary.
-        // Pure printable ASCII text without nulls or control chars is unlikely to be valid Float32 binary data.
         const isPrintableAscii = /^[\x20-\x7E]*$/.test(str);
-        if (isPrintableAscii && !str.includes("\uFFFD")) {
+        if (
+          isPrintableAscii &&
+          !str.includes("\uFFFD") &&
+          (bytes.byteLength % 4 !== 0 ||
+            /^[{[]/.test(str.trimStart()) ||
+            /^[a-zA-Z0-9_\s,.;:!'"+-]*$/.test(str))
+        ) {
           return val; // It's just a string, let Zod fail it.
         }
       }
@@ -114,7 +119,20 @@ const coerceNumberArray = (val: unknown): unknown => {
           bytes.byteOffset + bytes.byteLength,
         );
         const floatArray = new Float32Array(buffer);
-        if (floatArray.length > 0) return Array.from(floatArray);
+        if (floatArray.length > 0) {
+          if (
+            /^[\x20-\x7E]*$/.test(str) &&
+            !str.includes("\uFFFD") &&
+            !floatArray.every(
+              (n) =>
+                Number.isFinite(n) &&
+                (n === 0 || (Math.abs(n) >= 1e-6 && Math.abs(n) <= 1e6)),
+            )
+          ) {
+            return val;
+          }
+          return Array.from(floatArray);
+        }
       } catch {
         // ignore
       }
@@ -136,6 +154,30 @@ const coerceArray = (val: unknown): unknown => {
     if (val.trim() !== "") return [val];
   } else if (typeof val === "number" && !isNaN(val)) {
     return [val];
+  }
+  return val;
+};
+
+const coerceReturnColumns = (val: unknown): unknown => {
+  if (Array.isArray(val)) return val;
+  if (typeof val === "string") {
+    if (val.trim() === "") return undefined;
+    try {
+      const parsed = JSON.parse(val) as unknown;
+      if (Array.isArray(parsed)) return parsed;
+    } catch {
+      /* ignore */
+    }
+    if (val.includes(",") && !val.includes('"') && !val.includes("[")) {
+      const parts = val
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+      return parts.length > 0 ? parts : undefined;
+    }
+    return [val];
+  } else if (typeof val === "number" && !isNaN(val)) {
+    return [String(val)];
   }
   return val;
 };
@@ -342,6 +384,9 @@ export const VectorSearchSchema = z.preprocess(
       embedding: "queryVector",
       selectColumns: "returnColumns",
       columns: "returnColumns",
+      condition: "conditions",
+      filter: "conditions",
+      where: "whereClause",
     }),
   z.object({
     table: z.string().describe("Table name"),
@@ -384,7 +429,7 @@ export const VectorSearchSchema = z.preprocess(
       z.number().optional().describe("Maximum distance threshold"),
     ),
     returnColumns: z.preprocess(
-      coerceArray,
+      coerceReturnColumns,
       z
         .array(z.string())
         .optional()

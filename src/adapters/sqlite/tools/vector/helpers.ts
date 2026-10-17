@@ -228,7 +228,13 @@ export function parseVector(value: unknown): number[] {
     } catch {
       if (str) {
         const isPrintableAscii = /^[\x20-\x7E]*$/.test(str);
-        if (isPrintableAscii && !str.includes("\uFFFD")) {
+        if (
+          isPrintableAscii &&
+          !str.includes("\uFFFD") &&
+          (bytes.byteLength % 4 !== 0 ||
+            /^[{[]/.test(str.trimStart()) ||
+            /^[a-zA-Z0-9_\s,.;:!'"+-]*$/.test(str))
+        ) {
           throw new DbMcpError(
             "Invalid vector format",
             "VECTOR_INVALID",
@@ -243,9 +249,28 @@ export function parseVector(value: unknown): number[] {
         );
         const floatArray = new Float32Array(buffer);
         if (floatArray.length > 0) {
+          if (
+            str &&
+            /^[\x20-\x7E]*$/.test(str) &&
+            !str.includes("\uFFFD") &&
+            !floatArray.every(
+              (n) =>
+                Number.isFinite(n) &&
+                (n === 0 || (Math.abs(n) >= 1e-6 && Math.abs(n) <= 1e6)),
+            )
+          ) {
+            throw new DbMcpError(
+              "Invalid vector format",
+              "VECTOR_INVALID",
+              ErrorCategory.VALIDATION,
+            );
+          }
           result = Array.from(floatArray);
         }
-      } catch {
+      } catch (innerErr: unknown) {
+        if (innerErr instanceof DbMcpError) {
+          throw innerErr;
+        }
         // Ignore
       }
     }

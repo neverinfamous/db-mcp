@@ -78,11 +78,32 @@ export function quoteTableColumn(
       unquoteIdentifier(rawUnquoted.slice(prefix.length)),
     );
   }
-  return colParsed.schema !== undefined &&
-    colParsed.schema !== "" &&
-    colParsed.schema.toLowerCase() === resolvedTableName.toLowerCase()
-    ? quoteSingleIdentifier(colParsed.table)
-    : quoteSingleIdentifier(rawUnquoted);
+  if (colParsed.schema !== undefined && colParsed.schema !== "") {
+    if (colParsed.schema.toLowerCase() === resolvedTableName.toLowerCase()) {
+      return quoteSingleIdentifier(colParsed.table);
+    }
+    const innerUnquoted = unquoteIdentifier(colParsed.table);
+    if (
+      innerUnquoted.toLowerCase().startsWith(prefix) &&
+      innerUnquoted.length > prefix.length
+    ) {
+      return quoteSingleIdentifier(
+        unquoteIdentifier(innerUnquoted.slice(prefix.length)),
+      );
+    }
+    const innerParsed = parseTableReference(colParsed.table);
+    if (
+      innerParsed.schema !== undefined &&
+      innerParsed.schema !== "" &&
+      innerParsed.schema.toLowerCase() === resolvedTableName.toLowerCase()
+    ) {
+      if (innerParsed.table === "") {
+        quoteSingleIdentifier("");
+      }
+      return quoteSingleIdentifier(innerParsed.table);
+    }
+  }
+  return quoteSingleIdentifier(rawUnquoted);
 }
 
 /**

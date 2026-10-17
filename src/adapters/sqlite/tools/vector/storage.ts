@@ -586,6 +586,9 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
             "id",
             "vector",
             "dimensions",
+            "rowid",
+            "_rowid_",
+            "oid",
             rawIdCol.toLowerCase(),
             rawVectorCol.toLowerCase(),
           ]);
@@ -752,6 +755,9 @@ export function createVectorBatchStoreTool(
           "id",
           "vector",
           "dimensions",
+          "rowid",
+          "_rowid_",
+          "oid",
           rawIdCol.toLowerCase(),
           rawVectorCol.toLowerCase(),
         ]);
@@ -766,8 +772,10 @@ export function createVectorBatchStoreTool(
           }[];
         }
 
-        // Group items by their normalized metadata columns to perform exact updates
-        const groups = new Map<string, NormalizedBatchGroup>();
+        // Group items by their normalized metadata columns while preserving write order for repeated IDs
+        const groups: NormalizedBatchGroup[] = [];
+        const groupIndexByKey = new Map<string, number>();
+        const lastGroupIndexById = new Map<string, number>();
         for (const item of input.items) {
           if (typeof item.id === "number" && !Number.isFinite(item.id)) {
             throw new ValidationError(
@@ -833,20 +841,30 @@ export function createVectorBatchStoreTool(
 
           parsedMeta.sort((a, b) => a.lowerKey.localeCompare(b.lowerKey));
           const groupKey = JSON.stringify(parsedMeta.map((m) => m.lowerKey));
-          let group = groups.get(groupKey);
-          if (!group) {
-            group = {
+          const idKey = String(item.id);
+          const minGroupIdx = lastGroupIndexById.get(idKey) ?? 0;
+          const existingIdx = groupIndexByKey.get(groupKey);
+          let targetIdx: number;
+          if (existingIdx !== undefined && existingIdx >= minGroupIdx) {
+            targetIdx = existingIdx;
+          } else {
+            targetIdx = groups.length;
+            groups.push({
               quotedCols: parsedMeta.map((m) => m.quotedKey),
               rows: [],
-            };
-            groups.set(groupKey, group);
+            });
+            groupIndexByKey.set(groupKey, targetIdx);
           }
-          group.rows.push({
-            id: item.id,
-            vectorJson: JSON.stringify(item.vector),
-            dims: item.vector.length,
-            metaVals: parsedMeta.map((m) => m.bindVal),
-          });
+          lastGroupIndexById.set(idKey, targetIdx);
+          const group = groups[targetIdx];
+          if (group) {
+            group.rows.push({
+              id: item.id,
+              vectorJson: JSON.stringify(item.vector),
+              dims: item.vector.length,
+              metaVals: parsedMeta.map((m) => m.bindVal),
+            });
+          }
         }
 
         const isTxnSupported = adapter.getCapabilities().transactions;
@@ -861,7 +879,7 @@ export function createVectorBatchStoreTool(
         }
 
         try {
-          for (const group of groups.values()) {
+          for (const group of groups) {
             const { quotedCols, rows } = group;
             let metadataCols = "";
             let metadataUpdates = "";
