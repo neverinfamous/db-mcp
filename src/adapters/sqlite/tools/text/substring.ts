@@ -57,16 +57,16 @@ export function createTextSubstringTool(
         );
         const column = quoteSingleIdentifier(colName);
 
-        const valExpr = `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) ELSE ${column} END`;
+        const valExpr = `CASE WHEN typeof(${column}) = 'blob' THEN CASE WHEN COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) ELSE CAST(${column} AS TEXT) END ELSE ${column} END`;
         let substrExpr = "";
         if (input.length !== undefined) {
           let safeLength = input.length;
           if (safeLength > 10000) safeLength = 10000;
           if (safeLength < -10000) safeLength = -10000;
-          substrExpr = `substr(${valExpr}, ?, ?) AS substring`;
+          substrExpr = `substr(${valExpr}, ?, ?) AS __mcp_substring__`;
           queryParams.push(input.start, safeLength);
         } else {
-          substrExpr = `substr(substr(${valExpr}, ?), 1, 10000) AS substring`;
+          substrExpr = `substr(substr(${valExpr}, ?), 1, 10000) AS __mcp_substring__`;
           queryParams.push(input.start);
         }
 
@@ -104,7 +104,10 @@ export function createTextSubstringTool(
           const row = rows[i];
           if (row) {
             const rowid = extractRowId(row, i);
-            let substring = row["substring"];
+            let substring =
+              row["__mcp_substring__"] !== undefined
+                ? row["__mcp_substring__"]
+                : row["substring"];
             if (substring instanceof Uint8Array) {
               const slice = substring.length > 300000 ? substring.subarray(0, 300000) : substring;
               substring = new TextDecoder().decode(slice);

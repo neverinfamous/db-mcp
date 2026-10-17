@@ -1,5 +1,9 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { sanitizeFtsQuery } from "../../../../../src/adapters/sqlite/tools/text/helpers.js";
+import {
+  createTestAdapter,
+  type TestAdapter,
+} from "../../../../utils/test-adapter.js";
 
 describe("Text Helpers", () => {
   describe("sanitizeFtsQuery", () => {
@@ -94,4 +98,189 @@ describe("Text Helpers", () => {
       expect(sanitizeFtsQuery('""')).toBe("");
     });
   });
+
+  describe("buildRegexSelectSql, text_case, and text_substring edge cases", () => {
+    let adapter: TestAdapter;
+    let tools: Map<string, (params: unknown) => Promise<unknown>>;
+
+    beforeEach(async () => {
+      adapter = createTestAdapter();
+      await adapter.connect({
+        type: "sqlite",
+        connectionString: ":memory:",
+      });
+      tools = new Map();
+      const context = { scopes: ["read", "write", "admin"] };
+      for (const tool of adapter.getToolDefinitions()) {
+        tools.set(tool.name, (params) => tool.handler(params, context as never));
+      }
+    });
+
+    afterEach(async () => {
+      await adapter.disconnect();
+    });
+
+    it("should handle composite PK with first column rowid INTEGER on both rowid and WITHOUT ROWID tables, and when all 3 rowid aliases are shadowed", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE wr_comp (rowid INTEGER, k2 TEXT, val TEXT, PRIMARY KEY (rowid, k2)) WITHOUT ROWID",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO wr_comp VALUES (10, 'a', 'Hello'), (10, 'b', 'World')",
+      );
+
+      const wrCase = (await tools.get("sqlite_text_case")?.({
+        table: "wr_comp",
+        column: "val",
+        mode: "upper",
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; transformed: string }[];
+      };
+      expect(wrCase.success).toBe(true);
+      expect(wrCase.results).toEqual([
+        { rowid: '[10,"a"]', transformed: "HELLO" },
+        { rowid: '[10,"b"]', transformed: "WORLD" },
+      ]);
+
+      await adapter.executeWriteQuery(
+        "CREATE TABLE reg_comp (rowid INTEGER, k2 TEXT, val TEXT, PRIMARY KEY (rowid, k2))",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO reg_comp VALUES (10, 'a', 'Hello'), (10, 'b', 'World')",
+      );
+
+      const regSub = (await tools.get("sqlite_text_substring")?.({
+        table: "reg_comp",
+        column: "val",
+        start: 1,
+        length: 2,
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; substring: string }[];
+      };
+      expect(regSub.success).toBe(true);
+      expect(regSub.results).toEqual([
+        { rowid: 1, substring: "He" },
+        { rowid: 2, substring: "Wo" },
+      ]);
+
+      await adapter.executeWriteQuery(
+        "CREATE TABLE shadow3 (rowid TEXT, _rowid_ TEXT, oid TEXT, k1 INT, k2 TEXT, val TEXT, PRIMARY KEY (k1, k2))",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO shadow3 VALUES ('r', 'r2', 'o', 7, 'k', 'TeSt')",
+      );
+
+      const shadowCase = (await tools.get("sqlite_text_case")?.({
+        table: "shadow3",
+        column: "val",
+        mode: "lower",
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; transformed: string }[];
+      };
+      expect(shadowCase.success).toBe(true);
+      expect(shadowCase.results).toEqual([
+        { rowid: '[7,"k"]', transformed: "test" },
+      ]);
+    });
+
+    it("should handle empty BLOB (X'') and multibyte UTF-8 BLOB values in text_case and text_substring, and columns named transformed/substring", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE blob_edge (id INTEGER PRIMARY KEY, raw BLOB, "transformed" TEXT, "substring" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO blob_edge VALUES (1, X'', 'MiXeD', 'SubVal'), (2, CAST('Café 🚀' AS BLOB), 'UpPeR', 'MoreSub')",
+      );
+
+      const emptyBlobCase = (await tools.get("sqlite_text_case")?.({
+        table: "blob_edge",
+        column: "raw",
+        mode: "upper",
+        conditions: { id: 1 },
+      })) as {
+        success: boolean;
+        results: { transformed: string | null }[];
+      };
+      expect(emptyBlobCase.success).toBe(true);
+      expect(emptyBlobCase.results[0]).toEqual({
+        rowid: 1,
+        transformed: "",
+      });
+
+      const emptyBlobSub = (await tools.get("sqlite_text_substring")?.({
+        table: "blob_edge",
+        column: "raw",
+        start: 1,
+        length: 5,
+        conditions: { id: 1 },
+      })) as {
+        success: boolean;
+        results: { substring: string | null }[];
+      };
+      expect(emptyBlobSub.success).toBe(true);
+      expect(emptyBlobSub.results[0]).toEqual({
+        rowid: 1,
+        substring: "",
+      });
+
+      const utf8BlobSub1 = (await tools.get("sqlite_text_substring")?.({
+        table: "blob_edge",
+        column: "raw",
+        start: 1,
+        length: 4,
+        conditions: { id: 2 },
+      })) as {
+        success: boolean;
+        results: { substring: string | null }[];
+      };
+      expect(utf8BlobSub1.success).toBe(true);
+      expect(utf8BlobSub1.results[0]?.substring).toBe("Café");
+
+      const utf8BlobSub2 = (await tools.get("sqlite_text_substring")?.({
+        table: "blob_edge",
+        column: "raw",
+        start: 6,
+        length: 1,
+        conditions: { id: 2 },
+      })) as {
+        success: boolean;
+        results: { substring: string | null }[];
+      };
+      expect(utf8BlobSub2.success).toBe(true);
+      expect(utf8BlobSub2.results[0]?.substring).toBe("🚀");
+
+      const colTransformed = (await tools.get("sqlite_text_case")?.({
+        table: "blob_edge",
+        column: "transformed",
+        mode: "lower",
+        conditions: { id: 1 },
+      })) as {
+        success: boolean;
+        results: { transformed: string | null }[];
+      };
+      expect(colTransformed.success).toBe(true);
+      expect(colTransformed.results[0]).toEqual({
+        rowid: 1,
+        transformed: "mixed",
+      });
+
+      const colSubstring = (await tools.get("sqlite_text_substring")?.({
+        table: "blob_edge",
+        column: "substring",
+        start: 1,
+        length: 3,
+        conditions: { id: 1 },
+      })) as {
+        success: boolean;
+        results: { substring: string | null }[];
+      };
+      expect(colSubstring.success).toBe(true);
+      expect(colSubstring.results[0]).toEqual({
+        rowid: 1,
+        substring: "Sub",
+      });
+    });
+  });
 });
+

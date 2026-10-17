@@ -1976,12 +1976,24 @@ function normalizeParams(
       scopedKey === "text.lowercase" ||
       methodName === "toLowerCase" ||
       scopedKey === "text.toLowerCase";
-    const isWhereString = (v: unknown): boolean =>
-      typeof v === "string" &&
-      !/[;]|--|\/\*/.test(v) &&
-      (/[a-zA-Z0-9_"'\s]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i.test(
-        v,
-      ));
+    const isWhereString = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const trimmed = v.trim();
+      if (
+        (trimmed.startsWith("[") &&
+          trimmed.endsWith("]") &&
+          trimmed.includes("{")) ||
+        (trimmed.startsWith("{") && trimmed.endsWith("}"))
+      ) {
+        return true;
+      }
+      return (
+        !/[;]|--|\/\*/.test(v) &&
+        /[a-zA-Z0-9_"'\s]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i.test(
+          v,
+        )
+      );
+    };
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
       (typeof v === "string" &&
@@ -2045,12 +2057,24 @@ function normalizeParams(
     methodName === "textSubstr" ||
     scopedKey === "text.textSubstr"
   ) {
-    const isWhereString = (v: unknown): boolean =>
-      typeof v === "string" &&
-      !/[;]|--|\/\*/.test(v) &&
-      (/[a-zA-Z0-9_"'\s]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i.test(
-        v,
-      ));
+    const isWhereString = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const trimmed = v.trim();
+      if (
+        (trimmed.startsWith("[") &&
+          trimmed.endsWith("]") &&
+          trimmed.includes("{")) ||
+        (trimmed.startsWith("{") && trimmed.endsWith("}"))
+      ) {
+        return true;
+      }
+      return (
+        !/[;]|--|\/\*/.test(v) &&
+        /[a-zA-Z0-9_"'\s]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i.test(
+          v,
+        )
+      );
+    };
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
       (typeof v === "string" &&
@@ -6100,7 +6124,62 @@ function normalizeParams(
                             ? []
                             : ["characters", "chars", "char", "trimChars"]),
                         ])
-                      : methodName === "storageInfo" ||
+                      : methodName === "case" ||
+                          scopedKey === "text.case" ||
+                          methodName === "textCase" ||
+                          scopedKey === "text.textCase" ||
+                          methodName === "upper" ||
+                          scopedKey === "text.upper" ||
+                          methodName === "uppercase" ||
+                          scopedKey === "text.uppercase" ||
+                          methodName === "toUpperCase" ||
+                          scopedKey === "text.toUpperCase" ||
+                          methodName === "lower" ||
+                          scopedKey === "text.lower" ||
+                          methodName === "lowercase" ||
+                          scopedKey === "text.lowercase" ||
+                          methodName === "toLowerCase" ||
+                          scopedKey === "text.toLowerCase"
+                        ? new Set([
+                            "conditions",
+                            "condition",
+                            "filter",
+                            "where",
+                            "whereClause",
+                            "limit",
+                            "offset",
+                            ...((methodName === "case" ||
+                              scopedKey === "text.case" ||
+                              methodName === "textCase" ||
+                              scopedKey === "text.textCase") &&
+                            result["mode"] === undefined
+                              ? ["mode", "caseMode", "direction"]
+                              : []),
+                          ])
+                        : methodName === "substring" ||
+                            scopedKey === "text.substring" ||
+                            methodName === "textSubstring" ||
+                            scopedKey === "text.textSubstring" ||
+                            methodName === "substr" ||
+                            scopedKey === "text.substr" ||
+                            methodName === "textSubstr" ||
+                            scopedKey === "text.textSubstr"
+                          ? new Set([
+                              "conditions",
+                              "condition",
+                              "filter",
+                              "where",
+                              "whereClause",
+                              "limit",
+                              "offset",
+                              ...(result["start"] === undefined
+                                ? ["start", "from", "index", "position", "pos"]
+                                : []),
+                              ...(result["length"] === undefined
+                                ? ["length", "len", "count"]
+                                : []),
+                            ])
+                          : methodName === "storageInfo" ||
                         scopedKey === "json.storageInfo" ||
                         (groupName === "json" && methodName === "storage") ||
                         scopedKey === "json.storage" ||

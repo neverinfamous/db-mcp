@@ -509,21 +509,43 @@ export async function buildRegexSelectSql(
     tableRows = [];
   }
 
+  const pkCols = tableRows
+    .filter((r) => "pk" in r && Number(r["pk"]) > 0)
+    .sort((a, b) => Number(a["pk"]) - Number(b["pk"]));
+  const isSingleIntPk =
+    pkCols.length === 1 &&
+    typeof pkCols[0]?.["type"] === "string" &&
+    pkCols[0]["type"].trim().toUpperCase() === "INTEGER";
+
   const userNonPkCols = new Set<string>();
   for (const r of tableRows) {
     if (typeof r["name"] === "string") {
-      const isIntPk =
-        Number(r["pk"]) === 1 &&
-        typeof r["type"] === "string" &&
-        r["type"].trim().toUpperCase() === "INTEGER";
+      const isIntPk = isSingleIntPk && Number(r["pk"]) === 1;
       if (!isIntPk) {
         userNonPkCols.add(r["name"].toLowerCase());
       }
     }
   }
 
-  const rowidAlias =
-    ROWID_ALIASES.find((alias) => !userNonPkCols.has(alias)) ?? "rowid";
+  const formatPkExpr = (): string => {
+    const formatPkCol = (c: Record<string, unknown> | undefined): string => {
+      const pkCol = quoteSingleIdentifier(
+        typeof c?.["name"] === "string" ? c["name"] : "",
+      );
+      return `CASE WHEN typeof(${pkCol}) = 'blob' THEN quote(${pkCol}) ELSE ${pkCol} END`;
+    };
+    return pkCols.length === 1
+      ? formatPkCol(pkCols[0])
+      : `json_array(${pkCols.map((c) => formatPkCol(c)).join(", ")})`;
+  };
+
+  const unshadowedAlias = ROWID_ALIASES.find(
+    (alias) => !userNonPkCols.has(alias),
+  );
+  if (unshadowedAlias === undefined && pkCols.length > 0) {
+    return `SELECT ${formatPkExpr()} as __mcp_rowid__, ${selectCols} FROM ${tableSql}`;
+  }
+  const rowidAlias = unshadowedAlias ?? "rowid";
 
   try {
     await adapter.executeReadQuery(
@@ -548,21 +570,8 @@ export async function buildRegexSelectSql(
       throw err;
     }
 
-    const pkCols = tableRows
-      .filter((r) => "pk" in r && Number(r["pk"]) > 0)
-      .sort((a, b) => Number(a["pk"]) - Number(b["pk"]));
     if (pkCols.length > 0) {
-      const formatPkCol = (c: Record<string, unknown> | undefined): string => {
-        const pkCol = quoteSingleIdentifier(
-          typeof c?.["name"] === "string" ? c["name"] : "",
-        );
-        return `CASE WHEN typeof(${pkCol}) = 'blob' THEN quote(${pkCol}) ELSE ${pkCol} END`;
-      };
-      const pkExpr =
-        pkCols.length === 1
-          ? formatPkCol(pkCols[0])
-          : `json_array(${pkCols.map((c) => formatPkCol(c)).join(", ")})`;
-      return `SELECT ${pkExpr} as __mcp_rowid__, ${selectCols} FROM ${tableSql}`;
+      return `SELECT ${formatPkExpr()} as __mcp_rowid__, ${selectCols} FROM ${tableSql}`;
     }
     return `SELECT ${selectCols} FROM ${tableSql}`;
   }

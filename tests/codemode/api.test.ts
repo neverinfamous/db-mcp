@@ -2127,6 +2127,82 @@ describe("codemode api", () => {
         },
         expect.any(Object),
       );
+
+      await textApi["case"]?.("users", "name", "upper", {
+        type: "vip",
+        mode: "fast",
+        size: "large",
+      });
+      expect(caseTool.handler).toHaveBeenCalledWith(
+        {
+          table: "users",
+          column: "name",
+          mode: "upper",
+          conditions: [
+            { column: "type", operator: "=", value: "vip" },
+            { column: "mode", operator: "=", value: "fast" },
+            { column: "size", operator: "=", value: "large" },
+          ],
+        },
+        expect.any(Object),
+      );
+
+      await textApi["upper"]?.("users", "name", { mode: "fast", type: "vip" });
+      expect(caseTool.handler).toHaveBeenCalledWith(
+        {
+          table: "users",
+          column: "name",
+          mode: "upper",
+          conditions: [
+            { column: "mode", operator: "=", value: "fast" },
+            { column: "type", operator: "=", value: "vip" },
+          ],
+        },
+        expect.any(Object),
+      );
+
+      await textApi["case"]?.("users", "name", "upper", '{"id":1}');
+      expect(caseTool.handler).toHaveBeenCalledWith(
+        {
+          table: "users",
+          column: "name",
+          mode: "upper",
+          conditions: '{"id":1}',
+        },
+        expect.any(Object),
+      );
+
+      await textApi["substring"]?.("users", "email", 1, 5, {
+        type: "vip",
+        mode: "fast",
+        size: "large",
+      });
+      expect(substringTool.handler).toHaveBeenCalledWith(
+        {
+          table: "users",
+          column: "email",
+          start: 1,
+          length: 5,
+          conditions: [
+            { column: "type", operator: "=", value: "vip" },
+            { column: "mode", operator: "=", value: "fast" },
+            { column: "size", operator: "=", value: "large" },
+          ],
+        },
+        expect.any(Object),
+      );
+
+      await textApi["substr"]?.("users", "email", 1, 5, '{"id":1}');
+      expect(substringTool.handler).toHaveBeenCalledWith(
+        {
+          table: "users",
+          column: "email",
+          start: 1,
+          length: 5,
+          conditions: '{"id":1}',
+        },
+        expect.any(Object),
+      );
     });
 
     it("should disambiguate positional arguments for vector.count and vector.stats", async () => {

@@ -356,9 +356,9 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
         );
         const column = quoteSingleIdentifier(colName);
 
-        const valExpr = `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) ELSE ${column} END`;
+        const valExpr = `CASE WHEN typeof(${column}) = 'blob' THEN CASE WHEN COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) ELSE CAST(${column} AS TEXT) END ELSE ${column} END`;
         const sqlFunc = normalizedMode === "upper" ? "upper" : "lower";
-        const caseExpr = `${sqlFunc}(substr(${valExpr}, 1, 10000)) AS transformed`;
+        const caseExpr = `${sqlFunc}(substr(${valExpr}, 1, 10000)) AS __mcp_transformed__`;
         let sql = await buildRegexSelectSql(
           adapter,
           table,
@@ -393,7 +393,10 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
           const row = rows[i];
           if (row) {
             const rowid = extractRowId(row, i);
-            let transformed = row["transformed"];
+            let transformed =
+              row["__mcp_transformed__"] !== undefined
+                ? row["__mcp_transformed__"]
+                : row["transformed"];
             if (transformed !== null && transformed !== undefined) {
               if (transformed instanceof Uint8Array) {
                 const slice = transformed.length > 300000 ? transformed.subarray(0, 300000) : transformed;
