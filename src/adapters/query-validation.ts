@@ -130,7 +130,10 @@ export function extractMainStatementAfterWith(sql: string): string | null {
       return false;
     }
     const start = i;
-    while (i < trimmed.length && /[A-Za-z0-9_$]/.test(trimmed[i] ?? "")) {
+    while (
+      i < trimmed.length &&
+      /[A-Za-z0-9_$\u0080-\uFFFF]/.test(trimmed[i] ?? "")
+    ) {
       i++;
     }
     return i > start;

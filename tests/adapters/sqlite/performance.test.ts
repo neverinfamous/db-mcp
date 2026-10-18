@@ -249,5 +249,70 @@ describe("Performance Tools", () => {
       expect(ddlRes.success).toBe(false);
       expect(ddlRes.code).toBe("VALIDATION_ERROR");
     });
+
+    it("should handle WITHOUT ROWID primary key lookups, aliased CTEs, Unicode CTEs, N CONSTANT ROWS, and tricky table names", async () => {
+      // 1. WITHOUT ROWID primary key lookup -> cost 1
+      await adapter.executeWriteQuery(
+        "CREATE TABLE wr_items (id INTEGER PRIMARY KEY, code TEXT) WITHOUT ROWID",
+      );
+      const wrRes = (await tools.get("sqlite_query_cost")?.({
+        query: "SELECT * FROM wr_items WHERE id = ?",
+        values: [1],
+      })) as { success: boolean; cost: number };
+      expect(wrRes.success).toBe(true);
+      expect(wrRes.cost).toBe(1);
+
+      // 2. Aliased materialized CTE -> same cost as unaliased CTE
+      const cteUnaliased = (await tools.get("sqlite_query_cost")?.({
+        query: "WITH cte AS MATERIALIZED (SELECT * FROM items) SELECT * FROM cte",
+      })) as { success: boolean; cost: number };
+      const cteAliased = (await tools.get("sqlite_query_cost")?.({
+        query:
+          "WITH cte AS MATERIALIZED (SELECT * FROM items) SELECT * FROM cte AS c",
+      })) as { success: boolean; cost: number };
+      expect(cteUnaliased.success).toBe(true);
+      expect(cteAliased.success).toBe(true);
+      expect(cteAliased.cost).toBe(cteUnaliased.cost);
+
+      // 3. Unicode CTE identifier
+      const unicodeCte = (await tools.get("sqlite_query_cost")?.({
+        query:
+          "WITH données AS MATERIALIZED (SELECT * FROM items) SELECT * FROM données",
+      })) as { success: boolean; cost: number };
+      expect(unicodeCte.success).toBe(true);
+      expect(unicodeCte.cost).toBe(cteUnaliased.cost);
+
+      // 4. CTE followed by multi-row VALUES (SCAN N CONSTANT ROWS)
+      const cteValues = (await tools.get("sqlite_query_cost")?.({
+        query: "WITH cte AS (SELECT 1) VALUES (10), (20), (30), (40)",
+      })) as { success: boolean; cost: number };
+      expect(cteValues.success).toBe(true);
+      expect(cteValues.cost).toBe(4);
+
+      // 5. Real tables named "constant row" and "tbl using covering index" -> full scan cost >= 1000
+      await adapter.executeWriteQuery('CREATE TABLE "constant row" (a TEXT)');
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "tbl using covering index" (a TEXT)',
+      );
+      const constTableRes = (await tools.get("sqlite_query_cost")?.({
+        query: 'SELECT * FROM "constant row"',
+      })) as { success: boolean; cost: number };
+      const usingIdxTableRes = (await tools.get("sqlite_query_cost")?.({
+        query: 'SELECT * FROM "tbl using covering index"',
+      })) as { success: boolean; cost: number };
+      expect(constTableRes.success).toBe(true);
+      expect(constTableRes.cost).toBeGreaterThanOrEqual(1000);
+      expect(usingIdxTableRes.success).toBe(true);
+      expect(usingIdxTableRes.cost).toBeGreaterThanOrEqual(1000);
+
+      // 6. Out-of-range 64-bit BigInt parameter -> VALIDATION_ERROR
+      const bigIntErr = (await tools.get("sqlite_explain_query")?.({
+        query: "SELECT * FROM items WHERE id = ?",
+        parameters: [9223372036854775808n],
+      })) as { success: boolean; code: string; category: string };
+      expect(bigIntErr.success).toBe(false);
+      expect(bigIntErr.code).toBe("VALIDATION_ERROR");
+      expect(bigIntErr.category).toBe("validation");
+    });
   });
 });

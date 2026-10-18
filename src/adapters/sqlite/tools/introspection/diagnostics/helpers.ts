@@ -33,13 +33,13 @@ const CLAUSE_STOP_KEYWORDS = new Set([
 ]);
 
 const IDENT_RE =
-  /^(?:"((?:[^"]|"")+)"|`((?:[^`]|``)+)`|\[([^\]]+)\]|([A-Za-z0-9_]+))/;
+  /^(?:"((?:[^"]|"")+)"|`((?:[^`]|``)+)`|\[([^\]]+)\]|([A-Za-z0-9_$\u0080-\uFFFF]+))/;
 
 function stripLeadingComments(sql: string): string {
   let s = sql.trim();
   while (true) {
     const prev = s;
-    s = s.replace(/^\/\*[\s\S]*?\*\/\s*/, "").replace(/^--[^\n]*\n?\s*/, "");
+    s = s.replace(/^\/\*[\s\S]*?\*\/\s*/, "").replace(/^--[^\r\n]*(?:\r?\n|$)\s*/, "");
     if (s === prev) break;
   }
   return s.trim();
@@ -151,7 +151,7 @@ export function collectLocalSyntheticTables(planRows: Record<string, unknown>[])
     if (synthMatch?.[1] !== undefined && synthMatch[1] !== "") {
       localSyntheticTables.add(synthMatch[1].trim().toUpperCase());
     }
-    const valuesMatch = /([0-9]+-ROW\s+VALUES\s+CLAUSE)/i.exec(detail);
+    const valuesMatch = /([0-9]+-ROW\s+VALUES\s+CLAUSE|[0-9]+\s+CONSTANT\s+ROWS?)/i.exec(detail);
     if (valuesMatch?.[1] !== undefined && valuesMatch[1] !== "") {
       localSyntheticTables.add(valuesMatch[1].toUpperCase());
     }
@@ -171,7 +171,9 @@ export function extractExplainTargetAndIndex(detail: string): {
   const trimmed = detail.trim();
   const isVirtualTableScan = /\bVIRTUAL\s+TABLE\s+INDEX\b/i.test(trimmed);
   const match =
-    /^(?:SCAN|SEARCH)\s+(?:TABLE\s+)?(?:ON\s+TABLE\s+)?(.*?)(?:\s+USING\s+|\s+VIRTUAL\s+TABLE\s+INDEX\b|$)/i.exec(trimmed);
+    /^(?:SCAN|SEARCH)\s+(?:TABLE\s+)?(?:ON\s+TABLE\s+)?(.*?)(?:\s+USING\s+(?:(?:INTEGER\s+)?PRIMARY\s+KEY\b|AUTOMATIC\s+(?:PARTIAL\s+)?(?:COVERING\s+)?INDEX\b|(?:PARTIAL\s+)?(?:COVERING\s+)?INDEX\s+\S+)|\s+VIRTUAL\s+TABLE\s+INDEX\b|$)/i.exec(
+      trimmed,
+    );
 
   let rawTable = match?.[1]?.trim();
   if (rawTable !== undefined && rawTable !== "") {

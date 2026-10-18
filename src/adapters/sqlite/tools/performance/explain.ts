@@ -14,7 +14,9 @@ import {
   isExplainableQuery,
   collectLocalSyntheticTables,
   extractExplainTargetAndIndex,
+  resolveTableAliasFromSql,
 } from "../introspection/diagnostics/helpers.js";
+import { mapStrictAliases } from "../introspection/graph/helpers.js";
 
 function cleanAndNormalizeExplainSql(rawSql: string): string {
   const stripped = stripLeadingExplainAndComments(rawSql);
@@ -22,6 +24,20 @@ function cleanAndNormalizeExplainSql(rawSql: string): string {
     return "";
   }
   return stripped;
+}
+
+function normalizeExplainParams(params: unknown): unknown {
+  const mapped = mapStrictAliases(params, {
+    values: "parameters",
+    args: "parameters",
+    queryParams: "parameters",
+    query_params: "parameters",
+  });
+  return resolveAliases(mapped, {
+    sql: "query",
+    statement: "query",
+    params: "parameters",
+  });
 }
 
 export function createExplainQueryTool(adapter: SqliteAdapter): ToolDefinition {
@@ -35,13 +51,7 @@ export function createExplainQueryTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Explain Query"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = ExplainQuerySchema.parse(
-          resolveAliases(params, {
-            sql: "query",
-            statement: "query",
-            params: "parameters",
-          }),
-        );
+        const input = ExplainQuerySchema.parse(normalizeExplainParams(params));
 
         const cleanSql = cleanAndNormalizeExplainSql(input.query);
         if (cleanSql.length === 0) {
@@ -93,13 +103,7 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Query Cost"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = QueryCostSchema.parse(
-          resolveAliases(params, {
-            sql: "query",
-            statement: "query",
-            params: "parameters",
-          }),
-        );
+        const input = QueryCostSchema.parse(normalizeExplainParams(params));
 
         const cleanSql = cleanAndNormalizeExplainSql(input.query);
         if (cleanSql.length === 0) {
@@ -125,6 +129,10 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
         );
         const planRows = result.rows ?? [];
         const localSyntheticTables = collectLocalSyntheticTables(planRows);
+        const hasConstantRowTableInSql =
+          /\b(?:FROM|JOIN|UPDATE|INTO)\s+["'`[]?constant\s+row["'`\]]?/i.test(
+            cleanSql,
+          );
 
         // Heuristic for cost based on operations:
         // Table scans are expensive, index lookups are cheaper.
@@ -135,30 +143,52 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
           const detail = rawDetail.toLowerCase();
 
           if (/^scan\b/.test(detail)) {
-            const valuesMatch = /\b(\d+)-row\s+values\s+clause\b/.exec(detail);
+            const valuesMatch =
+              /\b(\d+)(?:-row\s+values\s+clause|\s+constant\s+rows?)\b/.exec(
+                detail,
+              );
             const { rawTable } = extractExplainTargetAndIndex(rawDetail);
+            const resolvedTable =
+              rawTable !== undefined
+                ? resolveTableAliasFromSql(
+                    rawTable,
+                    cleanSql,
+                    localSyntheticTables,
+                  )
+                : undefined;
             const isSyntheticTarget =
-              rawTable !== undefined &&
-              localSyntheticTables.has(rawTable.toUpperCase());
+              (rawTable !== undefined &&
+                localSyntheticTables.has(rawTable.toUpperCase())) ||
+              (resolvedTable !== undefined &&
+                localSyntheticTables.has(resolvedTable.toUpperCase()));
 
-            if (detail.includes("constant row")) {
-              cost += 1;
-            } else if (valuesMatch?.[1] !== undefined) {
+            if (valuesMatch?.[1] !== undefined) {
               cost += Math.min(50, Math.max(1, Number(valuesMatch[1])));
+            } else if (
+              /^scan\s+constant\s+row$/i.test(detail) &&
+              !hasConstantRowTableInSql
+            ) {
+              cost += 1;
             } else if (detail.includes("virtual table index")) {
               cost += 20; // Virtual table index scans (e.g. FTS) are relatively fast
-            } else if (isSyntheticTarget) {
+            } else if (
+              isSyntheticTarget &&
+              !(
+                rawTable?.toUpperCase() === "CONSTANT ROW" &&
+                hasConstantRowTableInSql
+              )
+            ) {
               cost += 25; // Scanning materialized CTE, co-routine, or subquery
-            } else if (detail.includes("using covering index")) {
+            } else if (/\busing\s+(?:partial\s+)?covering\s+index\s+\S+/.test(detail)) {
               cost += 100;
-            } else if (detail.includes("using index")) {
+            } else if (/\busing\s+(?:partial\s+)?index\s+\S+/.test(detail)) {
               cost += 250;
             } else {
               cost += 1000;
             }
           } else if (/^search\b/.test(detail)) {
             if (
-              detail.includes("using integer primary key") ||
+              /\busing\s+(?:integer\s+)?primary\s+key\b/.test(detail) ||
               detail.includes("rowid search")
             ) {
               cost += 1;
@@ -168,9 +198,9 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
               detail.includes("using automatic index")
             ) {
               cost += 300; // Transient index built on the fly
-            } else if (detail.includes("using covering index")) {
+            } else if (/\busing\s+(?:partial\s+)?covering\s+index\s+\S+/.test(detail)) {
               cost += 5;
-            } else if (detail.includes("using index")) {
+            } else if (/\busing\s+(?:partial\s+)?index\s+\S+/.test(detail)) {
               cost += 10;
             } else {
               cost += 50;

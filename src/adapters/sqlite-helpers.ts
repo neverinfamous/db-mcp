@@ -49,6 +49,9 @@ function decodeSerializedUint8Array(data: unknown): Uint8Array {
   return new Uint8Array(data);
 }
 
+const MIN_SQLITE_INT64 = -9223372036854775808n;
+const MAX_SQLITE_INT64 = 9223372036854775807n;
+
 function normalizeSingleParamValue(p: unknown): unknown {
   if (p === null || p === undefined) return null;
   if (typeof p === "boolean") return p ? 1 : 0;
@@ -57,6 +60,15 @@ function normalizeSingleParamValue(p: unknown): unknown {
       "Invalid numeric value in query parameters: must be a finite number",
       "VALIDATION_ERROR",
     );
+  }
+  if (typeof p === "bigint") {
+    if (p < MIN_SQLITE_INT64 || p > MAX_SQLITE_INT64) {
+      throw new ValidationError(
+        `BigInt value (${p.toString()}) exceeds SQLite 64-bit signed integer range`,
+        "VALIDATION_ERROR",
+      );
+    }
+    return p;
   }
   if (isDate(p)) {
     const time = p.getTime();
