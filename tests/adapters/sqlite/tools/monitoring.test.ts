@@ -194,7 +194,7 @@ describe("Monitoring Tools", () => {
   });
 
   describe("sqlite_pragma_compile_options", () => {
-    it("should support Code Mode object filter, positional filter, SQLITE_ prefix, whitespace trimming, and parameter aliases", async () => {
+    it("should support Code Mode object filter, positional filter, SQLITE_ prefix, wildcards, outer quotes, whitespace trimming, and parameter aliases", async () => {
       const api = createSqliteApi(adapter.getToolDefinitions());
       const bindings = api.createSandboxBindings();
       const mon = bindings["monitoring"] as Record<
@@ -219,11 +219,17 @@ describe("Monitoring Tools", () => {
         () => mon["pragmaCompileOptions"]?.(`  ${sampleSubstring}  `),
         () => mon["pragmaCompileOptions"]?.(`SQLITE_${sampleSubstring}`),
         () => mon["pragmaCompileOptions"]?.(`%${sampleSubstring}%`),
+        () => mon["pragmaCompileOptions"]?.(`*${sampleSubstring}*`),
+        () => mon["pragmaCompileOptions"]?.(`"${sampleSubstring}"`),
+        () => mon["pragmaCompileOptions"]?.(`'${sampleSubstring}'`),
+        () => mon["pragmaCompileOptions"]?.(`[${sampleSubstring}]`),
+        () => mon["pragmaCompileOptions"]?.(`\`${sampleSubstring}\``),
         () => mon["pragmaCompileOptions"]?.({ pattern: sampleSubstring }),
         () => mon["pragmaCompileOptions"]?.({ search: sampleSubstring }),
         () => mon["pragmaCompileOptions"]?.({ query: sampleSubstring }),
         () => mon["pragmaCompileOptions"]?.({ option: sampleSubstring }),
         () => mon["pragmaCompileOptions"]?.({ name: sampleSubstring }),
+        () => mon["pragmaCompileOptions"]?.({ like: sampleSubstring }),
       ]) {
         const res = (await call()) as {
           success: boolean;
@@ -233,17 +239,32 @@ describe("Monitoring Tools", () => {
         expect(res.options).toContain(sampleOption);
       }
 
-      const emptyFilterRes = (await mon["pragmaCompileOptions"]?.({
-        filter: "   ",
-      })) as {
-        success: boolean;
-        options?: string[];
-      };
-      expect(emptyFilterRes.success).toBe(true);
-      expect(emptyFilterRes.options?.length).toBe(allRes.options?.length);
+      for (const wildcardAll of ["   ", "%", "*", "%%%", "***", "SQLITE_", "SQLITE_%", "SQLITE_*"]) {
+        const res = (await mon["pragmaCompileOptions"]?.({
+          filter: wildcardAll,
+        })) as {
+          success: boolean;
+          options?: string[];
+        };
+        expect(res.success).toBe(true);
+        expect(res.options?.length).toBe(allRes.options?.length);
+      }
+
+      if (sampleSubstring.length >= 4) {
+        const prefix = sampleSubstring.slice(0, 2);
+        const suffix = sampleSubstring.slice(-2);
+        const multiSegRes = (await mon["pragmaCompileOptions"]?.(
+          `${prefix}%${suffix}`,
+        )) as {
+          success: boolean;
+          options?: string[];
+        };
+        expect(multiSegRes.success).toBe(true);
+        expect(multiSegRes.options).toContain(sampleOption);
+      }
     });
 
-    it("should return structured validation errors for invalid filter types, lengths, or unknown keys", async () => {
+    it("should return structured validation errors for invalid filter types, lengths, null bytes, or unknown keys", async () => {
       const api = createSqliteApi(adapter.getToolDefinitions());
       const bindings = api.createSandboxBindings();
       const mon = bindings["monitoring"] as Record<
@@ -253,10 +274,12 @@ describe("Monitoring Tools", () => {
 
       for (const invalidCall of [
         () => mon["pragmaCompileOptions"]?.("A".repeat(101)),
+        () => mon["pragmaCompileOptions"]?.("FTS\x00"),
         () => mon["pragmaCompileOptions"]?.(123),
         () => mon["pragmaCompileOptions"]?.(true),
         () => mon["pragmaCompileOptions"]?.(["FTS5"]),
         () => mon["pragmaCompileOptions"]?.({ filter: 123 }),
+        () => mon["pragmaCompileOptions"]?.({ filter: "FTS\x00" }),
         () => mon["pragmaCompileOptions"]?.({ unknownKey: "FTS5" }),
       ]) {
         const res = (await invalidCall()) as {

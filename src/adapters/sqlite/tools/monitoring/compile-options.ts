@@ -2,10 +2,21 @@ import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
+import { unquoteIdentifier } from "../../../../utils/index.js";
 import {
   PragmaCompileOptionsSchema,
   PragmaCompileOptionsOutputSchema,
 } from "../../schemas/monitoring.js";
+
+function matchesWildcardSubstrings(target: string, segments: string[]): boolean {
+  let pos = 0;
+  for (const seg of segments) {
+    const idx = target.indexOf(seg, pos);
+    if (idx === -1) return false;
+    pos = idx + seg.length;
+  }
+  return true;
+}
 
 /**
  * Get the compile-time options used to build SQLite
@@ -48,21 +59,26 @@ export function createPragmaCompileOptionsTool(
         // Apply filter if provided
         const rawFilter = input.filter?.trim();
         if (rawFilter !== undefined && rawFilter !== "") {
-          const filterLower = rawFilter.toLowerCase();
-          const withoutWildcardBounds = filterLower
-            .replace(/^%+/, "")
-            .replace(/%+$/, "");
-          const strippedFilter =
-            withoutWildcardBounds.startsWith("sqlite_") &&
-            withoutWildcardBounds.length > 7
-              ? withoutWildcardBounds.slice(7)
-              : withoutWildcardBounds;
+          const filterCandidates = [rawFilter.toLowerCase()];
+          const unquoted = unquoteIdentifier(rawFilter).trim().toLowerCase();
+          if (unquoted !== "" && !filterCandidates.includes(unquoted)) {
+            filterCandidates.push(unquoted);
+          }
+
+          const segmentMatchers = filterCandidates.map((cand) =>
+            cand.split(/[%*]+/).filter((seg) => seg.length > 0),
+          );
+
           options = options.filter((opt) => {
             if (typeof opt !== "string") return false;
             const optLower = opt.toLowerCase();
-            return (
-              optLower.includes(filterLower) ||
-              (strippedFilter !== "" && optLower.includes(strippedFilter))
+            const prefixedOptLower = optLower.startsWith("sqlite_")
+              ? optLower
+              : `sqlite_${optLower}`;
+            return segmentMatchers.some(
+              (segments) =>
+                matchesWildcardSubstrings(optLower, segments) ||
+                matchesWildcardSubstrings(prefixedOptLower, segments),
             );
           });
         }

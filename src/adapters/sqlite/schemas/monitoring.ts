@@ -52,7 +52,11 @@ export const DatabaseStatsSchema = z.preprocess(
 
 const pragmaCompileOptionsFilterField = z
   .string()
-  .max(100, "Filter pattern exceeds maximum allowed length of 100 characters");
+  .max(100, "Filter pattern exceeds maximum allowed length of 100 characters")
+  .refine(
+    (val) => !val.includes("\x00"),
+    "Filter pattern cannot contain null bytes",
+  );
 
 const pragmaCompileOptionsAliases = {
   pattern: "filter",
@@ -60,6 +64,7 @@ const pragmaCompileOptionsAliases = {
   query: "filter",
   option: "filter",
   name: "filter",
+  like: "filter",
 };
 
 const pragmaCompileOptionsObjectSchema = z
@@ -82,6 +87,9 @@ const pragmaCompileOptionsObjectSchema = z
       .optional()
       .describe("Alias for filter"),
     name: pragmaCompileOptionsFilterField
+      .optional()
+      .describe("Alias for filter"),
+    like: pragmaCompileOptionsFilterField
       .optional()
       .describe("Alias for filter"),
   })
