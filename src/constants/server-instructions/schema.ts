@@ -24,7 +24,9 @@ Tools for managing database schema and structure safely.
 
 1. **Safety First**: Always verify table existence and contents before dropping tables or views.
 2. **Migrations**: For complex multi-step schema changes, prefer using the \`migration\` group tools if tracking is enabled.
-3. **Indexes**: When adding indexes, verify usage using \`performance\` group tools (\`sqlite_index_hit_rate\`).
+3. **Indexes**: When adding indexes, verify usage using \`admin\` group tools (\`sqlite_index_stats\`).
+   - **System Protection**: Indexes prefixed with \`sqlite_\` (\`RESERVED_NAME\`), SpatiaLite system indexes (\`SYSTEM_INDEX_PROTECTED\`), and indexes targeting SQLite or SpatiaLite system tables (\`SYSTEM_TABLE_PROTECTED\`) are protected and cannot be created or dropped.
+   - **Idempotency & Conflicts**: \`sqlite_create_index\` defaults to \`ifNotExists: true\`, returning \`(no changes made)\` when the index already exists on the target table (after validating columns/expressions) or \`INDEX_EXISTS_ON_DIFFERENT_TABLE\` if the index name is already used by another table.
 4. **Views**: Use views to encapsulate complex queries rather than hardcoding them into application code.
    - **System Protection**: System views (prefixed with \`sqlite_\` or SpatiaLite system views/prefixes like \`views_geometry_columns\`, \`v_spatial_...\`) are protected and cannot be created or dropped.
    - **Idempotency**: \`sqlite_create_view\` with \`ifNotExists: true\` returns an idempotent \`(no changes made)\` message when the view already exists.

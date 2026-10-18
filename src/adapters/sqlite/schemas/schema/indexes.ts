@@ -55,8 +55,94 @@ export const DropIndexOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
+const splitTopLevelCommaColumns = (str: string): string[] => {
+  const parts: string[] = [];
+  let current = "";
+  let depth = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let inBacktick = false;
+  let inBracket = false;
+
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (inSingle) {
+      current += ch;
+      if (ch === "'" && str[i + 1] === "'") {
+        current += "'";
+        i++;
+      } else if (ch === "'") {
+        inSingle = false;
+      }
+    } else if (inDouble) {
+      current += ch;
+      if (ch === '"' && str[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else if (ch === '"') {
+        inDouble = false;
+      }
+    } else if (inBacktick) {
+      current += ch;
+      if (ch === "`" && str[i + 1] === "`") {
+        current += "`";
+        i++;
+      } else if (ch === "`") {
+        inBacktick = false;
+      }
+    } else if (inBracket) {
+      current += ch;
+      if (ch === "]") {
+        inBracket = false;
+      }
+    } else if (ch === "'") {
+      inSingle = true;
+      current += ch;
+    } else if (ch === '"') {
+      inDouble = true;
+      current += ch;
+    } else if (ch === "`") {
+      inBacktick = true;
+      current += ch;
+    } else if (ch === "[") {
+      inBracket = true;
+      current += ch;
+    } else if (ch === "(") {
+      depth++;
+      current += ch;
+    } else if (ch === ")") {
+      if (depth > 0) depth--;
+      current += ch;
+    } else if (ch === "," && depth === 0) {
+      parts.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  parts.push(current.trim());
+  return parts;
+};
+
 const coerceColumns = (val: unknown): unknown => {
   if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return parsed;
+        }
+      } catch {
+        // Fall through for SQLite bracket-quoted identifiers like [col]
+      }
+    }
+    if (trimmed.includes(",")) {
+      const split = splitTopLevelCommaColumns(trimmed);
+      if (split.length > 1) {
+        return split;
+      }
+    }
     return [val];
   }
   return val;

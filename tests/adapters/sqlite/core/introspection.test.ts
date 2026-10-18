@@ -551,6 +551,66 @@ describe("Core Tools - Introspection", () => {
       expect(tblCollision.code).toBe("TABLE_ALREADY_EXISTS");
       expect(tblCollision.details?.resourceName).toBe("idx_fmt_tbl");
     });
+
+    it("should handle literal dotted tables/indexes with explicit schema, system table protection, column string coercion, and 3-part column qualifiers", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.idx_tbl" (id INTEGER PRIMARY KEY, status TEXT, val TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'CREATE TABLE spatial_ref_sys (srid INTEGER PRIMARY KEY, auth_name TEXT)',
+      );
+
+      // 1. Literal dotted index and table with explicit schema: "main"
+      const dotIdxRes = (await tools.get("sqlite_create_index")?.({
+        indexName: "dot.idx_1",
+        table: "dot.idx_tbl",
+        columns: "dot.idx_tbl.status, LOWER(val) DESC",
+        schema: "main",
+      })) as { success: boolean; sql?: string };
+      expect(dotIdxRes.success).toBe(true);
+      expect(dotIdxRes.sql).toContain('"dot.idx_1" ON "dot.idx_tbl" ("status", LOWER(val) DESC)');
+
+      // 2. JSON array string columns + 3-part schema.table.column and quoted "table.column"
+      const jsonColRes = (await tools.get("sqlite_create_index")?.({
+        indexName: "idx_json_cols",
+        table: "dot.idx_tbl",
+        columns: '["main.dot.idx_tbl.status", "\\"dot.idx_tbl.val\\""]',
+      })) as { success: boolean; sql?: string };
+      expect(jsonColRes.success).toBe(true);
+      expect(jsonColRes.sql).toContain('("status", "val")');
+
+      // 3. getIndexes on literal dotted table with schema: "main" vs schema: "temp"
+      const getMainDot = (await tools.get("sqlite_get_indexes")?.({
+        table: "dot.idx_tbl",
+        schema: "main",
+      })) as { success: boolean; count?: number };
+      expect(getMainDot.success).toBe(true);
+      expect(getMainDot.count).toBe(2);
+
+      const getTempDot = (await tools.get("sqlite_get_indexes")?.({
+        table: "dot.idx_tbl",
+        schema: "temp",
+      })) as { success: boolean; code?: string };
+      expect(getTempDot.success).toBe(false);
+      expect(getTempDot.code).toBe("TABLE_NOT_FOUND");
+
+      // 4. System table protection on sqlite_master and spatial_ref_sys
+      const sysMasterRes = (await tools.get("sqlite_create_index")?.({
+        indexName: "idx_sys_master",
+        table: "sqlite_master",
+        columns: ["name"],
+      })) as { success: boolean; code?: string };
+      expect(sysMasterRes.success).toBe(false);
+      expect(sysMasterRes.code).toBe("SYSTEM_TABLE_PROTECTED");
+
+      const sysSpatiaRes = (await tools.get("sqlite_create_index")?.({
+        indexName: "idx_sys_spatia",
+        table: "spatial_ref_sys",
+        columns: ["auth_name"],
+      })) as { success: boolean; code?: string };
+      expect(sysSpatiaRes.success).toBe(false);
+      expect(sysSpatiaRes.code).toBe("SYSTEM_TABLE_PROTECTED");
+    });
   });
 });
 

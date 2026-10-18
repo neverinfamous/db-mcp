@@ -1,3 +1,4 @@
+import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import {
   parseTableReference,
   quoteIdentifier,
@@ -9,47 +10,23 @@ import {
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
 import { validateSafeExpression } from "../../../../utils/validate-json-path.js";
-/**
- * SpatiaLite system table prefixes to exclude when filtering
- */
+import { validateTableExists } from "../column-validation.js";
+
 const SPATIALITE_SYSTEM_PREFIXES = [
-  "geometry_columns",
-  "spatial_ref_sys",
-  "spatialite_history",
-  "sql_statements_log",
-  "views_geometry_columns",
-  "virts_geometry_columns",
-  "vector_layers",
-  "data_licenses",
-  "geom_cols_ref_sys",
-  "ElementaryGeometries",
-  "SpatialIndex",
-  "KNN",
-  "KNN2",
+  "geometry_columns", "spatial_ref_sys", "spatialite_history", "sql_statements_log",
+  "views_geometry_columns", "virts_geometry_columns", "vector_layers", "data_licenses",
+  "geom_cols_ref_sys", "ElementaryGeometries", "SpatialIndex", "KNN", "KNN2",
 ];
 
-/**
- * SpatiaLite system index prefixes to exclude when filtering
- */
 const SPATIALITE_SYSTEM_INDEX_PREFIXES = [
-  "idx_spatial_ref_sys",
-  "idx_srid_geocols",
-  "idx_viewsjoin",
-  "idx_virtssrid",
-  "idx_vector_layers",
-  "idx_geometry_columns",
+  "idx_spatial_ref_sys", "idx_srid_geocols", "idx_viewsjoin",
+  "idx_virtssrid", "idx_vector_layers", "idx_geometry_columns",
 ];
 
-/**
- * Helper to extract base identifier by stripping schema prefix and quotes
- */
 function extractBaseIdentifier(name: string): string {
   return parseTableReference(name).table.toLowerCase();
 }
 
-/**
- * Check if an index name is a SpatiaLite system index
- */
 export function isSpatialiteSystemIndex(name: string): boolean {
   const baseName = extractBaseIdentifier(name);
   return SPATIALITE_SYSTEM_INDEX_PREFIXES.some(
@@ -57,9 +34,6 @@ export function isSpatialiteSystemIndex(name: string): boolean {
   );
 }
 
-/**
- * Check if a table name is a SpatiaLite system table
- */
 export function isSpatialiteSystemTable(name: string): boolean {
   const baseName = extractBaseIdentifier(name);
   return SPATIALITE_SYSTEM_PREFIXES.some(
@@ -67,30 +41,13 @@ export function isSpatialiteSystemTable(name: string): boolean {
   );
 }
 
-/**
- * SpatiaLite system views to exclude when filtering
- */
 const SPATIALITE_SYSTEM_VIEWS = [
-  "geom_cols_ref_sys",
-  "spatial_ref_sys_all",
-  "vector_layers",
-  "vector_layers_auth",
-  "vector_layers_field_infos",
-  "vector_layers_statistics",
-  "views_geometry_columns",
-  "virts_geometry_columns",
+  "geom_cols_ref_sys", "spatial_ref_sys_all", "vector_layers", "vector_layers_auth",
+  "vector_layers_field_infos", "vector_layers_statistics", "views_geometry_columns", "virts_geometry_columns",
 ];
 
-/**
- * SpatiaLite system view prefixes to exclude when filtering
- */
-const SPATIALITE_SYSTEM_VIEW_PREFIXES = [
-  "v_spatial_",
-];
+const SPATIALITE_SYSTEM_VIEW_PREFIXES = ["v_spatial_"];
 
-/**
- * Check if a view name is a SpatiaLite system view
- */
 export function isSpatialiteSystemView(name: string): boolean {
   const baseName = extractBaseIdentifier(name);
   return (
@@ -99,36 +56,12 @@ export function isSpatialiteSystemView(name: string): boolean {
   );
 }
 
-/**
- * SpatiaLite system trigger prefixes to exclude when filtering
- */
 const SPATIALITE_SYSTEM_TRIGGER_PREFIXES = [
-  "ggi_",
-  "ggu_",
-  "gid_",
-  "gii_",
-  "giu_",
-  "tmd_",
-  "tmi_",
-  "tmu_",
-  "gcau_",
-  "gcfi_",
-  "gcs_",
-  "gctm_",
-  "geometry_columns_",
-  "vtgc_",
-  "vtgcau_",
-  "vtgcfi_",
-  "vtgcs_",
-  "vwgc_",
-  "vwgcau_",
-  "vwgcfi_",
-  "vwgcs_",
+  "ggi_", "ggu_", "gid_", "gii_", "giu_", "tmd_", "tmi_", "tmu_", "gcau_",
+  "gcfi_", "gcs_", "gctm_", "geometry_columns_", "vtgc_", "vtgcau_", "vtgcfi_",
+  "vtgcs_", "vwgc_", "vwgcau_", "vwgcfi_", "vwgcs_",
 ];
 
-/**
- * Check if a trigger name is a SpatiaLite system trigger
- */
 export function isSpatialiteSystemTrigger(name: string): boolean {
   const baseName = extractBaseIdentifier(name);
   return SPATIALITE_SYSTEM_TRIGGER_PREFIXES.some((prefix) =>
@@ -179,10 +112,69 @@ export function validateTargetIdentifier(raw: string, label: string): void {
   }
 }
 
+function stripRedundantColumnQualifier(
+  colRef: string,
+  tableColumnsLower: Set<string>,
+  actualTableName?: string,
+  targetSchema?: string,
+): string | undefined {
+  if (
+    actualTableName === undefined ||
+    tableColumnsLower.has(colRef.toLowerCase()) ||
+    colRef.includes("(")
+  ) {
+    return undefined;
+  }
+
+  const tryStripTablePrefix = (candidate: string): string | undefined => {
+    const parsed = parseTableReference(candidate);
+    if (
+      parsed.schema?.toLowerCase() === actualTableName.toLowerCase() &&
+      parsed.table.trim() !== ""
+    ) {
+      return unquoteIdentifier(parsed.table);
+    }
+    const unquotedCandidate = unquoteIdentifier(candidate);
+    const tablePrefix = `${actualTableName.toLowerCase()}.`;
+    if (
+      unquotedCandidate.toLowerCase().startsWith(tablePrefix) &&
+      unquotedCandidate.length > tablePrefix.length
+    ) {
+      const rest = unquotedCandidate.slice(tablePrefix.length).trim();
+      if (rest !== "") {
+        return unquoteIdentifier(rest);
+      }
+    }
+    return undefined;
+  };
+
+  const directMatch = tryStripTablePrefix(colRef);
+  if (directMatch !== undefined) {
+    return directMatch;
+  }
+
+  const parsedOuter = parseTableReference(colRef);
+  if (
+    parsedOuter.schema !== undefined &&
+    parsedOuter.schema !== "" &&
+    (targetSchema !== undefined
+      ? parsedOuter.schema.toLowerCase() === targetSchema.toLowerCase()
+      : ["main", "temp"].includes(parsedOuter.schema.toLowerCase()))
+  ) {
+    const innerMatch = tryStripTablePrefix(parsedOuter.table);
+    if (innerMatch !== undefined) {
+      return innerMatch;
+    }
+  }
+
+  return undefined;
+}
+
 export function formatIndexColumn(
   rawCol: string,
   tableColumnsLower: Set<string>,
   actualTableName?: string,
+  targetSchema?: string,
 ): { sql: string; exprSql: string; columnName?: string } {
   const trimmed = rawCol.trim();
   if (trimmed === "" || trimmed.includes("\0")) {
@@ -197,8 +189,20 @@ export function formatIndexColumn(
         "Invalid index column: column name cannot be empty or whitespace",
       );
     }
-    const quoted = quoteSingleIdentifier(unquoted);
-    return { sql: quoted, exprSql: quoted, columnName: unquoted };
+    const stripped = stripRedundantColumnQualifier(
+      unquoted,
+      tableColumnsLower,
+      actualTableName,
+      targetSchema,
+    );
+    const resolvedCol =
+      stripped !== undefined &&
+      (tableColumnsLower.size === 0 ||
+        tableColumnsLower.has(stripped.toLowerCase()))
+        ? stripped
+        : unquoted;
+    const quoted = quoteSingleIdentifier(resolvedCol);
+    return { sql: quoted, exprSql: quoted, columnName: resolvedCol };
   }
 
   let working = trimmed;
@@ -234,33 +238,41 @@ export function formatIndexColumn(
         "Invalid index column: column name cannot be empty or whitespace",
       );
     }
-    const quoted = quoteSingleIdentifier(unquoted);
+    const stripped = stripRedundantColumnQualifier(
+      unquoted,
+      tableColumnsLower,
+      actualTableName,
+      targetSchema,
+    );
+    const resolvedCol =
+      stripped !== undefined &&
+      (tableColumnsLower.size === 0 ||
+        tableColumnsLower.has(stripped.toLowerCase()))
+        ? stripped
+        : unquoted;
+    const quoted = quoteSingleIdentifier(resolvedCol);
     return {
       sql: `${quoted}${collateSuffix}${dirSuffix}`,
       exprSql: quoted,
-      columnName: unquoted,
+      columnName: resolvedCol,
     };
   }
 
-  // Strip redundant table qualifier (e.g. "users.email" or '"users"."email"') when it matches the target table
-  // and the table does not have a literal column with that dotted name.
-  if (
-    actualTableName !== undefined &&
-    !tableColumnsLower.has(working.toLowerCase()) &&
-    !working.includes("(")
-  ) {
-    const parsedCol = parseTableReference(working);
-    if (
-      parsedCol.schema?.toLowerCase() === actualTableName.toLowerCase() &&
-      parsedCol.table.trim() !== ""
-    ) {
-      const quoted = quoteSingleIdentifier(parsedCol.table);
-      return {
-        sql: `${quoted}${collateSuffix}${dirSuffix}`,
-        exprSql: quoted,
-        columnName: parsedCol.table,
-      };
-    }
+  // Strip redundant table/schema qualifier (e.g. "users.email", "main.users.email", "dot.users.email")
+  // when it matches the target table and the table does not have a literal column with that dotted name.
+  const strippedCol = stripRedundantColumnQualifier(
+    working,
+    tableColumnsLower,
+    actualTableName,
+    targetSchema,
+  );
+  if (strippedCol !== undefined) {
+    const quoted = quoteSingleIdentifier(strippedCol);
+    return {
+      sql: `${quoted}${collateSuffix}${dirSuffix}`,
+      exprSql: quoted,
+      columnName: strippedCol,
+    };
   }
 
   if (
@@ -303,12 +315,14 @@ export function formatIndexColumn(
   };
 }
 
-export async function getDatabaseSchemas(adapter: {
+interface ReadAdapter {
   executeReadQuery: (
     sql: string,
     params?: unknown[],
   ) => Promise<{ rows?: Record<string, unknown>[] }>;
-}): Promise<string[]> {
+}
+
+export async function getDatabaseSchemas(adapter: ReadAdapter): Promise<string[]> {
   const dbsResult = await adapter.executeReadQuery("pragma database_list");
   const schemas = (dbsResult.rows ?? []).map((row) =>
     typeof row["name"] === "string" ? row["name"] : "",
@@ -319,13 +333,68 @@ export async function getDatabaseSchemas(adapter: {
   return schemas;
 }
 
+export async function resolveScopedTableRef(
+  adapter: SqliteAdapter,
+  rawTableInput: string,
+  explicitSchema?: string | null,
+): Promise<{ schema: string; table: string; tableRefToValidate: string }> {
+  const parsedTable = parseTableReference(rawTableInput);
+  const rawUnquoted = unquoteIdentifier(rawTableInput);
+  const entirelyQuoted = isEntirelyQuotedIdentifier(rawTableInput.trim());
+
+  if (explicitSchema !== undefined && explicitSchema !== null) {
+    const literalQualifiedRef = `${quoteSingleIdentifier(explicitSchema)}.${quoteSingleIdentifier(rawUnquoted)}`;
+
+    if (!entirelyQuoted && parsedTable.schema !== undefined && parsedTable.schema !== "") {
+      if (parsedTable.schema.toLowerCase() !== explicitSchema.toLowerCase()) {
+        try {
+          const literalResolved = await validateTableExists(adapter, literalQualifiedRef);
+          if (literalResolved.schema.toLowerCase() === explicitSchema.toLowerCase()) {
+            return { schema: literalResolved.schema, table: literalResolved.table, tableRefToValidate: literalQualifiedRef };
+          }
+        } catch (err: unknown) {
+          if (!(err instanceof ResourceNotFoundError)) throw err;
+        }
+        const schemas = await getDatabaseSchemas(adapter);
+        if (schemas.some((s) => s.toLowerCase() === parsedTable.schema?.toLowerCase())) {
+          throw new ValidationError(
+            `Schema mismatch: table schema '${parsedTable.schema}' does not match schema '${explicitSchema}'`,
+          );
+        }
+      } else {
+        const schemaQualifiedRef = `${quoteSingleIdentifier(explicitSchema)}.${quoteSingleIdentifier(parsedTable.table)}`;
+        try {
+          const resolved = await validateTableExists(adapter, schemaQualifiedRef);
+          if (resolved.schema.toLowerCase() === explicitSchema.toLowerCase()) {
+            return { schema: resolved.schema, table: resolved.table, tableRefToValidate: rawTableInput };
+          }
+        } catch (err: unknown) {
+          if (!(err instanceof ResourceNotFoundError)) throw err;
+        }
+      }
+    }
+
+    try {
+      const resolved = await validateTableExists(adapter, literalQualifiedRef);
+      if (resolved.schema.toLowerCase() === explicitSchema.toLowerCase()) {
+        return { schema: resolved.schema, table: resolved.table, tableRefToValidate: literalQualifiedRef };
+      }
+    } catch (err: unknown) {
+      if (!(err instanceof ResourceNotFoundError)) throw err;
+    }
+    throw new ResourceNotFoundError(`Table '${rawTableInput}' does not exist`, "TABLE_NOT_FOUND", {
+      suggestion: "Table not found. Run sqlite_list_tables to see available tables.",
+      resourceType: "table",
+      resourceName: rawTableInput,
+    });
+  }
+
+  const resolved = await validateTableExists(adapter, rawTableInput);
+  return { schema: resolved.schema, table: resolved.table, tableRefToValidate: rawTableInput };
+}
+
 export async function loadIndexTableMetadata(
-  adapter: {
-    executeReadQuery: (
-      sql: string,
-      params?: unknown[],
-    ) => Promise<{ rows?: Record<string, unknown>[] }>;
-  },
+  adapter: ReadAdapter,
   targetSchema: string,
   actualTableName: string,
   rawTableInput: string,
@@ -335,7 +404,7 @@ export async function loadIndexTableMetadata(
   try {
     const escapedTable = actualTableName.replace(/"/g, '""');
     const colInfo = await adapter.executeReadQuery(
-      `PRAGMA ${quoteIdentifier(targetSchema)}.table_xinfo("${escapedTable}")`,
+      `PRAGMA ${quoteSingleIdentifier(targetSchema)}.table_xinfo("${escapedTable}")`,
     );
     for (const row of colInfo.rows ?? []) {
       const colName = typeof row["name"] === "string" ? row["name"] : "";
@@ -374,12 +443,7 @@ export async function loadIndexTableMetadata(
 }
 
 export async function resolveExplicitSchema(
-  adapter: {
-    executeReadQuery: (
-      sql: string,
-      params?: unknown[],
-    ) => Promise<{ rows?: Record<string, unknown>[] }>;
-  },
+  adapter: ReadAdapter,
   rawSchemaInput: string,
 ): Promise<string> {
   try {
@@ -412,12 +476,7 @@ export async function resolveExplicitSchema(
 }
 
 export async function validateExistingIndexTarget(
-  adapter: {
-    executeReadQuery: (
-      sql: string,
-      params?: unknown[],
-    ) => Promise<{ rows?: Record<string, unknown>[] }>;
-  },
+  adapter: ReadAdapter,
   targetSchema: string,
   actualTableName: string,
   tableColumnsLower: Set<string>,

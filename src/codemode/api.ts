@@ -887,17 +887,56 @@ function normalizeParams(
     scopedKey === "core.indexes" ||
     scopedKey === "core.listIndexes"
   ) {
-    if (typeof args[0] === "boolean") {
+    const stripQuotes = (s: string): string =>
+      s.trim().replace(/^["'`[]|["'`\]]$/g, "").trim();
+    const isBoolLike = (val: unknown): boolean =>
+      typeof val === "boolean" ||
+      (typeof val === "string" &&
+        ["true", "false"].includes(val.trim().toLowerCase()));
+    if (args.length === 1 && typeof args[0] === "boolean") {
       effectiveParamMapping = ["excludeSystemIndexes", "table", "schema"];
-    } else if (typeof args[0] === "string" && typeof args[1] === "string") {
-      const lower1 = args[1].trim().toLowerCase();
-      if (
-        lower1 !== "true" &&
-        lower1 !== "false" &&
-        lower1 !== "1" &&
-        lower1 !== "0"
-      ) {
-        effectiveParamMapping = ["table", "schema", "excludeSystemIndexes"];
+    } else if (args.length >= 2) {
+      const stringArgs = args.filter(
+        (a): a is string => typeof a === "string" && !isBoolLike(a),
+      );
+      const cleanStr0 = stringArgs[0] !== undefined ? stripQuotes(stringArgs[0]) : "";
+      const cleanStr1 = stringArgs[1] !== undefined ? stripQuotes(stringArgs[1]) : "";
+      const str0IsSchema = ["main", "temp"].includes(cleanStr0.toLowerCase());
+      const str1IsSchema = ["main", "temp"].includes(cleanStr1.toLowerCase());
+      const singleStrIsSchema = stringArgs.length === 1 && str0IsSchema;
+      const firstStrIsSchema =
+        stringArgs.length >= 2 &&
+        ((str0IsSchema && !str1IsSchema) ||
+          (!str1IsSchema && !cleanStr0.includes(".") && cleanStr1.includes(".")));
+
+      const dynamicMapping: string[] = [];
+      const defaultRest = ["table", "excludeSystemIndexes", "schema"];
+      for (const arg of args) {
+        if (isBoolLike(arg) && !dynamicMapping.includes("excludeSystemIndexes")) {
+          dynamicMapping.push("excludeSystemIndexes");
+        } else if (typeof arg === "string") {
+          if (singleStrIsSchema && !dynamicMapping.includes("schema")) {
+            dynamicMapping.push("schema");
+          } else if (firstStrIsSchema) {
+            if (!dynamicMapping.includes("schema")) {
+              dynamicMapping.push("schema");
+            } else if (!dynamicMapping.includes("table")) {
+              dynamicMapping.push("table");
+            }
+          } else {
+            if (!dynamicMapping.includes("table")) {
+              dynamicMapping.push("table");
+            } else if (!dynamicMapping.includes("schema")) {
+              dynamicMapping.push("schema");
+            }
+          }
+        } else {
+          const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      }
+      if (dynamicMapping.length > 0) {
+        effectiveParamMapping = dynamicMapping;
       }
     }
   }
@@ -990,15 +1029,27 @@ function normalizeParams(
       const boolKeys = ["unique", "ifNotExists"];
       for (let i = 3; i < args.length; i++) {
         const arg = args[i];
+        const cleanStr =
+          typeof arg === "string"
+            ? arg.trim().replace(/^["'`[]|["'`\]]$/g, "").trim().toLowerCase()
+            : "";
         if (typeof arg === "boolean") {
           const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
           if (nextBool !== undefined) {
             dynamicMapping.push(nextBool);
           }
+        } else if (
+          typeof arg === "string" &&
+          ["main", "temp"].includes(cleanStr) &&
+          !dynamicMapping.includes("schema")
+        ) {
+          dynamicMapping.push("schema");
         } else if (typeof arg === "string" && !dynamicMapping.includes("condition")) {
           dynamicMapping.push("condition");
+        } else if (typeof arg === "string" && !dynamicMapping.includes("schema")) {
+          dynamicMapping.push("schema");
         } else {
-          const restKeys = ["unique", "ifNotExists", "condition"];
+          const restKeys = ["unique", "ifNotExists", "condition", "schema"];
           const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
           if (fallback !== undefined) dynamicMapping.push(fallback);
         }
