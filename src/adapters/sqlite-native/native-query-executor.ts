@@ -25,7 +25,7 @@ const MUTATING_ARG_LESS_PRAGMA_PATTERN =
  * WITH ... SELECT/VALUES, or read-only PRAGMA) after stripping leading SQL comments.
  */
 export function isNativeReadQuery(sql: string): boolean {
-  const cleanSql = stripSqlComments(sql).trim();
+  const cleanSql = stripSqlComments(sql).replace(/^[;\s]+/, "").trim();
   const cleanUpper = cleanSql.toUpperCase();
 
   if (cleanUpper.startsWith("PRAGMA")) {

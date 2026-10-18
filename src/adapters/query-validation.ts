@@ -382,11 +382,11 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
     }
   }
 
-  const rootStmt = strippedAll.trim();
+  const rootStmt = strippedAll.replace(/^[;\s]+/, "").trim();
   const effectiveStmt = /^WITH\b/i.test(rootStmt)
     ? (extractMainStatementAfterWith(rootStmt) ?? "")
     : rootStmt;
-  const rootStringsOnly = strippedStringsOnly.trim();
+  const rootStringsOnly = strippedStringsOnly.replace(/^[;\s]+/, "").trim();
   const effectiveStringsOnly = /^WITH\b/i.test(rootStringsOnly)
     ? (extractMainStatementAfterWith(rootStringsOnly) ?? "")
     : rootStringsOnly;

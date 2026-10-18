@@ -332,7 +332,74 @@ describe("sqlite_transaction_execute", () => {
     };
     expect(rbRes.success).toBe(true);
     expect(rbRes.savepoint).toBe("sp_cm");
+
+    const maxQuotedName = `"${"a".repeat(255)}"`;
+    const spMaxRes = (await api.transactions["savepoint"]?.(maxQuotedName)) as {
+      success: boolean;
+      savepoint: string;
+    };
+    expect(spMaxRes.success).toBe(true);
+    expect(spMaxRes.savepoint).toHaveLength(255);
+    const rbMaxRes = (await api.transactions["rollbackTo"]?.(maxQuotedName)) as {
+      success: boolean;
+      savepoint: string;
+    };
+    expect(rbMaxRes.success).toBe(true);
+    expect(rbMaxRes.savepoint).toHaveLength(255);
     await api.transactions["rollback"]?.();
+  });
+
+  it("should block leading-semicolon ATTACH/DETACH statements and route leading-semicolon SELECT to read execution", async () => {
+    const blockedAttach = (await getExecuteTool().handler(
+      {
+        statements: ["; ATTACH DATABASE ':memory:' AS temp_aux_blocked"],
+      },
+      mockContext,
+    )) as { success: boolean; code?: string };
+    expect(blockedAttach.success).toBe(false);
+    expect(blockedAttach.code).toBe("DB_DANGEROUS_PATTERN");
+
+    const semiSelect = (await getExecuteTool().handler(
+      {
+        statements: ["; SELECT 1 AS val"],
+      },
+      mockContext,
+    )) as {
+      success: boolean;
+      results: { rowCount?: number; rowsAffected?: number }[];
+    };
+    expect(semiSelect.success).toBe(true);
+    expect(semiSelect.results[0].rowCount).toBe(1);
+    expect(semiSelect.results[0].rowsAffected).toBeUndefined();
+  });
+
+  it("should not misclassify row-truncated SELECT statements as failed statements when truncating >50 results", async () => {
+    for (let i = 1; i <= 55; i++) {
+      await adapter.executeWriteQuery(
+        `INSERT INTO test_txn (id, value) VALUES (${i}, 'v${i}')`,
+      );
+    }
+
+    const statements = [
+      "SELECT * FROM test_txn ORDER BY id",
+      ...Array.from({ length: 52 }, () => "SELECT 1 AS x"),
+    ];
+    const result = (await getExecuteTool().handler(
+      { statements },
+      mockContext,
+    )) as {
+      success: boolean;
+      statementsExecuted: number;
+      results: { statement: string; rowCount?: number; error?: string }[];
+    };
+
+    expect(result.success).toBe(true);
+    expect(result.statementsExecuted).toBe(53);
+    expect(result.results).toHaveLength(51);
+    expect(result.results[0].statement).toBe("SELECT * FROM test_txn ORDER BY id");
+    expect(result.results[0].rowCount).toBe(55);
+    expect(result.results[50].statement).toBe("TRUNCATED");
+    expect(result.results[50].error).toContain("Omitted 3 results");
   });
 });
 

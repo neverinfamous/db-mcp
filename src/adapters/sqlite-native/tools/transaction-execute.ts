@@ -93,10 +93,12 @@ interface StatementResultItem {
 function truncateTransactionResults(results: StatementResultItem[]): void {
   if (results.length <= 50) return;
   const originalLength = results.length;
-  const errors = results.filter((r) => r.error);
+  const isFailedResult = (r: StatementResultItem): boolean =>
+    Boolean(r.error) && r.rows === undefined && r.rowsAffected === undefined;
+  const errors = results.filter(isFailedResult);
 
   if (errors.length > 0) {
-    const successes = results.filter((r) => !r.error);
+    const successes = results.filter((r) => !isFailedResult(r));
     results.length = 0;
     if (errors.length >= 50) {
       results.push(...errors.slice(0, 50));
@@ -105,7 +107,7 @@ function truncateTransactionResults(results: StatementResultItem[]): void {
         error: `Results array truncated. Omitted ${originalLength - 50} results. Showing only errors.`,
       });
     } else {
-      const successesToKeep = 49 - errors.length;
+      const successesToKeep = 50 - errors.length;
       results.push(...successes.slice(0, successesToKeep));
       results.push({
         statement: "TRUNCATED",

@@ -68,10 +68,11 @@ const SavepointSchema = z.preprocess(
     name: z
       .string()
       .min(1)
-      .max(255)
+      .max(260)
       .regex(/^[^\0]*$/, "Savepoint name cannot contain null bytes")
       .transform((s) => unquoteIdentifier(s.trim()).trim())
       .refine((s) => s.length > 0, "Savepoint name cannot be empty or whitespace-only")
+      .refine((s) => s.length <= 255, "Savepoint name cannot exceed 255 characters")
       .describe("Savepoint name"),
   }).strict()
 );
