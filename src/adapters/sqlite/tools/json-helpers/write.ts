@@ -1081,6 +1081,37 @@ export function createJsonCollectionTool(
         if (input.indexes) {
           const cleanTablePrefix = actualTableName.replace(/[^a-zA-Z0-9_]/g, "_");
           const seenIndexes = new Set<string>();
+          const existingIndexes = new Set<string>();
+          try {
+            const masterTable =
+              resolvedSchema?.toLowerCase() === "temp"
+                ? "sqlite_temp_master"
+                : resolvedSchema !== undefined
+                  ? `${quoteSingleIdentifier(resolvedSchema)}.sqlite_master`
+                  : "sqlite_master";
+            const existingRes = await adapter.executeReadQuery(
+              `SELECT name FROM ${masterTable} WHERE type = 'index' AND name IS NOT NULL`,
+              [],
+            );
+            for (const row of existingRes.rows ?? []) {
+              if (typeof row["name"] === "string") {
+                existingIndexes.add(row["name"].toLowerCase());
+              }
+            }
+          } catch {
+            // Ignore metadata query failures and rely on SQLite execution check
+          }
+
+          const reservedExplicit = new Set<string>();
+          for (const idx of input.indexes) {
+            if (idx.name !== undefined) {
+              const unquoted = unquoteIdentifier(idx.name);
+              if (unquoted.trim().length > 0) {
+                reservedExplicit.add(unquoted.toLowerCase());
+              }
+            }
+          }
+
           for (const idx of input.indexes) {
             const explicitName =
               idx.name !== undefined ? unquoteIdentifier(idx.name) : undefined;
@@ -1094,20 +1125,24 @@ export function createJsonCollectionTool(
               explicitName ??
               `idx_${cleanTablePrefix}_${idx.path.replace(/[^a-zA-Z0-9_]/g, "_")}`;
 
-            if (seenIndexes.has(indexName.toLowerCase())) {
-              if (explicitName !== undefined) {
+            if (explicitName !== undefined) {
+              if (seenIndexes.has(indexName.toLowerCase())) {
                 throw new ValidationError(
                   `Duplicate explicit index name provided: '${idx.name}'`,
                   "INDEX_CREATION_FAILED",
                   { suggestion: "Ensure all explicit index names are unique." }
                 );
-              } else {
-                let counter = 1;
-                const baseName = indexName;
-                while (seenIndexes.has(indexName.toLowerCase())) {
-                  indexName = `${baseName}_${counter}`;
-                  counter++;
-                }
+              }
+            } else {
+              let counter = 1;
+              const baseName = indexName;
+              while (
+                seenIndexes.has(indexName.toLowerCase()) ||
+                existingIndexes.has(indexName.toLowerCase()) ||
+                reservedExplicit.has(indexName.toLowerCase())
+              ) {
+                indexName = `${baseName}_${counter}`;
+                counter++;
               }
             }
             seenIndexes.add(indexName.toLowerCase());

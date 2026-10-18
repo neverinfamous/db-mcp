@@ -192,6 +192,30 @@ const coerceIndexItem = (item: unknown): unknown => {
 
 const coerceCollectionIndexes = (val: unknown): unknown => {
   if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (Array.isArray(parsed) || isRecord(parsed)) {
+          return coerceCollectionIndexes(parsed);
+        }
+      } catch {
+        // Fall through to treat as single path string
+      }
+    }
+    if (
+      !trimmed.includes('"') &&
+      !trimmed.includes("'") &&
+      trimmed.includes(",")
+    ) {
+      const parts = trimmed
+        .split(",")
+        .map((p) => p.trim())
+        .filter((p) => p.length > 0);
+      if (parts.length > 1 && parts.every((p) => p.startsWith("$"))) {
+        return parts.map((path) => ({ path }));
+      }
+    }
     return [{ path: val }];
   }
   if (isRecord(val)) {

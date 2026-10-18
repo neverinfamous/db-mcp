@@ -10,6 +10,7 @@ import {
   createTestAdapter,
   type TestAdapter,
 } from "../../../../utils/test-adapter.js";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
 
 describe("JSON Schema Tools", () => {
   let adapter: TestAdapter;
@@ -446,6 +447,73 @@ describe("JSON Schema Tools", () => {
       expect(aliasIdxRes.success).toBe(true);
       expect(aliasIdxRes.indexCount).toBe(2);
       expect(aliasIdxRes.sql[1]).toContain('"idx_custom_type"');
+    });
+
+    it("should avoid auto-index collisions across tables or reserved explicit names and support JSON/CSV index strings and Code Mode positional boolean strings", async () => {
+      // 1. Cross-table sanitized auto-index name collision ("coll_edge_1" vs "coll-edge.1")
+      const firstTbl = (await tools.get("sqlite_create_json_collection")?.({
+        tableName: "coll_edge_1",
+        indexes: ["$.x"],
+      })) as { success: boolean; sql: string[] };
+      expect(firstTbl.success).toBe(true);
+      expect(firstTbl.sql[1]).toContain('"idx_coll_edge_1___x"');
+
+      const secondTbl = (await tools.get("sqlite_create_json_collection")?.({
+        tableName: '"coll-edge.1"',
+        indexes: ["$.x"],
+      })) as { success: boolean; sql: string[] };
+      expect(secondTbl.success).toBe(true);
+      expect(secondTbl.sql[1]).toContain('"idx_coll_edge_1___x_1"');
+
+      // 2. Auto-generated index name avoids colliding with a later explicit index name in the same call
+      const reservedRes = (await tools.get("sqlite_create_json_collection")?.({
+        tableName: "coll_res",
+        indexes: [
+          { path: "$.x" },
+          { path: "$.y", name: "idx_coll_res___x" },
+        ],
+      })) as { success: boolean; sql: string[] };
+      expect(reservedRes.success).toBe(true);
+      expect(reservedRes.sql[1]).toContain('"idx_coll_res___x_1"');
+      expect(reservedRes.sql[2]).toContain('"idx_coll_res___x"');
+
+      // 3. JSON-serialized array string and comma-separated string coercion for indexes
+      const jsonStrRes = (await tools.get("sqlite_create_json_collection")?.({
+        tableName: "coll_json_str",
+        indexes: '["$.a", {"path": "$.b", "name": "idx_b_custom"}]',
+      })) as { success: boolean; indexCount: number; sql: string[] };
+      expect(jsonStrRes.success).toBe(true);
+      expect(jsonStrRes.indexCount).toBe(2);
+      expect(jsonStrRes.sql[2]).toContain('"idx_b_custom"');
+
+      const csvStrRes = (await tools.get("sqlite_create_json_collection")?.({
+        tableName: "coll_csv_str",
+        indexes: "$.alpha, $.beta",
+      })) as { success: boolean; indexCount: number };
+      expect(csvStrRes.success).toBe(true);
+      expect(csvStrRes.indexCount).toBe(2);
+
+      // 4. Code Mode positional string boolean ("false") for timestamps and JSON-serialized indexes
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      } as never);
+      const createCollFn = api.json["createJsonCollection"] as (
+        ...args: unknown[]
+      ) => Promise<{
+        success: boolean;
+        indexCount: number;
+        sql: string[];
+      }>;
+      const cmRes = await createCollFn(
+        "coll_cm_pos",
+        "pk",
+        "doc",
+        "false",
+        '["$.tag"]',
+      );
+      expect(cmRes.success).toBe(true);
+      expect(cmRes.indexCount).toBe(1);
+      expect(cmRes.sql[0]).not.toContain("created_at");
     });
   });
 });

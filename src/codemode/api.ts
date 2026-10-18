@@ -5879,13 +5879,20 @@ function normalizeParams(
     const stringKeys = ["idColumn", "dataColumn"];
     for (let i = 1; i < args.length; i++) {
       const arg = args[i];
-      if (typeof arg === "boolean" && !dynamicMapping.includes("timestamps")) {
+      const isBoolLike =
+        typeof arg === "boolean" ||
+        (typeof arg === "string" &&
+          (arg.trim().toLowerCase() === "true" ||
+            arg.trim().toLowerCase() === "false"));
+      if (isBoolLike && !dynamicMapping.includes("timestamps")) {
         dynamicMapping.push("timestamps");
       } else if (Array.isArray(arg) && !dynamicMapping.includes("indexes")) {
         dynamicMapping.push("indexes");
       } else if (
         typeof arg === "string" &&
-        arg.trim().startsWith("$") &&
+        (arg.trim().startsWith("$") ||
+          arg.trim().startsWith("[") ||
+          arg.trim().startsWith("{")) &&
         !dynamicMapping.includes("indexes")
       ) {
         dynamicMapping.push("indexes");
