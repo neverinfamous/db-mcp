@@ -571,6 +571,49 @@ describe("createVectorCreateTableTool", () => {
     if (!result.success) console.log(result);
     expect(result.success).toBe(true);
   });
+
+  it("should allow whitespace-padded quoted table names and schema-qualified quoted table names", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeQuery.mockResolvedValue({ rows: [] });
+    adapter.executeReadQuery.mockResolvedValue({ rows: [] });
+    const tool = createVectorCreateTableTool(adapter);
+
+    const wsRes = (await tool.handler(
+      { tableName: '  "my-quoted.vecs"  ', dimensions: 3 },
+      ctx,
+    )) as any;
+    expect(wsRes.success).toBe(true);
+    expect(wsRes.sql).toContain('CREATE TABLE IF NOT EXISTS "my-quoted.vecs"');
+
+    const schemaQuotedRes = (await tool.handler(
+      { tableName: 'temp."my-dash-vecs"', dimensions: 4 },
+      ctx,
+    )) as any;
+    expect(schemaQuotedRes.success).toBe(true);
+    expect(schemaQuotedRes.sql).toContain(
+      'CREATE TABLE IF NOT EXISTS "temp"."my-dash-vecs"',
+    );
+  });
+
+  it("should query only sqlite_master when schema is explicitly main", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeQuery.mockResolvedValue({ rows: [] });
+    adapter.executeReadQuery.mockImplementation(async (sql: string) => {
+      if (sql.includes("sqlite_temp_master")) {
+        return { rows: [{ type: "table", name: "shadow_vecs" }] };
+      }
+      return { rows: [] };
+    });
+    const tool = createVectorCreateTableTool(adapter);
+    const result = (await tool.handler(
+      { tableName: "main.shadow_vecs", dimensions: 5 },
+      ctx,
+    )) as any;
+    expect(result.success).toBe(true);
+    expect(result.sql).toContain(
+      'CREATE TABLE IF NOT EXISTS "main"."shadow_vecs"',
+    );
+  });
 });
 
 // =============================================================================

@@ -54,21 +54,22 @@ export async function resolveVectorTableTarget(
   adapter: SqliteAdapter,
   tableName: string,
 ): Promise<{ safeTable: string; schema?: string; table: string }> {
-  const rawUnquoted = unquoteIdentifier(tableName);
+  const trimmedTable = tableName.trim();
+  const rawUnquoted = unquoteIdentifier(trimmedTable);
   if (rawUnquoted.trim() === "") {
     throw new InvalidIdentifierError(tableName, "Table name cannot be empty");
   }
   quoteSingleIdentifier(rawUnquoted);
-  const parsed = parseTableReference(tableName);
+  const parsed = parseTableReference(trimmedTable);
   if (parsed.table.trim() === "") {
     throw new InvalidIdentifierError(tableName, "Table name cannot be empty");
   }
   if (parsed.schema === "") {
-    if (/^(""|''|``|\[\])\./.test(tableName.trim())) {
+    if (/^(""|''|``|\[\])\./.test(trimmedTable)) {
       throw new InvalidIdentifierError(tableName, "Schema name cannot be empty");
     }
     try {
-      const resolved = await resolveConvenienceTableTarget(adapter, tableName);
+      const resolved = await resolveConvenienceTableTarget(adapter, trimmedTable);
       return {
         safeTable: resolved.safeTable,
         ...(resolved.schema !== undefined ? { schema: resolved.schema } : {}),
@@ -85,7 +86,7 @@ export async function resolveVectorTableTarget(
     quoteSingleIdentifier(parsed.schema);
     quoteSingleIdentifier(parsed.table);
     try {
-      const resolved = await resolveConvenienceTableTarget(adapter, tableName);
+      const resolved = await resolveConvenienceTableTarget(adapter, trimmedTable);
       return {
         safeTable: resolved.safeTable,
         ...(resolved.schema !== undefined ? { schema: resolved.schema } : {}),
@@ -93,7 +94,7 @@ export async function resolveVectorTableTarget(
       };
     } catch {
       return {
-        safeTable: quoteIdentifier(tableName),
+        safeTable: quoteIdentifier(trimmedTable),
         schema: parsed.schema,
         table: parsed.table,
       };
@@ -128,34 +129,62 @@ export function createVectorCreateTableTool(
           throw new ValidationError("Dimensions must be at least 1");
         }
 
-        const rawUnquotedTable = unquoteIdentifier(input.tableName);
+        const trimmedInputTable = input.tableName.trim();
+        const rawUnquotedTable = unquoteIdentifier(trimmedInputTable);
         if (rawUnquotedTable.trim() === "") {
           throw new InvalidIdentifierError(
             input.tableName,
             "Identifier cannot be empty or whitespace",
           );
         }
-        const trimmedInputTable = input.tableName.trim();
-        const isQuotedTable =
-          trimmedInputTable.length >= 2 &&
-          ((trimmedInputTable.startsWith('"') && trimmedInputTable.endsWith('"')) ||
-            (trimmedInputTable.startsWith("'") && trimmedInputTable.endsWith("'")) ||
-            (trimmedInputTable.startsWith("`") && trimmedInputTable.endsWith("`")) ||
-            (trimmedInputTable.startsWith("[") && trimmedInputTable.endsWith("]")));
-        if (
-          rawUnquotedTable.includes("\x00") ||
-          /[;'"`\\]|--|\/\*|\*\//.test(rawUnquotedTable) ||
-          (!isQuotedTable && !/^[a-zA-Z_][a-zA-Z0-9_.]*$/.test(trimmedInputTable))
-        ) {
-          sanitizeIdentifier(input.tableName);
-        }
 
-        let parsed = parseTableReference(input.tableName);
+        let parsed = parseTableReference(trimmedInputTable);
         if (parsed.schema === "" || parsed.table.trim() === "") {
           throw new InvalidIdentifierError(
             input.tableName,
             "Schema or table name cannot be empty",
           );
+        }
+
+        const isQuotedPart = (part: string): boolean => {
+          const t = part.trim();
+          return (
+            t.length >= 2 &&
+            unquoteIdentifier(t) !== t &&
+            ((t.startsWith('"') && t.endsWith('"')) ||
+              (t.startsWith("'") && t.endsWith("'")) ||
+              (t.startsWith("`") && t.endsWith("`")) ||
+              (t.startsWith("[") && t.endsWith("]")))
+          );
+        };
+        const isSafePart = (rawPart: string, unquotedPart: string): boolean => {
+          if (
+            unquotedPart.includes("\x00") ||
+            /[;'"`\\]|--|\/\*|\*\//.test(unquotedPart)
+          ) {
+            return false;
+          }
+          if (isQuotedPart(rawPart)) {
+            quoteSingleIdentifier(unquotedPart);
+            return true;
+          }
+          return /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawPart.trim());
+        };
+
+        if (parsed.schema !== undefined) {
+          const dotIdx = trimmedInputTable.indexOf(".");
+          const rawSchemaPart =
+            dotIdx !== -1 ? trimmedInputTable.slice(0, dotIdx) : parsed.schema;
+          const rawTablePart =
+            dotIdx !== -1 ? trimmedInputTable.slice(dotIdx + 1) : parsed.table;
+          if (
+            !isSafePart(rawSchemaPart, parsed.schema) ||
+            !isSafePart(rawTablePart, parsed.table)
+          ) {
+            sanitizeIdentifier(trimmedInputTable);
+          }
+        } else if (!isSafePart(trimmedInputTable, rawUnquotedTable)) {
+          sanitizeIdentifier(trimmedInputTable);
         }
 
         if (
@@ -204,14 +233,19 @@ export function createVectorCreateTableTool(
             `SELECT type, name FROM sqlite_temp_master WHERE name COLLATE NOCASE = ?`,
             [unqualifiedName],
           );
-        } else if (parsed.schema && parsed.schema.toLowerCase() !== "main") {
+        } else if (parsed.schema?.toLowerCase() === "main") {
+          tableCheck = await adapter.executeReadQuery(
+            `SELECT type, name FROM sqlite_master WHERE name COLLATE NOCASE = ?`,
+            [unqualifiedName],
+          );
+        } else if (parsed.schema) {
           tableCheck = await adapter.executeReadQuery(
             `SELECT type, name FROM ${quoteSingleIdentifier(parsed.schema)}.sqlite_master WHERE name COLLATE NOCASE = ?`,
             [unqualifiedName],
           );
         } else {
           tableCheck = await adapter.executeReadQuery(
-            `SELECT type, name FROM sqlite_master WHERE name COLLATE NOCASE = ? UNION ALL SELECT type, name FROM sqlite_temp_master WHERE name COLLATE NOCASE = ?`,
+            `SELECT type, name FROM sqlite_temp_master WHERE name COLLATE NOCASE = ? UNION ALL SELECT type, name FROM sqlite_master WHERE name COLLATE NOCASE = ?`,
             [unqualifiedName, unqualifiedName],
           );
         }
@@ -419,9 +453,15 @@ export async function validateDimensions(
       [table],
     );
     ddlSql = rowStringOrNull(ddlResult.rows?.[0], "sql") ?? undefined;
+  } else if (schema?.toLowerCase() === "main") {
+    const ddlResult = await adapter.executeReadQuery(
+      `SELECT sql FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ?`,
+      [table],
+    );
+    ddlSql = rowStringOrNull(ddlResult.rows?.[0], "sql") ?? undefined;
   } else {
     const ddlResult = await adapter.executeReadQuery(
-      `SELECT sql FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ? UNION ALL SELECT sql FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ?`,
+      `SELECT sql FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ? UNION ALL SELECT sql FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ?`,
       [table, table],
     );
     ddlSql = rowStringOrNull(ddlResult.rows?.[0], "sql") ?? undefined;

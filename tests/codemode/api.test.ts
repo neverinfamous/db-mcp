@@ -720,6 +720,33 @@ describe("codemode api", () => {
         expect.any(Object),
       );
 
+      await api.vector.store("my_vectors", "doc_1", "[0.1, 0.2]", {
+        tag: "t1",
+      });
+      expect(vecStoreTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          table: "my_vectors",
+          id: "doc_1",
+          vector: "[0.1, 0.2]",
+          metadata: { tag: "t1" },
+        }),
+        expect.any(Object),
+      );
+
+      await api.vector.store("my_vectors", "emb", "doc_2", [0.1, 0.2], {
+        tag: "t2",
+      });
+      expect(vecStoreTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          table: "my_vectors",
+          vectorColumn: "emb",
+          id: "doc_2",
+          vector: [0.1, 0.2],
+          metadata: { tag: "t2" },
+        }),
+        expect.any(Object),
+      );
+
       await api.vector.get("my_vectors", 1);
       expect(vecGetTool.handler).toHaveBeenCalledWith(
         expect.objectContaining({

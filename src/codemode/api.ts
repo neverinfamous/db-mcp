@@ -7147,15 +7147,40 @@ function normalizeParams(
     methodName === "vectorStore" ||
     scopedKey === "vector.vectorStore"
   ) {
+    const isVectorLikeArg = (v: unknown): boolean =>
+      Array.isArray(v) ||
+      isBinaryOrDateValue(v) ||
+      (typeof v === "string" &&
+        (/^\[[\s\d.,eE+-]*\]$/.test(v.trim()) ||
+          (v.includes(",") && /^[\s\d.,eE+-]+$/.test(v))));
     if (
       args.length >= 3 &&
       args.length <= 4 &&
       (typeof args[1] === "number" ||
-        Array.isArray(args[2]) ||
-        isBinaryOrDateValue(args[2]) ||
+        isVectorLikeArg(args[2]) ||
         args.length === 3)
     ) {
       effectiveParamMapping = ["table", "id", "vector", "metadata"];
+    } else if (
+      args.length >= 4 &&
+      args.length <= 5 &&
+      typeof args[1] === "string" &&
+      !isVectorLikeArg(args[2]) &&
+      isVectorLikeArg(args[3])
+    ) {
+      const colLower = args[1]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .toLowerCase();
+      effectiveParamMapping =
+        colLower === "id" ||
+        colLower === "rowid" ||
+        colLower === "_rowid_" ||
+        colLower === "oid" ||
+        colLower.endsWith(".id") ||
+        colLower.endsWith("_id")
+          ? ["table", "idColumn", "id", "vector", "metadata"]
+          : ["table", "vectorColumn", "id", "vector", "metadata"];
     }
   }
 
