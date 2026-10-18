@@ -183,7 +183,7 @@ function stripCommentsAndLiterals(sql: string): string {
           i += 2; // skip escaped quote
         } else {
           inDoubleQuote = false;
-          result += '_"';
+          result += '_" ';
           i++;
         }
       } else {
@@ -195,7 +195,7 @@ function stripCommentsAndLiterals(sql: string): string {
           i += 2; // skip escaped backtick
         } else {
           inBacktick = false;
-          result += "_`";
+          result += "_` ";
           i++;
         }
       } else {
@@ -204,7 +204,7 @@ function stripCommentsAndLiterals(sql: string): string {
     } else if (inBracket) {
       if (ch === "]") {
         inBracket = false;
-        result += "_]";
+        result += "_] ";
       }
       i++;
     } else {
@@ -219,18 +219,18 @@ function stripCommentsAndLiterals(sql: string): string {
         result += "'";
         i++;
       } else if (ch === '"') {
-        // Preserve quote delimiters with a single neutral placeholder so regexes
-        // matching quoted identifiers still match without seeing SQL keywords inside.
+        // Preserve quote delimiters with a single neutral placeholder and surrounding
+        // spaces so regexes matching quoted identifiers work even without whitespace.
         inDoubleQuote = true;
-        result += '"';
+        result += ' "';
         i++;
       } else if (ch === "`") {
         inBacktick = true;
-        result += "`";
+        result += " `";
         i++;
       } else if (ch === "[") {
         inBracket = true;
-        result += "[";
+        result += " [";
         i++;
       } else {
         result += ch;
@@ -239,6 +239,29 @@ function stripCommentsAndLiterals(sql: string): string {
     }
   }
   return result;
+}
+
+const SQL_IDENT_CAPTURE =
+  `(?:"((?:[^"]|"")+)"|'((?:[^']|'')*)'|\`((?:[^\`]|\`\`)+)\`|\\[([^\\]]+)\\]|(\\w+))`;
+const SQL_TABLE_REF_PART = `(?:${SQL_IDENT_CAPTURE}\\s*\\.\\s*)?${SQL_IDENT_CAPTURE}`;
+
+function unescapeMatchedIdent(
+  groups: (string | undefined)[],
+): string | undefined {
+  const [dq, sq, bt, br, bare] = groups;
+  if (dq !== undefined) return dq.replace(/""/g, '"');
+  if (sq !== undefined) return sq.replace(/''/g, "'");
+  if (bt !== undefined) return bt.replace(/``/g, "`");
+  if (br !== undefined) return br;
+  return bare;
+}
+
+function extractTableRefFromGroups(
+  groups: (string | undefined)[],
+): { schema: string | undefined; table: string | undefined } {
+  const schema = unescapeMatchedIdent(groups.slice(0, 5));
+  const table = unescapeMatchedIdent(groups.slice(5, 10));
+  return { schema, table };
 }
 
 /**
@@ -317,7 +340,7 @@ export function createMigrationRisksTool(
           tableNames = await (getRawFn as () => Promise<string[]>).call(sm);
         } else {
           const tablesResult = await adapter.executeReadQuery(
-            `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%' ORDER BY name`,
+            `SELECT name FROM main.sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%' ORDER BY name`,
           );
           tableNames = (tablesResult.rows ?? []).map(
             (r) => rowString(r, "name"),
@@ -326,22 +349,25 @@ export function createMigrationRisksTool(
 
         const existingTables = new Set(tableNames.map((name) => name.toLowerCase()));
         const createdInBatch = new Set<string>();
+        const tempCreatedInBatch = new Set<string>();
 
-        // Pre-compute FK dependencies to avoid N+1 queries
+        // Pre-compute FK dependencies to avoid N+1 queries (explicitly targeting main schema
+        // so TEMP tables with matching names cannot shadow foreign key lists)
         const dependentMap = new Map<string, Set<string>>();
         try {
           const fkResult = await adapter.executeReadQuery(
             `WITH user_tables AS (
-               SELECT name FROM sqlite_master 
+               SELECT name FROM main.sqlite_master 
                WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%'
              )
              SELECT t.name as dependent_table, f."table" as referenced_table
              FROM user_tables t
-             JOIN pragma_foreign_key_list(t.name) f`
+             JOIN pragma_foreign_key_list(t.name, 'main') f`
           );
           for (const row of fkResult.rows ?? []) {
              const dependentTable = rowString(row, "dependent_table");
              const referencedTable = rowString(row, "referenced_table").toLowerCase();
+             if (dependentTable.toLowerCase() === referencedTable) continue;
              if (!dependentMap.has(referencedTable)) {
                 dependentMap.set(referencedTable, new Set());
              }
@@ -355,10 +381,11 @@ export function createMigrationRisksTool(
           for (const t of tableNames) {
             try {
               const fkRes = await adapter.executeReadQuery(
-                `PRAGMA foreign_key_list(${quoteSingleIdentifier(t)})`,
+                `PRAGMA main.foreign_key_list(${quoteSingleIdentifier(t)})`,
               );
               for (const row of fkRes.rows ?? []) {
                 const referencedTable = rowString(row, "table").toLowerCase();
+                if (t.toLowerCase() === referencedTable) continue;
                 if (!dependentMap.has(referencedTable)) {
                   dependentMap.set(referencedTable, new Set());
                 }
@@ -432,30 +459,48 @@ export function createMigrationRisksTool(
             };
 
             // Track table creations in this batch to prevent false alarms on DROP
-            if (/^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE/i.test(analyzedPart)) {
-              const createTableRegex =
-                /CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:\w+|"(?:[^"]|"")+"|'(?:[^']|'')+'|`(?:[^`]|``)+`|\[[^\]]+\])\.)?(?:"((?:[^"]|"")+)"|'((?:[^']|'')*)'|`((?:[^`]|``)+)`|\[([^\]]+)\]|(\w+))/i;
+            if (/^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE\b/i.test(analyzedPart)) {
+              const createTableRegex = new RegExp(
+                `CREATE\\s+(?:(TEMP|TEMPORARY)\\s+)?TABLE(?:\\s+IF\\s+NOT\\s+EXISTS)?(?:\\s+|(?=["'\`\\[]))${SQL_TABLE_REF_PART}`,
+                "i",
+              );
               const match = createTableRegex.exec(noCommentsPart);
-              let tableName = match?.[1] ?? match?.[2] ?? match?.[3] ?? match?.[4] ?? match?.[5];
+              const isTempKeyword = match?.[1] !== undefined;
+              const { schema: createSchema, table: tableName } = match
+                ? extractTableRefFromGroups(match.slice(2, 12))
+                : { schema: undefined, table: undefined };
               if (tableName) {
-                if (match?.[1]) tableName = tableName.replace(/""/g, '"');
-                else if (match?.[2]) tableName = tableName.replace(/''/g, "'");
-                else if (match?.[3]) tableName = tableName.replace(/``/g, "`");
-                
                 const lowerName = tableName.toLowerCase();
                 const hasIfNotExists = /\bIF\s+NOT\s+EXISTS\b/i.test(analyzedPart);
-                
-                if (!hasIfNotExists && (existingTables.has(lowerName) || createdInBatch.has(lowerName))) {
-                  addRisk(
-                    "high",
-                    "syntax",
-                    `Table '${tableName}' already exists. CREATE TABLE will fail unless IF NOT EXISTS is used.`,
-                    "Add IF NOT EXISTS or verify the table name.",
-                  );
-                }
+                const isTempTable =
+                  isTempKeyword || createSchema?.toLowerCase() === "temp";
 
-                if (!existingTables.has(lowerName)) {
-                  createdInBatch.add(lowerName);
+                if (isTempTable) {
+                  if (!hasIfNotExists && tempCreatedInBatch.has(lowerName)) {
+                    addRisk(
+                      "high",
+                      "syntax",
+                      `Table '${tableName}' already exists. CREATE TABLE will fail unless IF NOT EXISTS is used.`,
+                      "Add IF NOT EXISTS or verify the table name.",
+                    );
+                  }
+                  tempCreatedInBatch.add(lowerName);
+                } else {
+                  if (
+                    !hasIfNotExists &&
+                    (existingTables.has(lowerName) || createdInBatch.has(lowerName))
+                  ) {
+                    addRisk(
+                      "high",
+                      "syntax",
+                      `Table '${tableName}' already exists. CREATE TABLE will fail unless IF NOT EXISTS is used.`,
+                      "Add IF NOT EXISTS or verify the table name.",
+                    );
+                  }
+
+                  if (!existingTables.has(lowerName)) {
+                    createdInBatch.add(lowerName);
+                  }
                 }
               }
             }
@@ -485,8 +530,12 @@ export function createMigrationRisksTool(
               "RELEASE",
               "EXPLAIN",
             ];
+            const validKeywordRegex = new RegExp(
+              `^(?:${validKeywords.join("|")})\\b`,
+              "i",
+            );
 
-            if (!validKeywords.some((kw) => upper.startsWith(kw))) {
+            if (!validKeywordRegex.test(analyzedPart)) {
               addRisk(
                 "high",
                 "syntax",
@@ -496,12 +545,25 @@ export function createMigrationRisksTool(
               continue; // Skip further analysis for this part
             }
 
+            // Unsupported non-TABLE ALTER commands (e.g. ALTER VIEW, ALTER INDEX, ALTER TRIGGER)
+            if (
+              /^ALTER\b/i.test(analyzedPart) &&
+              !/^ALTER\s+TABLE\b/i.test(analyzedPart)
+            ) {
+              addRisk(
+                "critical",
+                "alter_limitation",
+                "SQLite only supports ALTER TABLE; other objects (such as views, indexes, or triggers) cannot be altered directly.",
+                "Drop and recreate the object instead of using ALTER.",
+              );
+            }
+
             // ALTER TABLE limitations
-            if (/^ALTER\s+TABLE/i.test(analyzedPart)) {
+            if (/^ALTER\s+TABLE\b/i.test(analyzedPart)) {
               if (
                 /\b(?:MODIFY|CHANGE)\s+(?:COLUMN\s+)?(?:\w+|["'`[\]])/i.test(analyzedPart) ||
                 /\bALTER\s+COLUMN\b/i.test(analyzedPart) ||
-                /\bALTER\s+TABLE\s+(?:(?:\w+|"(?:[^"]|"")+"|'(?:[^']|'')+'|`(?:[^`]|``)+`|\[[^\]]+\])\.)?(?:"(?:[^"]|"")+"|'(?:[^']|'')*'|`(?:[^`]|``)+`|\[[^\]]+\]|\w+)\s+ALTER\s+(?:COLUMN\s+)?(?:\w+|["'`[\]])/i.test(analyzedPart)
+                /\bALTER\s+TABLE\s+(?:(?:\w+|"(?:[^"]|"")+"|'(?:[^']|'')+'|`(?:[^`]|``)+`|\[[^\]]+\])\s*\.\s*)?(?:"(?:[^"]|"")+"|'(?:[^']|'')*'|`(?:[^`]|``)+`|\[[^\]]+\]|\w+)\s+ALTER\s+(?:COLUMN\s+)?(?:\w+|["'`[\]])/i.test(analyzedPart)
               ) {
                 addRisk(
                   "critical",
@@ -566,19 +628,19 @@ export function createMigrationRisksTool(
                 );
               }
 
-              const renameTableMatch = /ALTER\s+TABLE\s+(?:(?:\w+|"(?:[^"]|"")+"|'(?:[^']|'')+'|`(?:[^`]|``)+`|\[[^\]]+\])\.)?(?:"((?:[^"]|"")+)"|'((?:[^']|'')*)'|`((?:[^`]|``)+)`|\[([^\]]+)\]|(\w+))\s+RENAME\s+TO\s+(?:"((?:[^"]|"")+)"|'((?:[^']|'')*)'|`((?:[^`]|``)+)`|\[([^\]]+)\]|(\w+))/i.exec(noCommentsPart);
+              const renameTableRegex = new RegExp(
+                `ALTER\\s+TABLE(?:\\s+|(?=["'\`\\[]))${SQL_TABLE_REF_PART}(?:\\s+|(?<=["'\`\\]]))RENAME\\s+TO(?:\\s+|(?=["'\`\\[]))${SQL_IDENT_CAPTURE}`,
+                "i",
+              );
+              const renameTableMatch = renameTableRegex.exec(noCommentsPart);
               if (renameTableMatch) {
-                let oldTableName = renameTableMatch[1] ?? renameTableMatch[2] ?? renameTableMatch[3] ?? renameTableMatch[4] ?? renameTableMatch[5];
-                let newTableName = renameTableMatch[6] ?? renameTableMatch[7] ?? renameTableMatch[8] ?? renameTableMatch[9] ?? renameTableMatch[10];
+                const { table: oldTableName } = extractTableRefFromGroups(
+                  renameTableMatch.slice(1, 11),
+                );
+                const newTableName = unescapeMatchedIdent(
+                  renameTableMatch.slice(11, 16),
+                );
                 if (oldTableName && newTableName) {
-                  if (renameTableMatch[1]) oldTableName = oldTableName.replace(/""/g, '"');
-                  else if (renameTableMatch[2]) oldTableName = oldTableName.replace(/''/g, "'");
-                  else if (renameTableMatch[3]) oldTableName = oldTableName.replace(/``/g, "`");
-
-                  if (renameTableMatch[6]) newTableName = newTableName.replace(/""/g, '"');
-                  else if (renameTableMatch[7]) newTableName = newTableName.replace(/''/g, "'");
-                  else if (renameTableMatch[8]) newTableName = newTableName.replace(/``/g, "`");
-
                   const oldLower = oldTableName.toLowerCase();
                   const newLower = newTableName.toLowerCase();
 
@@ -589,27 +651,27 @@ export function createMigrationRisksTool(
                       `Target table '${newTableName}' already exists. RENAME TO will fail.`,
                       "Ensure target table name is unique or drop it first.",
                     );
-                  }
-
-                  if (existingTables.has(oldLower)) {
-                    existingTables.add(newLower);
-                    existingTables.delete(oldLower);
-                  }
-                  if (createdInBatch.has(oldLower)) {
-                    createdInBatch.add(newLower);
-                    createdInBatch.delete(oldLower);
-                  }
-                  if (dependentMap.has(oldLower)) {
-                    const deps = dependentMap.get(oldLower);
-                    if (deps) {
-                      dependentMap.set(newLower, deps);
+                  } else {
+                    if (existingTables.has(oldLower)) {
+                      existingTables.add(newLower);
+                      existingTables.delete(oldLower);
                     }
-                    dependentMap.delete(oldLower);
-                  }
-                  for (const deps of dependentMap.values()) {
-                    if (deps.has(oldLower)) {
-                      deps.delete(oldLower);
-                      deps.add(newLower);
+                    if (createdInBatch.has(oldLower)) {
+                      createdInBatch.add(newLower);
+                      createdInBatch.delete(oldLower);
+                    }
+                    if (dependentMap.has(oldLower)) {
+                      const deps = dependentMap.get(oldLower);
+                      if (deps) {
+                        dependentMap.set(newLower, deps);
+                      }
+                      dependentMap.delete(oldLower);
+                    }
+                    for (const deps of dependentMap.values()) {
+                      if (deps.has(oldLower)) {
+                        deps.delete(oldLower);
+                        deps.add(newLower);
+                      }
                     }
                   }
                 }
@@ -617,39 +679,46 @@ export function createMigrationRisksTool(
             }
 
             // DROP TABLE risks
-            if (/^DROP\s+TABLE/i.test(analyzedPart)) {
-              const dropTableRegex =
-                /DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:(?:\w+|"(?:[^"]|"")+"|'(?:[^']|'')+'|`(?:[^`]|``)+`|\[[^\]]+\])\.)?(?:"((?:[^"]|"")+)"|'((?:[^']|'')*)'|`((?:[^`]|``)+)`|\[([^\]]+)\]|(\w+))/i;
+            if (/^DROP\s+TABLE\b/i.test(analyzedPart)) {
+              const dropTableRegex = new RegExp(
+                `DROP\\s+TABLE(?:\\s+IF\\s+EXISTS)?(?:\\s+|(?=["'\`\\[]))${SQL_TABLE_REF_PART}`,
+                "i",
+              );
               const tableMatch = dropTableRegex.exec(noCommentsPart);
-              let tableName =
-                tableMatch?.[1] ??
-                tableMatch?.[2] ??
-                tableMatch?.[3] ??
-                tableMatch?.[4] ??
-                tableMatch?.[5];
-              if (tableName) {
-                if (tableMatch?.[1]) tableName = tableName.replace(/""/g, '"');
-                else if (tableMatch?.[2]) tableName = tableName.replace(/''/g, "'");
-                else if (tableMatch?.[3]) tableName = tableName.replace(/``/g, "`");
-              }
-              
+              const { schema: dropSchema, table: tableName } = tableMatch
+                ? extractTableRefFromGroups(tableMatch.slice(1, 11))
+                : { schema: undefined, table: undefined };
+              const isTempDrop = dropSchema?.toLowerCase() === "temp";
               const lowerTableName = tableName?.toLowerCase();
-              if (lowerTableName && createdInBatch.has(lowerTableName)) {
+
+              if (
+                lowerTableName &&
+                (isTempDrop
+                  ? tempCreatedInBatch.has(lowerTableName)
+                  : createdInBatch.has(lowerTableName) ||
+                    tempCreatedInBatch.has(lowerTableName))
+              ) {
                 // Table was created in this same migration batch, so dropping it is not a data loss risk
                 addRisk(
                   "low",
                   "destructive",
                   `DROP TABLE '${tableName}' is dropping a table created in the same batch.`,
                 );
+                if (isTempDrop || tempCreatedInBatch.has(lowerTableName)) {
+                  tempCreatedInBatch.delete(lowerTableName);
+                } else {
+                  createdInBatch.delete(lowerTableName);
+                }
               } else if (
+                !isTempDrop &&
                 tableName !== undefined &&
-                tableName !== null &&
-                existingTables.has(tableName.toLowerCase())
+                lowerTableName !== undefined &&
+                existingTables.has(lowerTableName)
               ) {
                 // Check for FK dependents (tables that reference this one)
                 let dependentInfo = "";
                 const dependents = Array.from(
-                  dependentMap.get(tableName.toLowerCase()) ?? [],
+                  dependentMap.get(lowerTableName) ?? [],
                 );
                 if (dependents.length > 0) {
                   dependentInfo = ` Tables with FK references to '${tableName}': ${dependents.join(", ")}.`;
@@ -660,7 +729,9 @@ export function createMigrationRisksTool(
                   `DROP TABLE will permanently delete '${tableName}' and all its data.${dependentInfo}`,
                   `Back up data first with sqlite_backup or export the table.${dependentInfo ? " Handle or drop dependent tables first." : ""}`,
                 );
-              } else if (tableName !== undefined && tableName !== null) {
+                existingTables.delete(lowerTableName);
+                createdInBatch.delete(lowerTableName);
+              } else if (tableName !== undefined && lowerTableName !== undefined) {
                 const hasIfExists = /\bIF\s+EXISTS\b/i.test(analyzedPart);
                 if (hasIfExists) {
                   addRisk(
@@ -677,18 +748,12 @@ export function createMigrationRisksTool(
                   );
                 }
               } else {
-                  addRisk(
+                addRisk(
                   "high",
                   "destructive",
                   "DROP TABLE will permanently delete the table and all its data.",
                   "Back up data first.",
                 );
-              }
-              
-              if (tableName) {
-                const lowerName = tableName.toLowerCase();
-                existingTables.delete(lowerName);
-                createdInBatch.delete(lowerName);
               }
             }
 

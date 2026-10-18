@@ -313,7 +313,7 @@ export const MigrationRisksSchema = z
       .preprocess(
         (val: unknown): unknown => (typeof val === "string" ? [val] : val),
         z
-          .array(z.string().min(1, "statement cannot be empty string"))
+          .array(z.string().trim().min(1, "statement cannot be empty string"))
           .max(100, "Maximum 100 statements can be analyzed at once"),
       )
       .optional()

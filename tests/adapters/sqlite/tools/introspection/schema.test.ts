@@ -1178,6 +1178,93 @@ describe("Introspection Schema Tools", () => {
       expect(result.summary.totalRisks).toBe(1);
       expect(result.risks[0]?.description).toContain("my--table");
     });
+
+    it("should reject whitespace-only strings in statements array", async () => {
+      const result = (await tools.get("sqlite_migration_risks")?.({
+        statements: ["   "],
+      })) as { success: boolean; error?: string };
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("statements");
+    });
+
+    it("should flag keyword prefixes without word boundaries and unsupported non-TABLE ALTER commands", async () => {
+      const result = (await tools.get("sqlite_migration_risks")?.({
+        statements: [
+          "DROPPED TABLE departments",
+          "ALTERED TABLE employees ADD COLUMN x INT",
+          "ALTER VIEW v_emp RENAME TO v_emp2",
+        ],
+      })) as {
+        success: boolean;
+        risks: { statementIndex: number; riskLevel: string; category: string }[];
+        summary: { totalRisks: number; highestRisk: string };
+      };
+
+      expect(result.success).toBe(true);
+      expect(result.summary.totalRisks).toBe(3);
+      expect(result.summary.highestRisk).toBe("critical");
+      expect(result.risks[0]?.category).toBe("syntax");
+      expect(result.risks[1]?.category).toBe("syntax");
+      expect(result.risks[2]?.category).toBe("alter_limitation");
+      expect(result.risks[2]?.riskLevel).toBe("critical");
+    });
+
+    it("should handle TEMP table creations, TEMP FK shadowing, self-referencing FKs, adjacent quotes, and failed RENAME TO state", async () => {
+      // Create a self-referencing table and a TEMP table shadowing employees (without FK)
+      await adapter.executeWriteQuery(
+        "CREATE TABLE self_ref_tbl (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES self_ref_tbl(id))",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TABLE employees (id INTEGER PRIMARY KEY)",
+      );
+
+      const result = (await tools.get("sqlite_migration_risks")?.({
+        statements: [
+          // 0: CREATE TEMP TABLE with same name as existing main table should NOT flag already exists
+          "CREATE TEMP TABLE departments (id INT)",
+          // 1: Dropping temp.departments created in same batch is low risk and does not remove main.departments
+          "DROP TABLE temp.departments",
+          // 2: Dropping main.departments (with adjacent quotes and spaces around dot) still detects employees FK despite temp.employees existing
+          'DROP TABLE main . "departments"',
+          // 3: Dropping self_ref_tbl should not list self_ref_tbl as an external FK dependent
+          'DROP TABLE"self_ref_tbl"',
+          // 4: Failed RENAME TO existing table (projects) should not remove employees from existingTables
+          'ALTER TABLE"employees"RENAME TO"projects"',
+          // 5: Subsequent DROP TABLE employees still recognizes employees as an existing table (critical risk)
+          "DROP TABLE employees",
+        ],
+      })) as {
+        success: boolean;
+        risks: {
+          statementIndex: number;
+          riskLevel: string;
+          category: string;
+          description: string;
+        }[];
+      };
+
+      expect(result.success).toBe(true);
+      // 0 had 0 risks
+      expect(result.risks.some((r) => r.statementIndex === 0)).toBe(false);
+      // 1 was low risk batch drop
+      const r1 = result.risks.find((r) => r.statementIndex === 1);
+      expect(r1?.riskLevel).toBe("low");
+      // 2 was critical and mentions employees FK dependent
+      const r2 = result.risks.find((r) => r.statementIndex === 2);
+      expect(r2?.riskLevel).toBe("critical");
+      expect(r2?.description).toContain("employees");
+      // 3 was critical but does NOT mention self_ref_tbl as FK dependent
+      const r3 = result.risks.find((r) => r.statementIndex === 3);
+      expect(r3?.riskLevel).toBe("critical");
+      expect(r3?.description).not.toContain("Tables with FK references");
+      // 4 was high syntax risk (projects already exists)
+      const r4 = result.risks.find((r) => r.statementIndex === 4);
+      expect(r4?.riskLevel).toBe("high");
+      // 5 is still critical because statement 4's rename failed
+      const r5 = result.risks.find((r) => r.statementIndex === 5);
+      expect(r5?.riskLevel).toBe("critical");
+    });
   });
 
   // ===========================================================================

@@ -121,5 +121,29 @@ describe("Storage Analysis Tool", () => {
         expect(res.success).toBe(false);
       }
     });
+
+    it("should not let TEMP tables shadow main table row counts", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE shadow_target (id INTEGER PRIMARY KEY, val TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO shadow_target (val) VALUES ('one'), ('two'), ('three')",
+      );
+      // Create an empty TEMP table with the exact same name
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TABLE shadow_target (id INTEGER PRIMARY KEY)",
+      );
+
+      const result = (await tools.get("sqlite_storage_analysis")?.({})) as {
+        success: boolean;
+        tables: { name: string; rowCount: number; avgRowBytes: number }[];
+      };
+
+      expect(result.success).toBe(true);
+      const tbl = result.tables.find((t) => t.name === "shadow_target");
+      expect(tbl).toBeDefined();
+      expect(tbl?.rowCount).toBe(3);
+      expect(tbl?.avgRowBytes).toBeGreaterThan(0);
+    });
   });
 });

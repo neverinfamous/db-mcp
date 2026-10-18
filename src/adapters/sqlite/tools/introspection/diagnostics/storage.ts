@@ -33,7 +33,7 @@ async function getPragmaValue(
   adapter: SqliteAdapter,
   pragma: string,
 ): Promise<string> {
-  const result = await adapter.executeReadQuery(`PRAGMA ${pragma}`);
+  const result = await adapter.executeReadQuery(`PRAGMA main.${pragma}`);
   const row = result.rows?.[0];
   if (!row) return "unknown";
   // PRAGMA results come back as { pragma_name: value } or { 0: value }
@@ -115,8 +115,8 @@ export function createStorageAnalysisTool(
             // returning fewer rows than requested when system tables are excluded
             const dbstatResult = await adapter.executeReadQuery(
               `SELECT m.tbl_name as name, SUM(d.pgsize) as size_bytes, COUNT(d.name) as page_count
-               FROM dbstat d
-               JOIN sqlite_master m ON d.name = m.name AND m.type IN ('table', 'index')
+               FROM main.dbstat d
+               JOIN main.sqlite_master m ON d.name = m.name COLLATE NOCASE AND m.type IN ('table', 'index')
                ${excludeSystem ? "WHERE m.tbl_name NOT LIKE 'sqlite_%' AND m.tbl_name NOT LIKE '_mcp_%'" : ""}
                GROUP BY m.tbl_name
                ORDER BY size_bytes DESC`,
@@ -135,7 +135,7 @@ export function createStorageAnalysisTool(
             const BATCH_SIZE = 50;
             for (let i = 0; i < targetTables.length; i += BATCH_SIZE) {
                const batch = targetTables.slice(i, i + BATCH_SIZE);
-               const queryParts = batch.map(t => `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM ${quoteSingleIdentifier(t)}`);
+               const queryParts = batch.map(t => `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM "main".${quoteSingleIdentifier(t)}`);
                const query = queryParts.join(" UNION ALL ");
                try {
                  const batchResult = await adapter.executeReadQuery(query);
@@ -146,7 +146,7 @@ export function createStorageAnalysisTool(
                  // fallback for old sqlite versions without union limit
                  for (const t of batch) {
                    try {
-                     const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM ${quoteSingleIdentifier(t)}`);
+                     const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM "main".${quoteSingleIdentifier(t)}`);
                      rowCounts.set(t, Number(res.rows?.[0]?.["cnt"] ?? 0));
                    } catch {
                      rowCounts.set(t, 0);
@@ -178,7 +178,7 @@ export function createStorageAnalysisTool(
           } catch {
             // dbstat not available — fallback to basic table list
             const tablesResult = await adapter.executeReadQuery(
-              `SELECT name, sql FROM sqlite_master
+              `SELECT name, sql FROM main.sqlite_master
                WHERE type = 'table' ${excludeSystem ? "AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%'" : ""}
                ORDER BY name`,
             );
@@ -206,7 +206,7 @@ export function createStorageAnalysisTool(
             // Process tables in batches
             for (let i = 0; i < tablesToAnalyze.length; i += FALLBACK_BATCH) {
                const batch = tablesToAnalyze.slice(i, i + FALLBACK_BATCH);
-               const queryParts = batch.map(t => `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM ${quoteSingleIdentifier(t)}`);
+               const queryParts = batch.map(t => `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM "main".${quoteSingleIdentifier(t)}`);
                const query = queryParts.join(" UNION ALL ");
                try {
                  const countResult = await adapter.executeReadQuery(query);
@@ -216,7 +216,7 @@ export function createStorageAnalysisTool(
                } catch {
                  for (const t of batch) {
                    try {
-                     const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM ${quoteSingleIdentifier(t)}`);
+                     const res = await adapter.executeReadQuery(`SELECT COUNT(*) as cnt FROM "main".${quoteSingleIdentifier(t)}`);
                      fallbackCounts.set(t, Number(res.rows?.[0]?.["cnt"] ?? 0));
                    } catch {
                      fallbackCounts.set(t, 0);

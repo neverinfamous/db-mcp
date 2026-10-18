@@ -364,9 +364,27 @@ describe("codemode api", () => {
         expect.any(Object),
       );
 
+      await api.introspection.storageAnalysis("false");
+      expect(storageTool.handler).toHaveBeenCalledWith(
+        { includeTableDetails: "false" },
+        expect.any(Object),
+      );
+
       await api.introspection.storageAnalysis(false, 10);
       expect(storageTool.handler).toHaveBeenCalledWith(
         { includeTableDetails: false, limit: 10 },
+        expect.any(Object),
+      );
+
+      await api.introspection.storageAnalysis("false", 5);
+      expect(storageTool.handler).toHaveBeenCalledWith(
+        { includeTableDetails: "false", limit: 5 },
+        expect.any(Object),
+      );
+
+      await api.introspection.storageAnalysis(undefined, false);
+      expect(storageTool.handler).toHaveBeenCalledWith(
+        { includeTableDetails: false },
         expect.any(Object),
       );
 
