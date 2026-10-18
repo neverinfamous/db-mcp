@@ -387,11 +387,9 @@ export async function resolveAndValidateGroupColumn(
   rawTable: string,
   resolvedTableName: string,
   colInput: string,
+  safeTable?: string,
 ): Promise<string> {
   const stripped = stripTablePrefix(colInput, resolvedTableName);
-  if (isRowidAlias(stripped, resolvedTableName)) {
-    return quoteTableColumn(stripped, resolvedTableName);
-  }
   const colPart = unquoteIdentifier(stripped);
 
   if (
@@ -406,6 +404,20 @@ export async function resolveAndValidateGroupColumn(
   try {
     resolvedCol = await validateColumnExists(adapter, rawTable, colInput);
   } catch (err: unknown) {
+    if (isRowidAlias(stripped, resolvedTableName)) {
+      const safeRowidCol = quoteTableColumn(stripped, resolvedTableName);
+      if (safeTable !== undefined) {
+        try {
+          await adapter.executeReadQuery(
+            `SELECT ${safeRowidCol} FROM ${safeTable} LIMIT 0`,
+          );
+          return safeRowidCol;
+        } catch {
+          throw err;
+        }
+      }
+      return safeRowidCol;
+    }
     if (!colPart.includes(".")) {
       validateIdentifier(colPart);
     }
@@ -423,6 +435,7 @@ export async function resolveAndValidateAggregateExpression(
   rawTable: string,
   resolvedTableName: string,
   aggExpr: string,
+  safeTable?: string,
 ): Promise<string> {
   const match = /^(\w+)\s*\(\s*(DISTINCT\s+)?(.+?)\s*\)$/i.exec(
     aggExpr.trim(),
@@ -437,7 +450,7 @@ export async function resolveAndValidateAggregateExpression(
     return `${funcName}(*)`;
   }
   const jsonExtractMatch =
-    /^json_extract\(\s*((?:[a-zA-Z_]\w*|"(?:[^"]|"")+")(?:\.(?:[a-zA-Z_]\w*|"(?:[^"]|"")+"))*)\s*,\s*'((?:[^']|'')*)'\s*\)$/i.exec(
+    /^json_extract\s*\(\s*((?:[a-zA-Z_]\w*|"(?:[^"]|"")+")(?:\.(?:[a-zA-Z_]\w*|"(?:[^"]|"")+"))*)\s*,\s*'((?:[^']|'')*)'\s*\)(?:\s*,\s*('(?:[^']|'')*'))?$/i.exec(
       innerArgs,
     );
   if (
@@ -449,19 +462,31 @@ export async function resolveAndValidateAggregateExpression(
       rawTable,
       resolvedTableName,
       jsonExtractMatch[1].trim(),
+      safeTable,
     );
+    if (jsonExtractMatch[3] !== undefined) {
+      return `${funcName}(${distinctPart}json_extract(${resolvedCol}, '${jsonExtractMatch[2]}'), ${jsonExtractMatch[3]})`;
+    }
     return `${funcName}(${distinctPart}json_extract(${resolvedCol}, '${jsonExtractMatch[2]}'))`;
   }
-  const argParts = innerArgs.split(/\s*,\s*(?=(?:[^']*'[^']*')*[^']*$)/);
-  const colArg = argParts[0]?.trim() ?? "";
+  const colWithSepMatch =
+    /^((?:[a-zA-Z_]\w*|"(?:[^"]|"")+")(?:\.(?:[a-zA-Z_]\w*|"(?:[^"]|"")+"))*)(?:\s*,\s*('(?:[^']|'')*'))?$/i.exec(
+      innerArgs,
+    );
+  const colArg =
+    colWithSepMatch?.[1]?.trim() ??
+    innerArgs.split(/\s*,\s*(?=(?:[^']*'[^']*')*[^']*$)/)[0]?.trim() ??
+    "";
+  const sepArg = colWithSepMatch?.[2]?.trim();
   const resolvedCol = await resolveAndValidateGroupColumn(
     adapter,
     rawTable,
     resolvedTableName,
     colArg,
+    safeTable,
   );
-  if (argParts.length > 1 && argParts[1] !== undefined) {
-    return `${funcName}(${distinctPart}${resolvedCol}, ${argParts[1].trim()})`;
+  if (sepArg !== undefined) {
+    return `${funcName}(${distinctPart}${resolvedCol}, ${sepArg})`;
   }
   return `${funcName}(${distinctPart}${resolvedCol})`;
 }

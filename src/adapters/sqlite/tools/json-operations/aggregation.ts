@@ -48,6 +48,32 @@ import {
   resolveAndValidateAggregateExpression,
 } from "./helpers.js";
 
+function collectRowidCols(
+  allowExpressions: boolean,
+  cols: (string | undefined)[],
+): string[] {
+  const rowidCols = new Set<string>();
+  for (const col of cols) {
+    if (col === undefined) continue;
+    if (allowExpressions) {
+      const stripped = col.replace(/'(?:[^']|'')*'/g, "");
+      if (/\browid\b/i.test(stripped)) rowidCols.add("rowid");
+      if (/\b_rowid_\b/i.test(stripped)) rowidCols.add("_rowid_");
+      if (/\boid\b/i.test(stripped)) rowidCols.add("oid");
+    } else {
+      const unquoted = unquoteIdentifier(col).toLowerCase();
+      if (
+        unquoted === "rowid" ||
+        unquoted === "_rowid_" ||
+        unquoted === "oid"
+      ) {
+        rowidCols.add(unquoted);
+      }
+    }
+  }
+  return [...rowidCols];
+}
+
 /**
  * Aggregate values into JSON array
  */
@@ -120,6 +146,7 @@ export function createJsonGroupArrayTool(
             input.table,
             resolvedTarget.table,
             input.valueColumn,
+            safeTable,
           );
         }
 
@@ -136,6 +163,7 @@ export function createJsonGroupArrayTool(
               input.table,
               resolvedTarget.table,
               input.groupByColumn,
+              safeTable,
             );
             groupByCol = sanitizedAlias;
             groupAlias =
@@ -153,15 +181,10 @@ export function createJsonGroupArrayTool(
           input.conditions,
         );
 
-        const combinedCols =
-          `${input.valueColumn} ${input.groupByColumn ?? ""}`.replace(
-            /'(?:[^']|'')*'/g,
-            "",
-          );
-        const rowidCols: string[] = [];
-        if (/\browid\b/i.test(combinedCols)) rowidCols.push("rowid");
-        if (/\b_rowid_\b/i.test(combinedCols)) rowidCols.push("_rowid_");
-        if (/\boid\b/i.test(combinedCols)) rowidCols.push("oid");
+        const rowidCols = collectRowidCols(input.allowExpressions, [
+          valCol,
+          groupByCol,
+        ]);
         let innerSql =
           rowidCols.length > 0
             ? `SELECT ${rowidCols.join(", ")}, * FROM ${safeTable}`
@@ -388,6 +411,7 @@ export function createJsonGroupObjectTool(
               input.table,
               resolvedTarget.table,
               input.groupByColumn,
+              safeTable,
             );
             groupByCol = sanitizedAlias;
             groupAlias =
@@ -406,6 +430,7 @@ export function createJsonGroupObjectTool(
             input.table,
             resolvedTarget.table,
             input.aggregateFunction,
+            safeTable,
           );
 
           let keyCol: string;
@@ -419,6 +444,7 @@ export function createJsonGroupObjectTool(
                 input.table,
                 resolvedTarget.table,
                 input.keyColumn,
+                safeTable,
               );
             }
           } else {
@@ -546,6 +572,7 @@ export function createJsonGroupObjectTool(
               input.table,
               resolvedTarget.table,
               input.keyColumn,
+              safeTable,
             );
           }
         } else {
@@ -562,18 +589,15 @@ export function createJsonGroupObjectTool(
             input.table,
             resolvedTarget.table,
             rawValueCol,
+            safeTable,
           );
         }
 
-        const combinedCols =
-          `${input.keyColumn ?? "rowid"} ${rawValueCol} ${input.groupByColumn ?? ""}`.replace(
-            /'(?:[^']|'')*'/g,
-            "",
-          );
-        const rowidCols: string[] = [];
-        if (/\browid\b/i.test(combinedCols)) rowidCols.push("rowid");
-        if (/\b_rowid_\b/i.test(combinedCols)) rowidCols.push("_rowid_");
-        if (/\boid\b/i.test(combinedCols)) rowidCols.push("oid");
+        const rowidCols = collectRowidCols(input.allowExpressions, [
+          keyColumn,
+          valueColumn,
+          groupByCol,
+        ]);
         let innerSql =
           rowidCols.length > 0
             ? `SELECT ${rowidCols.join(", ")}, * FROM ${safeTable}`

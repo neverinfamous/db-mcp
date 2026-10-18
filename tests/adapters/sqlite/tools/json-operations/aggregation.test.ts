@@ -397,8 +397,86 @@ describe("JSON Operations Tools - Aggregation", () => {
       )) as { success: boolean; rows: Record<string, unknown>[] };
       expect(omittedGroupCondLimit.success).toBe(true);
       expect(omittedGroupCondLimit.rows[0]?.object_result).toEqual({ k1: 10 });
+
+      // 9. GROUP_CONCAT with json_extract + custom separator, and quoted column containing comma
+      await adapter.executeWriteQuery(`
+        ALTER TABLE "dot.obj" ADD COLUMN "col,comma" TEXT DEFAULT 'x'
+      `);
+      const groupConcatExtractSep = (await tools.get("sqlite_json_group_object")?.({
+        table: "dot.obj",
+        keyColumn: "cat",
+        aggregateFunction: "GROUP_CONCAT(json_extract(doc, '$.views'), '|')",
+      })) as { success: boolean; rows: Record<string, unknown>[] };
+      expect(groupConcatExtractSep.success).toBe(true);
+      expect(groupConcatExtractSep.rows[0]?.object_result).toEqual({
+        A: "5|15",
+        B: "25",
+      });
+
+      const groupConcatCommaCol = (await tools.get("sqlite_json_group_object")?.({
+        table: "dot.obj",
+        keyColumn: "cat",
+        aggregateFunction: 'GROUP_CONCAT("col,comma", \'-\')',
+      })) as { success: boolean; rows: Record<string, unknown>[] };
+      expect(groupConcatCommaCol.success).toBe(true);
+      expect(groupConcatCommaCol.rows[0]?.object_result).toEqual({
+        A: "x-x",
+        B: "x",
+      });
+
+      // 10. Literal table-prefixed "table.rowid" column resolution and WITHOUT ROWID explicit rowid pre-validation
+      await adapter.executeWriteQuery(`
+        CREATE TABLE nr_pfx (
+          k TEXT PRIMARY KEY,
+          "nr_pfx.rowid" TEXT,
+          val INTEGER
+        ) WITHOUT ROWID
+      `);
+      await adapter.executeWriteQuery(`
+        INSERT INTO nr_pfx VALUES ('k1', 'lit-rowid-1', 100), ('k2', 'lit-rowid-2', 200)
+      `);
+      const litPrefixedRowid = (await tools.get("sqlite_json_group_object")?.({
+        table: "nr_pfx",
+        keyColumn: "nr_pfx.rowid",
+        valueColumn: "val",
+      })) as { success: boolean; rows: Record<string, unknown>[] };
+      expect(litPrefixedRowid.success).toBe(true);
+      expect(litPrefixedRowid.rows[0]?.object_result).toEqual({
+        "lit-rowid-1": 100,
+        "lit-rowid-2": 200,
+      });
+
+      const missingRowidOnWithoutRowid = (await tools.get("sqlite_json_group_object")?.({
+        table: "nr_pfx",
+        keyColumn: "rowid",
+        valueColumn: "val",
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: Record<string, unknown>;
+      };
+      expect(missingRowidOnWithoutRowid.success).toBe(false);
+      expect(missingRowidOnWithoutRowid.code).toBe("COLUMN_NOT_FOUND");
+      expect(missingRowidOnWithoutRowid.details?.sql).toBeUndefined();
+
+      // 11. Code Mode positional aggregate as 2nd arg with groupByColumn as 3rd arg, and JSON condition string + string limit
+      const posOmittedKeyAgg = (await groupObjFn?.(
+        "dot.obj",
+        "COUNT(*)",
+        "cat",
+      )) as { success: boolean; rows: Record<string, unknown>[] };
+      expect(posOmittedKeyAgg.success).toBe(true);
+      expect(posOmittedKeyAgg.rows.length).toBe(2);
+
+      const posJsonCondLimit = (await groupObjFn?.(
+        "dot.obj",
+        "my.key",
+        "my.val",
+        '{"cat": "A"}',
+        "1",
+      )) as { success: boolean; rows: Record<string, unknown>[] };
+      expect(posJsonCondLimit.success).toBe(true);
+      expect(posJsonCondLimit.rows[0]?.object_result).toEqual({ k1: 10 });
     });
   });
 });
-
-

@@ -1081,6 +1081,15 @@ function normalizeParams(
     const isAggStr = (val: unknown): boolean =>
       typeof val === "string" &&
       /^(count|sum|avg|min|max|group_concat|total)\s*\(/i.test(val.trim());
+    const isJsonConditionStr = (val: unknown): boolean =>
+      typeof val === "string" &&
+      ((val.trim().startsWith("{") && val.trim().endsWith("}")) ||
+        (val.trim().startsWith("[") &&
+          val.trim().endsWith("]") &&
+          !/^\[\s*["']/.test(val.trim())));
+    const isSqlConditionStr = (val: unknown): boolean =>
+      typeof val === "string" &&
+      /[=<>!]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(val);
     const hasExplicitValOrAggInObj = (val: unknown): boolean =>
       isRecord(val) &&
       ("valueColumn" in val ||
@@ -1099,6 +1108,9 @@ function normalizeParams(
     const omittedKeyColumn =
       typeof args[1] === "string" &&
       (args.length === 2 ||
+        isAggStr(args[1]) ||
+        isJsonConditionStr(args[2]) ||
+        (isSqlConditionStr(args[2]) && !isAggStr(args[2])) ||
         (typeof args[2] !== "string" &&
           args[2] !== undefined &&
           !hasExplicitValOrAggInObj(args[2])));
@@ -1125,14 +1137,21 @@ function normalizeParams(
     ];
     for (let i = restStartIdx; i < args.length; i++) {
       const arg = args[i];
-      if (typeof arg === "boolean") {
+      if (
+        typeof arg === "boolean" ||
+        (typeof arg === "string" &&
+          ["true", "false"].includes(arg.trim().toLowerCase()))
+      ) {
         if (!dynamicMapping.includes("allowExpressions")) {
           dynamicMapping.push("allowExpressions");
         } else {
           const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
           if (fallback !== undefined) dynamicMapping.push(fallback);
         }
-      } else if (typeof arg === "number") {
+      } else if (
+        typeof arg === "number" ||
+        (typeof arg === "string" && /^-?\d+$/.test(arg.trim()))
+      ) {
         if (!dynamicMapping.includes("limit")) {
           dynamicMapping.push("limit");
         } else if (!dynamicMapping.includes("offset")) {
@@ -1148,8 +1167,8 @@ function normalizeParams(
             arg.length === 1 &&
             typeof arg[0] === "string")) &&
         !dynamicMapping.includes("groupByColumn") &&
-        (typeof arg !== "string" ||
-          !/[=<>!]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(arg))
+        !isJsonConditionStr(arg) &&
+        !isSqlConditionStr(arg)
       ) {
         dynamicMapping.push("groupByColumn");
       } else if (!dynamicMapping.includes("conditions")) {
