@@ -105,6 +105,8 @@ export const ListViewsSchema = z.preprocess(
       query: "pattern",
       search: "pattern",
       name: "pattern",
+      view: "pattern",
+      viewName: "pattern",
       where: "pattern",
       whereClause: "pattern",
       excludeSystem: "excludeSystemViews",
@@ -120,7 +122,10 @@ export const ListViewsSchema = z.preprocess(
     ) {
       const rec = resolved as Record<string, unknown>;
       if (rec["excludeSystemViews"] === undefined) {
-        const inc = rec["includeSystemViews"] ?? rec["includeSystem"];
+        const inc =
+          rec["includeSystemViews"] ??
+          rec["includeSystem"] ??
+          rec["includeSystemTables"];
         const coerced = coerceBoolean(inc);
         if (typeof coerced === "boolean") {
           rec["excludeSystemViews"] = !coerced;
@@ -139,6 +144,8 @@ export const ListViewsSchema = z.preprocess(
     query: z.string().optional().describe("Alias for pattern"),
     search: z.string().optional().describe("Alias for pattern"),
     name: z.string().optional().describe("Alias for pattern"),
+    view: z.string().optional().describe("Alias for pattern"),
+    viewName: z.string().optional().describe("Alias for pattern"),
     schema: z
       .string()
       .optional()
@@ -189,6 +196,7 @@ export const DropViewSchema = z.preprocess(
   (val) =>
     resolveAliases(val, {
       view: "viewName",
+      view_name: "viewName",
       name: "viewName",
       tableName: "viewName",
       table: "viewName",
@@ -197,6 +205,7 @@ export const DropViewSchema = z.preprocess(
       alias: "schema",
       if_exists: "ifExists",
       ignoreMissing: "ifExists",
+      ignore_missing: "ifExists",
     }),
   z.object({
     viewName: z.string().describe("Name of the view to drop"),

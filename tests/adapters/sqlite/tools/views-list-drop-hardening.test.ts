@@ -1,0 +1,227 @@
+/**
+ * Hardening Tests for sqlite_list_views and sqlite_drop_view
+ */
+
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import {
+  createTestAdapter,
+  type TestAdapter,
+} from "../../../utils/test-adapter.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
+
+describe("sqlite_list_views and sqlite_drop_view hardening", () => {
+  let adapter: TestAdapter;
+  let tools: Map<string, (params: unknown) => Promise<unknown>>;
+
+  beforeEach(async () => {
+    adapter = createTestAdapter();
+    await adapter.connect({
+      type: "sqlite",
+      connectionString: ":memory:",
+    });
+
+    await adapter.executeWriteQuery(
+      "CREATE TABLE base_items (id INTEGER PRIMARY KEY, label TEXT)",
+    );
+
+    tools = new Map();
+    const toolDefs = adapter.getToolDefinitions();
+    const context = { scopes: ["read", "write", "admin"] };
+
+    for (const tool of toolDefs) {
+      tools.set(tool.name, (params) => tool.handler(params, context as never));
+    }
+  });
+
+  afterEach(async () => {
+    await adapter.disconnect();
+  });
+
+  it("should support includeSystemTables, view, and viewName aliases in listViews", async () => {
+    await tools.get("sqlite_create_view")?.({
+      viewName: "v_user_1",
+      selectQuery: "SELECT 1 AS a",
+    });
+    await adapter.executeWriteQuery(
+      "CREATE VIEW _mcp_sys_view AS SELECT 2 AS b",
+    );
+
+    const defaultRes = (await tools.get("sqlite_list_views")?.({})) as {
+      success: boolean;
+      count: number;
+    };
+    expect(defaultRes.success).toBe(true);
+    expect(defaultRes.count).toBe(1);
+
+    const incSysTablesRes = (await tools.get("sqlite_list_views")?.({
+      includeSystemTables: true,
+    })) as {
+      success: boolean;
+      count: number;
+    };
+    expect(incSysTablesRes.success).toBe(true);
+    expect(incSysTablesRes.count).toBe(2);
+
+    const byViewName = (await tools.get("sqlite_list_views")?.({
+      viewName: "v_user_1",
+    })) as {
+      success: boolean;
+      count: number;
+    };
+    expect(byViewName.success).toBe(true);
+    expect(byViewName.count).toBe(1);
+
+    const byView = (await tools.get("sqlite_list_views")?.({
+      view: "v_user_1",
+    })) as {
+      success: boolean;
+      count: number;
+    };
+    expect(byView.success).toBe(true);
+    expect(byView.count).toBe(1);
+  });
+
+  it("should reject unquoted dots in schema parameter and handle whitespace-padded quoted view names", async () => {
+    for (const badSchema of [".main", "main.", "main.sub", '  "   "  ']) {
+      const listBad = (await tools.get("sqlite_list_views")?.({
+        schema: badSchema,
+      })) as {
+        success: boolean;
+        code: string;
+      };
+      expect(listBad.success).toBe(false);
+      expect(listBad.code).toBe("VALIDATION_ERROR");
+
+      const dropBad = (await tools.get("sqlite_drop_view")?.({
+        viewName: "v_any",
+        schema: badSchema,
+      })) as {
+        success: boolean;
+        code: string;
+      };
+      expect(dropBad.success).toBe(false);
+      expect(dropBad.code).toBe("VALIDATION_ERROR");
+    }
+
+    const dropWsEmptyQuoted = (await tools.get("sqlite_drop_view")?.({
+      viewName: '  "   "  ',
+    })) as {
+      success: boolean;
+      code: string;
+    };
+    expect(dropWsEmptyQuoted.success).toBe(false);
+    expect(dropWsEmptyQuoted.code).toBe("VALIDATION_ERROR");
+
+    await tools.get("sqlite_create_view")?.({
+      viewName: "v_ws_quoted",
+      selectQuery: "SELECT 1 AS a",
+    });
+
+    const dropPaddedQuoted = (await tools.get("sqlite_drop_view")?.({
+      viewName: '  "v_ws_quoted"  ',
+    })) as {
+      success: boolean;
+    };
+    expect(dropPaddedQuoted.success).toBe(true);
+
+    await tools.get("sqlite_create_view")?.({
+      viewName: "v_ws_schema_quoted",
+      selectQuery: "SELECT 1 AS a",
+      schema: "temp",
+    });
+
+    const dropPaddedSchemaQuoted = (await tools.get("sqlite_drop_view")?.({
+      view_name: ' "temp" . "v_ws_schema_quoted" ',
+      ignore_missing: false,
+    })) as {
+      success: boolean;
+    };
+    expect(dropPaddedSchemaQuoted.success).toBe(true);
+  });
+
+  it("should handle undefined placeholders, boolean/numeric strings, and boolean-first dropView in Code Mode", async () => {
+    const api = createSqliteApi(
+      adapter.getToolDefinitions(),
+    ).createSandboxBindings();
+    const schemaApi = api["schema"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+
+    await schemaApi["createView"]?.("v_cm_1", "SELECT 1 AS a");
+    await schemaApi["createView"]?.("v_cm_2", "SELECT 2 AS b");
+    await adapter.executeWriteQuery(
+      "CREATE VIEW _mcp_cm_sys AS SELECT 3 AS c",
+    );
+
+    const undefBoolRes = (await schemaApi["listViews"]?.(
+      undefined,
+      false,
+    )) as {
+      success: boolean;
+      count: number;
+    };
+    expect(undefBoolRes.success).toBe(true);
+    expect(undefBoolRes.count).toBe(3);
+
+    const strBoolRes = (await schemaApi["listViews"]?.("false")) as {
+      success: boolean;
+      count: number;
+    };
+    expect(strBoolRes.success).toBe(true);
+    expect(strBoolRes.count).toBe(3);
+
+    const strLimitRes = (await schemaApi["listViews"]?.("1")) as {
+      success: boolean;
+      count: number;
+      views: unknown[];
+    };
+    expect(strLimitRes.success).toBe(true);
+    expect(strLimitRes.count).toBe(2);
+    expect(strLimitRes.views.length).toBe(1);
+
+    const undefLimitOffsetRes = (await schemaApi["listViews"]?.(
+      undefined,
+      undefined,
+      1,
+      1,
+    )) as {
+      success: boolean;
+      count: number;
+      views: { name: string }[];
+    };
+    expect(undefLimitOffsetRes.success).toBe(true);
+    expect(undefLimitOffsetRes.count).toBe(2);
+    expect(undefLimitOffsetRes.views[0]?.name).toBe("v_cm_2");
+
+    const dropBoolFirstMissing = (await schemaApi["dropView"]?.(
+      true,
+      "nonexistent_v_cm",
+    )) as {
+      success: boolean;
+      message: string;
+    };
+    expect(dropBoolFirstMissing.success).toBe(true);
+    expect(dropBoolFirstMissing.message).toContain("did not exist");
+
+    await schemaApi["createView"]?.("v_cm_temp", "SELECT 10 AS t", "temp");
+    const dropSchemaBoolView = (await schemaApi["dropView"]?.(
+      "temp",
+      true,
+      "v_cm_temp",
+    )) as {
+      success: boolean;
+    };
+    expect(dropSchemaBoolView.success).toBe(true);
+
+    await schemaApi["createView"]?.("v_cm_temp2", "SELECT 20 AS t", "temp");
+    const dropBoolSchemaView = (await schemaApi["dropView"]?.(
+      true,
+      "temp",
+      "v_cm_temp2",
+    )) as {
+      success: boolean;
+    };
+    expect(dropBoolSchemaView.success).toBe(true);
+  });
+});

@@ -589,10 +589,19 @@ function normalizeParams(
           }
         }
         if (isListViews) {
-          if (typeof arg === "boolean") {
+          if (
+            typeof arg === "boolean" ||
+            (typeof arg === "string" &&
+              ["true", "false"].includes(arg.trim().toLowerCase()))
+          ) {
             return { excludeSystemViews: arg };
           }
-          if (typeof arg === "number") {
+          if (
+            typeof arg === "number" ||
+            (typeof arg === "string" &&
+              arg.trim() !== "" &&
+              /^-?\d+$/.test(arg.trim()))
+          ) {
             return { limit: arg };
           }
           if (
@@ -6320,16 +6329,61 @@ function normalizeParams(
   }
 
   if (isListViews) {
+    const restKeys = [
+      "pattern",
+      "excludeSystemViews",
+      "limit",
+      "offset",
+      "schema",
+    ];
     const dynamicMapping: string[] = [];
-    for (const arg of args) {
-      if (typeof arg === "string") {
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i];
+      if (arg === undefined) {
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+        continue;
+      }
+      const isBoolLike =
+        typeof arg === "boolean" ||
+        (typeof arg === "string" &&
+          ["true", "false"].includes(arg.trim().toLowerCase()));
+      const isNumLike =
+        typeof arg === "number" ||
+        (typeof arg === "string" &&
+          arg.trim() !== "" &&
+          /^-?\d+$/.test(arg.trim()));
+      if (isBoolLike && !dynamicMapping.includes("excludeSystemViews")) {
+        dynamicMapping.push("excludeSystemViews");
+      } else if (isNumLike && !dynamicMapping.includes("limit")) {
+        dynamicMapping.push("limit");
+      } else if (isNumLike && !dynamicMapping.includes("offset")) {
+        dynamicMapping.push("offset");
+      } else if (typeof arg === "string") {
         const cleaned = arg
           .trim()
           .replace(/^["'`[]|["'`\]]$/g, "")
           .trim()
           .toLowerCase();
+        const nextStrArg = args
+          .slice(i + 1)
+          .find(
+            (a): a is string =>
+              typeof a === "string" &&
+              !["true", "false"].includes(a.trim().toLowerCase()) &&
+              !/^-?\d+$/.test(a.trim()),
+          );
+        const thisHasWildcard =
+          arg.includes("%") || arg.includes("_") || arg.includes("*");
+        const nextHasWildcard =
+          nextStrArg !== undefined &&
+          (nextStrArg.includes("%") ||
+            nextStrArg.includes("_") ||
+            nextStrArg.includes("*"));
         if (
-          (cleaned === "main" || cleaned === "temp") &&
+          (cleaned === "main" ||
+            cleaned === "temp" ||
+            (!thisHasWildcard && nextHasWildcard)) &&
           !dynamicMapping.includes("schema")
         ) {
           dynamicMapping.push("schema");
@@ -6337,16 +6391,13 @@ function normalizeParams(
           dynamicMapping.push("pattern");
         } else if (!dynamicMapping.includes("schema")) {
           dynamicMapping.push("schema");
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
         }
-      } else if (
-        typeof arg === "boolean" &&
-        !dynamicMapping.includes("excludeSystemViews")
-      ) {
-        dynamicMapping.push("excludeSystemViews");
-      } else if (typeof arg === "number" && !dynamicMapping.includes("limit")) {
-        dynamicMapping.push("limit");
-      } else if (typeof arg === "number" && !dynamicMapping.includes("offset")) {
-        dynamicMapping.push("offset");
+      } else {
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
       }
     }
     if (dynamicMapping.length > 0) {
@@ -6379,7 +6430,58 @@ function normalizeParams(
   }
 
   if (methodName === "dropView" || scopedKey === "schema.dropView") {
-    if (typeof args[0] === "string" && typeof args[1] === "string") {
+    if (
+      typeof args[0] === "boolean" ||
+      (typeof args[0] === "string" &&
+        ["true", "false"].includes(args[0].trim().toLowerCase()) &&
+        typeof args[1] === "string")
+    ) {
+      if (typeof args[1] === "string" && typeof args[2] === "string") {
+        const secondLower = args[1]
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim()
+          .toLowerCase();
+        const thirdLower = args[2]
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim()
+          .toLowerCase();
+        if (
+          (secondLower === "main" || secondLower === "temp") &&
+          !["main", "temp"].includes(thirdLower)
+        ) {
+          effectiveParamMapping = ["ifExists", "schema", "viewName"];
+        } else {
+          effectiveParamMapping = ["ifExists", "viewName", "schema"];
+        }
+      } else {
+        effectiveParamMapping = ["ifExists", "viewName", "schema"];
+      }
+    } else if (
+      typeof args[0] === "string" &&
+      (typeof args[1] === "boolean" ||
+        (typeof args[1] === "string" &&
+          ["true", "false", "1", "0"].includes(args[1].trim().toLowerCase()))) &&
+      typeof args[2] === "string"
+    ) {
+      const firstLower = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+      const thirdLower = args[2]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+      if (
+        (firstLower === "main" || firstLower === "temp") &&
+        !["main", "temp"].includes(thirdLower)
+      ) {
+        effectiveParamMapping = ["schema", "ifExists", "viewName"];
+      }
+    } else if (typeof args[0] === "string" && typeof args[1] === "string") {
       const firstLower = args[0]
         .trim()
         .replace(/^["'`[]|["'`\]]$/g, "")
