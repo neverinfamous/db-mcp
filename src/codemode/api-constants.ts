@@ -51,6 +51,8 @@ export const METHOD_ALIASES: Record<string, Record<string, string>> = {
     normalize: "normalizeColumn",
     scan: "securityScan",
     patch: "merge",
+    compare: "diff",
+    jsonDiff: "diff",
   },
   text: {
     extract: "regexExtract",

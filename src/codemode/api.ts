@@ -6031,11 +6031,30 @@ function normalizeParams(
     scopedKey === "json.diff" ||
     (groupName === undefined && methodName === "diff")
   ) {
-    const isPathsTuple =
+    let isPathsTuple =
       Array.isArray(args[2]) &&
       args[2].length === 2 &&
       typeof args[2][0] === "string" &&
       typeof args[2][1] === "string";
+    if (
+      !isPathsTuple &&
+      typeof args[2] === "string" &&
+      args[2].trim().startsWith("[")
+    ) {
+      try {
+        const parsedPaths: unknown = JSON.parse(args[2]);
+        if (
+          Array.isArray(parsedPaths) &&
+          parsedPaths.length === 2 &&
+          typeof parsedPaths[0] === "string" &&
+          typeof parsedPaths[1] === "string"
+        ) {
+          isPathsTuple = true;
+        }
+      } catch {
+        // Ignore parse failures and fall back to path1/path2
+      }
+    }
     const dynamicMapping: string[] = isPathsTuple
       ? ["table", "column", "paths"]
       : ["table", "column", "path1", "path2"];
@@ -6043,12 +6062,15 @@ function normalizeParams(
     const restKeys = ["conditions", "limit", "onlyDifferences", "offset"];
     for (let i = startIdx; i < args.length; i++) {
       const arg = args[i];
-      if (
-        typeof arg === "boolean" &&
-        !dynamicMapping.includes("onlyDifferences")
-      ) {
+      const isBoolLike =
+        typeof arg === "boolean" ||
+        (typeof arg === "string" && /^(?:true|false)$/i.test(arg.trim()));
+      const isNumLike =
+        typeof arg === "number" ||
+        (typeof arg === "string" && /^-?\d+$/.test(arg.trim()));
+      if (isBoolLike && !dynamicMapping.includes("onlyDifferences")) {
         dynamicMapping.push("onlyDifferences");
-      } else if (typeof arg === "number") {
+      } else if (isNumLike) {
         if (!dynamicMapping.includes("limit")) {
           dynamicMapping.push("limit");
         } else if (!dynamicMapping.includes("offset")) {
@@ -8155,17 +8177,28 @@ function normalizeParams(
   }
 
   if (
-    ((groupName === "json" && methodName === "diff") ||
-      scopedKey === "json.diff" ||
-      (groupName === undefined && methodName === "diff")) &&
-    Array.isArray(result["paths"]) &&
-    result["paths"].length === 2 &&
-    typeof result["paths"][0] === "string" &&
-    typeof result["paths"][1] === "string"
+    (groupName === "json" && methodName === "diff") ||
+    scopedKey === "json.diff" ||
+    (groupName === undefined && methodName === "diff")
   ) {
-    result["path1"] ??= result["paths"][0];
-    result["path2"] ??= result["paths"][1];
-    delete result["paths"];
+    let pathsArr: unknown = result["paths"];
+    if (typeof pathsArr === "string" && pathsArr.trim().startsWith("[")) {
+      try {
+        pathsArr = JSON.parse(pathsArr);
+      } catch {
+        // Leave as-is for Zod validation to report
+      }
+    }
+    if (
+      Array.isArray(pathsArr) &&
+      pathsArr.length === 2 &&
+      typeof pathsArr[0] === "string" &&
+      typeof pathsArr[1] === "string"
+    ) {
+      result["path1"] ??= pathsArr[0];
+      result["path2"] ??= pathsArr[1];
+      delete result["paths"];
+    }
   }
 
   // Handle polymorphism for conditions vs whereClause

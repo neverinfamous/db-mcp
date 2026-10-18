@@ -552,6 +552,27 @@ describe("codemode api", () => {
         },
         expect.any(Object),
       );
+
+      await (api.json as Record<string, (...args: unknown[]) => Promise<unknown>>).compare!(
+        "test_jsonb_docs",
+        "doc",
+        '["$.a", "$.b"]',
+        "true",
+        "3",
+        "1",
+      );
+      expect(diffTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "test_jsonb_docs",
+          column: "doc",
+          path1: "$.a",
+          path2: "$.b",
+          onlyDifferences: "true",
+          limit: "3",
+          offset: "1",
+        },
+        expect.any(Object),
+      );
     });
 
     it("should handle zero arguments", async () => {

@@ -294,11 +294,100 @@ describe("createJsonDiffTool", () => {
         paths: ["$.x", "$.y"],
       },
       context,
-    )) as any;
+    )) as Record<string, unknown>;
     expect(leadRes.success).toBe(true);
     expect(leadRes.rowCount).toBe(1);
-    expect(leadRes.diffs[0].rowid).toBe("pk_row_1");
-    expect(leadRes.diffs[0].path1Value).toBe(100);
-    expect(leadRes.diffs[0].path2Value).toBe(200);
+    const leadDiffs = leadRes.diffs as Array<Record<string, unknown>>;
+    expect(leadDiffs[0]?.rowid).toBe("pk_row_1");
+    expect(leadDiffs[0]?.path1Value).toBe(100);
+    expect(leadDiffs[0]?.path2Value).toBe(200);
+  });
+
+  it("should handle literal table-prefixed columns, 3-part column targets, nested 64-bit integers, integer-vs-real at 2^53, and shadowed rowid columns", async () => {
+    await adapter.executeWriteQuery(`CREATE TABLE "t" ("t.doc" TEXT);`);
+    await adapter.executeWriteQuery(`
+      INSERT INTO "t" VALUES (
+        '{"nested1": {"big": 9007199254740993}, "nested2": {"big": "__BIGINT_9007199254740993__"}, "int53": 9007199254740992, "real53": 9007199254740992.0}'
+      );
+    `);
+    await adapter.executeWriteQuery(
+      `CREATE TABLE "shadow_rowid_tbl" (rowid BLOB, doc TEXT);`,
+    );
+    await adapter.executeWriteQuery(
+      `INSERT INTO "shadow_rowid_tbl" VALUES (X'CAFE', '{"a": 1, "b": 2, "int53": 9007199254740992, "real53": 9007199254740992.0}');`,
+    );
+
+    const tool = createJsonDiffTool(adapter as unknown as SqliteAdapter);
+
+    // 1. Literal table-prefixed column + nested 64-bit integer vs sentinel string
+    const nestedRes = (await tool.handler(
+      {
+        table: "t",
+        column: "t.doc",
+        path1: "$.nested1",
+        path2: "$.nested2",
+      },
+      context,
+    )) as Record<string, unknown>;
+    expect(nestedRes.success).toBe(true);
+    const nestedDiffs = nestedRes.diffs as Array<Record<string, unknown>>;
+    expect(nestedDiffs[0]?.identical).toBe(false);
+    expect(nestedDiffs[0]?.path1Value).toEqual({ big: "9007199254740993" });
+    expect(nestedDiffs[0]?.path2Value).toEqual({
+      big: "__BIGINT_9007199254740993__",
+    });
+
+    // 2. 3-part column target + integer vs real at 2^53 (9007199254740992 vs 9007199254740992.0)
+    const intRealRes = (await tool.handler(
+      {
+        table: "shadow_rowid_tbl",
+        column: "main.shadow_rowid_tbl.doc",
+        path1: "$.int53",
+        path2: "$.real53",
+      },
+      context,
+    )) as Record<string, unknown>;
+    expect(intRealRes.success).toBe(true);
+    const intRealDiffs = intRealRes.diffs as Array<Record<string, unknown>>;
+    expect(intRealDiffs[0]?.identical).toBe(true);
+
+    // 3. Keyless table with shadowed BLOB rowid column falls back to _rowid_
+    const shadowRes = (await tool.handler(
+      {
+        table: "shadow_rowid_tbl",
+        column: "doc",
+        path1: "$.a",
+        path2: "$.b",
+      },
+      context,
+    )) as Record<string, unknown>;
+    expect(shadowRes.success).toBe(true);
+    const shadowDiffs = shadowRes.diffs as Array<Record<string, unknown>>;
+    expect(shadowDiffs[0]?.rowid).toBe(1);
+    expect(shadowDiffs[0]?.identical).toBe(false);
+  });
+
+  it("should pre-validate rowid conditions on WITHOUT ROWID tables and views", async () => {
+    await adapter.executeWriteQuery(
+      `CREATE TABLE "no_rowid_diff" (k TEXT PRIMARY KEY, doc TEXT) WITHOUT ROWID;`,
+    );
+    await adapter.executeWriteQuery(
+      `INSERT INTO "no_rowid_diff" VALUES ('r1', '{"a": 1, "b": 2}');`,
+    );
+
+    const tool = createJsonDiffTool(adapter as unknown as SqliteAdapter);
+    const badRowidCond = (await tool.handler(
+      {
+        table: "no_rowid_diff",
+        column: "doc",
+        path1: "$.a",
+        path2: "$.b",
+        conditions: [{ column: "rowid", operator: "=", value: 1 }],
+      },
+      context,
+    )) as Record<string, unknown>;
+    expect(badRowidCond.success).toBe(false);
+    expect(badRowidCond.code).toBe("COLUMN_NOT_FOUND");
   });
 });
+
