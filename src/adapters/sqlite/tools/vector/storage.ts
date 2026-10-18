@@ -606,6 +606,21 @@ export async function validateDimensions(
         expectedDims = parseInt(typeMatch[1], 10);
       }
     }
+    if (
+      expectedDims === undefined &&
+      (!rawVectorCol ||
+        rawVectorCol.toLowerCase() === "vector" ||
+        !hasStandardVectorCol)
+    ) {
+      const dimsDefaultMatch =
+        /(?:"|'|\[|`)?dimensions(?:"|'|\b|\]|`)\s+(?:INTEGER|INT|REAL|NUMERIC|ANY)?\s*[^,)]*\bDEFAULT\s+'?(\d+)'?/i.exec(
+          ddlSql,
+        );
+      if (dimsDefaultMatch?.[1]) {
+        hasDimsColumn = true;
+        expectedDims = parseInt(dimsDefaultMatch[1], 10);
+      }
+    }
   }
 
   // Fallback: infer from existing vector data in the vector column

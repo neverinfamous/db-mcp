@@ -710,7 +710,7 @@ describe("createVectorStoreTool", () => {
   it("should detect dimension mismatch", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation(async (sql: string) => {
-      if (sql.includes("PRAGMA table_info")) {
+      if (sql.includes("PRAGMA table_info") || sql.includes("table_xinfo")) {
         return { rows: [{ name: "dimensions", dflt_value: "3" }] };
       }
       return {
