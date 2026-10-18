@@ -7627,6 +7627,30 @@ function normalizeParams(
   }
 
   if (
+    ((groupName === "vector" && methodName === "dimensions") ||
+      scopedKey === "vector.dimensions" ||
+      methodName === "vectorDimensions" ||
+      scopedKey === "vector.vectorDimensions") &&
+    args.length >= 3 &&
+    typeof args[0] === "string" &&
+    typeof args[1] === "string" &&
+    typeof args[2] === "string"
+  ) {
+    args = [`${args[0].trim()}.${args[1].trim()}`, ...args.slice(2)];
+  }
+
+  if (
+    ((groupName === "vector" && methodName === "normalize") ||
+      scopedKey === "vector.normalize" ||
+      methodName === "vectorNormalize" ||
+      scopedKey === "vector.vectorNormalize") &&
+    args.length >= 2 &&
+    args.every((a) => typeof a === "number")
+  ) {
+    args = [args];
+  }
+
+  if (
     (methodName === "vacuum" || scopedKey === "admin.vacuum") &&
     (typeof args[0] === "boolean" ||
       typeof args[0] === "number" ||

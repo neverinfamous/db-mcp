@@ -1305,6 +1305,120 @@ describe("Vector Tools", () => {
       expect(corruptDimCount.count).toBe(1);
     });
   });
+
+  describe("sqlite_vector_dimensions and sqlite_vector_normalize hardening", () => {
+    it("should normalize integer TypedArrays as numeric arrays instead of raw Float32 bytes, and support Code Mode variadic normalize(x, y)", async () => {
+      const i32Res = (await tools.get("sqlite_vector_normalize")?.({
+        vector: new Int32Array([3, 4]),
+      })) as {
+        success: boolean;
+        normalized: number[];
+        originalMagnitude: number;
+      };
+      expect(i32Res.success).toBe(true);
+      expect(i32Res.originalMagnitude).toBe(5);
+      expect(i32Res.normalized[0]).toBeCloseTo(0.6);
+      expect(i32Res.normalized[1]).toBeCloseTo(0.8);
+
+      const i16Res = (await tools.get("sqlite_vector_normalize")?.({
+        vector: new Int16Array([3, 4, 0]),
+      })) as {
+        success: boolean;
+        normalized: number[];
+        originalMagnitude: number;
+      };
+      expect(i16Res.success).toBe(true);
+      expect(i16Res.originalMagnitude).toBe(5);
+      expect(i16Res.normalized[0]).toBeCloseTo(0.6);
+      expect(i16Res.normalized[1]).toBeCloseTo(0.8);
+      expect(i16Res.normalized[2]).toBe(0);
+
+      const i8Res = (await tools.get("sqlite_vector_normalize")?.({
+        vector: new Int8Array([-6, 8]),
+      })) as {
+        success: boolean;
+        normalized: number[];
+        originalMagnitude: number;
+      };
+      expect(i8Res.success).toBe(true);
+      expect(i8Res.originalMagnitude).toBe(10);
+      expect(i8Res.normalized[0]).toBeCloseTo(-0.6);
+      expect(i8Res.normalized[1]).toBeCloseTo(0.8);
+
+      const u8cRes = (await tools.get("sqlite_vector_normalize")?.({
+        vector: new Uint8ClampedArray([0, 5]),
+      })) as {
+        success: boolean;
+        normalized: number[];
+        originalMagnitude: number;
+      };
+      expect(u8cRes.success).toBe(true);
+      expect(u8cRes.originalMagnitude).toBe(5);
+      expect(u8cRes.normalized[0]).toBe(0);
+      expect(u8cRes.normalized[1]).toBe(1);
+
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      } as never);
+      const cmNorm = (await api.vector["normalize"]?.(3, 4)) as {
+        success: boolean;
+        normalized: number[];
+        originalMagnitude: number;
+      };
+      expect(cmNorm.success).toBe(true);
+      expect(cmNorm.originalMagnitude).toBe(5);
+      expect(cmNorm.normalized).toEqual([0.6, 0.8]);
+    });
+
+    it("should detect dimensions on VIRTUAL/STORED generated columns, ignore corrupt rows with non-null dimensions column, and support whitespace-padded qualified columns and Code Mode 3-arg dimensions", async () => {
+      await adapter.executeQuery(
+        "CREATE TABLE gen_vec_tbl (id INTEGER PRIMARY KEY, raw_vec TEXT, gen_vec TEXT GENERATED ALWAYS AS (raw_vec) VIRTUAL)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO gen_vec_tbl (id, raw_vec) VALUES (1, '[0.1, 0.2, 0.3, 0.4]')",
+      );
+
+      const genDimRes = (await tools.get("sqlite_vector_dimensions")?.({
+        table: "gen_vec_tbl",
+        vectorColumn: "gen_vec",
+      })) as { success: boolean; dimensions: number | null };
+      expect(genDimRes.success).toBe(true);
+      expect(genDimRes.dimensions).toBe(4);
+
+      const wsQualDimRes = (await tools.get("sqlite_vector_dimensions")?.({
+        table: "gen_vec_tbl",
+        vectorColumn: '  "gen_vec_tbl"."gen_vec"  ',
+      })) as { success: boolean; dimensions: number | null };
+      expect(wsQualDimRes.success).toBe(true);
+      expect(wsQualDimRes.dimensions).toBe(4);
+
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      } as never);
+      const cmDim3Args = (await api.vector["dimensions"]?.(
+        "main",
+        "gen_vec_tbl",
+        "gen_vec",
+      )) as { success: boolean; dimensions: number | null };
+      expect(cmDim3Args.success).toBe(true);
+      expect(cmDim3Args.dimensions).toBe(4);
+
+      await adapter.executeQuery(
+        "CREATE TABLE corrupt_only_dims (id INTEGER PRIMARY KEY, vector TEXT, dimensions INTEGER)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO corrupt_only_dims (id, vector, dimensions) VALUES (1, 'not_a_vector', 3), (2, '[]', 3)",
+      );
+
+      const corruptDimsRes = (await tools.get("sqlite_vector_dimensions")?.({
+        table: "corrupt_only_dims",
+        vectorColumn: "vector",
+      })) as { success: boolean; dimensions: number | null; message?: string };
+      expect(corruptDimsRes.success).toBe(true);
+      expect(corruptDimsRes.dimensions).toBeNull();
+    });
+  });
 });
+
 
 

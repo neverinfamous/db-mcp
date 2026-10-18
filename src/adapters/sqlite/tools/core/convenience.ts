@@ -57,7 +57,8 @@ export function quoteTableColumn(
   colRef: string,
   resolvedTableName: string,
 ): string {
-  const rawUnquoted = unquoteIdentifier(colRef);
+  const trimmedRef = colRef.trim();
+  const rawUnquoted = unquoteIdentifier(trimmedRef);
   if (rawUnquoted.trim() === "") {
     throw new ValidationError(
       "Column name cannot be empty",
@@ -65,7 +66,7 @@ export function quoteTableColumn(
     );
   }
   quoteSingleIdentifier(rawUnquoted);
-  const colParsed = parseTableReference(colRef);
+  const colParsed = parseTableReference(trimmedRef);
   if (colParsed.schema !== undefined && colParsed.table === "") {
     quoteSingleIdentifier("");
   }

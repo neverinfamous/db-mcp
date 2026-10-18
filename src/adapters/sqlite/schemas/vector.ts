@@ -24,6 +24,34 @@ const isRawArrayBuffer = (val: unknown): val is ArrayBuffer =>
   Object.prototype.toString.call(val) === "[object ArrayBuffer]" ||
   Object.prototype.toString.call(val) === "[object SharedArrayBuffer]";
 
+const NUMERIC_TYPED_ARRAY_TAGS = new Set([
+  "[object Float32Array]",
+  "[object Float64Array]",
+  "[object Int8Array]",
+  "[object Uint8ClampedArray]",
+  "[object Int16Array]",
+  "[object Uint16Array]",
+  "[object Int32Array]",
+  "[object Uint32Array]",
+]);
+
+const isNumericTypedArray = (val: unknown): val is ArrayLike<number> => {
+  if (val === null || typeof val !== "object") return false;
+  if (
+    val instanceof Float32Array ||
+    val instanceof Float64Array ||
+    val instanceof Int8Array ||
+    val instanceof Uint8ClampedArray ||
+    val instanceof Int16Array ||
+    val instanceof Uint16Array ||
+    val instanceof Int32Array ||
+    val instanceof Uint32Array
+  ) {
+    return true;
+  }
+  return NUMERIC_TYPED_ARRAY_TAGS.has(Object.prototype.toString.call(val));
+};
+
 const isBinaryBufferOrView = (
   val: unknown,
 ): val is ArrayBuffer | ArrayBufferView => {
@@ -32,7 +60,7 @@ const isBinaryBufferOrView = (
     (typeof Buffer !== "undefined" && Buffer.isBuffer(val)) ||
     val instanceof Uint8Array ||
     val instanceof ArrayBuffer ||
-    ArrayBuffer.isView(val)
+    val instanceof DataView
   ) {
     return true;
   }
@@ -71,15 +99,8 @@ const coerceNumberArray = (val: unknown): unknown => {
         return parts.map(toNum);
       }
     }
-  } else if (
-    val instanceof Float32Array ||
-    val instanceof Float64Array ||
-    (val !== null &&
-      typeof val === "object" &&
-      (Object.prototype.toString.call(val) === "[object Float32Array]" ||
-        Object.prototype.toString.call(val) === "[object Float64Array]"))
-  ) {
-    return Array.from(val as ArrayLike<number>);
+  } else if (isNumericTypedArray(val)) {
+    return Array.from(val);
   } else if (isBinaryBufferOrView(val)) {
     try {
       const bytes = isRawArrayBuffer(val)

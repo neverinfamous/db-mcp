@@ -141,15 +141,7 @@ export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         let userWhereSql = "";
-        let normalizedConditions:
-          | {
-              column: string;
-              operator: string;
-              value?: unknown;
-              values?: unknown[] | undefined;
-              isExpression?: boolean | undefined;
-            }[]
-          | undefined;
+        let normalizedConditions: typeof input.conditions;
         if (input.conditions || input.whereClause) {
           normalizedConditions = input.conditions
             ? await resolveVectorConditions(
@@ -159,7 +151,7 @@ export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
               )
             : undefined;
           const { sql: whereSql, params: whereParams } = buildWhereClause(
-            normalizedConditions as never,
+            normalizedConditions,
             getWhereClause(input),
           );
           if (whereSql !== "") {
@@ -289,15 +281,7 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
             : `CASE WHEN ${getJsonArrayValidCondition(vectorColumn)} THEN json_array_length(${vectorColumn}) > 0 AND NOT EXISTS (SELECT 1 FROM json_each(${vectorColumn}) WHERE type NOT IN ('integer', 'real')) WHEN ${getBlobVectorValidCondition(vectorColumn)} THEN length(${vectorColumn}) % 4 = 0 AND length(${vectorColumn}) > 0 ELSE 0 END`;
 
         const whereParts: string[] = [condition];
-        let normalizedConditions:
-          | {
-              column: string;
-              operator: string;
-              value?: unknown;
-              values?: unknown[] | undefined;
-              isExpression?: boolean | undefined;
-            }[]
-          | undefined;
+        let normalizedConditions: typeof input.conditions;
         if (input.conditions || input.whereClause) {
           normalizedConditions = input.conditions
             ? await resolveVectorConditions(
@@ -307,7 +291,7 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
               )
             : undefined;
           const { sql: whereSql, params: whereParams } = buildWhereClause(
-            normalizedConditions as never,
+            normalizedConditions,
             getWhereClause(input),
           );
           if (whereSql !== "") {
@@ -442,7 +426,7 @@ export function createVectorDimensionsTool(
           ? `${quoteSingleIdentifier(resolvedTable.schema)}.`
           : "";
         const pragmaResult = await adapter.executeReadQuery(
-          `PRAGMA ${schemaPrefix}table_info(${quoteSingleIdentifier(resolvedTable.table)})`,
+          `PRAGMA ${schemaPrefix}table_xinfo(${quoteSingleIdentifier(resolvedTable.table)})`,
         );
 
         if (!pragmaResult.rows || pragmaResult.rows.length === 0) {

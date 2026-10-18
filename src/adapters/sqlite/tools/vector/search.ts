@@ -173,7 +173,7 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
               )
             : undefined;
           const { sql: whereSql, params: whereParams } = buildWhereClause(
-            normalizedConditions as never,
+            normalizedConditions,
             getWhereClause(input),
           );
           if (whereSql !== "") {

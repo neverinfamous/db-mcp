@@ -528,9 +528,9 @@ export async function validateDimensions(
   const schemaPrefix = schema ? `${quoteSingleIdentifier(schema)}.` : "";
   const rawVectorCol = vectorColumn ? unquoteIdentifier(vectorColumn) : undefined;
 
-  // Safely check for dimensions column using PRAGMA
+  // Safely check for dimensions column using PRAGMA table_xinfo (supports generated columns)
   const pragmaResult = await adapter.executeReadQuery(
-    `PRAGMA ${schemaPrefix}table_info(${quoteSingleIdentifier(table)})`
+    `PRAGMA ${schemaPrefix}table_xinfo(${quoteSingleIdentifier(table)})`
   );
   
   if (pragmaResult.rows) {
@@ -654,14 +654,12 @@ export async function validateDimensions(
           uniform: true,
         };
       }
-      if (!hasDimsColumn) {
-        return {
-          hasDimsColumn,
-          hasStandardVectorCol,
-          inferred,
-          uniform,
-        };
-      }
+      return {
+        hasDimsColumn,
+        hasStandardVectorCol,
+        inferred,
+        uniform,
+      };
     }
   }
 

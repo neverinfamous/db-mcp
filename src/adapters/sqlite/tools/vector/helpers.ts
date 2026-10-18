@@ -153,6 +153,34 @@ const isRawArrayBuffer = (val: unknown): val is ArrayBuffer =>
   Object.prototype.toString.call(val) === "[object ArrayBuffer]" ||
   Object.prototype.toString.call(val) === "[object SharedArrayBuffer]";
 
+const NUMERIC_TYPED_ARRAY_TAGS = new Set([
+  "[object Float32Array]",
+  "[object Float64Array]",
+  "[object Int8Array]",
+  "[object Uint8ClampedArray]",
+  "[object Int16Array]",
+  "[object Uint16Array]",
+  "[object Int32Array]",
+  "[object Uint32Array]",
+]);
+
+const isNumericTypedArray = (val: unknown): val is ArrayLike<number> => {
+  if (val === null || typeof val !== "object") return false;
+  if (
+    val instanceof Float32Array ||
+    val instanceof Float64Array ||
+    val instanceof Int8Array ||
+    val instanceof Uint8ClampedArray ||
+    val instanceof Int16Array ||
+    val instanceof Uint16Array ||
+    val instanceof Int32Array ||
+    val instanceof Uint32Array
+  ) {
+    return true;
+  }
+  return NUMERIC_TYPED_ARRAY_TAGS.has(Object.prototype.toString.call(val));
+};
+
 const isBinaryBufferOrView = (
   val: unknown,
 ): val is ArrayBuffer | ArrayBufferView => {
@@ -161,7 +189,7 @@ const isBinaryBufferOrView = (
     (typeof Buffer !== "undefined" && Buffer.isBuffer(val)) ||
     val instanceof Uint8Array ||
     val instanceof ArrayBuffer ||
-    ArrayBuffer.isView(val)
+    val instanceof DataView
   ) {
     return true;
   }
@@ -201,15 +229,8 @@ export function parseVector(value: unknown): number[] {
         result = parts.map(strictNum);
       }
     }
-  } else if (
-    value instanceof Float32Array ||
-    value instanceof Float64Array ||
-    (value !== null &&
-      typeof value === "object" &&
-      (Object.prototype.toString.call(value) === "[object Float32Array]" ||
-        Object.prototype.toString.call(value) === "[object Float64Array]"))
-  ) {
-    result = Array.from(value as ArrayLike<number>);
+  } else if (isNumericTypedArray(value)) {
+    result = Array.from(value);
   } else if (isBinaryBufferOrView(value)) {
     const bytes = isRawArrayBuffer(value)
       ? new Uint8Array(value)
