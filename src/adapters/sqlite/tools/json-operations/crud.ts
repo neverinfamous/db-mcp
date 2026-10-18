@@ -20,7 +20,6 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly, write } from "../../../../utils/annotations.js";
 import {
-  quoteSingleIdentifier,
   unquoteIdentifier,
   validateJsonPath,
 } from "../../../../utils/index.js";
@@ -49,16 +48,14 @@ import {
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
-import {
-  quoteTableColumn,
-  normalizeConvenienceConditions,
-} from "../core/convenience.js";
+import { quoteTableColumn } from "../core/convenience.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import {
   toBinaryOrStringInput,
   findInvalidJsonJsValue,
   resolveConditionsPolymorphism,
-  isRowidAlias,
+  unwrapSinglePathParam,
+  resolveValidatedColumnAndConditions,
 } from "./helpers.js";
 
 import { Buffer } from "node:buffer";
@@ -237,17 +234,7 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
             where: "whereClause",
           }),
         );
-        if (
-          isRecord(aliasedParams) &&
-          Array.isArray(aliasedParams["path"]) &&
-          aliasedParams["path"].length === 1 &&
-          typeof aliasedParams["path"][0] === "string"
-        ) {
-          aliasedParams = {
-            ...aliasedParams,
-            path: aliasedParams["path"][0],
-          };
-        }
+        aliasedParams = unwrapSinglePathParam(aliasedParams);
         input = JsonExtractSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -267,25 +254,14 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
           input.table,
         );
         const safeTable = resolvedTarget.safeTable;
-        const safeColumn = quoteTableColumn(input.column, resolvedTarget.table);
-        await validateColumnExists(adapter, input.table, input.column);
-
-        if (input.conditions) {
-          for (const cond of input.conditions) {
-            if (!cond.isExpression) {
-              quoteTableColumn(cond.column, resolvedTarget.table);
-              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
-                await validateColumnExists(adapter, input.table, cond.column);
-              }
-            }
-          }
-        }
-        const normalizedConditions = input.conditions
-          ? normalizeConvenienceConditions(
-              input.conditions,
-              resolvedTarget.table,
-            )
-          : undefined;
+        const { safeColumn, normalizedConditions } =
+          await resolveValidatedColumnAndConditions(
+            adapter,
+            input.table,
+            resolvedTarget,
+            input.column,
+            input.conditions,
+          );
 
         const health =
           typeof adapter.getHealth === "function"
@@ -526,85 +502,30 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
           input.table,
         );
         const safeTable = resolvedTarget.safeTable;
-        const rawSafeMainCol = quoteTableColumn(
-          input.column,
-          resolvedTarget.table,
-        );
-        if (unquoteIdentifier(rawSafeMainCol).toLowerCase() === "_version") {
+        if (
+          unquoteIdentifier(
+            quoteTableColumn(input.column, resolvedTarget.table),
+          ).toLowerCase() === "_version"
+        ) {
           throw new ValidationError(
             "Cannot manually update _version column. It is managed automatically by OCC triggers.",
             "VALIDATION_ERROR",
           );
         }
-        const resolvedMainCol = await validateColumnExists(
-          adapter,
-          input.table,
-          input.column,
-        );
-        const safeColumn =
-          resolvedMainCol.toLowerCase() ===
-            unquoteIdentifier(input.column).toLowerCase() ||
-          resolvedMainCol.toLowerCase() ===
-            unquoteIdentifier(rawSafeMainCol).toLowerCase()
-            ? quoteSingleIdentifier(resolvedMainCol)
-            : rawSafeMainCol;
-
+        const { safeColumn, normalizedConditions } =
+          await resolveValidatedColumnAndConditions(
+            adapter,
+            input.table,
+            resolvedTarget,
+            input.column,
+            input.conditions,
+          );
         if (unquoteIdentifier(safeColumn).toLowerCase() === "_version") {
           throw new ValidationError(
             "Cannot manually update _version column. It is managed automatically by OCC triggers.",
             "VALIDATION_ERROR",
           );
         }
-
-        const resolvedColMap = new Map<string, string>();
-        if (input.conditions) {
-          for (const cond of input.conditions) {
-            if (!cond.isExpression) {
-              const rawCondCol = quoteTableColumn(
-                cond.column,
-                resolvedTarget.table,
-              );
-              try {
-                const resolvedCondCol = await validateColumnExists(
-                  adapter,
-                  input.table,
-                  cond.column,
-                );
-                if (
-                  resolvedCondCol.toLowerCase() ===
-                    unquoteIdentifier(cond.column).toLowerCase() ||
-                  resolvedCondCol.toLowerCase() ===
-                    unquoteIdentifier(rawCondCol).toLowerCase()
-                ) {
-                  resolvedColMap.set(cond.column, resolvedCondCol);
-                }
-              } catch (colErr: unknown) {
-                if (isRowidAlias(cond.column, resolvedTarget.table)) {
-                  try {
-                    const safeRowidCol = quoteTableColumn(
-                      cond.column,
-                      resolvedTarget.table,
-                    );
-                    await adapter.executeReadQuery(
-                      `SELECT ${safeRowidCol} FROM ${safeTable} LIMIT 0`,
-                    );
-                  } catch {
-                    throw colErr;
-                  }
-                } else {
-                  throw colErr;
-                }
-              }
-            }
-          }
-        }
-        const normalizedConditions = input.conditions
-          ? normalizeConvenienceConditions(
-              input.conditions,
-              resolvedTarget.table,
-              resolvedColMap,
-            )
-          : undefined;
 
         const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(
           normalizedConditions,
@@ -838,85 +759,30 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
           input.table,
         );
         const safeTable = resolvedTarget.safeTable;
-        const rawSafeMainCol = quoteTableColumn(
-          input.column,
-          resolvedTarget.table,
-        );
-        if (unquoteIdentifier(rawSafeMainCol).toLowerCase() === "_version") {
+        if (
+          unquoteIdentifier(
+            quoteTableColumn(input.column, resolvedTarget.table),
+          ).toLowerCase() === "_version"
+        ) {
           throw new ValidationError(
             "Cannot manually update _version column. It is managed automatically by OCC triggers.",
             "VALIDATION_ERROR",
           );
         }
-        const resolvedMainCol = await validateColumnExists(
-          adapter,
-          input.table,
-          input.column,
-        );
-        const safeColumn =
-          resolvedMainCol.toLowerCase() ===
-            unquoteIdentifier(input.column).toLowerCase() ||
-          resolvedMainCol.toLowerCase() ===
-            unquoteIdentifier(rawSafeMainCol).toLowerCase()
-            ? quoteSingleIdentifier(resolvedMainCol)
-            : rawSafeMainCol;
-
+        const { safeColumn, normalizedConditions } =
+          await resolveValidatedColumnAndConditions(
+            adapter,
+            input.table,
+            resolvedTarget,
+            input.column,
+            input.conditions,
+          );
         if (unquoteIdentifier(safeColumn).toLowerCase() === "_version") {
           throw new ValidationError(
             "Cannot manually update _version column. It is managed automatically by OCC triggers.",
             "VALIDATION_ERROR",
           );
         }
-
-        const resolvedColMap = new Map<string, string>();
-        if (input.conditions) {
-          for (const cond of input.conditions) {
-            if (!cond.isExpression) {
-              const rawCondCol = quoteTableColumn(
-                cond.column,
-                resolvedTarget.table,
-              );
-              try {
-                const resolvedCondCol = await validateColumnExists(
-                  adapter,
-                  input.table,
-                  cond.column,
-                );
-                if (
-                  resolvedCondCol.toLowerCase() ===
-                    unquoteIdentifier(cond.column).toLowerCase() ||
-                  resolvedCondCol.toLowerCase() ===
-                    unquoteIdentifier(rawCondCol).toLowerCase()
-                ) {
-                  resolvedColMap.set(cond.column, resolvedCondCol);
-                }
-              } catch (colErr: unknown) {
-                if (isRowidAlias(cond.column, resolvedTarget.table)) {
-                  try {
-                    const safeRowidCol = quoteTableColumn(
-                      cond.column,
-                      resolvedTarget.table,
-                    );
-                    await adapter.executeReadQuery(
-                      `SELECT ${safeRowidCol} FROM ${safeTable} LIMIT 0`,
-                    );
-                  } catch {
-                    throw colErr;
-                  }
-                } else {
-                  throw colErr;
-                }
-              }
-            }
-          }
-        }
-        const normalizedConditions = input.conditions
-          ? normalizeConvenienceConditions(
-              input.conditions,
-              resolvedTarget.table,
-              resolvedColMap,
-            )
-          : undefined;
 
         const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(
           normalizedConditions,
@@ -1098,17 +964,7 @@ export function createJsonTypeTool(adapter: SqliteAdapter): ToolDefinition {
             where: "whereClause",
           }),
         );
-        if (
-          isRecord(aliasedParams) &&
-          Array.isArray(aliasedParams["path"]) &&
-          aliasedParams["path"].length === 1 &&
-          typeof aliasedParams["path"][0] === "string"
-        ) {
-          aliasedParams = {
-            ...aliasedParams,
-            path: aliasedParams["path"][0],
-          };
-        }
+        aliasedParams = unwrapSinglePathParam(aliasedParams);
         input = JsonTypeSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -1129,25 +985,14 @@ export function createJsonTypeTool(adapter: SqliteAdapter): ToolDefinition {
           input.table,
         );
         const safeTable = resolvedTarget.safeTable;
-        const safeColumn = quoteTableColumn(input.column, resolvedTarget.table);
-        await validateColumnExists(adapter, input.table, input.column);
-
-        if (input.conditions) {
-          for (const cond of input.conditions) {
-            if (!cond.isExpression) {
-              quoteTableColumn(cond.column, resolvedTarget.table);
-              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
-                await validateColumnExists(adapter, input.table, cond.column);
-              }
-            }
-          }
-        }
-        const normalizedConditions = input.conditions
-          ? normalizeConvenienceConditions(
-              input.conditions,
-              resolvedTarget.table,
-            )
-          : undefined;
+        const { safeColumn, normalizedConditions } =
+          await resolveValidatedColumnAndConditions(
+            adapter,
+            input.table,
+            resolvedTarget,
+            input.column,
+            input.conditions,
+          );
 
         const health =
           typeof adapter.getHealth === "function"
@@ -1233,17 +1078,7 @@ export function createJsonArrayLengthTool(
             where: "whereClause",
           }),
         );
-        if (
-          isRecord(aliasedParams) &&
-          Array.isArray(aliasedParams["path"]) &&
-          aliasedParams["path"].length === 1 &&
-          typeof aliasedParams["path"][0] === "string"
-        ) {
-          aliasedParams = {
-            ...aliasedParams,
-            path: aliasedParams["path"][0],
-          };
-        }
+        aliasedParams = unwrapSinglePathParam(aliasedParams);
         input = JsonArrayLengthSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -1264,25 +1099,14 @@ export function createJsonArrayLengthTool(
           input.table,
         );
         const safeTable = resolvedTarget.safeTable;
-        const safeColumn = quoteTableColumn(input.column, resolvedTarget.table);
-        await validateColumnExists(adapter, input.table, input.column);
-
-        if (input.conditions) {
-          for (const cond of input.conditions) {
-            if (!cond.isExpression) {
-              quoteTableColumn(cond.column, resolvedTarget.table);
-              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
-                await validateColumnExists(adapter, input.table, cond.column);
-              }
-            }
-          }
-        }
-        const normalizedConditions = input.conditions
-          ? normalizeConvenienceConditions(
-              input.conditions,
-              resolvedTarget.table,
-            )
-          : undefined;
+        const { safeColumn, normalizedConditions } =
+          await resolveValidatedColumnAndConditions(
+            adapter,
+            input.table,
+            resolvedTarget,
+            input.column,
+            input.conditions,
+          );
 
         const health =
           typeof adapter.getHealth === "function"
@@ -1403,17 +1227,7 @@ export function createJsonArrayAppendTool(
             version: "expectedVersion",
           }),
         );
-        if (
-          isRecord(aliasedParams) &&
-          Array.isArray(aliasedParams["path"]) &&
-          aliasedParams["path"].length === 1 &&
-          typeof aliasedParams["path"][0] === "string"
-        ) {
-          aliasedParams = {
-            ...aliasedParams,
-            path: aliasedParams["path"][0],
-          };
-        }
+        aliasedParams = unwrapSinglePathParam(aliasedParams);
         input = JsonArrayAppendSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -1451,32 +1265,30 @@ export function createJsonArrayAppendTool(
           input.table,
         );
         const safeTable = resolvedTarget.safeTable;
-        const safeColumn = quoteTableColumn(input.column, resolvedTarget.table);
-        await validateColumnExists(adapter, input.table, input.column);
-
+        if (
+          unquoteIdentifier(
+            quoteTableColumn(input.column, resolvedTarget.table),
+          ).toLowerCase() === "_version"
+        ) {
+          throw new ValidationError(
+            "Cannot manually update _version column. It is managed automatically by OCC triggers.",
+            "VALIDATION_ERROR",
+          );
+        }
+        const { safeColumn, normalizedConditions } =
+          await resolveValidatedColumnAndConditions(
+            adapter,
+            input.table,
+            resolvedTarget,
+            input.column,
+            input.conditions,
+          );
         if (unquoteIdentifier(safeColumn).toLowerCase() === "_version") {
           throw new ValidationError(
             "Cannot manually update _version column. It is managed automatically by OCC triggers.",
             "VALIDATION_ERROR",
           );
         }
-
-        if (input.conditions) {
-          for (const cond of input.conditions) {
-            if (!cond.isExpression) {
-              quoteTableColumn(cond.column, resolvedTarget.table);
-              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
-                await validateColumnExists(adapter, input.table, cond.column);
-              }
-            }
-          }
-        }
-        const normalizedConditions = input.conditions
-          ? normalizeConvenienceConditions(
-              input.conditions,
-              resolvedTarget.table,
-            )
-          : undefined;
 
         const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(
           normalizedConditions,

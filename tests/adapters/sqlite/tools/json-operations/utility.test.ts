@@ -201,6 +201,90 @@ describe("JSON Operations Tools - Utility", () => {
       expect(cmLimitOffset.rowCount).toBe(2);
       expect(cmLimitOffset.lengths).toEqual([3, 0]);
     });
+
+    it("should resolve literal table-prefixed columns, 3-part schema.table.column refs, WITHOUT ROWID rowid errors, and positional condition keys", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE pfx_len_tbl (id INTEGER PRIMARY KEY, "pfx_len_tbl.doc" TEXT, "pfx_len_tbl.tag" TEXT, mode TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO pfx_len_tbl VALUES (1, '{"arr": [1, 2]}', 'alpha', 'fast'), (2, '{"arr": [1, 2, 3, 4]}', 'beta', 'slow')`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TABLE nr_len_tbl (k TEXT PRIMARY KEY, doc TEXT) WITHOUT ROWID`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO nr_len_tbl VALUES ('k1', '[1, 2]')`,
+      );
+
+      // Literal table-prefixed column + condition
+      const pfxRes = (await tools.get("sqlite_json_array_length")?.({
+        table: "pfx_len_tbl",
+        column: "pfx_len_tbl.doc",
+        path: "$.arr",
+        conditions: [{ column: "pfx_len_tbl.tag", operator: "=", value: "alpha" }],
+      })) as {
+        success: boolean;
+        lengths: (number | null)[];
+      };
+      expect(pfxRes.success).toBe(true);
+      expect(pfxRes.lengths).toEqual([2]);
+
+      // 3-part schema.table.column reference + JSON-encoded single-element path string
+      const threePartRes = (await tools.get("sqlite_json_array_length")?.({
+        table: "main.json_docs",
+        column: "main.json_docs.data",
+        path: '["$.tags"]',
+        conditions: [{ column: "main.json_docs.id", operator: "=", value: 2 }],
+      })) as {
+        success: boolean;
+        lengths: (number | null)[];
+      };
+      expect(threePartRes.success).toBe(true);
+      expect(threePartRes.lengths).toEqual([3]);
+
+      // WITHOUT ROWID rowid condition pre-validation
+      const nrRes = (await tools.get("sqlite_json_array_length")?.({
+        table: "nr_len_tbl",
+        column: "doc",
+        conditions: { rowid: 1 },
+      })) as {
+        success: boolean;
+        code: string;
+        details?: Record<string, unknown>;
+      };
+      expect(nrRes.success).toBe(false);
+      expect(nrRes.code).toBe("COLUMN_NOT_FOUND");
+      expect(nrRes.details?.["sql"]).toBeUndefined();
+
+      // Code Mode positional condition map with { mode: "slow" } and multi-path array rejection
+      const api = new SqliteApi(adapter.getToolDefinitions());
+      const cmModeFilter = (await api.json["arrayLength"]?.(
+        "pfx_len_tbl",
+        "pfx_len_tbl.doc",
+        "$.arr",
+        { mode: "slow" },
+      )) as {
+        success: boolean;
+        rowCount: number;
+        lengths: (number | null)[];
+      };
+      expect(cmModeFilter.success).toBe(true);
+      expect(cmModeFilter.rowCount).toBe(1);
+      expect(cmModeFilter.lengths).toEqual([4]);
+
+      const cmMultiPath = (await api.json["arrayLength"]?.(
+        "json_docs",
+        "data",
+        ["$.tags", "$.other"],
+      )) as {
+        success: boolean;
+        code: string;
+        error: string;
+      };
+      expect(cmMultiPath.success).toBe(false);
+      expect(cmMultiPath.code).toBe("VALIDATION_ERROR");
+      expect(cmMultiPath.error).toContain("path:");
+    });
   });
 
   describe("sqlite_json_keys", () => {

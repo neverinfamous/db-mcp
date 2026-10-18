@@ -5492,7 +5492,9 @@ function normalizeParams(
         typeof arg === "string" &&
         !arg.trim().startsWith("$") &&
         (((arg.trim().startsWith("{") && arg.trim().endsWith("}")) ||
-          (arg.trim().startsWith("[") && arg.trim().endsWith("]"))) ||
+          (arg.trim().startsWith("[") &&
+            arg.trim().endsWith("]") &&
+            !/^\[\s*["']/.test(arg.trim()))) ||
           /(?:[=<>!]|(?:\s+(?:IS|IN|LIKE|GLOB|BETWEEN|AND|OR)\s+))/i.test(
             arg,
           )) &&
@@ -5503,13 +5505,13 @@ function normalizeParams(
         (typeof arg === "string" ||
           arg === undefined ||
           (Array.isArray(arg) &&
-            arg.length === 1 &&
-            typeof arg[0] === "string")) &&
+            arg.length > 0 &&
+            arg.every((item) => typeof item === "string"))) &&
         !dynamicMapping.includes("path") &&
         (!dynamicMapping.includes("conditions") ||
           (typeof arg === "string" && arg.trim().startsWith("$")) ||
           (Array.isArray(arg) &&
-            arg.length === 1 &&
+            arg.length > 0 &&
             typeof arg[0] === "string" &&
             arg[0].trim().startsWith("$")))
       ) {
@@ -7275,6 +7277,50 @@ function normalizeParams(
                           ...(result["filterPaths"] !== undefined
                             ? []
                             : ["filterPaths", "filters"]),
+                        ])
+                    : methodName === "type" ||
+                        scopedKey === "json.type" ||
+                        methodName === "arrayLength" ||
+                        scopedKey === "json.arrayLength" ||
+                        methodName === "extract" ||
+                        scopedKey === "json.extract" ||
+                        methodName === "get" ||
+                        scopedKey === "json.get" ||
+                        methodName === "keys" ||
+                        scopedKey === "json.keys" ||
+                        methodName === "each" ||
+                        scopedKey === "json.each"
+                      ? new Set([
+                          "conditions",
+                          "condition",
+                          "filter",
+                          "where",
+                          "whereClause",
+                          "limit",
+                          "offset",
+                          ...(result["path"] !== undefined
+                            ? []
+                            : [
+                                "path",
+                                "jsonPath",
+                                "arrayPath",
+                                "targetPath",
+                                "objectPath",
+                                "selectPath",
+                                "selectPaths",
+                                "paths",
+                                "expr",
+                                "expression",
+                              ].filter((k) => {
+                                const v: unknown =
+                                  arg[k as keyof typeof arg];
+                                return (
+                                  (typeof v === "string" &&
+                                    v.trim().startsWith("$")) ||
+                                  Array.isArray(v) ||
+                                  argKeys.length > 1
+                                );
+                              })),
                         ])
                     : methodName === "trim" ||
                         scopedKey === "text.trim" ||

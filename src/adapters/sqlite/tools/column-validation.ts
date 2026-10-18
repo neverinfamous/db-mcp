@@ -140,6 +140,7 @@ export async function validateTableExists(
 function extractColumnCandidate(
   columnName: string,
   resolvedTableName: string,
+  resolvedSchema?: string | null,
 ): { colParsed: { schema?: string; table: string }; colNameToCheck: string } {
   const rawUnquoted = unquoteIdentifier(columnName);
   const tablePrefix = `${resolvedTableName.toLowerCase()}.`;
@@ -152,6 +153,37 @@ function extractColumnCandidate(
       colParsed,
       colNameToCheck: unquoteIdentifier(rawUnquoted.slice(tablePrefix.length)),
     };
+  }
+  if (colParsed.schema !== undefined && colParsed.schema !== "") {
+    if (colParsed.schema.toLowerCase() === resolvedTableName.toLowerCase()) {
+      return { colParsed, colNameToCheck: colParsed.table };
+    }
+    if (
+      !resolvedSchema ||
+      colParsed.schema.toLowerCase() === resolvedSchema.toLowerCase()
+    ) {
+      const innerUnquoted = unquoteIdentifier(colParsed.table);
+      if (
+        innerUnquoted.toLowerCase().startsWith(tablePrefix) &&
+        innerUnquoted.length > tablePrefix.length
+      ) {
+        return {
+          colParsed,
+          colNameToCheck: unquoteIdentifier(
+            innerUnquoted.slice(tablePrefix.length),
+          ),
+        };
+      }
+      const innerParsed = parseTableReference(colParsed.table);
+      if (
+        innerParsed.schema !== undefined &&
+        innerParsed.schema !== "" &&
+        innerParsed.schema.toLowerCase() === resolvedTableName.toLowerCase() &&
+        innerParsed.table !== ""
+      ) {
+        return { colParsed, colNameToCheck: innerParsed.table };
+      }
+    }
   }
   const colNameToCheck =
     colParsed.schema === "" ||
@@ -180,6 +212,7 @@ export async function validateColumnExists(
   const { colParsed, colNameToCheck } = extractColumnCandidate(
     columnName,
     table,
+    schema,
   );
   if (!colNameToCheck) {
     throw new ResourceNotFoundError(
@@ -321,7 +354,11 @@ export async function validateColumnsExist(
 
   for (const col of columnNames) {
     validateIdentifierReference(col);
-    const { colParsed, colNameToCheck } = extractColumnCandidate(col, table);
+    const { colParsed, colNameToCheck } = extractColumnCandidate(
+      col,
+      table,
+      schema,
+    );
     if (!colNameToCheck) {
       throw new ResourceNotFoundError(
         `Invalid column identifier: '${col}'`,

@@ -7,6 +7,7 @@
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import { Buffer } from "node:buffer";
 import {
+  quoteSingleIdentifier,
   validateIdentifier,
   parseTableReference,
   unquoteIdentifier,
@@ -14,7 +15,10 @@ import {
 } from "../../../../utils/index.js";
 import { validateColumnExists } from "../column-validation.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
-import { quoteTableColumn } from "../core/convenience.js";
+import {
+  quoteTableColumn,
+  normalizeConvenienceConditions,
+} from "../core/convenience.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { isDateObject } from "../json-helpers/helpers.js";
 
@@ -181,12 +185,26 @@ function stripTablePrefix(colRef: string, resolvedTableName: string): string {
     return unquoteIdentifier(unquoted.slice(tablePrefix.length));
   }
   const parsed = parseTableReference(colRef);
-  if (
-    parsed.schema !== undefined &&
-    parsed.schema !== "" &&
-    parsed.schema.toLowerCase() === resolvedTableName.toLowerCase()
-  ) {
-    return parsed.table;
+  if (parsed.schema !== undefined && parsed.schema !== "") {
+    if (parsed.schema.toLowerCase() === resolvedTableName.toLowerCase()) {
+      return parsed.table;
+    }
+    const innerUnquoted = unquoteIdentifier(parsed.table);
+    if (
+      innerUnquoted.toLowerCase().startsWith(tablePrefix) &&
+      innerUnquoted.length > tablePrefix.length
+    ) {
+      return unquoteIdentifier(innerUnquoted.slice(tablePrefix.length));
+    }
+    const innerParsed = parseTableReference(parsed.table);
+    if (
+      innerParsed.schema !== undefined &&
+      innerParsed.schema !== "" &&
+      innerParsed.schema.toLowerCase() === resolvedTableName.toLowerCase() &&
+      innerParsed.table !== ""
+    ) {
+      return innerParsed.table;
+    }
   }
   return colRef;
 }
@@ -199,6 +217,118 @@ export function isRowidAlias(
     stripTablePrefix(colRef, resolvedTableName),
   );
   return /^(rowid|_rowid_|oid)$/i.test(colName);
+}
+
+export function unwrapSinglePathParam(params: unknown): unknown {
+  if (!isRecord(params)) return params;
+  const rawPath = params["path"];
+  if (
+    Array.isArray(rawPath) &&
+    rawPath.length === 1 &&
+    typeof rawPath[0] === "string"
+  ) {
+    return {
+      ...params,
+      path: rawPath[0],
+    };
+  }
+  if (
+    typeof rawPath === "string" &&
+    rawPath.trim().startsWith("[") &&
+    rawPath.trim().endsWith("]")
+  ) {
+    try {
+      const parsed = JSON.parse(rawPath) as unknown;
+      if (
+        Array.isArray(parsed) &&
+        parsed.length === 1 &&
+        typeof parsed[0] === "string"
+      ) {
+        return {
+          ...params,
+          path: parsed[0],
+        };
+      }
+    } catch {
+      // fall through
+    }
+  }
+  return params;
+}
+
+export async function resolveValidatedColumnAndConditions<
+  T extends { column: string; isExpression?: boolean | undefined },
+>(
+  adapter: SqliteAdapter,
+  rawTable: string,
+  resolvedTarget: { table: string; safeTable: string },
+  column: string,
+  conditions?: T[],
+): Promise<{
+  safeColumn: string;
+  normalizedConditions: T[] | undefined;
+}> {
+  const rawSafeMainCol = quoteTableColumn(column, resolvedTarget.table);
+  const resolvedMainCol = await validateColumnExists(
+    adapter,
+    rawTable,
+    column,
+  );
+  const safeColumn =
+    resolvedMainCol.toLowerCase() === unquoteIdentifier(column).toLowerCase() ||
+    resolvedMainCol.toLowerCase() ===
+      unquoteIdentifier(rawSafeMainCol).toLowerCase()
+      ? quoteSingleIdentifier(resolvedMainCol)
+      : rawSafeMainCol;
+
+  const resolvedColMap = new Map<string, string>();
+  if (conditions) {
+    for (const cond of conditions) {
+      if (!cond.isExpression) {
+        const rawCondCol = quoteTableColumn(cond.column, resolvedTarget.table);
+        try {
+          const resolvedCondCol = await validateColumnExists(
+            adapter,
+            rawTable,
+            cond.column,
+          );
+          if (
+            resolvedCondCol.toLowerCase() ===
+              unquoteIdentifier(cond.column).toLowerCase() ||
+            resolvedCondCol.toLowerCase() ===
+              unquoteIdentifier(rawCondCol).toLowerCase()
+          ) {
+            resolvedColMap.set(cond.column, resolvedCondCol);
+          }
+        } catch (colErr: unknown) {
+          if (isRowidAlias(cond.column, resolvedTarget.table)) {
+            try {
+              const safeRowidCol = quoteTableColumn(
+                cond.column,
+                resolvedTarget.table,
+              );
+              await adapter.executeReadQuery(
+                `SELECT ${safeRowidCol} FROM ${resolvedTarget.safeTable} LIMIT 0`,
+              );
+            } catch {
+              throw colErr;
+            }
+          } else {
+            throw colErr;
+          }
+        }
+      }
+    }
+  }
+  const normalizedConditions = conditions
+    ? normalizeConvenienceConditions(
+        conditions,
+        resolvedTarget.table,
+        resolvedColMap,
+      )
+    : undefined;
+
+  return { safeColumn, normalizedConditions };
 }
 
 export async function resolveAndValidateGroupColumn(
