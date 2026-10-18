@@ -352,17 +352,23 @@ export const SpatialImportSchema = z.object({
     coerceGeometryData,
     z.string().describe("Geometry data (WKT string or GeoJSON)"),
   ),
-  geometryColumn: z
-    .string()
-    .optional()
-    .default("geom")
-    .describe("Name of the geometry column to insert into"),
+  geometryColumn: z.preprocess(
+    (val: unknown) => (val === null ? undefined : val),
+    z
+      .string()
+      .optional()
+      .default("geom")
+      .describe("Name of the geometry column to insert into"),
+  ),
   srid: z.preprocess(
     coerceNumber,
     z.number().int().min(-1).max(9999999).optional().default(4326).describe("SRID of input data"),
   ),
-  additionalData: z
-    .record(z.string(), z.unknown())
-    .optional()
-    .describe("Additional column values"),
+  additionalData: z.preprocess(
+    (val: unknown) => (val === null ? undefined : val),
+    z
+      .record(z.string(), z.unknown())
+      .optional()
+      .describe("Additional column values"),
+  ),
 });

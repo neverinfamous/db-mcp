@@ -18,6 +18,7 @@ import {
   parseGeoJsonFeatures,
   parseWktGeometry,
   processAdditionalData,
+  VALID_WKT_TYPES,
 } from "./import-helpers.js";
 import { ensureSpatialite } from "./loader.js";
 import { SpatialImportSchema, VALID_FORMATS } from "./schemas.js";
@@ -52,7 +53,10 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
           values: "additionalData",
           extra: "additionalData",
         });
-        if (isRecord(aliased) && aliased["format"] === undefined) {
+        if (
+          isRecord(aliased) &&
+          (aliased["format"] === undefined || aliased["format"] === null)
+        ) {
           if (isRecord(params) && params["wkt"] !== undefined) {
             aliased["format"] = "wkt";
           } else if (
@@ -60,6 +64,18 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
             isRecord(aliased["data"])
           ) {
             aliased["format"] = "geojson";
+          } else if (typeof aliased["data"] === "string") {
+            const trimmedData = aliased["data"].trim();
+            const upperData = trimmedData.toUpperCase();
+            if (trimmedData.startsWith("{")) {
+              aliased["format"] = "geojson";
+            } else if (
+              /^SRID\b/i.test(trimmedData) ||
+              upperData.startsWith("SRID=") ||
+              VALID_WKT_TYPES.some((t) => upperData.startsWith(t))
+            ) {
+              aliased["format"] = "wkt";
+            }
           }
         }
         const input = SpatialImportSchema.parse(aliased);
@@ -128,10 +144,27 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                   throw new Error(addResult.error);
                 }
               }
-              const pragmaRes = await adapter.executeReadQuery(
+              let pragmaRes = await adapter.executeReadQuery(
                 "SELECT name FROM pragma_table_info(?, ?)",
                 [tableInfo.pragmaTable, tableInfo.pragmaSchema],
               );
+              if (
+                (pragmaRes.rows?.length ?? 0) === 0 &&
+                !tableInfo.hasExplicitSchema &&
+                tableInfo.pragmaSchema === "main"
+              ) {
+                try {
+                  const tempPragmaRes = await adapter.executeReadQuery(
+                    "SELECT name FROM pragma_table_info(?, 'temp')",
+                    [tableInfo.pragmaTable],
+                  );
+                  if ((tempPragmaRes.rows?.length ?? 0) > 0) {
+                    pragmaRes = tempPragmaRes;
+                  }
+                } catch {
+                  // Ignore temp fallback failure
+                }
+              }
               const existingCols = (pragmaRes.rows ?? [])
                 .map((r) =>
                   typeof r["name"] === "string" ? r["name"].toLowerCase() : "",

@@ -76,6 +76,48 @@ export function mergeAdditionalData(
   return merged;
 }
 
+const MIN_SQLITE_INT64 = -9223372036854775808n;
+const MAX_SQLITE_INT64 = 9223372036854775807n;
+
+/**
+ * Validate and sanitize a GeoJSON Geometry object, stripping RFC 7946 §6.1
+ * foreign members (e.g. `id`, `title`, custom metadata) that SpatiaLite's
+ * `GeomFromGeoJSON` C parser would otherwise reject.
+ */
+function sanitizeGeoJsonGeometry(
+  geom: Record<string, unknown>,
+): Record<string, unknown> {
+  const typeVal = geom["type"];
+  if (
+    typeof typeVal !== "string" ||
+    !VALID_GEOJSON_GEOMETRY_TYPES.some((t) => t === typeVal)
+  ) {
+    throw new Error("Invalid or missing GeoJSON type");
+  }
+  if (typeVal === "GeometryCollection") {
+    const geoms = geom["geometries"];
+    if (!Array.isArray(geoms)) {
+      throw new Error("Missing or invalid geometries array");
+    }
+    return {
+      type: "GeometryCollection",
+      geometries: geoms.map((g) => {
+        if (!isRecord(g)) {
+          throw new Error("Invalid geometry in GeometryCollection");
+        }
+        return sanitizeGeoJsonGeometry(g);
+      }),
+    };
+  }
+  if (!Array.isArray(geom["coordinates"])) {
+    throw new Error("Missing or invalid coordinates array");
+  }
+  return {
+    type: typeVal,
+    coordinates: geom["coordinates"],
+  };
+}
+
 /**
  * Parse and validate GeoJSON string into an array of features to import.
  */
@@ -121,7 +163,10 @@ export function parseGeoJsonFeatures(
         ? mergeAdditionalData(baseAdditionalData, featProps, pragmaTable)
         : { ...(baseAdditionalData ?? {}) };
       featuresToImport.push({
-        geomStr: geometry === null ? "null" : JSON.stringify(geometry),
+        geomStr:
+          geometry === null
+            ? "null"
+            : JSON.stringify(sanitizeGeoJsonGeometry(geometry)),
         additionalData: featAdditionalData,
       });
     }
@@ -141,36 +186,53 @@ export function parseGeoJsonFeatures(
       : { ...(baseAdditionalData ?? {}) };
     featuresToImport.push({
       geomStr:
-        obj["geometry"] === null ? "null" : JSON.stringify(obj["geometry"]),
+        obj["geometry"] === null
+          ? "null"
+          : JSON.stringify(sanitizeGeoJsonGeometry(obj["geometry"])),
       additionalData: featAdditionalData,
     });
   } else {
-    const typeVal = obj["type"];
-    if (
-      typeof typeVal !== "string" ||
-      !VALID_GEOJSON_GEOMETRY_TYPES.some((t) => t === typeVal)
-    ) {
-      throw new Error("Invalid or missing GeoJSON type");
-    }
-    if (
-      typeVal === "GeometryCollection" &&
-      !Array.isArray(obj["geometries"])
-    ) {
-      throw new Error("Missing or invalid geometries array");
-    }
-    if (
-      typeVal !== "GeometryCollection" &&
-      !Array.isArray(obj["coordinates"])
-    ) {
-      throw new Error("Missing or invalid coordinates array");
-    }
+    const cleanGeom = sanitizeGeoJsonGeometry(obj);
     featuresToImport.push({
-      geomStr: JSON.stringify(obj),
+      geomStr: JSON.stringify(cleanGeom),
       additionalData: baseAdditionalData ?? {},
     });
   }
 
   return featuresToImport;
+}
+
+/**
+ * Normalize ISO SQL/MM 3D/4D WKT dimension tokens (`POINT Z(...)`, `POINT ZM(...)`, `POINT M(...)`)
+ * to PostGIS EWKT syntax expected by SpatiaLite's `GeomFromEWKT`.
+ */
+function normalizeEwktDimensions(wktBody: string): string {
+  return wktBody
+    .replace(
+      /\b(POINT|LINESTRING|POLYGON|MULTIPOINT|MULTILINESTRING|MULTIPOLYGON|GEOMETRYCOLLECTION)(?:\s+ZM|ZM|\s+Z|Z)\s*\(/gi,
+      "$1(",
+    )
+    .replace(
+      /\b(POINT|LINESTRING|POLYGON|MULTIPOINT|MULTILINESTRING|MULTIPOLYGON|GEOMETRYCOLLECTION)\s+M\s*\(/gi,
+      "$1M(",
+    );
+}
+
+/**
+ * Normalize 3D/4D coordinate tuples lacking an explicit `Z`/`ZM` modifier in plain WKT
+ * so SpatiaLite's `GeomFromText` can parse them.
+ */
+function normalizeWktImplicit3d(rawWkt: string): string {
+  const numRe = "[-+]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?";
+  const match = new RegExp(
+    `^(\\s*(?:POINT|LINESTRING|POLYGON|MULTIPOINT|MULTILINESTRING|MULTIPOLYGON))\\s*(\\(+\\s*${numRe}\\s+${numRe}\\s+${numRe}(?:\\s+(${numRe}))?\\s*[,)])`,
+    "i",
+  ).exec(rawWkt);
+  if (match?.[1] !== undefined && match[2] !== undefined) {
+    const dimMod = match[3] !== undefined ? " ZM" : " Z";
+    return `${match[1]}${dimMod}${rawWkt.slice(match[1].length).trimStart()}`;
+  }
+  return rawWkt;
 }
 
 /**
@@ -206,9 +268,10 @@ export function parseWktGeometry(rawWkt: string):
         error: "Invalid WKT geometry: missing valid geometry type",
       };
     }
+    const normalizedBody = normalizeEwktDimensions(wktBody);
     return {
       ok: true,
-      wkt: `SRID=${String(embeddedSrid)};${wktBody}`,
+      wkt: `SRID=${String(embeddedSrid)};${normalizedBody}`,
       isEWKT: true,
     };
   }
@@ -222,7 +285,7 @@ export function parseWktGeometry(rawWkt: string):
 
   return {
     ok: true,
-    wkt: rawWkt,
+    wkt: normalizeWktImplicit3d(rawWkt),
     isEWKT: false,
   };
 }
@@ -273,6 +336,15 @@ export function processAdditionalData(
       return {
         success: false,
         error: `Invalid numeric value for column '${key}': must be a finite number`,
+      };
+    }
+    if (
+      typeof finalValue === "bigint" &&
+      (finalValue < MIN_SQLITE_INT64 || finalValue > MAX_SQLITE_INT64)
+    ) {
+      return {
+        success: false,
+        error: `Invalid numeric value for column '${key}': BigInt exceeds 64-bit signed integer range`,
       };
     }
     if (finalValue !== null && typeof finalValue === "object") {

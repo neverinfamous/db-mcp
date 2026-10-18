@@ -5174,14 +5174,24 @@ function normalizeParams(
     const isFormatArg = (v: unknown): boolean =>
       typeof v === "string" &&
       ["wkt", "geojson"].includes(v.trim().toLowerCase());
+    const isSpatialDataString = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const trimmed = v.trim();
+      return (
+        trimmed.startsWith("{") ||
+        /^(?:SRID=\s*-?\d+\s*;\s*)?(?:POINT|LINESTRING|POLYGON|MULTIPOINT|MULTILINESTRING|MULTIPOLYGON|GEOMETRYCOLLECTION)\b/i.test(
+          trimmed,
+        )
+      );
+    };
     const dynamicMapping: string[] = ["tableName"];
     if (args.length >= 2) {
       if (isFormatArg(args[1])) {
         dynamicMapping.push("format", "data");
       } else if (isFormatArg(args[2])) {
         dynamicMapping.push("data", "format");
-      } else if (isRecord(args[1])) {
-        dynamicMapping.push("data", "additionalData");
+      } else if (isRecord(args[1]) || isSpatialDataString(args[1])) {
+        dynamicMapping.push("data");
       } else {
         dynamicMapping.push("format", "data");
       }

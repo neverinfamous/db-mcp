@@ -1602,7 +1602,9 @@ describe("createSpatialImportTool", () => {
     expect(badPropsRes.code).toBe("VALIDATION_ERROR");
 
     // 5. Empty FeatureCollection validates table existence
-    adapter.executeReadQuery.mockResolvedValueOnce({ rows: [] });
+    adapter.executeReadQuery
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] });
     const emptyFcMissing = (await tool.handler(
       {
         tableName: "nonexistent_tbl",
@@ -1614,5 +1616,106 @@ describe("createSpatialImportTool", () => {
     expect(emptyFcMissing.success).toBe(false);
     expect(emptyFcMissing.code).toBe("TABLE_NOT_FOUND");
   });
-});
 
+  it("should normalize 3D/4D WKT and EWKT, strip RFC 7946 foreign members, resolve dotted/leading-dot identifiers, auto-detect format, enforce BigInt bounds, and support empty FeatureCollection on temp tables", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockResolvedValue({ rows: [{ valid: 1 }] });
+    adapter.executeWriteQuery.mockResolvedValue({ rowsAffected: 1 });
+    const tool = createSpatialImportTool(adapter);
+
+    // 1. 3D EWKT with ISO SQL/MM Z keyword normalized for GeomFromEWKT
+    const ewkt3dRes = (await tool.handler(
+      {
+        tableName: 'main."dot.geo_p6"',
+        geometryColumn: "dot.geo_p6.my.geom",
+        data: "SRID=4326;POINT Z(40 50 60)",
+        additionalData: { "dot.geo_p6.label": "EWKT 3D" },
+      },
+      ctx,
+    )) as any;
+    expect(ewkt3dRes.success).toBe(true);
+    expect(ewkt3dRes.rowsAffected).toBe(1);
+    expect(adapter.executeWriteQuery).toHaveBeenLastCalledWith(
+      expect.stringContaining('INSERT INTO "main"."dot.geo_p6" ("my.geom", "label")'),
+      ["SRID=4326;POINT(40 50 60)", "EWKT 3D"],
+    );
+
+    // 2. Implicit 3D plain WKT normalized with Z keyword for GeomFromText + leading-dot table prefix stripping
+    const wkt3dRes = (await tool.handler(
+      {
+        tableName: ".lead_geo_p6",
+        geometryColumn: ".lead_geo_p6.geom",
+        data: "POINT(40 50 60)",
+        format: null,
+        additionalData: { ".lead_geo_p6.name": "Implicit 3D" },
+      },
+      ctx,
+    )) as any;
+    expect(wkt3dRes.success).toBe(true);
+    expect(adapter.executeWriteQuery).toHaveBeenLastCalledWith(
+      expect.stringContaining('INSERT INTO ".lead_geo_p6" ("geom", "name")'),
+      ["POINT Z(40 50 60)", 4326, "Implicit 3D"],
+    );
+
+    // 3. RFC 7946 §6.1 foreign members stripped from Geometry and nested GeometryCollection
+    const foreignGeoJsonRes = (await tool.handler(
+      {
+        tableName: "places",
+        geometryColumn: null,
+        additionalData: null,
+        data: JSON.stringify({
+          type: "GeometryCollection",
+          id: "gc-1",
+          custom: "foreign",
+          geometries: [
+            {
+              type: "Point",
+              coordinates: [1, 2],
+              extra: true,
+            },
+          ],
+        }),
+      },
+      ctx,
+    )) as any;
+    expect(foreignGeoJsonRes.success).toBe(true);
+    expect(adapter.executeWriteQuery).toHaveBeenLastCalledWith(
+      expect.stringContaining("GeomFromGeoJSON(?)"),
+      [
+        JSON.stringify({
+          type: "GeometryCollection",
+          geometries: [{ type: "Point", coordinates: [1, 2] }],
+        }),
+        4326,
+      ],
+    );
+
+    // 4. Out-of-range 64-bit BigInt in additionalData returns VALIDATION_ERROR
+    const bigIntErrRes = (await tool.handler(
+      {
+        tableName: "places",
+        format: "wkt",
+        data: "POINT(0 0)",
+        additionalData: { big: BigInt("9223372036854775808") },
+      },
+      ctx,
+    )) as any;
+    expect(bigIntErrRes.success).toBe(false);
+    expect(bigIntErrRes.code).toBe("VALIDATION_ERROR");
+
+    // 5. Empty FeatureCollection on unqualified TEMP table falls back to pragma_table_info(?, 'temp')
+    adapter.executeReadQuery
+      .mockResolvedValueOnce({ rows: [] }) // main
+      .mockResolvedValueOnce({ rows: [{ name: "geom" }] }); // temp
+    const emptyTempFcRes = (await tool.handler(
+      {
+        tableName: "temp_places",
+        format: "geojson",
+        data: { type: "FeatureCollection", features: [] },
+      },
+      ctx,
+    )) as any;
+    expect(emptyTempFcRes.success).toBe(true);
+    expect(emptyTempFcRes.rowsAffected).toBe(0);
+  });
+});

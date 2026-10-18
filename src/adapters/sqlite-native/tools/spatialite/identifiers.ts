@@ -94,10 +94,32 @@ export function parseSpatialIdentifier(raw: string): ParsedSpatialIdentifier {
   }
 
   if (parsedRef.schema !== undefined) {
-    if (
-      !IDENT_SEGMENT_RE.test(parsedRef.schema) ||
-      !IDENT_SEGMENT_RE.test(parsedRef.table)
-    ) {
+    if (!IDENT_SEGMENT_RE.test(parsedRef.schema)) {
+      throw new ValidationError(
+        `Invalid identifier "${trimmed.slice(0, 50)}"`,
+        "VALIDATION_ERROR",
+      );
+    }
+    const dotIdx = trimmed.indexOf(".");
+    const rawTablePart = dotIdx >= 0 ? trimmed.slice(dotIdx + 1).trim() : "";
+    const tablePartWasQuoted =
+      rawTablePart !== "" &&
+      unquoteIdentifier(rawTablePart) !== rawTablePart;
+    if (tablePartWasQuoted) {
+      const tableCheckStr = parsedRef.table.startsWith(".")
+        ? parsedRef.table.slice(1)
+        : parsedRef.table;
+      const tableParts = tableCheckStr.split(".");
+      if (
+        tableParts.length === 0 ||
+        tableParts.some((p) => !IDENT_SEGMENT_RE.test(p))
+      ) {
+        throw new ValidationError(
+          `Invalid identifier "${trimmed.slice(0, 50)}"`,
+          "VALIDATION_ERROR",
+        );
+      }
+    } else if (!IDENT_SEGMENT_RE.test(parsedRef.table)) {
       throw new ValidationError(
         `Invalid identifier "${trimmed.slice(0, 50)}"`,
         "VALIDATION_ERROR",
@@ -208,7 +230,55 @@ export function resolveSpatialColumn(
   rawColumn: string,
   tableNameForQualifier?: string,
 ): { sqlIdent: string; colName: string } {
-  const parsed = parseSpatialIdentifier(rawColumn);
+  let effectiveRaw = rawColumn;
+  if (
+    typeof rawColumn === "string" &&
+    tableNameForQualifier !== undefined &&
+    tableNameForQualifier !== ""
+  ) {
+    const trimmed = rawColumn.trim();
+    const parsedRef = parseTableReference(trimmed);
+    const unquotedWhole = unquoteIdentifier(trimmed);
+    const wasOuterQuoted =
+      parsedRef.schema === undefined && unquotedWhole !== trimmed;
+    if (!wasOuterQuoted) {
+      let candidate = trimmed;
+      const tblLower = tableNameForQualifier.toLowerCase();
+      const tblPrefixes = [
+        `${tblLower}.`,
+        `"${tblLower}".`,
+        `'${tblLower}'.`,
+        `\`${tblLower}\`.`,
+        `[${tblLower}].`,
+      ];
+      const schemaMatch = /^(?:["'`[]?(main|temp)["'`\]]?)\s*\.\s*(.+)$/i.exec(
+        candidate,
+      );
+      if (schemaMatch?.[2] !== undefined) {
+        const afterSchema = schemaMatch[2];
+        if (
+          tblPrefixes.some((prefix) =>
+            afterSchema.toLowerCase().startsWith(prefix),
+          )
+        ) {
+          candidate = afterSchema;
+        }
+      }
+      for (const prefix of tblPrefixes) {
+        if (candidate.toLowerCase().startsWith(prefix)) {
+          const rest = candidate.slice(prefix.length).trim();
+          if (rest !== "") {
+            effectiveRaw =
+              rest.includes(".") && unquoteIdentifier(rest) === rest
+                ? `"${rest}"`
+                : rest;
+          }
+          break;
+        }
+      }
+    }
+  }
+  const parsed = parseSpatialIdentifier(effectiveRaw);
   if (
     parsed.schema !== undefined &&
     !parsed.wasSingleQuoted &&
