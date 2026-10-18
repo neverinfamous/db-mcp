@@ -6259,6 +6259,58 @@ function normalizeParams(
   }
 
   if (
+    methodName === "describeTable" ||
+    scopedKey === "schema.describeTable" ||
+    scopedKey === "schema.describe"
+  ) {
+    if (typeof args[0] === "string" && typeof args[1] === "string") {
+      const firstLower = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+      const secondLower = args[1]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+      if (
+        (firstLower === "main" || firstLower === "temp") &&
+        !["main", "temp"].includes(secondLower)
+      ) {
+        effectiveParamMapping = ["schema", "table"];
+      }
+    }
+  }
+
+  if (
+    methodName === "dropTable" ||
+    scopedKey === "schema.dropTable" ||
+    scopedKey === "schema.drop"
+  ) {
+    if (typeof args[0] === "string" && typeof args[1] === "string") {
+      const firstLower = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+      const secondLower = args[1]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+      if (
+        (firstLower === "main" || firstLower === "temp") &&
+        !["true", "false", "1", "0", "main", "temp"].includes(secondLower)
+      ) {
+        effectiveParamMapping = ["schema", "table", "ifExists"];
+      } else if (!["true", "false", "1", "0"].includes(secondLower)) {
+        effectiveParamMapping = ["table", "schema", "ifExists"];
+      }
+    }
+  }
+
+  if (
     (groupName === "vector" && methodName === "createTable") ||
     scopedKey === "vector.createTable" ||
     methodName === "vectorCreateTable" ||

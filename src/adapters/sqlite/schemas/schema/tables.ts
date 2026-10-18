@@ -162,11 +162,19 @@ export const CreateTableSchema = z.preprocess(
 
 
 export const DescribeTableSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table", name: "table" }),
+  (val) =>
+    resolveAliases(val, {
+      tableName: "table",
+      name: "table",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
+    }),
   z.object({
     table: z.string().min(1, "Table name cannot be empty").describe("Name of the table to describe"),
     tableName: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
     name: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
+    schema: z.string().optional().describe("Database schema name (default: main, or temp/attached alias)"),
   })
 );
 
@@ -177,12 +185,16 @@ export const DropTableSchema = z.preprocess(
       name: "table",
       if_exists: "ifExists",
       ignoreMissing: "ifExists",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
     }),
   z.object({
     table: z.string().min(1, "Table name cannot be empty").describe("Name of the table to drop"),
     tableName: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
     name: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
     ifExists: z.preprocess(coerceBoolean, z.boolean().optional().default(false).describe("Add IF EXISTS clause")),
+    schema: z.string().optional().describe("Database schema name (default: main, or temp/attached alias)"),
   })
 );
 

@@ -452,6 +452,113 @@ describe("Core Tools - DDL", () => {
       );
       expect(triggers.rows?.map((r) => r.name)).not.toContain("search_data_ai");
     });
+
+    it("should resolve TEMP before main for unqualified drop_table and preserve unrelated triggers", async () => {
+      await adapter.executeWriteQuery("CREATE TABLE shared_tbl (id INTEGER)");
+      await adapter.executeWriteQuery("CREATE TABLE audit_log (id INTEGER)");
+      await adapter.executeWriteQuery(`
+        CREATE TRIGGER shared_tbl_ai AFTER INSERT ON shared_tbl
+        BEGIN
+          INSERT INTO audit_log (id) VALUES (new.id);
+        END;
+      `);
+      await adapter.executeWriteQuery("CREATE TEMP TABLE shared_tbl (temp_id INTEGER)");
+
+      // Dropping unqualified shared_tbl should drop temp.shared_tbl first and leave main.shared_tbl + trigger intact
+      const dropTemp = (await tools.get("sqlite_drop_table")?.({
+        table: "shared_tbl",
+      })) as { success: boolean };
+      expect(dropTemp.success).toBe(true);
+
+      const mainTables = await adapter.executeReadQuery(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='shared_tbl'",
+      );
+      expect(mainTables.rows?.length).toBe(1);
+
+      const mainTriggers = await adapter.executeReadQuery(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND name='shared_tbl_ai'",
+      );
+      expect(mainTriggers.rows?.length).toBe(1);
+
+      // Also verify that an unrelated trigger named audit_log_ai on another table is not dropped when audit_log is dropped
+      await adapter.executeWriteQuery(`
+        CREATE TRIGGER audit_log_ai AFTER INSERT ON shared_tbl
+        BEGIN
+          SELECT 1;
+        END;
+      `);
+      const dropAudit = (await tools.get("sqlite_drop_table")?.({
+        table: "audit_log",
+      })) as { success: boolean };
+      expect(dropAudit.success).toBe(true);
+
+      const preservedTrigger = await adapter.executeReadQuery(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND name='audit_log_ai'",
+      );
+      expect(preservedTrigger.rows?.length).toBe(1);
+    });
+
+    it("should support explicit schema parameter, literal dotted names, and conflict detection in describe_table and drop_table", async () => {
+      await adapter.executeWriteQuery('CREATE TABLE "main.dot_tbl" (id INTEGER PRIMARY KEY)');
+      await adapter.executeWriteQuery('CREATE TEMP TABLE "main.dot_in_temp" (tid INTEGER)');
+      await adapter.executeWriteQuery("CREATE TEMP TABLE explicit_temp_tbl (val TEXT)");
+
+      const descDotMain = (await tools.get("sqlite_describe_table")?.({
+        table: '"main.dot_tbl"',
+      })) as { success: boolean; columns: { name: string }[] };
+      expect(descDotMain.success).toBe(true);
+      expect(descDotMain.columns.map((c) => c.name)).toEqual(["id"]);
+
+      const descDotTemp = (await tools.get("sqlite_describe_table")?.({
+        table: '"main.dot_in_temp"',
+      })) as { success: boolean; columns: { name: string }[] };
+      expect(descDotTemp.success).toBe(true);
+      expect(descDotTemp.columns.map((c) => c.name)).toEqual(["tid"]);
+
+      const descExplicitTemp = (await tools.get("sqlite_describe_table")?.({
+        table: "explicit_temp_tbl",
+        schema: "temp",
+      })) as { success: boolean; columns: { name: string }[] };
+      expect(descExplicitTemp.success).toBe(true);
+      expect(descExplicitTemp.columns.map((c) => c.name)).toEqual(["val"]);
+
+      const descConflict = (await tools.get("sqlite_describe_table")?.({
+        table: "temp.explicit_temp_tbl",
+        schema: "main",
+      })) as { success: boolean; code: string };
+      expect(descConflict.success).toBe(false);
+      expect(descConflict.code).toBe("VALIDATION_ERROR");
+
+      const descMissingDb = (await tools.get("sqlite_describe_table")?.({
+        table: "explicit_temp_tbl",
+        schema: "nonexistent_db",
+      })) as { success: boolean; code: string };
+      expect(descMissingDb.success).toBe(false);
+      expect(descMissingDb.code).toBe("DATABASE_NOT_FOUND");
+
+      const dropDotMain = (await tools.get("sqlite_drop_table")?.({
+        table: '"main.dot_tbl"',
+      })) as { success: boolean };
+      expect(dropDotMain.success).toBe(true);
+
+      const dropDotTemp = (await tools.get("sqlite_drop_table")?.({
+        table: '"main.dot_in_temp"',
+      })) as { success: boolean };
+      expect(dropDotTemp.success).toBe(true);
+
+      const dropConflict = (await tools.get("sqlite_drop_table")?.({
+        table: "temp.explicit_temp_tbl",
+        schema: "main",
+      })) as { success: boolean; code: string };
+      expect(dropConflict.success).toBe(false);
+      expect(dropConflict.code).toBe("VALIDATION_ERROR");
+
+      const dropExplicitTemp = (await tools.get("sqlite_drop_table")?.({
+        table: "explicit_temp_tbl",
+        schema: "temp",
+      })) as { success: boolean };
+      expect(dropExplicitTemp.success).toBe(true);
+    });
   });
 
   describe("sqlite_drop_index", () => {

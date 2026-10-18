@@ -40,6 +40,8 @@ import {
   isSpatialiteSystemTable,
   isSpatialiteSystemIndex,
   isSpatialiteSystemView,
+  resolveExplicitSchema,
+  getDatabaseSchemas,
 } from "./system-filters.js";
 import {
   SQLITE_PRAGMA_COLUMN_HIDDEN_VIRTUAL,
@@ -816,7 +818,13 @@ export function createDescribeTableTool(
       let input;
       try {
         input = DescribeTableSchema.parse(
-          resolveAliases(params, { tableName: "table", name: "table" }),
+          resolveAliases(params, {
+            tableName: "table",
+            name: "table",
+            database: "schema",
+            db: "schema",
+            alias: "schema",
+          }),
         );
       } catch (error: unknown) {
         return {
@@ -826,24 +834,28 @@ export function createDescribeTableTool(
         };
       }
 
+      let parsed: { schema?: string; table: string };
+      let rawUnquotedTable: string;
       try {
-        const rawUnquotedTable = unquoteIdentifier(input.table);
+        rawUnquotedTable = unquoteIdentifier(input.table);
         if (rawUnquotedTable.trim() === "") {
           throw new Error("Identifier cannot be empty or whitespace");
         }
         quoteSingleIdentifier(rawUnquotedTable);
         quoteIdentifier(input.table);
 
-        const parsedValidation = parseTableReference(input.table);
-        if (parsedValidation.schema?.trim() === "") {
+        parsed = parseTableReference(input.table);
+        if (parsed.schema?.trim() === "") {
           if (
-            parsedValidation.schema !== "" ||
-            !input.table.trim().startsWith(".") ||
-            rawUnquotedTable.slice(1).trim() === ""
+            parsed.schema === "" &&
+            input.table.trim().startsWith(".") &&
+            rawUnquotedTable.slice(1).trim() !== ""
           ) {
+            parsed = { table: rawUnquotedTable };
+          } else {
             throw new Error("Schema or table name cannot be empty");
           }
-        } else if (parsedValidation.table.trim() === "") {
+        } else if (parsed.table.trim() === "") {
           throw new Error("Table name cannot be empty or whitespace");
         }
       } catch (err: unknown) {
@@ -859,7 +871,117 @@ export function createDescribeTableTool(
       }
 
       try {
-        const tableInfo = await adapter.describeTable(input.table);
+        const checkTableOrViewInSchema = async (
+          schemaName: string,
+          tblName: string,
+        ): Promise<boolean> => {
+          const master =
+            schemaName.toLowerCase() === "temp"
+              ? "sqlite_temp_master"
+              : schemaName.toLowerCase() === "main"
+                ? "sqlite_master"
+                : `${quoteSingleIdentifier(schemaName)}.sqlite_master`;
+          try {
+            const res = await adapter.executeReadQuery(
+              `SELECT 1 FROM ${master} WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE`,
+              [tblName],
+            );
+            return (res.rows?.length ?? 0) > 0;
+          } catch {
+            return false;
+          }
+        };
+
+        let targetTableRef = input.table;
+
+        if (input.schema !== undefined) {
+          const explicitSchema = await resolveExplicitSchema(
+            adapter,
+            input.schema,
+          );
+          if (parsed.schema !== undefined) {
+            if (parsed.schema.toLowerCase() !== explicitSchema.toLowerCase()) {
+              const literalExists = await checkTableOrViewInSchema(
+                explicitSchema,
+                rawUnquotedTable,
+              );
+              if (!literalExists) {
+                const schemas = await getDatabaseSchemas(adapter);
+                if (
+                  schemas.some(
+                    (s) => s.toLowerCase() === parsed.schema?.toLowerCase(),
+                  )
+                ) {
+                  throw new ValidationError(
+                    `Conflicting schema definitions: '${input.schema}' vs '${parsed.schema}'`,
+                  );
+                }
+              }
+              parsed = { schema: explicitSchema, table: rawUnquotedTable };
+            } else {
+              const existsInSchema = await checkTableOrViewInSchema(
+                explicitSchema,
+                parsed.table,
+              );
+              if (
+                !existsInSchema &&
+                (await checkTableOrViewInSchema(
+                  explicitSchema,
+                  rawUnquotedTable,
+                ))
+              ) {
+                parsed = { schema: explicitSchema, table: rawUnquotedTable };
+              } else {
+                parsed = { schema: explicitSchema, table: parsed.table };
+              }
+            }
+          } else {
+            parsed = { schema: explicitSchema, table: parsed.table };
+          }
+          targetTableRef = `${quoteSingleIdentifier(explicitSchema)}.${quoteSingleIdentifier(parsed.table)}`;
+        } else if (parsed.schema !== undefined && parsed.schema !== "") {
+          let schemas = ["main", "temp"];
+          try {
+            schemas = await getDatabaseSchemas(adapter);
+          } catch {
+            // Fallback to main and temp if PRAGMA database_list is unavailable
+          }
+          const matchedSchema = schemas.find(
+            (s) => s.toLowerCase() === parsed.schema?.toLowerCase(),
+          );
+          const existsQualified =
+            matchedSchema !== undefined &&
+            (await checkTableOrViewInSchema(matchedSchema, parsed.table));
+
+          if (existsQualified) {
+            parsed = { schema: matchedSchema, table: parsed.table };
+          } else {
+            let foundLiteralSchema: string | undefined;
+            const searchOrder = [
+              "temp",
+              "main",
+              ...schemas.filter(
+                (s) =>
+                  s.toLowerCase() !== "temp" && s.toLowerCase() !== "main",
+              ),
+            ];
+            for (const s of searchOrder) {
+              if (await checkTableOrViewInSchema(s, rawUnquotedTable)) {
+                foundLiteralSchema = s;
+                break;
+              }
+            }
+            if (foundLiteralSchema !== undefined) {
+              parsed = { schema: foundLiteralSchema, table: rawUnquotedTable };
+              targetTableRef = `${quoteSingleIdentifier(foundLiteralSchema)}.${quoteSingleIdentifier(rawUnquotedTable)}`;
+            } else if (matchedSchema === undefined) {
+              parsed = { table: rawUnquotedTable };
+              targetTableRef = quoteSingleIdentifier(rawUnquotedTable);
+            }
+          }
+        }
+
+        const tableInfo = await adapter.describeTable(targetTableRef);
         const rawColumns = tableInfo.columns ?? [];
 
         // Build enriched column list with optional generated column info
@@ -886,63 +1008,6 @@ export function createDescribeTableTool(
         // Enrich with generated column info from PRAGMA table_xinfo
         // table_xinfo returns 'hidden' field: 0=normal, 2=virtual generated, 3=stored generated
         try {
-          const unquotedTable = unquoteIdentifier(input.table);
-          let parsed = parseTableReference(input.table);
-          if (parsed.schema === "") {
-            parsed = { table: unquotedTable };
-          } else if (parsed.schema && parsed.schema.toLowerCase() !== "main") {
-            let resolvedLiteral = false;
-            try {
-              const mainCheck = await adapter.executeReadQuery(
-                "SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE",
-                [unquotedTable],
-              );
-              if ((mainCheck.rows?.length ?? 0) > 0) {
-                parsed = { table: unquotedTable };
-                resolvedLiteral = true;
-              }
-            } catch {
-              // ignore
-            }
-            if (!resolvedLiteral) {
-              try {
-                const tempCheck = await adapter.executeReadQuery(
-                  "SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE",
-                  [unquotedTable],
-                );
-                if ((tempCheck.rows?.length ?? 0) > 0) {
-                  parsed = { table: unquotedTable };
-                  resolvedLiteral = true;
-                }
-              } catch {
-                // ignore
-              }
-            }
-            if (
-              !resolvedLiteral &&
-              parsed.schema &&
-              parsed.schema.toLowerCase() !== "temp"
-            ) {
-              try {
-                const dbList = await adapter.executeReadQuery(
-                  "PRAGMA database_list",
-                );
-                if (dbList.rows && dbList.rows.length > 0) {
-                  const knownSchemas = new Set(
-                    dbList.rows
-                      .map((r) => rowString(r, "name").toLowerCase())
-                      .filter(Boolean),
-                  );
-                  const targetSchema = parsed.schema.toLowerCase();
-                  if (!knownSchemas.has(targetSchema)) {
-                    parsed = { table: unquotedTable };
-                  }
-                }
-              } catch {
-                // ignore
-              }
-            }
-          }
           let pragmaQuery = `PRAGMA table_xinfo(${quoteSingleIdentifier(parsed.table)})`;
           if (parsed.schema) {
             pragmaQuery = `PRAGMA ${quoteSingleIdentifier(parsed.schema)}.table_xinfo(${quoteSingleIdentifier(parsed.table)})`;
@@ -967,7 +1032,13 @@ export function createDescribeTableTool(
               let ddl = "";
 
               if (schemaName) {
-                const ddlQuery = `SELECT sql FROM ${quoteSingleIdentifier(schemaName)}.sqlite_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE`;
+                const masterTbl =
+                  schemaName.toLowerCase() === "temp"
+                    ? "sqlite_temp_master"
+                    : schemaName.toLowerCase() === "main"
+                      ? "sqlite_master"
+                      : `${quoteSingleIdentifier(schemaName)}.sqlite_master`;
+                const ddlQuery = `SELECT sql FROM ${masterTbl} WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE`;
                 const ddlResult = await adapter.executeReadQuery(ddlQuery, [baseName]);
                 ddl = rowString(ddlResult.rows?.[0], "sql");
               } else {
@@ -1052,7 +1123,7 @@ export function createDescribeTableTool(
           columns: EnrichedColumn[];
         } = {
           success: true,
-          table: tableInfo.name,
+          table: input.table,
           columns: enrichedColumns,
         };
         if (tableInfo.strict !== undefined) {

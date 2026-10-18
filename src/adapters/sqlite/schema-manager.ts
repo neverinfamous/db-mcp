@@ -91,11 +91,22 @@ export class SchemaManager {
    */
   clearTableCache(tableName: string): void {
     const unquoted = unquoteIdentifier(tableName).toLowerCase();
+    const parsed = parseTableReference(tableName);
+    const baseLower = parsed.table.toLowerCase();
     this.metadataCache.delete(`table_${tableName}`);
     for (const key of this.metadataCache.keys()) {
       if (key.startsWith("table_")) {
-        const cachedName = unquoteIdentifier(key.slice(6)).toLowerCase();
-        if (cachedName === unquoted || cachedName.endsWith(`.${unquoted}`)) {
+        const cachedRaw = key.slice(6);
+        const cachedName = unquoteIdentifier(cachedRaw).toLowerCase();
+        const cachedParsed = parseTableReference(cachedRaw);
+        const cachedBaseLower = cachedParsed.table.toLowerCase();
+        if (
+          cachedName === unquoted ||
+          cachedName === baseLower ||
+          cachedBaseLower === baseLower ||
+          cachedName.endsWith(`.${unquoted}`) ||
+          cachedName.endsWith(`.${baseLower}`)
+        ) {
           this.metadataCache.delete(key);
         }
       }
@@ -249,10 +260,11 @@ export class SchemaManager {
             const tableName = rowString(row, "tableName");
             const columnName = rowStringOrNull(row, "columnName");
             if (columnName) {
+              const hidden = rowNumber(row, "hidden");
+              if (hidden === 1) continue;
               const tableInfo = tableMap.get(tableName);
               if (tableInfo) {
                 tableInfo.columns ??= [];
-                const hidden = rowNumber(row, "hidden");
                 tableInfo.columns.push({
                   name: columnName,
                   type: rowString(row, "dataType", "UNKNOWN"),
@@ -277,6 +289,7 @@ export class SchemaManager {
                 tableInfo.columns ??= [];
                 for (const row of result.rows ?? []) {
                   const hidden = rowNumber(row, "hidden");
+                  if (hidden === 1) continue;
                   tableInfo.columns.push({
                     name: rowString(row, "name"),
                     type: rowString(row, "type", "UNKNOWN"),
@@ -310,7 +323,8 @@ export class SchemaManager {
              p.type as dataType, 
              p."notnull", 
              p.pk, 
-             p.dflt_value
+             p.dflt_value,
+             p.hidden
            FROM sqlite_master m
            LEFT JOIN pragma_table_xinfo(m.name, 'main') p
            WHERE m.name IN (${placeholders})
@@ -321,6 +335,7 @@ export class SchemaManager {
           const tableName = rowString(row, "tableName");
           const columnName = rowStringOrNull(row, "columnName");
           if (columnName) {
+            if (rowNumber(row, "hidden") === 1) continue;
             const tableInfo = tableMap.get(tableName);
             if (tableInfo) {
               tableInfo.columns ??= [];
@@ -346,6 +361,7 @@ export class SchemaManager {
             if (tableInfo) {
               tableInfo.columns ??= [];
               for (const row of vResult.rows ?? []) {
+                if (rowNumber(row, "hidden") === 1) continue;
                 tableInfo.columns.push({
                   name: rowString(row, "name"),
                   type: rowString(row, "type", "UNKNOWN"),
@@ -402,20 +418,48 @@ export class SchemaManager {
     const cached = this.getCached(cacheKey) as TableInfo | undefined;
     if (cached) return cached;
 
-    // Check if table exists in main/temp schema first if parsed.schema is not main
+    const unquoted = unquoteIdentifier(tableName);
     let parsed = parseTableReference(tableName);
     if (parsed.schema === "") {
-      parsed = { table: unquoteIdentifier(tableName) };
-    } else if (parsed.schema && parsed.schema.toLowerCase() !== "main") {
-      const unquoted = unquoteIdentifier(tableName);
+      parsed = { table: unquoted };
+    }
+
+    const queryPragma = async (target: {
+      schema?: string;
+      table: string;
+    }): Promise<QueryResult> => {
+      const tbl = quoteSingleIdentifier(target.table);
+      const xinfoSql = target.schema
+        ? `PRAGMA ${quoteSingleIdentifier(target.schema)}.table_xinfo(${tbl})`
+        : `PRAGMA table_xinfo(${tbl})`;
+      let res = await this.executor.executeReadQuery(xinfoSql);
+      if (!res.rows || res.rows.length === 0) {
+        const infoSql = target.schema
+          ? `PRAGMA ${quoteSingleIdentifier(target.schema)}.table_info(${tbl})`
+          : `PRAGMA table_info(${tbl})`;
+        res = await this.executor.executeReadQuery(infoSql);
+      }
+      return res;
+    };
+
+    let result: QueryResult;
+    try {
+      result = await queryPragma(parsed);
+    } catch {
+      result = { rows: [], columns: [] };
+    }
+
+    // If schema-qualified lookup returned 0 rows, check whether tableName is a literal dotted table/view name
+    if ((!result.rows || result.rows.length === 0) && parsed.schema) {
+      let resolvedLiteralSchema: string | undefined;
       let resolvedLiteral = false;
       try {
-        const mainCheck = await this.executor.executeReadQuery(
-          "SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE",
+        const tempCheck = await this.executor.executeReadQuery(
+          "SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE",
           [unquoted],
         );
-        if ((mainCheck.rows?.length ?? 0) > 0) {
-          parsed = { table: unquoted };
+        if ((tempCheck.rows?.length ?? 0) > 0) {
+          resolvedLiteralSchema = "temp";
           resolvedLiteral = true;
         }
       } catch {
@@ -423,66 +467,65 @@ export class SchemaManager {
       }
       if (!resolvedLiteral) {
         try {
-          const tempCheck = await this.executor.executeReadQuery(
-            "SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE",
+          const mainCheck = await this.executor.executeReadQuery(
+            "SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE",
             [unquoted],
           );
-          if ((tempCheck.rows?.length ?? 0) > 0) {
-            parsed = { table: unquoted };
+          if ((mainCheck.rows?.length ?? 0) > 0) {
+            resolvedLiteralSchema = "main";
             resolvedLiteral = true;
           }
         } catch {
           // ignore
         }
       }
-      if (
-        !resolvedLiteral &&
-        parsed.schema &&
-        parsed.schema.toLowerCase() !== "temp"
-      ) {
+      if (!resolvedLiteral) {
         try {
           const dbList = await this.executor.executeReadQuery(
             "PRAGMA database_list",
           );
-          if (dbList.rows && dbList.rows.length > 0) {
-            const knownSchemas = new Set(
-              dbList.rows
-                .map((r) => rowString(r, "name").toLowerCase())
-                .filter(Boolean),
+          for (const dbRow of dbList.rows ?? []) {
+            const dbName = rowString(dbRow, "name");
+            if (!dbName || dbName.toLowerCase() === "main" || dbName.toLowerCase() === "temp") {
+              continue;
+            }
+            const auxCheck = await this.executor.executeReadQuery(
+              `SELECT 1 FROM ${quoteSingleIdentifier(dbName)}.sqlite_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE`,
+              [unquoted],
             );
-            const targetSchema = parsed.schema.toLowerCase();
-            if (!knownSchemas.has(targetSchema)) {
-              parsed = { table: unquoted };
+            if ((auxCheck.rows?.length ?? 0) > 0) {
+              resolvedLiteralSchema = dbName;
+              resolvedLiteral = true;
+              break;
             }
           }
         } catch {
           // ignore
         }
       }
+
+      if (resolvedLiteral && resolvedLiteralSchema !== undefined) {
+        parsed = { schema: resolvedLiteralSchema, table: unquoted };
+        try {
+          result = await queryPragma(parsed);
+        } catch {
+          result = { rows: [], columns: [] };
+        }
+      }
     }
 
     const safeTable = quoteSingleIdentifier(parsed.table);
-    let pragmaQuery = `PRAGMA table_xinfo(${safeTable})`;
-    if (parsed.schema) {
-      pragmaQuery = `PRAGMA ${quoteSingleIdentifier(parsed.schema)}.table_xinfo(${safeTable})`;
-    }
-    let result = await this.executor.executeReadQuery(pragmaQuery);
-    
-    // Fallback to table_info for older SQLite versions (< 3.26.0) where table_xinfo might be unavailable
-    if (!result.rows || result.rows.length === 0) {
-      let fallbackQuery = `PRAGMA table_info(${safeTable})`;
-      if (parsed.schema) {
-        fallbackQuery = `PRAGMA ${quoteSingleIdentifier(parsed.schema)}.table_info(${safeTable})`;
-      }
-      result = await this.executor.executeReadQuery(fallbackQuery);
-    }
 
     if (!result.rows || result.rows.length === 0) {
       let tablesResult;
       if (parsed.schema) {
         try {
+          const masterTbl =
+            parsed.schema.toLowerCase() === "temp"
+              ? "sqlite_temp_master"
+              : `${quoteSingleIdentifier(parsed.schema)}.sqlite_master`;
           tablesResult = await this.executor.executeReadQuery(
-            `SELECT name FROM ${quoteSingleIdentifier(parsed.schema)}.sqlite_master WHERE type IN ('table', 'view')`,
+            `SELECT name FROM ${masterTbl} WHERE type IN ('table', 'view')`,
           );
         } catch {
           tablesResult = await this.executor.executeReadQuery(
@@ -498,7 +541,7 @@ export class SchemaManager {
       
       const parsedTableName = parsed.table;
       
-      if (!allTables.includes(parsedTableName) && !allTables.includes(tableName)) {
+      if (!allTables.includes(parsedTableName)) {
         const suggestion = suggestTableName(parsedTableName, allTables);
         throw new DbMcpError(
           `Table '${tableName}' does not exist`,
@@ -518,6 +561,7 @@ export class SchemaManager {
     for (let i = 0; i < n; i++) {
       const row = rows[i];
       if (row) {
+        if (rowNumber(row, "hidden") === 1) continue;
         columns.push({
           name: rowString(row, "name"),
           type: rowString(row, "type"),

@@ -6,7 +6,11 @@ import { destructive } from "../../../../utils/annotations.js";
 import { quoteIdentifier, parseTableReference, quoteSingleIdentifier, unquoteIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
-import { isSpatialiteSystemTable } from "./system-filters.js";
+import {
+  isSpatialiteSystemTable,
+  resolveExplicitSchema,
+  getDatabaseSchemas,
+} from "./system-filters.js";
 import { suggestTableName } from "../../../../utils/errors/index.js";
 
 /**
@@ -31,17 +35,20 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
             name: "table",
             if_exists: "ifExists",
             ignoreMissing: "ifExists",
+            database: "schema",
+            db: "schema",
+            alias: "schema",
           }),
         );
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
-      // Validate and resolve table name
-      let safeTable: string;
+      // Validate and parse table reference
       let parsed: { schema?: string; table: string };
+      let rawUnquotedTable: string;
       try {
-        const rawUnquotedTable = unquoteIdentifier(input.table);
+        rawUnquotedTable = unquoteIdentifier(input.table);
         if (rawUnquotedTable.trim() === "") {
           throw new Error("Identifier cannot be empty or whitespace");
         }
@@ -63,66 +70,6 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
         if (parsed.table.trim() === "") {
           throw new Error("Table name cannot be empty or whitespace");
         }
-
-        if (parsed.schema && parsed.schema.toLowerCase() !== "main") {
-          let resolvedLiteral = false;
-          try {
-            const mainCheck = await adapter.executeQuery(
-              "SELECT 1 FROM sqlite_master WHERE type='table' AND name=? COLLATE NOCASE",
-              [rawUnquotedTable],
-            );
-            if ((mainCheck.rows?.length ?? 0) > 0) {
-              parsed = { table: rawUnquotedTable };
-              resolvedLiteral = true;
-            }
-          } catch {
-            // ignore
-          }
-          if (!resolvedLiteral) {
-            try {
-              const tempCheck = await adapter.executeQuery(
-                "SELECT 1 FROM sqlite_temp_master WHERE type='table' AND name=? COLLATE NOCASE",
-                [rawUnquotedTable],
-              );
-              if ((tempCheck.rows?.length ?? 0) > 0) {
-                parsed = { table: rawUnquotedTable };
-                resolvedLiteral = true;
-              }
-            } catch {
-              // ignore
-            }
-          }
-          if (
-            !resolvedLiteral &&
-            parsed.schema &&
-            parsed.schema.toLowerCase() !== "temp"
-          ) {
-            try {
-              const dbList = await adapter.executeQuery("PRAGMA database_list");
-              if (dbList.rows && dbList.rows.length > 0) {
-                const knownSchemas = new Set(
-                  dbList.rows
-                    .map((r) =>
-                      typeof r["name"] === "string"
-                        ? r["name"].toLowerCase()
-                        : "",
-                    )
-                    .filter(Boolean),
-                );
-                const targetSchema = parsed.schema.toLowerCase();
-                if (!knownSchemas.has(targetSchema)) {
-                  parsed = { table: rawUnquotedTable };
-                }
-              }
-            } catch {
-              // ignore
-            }
-          }
-        }
-
-        safeTable = parsed.schema
-          ? `${quoteSingleIdentifier(parsed.schema)}.${quoteSingleIdentifier(parsed.table)}`
-          : quoteSingleIdentifier(parsed.table);
       } catch (err: unknown) {
         const truncatedName = input.table.substring(0, 50) + (input.table.length > 50 ? "..." : "");
         return formatHandlerError(
@@ -130,6 +77,142 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
             `Invalid table name '${truncatedName}': ${err instanceof Error ? err.message : String(err)}`,
           ),
         );
+      }
+
+      const checkTableInSchema = async (
+        schemaName: string,
+        tblName: string,
+      ): Promise<boolean> => {
+        const master =
+          schemaName.toLowerCase() === "temp"
+            ? "sqlite_temp_master"
+            : schemaName.toLowerCase() === "main"
+              ? "sqlite_master"
+              : `${quoteSingleIdentifier(schemaName)}.sqlite_master`;
+        try {
+          const res = await adapter.executeQuery(
+            `SELECT 1 FROM ${master} WHERE type='table' AND name=? COLLATE NOCASE`,
+            [tblName],
+          );
+          return (res.rows?.length ?? 0) > 0;
+        } catch {
+          return false;
+        }
+      };
+
+      let tableExists = false;
+      try {
+        if (input.schema !== undefined) {
+          const explicitSchema = await resolveExplicitSchema(
+            adapter,
+            input.schema,
+          );
+          if (parsed.schema !== undefined) {
+            if (parsed.schema.toLowerCase() !== explicitSchema.toLowerCase()) {
+              const literalExists = await checkTableInSchema(
+                explicitSchema,
+                rawUnquotedTable,
+              );
+              if (!literalExists) {
+                const schemas = await getDatabaseSchemas(adapter);
+                if (
+                  schemas.some(
+                    (s) => s.toLowerCase() === parsed.schema?.toLowerCase(),
+                  )
+                ) {
+                  throw new ValidationError(
+                    `Conflicting schema definitions: '${input.schema}' vs '${parsed.schema}'`,
+                  );
+                }
+              }
+              parsed = { schema: explicitSchema, table: rawUnquotedTable };
+              tableExists = literalExists;
+            } else {
+              const existsInSchema = await checkTableInSchema(
+                explicitSchema,
+                parsed.table,
+              );
+              if (existsInSchema) {
+                parsed = { schema: explicitSchema, table: parsed.table };
+                tableExists = true;
+              } else if (
+                await checkTableInSchema(explicitSchema, rawUnquotedTable)
+              ) {
+                parsed = { schema: explicitSchema, table: rawUnquotedTable };
+                tableExists = true;
+              } else {
+                parsed = { schema: explicitSchema, table: parsed.table };
+                tableExists = false;
+              }
+            }
+          } else {
+            parsed = { schema: explicitSchema, table: parsed.table };
+            tableExists = await checkTableInSchema(
+              explicitSchema,
+              parsed.table,
+            );
+          }
+        } else if (parsed.schema !== undefined) {
+          let schemas = ["main", "temp"];
+          try {
+            schemas = await getDatabaseSchemas(adapter);
+          } catch {
+            // Fallback to main and temp
+          }
+          const matchedSchema = schemas.find(
+            (s) => s.toLowerCase() === parsed.schema?.toLowerCase(),
+          );
+          if (
+            matchedSchema !== undefined &&
+            (await checkTableInSchema(matchedSchema, parsed.table))
+          ) {
+            parsed = { schema: matchedSchema, table: parsed.table };
+            tableExists = true;
+          } else {
+            const searchOrder = [
+              "temp",
+              "main",
+              ...schemas.filter(
+                (s) =>
+                  s.toLowerCase() !== "temp" && s.toLowerCase() !== "main",
+              ),
+            ];
+            for (const s of searchOrder) {
+              if (await checkTableInSchema(s, rawUnquotedTable)) {
+                parsed = { schema: s, table: rawUnquotedTable };
+                tableExists = true;
+                break;
+              }
+            }
+            if (!tableExists && matchedSchema === undefined) {
+              parsed = { table: rawUnquotedTable };
+            }
+          }
+        } else {
+          // Unqualified table name: check temp first (matches SQLite resolution order), then main, then attached databases
+          let schemas = ["main", "temp"];
+          try {
+            schemas = await getDatabaseSchemas(adapter);
+          } catch {
+            // Fallback to main and temp
+          }
+          const searchOrder = [
+            "temp",
+            "main",
+            ...schemas.filter(
+              (s) => s.toLowerCase() !== "temp" && s.toLowerCase() !== "main",
+            ),
+          ];
+          for (const s of searchOrder) {
+            if (await checkTableInSchema(s, parsed.table)) {
+              parsed = { schema: s, table: parsed.table };
+              tableExists = true;
+              break;
+            }
+          }
+        }
+      } catch (err: unknown) {
+        return formatHandlerError(err);
       }
 
       const baseTableName = parsed.table;
@@ -142,61 +225,6 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
             "SYSTEM_TABLE_PROTECTED",
           ),
         );
-      }
-
-      // Check if table exists before dropping
-      let checkQuery = `SELECT 1 FROM sqlite_master WHERE type='table' AND name=? COLLATE NOCASE`;
-      const tableNameToCheck = parsed.table;
-      
-      if (parsed.schema) {
-        checkQuery = `SELECT 1 FROM ${quoteSingleIdentifier(parsed.schema)}.sqlite_master WHERE type='table' AND name=? COLLATE NOCASE`;
-      }
-      
-      let tableExists = false;
-      try {
-        const checkResult = await adapter.executeQuery(checkQuery, [tableNameToCheck]);
-        tableExists = (checkResult.rows?.length ?? 0) > 0;
-      } catch {
-        // If querying sqlite_master fails (e.g. unknown schema), table doesn't exist
-      }
-
-      // If unqualified table was not found in main, check temp and attached databases
-      if (!tableExists && !parsed.schema) {
-        try {
-          const tempResult = await adapter.executeQuery(
-            `SELECT 1 FROM sqlite_temp_master WHERE type='table' AND name=? COLLATE NOCASE`,
-            [tableNameToCheck],
-          );
-          if ((tempResult.rows?.length ?? 0) > 0) {
-            tableExists = true;
-            parsed.schema = "temp";
-            safeTable = `${quoteSingleIdentifier("temp")}.${quoteSingleIdentifier(parsed.table)}`;
-          }
-        } catch {
-          // ignore
-        }
-
-        if (!tableExists) {
-          try {
-            const dbList = await adapter.executeQuery("PRAGMA database_list");
-            for (const dbRow of dbList.rows ?? []) {
-              const dbName = typeof dbRow["name"] === "string" ? dbRow["name"] : "";
-              if (!dbName || dbName === "main" || dbName === "temp") continue;
-              const attachedCheck = await adapter.executeQuery(
-                `SELECT 1 FROM ${quoteSingleIdentifier(dbName)}.sqlite_master WHERE type='table' AND name=? COLLATE NOCASE`,
-                [tableNameToCheck],
-              );
-              if ((attachedCheck.rows?.length ?? 0) > 0) {
-                tableExists = true;
-                parsed.schema = dbName;
-                safeTable = `${quoteSingleIdentifier(dbName)}.${quoteSingleIdentifier(parsed.table)}`;
-                break;
-              }
-            }
-          } catch {
-            // ignore
-          }
-        }
       }
 
       if (!tableExists) {
@@ -217,6 +245,10 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
         );
       }
 
+      const safeTable = parsed.schema
+        ? `${quoteSingleIdentifier(parsed.schema)}.${quoteSingleIdentifier(parsed.table)}`
+        : quoteSingleIdentifier(parsed.table);
+
       try {
         // Attempt to clean up orphaned FTS5 sync triggers on source tables
         // These triggers are named {tableName}_ai, {tableName}_ad, {tableName}_au
@@ -227,51 +259,57 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
         ];
 
         try {
-            let triggerQuery = `SELECT name, sql FROM sqlite_master WHERE type='trigger' AND (name = ? COLLATE NOCASE OR name = ? COLLATE NOCASE OR name = ? COLLATE NOCASE)`;
-            if (parsed.schema) {
-              triggerQuery = `SELECT name, sql FROM ${quoteSingleIdentifier(parsed.schema)}.sqlite_master WHERE type='trigger' AND (name = ? COLLATE NOCASE OR name = ? COLLATE NOCASE OR name = ? COLLATE NOCASE)`;
-            }
-            const triggersResult = await adapter.executeQuery(
-              triggerQuery,
-              [...triggerNames],
-            );
+          const triggerMaster =
+            parsed.schema?.toLowerCase() === "temp"
+              ? "sqlite_temp_master"
+              : parsed.schema && parsed.schema.toLowerCase() !== "main"
+                ? `${quoteSingleIdentifier(parsed.schema)}.sqlite_master`
+                : "sqlite_master";
+          const triggerQuery = `SELECT name, sql FROM ${triggerMaster} WHERE type='trigger' AND (name = ? COLLATE NOCASE OR name = ? COLLATE NOCASE OR name = ? COLLATE NOCASE)`;
+          const triggersResult = await adapter.executeQuery(
+            triggerQuery,
+            [...triggerNames],
+          );
 
-            if (triggersResult.rows && triggersResult.rows.length > 0) {
-              for (const row of triggersResult.rows) {
-                const rawSql = row["sql"];
-                const sql = typeof rawSql === "string" ? rawSql : "";
-                const triggerName = row["name"];
+          if (triggersResult.rows && triggersResult.rows.length > 0) {
+            for (const row of triggersResult.rows) {
+              const rawSql = row["sql"];
+              const sql = typeof rawSql === "string" ? rawSql : "";
+              const triggerName = row["name"];
 
-                if (typeof triggerName !== "string") continue;
+              if (typeof triggerName !== "string") continue;
 
-                const singleQuoted = quoteSingleIdentifier(baseTableName);
-                const backticked = `\`${baseTableName.replace(/`/g, '``')}\``;
-                const bracketed = `[${baseTableName.replace(/]/g, ']]')}]`;
-                
-                if (
-                  sql.includes(singleQuoted) ||
-                  sql.includes(backticked) ||
-                  sql.includes(bracketed) ||
-                  sql.includes(baseTableName) ||
-                  sql.includes(`"${baseTableName}"`) ||
-                  // Also match case-insensitively just in case
-                  sql.toUpperCase().includes(baseTableName.toUpperCase())
-                ) {
-                  let dropTriggerSql = `DROP TRIGGER IF EXISTS ${quoteSingleIdentifier(triggerName)}`;
-                  if (parsed.schema) {
-                    dropTriggerSql = `DROP TRIGGER IF EXISTS ${quoteSingleIdentifier(parsed.schema)}.${quoteSingleIdentifier(triggerName)}`;
-                  }
-                  await adapter.executeQuery(dropTriggerSql);
-                }
+              // Inspect only the trigger body (after BEGIN) so unrelated user triggers
+              // that do not reference the dropped table in their body are preserved
+              const beginMatch = /\bBEGIN\b([\s\S]*)$/i.exec(sql);
+              const bodySql = beginMatch?.[1] ?? "";
+
+              const singleQuoted = quoteSingleIdentifier(baseTableName);
+              const backticked = `\`${baseTableName.replace(/`/g, '``')}\``;
+              const bracketed = `[${baseTableName.replace(/]/g, ']]')}]`;
+
+              if (
+                bodySql.includes(singleQuoted) ||
+                bodySql.includes(backticked) ||
+                bodySql.includes(bracketed) ||
+                bodySql.includes(baseTableName) ||
+                bodySql.includes(`"${baseTableName}"`) ||
+                bodySql.toUpperCase().includes(baseTableName.toUpperCase())
+              ) {
+                const dropTriggerSql = parsed.schema
+                  ? `DROP TRIGGER IF EXISTS ${quoteSingleIdentifier(parsed.schema)}.${quoteSingleIdentifier(triggerName)}`
+                  : `DROP TRIGGER IF EXISTS ${quoteSingleIdentifier(triggerName)}`;
+                await adapter.executeQuery(dropTriggerSql);
               }
             }
-          } catch (err) {
-            // Ignore cleanup errors to ensure the primary DROP TABLE operation proceeds
-            logger.warning(`Failed to clean up FTS triggers for ${input.table}`, {
-              code: "FTS_CLEANUP_FAILED",
-              error: err instanceof Error ? err : new Error(String(err)),
-            });
           }
+        } catch (err) {
+          // Ignore cleanup errors to ensure the primary DROP TABLE operation proceeds
+          logger.warning(`Failed to clean up FTS triggers for ${input.table}`, {
+            code: "FTS_CLEANUP_FAILED",
+            error: err instanceof Error ? err : new Error(String(err)),
+          });
+        }
 
         const sql = `DROP TABLE ${safeTable}`;
         await adapter.executeQuery(sql);

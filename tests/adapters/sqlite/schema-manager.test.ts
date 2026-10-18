@@ -183,6 +183,76 @@ describe("SchemaManager", () => {
         schemaManager.describeTable("invalid-name!"),
       ).rejects.toThrowError("Table 'invalid-name!' does not exist");
     });
+
+    it("should filter out hidden === 1 internal columns while keeping generated columns", async () => {
+      mockExecuteReadQuery.mockResolvedValueOnce({
+        rows: [
+          {
+            name: "title",
+            type: "",
+            notnull: 0,
+            pk: 0,
+            dflt_value: null,
+            hidden: 0,
+          },
+          {
+            name: "fts_tbl",
+            type: "",
+            notnull: 0,
+            pk: 0,
+            dflt_value: null,
+            hidden: 1,
+          },
+          {
+            name: "rank",
+            type: "",
+            notnull: 0,
+            pk: 0,
+            dflt_value: null,
+            hidden: 1,
+          },
+          {
+            name: "gen_col",
+            type: "TEXT",
+            notnull: 0,
+            pk: 0,
+            dflt_value: null,
+            hidden: 2,
+          },
+        ],
+      } as QueryResult);
+
+      const tableInfo = await schemaManager.describeTable("fts_tbl");
+      expect(tableInfo.columns?.map((c) => c.name)).toEqual(["title", "gen_col"]);
+    });
+
+    it("should clear schema-qualified cache entries when clearTableCache is called", async () => {
+      mockExecuteReadQuery.mockResolvedValue({
+        rows: [
+          {
+            name: "id",
+            type: "INTEGER",
+            notnull: 1,
+            pk: 1,
+            dflt_value: null,
+            hidden: 0,
+          },
+        ],
+      } as QueryResult);
+
+      await schemaManager.describeTable('"temp"."test_users"');
+      const initialCalls = mockExecuteReadQuery.mock.calls.length;
+      expect(initialCalls).toBeGreaterThan(0);
+
+      // Cached call should not invoke executeReadQuery
+      await schemaManager.describeTable('"temp"."test_users"');
+      expect(mockExecuteReadQuery).toHaveBeenCalledTimes(initialCalls);
+
+      // After clearTableCache, should re-query
+      schemaManager.clearTableCache('"temp"."test_users"');
+      await schemaManager.describeTable('"temp"."test_users"');
+      expect(mockExecuteReadQuery.mock.calls.length).toBeGreaterThan(initialCalls);
+    });
   });
 
   describe("getAllIndexes", () => {
