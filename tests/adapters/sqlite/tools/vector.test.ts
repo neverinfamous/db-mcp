@@ -1214,6 +1214,96 @@ describe("Vector Tools", () => {
       expect(cmStats4Args.success).toBe(true);
       expect(cmStats4Args.sampleSize).toBe(1);
     });
+
+    it("should resolve literal table-prefixed columns, reject nonexistent columns on WASM DQS, and exclude corrupt vectors with default dimensions", async () => {
+      await adapter.executeQuery(
+        'CREATE TABLE "lit_vec_tbl" (id INTEGER PRIMARY KEY, "lit_vec_tbl.vec" TEXT, "lit_vec_tbl.cat" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'INSERT INTO "lit_vec_tbl" VALUES (1, \'[3, 4, 0]\', \'a\'), (2, \'[0, 6, 8]\', \'b\')',
+      );
+
+      // Literal table-prefixed vectorColumn and conditions in count, stats, dimensions, and search
+      const litCount = (await tools.get("sqlite_vector_count")?.({
+        table: "lit_vec_tbl",
+        vectorColumn: "lit_vec_tbl.vec",
+        conditions: [{ column: "lit_vec_tbl.cat", operator: "=", value: "a" }],
+      })) as { success: boolean; count: number };
+      expect(litCount.success).toBe(true);
+      expect(litCount.count).toBe(1);
+
+      const litStats = (await tools.get("sqlite_vector_stats")?.({
+        table: "lit_vec_tbl",
+        vectorColumn: '"lit_vec_tbl.vec"',
+        conditions: [{ column: "lit_vec_tbl.cat", operator: "=", value: "b" }],
+      })) as {
+        success: boolean;
+        sampleSize: number;
+        dimensions: number;
+        magnitudeStats: { min: number; max: number; avg: number };
+      };
+      expect(litStats.success).toBe(true);
+      expect(litStats.sampleSize).toBe(1);
+      expect(litStats.dimensions).toBe(3);
+      expect(litStats.magnitudeStats.avg).toBeCloseTo(10);
+
+      const litDims = (await tools.get("sqlite_vector_dimensions")?.({
+        table: "lit_vec_tbl",
+        vectorColumn: "lit_vec_tbl.vec",
+      })) as { success: boolean; dimensions: number };
+      expect(litDims.success).toBe(true);
+      expect(litDims.dimensions).toBe(3);
+
+      const litSearch = (await tools.get("sqlite_vector_search")?.({
+        table: "lit_vec_tbl",
+        vectorColumn: "lit_vec_tbl.vec",
+        queryVector: [3, 4, 0],
+        returnColumns: ["id", "lit_vec_tbl.cat"],
+        conditions: [{ column: "lit_vec_tbl.cat", operator: "=", value: "a" }],
+      })) as { success: boolean; count: number; rows: Record<string, unknown>[] };
+      expect(litSearch.success).toBe(true);
+      expect(litSearch.count).toBe(1);
+      expect(litSearch.rows[0]?.["lit_vec_tbl.cat"]).toBe("a");
+
+      // Nonexistent vectorColumn and condition columns must return COLUMN_NOT_FOUND even on sql.js WASM (SQLITE_DQS)
+      const badVecColCount = (await tools.get("sqlite_vector_count")?.({
+        table: "lit_vec_tbl",
+        vectorColumn: "nonexistent_col",
+      })) as { success: boolean; code?: string };
+      expect(badVecColCount.success).toBe(false);
+      expect(badVecColCount.code).toBe("COLUMN_NOT_FOUND");
+
+      const badCondColCount = (await tools.get("sqlite_vector_count")?.({
+        table: "lit_vec_tbl",
+        conditions: [{ column: "nonexistent_cond", operator: "=", value: "a" }],
+      })) as { success: boolean; code?: string };
+      expect(badCondColCount.success).toBe(false);
+      expect(badCondColCount.code).toBe("COLUMN_NOT_FOUND");
+
+      const badVecColStats = (await tools.get("sqlite_vector_stats")?.({
+        table: "lit_vec_tbl",
+        vectorColumn: "nonexistent_col",
+      })) as { success: boolean; code?: string };
+      expect(badVecColStats.success).toBe(false);
+      expect(badVecColStats.code).toBe("COLUMN_NOT_FOUND");
+
+      // Corrupt vectors that still have non-null dimensions = 3 (e.g. from DEFAULT 3) must be excluded when filtering by dimensions
+      await adapter.executeQuery(
+        'CREATE TABLE "corrupt_default_dims" (id INTEGER PRIMARY KEY, vector ANY, dimensions INTEGER DEFAULT 3)',
+      );
+      const nanBlob = new Uint8Array(new Float32Array([Number.NaN, 1, 2]).buffer);
+      await adapter.executeWriteQuery(
+        'INSERT INTO "corrupt_default_dims" (id, vector, dimensions) VALUES (1, \'[1, 2, 3]\', 3), (2, \'[]\', 3), (3, \'not_json\', 3), (4, \'[1, "bad", 3]\', 3), (5, \'{"a":1}\', 3), (6, ?, 3)',
+        [nanBlob],
+      );
+
+      const corruptDimCount = (await tools.get("sqlite_vector_count")?.({
+        table: "corrupt_default_dims",
+        dimensions: 3,
+      })) as { success: boolean; count: number };
+      expect(corruptDimCount.success).toBe(true);
+      expect(corruptDimCount.count).toBe(1);
+    });
   });
 });
 

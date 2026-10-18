@@ -32,7 +32,10 @@ import {
 import { rowString, rowStringOrNull } from "../../../../utils/row-accessors.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import { resolveConvenienceTableTarget } from "../core/convenience-schemas.js";
-import { quoteTableColumn } from "../core/convenience.js";
+import {
+  quoteTableColumn,
+  normalizeConvenienceConditions,
+} from "../core/convenience.js";
 import { normalizeBindValue } from "../core/bind-values.js";
 import {
   VectorStoreOutputSchema,
@@ -158,6 +161,76 @@ export async function resolveVectorColumn(
     // Fall back to defaultQuoted
   }
   return defaultQuoted;
+}
+
+/**
+ * Normalize condition column identifiers for vector tools, preserving literal
+ * table-prefixed column names (e.g. "tbl.cat" when the column itself is named "tbl.cat").
+ */
+export async function resolveVectorConditions<
+  T extends { column: string; isExpression?: boolean | undefined },
+>(
+  adapter: SqliteAdapter,
+  resolvedTable: { safeTable: string; schema?: string; table: string },
+  conditions: T[],
+): Promise<T[]> {
+  const resolvedColumnMap = new Map<string, string>();
+  for (const cond of conditions) {
+    if (!cond.isExpression && !resolvedColumnMap.has(cond.column)) {
+      const quoted = await resolveVectorColumn(
+        adapter,
+        resolvedTable,
+        cond.column,
+      );
+      resolvedColumnMap.set(cond.column, unquoteIdentifier(quoted));
+    }
+  }
+  return normalizeConvenienceConditions(
+    conditions,
+    resolvedTable.table,
+    resolvedColumnMap,
+  );
+}
+
+/**
+ * Verify that specified columns exist on a resolved vector table so that backends
+ * with SQLITE_DQS enabled (e.g. sql.js WASM) do not silently treat missing
+ * double-quoted columns as string literals.
+ */
+export async function verifyVectorColumnsExist(
+  adapter: SqliteAdapter,
+  resolvedTable: { safeTable: string; schema?: string; table: string },
+  columns: { rawCol: string; allowRowid?: boolean }[],
+): Promise<void> {
+  if (columns.length === 0) return;
+  const schemaPrefix = resolvedTable.schema
+    ? `${quoteSingleIdentifier(resolvedTable.schema)}.`
+    : "";
+  const pragma = await adapter.executeReadQuery(
+    `PRAGMA ${schemaPrefix}table_xinfo(${quoteSingleIdentifier(resolvedTable.table)})`,
+  );
+  if (
+    pragma.rows &&
+    pragma.rows.length > 0 &&
+    pragma.rows[0]?.["name"] !== undefined
+  ) {
+    const cols = pragma.rows.map((r) => String(r["name"]));
+    for (const { rawCol, allowRowid } of columns) {
+      if (
+        allowRowid === true &&
+        ["rowid", "_rowid_", "oid"].includes(rawCol.toLowerCase())
+      ) {
+        continue;
+      }
+      if (!cols.some((c) => c.toLowerCase() === rawCol.toLowerCase())) {
+        throw new ResourceNotFoundError(
+          `Column '${rawCol}' not found in table '${resolvedTable.table}'`,
+          "COLUMN_NOT_FOUND",
+          { resourceType: "column", resourceName: rawCol },
+        );
+      }
+    }
+  }
 }
 
 

@@ -10,6 +10,7 @@ import {
   validateDimensions,
   resolveVectorTableTarget,
   resolveVectorColumn,
+  resolveVectorConditions,
 } from "./storage.js";
 /**
  * Vector Search Tool Implementations
@@ -26,10 +27,6 @@ import type {
 import { readOnly } from "../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
-import {
-  quoteTableColumn,
-  normalizeConvenienceConditions,
-} from "../core/convenience.js";
 import {
   VectorSearchOutputSchema,
   VectorGetOutputSchema,
@@ -81,7 +78,11 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate and quote identifiers (supports literal dotted tables and quoted/qualified columns)
         const resolvedTable = await resolveVectorTableTarget(adapter, input.table);
         const table = resolvedTable.safeTable;
-        const vectorColumn = quoteTableColumn(input.vectorColumn, resolvedTable.table);
+        const vectorColumn = await resolveVectorColumn(
+          adapter,
+          resolvedTable,
+          input.vectorColumn,
+        );
         const rawVectorCol = unquoteIdentifier(vectorColumn);
 
         // Validate dimensions against table schema
@@ -139,15 +140,24 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
             : undefined;
 
         let selectCols = "*";
+        let resolvedReturnCols: string[] | undefined;
         if (effectiveReturnColumns) {
-          const quotedCols = effectiveReturnColumns.map((c) => {
-            const quoted = quoteTableColumn(c, resolvedTable.table);
+          resolvedReturnCols = [];
+          const quotedCols: string[] = [];
+          for (const c of effectiveReturnColumns) {
+            const quoted = await resolveVectorColumn(
+              adapter,
+              resolvedTable,
+              c,
+            );
             const bare = unquoteIdentifier(quoted);
+            resolvedReturnCols.push(bare);
             if (/^(rowid|_rowid_|oid)$/i.test(bare)) {
-              return `${quoted} AS ${quoted}`;
+              quotedCols.push(`${quoted} AS ${quoted}`);
+            } else {
+              quotedCols.push(quoted);
             }
-            return quoted;
-          });
+          }
           selectCols = quotedCols.join(", ");
         }
 
@@ -156,13 +166,14 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
         let sql = `SELECT ${selectCols}, ${getVectorSelectExpression(vectorColumn)} as ${vectorAlias} FROM ${table}`;
         if (input.conditions || input.whereClause) {
           const normalizedConditions = input.conditions
-            ? normalizeConvenienceConditions(
+            ? await resolveVectorConditions(
+                adapter,
+                resolvedTable,
                 input.conditions,
-                resolvedTable.table,
               )
             : undefined;
           const { sql: whereSql, params: whereParams } = buildWhereClause(
-            normalizedConditions,
+            normalizedConditions as never,
             getWhereClause(input),
           );
           if (whereSql !== "") {
@@ -263,13 +274,10 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
         const results = limited.map((row) => {
           const rowData = row;
 
-          if (effectiveReturnColumns) {
+          if (resolvedReturnCols) {
             // Build filtered result with only requested columns
             const filtered: Record<string, unknown> = {};
-            for (const col of effectiveReturnColumns) {
-              const expectedCol = unquoteIdentifier(
-                quoteTableColumn(col, resolvedTable.table),
-              );
+            for (const expectedCol of resolvedReturnCols) {
               const colKey = Object.keys(rowData).find(
                 (k) => k.toLowerCase() === expectedCol.toLowerCase(),
               );

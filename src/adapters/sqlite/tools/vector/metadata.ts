@@ -9,7 +9,13 @@ import {
   parseVector,
   vectorMagnitude,
 } from "./helpers.js";
-import { validateDimensions, resolveVectorTableTarget } from "./storage.js";
+import {
+  validateDimensions,
+  resolveVectorTableTarget,
+  resolveVectorColumn,
+  resolveVectorConditions,
+  verifyVectorColumnsExist,
+} from "./storage.js";
 /**
  * Vector Metadata Tool Implementations
  *
@@ -35,10 +41,6 @@ import {
   ValidationError,
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
-import {
-  quoteTableColumn,
-  normalizeConvenienceConditions,
-} from "../core/convenience.js";
 import {
   VectorCountOutputSchema,
   VectorStatsOutputSchema,
@@ -79,7 +81,11 @@ export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
         const table = resolvedTable.safeTable;
         let vc =
           input.vectorColumn !== undefined
-            ? quoteTableColumn(input.vectorColumn, resolvedTable.table)
+            ? await resolveVectorColumn(
+                adapter,
+                resolvedTable,
+                input.vectorColumn,
+              )
             : undefined;
         const rawVectorCol =
           vc !== undefined ? unquoteIdentifier(vc) : undefined;
@@ -105,9 +111,9 @@ export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
               if (dims.hasStandardVectorCol === true) {
                 const stdVec = quoteSingleIdentifier("vector");
                 vc = stdVec;
-                blobCond = `dimensions IS NULL AND ${getBlobVectorValidCondition(stdVec)} AND length(${stdVec}) = ${input.dimensions * 4}`;
+                blobCond = `(dimensions IS NULL OR dimensions = ${input.dimensions}) AND ${getBlobVectorValidCondition(stdVec)} AND length(${stdVec}) = ${input.dimensions * 4}`;
                 whereParts.push(
-                  `CASE WHEN dimensions IS NOT NULL THEN dimensions = ${input.dimensions} WHEN ${getJsonArrayValidCondition(stdVec)} THEN json_array_length(${stdVec}) = ${input.dimensions} AND NOT EXISTS (SELECT 1 FROM json_each(${stdVec}) WHERE type NOT IN ('integer', 'real')) WHEN ${getBlobVectorValidCondition(stdVec)} THEN length(${stdVec}) = ${input.dimensions * 4} ELSE 0 END`,
+                  `(dimensions IS NULL OR dimensions = ${input.dimensions}) AND (CASE WHEN ${getJsonArrayValidCondition(stdVec)} THEN json_array_length(${stdVec}) = ${input.dimensions} AND NOT EXISTS (SELECT 1 FROM json_each(${stdVec}) WHERE type NOT IN ('integer', 'real')) WHEN ${getBlobVectorValidCondition(stdVec)} THEN length(${stdVec}) = ${input.dimensions * 4} ELSE 0 END)`,
                 );
               } else {
                 whereParts.push(`dimensions = ${input.dimensions}`);
@@ -135,15 +141,25 @@ export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         let userWhereSql = "";
+        let normalizedConditions:
+          | {
+              column: string;
+              operator: string;
+              value?: unknown;
+              values?: unknown[] | undefined;
+              isExpression?: boolean | undefined;
+            }[]
+          | undefined;
         if (input.conditions || input.whereClause) {
-          const normalizedConditions = input.conditions
-            ? normalizeConvenienceConditions(
+          normalizedConditions = input.conditions
+            ? await resolveVectorConditions(
+                adapter,
+                resolvedTable,
                 input.conditions,
-                resolvedTable.table,
               )
             : undefined;
           const { sql: whereSql, params: whereParams } = buildWhereClause(
-            normalizedConditions,
+            normalizedConditions as never,
             getWhereClause(input),
           );
           if (whereSql !== "") {
@@ -165,6 +181,28 @@ export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
         const result = await adapter.executeReadQuery(sql, queryParams);
         let count = Number(result.rows?.[0]?.["count"] ?? 0);
         const blobCount = Number(result.rows?.[0]?.["_blob_count"] ?? 0);
+
+        if (
+          (count === 0 && rawVectorCol !== undefined) ||
+          (normalizedConditions !== undefined &&
+            normalizedConditions.length > 0)
+        ) {
+          const colsToVerify: { rawCol: string; allowRowid?: boolean }[] = [];
+          if (rawVectorCol !== undefined) {
+            colsToVerify.push({ rawCol: rawVectorCol });
+          }
+          if (normalizedConditions !== undefined) {
+            for (const cond of normalizedConditions) {
+              if (!cond.isExpression) {
+                colsToVerify.push({
+                  rawCol: unquoteIdentifier(cond.column),
+                  allowRowid: true,
+                });
+              }
+            }
+          }
+          await verifyVectorColumnsExist(adapter, resolvedTable, colsToVerify);
+        }
 
         if (vc !== undefined && blobCond !== undefined && blobCount > 0) {
           const blobWhereParts = [
@@ -222,9 +260,10 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
           input.table,
         );
         const table = resolvedTable.safeTable;
-        const vectorColumn = quoteTableColumn(
+        const vectorColumn = await resolveVectorColumn(
+          adapter,
+          resolvedTable,
           input.vectorColumn,
-          resolvedTable.table,
         );
         const rawVectorCol = unquoteIdentifier(vectorColumn);
 
@@ -250,15 +289,25 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
             : `CASE WHEN ${getJsonArrayValidCondition(vectorColumn)} THEN json_array_length(${vectorColumn}) > 0 AND NOT EXISTS (SELECT 1 FROM json_each(${vectorColumn}) WHERE type NOT IN ('integer', 'real')) WHEN ${getBlobVectorValidCondition(vectorColumn)} THEN length(${vectorColumn}) % 4 = 0 AND length(${vectorColumn}) > 0 ELSE 0 END`;
 
         const whereParts: string[] = [condition];
+        let normalizedConditions:
+          | {
+              column: string;
+              operator: string;
+              value?: unknown;
+              values?: unknown[] | undefined;
+              isExpression?: boolean | undefined;
+            }[]
+          | undefined;
         if (input.conditions || input.whereClause) {
-          const normalizedConditions = input.conditions
-            ? normalizeConvenienceConditions(
+          normalizedConditions = input.conditions
+            ? await resolveVectorConditions(
+                adapter,
+                resolvedTable,
                 input.conditions,
-                resolvedTable.table,
               )
             : undefined;
           const { sql: whereSql, params: whereParams } = buildWhereClause(
-            normalizedConditions,
+            normalizedConditions as never,
             getWhereClause(input),
           );
           if (whereSql !== "") {
@@ -280,6 +329,27 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
         let uniformDims = true;
 
         const rows = result.rows ?? [];
+
+        if (
+          rows.length === 0 ||
+          (normalizedConditions !== undefined &&
+            normalizedConditions.length > 0)
+        ) {
+          const colsToVerify: { rawCol: string; allowRowid?: boolean }[] = [
+            { rawCol: rawVectorCol },
+          ];
+          if (normalizedConditions !== undefined) {
+            for (const cond of normalizedConditions) {
+              if (!cond.isExpression) {
+                colsToVerify.push({
+                  rawCol: unquoteIdentifier(cond.column),
+                  allowRowid: true,
+                });
+              }
+            }
+          }
+          await verifyVectorColumnsExist(adapter, resolvedTable, colsToVerify);
+        }
 
         for (let i = 0; i < rows.length && validCount < input.sampleSize; i++) {
           if (i > 0 && i % 500 === 0) {
@@ -362,9 +432,10 @@ export function createVectorDimensionsTool(
           adapter,
           input.table,
         );
-        const vectorColumn = quoteTableColumn(
+        const vectorColumn = await resolveVectorColumn(
+          adapter,
+          resolvedTable,
           input.vectorColumn,
-          resolvedTable.table,
         );
         const rawVectorCol = unquoteIdentifier(vectorColumn);
         const schemaPrefix = resolvedTable.schema
