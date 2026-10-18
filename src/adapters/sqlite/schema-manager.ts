@@ -366,10 +366,28 @@ export class SchemaManager {
 
 
     const tables = Array.from(tableMap.values());
-    
+
+    // Check temp tables/views so we don't warm unqualified cache keys for shadowed main tables
+    const tempNamesLower = new Set<string>();
+    try {
+      const tempRes = await this.executor.executeReadQuery(
+        "SELECT name FROM sqlite_temp_master WHERE type IN ('table', 'view')",
+      );
+      for (const r of tempRes.rows ?? []) {
+        const tempName = rowString(r, "name");
+        if (tempName !== "") {
+          tempNamesLower.add(tempName.toLowerCase());
+        }
+      }
+    } catch {
+      // Ignore if sqlite_temp_master is unavailable
+    }
+
     // Warm up individual table caches
     for (const table of tables) {
-      this.setCache(`table_${table.name}`, table);
+      if (!tempNamesLower.has(table.name.toLowerCase())) {
+        this.setCache(`table_${table.name}`, table);
+      }
     }
 
     this.setCache("tables", tables);

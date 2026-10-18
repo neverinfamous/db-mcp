@@ -68,9 +68,12 @@ export const IndexHitRateSchema = z
   .object({
     table: z.string().optional().describe("Optional table to filter by"),
     tableName: z.string().optional().describe("Alias for table"),
+    tbl: z.string().optional().describe("Alias for table"),
     name: z.string().optional().describe("Alias for table"),
     schema: z.string().optional().describe("Optional database schema (default: main)"),
     database: z.string().optional().describe("Alias for schema"),
+    db: z.string().optional().describe("Alias for schema"),
+    alias: z.string().optional().describe("Alias for schema"),
   })
   .default(() => ({}));
 export type IndexHitRateInput = z.infer<typeof IndexHitRateSchema>;

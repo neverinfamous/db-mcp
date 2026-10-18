@@ -37,7 +37,9 @@ import {
 } from "../core/convenience-schemas.js";
 import { buildWhereClause } from "../../../../utils/where-clause.js";
 import {
+  computePowerOf2Scale,
   preprocessDetectAnomaliesInput,
+  resolveAnomalyTableInfo,
   resolveAnomalyTargets,
   resolveRowidExpr,
   round4,
@@ -101,7 +103,11 @@ export function createDetectQueryAnomaliesTool(
         const threshold = Math.max(0.5, Math.min(100, input.threshold));
         const limit = Math.floor(Math.max(1, Math.min(500, input.limit)));
 
-        const tableInfo = await adapter.describeTable(input.table);
+        const tableInfo = await resolveAnomalyTableInfo(
+          adapter,
+          input.table,
+          resolvedTarget,
+        );
         const { columnsToAnalyze, normalizedConditions } =
           await resolveAnomalyTargets(
             adapter,
@@ -198,7 +204,7 @@ async function analyzeColumns(
   );
   const statsRow = statsResult.rows?.[0] ?? {};
 
-  // Compute per-column scale factor (prevents SQLite sum/variance overflow near ±1e308)
+  // Compute per-column scale factor (prevents SQLite sum/variance overflow near ±1e308 or underflow near ±1e-200)
   const colScales: number[] = [];
   const colScaledMeans: number[] = [];
   const colMeans: number[] = [];
@@ -206,10 +212,10 @@ async function analyzeColumns(
 
   for (const [i, col] of columns.entries()) {
     const maxabs = toNum(statsRow[`maxabs_${i}`]);
-    const scale = Number.isFinite(maxabs) && maxabs > 1e150 ? maxabs : 1;
+    const scale = computePowerOf2Scale(maxabs);
     colScales[i] = scale;
     const rawMean = toNum(statsRow[`mean_${i}`]);
-    if (scale > 1 && !Number.isFinite(rawMean)) {
+    if (scale !== 1 && (!Number.isFinite(rawMean) || scale < 1)) {
       const qc = quoteSingleIdentifier(col);
       const valid = validExpr(qc);
       overflowMeanSelects.push(
@@ -218,7 +224,7 @@ async function analyzeColumns(
       colScaledMeans[i] = NaN;
       colMeans[i] = NaN;
     } else {
-      colScaledMeans[i] = scale > 1 ? rawMean / scale : rawMean;
+      colScaledMeans[i] = scale !== 1 ? rawMean / scale : rawMean;
       colMeans[i] = rawMean;
     }
   }
@@ -248,7 +254,7 @@ async function analyzeColumns(
       const smean = colScaledMeans[i] ?? 0;
       if (!Number.isFinite(smean)) return `0 as var_${i}`;
       const valExpr =
-        scale > 1
+        scale !== 1
           ? `(CAST(${qc} AS REAL) / ${String(scale)})`
           : `CAST(${qc} AS REAL)`;
       return `AVG(CASE WHEN ${valid} THEN (${valExpr} - ${String(smean)}) * (${valExpr} - ${String(smean)}) ELSE NULL END) as var_${i}`;
@@ -279,7 +285,7 @@ async function analyzeColumns(
       const shi = smean + threshold * sstddev;
       if (!Number.isFinite(slo) || !Number.isFinite(shi)) return `0 as ac_${i}`;
       const valExpr =
-        scale > 1
+        scale !== 1
           ? `(CAST(${qc} AS REAL) / ${String(scale)})`
           : `CAST(${qc} AS REAL)`;
       const boundFilter = `(${valExpr} < ${String(slo)} OR ${valExpr} > ${String(shi)})`;
@@ -330,7 +336,7 @@ async function analyzeColumns(
     if (!Number.isFinite(slo) || !Number.isFinite(shi)) continue;
 
     const valExpr =
-      scale > 1
+      scale !== 1
         ? `(CAST(${qc} AS REAL) / ${String(scale)})`
         : `CAST(${qc} AS REAL)`;
     const boundFilter = `(${valExpr} < ${String(slo)} OR ${valExpr} > ${String(shi)})`;

@@ -9,7 +9,6 @@ import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { TableInfo } from "../../../../types/index.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
 import {
-  parseTableReference,
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
@@ -27,9 +26,76 @@ import {
 
 export const round4 = (n: number): number => {
   if (!Number.isFinite(n)) return 0;
-  if (Math.abs(n) >= 1e12) return n;
+  const abs = Math.abs(n);
+  if (abs === 0) return 0;
+  if (abs >= 1e12) return n;
+  if (abs < 1e-4) return Number(n.toPrecision(4));
   return Math.round(n * 10000) / 10000;
 };
+
+/**
+ * Compute an exact power-of-2 scale factor for extreme IEEE-754 floats
+ * (either > 1e100 or < 1e-100) so variance calculations neither overflow nor underflow.
+ */
+export function computePowerOf2Scale(maxAbs: number): number {
+  if (!Number.isFinite(maxAbs) || maxAbs <= 0) return 1;
+  if (maxAbs < 1e-100 || maxAbs > 1e100) {
+    const exp = Math.max(-1022, Math.min(1023, Math.floor(Math.log2(maxAbs))));
+    const scale = Math.pow(2, exp);
+    return Number.isFinite(scale) && scale > 0 ? scale : 1;
+  }
+  return 1;
+}
+
+/**
+ * Resolve schema-accurate TableInfo using pragma_table_xinfo(table, schema),
+ * excluding FTS5 hidden virtual columns (hidden === 1) while keeping generated columns (hidden === 2, 3),
+ * and accurately handling temp tables shadowing main tables.
+ */
+export async function resolveAnomalyTableInfo(
+  adapter: SqliteAdapter,
+  rawTableInput: string,
+  resolvedTarget: { schema: string; table: string },
+): Promise<TableInfo> {
+  try {
+    const xinfoRes = await adapter.executeReadQuery(
+      `SELECT name, type, "notnull", dflt_value, pk, hidden FROM pragma_table_xinfo(?, ?)`,
+      [resolvedTarget.table, resolvedTarget.schema],
+    );
+    const xinfoRows = xinfoRes.rows ?? [];
+    if (xinfoRows.length > 0) {
+      const listRes = await adapter.executeReadQuery(
+        `SELECT type, wr FROM pragma_table_list WHERE LOWER(schema) = LOWER(?) AND LOWER(name) = LOWER(?) LIMIT 1`,
+        [resolvedTarget.schema, resolvedTarget.table],
+      );
+      const listRow = listRes.rows?.[0];
+      const withoutRowid =
+        Number(listRow?.["wr"] ?? 0) !== 0 ||
+        (typeof listRow?.["type"] === "string"
+          ? listRow["type"].toLowerCase()
+          : "") === "view";
+      const columns = xinfoRows
+        .filter((r) => Number(r["hidden"] ?? 0) !== 1)
+        .map((r) => ({
+          name: typeof r["name"] === "string" ? r["name"] : "",
+          type: typeof r["type"] === "string" ? r["type"] : "",
+          nullable: Number(r["notnull"] ?? 0) === 0,
+          primaryKey: Number(r["pk"] ?? 0) > 0,
+          pkIndex: Number(r["pk"] ?? 0),
+          defaultValue: r["dflt_value"],
+        }));
+      return {
+        name: resolvedTarget.table,
+        type: "table",
+        withoutRowid,
+        columns,
+      };
+    }
+  } catch {
+    // Fallback to adapter.describeTable below
+  }
+  return adapter.describeTable(rawTableInput);
+}
 
 /**
  * Normalize parameter aliases and polymorphism for detectQueryAnomalies before Zod parsing.
@@ -40,6 +106,8 @@ export function preprocessDetectAnomaliesInput(params: unknown): unknown {
   if (normalized["table"] === undefined) {
     if (normalized["tableName"] !== undefined) {
       normalized["table"] = normalized["tableName"];
+    } else if (normalized["tbl"] !== undefined) {
+      normalized["table"] = normalized["tbl"];
     } else if (normalized["name"] !== undefined) {
       normalized["table"] = normalized["name"];
     }
@@ -49,16 +117,81 @@ export function preprocessDetectAnomaliesInput(params: unknown): unknown {
       normalized["column"] = normalized["columnName"];
     } else if (normalized["col"] !== undefined) {
       normalized["column"] = normalized["col"];
+    } else if (normalized["field"] !== undefined) {
+      normalized["column"] = normalized["field"];
     }
   }
-  if (Array.isArray(normalized["column"]) && normalized["columns"] === undefined) {
+  if (normalized["columns"] === undefined) {
+    const colsAlias =
+      normalized["cols"] ??
+      normalized["columnNames"] ??
+      normalized["fields"] ??
+      normalized["selectColumns"];
+    if (colsAlias !== undefined) {
+      normalized["columns"] = colsAlias;
+    }
+  }
+  if (normalized["threshold"] === undefined) {
+    const threshAlias =
+      normalized["zScore"] ??
+      normalized["zscore"] ??
+      normalized["z_score"] ??
+      normalized["minZScore"];
+    if (threshAlias !== undefined) {
+      normalized["threshold"] = threshAlias;
+    }
+  }
+  if (normalized["limit"] === undefined) {
+    const limitAlias =
+      normalized["maxResults"] ??
+      normalized["max"] ??
+      normalized["topK"] ??
+      normalized["maxAnomalies"];
+    if (limitAlias !== undefined) {
+      normalized["limit"] = limitAlias;
+    }
+  }
+  if (
+    Array.isArray(normalized["column"]) &&
+    normalized["columns"] === undefined
+  ) {
     normalized["columns"] = normalized["column"];
     delete normalized["column"];
   } else if (typeof normalized["columns"] === "string") {
-    if (normalized["column"] === undefined) {
-      normalized["column"] = normalized["columns"];
+    const trimmedCols = normalized["columns"].trim();
+    if (trimmedCols.startsWith("[") && trimmedCols.endsWith("]")) {
+      try {
+        const parsedCols = JSON.parse(trimmedCols) as unknown;
+        if (Array.isArray(parsedCols)) {
+          normalized["columns"] = parsedCols;
+        }
+      } catch {
+        // Leave as string to fall through below
+      }
     }
-    delete normalized["columns"];
+    if (typeof normalized["columns"] === "string") {
+      if (normalized["column"] === undefined) {
+        normalized["column"] = normalized["columns"];
+      }
+      delete normalized["columns"];
+    }
+  }
+  if (
+    typeof normalized["column"] === "string" &&
+    normalized["columns"] === undefined
+  ) {
+    const trimmedCol = normalized["column"].trim();
+    if (trimmedCol.startsWith("[") && trimmedCol.endsWith("]")) {
+      try {
+        const parsedCols = JSON.parse(trimmedCol) as unknown;
+        if (Array.isArray(parsedCols)) {
+          normalized["columns"] = parsedCols;
+          delete normalized["column"];
+        }
+      } catch {
+        // Keep as literal string column
+      }
+    }
   }
   if (normalized["conditions"] === undefined) {
     if (normalized["condition"] !== undefined) {
@@ -108,28 +241,48 @@ export async function resolveAnomalyTargets(
 }> {
   const resolveCanonicalColumn = async (colRef: string): Promise<string> => {
     quoteTableColumn(colRef, resolvedTableName);
-    await validateColumnExists(adapter, rawTableInput, colRef);
-    await validateNumericColumn(adapter, rawTableInput, colRef);
-    const unquotedCol = unquoteIdentifier(colRef);
-    const colParsed = parseTableReference(colRef);
-    const candidateName =
-      colParsed.schema !== undefined &&
-      colParsed.schema !== "" &&
-      colParsed.schema.toLowerCase() === resolvedTableName.toLowerCase()
-        ? colParsed.table
-        : unquotedCol;
-    const matched = (tableInfo.columns ?? []).find(
-      (c) =>
-        c.name.toLowerCase() === candidateName.toLowerCase() ||
-        c.name.toLowerCase() === unquotedCol.toLowerCase() ||
-        c.name.toLowerCase() === colRef.toLowerCase(),
+    const resolvedCol = await validateColumnExists(
+      adapter,
+      rawTableInput,
+      colRef,
     );
-    return matched ? matched.name : candidateName;
+    await validateNumericColumn(adapter, rawTableInput, colRef);
+    const matched = (tableInfo.columns ?? []).find(
+      (c) => c.name.toLowerCase() === resolvedCol.toLowerCase(),
+    );
+    return matched ? matched.name : resolvedCol;
   };
 
   let columnsToAnalyze: string[];
   if (columnInput !== undefined) {
-    columnsToAnalyze = [await resolveCanonicalColumn(columnInput)];
+    const rawUnquotedCol = unquoteIdentifier(columnInput);
+    const exactMatch = (tableInfo.columns ?? []).some(
+      (c) =>
+        c.name.toLowerCase() === rawUnquotedCol.toLowerCase() ||
+        c.name.toLowerCase() === columnInput.trim().toLowerCase(),
+    );
+    if (!exactMatch && columnInput.includes(",")) {
+      const parts = columnInput
+        .split(",")
+        .map((p) => p.trim())
+        .filter((p) => p.length > 0);
+      if (parts.length > 1) {
+        const seenLower = new Set<string>();
+        columnsToAnalyze = [];
+        for (const col of parts) {
+          const canonical = await resolveCanonicalColumn(col);
+          const lower = canonical.toLowerCase();
+          if (!seenLower.has(lower)) {
+            seenLower.add(lower);
+            columnsToAnalyze.push(canonical);
+          }
+        }
+      } else {
+        columnsToAnalyze = [await resolveCanonicalColumn(columnInput)];
+      }
+    } else {
+      columnsToAnalyze = [await resolveCanonicalColumn(columnInput)];
+    }
   } else if (columnsInput !== undefined) {
     if (columnsInput.length === 0) {
       throw new ValidationError(
@@ -158,18 +311,22 @@ export async function resolveAnomalyTargets(
 
   let normalizedConditions = conditionsInput;
   if (conditionsInput && conditionsInput.length > 0) {
+    const resolvedCondMap = new Map<string, string>();
     for (const cond of conditionsInput) {
       if (!cond.isExpression) {
         quoteTableColumn(cond.column, resolvedTableName);
-        const unquotedCondCol = unquoteIdentifier(cond.column).toLowerCase();
-        if (!["rowid", "_rowid_", "oid"].includes(unquotedCondCol)) {
-          await validateColumnExists(adapter, rawTableInput, cond.column);
-        }
+        const resolvedCondCol = await validateColumnExists(
+          adapter,
+          rawTableInput,
+          cond.column,
+        );
+        resolvedCondMap.set(cond.column, resolvedCondCol);
       }
     }
     normalizedConditions = normalizeConvenienceConditions(
       conditionsInput,
       resolvedTableName,
+      resolvedCondMap,
     );
   }
 

@@ -338,6 +338,10 @@ function normalizeParams(
         if (
           methodName === "indexStats" ||
           scopedKey === "admin.indexStats" ||
+          methodName === "indexHitRate" ||
+          methodName === "hitRate" ||
+          scopedKey === "performance.indexHitRate" ||
+          scopedKey === "performance.hitRate" ||
           methodName === "getIndexes" ||
           methodName === "listIndexes" ||
           scopedKey === "schema.getIndexes" ||
@@ -1753,7 +1757,11 @@ function normalizeParams(
     (methodName === "pragmaTableInfo" ||
       methodName === "tableInfo" ||
       scopedKey === "admin.pragmaTableInfo" ||
-      scopedKey === "admin.tableInfo") &&
+      scopedKey === "admin.tableInfo" ||
+      methodName === "indexHitRate" ||
+      methodName === "hitRate" ||
+      scopedKey === "performance.indexHitRate" ||
+      scopedKey === "performance.hitRate") &&
     args.length >= 2 &&
     typeof args[0] === "string" &&
     typeof args[1] === "string"
@@ -6106,7 +6114,14 @@ function normalizeParams(
     const restKeys = ["column", "threshold", "limit", "conditions"];
     for (let i = 1; i < args.length; i++) {
       const arg = args[i];
-      if (typeof arg === "number") {
+      const isNumericStr =
+        typeof arg === "string" &&
+        arg.trim() !== "" &&
+        Number.isFinite(Number(arg.trim())) &&
+        (dynamicMapping.includes("column") ||
+          dynamicMapping.includes("columns") ||
+          dynamicMapping.includes("threshold"));
+      if (typeof arg === "number" || isNumericStr) {
         if (!dynamicMapping.includes("threshold")) {
           dynamicMapping.push("threshold");
         } else if (!dynamicMapping.includes("limit")) {
