@@ -7357,20 +7357,92 @@ function normalizeParams(
     methodName === "vectorGet" ||
     scopedKey === "vector.vectorGet"
   ) {
+    const isIdColName = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const colLower = v
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .toLowerCase();
+      return (
+        colLower === "id" ||
+        colLower === "rowid" ||
+        colLower === "_rowid_" ||
+        colLower === "oid" ||
+        colLower.endsWith(".id") ||
+        colLower.endsWith("_id")
+      );
+    };
+    const isPlainOptionsObj = (v: unknown): v is Record<string, unknown> =>
+      typeof v === "object" &&
+      v !== null &&
+      !Array.isArray(v) &&
+      !ArrayBuffer.isView(v) &&
+      !isBinaryOrDateValue(v);
+
     if (args.length === 2) {
       effectiveParamMapping = ["table", "id"];
     } else if (args.length === 3) {
-      if (
-        typeof args[2] === "object" &&
-        args[2] !== null &&
-        !Array.isArray(args[2]) &&
-        !ArrayBuffer.isView(args[2]) &&
-        !isBinaryOrDateValue(args[2])
-      ) {
-        effectiveParamMapping = ["table", "id"];
+      if (isPlainOptionsObj(args[2])) {
+        const opts = args[2];
+        const hasIdInOpts =
+          "id" in opts || "rowId" in opts || "row_id" in opts;
+        if (hasIdInOpts) {
+          const hasVecColInOpts =
+            "vectorColumn" in opts ||
+            "vector_column" in opts ||
+            "vectorCol" in opts ||
+            "embeddingColumn" in opts ||
+            "vecColumn" in opts ||
+            "column" in opts ||
+            "col" in opts;
+          const hasIdColInOpts =
+            "idColumn" in opts ||
+            "id_column" in opts ||
+            "idCol" in opts ||
+            "pk" in opts ||
+            "primaryKey" in opts;
+          const colParam = hasVecColInOpts
+            ? "idColumn"
+            : hasIdColInOpts
+              ? "vectorColumn"
+              : isIdColName(args[1])
+                ? "idColumn"
+                : "vectorColumn";
+          effectiveParamMapping = ["table", colParam];
+        } else {
+          effectiveParamMapping = ["table", "id"];
+        }
       } else {
-        effectiveParamMapping = ["table", "vectorColumn", "id"];
+        effectiveParamMapping = [
+          "table",
+          isIdColName(args[1]) ? "idColumn" : "vectorColumn",
+          "id",
+        ];
       }
+    } else if (args.length === 4 && isPlainOptionsObj(args[3])) {
+      const opts = args[3];
+      const hasVecColInOpts =
+        "vectorColumn" in opts ||
+        "vector_column" in opts ||
+        "vectorCol" in opts ||
+        "embeddingColumn" in opts ||
+        "vecColumn" in opts ||
+        "column" in opts ||
+        "col" in opts;
+      const hasIdColInOpts =
+        "idColumn" in opts ||
+        "id_column" in opts ||
+        "idCol" in opts ||
+        "pk" in opts ||
+        "primaryKey" in opts;
+      const colParam = hasVecColInOpts
+        ? "idColumn"
+        : hasIdColInOpts
+          ? "vectorColumn"
+          : isIdColName(args[1])
+            ? "idColumn"
+            : "vectorColumn";
+      effectiveParamMapping = ["table", colParam, "id"];
     }
   }
 
@@ -7382,17 +7454,64 @@ function normalizeParams(
     methodName === "vectorDelete" ||
     scopedKey === "vector.vectorDelete"
   ) {
+    const isPlainOptionsObj = (v: unknown): v is Record<string, unknown> =>
+      typeof v === "object" &&
+      v !== null &&
+      !Array.isArray(v) &&
+      !ArrayBuffer.isView(v) &&
+      !isBinaryOrDateValue(v);
+    const isIdColName = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const colLower = v
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .toLowerCase();
+      return (
+        colLower === "id" ||
+        colLower === "rowid" ||
+        colLower === "_rowid_" ||
+        colLower === "oid" ||
+        colLower.endsWith(".id") ||
+        colLower.endsWith("_id")
+      );
+    };
+
     if (args.length === 2) {
       effectiveParamMapping = ["table", "ids"];
-    } else if (
-      args.length === 3 &&
-      typeof args[2] === "object" &&
-      args[2] !== null &&
-      !Array.isArray(args[2]) &&
-      !ArrayBuffer.isView(args[2]) &&
-      !isBinaryOrDateValue(args[2])
-    ) {
-      effectiveParamMapping = ["table", "ids"];
+    } else if (args.length === 3 && isPlainOptionsObj(args[2])) {
+      const opts = args[2];
+      const hasIdsInOpts =
+        "ids" in opts ||
+        "id" in opts ||
+        "rowId" in opts ||
+        "row_id" in opts ||
+        "rowIds" in opts ||
+        "row_ids" in opts ||
+        "values" in opts;
+      effectiveParamMapping = [
+        "table",
+        hasIdsInOpts ? "idColumn" : "ids",
+      ];
+    } else if (args.length >= 3 && typeof args[1] === "number") {
+      effectiveParamMapping = [
+        "table",
+        ...Array.from({ length: args.length - 1 }, () => "ids"),
+      ];
+    } else if (args.length >= 4 && typeof args[1] === "string") {
+      if (Array.isArray(args[2]) || isPlainOptionsObj(args[3])) {
+        effectiveParamMapping = ["table", "idColumn", "ids"];
+      } else if (isIdColName(args[1])) {
+        effectiveParamMapping = [
+          "table",
+          "idColumn",
+          ...Array.from({ length: args.length - 2 }, () => "ids"),
+        ];
+      } else {
+        effectiveParamMapping = [
+          "table",
+          ...Array.from({ length: args.length - 1 }, () => "ids"),
+        ];
+      }
     }
   }
 
@@ -9978,6 +10097,19 @@ function normalizeParams(
           result["paths"].push(arg);
         } else {
           result["paths"] = [arg];
+        }
+      } else if (
+        key === "ids" &&
+        effectiveParamMapping.filter((k) => k === "ids").length > 1
+      ) {
+        if (Array.isArray(result["ids"])) {
+          if (Array.isArray(arg)) {
+            result["ids"].push(...(arg as unknown[]));
+          } else {
+            result["ids"].push(arg);
+          }
+        } else {
+          result["ids"] = Array.isArray(arg) ? [...(arg as unknown[])] : [arg];
         }
       } else {
         result[key] = arg;

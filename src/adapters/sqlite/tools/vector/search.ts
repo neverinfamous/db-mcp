@@ -6,7 +6,11 @@ import {
   parseVector,
   getVectorSelectExpression,
 } from "./helpers.js";
-import { validateDimensions, resolveVectorTableTarget } from "./storage.js";
+import {
+  validateDimensions,
+  resolveVectorTableTarget,
+  resolveVectorColumn,
+} from "./storage.js";
 /**
  * Vector Search Tool Implementations
  *
@@ -364,8 +368,16 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate and quote identifiers (supports literal dotted tables and quoted/qualified columns)
         const resolvedTable = await resolveVectorTableTarget(adapter, input.table);
         const table = resolvedTable.safeTable;
-        const idColumn = quoteTableColumn(input.idColumn, resolvedTable.table);
-        const vectorColumn = quoteTableColumn(input.vectorColumn, resolvedTable.table);
+        const idColumn = await resolveVectorColumn(
+          adapter,
+          resolvedTable,
+          input.idColumn,
+        );
+        const vectorColumn = await resolveVectorColumn(
+          adapter,
+          resolvedTable,
+          input.vectorColumn,
+        );
         const rawIdCol = unquoteIdentifier(idColumn);
         const rawVectorCol = unquoteIdentifier(vectorColumn);
 
@@ -379,6 +391,41 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         const vectorAlias = `__mcp_vec_${Math.random().toString(36).slice(2)}`;
         const sql = `SELECT *, ${getVectorSelectExpression(vectorColumn)} as ${vectorAlias} FROM ${table} WHERE ${idColumn} = ? LIMIT 1`;
 
+        const checkColumnsExist = async (): Promise<void> => {
+          const schemaPrefix = resolvedTable.schema
+            ? `${quoteSingleIdentifier(resolvedTable.schema)}.`
+            : "";
+          const pragma = await adapter.executeReadQuery(
+            `PRAGMA ${schemaPrefix}table_xinfo(${quoteSingleIdentifier(resolvedTable.table)})`,
+          );
+          if (
+            pragma.rows &&
+            pragma.rows.length > 0 &&
+            pragma.rows[0]?.["name"] !== undefined
+          ) {
+            const cols = pragma.rows.map((r) => String(r["name"]));
+            const vecExists = cols.some(
+              (c) => c.toLowerCase() === rawVectorCol.toLowerCase(),
+            );
+            if (!vecExists) {
+              const availableCols = cols.join(", ");
+              throw new ValidationError(
+                `Column '${input.vectorColumn}' not found or contains NULL. Available columns: ${availableCols}`,
+              );
+            }
+            const idExists =
+              cols.some((c) => c.toLowerCase() === rawIdCol.toLowerCase()) ||
+              ["rowid", "_rowid_", "oid"].includes(rawIdCol.toLowerCase());
+            if (!idExists) {
+              throw new ResourceNotFoundError(
+                `Column '${rawIdCol}' not found in table '${resolvedTable.table}'`,
+                "COLUMN_NOT_FOUND",
+                { resourceType: "column", resourceName: rawIdCol },
+              );
+            }
+          }
+        };
+
         let result;
         try {
           result = await adapter.executeReadQuery(sql, [input.id]);
@@ -387,30 +434,28 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
             typeof input.id === "number"
           ) {
             result = await adapter.executeReadQuery(sql, [String(input.id)]);
+          } else if (
+            (!result.rows || result.rows.length === 0) &&
+            typeof input.id === "string"
+          ) {
+            const trimmedId = input.id.trim();
+            if (
+              trimmedId !== "" &&
+              !/^0[xbo]/i.test(trimmedId) &&
+              Number.isFinite(Number(trimmedId))
+            ) {
+              result = await adapter.executeReadQuery(sql, [Number(trimmedId)]);
+            }
           }
         } catch (error: unknown) {
           // If vector column doesn't exist, check table schema to produce ValidationError with available columns
-          const schemaPrefix = resolvedTable.schema
-            ? `${quoteSingleIdentifier(resolvedTable.schema)}.`
-            : "";
           try {
-            const pragma = await adapter.executeReadQuery(
-              `PRAGMA ${schemaPrefix}table_info(${quoteSingleIdentifier(resolvedTable.table)})`,
-            );
-            if (pragma.rows && pragma.rows.length > 0) {
-              const cols = pragma.rows.map((r) => String(r["name"]));
-              const colExists = cols.some(
-                (c) => c.toLowerCase() === rawVectorCol.toLowerCase(),
-              );
-              if (!colExists) {
-                const availableCols = cols.join(", ");
-                throw new ValidationError(
-                  `Column '${input.vectorColumn}' not found or contains NULL. Available columns: ${availableCols}`,
-                );
-              }
-            }
+            await checkColumnsExist();
           } catch (innerError: unknown) {
-            if (innerError instanceof ValidationError) {
+            if (
+              innerError instanceof ValidationError ||
+              innerError instanceof ResourceNotFoundError
+            ) {
               throw innerError;
             }
           }
@@ -418,6 +463,7 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         if (!result.rows || result.rows.length === 0) {
+          await checkColumnsExist();
           throw new ResourceNotFoundError("Vector not found", "VECTOR_NOT_FOUND", { resourceType: "vector", resourceName: String(input.id) });
         }
 
@@ -426,8 +472,13 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
           throw new ResourceNotFoundError("Vector not found", "VECTOR_NOT_FOUND", { resourceType: "vector", resourceName: String(input.id) });
         }
 
+        const hasVectorKey = Object.keys(row).some(
+          (k) =>
+            k !== vectorAlias &&
+            k.toLowerCase() === rawVectorCol.toLowerCase(),
+        );
         const rawVector = row[vectorAlias];
-        if (rawVector === undefined || rawVector === null) {
+        if (!hasVectorKey || rawVector === undefined || rawVector === null) {
           const availableCols = Object.keys(row).filter(k => k !== vectorAlias).join(", ");
           throw new ValidationError(
             `Column '${input.vectorColumn}' not found or contains NULL. Available columns: ${availableCols}`

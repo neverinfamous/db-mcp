@@ -849,6 +849,142 @@ describe("Vector Tools", () => {
       expect(delRes.success).toBe(true);
       expect(delRes.deleted).toBe(1);
     });
+
+    it("should support string-to-number ID coercion on ANY columns, literal table-prefixed columns, nonexistent column validation, and Code Mode positional args", async () => {
+      // 1. ANY PK table: numeric ID stored, queried/deleted via string ID, CSV IDs, and bracketed IDs
+      await tools.get("sqlite_vector_create_table")?.({
+        tableName: "any_pk_vecs",
+        dimensions: 2,
+        idType: "ANY",
+      });
+
+      await tools.get("sqlite_vector_batch_store")?.({
+        table: "any_pk_vecs",
+        items: [
+          { id: 200, vector: [1, 2] },
+          { id: 300, vector: [3, 4] },
+          { id: 400, vector: [5, 6] },
+          { id: 500, vector: [7, 8] },
+        ],
+      });
+
+      const getStrNum = (await tools.get("sqlite_vector_get")?.({
+        table: "any_pk_vecs",
+        id: "200",
+      })) as { success: boolean; vector: number[] };
+      expect(getStrNum.success).toBe(true);
+      expect(getStrNum.vector).toEqual([1, 2]);
+
+      const delStrNum = (await tools.get("sqlite_vector_delete")?.({
+        table: "any_pk_vecs",
+        ids: ["200"],
+      })) as { success: boolean; deleted: number };
+      expect(delStrNum.success).toBe(true);
+      expect(delStrNum.deleted).toBe(1);
+
+      const delCsv = (await tools.get("sqlite_vector_delete")?.({
+        table: "any_pk_vecs",
+        ids: "300, 400",
+      })) as { success: boolean; deleted: number };
+      expect(delCsv.success).toBe(true);
+      expect(delCsv.deleted).toBe(2);
+
+      const delBracket = (await tools.get("sqlite_vector_delete")?.({
+        table: "any_pk_vecs",
+        ids: "[500,]",
+      })) as { success: boolean; deleted: number };
+      expect(delBracket.success).toBe(true);
+      expect(delBracket.deleted).toBe(1);
+
+      // 2. Nonexistent idColumn / vectorColumn validation (including on WASM sql.js)
+      const badVecCol = (await tools.get("sqlite_vector_get")?.({
+        table: "any_pk_vecs",
+        vectorColumn: "nonexistent_vec",
+        id: 999,
+      })) as { success: boolean; code?: string; error?: string };
+      expect(badVecCol.success).toBe(false);
+      expect(badVecCol.code).toBe("VALIDATION_ERROR");
+      expect(badVecCol.error).toContain("Available columns");
+
+      const badIdColGet = (await tools.get("sqlite_vector_get")?.({
+        table: "any_pk_vecs",
+        idColumn: "nonexistent_id",
+        id: 999,
+      })) as { success: boolean; code?: string };
+      expect(badIdColGet.success).toBe(false);
+      expect(badIdColGet.code).toBe("COLUMN_NOT_FOUND");
+
+      const badIdColDel = (await tools.get("sqlite_vector_delete")?.({
+        table: "any_pk_vecs",
+        idColumn: "nonexistent_id",
+        ids: [999],
+      })) as { success: boolean; code?: string };
+      expect(badIdColDel.success).toBe(false);
+      expect(badIdColDel.code).toBe("COLUMN_NOT_FOUND");
+
+      // 3. Literal table-prefixed column names ("lit_col_tbl.id", "lit_col_tbl.vec")
+      await adapter.executeQuery(
+        'CREATE TABLE "lit_col_tbl" ("lit_col_tbl.id" INTEGER PRIMARY KEY, "lit_col_tbl.vec" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'INSERT INTO "lit_col_tbl" VALUES (1, \'[0.25, 0.75]\')',
+      );
+
+      const getLitCol = (await tools.get("sqlite_vector_get")?.({
+        table: "lit_col_tbl",
+        idColumn: "lit_col_tbl.id",
+        vectorColumn: "lit_col_tbl.vec",
+        id: 1,
+      })) as { success: boolean; vector: number[] };
+      expect(getLitCol.success).toBe(true);
+      expect(getLitCol.vector).toEqual([0.25, 0.75]);
+
+      const delLitCol = (await tools.get("sqlite_vector_delete")?.({
+        table: "lit_col_tbl",
+        idColumn: "lit_col_tbl.id",
+        ids: [1],
+      })) as { success: boolean; deleted: number };
+      expect(delLitCol.success).toBe(true);
+      expect(delLitCol.deleted).toBe(1);
+
+      // 4. Code Mode positional disambiguation for vector.get and vector.delete
+      await adapter.executeQuery(
+        "CREATE TABLE cm_custom_vecs (doc_id INTEGER PRIMARY KEY, embedding TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO cm_custom_vecs VALUES (10, '[1, 0]'), (20, '[0, 1]'), (30, '[1, 1]')",
+      );
+
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      } as never);
+
+      const cmGet3Opts = (await api.vector["get"]?.(
+        "cm_custom_vecs",
+        "embedding",
+        { idColumn: "doc_id", id: 10 },
+      )) as { success: boolean; vector: number[] };
+      expect(cmGet3Opts.success).toBe(true);
+      expect(cmGet3Opts.vector).toEqual([1, 0]);
+
+      const cmGet4Opts = (await api.vector["get"]?.(
+        "cm_custom_vecs",
+        "embedding",
+        20,
+        { idColumn: "doc_id" },
+      )) as { success: boolean; vector: number[] };
+      expect(cmGet4Opts.success).toBe(true);
+      expect(cmGet4Opts.vector).toEqual([0, 1]);
+
+      const cmDelColVariadic = (await api.vector["delete"]?.(
+        "cm_custom_vecs",
+        "doc_id",
+        10,
+        20,
+      )) as { success: boolean; deleted: number };
+      expect(cmDelColVariadic.success).toBe(true);
+      expect(cmDelColVariadic.deleted).toBe(2);
+    });
   });
 
   describe("sqlite_vector_count and sqlite_vector_stats hardening", () => {

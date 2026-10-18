@@ -107,6 +107,61 @@ export async function resolveVectorTableTarget(
 }
 
 /**
+ * Resolve a column reference against a resolved vector table, preserving literal
+ * table-prefixed column names (e.g. "tbl.id" when the column itself is named "tbl.id")
+ * without issuing extra queries for normal column names.
+ */
+export async function resolveVectorColumn(
+  adapter: SqliteAdapter,
+  resolvedTable: { safeTable: string; schema?: string; table: string },
+  colRef: string,
+): Promise<string> {
+  const defaultQuoted = quoteTableColumn(colRef, resolvedTable.table);
+  const trimmedCol = colRef.trim();
+  const rawFull = unquoteIdentifier(trimmedCol);
+  const rawStripped = unquoteIdentifier(defaultQuoted);
+  if (rawStripped.toLowerCase() === rawFull.toLowerCase()) {
+    return defaultQuoted;
+  }
+  const schemaPrefix = resolvedTable.schema
+    ? `${quoteSingleIdentifier(resolvedTable.schema)}.`
+    : "";
+  try {
+    const pragma = await adapter.executeReadQuery(
+      `PRAGMA ${schemaPrefix}table_xinfo(${quoteSingleIdentifier(resolvedTable.table)})`,
+    );
+    if (
+      pragma.rows &&
+      pragma.rows.length > 0 &&
+      pragma.rows[0]?.["name"] !== undefined
+    ) {
+      const cols = pragma.rows.map((r) => String(r["name"]));
+      const exactFull = cols.find(
+        (c) => c.toLowerCase() === rawFull.toLowerCase(),
+      );
+      const exactStripped = cols.find(
+        (c) => c.toLowerCase() === rawStripped.toLowerCase(),
+      );
+      const isSingleOuterQuoted =
+        rawFull !== trimmedCol &&
+        parseTableReference(trimmedCol).schema === undefined;
+      if (
+        exactFull !== undefined &&
+        (isSingleOuterQuoted ||
+          (exactStripped === undefined &&
+            !["rowid", "_rowid_", "oid"].includes(rawStripped.toLowerCase())))
+      ) {
+        return quoteSingleIdentifier(exactFull);
+      }
+    }
+  } catch {
+    // Fall back to defaultQuoted
+  }
+  return defaultQuoted;
+}
+
+
+/**
  * Create a table for vector storage
  */
 export function createVectorCreateTableTool(
@@ -1032,11 +1087,43 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate and quote identifiers (supports literal dotted tables and quoted/qualified columns)
         const resolvedTable = await resolveVectorTableTarget(adapter, input.table);
         const table = resolvedTable.safeTable;
-        const idColumn = quoteTableColumn(input.idColumn, resolvedTable.table);
+        const idColumn = await resolveVectorColumn(
+          adapter,
+          resolvedTable,
+          input.idColumn,
+        );
+        const rawIdCol = unquoteIdentifier(idColumn);
+
+        const verifyIdColumnExists = async (): Promise<void> => {
+          if (["rowid", "_rowid_", "oid"].includes(rawIdCol.toLowerCase())) {
+            return;
+          }
+          const schemaPrefix = resolvedTable.schema
+            ? `${quoteSingleIdentifier(resolvedTable.schema)}.`
+            : "";
+          const pragma = await adapter.executeReadQuery(
+            `PRAGMA ${schemaPrefix}table_xinfo(${quoteSingleIdentifier(resolvedTable.table)})`,
+          );
+          if (
+            pragma.rows &&
+            pragma.rows.length > 0 &&
+            pragma.rows[0]?.["name"] !== undefined
+          ) {
+            const cols = pragma.rows.map((r) => String(r["name"]));
+            if (!cols.some((c) => c.toLowerCase() === rawIdCol.toLowerCase())) {
+              throw new ResourceNotFoundError(
+                `Column '${rawIdCol}' not found in table '${resolvedTable.table}'`,
+                "COLUMN_NOT_FOUND",
+                { resourceType: "column", resourceName: rawIdCol },
+              );
+            }
+          }
+        };
 
         if (input.ids.length === 0) {
           const checkSql = `SELECT ${idColumn} FROM ${table} LIMIT 0`;
           await adapter.executeReadQuery(checkSql, []);
+          await verifyIdColumnExists();
           return {
             success: true,
             deleted: 0,
@@ -1072,12 +1159,29 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
                 expandedIds.push(floatStrId);
               }
             }
+          } else if (typeof id === "string") {
+            const trimmedId = id.trim();
+            if (
+              trimmedId !== "" &&
+              !/^0[xbo]/i.test(trimmedId) &&
+              Number.isFinite(Number(trimmedId))
+            ) {
+              const numId = Number(trimmedId);
+              const numKey = `number:${String(numId)}`;
+              if (!seenIds.has(numKey)) {
+                seenIds.add(numKey);
+                expandedIds.push(numId);
+              }
+            }
           }
         }
 
         // Parameterized to prevent SQL injection, using json_each to bypass variables limit
         const sql = `DELETE FROM ${table} WHERE ${idColumn} IN (SELECT value FROM json_each(?))`;
         const result = await adapter.executeWriteQuery(sql, [JSON.stringify(expandedIds)]);
+        if (result.rowsAffected === 0) {
+          await verifyIdColumnExists();
+        }
 
         return {
           success: true,

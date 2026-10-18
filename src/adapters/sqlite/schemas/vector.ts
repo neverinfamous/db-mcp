@@ -158,6 +158,51 @@ const coerceArray = (val: unknown): unknown => {
   return val;
 };
 
+const coerceDeleteIds = (val: unknown): unknown => {
+  if (Array.isArray(val)) return val;
+  if (typeof val === "string") {
+    try {
+      const parsed = JSON.parse(val) as unknown;
+      if (Array.isArray(parsed)) return parsed;
+    } catch {
+      /* ignore */
+    }
+    const trimmed = val.trim();
+    if (/^\[.*\]$/s.test(trimmed)) {
+      const inner = trimmed.slice(1, -1).trim();
+      if (inner === "") return [];
+      const parts = inner
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+      if (parts.length > 0) {
+        return parts.map((p) => {
+          if (
+            (p.startsWith('"') && p.endsWith('"')) ||
+            (p.startsWith("'") && p.endsWith("'"))
+          ) {
+            return p.slice(1, -1);
+          }
+          return toNum(p);
+        });
+      }
+    }
+    if (trimmed.includes(",")) {
+      const parts = trimmed
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+      if (parts.length > 1 && parts.every((p) => isDecimalNumberString(p))) {
+        return parts.map((p) => Number(p));
+      }
+    }
+    if (trimmed !== "") return [val];
+  } else if (typeof val === "number" && !isNaN(val)) {
+    return [val];
+  }
+  return val;
+};
+
 const coerceReturnColumns = (val: unknown): unknown => {
   if (Array.isArray(val)) return val;
   if (typeof val === "string") {
@@ -635,9 +680,12 @@ export const VectorDeleteSchema = z.preprocess(
       tableName: "table",
       name: "table",
       idCol: "idColumn",
+      pk: "idColumn",
+      primaryKey: "idColumn",
       id: "ids",
       rowId: "ids",
       rowIds: "ids",
+      values: "ids",
     }),
   z.object({
     table: z.string().describe("Table name"),
@@ -647,7 +695,7 @@ export const VectorDeleteSchema = z.preprocess(
       .default("id")
       .describe("ID column name (default: 'id')"),
     ids: z.preprocess(
-      coerceArray,
+      coerceDeleteIds,
       z.array(z.union([z.string(), z.number()])).describe("IDs to delete"),
     ),
   }),
@@ -659,9 +707,13 @@ export const VectorGetSchema = z.preprocess(
       tableName: "table",
       name: "table",
       idCol: "idColumn",
+      pk: "idColumn",
+      primaryKey: "idColumn",
       vectorCol: "vectorColumn",
       embeddingColumn: "vectorColumn",
       vecColumn: "vectorColumn",
+      column: "vectorColumn",
+      col: "vectorColumn",
       rowId: "id",
     }),
   z.object({
