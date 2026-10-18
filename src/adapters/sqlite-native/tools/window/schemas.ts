@@ -429,10 +429,12 @@ const resolveRunningTotalAliases = (raw: unknown): unknown => {
   const obj = { ...(raw as Record<string, unknown>) };
   if (obj["tableName"] !== undefined && obj["table"] === undefined) obj["table"] = obj["tableName"];
   if (obj["name"] !== undefined && obj["table"] === undefined) obj["table"] = obj["name"];
+  if (obj["tbl"] !== undefined && obj["table"] === undefined) obj["table"] = obj["tbl"];
   if (obj["valueColumn"] !== undefined && obj["column"] === undefined) obj["column"] = obj["valueColumn"];
   if (obj["targetColumn"] !== undefined && obj["column"] === undefined) obj["column"] = obj["targetColumn"];
   if (obj["col"] !== undefined && obj["column"] === undefined) obj["column"] = obj["col"];
   if (obj["columnName"] !== undefined && obj["column"] === undefined) obj["column"] = obj["columnName"];
+  if (obj["field"] !== undefined && obj["column"] === undefined) obj["column"] = obj["field"];
   if (obj["sumColumn"] !== undefined && obj["column"] === undefined) obj["column"] = obj["sumColumn"];
   if (obj["totalColumn"] !== undefined && obj["column"] === undefined) obj["column"] = obj["totalColumn"];
   if (obj["avgColumn"] !== undefined && obj["column"] === undefined) obj["column"] = obj["avgColumn"];
@@ -441,6 +443,7 @@ const resolveRunningTotalAliases = (raw: unknown): unknown => {
   if (obj["sort"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sort"];
   if (obj["sortBy"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sortBy"];
   if (obj["orderColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["orderColumn"];
+  if (obj["sortColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sortColumn"];
   if (obj["partition"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["partition"];
   if (obj["groupBy"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupBy"];
   if (obj["groupByColumn"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupByColumn"];
@@ -449,9 +452,16 @@ const resolveRunningTotalAliases = (raw: unknown): unknown => {
   if (obj["columns"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["columns"];
   if (obj["select"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["select"];
   if (obj["returnColumns"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["returnColumns"];
+  if (obj["cols"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["cols"];
+  if (obj["fields"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["fields"];
+  if (obj["columnNames"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["columnNames"];
+  if (obj["selectColumn"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["selectColumn"];
   if (obj["n"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["n"];
   if (obj["top"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["top"];
   if (obj["max"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["max"];
+  if (obj["count"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["count"];
+  if (obj["maxResults"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["maxResults"];
+  if (obj["maxRows"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["maxRows"];
   if (obj["pageOffset"] !== undefined && obj["offset"] === undefined) obj["offset"] = obj["pageOffset"];
   if (obj["skip"] !== undefined && obj["offset"] === undefined) obj["offset"] = obj["skip"];
   if (obj["condition"] !== undefined && obj["conditions"] === undefined) obj["conditions"] = obj["condition"];
@@ -482,7 +492,13 @@ const resolveRunningTotalAliases = (raw: unknown): unknown => {
   if (Array.isArray(obj["orderBy"]) && obj["orderBy"].every((v) => typeof v === "string")) {
     obj["orderBy"] = obj["orderBy"].join(", ");
   }
-  const dir = obj["direction"] ?? obj["orderDirection"];
+  const dir =
+    obj["direction"] ??
+    obj["orderDirection"] ??
+    obj["sortOrder"] ??
+    (typeof obj["dir"] === "string" && /^(asc|desc)$/i.test(obj["dir"].trim())
+      ? obj["dir"]
+      : undefined);
   if (
     typeof obj["orderBy"] === "string" &&
     typeof dir === "string" &&

@@ -21,18 +21,48 @@ import {
   ValidationError,
 } from "../../../../utils/errors/index.js";
 
+const VALID_ORDER_MODIFIERS =
+  /^(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))$/;
+const ROWID_ALIASES = new Set(["rowid", "_rowid_", "oid"]);
+
 async function sanitizePartitionBy(
   partitionBy: string,
   resolvedTableName?: string,
   adapter?: SqliteAdapter,
   table?: string,
 ): Promise<string> {
+  const masked = partitionBy.replace(/"[^"]*"|`[^`]*`|\[[^\]]*\]/g, "col");
+  if (
+    masked.trim().startsWith(",") ||
+    masked.trim().endsWith(",") ||
+    /,\s*,/.test(masked)
+  ) {
+    throw new ValidationError(
+      `Invalid PARTITION BY expression: '${partitionBy}' contains empty column segments.`,
+      "NATIVE_WINDOW_INVALID_PARTITIONBY",
+    );
+  }
+
   const columns = (partitionBy.match(/(?:[^,`"[]|"[^"]*"|`[^`]*`|\[[^\]]*\])+/g) ?? [])
     .map((c) => c.trim())
     .filter(Boolean);
 
+  if (columns.length === 0) {
+    throw new ValidationError(
+      "PARTITION BY clause must contain at least one valid column",
+      "INVALID_INPUT",
+    );
+  }
+
   const sanitized: string[] = [];
   for (const col of columns) {
+    const colName = col.replace(/^["`[]|["`\]]$/g, "");
+    if (/[;()+*/]/.test(colName)) {
+      throw new ValidationError(
+        `Invalid PARTITION BY expression: '${colName}' contains disallowed characters. Only column names are permitted.`,
+        "NATIVE_WINDOW_INVALID_PARTITIONBY",
+      );
+    }
     if (adapter !== undefined && table !== undefined) {
       const resolvedCol = await validateColumnExists(adapter, table, col);
       sanitized.push(quoteSingleIdentifier(resolvedCol));
@@ -46,7 +76,6 @@ async function sanitizePartitionBy(
     if (isQuoted) {
       sanitized.push(quoteSingleIdentifier(unquoteIdentifier(col)));
     } else {
-      const colName = col.replace(/^["`[]|["`\]]$/g, "");
       if (colName.includes(".")) {
         const segments = colName.split(".");
         sanitized.push(segments.map(s => quoteIdentifier(s.replace(/^["`[]|["`\]]$/g, ""))).join("."));
@@ -64,23 +93,90 @@ async function sanitizeOrderByExpr(
   adapter?: SqliteAdapter,
   table?: string,
 ): Promise<string> {
+  const masked = orderBy.replace(/"[^"]*"|`[^`]*`|\[[^\]]*\]/g, "col");
+  if (
+    masked.trim().startsWith(",") ||
+    masked.trim().endsWith(",") ||
+    /,\s*,/.test(masked)
+  ) {
+    throw new ValidationError(
+      `Invalid ORDER BY expression: '${orderBy}' contains empty column segments.`,
+      "NATIVE_WINDOW_INVALID_ORDERBY",
+    );
+  }
+
   const parts = orderBy.match(/(?:[^,`"[]|"[^"]*"|`[^`]*`|\[[^\]]*\])+/g) ?? [];
   const sanitized: string[] = [];
   for (const part of parts) {
     const tokens = part.trim().match(/(?:"[^"]*"|`[^`]*`|\[[^\]]*\]|\S)+/g) ?? [];
-    const colToken = tokens[0];
-    if (!colToken) continue;
+    const firstToken = tokens[0];
+    if (!firstToken) continue;
+
+    let modStartIdx = tokens.length;
+    while (modStartIdx > 1) {
+      const candidateMod = tokens[modStartIdx - 1]?.toUpperCase() ?? "";
+      if (["ASC", "DESC", "NULLS", "FIRST", "LAST"].includes(candidateMod)) {
+        modStartIdx--;
+      } else {
+        break;
+      }
+    }
+
+    let colCandidate = firstToken;
+    let restTokens = tokens.slice(1).map((t) => t.toUpperCase());
+
+    if (modStartIdx > 1 && adapter !== undefined && table !== undefined) {
+      const multiWordCandidate = tokens.slice(0, modStartIdx).join(" ");
+      const unquotedMulti = multiWordCandidate.replace(/^["`[]|["`\]]$/g, "");
+      if (/[;()+*/]/.test(unquotedMulti)) {
+        throw new ValidationError(
+          `Invalid ORDER BY expression: '${unquotedMulti}' contains disallowed characters. Only column names with optional ASC/DESC/NULLS FIRST/LAST are permitted.`,
+          "NATIVE_WINDOW_INVALID_ORDERBY",
+        );
+      }
+      try {
+        await validateColumnExists(adapter, table, multiWordCandidate);
+        colCandidate = multiWordCandidate;
+        restTokens = tokens.slice(modStartIdx).map((t) => t.toUpperCase());
+      } catch {
+        // Fall back to single-token column + modifier validation
+      }
+    }
+
+    const colName = colCandidate.replace(/^["`[]|["`\]]$/g, "");
+    if (/[;()+*/]/.test(colName)) {
+      throw new ValidationError(
+        `Invalid ORDER BY expression: '${colName}' contains disallowed characters. Only column names with optional ASC/DESC/NULLS FIRST/LAST are permitted.`,
+        "NATIVE_WINDOW_INVALID_ORDERBY",
+      );
+    }
+
+    if (restTokens.length > 0) {
+      for (const token of restTokens) {
+        if (!["ASC", "DESC", "NULLS", "FIRST", "LAST"].includes(token)) {
+          throw new ValidationError(
+            `Invalid ORDER BY expression: unrecognized token '${token}'. Only ASC, DESC, NULLS FIRST, and NULLS LAST are permitted after the column name.`,
+            "NATIVE_WINDOW_INVALID_ORDERBY",
+          );
+        }
+      }
+      if (!VALID_ORDER_MODIFIERS.test(restTokens.join(" "))) {
+        throw new ValidationError(
+          `Invalid ORDER BY modifier sequence '${restTokens.join(" ")}'. Expected optional ASC/DESC followed by optional NULLS FIRST/LAST.`,
+          "NATIVE_WINDOW_INVALID_ORDERBY",
+        );
+      }
+    }
 
     let sanitizedColName: string;
     if (adapter !== undefined && table !== undefined) {
-      const resolvedCol = await validateColumnExists(adapter, table, colToken);
+      const resolvedCol = await validateColumnExists(adapter, table, colCandidate);
       sanitizedColName = quoteSingleIdentifier(resolvedCol);
     } else if (resolvedTableName !== undefined) {
-      sanitizedColName = quoteTableColumn(colToken, resolvedTableName);
-    } else if (/^["`[].*["`\]]$/.test(colToken)) {
-      sanitizedColName = quoteSingleIdentifier(unquoteIdentifier(colToken));
+      sanitizedColName = quoteTableColumn(colCandidate, resolvedTableName);
+    } else if (/^["`[].*["`\]]$/.test(colCandidate)) {
+      sanitizedColName = quoteSingleIdentifier(unquoteIdentifier(colCandidate));
     } else {
-      const colName = colToken.replace(/^["`[]|["`\]]$/g, "");
       if (colName.includes(".")) {
         const segments = colName.split(".");
         sanitizedColName = segments.map(s => quoteIdentifier(s.replace(/^["`[]|["`\]]$/g, ""))).join(".");
@@ -89,16 +185,8 @@ async function sanitizeOrderByExpr(
       }
     }
 
-    const keywords: string[] = [];
-    for (let i = 1; i < tokens.length; i++) {
-      const token = tokens[i]?.toUpperCase();
-      if (token && ["ASC", "DESC", "NULLS", "FIRST", "LAST"].includes(token)) {
-        keywords.push(token);
-      }
-    }
-
-    if (keywords.length > 0) {
-      sanitized.push(`${sanitizedColName} ${keywords.join(" ")}`);
+    if (restTokens.length > 0) {
+      sanitized.push(`${sanitizedColName} ${restTokens.join(" ")}`);
     } else {
       sanitized.push(sanitizedColName);
     }
@@ -421,7 +509,9 @@ export function createWindowRunningTotalTool(adapter: SqliteAdapter): ToolDefini
         await validateNumericColumn(adapter, input.table, resolvedCol);
 
         const table = formatStatTable(input.table, tableCheck);
-        const col = quoteSingleIdentifier(resolvedCol);
+        const col = ROWID_ALIASES.has(resolvedCol.toLowerCase())
+          ? resolvedCol.toLowerCase()
+          : quoteSingleIdentifier(resolvedCol);
         const partitionSql = input.partitionBy ? `PARTITION BY ${await sanitizePartitionBy(input.partitionBy, tableCheck.table, adapter, input.table)}` : "";
         const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${await sanitizeOrderByExpr(input.orderBy, tableCheck.table, adapter, input.table)} ROWS UNBOUNDED PRECEDING)`;
 
@@ -433,7 +523,10 @@ export function createWindowRunningTotalTool(adapter: SqliteAdapter): ToolDefini
           resolvedCol,
         );
 
-        let sql = `SELECT ${columnList}, SUM(${col}) ${overClause} as running_total FROM ${table}`;
+        const numericExpr = `(CASE WHEN typeof(${col}) IN ('integer', 'real') THEN ${col} WHEN typeof(${col}) = 'text' AND trim(${col}) != '' AND trim(${col}) NOT GLOB '*[^0-9.+-eE]*' AND CAST(${col} AS REAL) != 0.0 THEN CAST(${col} AS REAL) WHEN typeof(${col}) = 'text' AND trim(${col}) IN ('0', '0.0', '-0', '+0', '-0.0', '+0.0') THEN 0.0 ELSE NULL END)`;
+        const scaledRunningSum = `(SUM(${numericExpr} / 4294967296.0) ${overClause} * 4294967296.0)`;
+        const runningTotalExpr = `CASE WHEN ABS(SUM(${numericExpr}) ${overClause}) > 9e999 AND ABS(${scaledRunningSum}) <= 9e999 THEN ${scaledRunningSum} ELSE SUM(${numericExpr}) ${overClause} END`;
+
         const { whereSql, whereParams } = await buildStatWhereClause(
           adapter,
           input.table,
@@ -441,13 +534,30 @@ export function createWindowRunningTotalTool(adapter: SqliteAdapter): ToolDefini
           input,
         );
         if (whereSql !== "") {
-          sql += ` WHERE ${whereSql}`;
           queryParams.push(...whereParams);
         }
-        if (input.limit) sql += ` LIMIT ${input.limit}`;
-        if (input.offset !== undefined && input.offset > 0) sql += ` OFFSET ${input.offset}`;
 
-        const result = await adapter.executeReadQuery(sql, queryParams);
+        const buildSql = (sumExpr: string): string => {
+          let q = `SELECT ${columnList}, ${sumExpr} as running_total FROM ${table}`;
+          if (whereSql !== "") q += ` WHERE ${whereSql}`;
+          if (input.limit) q += ` LIMIT ${input.limit}`;
+          if (input.offset !== undefined && input.offset > 0) q += ` OFFSET ${input.offset}`;
+          return q;
+        };
+
+        let result: { rows?: Record<string, unknown>[] };
+        try {
+          result = await adapter.executeReadQuery(buildSql(runningTotalExpr), queryParams);
+        } catch (queryErr: unknown) {
+          const msg = queryErr instanceof Error ? queryErr.message : String(queryErr);
+          if (/integer overflow/i.test(msg)) {
+            const realCastExpr = `CAST(${numericExpr} AS REAL)`;
+            const fallbackExpr = `CASE WHEN ABS(SUM(${realCastExpr}) ${overClause}) > 9e999 AND ABS(${scaledRunningSum}) <= 9e999 THEN ${scaledRunningSum} ELSE SUM(${realCastExpr}) ${overClause} END`;
+            result = await adapter.executeReadQuery(buildSql(fallbackExpr), queryParams);
+          } else {
+            throw queryErr;
+          }
+        }
         return { success: true, valueColumn: resolvedCol, rowCount: result.rows?.length ?? 0, rows: result.rows?.map(row => { const formatted: Record<string, unknown> = {}; for (const k in row) { formatted[k] = formatCellValue(row[k]); } return formatted; }) ?? [], ...(hint ? { hint } : {}) };
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -475,7 +585,9 @@ export function createWindowMovingAvgTool(adapter: SqliteAdapter): ToolDefinitio
         await validateNumericColumn(adapter, input.table, resolvedCol);
 
         const table = formatStatTable(input.table, tableCheck);
-        const col = quoteSingleIdentifier(resolvedCol);
+        const col = ROWID_ALIASES.has(resolvedCol.toLowerCase())
+          ? resolvedCol.toLowerCase()
+          : quoteSingleIdentifier(resolvedCol);
         const partitionSql = input.partitionBy ? `PARTITION BY ${await sanitizePartitionBy(input.partitionBy, tableCheck.table, adapter, input.table)}` : "";
         const preceding = input.preceding ?? (input.windowSize - 1);
         const following = input.following ?? 0;
@@ -499,7 +611,12 @@ export function createWindowMovingAvgTool(adapter: SqliteAdapter): ToolDefinitio
           resolvedCol,
         );
 
-        let sql = `SELECT ${columnList}, AVG(${col}) ${overClause} as moving_avg FROM ${table}`;
+        const numericExpr = `(CASE WHEN typeof(${col}) IN ('integer', 'real') THEN ${col} WHEN typeof(${col}) = 'text' AND trim(${col}) != '' AND trim(${col}) NOT GLOB '*[^0-9.+-eE]*' AND CAST(${col} AS REAL) != 0.0 THEN CAST(${col} AS REAL) WHEN typeof(${col}) = 'text' AND trim(${col}) IN ('0', '0.0', '-0', '+0', '-0.0', '+0.0') THEN 0.0 ELSE NULL END)`;
+        const finiteExpr = `(CASE WHEN ABS(${numericExpr}) <= 9e999 THEN ${numericExpr} ELSE NULL END)`;
+        const scaledExpr = `(${finiteExpr} / 4294967296.0)`;
+        const movingAvgExpr = `(CASE WHEN COUNT(${numericExpr}) ${overClause} > COUNT(${finiteExpr}) ${overClause} THEN AVG(${numericExpr}) ${overClause} WHEN COUNT(${finiteExpr}) ${overClause} > 0 THEN COALESCE(CASE WHEN ABS(AVG(${finiteExpr}) ${overClause}) <= 9e999 THEN AVG(${finiteExpr}) ${overClause} ELSE NULL END, (AVG(${scaledExpr}) ${overClause}) * 4294967296.0) ELSE NULL END)`;
+
+        let sql = `SELECT ${columnList}, ${movingAvgExpr} as moving_avg FROM ${table}`;
         const { whereSql, whereParams } = await buildStatWhereClause(
           adapter,
           input.table,

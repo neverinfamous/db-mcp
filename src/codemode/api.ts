@@ -8876,6 +8876,201 @@ function normalizeParams(
                           },
                         )),
                       ])
+                    : methodName === "windowRunningTotal" ||
+                      scopedKey === "stats.windowRunningTotal" ||
+                      methodName === "runningTotal" ||
+                      scopedKey === "stats.runningTotal" ||
+                      methodName === "cumulativeSum" ||
+                      scopedKey === "stats.cumulativeSum" ||
+                      methodName === "cumsum" ||
+                      scopedKey === "stats.cumsum" ||
+                      methodName === "runningSum" ||
+                      scopedKey === "stats.runningSum"
+                    ? new Set([
+                        "conditions",
+                        "condition",
+                        "filter",
+                        "where",
+                        "whereClause",
+                        "orderDirection",
+                        "sortOrder",
+                        "dir",
+                        "selectColumns",
+                        "returnColumns",
+                        "columnNames",
+                        "selectColumn",
+                        "maxResults",
+                        "maxRows",
+                        "pageOffset",
+                        "skip",
+                        "partitionBy",
+                        "partitionColumn",
+                        "groupBy",
+                        "groupByColumn",
+                        "groupColumn",
+                        ...(result["column"] === undefined
+                          ? [
+                              "column",
+                              "columnName",
+                              "col",
+                              "field",
+                              "valueColumn",
+                              "targetColumn",
+                              "sumColumn",
+                              "totalColumn",
+                              "avgColumn",
+                              "averageColumn",
+                            ]
+                          : []),
+                        ...(result["orderBy"] === undefined
+                          ? [
+                              "orderBy",
+                              "order",
+                              "sort",
+                              "sortBy",
+                              "orderColumn",
+                              "sortColumn",
+                            ]
+                          : []),
+                        ...(result["partitionBy"] === undefined
+                          ? ["partition"]
+                          : []),
+                        ...(result["offset"] === undefined ? ["offset"] : []),
+                        ...(result["selectColumns"] === undefined
+                          ? ["columns", "select", "cols", "fields"]
+                          : []),
+                        ...(result["limit"] === undefined
+                          ? ["limit", "n", "top", "count", "max"]
+                          : []),
+                        ...(["direction"].filter((k) => {
+                          const v: unknown = Reflect.get(arg, k);
+                          return (
+                            typeof v === "string" &&
+                            /^(?:asc|desc)$/i.test(v.trim())
+                          );
+                        })),
+                      ])
+                    : methodName === "windowMovingAvg" ||
+                      scopedKey === "stats.windowMovingAvg" ||
+                      methodName === "windowMovingAverage" ||
+                      scopedKey === "stats.windowMovingAverage" ||
+                      methodName === "movingAvg" ||
+                      scopedKey === "stats.movingAvg" ||
+                      methodName === "movingAverage" ||
+                      scopedKey === "stats.movingAverage" ||
+                      methodName === "rollingAvg" ||
+                      scopedKey === "stats.rollingAvg" ||
+                      methodName === "rollingAverage" ||
+                      scopedKey === "stats.rollingAverage"
+                    ? new Set([
+                        "conditions",
+                        "condition",
+                        "filter",
+                        "where",
+                        "whereClause",
+                        "orderDirection",
+                        "sortOrder",
+                        "dir",
+                        "windowSize",
+                        "preceding",
+                        "following",
+                        "precedingRows",
+                        "followingRows",
+                        "lookback",
+                        "lookahead",
+                        "selectColumns",
+                        "returnColumns",
+                        "columnNames",
+                        "selectColumn",
+                        "maxResults",
+                        "maxRows",
+                        "pageOffset",
+                        "skip",
+                        "partitionBy",
+                        "partitionColumn",
+                        "groupBy",
+                        "groupByColumn",
+                        "groupColumn",
+                        ...(result["column"] === undefined
+                          ? [
+                              "column",
+                              "columnName",
+                              "col",
+                              "field",
+                              "valueColumn",
+                              "targetColumn",
+                              "sumColumn",
+                              "totalColumn",
+                              "avgColumn",
+                              "averageColumn",
+                            ]
+                          : []),
+                        ...(result["orderBy"] === undefined
+                          ? [
+                              "orderBy",
+                              "order",
+                              "sort",
+                              "sortBy",
+                              "orderColumn",
+                              "sortColumn",
+                            ]
+                          : []),
+                        ...(result["partitionBy"] === undefined
+                          ? ["partition"]
+                          : []),
+                        ...(result["offset"] === undefined ? ["offset"] : []),
+                        ...(result["selectColumns"] === undefined
+                          ? ["columns", "select", "cols", "fields"]
+                          : []),
+                        ...(result["limit"] === undefined
+                          ? ["limit", "n", "top", "count", "max"]
+                          : []),
+                        ...(result["windowSize"] === undefined
+                          ? [
+                              "window",
+                              "size",
+                              "period",
+                              "periods",
+                              "span",
+                              "k",
+                              "length",
+                            ].filter((k) => {
+                              const v: unknown = Reflect.get(arg, k);
+                              return (
+                                typeof v === "number" ||
+                                (typeof v === "string" &&
+                                  /^\s*[-+]?\d+\s*$/.test(v))
+                              );
+                            })
+                          : []),
+                        ...(result["preceding"] === undefined
+                          ? ["before"].filter((k) => {
+                              const v: unknown = Reflect.get(arg, k);
+                              return (
+                                typeof v === "number" ||
+                                (typeof v === "string" &&
+                                  /^\s*[-+]?\d+\s*$/.test(v))
+                              );
+                            })
+                          : []),
+                        ...(result["following"] === undefined
+                          ? ["after"].filter((k) => {
+                              const v: unknown = Reflect.get(arg, k);
+                              return (
+                                typeof v === "number" ||
+                                (typeof v === "string" &&
+                                  /^\s*[-+]?\d+\s*$/.test(v))
+                              );
+                            })
+                          : []),
+                        ...(["direction"].filter((k) => {
+                          const v: unknown = Reflect.get(arg, k);
+                          return (
+                            typeof v === "string" &&
+                            /^(?:asc|desc)$/i.test(v.trim())
+                          );
+                        })),
+                      ])
                     : new Set([
                     "conditions",
                     "condition",

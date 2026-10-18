@@ -750,6 +750,16 @@ export async function validateNumericColumn(
   columnName: string,
 ): Promise<void> {
   const tableCheck = await validateWindowTableExists(adapter, tableNameRef);
+  let resolvedColName: string | undefined;
+  try {
+    resolvedColName = await validateColumnInTable(
+      adapter,
+      tableNameRef,
+      columnName,
+    );
+  } catch {
+    resolvedColName = undefined;
+  }
 
   let tableInfo: { rows?: Record<string, unknown>[] } | undefined;
   try {
@@ -796,6 +806,9 @@ export async function validateNumericColumn(
         ? colParsed.table.toLowerCase()
         : unquotedCol;
   const colType =
+    (resolvedColName !== undefined
+      ? columnMap.get(resolvedColName.toLowerCase())
+      : undefined) ??
     columnMap.get(columnName.toLowerCase()) ??
     columnMap.get(unquotedCol) ??
     columnMap.get(parsedCol) ??

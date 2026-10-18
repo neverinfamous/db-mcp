@@ -430,6 +430,106 @@ describe("Window Function Tools - Aggregate", () => {
       expect(maRes.rows[0].moving_avg).toBe(10);
       expect(maRes.rows[1].moving_avg).toBe(15);
     });
+
+    it("should reject 3-part schema.table.column non-numeric columns and disambiguate Code Mode trailing condition maps and aliases", async () => {
+      const rtTool = tools.find((t) => t.name === "sqlite_window_running_total")!;
+      const maTool = getTool();
+
+      const bad3PartRT = (await rtTool.handler(
+        {
+          table: "sales",
+          column: "main.sales.region",
+          orderBy: "id",
+        },
+        mockContext,
+      )) as { success: boolean; code: string };
+      expect(bad3PartRT.success).toBe(false);
+      expect(bad3PartRT.code).toBe("VALIDATION_ERROR");
+
+      const bad3PartMA = (await maTool.handler(
+        {
+          table: "main.sales",
+          column: "main.sales.region",
+          orderBy: "id",
+        },
+        mockContext,
+      )) as { success: boolean; code: string };
+      expect(bad3PartMA.success).toBe(false);
+      expect(bad3PartMA.code).toBe("VALIDATION_ERROR");
+
+      await adapter.executeWriteQuery(
+        "CREATE TABLE cond_map_win (id INTEGER PRIMARY KEY, amount REAL, type TEXT, mode TEXT, size TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO cond_map_win VALUES
+          (1, 10, 'vip', 'fast', 'XL'),
+          (2, 20, 'vip', 'fast', 'XL'),
+          (3, 1000, 'regular', 'slow', 'S')`,
+      );
+
+      const { createSqliteApi } = await import(
+        "../../../../../src/codemode/api.js"
+      );
+      const sqlite = createSqliteApi(tools, mockContext).createSandboxBindings() as {
+        stats: {
+          windowRunningTotal: (...args: unknown[]) => Promise<{
+            success: boolean;
+            rowCount: number;
+            rows: { id: number; running_total: number }[];
+          }>;
+          windowMovingAvg: (...args: unknown[]) => Promise<{
+            success: boolean;
+            rowCount: number;
+            rows: { id: number; moving_avg: number }[];
+          }>;
+        };
+      };
+
+      const rtCondRes = await sqlite.stats.windowRunningTotal(
+        "cond_map_win",
+        "amount",
+        "id",
+        { type: "vip" },
+      );
+      expect(rtCondRes.success).toBe(true);
+      expect(rtCondRes.rowCount).toBe(2);
+      expect(rtCondRes.rows[1].running_total).toBe(30);
+
+      const maCondRes = await sqlite.stats.windowMovingAvg(
+        "cond_map_win",
+        "amount",
+        2,
+        "id",
+        { mode: "fast" },
+      );
+      expect(maCondRes.success).toBe(true);
+      expect(maCondRes.rowCount).toBe(2);
+      expect(maCondRes.rows[1].moving_avg).toBe(15);
+
+      const maSizeCondRes = await sqlite.stats.windowMovingAvg(
+        "cond_map_win",
+        "amount",
+        "id",
+        { size: "XL" },
+      );
+      expect(maSizeCondRes.success).toBe(true);
+      expect(maSizeCondRes.rowCount).toBe(2);
+
+      const aliasRes = await sqlite.stats.windowRunningTotal({
+        tbl: "cond_map_win",
+        field: "amount",
+        sortColumn: "id",
+        sortOrder: "desc",
+        cols: "id, amount",
+        maxRows: 1,
+        where: { type: "vip" },
+      });
+      expect(aliasRes.success).toBe(true);
+      expect(aliasRes.rowCount).toBe(1);
+      expect(aliasRes.rows[0].id).toBe(2);
+      expect(aliasRes.rows[0].running_total).toBe(20);
+    });
   });
 });
+
 
