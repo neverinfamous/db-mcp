@@ -47,6 +47,42 @@ function computeSpreadPowerOf2Scale(spread: number): number {
   return Math.pow(2, exp);
 }
 
+function parseRegressionColumns(rawCols: unknown): string[] | null {
+  if (Array.isArray(rawCols)) {
+    return rawCols.every((c): c is string => typeof c === "string")
+      ? rawCols
+      : null;
+  }
+  if (typeof rawCols === "string") {
+    const trimmed = rawCols.trim();
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (
+          Array.isArray(parsed) &&
+          parsed.every((c): c is string => typeof c === "string")
+        ) {
+          return parsed;
+        }
+      } catch {
+        /* fall through */
+      }
+    }
+    if (
+      trimmed.includes(",") &&
+      !trimmed.startsWith('"') &&
+      !trimmed.startsWith("'") &&
+      !trimmed.startsWith("`")
+    ) {
+      return trimmed
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s !== "");
+    }
+  }
+  return null;
+}
+
 /**
  * Linear/polynomial regression analysis
  */
@@ -69,22 +105,44 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           !Array.isArray(rawParams)
         ) {
           const rec = rawParams as Record<string, unknown>;
-          if (
-            Array.isArray(rec["columns"]) &&
-            rec["columns"].length === 2 &&
-            typeof rec["columns"][0] === "string" &&
-            typeof rec["columns"][1] === "string"
-          ) {
-            rawParams = {
-              ...rec,
-              xColumn: rec["xColumn"] ?? rec["columns"][0],
-              yColumn: rec["yColumn"] ?? rec["columns"][1],
-            };
+          if (rec["columns"] !== undefined) {
+            const parsedCols = parseRegressionColumns(rec["columns"]);
+            const hasXCol =
+              typeof (
+                rec["xColumn"] ??
+                rec["x"] ??
+                rec["xColumnName"] ??
+                rec["column1"] ??
+                rec["col1"] ??
+                rec["columnName1"]
+              ) === "string";
+            const hasYCol =
+              typeof (
+                rec["yColumn"] ??
+                rec["y"] ??
+                rec["yColumnName"] ??
+                rec["column2"] ??
+                rec["col2"] ??
+                rec["columnName2"]
+              ) === "string";
+            if (parsedCols !== null && parsedCols.length === 2) {
+              rawParams = {
+                ...rec,
+                xColumn: rec["xColumn"] ?? parsedCols[0],
+                yColumn: rec["yColumn"] ?? parsedCols[1],
+              };
+            } else if (!hasXCol && !hasYCol) {
+              throw new ValidationError(
+                "'columns' must contain exactly 2 column names for regression",
+                "VALIDATION_ERROR",
+              );
+            }
           }
         }
         let aliasedParams = resolveAliases(rawParams, {
           tableName: "table",
           name: "table",
+          tbl: "table",
           xColumnName: "xColumn",
           x: "xColumn",
           column1: "xColumn",
@@ -143,10 +201,14 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
                  MIN(CAST(${safeXColumn} AS REAL)) as min_x,
                  MAX(CAST(${safeXColumn} AS REAL)) as max_x,
                  MAX(ABS(CAST(${safeXColumn} AS REAL))) as max_abs_x,
+                 CAST(MIN(CASE WHEN typeof(${safeXColumn}) = 'integer' THEN ${safeXColumn} END) AS TEXT) as int_min_x,
+                 CAST(MAX(CASE WHEN typeof(${safeXColumn}) = 'integer' THEN ${safeXColumn} END) AS TEXT) as int_max_x,
                  AVG(CAST(${safeYColumn} AS REAL)) as mean_y,
                  MIN(CAST(${safeYColumn} AS REAL)) as min_y,
                  MAX(CAST(${safeYColumn} AS REAL)) as max_y,
-                 MAX(ABS(CAST(${safeYColumn} AS REAL))) as max_abs_y
+                 MAX(ABS(CAST(${safeYColumn} AS REAL))) as max_abs_y,
+                 CAST(MIN(CASE WHEN typeof(${safeYColumn}) = 'integer' THEN ${safeYColumn} END) AS TEXT) as int_min_y,
+                 CAST(MAX(CASE WHEN typeof(${safeYColumn}) = 'integer' THEN ${safeYColumn} END) AS TEXT) as int_max_y
           FROM ${safeTable}
           ${baseWhere}
         `;
@@ -195,7 +257,23 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        if (minX === maxX) {
+        const intMinX =
+          typeof pass1Row["int_min_x"] === "string" &&
+          /^-?\d+$/.test(pass1Row["int_min_x"])
+            ? pass1Row["int_min_x"]
+            : null;
+        const intMaxX =
+          typeof pass1Row["int_max_x"] === "string" &&
+          /^-?\d+$/.test(pass1Row["int_max_x"])
+            ? pass1Row["int_max_x"]
+            : null;
+        const intMinY =
+          typeof pass1Row["int_min_y"] === "string" &&
+          /^-?\d+$/.test(pass1Row["int_min_y"])
+            ? pass1Row["int_min_y"]
+            : null;
+
+        if (minX === maxX && (intMinX === null || intMinX === intMaxX)) {
           throw new DbMcpError(
             "Matrix is singular, cannot compute inverse",
             "MATH_SINGULAR",
@@ -203,13 +281,75 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        const rawScaleX = computePowerOf2Scale(maxAbsX);
-        const rawScaleY = computePowerOf2Scale(maxAbsY);
+        const useIntShiftX =
+          intMinX !== null &&
+          maxAbsX >= 4503599627370496 &&
+          maxAbsX <= 9223372036854775808 &&
+          (minX >= 0 || maxX < 0);
+        const useIntShiftY =
+          intMinY !== null &&
+          maxAbsY >= 4503599627370496 &&
+          maxAbsY <= 9223372036854775808 &&
+          (minY >= 0 || maxY < 0);
 
-        let x0: number;
-        let y0: number;
-        const rawMeanX = pass1Row["mean_x"];
-        const rawMeanY = pass1Row["mean_y"];
+        const rawXExpr = useIntShiftX
+          ? `(CASE WHEN typeof(${safeXColumn}) = 'integer' THEN CAST(${safeXColumn} - CAST('${intMinX}' AS INTEGER) AS REAL) ELSE CAST(${safeXColumn} AS REAL) - CAST(CAST('${intMinX}' AS INTEGER) AS REAL) END)`
+          : `CAST(${safeXColumn} AS REAL)`;
+        const rawYExpr = useIntShiftY
+          ? `(CASE WHEN typeof(${safeYColumn}) = 'integer' THEN CAST(${safeYColumn} - CAST('${intMinY}' AS INTEGER) AS REAL) ELSE CAST(${safeYColumn} AS REAL) - CAST(CAST('${intMinY}' AS INTEGER) AS REAL) END)`
+          : `CAST(${safeYColumn} AS REAL)`;
+        const xBase = useIntShiftX ? Number(intMinX) : 0;
+        const yBase = useIntShiftY ? Number(intMinY) : 0;
+
+        let sMinX = minX;
+        let sMaxX = maxX;
+        let sMaxAbsX = maxAbsX;
+        let rawMeanX: unknown = pass1Row["mean_x"];
+        let sMinY = minY;
+        let sMaxY = maxY;
+        let sMaxAbsY = maxAbsY;
+        let rawMeanY: unknown = pass1Row["mean_y"];
+
+        if (useIntShiftX || useIntShiftY) {
+          const shiftPass1 = await adapter.executeReadQuery(
+            `SELECT AVG(${rawXExpr}) as mean_x,
+                    MIN(${rawXExpr}) as min_x,
+                    MAX(${rawXExpr}) as max_x,
+                    MAX(ABS(${rawXExpr})) as max_abs_x,
+                    AVG(${rawYExpr}) as mean_y,
+                    MIN(${rawYExpr}) as min_y,
+                    MAX(${rawYExpr}) as max_y,
+                    MAX(ABS(${rawYExpr})) as max_abs_y
+             FROM ${safeTable}
+             ${baseWhere}`,
+            whereParams,
+          );
+          const spRow = shiftPass1.rows?.[0];
+          if (spRow) {
+            sMinX = Number(spRow["min_x"] ?? 0);
+            sMaxX = Number(spRow["max_x"] ?? 0);
+            sMaxAbsX = Number(spRow["max_abs_x"] ?? 0);
+            rawMeanX = spRow["mean_x"];
+            sMinY = Number(spRow["min_y"] ?? 0);
+            sMaxY = Number(spRow["max_y"] ?? 0);
+            sMaxAbsY = Number(spRow["max_abs_y"] ?? 0);
+            rawMeanY = spRow["mean_y"];
+          }
+        }
+
+        if (sMinX === sMaxX) {
+          throw new DbMcpError(
+            "Matrix is singular, cannot compute inverse",
+            "MATH_SINGULAR",
+            ErrorCategory.VALIDATION,
+          );
+        }
+
+        const rawScaleX = computePowerOf2Scale(sMaxAbsX);
+        const rawScaleY = computePowerOf2Scale(sMaxAbsY);
+
+        let sx0: number;
+        let sy0: number;
         if (
           rawMeanX !== null &&
           rawMeanX !== undefined &&
@@ -218,20 +358,23 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           rawMeanY !== undefined &&
           Number.isFinite(Number(rawMeanY))
         ) {
-          x0 = Number(rawMeanX);
-          y0 = Number(rawMeanY);
+          sx0 = Number(rawMeanX);
+          sy0 = sMinY === sMaxY ? sMinY : Number(rawMeanY);
         } else {
           const fbRes = await adapter.executeReadQuery(
-            `SELECT AVG(CAST(${safeXColumn} AS REAL) / ?) as smx,
-                    AVG(CAST(${safeYColumn} AS REAL) / ?) as smy
+            `SELECT AVG(${rawXExpr} / ?) as smx,
+                    AVG(${rawYExpr} / ?) as smy
              FROM ${safeTable}
              ${baseWhere}`,
             [rawScaleX, rawScaleY, ...whereParams],
           );
           const fbRow = fbRes.rows?.[0];
-          x0 = Number(fbRow?.["smx"] ?? 0) * rawScaleX;
-          y0 = Number(fbRow?.["smy"] ?? 0) * rawScaleY;
-          if (!Number.isFinite(x0) || !Number.isFinite(y0)) {
+          sx0 = Number(fbRow?.["smx"] ?? 0) * rawScaleX;
+          sy0 =
+            sMinY === sMaxY
+              ? sMinY
+              : Number(fbRow?.["smy"] ?? 0) * rawScaleY;
+          if (!Number.isFinite(sx0) || !Number.isFinite(sy0)) {
             throw new DbMcpError(
               "Regression calculation produced invalid numeric values (NaN or Infinity). The data may contain extreme values or lack variance.",
               "MATH_INVALID_RESULT",
@@ -240,9 +383,12 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
+        const x0 = xBase + sx0;
+        const y0 = yBase + sy0;
+
         const deltaXScaled = Math.max(
-          Math.abs(maxX / rawScaleX - x0 / rawScaleX),
-          Math.abs(minX / rawScaleX - x0 / rawScaleX),
+          Math.abs(sMaxX / rawScaleX - sx0 / rawScaleX),
+          Math.abs(sMinX / rawScaleX - sx0 / rawScaleX),
         );
         const deltaX = deltaXScaled * rawScaleX;
         if (deltaXScaled === 0 || !Number.isFinite(deltaX) || deltaX === 0) {
@@ -253,10 +399,13 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        const deltaYScaled = Math.max(
-          Math.abs(maxY / rawScaleY - y0 / rawScaleY),
-          Math.abs(minY / rawScaleY - y0 / rawScaleY),
-        );
+        const deltaYScaled =
+          sMinY === sMaxY
+            ? 0
+            : Math.max(
+                Math.abs(sMaxY / rawScaleY - sy0 / rawScaleY),
+                Math.abs(sMinY / rawScaleY - sy0 / rawScaleY),
+              );
         const deltaY = deltaYScaled * rawScaleY;
 
         const scaleX = computeSpreadPowerOf2Scale(deltaX);
@@ -267,13 +416,15 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Pass 2: Compute centered and scaled moments in [-2, 2]
         const uExpr =
-          maxAbsX > 1e150
-            ? `((CAST(${safeXColumn} AS REAL) / ${scaleX}) - ${x0 / scaleX})`
-            : `((CAST(${safeXColumn} AS REAL) - ${x0}) / ${scaleX})`;
+          sMaxAbsX > 1e150
+            ? `((${rawXExpr} / ${scaleX}) - ${sx0 / scaleX})`
+            : `((${rawXExpr} - ${sx0}) / ${scaleX})`;
         const vExpr =
-          maxAbsY > 1e150
-            ? `((CAST(${safeYColumn} AS REAL) / ${scaleY}) - ${y0 / scaleY})`
-            : `((CAST(${safeYColumn} AS REAL) - ${y0}) / ${scaleY})`;
+          sMinY === sMaxY
+            ? "0.0"
+            : sMaxAbsY > 1e150
+              ? `((${rawYExpr} / ${scaleY}) - ${sy0 / scaleY})`
+              : `((${rawYExpr} - ${sy0}) / ${scaleY})`;
 
         const sumCols: string[] = [];
         sumCols.push(`SUM(${vExpr}) as sum_v`);

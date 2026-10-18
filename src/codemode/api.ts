@@ -4330,10 +4330,22 @@ function normalizeParams(
     methodName === "outlier" ||
     scopedKey === "stats.outlier"
   ) {
-    const isWhereString = (v: unknown): boolean =>
-      typeof v === "string" &&
-      !/[;]|--|\/\*/.test(v) &&
-      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    const isWhereString = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const trimmed = v.trim();
+      if (
+        (trimmed.startsWith("[") &&
+          trimmed.endsWith("]") &&
+          trimmed.includes("{")) ||
+        (trimmed.startsWith("{") && trimmed.endsWith("}"))
+      ) {
+        return true;
+      }
+      return (
+        !/[;]|--|\/\*/.test(v) &&
+        (/[=<>!]|\b(?:is|in|like|glob|between|and|or|not|null)\b/i.test(v))
+      );
+    };
     const isMethodString = (v: unknown): boolean =>
       typeof v === "string" &&
       ["iqr", "zscore", "z-score", "z_score", "interquartile"].includes(
@@ -4392,22 +4404,70 @@ function normalizeParams(
     methodName === "regress" ||
     scopedKey === "stats.regress"
   ) {
-    const isWhereString = (v: unknown): boolean =>
-      typeof v === "string" &&
-      !/[;]|--|\/\*/.test(v) &&
-      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    const isWhereString = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const trimmed = v.trim();
+      if (
+        (trimmed.startsWith("[") &&
+          trimmed.endsWith("]") &&
+          trimmed.includes("{")) ||
+        (trimmed.startsWith("{") && trimmed.endsWith("}"))
+      ) {
+        return true;
+      }
+      return (
+        !/[;]|--|\/\*/.test(v) &&
+        (/[=<>!]|\b(?:is|in|like|glob|between|and|or|not|null)\b/i.test(v))
+      );
+    };
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
         Number.isFinite(Number(v.trim())));
+    const isTwoColString = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const trimmed = v.trim();
+      if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+        try {
+          const parsed: unknown = JSON.parse(trimmed);
+          return (
+            Array.isArray(parsed) &&
+            parsed.length === 2 &&
+            typeof parsed[0] === "string" &&
+            typeof parsed[1] === "string"
+          );
+        } catch {
+          return false;
+        }
+      }
+      if (
+        trimmed.includes(",") &&
+        !trimmed.startsWith('"') &&
+        !trimmed.startsWith("'") &&
+        !trimmed.startsWith("`")
+      ) {
+        const parts = trimmed
+          .split(",")
+          .map((s) => s.trim())
+          .filter((s) => s !== "");
+        return parts.length === 2;
+      }
+      return false;
+    };
     const isColsTuple =
       args.length >= 2 &&
-      Array.isArray(args[1]) &&
-      args[1].length === 2 &&
-      typeof args[1][0] === "string" &&
-      typeof args[1][1] === "string";
+      ((Array.isArray(args[1]) &&
+        args[1].length === 2 &&
+        typeof args[1][0] === "string" &&
+        typeof args[1][1] === "string") ||
+        (isTwoColString(args[1]) &&
+          (args.length === 2 ||
+            isNumericArg(args[2]) ||
+            isRecord(args[2]) ||
+            Array.isArray(args[2]) ||
+            isWhereString(args[2]))));
     const dynamicMapping: string[] = isColsTuple
       ? ["table", "columns"]
       : ["table", "xColumn", "yColumn"];
@@ -8452,6 +8512,63 @@ function normalizeParams(
                               "selectColumn",
                               "returnColumns",
                               "select",
+                            ]
+                          : []),
+                      ])
+                    : methodName === "statsOutliers" ||
+                      scopedKey === "stats.statsOutliers" ||
+                      methodName === "outliers" ||
+                      scopedKey === "stats.outliers" ||
+                      methodName === "outlier" ||
+                      scopedKey === "stats.outlier"
+                    ? new Set([
+                        "conditions",
+                        "condition",
+                        "filter",
+                        "where",
+                        "whereClause",
+                        "maxOutliers",
+                        "maxResults",
+                        "maxRows",
+                        ...(result["method"] === undefined ? ["method"] : []),
+                        ...(result["threshold"] === undefined
+                          ? ["threshold"]
+                          : []),
+                        ...(result["maxOutliers"] === undefined &&
+                        result["limit"] === undefined
+                          ? ["limit", "max"]
+                          : []),
+                      ])
+                    : methodName === "statsRegression" ||
+                      scopedKey === "stats.statsRegression" ||
+                      methodName === "regression" ||
+                      scopedKey === "stats.regression" ||
+                      methodName === "regress" ||
+                      scopedKey === "stats.regress"
+                    ? new Set([
+                        "conditions",
+                        "condition",
+                        "filter",
+                        "where",
+                        "whereClause",
+                        ...(result["degree"] === undefined ? ["degree"] : []),
+                        ...((result["xColumn"] === undefined ||
+                          result["yColumn"] === undefined) &&
+                        result["columns"] === undefined
+                          ? [
+                              "xColumn",
+                              "yColumn",
+                              "xColumnName",
+                              "yColumnName",
+                              "x",
+                              "y",
+                              "column1",
+                              "column2",
+                              "col1",
+                              "col2",
+                              "columnName1",
+                              "columnName2",
+                              "columns",
                             ]
                           : []),
                       ])

@@ -948,5 +948,215 @@ describe("Stats Tools", () => {
       // Cubic term should be near 0 since data is quadratic
       expect(Math.abs(result.coefficients.cubic ?? 0)).toBeLessThan(0.1);
     });
+
+    it("should preserve 64-bit integer precision above 2^53, parse CSV/JSON columns strings, handle constant y columns, and disambiguate Code Mode condition maps", async () => {
+      const { createSqliteApi } = await import(
+        "../../../src/codemode/api.js"
+      );
+      const sqlite = createSqliteApi(
+        adapter.getToolDefinitions(),
+      ).createSandboxBindings() as {
+        stats: {
+          statsRegression: (...args: unknown[]) => Promise<{
+            success: boolean;
+            sampleSize: number;
+            coefficients: {
+              intercept: number;
+              linear?: number;
+              quadratic?: number;
+            };
+            rSquared: number;
+            code?: string;
+          }>;
+          regression: (...args: unknown[]) => Promise<{
+            success: boolean;
+            sampleSize: number;
+            coefficients: {
+              intercept: number;
+              linear?: number;
+              quadratic?: number;
+            };
+            rSquared: number;
+            code?: string;
+          }>;
+          regress: (...args: unknown[]) => Promise<{
+            success: boolean;
+            sampleSize: number;
+            coefficients: {
+              intercept: number;
+              linear?: number;
+            };
+            rSquared: number;
+          }>;
+        };
+      };
+
+      await adapter.executeWriteQuery(
+        "CREATE TABLE reg_big64 (x_big INTEGER, y_big INTEGER, x_small REAL, y_const REAL, type TEXT, mode TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO reg_big64 VALUES
+          (45035996273704960, 9007199254740992, 1, 0.1, 'vip', 'fast'),
+          (45035996273704961, 9007199254740994, 2, 0.1, 'vip', 'fast'),
+          (45035996273704962, 9007199254740996, 3, 0.1, 'vip', 'fast'),
+          (45035996273704963, 9007199254740998, 4, 0.1, 'vip', 'fast'),
+          (-45035996273704963, -9007199254740998, 5, 99.9, 'regular', 'slow')`,
+      );
+
+      // 64-bit integer x and y above 2^53 with positional condition map { type: 'vip' }
+      const bigXYRes = await sqlite.stats.statsRegression(
+        "reg_big64",
+        "x_big",
+        "y_big",
+        1,
+        { type: "vip" },
+      );
+      expect(bigXYRes.success).toBe(true);
+      expect(bigXYRes.sampleSize).toBe(4);
+      expect(bigXYRes.coefficients.linear).toBeCloseTo(2, 6);
+      expect(bigXYRes.rSquared).toBe(1);
+
+      // CSV string columns + tbl alias + positional condition map
+      const csvColsRes = await sqlite.stats.regression(
+        "reg_big64",
+        "x_small, y_big",
+        { mode: "fast" },
+      );
+      expect(csvColsRes.success).toBe(true);
+      expect(csvColsRes.sampleSize).toBe(4);
+      expect(csvColsRes.coefficients.linear).toBeCloseTo(2, 6);
+      expect(csvColsRes.rSquared).toBe(1);
+
+      // JSON string columns + constant float y (0.1 ULP drift avoidance)
+      const constYRes = await sqlite.stats.regress({
+        tbl: "reg_big64",
+        columns: '["x_small", "y_const"]',
+        where: { type: "vip" },
+      });
+      expect(constYRes.success).toBe(true);
+      expect(constYRes.sampleSize).toBe(4);
+      expect(constYRes.coefficients.linear).toBe(0);
+      expect(constYRes.coefficients.intercept).toBeCloseTo(0.1, 10);
+      expect(constYRes.rSquared).toBe(1);
+
+      // Invalid single-element columns array should return VALIDATION_ERROR
+      const badColsRes = await sqlite.stats.statsRegression({
+        table: "reg_big64",
+        columns: ["x_small"],
+      });
+      expect(badColsRes.success).toBe(false);
+      expect(badColsRes.code).toBe("VALIDATION_ERROR");
+    });
+  });
+
+  describe("sqlite_stats_outliers", () => {
+    it("should handle constant float columns without ULP drift false positives, preserve 64-bit integer precision, and disambiguate Code Mode condition maps", async () => {
+      const { createSqliteApi } = await import(
+        "../../../src/codemode/api.js"
+      );
+      const sqlite = createSqliteApi(
+        adapter.getToolDefinitions(),
+      ).createSandboxBindings() as {
+        stats: {
+          statsOutliers: (...args: unknown[]) => Promise<{
+            success: boolean;
+            method: string;
+            stats: {
+              mean?: number;
+              stdDev?: number;
+              q1?: number;
+              q3?: number;
+              iqr?: number;
+              lowerBound: number;
+              upperBound: number;
+            };
+            outlierCount: number;
+            totalRows: number;
+            outliers: { value: number; rowid?: number }[];
+          }>;
+          outliers: (...args: unknown[]) => Promise<{
+            success: boolean;
+            method: string;
+            outlierCount: number;
+            totalRows: number;
+            outliers: { value: number; rowid?: number }[];
+          }>;
+        };
+      };
+
+      await adapter.executeWriteQuery(
+        "CREATE TABLE out_precision (c_float REAL, c_int64 INTEGER, v_int64 INTEGER, type TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO out_precision VALUES
+          (0.1, 9007199254740993, 9007199254740993, 'vip'),
+          (0.1, 9007199254740993, 9007199254740994, 'vip'),
+          (0.1, 9007199254740993, 9007199254740995, 'vip'),
+          (0.1, 9007199254740993, 9007199254740996, 'vip'),
+          (0.1, 9007199254740993, 9007199254740997, 'vip'),
+          (0.1, 9007199254740993, 9007199254741200, 'vip'),
+          (999.9, 1, 1, 'regular')`,
+      );
+
+      // Constant float column (0.1) in zscore mode with tight threshold 0.1
+      const constFloatZ = await sqlite.stats.statsOutliers(
+        "out_precision",
+        "c_float",
+        "zscore",
+        0.1,
+        50,
+        { type: "vip" },
+      );
+      expect(constFloatZ.success).toBe(true);
+      expect(constFloatZ.stats.stdDev).toBe(0);
+      expect(constFloatZ.outlierCount).toBe(0);
+      expect(constFloatZ.outliers).toEqual([]);
+
+      // Constant 64-bit integer column (9007199254740993) in both iqr and zscore modes
+      const constIntIqr = await sqlite.stats.outliers(
+        "out_precision",
+        "c_int64",
+        { type: "vip" },
+      );
+      expect(constIntIqr.success).toBe(true);
+      expect(constIntIqr.totalRows).toBe(6);
+      expect(constIntIqr.outlierCount).toBe(0);
+
+      const constIntZ = await sqlite.stats.statsOutliers({
+        tbl: "out_precision",
+        field: "c_int64",
+        method: "zscore",
+        maxRows: 10,
+        where: { type: "vip" },
+      });
+      expect(constIntZ.success).toBe(true);
+      expect(constIntZ.outlierCount).toBe(0);
+
+      // Non-constant 64-bit integer column with 1 outlier (9007199254741200)
+      const varIntIqr = await sqlite.stats.statsOutliers(
+        "out_precision",
+        "v_int64",
+        "iqr",
+        1.5,
+        10,
+        { type: "vip" },
+      );
+      expect(varIntIqr.success).toBe(true);
+      expect(varIntIqr.totalRows).toBe(6);
+      expect(varIntIqr.outlierCount).toBe(1);
+      expect(varIntIqr.outliers).toHaveLength(1);
+
+      const varIntZ = await sqlite.stats.statsOutliers(
+        "out_precision",
+        "v_int64",
+        "zscore",
+        1.5,
+        10,
+        { type: "vip" },
+      );
+      expect(varIntZ.success).toBe(true);
+      expect(varIntZ.totalRows).toBe(6);
+      expect(varIntZ.outlierCount).toBe(1);
+    });
   });
 });
