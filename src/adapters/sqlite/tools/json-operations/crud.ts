@@ -1213,6 +1213,7 @@ export function createJsonArrayAppendTool(
             name: "table",
             columnName: "column",
             col: "column",
+            field: "column",
             jsonPath: "path",
             arrayPath: "path",
             targetPath: "path",
@@ -1251,6 +1252,7 @@ export function createJsonArrayAppendTool(
         if (invalidJsMsg !== null) {
           throw new ValidationError(invalidJsMsg, "VALIDATION_ERROR");
         }
+        validateNoNullByteKeys(input.value);
 
         const valueJson = serializeJson(input.value);
 
@@ -1327,8 +1329,8 @@ export function createJsonArrayAppendTool(
             );
           }
           whereSql = whereSql
-            ? `(${whereSql}) AND _version = ?`
-            : `_version = ?`;
+            ? `(${whereSql}) AND typeof(_version) = 'integer' AND _version = ?`
+            : `typeof(_version) = 'integer' AND _version = ?`;
           whereParams.push(input.expectedVersion);
         }
 

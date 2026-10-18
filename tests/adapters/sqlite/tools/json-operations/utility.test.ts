@@ -316,6 +316,48 @@ describe("JSON Operations Tools - Utility", () => {
       expect(result.success).toBe(true);
       expect(result.keys.length).toBeGreaterThan(0);
     });
+
+    it("should resolve literal table-prefixed columns, JSON-encoded single-element path strings, WITHOUT ROWID rowid errors, and field/arrayPath aliases", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE pfx_keys_tbl (id INTEGER PRIMARY KEY, "pfx_keys_tbl.doc" TEXT, "pfx_keys_tbl.tag" TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO pfx_keys_tbl VALUES (1, '{"nested": {"k1": 1, "k2": 2}}', 'alpha'), (2, '{"nested": {"k3": 3}}', 'beta')`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TABLE nr_keys_tbl (k TEXT PRIMARY KEY, doc TEXT) WITHOUT ROWID`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO nr_keys_tbl VALUES ('k1', '{"x": 1}')`,
+      );
+
+      const pfxRes = (await tools.get("sqlite_json_keys")?.({
+        table: "pfx_keys_tbl",
+        field: "pfx_keys_tbl.doc",
+        arrayPath: '["$.nested"]',
+        conditions: [
+          { column: "pfx_keys_tbl.tag", operator: "=", value: "alpha" },
+        ],
+      })) as {
+        success: boolean;
+        keys: string[];
+      };
+      expect(pfxRes.success).toBe(true);
+      expect(pfxRes.keys).toEqual(["k1", "k2"]);
+
+      const nrRes = (await tools.get("sqlite_json_keys")?.({
+        table: "nr_keys_tbl",
+        column: "doc",
+        conditions: { rowid: 1 },
+      })) as {
+        success: boolean;
+        code: string;
+        details?: Record<string, unknown>;
+      };
+      expect(nrRes.success).toBe(false);
+      expect(nrRes.code).toBe("COLUMN_NOT_FOUND");
+      expect(nrRes.details?.["sql"]).toBeUndefined();
+    });
   });
 
   describe("sqlite_json_each", () => {

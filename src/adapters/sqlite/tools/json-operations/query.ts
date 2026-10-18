@@ -37,6 +37,8 @@ import {
   validateJsonKeysPath,
   validateJsonEachPath,
   isRowidAlias,
+  unwrapSinglePathParam,
+  resolveValidatedColumnAndConditions,
 } from "./helpers.js";
 
 export function createJsonKeysTool(adapter: SqliteAdapter): ToolDefinition {
@@ -60,7 +62,9 @@ export function createJsonKeysTool(adapter: SqliteAdapter): ToolDefinition {
             name: "table",
             columnName: "column",
             col: "column",
+            field: "column",
             jsonPath: "path",
+            arrayPath: "path",
             objectPath: "path",
             targetPath: "path",
             selectPath: "path",
@@ -73,17 +77,7 @@ export function createJsonKeysTool(adapter: SqliteAdapter): ToolDefinition {
             where: "whereClause",
           }),
         );
-        if (
-          isRecord(aliasedParams) &&
-          Array.isArray(aliasedParams["path"]) &&
-          aliasedParams["path"].length === 1 &&
-          typeof aliasedParams["path"][0] === "string"
-        ) {
-          aliasedParams = {
-            ...aliasedParams,
-            path: aliasedParams["path"][0],
-          };
-        }
+        aliasedParams = unwrapSinglePathParam(aliasedParams);
         input = JsonKeysSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -104,25 +98,14 @@ export function createJsonKeysTool(adapter: SqliteAdapter): ToolDefinition {
           input.table,
         );
         const safeTable = resolvedTarget.safeTable;
-        const safeColumn = quoteTableColumn(input.column, resolvedTarget.table);
-        await validateColumnExists(adapter, input.table, input.column);
-
-        if (input.conditions) {
-          for (const cond of input.conditions) {
-            if (!cond.isExpression) {
-              quoteTableColumn(cond.column, resolvedTarget.table);
-              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
-                await validateColumnExists(adapter, input.table, cond.column);
-              }
-            }
-          }
-        }
-        const normalizedConditions = input.conditions
-          ? normalizeConvenienceConditions(
-              input.conditions,
-              resolvedTarget.table,
-            )
-          : undefined;
+        const { safeColumn, normalizedConditions } =
+          await resolveValidatedColumnAndConditions(
+            adapter,
+            input.table,
+            resolvedTarget,
+            input.column,
+            input.conditions,
+          );
 
         const health =
           typeof adapter.getHealth === "function"
@@ -148,15 +131,15 @@ export function createJsonKeysTool(adapter: SqliteAdapter): ToolDefinition {
             getWhereClause(input),
           );
           if (whereSql !== "") {
-            sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${safeTable} WHERE (${whereSql}) AND ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) WHERE typeof(json_each.key) IN ('text', 'integer')`;
+            sql = `SELECT DISTINCT json_each.key FROM (SELECT ${safeColumn} FROM ${safeTable} WHERE (${whereSql}) AND ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) WHERE typeof(json_each.key) IN ('text', 'integer')`;
             queryParams.push(...whereParams, path);
           } else {
-            sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${safeTable} WHERE ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) WHERE typeof(json_each.key) IN ('text', 'integer')`;
+            sql = `SELECT DISTINCT json_each.key FROM (SELECT ${safeColumn} FROM ${safeTable} WHERE ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) WHERE typeof(json_each.key) IN ('text', 'integer')`;
             queryParams.push(path);
           }
         } else {
           // Without WHERE, simpler query avoids 'key' column ambiguity
-          sql = `SELECT DISTINCT json_each.key FROM (SELECT * FROM ${safeTable} WHERE ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) WHERE typeof(json_each.key) IN ('text', 'integer')`;
+          sql = `SELECT DISTINCT json_each.key FROM (SELECT ${safeColumn} FROM ${safeTable} WHERE ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) WHERE typeof(json_each.key) IN ('text', 'integer')`;
           queryParams.push(path);
         }
 

@@ -39,6 +39,7 @@ export const METHOD_ALIASES: Record<string, Record<string, string>> = {
     add: "insert",
     delete: "remove",
     append: "arrayAppend",
+    push: "arrayAppend",
     validate: "validatePath",
     schema: "analyzeSchema",
     collection: "createJsonCollection",

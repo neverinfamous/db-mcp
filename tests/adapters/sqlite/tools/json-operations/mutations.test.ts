@@ -952,6 +952,35 @@ describe("JSON Operations Tools - Mutations", () => {
       })) as { success: boolean; code: string };
       expect(verColRes.success).toBe(false);
       expect(verColRes.code).toBe("VALIDATION_ERROR");
+
+      // Null-byte object key in appended value is rejected with INVALID_JSON_PATH
+      const nullByteKeyRes = (await tools.get("sqlite_json_array_append")?.({
+        table: "dot.p8",
+        field: "my.doc",
+        path: "$.arr",
+        value: { ["bad\x00key"]: 1 },
+        expectedVersion: 3,
+        conditions: [{ column: "id", operator: "=", value: 1 }],
+      })) as { success: boolean; code: string };
+      expect(nullByteKeyRes.success).toBe(false);
+      expect(nullByteKeyRes.code).toBe("INVALID_JSON_PATH");
+
+      // Non-integer _version in flexible-affinity column is rejected by OCC check
+      await adapter.executeWriteQuery(
+        'CREATE TABLE flex_ver_p8 (id INTEGER PRIMARY KEY, doc TEXT, _version)',
+      );
+      await adapter.executeWriteQuery(
+        'INSERT INTO flex_ver_p8 (id, doc, _version) VALUES (1, \'["a"]\', 1.0)',
+      );
+      const floatVerRes = (await tools.get("sqlite_json_array_append")?.({
+        table: "flex_ver_p8",
+        column: "doc",
+        value: "b",
+        expectedVersion: 1,
+        conditions: [{ column: "id", operator: "=", value: 1 }],
+      })) as { success: boolean; code: string };
+      expect(floatVerRes.success).toBe(false);
+      expect(floatVerRes.code).toBe("CONFLICT_ERROR");
     });
 
     it("should scope positional condition object in Code Mode sqlite.json.arrayAppend / append / keys", async () => {
@@ -964,6 +993,7 @@ describe("JSON Operations Tools - Mutations", () => {
         json: {
           arrayAppend: (...args: unknown[]) => Promise<{ rowsAffected: number }>;
           append: (...args: unknown[]) => Promise<{ rowsAffected: number }>;
+          push: (...args: unknown[]) => Promise<{ rowsAffected: number }>;
           keys: (...args: unknown[]) => Promise<{ keys: string[]; rowCount: number }>;
         };
       };
@@ -988,6 +1018,15 @@ describe("JSON Operations Tools - Mutations", () => {
       );
       expect(aliasRes.rowsAffected).toBe(1);
 
+      // 4-arg omitted-path with trailing options { path, conditions } via push alias
+      const pushOptRes = await sqlite.json.push(
+        "json_docs",
+        "data",
+        "push_val",
+        { path: "$.tags", conditions: { id: 1 } },
+      );
+      expect(pushOptRes.rowsAffected).toBe(1);
+
       const checkRow3 = await adapter.executeReadQuery(
         "SELECT json_array_length(data, '$.tags') as len FROM json_docs WHERE id = 3",
       );
@@ -1007,3 +1046,4 @@ describe("JSON Operations Tools - Mutations", () => {
     });
   });
 });
+

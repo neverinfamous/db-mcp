@@ -5578,7 +5578,9 @@ function normalizeParams(
     methodName === "arrayAppend" ||
     scopedKey === "json.arrayAppend" ||
     methodName === "append" ||
-    scopedKey === "json.append"
+    scopedKey === "json.append" ||
+    methodName === "push" ||
+    scopedKey === "json.push"
   ) {
     const isStringOrSinglePathArray =
       typeof args[2] === "string" ||
@@ -5586,32 +5588,47 @@ function normalizeParams(
       (Array.isArray(args[2]) &&
         args[2].length === 1 &&
         typeof args[2][0] === "string");
+    const isStructuredConditionsArray =
+      Array.isArray(args[3]) &&
+      args[3].length > 0 &&
+      args[3].every(
+        (item) =>
+          isRecord(item) &&
+          (typeof item["column"] === "string" ||
+            typeof item["col"] === "string" ||
+            typeof item["field"] === "string") &&
+          ("operator" in item ||
+            "op" in item ||
+            "value" in item ||
+            "val" in item),
+      );
     const isFourArgOmittedPathWithOptions =
       args.length === 4 &&
       typeof args[2] === "string" &&
       !args[2].trim().startsWith("$") &&
-      isRecord(args[3]) &&
-      ("conditions" in args[3] ||
-        "condition" in args[3] ||
-        "filter" in args[3] ||
-        "where" in args[3] ||
-        "whereClause" in args[3] ||
-        "where_clause" in args[3] ||
-        "expectedVersion" in args[3] ||
-        "expected_version" in args[3] ||
-        "version" in args[3] ||
-        "path" in args[3] ||
-        "jsonPath" in args[3] ||
-        "arrayPath" in args[3] ||
-        "targetPath" in args[3]) &&
-      !(
-        "value" in args[3] ||
-        "newValue" in args[3] ||
-        "new_value" in args[3] ||
-        "data" in args[3] ||
-        "item" in args[3] ||
-        "element" in args[3]
-      );
+      (isStructuredConditionsArray ||
+        (isRecord(args[3]) &&
+          ("conditions" in args[3] ||
+            "condition" in args[3] ||
+            "filter" in args[3] ||
+            "where" in args[3] ||
+            "whereClause" in args[3] ||
+            "where_clause" in args[3] ||
+            "expectedVersion" in args[3] ||
+            "expected_version" in args[3] ||
+            "version" in args[3] ||
+            "path" in args[3] ||
+            "jsonPath" in args[3] ||
+            "arrayPath" in args[3] ||
+            "targetPath" in args[3]) &&
+          !(
+            "value" in args[3] ||
+            "newValue" in args[3] ||
+            "new_value" in args[3] ||
+            "data" in args[3] ||
+            "item" in args[3] ||
+            "element" in args[3]
+          )));
     const omitsPath =
       args.length === 3 ||
       !isStringOrSinglePathArray ||
@@ -5624,7 +5641,10 @@ function normalizeParams(
     for (let i = startIdx; i < args.length; i++) {
       const arg = args[i];
       if (
-        typeof arg === "number" &&
+        (typeof arg === "number" ||
+          (typeof arg === "string" &&
+            arg.trim() !== "" &&
+            /^-?\d+$/.test(arg.trim()))) &&
         !dynamicMapping.includes("expectedVersion")
       ) {
         dynamicMapping.push("expectedVersion");
@@ -7243,8 +7263,25 @@ function normalizeParams(
                         "filter",
                         "where",
                         "whereClause",
+                        "where_clause",
                         "expectedVersion",
+                        "expected_version",
                         "version",
+                        ...((methodName === "arrayAppend" ||
+                          methodName === "append" ||
+                          methodName === "push" ||
+                          scopedKey === "json.arrayAppend" ||
+                          scopedKey === "json.append" ||
+                          scopedKey === "json.push") &&
+                        result["path"] === undefined
+                          ? [
+                              "path",
+                              "jsonPath",
+                              "arrayPath",
+                              "targetPath",
+                              "paths",
+                            ]
+                          : []),
                       ])
                     : methodName === "select" ||
                         scopedKey === "json.select" ||
