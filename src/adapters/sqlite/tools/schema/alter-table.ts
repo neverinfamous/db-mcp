@@ -16,7 +16,6 @@ import {
   validateColumnType,
   parseTableReference,
   quoteSingleIdentifier,
-  unquoteIdentifier,
 } from "../../../../utils/index.js";
 import {
   formatHandlerError,
@@ -26,102 +25,22 @@ import {
   suggestColumnName,
 } from "../../../../utils/errors/index.js";
 import {
+  isEntirelyQuotedIdentifier,
   isSpatialiteSystemTable,
   validateTargetIdentifier,
 } from "./system-filters.js";
-import { resolveAliases } from "../../types.js";
 import {
   AlterTableSchema,
   AlterTableOutputSchema,
 } from "../../schemas/schema.js";
-import { validateQuery } from "../../../query-validation.js";
 import { rowString } from "../../../../utils/row-accessors.js";
-
-/**
- * Unquote and validate a single identifier (column or target table name).
- */
-function normalizeSingleIdentifier(raw: string, label: string): string {
-  const unquoted = unquoteIdentifier(raw);
-  if (unquoted.trim() === "") {
-    throw new ValidationError(
-      `Invalid ${label} '${raw}': ${label} cannot be empty or whitespace`,
-    );
-  }
-  try {
-    quoteSingleIdentifier(unquoted);
-  } catch (error: unknown) {
-    const truncated = raw.length > 50 ? raw.substring(0, 50) + "..." : raw;
-    throw new ValidationError(
-      `Invalid ${label} '${truncated}': ${error instanceof Error ? error.message : "invalid identifier"}`,
-    );
-  }
-  return unquoted;
-}
-
-/**
- * Format a default value for SQL.
- * Handles strings, numbers, booleans, NULL, and SQL expressions.
- */
-async function formatDefaultValue(
-  value: unknown,
-  adapter: SqliteAdapter,
-): Promise<string> {
-  if (value === null || value === undefined) return "NULL";
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) {
-      throw new ValidationError(
-        "Invalid defaultValue: numeric default value must be a finite number",
-      );
-    }
-    return String(value);
-  }
-  if (typeof value === "boolean") return String(value);
-  if (typeof value === "string") {
-    // Check if it's a SQL expression (contains function call or keywords)
-    const normalized = value.toUpperCase().trim();
-    const isSpecialKeyword =
-      /^(CURRENT_TIMESTAMP|CURRENT_DATE|CURRENT_TIME|NULL)$/.test(normalized);
-    const isSqlExpression =
-      normalized === "DATETIME('NOW')" || normalized === "(DATETIME('NOW'))";
-
-    if (isSpecialKeyword) {
-      return value;
-    } else if (isSqlExpression) {
-      return normalized.startsWith("(") ? value : `(${value})`;
-    } else if (normalized.startsWith("(") && normalized.endsWith(")")) {
-      // If it starts and ends with parentheses, assume it's an expression like (strftime('%s','now'))
-      try {
-        validateQuery(`SELECT 1 WHERE ${value}`, true);
-        await adapter.executeReadQuery(`EXPLAIN SELECT 1 WHERE ${value}`);
-        return value;
-      } catch {
-        // Fallback to literal string if it doesn't validate as an expression
-        return `'${value.replace(/'/g, "''")}'`;
-      }
-    } else {
-      // Literal string value - quote it
-      return `'${value.replace(/'/g, "''")}'`;
-    }
-  } else if (value instanceof Uint8Array) {
-    // Buffer is a Uint8Array subclass, so this branch also covers Node Buffers
-    let hex: string;
-    if (typeof Buffer !== "undefined") {
-      hex = Buffer.from(value).toString("hex").toUpperCase();
-    } else {
-      hex = Array.from(value)
-        .map((b) => b.toString(16).padStart(2, "0"))
-        .join("")
-        .toUpperCase();
-    }
-    return `X'${hex}'`;
-  } else if (value instanceof Date) {
-    if (isNaN(value.getTime())) {
-      throw new ValidationError(`Invalid Date provided for defaultValue`);
-    }
-    return `'${value.toISOString()}'`;
-  }
-  return `'${JSON.stringify(value).replace(/'/g, "''")}'`;
-}
+import {
+  formatDefaultValue,
+  getTableColumnNames,
+  normalizeSingleIdentifier,
+  resolveAlterColumnInput,
+  resolveAlterTableTarget,
+} from "./alter-table-helpers.js";
 
 export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
   return {
@@ -136,195 +55,24 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = AlterTableSchema.parse(
-          resolveAliases(params, {
-            tableName: "table",
-            name: "table",
-            op: "operation",
-            action: "operation",
-            columnName: "column",
-            col: "column",
-            newColumn: "newName",
-            newColumnName: "newName",
-            newTable: "newName",
-            newTableName: "newName",
-            to: "newName",
-            dataType: "type",
-            columnType: "type",
-            default: "defaultValue",
-          }),
-        );
+        input = AlterTableSchema.parse(params);
       } catch (error: unknown) {
         return { ...formatHandlerError(error), sql: "" };
       }
 
       let sql = "";
       let actualTableName = input.table;
+      let droppedColTarget = "";
       try {
-        // Validate table name
-        try {
-          validateTargetIdentifier(input.table, "Table");
-        } catch (error: unknown) {
-          const truncatedTable =
-            input.table.length > 50
-              ? input.table.substring(0, 50) + "..."
-              : input.table;
-          throw new ValidationError(
-            `Invalid table name '${truncatedTable}': ${error instanceof Error ? error.message : "invalid identifier"}`,
-          );
-        }
-
-        const parsed = parseTableReference(input.table);
-        const explicitSchema =
-          parsed.schema !== undefined && parsed.schema !== ""
-            ? parsed.schema
-            : undefined;
-        const baseTableName =
-          parsed.schema === "" ? unquoteIdentifier(input.table) : parsed.table;
-        actualTableName = baseTableName;
-
-        // Protect SQLite internal and SpatiaLite system tables
-        if (
-          isSpatialiteSystemTable(baseTableName) ||
-          baseTableName.toLowerCase().startsWith("sqlite_")
-        ) {
-          throw new ValidationError(
-            `Cannot alter system table '${input.table}'`,
-            "SYSTEM_TABLE_PROTECTED",
-          );
-        }
-
-        let resourceType = "table";
-        let tableSql = "";
-        let resolvedSchema: string | undefined;
-        let schemaPrefix = "";
-        let found = false;
-
-        const dbListRes = await adapter.executeReadQuery("PRAGMA database_list");
-        const dbs = (dbListRes.rows ?? []).map((r) => rowString(r, "name"));
-        const searchOrder = dbs.includes("temp")
-          ? ["temp", ...dbs.filter((d) => d !== "temp")]
-          : ["temp", ...dbs];
-
-        const matchedDb =
-          explicitSchema !== undefined
-            ? searchOrder.find(
-                (d) => d.toLowerCase() === explicitSchema.toLowerCase(),
-              )
-            : undefined;
-
-        if (explicitSchema !== undefined && matchedDb !== undefined) {
-          const res = await adapter.executeReadQuery(
-            `SELECT name, type, sql FROM ${quoteSingleIdentifier(matchedDb)}.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
-            [baseTableName],
-          );
-          if (res.rows && res.rows.length > 0) {
-            const row = res.rows[0];
-            if (row) {
-              resolvedSchema = matchedDb;
-              schemaPrefix = `${quoteSingleIdentifier(matchedDb)}.`;
-              actualTableName = rowString(row, "name");
-              resourceType = rowString(row, "type");
-              tableSql = rowString(row, "sql");
-              found = true;
-            }
-          }
-        }
-
-        if (!found) {
-          const candidateNames =
-            explicitSchema !== undefined
-              ? [unquoteIdentifier(input.table)]
-              : [baseTableName];
-          for (const candidate of candidateNames) {
-            for (const db of searchOrder) {
-              try {
-                const res = await adapter.executeReadQuery(
-                  `SELECT name, type, sql FROM ${quoteSingleIdentifier(db)}.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
-                  [candidate],
-                );
-                if (res.rows && res.rows.length > 0) {
-                  const row = res.rows[0];
-                  if (row) {
-                    resolvedSchema = db;
-                    schemaPrefix = `${quoteSingleIdentifier(db)}.`;
-                    actualTableName = rowString(row, "name");
-                    resourceType = rowString(row, "type");
-                    tableSql = rowString(row, "sql");
-                    found = true;
-                    break;
-                  }
-                }
-              } catch {
-                // Ignore if temp or attached db sqlite_master cannot be queried
-              }
-            }
-            if (found) break;
-          }
-        }
-
-        if (!found) {
-          throw new ResourceNotFoundError(
-            `Table or view '${input.table}' does not exist`,
-            "TABLE_NOT_FOUND",
-            {
-              suggestion:
-                "Table or view not found. Run sqlite_list_tables or sqlite_list_views to see available resources.",
-              resourceType: "table",
-              resourceName: input.table,
-            },
-          );
-        }
-
-        if (
-          isSpatialiteSystemTable(actualTableName) ||
-          actualTableName.toLowerCase().startsWith("sqlite_")
-        ) {
-          throw new ValidationError(
-            `Cannot alter system table '${input.table}'`,
-            "SYSTEM_TABLE_PROTECTED",
-          );
-        }
-
-        if (resourceType === "view") {
-          throw new ValidationError(
-            `ALTER TABLE operations are not supported on views in SQLite. Drop and recreate the view instead.`,
-            "SQLITE_LIMITATION",
-          );
-        }
-
-        // Check for virtual or shadow tables
-        let isVirtual = /^\s*CREATE\s+VIRTUAL\s+TABLE\b/i.test(tableSql);
-        let isShadow = false;
-        try {
-          const tlRes = await adapter.executeReadQuery(
-            "SELECT type FROM pragma_table_list WHERE LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)",
-            [actualTableName, resolvedSchema ?? "main"],
-          );
-          const tlType = rowString(tlRes.rows?.[0], "type").toLowerCase();
-          if (tlType === "virtual") isVirtual = true;
-          if (tlType === "shadow") isShadow = true;
-        } catch {
-          // Fallback if pragma_table_list is unavailable
-        }
-
-        if (isShadow) {
-          throw new ValidationError(
-            `Cannot alter virtual table shadow table '${input.table}' in SQLite.`,
-            "SQLITE_LIMITATION",
-          );
-        }
-        if (isVirtual && input.operation !== "rename_table") {
-          throw new ValidationError(
-            `ALTER TABLE ${input.operation} is not supported on virtual table '${input.table}' in SQLite.`,
-            "SQLITE_LIMITATION",
-          );
-        }
-
-        const quotedTable =
-          resolvedSchema !== undefined
-            ? `"${resolvedSchema.replace(/"/g, '""')}"."${actualTableName.replace(/"/g, '""')}"`
-            : quoteSingleIdentifier(actualTableName);
+        const target = await resolveAlterTableTarget(
+          adapter,
+          input.table,
+          input.schema,
+          input.operation,
+        );
+        actualTableName = target.actualTableName;
+        const { resolvedSchema, schemaPrefix, quotedTable, searchOrder } =
+          target;
 
         let message = "";
 
@@ -335,22 +83,21 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
                 "'column' is required for add_column operation",
               );
             }
-            const colStr = normalizeSingleIdentifier(
-              input.column,
-              "column name",
-            );
             if (!input.type) {
               throw new ValidationError(
                 "'type' is required for add_column operation",
               );
             }
 
-            // Check if column already exists
-            const colCheck = await adapter.executeReadQuery(
-              `PRAGMA ${schemaPrefix}table_info(${quoteSingleIdentifier(actualTableName)})`,
+            const existingCols = await getTableColumnNames(
+              adapter,
+              schemaPrefix,
+              actualTableName,
             );
-            const existingCols = (colCheck.rows ?? []).map((r) =>
-              rowString(r, "name"),
+            const colStr = resolveAlterColumnInput(
+              input.column,
+              actualTableName,
+              existingCols,
             );
             if (
               existingCols.some((c) => c.toLowerCase() === colStr.toLowerCase())
@@ -375,13 +122,16 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               );
             }
 
+            const hasInlineNotNull = /\bNOT\s+NULL\b/i.test(input.type);
+            const isNotNull = !input.nullable || hasInlineNotNull;
+
             // NOT NULL without default or with NULL default is not allowed
             const isNullDefault =
               input.defaultValue === undefined ||
               input.defaultValue === null ||
               (typeof input.defaultValue === "string" &&
                 input.defaultValue.trim().toUpperCase() === "NULL");
-            if (!input.nullable && isNullDefault) {
+            if (isNotNull && isNullDefault) {
               throw new ValidationError(
                 "Cannot add a NOT NULL column without a non-null default value. Provide a valid 'defaultValue' or set 'nullable' to true.",
                 "SQLITE_LIMITATION",
@@ -401,7 +151,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             const parts = [
               `ALTER TABLE ${quotedTable} ADD COLUMN ${quotedCol} ${safeType}`,
             ];
-            if (!input.nullable) parts.push("NOT NULL");
+            if (isNotNull && !hasInlineNotNull) parts.push("NOT NULL");
             if (input.defaultValue !== undefined) {
               const formattedDefault = await formatDefaultValue(
                 input.defaultValue,
@@ -458,22 +208,22 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
                 "'newName' is required for rename_column operation",
               );
             }
-            const renameColStr = normalizeSingleIdentifier(
-              input.column,
-              "column name",
+            const colNames = await getTableColumnNames(
+              adapter,
+              schemaPrefix,
+              actualTableName,
             );
-            const newNameStr = normalizeSingleIdentifier(
+            const renameColStr = resolveAlterColumnInput(
+              input.column,
+              actualTableName,
+              colNames,
+            );
+            const newNameStr = resolveAlterColumnInput(
               input.newName,
-              "new column name",
+              actualTableName,
+              colNames,
             );
 
-            // Verify source column exists
-            const colInfo = await adapter.executeReadQuery(
-              `PRAGMA ${schemaPrefix}table_info(${quoteSingleIdentifier(actualTableName)})`,
-            );
-            const colNames = (colInfo.rows ?? []).map((r) =>
-              rowString(r, "name"),
-            );
             const sourceCol = colNames.find(
               (c) => c.toLowerCase() === renameColStr.toLowerCase(),
             );
@@ -517,22 +267,21 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
                 "'column' is required for drop_column operation",
               );
             }
-            const dropColStr = normalizeSingleIdentifier(
+            const dropColNames = await getTableColumnNames(
+              adapter,
+              schemaPrefix,
+              actualTableName,
+            );
+            const dropColStr = resolveAlterColumnInput(
               input.column,
-              "column name",
+              actualTableName,
+              dropColNames,
             );
 
-            // Verify column exists
-            const dropColInfo = await adapter.executeReadQuery(
-              `PRAGMA ${schemaPrefix}table_info(${quoteSingleIdentifier(actualTableName)})`,
-            );
-            const dropColNames = (dropColInfo.rows ?? []).map((r) =>
-              rowString(r, "name"),
-            );
-            const dropColTarget = dropColNames.find(
+            const matchedDropCol = dropColNames.find(
               (c) => c.toLowerCase() === dropColStr.toLowerCase(),
             );
-            if (!dropColTarget) {
+            if (!matchedDropCol) {
               throw new ResourceNotFoundError(
                 `Column '${dropColStr}' does not exist in table '${input.table}'`,
                 "COLUMN_NOT_FOUND",
@@ -543,6 +292,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
                 },
               );
             }
+            droppedColTarget = matchedDropCol;
 
             // Cannot drop the last column
             if (dropColNames.length <= 1) {
@@ -552,7 +302,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               );
             }
 
-            const dropCol = quoteSingleIdentifier(dropColTarget);
+            const dropCol = quoteSingleIdentifier(matchedDropCol);
             sql = `ALTER TABLE ${quotedTable} DROP COLUMN ${dropCol}`;
             message = `Column '${dropColStr}' dropped from table '${input.table}'`;
             break;
@@ -565,14 +315,42 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               );
             }
 
+            try {
+              validateTargetIdentifier(input.newName, "New table");
+            } catch (error: unknown) {
+              const truncatedNew =
+                input.newName.length > 50
+                  ? input.newName.substring(0, 50) + "..."
+                  : input.newName;
+              throw new ValidationError(
+                `Invalid new table name '${truncatedNew}': ${error instanceof Error ? error.message : "invalid identifier"}`,
+              );
+            }
+
             let rawNewTable = input.newName;
+            const entirelyQuotedNew = isEntirelyQuotedIdentifier(
+              rawNewTable.trim(),
+            );
             const parsedNew = parseTableReference(rawNewTable);
             if (
+              !entirelyQuotedNew &&
               parsedNew.schema !== undefined &&
-              parsedNew.schema !== "" &&
-              parsedNew.schema.toLowerCase() === resolvedSchema?.toLowerCase()
+              parsedNew.schema !== ""
             ) {
-              rawNewTable = parsedNew.table;
+              if (
+                parsedNew.schema.toLowerCase() === resolvedSchema?.toLowerCase()
+              ) {
+                rawNewTable = parsedNew.table;
+              } else if (
+                searchOrder.some(
+                  (d) => d.toLowerCase() === parsedNew.schema?.toLowerCase(),
+                )
+              ) {
+                throw new ValidationError(
+                  `Cannot rename table across schemas ('${resolvedSchema ?? "main"}' to '${parsedNew.schema}') in SQLite.`,
+                  "SQLITE_LIMITATION",
+                );
+              }
             }
 
             const newTableNameStr = normalizeSingleIdentifier(
@@ -590,9 +368,9 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               );
             }
 
-            // Check new name doesn't exist (including same/case-variant name of current table)
+            // Check new name doesn't exist as a table/view/index (including case-variant of current table)
             const newTableCheck = await adapter.executeReadQuery(
-              `SELECT name FROM ${schemaPrefix}sqlite_master WHERE name COLLATE NOCASE = ?`,
+              `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'view', 'index') AND name COLLATE NOCASE = ?`,
               [newTableNameStr],
             );
             const foundNames =
@@ -668,9 +446,30 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             if (match) {
               const type = match[1]?.toLowerCase();
               const name = match[2];
-              formatted.error = `ALTER TABLE failed due to broken database schema. SQLite requires all views and triggers to be valid before altering tables, but it found a broken ${type} '${name}'. Please drop or fix the broken ${type}.`;
-              formatted.code = "SCHEMA_CORRUPTION";
-              formatted.suggestion = undefined;
+              const reason = match[3] ?? "";
+              const isAfterDrop =
+                /error in (?:trigger|view) [\w_]+ after drop column:/i.test(
+                  originalMsg,
+                ) ||
+                /error in (?:trigger|view) [\w_]+ after drop column:/i.test(
+                  formatted.error,
+                );
+              const missingColMatch =
+                /no such column:\s*(?:[\w_]+\.)?([\w_]+)/i.exec(reason);
+              const missingCol = missingColMatch?.[1];
+              if (
+                isAfterDrop &&
+                droppedColTarget !== "" &&
+                missingCol?.toLowerCase() === droppedColTarget.toLowerCase()
+              ) {
+                formatted.error = `Cannot drop column '${droppedColTarget}' because ${type} '${name}' depends on it. Drop or update the ${type} first.`;
+                formatted.code = "DROP_COLUMN_FAILED";
+                formatted.suggestion = `Drop or recreate the dependent ${type} '${name}' before dropping column '${droppedColTarget}'.`;
+              } else {
+                formatted.error = `ALTER TABLE failed due to broken database schema. SQLite requires all views and triggers to be valid before altering tables, but it found a broken ${type} '${name}'. Please drop or fix the broken ${type}.`;
+                formatted.code = "SCHEMA_CORRUPTION";
+                formatted.suggestion = undefined;
+              }
             }
           }
         }

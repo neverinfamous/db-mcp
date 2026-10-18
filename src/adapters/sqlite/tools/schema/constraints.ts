@@ -21,7 +21,11 @@ import {
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
-import { validateTargetIdentifier } from "./system-filters.js";
+import {
+  isEntirelyQuotedIdentifier,
+  resolveExplicitSchema,
+  validateTargetIdentifier,
+} from "./system-filters.js";
 import { resolveAliases } from "../../types.js";
 import {
   ListConstraintsSchema,
@@ -66,7 +70,7 @@ function parseCheckConstraints(ddl: string): string[] {
 
     if (inString) {
       if (char === stringChar) {
-        if (nextChar === stringChar) {
+        if (stringChar !== "]" && nextChar === stringChar) {
           i += 2; // skip escaped quote
           continue;
         }
@@ -151,7 +155,7 @@ function parseCheckConstraints(ddl: string): string[] {
               }
             } else if (pInString) {
               if (pChar === pStringChar) {
-                if (pNextChar === pStringChar) {
+                if (pStringChar !== "]" && pNextChar === pStringChar) {
                   k += 2;
                   continue;
                 }
@@ -212,6 +216,9 @@ export function createListConstraintsTool(
           resolveAliases(params, {
             tableName: "table",
             name: "table",
+            database: "schema",
+            db: "schema",
+            alias: "schema",
           }),
         );
       } catch (error: unknown) {
@@ -219,6 +226,14 @@ export function createListConstraintsTool(
       }
 
       try {
+        let resolvedInputSchema: string | undefined;
+        if (input.schema !== undefined) {
+          resolvedInputSchema = await resolveExplicitSchema(
+            adapter,
+            input.schema,
+          );
+        }
+
         try {
           validateTargetIdentifier(input.table, "Table");
         } catch (err: unknown) {
@@ -235,13 +250,20 @@ export function createListConstraintsTool(
           );
         }
 
+        const entirelyQuoted = isEntirelyQuotedIdentifier(input.table.trim());
         const parsed = parseTableReference(input.table);
-        const explicitSchema =
-          parsed.schema !== undefined && parsed.schema !== ""
+        const rawUnquotedTable = unquoteIdentifier(input.table);
+        const parsedSchema =
+          !entirelyQuoted &&
+          parsed.schema !== undefined &&
+          parsed.schema !== ""
             ? parsed.schema
             : undefined;
+        const explicitSchema = resolvedInputSchema ?? parsedSchema;
         const baseTable =
-          parsed.schema === "" ? unquoteIdentifier(input.table) : parsed.table;
+          entirelyQuoted || parsed.schema === ""
+            ? rawUnquotedTable
+            : parsed.table;
 
         let schemaPrefix = "";
         let tableStr = quoteSingleIdentifier(baseTable);
@@ -258,6 +280,35 @@ export function createListConstraintsTool(
           : ["temp", ...dbs];
         let found = false;
 
+        if (
+          resolvedInputSchema !== undefined &&
+          parsedSchema !== undefined &&
+          parsedSchema.toLowerCase() !== resolvedInputSchema.toLowerCase()
+        ) {
+          const literalRes = await adapter.executeReadQuery(
+            `SELECT name, type FROM ${quoteSingleIdentifier(resolvedInputSchema)}.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
+            [rawUnquotedTable],
+          );
+          if (literalRes.rows && literalRes.rows.length > 0 && literalRes.rows[0]) {
+            const row = literalRes.rows[0];
+            resolvedSchema = resolvedInputSchema;
+            schemaPrefix = `${quoteSingleIdentifier(resolvedInputSchema)}.`;
+            actualTableName = rowString(row, "name");
+            resourceType = rowString(row, "type");
+            tableStr = quoteSingleIdentifier(actualTableName);
+            quotedTableStr = `'${actualTableName.replace(/'/g, "''")}'`;
+            found = true;
+          } else if (
+            searchOrder.some(
+              (d) => d.toLowerCase() === parsedSchema.toLowerCase(),
+            )
+          ) {
+            throw new ValidationError(
+              `Conflicting schema definitions: '${input.schema}' vs '${parsedSchema}'`,
+            );
+          }
+        }
+
         const matchedDb =
           explicitSchema !== undefined
             ? searchOrder.find(
@@ -265,29 +316,40 @@ export function createListConstraintsTool(
               )
             : undefined;
 
-        if (explicitSchema !== undefined && matchedDb !== undefined) {
-          const res = await adapter.executeReadQuery(
-            `SELECT name, type FROM ${quoteSingleIdentifier(matchedDb)}.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
-            [baseTable],
-          );
-          if (res.rows && res.rows.length > 0) {
-            const row = res.rows[0];
-            if (row) {
-              resolvedSchema = matchedDb;
-              schemaPrefix = `${quoteSingleIdentifier(matchedDb)}.`;
-              actualTableName = rowString(row, "name");
-              resourceType = rowString(row, "type");
-              tableStr = quoteSingleIdentifier(actualTableName);
-              quotedTableStr = `'${actualTableName.replace(/'/g, "''")}'`;
-              found = true;
+        if (!found && explicitSchema !== undefined && matchedDb !== undefined) {
+          const candidatesInMatched =
+            resolvedInputSchema !== undefined &&
+            parsedSchema !== undefined &&
+            parsedSchema.toLowerCase() !== resolvedInputSchema.toLowerCase()
+              ? [rawUnquotedTable]
+              : rawUnquotedTable !== baseTable
+                ? [baseTable, rawUnquotedTable]
+                : [baseTable];
+          for (const candidate of candidatesInMatched) {
+            const res = await adapter.executeReadQuery(
+              `SELECT name, type FROM ${quoteSingleIdentifier(matchedDb)}.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
+              [candidate],
+            );
+            if (res.rows && res.rows.length > 0) {
+              const row = res.rows[0];
+              if (row) {
+                resolvedSchema = matchedDb;
+                schemaPrefix = `${quoteSingleIdentifier(matchedDb)}.`;
+                actualTableName = rowString(row, "name");
+                resourceType = rowString(row, "type");
+                tableStr = quoteSingleIdentifier(actualTableName);
+                quotedTableStr = `'${actualTableName.replace(/'/g, "''")}'`;
+                found = true;
+                break;
+              }
             }
           }
         }
 
-        if (!found) {
+        if (!found && resolvedInputSchema === undefined) {
           const candidateNames =
             explicitSchema !== undefined
-              ? [unquoteIdentifier(input.table)]
+              ? [rawUnquotedTable]
               : [baseTable];
           for (const candidate of candidateNames) {
             for (const db of searchOrder) {

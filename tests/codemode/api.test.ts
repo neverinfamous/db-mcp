@@ -2971,6 +2971,75 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should handle listConstraints and alterTable positional arguments with schema and defaultValue disambiguation", async () => {
+      const listConstraintsTool: ToolDefinition = {
+        name: "sqlite_list_constraints",
+        description: "List constraints",
+        group: "schema",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const alterTableTool: ToolDefinition = {
+        name: "sqlite_alter_table",
+        description: "Alter table",
+        group: "schema",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([listConstraintsTool, alterTableTool]);
+      const schemaApi = api.schema as Record<
+        string,
+        (...a: unknown[]) => Promise<unknown>
+      >;
+
+      await schemaApi["listConstraints"]?.("users", "main");
+      expect(listConstraintsTool.handler).toHaveBeenCalledWith(
+        { table: "users", schema: "main" },
+        expect.any(Object),
+      );
+
+      await schemaApi["listConstraints"]?.("temp", "users");
+      expect(listConstraintsTool.handler).toHaveBeenCalledWith(
+        { schema: "temp", table: "users" },
+        expect.any(Object),
+      );
+
+      await schemaApi["alterTable"]?.(
+        "users",
+        "add_column",
+        "score",
+        "INTEGER",
+        42,
+        "main",
+      );
+      expect(alterTableTool.handler).toHaveBeenCalledWith(
+        {
+          table: "users",
+          operation: "add_column",
+          column: "score",
+          type: "INTEGER",
+          defaultValue: 42,
+          schema: "main",
+        },
+        expect.any(Object),
+      );
+
+      await schemaApi["alterTable"]?.(
+        "temp",
+        "users",
+        "drop_column",
+        "old_col",
+      );
+      expect(alterTableTool.handler).toHaveBeenCalledWith(
+        {
+          schema: "temp",
+          table: "users",
+          operation: "drop_column",
+          column: "old_col",
+        },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {

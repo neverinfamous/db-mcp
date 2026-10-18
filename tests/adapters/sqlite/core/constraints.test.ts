@@ -209,5 +209,68 @@ describe("Core Tools - Constraints", () => {
       expect(viewRes.success).toBe(true);
       expect(viewRes.primaryKey).toEqual([]);
     });
+
+    it("should parse CHECK constraints containing bracket-quoted identifiers without false ]] escaping", async () => {
+      await adapter.executeWriteQuery(`
+        CREATE TABLE test_bracket_check (
+          [col] TEXT,
+          [b] INTEGER,
+          CHECK ([col] != ']'),
+          CHECK ([b] > 0)
+        )
+      `);
+      const res = (await tools.get("sqlite_list_constraints")?.({
+        table: "test_bracket_check",
+      })) as { success: boolean; checkConstraints: string[] };
+      expect(res.success).toBe(true);
+      expect(res.checkConstraints).toEqual(["[col] != ']'", "[b] > 0"]);
+    });
+
+    it("should support explicit schema parameter and aliases for temp vs main disambiguation", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE shadow_c (id INTEGER PRIMARY KEY, main_val INTEGER CHECK (main_val > 0))",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TABLE shadow_c (temp_id INTEGER PRIMARY KEY, temp_val INTEGER CHECK (temp_val < 0))",
+      );
+
+      const mainRes = (await tools.get("sqlite_list_constraints")?.({
+        table: "shadow_c",
+        schema: "main",
+      })) as {
+        success: boolean;
+        primaryKey: string[];
+        checkConstraints: string[];
+      };
+      expect(mainRes.success).toBe(true);
+      expect(mainRes.primaryKey).toEqual(["id"]);
+      expect(mainRes.checkConstraints).toEqual(["main_val > 0"]);
+
+      const tempRes = (await tools.get("sqlite_list_constraints")?.({
+        tableName: "shadow_c",
+        database: "temp",
+      })) as {
+        success: boolean;
+        primaryKey: string[];
+        checkConstraints: string[];
+      };
+      expect(tempRes.success).toBe(true);
+      expect(tempRes.primaryKey).toEqual(["temp_id"]);
+      expect(tempRes.checkConstraints).toEqual(["temp_val < 0"]);
+
+      const conflictRes = (await tools.get("sqlite_list_constraints")?.({
+        table: "temp.shadow_c",
+        schema: "main",
+      })) as { success: boolean; code: string };
+      expect(conflictRes.success).toBe(false);
+      expect(conflictRes.code).toBe("VALIDATION_ERROR");
+
+      const missingDbRes = (await tools.get("sqlite_list_constraints")?.({
+        table: "shadow_c",
+        schema: "nonexistent_db",
+      })) as { success: boolean; code: string };
+      expect(missingDbRes.success).toBe(false);
+      expect(missingDbRes.code).toBe("DATABASE_NOT_FOUND");
+    });
   });
 });

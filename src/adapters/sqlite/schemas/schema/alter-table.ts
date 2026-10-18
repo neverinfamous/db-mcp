@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
+import { resolveAliases } from "../../types.js";
 
 // ALTER TABLE Schema
 // =============================================================================
@@ -9,6 +10,10 @@ const coerceBoolean = (val: unknown): unknown => {
     const lower = val.trim().toLowerCase();
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
+  }
+  if (typeof val === "number") {
+    if (val === 1) return true;
+    if (val === 0) return false;
   }
   return val;
 };
@@ -25,45 +30,73 @@ const normalizeOperation = (val: unknown): unknown => {
   return val;
 };
 
-export const AlterTableSchema = z.object({
-  table: z.string().describe("Table name to alter"),
-  operation: z.preprocess(
-    normalizeOperation,
-    z
-      .enum(["add_column", "rename_column", "drop_column", "rename_table"])
-      .describe("ALTER TABLE operation to perform"),
-  ),
-  column: z
-    .string()
-    .optional()
-    .describe(
-      "Column name (required for add_column, rename_column, drop_column)",
+export const AlterTableSchema = z.preprocess(
+  (val) =>
+    resolveAliases(val, {
+      tableName: "table",
+      name: "table",
+      op: "operation",
+      action: "operation",
+      columnName: "column",
+      col: "column",
+      newColumn: "newName",
+      newColumnName: "newName",
+      newTable: "newName",
+      newTableName: "newName",
+      to: "newName",
+      dataType: "type",
+      columnType: "type",
+      default: "defaultValue",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
+    }),
+  z.object({
+    table: z.string().describe("Table name to alter"),
+    operation: z.preprocess(
+      normalizeOperation,
+      z
+        .enum(["add_column", "rename_column", "drop_column", "rename_table"])
+        .describe("ALTER TABLE operation to perform"),
     ),
-  newName: z
-    .string()
-    .optional()
-    .describe(
-      "New name for the column (rename_column) or table (rename_table)",
-    ),
-  type: z
-    .string()
-    .optional()
-    .describe("Column type (required for add_column, e.g. 'TEXT', 'INTEGER')"),
-  nullable: z.preprocess(
-    coerceBoolean,
-    z
-      .boolean()
+    column: z
+      .string()
       .optional()
-      .default(true)
-      .describe("Allow NULL values for the new column (add_column only)"),
-  ),
-  defaultValue: z
-    .unknown()
-    .optional()
-    .describe(
-      "Default value for the new column (add_column only). Required when nullable is false.",
+      .describe(
+        "Column name (required for add_column, rename_column, drop_column)",
+      ),
+    newName: z
+      .string()
+      .optional()
+      .describe(
+        "New name for the column (rename_column) or table (rename_table)",
+      ),
+    type: z
+      .string()
+      .optional()
+      .describe("Column type (required for add_column, e.g. 'TEXT', 'INTEGER')"),
+    nullable: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .default(true)
+        .describe("Allow NULL values for the new column (add_column only)"),
     ),
-});
+    defaultValue: z
+      .unknown()
+      .optional()
+      .describe(
+        "Default value for the new column (add_column only). Required when nullable is false.",
+      ),
+    schema: z
+      .string()
+      .optional()
+      .describe(
+        "Database schema name (default: main, or temp/attached alias)",
+      ),
+  }),
+);
 
 export const AlterTableOutputSchema = z
   .object({

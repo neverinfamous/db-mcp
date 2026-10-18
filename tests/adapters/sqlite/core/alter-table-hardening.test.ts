@@ -1,0 +1,248 @@
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import {
+  createTestAdapter,
+  type TestAdapter,
+} from "../../../utils/test-adapter.js";
+
+describe("Core Tools - Alter Table Hardening", () => {
+  let adapter: TestAdapter;
+  let tools: Map<string, (params: unknown) => Promise<unknown>>;
+
+  beforeEach(async () => {
+    adapter = createTestAdapter();
+    await adapter.connect({
+      type: "sqlite",
+      connectionString: ":memory:",
+    });
+
+    tools = new Map();
+    const toolDefs = adapter.getToolDefinitions();
+    const context = { scopes: ["read", "write", "admin"] };
+
+    for (const tool of toolDefs) {
+      tools.set(tool.name, (params) => tool.handler(params, context as never));
+    }
+  });
+
+  afterEach(async () => {
+    await adapter.disconnect();
+  });
+
+  it("should handle generated columns (VIRTUAL and STORED) in add_column, rename_column, and drop_column", async () => {
+    await adapter.executeWriteQuery(`
+      CREATE TABLE gen_tbl (
+        id INTEGER PRIMARY KEY,
+        base INTEGER,
+        virt_col INTEGER GENERATED ALWAYS AS (base * 2) VIRTUAL,
+        stored_col INTEGER GENERATED ALWAYS AS (base * 3) STORED
+      )
+    `);
+
+    // Duplicate check against generated column
+    const dupAdd = (await tools.get("sqlite_alter_table")?.({
+      table: "gen_tbl",
+      operation: "add_column",
+      column: "virt_col",
+      type: "INTEGER",
+    })) as { success: boolean; code: string };
+    expect(dupAdd.success).toBe(false);
+    expect(dupAdd.code).toBe("COLUMN_EXISTS");
+
+    // Rename VIRTUAL generated column
+    const renameVirt = (await tools.get("sqlite_alter_table")?.({
+      table: "gen_tbl",
+      operation: "rename_column",
+      column: "virt_col",
+      newName: "virt_col_v2",
+    })) as { success: boolean };
+    expect(renameVirt.success).toBe(true);
+
+    // Drop VIRTUAL generated column
+    const dropVirt = (await tools.get("sqlite_alter_table")?.({
+      table: "gen_tbl",
+      operation: "drop_column",
+      column: "virt_col_v2",
+    })) as { success: boolean };
+    expect(dropVirt.success).toBe(true);
+
+    // Drop STORED generated column also succeeds now that table_xinfo exposes hidden=3
+    const dropStored = (await tools.get("sqlite_alter_table")?.({
+      table: "gen_tbl",
+      operation: "drop_column",
+      column: "stored_col",
+    })) as { success: boolean };
+    expect(dropStored.success).toBe(true);
+
+    // Dropping PRIMARY KEY column fails with DROP_COLUMN_FAILED
+    const dropPk = (await tools.get("sqlite_alter_table")?.({
+      table: "gen_tbl",
+      operation: "drop_column",
+      column: "id",
+    })) as { success: boolean; code: string };
+    expect(dropPk.success).toBe(false);
+    expect(dropPk.code).toBe("DROP_COLUMN_FAILED");
+  });
+
+  it("should handle inline NOT NULL in add_column type and numeric nullable coercion", async () => {
+    await adapter.executeWriteQuery(
+      "CREATE TABLE inline_nn_tbl (id INTEGER PRIMARY KEY)",
+    );
+
+    const noDefault = (await tools.get("sqlite_alter_table")?.({
+      table: "inline_nn_tbl",
+      operation: "add_column",
+      column: "bad_nn",
+      type: "INTEGER NOT NULL",
+    })) as { success: boolean; code: string };
+    expect(noDefault.success).toBe(false);
+    expect(noDefault.code).toBe("SQLITE_LIMITATION");
+
+    const withDefault = (await tools.get("sqlite_alter_table")?.({
+      table: "inline_nn_tbl",
+      operation: "add_column",
+      column: "good_nn",
+      type: "INTEGER NOT NULL",
+      nullable: 0,
+      defaultValue: 7,
+    })) as { success: boolean; sql: string };
+    expect(withDefault.success).toBe(true);
+    expect(withDefault.sql).not.toContain("NOT NULL NOT NULL");
+  });
+
+  it("should format ArrayBuffer, DataView, Date, and BigInt defaultValues accurately", async () => {
+    await adapter.executeWriteQuery(
+      "CREATE TABLE defaults_tbl (id INTEGER PRIMARY KEY)",
+    );
+
+    const ab = new Uint8Array([0xca, 0xfe]).buffer;
+    const abRes = (await tools.get("sqlite_alter_table")?.({
+      table: "defaults_tbl",
+      operation: "add_column",
+      column: "ab_col",
+      type: "BLOB",
+      defaultValue: ab,
+    })) as { success: boolean; sql: string };
+    expect(abRes.success).toBe(true);
+    expect(abRes.sql).toContain("DEFAULT X'CAFE'");
+
+    const dv = new DataView(new Uint8Array([0x00, 0xbe, 0xef, 0x00]).buffer, 1, 2);
+    const dvRes = (await tools.get("sqlite_alter_table")?.({
+      table: "defaults_tbl",
+      operation: "add_column",
+      column: "dv_col",
+      type: "BLOB",
+      defaultValue: dv,
+    })) as { success: boolean; sql: string };
+    expect(dvRes.success).toBe(true);
+    expect(dvRes.sql).toContain("DEFAULT X'BEEF'");
+
+    const biRes = (await tools.get("sqlite_alter_table")?.({
+      table: "defaults_tbl",
+      operation: "add_column",
+      column: "bi_col",
+      type: "INTEGER",
+      defaultValue: 9007199254740993n,
+    })) as { success: boolean; sql: string };
+    expect(biRes.success).toBe(true);
+    expect(biRes.sql).toContain("DEFAULT 9007199254740993");
+
+    const overflowBi = (await tools.get("sqlite_alter_table")?.({
+      table: "defaults_tbl",
+      operation: "add_column",
+      column: "overflow_col",
+      type: "INTEGER",
+      defaultValue: 9223372036854775808n,
+    })) as { success: boolean; code: string };
+    expect(overflowBi.success).toBe(false);
+    expect(overflowBi.code).toBe("VALIDATION_ERROR");
+  });
+
+  it("should validate rename_table targets, block cross-schema renames, and allow renaming over trigger names", async () => {
+    await adapter.executeWriteQuery(
+      "CREATE TABLE src_tbl (id INTEGER PRIMARY KEY, val TEXT)",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE TRIGGER tr_available_name AFTER INSERT ON src_tbl BEGIN SELECT 1; END",
+    );
+
+    for (const badNew of [".", "main.", "temp.src_tbl"]) {
+      const res = (await tools.get("sqlite_alter_table")?.({
+        table: "src_tbl",
+        operation: "rename_table",
+        newName: badNew,
+      })) as { success: boolean; code: string };
+      expect(res.success).toBe(false);
+      expect(["VALIDATION_ERROR", "SQLITE_LIMITATION"]).toContain(res.code);
+    }
+
+    // Trigger names live in a separate namespace and should not block table rename
+    const renameToTriggerName = (await tools.get("sqlite_alter_table")?.({
+      table: "src_tbl",
+      operation: "rename_table",
+      newName: "tr_available_name",
+    })) as { success: boolean };
+    expect(renameToTriggerName.success).toBe(true);
+  });
+
+  it("should classify dependent view/trigger drop_column errors as DROP_COLUMN_FAILED and STRICT default mismatch as DATATYPE_MISMATCH", async () => {
+    await adapter.executeWriteQuery(
+      "CREATE TABLE dep_tbl (id INTEGER PRIMARY KEY, used_col TEXT) STRICT",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO dep_tbl VALUES (1, 'hello')",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE VIEW v_dep_view AS SELECT used_col FROM dep_tbl",
+    );
+
+    const dropReferenced = (await tools.get("sqlite_alter_table")?.({
+      table: "dep_tbl",
+      operation: "drop_column",
+      column: "used_col",
+    })) as { success: boolean; code: string; error: string };
+    expect(dropReferenced.success).toBe(false);
+    expect(dropReferenced.code).toBe("DROP_COLUMN_FAILED");
+    expect(dropReferenced.error).toContain("v_dep_view");
+
+    const strictMismatch = (await tools.get("sqlite_alter_table")?.({
+      table: "dep_tbl",
+      operation: "add_column",
+      column: "strict_int",
+      type: "INT",
+      defaultValue: "not_an_int",
+    })) as { success: boolean; code: string };
+    expect(strictMismatch.success).toBe(false);
+    expect(strictMismatch.code).toBe("DATATYPE_MISMATCH");
+  });
+
+  it("should disambiguate temp vs main via explicit schema parameter and strip redundant table prefix on column", async () => {
+    await adapter.executeWriteQuery(
+      "CREATE TABLE shadow_alter (id INTEGER PRIMARY KEY, name TEXT)",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE TEMP TABLE shadow_alter (id INTEGER PRIMARY KEY, name TEXT)",
+    );
+
+    const addMain = (await tools.get("sqlite_alter_table")?.({
+      table: "shadow_alter",
+      schema: "main",
+      operation: "add_column",
+      column: "shadow_alter.main_only",
+      type: "TEXT",
+    })) as { success: boolean };
+    expect(addMain.success).toBe(true);
+
+    const mainColsRes = await adapter.executeReadQuery(
+      "PRAGMA main.table_info(shadow_alter)",
+    );
+    const tempColsRes = await adapter.executeReadQuery(
+      "PRAGMA temp.table_info(shadow_alter)",
+    );
+    expect((mainColsRes.rows ?? []).map((r: any) => r.name)).toContain(
+      "main_only",
+    );
+    expect((tempColsRes.rows ?? []).map((r: any) => r.name)).not.toContain(
+      "main_only",
+    );
+  });
+});

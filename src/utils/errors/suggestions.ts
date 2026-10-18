@@ -54,9 +54,10 @@ const ERROR_SUGGESTIONS: {
     code: "INVALID_DATATYPE",
   },
   {
-    pattern: /datatype mismatch|cannot store .* value in .* column/i,
+    pattern:
+      /datatype mismatch|type mismatch on DEFAULT|cannot store .* value in .* column/i,
     suggestion:
-      "Data type mismatch. Ensure the inserted value matches the column's defined type, especially for primary keys or STRICT tables.",
+      "Data type mismatch. Ensure the value or default matches the column's defined type, especially for primary keys or STRICT tables.",
     category: ErrorCategory.VALIDATION,
     code: "DATATYPE_MISMATCH",
   },
@@ -463,9 +464,9 @@ const ERROR_SUGGESTIONS: {
     code: "GENERATED_COLUMN_MODIFICATION",
   },
   {
-    pattern: /cannot drop (?:(PRIMARY KEY|UNIQUE|generated) )?column/i,
+    pattern: /cannot drop (?:(PRIMARY KEY|UNIQUE|generated|STORED) )?column/i,
     suggestion:
-      "Cannot drop a column that is the only remaining column in the table, or is part of a PRIMARY KEY, UNIQUE, or foreign key constraint.",
+      "Cannot drop a column that is the only remaining column in the table, is a STORED generated column, or is part of a PRIMARY KEY, UNIQUE, or foreign key constraint.",
     category: ErrorCategory.VALIDATION,
     code: "DROP_COLUMN_FAILED",
   },

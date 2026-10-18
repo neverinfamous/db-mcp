@@ -1170,33 +1170,77 @@ function normalizeParams(
     scopedKey === "schema.alterTable" ||
     scopedKey === "schema.alter"
   ) {
-    const rawOp =
-      typeof args[1] === "string"
-        ? args[1].trim().toLowerCase().replace(/[\s-]+/g, "_")
+    const validOps = new Set([
+      "add_column",
+      "add",
+      "add_col",
+      "addcolumn",
+      "rename_table",
+      "rename",
+      "rename_tbl",
+      "renametable",
+      "rename_column",
+      "rename_col",
+      "renamecolumn",
+      "drop_column",
+      "drop",
+      "drop_col",
+      "dropcolumn",
+    ]);
+    const normalizeOp = (v: unknown): string =>
+      typeof v === "string"
+        ? v.trim().toLowerCase().replace(/[\s-]+/g, "_")
         : "";
-    if (rawOp === "add_column" || rawOp === "add" || rawOp === "add_col") {
-      effectiveParamMapping = [
-        "table",
-        "operation",
-        "column",
-        "type",
-        "nullable",
-        "defaultValue",
-      ];
+    const opAt1 = normalizeOp(args[1]);
+    const opAt2 = normalizeOp(args[2]);
+    const isSchemaFirst = !validOps.has(opAt1) && validOps.has(opAt2);
+    const rawOp = isSchemaFirst ? opAt2 : opAt1;
+    const prefix = isSchemaFirst
+      ? ["schema", "table", "operation"]
+      : ["table", "operation"];
+    const opArgsStart = isSchemaFirst ? 3 : 2;
+
+    if (
+      rawOp === "add_column" ||
+      rawOp === "add" ||
+      rawOp === "add_col" ||
+      rawOp === "addcolumn"
+    ) {
+      const fourthArg = args[opArgsStart + 2];
+      const fifthArg = args[opArgsStart + 3];
+      const isFourthBool =
+        typeof fourthArg === "boolean" ||
+        (typeof fourthArg === "string" &&
+          ["true", "false"].includes(fourthArg.trim().toLowerCase())) ||
+        (fifthArg !== undefined &&
+          (fourthArg === 1 ||
+            fourthArg === 0 ||
+            (typeof fourthArg === "string" &&
+              ["1", "0"].includes(fourthArg.trim()))));
+      effectiveParamMapping =
+        fourthArg !== undefined && !isFourthBool
+          ? [...prefix, "column", "type", "defaultValue", "schema"]
+          : [...prefix, "column", "type", "nullable", "defaultValue", "schema"];
     } else if (
       rawOp === "rename_table" ||
       rawOp === "rename" ||
-      rawOp === "rename_tbl"
+      rawOp === "rename_tbl" ||
+      rawOp === "renametable"
     ) {
-      effectiveParamMapping = ["table", "operation", "newName"];
-    } else if (rawOp === "rename_column" || rawOp === "rename_col") {
-      effectiveParamMapping = ["table", "operation", "column", "newName"];
+      effectiveParamMapping = [...prefix, "newName", "schema"];
+    } else if (
+      rawOp === "rename_column" ||
+      rawOp === "rename_col" ||
+      rawOp === "renamecolumn"
+    ) {
+      effectiveParamMapping = [...prefix, "column", "newName", "schema"];
     } else if (
       rawOp === "drop_column" ||
       rawOp === "drop" ||
-      rawOp === "drop_col"
+      rawOp === "drop_col" ||
+      rawOp === "dropcolumn"
     ) {
-      effectiveParamMapping = ["table", "operation", "column"];
+      effectiveParamMapping = [...prefix, "column", "schema"];
     }
   }
   if (methodName === "groupObject" || scopedKey === "json.groupObject") {
@@ -1436,7 +1480,9 @@ function normalizeParams(
   }
   if (
     methodName === "constraintAnalysis" ||
-    methodName === "constraints" ||
+    (methodName === "constraints" &&
+      groupName !== "schema" &&
+      groupName !== "core") ||
     scopedKey === "introspection.constraintAnalysis" ||
     scopedKey === "introspection.constraints"
   ) {
@@ -6396,7 +6442,13 @@ function normalizeParams(
   if (
     methodName === "describeTable" ||
     scopedKey === "schema.describeTable" ||
-    scopedKey === "schema.describe"
+    scopedKey === "schema.describe" ||
+    methodName === "listConstraints" ||
+    scopedKey === "schema.listConstraints" ||
+    scopedKey === "schema.constraints" ||
+    scopedKey === "core.constraints" ||
+    (methodName === "constraints" &&
+      (groupName === "schema" || groupName === "core"))
   ) {
     if (typeof args[0] === "string" && typeof args[1] === "string") {
       const firstLower = args[0]
