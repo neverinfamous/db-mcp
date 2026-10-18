@@ -49,16 +49,14 @@ import {
   toBinaryOrStringInput,
   findInvalidJsonJsValue,
   resolveConditionsPolymorphism,
-  isRowidAlias,
+  unwrapSingleStringFields,
+  resolveValidatedColumnAndConditions,
 } from "./helpers.js";
 import {
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
-import {
-  quoteTableColumn,
-  normalizeConvenienceConditions,
-} from "../core/convenience.js";
+import { quoteTableColumn } from "../core/convenience.js";
 
 const JSON_INPUT_OPTION_KEYS = new Set([
   "json",
@@ -302,18 +300,22 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        const aliasedParams = resolveConditionsPolymorphism(
-          resolveAliases(params, {
-            tableName: "table",
-            name: "table",
-            columnName: "column",
-            col: "column",
-            jsonColumn: "column",
-            condition: "conditions",
-            filter: "conditions",
-            where: "whereClause",
-            version: "expectedVersion",
-          }),
+        const aliasedParams = unwrapSingleStringFields(
+          resolveConditionsPolymorphism(
+            resolveAliases(params, {
+              tableName: "table",
+              name: "table",
+              columnName: "column",
+              col: "column",
+              jsonColumn: "column",
+              field: "column",
+              condition: "conditions",
+              filter: "conditions",
+              where: "whereClause",
+              version: "expectedVersion",
+            }),
+          ),
+          ["table", "column"],
         );
         input = JsonbConvertSchema.parse(aliasedParams);
       } catch (error: unknown) {
@@ -332,21 +334,6 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
           input.table,
         );
         const table = resolvedTarget.safeTable;
-        const column = quoteTableColumn(input.column, resolvedTarget.table);
-        await validateColumnExists(adapter, input.table, input.column);
-
-        // Check JSONB support
-        if (!isJsonbSupported()) {
-          throw new ValidationError(
-            "JSONB not supported (requires SQLite 3.45+)",
-            "FEATURE_UNAVAILABLE",
-            {
-              suggestion:
-                "Current SQLite version does not support JSONB. Data remains as text JSON.",
-            },
-          );
-        }
-
         const tableName = resolvedTarget.table;
         if (tableName.toLowerCase().startsWith("sqlite_")) {
           throw new ValidationError(
@@ -355,7 +342,11 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        if (unquoteIdentifier(column).toLowerCase() === "_version") {
+        if (
+          unquoteIdentifier(
+            quoteTableColumn(input.column, resolvedTarget.table),
+          ).toLowerCase() === "_version"
+        ) {
           throw new ValidationError(
             "Cannot convert _version column to JSONB. It is managed automatically by OCC triggers.",
             "VALIDATION_ERROR",
@@ -381,22 +372,33 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        if (input.conditions) {
-          for (const cond of input.conditions) {
-            if (!cond.isExpression) {
-              quoteTableColumn(cond.column, resolvedTarget.table);
-              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
-                await validateColumnExists(adapter, input.table, cond.column);
-              }
-            }
-          }
+        const { safeColumn: column, normalizedConditions } =
+          await resolveValidatedColumnAndConditions(
+            adapter,
+            input.table,
+            resolvedTarget,
+            input.column,
+            input.conditions,
+          );
+
+        if (unquoteIdentifier(column).toLowerCase() === "_version") {
+          throw new ValidationError(
+            "Cannot convert _version column to JSONB. It is managed automatically by OCC triggers.",
+            "VALIDATION_ERROR",
+          );
         }
-        const normalizedConditions = input.conditions
-          ? normalizeConvenienceConditions(
-              input.conditions,
-              resolvedTarget.table,
-            )
-          : undefined;
+
+        // Check JSONB support
+        if (!isJsonbSupported()) {
+          throw new ValidationError(
+            "JSONB not supported (requires SQLite 3.45+)",
+            "FEATURE_UNAVAILABLE",
+            {
+              suggestion:
+                "Current SQLite version does not support JSONB. Data remains as text JSON.",
+            },
+          );
+        }
 
         const health =
           typeof adapter.getHealth === "function"
@@ -471,7 +473,7 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
           countWhereParts.push(`(${baseWhere})`);
         }
         if (input.expectedVersion !== undefined) {
-          countWhereParts.push(`_version = ?`);
+          countWhereParts.push(`typeof(_version) = 'integer' AND _version = ?`);
           countParams.push(input.expectedVersion);
         }
         if (countWhereParts.length > 0) {
@@ -506,7 +508,7 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
           sql += ` AND (${baseWhere})`;
         }
         if (input.expectedVersion !== undefined) {
-          sql += ` AND _version = ?`;
+          sql += ` AND typeof(_version) = 'integer' AND _version = ?`;
           writeParams.push(input.expectedVersion);
         }
 
@@ -566,20 +568,24 @@ export function createJsonStorageInfoTool(
       const queryParams: unknown[] = [];
       let input;
       try {
-        const aliasedParams = resolveConditionsPolymorphism(
-          resolveAliases(params, {
-            tableName: "table",
-            name: "table",
-            columnName: "column",
-            col: "column",
-            jsonColumn: "column",
-            sample: "sampleSize",
-            limit: "sampleSize",
-            maxRows: "sampleSize",
-            condition: "conditions",
-            filter: "conditions",
-            where: "whereClause",
-          }),
+        const aliasedParams = unwrapSingleStringFields(
+          resolveConditionsPolymorphism(
+            resolveAliases(params, {
+              tableName: "table",
+              name: "table",
+              columnName: "column",
+              col: "column",
+              jsonColumn: "column",
+              field: "column",
+              sample: "sampleSize",
+              limit: "sampleSize",
+              maxRows: "sampleSize",
+              condition: "conditions",
+              filter: "conditions",
+              where: "whereClause",
+            }),
+          ),
+          ["table", "column"],
         );
         input = JsonStorageInfoSchema.parse(aliasedParams);
       } catch (error: unknown) {
@@ -598,25 +604,14 @@ export function createJsonStorageInfoTool(
           input.table,
         );
         const table = resolvedTarget.safeTable;
-        const col = quoteTableColumn(input.column, resolvedTarget.table);
-        await validateColumnExists(adapter, input.table, input.column);
-
-        if (input.conditions) {
-          for (const cond of input.conditions) {
-            if (!cond.isExpression) {
-              quoteTableColumn(cond.column, resolvedTarget.table);
-              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
-                await validateColumnExists(adapter, input.table, cond.column);
-              }
-            }
-          }
-        }
-        const normalizedConditions = input.conditions
-          ? normalizeConvenienceConditions(
-              input.conditions,
-              resolvedTarget.table,
-            )
-          : undefined;
+        const { safeColumn: col, normalizedConditions } =
+          await resolveValidatedColumnAndConditions(
+            adapter,
+            input.table,
+            resolvedTarget,
+            input.column,
+            input.conditions,
+          );
 
         const health =
           typeof adapter.getHealth === "function"
@@ -643,7 +638,7 @@ export function createJsonStorageInfoTool(
         if (normalizedConditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             normalizedConditions,
-            input.whereClause,
+            getWhereClause(input),
           );
           if (whereSql !== "") {
             baseWhere = `WHERE ${whereSql}`;
@@ -734,21 +729,25 @@ export function createJsonNormalizeColumnTool(
       const queryParams: unknown[] = [];
       let input;
       try {
-        const aliasedParams = resolveConditionsPolymorphism(
-          resolveAliases(params, {
-            tableName: "table",
-            name: "table",
-            columnName: "column",
-            col: "column",
-            jsonColumn: "column",
-            format: "outputFormat",
-            targetFormat: "outputFormat",
-            mode: "outputFormat",
-            condition: "conditions",
-            filter: "conditions",
-            where: "whereClause",
-            version: "expectedVersion",
-          }),
+        const aliasedParams = unwrapSingleStringFields(
+          resolveConditionsPolymorphism(
+            resolveAliases(params, {
+              tableName: "table",
+              name: "table",
+              columnName: "column",
+              col: "column",
+              jsonColumn: "column",
+              field: "column",
+              format: "outputFormat",
+              targetFormat: "outputFormat",
+              mode: "outputFormat",
+              condition: "conditions",
+              filter: "conditions",
+              where: "whereClause",
+              version: "expectedVersion",
+            }),
+          ),
+          ["table", "column"],
         );
         input = JsonNormalizeColumnSchema.parse(aliasedParams);
       } catch (error: unknown) {
@@ -774,9 +773,6 @@ export function createJsonNormalizeColumnTool(
           input.table,
         );
         const table = resolvedTarget.safeTable;
-        const column = quoteTableColumn(input.column, resolvedTarget.table);
-        await validateColumnExists(adapter, input.table, input.column);
-
         const tableName = resolvedTarget.table;
         const schema = resolvedTarget.schema;
         if (tableName.toLowerCase().startsWith("sqlite_")) {
@@ -786,7 +782,11 @@ export function createJsonNormalizeColumnTool(
           );
         }
 
-        if (unquoteIdentifier(column).toLowerCase() === "_version") {
+        if (
+          unquoteIdentifier(
+            quoteTableColumn(input.column, resolvedTarget.table),
+          ).toLowerCase() === "_version"
+        ) {
           throw new ValidationError(
             "Cannot normalize _version column. It is managed automatically by OCC triggers.",
             "VALIDATION_ERROR",
@@ -813,22 +813,21 @@ export function createJsonNormalizeColumnTool(
           );
         }
 
-        if (input.conditions) {
-          for (const cond of input.conditions) {
-            if (!cond.isExpression) {
-              quoteTableColumn(cond.column, resolvedTarget.table);
-              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
-                await validateColumnExists(adapter, input.table, cond.column);
-              }
-            }
-          }
+        const { safeColumn: column, normalizedConditions } =
+          await resolveValidatedColumnAndConditions(
+            adapter,
+            input.table,
+            resolvedTarget,
+            input.column,
+            input.conditions,
+          );
+
+        if (unquoteIdentifier(column).toLowerCase() === "_version") {
+          throw new ValidationError(
+            "Cannot normalize _version column. It is managed automatically by OCC triggers.",
+            "VALIDATION_ERROR",
+          );
         }
-        const normalizedConditions = input.conditions
-          ? normalizeConvenienceConditions(
-              input.conditions,
-              resolvedTarget.table,
-            )
-          : undefined;
 
         if (input.expectedVersion === undefined) {
           const isVersioned = await hasOccVersionColumn(
@@ -929,7 +928,7 @@ export function createJsonNormalizeColumnTool(
           }
         }
         if (input.expectedVersion !== undefined) {
-          whereClauses.push(`_version = ?`);
+          whereClauses.push(`typeof(_version) = 'integer' AND _version = ?`);
           queryParams.push(input.expectedVersion);
         }
         if (whereClauses.length > 0) {
@@ -1080,7 +1079,7 @@ export function createJsonNormalizeColumnTool(
               sql += "?,".repeat(batch.length).slice(0, -1) + `)`;
               for (const u of batch) params.push(u.idValues[0]);
               if (input.expectedVersion !== undefined) {
-                sql += ` AND _version = ?`;
+                sql += ` AND typeof(_version) = 'integer' AND _version = ?`;
                 params.push(input.expectedVersion);
               }
 
@@ -1119,7 +1118,7 @@ export function createJsonNormalizeColumnTool(
                   });
                 }
                 if (input.expectedVersion !== undefined) {
-                  whereParts.push(`_version = ?`);
+                  whereParts.push(`typeof(_version) = 'integer' AND _version = ?`);
                   whereBindParams.push(input.expectedVersion);
                 }
                 const whereClauseStr = whereParts.join(" AND ");

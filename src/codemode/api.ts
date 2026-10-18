@@ -7299,7 +7299,15 @@ function normalizeParams(
                         "where_clause",
                         "expectedVersion",
                         "expected_version",
-                        "version",
+                        ...(["version"].filter((k) => {
+                          const v: unknown = arg[k as keyof typeof arg];
+                          return (
+                            typeof v === "number" ||
+                            (typeof v === "string" &&
+                              /^\s*-?\d+(?:\.\d+)?\s*$/.test(v)) ||
+                            argKeys.length > 1
+                          );
+                        })),
                         ...((methodName === "arrayAppend" ||
                           methodName === "append" ||
                           methodName === "push" ||
@@ -7452,20 +7460,20 @@ function normalizeParams(
                             methodName === "textSubstr" ||
                             scopedKey === "text.textSubstr"
                           ? new Set([
-                              "conditions",
-                              "condition",
-                              "filter",
-                              "where",
-                              "whereClause",
-                              "limit",
-                              "offset",
-                              ...(result["start"] === undefined
-                                ? ["start", "from", "index", "position", "pos"]
-                                : []),
-                              ...(result["length"] === undefined
-                                ? ["length", "len", "count"]
-                                : []),
-                            ])
+                                "conditions",
+                                "condition",
+                                "filter",
+                                "where",
+                                "whereClause",
+                                "limit",
+                                "offset",
+                                ...(result["start"] === undefined
+                                  ? ["start", "from", "index", "position", "pos"]
+                                  : []),
+                                ...(result["length"] === undefined
+                                  ? ["length", "len", "count"]
+                                  : []),
+                              ])
                           : methodName === "fuzzyMatch" ||
                               scopedKey === "text.fuzzyMatch" ||
                               methodName === "fuzzy" ||
@@ -7589,9 +7597,16 @@ function normalizeParams(
                           "where",
                           "whereClause",
                           "sampleSize",
-                          "sample",
-                          "limit",
                           "maxRows",
+                          ...(["sample", "limit"].filter((k) => {
+                            const v: unknown = arg[k as keyof typeof arg];
+                            return (
+                              typeof v === "number" ||
+                              (typeof v === "string" &&
+                                /^\s*-?\d+(?:\.\d+)?\s*$/.test(v)) ||
+                              argKeys.length > 1
+                            );
+                          })),
                         ])
                       : methodName === "normalizeColumn" ||
                           scopedKey === "json.normalizeColumn" ||
@@ -7609,7 +7624,15 @@ function normalizeParams(
                             "targetFormat",
                             "mode",
                             "expectedVersion",
-                            "version",
+                            ...(["version"].filter((k) => {
+                              const v: unknown = arg[k as keyof typeof arg];
+                              return (
+                                typeof v === "number" ||
+                                (typeof v === "string" &&
+                                  /^\s*-?\d+(?:\.\d+)?\s*$/.test(v)) ||
+                                argKeys.length > 1
+                              );
+                            })),
                           ])
                         : methodName === "merge" ||
                             methodName === "patch" ||

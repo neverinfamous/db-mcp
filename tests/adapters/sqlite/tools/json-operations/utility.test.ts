@@ -627,6 +627,89 @@ describe("JSON Operations Tools - Utility", () => {
       };
       expect(cmConvertType.success).toBe(true);
       expect(cmConvertType.rowsAffected).toBe(1);
+
+      // Literal table-prefixed columns, 3-part schema.table.column, WITHOUT ROWID rowid error, corrupted _version, and "version" condition map
+      await adapter.executeWriteQuery(
+        `CREATE TABLE pfx_conv_j11 (id INTEGER PRIMARY KEY, version TEXT, "pfx_conv_j11.doc" BLOB, "pfx_conv_j11.tag" TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO pfx_conv_j11 VALUES (1, 'v1', '{"a":1}', 'alpha'), (2, 'v2', '{"b":2}', 'beta')`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TABLE nr_conv_j11 (k TEXT PRIMARY KEY, doc BLOB) WITHOUT ROWID`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO nr_conv_j11 VALUES ('k1', '{"a":1}')`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TABLE bad_occ_j11 (id INTEGER PRIMARY KEY, doc BLOB, _version TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO bad_occ_j11 VALUES (1, '{"a":1}', '1')`,
+      );
+
+      // Convert literal table-prefixed column with condition on literal table-prefixed column
+      const pfxConvRes = (await tools.get("sqlite_jsonb_convert")?.({
+        table: "pfx_conv_j11",
+        field: "pfx_conv_j11.doc",
+        conditions: [
+          { column: "pfx_conv_j11.tag", operator: "=", value: "alpha" },
+        ],
+      })) as { success: boolean; rowsAffected: number };
+      expect(pfxConvRes.success).toBe(true);
+      expect(pfxConvRes.rowsAffected).toBe(1);
+
+      // Code Mode positional condition map with column named "version" (non-numeric value 'v2')
+      const cmVersionColRes = (await api.json["jsonbConvert"]?.(
+        "pfx_conv_j11",
+        "pfx_conv_j11.doc",
+        { version: "v2" },
+      )) as { success: boolean; rowsAffected: number };
+      expect(cmVersionColRes.success).toBe(true);
+      expect(cmVersionColRes.rowsAffected).toBe(1);
+
+      // 3-part schema.table.column reference
+      await adapter.executeWriteQuery(
+        `INSERT INTO pfx_conv_j11 VALUES (3, 'v3', '{"c":3}', 'gamma')`,
+      );
+      const threePartConvRes = (await tools.get("sqlite_jsonb_convert")?.({
+        table: "main.pfx_conv_j11",
+        column: ["main.pfx_conv_j11.pfx_conv_j11.doc"],
+        conditions: [{ column: "main.pfx_conv_j11.id", operator: "=", value: 3 }],
+      })) as { success: boolean; rowsAffected: number };
+      expect(threePartConvRes.success).toBe(true);
+      expect(threePartConvRes.rowsAffected).toBe(1);
+
+      // WITHOUT ROWID rowid condition pre-validation (no details.sql leaked)
+      const nrConvRes = (await tools.get("sqlite_jsonb_convert")?.({
+        table: "nr_conv_j11",
+        column: "doc",
+        conditions: { rowid: 1 },
+      })) as {
+        success: boolean;
+        code: string;
+        details?: Record<string, unknown>;
+      };
+      expect(nrConvRes.success).toBe(false);
+      expect(nrConvRes.code).toBe("COLUMN_NOT_FOUND");
+      expect(nrConvRes.details?.["sql"]).toBeUndefined();
+
+      // Corrupted text _version should not match integer expectedVersion
+      const badOccRes = (await tools.get("sqlite_jsonb_convert")?.({
+        table: "bad_occ_j11",
+        column: "doc",
+        where: { id: 1 },
+        expectedVersion: 1,
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { conflictType?: string };
+      };
+      expect(badOccRes.success).toBe(false);
+      expect(badOccRes.code).toBe("CONFLICT_ERROR");
+      expect(badOccRes.details?.conflictType).toBe(
+        "version_mismatch_or_not_found",
+      );
     });
   });
 
@@ -721,6 +804,77 @@ describe("JSON Operations Tools - Utility", () => {
       expect(cmStorageCondOnly.success).toBe(true);
       expect(cmStorageCondOnly.sampleSize).toBe(1);
       expect(cmStorageCondOnly.formats.text).toBe(1);
+
+      // Literal table-prefixed columns, 3-part schema.table.column, WITHOUT ROWID rowid error, and "sample"/"limit" condition map
+      await adapter.executeWriteQuery(
+        `CREATE TABLE pfx_info_j11 (id INTEGER PRIMARY KEY, sample TEXT, "pfx_info_j11.doc" BLOB, "pfx_info_j11.tag" TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO pfx_info_j11 VALUES (1, 's1', '{"a":1}', 'alpha'), (2, 's2', jsonb('{"b":2}'), 'beta')`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TABLE nr_info_j11 (k TEXT PRIMARY KEY, doc BLOB) WITHOUT ROWID`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO nr_info_j11 VALUES ('k1', '{"a":1}')`,
+      );
+
+      const pfxInfoRes = (await tools.get("sqlite_json_storage_info")?.({
+        table: "pfx_info_j11",
+        field: "pfx_info_j11.doc",
+        conditions: [
+          { column: "pfx_info_j11.tag", operator: "=", value: "alpha" },
+        ],
+      })) as {
+        success: boolean;
+        sampleSize: number;
+        formats: { text: number };
+      };
+      expect(pfxInfoRes.success).toBe(true);
+      expect(pfxInfoRes.sampleSize).toBe(1);
+      expect(pfxInfoRes.formats.text).toBe(1);
+
+      // 3-part schema.table.column reference
+      const threePartInfoRes = (await tools.get("sqlite_json_storage_info")?.({
+        table: "main.pfx_info_j11",
+        column: ["main.pfx_info_j11.pfx_info_j11.doc"],
+        conditions: [{ column: "main.pfx_info_j11.id", operator: "=", value: 2 }],
+      })) as {
+        success: boolean;
+        sampleSize: number;
+        formats: { jsonb: number };
+      };
+      expect(threePartInfoRes.success).toBe(true);
+      expect(threePartInfoRes.sampleSize).toBe(1);
+      expect(threePartInfoRes.formats.jsonb).toBe(1);
+
+      // Code Mode positional condition map with column named "sample" (non-numeric value 's2')
+      const cmSampleColRes = (await api.json["storageInfo"]?.(
+        "pfx_info_j11",
+        "pfx_info_j11.doc",
+        { sample: "s2" },
+      )) as {
+        success: boolean;
+        sampleSize: number;
+        formats: { jsonb: number };
+      };
+      expect(cmSampleColRes.success).toBe(true);
+      expect(cmSampleColRes.sampleSize).toBe(1);
+      expect(cmSampleColRes.formats.jsonb).toBe(1);
+
+      // WITHOUT ROWID rowid condition pre-validation (no details.sql leaked)
+      const nrInfoRes = (await tools.get("sqlite_json_storage_info")?.({
+        table: "nr_info_j11",
+        column: "doc",
+        conditions: { rowid: 1 },
+      })) as {
+        success: boolean;
+        code: string;
+        details?: Record<string, unknown>;
+      };
+      expect(nrInfoRes.success).toBe(false);
+      expect(nrInfoRes.code).toBe("COLUMN_NOT_FOUND");
+      expect(nrInfoRes.details?.["sql"]).toBeUndefined();
     });
   });
 
