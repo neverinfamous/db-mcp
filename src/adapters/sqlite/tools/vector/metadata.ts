@@ -564,10 +564,12 @@ export function createVectorDistanceTool(): ToolDefinition {
             break;
           case "cosine":
             result = 1 - cosineSimilarity(input.vector1, input.vector2);
-            if (result < 0 || Object.is(result, -0)) {
+            if (result < 0 || Object.is(result, -0) || result <= 1e-9) {
               result = 0;
-            } else if (result <= 1e-9) {
-              result = 0;
+            } else if (Math.abs(result - 2) <= 1e-9) {
+              result = 2;
+            } else if (Math.abs(result - 1) <= 1e-12) {
+              result = 1;
             }
             break;
         }

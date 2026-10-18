@@ -88,14 +88,13 @@ const coerceNumberArray = (val: unknown): unknown => {
     }
     if (val.includes(",")) {
       const trimmed = val.trim();
-      const cleaned = /^\[.*\]$/s.test(trimmed)
-        ? trimmed.slice(1, -1)
-        : trimmed;
-      const parts = cleaned
-        .split(",")
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0);
-      if (parts.length > 0) {
+      const cleaned = (
+        /^\[.*\]$/s.test(trimmed) ? trimmed.slice(1, -1) : trimmed
+      )
+        .trim()
+        .replace(/,\s*$/, "");
+      if (cleaned.length > 0) {
+        const parts = cleaned.split(",").map((s) => s.trim());
         return parts.map(toNum);
       }
     }
@@ -106,6 +105,9 @@ const coerceNumberArray = (val: unknown): unknown => {
       const bytes = isRawArrayBuffer(val)
         ? new Uint8Array(val)
         : new Uint8Array(val.buffer, val.byteOffset, val.byteLength);
+      if (bytes.byteLength === 0) {
+        return [];
+      }
       let str = "";
       // Prevent OOM by slicing huge buffers. If it's a massive valid JSON array, it's out of scope for text parsing here anyway.
       if (bytes.byteLength > 10 * 1024 * 1024) {
@@ -121,6 +123,20 @@ const coerceNumberArray = (val: unknown): unknown => {
         }
         return val;
       } catch {
+        if (str.includes(",")) {
+          const trimmed = str.trim();
+          const cleaned = (
+            /^\[.*\]$/s.test(trimmed) ? trimmed.slice(1, -1) : trimmed
+          )
+            .trim()
+            .replace(/,\s*$/, "");
+          if (cleaned.length > 0) {
+            const parts = cleaned.split(",").map((s) => s.trim());
+            if (parts.length > 0 && parts.every(isDecimalNumberString)) {
+              return parts.map((p) => Number(p));
+            }
+          }
+        }
         // If JSON parsing fails, check if it's clearly a text string before falling back to binary.
         const isPrintableAscii = /^[\x20-\x7E]*$/.test(str);
         if (
@@ -470,6 +486,118 @@ const normalizeVectorWhereFields = (val: unknown): unknown => {
   return obj;
 };
 
+const normalizeVectorMetric = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const lower = val.trim().toLowerCase();
+    if (
+      lower === "cosine" ||
+      lower === "cos" ||
+      lower === "cosine_similarity" ||
+      lower === "cosinesimilarity" ||
+      lower === "cosine-similarity" ||
+      lower === "cosine_distance" ||
+      lower === "cosinedistance" ||
+      lower === "cosine-distance"
+    ) {
+      return "cosine";
+    }
+    if (
+      lower === "euclidean" ||
+      lower === "l2" ||
+      lower === "l2_norm" ||
+      lower === "l2norm" ||
+      lower === "l2-norm" ||
+      lower === "l2_distance" ||
+      lower === "l2distance" ||
+      lower === "l2-distance" ||
+      lower === "euclidean_distance" ||
+      lower === "euclideandistance" ||
+      lower === "euclidean-distance"
+    ) {
+      return "euclidean";
+    }
+    if (
+      lower === "dot" ||
+      lower === "dot_product" ||
+      lower === "dotproduct" ||
+      lower === "dot-product" ||
+      lower === "inner_product" ||
+      lower === "innerproduct" ||
+      lower === "inner-product" ||
+      lower === "ip"
+    ) {
+      return "dot";
+    }
+    return lower;
+  }
+  return val;
+};
+
+const isVectorLikeValue = (v: unknown): boolean =>
+  Array.isArray(v) ||
+  isNumericTypedArray(v) ||
+  isBinaryBufferOrView(v) ||
+  (typeof v === "string" && (v.trim().startsWith("[") || v.includes(",")));
+
+const isMetricLikeString = (v: unknown): v is string =>
+  typeof v === "string" &&
+  v.trim() !== "" &&
+  !v.trim().startsWith("[") &&
+  !v.includes(",") &&
+  !isDecimalNumberString(v);
+
+const normalizeVectorDistanceInput = (val: unknown): unknown => {
+  if (typeof val !== "object" || val === null || Array.isArray(val)) {
+    return val;
+  }
+  const obj = { ...(val as Record<string, unknown>) };
+
+  const tupleCandidate =
+    obj["vector1"] !== undefined &&
+    Array.isArray(obj["vector1"]) &&
+    obj["vector1"].length === 2 &&
+    isVectorLikeValue(obj["vector1"][0]) &&
+    isVectorLikeValue(obj["vector1"][1]) &&
+    (obj["vector2"] === undefined || isMetricLikeString(obj["vector2"]))
+      ? obj["vector1"]
+      : Array.isArray(obj["vectors"]) &&
+          obj["vectors"].length === 2 &&
+          obj["vector1"] === undefined &&
+          obj["vector2"] === undefined
+        ? obj["vectors"]
+        : undefined;
+
+  if (tupleCandidate !== undefined) {
+    if (isMetricLikeString(obj["vector2"]) && obj["metric"] === undefined) {
+      obj["metric"] = obj["vector2"];
+    }
+    obj["vector1"] = tupleCandidate[0];
+    obj["vector2"] = tupleCandidate[1];
+    delete obj["vectors"];
+  }
+
+  if (
+    isMetricLikeString(obj["vector1"]) &&
+    isVectorLikeValue(obj["vector2"]) &&
+    isVectorLikeValue(obj["metric"])
+  ) {
+    const metricVal = obj["vector1"];
+    obj["vector1"] = obj["vector2"];
+    obj["vector2"] = obj["metric"];
+    obj["metric"] = metricVal;
+  } else if (
+    isVectorLikeValue(obj["vector1"]) &&
+    isMetricLikeString(obj["vector2"]) &&
+    isVectorLikeValue(obj["metric"])
+  ) {
+    const metricVal = obj["vector2"];
+    obj["vector2"] = obj["metric"];
+    obj["metric"] = metricVal;
+  }
+
+  return obj;
+};
+
 export const VectorSearchSchema = z.preprocess(
   (val) =>
     normalizeVectorWhereFields(
@@ -482,6 +610,10 @@ export const VectorSearchSchema = z.preprocess(
         vector: "queryVector",
         vec: "queryVector",
         embedding: "queryVector",
+        distanceMetric: "metric",
+        similarityMetric: "metric",
+        distance_metric: "metric",
+        similarity_metric: "metric",
         selectColumns: "returnColumns",
         columns: "returnColumns",
         condition: "conditions",
@@ -501,15 +633,7 @@ export const VectorSearchSchema = z.preprocess(
       z.array(z.number()).min(1).describe("Query vector"),
     ),
     metric: z.preprocess(
-      (val) => {
-        if (typeof val === "string") {
-          const lower = val.trim().toLowerCase();
-          if (lower === "l2" || lower === "euclidean_distance") return "euclidean";
-          if (lower === "inner_product" || lower === "innerproduct" || lower === "ip") return "dot";
-          return lower;
-        }
-        return val;
-      },
+      normalizeVectorMetric,
       z.enum(["cosine", "euclidean", "dot"]).optional().default("cosine"),
     ).describe("Distance metric"),
     limit: z.preprocess(
@@ -598,22 +722,82 @@ export const VectorNormalizeSchema = z.preprocess(
 
 export const VectorDistanceSchema = z.preprocess(
   (val) =>
-    resolveAliases(val, {
-      v1: "vector1",
-      v2: "vector2",
-      vec1: "vector1",
-      vec2: "vector2",
-      vector_1: "vector1",
-      vector_2: "vector2",
-      vectorA: "vector1",
-      vectorB: "vector2",
-      vector_a: "vector1",
-      vector_b: "vector2",
-      vecA: "vector1",
-      vecB: "vector2",
-      a: "vector1",
-      b: "vector2",
-    }),
+    normalizeVectorDistanceInput(
+      resolveAliases(val, {
+        v1: "vector1",
+        v2: "vector2",
+        vec1: "vector1",
+        vec2: "vector2",
+        vector_1: "vector1",
+        vector_2: "vector2",
+        vec_1: "vector1",
+        vec_2: "vector2",
+        vectorA: "vector1",
+        vectorB: "vector2",
+        vector_a: "vector1",
+        vector_b: "vector2",
+        vecA: "vector1",
+        vecB: "vector2",
+        vec_a: "vector1",
+        vec_b: "vector2",
+        a: "vector1",
+        b: "vector2",
+        x: "vector1",
+        y: "vector2",
+        first: "vector1",
+        second: "vector2",
+        firstVector: "vector1",
+        secondVector: "vector2",
+        first_vector: "vector1",
+        second_vector: "vector2",
+        left: "vector1",
+        right: "vector2",
+        leftVector: "vector1",
+        rightVector: "vector2",
+        left_vector: "vector1",
+        right_vector: "vector2",
+        source: "vector1",
+        target: "vector2",
+        sourceVector: "vector1",
+        targetVector: "vector2",
+        source_vector: "vector1",
+        target_vector: "vector2",
+        from: "vector1",
+        to: "vector2",
+        fromVector: "vector1",
+        toVector: "vector2",
+        from_vector: "vector1",
+        to_vector: "vector2",
+        embedding1: "vector1",
+        embedding2: "vector2",
+        embedding_1: "vector1",
+        embedding_2: "vector2",
+        embeddingA: "vector1",
+        embeddingB: "vector2",
+        embedding_a: "vector1",
+        embedding_b: "vector2",
+        emb1: "vector1",
+        emb2: "vector2",
+        emb_1: "vector1",
+        emb_2: "vector2",
+        embA: "vector1",
+        embB: "vector2",
+        queryVector: "vector1",
+        query_vector: "vector1",
+        pair: "vectors",
+        items: "vectors",
+        distanceMetric: "metric",
+        similarityMetric: "metric",
+        distance_metric: "metric",
+        similarity_metric: "metric",
+        type: "metric",
+        method: "metric",
+        algorithm: "metric",
+        algo: "metric",
+        mode: "metric",
+        measure: "metric",
+      }),
+    ),
   z.object({
     vector1: z.preprocess(
       coerceNumberArray,
@@ -624,15 +808,7 @@ export const VectorDistanceSchema = z.preprocess(
       z.array(z.number()).min(1).describe("Second vector"),
     ),
     metric: z.preprocess(
-      (val) => {
-        if (typeof val === "string") {
-          const lower = val.trim().toLowerCase();
-          if (lower === "l2" || lower === "euclidean_distance") return "euclidean";
-          if (lower === "inner_product" || lower === "innerproduct" || lower === "ip") return "dot";
-          return lower;
-        }
-        return val;
-      },
+      normalizeVectorMetric,
       z.enum(["cosine", "euclidean", "dot"]).optional().default("cosine"),
     ).describe("Distance metric"),
   }),

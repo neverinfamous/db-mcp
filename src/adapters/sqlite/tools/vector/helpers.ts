@@ -35,25 +35,19 @@ export function cosineSimilarity(a: number[], b: number[]): number {
 
   let sumA = 0;
   let sumB = 0;
+  let dotScaled = 0;
   for (let i = 0; i < a.length; i++) {
     const scaledA = (a[i] ?? 0) / maxA;
     const scaledB = (b[i] ?? 0) / maxB;
     sumA += scaledA * scaledA;
     sumB += scaledB * scaledB;
+    dotScaled += scaledA * scaledB;
   }
 
-  const sqrtA = Math.sqrt(sumA);
-  const sqrtB = Math.sqrt(sumB);
+  const denom = sumA === sumB ? sumA : Math.sqrt(sumA * sumB);
+  if (denom === 0 || Number.isNaN(denom)) return 0;
 
-  if (sqrtA === 0 || sqrtB === 0 || Number.isNaN(sqrtA) || Number.isNaN(sqrtB)) return 0;
-
-  let dotProd = 0;
-  for (let i = 0; i < a.length; i++) {
-    const normA_i = ((a[i] ?? 0) / maxA) / sqrtA;
-    const normB_i = ((b[i] ?? 0) / maxB) / sqrtB;
-    dotProd += normA_i * normB_i;
-  }
-
+  const dotProd = dotScaled / denom;
   return Math.max(-1, Math.min(1, dotProd));
 }
 
@@ -71,6 +65,7 @@ export function euclideanDistance(a: number[], b: number[]): number {
     if (diff > max) max = diff;
   }
   if (max === 0) return 0;
+  if (!Number.isFinite(max)) return Infinity;
   let sum = 0;
   for (let i = 0; i < a.length; i++) {
     const scaled = ((a[i] ?? 0) - (b[i] ?? 0)) / max;
@@ -91,7 +86,7 @@ export function dotProduct(a: number[], b: number[]): number {
   for (let i = 0; i < a.length; i++) {
     sum += (a[i] ?? 0) * (b[i] ?? 0);
   }
-  return sum;
+  return Object.is(sum, -0) ? 0 : sum;
 }
 
 export function vectorMagnitude(v: number[]): number {
@@ -218,14 +213,13 @@ export function parseVector(value: unknown): number[] {
     }
     if (result === undefined && value.includes(",")) {
       const trimmed = value.trim();
-      const cleaned = /^\[.*\]$/s.test(trimmed)
-        ? trimmed.slice(1, -1)
-        : trimmed;
-      const parts = cleaned
-        .split(",")
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0);
-      if (parts.length > 0) {
+      const cleaned = (
+        /^\[.*\]$/s.test(trimmed) ? trimmed.slice(1, -1) : trimmed
+      )
+        .trim()
+        .replace(/,\s*$/, "");
+      if (cleaned.length > 0) {
+        const parts = cleaned.split(",").map((s) => s.trim());
         result = parts.map(strictNum);
       }
     }
@@ -247,7 +241,22 @@ export function parseVector(value: unknown): number[] {
         result = parsed.map(strictNum);
       }
     } catch {
-      if (str) {
+      if (str.includes(",")) {
+        const trimmed = str.trim();
+        const cleaned = (
+          /^\[.*\]$/s.test(trimmed) ? trimmed.slice(1, -1) : trimmed
+        )
+          .trim()
+          .replace(/,\s*$/, "");
+        if (cleaned.length > 0) {
+          const parts = cleaned.split(",").map((s) => s.trim());
+          const nums = parts.map(strictNum);
+          if (nums.length > 0 && nums.every((n) => Number.isFinite(n))) {
+            result = nums;
+          }
+        }
+      }
+      if (result === undefined && str) {
         const isPrintableAscii = /^[\x20-\x7E]*$/.test(str);
         if (
           isPrintableAscii &&

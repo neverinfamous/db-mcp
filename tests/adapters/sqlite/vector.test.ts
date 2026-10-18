@@ -9,6 +9,7 @@ import {
   createTestAdapter,
   type TestAdapter,
 } from "../../utils/test-adapter.js";
+import { createSqliteApi } from "../../../src/codemode/api.js";
 
 describe("Vector Tools", () => {
   let adapter: TestAdapter;
@@ -253,5 +254,89 @@ describe("Vector Tools", () => {
       expect(emptyCol.code).toBe("INVALID_IDENTIFIER");
     });
   });
+
+  describe("sqlite_vector_distance hardening", () => {
+    it("should return exact 2 for opposite vectors across dimensions, support extended metric/vector aliases, tuple and misordered Code Mode positional args, and reject sparse CSV strings", async () => {
+      for (const n of [2, 7, 13, 19]) {
+        const oppRes = (await tools.get("sqlite_vector_distance")?.({
+          vector1: Array(n).fill(1),
+          vector2: Array(n).fill(-1),
+          metric: "cosine_distance",
+        })) as { success: boolean; distance: number; metric: string };
+        expect(oppRes.success).toBe(true);
+        expect(oppRes.metric).toBe("cosine");
+        expect(oppRes.distance).toBe(2);
+      }
+
+      const aliasRes = (await tools.get("sqlite_vector_distance")?.({
+        first: new Int32Array([1, 2]),
+        second: new Int32Array([3, 4]),
+        distanceMetric: "dot_product",
+      })) as { success: boolean; distance: number; metric: string };
+      expect(aliasRes.success).toBe(true);
+      expect(aliasRes.metric).toBe("dot");
+      expect(aliasRes.distance).toBe(11);
+
+      const tupleObjRes = (await tools.get("sqlite_vector_distance")?.({
+        vectors: [
+          [3, 4],
+          [0, 0],
+        ],
+        similarityMetric: "l2_distance",
+      })) as { success: boolean; distance: number; metric: string };
+      expect(tupleObjRes.success).toBe(true);
+      expect(tupleObjRes.metric).toBe("euclidean");
+      expect(tupleObjRes.distance).toBe(5);
+
+      const sparseCsvRes = (await tools.get("sqlite_vector_distance")?.({
+        vector1: "1, , 2",
+        vector2: [1, 2],
+      })) as { success: boolean; code?: string };
+      expect(sparseCsvRes.success).toBe(false);
+      expect(sparseCsvRes.code).toBe("VALIDATION_ERROR");
+
+      const emptyUint8Res = (await tools.get("sqlite_vector_distance")?.({
+        vector1: new Uint8Array(0),
+        vector2: [1, 2],
+      })) as { success: boolean; error?: string; code?: string };
+      expect(emptyUint8Res.success).toBe(false);
+      expect(emptyUint8Res.code).toBe("VALIDATION_ERROR");
+      expect(emptyUint8Res.error).toContain("expected array to have >=1 items");
+
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      } as never);
+
+      const cmTuple = (await api.vector["distance"]?.(
+        [
+          [3, 4],
+          [0, 0],
+        ],
+        "euclidean",
+      )) as { success: boolean; distance: number; metric: string };
+      expect(cmTuple.success).toBe(true);
+      expect(cmTuple.metric).toBe("euclidean");
+      expect(cmTuple.distance).toBe(5);
+
+      const cmMetricFirst = (await api.vector["dist"]?.(
+        "euclidean",
+        [3, 4],
+        [0, 0],
+      )) as { success: boolean; distance: number; metric: string };
+      expect(cmMetricFirst.success).toBe(true);
+      expect(cmMetricFirst.metric).toBe("euclidean");
+      expect(cmMetricFirst.distance).toBe(5);
+
+      const cmMetricMiddle = (await api.vector["vectorDistance"]?.(
+        [3, 4],
+        "dot",
+        [1, 2],
+      )) as { success: boolean; distance: number; metric: string };
+      expect(cmMetricMiddle.success).toBe(true);
+      expect(cmMetricMiddle.metric).toBe("dot");
+      expect(cmMetricMiddle.distance).toBe(11);
+    });
+  });
 });
+
 

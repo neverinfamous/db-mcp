@@ -1375,6 +1375,8 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   "vector.vectorNormalize": ["vector"],
   vectorNormalize: ["vector"],
   "vector.distance": ["vector1", "vector2", "metric"],
+  "vector.dist": ["vector1", "vector2", "metric"],
+  "vector.vectorDistance": ["vector1", "vector2", "metric"],
   vectorDistance: ["vector1", "vector2", "metric"],
   distance: ["vector1", "vector2", "metric"],
 
