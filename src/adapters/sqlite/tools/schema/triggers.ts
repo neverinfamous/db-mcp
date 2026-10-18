@@ -19,6 +19,7 @@ import {
   validateTargetIdentifier,
   getDatabaseSchemas,
   resolveExplicitSchema,
+  resolveScopedTableRef,
 } from "./system-filters.js";
 import {
   formatHandlerError,
@@ -374,7 +375,20 @@ export function createCreateTriggerTool(
           triggerSchema !== undefined &&
           triggerSchema.toLowerCase() !== explicitSchema.toLowerCase()
         ) {
-          if (isKnownSchema(triggerSchema)) {
+          let literalExistsInSchema = false;
+          if (input.ifNotExists) {
+            const checkSql =
+              explicitSchema.toLowerCase() === "temp"
+                ? `SELECT 1 FROM sqlite_temp_master WHERE type='trigger' AND name=? COLLATE NOCASE`
+                : `SELECT 1 FROM ${quoteSingleIdentifier(explicitSchema)}.sqlite_master WHERE type='trigger' AND name=? COLLATE NOCASE`;
+            try {
+              const literalRes = await adapter.executeReadQuery(checkSql, [rawUnquotedTrigger]);
+              literalExistsInSchema = (literalRes.rows?.length ?? 0) > 0;
+            } catch {
+              // Ignore fallback query error
+            }
+          }
+          if (!literalExistsInSchema && isKnownSchema(triggerSchema)) {
             return {
               ...formatHandlerError(
                 new ValidationError(
@@ -476,40 +490,21 @@ export function createCreateTriggerTool(
       }
 
       const parsedTable = parseTableReference(input.table);
-      if (
+      const explicitTargetSchema =
         !input.temporary &&
         triggerSchema !== undefined &&
-        triggerSchema.toLowerCase() !== "temp" &&
-        parsedTable.schema !== undefined &&
-        parsedTable.schema !== "" &&
-        parsedTable.schema.toLowerCase() !== triggerSchema.toLowerCase() &&
-        isKnownSchema(parsedTable.schema)
-      ) {
-        return {
-          ...formatHandlerError(
-            new ValidationError(
-              `Schema mismatch: trigger schema '${triggerSchema}' does not match table schema '${parsedTable.schema}'`,
-            ),
-          ),
-          sql: "",
-        };
-      }
+        triggerSchema.toLowerCase() !== "temp"
+          ? triggerSchema
+          : undefined;
 
-      const tableRefToValidate =
-        !input.temporary &&
-        triggerSchema !== undefined &&
-        triggerSchema.toLowerCase() !== "temp" &&
-        (parsedTable.schema === undefined || parsedTable.schema === "")
-          ? `${quoteSingleIdentifier(triggerSchema)}.${quoteSingleIdentifier(unquoteIdentifier(input.table))}`
-          : input.table;
-
-      // Verify table exists
-      let resolvedTable: { schema: string; table: string };
+      // Verify table exists (resolving literal dotted tables in explicitTargetSchema before reporting schema mismatch)
+      let resolvedTable: { schema: string; table: string; tableRefToValidate: string };
       try {
-        resolvedTable = await validateTableExists(adapter, tableRefToValidate);
+        resolvedTable = await resolveScopedTableRef(adapter, input.table, explicitTargetSchema);
       } catch (error: unknown) {
         return { ...formatHandlerError(error), sql: "" };
       }
+      const tableRefToValidate = resolvedTable.tableRefToValidate;
 
       if (
         !input.temporary &&
@@ -555,14 +550,15 @@ export function createCreateTriggerTool(
 
       let pragmaQuery = "SELECT schema, type FROM pragma_table_list(?) WHERE type IN ('table', 'view', 'virtual', 'shadow')";
       const pragmaParams: string[] = [actualTableName];
-      if (schemaPrefix) {
+      const targetSchemaForType = resolvedTable.schema || schemaPrefix;
+      if (targetSchemaForType) {
         pragmaQuery += " AND LOWER(schema) = LOWER(?)";
-        pragmaParams.push(schemaPrefix);
+        pragmaParams.push(targetSchemaForType);
       }
 
       const typeCheck = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
       let targetType: string;
-      if (schemaPrefix) {
+      if (targetSchemaForType) {
         targetType = typeCheck.rows?.[0] ? rowString(typeCheck.rows[0], "type") : "";
       } else {
         const rows = typeCheck.rows ?? [];
@@ -820,10 +816,19 @@ export function createCreateTriggerTool(
         parts.push("TRIGGER");
         if (input.ifNotExists) parts.push("IF NOT EXISTS");
 
+        const effectiveTriggerSchema =
+          !input.temporary &&
+          triggerSchema === undefined &&
+          resolvedTable.schema !== "" &&
+          resolvedTable.schema.toLowerCase() !== "main" &&
+          resolvedTable.schema.toLowerCase() !== "temp"
+            ? resolvedTable.schema
+            : triggerSchema;
+
         const quotedName =
-          triggerSchema === undefined
+          effectiveTriggerSchema === undefined
             ? quoteSingleIdentifier(actualTriggerName)
-            : `${quoteSingleIdentifier(triggerSchema)}.${quoteSingleIdentifier(actualTriggerName)}`;
+            : `${quoteSingleIdentifier(effectiveTriggerSchema)}.${quoteSingleIdentifier(actualTriggerName)}`;
         parts.push(quotedName);
         parts.push(input.timing);
 
@@ -903,9 +908,13 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       const rawUnquotedTrigger = unquoteIdentifier(input.name);
+      const entirelyQuoted = isEntirelyQuotedIdentifier(input.name.trim());
       const parsed = parseTableReference(input.name);
-      let actualTriggerName = parsed.schema === "" ? rawUnquotedTrigger : parsed.table;
-      let schemaPrefix = parsed.schema !== undefined && parsed.schema !== "" ? parsed.schema : null;
+      let actualTriggerName = entirelyQuoted || parsed.schema === "" ? rawUnquotedTrigger : parsed.table;
+      let schemaPrefix =
+        !entirelyQuoted && parsed.schema !== undefined && parsed.schema !== ""
+          ? parsed.schema
+          : null;
 
       if (isSpatialiteSystemTrigger(actualTriggerName) || isSpatialiteSystemTrigger(rawUnquotedTrigger)) {
         return formatHandlerError(
@@ -940,12 +949,16 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
         if (schemaPrefix !== null && schemaPrefix.toLowerCase() !== rawSchema.toLowerCase()) {
-          if (isKnownSchema(schemaPrefix)) {
+          const literalInSchema = await adapter.executeReadQuery(buildSchemaQuery(rawSchema), [rawUnquotedTrigger]);
+          if ((literalInSchema.rows?.length ?? 0) > 0) {
+            actualTriggerName = rawUnquotedTrigger;
+          } else if (isKnownSchema(schemaPrefix)) {
             return formatHandlerError(
               new ValidationError(`Schema mismatch: trigger schema '${schemaPrefix}' does not match schema '${rawSchema}'`),
             );
+          } else {
+            actualTriggerName = rawUnquotedTrigger;
           }
-          actualTriggerName = rawUnquotedTrigger;
         }
         schemaPrefix = rawSchema;
       } else if (schemaPrefix !== null && !isKnownSchema(schemaPrefix)) {
@@ -956,7 +969,26 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
         if ((literalRes.rows?.length ?? 0) > 0) {
           actualTriggerName = rawUnquotedTrigger;
           schemaPrefix = null;
+        } else {
+          return formatHandlerError(
+            new ResourceNotFoundError(`Schema '${schemaPrefix}' does not exist or is not attached`, "SCHEMA_NOT_FOUND", {
+              resourceType: "schema",
+              resourceName: schemaPrefix,
+            }),
+          );
         }
+      }
+
+      if (
+        actualTriggerName.toLowerCase().startsWith("sqlite_") ||
+        rawUnquotedTrigger.toLowerCase().startsWith("sqlite_")
+      ) {
+        return formatHandlerError(
+          new ValidationError(
+            "Names starting with 'sqlite_' are reserved for internal SQLite use and cannot be dropped.",
+            "RESERVED_NAME",
+          ),
+        );
       }
 
       const checkQuery = schemaPrefix ? buildSchemaQuery(schemaPrefix) : buildAllSchemasQuery();
@@ -987,6 +1019,23 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
           if (input.schema === undefined) schemaPrefix = null;
         }
       }
+      if ((triggerCheck.rows?.length ?? 0) === 0 && entirelyQuoted) {
+        const parsedUnquoted = parseTableReference(rawUnquotedTrigger);
+        if (
+          parsedUnquoted.schema !== undefined &&
+          parsedUnquoted.schema !== "" &&
+          parsedUnquoted.table.trim() !== "" &&
+          isKnownSchema(parsedUnquoted.schema) &&
+          (input.schema === undefined || parsedUnquoted.schema.toLowerCase() === schemaPrefix?.toLowerCase())
+        ) {
+          const schemaRes = await adapter.executeReadQuery(buildSchemaQuery(parsedUnquoted.schema), [parsedUnquoted.table]);
+          if ((schemaRes.rows?.length ?? 0) > 0) {
+            triggerCheck = schemaRes;
+            actualTriggerName = parsedUnquoted.table;
+            schemaPrefix = parsedUnquoted.schema;
+          }
+        }
+      }
 
       const rows = triggerCheck.rows ?? [];
       const triggerExists = rows.length > 0;
@@ -995,7 +1044,10 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
 
       if (triggerExists && selectedRow) {
         const targetTblName = rowString(selectedRow, "tbl_name");
-        if (isSpatialiteSystemTable(targetTblName)) {
+        if (
+          isSpatialiteSystemTable(targetTblName) ||
+          targetTblName.toLowerCase().startsWith("sqlite_")
+        ) {
           return formatHandlerError(
             new ValidationError(`Cannot drop system trigger '${input.name}'`, "SYSTEM_TRIGGER_PROTECTED"),
           );

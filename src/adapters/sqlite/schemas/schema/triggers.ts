@@ -92,6 +92,102 @@ export const ListTriggersOutputSchema = z
 // CREATE / DROP TRIGGER Schemas
 // =============================================================================
 
+const splitTopLevelCommaColumns = (str: string): string[] => {
+  const parts: string[] = [];
+  let current = "";
+  let depth = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let inBacktick = false;
+  let inBracket = false;
+
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (inSingle) {
+      current += ch;
+      if (ch === "'" && str[i + 1] === "'") {
+        current += "'";
+        i++;
+      } else if (ch === "'") {
+        inSingle = false;
+      }
+    } else if (inDouble) {
+      current += ch;
+      if (ch === '"' && str[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else if (ch === '"') {
+        inDouble = false;
+      }
+    } else if (inBacktick) {
+      current += ch;
+      if (ch === "`" && str[i + 1] === "`") {
+        current += "`";
+        i++;
+      } else if (ch === "`") {
+        inBacktick = false;
+      }
+    } else if (inBracket) {
+      current += ch;
+      if (ch === "]") {
+        inBracket = false;
+      }
+    } else if (ch === "'") {
+      inSingle = true;
+      current += ch;
+    } else if (ch === '"') {
+      inDouble = true;
+      current += ch;
+    } else if (ch === "`") {
+      inBacktick = true;
+      current += ch;
+    } else if (ch === "[") {
+      inBracket = true;
+      current += ch;
+    } else if (ch === "(") {
+      depth++;
+      current += ch;
+    } else if (ch === ")") {
+      if (depth > 0) depth--;
+      current += ch;
+    } else if (ch === "," && depth === 0) {
+      parts.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  parts.push(current.trim());
+  return parts;
+};
+
+const coerceTriggerColumns = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed === "") {
+      return [];
+    }
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return parsed;
+        }
+      } catch {
+        // Fall through for SQLite bracket-quoted identifiers like [col]
+      }
+    }
+    if (trimmed.includes(",")) {
+      const split = splitTopLevelCommaColumns(trimmed);
+      if (split.length > 1) {
+        return split;
+      }
+    }
+    return [val];
+  }
+  return val;
+};
+
 export const CreateTriggerSchema = z.preprocess(
   (val) =>
     resolveAliases(val, {
@@ -145,28 +241,12 @@ export const CreateTriggerSchema = z.preprocess(
         "SQL statements to execute (e.g. \"INSERT INTO log(msg) VALUES ('row changed')\")",
       ),
     columns: z
-      .preprocess(
-        (val) =>
-          typeof val === "string"
-            ? val.trim() === ""
-              ? []
-              : [val]
-            : val,
-        z.array(z.string()).optional(),
-      )
+      .preprocess(coerceTriggerColumns, z.array(z.string()).optional())
       .describe(
         "Specific columns for UPDATE triggers (e.g. ['name', 'email'] → UPDATE OF name, email)",
       ),
     updateColumns: z
-      .preprocess(
-        (val) =>
-          typeof val === "string"
-            ? val.trim() === ""
-              ? []
-              : [val]
-            : val,
-        z.array(z.string()).optional(),
-      )
+      .preprocess(coerceTriggerColumns, z.array(z.string()).optional())
       .describe("Alias for columns"),
     whenClause: z
       .string()

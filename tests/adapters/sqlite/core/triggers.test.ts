@@ -563,6 +563,83 @@ describe("Core Tools - Triggers", () => {
       expect(mismatchSchema.success).toBe(false);
       expect(mismatchSchema.code).toBe("VALIDATION_ERROR");
     });
+
+    it("should coerce comma-separated and JSON-array columns, resolve shadowed schema types, and qualify attached DB triggers", async () => {
+      const csvCols = (await tools.get("sqlite_create_trigger")?.({
+        name: "trig_csv_cols",
+        table: "test_create",
+        event: "UPDATE",
+        timing: "AFTER",
+        columns: "id, ts",
+        body: "SELECT 1;",
+      })) as { success: boolean; sql: string };
+      expect(csvCols.success).toBe(true);
+      expect(csvCols.sql).toContain('UPDATE OF "id", "ts"');
+
+      const jsonCols = (await tools.get("sqlite_create_trigger")?.({
+        name: "trig_json_cols",
+        table: "test_create",
+        event: "UPDATE",
+        timing: "AFTER",
+        updateColumns: '["main.test_create.id", "ts"]',
+        body: "SELECT 1;",
+      })) as { success: boolean; sql: string };
+      expect(jsonCols.success).toBe(true);
+      expect(jsonCols.sql).toContain('UPDATE OF "id", "ts"');
+
+      // Shadowing: temp has a VIEW named shadow_vt while main has a TABLE named shadow_vt
+      await adapter.executeWriteQuery("CREATE TABLE main.shadow_vt (id INTEGER, val TEXT)");
+      await adapter.executeWriteQuery("CREATE TEMP VIEW shadow_vt AS SELECT id, val FROM main.shadow_vt");
+
+      const shadowedMainTableTrig = (await tools.get("sqlite_create_trigger")?.({
+        name: "trig_on_shadowed_main_tbl",
+        schema: "main",
+        table: "shadow_vt",
+        timing: "BEFORE",
+        event: "INSERT",
+        body: "SELECT 1;",
+      })) as { success: boolean; sql: string };
+      expect(shadowedMainTableTrig.success).toBe(true);
+
+      // Literal table "temp.lit_main_tbl" in main with schema: "main"
+      await adapter.executeWriteQuery('CREATE TABLE "temp.lit_main_tbl" (id INTEGER, val TEXT)');
+      const litTblTrig = (await tools.get("sqlite_create_trigger")?.({
+        name: '"temp.lit_main_tr"',
+        table: "temp.lit_main_tbl",
+        schema: "main",
+        timing: "AFTER",
+        event: "UPDATE",
+        columns: ["val"],
+        body: "SELECT 1;",
+      })) as { success: boolean; sql: string };
+      expect(litTblTrig.success).toBe(true);
+
+      const litTblTrigIdempotent = (await tools.get("sqlite_create_trigger")?.({
+        name: "temp.lit_main_tr",
+        table: "temp.lit_main_tbl",
+        schema: "main",
+        ifNotExists: true,
+        timing: "AFTER",
+        event: "UPDATE",
+        columns: ["val"],
+        body: "SELECT 1;",
+      })) as { success: boolean; message: string };
+      expect(litTblTrigIdempotent.success).toBe(true);
+      expect(litTblTrigIdempotent.message).toContain("already exists");
+
+      // Attached database table with table: "aux.aux_tbl" and no schema param
+      await adapter.rawQuery("ATTACH DATABASE ':memory:' AS aux");
+      await adapter.executeWriteQuery("CREATE TABLE aux.aux_tbl (id INTEGER, val TEXT)");
+      const auxTablePrefixTrig = (await tools.get("sqlite_create_trigger")?.({
+        name: "trig_in_aux",
+        table: "aux.aux_tbl",
+        timing: "AFTER",
+        event: "INSERT",
+        body: "SELECT 1;",
+      })) as { success: boolean; sql: string };
+      expect(auxTablePrefixTrig.success).toBe(true);
+      expect(auxTablePrefixTrig.sql).toContain('"aux"."trig_in_aux"');
+    });
   });
 
   describe("sqlite_drop_trigger", () => {
@@ -647,6 +724,27 @@ describe("Core Tools - Triggers", () => {
       })) as { success: boolean; code: string };
       expect(mismatchDropSchema.success).toBe(false);
       expect(mismatchDropSchema.code).toBe("VALIDATION_ERROR");
+
+      await adapter.executeWriteQuery(
+        'CREATE TRIGGER "temp.lit_in_main" AFTER DELETE ON test_drop BEGIN SELECT 1; END;',
+      );
+      const dropLitTempInMain = (await tools.get("sqlite_drop_trigger")?.({
+        name: "temp.lit_in_main",
+        schema: "main",
+      })) as { success: boolean };
+      expect(dropLitTempInMain.success).toBe(true);
+
+      const dropOuterQuotedSchemaTrig = (await tools.get("sqlite_drop_trigger")?.({
+        name: '"main.to_drop"',
+      })) as { success: boolean };
+      expect(dropOuterQuotedSchemaTrig.success).toBe(true);
+
+      const reservedDrop = (await tools.get("sqlite_drop_trigger")?.({
+        name: "sqlite_reserved_tr",
+        ifExists: true,
+      })) as { success: boolean; code: string };
+      expect(reservedDrop.success).toBe(false);
+      expect(reservedDrop.code).toBe("RESERVED_NAME");
 
       const wsSchema = (await tools.get("sqlite_drop_trigger")?.({
         name: '"   ".some_trig',
