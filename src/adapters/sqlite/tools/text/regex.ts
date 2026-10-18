@@ -268,10 +268,12 @@ async function runChunkedRegexOperation(
                   k.toLowerCase() === colName.toLowerCase(),
               ) ?? colName;
             if (
-              typeof cleanRow["__mcp_regex_col__"] === "string" &&
-              (cleanRow[colKey] instanceof Uint8Array ||
-                (typeof Buffer !== "undefined" &&
-                  Buffer.isBuffer(cleanRow[colKey])))
+              (typeof cleanRow["__mcp_regex_col__"] === "string" &&
+                (cleanRow[colKey] instanceof Uint8Array ||
+                  (typeof Buffer !== "undefined" &&
+                    Buffer.isBuffer(cleanRow[colKey])))) ||
+              (cleanRow[colKey] === undefined &&
+                colKey.toLowerCase() !== "rowid")
             ) {
               cleanRow[colKey] = cleanRow["__mcp_regex_col__"];
             }

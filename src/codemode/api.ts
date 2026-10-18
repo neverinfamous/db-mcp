@@ -2445,10 +2445,23 @@ function normalizeParams(
       scopedKey === "text.regexExtract" ||
       (groupName === "text" && methodName === "extract") ||
       scopedKey === "text.extract";
-    const isWhereString = (v: unknown): boolean =>
-      typeof v === "string" &&
-      !/[;]|--|\/\*/.test(v) &&
-      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    const isWhereString = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const trimmed = v.trim();
+      if (
+        (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+        (trimmed.startsWith("[") && trimmed.endsWith("]"))
+      ) {
+        return true;
+      }
+      return (
+        !/[;]|--|\/\*/.test(v) &&
+        (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v))
+      );
+    };
+    const isBoolArg = (v: unknown): boolean =>
+      typeof v === "boolean" ||
+      (typeof v === "string" && /^(?:true|false)$/i.test(v.trim()));
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
       (typeof v === "string" &&
@@ -2463,7 +2476,7 @@ function normalizeParams(
         : ["flags", "invertMatch", "conditions", "limit", "offset", "includeRowData"];
       for (let i = 3; i < args.length; i++) {
         const arg = args[i];
-        if (typeof arg === "boolean") {
+        if (isBoolArg(arg)) {
           if (!isExtract && !dynamicMapping.includes("invertMatch")) {
             dynamicMapping.push("invertMatch");
           } else if (!dynamicMapping.includes("includeRowData")) {
@@ -2473,7 +2486,12 @@ function normalizeParams(
             if (fallback !== undefined) dynamicMapping.push(fallback);
           }
         } else if (isNumericArg(arg)) {
-          if (isExtract && !dynamicMapping.includes("groupIndex")) {
+          if (
+            isExtract &&
+            !dynamicMapping.includes("groupIndex") &&
+            !dynamicMapping.includes("conditions") &&
+            !dynamicMapping.includes("limit")
+          ) {
             dynamicMapping.push("groupIndex");
           } else if (!dynamicMapping.includes("limit")) {
             dynamicMapping.push("limit");
@@ -8442,7 +8460,118 @@ function normalizeParams(
                                         ? ["type", "format", "mode", "rule"]
                                         : []),
                                     ])
-                                  : methodName === "storageInfo" ||
+                                  : methodName === "regexExtract" ||
+                                      scopedKey === "text.regexExtract" ||
+                                      (groupName === "text" &&
+                                        methodName === "extract") ||
+                                      scopedKey === "text.extract" ||
+                                      methodName === "regexMatch" ||
+                                      scopedKey === "text.regexMatch" ||
+                                      methodName === "match" ||
+                                      scopedKey === "text.match" ||
+                                      methodName === "regex" ||
+                                      scopedKey === "text.regex"
+                                    ? new Set([
+                                        "conditions",
+                                        "condition",
+                                        "filter",
+                                        "where",
+                                        "whereClause",
+                                        "limit",
+                                        "maxResults",
+                                        "maxRows",
+                                        "topK",
+                                        "offset",
+                                        "skip",
+                                        "includeRowData",
+                                        "includeRow",
+                                        "returnRowData",
+                                        "fullRow",
+                                        "flags",
+                                        "regexFlags",
+                                        "groupIndex",
+                                        "captureGroup",
+                                        "invertMatch",
+                                        "invert",
+                                        "negate",
+                                        ...(result["groupIndex"] === undefined
+                                          ? (["group", "index"].filter((k) => {
+                                              const v: unknown = Reflect.get(
+                                                arg,
+                                                k,
+                                              );
+                                              return (
+                                                typeof v === "number" ||
+                                                (typeof v === "string" &&
+                                                  /^\s*-?\d+\s*$/.test(v))
+                                              );
+                                            }))
+                                          : []),
+                                        ...(result["invertMatch"] === undefined
+                                          ? (["not"].filter((k) => {
+                                              const v: unknown = Reflect.get(
+                                                arg,
+                                                k,
+                                              );
+                                              return (
+                                                typeof v === "boolean" ||
+                                                (typeof v === "string" &&
+                                                  /^(?:true|false)$/i.test(
+                                                    v.trim(),
+                                                  ))
+                                              );
+                                            }))
+                                          : []),
+                                      ])
+                                    : methodName === "split" ||
+                                        scopedKey === "text.split" ||
+                                        methodName === "textSplit" ||
+                                        scopedKey === "text.textSplit"
+                                      ? new Set([
+                                          "conditions",
+                                          "condition",
+                                          "filter",
+                                          "where",
+                                          "whereClause",
+                                          "limit",
+                                          "maxResults",
+                                          "maxRows",
+                                          "topK",
+                                          "offset",
+                                          "skip",
+                                          "delimiter",
+                                          "delim",
+                                          "sep",
+                                          "separator",
+                                          "maxSplits",
+                                          "maxParts",
+                                          "trim",
+                                          "trimParts",
+                                        ])
+                                      : methodName === "concat" ||
+                                          scopedKey === "text.concat" ||
+                                          methodName === "textConcat" ||
+                                          scopedKey === "text.textConcat"
+                                        ? new Set([
+                                            "conditions",
+                                            "condition",
+                                            "filter",
+                                            "where",
+                                            "whereClause",
+                                            "limit",
+                                            "maxResults",
+                                            "maxRows",
+                                            "topK",
+                                            "offset",
+                                            "skip",
+                                            "separator",
+                                            "sep",
+                                            "delim",
+                                            "delimiter",
+                                            "includeSource",
+                                            "includeColumns",
+                                          ])
+                                        : methodName === "storageInfo" ||
                         scopedKey === "json.storageInfo" ||
                         (groupName === "json" && methodName === "storage") ||
                         scopedKey === "json.storage" ||

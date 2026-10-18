@@ -32,11 +32,14 @@ export { validateTableExists };
 
 const ROWID_ALIASES = ["rowid", "_rowid_", "oid"] as const;
 const REGEX_PARAM_ALIASES: Record<string, string> = {
-  tableName: "table", name: "table", columnName: "column", col: "column", field: "column",
+  tableName: "table", name: "table", tbl: "table",
+  columnName: "column", col: "column", field: "column",
   regex: "pattern", regexp: "pattern", expr: "pattern", expression: "pattern",
+  regexFlags: "flags",
   group: "groupIndex", captureGroup: "groupIndex", index: "groupIndex",
   invert: "invertMatch", negate: "invertMatch", not: "invertMatch",
   includeRow: "includeRowData", returnRowData: "includeRowData", fullRow: "includeRowData",
+  maxResults: "limit", maxRows: "limit", topK: "limit", skip: "offset",
   condition: "conditions", filter: "conditions", where: "whereClause",
 };
 const SPLIT_PARAM_ALIASES: Record<string, string> = {

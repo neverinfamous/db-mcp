@@ -6,6 +6,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import {
   createTestAdapter,
   type TestAdapter,
@@ -400,6 +401,130 @@ describe("Text Regex Tools", () => {
       expect(extractRes.success).toBe(true);
       expect(extractRes.rowCount).toBe(1);
       expect(extractRes.matches[0]?.["extracted"]).toBe("article");
+    });
+
+    it("should support tbl, regexFlags, maxResults, maxRows, topK, skip aliases, preserve oid/_rowid_ when includeRowData is true, and handle Code Mode positional conditions", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE cond_tbl (id INTEGER PRIMARY KEY, email TEXT, type TEXT, value TEXT, mode TEXT, \"group\" TEXT, rowid TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO cond_tbl (id, email, type, value, mode, "group", rowid) VALUES
+          (1, 'VIP@EXAMPLE.COM', 'vip', 'alpha', 'fast', 'admins', 'shadow_1'),
+          (2, 'std@example.com', 'standard', 'beta', 'slow', 'users', 'shadow_2')`,
+      );
+
+      // 1. Parameter aliases: tbl, regexFlags, maxResults, maxRows, topK, skip
+      const aliasMatch = (await tools.get("sqlite_regex_match")?.({
+        tbl: "cond_tbl",
+        col: "email",
+        regex: "^vip@",
+        regexFlags: "i",
+        maxResults: 1,
+        skip: 0,
+      })) as {
+        success: boolean;
+        rowCount: number;
+      };
+      expect(aliasMatch.success).toBe(true);
+      expect(aliasMatch.rowCount).toBe(1);
+
+      const aliasExtract = (await tools.get("sqlite_regex_extract")?.({
+        tbl: "cond_tbl",
+        field: "email",
+        regexp: "@(.*)",
+        regexFlags: "i",
+        group: 1,
+        maxRows: 1,
+        skip: 1,
+      })) as {
+        success: boolean;
+        rowCount: number;
+        matches: Record<string, unknown>[];
+      };
+      expect(aliasExtract.success).toBe(true);
+      expect(aliasExtract.rowCount).toBe(1);
+      expect(aliasExtract.matches[0]?.["extracted"]).toBe("example.com");
+
+      // 2. Implicit oid target column when includeRowData: true on table with shadowed rowid
+      const oidMatch = (await tools.get("sqlite_regex_match")?.({
+        table: "cond_tbl",
+        column: "oid",
+        pattern: "^1$",
+        includeRowData: true,
+      })) as {
+        success: boolean;
+        rowCount: number;
+        matches: Record<string, unknown>[];
+      };
+      expect(oidMatch.success).toBe(true);
+      expect(oidMatch.rowCount).toBe(1);
+      expect(oidMatch.matches[0]?.["oid"]).toBe(1);
+      expect(oidMatch.matches[0]?.["rowid"]).toBe("shadow_1");
+
+      // 3. Code Mode positional condition maps (type, value, mode, group), JSON string conditions, post-condition limit/offset, and string booleans
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      });
+      const textApi = api.createSandboxBindings()["text"] as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      const cmMatchType = (await textApi["regexMatch"]?.(
+        "cond_tbl",
+        "email",
+        "@example\\.com$",
+        "i",
+        false,
+        { type: "vip" },
+      )) as { success: boolean; rowCount: number };
+      expect(cmMatchType.success).toBe(true);
+      expect(cmMatchType.rowCount).toBe(1);
+
+      const cmExtractVal = (await textApi["regexExtract"]?.(
+        "cond_tbl",
+        "email",
+        "@(.*)",
+        1,
+        "i",
+        { value: "alpha", mode: "fast", group: "admins" },
+      )) as { success: boolean; rowCount: number };
+      expect(cmExtractVal.success).toBe(true);
+      expect(cmExtractVal.rowCount).toBe(1);
+
+      const cmJsonCond = (await textApi["regexMatch"]?.(
+        "cond_tbl",
+        "email",
+        "@",
+        '{"id": 1}',
+      )) as { success: boolean; rowCount: number };
+      expect(cmJsonCond.success).toBe(true);
+      expect(cmJsonCond.rowCount).toBe(1);
+
+      const cmPostCondLimitOffset = (await textApi["regexExtract"]?.(
+        "cond_tbl",
+        "email",
+        "@(.*)",
+        { type: "vip" },
+        5,
+        0,
+      )) as { success: boolean; rowCount: number };
+      expect(cmPostCondLimitOffset.success).toBe(true);
+      expect(cmPostCondLimitOffset.rowCount).toBe(1);
+
+      const cmStrBool = (await textApi["regexMatch"]?.(
+        "cond_tbl",
+        "email",
+        "^VIP@",
+        "true",
+      )) as {
+        success: boolean;
+        rowCount: number;
+        matches: Record<string, unknown>[];
+      };
+      expect(cmStrBool.success).toBe(true);
+      expect(cmStrBool.rowCount).toBe(1);
+      expect(cmStrBool.matches[0]?.["id"]).toBe(2);
     });
   });
 });
