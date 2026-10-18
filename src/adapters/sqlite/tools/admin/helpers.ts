@@ -472,6 +472,17 @@ export async function resolveAdminTarget(
     const matchedDb = dbNames.find(
       (n) => n.toLowerCase() === requestedSchema.toLowerCase(),
     );
+    if (matchedDb === undefined) {
+      const targetAsDb = dbNames.find(
+        (n) =>
+          n.toLowerCase() === rawUnquotedTarget.trim().toLowerCase() &&
+          n.toLowerCase() !== "main" &&
+          n.toLowerCase() !== "temp",
+      );
+      if (targetAsDb !== undefined) {
+        return resolveAdminTarget(adapter, schemaInput, targetAsDb);
+      }
+    }
     targetSchema = matchedDb ?? requestedSchema;
     if (parsed.schema?.toLowerCase() === requestedSchema.toLowerCase()) {
       const literalExists =

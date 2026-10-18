@@ -43,7 +43,7 @@ export function createOptimizeTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         const input = OptimizeSchema.parse(params);
-        const targetTable = input.table ?? input.tableName;
+        let targetTable = input.table ?? input.tableName;
         const progress = buildProgressContext(context);
 
         const totalSteps =
@@ -62,8 +62,12 @@ export function createOptimizeTool(adapter: SqliteAdapter): ToolDefinition {
         let resolvedSchemaOnly: string | undefined;
 
         if (targetTable) {
-          const { targetSchema, actualTarget, displayTarget: resolvedDisplay, dbNames } =
-            await resolveAdminTarget(adapter, targetTable, input.schema);
+          const {
+            targetSchema,
+            actualTarget,
+            displayTarget: resolvedDisplay,
+            dbNames,
+          } = await resolveAdminTarget(adapter, targetTable, input.schema);
           displayTarget = resolvedDisplay;
           if (targetSchema) {
             targetSql = ` ${quoteSingleIdentifier(targetSchema)}.${quoteSingleIdentifier(actualTarget)}`;
@@ -71,56 +75,69 @@ export function createOptimizeTool(adapter: SqliteAdapter): ToolDefinition {
             targetSql = ` ${quoteSingleIdentifier(actualTarget)}`;
           }
 
-          if (!input.reindex && !input.analyze) {
-            if (targetSchema !== undefined) {
-              const matchedDb = dbNames.find(
-                (n) => n.toLowerCase() === targetSchema.toLowerCase(),
+          if (targetSchema !== undefined) {
+            const matchedDb = dbNames.find(
+              (n) => n.toLowerCase() === targetSchema.toLowerCase(),
+            );
+            if (matchedDb === undefined) {
+              throw new ResourceNotFoundError(
+                `Unknown database "${targetSchema}"`,
+                "DATABASE_NOT_FOUND",
+                {
+                  resourceType: "database",
+                  resourceName: targetSchema,
+                  suggestion:
+                    "Database alias not found. Check if the database was attached or if the alias is correct.",
+                },
               );
-              if (matchedDb === undefined) {
-                throw new ResourceNotFoundError(
-                  `Unknown database "${targetSchema}"`,
-                  "DATABASE_NOT_FOUND",
-                  {
-                    resourceType: "database",
-                    resourceName: targetSchema,
-                    suggestion:
-                      "Database alias not found. Check if the database was attached or if the alias is correct.",
-                  },
-                );
-              }
-              const exists = await checkAdminObjectExistsInDb(
-                adapter,
-                matchedDb,
-                actualTarget,
+            }
+            const exists = await checkAdminObjectExistsInDb(
+              adapter,
+              matchedDb,
+              actualTarget,
+            );
+            if (!exists) {
+              throw new ResourceNotFoundError(
+                `Table '${displayTarget}' not found`,
+                "TABLE_NOT_FOUND",
+                {
+                  resourceType: "table",
+                  resourceName: displayTarget,
+                  suggestion:
+                    "Table not found. Run sqlite_list_tables to see available tables.",
+                },
               );
-              if (!exists) {
-                throw new ResourceNotFoundError(
-                  `Table '${displayTarget}' not found`,
-                  "TABLE_NOT_FOUND",
-                  {
-                    resourceType: "table",
-                    resourceName: displayTarget,
-                    suggestion:
-                      "Table not found. Run sqlite_list_tables to see available tables.",
-                  },
-                );
+            }
+          } else {
+            const searchOrder = buildAdminSchemaSearchOrder(dbNames);
+            let exists = false;
+            for (const schemaName of searchOrder) {
+              if (
+                await checkAdminObjectExistsInDb(
+                  adapter,
+                  schemaName,
+                  actualTarget,
+                )
+              ) {
+                exists = true;
+                break;
               }
-            } else {
-              const searchOrder = buildAdminSchemaSearchOrder(dbNames);
-              let exists = false;
-              for (const schemaName of searchOrder) {
-                if (
-                  await checkAdminObjectExistsInDb(
-                    adapter,
-                    schemaName,
-                    actualTarget,
-                  )
-                ) {
-                  exists = true;
-                  break;
-                }
-              }
-              if (!exists) {
+            }
+            if (!exists) {
+              const matchedAttachedDb =
+                input.schema === undefined
+                  ? dbNames.find(
+                      (n) =>
+                        n.toLowerCase() === actualTarget.toLowerCase() &&
+                        n.toLowerCase() !== "main" &&
+                        n.toLowerCase() !== "temp",
+                    )
+                  : undefined;
+              if (matchedAttachedDb !== undefined) {
+                targetTable = undefined;
+                resolvedSchemaOnly = matchedAttachedDb;
+                displayTarget = actualTarget;
+              } else {
                 throw new ResourceNotFoundError(
                   `Table '${displayTarget}' not found`,
                   "TABLE_NOT_FOUND",

@@ -184,6 +184,30 @@ describe("Admin Tools", () => {
       })) as { success: boolean; code?: string };
       expect(leadDotSchemaRes.success).toBe(false);
       expect(leadDotSchemaRes.code).toBe("INVALID_IDENTIFIER");
+
+      await tools.get("sqlite_attach_database")?.({
+        path: ":memory:",
+        alias: "aux_ic",
+      });
+      await adapter.executeWriteQuery(
+        "CREATE TABLE aux_ic.aux_tbl (id INTEGER PRIMARY KEY, val TEXT)",
+      );
+
+      const auxSchemaAsTargetRes = (await tools.get("sqlite_integrity_check")?.({
+        tableName: "aux_ic",
+        maxErrors: 5,
+      })) as { success: boolean; integrity?: string };
+      expect(auxSchemaAsTargetRes.success).toBe(true);
+      expect(auxSchemaAsTargetRes.integrity).toBe("ok");
+
+      const auxSwappedPositionalRes = (await tools.get(
+        "sqlite_integrity_check",
+      )?.({
+        tableName: "aux_ic",
+        schema: "aux_tbl",
+      })) as { success: boolean; integrity?: string };
+      expect(auxSwappedPositionalRes.success).toBe(true);
+      expect(auxSwappedPositionalRes.integrity).toBe("ok");
     });
   });
 
@@ -303,6 +327,21 @@ describe("Admin Tools", () => {
       expect(badDbNoOp.code).toBe("DATABASE_NOT_FOUND");
       expect(badDbNoOp.details?.resourceName).toBe("no_such_db");
 
+      const missingTblReindex = (await tools.get("sqlite_optimize")?.({
+        table: "nonexistent_table_xyz",
+        reindex: true,
+        analyze: true,
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceName?: string };
+      };
+      expect(missingTblReindex.success).toBe(false);
+      expect(missingTblReindex.code).toBe("TABLE_NOT_FOUND");
+      expect(missingTblReindex.details?.resourceName).toBe(
+        "nonexistent_table_xyz",
+      );
+
       const schemaReindexRes = (await tools.get("sqlite_optimize")?.({
         schema: "temp",
         reindex: true,
@@ -312,6 +351,37 @@ describe("Admin Tools", () => {
       expect(schemaReindexRes.operations).toEqual([
         "reindexed temp",
         "analyzed temp",
+      ]);
+
+      await tools.get("sqlite_attach_database")?.({
+        path: ":memory:",
+        alias: "aux_opt",
+      });
+      await adapter.executeWriteQuery(
+        "CREATE TABLE aux_opt.aux_tbl (id INTEGER PRIMARY KEY, val TEXT)",
+      );
+
+      const auxSchemaAsTargetRes = (await tools.get("sqlite_optimize")?.({
+        table: "aux_opt",
+        reindex: true,
+        analyze: true,
+      })) as { success: boolean; operations: string[] };
+      expect(auxSchemaAsTargetRes.success).toBe(true);
+      expect(auxSchemaAsTargetRes.operations).toEqual([
+        "reindexed aux_opt",
+        "analyzed aux_opt",
+      ]);
+
+      const auxSwappedPositionalRes = (await tools.get("sqlite_optimize")?.({
+        table: "aux_opt",
+        schema: "aux_tbl",
+        reindex: true,
+        analyze: true,
+      })) as { success: boolean; operations: string[] };
+      expect(auxSwappedPositionalRes.success).toBe(true);
+      expect(auxSwappedPositionalRes.operations).toEqual([
+        "reindexed aux_opt.aux_tbl",
+        "analyzed aux_opt.aux_tbl",
       ]);
 
       const dotBoundedSchemaRes = (await tools.get("sqlite_optimize")?.({

@@ -12,6 +12,8 @@ import {
   quoteSingleIdentifier,
 } from "../../../../utils/identifiers.js";
 import {
+  buildAdminSchemaSearchOrder,
+  checkAdminObjectExistsInDb,
   enrichAdminResourceError,
   resolveAdminTarget,
   validateAdminSchemaIdentifier,
@@ -34,20 +36,49 @@ export function createIntegrityCheckTool(
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = IntegrityCheckSchema.parse(params);
-        const targetTable = input.tableName ?? input.table;
+        let targetTable = input.tableName ?? input.table;
 
         let sql = `PRAGMA integrity_check(${input.maxErrors})`;
         if (targetTable) {
-          const { targetSchema, actualTarget } = await resolveAdminTarget(
-            adapter,
-            targetTable,
-            input.schema,
-          );
+          const { targetSchema, actualTarget, dbNames } =
+            await resolveAdminTarget(adapter, targetTable, input.schema);
           if (targetSchema) {
             const quotedSchema = quoteSingleIdentifier(targetSchema);
             sql = `PRAGMA ${quotedSchema}.integrity_check('${actualTarget.replace(/'/g, "''")}')`;
           } else {
-            sql = `PRAGMA integrity_check('${actualTarget.replace(/'/g, "''")}')`;
+            const matchedAttachedDb =
+              input.schema === undefined
+                ? dbNames.find(
+                    (n) =>
+                      n.toLowerCase() === actualTarget.toLowerCase() &&
+                      n.toLowerCase() !== "main" &&
+                      n.toLowerCase() !== "temp",
+                  )
+                : undefined;
+            let isAttachedSchemaOnly = false;
+            if (matchedAttachedDb !== undefined) {
+              const searchOrder = buildAdminSchemaSearchOrder(dbNames);
+              let objectExists = false;
+              for (const schemaName of searchOrder) {
+                if (
+                  await checkAdminObjectExistsInDb(
+                    adapter,
+                    schemaName,
+                    actualTarget,
+                  )
+                ) {
+                  objectExists = true;
+                  break;
+                }
+              }
+              isAttachedSchemaOnly = !objectExists;
+            }
+            if (isAttachedSchemaOnly && matchedAttachedDb !== undefined) {
+              targetTable = undefined;
+              sql = `PRAGMA ${quoteSingleIdentifier(matchedAttachedDb)}.integrity_check(${input.maxErrors})`;
+            } else {
+              sql = `PRAGMA integrity_check('${actualTarget.replace(/'/g, "''")}')`;
+            }
           }
         } else if (input.schema !== undefined) {
           const requestedSchema = validateAdminSchemaIdentifier(input.schema);

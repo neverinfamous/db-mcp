@@ -403,7 +403,12 @@ function normalizeParams(
           scopedKey === "admin.integrityCheck" ||
           scopedKey === "admin.check"
         ) {
-          if (typeof arg === "number") {
+          if (
+            typeof arg === "number" ||
+            (typeof arg === "string" &&
+              arg.trim() !== "" &&
+              /^-?\d+$/.test(arg.trim()))
+          ) {
             return { maxErrors: arg };
           }
           if (
@@ -420,7 +425,11 @@ function normalizeParams(
           }
         }
         if (methodName === "optimize" || scopedKey === "admin.optimize") {
-          if (typeof arg === "boolean") {
+          if (
+            typeof arg === "boolean" ||
+            (typeof arg === "string" &&
+              ["true", "false"].includes(arg.trim().toLowerCase()))
+          ) {
             return { reindex: arg };
           }
           if (
