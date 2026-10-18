@@ -43,16 +43,19 @@ const REGEX_PARAM_ALIASES: Record<string, string> = {
   condition: "conditions", filter: "conditions", where: "whereClause",
 };
 const SPLIT_PARAM_ALIASES: Record<string, string> = {
-  tableName: "table", name: "table", columnName: "column", col: "column", field: "column",
+  tableName: "table", name: "table", tbl: "table",
+  columnName: "column", col: "column", field: "column",
   delim: "delimiter", sep: "delimiter", separator: "delimiter",
   maxParts: "maxSplits",
+  maxResults: "limit", maxRows: "limit", topK: "limit", skip: "offset",
   condition: "conditions", filter: "conditions", where: "whereClause",
 };
 const CONCAT_PARAM_ALIASES: Record<string, string> = {
-  tableName: "table", name: "table",
+  tableName: "table", name: "table", tbl: "table",
   columnNames: "columns", cols: "columns", fields: "columns",
   column: "columns", columnName: "columns", col: "columns", field: "columns",
   sep: "separator", delim: "separator", delimiter: "separator",
+  maxResults: "limit", maxRows: "limit", topK: "limit", skip: "offset",
   condition: "conditions", filter: "conditions", where: "whereClause",
 };
 const REPLACE_PARAM_ALIASES: Record<string, string> = {
@@ -550,7 +553,7 @@ export async function buildRegexSelectSql(
       const pkCol = quoteSingleIdentifier(
         typeof c?.["name"] === "string" ? c["name"] : "",
       );
-      return `CASE WHEN typeof(${pkCol}) = 'blob' THEN quote(${pkCol}) ELSE ${pkCol} END`;
+      return `CASE WHEN typeof(${pkCol}) = 'blob' THEN quote(${pkCol}) WHEN typeof(${pkCol}) = 'integer' AND (${pkCol} > 9007199254740991 OR ${pkCol} < -9007199254740991) THEN CAST(${pkCol} AS TEXT) ELSE ${pkCol} END`;
     };
     return pkCols.length === 1
       ? formatPkCol(pkCols[0])
@@ -564,12 +567,13 @@ export async function buildRegexSelectSql(
     return `SELECT ${formatPkExpr()} as __mcp_rowid__, ${selectCols} FROM ${tableSql}`;
   }
   const rowidAlias = unshadowedAlias ?? "rowid";
+  const rowidExpr = `CASE WHEN typeof(${rowidAlias}) = 'integer' AND (${rowidAlias} > 9007199254740991 OR ${rowidAlias} < -9007199254740991) THEN CAST(${rowidAlias} AS TEXT) ELSE ${rowidAlias} END`;
 
   try {
     await adapter.executeReadQuery(
       `SELECT ${rowidAlias} FROM ${tableSql} LIMIT 1`,
     );
-    return `SELECT ${rowidAlias} as __mcp_rowid__, ${selectCols} FROM ${tableSql}`;
+    return `SELECT ${rowidExpr} as __mcp_rowid__, ${selectCols} FROM ${tableSql}`;
   } catch (err: unknown) {
     const isRowidError =
       (err instanceof Error &&
@@ -616,8 +620,20 @@ export async function buildRegexWhereClause(
     const nonExprCols = input.conditions
       .filter((c) => !c.isExpression)
       .map((c) => c.column);
+    const resolvedColMap = new Map<string, string>();
     if (nonExprCols.length > 0) {
-      await validateColumnsExist(adapter, rawTableInput, nonExprCols);
+      const resolvedCols = await validateColumnsExist(
+        adapter,
+        rawTableInput,
+        nonExprCols,
+      );
+      for (let i = 0; i < nonExprCols.length; i++) {
+        const rawCol = nonExprCols[i];
+        const resCol = resolvedCols[i];
+        if (rawCol !== undefined && resCol !== undefined) {
+          resolvedColMap.set(rawCol, resCol);
+        }
+      }
     }
 
     const preResolvedConditions = input.conditions.map((cond) => {
@@ -635,6 +651,7 @@ export async function buildRegexWhereClause(
     const normalizedConditions = normalizeConvenienceConditions(
       preResolvedConditions,
       resolvedTableName,
+      resolvedColMap,
     );
     const { sql: condSql, params: condParams } =
       buildWhereClause(normalizedConditions);

@@ -2587,13 +2587,15 @@ function normalizeParams(
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
         Number.isFinite(Number(v.trim())));
-    const isSimpleColIdentifier = (v: unknown): v is string =>
+    const isColIdentifier = (v: unknown): v is string =>
       typeof v === "string" &&
-      /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(v.trim());
+      /^(?:[a-zA-Z_][a-zA-Z0-9_.]*|"[^"]+"|'[^']+'|`[^`]+`|\[[^\]]+\])$/.test(
+        v.trim(),
+      );
     if (
       args.length >= 3 &&
-      isSimpleColIdentifier(args[1]) &&
-      isSimpleColIdentifier(args[2])
+      isColIdentifier(args[1]) &&
+      isColIdentifier(args[2])
     ) {
       args = [args[0], [args[1], args[2]], ...args.slice(3)];
     }

@@ -58,14 +58,19 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Validate and quote identifiers, then verify columns exist
         const tableCheck = await validateTableExists(adapter, input.table);
-        await validateColumnsExist(adapter, input.table, input.columns);
+        const resolvedCols = await validateColumnsExist(
+          adapter,
+          input.table,
+          input.columns,
+        );
 
         const table = formatRegexTable(input.table, tableCheck);
         const existingColumns = await getTableColumnSet(adapter, tableCheck);
 
         const colInfo = input.columns.map((col, idx) => {
+          const resolvedCol = resolvedCols[idx] ?? col;
           const colName = resolveBareColumnName(
-            col,
+            resolvedCol,
             tableCheck.table,
             existingColumns,
           );
@@ -80,7 +85,7 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
 
         const valExprs = colInfo.map(
           (c) =>
-            `CASE WHEN typeof(${c.quotedCol}) = 'blob' AND COALESCE(json_valid(${c.quotedCol}, 8), 0) = 1 THEN json(${c.quotedCol}) ELSE ${c.quotedCol} END AS ${quoteSingleIdentifier(c.colAlias)}`,
+            `CASE WHEN typeof(${c.quotedCol}) = 'blob' AND COALESCE(json_valid(${c.quotedCol}, 8), 0) = 1 THEN json(${c.quotedCol}) WHEN typeof(${c.quotedCol}) = 'integer' AND (${c.quotedCol} > 9007199254740991 OR ${c.quotedCol} < -9007199254740991) THEN CAST(${c.quotedCol} AS TEXT) ELSE ${c.quotedCol} END AS ${quoteSingleIdentifier(c.colAlias)}`,
         );
         let sql = await buildRegexSelectSql(
           adapter,

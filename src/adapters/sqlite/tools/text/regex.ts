@@ -373,17 +373,21 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
         const queryParams: unknown[] = [];
         // Validate and quote identifiers, then verify column exists
         const tableCheck = await validateTableExists(adapter, input.table);
-        await validateColumnExists(adapter, input.table, input.column);
+        const resolvedCol = await validateColumnExists(
+          adapter,
+          input.table,
+          input.column,
+        );
 
         const table = formatRegexTable(input.table, tableCheck);
         const existingColumns = await getTableColumnSet(adapter, tableCheck);
         const colName = resolveBareColumnName(
-          input.column,
+          resolvedCol,
           tableCheck.table,
           existingColumns,
         );
         const quotedCol = quoteSingleIdentifier(colName);
-        const colExpr = `CASE WHEN typeof(${quotedCol}) = 'blob' AND COALESCE(json_valid(${quotedCol}, 8), 0) = 1 THEN json(${quotedCol}) ELSE ${quotedCol} END as __col__`;
+        const colExpr = `CASE WHEN typeof(${quotedCol}) = 'blob' AND COALESCE(json_valid(${quotedCol}, 8), 0) = 1 THEN json(${quotedCol}) WHEN typeof(${quotedCol}) = 'integer' AND (${quotedCol} > 9007199254740991 OR ${quotedCol} < -9007199254740991) THEN CAST(${quotedCol} AS TEXT) ELSE ${quotedCol} END as __col__`;
         let sql = await buildRegexSelectSql(
           adapter,
           table,
@@ -467,9 +471,9 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
               }
               const maxSplits = input.maxSplits ?? 100;
               if (input.delimiter === "") {
-                parts = Array.from(original.substring(0, 200)).slice(
+                parts = Array.from(original.slice(0, 402)).slice(
                   0,
-                  maxSplits,
+                  Math.min(200, maxSplits),
                 );
               } else {
                 parts = original.split(input.delimiter, maxSplits);

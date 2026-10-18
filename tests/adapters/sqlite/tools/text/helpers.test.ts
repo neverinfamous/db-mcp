@@ -281,6 +281,110 @@ describe("Text Helpers", () => {
         substring: "Sub",
       });
     });
+
+    it("should preserve surrogate pairs at index 199..200 on empty delimiter, 64-bit integer precision, 3-part column refs, quoted CSV columns, and pagination aliases in text_split and text_concat", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.split_tbl" ("pk.id" INTEGER PRIMARY KEY, "my.col" TEXT, "other.col" TEXT, "col,comma" TEXT, big_int INTEGER) STRICT',
+      );
+      const emojiBoundary = "a".repeat(199) + "😀" + "b".repeat(5);
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.split_tbl" VALUES
+         (1, 'alpha,beta,gamma', 'delta', 'val1', 9007199254740993),
+         (2, '${emojiBoundary}', 'omega', 'val2', 42),
+         (9007199254740993, 'x,y', 'z', 'val3', -9007199254740993)`,
+      );
+
+      // 1. Surrogate pair at index 199..200 with delimiter: ""
+      const emojiRes = (await tools.get("sqlite_text_split")?.({
+        tbl: "dot.split_tbl",
+        column: "my.col",
+        delimiter: "",
+        maxSplits: 205,
+        conditions: { "pk.id": 2 },
+      })) as {
+        success: boolean;
+        rows: { rowid: number | string; parts: string[] }[];
+      };
+      expect(emojiRes.success).toBe(true);
+      expect(emojiRes.rows[0]?.parts).toHaveLength(200);
+      expect(emojiRes.rows[0]?.parts[199]).toBe("😀");
+
+      // 2. 64-bit integer precision in column and rowid + tbl/maxResults/skip aliases
+      const bigIntSplit = (await tools.get("sqlite_text_split")?.({
+        tbl: "dot.split_tbl",
+        col: "big_int",
+        delim: "7",
+        maxResults: 1,
+        skip: 2,
+      })) as {
+        success: boolean;
+        rows: { rowid: number | string; parts: string[] }[];
+      };
+      expect(bigIntSplit.success).toBe(true);
+      expect(bigIntSplit.rows[0]).toEqual({
+        rowid: "9007199254740993",
+        parts: ["-900", "199254", "40993"],
+      });
+
+      const bigIntConcat = (await tools.get("sqlite_text_concat")?.({
+        tbl: "dot.split_tbl",
+        columns: '"big_int", "other.col"',
+        separator: ":",
+        maxRows: 1,
+        conditions: { "pk.id": 1 },
+      })) as {
+        success: boolean;
+        rows: { rowid: number | string; value: string }[];
+      };
+      expect(bigIntConcat.success).toBe(true);
+      expect(bigIntConcat.rows[0]).toEqual({
+        rowid: 1,
+        value: "9007199254740993:delta",
+      });
+
+      // 3. Single quoted column containing a comma vs quoted CSV list
+      const singleCommaColConcat = (await tools.get("sqlite_text_concat")?.({
+        table: "dot.split_tbl",
+        columns: '"col,comma"',
+        conditions: { "pk.id": 1 },
+      })) as {
+        success: boolean;
+        rows: { rowid: number | string; value: string }[];
+      };
+      expect(singleCommaColConcat.success).toBe(true);
+      expect(singleCommaColConcat.rows[0]?.value).toBe("val1");
+
+      // 4. 3-part schema.table.column in column/columns and conditions
+      await adapter.executeWriteQuery(
+        "CREATE TABLE three_part (id INTEGER PRIMARY KEY, email TEXT, tag TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO three_part VALUES (1, 'u1@example.com', 'admin'), (2, 'u2@example.com', 'user')",
+      );
+      const threePartSplit = (await tools.get("sqlite_text_split")?.({
+        table: "main.three_part",
+        column: "main.three_part.email",
+        delimiter: "@",
+        conditions: { "main.three_part.id": 1 },
+      })) as {
+        success: boolean;
+        rows: { rowid: number | string; parts: string[] }[];
+      };
+      expect(threePartSplit.success).toBe(true);
+      expect(threePartSplit.rows[0]?.parts).toEqual(["u1", "example.com"]);
+
+      const threePartConcat = (await tools.get("sqlite_text_concat")?.({
+        table: "main.three_part",
+        columns: ["main.three_part.email", "main.three_part.tag"],
+        separator: " - ",
+        conditions: { "main.three_part.id": 2 },
+      })) as {
+        success: boolean;
+        rows: { rowid: number | string; value: string }[];
+      };
+      expect(threePartConcat.success).toBe(true);
+      expect(threePartConcat.rows[0]?.value).toBe("u2@example.com - user");
+    });
   });
 });
 

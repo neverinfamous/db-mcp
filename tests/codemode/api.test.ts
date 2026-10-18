@@ -2202,6 +2202,16 @@ describe("codemode api", () => {
         },
         expect.any(Object),
       );
+
+      await textApi["concat"]?.("dot.split_tbl", "my.col", '"other.col"', " | ");
+      expect(concatTool.handler).toHaveBeenCalledWith(
+        {
+          table: "dot.split_tbl",
+          columns: ["my.col", '"other.col"'],
+          separator: " | ",
+        },
+        expect.any(Object),
+      );
     });
 
     it("should disambiguate positional arguments for text.case, text.upper, text.lower, and text.substring", async () => {
