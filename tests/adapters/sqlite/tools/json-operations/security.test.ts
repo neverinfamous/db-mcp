@@ -521,6 +521,16 @@ describe("createJsonSecurityScanTool", () => {
     )) as any;
     expect(nanSampleRes.success).toBe(false);
     expect(nanSampleRes.code).toBe("VALIDATION_ERROR");
+
+    const literalPrefixedRes = (await tool.handler(
+      {
+        table: ["dot.scan_tbl"],
+        field: ["my_doc"],
+      },
+      ctx,
+    )) as any;
+    expect(literalPrefixedRes.success).toBe(true);
+    expect(literalPrefixedRes.scannedRows).toBe(1);
   });
 });
 

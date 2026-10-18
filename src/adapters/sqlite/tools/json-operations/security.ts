@@ -19,19 +19,18 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { validateColumnExists } from "../column-validation.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { resolveAliases } from "../../types.js";
-import { resolveConditionsPolymorphism, isRowidAlias } from "./helpers.js";
+import {
+  resolveConditionsPolymorphism,
+  unwrapSingleStringFields,
+  resolveValidatedColumnAndConditions,
+} from "./helpers.js";
 import {
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
-import {
-  quoteTableColumn,
-  normalizeConvenienceConditions,
-} from "../core/convenience.js";
 
 // ---------------------------------------------------------------------------
 // Detection patterns (ported from postgres-mcp for cross-server parity)
@@ -101,20 +100,24 @@ export function createJsonSecurityScanTool(
       let input;
 
       try {
-        const aliasedParams = resolveConditionsPolymorphism(
-          resolveAliases(params, {
-            tableName: "table",
-            name: "table",
-            columnName: "column",
-            col: "column",
-            jsonColumn: "column",
-            sample: "sampleSize",
-            limit: "sampleSize",
-            maxRows: "sampleSize",
-            condition: "conditions",
-            filter: "conditions",
-            where: "whereClause",
-          }),
+        const aliasedParams = unwrapSingleStringFields(
+          resolveConditionsPolymorphism(
+            resolveAliases(params, {
+              tableName: "table",
+              name: "table",
+              columnName: "column",
+              col: "column",
+              jsonColumn: "column",
+              field: "column",
+              sample: "sampleSize",
+              limit: "sampleSize",
+              maxRows: "sampleSize",
+              condition: "conditions",
+              filter: "conditions",
+              where: "whereClause",
+            }),
+          ),
+          ["table", "column"],
         );
         input = JsonSecurityScanSchema.parse(aliasedParams);
       } catch (error: unknown) {
@@ -133,25 +136,14 @@ export function createJsonSecurityScanTool(
           input.table,
         );
         const table = resolvedTarget.safeTable;
-        const column = quoteTableColumn(input.column, resolvedTarget.table);
-        await validateColumnExists(adapter, input.table, input.column);
-
-        if (input.conditions) {
-          for (const cond of input.conditions) {
-            if (!cond.isExpression) {
-              quoteTableColumn(cond.column, resolvedTarget.table);
-              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
-                await validateColumnExists(adapter, input.table, cond.column);
-              }
-            }
-          }
-        }
-        const normalizedConditions = input.conditions
-          ? normalizeConvenienceConditions(
-              input.conditions,
-              resolvedTarget.table,
-            )
-          : undefined;
+        const { safeColumn: column, normalizedConditions } =
+          await resolveValidatedColumnAndConditions(
+            adapter,
+            input.table,
+            resolvedTarget,
+            input.column,
+            input.conditions,
+          );
 
         // Build query — wrap column with json() to handle both text and JSONB
         // Use strict json_valid(..., 9) so corrupt JSONB blobs do not crash json()

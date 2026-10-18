@@ -210,12 +210,17 @@ function normalizeValue(
 
     const result: Record<string, unknown> = {};
     for (const key of keys) {
-      result[key] = normalizeValue(
-        obj[key],
-        options,
-        changes,
-        `${path || "$"}.${key}`,
-      );
+      Object.defineProperty(result, key, {
+        value: normalizeValue(
+          obj[key],
+          options,
+          changes,
+          `${path || "$"}.${key}`,
+        ),
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
     }
     return result;
   }

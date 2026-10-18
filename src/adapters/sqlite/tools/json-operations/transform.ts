@@ -56,7 +56,6 @@ import {
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
-import { quoteTableColumn } from "../core/convenience.js";
 
 const JSON_INPUT_OPTION_KEYS = new Set([
   "json",
@@ -342,11 +341,7 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        if (
-          unquoteIdentifier(
-            quoteTableColumn(input.column, resolvedTarget.table),
-          ).toLowerCase() === "_version"
-        ) {
+        if (unquoteIdentifier(input.column).toLowerCase() === "_version") {
           throw new ValidationError(
             "Cannot convert _version column to JSONB. It is managed automatically by OCC triggers.",
             "VALIDATION_ERROR",
@@ -782,11 +777,7 @@ export function createJsonNormalizeColumnTool(
           );
         }
 
-        if (
-          unquoteIdentifier(
-            quoteTableColumn(input.column, resolvedTarget.table),
-          ).toLowerCase() === "_version"
-        ) {
+        if (unquoteIdentifier(input.column).toLowerCase() === "_version") {
           throw new ValidationError(
             "Cannot normalize _version column. It is managed automatically by OCC triggers.",
             "VALIDATION_ERROR",

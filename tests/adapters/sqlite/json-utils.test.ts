@@ -141,6 +141,12 @@ describe("JSON Utilities", () => {
       // The function normalizes what it can, unusual types return as-is
       expect(result.normalized).toContain("normal");
     });
+
+    it("should preserve __proto__ keys without dropping them or mutating prototype", () => {
+      const result = normalizeJson('{"z":1,"__proto__":{"b":2,"a":1}}');
+      expect(result.normalized).toBe('{"__proto__":{"a":1,"b":2},"z":1}');
+      expect(result.wasModified).toBe(true);
+    });
   });
 
   describe("JSONB Support Detection", () => {
