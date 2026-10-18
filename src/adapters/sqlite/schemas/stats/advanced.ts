@@ -230,18 +230,23 @@ const resolveHypothesisAliases = (raw: unknown): unknown => {
   const obj = { ...(raw as Record<string, unknown>) };
   if (obj["tableName"] !== undefined && obj["table"] === undefined) obj["table"] = obj["tableName"];
   if (obj["name"] !== undefined && obj["table"] === undefined) obj["table"] = obj["name"];
+  if (obj["tbl"] !== undefined && obj["table"] === undefined) obj["table"] = obj["tbl"];
   if (obj["test"] !== undefined && obj["testType"] === undefined) obj["testType"] = obj["test"];
   if (obj["type"] !== undefined && obj["testType"] === undefined) obj["testType"] = obj["type"];
   if (obj["columnName"] !== undefined && obj["column"] === undefined) obj["column"] = obj["columnName"];
   if (obj["col"] !== undefined && obj["column"] === undefined) obj["column"] = obj["col"];
+  if (obj["field"] !== undefined && obj["column"] === undefined) obj["column"] = obj["field"];
   if (obj["column1"] !== undefined && obj["column"] === undefined) obj["column"] = obj["column1"];
   if (obj["col1"] !== undefined && obj["column"] === undefined) obj["column"] = obj["col1"];
+  if (obj["field1"] !== undefined && obj["column"] === undefined) obj["column"] = obj["field1"];
   if (obj["columnName1"] !== undefined && obj["column"] === undefined) obj["column"] = obj["columnName1"];
   if (obj["col2"] !== undefined && obj["column2"] === undefined) obj["column2"] = obj["col2"];
+  if (obj["field2"] !== undefined && obj["column2"] === undefined) obj["column2"] = obj["field2"];
   if (obj["columnName2"] !== undefined && obj["column2"] === undefined) obj["column2"] = obj["columnName2"];
   if (obj["group"] !== undefined && obj["groupColumn"] === undefined) obj["groupColumn"] = obj["group"];
   if (obj["groupBy"] !== undefined && obj["groupColumn"] === undefined) obj["groupColumn"] = obj["groupBy"];
   if (obj["groupByColumn"] !== undefined && obj["groupColumn"] === undefined) obj["groupColumn"] = obj["groupByColumn"];
+  if (obj["groupField"] !== undefined && obj["groupColumn"] === undefined) obj["groupColumn"] = obj["groupField"];
   if (obj["mean"] !== undefined && obj["expectedMean"] === undefined) obj["expectedMean"] = obj["mean"];
   if (obj["mu"] !== undefined && obj["expectedMean"] === undefined) obj["expectedMean"] = obj["mu"];
   if (obj["populationMean"] !== undefined && obj["expectedMean"] === undefined) obj["expectedMean"] = obj["populationMean"];
@@ -271,14 +276,18 @@ const resolveHypothesisAliases = (raw: unknown): unknown => {
       delete obj["conditions"];
     }
   }
-  if (Array.isArray(obj["columns"]) && obj["columns"].length >= 1) {
-    if (obj["column"] === undefined) obj["column"] = obj["columns"][0];
-    if (obj["columns"].length >= 2) {
+  const parsedCols =
+    typeof obj["columns"] === "string"
+      ? parseSelectColumnsString(obj["columns"])
+      : obj["columns"];
+  if (Array.isArray(parsedCols) && parsedCols.length >= 1) {
+    if (obj["column"] === undefined) obj["column"] = parsedCols[0];
+    if (parsedCols.length >= 2) {
       const coercedType = coerceTestType(obj["testType"]);
       if (coercedType === "chi_square") {
-        if (obj["groupColumn"] === undefined) obj["groupColumn"] = obj["columns"][1];
+        if (obj["groupColumn"] === undefined) obj["groupColumn"] = parsedCols[1];
       } else {
-        if (obj["column2"] === undefined) obj["column2"] = obj["columns"][1];
+        if (obj["column2"] === undefined) obj["column2"] = parsedCols[1];
       }
     }
   }

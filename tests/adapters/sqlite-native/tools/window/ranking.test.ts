@@ -124,7 +124,6 @@ describe("Window Function Tools - Ranking", () => {
         rows: { row_number: number; amount: number }[];
       };
 
-      console.log("RESULT:", result);
       expect(result.success).toBe(true);
       expect(result.rowCount).toBe(6);
       expect(result.rows).toBeDefined();
@@ -145,7 +144,6 @@ describe("Window Function Tools - Ranking", () => {
         rows: { region: string; row_number: number }[];
       };
 
-      console.log("RESULT:", result);
       expect(result.success).toBe(true);
       // Each region should have row numbers 1, 2, 3
       const northRows = result.rows.filter((r) => r.region === "North");
@@ -165,7 +163,6 @@ describe("Window Function Tools - Ranking", () => {
         mockContext,
       )) as { success: boolean; rows: Record<string, unknown>[] };
 
-      console.log("RESULT:", result);
       expect(result.success).toBe(true);
       expect(result.rows[0]).toHaveProperty("region");
       expect(result.rows[0]).toHaveProperty("amount");
@@ -182,7 +179,6 @@ describe("Window Function Tools - Ranking", () => {
         mockContext,
       )) as { success: boolean; rowCount: number };
 
-      console.log("RESULT:", result);
       expect(result.success).toBe(true);
       expect(result.rowCount).toBe(3);
     });
@@ -197,7 +193,6 @@ describe("Window Function Tools - Ranking", () => {
         mockContext,
       )) as { success: boolean; rowCount: number };
 
-      console.log("RESULT:", result);
       expect(result.success).toBe(true);
       expect(result.rowCount).toBe(2);
     });
@@ -235,19 +230,19 @@ describe("Window Function Tools - Ranking", () => {
 
     it("should support dotted column names, table-qualified columns, rowid, and aliases", async () => {
       await adapter.executeWriteQuery(
-        'CREATE TABLE dotted_t ("val.1" INTEGER, "cat.name" TEXT)',
+        'CREATE TABLE dotted_t ("val.1" INTEGER, "cat.name" TEXT, "dotted_t.col" INTEGER, "a,b" TEXT)',
       );
       await adapter.executeWriteQuery(
-        'INSERT INTO dotted_t ("val.1", "cat.name") VALUES (10, \'A\'), (20, \'A\'), (15, \'B\')',
+        'INSERT INTO dotted_t ("val.1", "cat.name", "dotted_t.col", "a,b") VALUES (10, \'A\', 100, \'x\'), (20, \'A\', 200, \'y\'), (15, \'B\', 150, \'z\')',
       );
 
       const res = (await getTool().handler(
         {
           tableName: "dotted_t",
-          sort: ["val.1 DESC"],
+          sort: ["main.dotted_t.val.1 DESC", '"dotted_t.col" ASC'],
           partition: ["cat.name"],
-          columns: ["rowid", "val.1", "dotted_t.cat.name"],
-          where: { "val.1": 20 },
+          columns: '"rowid", "val.1", "dotted_t.col", "a,b"',
+          where: { "dotted_t.col": 200 },
         },
         mockContext,
       )) as { success: boolean; rowCount: number; rows: Record<string, unknown>[] };
@@ -255,6 +250,8 @@ describe("Window Function Tools - Ranking", () => {
       expect(res.success).toBe(true);
       expect(res.rowCount).toBe(1);
       expect(res.rows[0]?.["val.1"]).toBe(20);
+      expect(res.rows[0]?.["dotted_t.col"]).toBe(200);
+      expect(res.rows[0]?.["a,b"]).toBe("y");
     });
   });
 

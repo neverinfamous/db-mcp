@@ -52,16 +52,21 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
         const aliasedParams = resolveAliases(params, {
           tableName: "table",
           name: "table",
+          tbl: "table",
           columnName: "column",
           col: "column",
+          field: "column",
           column1: "column",
           col1: "column",
+          field1: "column",
           columnName1: "column",
           col2: "column2",
+          field2: "column2",
           columnName2: "column2",
           group: "groupColumn",
           groupBy: "groupColumn",
           groupByColumn: "groupColumn",
+          groupField: "groupColumn",
           mean: "expectedMean",
           mu: "expectedMean",
           populationMean: "expectedMean",
@@ -126,13 +131,17 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
 
           const statsResult = await adapter.executeReadQuery(
             `WITH data AS (
-               SELECT CAST(${safeColumn} AS REAL) as val FROM ${safeTable}
+               SELECT CAST(${safeColumn} AS REAL) as val,
+                      CASE WHEN typeof(${safeColumn}) = 'integer' THEN ${safeColumn} END as int_val
+               FROM ${safeTable}
                WHERE typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999${conditions}
              ),
              stats AS (
-               SELECT COUNT(val) as n, AVG(val) as mean, MAX(ABS(val)) as max_abs FROM data
+               SELECT COUNT(val) as n, AVG(val) as mean, MIN(val) as min_val, MAX(val) as max_val, MAX(ABS(val)) as max_abs,
+                      CAST(MIN(int_val) AS TEXT) as int_min, CAST(MAX(int_val) AS TEXT) as int_max
+               FROM data
              )
-             SELECT stats.n, stats.mean, stats.max_abs,
+             SELECT stats.n, stats.mean, stats.min_val, stats.max_val, stats.max_abs, stats.int_min, stats.int_max,
                     SUM((data.val - stats.mean) * (data.val - stats.mean)) as sum_sq_diff
              FROM data CROSS JOIN stats`,
             [...whereParams],
@@ -148,20 +157,119 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
 
+          const rawMinVal = row0?.["min_val"];
+          const rawMaxVal = row0?.["max_val"];
+          const hasMinMax =
+            rawMinVal !== undefined &&
+            rawMinVal !== null &&
+            rawMaxVal !== undefined &&
+            rawMaxVal !== null;
+          const minVal = Number(rawMinVal ?? 0);
+          const maxVal = Number(rawMaxVal ?? 0);
+          const intMin =
+            typeof row0?.["int_min"] === "string" &&
+            /^-?\d+$/.test(row0["int_min"])
+              ? row0["int_min"]
+              : null;
+          const intMax =
+            typeof row0?.["int_max"] === "string" &&
+            /^-?\d+$/.test(row0["int_max"])
+              ? row0["int_max"]
+              : null;
+
+          if (
+            hasMinMax &&
+            minVal === maxVal &&
+            (intMin === null || intMin === intMax)
+          ) {
+            throw new DbMcpError(
+              `Cannot compute t-statistic: stdDev=0.0000, n=${n}. ` +
+                `This may indicate zero variance, non-numeric data, or that column "${input.column}" does not exist.`,
+              "STATS_COMPUTATION_FAILED",
+              ErrorCategory.VALIDATION,
+            );
+          }
+
           const df = n - 1;
           const rawMaxAbs = row0?.["max_abs"];
-          const scale =
+          const maxAbs =
             rawMaxAbs !== undefined &&
             rawMaxAbs !== null &&
             Number.isFinite(Number(rawMaxAbs))
-              ? computePowerOf2Scale(Number(rawMaxAbs))
-              : 1;
+              ? Number(rawMaxAbs)
+              : 0;
+          const useIntShift =
+            hasMinMax &&
+            intMin !== null &&
+            maxAbs >= 4503599627370496 &&
+            maxAbs <= 9223372036854775808 &&
+            (minVal >= 0 || maxVal < 0);
+          let scale = computePowerOf2Scale(maxAbs);
 
           let mean: number;
           let stdDev: number;
           let tStatistic: number;
 
-          if (scale !== 1) {
+          if (useIntShift && intMin !== null) {
+            const valExpr = `(CASE WHEN typeof(${safeColumn}) = 'integer' THEN CAST(${safeColumn} - CAST('${intMin}' AS INTEGER) AS REAL) ELSE CAST(${safeColumn} AS REAL) - CAST(CAST('${intMin}' AS INTEGER) AS REAL) END)`;
+            const intBase = Number(intMin);
+            const shiftedStats = await adapter.executeReadQuery(
+              `SELECT AVG(${valExpr}) as shifted_mean,
+                      MAX(ABS(${valExpr})) as shifted_max_abs
+               FROM ${safeTable}
+               WHERE typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999${conditions}`,
+              [...whereParams],
+            );
+            const sRow = shiftedStats.rows?.[0];
+            const sMaxAbs = Number(sRow?.["shifted_max_abs"] ?? 0);
+            scale = computePowerOf2Scale(sMaxAbs);
+            const scaledMean = Number(sRow?.["shifted_mean"] ?? NaN) / scale;
+            const ssFb = await adapter.executeReadQuery(
+              `SELECT SUM(((${valExpr} / ?) - ?) * ((${valExpr} / ?) - ?)) as scaled_ss
+               FROM ${safeTable}
+               WHERE typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999${conditions}`,
+              [scale, scaledMean, scale, scaledMean, ...whereParams],
+            );
+            const rawScaledSs = ssFb.rows?.[0]?.["scaled_ss"];
+            if (
+              rawScaledSs === null ||
+              rawScaledSs === undefined ||
+              !Number.isFinite(Number(rawScaledSs)) ||
+              !Number.isFinite(scaledMean)
+            ) {
+              throw new DbMcpError(
+                `Cannot compute t-statistic: stdDev is infinite (variance overflow). ` +
+                  `This indicates the data contains extreme values that overflow standard floating-point calculations.`,
+                "STATS_COMPUTATION_FAILED",
+                ErrorCategory.VALIDATION,
+              );
+            }
+            const scaledVar = Math.max(0, Number(rawScaledSs) / df);
+            const scaledStdDev = Math.sqrt(scaledVar);
+            mean = intBase + scaledMean * scale;
+            stdDev = scaledStdDev * scale;
+            const scaledDenom = scaledStdDev / Math.sqrt(n);
+            if (scaledDenom === 0 || !Number.isFinite(scaledDenom)) {
+              throw new DbMcpError(
+                `Cannot compute t-statistic: stdDev=${stdDev.toFixed(4)}, n=${n}. ` +
+                  `This may indicate zero variance, non-numeric data, or that column "${input.column}" does not exist.`,
+                "STATS_COMPUTATION_FAILED",
+                ErrorCategory.VALIDATION,
+              );
+            }
+            let shiftedExpected = expectedMean - intBase;
+            if (Number.isInteger(expectedMean)) {
+              try {
+                shiftedExpected = Number(BigInt(expectedMean) - BigInt(intMin));
+              } catch {
+                /* fallback */
+              }
+            }
+            const scaledExpected = shiftedExpected / scale;
+            tStatistic = Number.isFinite(scaledExpected)
+              ? (scaledMean - scaledExpected) / scaledDenom
+              : (mean - expectedMean) / (stdDev / Math.sqrt(n));
+          } else if (scale !== 1) {
             const rawMean = row0?.["mean"];
             let scaledMean: number;
             if (
@@ -298,19 +406,23 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
             `WITH data AS (
                SELECT
                  CASE WHEN typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999 THEN CAST(${safeColumn} AS REAL) END as val1,
-                 CASE WHEN typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999 THEN CAST(${safeColumn2} AS REAL) END as val2
+                 CASE WHEN typeof(${safeColumn}) = 'integer' THEN ${safeColumn} END as int_val1,
+                 CASE WHEN typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999 THEN CAST(${safeColumn2} AS REAL) END as val2,
+                 CASE WHEN typeof(${safeColumn2}) = 'integer' THEN ${safeColumn2} END as int_val2
                FROM ${safeTable} WHERE 1=1${conditions}
              ),
              stats AS (
                SELECT
-                 COUNT(val1) as n1, AVG(val1) as mean1, MAX(ABS(val1)) as max_abs1,
-                 COUNT(val2) as n2, AVG(val2) as mean2, MAX(ABS(val2)) as max_abs2
+                 COUNT(val1) as n1, AVG(val1) as mean1, MIN(val1) as min1, MAX(val1) as max1, MAX(ABS(val1)) as max_abs1,
+                 CAST(MIN(int_val1) AS TEXT) as int_min1, CAST(MAX(int_val1) AS TEXT) as int_max1,
+                 COUNT(val2) as n2, AVG(val2) as mean2, MIN(val2) as min2, MAX(val2) as max2, MAX(ABS(val2)) as max_abs2,
+                 CAST(MIN(int_val2) AS TEXT) as int_min2, CAST(MAX(int_val2) AS TEXT) as int_max2
                FROM data
              )
              SELECT
-               stats.n1, stats.mean1, stats.max_abs1,
+               stats.n1, stats.mean1, stats.min1, stats.max1, stats.max_abs1, stats.int_min1, stats.int_max1,
                SUM((data.val1 - stats.mean1) * (data.val1 - stats.mean1)) as sum_sq_diff1,
-               stats.n2, stats.mean2, stats.max_abs2,
+               stats.n2, stats.mean2, stats.min2, stats.max2, stats.max_abs2, stats.int_min2, stats.int_max2,
                SUM((data.val2 - stats.mean2) * (data.val2 - stats.mean2)) as sum_sq_diff2
              FROM data CROSS JOIN stats`,
             [...whereParams],
@@ -328,6 +440,64 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
 
+          const rawMin1 = row0?.["min1"];
+          const rawMax1 = row0?.["max1"];
+          const hasMinMax1 =
+            rawMin1 !== undefined &&
+            rawMin1 !== null &&
+            rawMax1 !== undefined &&
+            rawMax1 !== null;
+          const min1 = Number(rawMin1 ?? 0);
+          const max1 = Number(rawMax1 ?? 0);
+          const intMin1 =
+            typeof row0?.["int_min1"] === "string" &&
+            /^-?\d+$/.test(row0["int_min1"])
+              ? row0["int_min1"]
+              : null;
+          const intMax1 =
+            typeof row0?.["int_max1"] === "string" &&
+            /^-?\d+$/.test(row0["int_max1"])
+              ? row0["int_max1"]
+              : null;
+
+          const rawMin2 = row0?.["min2"];
+          const rawMax2 = row0?.["max2"];
+          const hasMinMax2 =
+            rawMin2 !== undefined &&
+            rawMin2 !== null &&
+            rawMax2 !== undefined &&
+            rawMax2 !== null;
+          const min2 = Number(rawMin2 ?? 0);
+          const max2 = Number(rawMax2 ?? 0);
+          const intMin2 =
+            typeof row0?.["int_min2"] === "string" &&
+            /^-?\d+$/.test(row0["int_min2"])
+              ? row0["int_min2"]
+              : null;
+          const intMax2 =
+            typeof row0?.["int_max2"] === "string" &&
+            /^-?\d+$/.test(row0["int_max2"])
+              ? row0["int_max2"]
+              : null;
+
+          const isConst1 =
+            hasMinMax1 &&
+            min1 === max1 &&
+            (intMin1 === null || intMin1 === intMax1);
+          const isConst2 =
+            hasMinMax2 &&
+            min2 === max2 &&
+            (intMin2 === null || intMin2 === intMax2);
+
+          if (isConst1 && isConst2) {
+            throw new DbMcpError(
+              `Cannot compute t-statistic: var1=0.0000, var2=0.0000. ` +
+                `This may indicate zero variance or non-numeric data.`,
+              "STATS_COMPUTATION_FAILED",
+              ErrorCategory.VALIDATION,
+            );
+          }
+
           const rawMaxAbs1 = row0?.["max_abs1"];
           const rawMaxAbs2 = row0?.["max_abs2"];
           const jointMaxAbs = Math.max(
@@ -338,7 +508,18 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
               ? Number(rawMaxAbs2)
               : 0,
           );
-          const scale = Number.isFinite(jointMaxAbs)
+          const jointMin = Math.min(min1, min2);
+          const jointMax = Math.max(max1, max2);
+          const useJointIntShift =
+            hasMinMax1 &&
+            hasMinMax2 &&
+            intMin1 !== null &&
+            intMin2 !== null &&
+            jointMaxAbs >= 4503599627370496 &&
+            jointMaxAbs <= 9223372036854775808 &&
+            (jointMin >= 0 || jointMax < 0);
+
+          let scale = Number.isFinite(jointMaxAbs)
             ? computePowerOf2Scale(jointMaxAbs)
             : 1;
 
@@ -351,38 +532,40 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
           let tStatistic: number;
           let df: number;
 
-          if (scale !== 1) {
-            const rawM1 = row0?.["mean1"];
-            const rawM2 = row0?.["mean2"];
-            let sm1: number;
-            let sm2: number;
-            if (
-              rawM1 !== null &&
-              rawM1 !== undefined &&
-              Number.isFinite(Number(rawM1)) &&
-              rawM2 !== null &&
-              rawM2 !== undefined &&
-              Number.isFinite(Number(rawM2))
-            ) {
-              sm1 = Number(rawM1) / scale;
-              sm2 = Number(rawM2) / scale;
-            } else {
-              const meanFb = await adapter.executeReadQuery(
-                `SELECT
-                   AVG(CASE WHEN typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999 THEN CAST(${safeColumn} AS REAL) / ? END) as sm1,
-                   AVG(CASE WHEN typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999 THEN CAST(${safeColumn2} AS REAL) / ? END) as sm2
-                 FROM ${safeTable} WHERE 1=1${conditions}`,
-                [scale, scale, ...whereParams],
-              );
-              sm1 = Number(meanFb.rows?.[0]?.["sm1"] ?? NaN);
-              sm2 = Number(meanFb.rows?.[0]?.["sm2"] ?? NaN);
-            }
+          if (useJointIntShift && intMin1 !== null && intMin2 !== null) {
+            const jointIntBaseStr =
+              BigInt(intMin1) <= BigInt(intMin2) ? intMin1 : intMin2;
+            const jointIntBase = Number(jointIntBaseStr);
+            const val1Expr = `(CASE WHEN typeof(${safeColumn}) = 'integer' THEN CAST(${safeColumn} - CAST('${jointIntBaseStr}' AS INTEGER) AS REAL) ELSE CAST(${safeColumn} AS REAL) - CAST(CAST('${jointIntBaseStr}' AS INTEGER) AS REAL) END)`;
+            const val2Expr = `(CASE WHEN typeof(${safeColumn2}) = 'integer' THEN CAST(${safeColumn2} - CAST('${jointIntBaseStr}' AS INTEGER) AS REAL) ELSE CAST(${safeColumn2} AS REAL) - CAST(CAST('${jointIntBaseStr}' AS INTEGER) AS REAL) END)`;
+
+            const shiftedStats = await adapter.executeReadQuery(
+              `SELECT
+                 AVG(CASE WHEN typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999 THEN ${val1Expr} END) as sm1,
+                 MAX(CASE WHEN typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999 THEN ABS(${val1Expr}) END) as s_max_abs1,
+                 AVG(CASE WHEN typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999 THEN ${val2Expr} END) as sm2,
+                 MAX(CASE WHEN typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999 THEN ABS(${val2Expr}) END) as s_max_abs2
+               FROM ${safeTable} WHERE 1=1${conditions}`,
+              [...whereParams],
+            );
+            const sRow = shiftedStats.rows?.[0];
+            const sMaxAbs = Math.max(
+              Number(sRow?.["s_max_abs1"] ?? 0),
+              Number(sRow?.["s_max_abs2"] ?? 0),
+            );
+            scale = computePowerOf2Scale(sMaxAbs);
+            const sm1 = isConst1
+              ? (min1 - jointIntBase) / scale
+              : Number(sRow?.["sm1"] ?? NaN) / scale;
+            const sm2 = isConst2
+              ? (min2 - jointIntBase) / scale
+              : Number(sRow?.["sm2"] ?? NaN) / scale;
 
             const ssFb = await adapter.executeReadQuery(
               `WITH data AS (
                  SELECT
-                   CASE WHEN typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999 THEN (CAST(${safeColumn} AS REAL) / ?) END as u1,
-                   CASE WHEN typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999 THEN (CAST(${safeColumn2} AS REAL) / ?) END as u2
+                   CASE WHEN typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999 THEN (${val1Expr} / ?) END as u1,
+                   CASE WHEN typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999 THEN (${val2Expr} / ?) END as u2
                  FROM ${safeTable} WHERE 1=1${conditions}
                )
                SELECT
@@ -391,8 +574,8 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
                FROM data`,
               [scale, scale, ...whereParams, sm1, sm1, sm2, sm2],
             );
-            const rawSs1 = ssFb.rows?.[0]?.["ss1"];
-            const rawSs2 = ssFb.rows?.[0]?.["ss2"];
+            const rawSs1 = isConst1 ? 0 : ssFb.rows?.[0]?.["ss1"];
+            const rawSs2 = isConst2 ? 0 : ssFb.rows?.[0]?.["ss2"];
             if (
               rawSs1 === null ||
               rawSs1 === undefined ||
@@ -410,10 +593,104 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
                 ErrorCategory.VALIDATION,
               );
             }
-            const scaledVar1 = Math.max(0, Number(rawSs1) / (n1 - 1));
-            const scaledVar2 = Math.max(0, Number(rawSs2) / (n2 - 1));
-            mean1 = sm1 * scale;
-            mean2 = sm2 * scale;
+            const scaledVar1 = isConst1
+              ? 0
+              : Math.max(0, Number(rawSs1) / (n1 - 1));
+            const scaledVar2 = isConst2
+              ? 0
+              : Math.max(0, Number(rawSs2) / (n2 - 1));
+            mean1 = isConst1 ? min1 : jointIntBase + sm1 * scale;
+            mean2 = isConst2 ? min2 : jointIntBase + sm2 * scale;
+            stdDev1 = Math.sqrt(scaledVar1) * scale;
+            stdDev2 = Math.sqrt(scaledVar2) * scale;
+            var1 = scaledVar1 * scale * scale;
+            var2 = scaledVar2 * scale * scale;
+            const scaledDenom = Math.sqrt(scaledVar1 / n1 + scaledVar2 / n2);
+            if (scaledDenom === 0 || !Number.isFinite(scaledDenom)) {
+              throw new DbMcpError(
+                `Cannot compute t-statistic: var1=${scaledVar1.toFixed(4)}, var2=${scaledVar2.toFixed(4)}. ` +
+                  `This may indicate zero variance or non-numeric data.`,
+                "STATS_COMPUTATION_FAILED",
+                ErrorCategory.VALIDATION,
+              );
+            }
+            tStatistic = (sm1 - sm2) / scaledDenom;
+            const dfNum = Math.pow(scaledVar1 / n1 + scaledVar2 / n2, 2);
+            const dfDen =
+              Math.pow(scaledVar1 / n1, 2) / (n1 - 1) +
+              Math.pow(scaledVar2 / n2, 2) / (n2 - 1);
+            df = Number.isFinite(dfNum / dfDen) ? dfNum / dfDen : n1 + n2 - 2;
+          } else if (scale !== 1) {
+            const rawM1 = row0?.["mean1"];
+            const rawM2 = row0?.["mean2"];
+            let sm1: number;
+            let sm2: number;
+            if (
+              rawM1 !== null &&
+              rawM1 !== undefined &&
+              Number.isFinite(Number(rawM1)) &&
+              rawM2 !== null &&
+              rawM2 !== undefined &&
+              Number.isFinite(Number(rawM2))
+            ) {
+              sm1 = isConst1 ? min1 / scale : Number(rawM1) / scale;
+              sm2 = isConst2 ? min2 / scale : Number(rawM2) / scale;
+            } else {
+              const meanFb = await adapter.executeReadQuery(
+                `SELECT
+                   AVG(CASE WHEN typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999 THEN CAST(${safeColumn} AS REAL) / ? END) as sm1,
+                   AVG(CASE WHEN typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999 THEN CAST(${safeColumn2} AS REAL) / ? END) as sm2
+                 FROM ${safeTable} WHERE 1=1${conditions}`,
+                [scale, scale, ...whereParams],
+              );
+              sm1 = isConst1
+                ? min1 / scale
+                : Number(meanFb.rows?.[0]?.["sm1"] ?? NaN);
+              sm2 = isConst2
+                ? min2 / scale
+                : Number(meanFb.rows?.[0]?.["sm2"] ?? NaN);
+            }
+
+            const ssFb = await adapter.executeReadQuery(
+              `WITH data AS (
+                 SELECT
+                   CASE WHEN typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999 THEN (CAST(${safeColumn} AS REAL) / ?) END as u1,
+                   CASE WHEN typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999 THEN (CAST(${safeColumn2} AS REAL) / ?) END as u2
+                 FROM ${safeTable} WHERE 1=1${conditions}
+               )
+               SELECT
+                 SUM((u1 - ?) * (u1 - ?)) as ss1,
+                 SUM((u2 - ?) * (u2 - ?)) as ss2
+               FROM data`,
+              [scale, scale, ...whereParams, sm1, sm1, sm2, sm2],
+            );
+            const rawSs1 = isConst1 ? 0 : ssFb.rows?.[0]?.["ss1"];
+            const rawSs2 = isConst2 ? 0 : ssFb.rows?.[0]?.["ss2"];
+            if (
+              rawSs1 === null ||
+              rawSs1 === undefined ||
+              rawSs2 === null ||
+              rawSs2 === undefined ||
+              !Number.isFinite(Number(rawSs1)) ||
+              !Number.isFinite(Number(rawSs2)) ||
+              !Number.isFinite(sm1) ||
+              !Number.isFinite(sm2)
+            ) {
+              throw new DbMcpError(
+                `Cannot compute t-statistic: variance is infinite (variance overflow). ` +
+                  `This indicates the data contains extreme values that overflow standard floating-point calculations.`,
+                "STATS_COMPUTATION_FAILED",
+                ErrorCategory.VALIDATION,
+              );
+            }
+            const scaledVar1 = isConst1
+              ? 0
+              : Math.max(0, Number(rawSs1) / (n1 - 1));
+            const scaledVar2 = isConst2
+              ? 0
+              : Math.max(0, Number(rawSs2) / (n2 - 1));
+            mean1 = isConst1 ? min1 : sm1 * scale;
+            mean2 = isConst2 ? min2 : sm2 * scale;
             stdDev1 = Math.sqrt(scaledVar1) * scale;
             stdDev2 = Math.sqrt(scaledVar2) * scale;
             var1 = scaledVar1 * scale * scale;
@@ -449,10 +726,10 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
               Math.pow(scaledVar2 / n2, 2) / (n2 - 1);
             df = Number.isFinite(dfNum / dfDen) ? dfNum / dfDen : n1 + n2 - 2;
           } else {
-            mean1 = Number(row0?.["mean1"] ?? 0);
-            mean2 = Number(row0?.["mean2"] ?? 0);
-            const sumSqDiff1Val = row0?.["sum_sq_diff1"];
-            const sumSqDiff2Val = row0?.["sum_sq_diff2"];
+            mean1 = isConst1 ? min1 : Number(row0?.["mean1"] ?? 0);
+            mean2 = isConst2 ? min2 : Number(row0?.["mean2"] ?? 0);
+            const sumSqDiff1Val = isConst1 ? 0 : row0?.["sum_sq_diff1"];
+            const sumSqDiff2Val = isConst2 ? 0 : row0?.["sum_sq_diff2"];
 
             if (sumSqDiff1Val === null || sumSqDiff2Val === null) {
               throw new DbMcpError(
@@ -466,8 +743,8 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
             const sumSqDiff1 = Number(sumSqDiff1Val ?? 0);
             const sumSqDiff2 = Number(sumSqDiff2Val ?? 0);
 
-            var1 = sumSqDiff1 / (n1 - 1);
-            var2 = sumSqDiff2 / (n2 - 1);
+            var1 = isConst1 ? 0 : sumSqDiff1 / (n1 - 1);
+            var2 = isConst2 ? 0 : sumSqDiff2 / (n2 - 1);
 
             if (!Number.isFinite(var1) || !Number.isFinite(var2)) {
               throw new DbMcpError(
@@ -544,10 +821,14 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
           }
 
           const freqResult = await adapter.executeReadQuery(
-            `SELECT ${safeColumn} as col1, ${safeGroupColumn} as col2, COUNT(*) as observed
+            `SELECT typeof(${safeColumn}) as t1,
+                    CASE WHEN typeof(${safeColumn}) = 'blob' THEN hex(${safeColumn}) ELSE CAST(${safeColumn} AS TEXT) END as col1,
+                    typeof(${safeGroupColumn}) as t2,
+                    CASE WHEN typeof(${safeGroupColumn}) = 'blob' THEN hex(${safeGroupColumn}) ELSE CAST(${safeGroupColumn} AS TEXT) END as col2,
+                    COUNT(*) as observed
              FROM ${safeTable}
              WHERE ${safeColumn} IS NOT NULL AND ${safeGroupColumn} IS NOT NULL${conditions}
-             GROUP BY ${safeColumn}, ${safeGroupColumn}`,
+             GROUP BY typeof(${safeColumn}), ${safeColumn}, typeof(${safeGroupColumn}), ${safeGroupColumn}`,
             [...whereParams],
           );
 
@@ -557,8 +838,12 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
           let grandTotal = 0;
 
           for (const row of freqResult.rows ?? []) {
-            const col1 = String(row["col1"]);
-            const col2 = String(row["col2"]);
+            const t1 =
+              typeof row["t1"] === "string" ? `${row["t1"]}:` : "";
+            const t2 =
+              typeof row["t2"] === "string" ? `${row["t2"]}:` : "";
+            const col1 = `${t1}${String(row["col1"])}`;
+            const col2 = `${t2}${String(row["col2"])}`;
             const observed = Number(row["observed"]);
 
             rowTotals.set(col1, (rowTotals.get(col1) ?? 0) + observed);

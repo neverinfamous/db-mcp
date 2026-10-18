@@ -183,16 +183,49 @@ export async function validateColumnInTable(
   const hasTablePrefix =
     unquotedCol.toLowerCase().startsWith(prefix) &&
     unquotedCol.length > prefix.length;
+
+  let isThreePartSchemaTableQualified = false;
+  let threePartBareCol = "";
+  if (
+    colParsed.schema !== undefined &&
+    colParsed.schema !== "" &&
+    (!resolvedSchema ||
+      colParsed.schema.toLowerCase() === resolvedSchema.toLowerCase())
+  ) {
+    const innerUnquoted = unquoteIdentifier(colParsed.table);
+    if (
+      innerUnquoted.toLowerCase().startsWith(prefix) &&
+      innerUnquoted.length > prefix.length
+    ) {
+      isThreePartSchemaTableQualified = true;
+      threePartBareCol = unquoteIdentifier(innerUnquoted.slice(prefix.length));
+    } else {
+      const innerParsed = parseTableReference(colParsed.table);
+      if (
+        innerParsed.schema !== undefined &&
+        innerParsed.schema !== "" &&
+        innerParsed.schema.toLowerCase() === resolvedTable.toLowerCase() &&
+        innerParsed.table !== ""
+      ) {
+        isThreePartSchemaTableQualified = true;
+        threePartBareCol = unquoteIdentifier(innerParsed.table);
+      }
+    }
+  }
+
   const isTableQualified =
     hasTablePrefix ||
     (colParsed.schema !== undefined &&
       colParsed.schema !== "" &&
-      colParsed.schema.toLowerCase() === resolvedTable.toLowerCase());
-  const bareCol = hasTablePrefix
-    ? unquoteIdentifier(unquotedCol.slice(prefix.length))
-    : isTableQualified
-      ? colParsed.table
-      : unquotedCol;
+      colParsed.schema.toLowerCase() === resolvedTable.toLowerCase()) ||
+    isThreePartSchemaTableQualified;
+  const bareCol = isThreePartSchemaTableQualified
+    ? threePartBareCol
+    : hasTablePrefix
+      ? unquoteIdentifier(unquotedCol.slice(prefix.length))
+      : isTableQualified
+        ? colParsed.table
+        : unquotedCol;
 
   let tableInfo: { rows?: Record<string, unknown>[] } | undefined;
   try {
@@ -237,7 +270,7 @@ export async function validateColumnInTable(
       : quoteSingleIdentifier(resolvedTable);
     try {
       await adapter.executeReadQuery(
-        `SELECT ${quoteSingleIdentifier(bareCol)} FROM ${safeTable} LIMIT 0`,
+        `SELECT ${bareCol.toLowerCase()} FROM ${safeTable} LIMIT 0`,
       );
       return bareCol;
     } catch {
@@ -245,7 +278,8 @@ export async function validateColumnInTable(
     }
   }
 
-  const reportedCol = isTableQualified ? bareCol : unquotedCol;
+  const reportedCol =
+    isTableQualified && !isThreePartSchemaTableQualified ? bareCol : unquotedCol;
   throw new ResourceNotFoundError(
     `Column '${reportedCol}' not found in table '${table}'`,
     "COLUMN_NOT_FOUND",
