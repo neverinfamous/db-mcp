@@ -6547,6 +6547,28 @@ function normalizeParams(
         "returning",
       ];
     }
+  } else if (
+    methodName === "dependencyGraph" ||
+    methodName === "deps" ||
+    scopedKey === "introspection.dependencyGraph" ||
+    scopedKey === "introspection.deps"
+  ) {
+    if (typeof args[0] === "boolean") {
+      effectiveParamMapping = [
+        "includeRowCounts",
+        "nodesOnly",
+        "excludeSystemTables",
+      ];
+    }
+  } else if (
+    methodName === "topologicalSort" ||
+    methodName === "toposort" ||
+    scopedKey === "introspection.topologicalSort" ||
+    scopedKey === "introspection.toposort"
+  ) {
+    if (typeof args[0] === "boolean") {
+      effectiveParamMapping = ["excludeSystemTables", "direction"];
+    }
   }
 
   let posCount = 0;

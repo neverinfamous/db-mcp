@@ -242,9 +242,21 @@ describe("codemode api", () => {
         expect.any(Object),
       );
 
+      await api.introspection.dependencyGraph(false, true);
+      expect(depGraphTool.handler).toHaveBeenCalledWith(
+        { includeRowCounts: false, nodesOnly: true },
+        expect.any(Object),
+      );
+
       await api.introspection.topologicalSort("drop");
       expect(topoTool.handler).toHaveBeenCalledWith(
         { direction: "drop" },
+        expect.any(Object),
+      );
+
+      await api.introspection.topologicalSort(false, "drop");
+      expect(topoTool.handler).toHaveBeenCalledWith(
+        { excludeSystemTables: false, direction: "drop" },
         expect.any(Object),
       );
     });

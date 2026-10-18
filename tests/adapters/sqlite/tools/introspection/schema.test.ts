@@ -163,6 +163,38 @@ describe("Introspection Schema Tools", () => {
       expect(result.stats.rootTables).toEqual(["categories"]);
       expect(result.stats.leafTables).toEqual(["category_items"]);
     });
+
+    it("should not allow TEMP tables to shadow main table foreign keys or row counts", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TEMP TABLE employees (id INTEGER PRIMARY KEY)`,
+      );
+
+      const dgResult = (await tools.get("sqlite_dependency_graph")?.({
+        table_name: "employees",
+        include_row_counts: "true",
+      })) as {
+        success: boolean;
+        nodes: { table: string; rowCount?: number }[];
+        edges: { from: string; to: string }[];
+      };
+
+      expect(dgResult.success).toBe(true);
+      const empNode = dgResult.nodes.find((n) => n.table === "employees");
+      expect(empNode?.rowCount).toBe(2);
+      expect(dgResult.edges).toHaveLength(2);
+
+      const tsResult = (await tools.get("sqlite_topological_sort")?.({
+        dir: "create",
+        exclude_system_tables: true,
+      })) as {
+        success: boolean;
+        order: { table: string; dependencies: string[] }[];
+      };
+
+      expect(tsResult.success).toBe(true);
+      const empOrder = tsResult.order.find((o) => o.table === "employees");
+      expect(empOrder?.dependencies).toEqual(["departments"]);
+    });
   });
 
   // ===========================================================================

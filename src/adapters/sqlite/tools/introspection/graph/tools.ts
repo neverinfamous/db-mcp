@@ -50,10 +50,16 @@ export function createDependencyGraphTool(
         const input = DependencyGraphSchema.parse(
           mapStrictAliases(params, {
             tableName: "table",
+            table_name: "table",
             name: "table",
             target: "table",
             excludeSystem: "excludeSystemTables",
+            exclude_system: "excludeSystemTables",
+            exclude_system_tables: "excludeSystemTables",
             includeRows: "includeRowCounts",
+            include_rows: "includeRowCounts",
+            include_row_counts: "includeRowCounts",
+            nodes_only: "nodesOnly",
           }),
         );
 
@@ -175,6 +181,8 @@ export function createTopologicalSortTool(
         const input = TopologicalSortSchema.parse(
           mapStrictAliases(params, {
             excludeSystem: "excludeSystemTables",
+            exclude_system: "excludeSystemTables",
+            exclude_system_tables: "excludeSystemTables",
             dir: "direction",
             order: "direction",
           }),
