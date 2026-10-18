@@ -1447,20 +1447,55 @@ function normalizeParams(
   ) {
     const dynamicMapping: string[] = [];
     const boolKeys = ["excludeSystemTables", "recommendComposite"];
+    const defaultRest = ["table", "minSeverity", "excludeSystemTables", "recommendComposite", "queriesToAnalyze"];
+    const isSeverityLike = (v: unknown): boolean =>
+      typeof v === "string" && ["info", "warning", "error"].includes(v.trim().toLowerCase());
+    const isSqlQueryLike = (v: unknown): boolean =>
+      typeof v === "string" &&
+      /^\s*(?:EXPLAIN\b[\s\S]*?)?(?:SELECT|WITH|UPDATE|DELETE|INSERT|REPLACE|VALUES)\b/i.test(v);
+    const isBoolString = (v: unknown): boolean =>
+      typeof v === "string" && ["true", "false"].includes(v.trim().toLowerCase());
+    const hasOtherTableString =
+      args.filter(
+        (a) => typeof a === "string" && !isSeverityLike(a) && !isSqlQueryLike(a) && !isBoolString(a),
+      ).length > 0;
+
     for (const arg of args) {
-      if (Array.isArray(arg) && !dynamicMapping.includes("queriesToAnalyze")) {
+      if (
+        (Array.isArray(arg) ||
+          (typeof arg === "object" &&
+            arg !== null &&
+            ("sql" in arg || "query" in arg || "statement" in arg))) &&
+        !dynamicMapping.includes("queriesToAnalyze")
+      ) {
         dynamicMapping.push("queriesToAnalyze");
-      } else if (typeof arg === "boolean") {
+      } else if (typeof arg === "boolean" || isBoolString(arg)) {
         const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
         if (nextBool !== undefined) {
           dynamicMapping.push(nextBool);
+        } else {
+          const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
         }
       } else if (typeof arg === "string") {
-        if (!dynamicMapping.includes("table")) {
+        if (isSqlQueryLike(arg) && !dynamicMapping.includes("queriesToAnalyze")) {
+          dynamicMapping.push("queriesToAnalyze");
+        } else if (
+          isSeverityLike(arg) &&
+          (hasOtherTableString || dynamicMapping.includes("table")) &&
+          !dynamicMapping.includes("minSeverity")
+        ) {
+          dynamicMapping.push("minSeverity");
+        } else if (!dynamicMapping.includes("table")) {
           dynamicMapping.push("table");
         } else if (!dynamicMapping.includes("minSeverity")) {
           dynamicMapping.push("minSeverity");
+        } else if (!dynamicMapping.includes("queriesToAnalyze")) {
+          dynamicMapping.push("queriesToAnalyze");
         }
+      } else {
+        const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
       }
     }
     if (dynamicMapping.length > 0) {

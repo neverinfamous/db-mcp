@@ -217,11 +217,17 @@ const coerceQueryItem = (item: unknown): unknown => {
       Reflect.deleteProperty(obj, "query");
       Reflect.deleteProperty(obj, "statement");
     }
-    if (obj["parameters"] === undefined && obj["params"] !== undefined) {
-      obj["parameters"] = obj["params"];
+    if (obj["parameters"] === undefined) {
+      if (obj["params"] !== undefined) {
+        obj["parameters"] = obj["params"];
+        Reflect.deleteProperty(obj, "params");
+      } else if (obj["queryParams"] !== undefined) {
+        obj["parameters"] = obj["queryParams"];
+        Reflect.deleteProperty(obj, "queryParams");
+      }
+    } else {
       Reflect.deleteProperty(obj, "params");
-    } else if (obj["params"] !== undefined) {
-      Reflect.deleteProperty(obj, "params");
+      Reflect.deleteProperty(obj, "queryParams");
     }
     return obj;
   }

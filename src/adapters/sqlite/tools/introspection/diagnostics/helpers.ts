@@ -155,9 +155,9 @@ export function collectLocalSyntheticTables(planRows: Record<string, unknown>[])
     if (valuesMatch?.[1] !== undefined && valuesMatch[1] !== "") {
       localSyntheticTables.add(valuesMatch[1].toUpperCase());
     }
-    const subqMatch = /\b(SUBQUERY\s+\d+)\b/i.exec(detail);
-    if (subqMatch?.[1] !== undefined && subqMatch[1] !== "") {
-      localSyntheticTables.add(subqMatch[1].toUpperCase());
+    const subqMatch = /(?:\bSUBQUERY\s+\d+\b|\(SUBQUERY-\d+\))/i.exec(detail);
+    if (subqMatch?.[0] !== undefined && subqMatch[0] !== "") {
+      localSyntheticTables.add(subqMatch[0].toUpperCase());
     }
   }
   return localSyntheticTables;
@@ -188,7 +188,7 @@ export function extractExplainTargetAndIndex(detail: string): {
   }
 
   const indexMatch =
-    /USING\s+(?:AUTOMATIC\s+)?(?:COVERING\s+)?INDEX\s+(.*?)(?:\s*\(|\s+(?:LEFT-JOIN|RIGHT-JOIN|FULL-JOIN|EXISTS)$|$)/i.exec(trimmed);
+    /USING\s+(?:AUTOMATIC\s+)?(?:PARTIAL\s+)?(?:COVERING\s+)?INDEX\s+(.*?)(?:\s*\(|\s+(?:LEFT-JOIN|RIGHT-JOIN|FULL-JOIN|EXISTS)$|$)/i.exec(trimmed);
   const rawIndex = indexMatch?.[1]?.trim();
   const indexName = rawIndex !== undefined && rawIndex !== "" ? rawIndex : rawTable;
   return { rawTable, indexName, isVirtualTableScan };
@@ -423,26 +423,45 @@ export async function resolveIndexAuditTargetTable(
     return makeValidationError(`Invalid table name '${truncated}'`);
   }
 
+  const hasEmptySchemaPrefix =
+    parsed.schema?.trim() === "" && !trimmed.startsWith(".");
   if (
     trimmed.includes("\x00") || rawUnquoted.trim() === "" || rawUnquoted.length > 255 ||
-    (parsed.schema !== undefined && (parsed.schema.trim() === "" || parsed.table.trim() === ""))
+    /^\.+$/.test(rawUnquoted.trim()) || parsed.table.trim() === "" ||
+    /^\.+$/.test(parsed.table.trim()) || hasEmptySchemaPrefix
   ) {
     return makeValidationError(`Invalid table name '${truncated}'`);
   }
 
-  if (["sqlite_master", "sqlite_schema", "sqlite_temp_master", "sqlite_temp_schema"].includes(rawUnquoted.toLowerCase())) {
+  const catalogTables = new Set(["sqlite_master", "sqlite_schema", "sqlite_temp_master", "sqlite_temp_schema"]);
+  if (
+    catalogTables.has(rawUnquoted.toLowerCase()) ||
+    (parsed.schema !== undefined && ["main", "temp"].includes(parsed.schema.toLowerCase()) && catalogTables.has(parsed.table.toLowerCase()))
+  ) {
     return makeValidationError(`Cannot audit indexes on internal SQLite catalog table '${rawUnquoted}'.`);
   }
 
   const mainLiteralCheck = await adapter.executeReadQuery(
-    `SELECT type, name, sql FROM sqlite_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE`,
+    `SELECT type, name, sql FROM main.sqlite_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE`,
     [rawUnquoted],
   );
   if ((mainLiteralCheck.rows?.length ?? 0) > 0 && mainLiteralCheck.rows?.[0]) {
-    return finalizeTargetRow(mainLiteralCheck.rows[0], trimmed, "main", "");
+    return finalizeTargetRow(mainLiteralCheck.rows[0], trimmed, "main", "main.");
   }
 
-  if (parsed.schema !== undefined) {
+  if (parsed.schema === undefined || trimmed.startsWith(".")) {
+    try {
+      const tempCheck = await adapter.executeReadQuery(
+        `SELECT type, name, sql FROM "temp".sqlite_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE`,
+        [rawUnquoted],
+      );
+      if ((tempCheck.rows?.length ?? 0) > 0 && tempCheck.rows?.[0]) {
+        return finalizeTargetRow(tempCheck.rows[0], trimmed, "temp", '"temp".');
+      }
+    } catch { /* Ignore */ }
+  }
+
+  if (parsed.schema !== undefined && !trimmed.startsWith(".")) {
     const attachedSchemas = new Map<string, string>([["main", "main"], ["temp", "temp"]]);
     try {
       const dbList = await adapter.executeReadQuery(`PRAGMA database_list`);
@@ -454,7 +473,7 @@ export async function resolveIndexAuditTargetTable(
 
     const canonicalSchema = attachedSchemas.get(parsed.schema.toLowerCase());
     if (canonicalSchema !== undefined) {
-      const prefix = canonicalSchema.toLowerCase() === "main" ? "" : `${quoteSingleIdentifier(canonicalSchema)}.`;
+      const prefix = canonicalSchema.toLowerCase() === "main" ? "main." : `${quoteSingleIdentifier(canonicalSchema)}.`;
       const schemaCheck = await adapter.executeReadQuery(
         `SELECT type, name, sql FROM ${prefix}sqlite_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE`,
         [parsed.table],

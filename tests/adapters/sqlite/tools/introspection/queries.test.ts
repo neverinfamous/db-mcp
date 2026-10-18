@@ -305,6 +305,49 @@ describe("Introspection Query Tools", () => {
       })) as { success: boolean; code?: string };
       expect(missingDotRes.success).toBe(false);
       expect(missingDotRes.code).toBe("TABLE_NOT_FOUND");
+
+      await adapter.executeWriteQuery(
+        `CREATE TABLE ".lead_audit" (id INTEGER PRIMARY KEY, code TEXT UNIQUE, email TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE INDEX aaa_code_idx ON ".lead_audit"(code)`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE INDEX bbb_email_idx ON ".lead_audit"(email)`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE UNIQUE INDEX zzz_email_unique_idx ON ".lead_audit"(email)`,
+      );
+
+      const leadRes = (await tools.get("sqlite_index_audit")?.({
+        table: ".lead_audit",
+      })) as {
+        success: boolean;
+        findings: { type: string; index?: string; redundantOf?: string }[];
+      };
+      expect(leadRes.success).toBe(true);
+      const redundantMap = new Map(
+        leadRes.findings
+          .filter((f) => f.type === "redundant")
+          .map((f) => [f.index, f.redundantOf]),
+      );
+      expect(redundantMap.get("aaa_code_idx")).toMatch(/^sqlite_autoindex_/);
+      expect(redundantMap.get("bbb_email_idx")).toBe("zzz_email_unique_idx");
+
+      const dotOnlyRes = (await tools.get("sqlite_index_audit")?.({
+        table: '"."',
+      })) as { success: boolean; code?: string };
+      expect(dotOnlyRes.code).toBe("VALIDATION_ERROR");
+
+      const catalogRes = (await tools.get("sqlite_index_audit")?.({
+        table: "main.sqlite_master",
+      })) as { success: boolean; code?: string };
+      expect(catalogRes.code).toBe("VALIDATION_ERROR");
+
+      const sevFallback = (await tools.get("sqlite_index_audit")?.({
+        table: "warning",
+      })) as { success: boolean };
+      expect(sevFallback.success).toBe(true);
     });
   });
 
@@ -418,7 +461,7 @@ describe("Introspection Query Tools", () => {
       expect(result.plan.some((p) => p.scanType === "compound")).toBe(true);
     });
 
-    it("should resolve table aliases in comma-joins after post-alias NOT INDEXED / INDEXED BY", async () => {
+    it("should resolve table aliases in comma-joins after post-alias NOT INDEXED / INDEXED BY and not misclassify table names containing scan", async () => {
       await adapter.executeWriteQuery(
         `CREATE INDEX idx_emp_dept_comma ON employees(dept_id)`,
       );
@@ -435,6 +478,23 @@ describe("Introspection Query Tools", () => {
       expect(tables).toContain("departments");
       expect(tables).toContain("employees");
       expect(tables).not.toContain("e");
+
+      await adapter.executeWriteQuery(
+        `CREATE TABLE scan_logs (id INTEGER PRIMARY KEY, msg TEXT)`,
+      );
+      const pkPlan = (await tools.get("sqlite_query_plan")?.({
+        sql: "SELECT * FROM scan_logs WHERE id = ?",
+        parameters: [1],
+      })) as {
+        success: boolean;
+        plan: { scanType?: string }[];
+        analysis: { fullScans: string[]; indexScans: string[]; estimatedEfficiency: string };
+      };
+      expect(pkPlan.success).toBe(true);
+      expect(pkPlan.plan[0]?.scanType).toBe("search");
+      expect(pkPlan.analysis.fullScans).toEqual([]);
+      expect(pkPlan.analysis.indexScans).toContain("scan_logs");
+      expect(pkPlan.analysis.estimatedEfficiency).toBe("good");
     });
   });
 });

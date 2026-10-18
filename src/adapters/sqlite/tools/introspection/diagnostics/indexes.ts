@@ -53,14 +53,7 @@ interface AuditFinding {
 }
 
 function buildIndexEntry(name: string, table: string, sqlDef: string | null, columns: string[]): IndexEntry {
-  return {
-    name,
-    table,
-    columns,
-    unique: isUniqueIndexSql(sqlDef),
-    isImplicit: sqlDef === null || sqlDef === "",
-    isPartial: isPartialIndexSql(sqlDef),
-  };
+  return { name, table, columns, unique: isUniqueIndexSql(sqlDef), isImplicit: sqlDef === null || sqlDef === "", isPartial: isPartialIndexSql(sqlDef) };
 }
 
 export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
@@ -75,28 +68,54 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Index Audit"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const mappedParams = mapStrictAliases(params, {
-          tableName: "table",
-          excludeSystem: "excludeSystemTables",
-          severity: "minSeverity",
-          queries: "queriesToAnalyze",
+        let normalizedRaw = params;
+        if (typeof params === "object" && params !== null && !Array.isArray(params)) {
+          const copy = { ...(params as Record<string, unknown>) };
+          const singleSql = copy["query"] ?? copy["sql"] ?? copy["statement"];
+          const singleParams = copy["queryParams"] ?? copy["parameters"] ?? copy["params"];
+          if (singleSql !== undefined && copy["queriesToAnalyze"] === undefined && copy["queries"] === undefined) {
+            copy["queriesToAnalyze"] = singleParams !== undefined && typeof singleSql === "string" ? [{ sql: singleSql, parameters: singleParams }] : singleSql;
+          }
+          for (const k of ["query", "sql", "statement", "queryParams", "parameters", "params"]) Reflect.deleteProperty(copy, k);
+          normalizedRaw = copy;
+        }
+        const mappedParams = mapStrictAliases(normalizedRaw, {
+          tableName: "table", excludeSystem: "excludeSystemTables", severity: "minSeverity", queries: "queriesToAnalyze",
         });
         const input = IndexAuditSchema.parse(mappedParams);
         const excludeSystem = input.excludeSystemTables !== false;
 
-        let schemaPrefix = "";
+        let schemaPrefix = "main.";
         let schemaParam = "main";
         let targetTable: string | undefined;
-        let indexQuery = `SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'index'`;
+        let indexQuery = `SELECT name, tbl_name, sql FROM main.sqlite_master WHERE type = 'index'`;
 
         if (input.table !== undefined) {
           const resolved = await resolveIndexAuditTargetTable(adapter, input.table);
-          if (!resolved.ok) return resolved.response;
-          targetTable = resolved.targetTable;
-          schemaParam = resolved.schemaParam;
-          schemaPrefix = resolved.schemaPrefix;
-          const escaped = targetTable.replace(/'/g, "''");
-          indexQuery = `SELECT name, tbl_name, sql FROM ${schemaPrefix}sqlite_master WHERE type = 'index' AND tbl_name = '${escaped}'`;
+          if (!resolved.ok) {
+            const rawTrimmed = input.table.trim();
+            const rawLower = rawTrimmed.toLowerCase();
+            if (resolved.response["code"] === "TABLE_NOT_FOUND" && input.minSeverity === undefined && (rawLower === "info" || rawLower === "warning" || rawLower === "error")) {
+              input.minSeverity = rawLower;
+              input.table = undefined;
+            } else if (
+              resolved.response["code"] === "TABLE_NOT_FOUND" &&
+              (input.queriesToAnalyze === undefined || input.queriesToAnalyze.length === 0) &&
+              isExplainableQuery(stripLeadingExplainAndComments(rawTrimmed))
+            ) {
+              input.queriesToAnalyze = [rawTrimmed];
+              input.recommendComposite = true;
+              input.table = undefined;
+            } else {
+              return resolved.response;
+            }
+          } else {
+            targetTable = resolved.targetTable;
+            schemaParam = resolved.schemaParam;
+            schemaPrefix = resolved.schemaPrefix;
+            const escaped = targetTable.replace(/'/g, "''");
+            indexQuery = `SELECT name, tbl_name, sql FROM ${schemaPrefix}sqlite_master WHERE type = 'index' AND tbl_name = '${escaped}'`;
+          }
         }
 
         const { virtualTables, shadowTables } = await collectVirtualAndShadowTables(adapter, schemaPrefix);
@@ -191,6 +210,8 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
 
         for (const [, tableIndexes] of byTable) {
           const sortedCandidates = [...tableIndexes].sort((a, b) => {
+            if (a.isImplicit !== b.isImplicit) return (a.isImplicit ? 0 : 1) - (b.isImplicit ? 0 : 1);
+            if (a.unique !== b.unique) return (a.unique ? 0 : 1) - (b.unique ? 0 : 1);
             const aHasExpr = a.columns.includes("<expression>") ? 1 : 0;
             const bHasExpr = b.columns.includes("<expression>") ? 1 : 0;
             if (aHasExpr !== bHasExpr) return aHasExpr - bHasExpr;
@@ -206,16 +227,13 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                 shorter.columns.length <= longer.columns.length &&
                 shorter.columns.every((col, k) => {
                   const lCol = longer.columns[k];
-                  return (
-                    col !== "<expression>" &&
-                    lCol !== undefined &&
-                    lCol !== "<expression>" &&
-                    col.toLowerCase() === lCol.toLowerCase()
-                  );
+                  return col !== "<expression>" && lCol !== undefined && lCol !== "<expression>" && col.toLowerCase() === lCol.toLowerCase();
                 });
               if (!isPrefix) continue;
-              if (shorter.columns.length === longer.columns.length && shorter.name <= longer.name) continue;
               if (shorter.unique && (shorter.columns.length < longer.columns.length || !longer.unique)) continue;
+              if (shorter.columns.length === longer.columns.length && !longer.isImplicit && shorter.unique === longer.unique && shorter.name.localeCompare(longer.name) <= 0) {
+                continue;
+              }
 
               findings.push({
                 type: "redundant",
@@ -231,7 +249,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Check 2: Missing FK indexes
-        let tableFilter = `SELECT name, sql FROM ${schemaPrefix}sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%'`;
+        let tableFilter = `SELECT name, sql FROM ${schemaPrefix}sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%' AND (sql IS NULL OR UPPER(LTRIM(sql)) NOT LIKE 'CREATE VIRTUAL TABLE%')`;
         if (targetTable !== undefined) {
           tableFilter += ` AND name = '${targetTable.replace(/'/g, "''")}'`;
         }

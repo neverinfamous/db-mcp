@@ -115,7 +115,8 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
                 : "";
 
           // Classify scan type from detail string
-          const detailUpper = detail.toUpperCase();
+          const detailTrimmed = detail.trim();
+          const detailUpper = detailTrimmed.toUpperCase();
           let scanType:
             | "full_scan"
             | "index_scan"
@@ -126,12 +127,12 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
             | "other" = "other";
           let table: string | undefined;
 
-          if (detailUpper.includes("SCAN")) {
+          if (/^SCAN\b/i.test(detailTrimmed)) {
             const {
               rawTable,
               indexName: rawIndexName,
               isVirtualTableScan,
-            } = extractExplainTargetAndIndex(detail);
+            } = extractExplainTargetAndIndex(detailTrimmed);
             table =
               rawTable !== undefined
                 ? resolveTableAliasFromSql(
@@ -173,10 +174,10 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
                 fullScans.push(table);
               }
             }
-          } else if (detailUpper.includes("SEARCH")) {
+          } else if (/^SEARCH\b/i.test(detailTrimmed)) {
             scanType = "search";
             const { rawTable, indexName: rawIndexName } =
-              extractExplainTargetAndIndex(detail);
+              extractExplainTargetAndIndex(detailTrimmed);
             table =
               rawTable !== undefined
                 ? resolveTableAliasFromSql(
