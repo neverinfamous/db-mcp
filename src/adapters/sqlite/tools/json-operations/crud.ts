@@ -20,6 +20,7 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly, write } from "../../../../utils/annotations.js";
 import {
+  quoteSingleIdentifier,
   unquoteIdentifier,
   validateJsonPath,
 } from "../../../../utils/index.js";
@@ -385,6 +386,35 @@ function validateJsonMutationPath(path: string, toolName: string): void {
   }
 }
 
+function validateNoNullByteKeys(
+  val: unknown,
+  seen = new WeakSet(),
+): void {
+  if (val === null || typeof val !== "object" || ArrayBuffer.isView(val)) {
+    return;
+  }
+  if (seen.has(val)) return;
+  seen.add(val);
+  if (Array.isArray(val)) {
+    for (const item of val) {
+      validateNoNullByteKeys(item, seen);
+    }
+    return;
+  }
+  for (const [k, v] of Object.entries(val)) {
+    if (k.includes("\x00")) {
+      throw new ValidationError(
+        "JSON object keys cannot contain null bytes",
+        "INVALID_JSON_PATH",
+        {
+          suggestion: "Remove null bytes (\\x00) from JSON object keys.",
+        },
+      );
+    }
+    validateNoNullByteKeys(v, seen);
+  }
+}
+
 /**
  * Set value in JSON
  */
@@ -430,7 +460,10 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
             aliasedParams["sets"] === undefined &&
             pathArr.length > 0 &&
             pathArr.every(
-              (item) => isRecord(item) && typeof item["path"] === "string",
+              (item) =>
+                isRecord(item) &&
+                (typeof item["path"] === "string" ||
+                  typeof item["jsonPath"] === "string"),
             )
           ) {
             const rest: Record<string, unknown> = {
@@ -440,6 +473,17 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
             delete rest["path"];
             aliasedParams = rest;
           }
+        } else if (
+          isRecord(aliasedParams) &&
+          isRecord(aliasedParams["path"]) &&
+          aliasedParams["sets"] === undefined
+        ) {
+          const rest: Record<string, unknown> = {
+            ...aliasedParams,
+            sets: aliasedParams["path"],
+          };
+          delete rest["path"];
+          aliasedParams = rest;
         }
         input = JsonSetSchema.parse(aliasedParams);
       } catch (error: unknown) {
@@ -467,6 +511,7 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
           if (invalidJsMsg !== null) {
             throw new ValidationError(invalidJsMsg, "VALIDATION_ERROR");
           }
+          validateNoNullByteKeys(s.value);
           return { path: s.path, jsonValue: serializeJson(s.value) };
         });
 
@@ -481,8 +526,28 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
           input.table,
         );
         const safeTable = resolvedTarget.safeTable;
-        const safeColumn = quoteTableColumn(input.column, resolvedTarget.table);
-        await validateColumnExists(adapter, input.table, input.column);
+        const rawSafeMainCol = quoteTableColumn(
+          input.column,
+          resolvedTarget.table,
+        );
+        if (unquoteIdentifier(rawSafeMainCol).toLowerCase() === "_version") {
+          throw new ValidationError(
+            "Cannot manually update _version column. It is managed automatically by OCC triggers.",
+            "VALIDATION_ERROR",
+          );
+        }
+        const resolvedMainCol = await validateColumnExists(
+          adapter,
+          input.table,
+          input.column,
+        );
+        const safeColumn =
+          resolvedMainCol.toLowerCase() ===
+            unquoteIdentifier(input.column).toLowerCase() ||
+          resolvedMainCol.toLowerCase() ===
+            unquoteIdentifier(rawSafeMainCol).toLowerCase()
+            ? quoteSingleIdentifier(resolvedMainCol)
+            : rawSafeMainCol;
 
         if (unquoteIdentifier(safeColumn).toLowerCase() === "_version") {
           throw new ValidationError(
@@ -491,12 +556,44 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
+        const resolvedColMap = new Map<string, string>();
         if (input.conditions) {
           for (const cond of input.conditions) {
             if (!cond.isExpression) {
-              quoteTableColumn(cond.column, resolvedTarget.table);
-              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
-                await validateColumnExists(adapter, input.table, cond.column);
+              const rawCondCol = quoteTableColumn(
+                cond.column,
+                resolvedTarget.table,
+              );
+              try {
+                const resolvedCondCol = await validateColumnExists(
+                  adapter,
+                  input.table,
+                  cond.column,
+                );
+                if (
+                  resolvedCondCol.toLowerCase() ===
+                    unquoteIdentifier(cond.column).toLowerCase() ||
+                  resolvedCondCol.toLowerCase() ===
+                    unquoteIdentifier(rawCondCol).toLowerCase()
+                ) {
+                  resolvedColMap.set(cond.column, resolvedCondCol);
+                }
+              } catch (colErr: unknown) {
+                if (isRowidAlias(cond.column, resolvedTarget.table)) {
+                  try {
+                    const safeRowidCol = quoteTableColumn(
+                      cond.column,
+                      resolvedTarget.table,
+                    );
+                    await adapter.executeReadQuery(
+                      `SELECT ${safeRowidCol} FROM ${safeTable} LIMIT 0`,
+                    );
+                  } catch {
+                    throw colErr;
+                  }
+                } else {
+                  throw colErr;
+                }
               }
             }
           }
@@ -505,6 +602,7 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
           ? normalizeConvenienceConditions(
               input.conditions,
               resolvedTarget.table,
+              resolvedColMap,
             )
           : undefined;
 
@@ -545,8 +643,8 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
           whereSql = whereSql
-            ? `(${whereSql}) AND _version = ?`
-            : `_version = ?`;
+            ? `(${whereSql}) AND typeof(_version) = 'integer' AND _version = ?`
+            : `typeof(_version) = 'integer' AND _version = ?`;
           whereParams.push(input.expectedVersion);
         }
 
@@ -687,7 +785,36 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const paths: string[] = [];
         if (input.path !== undefined) {
-          paths.push(input.path);
+          const trimmedPath = input.path.trim();
+          let expanded = false;
+          if (trimmedPath.startsWith("[") && trimmedPath.endsWith("]")) {
+            try {
+              const parsed: unknown = JSON.parse(trimmedPath);
+              if (
+                Array.isArray(parsed) &&
+                parsed.length > 0 &&
+                parsed.every((p) => typeof p === "string")
+              ) {
+                paths.push(...parsed);
+                expanded = true;
+              }
+            } catch {
+              // Fall through to single path string
+            }
+          } else if (
+            !trimmedPath.includes('"') &&
+            !trimmedPath.includes("'") &&
+            trimmedPath.includes(",")
+          ) {
+            const parts = trimmedPath.split(",").map((p) => p.trim());
+            if (parts.length > 1 && parts.every((p) => p.startsWith("$"))) {
+              paths.push(...parts);
+              expanded = true;
+            }
+          }
+          if (!expanded) {
+            paths.push(input.path);
+          }
         }
         if (input.paths && input.paths.length > 0) {
           paths.push(...input.paths);
@@ -711,8 +838,28 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
           input.table,
         );
         const safeTable = resolvedTarget.safeTable;
-        const safeColumn = quoteTableColumn(input.column, resolvedTarget.table);
-        await validateColumnExists(adapter, input.table, input.column);
+        const rawSafeMainCol = quoteTableColumn(
+          input.column,
+          resolvedTarget.table,
+        );
+        if (unquoteIdentifier(rawSafeMainCol).toLowerCase() === "_version") {
+          throw new ValidationError(
+            "Cannot manually update _version column. It is managed automatically by OCC triggers.",
+            "VALIDATION_ERROR",
+          );
+        }
+        const resolvedMainCol = await validateColumnExists(
+          adapter,
+          input.table,
+          input.column,
+        );
+        const safeColumn =
+          resolvedMainCol.toLowerCase() ===
+            unquoteIdentifier(input.column).toLowerCase() ||
+          resolvedMainCol.toLowerCase() ===
+            unquoteIdentifier(rawSafeMainCol).toLowerCase()
+            ? quoteSingleIdentifier(resolvedMainCol)
+            : rawSafeMainCol;
 
         if (unquoteIdentifier(safeColumn).toLowerCase() === "_version") {
           throw new ValidationError(
@@ -721,12 +868,44 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
+        const resolvedColMap = new Map<string, string>();
         if (input.conditions) {
           for (const cond of input.conditions) {
             if (!cond.isExpression) {
-              quoteTableColumn(cond.column, resolvedTarget.table);
-              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
-                await validateColumnExists(adapter, input.table, cond.column);
+              const rawCondCol = quoteTableColumn(
+                cond.column,
+                resolvedTarget.table,
+              );
+              try {
+                const resolvedCondCol = await validateColumnExists(
+                  adapter,
+                  input.table,
+                  cond.column,
+                );
+                if (
+                  resolvedCondCol.toLowerCase() ===
+                    unquoteIdentifier(cond.column).toLowerCase() ||
+                  resolvedCondCol.toLowerCase() ===
+                    unquoteIdentifier(rawCondCol).toLowerCase()
+                ) {
+                  resolvedColMap.set(cond.column, resolvedCondCol);
+                }
+              } catch (colErr: unknown) {
+                if (isRowidAlias(cond.column, resolvedTarget.table)) {
+                  try {
+                    const safeRowidCol = quoteTableColumn(
+                      cond.column,
+                      resolvedTarget.table,
+                    );
+                    await adapter.executeReadQuery(
+                      `SELECT ${safeRowidCol} FROM ${safeTable} LIMIT 0`,
+                    );
+                  } catch {
+                    throw colErr;
+                  }
+                } else {
+                  throw colErr;
+                }
               }
             }
           }
@@ -735,6 +914,7 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
           ? normalizeConvenienceConditions(
               input.conditions,
               resolvedTarget.table,
+              resolvedColMap,
             )
           : undefined;
 
@@ -775,8 +955,8 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
           whereSql = whereSql
-            ? `(${whereSql}) AND _version = ?`
-            : `_version = ?`;
+            ? `(${whereSql}) AND typeof(_version) = 'integer' AND _version = ?`
+            : `typeof(_version) = 'integer' AND _version = ?`;
           whereParams.push(input.expectedVersion);
         }
 

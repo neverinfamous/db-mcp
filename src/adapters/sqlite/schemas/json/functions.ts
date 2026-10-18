@@ -107,20 +107,83 @@ export const JsonExtractSchema = z.object({
 
 const coercePathsArray = (val: unknown): unknown => {
   if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return parsed;
+        }
+      } catch {
+        // Fall through to single path string
+      }
+    }
+    if (
+      !trimmed.includes('"') &&
+      !trimmed.includes("'") &&
+      trimmed.includes(",")
+    ) {
+      const parts = trimmed.split(",").map((p) => p.trim());
+      if (parts.length > 1 && parts.every((p) => p.startsWith("$"))) {
+        return parts;
+      }
+    }
     return [val];
   }
   return val;
 };
 
+const normalizeSetEntry = (item: unknown): unknown => {
+  if (!isRecord(item)) return item;
+  const pathVal = item["path"] ?? item["jsonPath"];
+  const hasValue =
+    "value" in item || "newValue" in item || "data" in item;
+  const valueVal =
+    "value" in item
+      ? item["value"]
+      : "newValue" in item
+        ? item["newValue"]
+        : item["data"];
+  if (typeof pathVal === "string" && hasValue) {
+    return { path: pathVal, value: valueVal };
+  }
+  return item;
+};
+
 const coerceSetsArray = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (
+      (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
+      (trimmed.startsWith("{") && trimmed.endsWith("}"))
+    ) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        return coerceSetsArray(parsed);
+      } catch {
+        return val;
+      }
+    }
+  }
+  if (Array.isArray(val)) {
+    return val.map(normalizeSetEntry);
+  }
   if (isRecord(val)) {
     const keys = Object.keys(val);
+    const allowedSingleKeys = new Set([
+      "path",
+      "jsonPath",
+      "value",
+      "newValue",
+      "data",
+    ]);
     if (
-      typeof val["path"] === "string" &&
-      "value" in val &&
-      keys.every((k) => k === "path" || k === "value")
+      (typeof val["path"] === "string" ||
+        typeof val["jsonPath"] === "string") &&
+      ("value" in val || "newValue" in val || "data" in val) &&
+      keys.every((k) => allowedSingleKeys.has(k))
     ) {
-      return [val];
+      return [normalizeSetEntry(val)];
     }
     const entries = Object.entries(val);
     if (entries.length > 0 && entries.every(([k]) => k.startsWith("$"))) {

@@ -638,6 +638,113 @@ describe("JSON Operations Tools - Mutations", () => {
         b: 2,
       });
     });
+
+    it("should handle literal table-prefixed columns, WITHOUT ROWID rowid conditions, null-byte object keys, CSV/JSON paths, and multi-path positional remove", async () => {
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        timestamp: new Date(),
+        requestId: "codemode-test-2",
+        scopes: ["read", "write", "admin"],
+      });
+      const sqlite = api.createSandboxBindings() as {
+        json: {
+          set: (...args: unknown[]) => Promise<{
+            success: boolean;
+            rowsAffected?: number;
+            code?: string;
+          }>;
+          remove: (...args: unknown[]) => Promise<{
+            success: boolean;
+            rowsAffected?: number;
+            code?: string;
+          }>;
+        };
+      };
+
+      // 1. Literal table-prefixed column name
+      await adapter.executeWriteQuery(`
+        CREATE TABLE tbl_pref (
+          id INTEGER PRIMARY KEY,
+          "tbl_pref.col" TEXT,
+          "tbl_pref.cond" TEXT
+        )
+      `);
+      await adapter.executeWriteQuery(`
+        INSERT INTO tbl_pref VALUES (1, '{"x": 1, "y": 2, "z": 3}', 'match')
+      `);
+
+      const prefSetRes = await sqlite.json.set(
+        "tbl_pref",
+        "tbl_pref.col",
+        { "$.a": 10, "$.b": 20 },
+        { "tbl_pref.cond": "match" },
+      );
+      expect(prefSetRes.rowsAffected).toBe(1);
+
+      // Multi-path positional remove + literal table-prefixed column
+      const prefRemRes = await sqlite.json.remove(
+        "tbl_pref",
+        "tbl_pref.col",
+        "$.x",
+        "$.y",
+        { "tbl_pref.cond": "match" },
+      );
+      expect(prefRemRes.rowsAffected).toBe(1);
+
+      // CSV path string and JSON array string in remove
+      const csvRemRes = (await tools.get("sqlite_json_remove")?.({
+        table: "tbl_pref",
+        column: "tbl_pref.col",
+        paths: "$.a, $.b",
+        conditions: { id: 1 },
+      })) as { success: boolean; rowsAffected: number };
+      expect(csvRemRes.success).toBe(true);
+      expect(csvRemRes.rowsAffected).toBe(1);
+
+      const checkPref = await adapter.executeReadQuery(
+        'SELECT "tbl_pref.col" AS c FROM tbl_pref WHERE id = 1',
+      );
+      expect(JSON.parse(checkPref.rows?.[0]?.c as string)).toEqual({ z: 3 });
+
+      // 2. Null-byte object key in sqlite_json_set must be rejected with INVALID_JSON_PATH
+      const nullKeyRes = (await tools.get("sqlite_json_set")?.({
+        table: "tbl_pref",
+        column: "tbl_pref.col",
+        path: "$.bad",
+        value: { "bad\x00key": 1 },
+        conditions: { id: 1 },
+      })) as { success: boolean; code: string };
+      expect(nullKeyRes.success).toBe(false);
+      expect(nullKeyRes.code).toBe("INVALID_JSON_PATH");
+
+      // 3. WITHOUT ROWID table rejecting rowid condition with COLUMN_NOT_FOUND
+      await adapter.executeWriteQuery(`
+        CREATE TABLE tbl_wo_rowid (
+          k TEXT PRIMARY KEY,
+          doc TEXT
+        ) WITHOUT ROWID
+      `);
+      await adapter.executeWriteQuery(`
+        INSERT INTO tbl_wo_rowid VALUES ('k1', '{"v": 1}')
+      `);
+      const woSetRes = (await tools.get("sqlite_json_set")?.({
+        table: "tbl_wo_rowid",
+        column: "doc",
+        path: "$.v",
+        value: 2,
+        conditions: { rowid: 1 },
+      })) as { success: boolean; code: string };
+      expect(woSetRes.success).toBe(false);
+      expect(woSetRes.code).toBe("COLUMN_NOT_FOUND");
+
+      const woRemRes = (await tools.get("sqlite_json_remove")?.({
+        table: "tbl_wo_rowid",
+        column: "doc",
+        path: "$.v",
+        conditions: { rowid: 1 },
+      })) as { success: boolean; code: string };
+      expect(woRemRes.success).toBe(false);
+      expect(woRemRes.code).toBe("COLUMN_NOT_FOUND");
+    });
   });
 
   describe("sqlite_json_array_append", () => {

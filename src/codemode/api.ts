@@ -5684,17 +5684,30 @@ function normalizeParams(
       methodName === "put" ||
       scopedKey === "json.set" ||
       scopedKey === "json.put";
+    const allowedSingleSetKeys = new Set([
+      "path",
+      "jsonPath",
+      "value",
+      "newValue",
+      "data",
+    ]);
     const isSetsArg =
       isSetMethod &&
       ((Array.isArray(args[2]) &&
         args[2].length > 0 &&
         args[2].every(
-          (item) => isRecord(item) && typeof item["path"] === "string",
+          (item) =>
+            isRecord(item) &&
+            (typeof item["path"] === "string" ||
+              typeof item["jsonPath"] === "string"),
         )) ||
         (isRecord(args[2]) &&
-          ((typeof args[2]["path"] === "string" &&
-            "value" in args[2] &&
-            Object.keys(args[2]).every((k) => k === "path" || k === "value")) ||
+          (((typeof args[2]["path"] === "string" ||
+            typeof args[2]["jsonPath"] === "string") &&
+            ("value" in args[2] ||
+              "newValue" in args[2] ||
+              "data" in args[2]) &&
+            Object.keys(args[2]).every((k) => allowedSingleSetKeys.has(k))) ||
             (Object.keys(args[2]).length > 0 &&
               Object.keys(args[2]).every((k) => k.startsWith("$"))))));
     const dynamicMapping: string[] = isSetsArg
@@ -5705,7 +5718,10 @@ function normalizeParams(
     for (let i = startIdx; i < args.length; i++) {
       const arg = args[i];
       if (
-        typeof arg === "number" &&
+        (typeof arg === "number" ||
+          (typeof arg === "string" &&
+            arg.trim() !== "" &&
+            /^-?\d+$/.test(arg.trim()))) &&
         !dynamicMapping.includes("expectedVersion")
       ) {
         dynamicMapping.push("expectedVersion");
@@ -5725,25 +5741,43 @@ function normalizeParams(
     (groupName === "json" && methodName === "delete") ||
     scopedKey === "json.delete"
   ) {
-    const isPathsArray = Array.isArray(args[2]);
+    const isMultiPositionalPaths =
+      typeof args[2] === "string" &&
+      args[2].trim().startsWith("$") &&
+      typeof args[3] === "string" &&
+      args[3].trim().startsWith("$");
+    const isPathsArray = Array.isArray(args[2]) || isMultiPositionalPaths;
     const dynamicMapping: string[] = [
       "table",
       "column",
       isPathsArray ? "paths" : "path",
     ];
     const restKeys = ["conditions", "expectedVersion"];
+    let acceptingMorePaths = isMultiPositionalPaths;
     for (let i = 3; i < args.length; i++) {
       const arg = args[i];
       if (
-        typeof arg === "number" &&
-        !dynamicMapping.includes("expectedVersion")
+        acceptingMorePaths &&
+        typeof arg === "string" &&
+        arg.trim().startsWith("$")
       ) {
-        dynamicMapping.push("expectedVersion");
-      } else if (!dynamicMapping.includes("conditions")) {
-        dynamicMapping.push("conditions");
+        dynamicMapping.push("paths");
       } else {
-        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
-        if (fallback !== undefined) dynamicMapping.push(fallback);
+        acceptingMorePaths = false;
+        if (
+          (typeof arg === "number" ||
+            (typeof arg === "string" &&
+              arg.trim() !== "" &&
+              /^-?\d+$/.test(arg.trim()))) &&
+          !dynamicMapping.includes("expectedVersion")
+        ) {
+          dynamicMapping.push("expectedVersion");
+        } else if (!dynamicMapping.includes("conditions")) {
+          dynamicMapping.push("conditions");
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
       }
     }
     effectiveParamMapping = dynamicMapping;
@@ -7939,7 +7973,19 @@ function normalizeParams(
     }
     
     if (key !== undefined) {
-      result[key] = arg;
+      if (
+        key === "paths" &&
+        typeof arg === "string" &&
+        effectiveParamMapping.filter((k) => k === "paths").length > 1
+      ) {
+        if (Array.isArray(result["paths"])) {
+          result["paths"].push(arg);
+        } else {
+          result["paths"] = [arg];
+        }
+      } else {
+        result[key] = arg;
+      }
       posCount++;
     }
   }
