@@ -242,6 +242,27 @@ describe("Introspection Tools - Schema Diff", () => {
       expect(Object.keys(res.sections)).toEqual(["tables"]);
       expect(res.summary.totalChanges).toBe(0);
       expect(res.summary.severity).toBe("none");
+
+      const lightweightRes = (await tools.get("sqlite_schema_diff")?.({
+        baseline: "'current'",
+        target: {
+          tables: [
+            {
+              name: "users",
+              columns: [
+                { name: "id", type: "INTEGER", primaryKey: true },
+                { name: "name" },
+              ],
+            },
+          ],
+        },
+        exclude_system_tables: true,
+      })) as {
+        success: boolean;
+        summary: { totalChanges: number; severity: string };
+      };
+      expect(lightweightRes.success).toBe(true);
+      expect(lightweightRes.summary.totalChanges).toBeGreaterThan(0);
     });
   });
 });

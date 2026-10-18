@@ -51,9 +51,15 @@ export const SchemaSnapshotShape = z.object({
           .array(
             z.object({
               name: z.string(),
-              type: z.string(),
-              nullable: z.boolean(),
-              primaryKey: z.boolean(),
+              type: z.string().optional().default("UNKNOWN"),
+              nullable: z.preprocess(
+                coerceBoolean,
+                z.boolean().optional().default(true),
+              ),
+              primaryKey: z.preprocess(
+                coerceBoolean,
+                z.boolean().optional().default(false),
+              ),
               defaultValue: z.unknown().optional(),
             }),
           )
@@ -67,7 +73,10 @@ export const SchemaSnapshotShape = z.object({
       z.object({
         name: z.string(),
         table: z.string(),
-        unique: z.boolean(),
+        unique: z.preprocess(
+          coerceBoolean,
+          z.boolean().optional().default(false),
+        ),
         sql: z.string(),
       }).strict(),
     )
@@ -282,7 +291,8 @@ const normalizeDiffEndpoint = (val: unknown): unknown => {
   let resolved = val;
   if (typeof resolved === "string") {
     const trimmed = resolved.trim();
-    if (trimmed.toLowerCase() === "current") return "current";
+    const unquoted = trimmed.replace(/^["'`]|["'`]$/g, "").trim();
+    if (unquoted.toLowerCase() === "current") return "current";
     if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
       try {
         resolved = JSON.parse(trimmed) as unknown;

@@ -23,6 +23,7 @@ import {
   mapStrictAliases,
   resolveGraphTargetTable,
 } from "../graph/helpers.js";
+import { isPartialIndexSql } from "../diagnostics/helpers.js";
 import { quoteSingleIdentifier } from "../../../../../utils/identifiers.js";
 import { rowString, rowStringOrNull } from "../../../../../utils/row-accessors.js";
 
@@ -51,10 +52,13 @@ export function createConstraintAnalysisTool(
         const input = ConstraintAnalysisSchema.parse(
           mapStrictAliases(params, {
             tableName: "table",
+            table_name: "table",
             name: "table",
             target: "table",
             check: "checks",
             excludeSystem: "excludeSystemTables",
+            exclude_system: "excludeSystemTables",
+            exclude_system_tables: "excludeSystemTables",
           }),
         );
 
@@ -64,8 +68,35 @@ export function createConstraintAnalysisTool(
             input.table,
             "Constraint analysis",
           );
-          if (!resolved.ok) return resolved.response;
-          input.table = resolved.canonicalName;
+          if (!resolved.ok) {
+            const validChecks = new Set([
+              "missing_pk",
+              "missing_not_null",
+              "unindexed_fk",
+              "missing_fk",
+            ]);
+            const candidateParts = input.table
+              .split(",")
+              .map((s) => s.trim().toLowerCase())
+              .filter((s) => s.length > 0);
+            if (
+              input.checks === undefined &&
+              candidateParts.length > 0 &&
+              candidateParts.every((p) => validChecks.has(p))
+            ) {
+              input.checks = candidateParts as (
+                | "missing_pk"
+                | "missing_not_null"
+                | "unindexed_fk"
+                | "missing_fk"
+              )[];
+              input.table = undefined;
+            } else {
+              return resolved.response;
+            }
+          } else {
+            input.table = resolved.canonicalName;
+          }
         }
 
         const checksToRun = input.checks ?? [
@@ -163,13 +194,13 @@ export function createConstraintAnalysisTool(
                )
                SELECT t.name as tableName, f.id as fkId, f."table" as referencedTable, f."from" as fromCol, f.seq as seq 
                FROM user_tables t 
-               JOIN pragma_foreign_key_list(t.name) f
+               JOIN pragma_foreign_key_list(t.name, 'main') f
                ORDER BY t.name, f.id, f.seq`
             );
             for (const row of allFksResult.rows ?? []) {
-              const tName = rowString(row, "tableName");
-              if (!fkMap.has(tName)) fkMap.set(tName, []);
-              const arr = fkMap.get(tName);
+              const tKey = rowString(row, "tableName").toLowerCase();
+              if (!fkMap.has(tKey)) fkMap.set(tKey, []);
+              const arr = fkMap.get(tKey);
               if (arr) {
                 arr.push({
                   id: Number(row["fkId"] ?? 0),
@@ -183,9 +214,9 @@ export function createConstraintAnalysisTool(
             for (const tName of tables) {
               try {
                 const fkResult = await adapter.executeReadQuery(
-                  `PRAGMA foreign_key_list(${quoteSingleIdentifier(tName)})`,
+                  `PRAGMA main.foreign_key_list(${quoteSingleIdentifier(tName)})`,
                 );
-                fkMap.set(tName, fkResult.rows ?? []);
+                fkMap.set(tName.toLowerCase(), fkResult.rows ?? []);
               } catch {
                 // Ignore individual table errors
               }
@@ -193,43 +224,74 @@ export function createConstraintAnalysisTool(
           }
         }
 
-        // Fetch all indexed column sequences (including auto-indexes for UNIQUE constraints)
-        const tableIndexCols = new Map<string, string[][]>();
+        // Fetch all indexed column sequences (including auto-indexes for UNIQUE constraints, excluding partial indexes)
+        const tableIndexCols = new Map<string, (string | null)[][]>();
         if (checksToRun.includes("unindexed_fk")) {
           try {
             const idxColsResult = await adapter.executeReadQuery(
-              `SELECT m.name as indexName, m.tbl_name as tableName, p.name as columnName, p.seqno as seqno
+              `SELECT m.name as indexName, m.tbl_name as tableName, m.sql as indexSql, p.name as columnName, p.seqno as seqno
                FROM sqlite_master m
-               JOIN pragma_index_info(m.name) p
+               JOIN pragma_index_info(m.name, 'main') p
                WHERE m.type = 'index' AND m.tbl_name NOT LIKE 'sqlite_%'
                ORDER BY m.name, p.seqno`
             );
-            const byIndex = new Map<string, { table: string; cols: string[] }>();
+            const byIndex = new Map<string, { tableKey: string; cols: (string | null)[] }>();
             for (const row of idxColsResult.rows ?? []) {
+              const indexSql = rowStringOrNull(row, "indexSql");
+              if (isPartialIndexSql(indexSql)) continue;
               const idxName = rowString(row, "indexName");
-              const tName = rowString(row, "tableName");
+              const tKey = rowString(row, "tableName").toLowerCase();
               const cName = rowStringOrNull(row, "columnName");
               let entry = byIndex.get(idxName);
               if (!entry) {
-                entry = { table: tName, cols: [] };
+                entry = { tableKey: tKey, cols: [] };
                 byIndex.set(idxName, entry);
               }
-              entry.cols.push(cName ? cName.toLowerCase() : "<expression>");
+              entry.cols.push(cName ? cName.toLowerCase() : null);
             }
-            for (const { table: tName, cols } of byIndex.values()) {
-              let list = tableIndexCols.get(tName);
+            for (const { tableKey, cols } of byIndex.values()) {
+              let list = tableIndexCols.get(tableKey);
               if (!list) {
                 list = [];
-                tableIndexCols.set(tName, list);
+                tableIndexCols.set(tableKey, list);
               }
               list.push(cols);
             }
           } catch {
-            // Ignore
+            try {
+              const idxListResult = await adapter.executeReadQuery(
+                `SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name NOT LIKE 'sqlite_%'`,
+              );
+              for (const idxRow of idxListResult.rows ?? []) {
+                if (isPartialIndexSql(rowStringOrNull(idxRow, "sql"))) continue;
+                const idxName = rowString(idxRow, "name");
+                const tKey = rowString(idxRow, "tbl_name").toLowerCase();
+                try {
+                  const infoRes = await adapter.executeReadQuery(
+                    `PRAGMA main.index_info(${quoteSingleIdentifier(idxName)})`,
+                  );
+                  const cols = (infoRes.rows ?? []).map((r) => {
+                    const c = rowStringOrNull(r, "name");
+                    return c ? c.toLowerCase() : null;
+                  });
+                  let list = tableIndexCols.get(tKey);
+                  if (!list) {
+                    list = [];
+                    tableIndexCols.set(tKey, list);
+                  }
+                  list.push(cols);
+                } catch {
+                  // Ignore individual index errors
+                }
+              }
+            } catch {
+              // Ignore
+            }
           }
         }
 
         for (const tableName of tables) {
+          const tableKey = tableName.toLowerCase();
           const tableInfo = schema.tables.find((t) => t.name === tableName);
           if (!tableInfo?.columns || tableInfo.columns.length === 0) continue;
           
@@ -283,11 +345,11 @@ export function createConstraintAnalysisTool(
 
           // Check: Unindexed foreign keys
           if (checksToRun.includes("unindexed_fk")) {
-            const fks = fkMap.get(tableName) ?? [];
+            const fks = fkMap.get(tableKey) ?? [];
 
             if (fks.length > 0) {
-              const indexColSeqs: string[][] = [
-                ...(tableIndexCols.get(tableName) ?? []),
+              const indexColSeqs: (string | null)[][] = [
+                ...(tableIndexCols.get(tableKey) ?? []),
               ];
 
               // Also treat the primary key columns (ordered by pkIndex) as an index
@@ -354,7 +416,7 @@ export function createConstraintAnalysisTool(
 
           // Check: Missing FK (columns named _id without FK declaration)
           if (checksToRun.includes("missing_fk")) {
-            const fks = fkMap.get(tableName) ?? [];
+            const fks = fkMap.get(tableKey) ?? [];
             const fkColumns = new Set(
               fks.map((fk) => rowString(fk, "from").toLowerCase()),
             );

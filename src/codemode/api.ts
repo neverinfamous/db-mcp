@@ -1264,12 +1264,29 @@ function normalizeParams(
   }
   if (
     (methodName === "schemaDiff" ||
+      methodName === "diff" ||
       scopedKey === "introspection.schemaDiff" ||
       scopedKey === "introspection.diff") &&
-    args.length === 3 &&
-    typeof args[2] === "boolean"
+    args.length >= 3
   ) {
-    effectiveParamMapping = ["baseline", "target", "excludeSystemTables"];
+    const dynamicMapping: string[] = ["baseline", "target"];
+    for (let i = 2; i < args.length; i++) {
+      const arg = args[i];
+      if (
+        (typeof arg === "boolean" ||
+          (typeof arg === "string" &&
+            ["true", "false", "1", "0"].includes(arg.trim().toLowerCase()))) &&
+        !dynamicMapping.includes("excludeSystemTables")
+      ) {
+        dynamicMapping.push("excludeSystemTables");
+      } else if (
+        (Array.isArray(arg) || typeof arg === "string") &&
+        !dynamicMapping.includes("sections")
+      ) {
+        dynamicMapping.push("sections");
+      }
+    }
+    effectiveParamMapping = dynamicMapping;
   }
   if (
     methodName === "constraintAnalysis" ||
@@ -1277,11 +1294,43 @@ function normalizeParams(
     scopedKey === "introspection.constraintAnalysis" ||
     scopedKey === "introspection.constraints"
   ) {
+    const validChecks = new Set([
+      "missing_pk",
+      "missing_not_null",
+      "unindexed_fk",
+      "missing_fk",
+    ]);
+    const isCheckListString = (v: unknown): v is string => {
+      if (typeof v !== "string") return false;
+      const parts = v
+        .split(",")
+        .map((s) => s.trim().toLowerCase())
+        .filter((s) => s.length > 0);
+      return parts.length > 0 && parts.every((p) => validChecks.has(p));
+    };
+    if (
+      args.length >= 2 &&
+      isCheckListString(args[0]) &&
+      isCheckListString(args[1])
+    ) {
+      const checkArgs: string[] = [];
+      let idx = 0;
+      while (idx < args.length && isCheckListString(args[idx])) {
+        checkArgs.push(args[idx] as string);
+        idx++;
+      }
+      args = [checkArgs, ...args.slice(idx)];
+    }
     const dynamicMapping: string[] = [];
     for (const arg of args) {
       if (Array.isArray(arg) && !dynamicMapping.includes("checks")) {
         dynamicMapping.push("checks");
-      } else if (typeof arg === "boolean" && !dynamicMapping.includes("excludeSystemTables")) {
+      } else if (
+        (typeof arg === "boolean" ||
+          (typeof arg === "string" &&
+            ["true", "false", "1", "0"].includes(arg.trim().toLowerCase()))) &&
+        !dynamicMapping.includes("excludeSystemTables")
+      ) {
         dynamicMapping.push("excludeSystemTables");
       } else if (typeof arg === "string") {
         if (!dynamicMapping.includes("table")) {

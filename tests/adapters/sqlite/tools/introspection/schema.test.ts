@@ -866,6 +866,41 @@ describe("Introspection Schema Tools", () => {
       const missingFk = mcpMidRes.findings.find((f) => f.type === "missing_fk");
       expect(missingFk?.suggestion).toContain(`REFERENCES "parent_table"(id)`);
     });
+
+    it("should ignore TEMP table shadowing, ignore partial indexes for FK coverage, and fallback when table arg is a check name", async () => {
+      // Create a partial index on employees(dept_id) — should NOT satisfy unindexed_fk
+      await adapter.executeWriteQuery(
+        `CREATE INDEX idx_emp_dept_partial ON employees(dept_id) WHERE dept_id IS NOT NULL`,
+      );
+      // Create a TEMP table shadowing 'employees' without FKs
+      await adapter.executeWriteQuery(
+        `CREATE TEMP TABLE employees (id INTEGER PRIMARY KEY)`,
+      );
+
+      const empRes = (await tools.get("sqlite_constraint_analysis")?.({
+        table_name: "employees",
+        exclude_system_tables: true,
+      })) as {
+        success: boolean;
+        findings: { type: string; table: string }[];
+      };
+      expect(empRes.success).toBe(true);
+      expect(empRes.findings.some((f) => f.type === "unindexed_fk")).toBe(true);
+      expect(empRes.findings.some((f) => f.type === "missing_fk")).toBe(false);
+
+      // Single string arg matching valid check name(s) when no table of that name exists
+      const checkFallbackRes = (await tools.get("sqlite_constraint_analysis")?.({
+        table: "unindexed_fk",
+      })) as {
+        success: boolean;
+        findings: { type: string }[];
+      };
+      expect(checkFallbackRes.success).toBe(true);
+      expect(checkFallbackRes.findings.length).toBeGreaterThan(0);
+      expect(
+        checkFallbackRes.findings.every((f) => f.type === "unindexed_fk"),
+      ).toBe(true);
+    });
   });
 
   // ===========================================================================

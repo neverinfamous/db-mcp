@@ -210,6 +210,8 @@ export function createSchemaDiffTool(adapter: SqliteAdapter): ToolDefinition {
             to: "target",
             source: "baseline",
             excludeSystem: "excludeSystemTables",
+            exclude_system: "excludeSystemTables",
+            exclude_system_tables: "excludeSystemTables",
           }),
         );
         if (input.baseline === undefined || input.target === undefined) {

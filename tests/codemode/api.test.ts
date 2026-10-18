@@ -1452,6 +1452,28 @@ describe("codemode api", () => {
         { table: "orders", excludeSystemTables: false },
         expect.any(Object),
       );
+
+      // schemaDiff with 4 args: (baseline, target, excludeSystemTables, sections)
+      await introApi["schemaDiff"]?.("current", snapB, false, ["tables"]);
+      expect(diffTool.handler).toHaveBeenCalledWith(
+        {
+          baseline: "current",
+          target: snapB,
+          excludeSystemTables: false,
+          sections: ["tables"],
+        },
+        expect.any(Object),
+      );
+
+      // constraintAnalysis with multiple check strings -> { checks }
+      await introApi["constraintAnalysis"]?.("missing_pk", "unindexed_fk", false);
+      expect(constraintsTool.handler).toHaveBeenCalledWith(
+        {
+          checks: ["missing_pk", "unindexed_fk"],
+          excludeSystemTables: false,
+        },
+        expect.any(Object),
+      );
     });
 
     it("should handle json.insert and json.update positional arguments and object disambiguation", async () => {
