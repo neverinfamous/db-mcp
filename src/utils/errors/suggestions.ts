@@ -680,6 +680,13 @@ const ERROR_SUGGESTIONS: {
     code: "JSON_SERIALIZATION_ERROR",
   },
   {
+    pattern: /The bound string, buffer, or bigint is too big/i,
+    suggestion:
+      "Ensure bound strings, buffers, and BigInt values are within SQLite's supported size and 64-bit signed integer limits (-9223372036854775808 to 9223372036854775807).",
+    category: ErrorCategory.VALIDATION,
+    code: "VALIDATION_ERROR",
+  },
+  {
     pattern:
       /(expected property name|unexpected token|JSON at position|Expected double-quoted property name|Maximum call stack size exceeded|JSON nested too deep)/i,
     suggestion:

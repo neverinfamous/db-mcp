@@ -101,9 +101,23 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
           input.table,
         );
         const safeTable = resolvedTarget.safeTable;
-        await validateColumnExists(adapter, input.table, input.column);
-        const safeColumn = quoteTableColumn(input.column, resolvedTarget.table);
-        const normalizedMainCol = unquoteIdentifier(safeColumn).toLowerCase();
+        const rawSafeMainCol = quoteTableColumn(
+          input.column,
+          resolvedTarget.table,
+        );
+        if (unquoteIdentifier(rawSafeMainCol).toLowerCase() === "_version") {
+          throw new ValidationError(
+            "Cannot manually insert JSON into _version column. It is managed automatically by OCC triggers.",
+            "VALIDATION_ERROR",
+          );
+        }
+        const resolvedMainCol = await validateColumnExists(
+          adapter,
+          input.table,
+          input.column,
+        );
+        const safeColumn = quoteSingleIdentifier(resolvedMainCol);
+        const normalizedMainCol = resolvedMainCol.toLowerCase();
 
         if (normalizedMainCol === "_version") {
           throw new ValidationError(
@@ -122,6 +136,7 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
+        validateNoNullByteKeys(input.data);
         const valueJson = serializeJson(input.data);
         const useJsonb = isJsonbSupported();
         let sql: string;
@@ -134,8 +149,23 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
 
           queryParams.push(valueJson); // first parameter is the json string
           for (const key of keys) {
-            const safeKey = quoteTableColumn(key, resolvedTarget.table);
-            const normalizedKey = unquoteIdentifier(safeKey).toLowerCase();
+            const rawSafeKey = quoteTableColumn(key, resolvedTarget.table);
+            const preNormalizedKey = unquoteIdentifier(rawSafeKey).toLowerCase();
+
+            if (preNormalizedKey === "_version") {
+              throw new ValidationError(
+                "Cannot manually set _version column in otherColumns. It is managed automatically by OCC triggers.",
+                "VALIDATION_ERROR",
+              );
+            }
+
+            const resolvedOtherCol = await validateColumnExists(
+              adapter,
+              input.table,
+              key,
+            );
+            const safeKey = quoteSingleIdentifier(resolvedOtherCol);
+            const normalizedKey = resolvedOtherCol.toLowerCase();
 
             if (normalizedKey === normalizedMainCol) {
               throw new ValidationError(
@@ -165,7 +195,6 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
             }
             seenOtherCols.add(normalizedKey);
 
-            await validateColumnExists(adapter, input.table, key);
             const rawVal = input.otherColumns[key];
             if (typeof rawVal === "function" || typeof rawVal === "symbol") {
               throw new ValidationError(
@@ -234,6 +263,32 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
       }
     },
   };
+}
+
+function validateJsonUpdatePath(path: string): void {
+  validateJsonPath(path);
+  const unquotedPath = path.replace(
+    /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'/g,
+    "",
+  );
+  if (unquotedPath.includes("[*]")) {
+    throw new ValidationError(
+      "SQLite json_update does not support wildcard '[*]' paths. Specify a concrete array index like $[0] or $[#-1].",
+      "INVALID_JSON_PATH",
+    );
+  }
+  if (/\[-\d+\]/.test(unquotedPath)) {
+    throw new ValidationError(
+      "SQLite json_update does not support negative array indices like $[-1]. Use $[#-1] to index from the end of an array.",
+      "INVALID_JSON_PATH",
+    );
+  }
+  if (unquotedPath.includes("[#]")) {
+    throw new ValidationError(
+      "SQLite json_update only updates existing paths and does not support '[#]' append paths. Use $[#-1] to update the last element, or sqlite_json_array_append to append.",
+      "INVALID_JSON_PATH",
+    );
+  }
 }
 
 /**
@@ -306,10 +361,24 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
           input.table,
         );
         const safeTable = resolvedTarget.safeTable;
-        await validateColumnExists(adapter, input.table, input.column);
-        const safeColumn = quoteTableColumn(input.column, resolvedTarget.table);
+        const rawSafeMainCol = quoteTableColumn(
+          input.column,
+          resolvedTarget.table,
+        );
+        if (unquoteIdentifier(rawSafeMainCol).toLowerCase() === "_version") {
+          throw new ValidationError(
+            "Cannot manually update _version column. It is managed automatically by OCC triggers.",
+            "VALIDATION_ERROR",
+          );
+        }
+        const resolvedMainCol = await validateColumnExists(
+          adapter,
+          input.table,
+          input.column,
+        );
+        const safeColumn = quoteSingleIdentifier(resolvedMainCol);
 
-        if (unquoteIdentifier(safeColumn).toLowerCase() === "_version") {
+        if (resolvedMainCol.toLowerCase() === "_version") {
           throw new ValidationError(
             "Cannot manually update _version column. It is managed automatically by OCC triggers.",
             "VALIDATION_ERROR",
@@ -317,7 +386,7 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate JSON path format
-        validateJsonPath(input.path);
+        validateJsonUpdatePath(input.path);
 
         if (input.value === undefined) {
           throw new ValidationError(
@@ -329,12 +398,22 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
+        validateNoNullByteKeys(input.value);
         const valueJson = serializeJson(input.value);
 
+        const resolvedColMap = new Map<string, string>();
         if (input.conditions) {
           for (const cond of input.conditions) {
             if (!cond.isExpression) {
-              await validateColumnExists(adapter, input.table, cond.column);
+              quoteTableColumn(cond.column, resolvedTarget.table);
+              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
+                const resolvedCondCol = await validateColumnExists(
+                  adapter,
+                  input.table,
+                  cond.column,
+                );
+                resolvedColMap.set(cond.column, resolvedCondCol);
+              }
             }
           }
         }
@@ -342,6 +421,7 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
           ? normalizeConvenienceConditions(
               input.conditions,
               resolvedTarget.table,
+              resolvedColMap,
             )
           : undefined;
         const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(
@@ -381,8 +461,8 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
           whereSql = whereSql
-            ? `(${whereSql}) AND _version = ?`
-            : `_version = ?`;
+            ? `(${whereSql}) AND typeof(_version) = 'integer' AND _version = ?`
+            : `typeof(_version) = 'integer' AND _version = ?`;
           whereParams.push(input.expectedVersion);
         }
 
@@ -391,15 +471,13 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
             ? await adapter.getHealth()
             : { version: "3.46.0" };
         const version = health.version || "0.0.0";
-        let jsonValidCheck = `json_valid(${safeColumn}) = 1`;
+        let jsonValidCheck = `COALESCE(json_valid(${safeColumn}), 0) = 1`;
         const match = /^(\d+)\.(\d+)/.exec(version);
-        if (match) {
+        if (match && isJsonbSupported()) {
           const major = parseInt(match[1] || "0", 10);
           const minor = parseInt(match[2] || "0", 10);
-          if (major > 3 || (major === 3 && minor >= 46)) {
-            jsonValidCheck = `json_valid(${safeColumn}, 5) = 1`;
-          } else if (major === 3 && minor === 45) {
-            jsonValidCheck = `json_error_position(${safeColumn}) = 0`;
+          if (major > 3 || (major === 3 && minor >= 45)) {
+            jsonValidCheck = `COALESCE(json_valid(${safeColumn}, 9), 0) = 1`;
           }
         }
 
@@ -412,7 +490,7 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
           input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
 
         if (isJsonbSupported()) {
-          sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN typeof(${safeColumn}) = 'blob' THEN jsonb_replace(${safeColumn}, ?, json(?)) ELSE json_replace(${safeColumn}, ?, json(?)) END${versionUpdate}`;
+          sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN typeof(${safeColumn}) = 'blob' AND length(${safeColumn}) > 0 THEN jsonb_replace(${safeColumn}, ?, json(?)) ELSE json_replace(${safeColumn}, ?, json(?)) END${versionUpdate}`;
           sql += ` WHERE ${fullWhere}`;
           queryParams.push(
             input.path,

@@ -201,7 +201,7 @@ export async function validateColumnExists(
     params.push(table, schema, colNameToCheck);
   }
 
-  if (colParsed.schema === "") {
+  if (colParsed.schema === undefined || colParsed.schema === "") {
     const unquotedCol = unquoteIdentifier(columnName);
     const exactParams: unknown[] = schema ? [table, schema, unquotedCol] : [table, unquotedCol];
     const exactResult = await adapter.executeReadQuery(pragmaQuery, exactParams);
@@ -355,7 +355,10 @@ export async function validateColumnsExist(
       }
     }
 
-    if (colParsed.schema === "" && existingColumns.has(unquoted)) {
+    if (
+      (colParsed.schema === undefined || colParsed.schema === "") &&
+      existingColumns.has(unquoted)
+    ) {
       resolvedColumns.push(existingColumns.get(unquoted) ?? rawUnquoted);
       continue;
     }

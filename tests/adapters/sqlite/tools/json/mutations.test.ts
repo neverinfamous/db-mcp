@@ -330,6 +330,71 @@ describe("JSON Mutation Tools", () => {
       expect(hexVer.success).toBe(false);
       expect(hexVer.code).toBe("VALIDATION_ERROR");
     });
+
+    it("should support rowid conditions, table-prefixed literal dotted columns, skip corrupt JSONB blobs, and reject invalid mutation paths and null-byte keys", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE tbl_pref (id INTEGER PRIMARY KEY, doc TEXT, "tbl_pref.doc" TEXT)`,
+      );
+
+      const insRes = (await tools.get("sqlite_json_insert")?.({
+        table: "tbl_pref",
+        column: '"tbl_pref.doc"',
+        data: { hello: "world", arr: ["a", "b"] },
+        otherColumns: { doc: '{"regular":true}' },
+      })) as { success: boolean; rowsAffected: number; lastInsertRowid: number };
+      expect(insRes.success).toBe(true);
+      expect(insRes.rowsAffected).toBe(1);
+
+      const nullKeyIns = (await tools.get("sqlite_json_insert")?.({
+        table: "tbl_pref",
+        column: "doc",
+        data: { "bad\x00key": 1 },
+      })) as { success: boolean; code: string };
+      expect(nullKeyIns.success).toBe(false);
+      expect(nullKeyIns.code).toBe("INVALID_JSON_PATH");
+
+      const updRowid = (await tools.get("sqlite_json_update")?.({
+        table: "tbl_pref",
+        column: '"tbl_pref.doc"',
+        path: "$.hello",
+        value: "updated_via_rowid",
+        conditions: [{ column: "rowid", operator: "=", value: insRes.lastInsertRowid }],
+      })) as { success: boolean; rowsAffected: number };
+      expect(updRowid.success).toBe(true);
+      expect(updRowid.rowsAffected).toBe(1);
+
+      await adapter.executeWriteQuery(
+        `INSERT INTO tbl_pref (id, "tbl_pref.doc") VALUES (2, X'CC04FFFFFFFF')`,
+      );
+      const updAllWithCorrupt = (await tools.get("sqlite_json_update")?.({
+        table: "tbl_pref",
+        column: '"tbl_pref.doc"',
+        path: "$.hello",
+        value: "updated_safely_all",
+      })) as { success: boolean; rowsAffected: number };
+      expect(updAllWithCorrupt.success).toBe(true);
+      expect(updAllWithCorrupt.rowsAffected).toBe(1);
+
+      for (const badPath of ["$.arr[*]", "$.arr[-1]", "$.arr[#]"]) {
+        const badPathRes = (await tools.get("sqlite_json_update")?.({
+          table: "tbl_pref",
+          column: '"tbl_pref.doc"',
+          path: badPath,
+          value: "x",
+        })) as { success: boolean; code: string };
+        expect(badPathRes.success).toBe(false);
+        expect(badPathRes.code).toBe("INVALID_JSON_PATH");
+      }
+
+      const nullKeyUpd = (await tools.get("sqlite_json_update")?.({
+        table: "tbl_pref",
+        column: '"tbl_pref.doc"',
+        path: "$.hello",
+        value: { "bad\x00key": 1 },
+      })) as { success: boolean; code: string };
+      expect(nullKeyUpd.success).toBe(false);
+      expect(nullKeyUpd.code).toBe("INVALID_JSON_PATH");
+    });
   });
 
   describe("sqlite_json_merge", () => {
