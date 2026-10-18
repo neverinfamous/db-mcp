@@ -103,18 +103,20 @@ const PHONETIC_PARAM_ALIASES: Record<string, string> = {
   condition: "conditions", filter: "conditions", where: "whereClause",
 };
 const NORMALIZE_PARAM_ALIASES: Record<string, string> = {
-  tableName: "table", name: "table",
+  tableName: "table", name: "table", tbl: "table",
   columnName: "column", col: "column", field: "column",
   form: "mode", normalization: "mode", type: "mode", operation: "mode", action: "mode", format: "mode",
+  maxResults: "limit", maxRows: "limit", topK: "limit", skip: "offset",
   condition: "conditions", filter: "conditions", where: "whereClause",
 };
 const VALIDATE_PARAM_ALIASES: Record<string, string> = {
-  tableName: "table", name: "table",
+  tableName: "table", name: "table", tbl: "table",
   columnName: "column", col: "column", field: "column",
   type: "pattern", validationType: "pattern", format: "pattern", mode: "pattern", rule: "pattern", validator: "pattern",
   regex: "customPattern", regexp: "customPattern", customRegex: "customPattern", expr: "customPattern", expression: "customPattern",
   flags: "customFlags", regexFlags: "customFlags",
-  maxInvalidRows: "maxInvalid",
+  maxInvalidRows: "maxInvalid", maxErrors: "maxInvalid",
+  maxResults: "limit", maxRows: "limit", topK: "limit", skip: "offset",
   condition: "conditions", filter: "conditions", where: "whereClause",
 };
 const SENTIMENT_PARAM_ALIASES: Record<string, string> = {
@@ -287,7 +289,18 @@ export function preprocessNormalizeParams(params: unknown): unknown {
  * Preprocess parameters for sqlite_text_validate.
  */
 export function preprocessValidateParams(params: unknown): unknown {
-  return preprocessTextToolParams(params, VALIDATE_PARAM_ALIASES);
+  const result = preprocessTextToolParams(params, VALIDATE_PARAM_ALIASES);
+  if (
+    isRecord(result) &&
+    (result["pattern"] === undefined ||
+      (typeof result["pattern"] === "string" &&
+        result["pattern"].trim() === "")) &&
+    typeof result["customPattern"] === "string" &&
+    result["customPattern"] !== ""
+  ) {
+    result["pattern"] = "custom";
+  }
+  return result;
 }
 
 /**

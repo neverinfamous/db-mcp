@@ -32,6 +32,21 @@ import {
 } from "../../schemas/text.js";
 
 /**
+ * Truncate a string without splitting a UTF-16 surrogate pair at the boundary.
+ */
+function truncateSurrogateSafe(
+  str: string,
+  maxLen: number,
+  suffix = "",
+): string {
+  if (str.length <= maxLen) return str;
+  const lastCode = str.charCodeAt(maxLen - 1);
+  const end =
+    lastCode >= 0xd800 && lastCode <= 0xdbff ? maxLen - 1 : maxLen;
+  return str.slice(0, end) + suffix;
+}
+
+/**
  * Normalize text (Unicode normalization or accent stripping)
  */
 export function createTextNormalizeTool(
@@ -55,10 +70,23 @@ export function createTextNormalizeTool(
 
         // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
         const rawMode = input.mode
-          ? input.mode.trim().toLowerCase().replace(/-/g, "_")
+          ? input.mode
+              .trim()
+              .replace(/^["'`]|["'`]$/g, "")
+              .trim()
+              .toLowerCase()
+              .replace(/[\s-]+/g, "_")
           : "";
         const inputMode =
-          rawMode === "stripaccents" ? "strip_accents" : rawMode;
+          rawMode === "stripaccents" ||
+          rawMode === "remove_accents" ||
+          rawMode === "removeaccents" ||
+          rawMode === "no_accents" ||
+          rawMode === "noaccents" ||
+          rawMode === "deaccent" ||
+          rawMode === "unaccent"
+            ? "strip_accents"
+            : rawMode;
         if (
           !inputMode ||
           !VALID_NORMALIZE_MODES.includes(
@@ -74,18 +102,26 @@ export function createTextNormalizeTool(
 
         // Validate and quote identifiers, then verify column exists
         const tableCheck = await validateTableExists(adapter, input.table);
-        await validateColumnExists(adapter, input.table, input.column);
+        const resolvedCol = await validateColumnExists(
+          adapter,
+          input.table,
+          input.column,
+        );
 
         const table = formatRegexTable(input.table, tableCheck);
         const existingColumns = await getTableColumnSet(adapter, tableCheck);
         const colName = resolveBareColumnName(
-          input.column,
+          resolvedCol,
           tableCheck.table,
           existingColumns,
         );
-        const column = quoteSingleIdentifier(colName);
+        const column =
+          !existingColumns.has(colName.toLowerCase()) &&
+          ["rowid", "_rowid_", "oid"].includes(colName.toLowerCase())
+            ? colName.toLowerCase()
+            : quoteSingleIdentifier(colName);
 
-        const valExpr = `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) ELSE ${column} END AS __mcp_norm_value__`;
+        const valExpr = `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) WHEN typeof(${column}) = 'integer' AND (${column} > 9007199254740991 OR ${column} < -9007199254740991) THEN CAST(${column} AS TEXT) ELSE ${column} END AS __mcp_norm_value__`;
         let sql = await buildRegexSelectSql(
           adapter,
           table,
@@ -139,10 +175,7 @@ export function createTextNormalizeTool(
             }
             let original: string;
             if (typeof rawOriginal === "string") {
-              original =
-                rawOriginal.length > 500000
-                  ? rawOriginal.substring(0, 500000)
-                  : rawOriginal;
+              original = truncateSurrogateSafe(rawOriginal, 500000);
             } else if (rawOriginal instanceof Uint8Array) {
               const slice =
                 rawOriginal.length > 300000
@@ -179,14 +212,16 @@ export function createTextNormalizeTool(
             }
             const matches = original === normalized;
 
-            const displayOriginal =
-              original.length > 100
-                ? original.substring(0, 100) + "..."
-                : original;
-            const displayNormalized =
-              normalized.length > 100
-                ? normalized.substring(0, 100) + "..."
-                : normalized;
+            const displayOriginal = truncateSurrogateSafe(
+              original,
+              100,
+              "...",
+            );
+            const displayNormalized = truncateSurrogateSafe(
+              normalized,
+              100,
+              "...",
+            );
 
             rows.push({
               rowid,
@@ -230,9 +265,33 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
         const queryParams: unknown[] = [];
 
         // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
-        const inputPattern = input.pattern
-          ? input.pattern.trim().toLowerCase()
+        const rawPattern = input.pattern
+          ? input.pattern
+              .trim()
+              .replace(/^["'`]|["'`]$/g, "")
+              .trim()
+              .toLowerCase()
+              .replace(/[\s-]+/g, "_")
           : "";
+        const inputPattern =
+          rawPattern === "e_mail" || rawPattern === "mail"
+            ? "email"
+            : rawPattern === "phone_number" ||
+                rawPattern === "phonenumber" ||
+                rawPattern === "tel" ||
+                rawPattern === "telephone"
+              ? "phone"
+              : rawPattern === "uri"
+                ? "url"
+                : rawPattern === "guid"
+                  ? "uuid"
+                  : rawPattern === "ip" ||
+                      rawPattern === "ip_address" ||
+                      rawPattern === "ipv4_address"
+                    ? "ipv4"
+                    : rawPattern === "regex" || rawPattern === "regexp"
+                      ? "custom"
+                      : rawPattern;
         if (
           !inputPattern ||
           !VALID_VALIDATE_PATTERNS.includes(
@@ -246,16 +305,24 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Validate and quote identifiers, then verify column exists
         const tableCheck = await validateTableExists(adapter, input.table);
-        await validateColumnExists(adapter, input.table, input.column);
+        const resolvedCol = await validateColumnExists(
+          adapter,
+          input.table,
+          input.column,
+        );
 
         const table = formatRegexTable(input.table, tableCheck);
         const existingColumns = await getTableColumnSet(adapter, tableCheck);
         const colName = resolveBareColumnName(
-          input.column,
+          resolvedCol,
           tableCheck.table,
           existingColumns,
         );
-        const column = quoteSingleIdentifier(colName);
+        const column =
+          !existingColumns.has(colName.toLowerCase()) &&
+          ["rowid", "_rowid_", "oid"].includes(colName.toLowerCase())
+            ? colName.toLowerCase()
+            : quoteSingleIdentifier(colName);
 
         // Get validation pattern
         let patternStr: string;
@@ -288,7 +355,7 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
           flagsStr = foundPattern.flags;
         }
 
-        const valExpr = `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) ELSE ${column} END AS __mcp_val_value__`;
+        const valExpr = `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) WHEN typeof(${column}) = 'integer' AND (${column} > 9007199254740991 OR ${column} < -9007199254740991) THEN CAST(${column} AS TEXT) ELSE ${column} END AS __mcp_val_value__`;
         let sql = await buildRegexSelectSql(
           adapter,
           table,
@@ -326,10 +393,7 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
           if (rawValue === null || rawValue === undefined) {
             value = null;
           } else if (typeof rawValue === "string") {
-            value =
-              rawValue.length > 500000
-                ? rawValue.substring(0, 500000)
-                : rawValue;
+            value = truncateSurrogateSafe(rawValue, 500000);
           } else if (rawValue instanceof Uint8Array) {
             const slice =
               rawValue.length > 300000
@@ -382,9 +446,7 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
           const displayValue =
             value === null
               ? null
-              : value.length > 100
-                ? value.slice(0, 100) + "..."
-                : value;
+              : truncateSurrogateSafe(value, 100, "...");
 
           if (matchResults[i]) {
             validCount++;

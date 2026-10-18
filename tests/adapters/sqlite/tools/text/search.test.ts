@@ -459,6 +459,55 @@ describe("Text Search Tools", () => {
         limit: "0x10",
       })) as { success: boolean; code?: string };
       expect(badLimit.success).toBe(false);
+
+      // 64-bit integer precision, surrogate-safe 100-char truncation, 3-part column, and condition disambiguation
+      const boundaryEmoji = "a".repeat(99) + "🚀" + "end";
+      await adapter.executeWriteQuery(
+        `CREATE TABLE norm_precision (id INTEGER PRIMARY KEY, num INTEGER, txt TEXT, mode TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO norm_precision VALUES (1, 9007199254740993, '${boundaryEmoji}', 'fast'), (2, -9007199254740993, 'cafe\u0301', 'slow')`,
+      );
+
+      const bigIntNorm = (await tools.get("sqlite_text_normalize")?.({
+        tbl: "norm_precision",
+        column: "main.norm_precision.num",
+        mode: '"nfc"',
+      })) as {
+        success: boolean;
+        rows: { rowid: number; normalized: string }[];
+      };
+      expect(bigIntNorm.success).toBe(true);
+      expect(bigIntNorm.rows[0]?.normalized).toBe("9007199254740993");
+      expect(bigIntNorm.rows[1]?.normalized).toBe("-9007199254740993");
+
+      const emojiNorm = (await tools.get("sqlite_text_normalize")?.({
+        table: "norm_precision",
+        column: "txt",
+        mode: "remove_accents",
+        maxResults: 2,
+      })) as {
+        success: boolean;
+        rows: { rowid: number; normalized: string; original?: string }[];
+      };
+      expect(emojiNorm.success).toBe(true);
+      expect(emojiNorm.rows[0]?.normalized).toBe("a".repeat(99) + "...");
+      expect(emojiNorm.rows[1]?.normalized).toBe("cafe");
+
+      const posCondNorm = (await normalizeFn?.(
+        "norm_precision",
+        "txt",
+        "nfc",
+        { mode: "slow" },
+      )) as {
+        success: boolean;
+        rowCount: number;
+        rows: { rowid: number; normalized: string }[];
+      };
+      expect(posCondNorm.success).toBe(true);
+      expect(posCondNorm.rowCount).toBe(1);
+      expect(posCondNorm.rows[0]?.rowid).toBe(2);
+      expect(posCondNorm.rows[0]?.normalized).toBe("café");
     });
   });
 
@@ -562,6 +611,60 @@ describe("Text Search Tools", () => {
       expect(posUndefFlagsVal.success).toBe(true);
       expect(posUndefFlagsVal.totalRows).toBe(1);
       expect(posUndefFlagsVal.validCount).toBe(1);
+
+      // 64-bit integer precision, surrogate-safe 100-char truncation, auto-inferred custom pattern, and condition disambiguation
+      const boundaryEmoji = "a".repeat(99) + "🚀" + "end";
+      await adapter.executeWriteQuery(
+        `CREATE TABLE val_precision (id INTEGER PRIMARY KEY, num INTEGER, txt TEXT, mode TEXT, flags TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO val_precision VALUES (1, 9007199254740993, '${boundaryEmoji}', 'fast', 'flagged'), (2, -9007199254740993, 'alice@example.com', 'slow', 'normal')`,
+      );
+
+      const bigIntVal = (await tools.get("sqlite_text_validate")?.({
+        tbl: "val_precision",
+        column: "main.val_precision.num",
+        customPattern: "^9007199254740993$",
+      })) as {
+        success: boolean;
+        validCount: number;
+        invalidCount: number;
+        invalidRows: { rowid: number; value: string }[];
+      };
+      expect(bigIntVal.success).toBe(true);
+      expect(bigIntVal.validCount).toBe(1);
+      expect(bigIntVal.invalidCount).toBe(1);
+      expect(bigIntVal.invalidRows[0]?.value).toBe("-9007199254740993");
+
+      const emojiVal = (await tools.get("sqlite_text_validate")?.({
+        table: "val_precision",
+        column: "txt",
+        pattern: "e-mail",
+        maxErrors: 1,
+      })) as {
+        success: boolean;
+        validCount: number;
+        invalidCount: number;
+        invalidRows: { rowid: number; value: string }[];
+      };
+      expect(emojiVal.success).toBe(true);
+      expect(emojiVal.validCount).toBe(1);
+      expect(emojiVal.invalidCount).toBe(1);
+      expect(emojiVal.invalidRows[0]?.value).toBe("a".repeat(99) + "...");
+
+      const posCondVal = (await validateFn?.(
+        "val_precision",
+        "txt",
+        "email",
+        { mode: "slow", flags: "normal" },
+      )) as {
+        success: boolean;
+        totalRows: number;
+        validCount: number;
+      };
+      expect(posCondVal.success).toBe(true);
+      expect(posCondVal.totalRows).toBe(1);
+      expect(posCondVal.validCount).toBe(1);
     });
   });
 

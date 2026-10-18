@@ -8422,13 +8422,33 @@ function normalizeParams(
                                     "where",
                                     "whereClause",
                                     "limit",
+                                    "maxResults",
+                                    "maxRows",
+                                    "topK",
                                     "offset",
-                                    "mode",
-                                    "form",
+                                    "skip",
                                     "normalization",
-                                    ...(result["mode"] === undefined
-                                      ? ["type", "operation", "action", "format"]
-                                      : []),
+                                    ...([
+                                      "mode",
+                                      "form",
+                                      ...(result["mode"] === undefined
+                                        ? ["type", "operation", "action", "format"]
+                                        : []),
+                                    ].filter((k) => {
+                                      if (result["mode"] === undefined) {
+                                        return true;
+                                      }
+                                      const v: unknown = Reflect.get(arg, k);
+                                      return (
+                                        typeof v === "string" &&
+                                        /^(?:nfc|nfd|nfkc|nfkd|strip[_-\s]?accents|remove[_-\s]?accents|no[_-\s]?accents|deaccent|unaccent|accents)$/i.test(
+                                          v
+                                            .trim()
+                                            .replace(/^["'`]|["'`]$/g, "")
+                                            .trim(),
+                                        )
+                                      );
+                                    })),
                                   ])
                                 : (methodName === "validate" ||
                                       methodName === "textValidate" ||
@@ -8443,9 +8463,14 @@ function normalizeParams(
                                       "where",
                                       "whereClause",
                                       "limit",
+                                      "maxResults",
+                                      "maxRows",
+                                      "topK",
                                       "offset",
+                                      "skip",
                                       "maxInvalid",
                                       "maxInvalidRows",
+                                      "maxErrors",
                                       "customPattern",
                                       "regex",
                                       "regexp",
@@ -8453,14 +8478,49 @@ function normalizeParams(
                                       "expr",
                                       "expression",
                                       "customFlags",
-                                      "flags",
                                       "regexFlags",
-                                      "pattern",
                                       "validationType",
                                       "validator",
-                                      ...(result["pattern"] === undefined
-                                        ? ["type", "format", "mode", "rule"]
-                                        : []),
+                                      ...(["flags"].filter((k) => {
+                                        if (
+                                          result["pattern"] === "custom" ||
+                                          "customPattern" in arg ||
+                                          "custom_pattern" in arg ||
+                                          "regex" in arg ||
+                                          "regexp" in arg ||
+                                          "customRegex" in arg ||
+                                          "custom_regex" in arg ||
+                                          "expr" in arg ||
+                                          "expression" in arg
+                                        ) {
+                                          return true;
+                                        }
+                                        const v: unknown = Reflect.get(arg, k);
+                                        return (
+                                          typeof v === "string" &&
+                                          /^[gimsuy]*$/.test(v.trim())
+                                        );
+                                      })),
+                                      ...([
+                                        "pattern",
+                                        ...(result["pattern"] === undefined
+                                          ? ["type", "format", "mode", "rule"]
+                                          : []),
+                                      ].filter((k) => {
+                                        if (result["pattern"] === undefined) {
+                                          return true;
+                                        }
+                                        const v: unknown = Reflect.get(arg, k);
+                                        return (
+                                          typeof v === "string" &&
+                                          /^(?:email|e[_-\s]?mail|mail|phone|tel|telephone|phone[_-\s]?number|phonenumber|url|uri|uuid|guid|ipv4|ip|ip[_-\s]?address|ipv4[_-\s]?address|custom|regex|regexp)$/i.test(
+                                            v
+                                              .trim()
+                                              .replace(/^["'`]|["'`]$/g, "")
+                                              .trim(),
+                                          )
+                                        );
+                                      })),
                                     ])
                                   : methodName === "regexExtract" ||
                                       scopedKey === "text.regexExtract" ||
