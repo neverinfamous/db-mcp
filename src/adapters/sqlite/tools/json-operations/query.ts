@@ -12,7 +12,6 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { validateColumnExists } from "../column-validation.js";
 import {
   formatHandlerError,
 } from "../../../../utils/errors/index.js";
@@ -28,15 +27,9 @@ import {
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
 import {
-  quoteTableColumn,
-  normalizeConvenienceConditions,
-} from "../core/convenience.js";
-import { isRecord } from "../../../../utils/type-guards.js";
-import {
   resolveConditionsPolymorphism,
   validateJsonKeysPath,
   validateJsonEachPath,
-  isRowidAlias,
   unwrapSinglePathParam,
   resolveValidatedColumnAndConditions,
 } from "./helpers.js";
@@ -184,6 +177,7 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
             name: "table",
             columnName: "column",
             col: "column",
+            field: "column",
             jsonPath: "path",
             arrayPath: "path",
             objectPath: "path",
@@ -198,17 +192,7 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
             where: "whereClause",
           }),
         );
-        if (
-          isRecord(aliasedParams) &&
-          Array.isArray(aliasedParams["path"]) &&
-          aliasedParams["path"].length === 1 &&
-          typeof aliasedParams["path"][0] === "string"
-        ) {
-          aliasedParams = {
-            ...aliasedParams,
-            path: aliasedParams["path"][0],
-          };
-        }
+        aliasedParams = unwrapSinglePathParam(aliasedParams);
         input = JsonEachSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -229,25 +213,14 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
           input.table,
         );
         const safeTable = resolvedTarget.safeTable;
-        const safeColumn = quoteTableColumn(input.column, resolvedTarget.table);
-        await validateColumnExists(adapter, input.table, input.column);
-
-        if (input.conditions) {
-          for (const cond of input.conditions) {
-            if (!cond.isExpression) {
-              quoteTableColumn(cond.column, resolvedTarget.table);
-              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
-                await validateColumnExists(adapter, input.table, cond.column);
-              }
-            }
-          }
-        }
-        const normalizedConditions = input.conditions
-          ? normalizeConvenienceConditions(
-              input.conditions,
-              resolvedTarget.table,
-            )
-          : undefined;
+        const { safeColumn, normalizedConditions } =
+          await resolveValidatedColumnAndConditions(
+            adapter,
+            input.table,
+            resolvedTarget,
+            input.column,
+            input.conditions,
+          );
 
         const health =
           typeof adapter.getHealth === "function"

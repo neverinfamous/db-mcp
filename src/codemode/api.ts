@@ -5537,14 +5537,27 @@ function normalizeParams(
     ];
     for (let i = 2; i < args.length; i++) {
       const arg = args[i];
-      if (typeof arg === "boolean") {
+      const isJsonConditionStr =
+        typeof arg === "string" &&
+        ((arg.trim().startsWith("{") && arg.trim().endsWith("}")) ||
+          (arg.trim().startsWith("[") &&
+            arg.trim().endsWith("]") &&
+            !/^\[\s*["']/.test(arg.trim())));
+      if (
+        typeof arg === "boolean" ||
+        (typeof arg === "string" &&
+          ["true", "false"].includes(arg.trim().toLowerCase()))
+      ) {
         if (!dynamicMapping.includes("allowExpressions")) {
           dynamicMapping.push("allowExpressions");
         } else {
           const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
           if (fallback !== undefined) dynamicMapping.push(fallback);
         }
-      } else if (typeof arg === "number") {
+      } else if (
+        typeof arg === "number" ||
+        (typeof arg === "string" && /^-?\d+$/.test(arg.trim()))
+      ) {
         if (!dynamicMapping.includes("limit")) {
           dynamicMapping.push("limit");
         } else if (!dynamicMapping.includes("offset")) {
@@ -5560,6 +5573,7 @@ function normalizeParams(
             arg.length === 1 &&
             typeof arg[0] === "string")) &&
         !dynamicMapping.includes("groupByColumn") &&
+        !isJsonConditionStr &&
         (typeof arg !== "string" ||
           !/[=<>!]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(arg))
       ) {

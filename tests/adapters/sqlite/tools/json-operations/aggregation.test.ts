@@ -123,6 +123,51 @@ describe("JSON Operations Tools - Aggregation", () => {
         allowExpressions: true,
       })) as { success: boolean; code?: string };
       expect(unbalExpr.success).toBe(false);
+
+      // Literal table-prefixed column, hyphenated/spaced columns, and Code Mode positional args
+      await adapter.executeWriteQuery(`
+        CREATE TABLE edge_agg (
+          id INTEGER PRIMARY KEY,
+          "edge_agg.val" TEXT,
+          "col-with-dash" TEXT,
+          "col with space" TEXT
+        )
+      `);
+      await adapter.executeWriteQuery(`
+        INSERT INTO edge_agg VALUES
+        (1, 'v1', 'd1', 's1'),
+        (2, 'v2', 'd2', 's1'),
+        (3, 'v3', 'd3', 's2')
+      `);
+
+      const litPrefixRes = (await tools.get("sqlite_json_group_array")?.({
+        table: "edge_agg",
+        valueColumn: "edge_agg.val",
+        conditions: [{ column: "edge_agg.val", operator: "!=", value: "v3" }],
+      })) as { success: boolean; rows: Record<string, unknown>[] };
+      expect(litPrefixRes.success).toBe(true);
+      expect(litPrefixRes.rows[0]?.array_result).toEqual(["v1", "v2"]);
+
+      const dashSpaceRes = (await tools.get("sqlite_json_group_array")?.({
+        table: "edge_agg",
+        valueColumn: "col-with-dash",
+        groupByColumn: ["col with space"],
+      })) as { success: boolean; rows: Record<string, unknown>[] };
+      expect(dashSpaceRes.success).toBe(true);
+      expect(dashSpaceRes.rows.length).toBe(2);
+
+      const api = new SqliteApi(adapter.getToolDefinitions());
+      const groupArrFn = (
+        api.json as Record<string, (...args: unknown[]) => Promise<unknown>>
+      )["groupArray"];
+      const posJsonCondRes = (await groupArrFn?.(
+        "edge_agg",
+        "col-with-dash",
+        '{"col with space": "s1"}',
+        "1",
+      )) as { success: boolean; rows: Record<string, unknown>[] };
+      expect(posJsonCondRes.success).toBe(true);
+      expect(posJsonCondRes.rows[0]?.array_result).toEqual(["d1"]);
     });
   });
 
@@ -144,11 +189,12 @@ describe("JSON Operations Tools - Aggregation", () => {
         CREATE TABLE shadow_each (
           k TEXT PRIMARY KEY,
           rowid TEXT,
+          "shadow_each.arr" TEXT,
           doc BLOB
         ) WITHOUT ROWID
       `);
       await adapter.executeWriteQuery(`
-        INSERT INTO shadow_each VALUES ('k1', 'text-shadow', '{"a": 1}'), ('k2', 'text-shadow-2', X'CC04FFFFFFFF')
+        INSERT INTO shadow_each VALUES ('k1', 'text-shadow', '["x", "y"]', '{"a": 1}'), ('k2', 'text-shadow-2', 'invalid', X'CC04FFFFFFFF')
       `);
 
       const shadowRes = (await tools.get("sqlite_json_each")?.({
@@ -163,6 +209,19 @@ describe("JSON Operations Tools - Aggregation", () => {
       expect(shadowRes.rowCount).toBe(1);
       expect(shadowRes.elements[0]?.row_id).toBeUndefined();
       expect(shadowRes.elements[0]?.key).toBe("a");
+
+      // Literal table-prefixed column, field alias, and JSON-serialized single-element path array
+      const litEachRes = (await tools.get("sqlite_json_each")?.({
+        table: "shadow_each",
+        field: "shadow_each.arr",
+        path: '["$"]',
+      })) as {
+        success: boolean;
+        rowCount: number;
+        elements: Record<string, unknown>[];
+      };
+      expect(litEachRes.success).toBe(true);
+      expect(litEachRes.rowCount).toBe(2);
     });
   });
 

@@ -21,7 +21,6 @@ import {
   validateAggregateFunction,
   validateSafeExpression,
 } from "../../../../utils/index.js";
-import { validateColumnExists } from "../column-validation.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -39,14 +38,12 @@ import {
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
-import {
-  quoteTableColumn,
-  normalizeConvenienceConditions,
-} from "../core/convenience.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import {
   resolveConditionsPolymorphism,
   isRowidAlias,
+  unwrapSingleStringFields,
+  resolveNormalizedConditions,
   resolveAndValidateGroupColumn,
   resolveAndValidateAggregateExpression,
 } from "./helpers.js";
@@ -70,24 +67,27 @@ export function createJsonGroupArrayTool(
       const queryParams: unknown[] = [];
       let input;
       try {
-        const aliasedParams = resolveConditionsPolymorphism(
-          resolveAliases(params, {
-            tableName: "table",
-            name: "table",
-            column: "valueColumn",
-            columnName: "valueColumn",
-            col: "valueColumn",
-            valColumn: "valueColumn",
-            value: "valueColumn",
-            groupBy: "groupByColumn",
-            groupColumn: "groupByColumn",
-            group: "groupByColumn",
-            allowExpression: "allowExpressions",
-            expressions: "allowExpressions",
-            condition: "conditions",
-            filter: "conditions",
-            where: "whereClause",
-          }),
+        const aliasedParams = unwrapSingleStringFields(
+          resolveConditionsPolymorphism(
+            resolveAliases(params, {
+              tableName: "table",
+              name: "table",
+              column: "valueColumn",
+              columnName: "valueColumn",
+              col: "valueColumn",
+              valColumn: "valueColumn",
+              value: "valueColumn",
+              groupBy: "groupByColumn",
+              groupColumn: "groupByColumn",
+              group: "groupByColumn",
+              allowExpression: "allowExpressions",
+              expressions: "allowExpressions",
+              condition: "conditions",
+              filter: "conditions",
+              where: "whereClause",
+            }),
+          ),
+          ["valueColumn", "groupByColumn"],
         );
         input = JsonGroupArraySchema.parse(aliasedParams);
       } catch (error: unknown) {
@@ -146,22 +146,12 @@ export function createJsonGroupArrayTool(
           }
         }
 
-        if (input.conditions) {
-          for (const cond of input.conditions) {
-            if (!cond.isExpression) {
-              quoteTableColumn(cond.column, resolvedTarget.table);
-              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
-                await validateColumnExists(adapter, input.table, cond.column);
-              }
-            }
-          }
-        }
-        const normalizedConditions = input.conditions
-          ? normalizeConvenienceConditions(
-              input.conditions,
-              resolvedTarget.table,
-            )
-          : undefined;
+        const normalizedConditions = await resolveNormalizedConditions(
+          adapter,
+          input.table,
+          resolvedTarget,
+          input.conditions,
+        );
 
         const combinedCols =
           `${input.valueColumn} ${input.groupByColumn ?? ""}`.replace(
@@ -316,32 +306,35 @@ export function createJsonGroupObjectTool(
         const columnTarget =
           !hasKeyCol && hasValueOrAgg ? "keyColumn" : "valueColumn";
 
-        const aliasedParams = resolveConditionsPolymorphism(
-          resolveAliases(params, {
-            tableName: "table",
-            name: "table",
-            key: "keyColumn",
-            keyCol: "keyColumn",
-            keyColumnName: "keyColumn",
-            value: "valueColumn",
-            valColumn: "valueColumn",
-            valueCol: "valueColumn",
-            valueColumnName: "valueColumn",
-            column: columnTarget,
-            columnName: columnTarget,
-            col: columnTarget,
-            groupBy: "groupByColumn",
-            groupColumn: "groupByColumn",
-            group: "groupByColumn",
-            aggregate: "aggregateFunction",
-            agg: "aggregateFunction",
-            aggFunction: "aggregateFunction",
-            allowExpression: "allowExpressions",
-            expressions: "allowExpressions",
-            condition: "conditions",
-            filter: "conditions",
-            where: "whereClause",
-          }),
+        const aliasedParams = unwrapSingleStringFields(
+          resolveConditionsPolymorphism(
+            resolveAliases(params, {
+              tableName: "table",
+              name: "table",
+              key: "keyColumn",
+              keyCol: "keyColumn",
+              keyColumnName: "keyColumn",
+              value: "valueColumn",
+              valColumn: "valueColumn",
+              valueCol: "valueColumn",
+              valueColumnName: "valueColumn",
+              column: columnTarget,
+              columnName: columnTarget,
+              col: columnTarget,
+              groupBy: "groupByColumn",
+              groupColumn: "groupByColumn",
+              group: "groupByColumn",
+              aggregate: "aggregateFunction",
+              agg: "aggregateFunction",
+              aggFunction: "aggregateFunction",
+              allowExpression: "allowExpressions",
+              expressions: "allowExpressions",
+              condition: "conditions",
+              filter: "conditions",
+              where: "whereClause",
+            }),
+          ),
+          ["keyColumn", "valueColumn", "groupByColumn"],
         );
         input = JsonGroupObjectSchema.parse(aliasedParams);
       } catch (error: unknown) {
@@ -375,22 +368,12 @@ export function createJsonGroupObjectTool(
         const safeTable = resolvedTarget.safeTable;
         const subqueryAlias = quoteSingleIdentifier(resolvedTarget.table);
 
-        if (input.conditions) {
-          for (const cond of input.conditions) {
-            if (!cond.isExpression) {
-              quoteTableColumn(cond.column, resolvedTarget.table);
-              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
-                await validateColumnExists(adapter, input.table, cond.column);
-              }
-            }
-          }
-        }
-        const normalizedConditions = input.conditions
-          ? normalizeConvenienceConditions(
-              input.conditions,
-              resolvedTarget.table,
-            )
-          : undefined;
+        const normalizedConditions = await resolveNormalizedConditions(
+          adapter,
+          input.table,
+          resolvedTarget,
+          input.conditions,
+        );
 
         let groupByCol: string | undefined;
         let groupAlias: string | undefined;

@@ -256,6 +256,97 @@ export function unwrapSinglePathParam(params: unknown): unknown {
   return params;
 }
 
+export function unwrapSingleStringFields(
+  params: unknown,
+  keys: readonly string[],
+): unknown {
+  if (!isRecord(params)) return params;
+  let updated: Record<string, unknown> | undefined;
+  for (const key of keys) {
+    const rawVal = params[key];
+    if (
+      Array.isArray(rawVal) &&
+      rawVal.length === 1 &&
+      typeof rawVal[0] === "string"
+    ) {
+      updated ??= { ...params };
+      updated[key] = rawVal[0];
+    } else if (
+      typeof rawVal === "string" &&
+      rawVal.trim().startsWith("[") &&
+      rawVal.trim().endsWith("]")
+    ) {
+      try {
+        const parsed = JSON.parse(rawVal) as unknown;
+        if (
+          Array.isArray(parsed) &&
+          parsed.length === 1 &&
+          typeof parsed[0] === "string"
+        ) {
+          updated ??= { ...params };
+          updated[key] = parsed[0];
+        }
+      } catch {
+        // fall through
+      }
+    }
+  }
+  return updated ?? params;
+}
+
+export async function resolveNormalizedConditions<
+  T extends { column: string; isExpression?: boolean | undefined },
+>(
+  adapter: SqliteAdapter,
+  rawTable: string,
+  resolvedTarget: { table: string; safeTable: string },
+  conditions?: T[],
+): Promise<T[] | undefined> {
+  if (!conditions) return undefined;
+  const resolvedColMap = new Map<string, string>();
+  for (const cond of conditions) {
+    if (!cond.isExpression) {
+      const rawCondCol = quoteTableColumn(cond.column, resolvedTarget.table);
+      try {
+        const resolvedCondCol = await validateColumnExists(
+          adapter,
+          rawTable,
+          cond.column,
+        );
+        if (
+          resolvedCondCol.toLowerCase() ===
+            unquoteIdentifier(cond.column).toLowerCase() ||
+          resolvedCondCol.toLowerCase() ===
+            unquoteIdentifier(rawCondCol).toLowerCase()
+        ) {
+          resolvedColMap.set(cond.column, resolvedCondCol);
+        }
+      } catch (colErr: unknown) {
+        if (isRowidAlias(cond.column, resolvedTarget.table)) {
+          try {
+            const safeRowidCol = quoteTableColumn(
+              cond.column,
+              resolvedTarget.table,
+            );
+            await adapter.executeReadQuery(
+              `SELECT ${safeRowidCol} FROM ${resolvedTarget.safeTable} LIMIT 0`,
+            );
+          } catch {
+            throw colErr;
+          }
+        } else {
+          throw colErr;
+        }
+      }
+    }
+  }
+  return normalizeConvenienceConditions(
+    conditions,
+    resolvedTarget.table,
+    resolvedColMap,
+  );
+}
+
 export async function resolveValidatedColumnAndConditions<
   T extends { column: string; isExpression?: boolean | undefined },
 >(
@@ -281,52 +372,12 @@ export async function resolveValidatedColumnAndConditions<
       ? quoteSingleIdentifier(resolvedMainCol)
       : rawSafeMainCol;
 
-  const resolvedColMap = new Map<string, string>();
-  if (conditions) {
-    for (const cond of conditions) {
-      if (!cond.isExpression) {
-        const rawCondCol = quoteTableColumn(cond.column, resolvedTarget.table);
-        try {
-          const resolvedCondCol = await validateColumnExists(
-            adapter,
-            rawTable,
-            cond.column,
-          );
-          if (
-            resolvedCondCol.toLowerCase() ===
-              unquoteIdentifier(cond.column).toLowerCase() ||
-            resolvedCondCol.toLowerCase() ===
-              unquoteIdentifier(rawCondCol).toLowerCase()
-          ) {
-            resolvedColMap.set(cond.column, resolvedCondCol);
-          }
-        } catch (colErr: unknown) {
-          if (isRowidAlias(cond.column, resolvedTarget.table)) {
-            try {
-              const safeRowidCol = quoteTableColumn(
-                cond.column,
-                resolvedTarget.table,
-              );
-              await adapter.executeReadQuery(
-                `SELECT ${safeRowidCol} FROM ${resolvedTarget.safeTable} LIMIT 0`,
-              );
-            } catch {
-              throw colErr;
-            }
-          } else {
-            throw colErr;
-          }
-        }
-      }
-    }
-  }
-  const normalizedConditions = conditions
-    ? normalizeConvenienceConditions(
-        conditions,
-        resolvedTarget.table,
-        resolvedColMap,
-      )
-    : undefined;
+  const normalizedConditions = await resolveNormalizedConditions(
+    adapter,
+    rawTable,
+    resolvedTarget,
+    conditions,
+  );
 
   return { safeColumn, normalizedConditions };
 }
@@ -344,20 +395,27 @@ export async function resolveAndValidateGroupColumn(
   const colPart = unquoteIdentifier(stripped);
 
   if (
-    !colPart.includes(".") ||
     colPart.includes("\0") ||
-    /[();']|--|\/\*/.test(colPart) ||
+    /[();'"{}[\]$\\]|--|\/\*/.test(colPart) ||
     colPart.trim() === ""
   ) {
     validateIdentifier(colPart);
   }
+  const rawSafeCol = quoteTableColumn(colInput, resolvedTableName);
+  let resolvedCol: string;
   try {
-    await validateColumnExists(adapter, rawTable, stripped);
+    resolvedCol = await validateColumnExists(adapter, rawTable, colInput);
   } catch (err: unknown) {
-    validateIdentifier(colPart);
+    if (!colPart.includes(".")) {
+      validateIdentifier(colPart);
+    }
     throw err;
   }
-  return quoteTableColumn(stripped, resolvedTableName);
+  return resolvedCol.toLowerCase() ===
+    unquoteIdentifier(colInput).toLowerCase() ||
+    resolvedCol.toLowerCase() === unquoteIdentifier(rawSafeCol).toLowerCase()
+    ? quoteSingleIdentifier(resolvedCol)
+    : rawSafeCol;
 }
 
 export async function resolveAndValidateAggregateExpression(
