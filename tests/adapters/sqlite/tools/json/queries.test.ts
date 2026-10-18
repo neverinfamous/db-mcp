@@ -593,5 +593,36 @@ describe("JSON Query Tools", () => {
       expect(longRes.path.length).toBeLessThanOrEqual(503);
       expect(longRes.path.endsWith("...")).toBe(true);
     });
+
+    it("should reject unquoted negative array indices like $[-1] while allowing $[#-1] and quoted '[-1]'", async () => {
+      const negIdx = (await tools.get("sqlite_json_validate_path")?.({
+        path: "$.items[-1].name",
+      })) as {
+        success: boolean;
+        valid: boolean;
+        issues?: string[];
+      };
+      expect(negIdx.success).toBe(true);
+      expect(negIdx.valid).toBe(false);
+      expect(negIdx.issues?.[0]).toContain("negative array indices");
+
+      const hashNegIdx = (await tools.get("sqlite_json_validate_path")?.({
+        path: "$.items[#-1].name",
+      })) as {
+        success: boolean;
+        valid: boolean;
+      };
+      expect(hashNegIdx.success).toBe(true);
+      expect(hashNegIdx.valid).toBe(true);
+
+      const quotedNegIdx = (await tools.get("sqlite_json_validate_path")?.({
+        path: '$."[-1]"',
+      })) as {
+        success: boolean;
+        valid: boolean;
+      };
+      expect(quotedNegIdx.success).toBe(true);
+      expect(quotedNegIdx.valid).toBe(true);
+    });
   });
 });

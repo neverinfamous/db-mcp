@@ -95,6 +95,21 @@ export function validateJsonPath(path: string, param = "path"): void {
       },
     );
   }
+
+  const unquotedPath = path.replace(
+    /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'|\["(?:[^"\\]|\\.)*"\]|\['(?:[^'\\]|\\.)*'\]/g,
+    "",
+  );
+  if (/\[-\d+\]/.test(unquotedPath)) {
+    throw new ValidationError(
+      `Invalid JSON ${param} syntax: SQLite does not support negative array indices like $[-1]. Use $[#-1] to index from the end of an array.`,
+      "INVALID_JSON_PATH",
+      {
+        suggestion:
+          "Use $[#-1] instead of $[-1] to reference elements from the end of an array in SQLite.",
+      },
+    );
+  }
 }
 
 // =============================================================================

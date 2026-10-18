@@ -567,6 +567,54 @@ describe("JSON Mutation Tools", () => {
         deepInit: "yes",
       });
     });
+
+    it("should handle literal table-prefixed columns, block _version on unversioned tables, and reject rowid on WITHOUT ROWID tables", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "prefixed_merge" (id INT PRIMARY KEY, "prefixed_merge.doc" TEXT) WITHOUT ROWID',
+      );
+      await adapter.executeWriteQuery(
+        'INSERT INTO "prefixed_merge" (id, "prefixed_merge.doc") VALUES (1, \'{"a":1}\')',
+      );
+
+      // Block targeting _version even on unversioned table
+      const verColErr = (await tools.get("sqlite_json_merge")?.({
+        table: "prefixed_merge",
+        column: "_version",
+        mergeData: { a: 2 },
+        whereClause: "id = 1",
+      })) as { success: boolean; code: string; error: string };
+      expect(verColErr.success).toBe(false);
+      expect(verColErr.code).toBe("VALIDATION_ERROR");
+      expect(verColErr.error).toContain("_version");
+
+      // Reject rowid condition on WITHOUT ROWID table with COLUMN_NOT_FOUND
+      const withoutRowidErr = (await tools.get("sqlite_json_merge")?.({
+        table: "prefixed_merge",
+        column: "prefixed_merge.doc",
+        mergeData: { a: 2 },
+        conditions: { rowid: 1 },
+      })) as { success: boolean; code: string };
+      expect(withoutRowidErr.success).toBe(false);
+      expect(withoutRowidErr.code).toBe("COLUMN_NOT_FOUND");
+
+      // Merge into literal "<tableName>.<col>" column and filter on it
+      const mergePrefixed = (await tools.get("sqlite_json_merge")?.({
+        table: "prefixed_merge",
+        column: "prefixed_merge.doc",
+        mergeData: { b: 2 },
+        conditions: { "prefixed_merge.doc": '{"a":1}' },
+      })) as { success: boolean; rowsAffected: number };
+      expect(mergePrefixed.success).toBe(true);
+      expect(mergePrefixed.rowsAffected).toBe(1);
+
+      const check = await adapter.executeReadQuery(
+        'SELECT "prefixed_merge.doc" as doc FROM "prefixed_merge" WHERE id = 1',
+      );
+      expect(JSON.parse(check.rows?.[0]?.doc as string)).toEqual({
+        a: 1,
+        b: 2,
+      });
+    });
   });
 });
 

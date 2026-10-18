@@ -49,6 +49,7 @@ export const METHOD_ALIASES: Record<string, Record<string, string>> = {
     storage: "storageInfo",
     normalize: "normalizeColumn",
     scan: "securityScan",
+    patch: "merge",
   },
   text: {
     extract: "regexExtract",

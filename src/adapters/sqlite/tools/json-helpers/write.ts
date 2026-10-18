@@ -647,10 +647,24 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
           input.table,
         );
         const safeTable = resolvedTarget.safeTable;
-        await validateColumnExists(adapter, input.table, input.column);
-        const safeColumn = quoteTableColumn(input.column, resolvedTarget.table);
+        const rawSafeMainCol = quoteTableColumn(
+          input.column,
+          resolvedTarget.table,
+        );
+        if (unquoteIdentifier(rawSafeMainCol).toLowerCase() === "_version") {
+          throw new ValidationError(
+            "Cannot manually merge into _version column. It is managed automatically by OCC triggers.",
+            "VALIDATION_ERROR",
+          );
+        }
+        const resolvedMainCol = await validateColumnExists(
+          adapter,
+          input.table,
+          input.column,
+        );
+        const safeColumn = quoteSingleIdentifier(resolvedMainCol);
 
-        if (unquoteIdentifier(safeColumn).toLowerCase() === "_version") {
+        if (resolvedMainCol.toLowerCase() === "_version") {
           throw new ValidationError(
             "Cannot manually merge into _version column. It is managed automatically by OCC triggers.",
             "VALIDATION_ERROR",
@@ -670,12 +684,34 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
         validateNoNullByteKeys(input.mergeData);
         const mergeJson = serializeJson(input.mergeData);
 
+        const resolvedColMap = new Map<string, string>();
         if (input.conditions) {
           for (const cond of input.conditions) {
             if (!cond.isExpression) {
               quoteTableColumn(cond.column, resolvedTarget.table);
-              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
-                await validateColumnExists(adapter, input.table, cond.column);
+              try {
+                const resolvedCondCol = await validateColumnExists(
+                  adapter,
+                  input.table,
+                  cond.column,
+                );
+                resolvedColMap.set(cond.column, resolvedCondCol);
+              } catch (colErr: unknown) {
+                if (isRowidAlias(cond.column, resolvedTarget.table)) {
+                  try {
+                    const safeRowidCol = quoteTableColumn(
+                      cond.column,
+                      resolvedTarget.table,
+                    );
+                    await adapter.executeReadQuery(
+                      `SELECT ${safeRowidCol} FROM ${safeTable} LIMIT 0`,
+                    );
+                  } catch {
+                    throw colErr;
+                  }
+                } else {
+                  throw colErr;
+                }
               }
             }
           }
@@ -684,6 +720,7 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
           ? normalizeConvenienceConditions(
               input.conditions,
               resolvedTarget.table,
+              resolvedColMap,
             )
           : undefined;
 
@@ -725,8 +762,8 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
           whereSql = whereSql
-            ? `(${whereSql}) AND _version = ?`
-            : `_version = ?`;
+            ? `(${whereSql}) AND typeof(_version) = 'integer' AND _version = ?`
+            : `typeof(_version) = 'integer' AND _version = ?`;
           whereParams.push(input.expectedVersion);
         }
 

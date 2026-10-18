@@ -5636,15 +5636,28 @@ function normalizeParams(
     effectiveParamMapping = dynamicMapping;
   }
 
-  if (methodName === "merge" || scopedKey === "json.merge") {
+  if (
+    methodName === "merge" ||
+    methodName === "patch" ||
+    scopedKey === "json.merge" ||
+    scopedKey === "json.patch"
+  ) {
     const dynamicMapping: string[] = ["table", "column", "mergeData"];
     const restKeys = ["conditions", "deep", "expectedVersion"];
     for (let i = 3; i < args.length; i++) {
       const arg = args[i];
-      if (typeof arg === "boolean" && !dynamicMapping.includes("deep")) {
+      if (
+        (typeof arg === "boolean" ||
+          (typeof arg === "string" &&
+            ["true", "false"].includes(arg.trim().toLowerCase()))) &&
+        !dynamicMapping.includes("deep")
+      ) {
         dynamicMapping.push("deep");
       } else if (
-        typeof arg === "number" &&
+        (typeof arg === "number" ||
+          (typeof arg === "string" &&
+            arg.trim() !== "" &&
+            !isNaN(Number(arg)))) &&
         !dynamicMapping.includes("expectedVersion")
       ) {
         dynamicMapping.push("expectedVersion");
