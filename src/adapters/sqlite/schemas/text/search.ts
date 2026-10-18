@@ -2,6 +2,7 @@ import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { isRecord } from "../../../../utils/type-guards.js";
+import { parseTableReference } from "../../../../utils/identifiers.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "number") {
@@ -18,6 +19,10 @@ const coerceNumber = (val: unknown): unknown => {
 };
 
 const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "number") {
+    if (val === 1) return true;
+    if (val === 0) return false;
+  }
   if (typeof val === "string") {
     const lower = val.trim().toLowerCase();
     if (lower === "true" || lower === "1") return true;
@@ -750,21 +755,39 @@ const resolveSentimentAliases = (val: unknown): unknown => {
     for (const [k, v] of Object.entries(val)) {
       res[k.replace(/_([a-z])/g, (_, l: string) => l.toUpperCase())] = v;
     }
-    const table = pickAliasValue(
+    let table = pickAliasValue(
       res["table"],
       res["tableName"],
       res["name"],
       res["tbl"],
     );
-    const column = pickAliasValue(
+    let column = pickAliasValue(
       res["column"],
       res["columnName"],
       res["col"],
       res["field"],
     );
+    if (
+      (table === undefined || (typeof table === "string" && table.trim() === "")) &&
+      res["text"] === undefined &&
+      typeof column === "string" &&
+      column.includes(".")
+    ) {
+      const colParsed = parseTableReference(column.trim());
+      if (colParsed.schema !== undefined && colParsed.schema !== "") {
+        const innerParsed = parseTableReference(colParsed.table);
+        if (innerParsed.schema !== undefined && innerParsed.schema !== "") {
+          table = `${colParsed.schema}.${innerParsed.schema}`;
+          column = innerParsed.table;
+        } else {
+          table = colParsed.schema;
+          column = colParsed.table;
+        }
+      }
+    }
     const returnWords =
       res["returnWords"] ?? res["words"] ?? res["includeWords"] ?? res["matchedWords"];
-    const limit = res["limit"] ?? res["maxResults"] ?? res["topK"];
+    const limit = res["limit"] ?? res["maxResults"] ?? res["maxRows"] ?? res["topK"];
     const offset = res["offset"] ?? res["skip"];
 
     if (table !== undefined) res["table"] = table;

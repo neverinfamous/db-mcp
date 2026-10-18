@@ -137,39 +137,47 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
           safeTargetTable = quoteSingleIdentifier(targetTableBaseName);
         }
 
-        const effectiveTSchema = tSchema ?? "main";
-        const existingTableQuery = await adapter.executeReadQuery(
-          "SELECT type FROM pragma_table_list WHERE LOWER(schema) = LOWER(?) AND LOWER(name) = LOWER(?)",
-          [effectiveTSchema, targetTableBaseName],
-        );
-        const targetExistsAsFts5 =
-          existingTableQuery.rows !== undefined &&
-          existingTableQuery.rows.length > 0;
-        if (targetExistsAsFts5) {
-          const firstRow = existingTableQuery.rows?.[0];
-          const typeVal = firstRow ? firstRow["type"] : "";
-          if (typeVal !== "virtual") {
-            throw new ValidationError(
-              `Table '${targetTableName}' already exists and is not an FTS5 virtual table`,
-            );
-          }
-          const masterTable =
-            effectiveTSchema.toLowerCase() === "temp"
-              ? "sqlite_temp_master"
-              : `${quoteSingleIdentifier(effectiveTSchema)}.sqlite_master`;
-          const sqlCheck = await adapter.executeReadQuery(
-            `SELECT sql FROM ${masterTable} WHERE type = 'table' AND LOWER(name) = LOWER(?)`,
-            [targetTableBaseName],
+        let effectiveTSchema = tSchema ?? "main";
+        const checkTargetExistsAsFts5 = async (
+          schemaToCheck: string,
+        ): Promise<boolean> => {
+          const existingTableQuery = await adapter.executeReadQuery(
+            "SELECT type FROM pragma_table_list WHERE LOWER(schema) = LOWER(?) AND LOWER(name) = LOWER(?)",
+            [schemaToCheck, targetTableBaseName],
           );
-          const rawCreateSql = sqlCheck.rows?.[0]?.["sql"];
-          const createSql =
-            typeof rawCreateSql === "string" ? rawCreateSql : "";
-          if (!/\busing\s+fts5\b/i.test(createSql)) {
-            throw new ValidationError(
-              `Table '${targetTableName}' already exists and is not an FTS5 virtual table`,
+          const exists =
+            existingTableQuery.rows !== undefined &&
+            existingTableQuery.rows.length > 0;
+          if (exists) {
+            const firstRow = existingTableQuery.rows?.[0];
+            const typeVal = firstRow ? firstRow["type"] : "";
+            if (typeVal !== "virtual") {
+              throw new ValidationError(
+                `Table '${targetTableName}' already exists and is not an FTS5 virtual table`,
+              );
+            }
+            const masterTable =
+              schemaToCheck.toLowerCase() === "temp"
+                ? "sqlite_temp_master"
+                : `${quoteSingleIdentifier(schemaToCheck)}.sqlite_master`;
+            const sqlCheck = await adapter.executeReadQuery(
+              `SELECT sql FROM ${masterTable} WHERE type = 'table' AND LOWER(name) = LOWER(?)`,
+              [targetTableBaseName],
             );
+            const rawCreateSql = sqlCheck.rows?.[0]?.["sql"];
+            const createSql =
+              typeof rawCreateSql === "string" ? rawCreateSql : "";
+            if (!/\busing\s+fts5\b/i.test(createSql)) {
+              throw new ValidationError(
+                `Table '${targetTableName}' already exists and is not an FTS5 virtual table`,
+              );
+            }
           }
-        }
+          return exists;
+        };
+
+        let targetExistsAsFts5 =
+          await checkTargetExistsAsFts5(effectiveTSchema);
 
         let options = `tokenize="${input.tokenizer}"`;
         if (input.prefix) {
@@ -198,6 +206,18 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
           resolvedContentTable = effectiveContentTable;
 
           const effectiveCSchema = cSchema || "main";
+
+          if (
+            tSchema === null &&
+            !targetExistsAsFts5 &&
+            effectiveCSchema.toLowerCase() !== "main"
+          ) {
+            tSchema = effectiveCSchema;
+            effectiveTSchema = effectiveCSchema;
+            safeTargetTable = `${quoteSingleIdentifier(tSchema)}.${quoteSingleIdentifier(targetTableBaseName)}`;
+            targetExistsAsFts5 =
+              await checkTargetExistsAsFts5(effectiveTSchema);
+          }
 
           if (effectiveCSchema.toLowerCase() !== effectiveTSchema.toLowerCase()) {
             throw new ValidationError(
@@ -268,6 +288,8 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
             [baseContentName],
           );
           const colInfos = colInfoQuery.rows ?? [];
+          const pkCols = colInfos.filter((r) => Number(r["pk"]) > 0);
+          const isSinglePk = pkCols.length === 1;
           const rowidColInfo = colInfos.find(
             (r) => String(r["name"]).toLowerCase() === "rowid",
           );
@@ -277,14 +299,17 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
                 ? rowidColInfo["type"].trim()
                 : "";
             const isRowidIpk =
+              isSinglePk &&
               Number(rowidColInfo["pk"]) === 1 &&
               /^integer$/i.test(rowidTypeStr);
             if (!isRowidIpk) {
-              const ipkCol = colInfos.find((r) => {
-                const tStr =
-                  typeof r["type"] === "string" ? r["type"].trim() : "";
-                return Number(r["pk"]) === 1 && /^integer$/i.test(tStr);
-              });
+              const ipkCol = isSinglePk
+                ? colInfos.find((r) => {
+                    const tStr =
+                      typeof r["type"] === "string" ? r["type"].trim() : "";
+                    return Number(r["pk"]) === 1 && /^integer$/i.test(tStr);
+                  })
+                : undefined;
               const existingLowerNames = new Set(
                 colInfos.map((r) => String(r["name"]).toLowerCase()),
               );

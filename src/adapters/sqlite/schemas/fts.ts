@@ -31,12 +31,28 @@ const coerceNumber = (val: unknown): unknown => {
 };
 
 const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "number") {
+    if (val === 1) return true;
+    if (val === 0) return false;
+  }
   if (typeof val === "string") {
     const lower = val.trim().toLowerCase();
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
   }
   return val;
+};
+
+const coerceColumnSize = (val: unknown): unknown => {
+  if (typeof val === "boolean") {
+    return val ? 1 : 0;
+  }
+  if (typeof val === "string") {
+    const lower = val.trim().toLowerCase();
+    if (lower === "true") return 1;
+    if (lower === "false") return 0;
+  }
+  return coerceNumber(val);
 };
 
 const coerceNumberArray = (val: unknown): unknown => {
@@ -320,7 +336,7 @@ export const FtsCreateSchema = z.preprocess(
           .describe("FTS5 detail level: 'full', 'column', or 'none'"),
       ),
       columnsize: z.preprocess(
-        coerceNumber,
+        coerceColumnSize,
         z
           .union([z.literal(0), z.literal(1)])
           .optional()

@@ -303,16 +303,35 @@ describe("FTS Tools", () => {
       })) as Record<string, unknown>;
       expect(dotFts["success"]).toBe(true);
 
-      await adapter.executeWriteQuery(`CREATE TABLE shadow_fts_src (rowid TEXT, body TEXT)`);
-      await adapter.executeWriteQuery(`INSERT INTO shadow_fts_src VALUES ('u1', 'shadowed rowid text')`);
+      await adapter.executeWriteQuery(
+        `CREATE TABLE shadow_fts_src (rowid TEXT, k1 INTEGER, k2 TEXT, body TEXT, PRIMARY KEY (k1, k2))`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO shadow_fts_src VALUES ('u1', 100, 'a', 'shadowed rowid text'), ('u2', 100, 'b', 'second shadowed row')`,
+      );
       const shadowFts = (await tools.get("sqlite_fts_create")?.({
         tableName: "shadow_fts_idx",
         sourceTable: "shadow_fts_src",
         columns: ["body"],
-        createTriggers: true,
+        createTriggers: 1,
+        columnsize: true,
       })) as Record<string, unknown>;
       expect(shadowFts["success"]).toBe(true);
-      await adapter.executeWriteQuery(`INSERT INTO shadow_fts_src VALUES ('u2', 'second shadowed row')`);
+      const shadowSearch = (await tools.get("sqlite_fts_search")?.({
+        table: "shadow_fts_idx",
+        query: "shadowed",
+      })) as Record<string, unknown>;
+      expect(shadowSearch["rowCount"]).toBe(2);
+
+      await adapter.executeWriteQuery(`CREATE TEMP TABLE temp_fts_src (id INTEGER PRIMARY KEY, title TEXT)`);
+      const tempFtsRes = (await tools.get("sqlite_fts_create")?.({
+        tableName: "temp_fts_idx",
+        sourceTable: "temp_fts_src",
+        columns: ["title"],
+        createTriggers: 0,
+        columnsize: false,
+      })) as Record<string, unknown>;
+      expect(tempFtsRes["success"]).toBe(true);
 
       const leadDot = (await tools.get("sqlite_fts_create")?.({
         tableName: ".lead_fts",

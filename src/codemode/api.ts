@@ -727,6 +727,7 @@ function normalizeParams(
         "matchedWords",
         "limit",
         "maxResults",
+        "maxRows",
         "topK",
         "offset",
         "skip",
@@ -735,15 +736,6 @@ function normalizeParams(
         "filter",
         "where",
         "whereClause",
-        "table",
-        "tableName",
-        "tbl",
-        "name",
-        "column",
-        "columnName",
-        "col",
-        "field",
-        "text",
       ]);
       for (let i = 2; i < args.length; i++) {
         const arg = args[i];
@@ -2139,13 +2131,32 @@ function normalizeParams(
     methodName === "fts" ||
     scopedKey === "text.fts"
   ) {
+    const thirdArg = args[2];
+    const isThirdArgOptionOrObjWithoutCols =
+      (isRecord(thirdArg) &&
+        !(
+          "columns" in thirdArg ||
+          "cols" in thirdArg ||
+          "columnNames" in thirdArg ||
+          "column_names" in thirdArg ||
+          "column" in thirdArg ||
+          "col" in thirdArg ||
+          "field" in thirdArg
+        )) ||
+      typeof thirdArg === "boolean" ||
+      typeof thirdArg === "number" ||
+      (typeof thirdArg === "string" &&
+        /^(?:unicode61|ascii|porter|trigram|full|column|none|true|false|\d+(?:[\s,]+\d+)*)$/i.test(
+          thirdArg.trim(),
+        ));
     const isStandalonePositional =
       args.length >= 2 &&
       (Array.isArray(args[1]) ||
         (typeof args[1] === "string" &&
           (args.length === 2 ||
             args[1].includes(",") ||
-            /^\s*\[\s*["']/.test(args[1]))));
+            /^\s*\[\s*["']/.test(args[1]) ||
+            isThirdArgOptionOrObjWithoutCols)));
     const dynamicMapping: string[] = isStandalonePositional
       ? ["tableName", "columns"]
       : ["tableName", "sourceTable", "columns"];

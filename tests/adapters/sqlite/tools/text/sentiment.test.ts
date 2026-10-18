@@ -441,11 +441,19 @@ describe("Text Sentiment Tool", () => {
         tableName: "  feedback  ",
         column: "   ",
         col: "  msg  ",
-        maxResults: 1,
+        maxRows: 1,
         skip: 1,
       })) as Record<string, unknown>;
       expect(aliasRes["success"]).toBe(true);
       expect(aliasRes["rowCount"]).toBe(1);
+
+      const dotColOnlyRes = (await sentimentTool({
+        column: "main.feedback.msg",
+        maxRows: 2,
+        returnWords: 1,
+      })) as Record<string, unknown>;
+      expect(dotColOnlyRes["success"]).toBe(true);
+      expect(dotColOnlyRes["rowCount"]).toBe(2);
 
       const { createSqliteApi } = await import(
         "../../../../../src/codemode/api.js"
@@ -464,27 +472,32 @@ describe("Text Sentiment Tool", () => {
       expect(mixedSent?.["success"]).toBe(true);
       expect(mixedSent?.["rowCount"]).toBe(3);
 
-      const unsafeSent = await textApi["sentiment"]?.(
-        "feedback",
-        "msg",
-        "1=1; DROP TABLE x",
+      await adapter.executeWriteQuery(
+        `CREATE TABLE sent_cond (name TEXT, text TEXT, bio TEXT)`,
+        [],
       );
+      await adapter.executeWriteQuery(
+        `INSERT INTO sent_cond VALUES ('Alice', 'good', 'wonderful'), ('Bob', 'bad', 'terrible')`,
+        [],
+      );
+      const condNameSent = await textApi["sentiment"]?.("sent_cond", "bio", { name: "Alice" });
+      expect(condNameSent?.["rowCount"]).toBe(1);
+      const condTextSent = await textApi["sentiment"]?.("sent_cond", "bio", { text: "good" });
+      expect(condTextSent?.["rowCount"]).toBe(1);
+      await adapter.executeWriteQuery(`DROP TABLE sent_cond`, []);
+
+      const unsafeSent = await textApi["sentiment"]?.("feedback", "msg", "1=1; DROP TABLE x");
       expect(unsafeSent?.["success"]).toBe(false);
 
-      const posFts = await textApi["ftsCreate"]?.(
-        "standalone_fts",
-        "title, body",
-        "porter",
-        "none",
-        0,
-      );
+      const posFts = await textApi["ftsCreate"]?.("standalone_fts", "title, body", "porter", "none", 0);
       expect(posFts?.["success"]).toBe(true);
+      const posSingleColFts = await textApi["ftsCreate"]?.("single_col_fts", "title", {
+        tokenize: "porter",
+        columnsize: false,
+      });
+      expect(posSingleColFts?.["success"]).toBe(true);
 
-      const posSearchStrCol = await textApi["ftsSearch"]?.(
-        "standalone_fts",
-        "*",
-        "title, body",
-      );
+      const posSearchStrCol = await textApi["ftsSearch"]?.("standalone_fts", "*", "title, body");
       expect(posSearchStrCol?.["success"]).toBe(true);
     });
   });
