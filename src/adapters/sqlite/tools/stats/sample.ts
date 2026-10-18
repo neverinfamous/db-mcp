@@ -152,6 +152,8 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
           for (const c of cols) {
             const typeLower = (c.type ?? "").toLowerCase();
             const nameLower = c.name.toLowerCase();
+            const isStrataCol =
+              nameLower === resolvedStrataCol?.toLowerCase();
             const isBlob =
               typeLower === "blob" ||
               typeLower === "clob" ||
@@ -166,7 +168,7 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
                 nameLower.startsWith(`${p}_`),
             );
 
-            if (isBlob || (isText && isLongContent)) {
+            if (!isStrataCol && (isBlob || (isText && isLongContent))) {
               excluded.push(c.name);
             } else {
               included.push(c.name);
@@ -320,12 +322,12 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
                 SELECT ${columnList}, ${strataCol} as __strata, row_number() over () as __rn_base
                 FROM ${table}${whereSqlStr}
               )
-            ) WHERE __rn <= ${perStratum} LIMIT ${effectiveSize}`;
+            ) WHERE __rn <= ${perStratum} ORDER BY __rn, __strata LIMIT ${effectiveSize}`;
           } else {
             sql = `SELECT * FROM (
               SELECT ${columnList}, row_number() over (PARTITION BY ${strataCol} ORDER BY RANDOM()) as __rn
               FROM ${table}${whereSqlStr}
-            ) WHERE __rn <= ${perStratum} LIMIT ${effectiveSize}`;
+            ) WHERE __rn <= ${perStratum} ORDER BY __rn LIMIT ${effectiveSize}`;
           }
         } else {
           // random / reservoir

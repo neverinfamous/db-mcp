@@ -100,6 +100,7 @@ const resolveRowNumberAliases = (raw: unknown): unknown => {
   const obj = { ...(raw as Record<string, unknown>) };
   if (obj["tableName"] !== undefined && obj["table"] === undefined) obj["table"] = obj["tableName"];
   if (obj["name"] !== undefined && obj["table"] === undefined) obj["table"] = obj["name"];
+  if (obj["tbl"] !== undefined && obj["table"] === undefined) obj["table"] = obj["tbl"];
   if (obj["order"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["order"];
   if (obj["sort"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sort"];
   if (obj["sortBy"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sortBy"];
@@ -108,6 +109,7 @@ const resolveRowNumberAliases = (raw: unknown): unknown => {
   if (obj["column"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["column"];
   if (obj["col"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["col"];
   if (obj["columnName"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["columnName"];
+  if (obj["field"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["field"];
   if (obj["partition"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["partition"];
   if (obj["partitionColumn"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["partitionColumn"];
   if (obj["groupBy"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupBy"];
@@ -629,16 +631,18 @@ const resolveNtileAliases = (raw: unknown): unknown => {
   const copy = { ...(raw as Record<string, unknown>) };
   if (copy["numBuckets"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["numBuckets"];
   if (copy["tiles"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["tiles"];
-  if (copy["n"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["n"];
   if (copy["bucketCount"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["bucketCount"];
   if (copy["ntiles"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["ntiles"];
   if (copy["quantiles"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["quantiles"];
   if (copy["groups"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["groups"];
-  delete copy["n"];
+  if (copy["n"] !== undefined && copy["buckets"] === undefined) {
+    copy["buckets"] = copy["n"];
+    delete copy["n"];
+  }
   const obj = resolveRowNumberAliases(copy) as Record<string, unknown>;
   if (obj["valueColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["valueColumn"];
   if (obj["targetColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["targetColumn"];
-  const dir = obj["direction"] ?? obj["orderDirection"];
+  const dir = obj["direction"] ?? obj["orderDirection"] ?? obj["sortOrder"] ?? obj["dir"];
   if (
     typeof obj["orderBy"] === "string" &&
     typeof dir === "string" &&

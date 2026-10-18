@@ -5163,6 +5163,33 @@ function normalizeParams(
       Array.isArray(v) &&
       v.length > 0 &&
       v.every((item) => typeof item === "string");
+    const hasOrderByOptionAt = (idx: number): boolean =>
+      isRecord(args[idx]) &&
+      ("orderBy" in args[idx] ||
+        "order_by" in args[idx] ||
+        "order" in args[idx] ||
+        "sort" in args[idx] ||
+        "sortBy" in args[idx] ||
+        "sort_by" in args[idx] ||
+        "orderColumn" in args[idx] ||
+        "order_column" in args[idx] ||
+        "sortColumn" in args[idx] ||
+        "sort_column" in args[idx] ||
+        "valueColumn" in args[idx] ||
+        "value_column" in args[idx] ||
+        "targetColumn" in args[idx] ||
+        "target_column" in args[idx]) &&
+      !(
+        "partitionBy" in args[idx] ||
+        "partition_by" in args[idx] ||
+        "partition" in args[idx] ||
+        "partitionColumn" in args[idx] ||
+        "partition_column" in args[idx] ||
+        "groupBy" in args[idx] ||
+        "group_by" in args[idx] ||
+        "groupColumn" in args[idx] ||
+        "group_column" in args[idx]
+      );
 
     let dynamicMapping: string[];
     let startIdx: number;
@@ -5172,17 +5199,69 @@ function normalizeParams(
       !isNumericArg(args[1]) &&
       isNumericArg(args[2])
     ) {
-      dynamicMapping = ["table", "orderBy", "buckets"];
+      if (
+        args.length >= 4 &&
+        typeof args[3] === "string" &&
+        !isNumericArg(args[3]) &&
+        /\b(asc|desc|nulls)\b/i.test(args[3]) &&
+        !/\b(asc|desc|nulls)\b/i.test(args[1])
+      ) {
+        dynamicMapping = ["table", "partitionBy", "buckets", "orderBy"];
+        startIdx = 4;
+      } else {
+        dynamicMapping = ["table", "orderBy", "buckets"];
+        startIdx = 3;
+      }
+    } else if (
+      args.length >= 4 &&
+      typeof args[1] === "string" &&
+      !isNumericArg(args[1]) &&
+      typeof args[2] === "string" &&
+      !isNumericArg(args[2]) &&
+      isNumericArg(args[3])
+    ) {
+      dynamicMapping = ["table", "partitionBy", "orderBy", "buckets"];
+      startIdx = 4;
+    } else if (
+      args.length === 3 &&
+      typeof args[1] === "string" &&
+      !isNumericArg(args[1]) &&
+      isRecord(args[2])
+    ) {
+      dynamicMapping = ["table", "orderBy"];
+      startIdx = 2;
+    } else if (
+      args.length === 4 &&
+      typeof args[1] === "string" &&
+      !isNumericArg(args[1]) &&
+      typeof args[2] === "string" &&
+      !isNumericArg(args[2]) &&
+      isRecord(args[3])
+    ) {
+      const isSwappedStrings =
+        !/\b(asc|desc|nulls)\b/i.test(args[1]) &&
+        /\b(asc|desc|nulls)\b/i.test(args[2]);
+      dynamicMapping = isSwappedStrings
+        ? ["table", "partitionBy", "orderBy"]
+        : ["table", "orderBy", "partitionBy"];
       startIdx = 3;
+    } else if (
+      args.length === 3 &&
+      isNumericArg(args[1]) &&
+      isRecord(args[2])
+    ) {
+      dynamicMapping = ["table", "buckets"];
+      startIdx = 2;
     } else if (
       args.length >= 4 &&
       isNumericArg(args[1]) &&
       typeof args[2] === "string" &&
-      typeof args[3] === "string" &&
       !isNumericArg(args[2]) &&
-      !isNumericArg(args[3]) &&
-      /\b(asc|desc|nulls)\b/i.test(args[3]) &&
-      !/\b(asc|desc|nulls)\b/i.test(args[2])
+      !/\b(asc|desc|nulls)\b/i.test(args[2]) &&
+      ((typeof args[3] === "string" &&
+        !isNumericArg(args[3]) &&
+        /\b(asc|desc|nulls)\b/i.test(args[3])) ||
+        (args.length === 4 && hasOrderByOptionAt(3)))
     ) {
       dynamicMapping = ["table", "buckets", "partitionBy", "orderBy"];
       startIdx = 4;
@@ -5192,6 +5271,7 @@ function normalizeParams(
     }
 
     const restKeys = [
+      "buckets",
       "partitionBy",
       "selectColumns",
       "limit",
@@ -5202,7 +5282,9 @@ function normalizeParams(
     for (let i = startIdx; i < args.length; i++) {
       const arg = args[i];
       if (isNumericArg(arg)) {
-        if (!dynamicMapping.includes("limit")) {
+        if (!dynamicMapping.includes("buckets")) {
+          dynamicMapping.push("buckets");
+        } else if (!dynamicMapping.includes("limit")) {
           dynamicMapping.push("limit");
         } else if (!dynamicMapping.includes("offset")) {
           dynamicMapping.push("offset");
@@ -5235,7 +5317,7 @@ function normalizeParams(
         dynamicMapping.push("selectColumns");
       } else if (!dynamicMapping.includes("conditions")) {
         dynamicMapping.push("conditions");
-      } else {
+      } else if (!isRecord(arg)) {
         const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
         if (fallback !== undefined) dynamicMapping.push(fallback);
       }
@@ -5268,6 +5350,28 @@ function normalizeParams(
       /^(random|systematic|stratified|bernoulli|reservoir)(?:[_-\s]*sampling)?$/i.test(
         v.trim(),
       );
+    const hasStratifiedMethod = args.slice(1).some((a) => {
+      if (typeof a === "string") {
+        return /^stratified(?:[_-\s]*sampling)?$/i.test(a.trim());
+      }
+      if (isRecord(a)) {
+        const m =
+          a["method"] ??
+          a["samplingMethod"] ??
+          a["sampling_method"] ??
+          a["sampleMethod"] ??
+          a["sample_method"] ??
+          a["type"] ??
+          a["mode"] ??
+          a["strategy"] ??
+          a["algorithm"];
+        return (
+          typeof m === "string" &&
+          /^stratified(?:[_-\s]*sampling)?$/i.test(m.trim())
+        );
+      }
+      return false;
+    });
 
     const dynamicMapping: string[] = ["table"];
     const restKeys = [
@@ -5311,14 +5415,30 @@ function normalizeParams(
       ) {
         dynamicMapping.push("conditions");
       } else if (typeof arg === "string") {
-        if (!dynamicMapping.includes("strataColumn")) {
+        const looksLikeSelectCols = /[,[\]*]/.test(arg);
+        if (looksLikeSelectCols && !dynamicMapping.includes("selectColumns")) {
+          dynamicMapping.push("selectColumns");
+        } else if (
+          hasStratifiedMethod &&
+          !dynamicMapping.includes("strataColumn")
+        ) {
+          dynamicMapping.push("strataColumn");
+        } else if (
+          !hasStratifiedMethod &&
+          !dynamicMapping.includes("selectColumns") &&
+          (dynamicMapping.includes("sampleSize") ||
+            dynamicMapping.includes("fraction") ||
+            dynamicMapping.includes("method"))
+        ) {
+          dynamicMapping.push("selectColumns");
+        } else if (!dynamicMapping.includes("strataColumn")) {
           dynamicMapping.push("strataColumn");
         } else if (!dynamicMapping.includes("selectColumns")) {
           dynamicMapping.push("selectColumns");
         } else if (!dynamicMapping.includes("conditions")) {
           dynamicMapping.push("conditions");
         }
-      } else {
+      } else if (!isRecord(arg)) {
         const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
         if (fallback !== undefined) dynamicMapping.push(fallback);
       }
@@ -9070,6 +9190,229 @@ function normalizeParams(
                             /^(?:asc|desc)$/i.test(v.trim())
                           );
                         })),
+                      ])
+                    : methodName === "windowRowNumber" ||
+                      scopedKey === "stats.windowRowNumber" ||
+                      methodName === "rowNumber" ||
+                      scopedKey === "stats.rowNumber"
+                    ? new Set([
+                        "conditions",
+                        "condition",
+                        "filter",
+                        "where",
+                        "whereClause",
+                        "orderDirection",
+                        "sortOrder",
+                        "dir",
+                        "selectColumns",
+                        "returnColumns",
+                        "columnNames",
+                        "selectColumn",
+                        "maxResults",
+                        "maxRows",
+                        "pageOffset",
+                        "skip",
+                        "partitionBy",
+                        "partitionColumn",
+                        "groupBy",
+                        "groupByColumn",
+                        "groupColumn",
+                        ...(result["orderBy"] === undefined
+                          ? [
+                              "orderBy",
+                              "order",
+                              "sort",
+                              "sortBy",
+                              "orderColumn",
+                              "sortColumn",
+                              "column",
+                              "col",
+                              "columnName",
+                              "field",
+                            ]
+                          : []),
+                        ...(result["partitionBy"] === undefined
+                          ? ["partition"]
+                          : []),
+                        ...(result["selectColumns"] === undefined
+                          ? ["columns", "select", "cols", "fields"]
+                          : []),
+                        ...(result["limit"] === undefined
+                          ? ["limit", "n", "top", "count", "max"]
+                          : []),
+                        ...(result["offset"] === undefined ? ["offset"] : []),
+                        ...(["direction"].filter((k) => {
+                          const v: unknown = Reflect.get(arg, k);
+                          return (
+                            typeof v === "string" &&
+                            /^(?:asc|desc)$/i.test(v.trim())
+                          );
+                        })),
+                      ])
+                    : methodName === "windowNtile" ||
+                      scopedKey === "stats.windowNtile" ||
+                      methodName === "ntile" ||
+                      scopedKey === "stats.ntile"
+                    ? new Set([
+                        "conditions",
+                        "condition",
+                        "filter",
+                        "where",
+                        "whereClause",
+                        "orderDirection",
+                        "sortOrder",
+                        "dir",
+                        "buckets",
+                        "numBuckets",
+                        "tiles",
+                        "bucketCount",
+                        "ntiles",
+                        "quantiles",
+                        "groups",
+                        "selectColumns",
+                        "returnColumns",
+                        "columnNames",
+                        "selectColumn",
+                        "maxResults",
+                        "maxRows",
+                        "pageOffset",
+                        "skip",
+                        "partitionBy",
+                        "partitionColumn",
+                        "groupBy",
+                        "groupByColumn",
+                        "groupColumn",
+                        ...(result["orderBy"] === undefined
+                          ? [
+                              "orderBy",
+                              "order",
+                              "sort",
+                              "sortBy",
+                              "orderColumn",
+                              "sortColumn",
+                              "valueColumn",
+                              "targetColumn",
+                              "column",
+                              "col",
+                              "columnName",
+                              "field",
+                            ]
+                          : []),
+                        ...(result["partitionBy"] === undefined
+                          ? ["partition"]
+                          : []),
+                        ...(result["selectColumns"] === undefined
+                          ? ["columns", "select", "cols", "fields"]
+                          : []),
+                        ...(result["buckets"] === undefined ||
+                        result["limit"] === undefined
+                          ? ["n"].filter((k) => {
+                              const v: unknown = Reflect.get(arg, k);
+                              return (
+                                typeof v === "number" ||
+                                (typeof v === "string" &&
+                                  /^\s*[-+]?\d+\s*$/.test(v))
+                              );
+                            })
+                          : []),
+                        ...(result["limit"] === undefined
+                          ? ["limit", "top", "count", "max"]
+                          : []),
+                        ...(result["offset"] === undefined ? ["offset"] : []),
+                        ...(["direction"].filter((k) => {
+                          const v: unknown = Reflect.get(arg, k);
+                          return (
+                            typeof v === "string" &&
+                            /^(?:asc|desc)$/i.test(v.trim())
+                          );
+                        })),
+                      ])
+                    : methodName === "statsSample" ||
+                      scopedKey === "stats.statsSample" ||
+                      methodName === "sample" ||
+                      scopedKey === "stats.sample"
+                    ? new Set([
+                        "conditions",
+                        "condition",
+                        "filter",
+                        "where",
+                        "whereClause",
+                        "sampleSize",
+                        "samplingMethod",
+                        "sampleMethod",
+                        "strataColumn",
+                        "strata",
+                        "stratum",
+                        "stratifyBy",
+                        "fraction",
+                        "percentage",
+                        "percent",
+                        "pct",
+                        "seed",
+                        "randomSeed",
+                        "rngSeed",
+                        "selectColumns",
+                        "returnColumns",
+                        "columnNames",
+                        "selectColumn",
+                        "maxResults",
+                        "maxRows",
+                        "groupBy",
+                        "groupByColumn",
+                        "groupColumn",
+                        "partitionBy",
+                        "partitionColumn",
+                        ...(result["sampleSize"] === undefined &&
+                        result["fraction"] === undefined &&
+                        result["percentage"] === undefined
+                          ? ["size", "n", "count", "limit", "sample"].filter(
+                              (k) => {
+                                const v: unknown = Reflect.get(arg, k);
+                                return (
+                                  typeof v === "number" ||
+                                  (typeof v === "string" &&
+                                    /^\s*[-+]?\d+\s*$/.test(v))
+                                );
+                              },
+                            )
+                          : []),
+                        ...(result["fraction"] === undefined
+                          ? [
+                              "ratio",
+                              "rate",
+                              "probability",
+                              "prob",
+                              "proportion",
+                            ].filter((k) => {
+                              const v: unknown = Reflect.get(arg, k);
+                              return (
+                                typeof v === "number" ||
+                                (typeof v === "string" &&
+                                  v.trim() !== "" &&
+                                  Number.isFinite(Number(v.trim())))
+                              );
+                            })
+                          : []),
+                        ...(result["method"] === undefined ? ["method"] : []),
+                        ...(result["method"] === undefined
+                          ? ["type", "mode", "strategy", "algorithm"].filter(
+                              (k) => {
+                                const v: unknown = Reflect.get(arg, k);
+                                return (
+                                  typeof v === "string" &&
+                                  /^(?:random|systematic|stratified|bernoulli|reservoir)(?:[_-\s]*sampling)?$/i.test(
+                                    v.trim(),
+                                  )
+                                );
+                              },
+                            )
+                          : []),
+                        ...(result["strataColumn"] === undefined
+                          ? ["partition"]
+                          : []),
+                        ...(result["selectColumns"] === undefined
+                          ? ["columns", "select", "cols", "fields"]
+                          : []),
                       ])
                     : new Set([
                     "conditions",

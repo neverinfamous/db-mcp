@@ -3200,6 +3200,123 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should handle windowNtile and statsSample positional arguments, trailing options objects, and condition maps", async () => {
+      const windowNtileTool: ToolDefinition = {
+        name: "sqlite_window_ntile",
+        description: "Window ntile",
+        group: "stats",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const statsSampleTool: ToolDefinition = {
+        name: "sqlite_stats_sample",
+        description: "Stats sample",
+        group: "stats",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([windowNtileTool, statsSampleTool]);
+      const statsApi = api.stats as Record<
+        string,
+        (...a: unknown[]) => Promise<unknown>
+      >;
+
+      // windowNtile 2-arg (table, orderBy) + trailing options object { tiles: 4, dir: "desc" }
+      await statsApi["windowNtile"]?.("test_products", "price", {
+        tiles: 4,
+        dir: "desc",
+      });
+      expect(windowNtileTool.handler).toHaveBeenCalledWith(
+        {
+          table: "test_products",
+          orderBy: "price",
+          tiles: 4,
+          dir: "desc",
+        },
+        expect.any(Object),
+      );
+
+      // windowNtile 2-arg (table, buckets) + trailing options object { orderBy: "price" }
+      await statsApi["windowNtile"]?.("test_products", 4, {
+        orderBy: "price",
+      });
+      expect(windowNtileTool.handler).toHaveBeenCalledWith(
+        {
+          table: "test_products",
+          buckets: 4,
+          orderBy: "price",
+        },
+        expect.any(Object),
+      );
+
+      // windowNtile 4-arg swapped (table, partitionBy, buckets, orderBy) + limit
+      await statsApi["ntile"]?.(
+        "test_products",
+        "category",
+        3,
+        "price DESC",
+        5,
+      );
+      expect(windowNtileTool.handler).toHaveBeenCalledWith(
+        {
+          table: "test_products",
+          partitionBy: "category",
+          buckets: 3,
+          orderBy: "price DESC",
+          limit: 5,
+        },
+        expect.any(Object),
+      );
+
+      // statsSample with trailing options object { method: "systematic", seed: 99 }
+      await statsApi["sample"]?.("test_products", 4, {
+        method: "systematic",
+        seed: 99,
+      });
+      expect(statsSampleTool.handler).toHaveBeenCalledWith(
+        {
+          table: "test_products",
+          sampleSize: 4,
+          method: "systematic",
+          seed: 99,
+        },
+        expect.any(Object),
+      );
+
+      // statsSample with trailing condition map { type: "table" } on sqlite_master
+      await statsApi["sample"]?.("sqlite_master", 5, {
+        type: "table",
+      });
+      expect(statsSampleTool.handler).toHaveBeenCalledWith(
+        {
+          table: "sqlite_master",
+          sampleSize: 5,
+          conditions: [{ column: "type", operator: "=", value: "table" }],
+        },
+        expect.any(Object),
+      );
+
+      // statsSample with positional conditions array + trailing options object
+      await statsApi["statsSample"]?.(
+        "test_products",
+        4,
+        "stratified",
+        "category",
+        [{ column: "price", operator: ">", value: 10 }],
+        { seed: 42 },
+      );
+      expect(statsSampleTool.handler).toHaveBeenCalledWith(
+        {
+          table: "test_products",
+          sampleSize: 4,
+          method: "stratified",
+          strataColumn: "category",
+          conditions: [{ column: "price", operator: ">", value: 10 }],
+          seed: 42,
+        },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {

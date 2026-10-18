@@ -654,7 +654,6 @@ export function createWindowNtileTool(adapter: SqliteAdapter): ToolDefinition {
           tableName: "table",
           numBuckets: "buckets",
           tiles: "buckets",
-          n: "buckets",
         });
         const input = WindowNtileSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];

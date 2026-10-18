@@ -46,7 +46,6 @@ export function createNtileTool(adapter: NativeSqliteAdapter): ToolDefinition {
             tableName: "table",
             numBuckets: "buckets",
             tiles: "buckets",
-            n: "buckets",
           }),
         );
         const queryParams: unknown[] = [];

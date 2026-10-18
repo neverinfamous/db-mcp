@@ -1481,6 +1481,32 @@ describe("Statistics Tools", () => {
       expect(prefRes.sampleSize).toBe(2);
       expect(prefRes.rows[0]).toHaveProperty("pref_sample.col");
       expect(prefRes.rows[0]).toHaveProperty("pref_sample.grp");
+
+      // Stratified sampling should represent all strata round-robin before truncating via LIMIT,
+      // and preserve strataColumn even when its name matches long-content patterns (e.g., log_level)
+      await adapter.executeWriteQuery(
+        "CREATE TABLE strat_logs (id INTEGER PRIMARY KEY, log_level TEXT, message TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO strat_logs VALUES (1, 'DEBUG', 'm1'), (2, 'DEBUG', 'm2'), (3, 'INFO', 'm3'), (4, 'INFO', 'm4'), (5, 'WARN', 'm5'), (6, 'WARN', 'm6'), (7, 'ERROR', 'm7'), (8, 'ERROR', 'm8')",
+      );
+      const balancedRes = (await tools.get("sqlite_stats_sample")?.({
+        tbl: "strat_logs",
+        sampleMethod: "stratified",
+        stratifyBy: "log_level",
+        count: 5,
+        rngSeed: 42,
+      })) as {
+        success: boolean;
+        sampleSize: number;
+        rows: { id: number; log_level: string }[];
+      };
+      expect(balancedRes.success).toBe(true);
+      expect(balancedRes.sampleSize).toBe(5);
+      const levels = new Set(balancedRes.rows.map((r) => r.log_level));
+      expect(levels.size).toBe(4);
+      expect(balancedRes.rows[0]).toHaveProperty("log_level");
+      expect(balancedRes.rows[0]).not.toHaveProperty("message");
     });
   });
 

@@ -574,6 +574,26 @@ describe("Window Function Tools - Ranking", () => {
       expect(prefRes.rowCount).toBe(4);
       expect(prefRes.rows[0]?.["pref_ntile.col"]).toBe(20);
       expect(prefRes.rows[0]?.["ntile"]).toBe(1);
+
+      // When buckets is explicitly provided, 'n' should act as a limit alias rather than being deleted
+      const nAsLimitRes = (await getTool().handler(
+        {
+          tbl: "sales",
+          buckets: 2,
+          field: "amount",
+          sortOrder: "desc",
+          n: 3,
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        rowCount: number;
+        rows: { amount: number; ntile: number }[];
+      };
+      expect(nAsLimitRes.success).toBe(true);
+      expect(nAsLimitRes.rowCount).toBe(3);
+      expect(nAsLimitRes.rows[0]?.amount).toBe(200);
+      expect(nAsLimitRes.rows[0]?.ntile).toBe(1);
     });
   });
 });
