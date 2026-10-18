@@ -10,8 +10,8 @@ import {
 } from "../../../../utils/errors/index.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import { AnalyzeOutputSchema, AnalyzeSchema } from "../../schemas/admin.js";
-import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import {
+  enrichAdminResourceError,
   getAttachedDatabaseNames,
   resolveAdminTarget,
   validateAdminSchemaIdentifier,
@@ -85,58 +85,7 @@ export function createAnalyzeTool(adapter: SqliteAdapter): ToolDefinition {
         };
       } catch (error: unknown) {
         const response = formatHandlerError(error);
-
-        const target =
-          typeof params === "object" && params !== null
-            ? "table" in params && typeof params.table === "string"
-              ? params.table
-              : "tableName" in params && typeof params.tableName === "string"
-                ? params.tableName
-                : "target" in params && typeof params.target === "string"
-                  ? params.target
-                  : "index" in params && typeof params.index === "string"
-                    ? params.index
-                    : "indexName" in params &&
-                        typeof params.indexName === "string"
-                      ? params.indexName
-                      : "name" in params && typeof params.name === "string"
-                        ? params.name
-                        : undefined
-            : undefined;
-
-        const schemaParam =
-          typeof params === "object" && params !== null
-            ? "schema" in params && typeof params.schema === "string"
-              ? params.schema
-              : "database" in params && typeof params.database === "string"
-                ? params.database
-                : "db" in params && typeof params.db === "string"
-                  ? params.db
-                  : "alias" in params && typeof params.alias === "string"
-                    ? params.alias
-                    : undefined
-            : undefined;
-
-        if (response.category === "resource") {
-          if (
-            response.code === "DATABASE_NOT_FOUND" &&
-            schemaParam !== undefined
-          ) {
-            const dbResource = unquoteIdentifier(schemaParam).trim();
-            if (dbResource !== "") {
-              response.details = {
-                ...response.details,
-                resourceName: dbResource,
-              };
-            }
-          } else if (target !== undefined) {
-            response.details = {
-              ...response.details,
-              resourceName: target,
-            };
-          }
-        }
-
+        enrichAdminResourceError(response, params);
         return response;
       }
     },

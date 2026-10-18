@@ -74,6 +74,19 @@ describe("Admin Tools", () => {
       expect(result.success).toBe(false);
       expect(result.error).toBeDefined();
     });
+
+    it("should return accurate DATABASE_NOT_FOUND resourceName for schema-prefixed table", async () => {
+      const badDbRes = (await tools.get("sqlite_analyze")?.({
+        table: "no_such_db.users",
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceName?: string };
+      };
+      expect(badDbRes.success).toBe(false);
+      expect(badDbRes.code).toBe("DATABASE_NOT_FOUND");
+      expect(badDbRes.details?.resourceName).toBe("no_such_db");
+    });
   });
 
   describe("sqlite_integrity_check", () => {
