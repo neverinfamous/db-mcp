@@ -268,6 +268,93 @@ describe("Stats Tools", () => {
       expect(viewRowidSel.success).toBe(false);
       expect(viewRowidSel.code).toBe("COLUMN_NOT_FOUND");
     });
+
+    it("should support returnColumns/cols/fields/maxResults/sortOrder/dir aliases, implicit rowid on long-content-only tables, and Code Mode positional condition maps", async () => {
+      const { createSqliteApi } = await import(
+        "../../../src/codemode/api.js"
+      );
+      const sqlite = createSqliteApi(
+        adapter.getToolDefinitions(),
+      ).createSandboxBindings() as {
+        stats: {
+          statsTopN: (...args: unknown[]) => Promise<{
+            success: boolean;
+            count: number;
+            rows: Record<string, unknown>[];
+            hint?: string;
+          }>;
+          topN: (...args: unknown[]) => Promise<{
+            success: boolean;
+            count: number;
+            rows: Record<string, unknown>[];
+          }>;
+        };
+      };
+
+      // Implicit rowid on table where all physical columns are long-content
+      await adapter.executeWriteQuery(
+        "CREATE TABLE only_long_topn (description TEXT, content TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO only_long_topn VALUES ('d1', 'c1'), ('d2', 'c2')",
+      );
+      const rowidLongRes = await sqlite.stats.statsTopN(
+        "only_long_topn",
+        "rowid",
+        5,
+      );
+      expect(rowidLongRes.success).toBe(true);
+      expect(rowidLongRes.rows).toEqual([{ rowid: 2 }, { rowid: 1 }]);
+      expect(rowidLongRes.hint).toContain("description");
+
+      // Aliases (tbl, field, maxResults, sortOrder, returnColumns) + 3-part schema.table.column
+      const aliasRes = await sqlite.stats.statsTopN({
+        tbl: "main.sales",
+        field: "main.sales.amount",
+        maxResults: 2,
+        sortOrder: "asc",
+        returnColumns: ["main.sales.id", "sales.amount"],
+      });
+      expect(aliasRes.success).toBe(true);
+      expect(aliasRes.rows).toEqual([
+        { id: 4, amount: 50 },
+        { id: 1, amount: 100 },
+      ]);
+
+      // Positional CSV selectColumns and condition maps with keys like type/value/mode/data/format
+      await adapter.executeWriteQuery(
+        "CREATE TABLE topn_cond (id INTEGER PRIMARY KEY, score REAL, type TEXT, value INTEGER, mode TEXT, format TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO topn_cond VALUES
+          (1, 100, 'vip', 10, 'fast', 'json'),
+          (2, 200, 'regular', 20, 'slow', 'xml'),
+          (3, 300, 'vip', 10, 'fast', 'json')`,
+      );
+
+      const condTypeRes = await sqlite.stats.statsTopN(
+        "topn_cond",
+        "score",
+        5,
+        "desc",
+        "id, score",
+        { type: "vip", value: 10, mode: "fast", format: "json" },
+      );
+      expect(condTypeRes.success).toBe(true);
+      expect(condTypeRes.count).toBe(2);
+      expect(condTypeRes.rows).toEqual([
+        { id: 3, score: 300 },
+        { id: 1, score: 100 },
+      ]);
+
+      const shortCondRes = await sqlite.stats.topN(
+        "topn_cond",
+        "score",
+        { type: "vip" },
+      );
+      expect(shortCondRes.success).toBe(true);
+      expect(shortCondRes.count).toBe(2);
+    });
   });
 
   describe("sqlite_stats_distinct", () => {
@@ -330,6 +417,66 @@ describe("Stats Tools", () => {
       })) as { success: boolean; code: string };
       expect(noRowidDist.success).toBe(false);
       expect(noRowidDist.code).toBe("COLUMN_NOT_FOUND");
+    });
+
+    it("should support tbl/field/maxResults/maxRows aliases, 3-part schema.table.column, and Code Mode positional condition maps", async () => {
+      const { createSqliteApi } = await import(
+        "../../../src/codemode/api.js"
+      );
+      const sqlite = createSqliteApi(
+        adapter.getToolDefinitions(),
+      ).createSandboxBindings() as {
+        stats: {
+          statsDistinct: (...args: unknown[]) => Promise<{
+            success: boolean;
+            distinctCount: number;
+            values: unknown[];
+          }>;
+          distinct: (...args: unknown[]) => Promise<{
+            success: boolean;
+            distinctCount: number;
+            values: unknown[];
+          }>;
+        };
+      };
+
+      const aliasRes = await sqlite.stats.statsDistinct({
+        tbl: "main.sales",
+        field: "main.sales.category",
+        maxResults: 1,
+      });
+      expect(aliasRes.success).toBe(true);
+      expect(aliasRes.distinctCount).toBe(2);
+      expect(aliasRes.values).toEqual(["Electronics"]);
+
+      await adapter.executeWriteQuery(
+        "CREATE TABLE dist_cond (score REAL, type TEXT, value INTEGER, mode TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO dist_cond VALUES
+          (100, 'vip', 10, 'fast'),
+          (200, 'regular', 20, 'slow'),
+          (300, 'vip', 10, 'fast')`,
+      );
+
+      const condWithLimit = await sqlite.stats.statsDistinct(
+        "dist_cond",
+        "score",
+        10,
+        { type: "vip", value: 10, mode: "fast" },
+      );
+      expect(condWithLimit.success).toBe(true);
+      expect(condWithLimit.distinctCount).toBe(2);
+      expect(condWithLimit.values).toEqual([100, 300]);
+
+      const condNoLimit = await sqlite.stats.distinct(
+        "dist_cond",
+        "score",
+        { type: "vip" },
+      );
+      expect(condNoLimit.success).toBe(true);
+      expect(condNoLimit.distinctCount).toBe(2);
+      expect(condNoLimit.values).toEqual([100, 300]);
     });
   });
 

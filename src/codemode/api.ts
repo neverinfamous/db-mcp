@@ -4131,10 +4131,40 @@ function normalizeParams(
         Number.isFinite(Number(v.trim())));
     const isStringArray = (v: unknown): boolean =>
       Array.isArray(v) && v.length > 0 && v.every((item) => typeof item === "string");
-    const isWhereString = (v: unknown): boolean =>
-      typeof v === "string" &&
-      !/[;]|--|\/\*/.test(v) &&
-      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    const isWhereString = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const trimmed = v.trim();
+      if (
+        (trimmed.startsWith("[") &&
+          trimmed.endsWith("]") &&
+          trimmed.includes("{")) ||
+        (trimmed.startsWith("{") && trimmed.endsWith("}"))
+      ) {
+        return true;
+      }
+      return (
+        !/[;]|--|\/\*/.test(v) &&
+        (/[=<>!]|\b(?:is|in|like|glob|between|and|or|not|null)\b/i.test(v))
+      );
+    };
+    const isSelectColsString = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      if (isDirectionString(v) || isNumericArg(v) || isWhereString(v)) {
+        return false;
+      }
+      const trimmed = v.trim();
+      if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+        try {
+          const parsed: unknown = JSON.parse(trimmed);
+          return isStringArray(parsed);
+        } catch {
+          return false;
+        }
+      }
+      return trimmed.includes(",") && !/[;]|--|\/\*/.test(trimmed);
+    };
+    const isSelectColsArg = (v: unknown): boolean =>
+      isStringArray(v) || isSelectColsString(v);
     const isCondArg = (v: unknown): boolean =>
       (Array.isArray(v) && !isStringArray(v)) || isRecord(v) || isWhereString(v);
 
@@ -4151,7 +4181,7 @@ function normalizeParams(
                 "conditions",
               ];
             }
-          } else if (isStringArray(args[3])) {
+          } else if (isSelectColsArg(args[3])) {
             effectiveParamMapping = [
               "table",
               "column",
@@ -4173,7 +4203,7 @@ function normalizeParams(
             "selectColumns",
             "conditions",
           ];
-        } else if (args.length >= 4 && isStringArray(args[3])) {
+        } else if (args.length >= 4 && isSelectColsArg(args[3])) {
           effectiveParamMapping = [
             "table",
             "column",
@@ -4189,7 +4219,7 @@ function normalizeParams(
             "conditions",
           ];
         }
-      } else if (isStringArray(args[2])) {
+      } else if (isSelectColsArg(args[2])) {
         effectiveParamMapping = [
           "table",
           "column",
@@ -8341,6 +8371,53 @@ function normalizeParams(
                               "y",
                               "columns",
                             ]
+                          : []),
+                      ])
+                    : methodName === "statsTopN" ||
+                      scopedKey === "stats.statsTopN" ||
+                      methodName === "topN" ||
+                      scopedKey === "stats.topN" ||
+                      methodName === "top" ||
+                      scopedKey === "stats.top"
+                    ? new Set([
+                        "conditions",
+                        "condition",
+                        "filter",
+                        "where",
+                        "whereClause",
+                        "orderDirection",
+                        "sortOrder",
+                        "selectColumns",
+                        "returnColumns",
+                        "columnNames",
+                        "selectColumn",
+                        "maxResults",
+                        ...(result["n"] === undefined
+                          ? ["n", "limit", "top", "count", "max"]
+                          : []),
+                        ...(result["orderDirection"] === undefined
+                          ? ["direction", "order", "sort", "dir"]
+                          : []),
+                        ...(result["selectColumns"] === undefined
+                          ? ["columns", "select", "cols", "fields"]
+                          : []),
+                      ])
+                    : methodName === "statsDistinct" ||
+                      scopedKey === "stats.statsDistinct" ||
+                      methodName === "distinct" ||
+                      scopedKey === "stats.distinct" ||
+                      methodName === "distinctValues" ||
+                      scopedKey === "stats.distinctValues"
+                    ? new Set([
+                        "conditions",
+                        "condition",
+                        "filter",
+                        "where",
+                        "whereClause",
+                        "maxResults",
+                        "maxRows",
+                        ...(result["limit"] === undefined
+                          ? ["limit", "n", "top", "count", "max"]
                           : []),
                       ])
                     : new Set([

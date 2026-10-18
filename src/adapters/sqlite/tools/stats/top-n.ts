@@ -43,15 +43,26 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
         let aliasedParams = resolveAliases(params, {
           tableName: "table",
           name: "table",
+          tbl: "table",
           columnName: "column",
           col: "column",
+          field: "column",
           limit: "n",
           top: "n",
           count: "n",
+          max: "n",
+          maxResults: "n",
           order: "orderDirection",
           sort: "orderDirection",
+          sortOrder: "orderDirection",
+          dir: "orderDirection",
           columns: "selectColumns",
           select: "selectColumns",
+          returnColumns: "selectColumns",
+          cols: "selectColumns",
+          fields: "selectColumns",
+          columnNames: "selectColumns",
+          selectColumn: "selectColumns",
         });
         aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = TopNSchema.parse(aliasedParams);
@@ -95,7 +106,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
               if (col === "*") return "*";
               const resolvedCol =
                 resolvedSelectCols[resolvedIdx++] ??
-                extractBareColumnName(col, tableCheck.table);
+                extractBareColumnName(col, tableCheck.table, tableCheck.schema);
               return quoteSingleIdentifier(resolvedCol);
             })
             .join(", ");
@@ -168,18 +179,23 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
           for (const c of cols) {
             const typeLower = (c.type ?? "").toLowerCase();
             const nameLower = c.name.toLowerCase();
+            const isBlob =
+              typeLower === "blob" ||
+              typeLower === "clob" ||
+              typeLower.includes("blob");
             const isText = [...TEXT_TYPES].some(
               (t) => typeLower === t || typeLower.startsWith(t),
             );
             const isRankCol = nameLower === rawRankColName.toLowerCase();
-            const isLongContent = LONG_CONTENT_PATTERNS.some(
-              (p) =>
-                nameLower === p ||
-                nameLower.endsWith(`_${p}`) ||
-                nameLower.startsWith(`${p}_`),
-            ) || typeLower === "blob" || typeLower === "clob";
+            const isLongContent =
+              LONG_CONTENT_PATTERNS.some(
+                (p) =>
+                  nameLower === p ||
+                  nameLower.endsWith(`_${p}`) ||
+                  nameLower.startsWith(`${p}_`),
+              ) || isBlob;
 
-            if (isText && !isRankCol && isLongContent) {
+            if (!isRankCol && (isBlob || (isText && isLongContent))) {
               excluded.push(c.name);
             } else {
               included.push(c.name);
@@ -194,6 +210,12 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
           }
 
           if (excluded.length > 0) {
+            if (
+              included.length === 0 &&
+              ["rowid", "_rowid_", "oid"].includes(rawRankColName.toLowerCase())
+            ) {
+              included.push(rawRankColName.toLowerCase());
+            }
             if (included.length === 0) {
               throw new ValidationError(
                 `All columns in table '${tableName}' were filtered out as long-content text/blob. You must explicitly provide 'selectColumns' to retrieve data.`,

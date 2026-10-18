@@ -59,12 +59,16 @@ export function createDistinctValuesTool(
         let aliasedParams = resolveAliases(params, {
           tableName: "table",
           name: "table",
+          tbl: "table",
           columnName: "column",
           col: "column",
+          field: "column",
           n: "limit",
           top: "limit",
           count: "limit",
           max: "limit",
+          maxResults: "limit",
+          maxRows: "limit",
         });
         aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = DistinctValuesSchema.parse(aliasedParams);
