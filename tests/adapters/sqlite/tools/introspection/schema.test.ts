@@ -640,6 +640,66 @@ describe("Introspection Schema Tools", () => {
         ),
       ).toBe(true);
     });
+
+    it("should include VIRTUAL and STORED generated columns and support comma-separated section arrays", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE gen_table (
+          id INTEGER PRIMARY KEY,
+          first_name TEXT NOT NULL,
+          last_name TEXT NOT NULL,
+          full_name TEXT GENERATED ALWAYS AS (first_name || ' ' || last_name) VIRTUAL,
+          upper_first TEXT GENERATED ALWAYS AS (UPPER(first_name)) STORED
+        )`,
+      );
+
+      await adapter.executeWriteQuery(
+        `CREATE TEMP TABLE gen_table (shadow_col INTEGER)`,
+      );
+
+      const snap = (await tools.get("sqlite_schema_snapshot")?.({
+        sections: ["tables, views"],
+        exclude_system_tables: true,
+      })) as {
+        success: boolean;
+        snapshot: {
+          tables: {
+            name: string;
+            columnCount: number;
+            columns?: { name: string; type: string }[];
+          }[];
+          views: unknown[];
+          indexes?: unknown[];
+        };
+      };
+
+      expect(snap.success).toBe(true);
+      expect(snap.snapshot.views).toBeDefined();
+      expect(snap.snapshot.indexes).toBeUndefined();
+
+      const genTbl = snap.snapshot.tables.find((t) => t.name === "gen_table");
+      expect(genTbl).toBeDefined();
+      expect(genTbl?.columnCount).toBe(5);
+      expect(genTbl?.columns?.map((c) => c.name)).toEqual([
+        "id",
+        "first_name",
+        "last_name",
+        "full_name",
+        "upper_first",
+      ]);
+
+      const aliasedCascade = (await tools.get("sqlite_cascade_simulator")?.({
+        source_table: "departments",
+        estimated_rows: false,
+        exclude_system_tables: true,
+      })) as {
+        success: boolean;
+        sourceTable: string;
+        affectedTables: { estimatedRows?: number }[];
+      };
+      expect(aliasedCascade.success).toBe(true);
+      expect(aliasedCascade.sourceTable).toBe("departments");
+      expect(aliasedCascade.affectedTables[0]?.estimatedRows).toBeUndefined();
+    });
   });
 
   // ===========================================================================

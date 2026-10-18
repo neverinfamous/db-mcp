@@ -304,15 +304,24 @@ export function createCascadeSimulatorTool(
         const input = CascadeSimulatorSchema.parse(
           mapStrictAliases(params, {
             tableName: "table",
+            table_name: "table",
             sourceTable: "table",
+            source_table: "table",
             name: "table",
             target: "table",
             action: "operation",
             type: "operation",
             mode: "operation",
             excludeSystem: "excludeSystemTables",
+            exclude_system: "excludeSystemTables",
+            exclude_system_tables: "excludeSystemTables",
             includeRows: "includeEstimatedRows",
+            include_rows: "includeEstimatedRows",
             includeRowCounts: "includeEstimatedRows",
+            include_row_counts: "includeEstimatedRows",
+            include_estimated_rows: "includeEstimatedRows",
+            estimatedRows: "includeEstimatedRows",
+            estimated_rows: "includeEstimatedRows",
           }),
         );
         const operation = input.operation ?? "DELETE";

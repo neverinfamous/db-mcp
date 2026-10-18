@@ -432,8 +432,14 @@ function normalizeParams(
           }
         }
         if (
-          (methodName === "schemaSnapshot" || methodName === "snapshot") &&
-          typeof arg === "boolean"
+          (methodName === "schemaSnapshot" ||
+            methodName === "snapshot" ||
+            scopedKey === "introspection.schemaSnapshot" ||
+            scopedKey === "introspection.snapshot") &&
+          (typeof arg === "boolean" ||
+            typeof arg === "number" ||
+            (typeof arg === "string" &&
+              ["true", "false", "1", "0"].includes(arg.trim().toLowerCase())))
         ) {
           return { compact: arg };
         }
@@ -1223,17 +1229,22 @@ function normalizeParams(
     const snapshotResult: Record<string, unknown> = {};
     const sectionStrings: string[] = [];
     const boolKeys = ["compact", "excludeSystemTables"];
+    const isBoolLike = (val: unknown): boolean =>
+      typeof val === "boolean" ||
+      typeof val === "number" ||
+      (typeof val === "string" &&
+        ["true", "false", "1", "0"].includes(val.trim().toLowerCase()));
     for (let i = 0; i < args.length; i++) {
       const a = args[i];
-      if (typeof a === "string") {
-        sectionStrings.push(a);
-      } else if (Array.isArray(a) && snapshotResult["sections"] === undefined) {
-        snapshotResult["sections"] = a;
-      } else if (typeof a === "boolean") {
+      if (isBoolLike(a)) {
         const nextBool = boolKeys.find((k) => snapshotResult[k] === undefined);
         if (nextBool !== undefined) {
           snapshotResult[nextBool] = a;
         }
+      } else if (typeof a === "string") {
+        sectionStrings.push(a);
+      } else if (Array.isArray(a) && snapshotResult["sections"] === undefined) {
+        snapshotResult["sections"] = a;
       } else if (i === args.length - 1 && isRecord(a)) {
         for (const [k, v] of Object.entries(a)) {
           const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>
@@ -1386,8 +1397,14 @@ function normalizeParams(
     }
   }
   if (
-    (methodName === "cascadeSimulator" || methodName === "cascade") &&
-    typeof args[1] === "boolean"
+    (methodName === "cascadeSimulator" ||
+      methodName === "cascade" ||
+      scopedKey === "introspection.cascadeSimulator" ||
+      scopedKey === "introspection.cascade") &&
+    (typeof args[1] === "boolean" ||
+      typeof args[1] === "number" ||
+      (typeof args[1] === "string" &&
+        ["true", "false", "1", "0"].includes(args[1].trim().toLowerCase())))
   ) {
     effectiveParamMapping = ["table", "compact", "excludeSystemTables", "includeEstimatedRows"];
   }

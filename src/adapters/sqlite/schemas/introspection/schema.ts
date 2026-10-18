@@ -136,9 +136,20 @@ const normalizeSections = (val: unknown): unknown => {
     return [trimmed];
   }
   if (Array.isArray(val)) {
-    return val.map((item: unknown) =>
-      typeof item === "string" ? item.trim().toLowerCase() : item,
-    );
+    return val.flatMap((item: unknown) => {
+      if (typeof item === "string") {
+        const trimmed = item.trim().toLowerCase();
+        if (trimmed.includes(",")) {
+          const parts = trimmed
+            .split(",")
+            .map((s) => s.trim())
+            .filter((s) => s.length > 0);
+          return parts.length > 0 ? parts : [trimmed];
+        }
+        return [trimmed];
+      }
+      return [item];
+    });
   }
   return val;
 };

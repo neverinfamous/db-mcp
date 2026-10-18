@@ -146,7 +146,7 @@ export async function captureSchemaSnapshot(
         const query = `
           SELECT m.name as tableName, p.* 
           FROM sqlite_master m
-          LEFT JOIN pragma_table_info(m.name) p
+          LEFT JOIN pragma_table_xinfo(m.name, 'main') p ON p.hidden != 1
           WHERE m.name IN (${placeholders})
           ORDER BY m.name, p.cid
         `;
@@ -155,7 +155,7 @@ export async function captureSchemaSnapshot(
         for (const t of batch) columnsByTable.set(t, []);
         for (const row of rows) {
           const tName = rowString(row, "tableName");
-          if (row["name"] !== null && row["name"] !== undefined) {
+          if (row["name"] !== null && row["name"] !== undefined && rowNumber(row, "hidden") !== 1) {
             const existing = columnsByTable.get(tName) ?? [];
             existing.push(row);
             columnsByTable.set(tName, existing);
@@ -178,7 +178,7 @@ export async function captureSchemaSnapshot(
                m.name as tableName, 
                p.*
              FROM sqlite_master m
-             JOIN pragma_table_info(m.name) p
+             JOIN pragma_table_info(m.name, 'main') p
              WHERE m.name IN (${placeholders})
              ORDER BY m.name, p.cid`,
             batch
@@ -201,10 +201,15 @@ export async function captureSchemaSnapshot(
           // Fallback to sequential queries for this specific batch if JOIN fails
           for (const tableName of batch) {
             try {
+              const isVirt = virtualTableNames.has(tableName);
+              const pragmaName = isVirt ? "table_info" : "table_xinfo";
               const colResult = await adapter.executeReadQuery(
-                `PRAGMA table_info(${quoteSingleIdentifier(tableName)})`,
+                `PRAGMA main.${pragmaName}(${quoteSingleIdentifier(tableName)})`,
               );
-              columnsByTable.set(tableName, colResult.rows ?? []);
+              const rows = isVirt
+                ? (colResult.rows ?? [])
+                : (colResult.rows ?? []).filter((r) => rowNumber(r, "hidden") !== 1);
+              columnsByTable.set(tableName, rows);
             } catch {
               columnsByTable.set(tableName, []);
             }
@@ -337,6 +342,8 @@ export function createSchemaSnapshotTool(
           mapStrictAliases(params, {
             section: "sections",
             excludeSystem: "excludeSystemTables",
+            exclude_system: "excludeSystemTables",
+            exclude_system_tables: "excludeSystemTables",
           }),
         );
         const { snapshot, stats } = await captureSchemaSnapshot(adapter, {
