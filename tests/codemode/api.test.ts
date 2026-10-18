@@ -3040,6 +3040,166 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should handle windowRank and windowLagLead positional arguments, method aliases, and trailing condition maps", async () => {
+      const windowRankTool: ToolDefinition = {
+        name: "sqlite_window_rank",
+        description: "Window rank",
+        group: "stats",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const windowLagLeadTool: ToolDefinition = {
+        name: "sqlite_window_lag_lead",
+        description: "Window lag/lead",
+        group: "stats",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([windowRankTool, windowLagLeadTool]);
+      const statsApi = api.stats as Record<
+        string,
+        (...a: unknown[]) => Promise<unknown>
+      >;
+
+      // Positional selectColumns array and limit
+      await statsApi["windowRank"]?.(
+        "test_measurements",
+        "value DESC",
+        ["id", "value"],
+        5,
+      );
+      expect(windowRankTool.handler).toHaveBeenCalledWith(
+        {
+          table: "test_measurements",
+          orderBy: "value DESC",
+          selectColumns: ["id", "value"],
+          limit: 5,
+        },
+        expect.any(Object),
+      );
+
+      // Positional partitionBy before rankType
+      await statsApi["windowRank"]?.(
+        "test_measurements",
+        "value DESC",
+        "sensor_id",
+        "dense_rank",
+        5,
+      );
+      expect(windowRankTool.handler).toHaveBeenCalledWith(
+        {
+          table: "test_measurements",
+          orderBy: "value DESC",
+          partitionBy: "sensor_id",
+          rankType: "dense_rank",
+          limit: 5,
+        },
+        expect.any(Object),
+      );
+
+      // Trailing condition map with column named "value" vs trailing options object
+      await statsApi["windowRank"]?.("test_measurements", "value DESC", {
+        value: 10,
+      });
+      expect(windowRankTool.handler).toHaveBeenCalledWith(
+        {
+          table: "test_measurements",
+          orderBy: "value DESC",
+          conditions: [{ column: "value", operator: "=", value: 10 }],
+        },
+        expect.any(Object),
+      );
+
+      await statsApi["windowRank"]?.("test_measurements", "value DESC", {
+        limit: 5,
+        rankType: "dense_rank",
+      });
+      expect(windowRankTool.handler).toHaveBeenCalledWith(
+        {
+          table: "test_measurements",
+          orderBy: "value DESC",
+          limit: 5,
+          rankType: "dense_rank",
+        },
+        expect.any(Object),
+      );
+
+      // Method alias denseRank with positional partitionBy and limit
+      await statsApi["denseRank"]?.(
+        "test_measurements",
+        "value DESC",
+        "sensor_id",
+        5,
+      );
+      expect(windowRankTool.handler).toHaveBeenCalledWith(
+        {
+          table: "test_measurements",
+          orderBy: "value DESC",
+          partitionBy: "sensor_id",
+          limit: 5,
+          rankType: "dense_rank",
+        },
+        expect.any(Object),
+      );
+
+      // windowLagLead with direction, offset, defaultValue, limit
+      await statsApi["windowLagLead"]?.(
+        "test_measurements",
+        "value",
+        "measured_at",
+        "lead",
+        2,
+        -1,
+        5,
+      );
+      expect(windowLagLeadTool.handler).toHaveBeenCalledWith(
+        {
+          table: "test_measurements",
+          column: "value",
+          orderBy: "measured_at",
+          direction: "lead",
+          offset: 2,
+          defaultValue: -1,
+          limit: 5,
+        },
+        expect.any(Object),
+      );
+
+      // lead alias with dir: "ASC" should preserve direction: "lead"
+      await statsApi["lead"]?.({
+        table: "test_measurements",
+        column: "value",
+        orderColumn: "measured_at",
+        dir: "ASC",
+      });
+      expect(windowLagLeadTool.handler).toHaveBeenCalledWith(
+        {
+          table: "test_measurements",
+          column: "value",
+          orderColumn: "measured_at",
+          dir: "ASC",
+          direction: "lead",
+        },
+        expect.any(Object),
+      );
+
+      // windowLagLead with trailing condition map { value: 10 }
+      await statsApi["windowLagLead"]?.(
+        "test_measurements",
+        "value",
+        "measured_at",
+        { value: 10 },
+      );
+      expect(windowLagLeadTool.handler).toHaveBeenCalledWith(
+        {
+          table: "test_measurements",
+          column: "value",
+          orderBy: "measured_at",
+          conditions: [{ column: "value", operator: "=", value: 10 }],
+        },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {

@@ -321,7 +321,40 @@ export async function validateOrderByColumns(
     const firstToken = tokens[0];
     if (!firstToken) continue;
     validColumnCount++;
-    const colName = firstToken.replace(/^["`[]|["`\]]$/g, "");
+
+    // Peel trailing ORDER BY modifier tokens (ASC, DESC, NULLS, FIRST, LAST)
+    let modStartIdx = tokens.length;
+    while (modStartIdx > 1) {
+      const candidateMod = tokens[modStartIdx - 1]?.toUpperCase() ?? "";
+      if (["ASC", "DESC", "NULLS", "FIRST", "LAST"].includes(candidateMod)) {
+        modStartIdx--;
+      } else {
+        break;
+      }
+    }
+
+    let colCandidate = firstToken;
+    let restTokens = tokens.slice(1).map((t) => t.toUpperCase());
+
+    if (modStartIdx > 1) {
+      const multiWordCandidate = tokens.slice(0, modStartIdx).join(" ");
+      const unquotedMulti = multiWordCandidate.replace(/^["`[]|["`\]]$/g, "");
+      if (/[;()+*/]/.test(unquotedMulti)) {
+        throw new ValidationError(
+          `Invalid ORDER BY expression: '${unquotedMulti}' contains disallowed characters. Only column names with optional ASC/DESC/NULLS FIRST/LAST are permitted.`,
+          "NATIVE_WINDOW_INVALID_ORDERBY",
+        );
+      }
+      try {
+        await validateColumnInTable(adapter, table, multiWordCandidate);
+        colCandidate = multiWordCandidate;
+        restTokens = tokens.slice(modStartIdx).map((t) => t.toUpperCase());
+      } catch {
+        // Not a multi-word column in table; fall back to standard single-token column + modifier validation
+      }
+    }
+
+    const colName = colCandidate.replace(/^["`[]|["`\]]$/g, "");
     // Reject expression-like tokens instead of skipping them (CWE-89 remediation)
     if (/[;()+*/]/.test(colName)) {
       throw new ValidationError(
@@ -331,7 +364,6 @@ export async function validateOrderByColumns(
     }
 
     // Validate additional tokens (must form a valid SQLite ORDER BY modifier sequence)
-    const restTokens = tokens.slice(1).map((t) => t.toUpperCase());
     if (restTokens.length > 0) {
       for (const token of restTokens) {
         if (!["ASC", "DESC", "NULLS", "FIRST", "LAST"].includes(token)) {
@@ -349,7 +381,7 @@ export async function validateOrderByColumns(
       }
     }
 
-    const resolvedCol = await validateColumnInTable(adapter, table, firstToken);
+    const resolvedCol = await validateColumnInTable(adapter, table, colCandidate);
     const quotedCol = quoteSingleIdentifier(resolvedCol);
     sanitizedParts.push(
       restTokens.length > 0 ? `${quotedCol} ${restTokens.join(" ")}` : quotedCol,

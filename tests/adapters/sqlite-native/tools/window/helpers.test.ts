@@ -152,6 +152,28 @@ describe("Window Tools Helpers", () => {
       it("should throw ResourceNotFoundError if column is not dotted and missing", async () => {
         await expect(validateOrderByColumns(adapter, "test_table", "missing_col")).rejects.toThrow(ResourceNotFoundError);
       });
+
+      it("should support unquoted space-containing column names with or without modifiers", async () => {
+        await adapter.executeWriteQuery(
+          'CREATE TABLE space_cols (id INTEGER PRIMARY KEY, "val col" REAL, "grp col" TEXT)',
+        );
+        await expect(
+          validateOrderByColumns(adapter, "space_cols", "val col"),
+        ).resolves.not.toThrow();
+        await expect(
+          validateOrderByColumns(adapter, "space_cols", "val col DESC"),
+        ).resolves.not.toThrow();
+        await expect(
+          validateOrderByColumns(
+            adapter,
+            "space_cols",
+            "val col DESC NULLS LAST",
+          ),
+        ).resolves.not.toThrow();
+        await expect(
+          validateOrderByColumns(adapter, "space_cols", "val col BADMOD"),
+        ).rejects.toThrow(DbMcpError);
+      });
     });
 
     describe("resolveSelectColumns", () => {

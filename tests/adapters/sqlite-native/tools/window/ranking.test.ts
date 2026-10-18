@@ -375,6 +375,48 @@ describe("Window Function Tools - Ranking", () => {
       expect(res.success).toBe(false);
       expect(res.code).toBe("COLUMN_NOT_FOUND");
     });
+
+    it("should support extended rankType values (pct_rank, cumulative_distribution) and aliases (mode, rank, sortColumn, count, cols)", async () => {
+      const pctRes = (await getTool().handler(
+        {
+          table: "sales",
+          sortColumn: "amount",
+          dir: "DESC",
+          mode: "pct_rank",
+          cols: ["region", "amount"],
+          count: 3,
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        rankType: string;
+        rowCount: number;
+        rows: Record<string, unknown>[];
+      };
+      expect(pctRes.success).toBe(true);
+      expect(pctRes.rankType).toBe("percent_rank");
+      expect(pctRes.rowCount).toBe(3);
+
+      const cumeRes = (await getTool().handler(
+        {
+          table: "sales",
+          col: "amount",
+          orderDirection: "ASC",
+          rank: "cumulative_distribution",
+          fields: ["region", "amount"],
+          maxRows: 4,
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        rankType: string;
+        rowCount: number;
+        rows: Record<string, unknown>[];
+      };
+      expect(cumeRes.success).toBe(true);
+      expect(cumeRes.rankType).toBe("cume_dist");
+      expect(cumeRes.rowCount).toBe(4);
+    });
   });
 
   describe("sqlite_window_ntile", () => {

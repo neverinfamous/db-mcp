@@ -159,7 +159,8 @@ function applyMethodAliasDefaults(
     target["function"] !== undefined ||
     target["func"] !== undefined ||
     target["mode"] !== undefined ||
-    target["dir"] !== undefined;
+    (target["dir"] !== undefined &&
+      !(typeof target["dir"] === "string" && /^(asc|desc)$/i.test(target["dir"].trim())));
   const hasRankTypeKey =
     target["rankType"] !== undefined ||
     target["type"] !== undefined ||
@@ -167,6 +168,7 @@ function applyMethodAliasDefaults(
     target["function"] !== undefined ||
     target["rankFunction"] !== undefined ||
     target["func"] !== undefined ||
+    target["mode"] !== undefined ||
     target["rank"] !== undefined;
 
   if ((methodName === "lead" || methodName === "windowLead") && !hasDirectionKey) {
@@ -3354,9 +3356,21 @@ function normalizeParams(
 
   if (
     methodName === "windowRank" ||
-    methodName === "rank" ||
     scopedKey === "stats.windowRank" ||
-    scopedKey === "stats.rank"
+    methodName === "rank" ||
+    scopedKey === "stats.rank" ||
+    methodName === "denseRank" ||
+    scopedKey === "stats.denseRank" ||
+    methodName === "windowDenseRank" ||
+    scopedKey === "stats.windowDenseRank" ||
+    methodName === "percentRank" ||
+    scopedKey === "stats.percentRank" ||
+    methodName === "windowPercentRank" ||
+    scopedKey === "stats.windowPercentRank" ||
+    methodName === "cumeDist" ||
+    scopedKey === "stats.cumeDist" ||
+    methodName === "windowCumeDist" ||
+    scopedKey === "stats.windowCumeDist"
   ) {
     const knownRankTypes = new Set([
       "rank",
@@ -3369,178 +3383,312 @@ function normalizeParams(
       "percentrank",
       "percent",
       "pct_rank",
+      "pct-rank",
+      "pctrank",
+      "pct",
       "cume_dist",
       "cume-dist",
       "cumedist",
       "cumulative_distribution",
+      "cumulative-distribution",
+      "cumulativedistribution",
+      "cumulative_dist",
+      "cumulative-dist",
+      "cumulativedist",
+      "cumulative",
       "cume",
     ]);
-    if (args.length >= 3 && typeof args[2] === "number") {
-      effectiveParamMapping = ["table", "orderBy", "limit", "offset"];
-    } else if (
+    const isRankTypeArg = (v: unknown): boolean =>
+      typeof v === "string" && knownRankTypes.has(v.trim().toLowerCase());
+    const isWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      !/[;]|--|\/\*/.test(v) &&
+      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    const isNumericArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        !/^0[xbo]/i.test(v.trim()) &&
+        Number.isFinite(Number(v.trim())));
+    const isStringArray = (v: unknown): v is string[] =>
+      Array.isArray(v) &&
+      v.length > 0 &&
+      v.every((item) => typeof item === "string");
+    const isSpecificRankAlias = [
+      "denseRank",
+      "windowDenseRank",
+      "percentRank",
+      "windowPercentRank",
+      "cumeDist",
+      "windowCumeDist",
+    ].includes(methodName);
+
+    const hasOrderByOption =
+      isRecord(args[2]) &&
+      ("orderBy" in args[2] ||
+        "order_by" in args[2] ||
+        "order" in args[2] ||
+        "sort" in args[2] ||
+        "sortBy" in args[2] ||
+        "sort_by" in args[2] ||
+        "orderColumn" in args[2] ||
+        "order_column" in args[2] ||
+        "sortColumn" in args[2] ||
+        "sort_column" in args[2] ||
+        "rankColumn" in args[2] ||
+        "rank_column" in args[2] ||
+        "valueColumn" in args[2] ||
+        "value_column" in args[2] ||
+        "targetColumn" in args[2] ||
+        "target_column" in args[2]) &&
+      !(
+        "partitionBy" in args[2] ||
+        "partition_by" in args[2] ||
+        "partition" in args[2] ||
+        "partitionColumn" in args[2] ||
+        "partition_column" in args[2] ||
+        "groupBy" in args[2] ||
+        "group_by" in args[2] ||
+        "groupColumn" in args[2] ||
+        "group_column" in args[2]
+      );
+
+    const isSwappedPartitionOrder =
       args.length >= 3 &&
-      typeof args[2] === "string" &&
-      knownRankTypes.has(args[2].trim().toLowerCase())
-    ) {
-      if (args.length >= 4 && typeof args[3] === "string") {
-        effectiveParamMapping = [
-          "table",
-          "orderBy",
-          "rankType",
-          "partitionBy",
-          "limit",
-          "offset",
-        ];
-      } else {
-        effectiveParamMapping = ["table", "orderBy", "rankType", "limit", "offset"];
-      }
-    } else if (
-      args.length >= 3 &&
-      typeof args[2] === "string" &&
-      /\b(asc|desc)\b/i.test(args[2]) &&
       typeof args[1] === "string" &&
-      !/\b(asc|desc)\b/i.test(args[1])
-    ) {
-      if (args.length >= 4 && typeof args[3] === "number") {
-        effectiveParamMapping = ["table", "partitionBy", "orderBy", "limit", "offset"];
+      !isNumericArg(args[1]) &&
+      !isWhereString(args[1]) &&
+      !/\b(asc|desc|nulls)\b/i.test(args[1]) &&
+      ((typeof args[2] === "string" &&
+        !isNumericArg(args[2]) &&
+        !isWhereString(args[2]) &&
+        /\b(asc|desc|nulls)\b/i.test(args[2])) ||
+        (args.length === 3 && hasOrderByOption));
+
+    const dynamicMapping: string[] = isSwappedPartitionOrder
+      ? ["table", "partitionBy", "orderBy"]
+      : ["table", "orderBy"];
+    const startIdx = isSwappedPartitionOrder ? 3 : 2;
+    const restKeys = [
+      "partitionBy",
+      "rankType",
+      "selectColumns",
+      "limit",
+      "offset",
+      "conditions",
+    ];
+
+    for (let i = startIdx; i < args.length; i++) {
+      const arg = args[i];
+      if (isNumericArg(arg)) {
+        if (!dynamicMapping.includes("limit")) {
+          dynamicMapping.push("limit");
+        } else if (!dynamicMapping.includes("offset")) {
+          dynamicMapping.push("offset");
+        }
+      } else if (isRankTypeArg(arg) && !dynamicMapping.includes("rankType")) {
+        dynamicMapping.push("rankType");
+      } else if (
+        isStringArray(arg) &&
+        args.slice(i + 1).some((later) => isStringArray(later)) &&
+        !dynamicMapping.includes("partitionBy")
+      ) {
+        dynamicMapping.push("partitionBy");
+      } else if (
+        isStringArray(arg) &&
+        !dynamicMapping.includes("selectColumns")
+      ) {
+        dynamicMapping.push("selectColumns");
+      } else if (
+        (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+        !dynamicMapping.includes("conditions")
+      ) {
+        dynamicMapping.push("conditions");
+      } else if (
+        typeof arg === "string" &&
+        !dynamicMapping.includes("partitionBy")
+      ) {
+        dynamicMapping.push("partitionBy");
+      } else if (
+        typeof arg === "string" &&
+        !isSpecificRankAlias &&
+        !(arg.includes(",") || arg.trim().startsWith("[")) &&
+        !dynamicMapping.includes("rankType")
+      ) {
+        dynamicMapping.push("rankType");
+      } else if (
+        typeof arg === "string" &&
+        !dynamicMapping.includes("selectColumns")
+      ) {
+        dynamicMapping.push("selectColumns");
+      } else if (!dynamicMapping.includes("conditions")) {
+        dynamicMapping.push("conditions");
       } else {
-        effectiveParamMapping = [
-          "table",
-          "partitionBy",
-          "orderBy",
-          "rankType",
-          "limit",
-          "offset",
-        ];
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
       }
-    } else if (args.length >= 4 && typeof args[3] === "number") {
-      effectiveParamMapping = ["table", "orderBy", "partitionBy", "limit", "offset"];
     }
+    effectiveParamMapping = dynamicMapping;
   }
 
   if (
-    [
-      "windowLagLead",
-      "lagLead",
-      "lag",
-      "lead",
-      "windowLag",
-      "windowLead",
-    ].includes(methodName) &&
-    args.length >= 4
+    methodName === "windowLagLead" ||
+    scopedKey === "stats.windowLagLead" ||
+    methodName === "lagLead" ||
+    scopedKey === "stats.lagLead" ||
+    methodName === "lag" ||
+    scopedKey === "stats.lag" ||
+    methodName === "lead" ||
+    scopedKey === "stats.lead" ||
+    methodName === "windowLag" ||
+    scopedKey === "stats.windowLag" ||
+    methodName === "windowLead" ||
+    scopedKey === "stats.windowLead"
   ) {
-    if (
-      typeof args[3] === "string" &&
-      /\b(asc|desc)\b/i.test(args[3]) &&
+    const isWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      !/[;]|--|\/\*/.test(v) &&
+      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    const isNumericArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        !/^0[xbo]/i.test(v.trim()) &&
+        Number.isFinite(Number(v.trim())));
+    const isStringArray = (v: unknown): v is string[] =>
+      Array.isArray(v) &&
+      v.length > 0 &&
+      v.every((item) => typeof item === "string");
+    const isDirectionArg = (v: unknown): boolean =>
+      typeof v === "string" && /^(lag|lead)$/i.test(v.trim());
+
+    const hasOrderByOption =
+      isRecord(args[3]) &&
+      ("orderBy" in args[3] ||
+        "order_by" in args[3] ||
+        "order" in args[3] ||
+        "sort" in args[3] ||
+        "sortBy" in args[3] ||
+        "sort_by" in args[3] ||
+        "orderColumn" in args[3] ||
+        "order_column" in args[3] ||
+        "sortColumn" in args[3] ||
+        "sort_column" in args[3]) &&
+      !(
+        "partitionBy" in args[3] ||
+        "partition_by" in args[3] ||
+        "partition" in args[3] ||
+        "partitionColumn" in args[3] ||
+        "partition_column" in args[3] ||
+        "groupBy" in args[3] ||
+        "group_by" in args[3] ||
+        "groupColumn" in args[3] ||
+        "group_column" in args[3]
+      );
+
+    const isSwappedPartitionOrder =
+      args.length >= 4 &&
       typeof args[2] === "string" &&
-      !/\b(asc|desc)\b/i.test(args[2])
-    ) {
-      if (
-        args.length >= 5 &&
-        typeof args[4] === "string" &&
-        /^(lag|lead)$/i.test(args[4].trim())
+      !isNumericArg(args[2]) &&
+      !isWhereString(args[2]) &&
+      !isDirectionArg(args[2]) &&
+      !/\b(asc|desc|nulls)\b/i.test(args[2]) &&
+      ((typeof args[3] === "string" &&
+        !isNumericArg(args[3]) &&
+        !isWhereString(args[3]) &&
+        !isDirectionArg(args[3]) &&
+        /\b(asc|desc|nulls)\b/i.test(args[3])) ||
+        (args.length === 4 && hasOrderByOption));
+
+    const dynamicMapping: string[] = isSwappedPartitionOrder
+      ? ["table", "column", "partitionBy", "orderBy"]
+      : ["table", "column", "orderBy"];
+    const startIdx = isSwappedPartitionOrder ? 4 : 3;
+    const restKeys = [
+      "direction",
+      "offset",
+      "defaultValue",
+      "partitionBy",
+      "selectColumns",
+      "conditions",
+      "limit",
+      "pageOffset",
+    ];
+
+    for (let i = startIdx; i < args.length; i++) {
+      const arg = args[i];
+      if (isDirectionArg(arg) && !dynamicMapping.includes("direction")) {
+        dynamicMapping.push("direction");
+      } else if (
+        isStringArray(arg) &&
+        args.slice(i + 1).some((later) => isStringArray(later)) &&
+        !dynamicMapping.includes("partitionBy")
       ) {
-        effectiveParamMapping = [
-          "table",
-          "column",
-          "partitionBy",
-          "orderBy",
-          "direction",
-          "offset",
-          "defaultValue",
-          "limit",
-          "pageOffset",
-        ];
-      } else {
-        effectiveParamMapping = [
-          "table",
-          "column",
-          "partitionBy",
-          "orderBy",
-          "offset",
-          "defaultValue",
-          "limit",
-          "pageOffset",
-        ];
-      }
-    } else if (
-      typeof args[3] === "string" &&
-      /^(lag|lead)$/i.test(args[3].trim())
-    ) {
-      if (
-        args.length >= 5 &&
-        typeof args[4] === "string" &&
-        args[4].trim() !== "" &&
-        Number.isNaN(Number(args[4].trim()))
+        dynamicMapping.push("partitionBy");
+      } else if (
+        isStringArray(arg) &&
+        !dynamicMapping.includes("selectColumns")
       ) {
-        effectiveParamMapping = [
-          "table",
-          "column",
-          "orderBy",
-          "direction",
-          "partitionBy",
-          "limit",
-          "pageOffset",
-        ];
-      } else {
-        effectiveParamMapping = [
-          "table",
-          "column",
-          "orderBy",
-          "direction",
-          "offset",
-          "defaultValue",
-          "partitionBy",
-          "limit",
-          "pageOffset",
-        ];
-      }
-    } else if (
-      typeof args[3] === "number" ||
-      (typeof args[3] === "string" &&
-        args[3].trim() !== "" &&
-        !Number.isNaN(Number(args[3].trim())))
-    ) {
-      effectiveParamMapping = [
-        "table",
-        "column",
-        "orderBy",
-        "offset",
-        "defaultValue",
-        "partitionBy",
-        "limit",
-        "pageOffset",
-      ];
-    } else if (typeof args[3] === "string") {
-      if (
-        args.length >= 5 &&
-        typeof args[4] === "string" &&
-        /^(lag|lead)$/i.test(args[4].trim())
+        dynamicMapping.push("selectColumns");
+      } else if (
+        (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+        !dynamicMapping.includes("conditions")
       ) {
-        effectiveParamMapping = [
-          "table",
-          "column",
-          "orderBy",
-          "partitionBy",
-          "direction",
-          "offset",
-          "defaultValue",
-          "limit",
-          "pageOffset",
-        ];
+        dynamicMapping.push("conditions");
+      } else if (
+        (typeof arg === "boolean" || arg === null) &&
+        !dynamicMapping.includes("defaultValue")
+      ) {
+        dynamicMapping.push("defaultValue");
+      } else if (isNumericArg(arg)) {
+        if (
+          dynamicMapping.includes("selectColumns") ||
+          dynamicMapping.includes("conditions")
+        ) {
+          if (!dynamicMapping.includes("limit")) {
+            dynamicMapping.push("limit");
+          } else if (!dynamicMapping.includes("pageOffset")) {
+            dynamicMapping.push("pageOffset");
+          } else if (!dynamicMapping.includes("offset")) {
+            dynamicMapping.push("offset");
+          } else if (!dynamicMapping.includes("defaultValue")) {
+            dynamicMapping.push("defaultValue");
+          }
+        } else if (!dynamicMapping.includes("offset")) {
+          dynamicMapping.push("offset");
+        } else if (!dynamicMapping.includes("defaultValue")) {
+          dynamicMapping.push("defaultValue");
+        } else if (!dynamicMapping.includes("limit")) {
+          dynamicMapping.push("limit");
+        } else if (!dynamicMapping.includes("pageOffset")) {
+          dynamicMapping.push("pageOffset");
+        }
+      } else if (typeof arg === "string") {
+        if (
+          dynamicMapping.includes("offset") &&
+          !dynamicMapping.includes("defaultValue")
+        ) {
+          dynamicMapping.push("defaultValue");
+        } else if (!dynamicMapping.includes("partitionBy")) {
+          dynamicMapping.push("partitionBy");
+        } else if (!dynamicMapping.includes("defaultValue")) {
+          dynamicMapping.push("defaultValue");
+        } else if (!dynamicMapping.includes("selectColumns")) {
+          dynamicMapping.push("selectColumns");
+        } else if (!dynamicMapping.includes("conditions")) {
+          dynamicMapping.push("conditions");
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      } else if (!dynamicMapping.includes("conditions")) {
+        dynamicMapping.push("conditions");
       } else {
-        effectiveParamMapping = [
-          "table",
-          "column",
-          "orderBy",
-          "partitionBy",
-          "offset",
-          "defaultValue",
-          "limit",
-          "pageOffset",
-        ];
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
       }
     }
+    effectiveParamMapping = dynamicMapping;
   }
 
   if (
@@ -8571,6 +8719,162 @@ function normalizeParams(
                               "columns",
                             ]
                           : []),
+                      ])
+                    : methodName === "windowRank" ||
+                      scopedKey === "stats.windowRank" ||
+                      methodName === "rank" ||
+                      scopedKey === "stats.rank" ||
+                      methodName === "denseRank" ||
+                      scopedKey === "stats.denseRank" ||
+                      methodName === "windowDenseRank" ||
+                      scopedKey === "stats.windowDenseRank" ||
+                      methodName === "percentRank" ||
+                      scopedKey === "stats.percentRank" ||
+                      methodName === "windowPercentRank" ||
+                      scopedKey === "stats.windowPercentRank" ||
+                      methodName === "cumeDist" ||
+                      scopedKey === "stats.cumeDist" ||
+                      methodName === "windowCumeDist" ||
+                      scopedKey === "stats.windowCumeDist"
+                    ? new Set([
+                        "conditions",
+                        "condition",
+                        "filter",
+                        "where",
+                        "whereClause",
+                        "orderDirection",
+                        "sortOrder",
+                        "dir",
+                        "rankType",
+                        "rankFunction",
+                        "selectColumns",
+                        "returnColumns",
+                        "columnNames",
+                        "selectColumn",
+                        "maxResults",
+                        "maxRows",
+                        "pageOffset",
+                        "skip",
+                        "partitionBy",
+                        "partitionColumn",
+                        "groupBy",
+                        "groupColumn",
+                        ...(result["orderBy"] === undefined
+                          ? [
+                              "orderBy",
+                              "order",
+                              "sort",
+                              "sortBy",
+                              "orderColumn",
+                              "sortColumn",
+                              "rankColumn",
+                              "valueColumn",
+                              "targetColumn",
+                              "column",
+                              "col",
+                              "columnName",
+                            ]
+                          : []),
+                        ...(result["partitionBy"] === undefined
+                          ? ["partition"]
+                          : []),
+                        ...(result["selectColumns"] === undefined
+                          ? ["columns", "select", "cols", "fields"]
+                          : []),
+                        ...(result["limit"] === undefined
+                          ? ["limit", "n", "top", "count", "max"]
+                          : []),
+                        ...(result["offset"] === undefined ? ["offset"] : []),
+                        ...(["direction", "func", "function", "method", "mode", "rank", "type"].filter(
+                          (k) => {
+                            const v: unknown = Reflect.get(arg, k);
+                            return (
+                              typeof v === "string" &&
+                              /^(?:asc|desc|rank|dense_?rank|denserank|dense-rank|dense|percent_?rank|percentrank|percent-rank|percent|pct_?rank|pctrank|pct-rank|pct|cume_?dist|cumedist|cume-dist|cume|cumulative_?dist|cumulativedist|cumulative-dist|cumulative_?distribution|cumulativedistribution|cumulative-distribution)$/i.test(
+                                v.trim(),
+                              )
+                            );
+                          },
+                        )),
+                      ])
+                    : methodName === "windowLagLead" ||
+                      scopedKey === "stats.windowLagLead" ||
+                      methodName === "lagLead" ||
+                      scopedKey === "stats.lagLead" ||
+                      methodName === "lag" ||
+                      scopedKey === "stats.lag" ||
+                      methodName === "lead" ||
+                      scopedKey === "stats.lead" ||
+                      methodName === "windowLag" ||
+                      scopedKey === "stats.windowLag" ||
+                      methodName === "windowLead" ||
+                      scopedKey === "stats.windowLead"
+                    ? new Set([
+                        "conditions",
+                        "condition",
+                        "filter",
+                        "where",
+                        "whereClause",
+                        "orderDirection",
+                        "sortOrder",
+                        "dir",
+                        "lagOffset",
+                        "leadOffset",
+                        "step",
+                        "shift",
+                        "defaultValue",
+                        "default",
+                        "fallback",
+                        "selectColumns",
+                        "returnColumns",
+                        "columnNames",
+                        "selectColumn",
+                        "maxResults",
+                        "maxRows",
+                        "pageOffset",
+                        "skip",
+                        "partitionBy",
+                        "partitionColumn",
+                        "groupBy",
+                        "groupColumn",
+                        ...(result["column"] === undefined
+                          ? [
+                              "column",
+                              "columnName",
+                              "col",
+                              "valueColumn",
+                              "targetColumn",
+                            ]
+                          : []),
+                        ...(result["orderBy"] === undefined
+                          ? [
+                              "orderBy",
+                              "order",
+                              "sort",
+                              "sortBy",
+                              "orderColumn",
+                              "sortColumn",
+                            ]
+                          : []),
+                        ...(result["partitionBy"] === undefined
+                          ? ["partition"]
+                          : []),
+                        ...(result["offset"] === undefined ? ["offset"] : []),
+                        ...(result["selectColumns"] === undefined
+                          ? ["columns", "select", "cols", "fields"]
+                          : []),
+                        ...(result["limit"] === undefined
+                          ? ["limit", "n", "top", "count", "max"]
+                          : []),
+                        ...(["direction", "func", "function", "method", "type"].filter(
+                          (k) => {
+                            const v: unknown = Reflect.get(arg, k);
+                            return (
+                              typeof v === "string" &&
+                              /^(?:lag|lead|asc|desc)$/i.test(v.trim())
+                            );
+                          },
+                        )),
                       ])
                     : new Set([
                     "conditions",

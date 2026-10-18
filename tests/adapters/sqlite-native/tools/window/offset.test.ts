@@ -231,5 +231,53 @@ describe("Window Function Tools - Offset", () => {
       expect(res.success).toBe(false);
       expect(res.code).toBe("COLUMN_NOT_FOUND");
     });
+
+    it("should support extended parameter aliases (orderColumn, sortColumn, partitionColumn, method, dir, orderDirection, count, cols)", async () => {
+      const res = (await getTool().handler(
+        {
+          table: "sales",
+          column: "amount",
+          orderColumn: "sale_date",
+          dir: "ASC",
+          partitionColumn: "region",
+          method: "lead",
+          step: 1,
+          default: -1,
+          cols: ["region", "amount", "sale_date"],
+          count: 4,
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        direction: string;
+        offset: number;
+        rowCount: number;
+        rows: Record<string, unknown>[];
+      };
+      expect(res.success).toBe(true);
+      expect(res.direction).toBe("lead");
+      expect(res.offset).toBe(1);
+      expect(res.rowCount).toBe(4);
+
+      const res2 = (await getTool().handler(
+        {
+          table: "sales",
+          column: "amount",
+          sortColumn: "sale_date",
+          sortOrder: "DESC",
+          type: "lag",
+          fields: ["region", "amount"],
+          maxRows: 3,
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        direction: string;
+        rowCount: number;
+      };
+      expect(res2.success).toBe(true);
+      expect(res2.direction).toBe("lag");
+      expect(res2.rowCount).toBe(3);
+    });
   });
 });
