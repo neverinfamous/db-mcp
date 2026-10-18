@@ -32,6 +32,52 @@ const coerceEnumValues =
     return val;
   };
 
+const splitCsvOutsideQuotes = (trimmed: string): string[] | null => {
+  const parts: string[] = [];
+  let current = "";
+  let quoteChar: string | null = null;
+  let bracketDepth = 0;
+  let hasUnquotedComma = false;
+
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i] ?? "";
+    if (quoteChar !== null) {
+      current += ch;
+      if (ch === quoteChar) {
+        if (trimmed[i + 1] === quoteChar) {
+          current += trimmed[i + 1] ?? "";
+          i++;
+        } else {
+          quoteChar = null;
+        }
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quoteChar = ch;
+      current += ch;
+    } else if (ch === "[") {
+      bracketDepth++;
+      current += ch;
+    } else if (ch === "]" && bracketDepth > 0) {
+      bracketDepth--;
+      current += ch;
+    } else if (ch === "," && bracketDepth === 0) {
+      hasUnquotedComma = true;
+      const item = current.trim();
+      if (item !== "") parts.push(item);
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+
+  if (!hasUnquotedComma) return null;
+  const last = current.trim();
+  if (last !== "") parts.push(last);
+  return parts;
+};
+
 const coerceSelectColumns = (val: unknown): unknown => {
   if (typeof val === "string") {
     const trimmed = val.trim();
@@ -44,16 +90,9 @@ const coerceSelectColumns = (val: unknown): unknown => {
         /* ignore */
       }
     }
-    if (
-      trimmed.includes(",") &&
-      !trimmed.startsWith('"') &&
-      !trimmed.startsWith("'") &&
-      !trimmed.startsWith("`")
-    ) {
-      return trimmed
-        .split(",")
-        .map((s) => s.trim())
-        .filter((s) => s !== "");
+    const csvParts = splitCsvOutsideQuotes(trimmed);
+    if (csvParts !== null) {
+      return csvParts;
     }
     return [trimmed];
   }

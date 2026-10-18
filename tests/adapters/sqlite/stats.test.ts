@@ -495,6 +495,182 @@ describe("Stats Tools", () => {
       expect(electronics?.["frequency"]).toBe(3);
       expect(gadgets?.["frequency"]).toBe(2);
     });
+
+    it("should support tbl/field/maxResults/maxRows aliases, 3-part schema.table.column, and Code Mode positional condition maps", async () => {
+      const { createSqliteApi } = await import(
+        "../../../src/codemode/api.js"
+      );
+      const sqlite = createSqliteApi(
+        adapter.getToolDefinitions(),
+      ).createSandboxBindings() as {
+        stats: {
+          statsFrequency: (...args: unknown[]) => Promise<{
+            success: boolean;
+            distinctValues: number;
+            distribution: { value: unknown; frequency: number }[];
+          }>;
+          frequency: (...args: unknown[]) => Promise<{
+            success: boolean;
+            distinctValues: number;
+            distribution: { value: unknown; frequency: number }[];
+          }>;
+        };
+      };
+
+      const aliasRes = await sqlite.stats.statsFrequency({
+        tbl: "main.sales",
+        field: "main.sales.category",
+        maxResults: 1,
+      });
+      expect(aliasRes.success).toBe(true);
+      expect(aliasRes.distinctValues).toBe(2);
+      expect(aliasRes.distribution).toEqual([
+        { value: "Electronics", frequency: 3 },
+      ]);
+
+      await adapter.executeWriteQuery(
+        "CREATE TABLE freq_cond (status TEXT, type TEXT, value INTEGER, mode TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO freq_cond VALUES
+          ('paid', 'vip', 10, 'fast'),
+          ('paid', 'vip', 10, 'fast'),
+          ('pending', 'vip', 10, 'fast'),
+          ('cancelled', 'regular', 20, 'slow')`,
+      );
+
+      const condWithLimit = await sqlite.stats.statsFrequency(
+        "freq_cond",
+        "status",
+        1,
+        { type: "vip", value: 10, mode: "fast" },
+      );
+      expect(condWithLimit.success).toBe(true);
+      expect(condWithLimit.distinctValues).toBe(2);
+      expect(condWithLimit.distribution).toEqual([
+        { value: "paid", frequency: 2 },
+      ]);
+
+      const condSwapped = await sqlite.stats.frequency(
+        "freq_cond",
+        "status",
+        { type: "vip" },
+        5,
+      );
+      expect(condSwapped.success).toBe(true);
+      expect(condSwapped.distinctValues).toBe(2);
+      expect(condSwapped.distribution).toHaveLength(2);
+    });
+  });
+
+  describe("sqlite_stats_summary", () => {
+    it("should support tbl/field/returnColumns/selectColumn aliases, quoted CSV columns, untyped view expression columns, and Code Mode positional condition maps", async () => {
+      const { createSqliteApi } = await import(
+        "../../../src/codemode/api.js"
+      );
+      const sqlite = createSqliteApi(
+        adapter.getToolDefinitions(),
+      ).createSandboxBindings() as {
+        stats: {
+          statsSummary: (...args: unknown[]) => Promise<{
+            success: boolean;
+            table: string;
+            summaries: {
+              column: string;
+              count?: number;
+              avg?: number | null;
+              min?: number | null;
+              max?: number | null;
+              error?: string;
+            }[];
+          }>;
+          summary: (...args: unknown[]) => Promise<{
+            success: boolean;
+            table: string;
+            summaries: {
+              column: string;
+              count?: number;
+              avg?: number | null;
+              min?: number | null;
+              max?: number | null;
+              error?: string;
+            }[];
+          }>;
+        };
+      };
+
+      const aliasRes = await sqlite.stats.statsSummary({
+        tbl: "main.sales",
+        returnColumns: ["main.sales.amount"],
+      });
+      expect(aliasRes.success).toBe(true);
+      expect(aliasRes.summaries).toEqual([
+        { column: "amount", count: 5, avg: 160, min: 50, max: 300 },
+      ]);
+
+      // Quoted CSV columns with dotted column name
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.sum" ("id" INTEGER PRIMARY KEY, "my.col" REAL, "type" TEXT, "value" INTEGER, "mode" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.sum" VALUES
+          (1, 10.5, 'vip', 10, 'fast'),
+          (2, 20.5, 'vip', 10, 'fast'),
+          (3, 100.0, 'regular', 20, 'slow')`,
+      );
+
+      const quotedCsvRes = await sqlite.stats.statsSummary({
+        table: "dot.sum",
+        selectColumn: '"my.col", id',
+      });
+      expect(quotedCsvRes.success).toBe(true);
+      expect(quotedCsvRes.summaries.map((s) => s.column)).toEqual([
+        "my.col",
+        "id",
+      ]);
+
+      // Positional condition map with type/value/mode keys
+      const posCondRes = await sqlite.stats.statsSummary(
+        "dot.sum",
+        ["my.col"],
+        { type: "vip", value: 10, mode: "fast" },
+      );
+      expect(posCondRes.success).toBe(true);
+      expect(posCondRes.summaries).toEqual([
+        { column: "my.col", count: 2, avg: 15.5, min: 10.5, max: 20.5 },
+      ]);
+
+      const posCond2ArgRes = await sqlite.stats.summary(
+        "dot.sum",
+        { type: "vip" },
+      );
+      expect(posCond2ArgRes.success).toBe(true);
+      const myColSummary = posCond2ArgRes.summaries.find(
+        (s) => s.column === "my.col",
+      );
+      expect(myColSummary?.count).toBe(2);
+
+      // View with untyped text expression column and numeric expression column
+      await adapter.executeWriteQuery(
+        "CREATE VIEW v_sum_expr AS SELECT id, UPPER(product) AS uprod, amount * 2 AS double_amount FROM sales",
+      );
+      const viewAutoRes = await sqlite.stats.statsSummary("v_sum_expr");
+      expect(viewAutoRes.success).toBe(true);
+      expect(viewAutoRes.summaries.map((s) => s.column)).toEqual([
+        "id",
+        "double_amount",
+      ]);
+
+      const viewExplicitRes = await sqlite.stats.statsSummary("v_sum_expr", [
+        "uprod",
+        "double_amount",
+      ]);
+      expect(viewExplicitRes.success).toBe(true);
+      expect(viewExplicitRes.summaries).toEqual([
+        { column: "uprod", error: "Not numeric" },
+        { column: "double_amount", count: 5, avg: 320, min: 100, max: 600 },
+      ]);
+    });
   });
 
   describe("sqlite_stats_histogram", () => {

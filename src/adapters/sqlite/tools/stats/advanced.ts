@@ -142,13 +142,17 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
         let aliasedParams = resolveAliases(params, {
           tableName: "table",
           name: "table",
+          tbl: "table",
           column: "columns",
           columnName: "columns",
           col: "columns",
           cols: "columns",
           columnNames: "columns",
           fields: "columns",
+          field: "columns",
           selectColumns: "columns",
+          selectColumn: "columns",
+          returnColumns: "columns",
           select: "columns",
         });
         aliasedParams = resolveStatWhereAliases(aliasedParams);
@@ -185,7 +189,7 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
         }
         if (tableColumns.length === 0) {
           try {
-            const tableInfo = await adapter.describeTable(tableCheck.table);
+            const tableInfo = await adapter.describeTable(tableName);
             tableColumns = (tableInfo.columns ?? []).map((c) => ({
               name: c.name,
               type: c.type ?? "",
@@ -248,7 +252,7 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        // Cap columns to 100 to prevent SQLite "too many columns in result set" (4 output cols per input)
+        // Cap columns to 100 to prevent SQLite "too many columns in result set" (5 output cols per input)
         if (resolvedCols.length > 100) {
           resolvedCols = resolvedCols.slice(0, 100);
         }
@@ -266,6 +270,7 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
           index: number;
           outputName: string;
           sqlCol: string;
+          type: string;
         }[] = [];
         for (const [index, col] of resolvedCols.entries()) {
           if (isNumericType(col.type)) {
@@ -273,6 +278,7 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
               index,
               outputName: col.outputName,
               sqlCol: col.sqlCol,
+              type: col.type,
             });
           }
         }
@@ -293,7 +299,7 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
             const numCheck = `typeof(${qc}) IN ('integer', 'real') AND ${qc} > -9e999 AND ${qc} < 9e999`;
             const finiteExpr = `CASE WHEN ${numCheck} THEN ${qc} END`;
             const scaledExpr = `CASE WHEN ${numCheck} THEN ${qc} / 4294967296.0 END`;
-            return `COUNT(CASE WHEN ${numCheck} THEN 1 END) as cnt_${i}, CASE WHEN ABS(AVG(${finiteExpr})) < 9e999 THEN AVG(${finiteExpr}) ELSE AVG(${scaledExpr}) * 4294967296.0 END as avg_${i}, MIN(${finiteExpr}) as min_${i}, MAX(${finiteExpr}) as max_${i}`;
+            return `COUNT(CASE WHEN ${numCheck} THEN 1 END) as cnt_${i}, COUNT(CASE WHEN typeof(${qc}) IN ('text', 'blob') THEN 1 END) as nonnum_${i}, CASE WHEN ABS(AVG(${finiteExpr})) < 9e999 THEN AVG(${finiteExpr}) ELSE AVG(${scaledExpr}) * 4294967296.0 END as avg_${i}, MIN(${finiteExpr}) as min_${i}, MAX(${finiteExpr}) as max_${i}`;
           });
 
           let sql = `SELECT ${selectParts.join(", ")} FROM ${table}`;
@@ -313,6 +319,11 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
           for (const [i, col] of validColumns.entries()) {
             const count = Number(row[`cnt_${i}`] ?? 0);
+            const nonnumCount = Number(row[`nonnum_${i}`] ?? 0);
+            const isDynamicType = col.type === "" || col.type === "any";
+            if (isDynamicType && count === 0 && nonnumCount > 0) {
+              continue;
+            }
             const avg = row[`avg_${i}`];
             const min = row[`min_${i}`];
             const max = row[`max_${i}`];
@@ -333,7 +344,7 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
               column: col.outputName,
               ...numRes,
             });
-          } else {
+          } else if (input.columns !== undefined) {
             summaries.push({ column: col.outputName, error: "Not numeric" });
           }
         }
@@ -367,12 +378,16 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
         let aliasedParams = resolveAliases(params, {
           tableName: "table",
           name: "table",
+          tbl: "table",
           columnName: "column",
           col: "column",
+          field: "column",
           n: "limit",
           top: "limit",
           count: "limit",
           max: "limit",
+          maxResults: "limit",
+          maxRows: "limit",
         });
         aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = FrequencySchema.parse(aliasedParams);

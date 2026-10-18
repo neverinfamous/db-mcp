@@ -8407,7 +8407,13 @@ function normalizeParams(
                       methodName === "distinct" ||
                       scopedKey === "stats.distinct" ||
                       methodName === "distinctValues" ||
-                      scopedKey === "stats.distinctValues"
+                      scopedKey === "stats.distinctValues" ||
+                      methodName === "statsFrequency" ||
+                      scopedKey === "stats.statsFrequency" ||
+                      methodName === "frequency" ||
+                      scopedKey === "stats.frequency" ||
+                      methodName === "freq" ||
+                      scopedKey === "stats.freq"
                     ? new Set([
                         "conditions",
                         "condition",
@@ -8418,6 +8424,35 @@ function normalizeParams(
                         "maxRows",
                         ...(result["limit"] === undefined
                           ? ["limit", "n", "top", "count", "max"]
+                          : []),
+                      ])
+                    : methodName === "statsSummary" ||
+                      scopedKey === "stats.statsSummary" ||
+                      methodName === "summary" ||
+                      scopedKey === "stats.summary" ||
+                      methodName === "describe" ||
+                      scopedKey === "stats.describe"
+                    ? new Set([
+                        "conditions",
+                        "condition",
+                        "filter",
+                        "where",
+                        "whereClause",
+                        ...(result["columns"] === undefined
+                          ? [
+                              "columns",
+                              "column",
+                              "columnName",
+                              "col",
+                              "cols",
+                              "columnNames",
+                              "fields",
+                              "field",
+                              "selectColumns",
+                              "selectColumn",
+                              "returnColumns",
+                              "select",
+                            ]
                           : []),
                       ])
                     : new Set([
