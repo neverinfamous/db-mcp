@@ -152,12 +152,72 @@ describe("Performance Part 2 Tools", () => {
       }
     });
 
-    it("should return SCHEMA_NOT_FOUND for nonexistent schema", async () => {
+    it("should return SCHEMA_NOT_FOUND for nonexistent schema and INVALID_IDENTIFIER for unquoted dotted schema", async () => {
       const res = (await tools.get("sqlite_index_hit_rate")?.({
         schema: "ghost_db",
       })) as { success: boolean; code?: string };
       expect(res.success).toBe(false);
       expect(res.code).toBe("SCHEMA_NOT_FOUND");
+
+      for (const badSchema of ["main.", ".main", "main.sub"]) {
+        const badRes = (await tools.get("sqlite_index_hit_rate")?.({
+          schema: badSchema,
+        })) as { success: boolean; code?: string };
+        expect(badRes.success).toBe(false);
+        expect(badRes.code).toBe("INVALID_IDENTIFIER");
+      }
+    });
+
+    it("should enforce strict schema-scoped table lookup and support Code Mode schema arguments", async () => {
+      // Explicit schema: "temp" + table: "main.sales" should not silently resolve to main
+      const crossRes = (await tools.get("sqlite_index_hit_rate")?.({
+        schema: "temp",
+        table: "main.sales",
+      })) as { success: boolean; code?: string };
+      expect(crossRes.success).toBe(false);
+      expect(crossRes.code).toBe("TABLE_NOT_FOUND");
+
+      // Dotted table in both main and temp should resolve in main when schema: "main"
+      await adapter.executeWriteQuery(
+        'CREATE TABLE main."both.dot_p2" (id INTEGER PRIMARY KEY, v REAL)',
+      );
+      await adapter.executeWriteQuery(
+        'CREATE INDEX main."idx_both_main" ON "both.dot_p2"(v)',
+      );
+      await adapter.executeWriteQuery(
+        'INSERT INTO main."both.dot_p2" VALUES (1, 10.0)',
+      );
+      await adapter.executeWriteQuery("ANALYZE main");
+      await adapter.executeWriteQuery(
+        'CREATE TEMP TABLE "both.dot_p2" (id INTEGER PRIMARY KEY, v REAL)',
+      );
+
+      const mainDotRes = (await tools.get("sqlite_index_hit_rate")?.({
+        db: "main",
+        tbl: "both.dot_p2",
+      })) as {
+        success: boolean;
+        hitRates: { table: string; index: string }[];
+      };
+      expect(mainDotRes.success).toBe(true);
+      expect(mainDotRes.hitRates.length).toBe(1);
+      expect(mainDotRes.hitRates[0]?.index).toBe("idx_both_main");
+
+      // Code Mode single-arg ("temp") and 2-arg ("main", "sales")
+      const cmTemp = (await api.performance["indexHitRate"]?.("temp")) as {
+        success: boolean;
+      };
+      expect(cmTemp.success).toBe(true);
+
+      const cmTwoArg = (await api.performance["indexHitRate"]?.(
+        "main",
+        "sales",
+      )) as {
+        success: boolean;
+        hitRates: { table: string }[];
+      };
+      expect(cmTwoArg.success).toBe(true);
+      expect(cmTwoArg.hitRates.length).toBe(1);
     });
   });
 
@@ -243,13 +303,34 @@ describe("Performance Part 2 Tools", () => {
       }
     });
 
-    it("should validate nonexistent columns in conditions", async () => {
+    it("should validate nonexistent columns and reject implicit rowid on WITHOUT ROWID tables and views in conditions", async () => {
       const res = (await tools.get("sqlite_detect_query_anomalies")?.({
         table: "sales",
         conditions: [{ column: "ghost_col", operator: "=", value: 1 }],
       })) as { success: boolean; code?: string };
       expect(res.success).toBe(false);
       expect(res.code).toBe("COLUMN_NOT_FOUND");
+
+      await adapter.executeWriteQuery(
+        "CREATE TABLE wor_cond_t (k TEXT PRIMARY KEY, val REAL) WITHOUT ROWID",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE VIEW view_cond_t AS SELECT id, price FROM sales",
+      );
+
+      const worRowidCond = (await tools.get("sqlite_detect_query_anomalies")?.({
+        table: "wor_cond_t",
+        conditions: [{ column: "rowid", operator: ">", value: 0 }],
+      })) as { success: boolean; code?: string };
+      expect(worRowidCond.success).toBe(false);
+      expect(worRowidCond.code).toBe("COLUMN_NOT_FOUND");
+
+      const viewRowidCond = (await tools.get("sqlite_detect_query_anomalies")?.({
+        table: "view_cond_t",
+        conditions: [{ column: "rowid", operator: ">", value: 0 }],
+      })) as { success: boolean; code?: string };
+      expect(viewRowidCond.success).toBe(false);
+      expect(viewRowidCond.code).toBe("COLUMN_NOT_FOUND");
     });
 
     it("should avoid shadowed rowid columns on normal and WITHOUT ROWID tables", async () => {
@@ -295,20 +376,20 @@ describe("Performance Part 2 Tools", () => {
       expect(worRes.anomalies[0]?.topDeviations[0]?.rowid).toBe(11);
     });
 
-    it("should handle extreme IEEE-754 floats (±1e308) and ignore ±Infinity (1e999)", async () => {
+    it("should handle extreme IEEE-754 floats (±1.5e308, ±1e-200) and ignore ±Infinity (1e999)", async () => {
       await adapter.executeWriteQuery(
-        "CREATE TABLE extreme_flt (id INTEGER PRIMARY KEY, v_big REAL, v_inf REAL)",
+        "CREATE TABLE extreme_flt (id INTEGER PRIMARY KEY, v_big REAL, v_tiny REAL, v_inf REAL)",
       );
       for (let i = 1; i <= 10; i++) {
         await adapter.executeWriteQuery(
-          `INSERT INTO extreme_flt VALUES (${String(i)}, 1e308, 10.0)`,
+          `INSERT INTO extreme_flt VALUES (${String(i)}, 1.5e308, 1e-200, 10.0)`,
         );
       }
       await adapter.executeWriteQuery(
-        "INSERT INTO extreme_flt VALUES (11, -1e308, 500.0)",
+        "INSERT INTO extreme_flt VALUES (11, -1.5e308, 5e-199, 500.0)",
       );
       await adapter.executeWriteQuery(
-        "INSERT INTO extreme_flt VALUES (12, NULL, 1e999)",
+        "INSERT INTO extreme_flt VALUES (12, NULL, NULL, 1e999)",
       );
 
       const res = (await tools.get("sqlite_detect_query_anomalies")?.({
@@ -326,15 +407,61 @@ describe("Performance Part 2 Tools", () => {
         }[];
       };
       expect(res.success).toBe(true);
-      expect(res.totalAnomalies).toBe(2);
+      expect(res.totalAnomalies).toBe(3);
       const bigAnom = res.anomalies.find((a) => a.column === "v_big");
+      const tinyAnom = res.anomalies.find((a) => a.column === "v_tiny");
       const infAnom = res.anomalies.find((a) => a.column === "v_inf");
       expect(bigAnom).toBeDefined();
       expect(Number.isFinite(bigAnom?.mean)).toBe(true);
       expect(Number.isFinite(bigAnom?.stddev)).toBe(true);
       expect(bigAnom?.topDeviations[0]?.rowid).toBe(11);
+      expect(tinyAnom).toBeDefined();
+      expect((tinyAnom?.mean ?? 0) > 0).toBe(true);
+      expect((tinyAnom?.stddev ?? 0) > 0).toBe(true);
+      expect(tinyAnom?.topDeviations[0]?.rowid).toBe(11);
       expect(infAnom).toBeDefined();
       expect(infAnom?.topDeviations[0]?.rowid).toBe(11);
+    });
+
+    it("should handle temp tables shadowing main tables, generated columns, and JSON/CSV column aliases", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TABLE sales (id INTEGER PRIMARY KEY, temp_metric REAL, gen_metric REAL GENERATED ALWAYS AS (temp_metric * 2) VIRTUAL)",
+      );
+      for (let i = 1; i <= 10; i++) {
+        await adapter.executeWriteQuery(
+          `INSERT INTO temp.sales (id, temp_metric) VALUES (${String(i)}, 10.0)`,
+        );
+      }
+      await adapter.executeWriteQuery(
+        "INSERT INTO temp.sales (id, temp_metric) VALUES (11, 500.0)",
+      );
+
+      // Warm listTables cache to ensure temp.sales is not overwritten by main.sales
+      await adapter.listTables();
+
+      const shadowRes = (await tools.get("sqlite_detect_query_anomalies")?.({
+        tbl: "sales",
+        cols: '["temp_metric", "gen_metric"]',
+        zScore: 2.0,
+        maxResults: 5,
+      })) as {
+        success: boolean;
+        totalColumnsAnalyzed: number;
+        totalAnomalies: number;
+      };
+      expect(shadowRes.success).toBe(true);
+      expect(shadowRes.totalColumnsAnalyzed).toBe(2);
+      expect(shadowRes.totalAnomalies).toBe(2);
+
+      const csvRes = (await tools.get("sqlite_detect_query_anomalies")?.({
+        table: "main.sales",
+        column: "price, quantity",
+      })) as {
+        success: boolean;
+        totalColumnsAnalyzed: number;
+      };
+      expect(csvRes.success).toBe(true);
+      expect(csvRes.totalColumnsAnalyzed).toBe(2);
     });
 
     it("should disambiguate Code Mode positional arguments for detectQueryAnomalies", async () => {
@@ -354,6 +481,15 @@ describe("Performance Part 2 Tools", () => {
       )) as { success: boolean; totalColumnsAnalyzed: number };
       expect(res2.success).toBe(true);
       expect(res2.totalColumnsAnalyzed).toBe(2);
+
+      const res3 = (await api.performance["detectQueryAnomalies"]?.(
+        "sales",
+        "price",
+        "1.5",
+        "5",
+      )) as { success: boolean; totalColumnsAnalyzed: number };
+      expect(res3.success).toBe(true);
+      expect(res3.totalColumnsAnalyzed).toBe(1);
     });
   });
 });
