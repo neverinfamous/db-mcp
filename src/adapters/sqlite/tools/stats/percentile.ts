@@ -47,6 +47,11 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
           col: "column",
           percentile: "percentiles",
           p: "percentiles",
+          pct: "percentiles",
+          pcts: "percentiles",
+          pts: "percentiles",
+          q: "percentiles",
+          quantiles: "percentiles",
         });
         aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = PercentileSchema.parse(aliasedParams);

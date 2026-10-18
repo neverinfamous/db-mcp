@@ -3969,6 +3969,91 @@ function normalizeParams(
   }
 
   if (
+    methodName === "statsPercentile" ||
+    scopedKey === "stats.statsPercentile" ||
+    methodName === "percentile" ||
+    scopedKey === "stats.percentile" ||
+    methodName === "percentiles" ||
+    scopedKey === "stats.percentiles"
+  ) {
+    const isNumericPct = (v: unknown): boolean =>
+      (typeof v === "number" && Number.isFinite(v)) ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        !/^0[xbo]/i.test(v.trim()) &&
+        Number.isFinite(Number(v.trim())));
+    const isWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      !/[;]|--|\/\*/.test(v) &&
+      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    const isWhereCondArray = (v: unknown): boolean =>
+      Array.isArray(v) && v.length > 0 && v.every((item) => isRecord(item));
+    const hasPctOptionKey = (v: Record<string, unknown>): boolean =>
+      "percentiles" in v ||
+      "percentile" in v ||
+      "p" in v ||
+      "pct" in v ||
+      "pcts" in v ||
+      "pts" in v ||
+      "q" in v ||
+      "quantiles" in v;
+    const isCondArg = (v: unknown): boolean =>
+      (isRecord(v) && !hasPctOptionKey(v)) ||
+      isWhereCondArray(v) ||
+      isWhereString(v);
+
+    if (
+      args.length >= 4 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      isNumericPct(args[2]) &&
+      isNumericPct(args[3])
+    ) {
+      const pcts: unknown[] = [];
+      let idx = 2;
+      while (idx < args.length && isNumericPct(args[idx])) {
+        pcts.push(args[idx]);
+        idx++;
+      }
+      const result: Record<string, unknown> = {
+        table: args[0],
+        column: args[1],
+        percentiles: pcts,
+      };
+      if (idx < args.length) {
+        const rem = args[idx];
+        if (isRecord(rem) && hasPctOptionKey(rem)) {
+          Object.assign(result, rem);
+        } else {
+          result["conditions"] = rem;
+        }
+      }
+      applyConditionPolymorphism(result);
+      return result;
+    }
+
+    if (args.length >= 3 && isCondArg(args[2])) {
+      if (args.length >= 5 && isNumericPct(args[3]) && isNumericPct(args[4])) {
+        const pcts: unknown[] = [];
+        for (let idx = 3; idx < args.length; idx++) {
+          if (isNumericPct(args[idx])) {
+            pcts.push(args[idx]);
+          }
+        }
+        const result: Record<string, unknown> = {
+          table: args[0],
+          column: args[1],
+          conditions: args[2],
+          percentiles: pcts,
+        };
+        applyConditionPolymorphism(result);
+        return result;
+      }
+      effectiveParamMapping = ["table", "column", "conditions", "percentiles"];
+    }
+  }
+
+  if (
     methodName === "statsCorrelation" ||
     scopedKey === "stats.statsCorrelation" ||
     methodName === "correlation" ||
@@ -3978,12 +4063,51 @@ function normalizeParams(
     methodName === "corr" ||
     scopedKey === "stats.corr"
   ) {
+    const isWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      !/[;]|--|\/\*/.test(v) &&
+      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    const isTwoColString = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const trimmed = v.trim();
+      if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+        try {
+          const parsed: unknown = JSON.parse(trimmed);
+          return (
+            Array.isArray(parsed) &&
+            parsed.length === 2 &&
+            typeof parsed[0] === "string" &&
+            typeof parsed[1] === "string"
+          );
+        } catch {
+          return false;
+        }
+      }
+      if (
+        trimmed.includes(",") &&
+        !trimmed.startsWith('"') &&
+        !trimmed.startsWith("'") &&
+        !trimmed.startsWith("`")
+      ) {
+        const parts = trimmed
+          .split(",")
+          .map((s) => s.trim())
+          .filter((s) => s !== "");
+        return parts.length === 2;
+      }
+      return false;
+    };
     if (
       args.length >= 2 &&
-      Array.isArray(args[1]) &&
-      args[1].length === 2 &&
-      typeof args[1][0] === "string" &&
-      typeof args[1][1] === "string"
+      ((Array.isArray(args[1]) &&
+        args[1].length === 2 &&
+        typeof args[1][0] === "string" &&
+        typeof args[1][1] === "string") ||
+        (isTwoColString(args[1]) &&
+          (args.length === 2 ||
+            isRecord(args[2]) ||
+            Array.isArray(args[2]) ||
+            isWhereString(args[2]))))
     ) {
       effectiveParamMapping = ["table", "columns", "conditions"];
     }
@@ -8159,6 +8283,63 @@ function normalizeParams(
                               "longitudeColumn",
                               "lngCol",
                               "lngColumn",
+                            ]
+                          : []),
+                      ])
+                    : methodName === "statsPercentile" ||
+                      scopedKey === "stats.statsPercentile" ||
+                      methodName === "percentile" ||
+                      scopedKey === "stats.percentile" ||
+                      methodName === "percentiles" ||
+                      scopedKey === "stats.percentiles"
+                    ? new Set([
+                        "conditions",
+                        "condition",
+                        "filter",
+                        "where",
+                        "whereClause",
+                        ...(result["percentiles"] === undefined
+                          ? [
+                              "percentiles",
+                              "percentile",
+                              "p",
+                              "pct",
+                              "pcts",
+                              "pts",
+                              "q",
+                              "quantiles",
+                            ]
+                          : []),
+                      ])
+                    : methodName === "statsCorrelation" ||
+                      scopedKey === "stats.statsCorrelation" ||
+                      methodName === "correlation" ||
+                      scopedKey === "stats.correlation" ||
+                      methodName === "correlate" ||
+                      scopedKey === "stats.correlate" ||
+                      methodName === "corr" ||
+                      scopedKey === "stats.corr"
+                    ? new Set([
+                        "conditions",
+                        "condition",
+                        "filter",
+                        "where",
+                        "whereClause",
+                        ...((result["column1"] === undefined ||
+                          result["column2"] === undefined) &&
+                        result["columns"] === undefined
+                          ? [
+                              "column1",
+                              "column2",
+                              "col1",
+                              "col2",
+                              "columnName1",
+                              "columnName2",
+                              "xColumn",
+                              "yColumn",
+                              "x",
+                              "y",
+                              "columns",
                             ]
                           : []),
                       ])

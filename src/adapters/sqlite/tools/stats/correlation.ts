@@ -5,6 +5,7 @@ import {
   formatStatTable,
   buildStatWhereClause,
   extractBareColumnName,
+  resolveStatWhereAliases,
 } from "./helpers.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -19,6 +20,7 @@ import {
 } from "../../../../utils/index.js";
 import {
   formatHandlerError,
+  ValidationError,
 } from "../../../../utils/errors/index.js";
 import {
   StatsCorrelationOutputSchema,
@@ -35,6 +37,42 @@ function computePowerOf2Scale(maxAbs: number): number {
   }
   const exp = Math.max(-1022, Math.min(1023, Math.floor(Math.log2(maxAbs))));
   return Math.pow(2, exp);
+}
+
+function parseCorrelationColumns(rawCols: unknown): string[] | null {
+  if (Array.isArray(rawCols)) {
+    return rawCols.every((c): c is string => typeof c === "string")
+      ? rawCols
+      : null;
+  }
+  if (typeof rawCols === "string") {
+    const trimmed = rawCols.trim();
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (
+          Array.isArray(parsed) &&
+          parsed.every((c): c is string => typeof c === "string")
+        ) {
+          return parsed;
+        }
+      } catch {
+        /* fall through */
+      }
+    }
+    if (
+      trimmed.includes(",") &&
+      !trimmed.startsWith('"') &&
+      !trimmed.startsWith("'") &&
+      !trimmed.startsWith("`")
+    ) {
+      return trimmed
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s !== "");
+    }
+  }
+  return null;
 }
 
 /**
@@ -59,17 +97,26 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
           !Array.isArray(rawParams)
         ) {
           const rec = rawParams as Record<string, unknown>;
-          if (
-            Array.isArray(rec["columns"]) &&
-            rec["columns"].length === 2 &&
-            typeof rec["columns"][0] === "string" &&
-            typeof rec["columns"][1] === "string"
-          ) {
-            rawParams = {
-              ...rec,
-              column1: rec["column1"] ?? rec["columns"][0],
-              column2: rec["column2"] ?? rec["columns"][1],
-            };
+          if (rec["columns"] !== undefined) {
+            const parsedCols = parseCorrelationColumns(rec["columns"]);
+            const hasCol1 =
+              typeof rec["column1"] === "string" &&
+              rec["column1"].trim() !== "";
+            const hasCol2 =
+              typeof rec["column2"] === "string" &&
+              rec["column2"].trim() !== "";
+            if (parsedCols !== null && parsedCols.length === 2) {
+              rawParams = {
+                ...rec,
+                column1: hasCol1 ? rec["column1"] : parsedCols[0],
+                column2: hasCol2 ? rec["column2"] : parsedCols[1],
+              };
+            } else if (!hasCol1 && !hasCol2) {
+              throw new ValidationError(
+                "'columns' must contain exactly 2 column names for correlation",
+                "VALIDATION_ERROR",
+              );
+            }
           }
         }
         let aliasedParams = resolveAliases(rawParams, {
@@ -84,11 +131,7 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
           yColumn: "column2",
           y: "column2",
         });
-        aliasedParams = resolveAliases(aliasedParams, {
-          condition: "conditions",
-          filter: "conditions",
-          where: "whereClause",
-        });
+        aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = CorrelationSchema.parse(aliasedParams);
 
         const tableCheck = await validateTableExists(adapter, input.table);
@@ -126,7 +169,13 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
           AVG(CAST(${col1} AS REAL)) as avgX,
           AVG(CAST(${col2} AS REAL)) as avgY,
           MAX(ABS(CAST(${col1} AS REAL))) as maxAbsX,
-          MAX(ABS(CAST(${col2} AS REAL))) as maxAbsY
+          MAX(ABS(CAST(${col2} AS REAL))) as maxAbsY,
+          MIN(CAST(${col1} AS REAL)) as minX,
+          MAX(CAST(${col1} AS REAL)) as maxX,
+          CAST(MIN(CASE WHEN typeof(${col1}) = 'integer' THEN ${col1} END) AS TEXT) as intMinX,
+          MIN(CAST(${col2} AS REAL)) as minY,
+          MAX(CAST(${col2} AS REAL)) as maxY,
+          CAST(MIN(CASE WHEN typeof(${col2}) = 'integer' THEN ${col2} END) AS TEXT) as intMinY
           FROM ${table}
           ${baseWhere}`;
 
@@ -152,11 +201,68 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
         const scaleX = computePowerOf2Scale(maxAbsX);
         const scaleY = computePowerOf2Scale(maxAbsY);
 
-        const avgX = Number(avgRow["avgX"]);
-        const avgY = Number(avgRow["avgY"]);
+        const rawAvgX = avgRow["avgX"];
+        const rawAvgY = avgRow["avgY"];
+        const avgX =
+          rawAvgX !== null && rawAvgX !== undefined ? Number(rawAvgX) : NaN;
+        const avgY =
+          rawAvgY !== null && rawAvgY !== undefined ? Number(rawAvgY) : NaN;
+
+        const intMinX =
+          typeof avgRow["intMinX"] === "string" &&
+          /^-?\d+$/.test(avgRow["intMinX"])
+            ? avgRow["intMinX"]
+            : null;
+        const intMinY =
+          typeof avgRow["intMinY"] === "string" &&
+          /^-?\d+$/.test(avgRow["intMinY"])
+            ? avgRow["intMinY"]
+            : null;
+        const minX = Number(avgRow["minX"] ?? 0);
+        const maxX = Number(avgRow["maxX"] ?? 0);
+        const minY = Number(avgRow["minY"] ?? 0);
+        const maxY = Number(avgRow["maxY"] ?? 0);
+        const useIntShiftX =
+          intMinX !== null &&
+          maxAbsX >= 4503599627370496 &&
+          maxAbsX <= 9223372036854775808 &&
+          (minX >= 0 || maxX < 0);
+        const useIntShiftY =
+          intMinY !== null &&
+          maxAbsY >= 4503599627370496 &&
+          maxAbsY <= 9223372036854775808 &&
+          (minY >= 0 || maxY < 0);
 
         let varResult;
         if (
+          scaleX === 1 &&
+          scaleY === 1 &&
+          (useIntShiftX || useIntShiftY)
+        ) {
+          const exprX = useIntShiftX
+            ? `(CASE WHEN typeof(${col1}) = 'integer' THEN CAST(${col1} - CAST(${intMinX} AS INTEGER) AS REAL) ELSE CAST(${col1} AS REAL) - CAST(CAST(${intMinX} AS INTEGER) AS REAL) END)`
+            : `CAST(${col1} AS REAL)`;
+          const exprY = useIntShiftY
+            ? `(CASE WHEN typeof(${col2}) = 'integer' THEN CAST(${col2} - CAST(${intMinY} AS INTEGER) AS REAL) ELSE CAST(${col2} AS REAL) - CAST(CAST(${intMinY} AS INTEGER) AS REAL) END)`
+            : `CAST(${col2} AS REAL)`;
+          const shiftedVarSql = `WITH _mcp_shifted AS (
+            SELECT ${exprX} AS sx, ${exprY} AS sy
+            FROM ${table}
+            ${baseWhere}
+          ),
+          _mcp_means AS (
+            SELECT AVG(sx) AS mx, AVG(sy) AS my FROM _mcp_shifted
+          )
+          SELECT
+            SUM((sx - mx) * (sy - my)) as covXY,
+            SUM((sx - mx) * (sx - mx)) as varX,
+            SUM((sy - my) * (sy - my)) as varY
+          FROM _mcp_shifted, _mcp_means`;
+          varResult = await adapter.executeReadQuery(
+            shiftedVarSql,
+            queryParams,
+          );
+        } else if (
           scaleX === 1 &&
           scaleY === 1 &&
           Number.isFinite(avgX) &&

@@ -17,14 +17,36 @@ const coercePercentiles = (val: unknown): unknown => {
   if (typeof val === "number" && Number.isFinite(val)) {
     return [val];
   }
+  if (ArrayBuffer.isView(val) && !(val instanceof DataView)) {
+    if (val instanceof Uint8Array) {
+      const text = new TextDecoder().decode(val).trim();
+      if (text.startsWith("[") && text.endsWith("]")) {
+        try {
+          const parsed: unknown = JSON.parse(text);
+          if (Array.isArray(parsed)) return parsed;
+        } catch {
+          /* fall through to byte array */
+        }
+      }
+    }
+    return Array.from(val as unknown as ArrayLike<unknown>);
+  }
   if (typeof val === "string") {
     const trimmed = val.trim();
-    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+    if (trimmed.startsWith("[") || trimmed.endsWith("]")) {
+      if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) {
+        return val;
+      }
       try {
         const parsed: unknown = JSON.parse(trimmed);
         if (Array.isArray(parsed)) return parsed;
       } catch {
-        /* ignore */
+        const inner = trimmed.slice(1, -1).trim();
+        if (inner === "") return [];
+        return inner
+          .split(",")
+          .map((s) => s.trim())
+          .filter((s) => s !== "");
       }
     }
     if (trimmed.includes(",")) {

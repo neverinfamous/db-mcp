@@ -376,6 +376,168 @@ describe("Stats Tools", () => {
       const p50 = result.percentiles.find((p) => p.percentile === 50);
       expect(p50?.value).toBeDefined();
     });
+
+    it("should coerce TypedArray and bracketed CSV percentiles, support pct/q/quantiles aliases, and disambiguate Code Mode positional args", async () => {
+      const { createSqliteApi } = await import(
+        "../../../src/codemode/api.js"
+      );
+      const sqlite = createSqliteApi(
+        adapter.getToolDefinitions(),
+      ).createSandboxBindings() as {
+        stats: {
+          statsPercentile: (...args: unknown[]) => Promise<{
+            success: boolean;
+            count: number;
+            percentiles: { percentile: number; value: number }[];
+          }>;
+          percentile: (...args: unknown[]) => Promise<{
+            success: boolean;
+            count: number;
+            percentiles: { percentile: number; value: number }[];
+          }>;
+        };
+      };
+
+      const typedRes = await sqlite.stats.statsPercentile({
+        table: "sales",
+        column: "amount",
+        quantiles: new Float64Array([25, 50, 75]),
+      });
+      expect(typedRes.success).toBe(true);
+      expect(typedRes.percentiles).toHaveLength(3);
+
+      const trailingCommaRes = await sqlite.stats.statsPercentile({
+        table: "sales",
+        column: "amount",
+        pcts: "[50, 100,]",
+      });
+      expect(trailingCommaRes.success).toBe(true);
+      expect(trailingCommaRes.percentiles).toEqual([
+        { percentile: 50, value: 150 },
+        { percentile: 100, value: 300 },
+      ]);
+
+      // Variadic numeric percentiles + condition object with key in generic optionKeys
+      await adapter.executeWriteQuery(
+        "CREATE TABLE pct_cond (type TEXT, val REAL)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO pct_cond VALUES ('vip', 10), ('vip', 20), ('regular', 1000)",
+      );
+      const variadicRes = await sqlite.stats.percentile(
+        "pct_cond",
+        "val",
+        50,
+        100,
+        { type: "vip" },
+      );
+      expect(variadicRes.success).toBe(true);
+      expect(variadicRes.count).toBe(2);
+      expect(variadicRes.percentiles).toEqual([
+        { percentile: 50, value: 10 },
+        { percentile: 100, value: 20 },
+      ]);
+
+      // Swapped (table, column, conditions, percentiles)
+      const swappedRes = await sqlite.stats.statsPercentile(
+        "pct_cond",
+        "val",
+        { type: "vip" },
+        [50, 100],
+      );
+      expect(swappedRes.success).toBe(true);
+      expect(swappedRes.count).toBe(2);
+      expect(swappedRes.percentiles).toEqual([
+        { percentile: 50, value: 10 },
+        { percentile: 100, value: 20 },
+      ]);
+
+      // 4-arg positional with { type: "vip" } condition map
+      const condObjRes = await sqlite.stats.statsPercentile(
+        "pct_cond",
+        "val",
+        [50],
+        { type: "vip" },
+      );
+      expect(condObjRes.success).toBe(true);
+      expect(condObjRes.count).toBe(2);
+      expect(condObjRes.percentiles).toEqual([{ percentile: 50, value: 10 }]);
+    });
+  });
+
+  describe("sqlite_stats_correlation", () => {
+    it("should preserve 64-bit integer precision above 2^53, parse CSV/JSON columns strings, and disambiguate Code Mode positional condition maps", async () => {
+      const { createSqliteApi } = await import(
+        "../../../src/codemode/api.js"
+      );
+      const sqlite = createSqliteApi(
+        adapter.getToolDefinitions(),
+      ).createSandboxBindings() as {
+        stats: {
+          statsCorrelation: (...args: unknown[]) => Promise<{
+            success: boolean;
+            n: number;
+            correlation: number | null;
+            code?: string;
+          }>;
+          corr: (...args: unknown[]) => Promise<{
+            success: boolean;
+            n: number;
+            correlation: number | null;
+          }>;
+        };
+      };
+
+      await adapter.executeWriteQuery(
+        "CREATE TABLE corr_big64 (id INTEGER, big INTEGER, type TEXT, mode TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO corr_big64 VALUES
+          (1, 9007199254740993, 'vip', 'fast'),
+          (2, 9007199254740995, 'vip', 'fast'),
+          (3, 9007199254740997, 'vip', 'fast'),
+          (4, -9007199254740997, 'regular', 'slow')`,
+      );
+
+      // Filter with { type: 'vip' } positional condition map + 64-bit integer precision
+      const bigRes = await sqlite.stats.statsCorrelation(
+        "corr_big64",
+        "id",
+        "big",
+        { type: "vip" },
+      );
+      expect(bigRes.success).toBe(true);
+      expect(bigRes.n).toBe(3);
+      expect(bigRes.correlation).toBe(1);
+
+      // CSV string columns + where object alias
+      const csvColsRes = await sqlite.stats.corr({
+        table: "corr_big64",
+        columns: "id, big",
+        where: { mode: "fast" },
+      });
+      expect(csvColsRes.success).toBe(true);
+      expect(csvColsRes.n).toBe(3);
+      expect(csvColsRes.correlation).toBe(1);
+
+      // Positional JSON string columns + positional condition map
+      const jsonColsRes = await sqlite.stats.corr(
+        "corr_big64",
+        '["id", "big"]',
+        { mode: "fast" },
+      );
+      expect(jsonColsRes.success).toBe(true);
+      expect(jsonColsRes.n).toBe(3);
+      expect(jsonColsRes.correlation).toBe(1);
+
+      // Invalid single-element columns array should return VALIDATION_ERROR
+      const badColsRes = await sqlite.stats.statsCorrelation({
+        table: "corr_big64",
+        columns: ["id"],
+      });
+      expect(badColsRes.success).toBe(false);
+      expect(badColsRes.code).toBe("VALIDATION_ERROR");
+    });
   });
 
   describe("sqlite_stats_regression", () => {
