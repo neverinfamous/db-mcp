@@ -13,6 +13,7 @@ import type {
 import { readOnly, write, destructive } from "../../../../utils/annotations.js";
 import { quoteIdentifier, quoteSingleIdentifier, parseTableReference, unquoteIdentifier } from "../../../../utils/index.js";
 import {
+  isEntirelyQuotedIdentifier,
   isSpatialiteSystemTable,
   isSpatialiteSystemTrigger,
   validateTargetIdentifier,
@@ -34,7 +35,6 @@ import {
   DropTriggerOutputSchema,
 } from "../../schemas/schema.js";
 import { rowString } from "../../../../utils/row-accessors.js";
-import { resolveAliases } from "../../types.js";
 
 function parseTriggerDetails(sql: string): { event: string; timing: string } {
   let cleanSql = "";
@@ -126,16 +126,7 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const queryParams: unknown[] = [];
-        const input = ListTriggersSchema.parse(
-          resolveAliases(params, {
-            tableName: "table",
-            name: "table",
-            excludeSystem: "excludeSystemTriggers",
-            database: "schema",
-            db: "schema",
-            alias: "schema",
-          }),
-        );
+        const input = ListTriggersSchema.parse(params);
 
         let schemaPrefix: string | null = null;
         let actualTableName: string | undefined = input.table;
@@ -165,9 +156,11 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
 
+          const entirelyQuoted = isEntirelyQuotedIdentifier(input.table.trim());
           const parsed = parseTableReference(input.table);
           const knownSchemas = await getDatabaseSchemas(adapter);
           const hasKnownTableSchema =
+            !entirelyQuoted &&
             parsed.schema !== undefined &&
             parsed.schema !== "" &&
             knownSchemas.some((s) => s.toLowerCase() === parsed.schema?.toLowerCase());
@@ -178,31 +171,62 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
             parsed.schema !== undefined &&
             parsed.schema.toLowerCase() !== schemaPrefix.toLowerCase()
           ) {
-            return formatHandlerError(
-              new ValidationError(
-                `Schema mismatch: table schema '${parsed.schema}' does not match schema '${schemaPrefix}'`,
-              ),
-            );
-          }
-
-          const tableRefToValidate =
-            schemaPrefix !== null && !hasKnownTableSchema
-              ? `${quoteSingleIdentifier(schemaPrefix)}.${quoteSingleIdentifier(unquoteIdentifier(input.table))}`
-              : input.table;
-
-          try {
-            const resolved = await validateTableExists(adapter, tableRefToValidate);
-            actualTableName = resolved.table;
-            if (
-              schemaPrefix !== null ||
-              (parsed.schema !== undefined &&
-                parsed.schema !== "" &&
-                resolved.table.toLowerCase() === parsed.table.toLowerCase())
-            ) {
-              schemaPrefix = resolved.schema;
+            const literalCandidate = `${quoteSingleIdentifier(schemaPrefix)}.${quoteSingleIdentifier(unquoteIdentifier(input.table))}`;
+            try {
+              const resolvedLiteral = await validateTableExists(adapter, literalCandidate);
+              actualTableName = resolvedLiteral.table;
+              schemaPrefix = resolvedLiteral.schema;
+            } catch {
+              if (schemaPrefix.toLowerCase() === "temp") {
+                try {
+                  const resolvedMain = await validateTableExists(adapter, input.table);
+                  actualTableName = resolvedMain.table;
+                } catch (err: unknown) {
+                  return formatHandlerError(err);
+                }
+              } else {
+                return formatHandlerError(
+                  new ValidationError(
+                    `Schema mismatch: table schema '${parsed.schema}' does not match schema '${schemaPrefix}'`,
+                  ),
+                );
+              }
             }
-          } catch (error: unknown) {
-            return formatHandlerError(error);
+          } else {
+            const tableRefToValidate =
+              schemaPrefix !== null && !hasKnownTableSchema
+                ? `${quoteSingleIdentifier(schemaPrefix)}.${quoteSingleIdentifier(unquoteIdentifier(input.table))}`
+                : input.table;
+
+            try {
+              const resolved = await validateTableExists(adapter, tableRefToValidate);
+              actualTableName = resolved.table;
+              if (
+                schemaPrefix !== null ||
+                (!entirelyQuoted &&
+                  parsed.schema !== undefined &&
+                  parsed.schema !== "" &&
+                  resolved.table.toLowerCase() === parsed.table.toLowerCase())
+              ) {
+                schemaPrefix = resolved.schema;
+              }
+            } catch (error: unknown) {
+              if (
+                error instanceof ResourceNotFoundError &&
+                schemaPrefix !== null &&
+                schemaPrefix.toLowerCase() === "temp" &&
+                !hasKnownTableSchema
+              ) {
+                try {
+                  const resolvedFallback = await validateTableExists(adapter, input.table);
+                  actualTableName = resolvedFallback.table;
+                } catch {
+                  return formatHandlerError(error);
+                }
+              } else {
+                return formatHandlerError(error);
+              }
+            }
           }
         }
 
@@ -249,10 +273,20 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
 
         for (const row of result.rows ?? []) {
           const tblName = rowString(row, "tbl_name");
-          if (input.excludeSystemTriggers && isSpatialiteSystemTable(tblName)) continue;
+          if (
+            input.excludeSystemTriggers &&
+            (isSpatialiteSystemTable(tblName) ||
+              (input.table === undefined && tblName.toLowerCase().startsWith("_mcp_")))
+          ) {
+            continue;
+          }
 
           const triggerName = rowString(row, "name");
-          if (input.excludeSystemTriggers && isSpatialiteSystemTrigger(triggerName)) {
+          if (
+            input.excludeSystemTriggers &&
+            (isSpatialiteSystemTrigger(triggerName) ||
+              triggerName.toLowerCase().startsWith("_mcp_"))
+          ) {
             continue;
           }
 

@@ -158,6 +158,35 @@ describe("Core Tools - Triggers", () => {
       })) as { success: boolean; code: string };
       expect(mismatchRes.success).toBe(false);
       expect(mismatchRes.code).toBe("VALIDATION_ERROR");
+
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TRIGGER temp_on_main_tr AFTER INSERT ON test_table BEGIN SELECT 1; END;",
+      );
+      const tempOnMainRes = (await tools.get("sqlite_list_triggers")?.({
+        tbl: "test_table",
+        schema: "temp",
+      })) as { success: boolean; triggers: Array<{ name: string }> };
+      expect(tempOnMainRes.success).toBe(true);
+      expect(tempOnMainRes.triggers.map((t) => t.name)).toEqual(["temp_on_main_tr"]);
+
+      const tempOnQualMainRes = (await tools.get("sqlite_list_triggers")?.({
+        table: "main.test_table",
+        schema: "temp",
+      })) as { success: boolean; triggers: Array<{ name: string }> };
+      expect(tempOnQualMainRes.success).toBe(true);
+      expect(tempOnQualMainRes.triggers.map((t) => t.name)).toEqual(["temp_on_main_tr"]);
+
+      await adapter.executeWriteQuery('CREATE TABLE "temp.lit_main_tbl" (id INTEGER)');
+      await adapter.executeWriteQuery(
+        'CREATE TRIGGER "temp.lit_main_tr" AFTER INSERT ON "temp.lit_main_tbl" BEGIN SELECT 1; END;',
+      );
+      const litTempInMainRes = (await tools.get("sqlite_list_triggers")?.({
+        table: "temp.lit_main_tbl",
+        schema: "main",
+        includeSystemTriggers: 0,
+      })) as { success: boolean; triggers: Array<{ name: string }> };
+      expect(litTempInMainRes.success).toBe(true);
+      expect(litTempInMainRes.triggers.map((t) => t.name)).toEqual(["temp.lit_main_tr"]);
     });
   });
 

@@ -9,8 +9,12 @@ import { resolveAliases } from "../../types.js";
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
     const trimmed = val.trim().toLowerCase();
-    if (trimmed === "true") return true;
-    if (trimmed === "false") return false;
+    if (trimmed === "true" || trimmed === "1") return true;
+    if (trimmed === "false" || trimmed === "0") return false;
+  }
+  if (typeof val === "number") {
+    if (val === 1) return true;
+    if (val === 0) return false;
   }
   return val;
 };
@@ -183,15 +187,39 @@ export const CreateIndexSchema = z.preprocess(
 );
 
 export const GetIndexesSchema = z.preprocess(
-  (val) =>
-    resolveAliases(val, {
+  (val) => {
+    const resolved = resolveAliases(val, {
       tableName: "table",
       name: "table",
+      tbl: "table",
       excludeSystem: "excludeSystemIndexes",
       database: "schema",
       db: "schema",
       alias: "schema",
-    }),
+    });
+    if (
+      typeof resolved === "object" &&
+      resolved !== null &&
+      !Array.isArray(resolved) &&
+      !(
+        "excludeSystemIndexes" in resolved &&
+        resolved.excludeSystemIndexes !== undefined
+      )
+    ) {
+      const inc: unknown =
+        "includeSystemIndexes" in resolved &&
+        resolved.includeSystemIndexes !== undefined
+          ? resolved.includeSystemIndexes
+          : "includeSystem" in resolved
+            ? resolved.includeSystem
+            : undefined;
+      const coerced = coerceBoolean(inc);
+      if (typeof coerced === "boolean") {
+        Object.assign(resolved, { excludeSystemIndexes: !coerced });
+      }
+    }
+    return resolved;
+  },
   z.object({
     table: z.string().optional().describe("Filter indexes by table name"),
     tableName: z.string().optional().describe("Alias for table"),
@@ -211,6 +239,9 @@ export const DropIndexSchema = z.preprocess(
     resolveAliases(val, {
       name: "indexName",
       index: "indexName",
+      index_name: "indexName",
+      if_exists: "ifExists",
+      ignoreMissing: "ifExists",
       database: "schema",
       db: "schema",
       alias: "schema",

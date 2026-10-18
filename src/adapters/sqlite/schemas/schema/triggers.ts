@@ -5,8 +5,12 @@ import { resolveAliases } from "../../types.js";
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
     const trimmed = val.trim().toLowerCase();
-    if (trimmed === "true") return true;
-    if (trimmed === "false") return false;
+    if (trimmed === "true" || trimmed === "1") return true;
+    if (trimmed === "false" || trimmed === "0") return false;
+  }
+  if (typeof val === "number") {
+    if (val === 1) return true;
+    if (val === 0) return false;
   }
   return val;
 };
@@ -16,15 +20,39 @@ const coerceBoolean = (val: unknown): unknown => {
 // =============================================================================
 
 export const ListTriggersSchema = z.preprocess(
-  (val) =>
-    resolveAliases(val, {
+  (val) => {
+    const resolved = resolveAliases(val, {
       tableName: "table",
       name: "table",
+      tbl: "table",
       excludeSystem: "excludeSystemTriggers",
       database: "schema",
       db: "schema",
       alias: "schema",
-    }),
+    });
+    if (
+      typeof resolved === "object" &&
+      resolved !== null &&
+      !Array.isArray(resolved) &&
+      !(
+        "excludeSystemTriggers" in resolved &&
+        resolved.excludeSystemTriggers !== undefined
+      )
+    ) {
+      const inc: unknown =
+        "includeSystemTriggers" in resolved &&
+        resolved.includeSystemTriggers !== undefined
+          ? resolved.includeSystemTriggers
+          : "includeSystem" in resolved
+            ? resolved.includeSystem
+            : undefined;
+      const coerced = coerceBoolean(inc);
+      if (typeof coerced === "boolean") {
+        Object.assign(resolved, { excludeSystemTriggers: !coerced });
+      }
+    }
+    return resolved;
+  },
   z.object({
     table: z
       .string()
@@ -176,6 +204,8 @@ export const DropTriggerSchema = z.preprocess(
     resolveAliases(val, {
       triggerName: "name",
       trigger: "name",
+      if_exists: "ifExists",
+      ignoreMissing: "ifExists",
       database: "schema",
       db: "schema",
       alias: "schema",

@@ -619,6 +619,20 @@ describe("Core Tools - DDL", () => {
       };
       expect(badSchema.success).toBe(false);
       expect(badSchema.code).toBe("SCHEMA_NOT_FOUND");
+
+      await adapter.executeWriteQuery('CREATE INDEX "temp.lit_in_main" ON idx_edge(id)');
+      const dropTempPrefixInMain = (await tools.get("sqlite_drop_index")?.({
+        index_name: "temp.lit_in_main",
+        schema: "main",
+      })) as { success: boolean };
+      expect(dropTempPrefixInMain.success).toBe(true);
+
+      const reservedDrop = (await tools.get("sqlite_drop_index")?.({
+        indexName: "sqlite_autoindex_idx_edge_1",
+        if_exists: "1",
+      })) as { success: boolean; code: string };
+      expect(reservedDrop.success).toBe(false);
+      expect(reservedDrop.code).toBe("RESERVED_NAME");
     });
   });
 });
