@@ -43,22 +43,44 @@ const ROWID_ALIASES = new Set(["rowid", "_rowid_", "oid"]);
 export function extractBareColumnName(
   columnName: string,
   resolvedTable: string,
+  resolvedSchema?: string | null,
 ): string {
+  const rawUnquoted = unquoteIdentifier(columnName);
+  const tablePrefix = `${resolvedTable.toLowerCase()}.`;
+  if (
+    rawUnquoted.toLowerCase().startsWith(tablePrefix) &&
+    rawUnquoted.length > tablePrefix.length
+  ) {
+    return unquoteIdentifier(rawUnquoted.slice(tablePrefix.length));
+  }
   const colParsed = parseTableReference(columnName);
   if (colParsed.schema !== undefined && colParsed.schema !== "") {
     if (colParsed.schema.toLowerCase() === resolvedTable.toLowerCase()) {
-      return colParsed.table;
+      return unquoteIdentifier(colParsed.table);
     }
-    const rawUnquoted = unquoteIdentifier(columnName);
-    const tablePrefix = `${resolvedTable.toLowerCase()}.`;
     if (
-      rawUnquoted.toLowerCase().startsWith(tablePrefix) &&
-      rawUnquoted.length > tablePrefix.length
+      !resolvedSchema ||
+      colParsed.schema.toLowerCase() === resolvedSchema.toLowerCase()
     ) {
-      return unquoteIdentifier(rawUnquoted.slice(tablePrefix.length));
+      const innerUnquoted = unquoteIdentifier(colParsed.table);
+      if (
+        innerUnquoted.toLowerCase().startsWith(tablePrefix) &&
+        innerUnquoted.length > tablePrefix.length
+      ) {
+        return unquoteIdentifier(innerUnquoted.slice(tablePrefix.length));
+      }
+      const innerParsed = parseTableReference(colParsed.table);
+      if (
+        innerParsed.schema !== undefined &&
+        innerParsed.schema !== "" &&
+        innerParsed.schema.toLowerCase() === resolvedTable.toLowerCase() &&
+        innerParsed.table !== ""
+      ) {
+        return unquoteIdentifier(innerParsed.table);
+      }
     }
   }
-  return unquoteIdentifier(columnName);
+  return rawUnquoted;
 }
 
 export function quoteTableColumn(
@@ -141,7 +163,11 @@ export async function validateColumnExists(
     return await baseValidateColumnExists(adapter, tableName, columnName);
   } catch (err: unknown) {
     const resolved = await validateTableExists(adapter, tableName);
-    const bareCol = extractBareColumnName(columnName, resolved.table);
+    const bareCol = extractBareColumnName(
+      columnName,
+      resolved.table,
+      resolved.schema,
+    );
     if (
       ROWID_ALIASES.has(bareCol.toLowerCase()) &&
       (await hasImplicitRowid(adapter, tableName, resolved, bareCol))
@@ -166,7 +192,11 @@ export async function validateColumnsExist(
     const finalCols = new Array<string>(columnNames.length).fill("");
     for (let i = 0; i < columnNames.length; i++) {
       const col = columnNames[i] ?? "";
-      const bareCol = extractBareColumnName(col, resolved.table);
+      const bareCol = extractBareColumnName(
+        col,
+        resolved.table,
+        resolved.schema,
+      );
       if (
         ROWID_ALIASES.has(bareCol.toLowerCase()) &&
         (await hasImplicitRowid(adapter, tableName, resolved, bareCol))
@@ -339,6 +369,16 @@ export async function validateNumericColumn(
   columnName: string,
 ): Promise<void> {
   const resolved = await validateTableExists(adapter, tableName);
+  let resolvedColName: string | undefined;
+  try {
+    resolvedColName = await validateColumnExists(
+      adapter,
+      tableName,
+      columnName,
+    );
+  } catch {
+    resolvedColName = undefined;
+  }
   const pragmaQuery = resolved.schema
     ? "SELECT name, type FROM pragma_table_xinfo(?, ?)"
     : "SELECT name, type FROM pragma_table_xinfo(?)";
@@ -373,8 +413,12 @@ export async function validateNumericColumn(
   const parsedCol = extractBareColumnName(
     columnName,
     resolved.table,
+    resolved.schema,
   ).toLowerCase();
   const colType =
+    (resolvedColName !== undefined
+      ? columnMap.get(resolvedColName.toLowerCase())
+      : undefined) ??
     (colParsed.schema === "" ? columnMap.get(unquotedCol) : undefined) ??
     columnMap.get(parsedCol) ??
     columnMap.get(unquotedCol) ??

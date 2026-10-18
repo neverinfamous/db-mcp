@@ -4,7 +4,7 @@ import {
   validateTableExists,
   formatStatTable,
   buildStatWhereClause,
-  quoteTableColumn,
+  resolveStatWhereAliases,
 } from "./helpers.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -13,6 +13,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -48,18 +49,18 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
           bucketCount: "buckets",
           binCount: "buckets",
         });
-        aliasedParams = resolveAliases(aliasedParams, {
-          condition: "conditions",
-          filter: "conditions",
-          where: "whereClause",
-        });
+        aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = HistogramSchema.parse(aliasedParams);
         const tableCheck = await validateTableExists(adapter, input.table);
-        await validateColumnExists(adapter, input.table, input.column);
+        const resolvedCol = await validateColumnExists(
+          adapter,
+          input.table,
+          input.column,
+        );
         await validateNumericColumn(adapter, input.table, input.column);
 
         const table = formatStatTable(input.table, tableCheck);
-        const column = quoteTableColumn(input.column, tableCheck.table);
+        const column = quoteSingleIdentifier(resolvedCol);
 
         const { whereSql: whereClauseSql, whereParams } =
           await buildStatWhereClause(

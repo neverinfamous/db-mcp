@@ -7,7 +7,7 @@ import {
   formatCellValue,
   formatStatTable,
   buildStatWhereClause,
-  quoteTableColumn,
+  resolveStatWhereAliases,
 } from "./helpers.js";
 /**
  * Basic Statistics Tools
@@ -22,6 +22,7 @@ import type {
 } from "../../../../types/index.js";
 import { resolveAliases } from "../../types.js";
 import { readOnly } from "../../../../utils/annotations.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -58,19 +59,19 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
           columnName: "column",
           col: "column",
         });
-        aliasedParams = resolveAliases(aliasedParams, {
-          condition: "conditions",
-          filter: "conditions",
-          where: "whereClause",
-        });
+        aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = BasicStatsSchema.parse(aliasedParams);
 
         const tableCheck = await validateTableExists(adapter, input.table);
-        await validateColumnExists(adapter, input.table, input.column);
+        const resolvedCol = await validateColumnExists(
+          adapter,
+          input.table,
+          input.column,
+        );
         await validateNumericColumn(adapter, input.table, input.column);
 
         const table = formatStatTable(input.table, tableCheck);
-        const column = quoteTableColumn(input.column, tableCheck.table);
+        const column = quoteSingleIdentifier(resolvedCol);
 
         let sql = `SELECT
                   COUNT(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as count,
@@ -104,9 +105,14 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const countVal = Number(row?.["count"] ?? 0);
         const minVal = toNumberOrNull(row?.["min"]);
         const maxVal = toNumberOrNull(row?.["max"]);
+        let sumVal = toNumberOrNull(row?.["sum"]);
         let avgVal = toNumberOrNull(row?.["avg"]);
-        if (countVal > 0 && avgVal === null && minVal !== null) {
-          let avgFallbackSql = `SELECT SUM((CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) / ${String(countVal)}.0) as avg FROM ${table}`;
+        if (
+          countVal > 0 &&
+          (avgVal === null || sumVal === null) &&
+          minVal !== null
+        ) {
+          let avgFallbackSql = `SELECT SUM((CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) / ${String(countVal)}.0) as avg, SUM((CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) / 4294967296.0) * 4294967296.0 as sum FROM ${table}`;
           if (whereClauseSql !== "") {
             avgFallbackSql += ` WHERE ${whereClauseSql}`;
           }
@@ -114,7 +120,8 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
             avgFallbackSql,
             queryParams,
           );
-          avgVal = toNumberOrNull(fallbackRes.rows?.[0]?.["avg"]);
+          avgVal ??= toNumberOrNull(fallbackRes.rows?.[0]?.["avg"]);
+          sumVal ??= toNumberOrNull(fallbackRes.rows?.[0]?.["sum"]);
         }
 
         const rangeValRaw = minVal !== null && maxVal !== null ? maxVal - minVal : null;
@@ -125,7 +132,7 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
           column: input.column,
           stats: {
             count: countVal,
-            sum: toNumberOrNull(row?.["sum"]),
+            sum: sumVal,
             avg: avgVal,
             min: minVal,
             max: maxVal,
@@ -159,16 +166,17 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
           columnName: "column",
           col: "column",
         });
-        aliasedParams = resolveAliases(aliasedParams, {
-          condition: "conditions",
-          filter: "conditions",
-          where: "whereClause",
-        });
+        aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = StatsCountSchema.parse(aliasedParams);
 
         const tableCheck = await validateTableExists(adapter, input.table);
+        let resolvedCol: string | undefined;
         if (input.column && input.column !== "*" && input.column !== "1") {
-          await validateColumnExists(adapter, input.table, input.column);
+          resolvedCol = await validateColumnExists(
+            adapter,
+            input.table,
+            input.column,
+          );
         }
 
         const table = formatStatTable(input.table, tableCheck);
@@ -188,13 +196,8 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         let countExpr: string;
-        if (
-          input.column !== undefined &&
-          input.column !== null &&
-          input.column !== "*" &&
-          input.column !== "1"
-        ) {
-          const colIdentifier = quoteTableColumn(input.column, tableCheck.table);
+        if (resolvedCol !== undefined) {
+          const colIdentifier = quoteSingleIdentifier(resolvedCol);
           countExpr = input.distinct
             ? `COUNT(DISTINCT ${colIdentifier})`
             : `COUNT(${colIdentifier})`;
@@ -259,11 +262,7 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
           order: "orderDirection",
           maxGroups: "limit",
         });
-        aliasedParams = resolveAliases(aliasedParams, {
-          condition: "conditions",
-          filter: "conditions",
-          where: "whereClause",
-        });
+        aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = GroupByStatsSchema.parse(aliasedParams);
 
         const tableName = input.table ?? input.tableName;
@@ -301,7 +300,11 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
         if (valueCol !== "*" && valueCol !== "1") {
           colsToValidate.push(valueCol);
         }
-        await validateColumnsExist(adapter, tableName, colsToValidate);
+        const resolvedCols = await validateColumnsExist(
+          adapter,
+          tableName,
+          colsToValidate,
+        );
 
         if (statType !== "count") {
           if (valueCol === "*" || valueCol === "1") {
@@ -318,14 +321,17 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const table = formatStatTable(tableName, tableCheck);
+        const resolvedGroupByCol = resolvedCols[0] ?? groupByCol;
+        const resolvedValueCol =
+          valueCol !== "*" && valueCol !== "1"
+            ? (resolvedCols[1] ?? valueCol)
+            : valueCol;
 
-        const formatCol = (colStr: string): string => {
-          if (colStr === "*" || colStr === "1") return colStr;
-          return quoteTableColumn(colStr, tableCheck.table);
-        };
-
-        const valueColumn = formatCol(valueCol);
-        const groupByColumn = formatCol(groupByCol);
+        const valueColumn =
+          resolvedValueCol === "*" || resolvedValueCol === "1"
+            ? resolvedValueCol
+            : quoteSingleIdentifier(resolvedValueCol);
+        const groupByColumn = quoteSingleIdentifier(resolvedGroupByCol);
 
         const statFunc = statType.toUpperCase();
 

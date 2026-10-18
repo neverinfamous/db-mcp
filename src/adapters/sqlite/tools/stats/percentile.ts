@@ -4,6 +4,7 @@ import {
   validateTableExists,
   formatStatTable,
   buildStatWhereClause,
+  resolveStatWhereAliases,
 } from "./helpers.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -47,11 +48,7 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
           percentile: "percentiles",
           p: "percentiles",
         });
-        aliasedParams = resolveAliases(aliasedParams, {
-          condition: "conditions",
-          filter: "conditions",
-          where: "whereClause",
-        });
+        aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = PercentileSchema.parse(aliasedParams);
 
         const tableCheck = await validateTableExists(adapter, input.table);

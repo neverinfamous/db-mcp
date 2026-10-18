@@ -257,4 +257,86 @@ describe("Statistics Basic & Count Edge Cases", () => {
     expect(count2Where.success).toBe(true);
     expect(count2Where.count).toBe(3);
   });
+
+  it("handles 3-part schema.table.column, literal table-prefixed columns, and direct where polymorphism", async () => {
+    const basic3Part = (await tools.get("sqlite_stats_basic")?.({
+      table: "sales",
+      column: "main.sales.price",
+      where: { category: "Fruit" },
+    })) as { success: boolean; stats: { count: number; sum: number } };
+    expect(basic3Part.success).toBe(true);
+    expect(basic3Part.stats.count).toBe(3);
+    expect(basic3Part.stats.sum).toBe(3.5);
+
+    const basic3PartRowid = (await tools.get("sqlite_stats_basic")?.({
+      table: "sales",
+      column: "main.sales.rowid",
+      conditions: "price >= 1.5",
+    })) as { success: boolean; stats: { count: number } };
+    expect(basic3PartRowid.success).toBe(true);
+    expect(basic3PartRowid.stats.count).toBe(2);
+
+    const basic3PartText = (await tools.get("sqlite_stats_basic")?.({
+      table: "sales",
+      column: "main.sales.product",
+    })) as { success: boolean; code: string };
+    expect(basic3PartText.success).toBe(false);
+    expect(basic3PartText.code).toBe("VALIDATION_ERROR");
+
+    const count3Part = (await tools.get("sqlite_stats_count")?.({
+      table: "sales",
+      column: "main.sales.category",
+      distinct: true,
+      whereClause: [{ column: "main.sales.price", operator: ">", value: 0.5 }],
+    })) as { success: boolean; count: number };
+    expect(count3Part.success).toBe(true);
+    expect(count3Part.count).toBe(2);
+
+    await adapter.executeWriteQuery(
+      'CREATE TABLE pref_stats ("pref_stats.val" REAL)',
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO pref_stats VALUES (10.5), (20.5), (NULL)",
+    );
+
+    const prefBasic = (await tools.get("sqlite_stats_basic")?.({
+      table: "pref_stats",
+      column: "pref_stats.val",
+    })) as { success: boolean; stats: { count: number; sum: number } };
+    expect(prefBasic.success).toBe(true);
+    expect(prefBasic.stats.count).toBe(2);
+    expect(prefBasic.stats.sum).toBe(31);
+
+    const prefCount = (await tools.get("sqlite_stats_count")?.({
+      table: "pref_stats",
+      column: "pref_stats.val",
+      distinct: true,
+    })) as { success: boolean; count: number };
+    expect(prefCount.success).toBe(true);
+    expect(prefCount.count).toBe(2);
+  });
+
+  it("recovers finite sum via power-of-2 scaling when intermediate partial sums overflow", async () => {
+    await adapter.executeWriteQuery("CREATE TABLE cancel_floats (val REAL)");
+    await adapter.executeWriteQuery(
+      "INSERT INTO cancel_floats VALUES (1e308), (1e308), (-1e308)",
+    );
+
+    const res = (await tools.get("sqlite_stats_basic")?.({
+      table: "cancel_floats",
+      column: "val",
+    })) as {
+      success: boolean;
+      stats: {
+        count: number;
+        sum: number | null;
+        avg: number | null;
+      };
+    };
+    expect(res.success).toBe(true);
+    expect(res.stats.count).toBe(3);
+    expect(res.stats.sum).toBe(1e308);
+    expect(res.stats.avg).toBeCloseTo(1e308 / 3, -292);
+  });
 });
+
