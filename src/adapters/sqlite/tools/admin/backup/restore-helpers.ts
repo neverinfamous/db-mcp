@@ -61,7 +61,11 @@ export function validateDdl(
       );
     }
     // Ensure triggers do not attempt to target other databases explicitly
-    if (/\bON\s+["'`[]?(?:MAIN|TEMP)["'`\]]?\s*\./i.test(cleanSqlWithIds)) {
+    if (
+      /\bON\s+(?:(?:MAIN|TEMP)|"(?:MAIN|TEMP)"|'(?:MAIN|TEMP)'|\[(?:MAIN|TEMP)\]|`(?:MAIN|TEMP)`)\s*\./i.test(
+        cleanSqlWithIds,
+      )
+    ) {
       throw new ValidationError(
         `DDL validation failed: trigger '${name}' attempts to target a specific database`,
       );
@@ -86,6 +90,17 @@ export function validateDdl(
       `DDL validation failed: unauthorized command or function call in ${type} '${name}'`,
     );
   }
+}
+
+/**
+ * Qualify unqualified CREATE INDEX / VIEW / TRIGGER DDL with `main.` so
+ * temporary tables in `temp` do not shadow `main` tables during restore.
+ */
+export function qualifyMainDdl(sql: string): string {
+  return sql.replace(
+    /^(\s*(?:(?:--[^\r\n]*|\/\*[\s\S]*?\*\/)\s*)*CREATE\s+(?:UNIQUE\s+)?(?:INDEX|VIEW|TRIGGER)\s+(?:IF\s+NOT\s+EXISTS\s+)?)(?!(?:main|"main"|'main'|\[main\]|`main`)\s*\.)/i,
+    "$1main.",
+  );
 }
 
 /**

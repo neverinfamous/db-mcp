@@ -7670,6 +7670,16 @@ function normalizeParams(
   }
 
   if (
+    (methodName === "restore" || scopedKey === "admin.restore") &&
+    (typeof args[0] === "boolean" ||
+      (typeof args[0] === "string" &&
+        ["true", "false"].includes(args[0].trim().toLowerCase()))) &&
+    typeof args[1] === "string"
+  ) {
+    effectiveParamMapping = ["allowTriggers", "sourcePath"];
+  }
+
+  if (
     isListVirtualTables &&
     args.length >= 2 &&
     typeof args[0] === "string" &&

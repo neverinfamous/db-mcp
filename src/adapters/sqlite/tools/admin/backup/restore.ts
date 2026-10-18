@@ -18,6 +18,7 @@ import { RestoreOutputSchema, RestoreSchema } from "../../../schemas/admin.js";
 import {
   stripSqlCommentsAndLiterals,
   validateDdl,
+  qualifyMainDdl,
   assertNoActiveTransaction,
   setNativeUnsafeMode,
   resolveRestoreSourcePath,
@@ -202,18 +203,22 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
 
+          const shadowSuffixes = [
+            "_data",
+            "_idx",
+            "_content",
+            "_docsize",
+            "_config",
+            "_node",
+            "_rowid",
+            "_parent",
+            "_segments",
+            "_segdir",
+            "_stat",
+          ];
           const isShadowTable = (name: string): boolean => {
             for (const vt of virtualTableNames) {
-              if (
-                name === `${vt}_data` ||
-                name === `${vt}_idx` ||
-                name === `${vt}_content` ||
-                name === `${vt}_docsize` ||
-                name === `${vt}_config` ||
-                name === `${vt}_node` ||
-                name === `${vt}_rowid` ||
-                name === `${vt}_parent`
-              ) {
+              if (shadowSuffixes.some((sfx) => name === `${vt}${sfx}`)) {
                 return true;
               }
             }
@@ -233,6 +238,10 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
             const tableName = rowString(row, "name");
             const createSql = rowString(row, "sql");
             const quotedName = quoteSingleIdentifier(tableName);
+            const cleanVtSql = stripSqlCommentsAndLiterals(createSql, false);
+            const rawModuleName =
+              /\bUSING\s+(\w+)/i.exec(cleanVtSql)?.[1] ?? "unknown";
+            const moduleName = rawModuleName.toLowerCase();
 
             try {
               validateDdl(createSql, "table", tableName);
@@ -244,14 +253,10 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
 
               await adapter.rawQuery(createSql, undefined);
 
-              const moduleMatch = /USING\s+(\w+)/i.exec(createSql);
-              const moduleName = moduleMatch?.[1]?.toLowerCase() ?? "unknown";
-
               // Read-only virtual tables (like csv) do not support or need data insertion
               if (moduleName !== "csv") {
                 const isContentFts5 =
-                  moduleName === "fts5" &&
-                  /\bcontent\s*=\s*(?:'(?:[^']|'')*'|"[^"]*")/i.test(createSql);
+                  moduleName === "fts5" && /\bcontent\s*=/i.test(cleanVtSql);
 
                 if (isContentFts5) {
                   await copyContentlessFts5ShadowTables(
@@ -281,12 +286,10 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
                 }
               }
             } catch (error: unknown) {
-              const moduleMatch = /USING\s+(\w+)/i.exec(createSql);
-              const moduleName = moduleMatch?.[1] ?? "unknown";
               const errMsg =
                 error instanceof Error ? error.message : String(error);
               skippedTables.push(
-                `${tableName} (${moduleName}: ${errMsg.substring(0, 50)})`,
+                `${tableName} (${rawModuleName}: ${errMsg.substring(0, 50)})`,
               );
             }
           }
@@ -368,8 +371,11 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
             if (!createSql) continue;
             try {
               validateDdl(createSql, "index", name);
+              const quotedIdxName = quoteSingleIdentifier(name);
               const idxTerm = hasTrailingLineComment(createSql) ? "\n;" : ";";
-              await adapter.executeScript(`${createSql}${idxTerm}`);
+              await adapter.executeScript(
+                `DROP INDEX IF EXISTS main.${quotedIdxName};\n${qualifyMainDdl(createSql)}${idxTerm}`,
+              );
             } catch (e: unknown) {
               skippedTables.push(
                 `${name} (Index error: ${e instanceof Error ? e.message : String(e).substring(0, 50)})`,
@@ -397,7 +403,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
               validateDdl(createSql, "view", viewName);
               const viewTerm = hasTrailingLineComment(createSql) ? "\n;" : ";";
               await adapter.executeScript(
-                `DROP VIEW IF EXISTS main.${quotedViewName};\n${createSql}${viewTerm}`,
+                `DROP VIEW IF EXISTS main.${quotedViewName};\n${qualifyMainDdl(createSql)}${viewTerm}`,
               );
             } catch (e: unknown) {
               skippedTables.push(
@@ -423,7 +429,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
               const quotedTriggerName = quoteSingleIdentifier(name);
               const trigTerm = hasTrailingLineComment(createSql) ? "\n;" : ";";
               await adapter.executeScript(
-                `DROP TRIGGER IF EXISTS main.${quotedTriggerName};\n${createSql}${trigTerm}`,
+                `DROP TRIGGER IF EXISTS main.${quotedTriggerName};\n${qualifyMainDdl(createSql)}${trigTerm}`,
               );
             } catch (e: unknown) {
               skippedTables.push(

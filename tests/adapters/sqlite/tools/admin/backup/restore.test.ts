@@ -549,5 +549,91 @@ describe("restore - successful flow", () => {
       statSpy.mockRestore();
     }
   });
+
+  it("should handle unquoted FTS5 content=, USING csv in quoted table names, FTS4 shadow tables, dotted main. triggers, and main. DDL qualification", async () => {
+    vi.mocked(fs.existsSync).mockReturnValue(true);
+    const adapter = createMockAdapter(true);
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("integrity_check")) {
+        return Promise.resolve({ rows: [{ integrity_check: "ok" }] });
+      }
+      if (sql.includes("table_xinfo('table USING csv')")) {
+        return Promise.resolve({ rows: [{ name: "body", hidden: 0 }] });
+      }
+      if (sql.includes("backup_source") && sql.includes("type='table'") && sql.includes("NOT LIKE")) {
+        return Promise.resolve({
+          rows: [
+            {
+              name: "fts_unquoted_ext",
+              sql: "CREATE VIRTUAL TABLE fts_unquoted_ext USING fts5(title, content=articles, content_rowid=id)",
+            },
+            {
+              name: "table USING csv",
+              sql: 'CREATE VIRTUAL TABLE "table USING csv" USING fts5(body)',
+            },
+            {
+              name: "fts4_tbl",
+              sql: "CREATE VIRTUAL TABLE fts4_tbl USING fts4(body)",
+            },
+            {
+              name: "fts4_tbl_segments",
+              sql: "CREATE TABLE 'fts4_tbl_segments'(blockid INTEGER PRIMARY KEY, block BLOB)",
+            },
+            {
+              name: "fts4_tbl_segdir",
+              sql: "CREATE TABLE 'fts4_tbl_segdir'(level INTEGER, idx INTEGER, PRIMARY KEY(level, idx))",
+            },
+            {
+              name: "fts4_tbl_stat",
+              sql: "CREATE TABLE 'fts4_tbl_stat'(id INTEGER PRIMARY KEY, value BLOB)",
+            },
+          ],
+        });
+      }
+      if (sql.includes("type='index'")) {
+        return Promise.resolve({
+          rows: [
+            {
+              name: "idx_shadow_safe",
+              sql: "CREATE UNIQUE INDEX idx_shadow_safe ON articles(title)",
+            },
+          ],
+        });
+      }
+      if (sql.includes("type='trigger'")) {
+        return Promise.resolve({
+          rows: [
+            {
+              name: "tr_dotted_main",
+              sql: 'CREATE TRIGGER tr_dotted_main AFTER INSERT ON "main.orders" BEGIN SELECT 1; END',
+            },
+          ],
+        });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+
+    const tool = createRestoreTool(adapter);
+    const result = (await tool.handler(
+      { sourcePath: "/tmp/backup.db", allowTriggers: true },
+      ctx,
+    )) as any;
+    expect(result.success).toBe(true);
+    expect(result.skippedTables).toBeUndefined();
+    expect(adapter.rawQuery).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO main."fts_unquoted_ext_data"'),
+      undefined,
+    );
+    expect(adapter.rawQuery).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO main."table USING csv" (rowid, "body")'),
+    );
+    expect(adapter.executeScript).toHaveBeenCalledWith(
+      expect.stringContaining("CREATE UNIQUE INDEX main.idx_shadow_safe ON articles(title);"),
+    );
+    expect(adapter.executeScript).toHaveBeenCalledWith(
+      expect.stringContaining('CREATE TRIGGER main.tr_dotted_main AFTER INSERT ON "main.orders"'),
+    );
+  });
 });
+
 
