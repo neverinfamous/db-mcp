@@ -45,7 +45,36 @@ import {
 
 import { Buffer } from "node:buffer";
 import { isRecord } from "../../../../utils/type-guards.js";
-import { findInvalidJsonJsValue } from "../json-operations/helpers.js";
+import {
+  findInvalidJsonJsValue,
+  isRowidAlias,
+} from "../json-operations/helpers.js";
+
+function validateJsonReadPath(path: string, toolName: string): void {
+  validateJsonPath(path);
+  const unquotedPath = path.replace(
+    /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'|\["(?:[^"\\]|\\.)*"\]|\['(?:[^'\\]|\\.)*'\]/g,
+    "",
+  );
+  if (unquotedPath.includes("[*]")) {
+    throw new ValidationError(
+      `SQLite ${toolName} does not support wildcard '[*]' paths. Use sqlite_json_each or specify an array index like $[0].`,
+      "INVALID_JSON_PATH",
+    );
+  }
+  if (/\[-\d+\]/.test(unquotedPath)) {
+    throw new ValidationError(
+      `SQLite ${toolName} does not support negative array indices like $[-1]. Use $[#-1] to index from the end of an array.`,
+      "INVALID_JSON_PATH",
+    );
+  }
+  if (unquotedPath.includes("[#]")) {
+    throw new ValidationError(
+      `SQLite ${toolName} does not support '[#]' append paths. Use $[#-1] to reference the last element of an array.`,
+      "INVALID_JSON_PATH",
+    );
+  }
+}
 
 function resolveConditionsPolymorphism(params: unknown): unknown {
   if (!isRecord(params)) return params;
@@ -72,6 +101,15 @@ function resolveConditionsPolymorphism(params: unknown): unknown {
 }
 
 function escapeJsonKeyForPath(key: string): string {
+  if (key.includes("\x00")) {
+    throw new ValidationError(
+      "JSON path cannot contain null bytes",
+      "INVALID_JSON_PATH",
+      {
+        suggestion: "Remove null bytes (\\x00) from the JSON path.",
+      },
+    );
+  }
   return key.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
 
@@ -146,6 +184,17 @@ function appendFilterPathCondition(
   } else if (isRecord(value) && !ArrayBuffer.isView(value)) {
     const jsonStr = serializeJson(value);
     const entries = Object.entries(value).filter(([, v]) => v !== undefined);
+    for (const [k] of entries) {
+      if (k.includes("\x00")) {
+        throw new ValidationError(
+          "JSON path cannot contain null bytes",
+          "INVALID_JSON_PATH",
+          {
+            suggestion: "Remove null bytes (\\x00) from the JSON path.",
+          },
+        );
+      }
+    }
     if (entries.length > 0 && entries.length <= 20 && depth < 5) {
       const removePlaceholders = entries.map(() => "?").join(", ");
       conditions.push(
@@ -229,10 +278,15 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
             name: "table",
             columnName: "column",
             col: "column",
+            field: "column",
             path: "paths",
             selectPaths: "paths",
             selectPath: "paths",
+            jsonPath: "paths",
+            jsonPaths: "paths",
+            keys: "paths",
             condition: "conditions",
+            filter: "conditions",
             where: "whereClause",
           }),
         );
@@ -253,14 +307,43 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
           input.table,
         );
         const safeTable = resolvedTarget.safeTable;
-        const safeColumn = quoteTableColumn(input.column, resolvedTarget.table);
-        await validateColumnExists(adapter, input.table, input.column);
+        quoteTableColumn(input.column, resolvedTarget.table);
+        const resolvedMainCol = await validateColumnExists(
+          adapter,
+          input.table,
+          input.column,
+        );
+        const safeColumn = quoteSingleIdentifier(resolvedMainCol);
 
+        const resolvedColMap = new Map<string, string>();
         if (input.conditions) {
           for (const cond of input.conditions) {
             if (!cond.isExpression) {
               quoteTableColumn(cond.column, resolvedTarget.table);
-              await validateColumnExists(adapter, input.table, cond.column);
+              try {
+                const resolvedCondCol = await validateColumnExists(
+                  adapter,
+                  input.table,
+                  cond.column,
+                );
+                resolvedColMap.set(cond.column, resolvedCondCol);
+              } catch (colErr: unknown) {
+                if (isRowidAlias(cond.column, resolvedTarget.table)) {
+                  try {
+                    const safeRowidCol = quoteTableColumn(
+                      cond.column,
+                      resolvedTarget.table,
+                    );
+                    await adapter.executeReadQuery(
+                      `SELECT ${safeRowidCol} FROM ${safeTable} LIMIT 0`,
+                    );
+                  } catch {
+                    throw colErr;
+                  }
+                } else {
+                  throw colErr;
+                }
+              }
             }
           }
         }
@@ -268,6 +351,7 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
           ? normalizeConvenienceConditions(
               input.conditions,
               resolvedTarget.table,
+              resolvedColMap,
             )
           : undefined;
 
@@ -286,7 +370,7 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
             return alias;
           });
           const extracts = input.paths.map((path, i) => {
-            validateJsonPath(path);
+            validateJsonReadPath(path, "json_select");
             queryParams.push(path, path, path, path);
             const quotedColAlias = quoteSingleIdentifier(columnNames[i] ?? "value");
             const quotedTypeAlias = quoteSingleIdentifier(typeAliases[i] ?? `__type_${i}`);
@@ -388,11 +472,16 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
             name: "table",
             columnName: "column",
             col: "column",
+            field: "column",
             filters: "filterPaths",
             paths: "selectPaths",
             path: "selectPaths",
             selectPath: "selectPaths",
+            jsonPath: "selectPaths",
+            jsonPaths: "selectPaths",
+            keys: "selectPaths",
             condition: "conditions",
+            filter: "conditions",
             where: "whereClause",
           }),
         );
@@ -413,14 +502,43 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
           input.table,
         );
         const safeTable = resolvedTarget.safeTable;
-        const safeColumn = quoteTableColumn(input.column, resolvedTarget.table);
-        await validateColumnExists(adapter, input.table, input.column);
+        quoteTableColumn(input.column, resolvedTarget.table);
+        const resolvedMainCol = await validateColumnExists(
+          adapter,
+          input.table,
+          input.column,
+        );
+        const safeColumn = quoteSingleIdentifier(resolvedMainCol);
 
+        const resolvedColMap = new Map<string, string>();
         if (input.conditions) {
           for (const cond of input.conditions) {
             if (!cond.isExpression) {
               quoteTableColumn(cond.column, resolvedTarget.table);
-              await validateColumnExists(adapter, input.table, cond.column);
+              try {
+                const resolvedCondCol = await validateColumnExists(
+                  adapter,
+                  input.table,
+                  cond.column,
+                );
+                resolvedColMap.set(cond.column, resolvedCondCol);
+              } catch (colErr: unknown) {
+                if (isRowidAlias(cond.column, resolvedTarget.table)) {
+                  try {
+                    const safeRowidCol = quoteTableColumn(
+                      cond.column,
+                      resolvedTarget.table,
+                    );
+                    await adapter.executeReadQuery(
+                      `SELECT ${safeRowidCol} FROM ${safeTable} LIMIT 0`,
+                    );
+                  } catch {
+                    throw colErr;
+                  }
+                } else {
+                  throw colErr;
+                }
+              }
             }
           }
         }
@@ -428,6 +546,7 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
           ? normalizeConvenienceConditions(
               input.conditions,
               resolvedTarget.table,
+              resolvedColMap,
             )
           : undefined;
         
@@ -446,7 +565,7 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
             return alias;
           });
           const extracts = input.selectPaths.map((path, i) => {
-            validateJsonPath(path);
+            validateJsonReadPath(path, "json_query");
             queryParams.push(path, path, path, path);
             const quotedColAlias = quoteSingleIdentifier(columnNames[i] ?? "value");
             const quotedTypeAlias = quoteSingleIdentifier(typeAliases[i] ?? `__type_${i}`);
@@ -472,7 +591,7 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
           }
           for (const [path, value] of filterEntries) {
             if (value === undefined) continue;
-            validateJsonPath(path);
+            validateJsonReadPath(path, "json_query");
             appendFilterPathCondition(
               path,
               value,
@@ -711,8 +830,13 @@ export function createAnalyzeJsonSchemaTool(
           input.table,
         );
         const safeTable = resolvedTarget.safeTable;
-        const safeColumn = quoteTableColumn(input.column, resolvedTarget.table);
-        await validateColumnExists(adapter, input.table, input.column);
+        quoteTableColumn(input.column, resolvedTarget.table);
+        const resolvedMainCol = await validateColumnExists(
+          adapter,
+          input.table,
+          input.column,
+        );
+        const safeColumn = quoteSingleIdentifier(resolvedMainCol);
 
         const isValidExpr = isJsonbSupported()
           ? `json_valid(${safeColumn}, 9) = 1`

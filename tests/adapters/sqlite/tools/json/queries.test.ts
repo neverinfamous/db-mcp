@@ -261,6 +261,82 @@ describe("JSON Query Tools", () => {
       expect(badCondCol.success).toBe(false);
       expect(badCondCol.code).toBe("COLUMN_NOT_FOUND");
     });
+
+    it("should support rowid conditions on rowid tables, reject rowid on WITHOUT ROWID/views, and resolve literal table-prefixed dotted columns", async () => {
+      const rowidRes = (await tools.get("sqlite_json_select")?.({
+        table: "documents",
+        column: "data",
+        paths: "$.user.name, $.active",
+        conditions: { rowid: 1 },
+      })) as {
+        success: boolean;
+        rowCount: number;
+        rows: Record<string, unknown>[];
+      };
+      expect(rowidRes.success).toBe(true);
+      expect(rowidRes.rowCount).toBe(1);
+      expect(rowidRes.rows[0]).toEqual({ name: "Alice", active: true });
+
+      const jsonArrayPathsRes = (await tools.get("sqlite_json_select")?.({
+        table: "documents",
+        column: "data",
+        paths: '["$.user.name","$.active"]',
+        conditions: { _rowid_: 2 },
+      })) as {
+        success: boolean;
+        rowCount: number;
+        rows: Record<string, unknown>[];
+      };
+      expect(jsonArrayPathsRes.success).toBe(true);
+      expect(jsonArrayPathsRes.rowCount).toBe(1);
+      expect(jsonArrayPathsRes.rows[0]).toEqual({ name: "Bob", active: false });
+
+      await adapter.executeWriteQuery(
+        `CREATE TABLE no_rowid_docs (id INT PRIMARY KEY, data TEXT) WITHOUT ROWID`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO no_rowid_docs VALUES (1, '{"ok":true}')`,
+      );
+      const noRowidRes = (await tools.get("sqlite_json_select")?.({
+        table: "no_rowid_docs",
+        column: "data",
+        conditions: { rowid: 1 },
+      })) as { success: boolean; code: string };
+      expect(noRowidRes.success).toBe(false);
+      expect(noRowidRes.code).toBe("COLUMN_NOT_FOUND");
+
+      await adapter.executeWriteQuery(
+        `CREATE TABLE "pref.tbl" (id INT, data TEXT, "pref.tbl.data" TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "pref.tbl" VALUES (1, '{"src":"plain"}', '{"src":"dotted"}')`,
+      );
+      const literalDottedRes = (await tools.get("sqlite_json_select")?.({
+        table: "pref.tbl",
+        column: '"pref.tbl.data"',
+        paths: ["$.src"],
+        conditions: [
+          { column: '"pref.tbl.data"', operator: "LIKE", value: "%dotted%" },
+        ],
+      })) as {
+        success: boolean;
+        rowCount: number;
+        rows: Record<string, unknown>[];
+      };
+      expect(literalDottedRes.success).toBe(true);
+      expect(literalDottedRes.rowCount).toBe(1);
+      expect(literalDottedRes.rows[0]?.src).toBe("dotted");
+
+      for (const badPath of ["$.items[*]", "$.items[-1]", "$.items[#]"]) {
+        const badRes = (await tools.get("sqlite_json_select")?.({
+          table: "documents",
+          column: "data",
+          paths: [badPath],
+        })) as { success: boolean; code: string };
+        expect(badRes.success).toBe(false);
+        expect(badRes.code).toBe("INVALID_JSON_PATH");
+      }
+    });
   });
 
   describe("sqlite_json_query", () => {
@@ -377,6 +453,37 @@ describe("JSON Query Tools", () => {
       })) as { success: boolean; code: string };
       expect(infFilter.success).toBe(false);
       expect(infFilter.code).toBe("VALIDATION_ERROR");
+
+      const nullByteKeyFilter = (await tools.get("sqlite_json_query")?.({
+        table: "documents",
+        column: "data",
+        filterPaths: { "$.meta": { "a\x00b": 1 } },
+      })) as { success: boolean; code: string };
+      expect(nullByteKeyFilter.success).toBe(false);
+      expect(nullByteKeyFilter.code).toBe("INVALID_JSON_PATH");
+
+      const wildcardFilter = (await tools.get("sqlite_json_query")?.({
+        table: "documents",
+        column: "data",
+        filterPaths: { "$.items[*]": "tech" },
+      })) as { success: boolean; code: string };
+      expect(wildcardFilter.success).toBe(false);
+      expect(wildcardFilter.code).toBe("INVALID_JSON_PATH");
+
+      const rowidQueryRes = (await tools.get("sqlite_json_query")?.({
+        table: "documents",
+        column: "data",
+        filterPaths: { "$.category": "tech" },
+        selectPaths: "$.category, $.price",
+        conditions: { rowid: 3 },
+      })) as {
+        success: boolean;
+        rowCount: number;
+        rows: Record<string, unknown>[];
+      };
+      expect(rowidQueryRes.success).toBe(true);
+      expect(rowidQueryRes.rowCount).toBe(1);
+      expect(rowidQueryRes.rows[0]).toEqual({ category: "tech", price: 200 });
     });
   });
 

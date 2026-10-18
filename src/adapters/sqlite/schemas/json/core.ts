@@ -117,6 +117,27 @@ export const JsonUpdateSchema = z.object({
 
 const coercePathsArray = (val: unknown): unknown => {
   if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return parsed;
+        }
+      } catch {
+        // Fall through to single path string
+      }
+    }
+    if (
+      !trimmed.includes('"') &&
+      !trimmed.includes("'") &&
+      trimmed.includes(",")
+    ) {
+      const parts = trimmed.split(",").map((p) => p.trim());
+      if (parts.length > 1 && parts.every((p) => p.startsWith("$"))) {
+        return parts;
+      }
+    }
     return [val];
   }
   return val;

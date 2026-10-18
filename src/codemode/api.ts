@@ -5346,19 +5346,60 @@ function normalizeParams(
   if (
     methodName === "select" ||
     scopedKey === "json.select" ||
-    (groupName === "json" && methodName === "query") ||
+    (groupName === "json" &&
+      (methodName === "query" ||
+        methodName === "find" ||
+        methodName === "filter" ||
+        methodName === "search")) ||
     scopedKey === "json.query"
   ) {
     const isQueryMethod =
-      methodName === "query" || scopedKey === "json.query";
+      methodName === "query" ||
+      methodName === "find" ||
+      methodName === "filter" ||
+      methodName === "search" ||
+      scopedKey === "json.query";
     const pathsKey = isQueryMethod ? "selectPaths" : "paths";
     const dynamicMapping: string[] = ["table", "column"];
     const restKeys = isQueryMethod
-      ? ["filterPaths", "selectPaths", "conditions", "limit", "offset"]
-      : ["paths", "conditions", "limit", "offset"];
+      ? ["filterPaths", "selectPaths", "conditions", "whereClause", "limit", "offset"]
+      : ["paths", "conditions", "whereClause", "limit", "offset"];
+    const isPathsStringArg = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const trimmed = v.trim();
+      if (trimmed.startsWith("$")) return true;
+      if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+        try {
+          const parsed: unknown = JSON.parse(trimmed);
+          return (
+            Array.isArray(parsed) &&
+            parsed.every((item) => typeof item === "string")
+          );
+        } catch {
+          return false;
+        }
+      }
+      return false;
+    };
+    const isFilterPathsStringArg = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const trimmed = v.trim();
+      if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return false;
+      try {
+        return isRecord(JSON.parse(trimmed));
+      } catch {
+        return false;
+      }
+    };
     for (let i = 2; i < args.length; i++) {
       const arg = args[i];
-      if (typeof arg === "number") {
+      if (arg === undefined || arg === null) {
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      } else if (
+        typeof arg === "number" ||
+        (typeof arg === "string" && /^-?\d+$/.test(arg.trim()))
+      ) {
         if (!dynamicMapping.includes("limit")) {
           dynamicMapping.push("limit");
         } else if (!dynamicMapping.includes("offset")) {
@@ -5371,14 +5412,13 @@ function normalizeParams(
       ) {
         dynamicMapping.push(pathsKey);
       } else if (
-        typeof arg === "string" &&
-        arg.trim().startsWith("$") &&
+        isPathsStringArg(arg) &&
         !dynamicMapping.includes(pathsKey)
       ) {
         dynamicMapping.push(pathsKey);
       } else if (
         isQueryMethod &&
-        isRecord(arg) &&
+        (isRecord(arg) || isFilterPathsStringArg(arg)) &&
         !dynamicMapping.includes("filterPaths")
       ) {
         dynamicMapping.push("filterPaths");
@@ -7150,6 +7190,38 @@ function normalizeParams(
                         "expectedVersion",
                         "version",
                       ])
+                    : methodName === "select" ||
+                        scopedKey === "json.select" ||
+                        (groupName === "json" &&
+                          (methodName === "query" ||
+                            methodName === "find" ||
+                            methodName === "filter" ||
+                            methodName === "search")) ||
+                        scopedKey === "json.query"
+                      ? new Set([
+                          "conditions",
+                          "condition",
+                          "filter",
+                          "where",
+                          "whereClause",
+                          "limit",
+                          "offset",
+                          ...(result["paths"] !== undefined ||
+                          result["selectPaths"] !== undefined
+                            ? []
+                            : [
+                                "paths",
+                                "path",
+                                "selectPaths",
+                                "selectPath",
+                                "jsonPath",
+                                "jsonPaths",
+                                "keys",
+                              ]),
+                          ...(result["filterPaths"] !== undefined
+                            ? []
+                            : ["filterPaths", "filters"]),
+                        ])
                     : methodName === "trim" ||
                         scopedKey === "text.trim" ||
                         methodName === "textTrim" ||

@@ -2867,6 +2867,89 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should normalize json.select and json.query positional arguments including JSON strings, whereClause, and condition objects", async () => {
+      const jsonSelectTool: ToolDefinition = {
+        name: "sqlite_json_select",
+        description: "JSON select",
+        group: "json",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const jsonQueryTool: ToolDefinition = {
+        name: "sqlite_json_query",
+        description: "JSON query",
+        group: "json",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const api = createSqliteApi([jsonSelectTool, jsonQueryTool]);
+      const jsonApi = api.json as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      await jsonApi["select"]?.(
+        "docs",
+        "data",
+        '["$.role","$.score"]',
+        [{ column: "id", operator: ">=", value: 1 }],
+        "id = 2",
+        "5",
+        "1",
+      );
+      expect(jsonSelectTool.handler).toHaveBeenCalledWith(
+        {
+          table: "docs",
+          column: "data",
+          paths: '["$.role","$.score"]',
+          conditions: [{ column: "id", operator: ">=", value: 1 }],
+          whereClause: "id = 2",
+          limit: "5",
+          offset: "1",
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi["select"]?.("docs", "data", ["$.role"], {
+        name: "alice",
+        type: "admin",
+      });
+      expect(jsonSelectTool.handler).toHaveBeenCalledWith(
+        {
+          table: "docs",
+          column: "data",
+          paths: ["$.role"],
+          conditions: [
+            { column: "name", operator: "=", value: "alice" },
+            { column: "type", operator: "=", value: "admin" },
+          ],
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi["query"]?.(
+        "docs",
+        "data",
+        '{"$.role":"admin"}',
+        '["$.score"]',
+        undefined,
+        "id = 1",
+        "10",
+        "0",
+      );
+      expect(jsonQueryTool.handler).toHaveBeenCalledWith(
+        {
+          table: "docs",
+          column: "data",
+          filterPaths: '{"$.role":"admin"}',
+          selectPaths: '["$.score"]',
+          conditions: undefined,
+          whereClause: "id = 1",
+          limit: "10",
+          offset: "0",
+        },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {
