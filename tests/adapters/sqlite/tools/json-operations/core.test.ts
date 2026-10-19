@@ -360,6 +360,55 @@ describe("JSON Operations Tools - Core", () => {
       expect(cmStrLimitOffset.rowCount).toBe(2);
       expect(cmStrLimitOffset.values).toEqual(["Bob", "Charlie"]);
     });
+
+    it("should preserve 64-bit integer precision and support field/jsonColumn/targetPath aliases", async () => {
+      await adapter.executeWriteQuery(
+        `INSERT INTO json_docs (id, data) VALUES (99, '{"big": 9007199254740993, "negBig": -9007199254740993, "safe": 9007199254740991}')`,
+      );
+
+      const scalarBig = (await tools.get("sqlite_json_extract")?.({
+        table: ["json_docs"],
+        field: ["data"],
+        targetPath: "$.big",
+        conditions: { id: 99 },
+      })) as {
+        success: boolean;
+        rowCount: number;
+        values: unknown[];
+      };
+      expect(scalarBig.success).toBe(true);
+      expect(scalarBig.values).toEqual(["9007199254740993"]);
+
+      const scalarNegBig = (await tools.get("sqlite_json_extract")?.({
+        table: "json_docs",
+        jsonColumn: "data",
+        objectPath: "$.negBig",
+        conditions: { id: 99 },
+      })) as {
+        success: boolean;
+        rowCount: number;
+        values: unknown[];
+      };
+      expect(scalarNegBig.success).toBe(true);
+      expect(scalarNegBig.values).toEqual(["-9007199254740993"]);
+
+      const rootObj = (await tools.get("sqlite_json_extract")?.({
+        table: "json_docs",
+        column: "data",
+        arrayPath: "$",
+        conditions: { id: 99 },
+      })) as {
+        success: boolean;
+        rowCount: number;
+        values: Record<string, unknown>[];
+      };
+      expect(rootObj.success).toBe(true);
+      expect(rootObj.values[0]).toEqual({
+        big: "9007199254740993",
+        negBig: "-9007199254740993",
+        safe: 9007199254740991,
+      });
+    });
   });
 
   describe("sqlite_json_type", () => {

@@ -24,7 +24,7 @@ import {
   validateJsonPath,
 } from "../../../../utils/index.js";
 import { validateColumnExists } from "../column-validation.js";
-import { isJsonbSupported } from "../../json-utils.js";
+import { isJsonbSupported, parseJsonValue } from "../../json-utils.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -55,6 +55,7 @@ import {
   findInvalidJsonJsValue,
   resolveConditionsPolymorphism,
   unwrapSinglePathParam,
+  unwrapSingleStringFields,
   resolveValidatedColumnAndConditions,
 } from "./helpers.js";
 
@@ -217,22 +218,30 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input;
       try {
-        let aliasedParams = resolveConditionsPolymorphism(
-          resolveAliases(params, {
-            tableName: "table",
-            name: "table",
-            columnName: "column",
-            col: "column",
-            jsonPath: "path",
-            selectPath: "path",
-            selectPaths: "path",
-            paths: "path",
-            expr: "path",
-            expression: "path",
-            condition: "conditions",
-            filter: "conditions",
-            where: "whereClause",
-          }),
+        let aliasedParams = unwrapSingleStringFields(
+          resolveConditionsPolymorphism(
+            resolveAliases(params, {
+              tableName: "table",
+              name: "table",
+              columnName: "column",
+              col: "column",
+              field: "column",
+              jsonColumn: "column",
+              jsonPath: "path",
+              selectPath: "path",
+              selectPaths: "path",
+              paths: "path",
+              expr: "path",
+              expression: "path",
+              targetPath: "path",
+              objectPath: "path",
+              arrayPath: "path",
+              condition: "conditions",
+              filter: "conditions",
+              where: "whereClause",
+            }),
+          ),
+          ["table", "column"],
         );
         aliasedParams = unwrapSinglePathParam(aliasedParams);
         input = JsonExtractSchema.parse(aliasedParams);
@@ -278,8 +287,17 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        let sql = `SELECT CASE WHEN ${jsonValidCheck} = 0 THEN NULL WHEN typeof(json_extract(${safeColumn}, ?)) = 'blob' THEN json(json_extract(${safeColumn}, ?)) ELSE json_extract(${safeColumn}, ?) END as value, CASE WHEN ${safeColumn} IS NULL THEN NULL WHEN ${jsonValidCheck} = 0 THEN 'invalid' ELSE json_type(${safeColumn}, ?) END as type FROM ${safeTable}`;
-        queryParams.push(input.path, input.path, input.path, input.path);
+        let sql = `SELECT CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN NULL WHEN typeof(json_extract(${safeColumn}, ?)) = 'blob' THEN json(json_extract(${safeColumn}, ?)) WHEN json_type(${safeColumn}, ?) = 'integer' AND (json_extract(${safeColumn}, ?) > 9007199254740991 OR json_extract(${safeColumn}, ?) < -9007199254740991) THEN CAST(json_extract(${safeColumn}, ?) AS TEXT) ELSE json_extract(${safeColumn}, ?) END as value, CASE WHEN ${safeColumn} IS NULL THEN NULL WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN 'invalid' ELSE json_type(${safeColumn}, ?) END as type FROM ${safeTable}`;
+        queryParams.push(
+          input.path,
+          input.path,
+          input.path,
+          input.path,
+          input.path,
+          input.path,
+          input.path,
+          input.path,
+        );
         if (normalizedConditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             normalizedConditions,
@@ -316,13 +334,7 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
             if (type === "invalid") return null;
             if (type === "text") return val;
             if (type === "object" || type === "array") {
-              try {
-                return typeof val === "string"
-                  ? (JSON.parse(val) as unknown)
-                  : val;
-              } catch {
-                return val;
-              }
+              return parseJsonValue(val);
             }
             return val;
           }),
