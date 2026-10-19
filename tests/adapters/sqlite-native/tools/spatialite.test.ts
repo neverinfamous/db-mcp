@@ -305,6 +305,29 @@ describe("SpatiaLite Tools", () => {
       expect(result.success).toBe(false);
       expect(result.error).toBeDefined();
     });
+
+    it("should strip leading semicolons and enforce limit on SELECT and PRAGMA queries", async () => {
+      const loadRes = (await tools.get("sqlite_spatialite_load")?.({})) as {
+        success: boolean;
+      };
+      if (!loadRes.success) return;
+
+      const selectRes = (await tools.get("sqlite_spatialite_query")?.({
+        query: " ; ; SELECT 1 AS a UNION ALL SELECT 2 AS a",
+        limit: 1,
+      })) as { success: boolean; rowCount?: number; rows?: unknown[] };
+      expect(selectRes.success).toBe(true);
+      expect(selectRes.rowCount).toBe(1);
+      expect(selectRes.rows).toHaveLength(1);
+
+      const pragmaRes = (await tools.get("sqlite_spatialite_query")?.({
+        query: "PRAGMA table_info(spatial_ref_sys)",
+        limit: 2,
+      })) as { success: boolean; rowCount?: number; rows?: unknown[] };
+      expect(pragmaRes.success).toBe(true);
+      expect(pragmaRes.rowCount).toBe(2);
+      expect(pragmaRes.rows).toHaveLength(2);
+    });
   });
 
   describe("sqlite_spatialite_analyze", () => {
@@ -327,6 +350,29 @@ describe("SpatiaLite Tools", () => {
       })) as { success: boolean; error?: string };
 
       expect(result.success).toBe(false);
+    });
+
+    it("should strip raw dotted table qualifier from geometryColumn even when dotted table does not exist", async () => {
+      const loadRes = (await tools.get("sqlite_spatialite_load")?.({})) as {
+        success: boolean;
+      };
+      if (!loadRes.success) return;
+
+      const resUnquoted = (await tools.get("sqlite_spatialite_analyze")?.({
+        analysisType: "distance_matrix",
+        sourceTable: "nonexistent.dotted",
+        geometryColumn: "nonexistent.dotted.my.geom",
+      })) as { success: boolean; code?: string };
+      expect(resUnquoted.success).toBe(false);
+      expect(resUnquoted.code).not.toBe("VALIDATION_ERROR");
+
+      const resQuoted = (await tools.get("sqlite_spatialite_analyze")?.({
+        analysisType: "distance_matrix",
+        sourceTable: "nonexistent.dotted",
+        geometryColumn: '"nonexistent.dotted"."my.geom"',
+      })) as { success: boolean; code?: string };
+      expect(resQuoted.success).toBe(false);
+      expect(resQuoted.code).not.toBe("VALIDATION_ERROR");
     });
   });
 

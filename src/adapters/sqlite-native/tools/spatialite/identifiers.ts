@@ -229,6 +229,7 @@ export async function resolveSpatialTable(
 export function resolveSpatialColumn(
   rawColumn: string,
   tableNameForQualifier?: string,
+  rawTableQualifier?: string,
 ): { sqlIdent: string; colName: string } {
   let effectiveRaw = rawColumn;
   if (
@@ -243,14 +244,28 @@ export function resolveSpatialColumn(
       parsedRef.schema === undefined && unquotedWhole !== trimmed;
     if (!wasOuterQuoted) {
       let candidate = trimmed;
-      const tblLower = tableNameForQualifier.toLowerCase();
-      const tblPrefixes = [
-        `${tblLower}.`,
-        `"${tblLower}".`,
-        `'${tblLower}'.`,
-        `\`${tblLower}\`.`,
-        `[${tblLower}].`,
-      ];
+      const qualifierCandidates = [tableNameForQualifier.toLowerCase()];
+      if (rawTableQualifier !== undefined && rawTableQualifier.trim() !== "") {
+        const unquotedRawTbl = unquoteIdentifier(
+          rawTableQualifier.trim(),
+        ).toLowerCase();
+        if (
+          unquotedRawTbl !== "" &&
+          !qualifierCandidates.includes(unquotedRawTbl)
+        ) {
+          qualifierCandidates.unshift(unquotedRawTbl);
+        }
+      }
+      const tblPrefixes: string[] = [];
+      for (const tblLower of qualifierCandidates) {
+        tblPrefixes.push(
+          `${tblLower}.`,
+          `"${tblLower}".`,
+          `'${tblLower}'.`,
+          `\`${tblLower}\`.`,
+          `[${tblLower}].`,
+        );
+      }
       const schemaMatch = /^(?:["'`[]?(main|temp)["'`\]]?)\s*\.\s*(.+)$/i.exec(
         candidate,
       );

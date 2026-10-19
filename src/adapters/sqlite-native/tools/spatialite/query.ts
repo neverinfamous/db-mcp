@@ -66,10 +66,10 @@ export function createSpatialQueryTool(
 
         ensureSpatialite(adapter);
 
-        let finalQuery = stripSqlComments(input.query).trim();
-        while (/[\s;]$/.test(finalQuery)) {
-          finalQuery = finalQuery.replace(/[\s;]+$/, "");
-        }
+        let finalQuery = stripSqlComments(input.query).replace(
+          /^[\s;]+|[\s;]+$/g,
+          "",
+        );
 
         if (finalQuery.length === 0) {
           return formatHandlerError(
@@ -94,7 +94,7 @@ export function createSpatialQueryTool(
         }
 
         const cleanUpper = finalQuery.toUpperCase();
-          
+
         const isLimitable =
           cleanUpper.startsWith("SELECT") ||
           cleanUpper.startsWith("WITH") ||
@@ -105,11 +105,15 @@ export function createSpatialQueryTool(
         }
 
         const result = await adapter.executeReadQuery(finalQuery, input.params);
+        const rows =
+          !isLimitable && Array.isArray(result.rows)
+            ? result.rows.slice(0, input.limit)
+            : result.rows;
 
         return {
           success: true,
-          rowCount: result.rows?.length ?? 0,
-          rows: result.rows,
+          rowCount: rows?.length ?? 0,
+          rows,
         };
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : String(error);

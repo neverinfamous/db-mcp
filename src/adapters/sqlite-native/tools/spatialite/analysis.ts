@@ -232,6 +232,7 @@ export function createSpatialAnalysisTool(
           geomColInfo = resolveSpatialColumn(
             input.geometryColumn,
             srcTableInfo.pragmaTable,
+            input.sourceTable,
           );
           if (
             input.targetGeometryColumn !== undefined &&
@@ -240,6 +241,7 @@ export function createSpatialAnalysisTool(
             tgtGeomColInfo = resolveSpatialColumn(
               input.targetGeometryColumn,
               (tgtTableInfo ?? srcTableInfo).pragmaTable,
+              input.targetTable ?? input.sourceTable,
             );
           }
         } catch (e) {
