@@ -201,7 +201,7 @@ async function runChunkedRegexOperation(
     existingColumns,
   );
   const quotedCol = quoteSingleIdentifier(colName);
-  const colExpr = `CASE WHEN typeof(${quotedCol}) = 'blob' AND COALESCE(json_valid(${quotedCol}, 8), 0) = 1 THEN json(${quotedCol}) ELSE ${quotedCol} END`;
+  const colExpr = `CASE WHEN typeof(${quotedCol}) = 'blob' AND COALESCE(json_valid(${quotedCol}, 8), 0) = 1 THEN json(${quotedCol}) WHEN typeof(${quotedCol}) = 'integer' AND (${quotedCol} > 9007199254740991 OR ${quotedCol} < -9007199254740991) THEN CAST(${quotedCol} AS TEXT) ELSE ${quotedCol} END`;
   const selectCols = input.includeRowData
     ? `*, ${colExpr} AS __mcp_regex_col__`
     : `${colExpr} AS ${quotedCol}`;
@@ -269,7 +269,8 @@ async function runChunkedRegexOperation(
               ) ?? colName;
             if (
               (typeof cleanRow["__mcp_regex_col__"] === "string" &&
-                (cleanRow[colKey] instanceof Uint8Array ||
+                (typeof cleanRow[colKey] === "number" ||
+                  cleanRow[colKey] instanceof Uint8Array ||
                   (typeof Buffer !== "undefined" &&
                     Buffer.isBuffer(cleanRow[colKey])))) ||
               (cleanRow[colKey] === undefined &&

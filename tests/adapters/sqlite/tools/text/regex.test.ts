@@ -86,6 +86,46 @@ describe("Text Regex Tools", () => {
       expect(result.success).toBe(true);
       expect(result.rowCount).toBe(0);
     });
+
+    it("should preserve 64-bit integer precision outside safe JS number bounds in regex_extract and regex_match", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE bigint_regex (id INTEGER PRIMARY KEY, snowflake INTEGER)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO bigint_regex (id, snowflake) VALUES (1, 9007199254740999), (2, -9007199254740999)",
+      );
+
+      const extractRes = (await tools.get("sqlite_regex_extract")?.({
+        table: "bigint_regex",
+        column: "snowflake",
+        pattern: "(\\d{4})$",
+        groupIndex: 1,
+        includeRowData: true,
+      })) as {
+        success: boolean;
+        rowCount: number;
+        matches: Record<string, unknown>[];
+      };
+      expect(extractRes.success).toBe(true);
+      expect(extractRes.rowCount).toBe(2);
+      expect(extractRes.matches[0]?.["extracted"]).toBe("0999");
+      expect(extractRes.matches[0]?.["snowflake"]).toBe("9007199254740999");
+      expect(extractRes.matches[1]?.["extracted"]).toBe("0999");
+      expect(extractRes.matches[1]?.["snowflake"]).toBe("-9007199254740999");
+
+      const matchRes = (await tools.get("sqlite_regex_match")?.({
+        table: "bigint_regex",
+        column: "snowflake",
+        pattern: "0999$",
+        includeRowData: false,
+      })) as {
+        success: boolean;
+        rowCount: number;
+        matches: Record<string, unknown>[];
+      };
+      expect(matchRes.success).toBe(true);
+      expect(matchRes.rowCount).toBe(2);
+    });
   });
 
   describe("sqlite_regex_match", () => {
