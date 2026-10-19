@@ -31,6 +31,7 @@ import {
   ValidationError,
 } from "../utils/errors/index.js";
 import { isRecord } from "../utils/type-guards.js";
+import { splitTopLevelCommaPaths } from "../adapters/sqlite/schemas/json/core.js";
 
 /**
  * Convert tool name to camelCase method name.
@@ -6974,6 +6975,17 @@ function normalizeParams(
       } catch {
         // Ignore parse failures and fall back to path1/path2
       }
+    } else if (
+      !isPathsTuple &&
+      typeof args[2] === "string" &&
+      args[2].includes(",")
+    ) {
+      const parts = splitTopLevelCommaPaths(args[2].trim()).filter(
+        (s) => s.length > 0,
+      );
+      if (parts.length === 2 && parts.every((p) => p.startsWith("$"))) {
+        isPathsTuple = true;
+      }
     }
     const dynamicMapping: string[] = isPathsTuple
       ? ["table", "column", "paths"]
@@ -10559,11 +10571,21 @@ function normalizeParams(
     (groupName === undefined && methodName === "diff")
   ) {
     let pathsArr: unknown = result["paths"];
-    if (typeof pathsArr === "string" && pathsArr.trim().startsWith("[")) {
-      try {
-        pathsArr = JSON.parse(pathsArr);
-      } catch {
-        // Leave as-is for Zod validation to report
+    if (typeof pathsArr === "string") {
+      const trimmedPaths = pathsArr.trim();
+      if (trimmedPaths.startsWith("[")) {
+        try {
+          pathsArr = JSON.parse(trimmedPaths);
+        } catch {
+          // Leave as-is for Zod validation to report
+        }
+      } else if (trimmedPaths.includes(",")) {
+        const parts = splitTopLevelCommaPaths(trimmedPaths).filter(
+          (s) => s.length > 0,
+        );
+        if (parts.length === 2) {
+          pathsArr = parts;
+        }
       }
     }
     if (

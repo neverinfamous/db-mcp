@@ -389,5 +389,77 @@ describe("createJsonDiffTool", () => {
     expect(badRowidCond.success).toBe(false);
     expect(badRowidCond.code).toBe("COLUMN_NOT_FOUND");
   });
+
+  it("should preserve >64-bit JSON integers, 64-bit rowid/PK/id values, view rowid columns, and quote-aware CSV paths", async () => {
+    const { createSqliteApi } = await import(
+      "../../../../../src/codemode/api.js"
+    );
+    await adapter.executeWriteQuery(`
+      INSERT INTO test_json (id, data) VALUES
+      (9007199254740993, '{"a": 100000000000000000000, "b": 100000000000000000001, "a,b": 10, "c,d": 20}');
+    `);
+    await adapter.executeWriteQuery(`
+      CREATE VIEW view_with_rowid_col AS SELECT id AS rowid, data FROM test_json WHERE id = 9007199254740993;
+    `);
+
+    const tool = createJsonDiffTool(adapter as unknown as SqliteAdapter);
+
+    // 1. >64-bit integers at top level with onlyDifferences: true and 64-bit rowid preservation
+    const bigIntDiff = (await tool.handler(
+      {
+        table: "test_json",
+        column: "data",
+        path1: "$.a",
+        path2: "$.b",
+        conditions: { id: "9007199254740993" },
+        onlyDifferences: true,
+      },
+      context,
+    )) as Record<string, unknown>;
+    expect(bigIntDiff.success).toBe(true);
+    const bigDiffs = bigIntDiff.diffs as Array<Record<string, unknown>>;
+    expect(bigDiffs).toHaveLength(1);
+    expect(bigDiffs[0]?.rowid).toBe("9007199254740993");
+    expect(bigDiffs[0]?.identical).toBe(false);
+    expect(bigDiffs[0]?.path1Value).toBe("100000000000000000000");
+    expect(bigDiffs[0]?.path2Value).toBe("100000000000000000001");
+
+    // 2. View with explicit 'rowid' column preserves 64-bit rowid fallback
+    const viewDiff = (await tool.handler(
+      {
+        table: "view_with_rowid_col",
+        column: "data",
+        paths: '$."a,b", $."c,d"',
+      },
+      context,
+    )) as Record<string, unknown>;
+    expect(viewDiff.success).toBe(true);
+    const viewDiffs = viewDiff.diffs as Array<Record<string, unknown>>;
+    expect(viewDiffs).toHaveLength(1);
+    expect(viewDiffs[0]?.rowid).toBe("9007199254740993");
+    expect(viewDiffs[0]?.path1Value).toBe(10);
+    expect(viewDiffs[0]?.path2Value).toBe(20);
+    expect(viewDiffs[0]?.identical).toBe(false);
+
+    // 3. Code Mode positional CSV paths (with and without quoted commas)
+    const api = createSqliteApi([tool], context);
+    const jsonApi = api.createSandboxBindings()["json"] as Record<
+      string,
+      (...args: unknown[]) => Promise<Record<string, unknown>>
+    >;
+    const diffFn = jsonApi["diff"];
+    expect(diffFn).toBeDefined();
+    if (!diffFn) return;
+    const cmQuotedCsv = await diffFn(
+      "test_json",
+      "data",
+      '$."a,b", $."c,d"',
+      { id: "9007199254740993" },
+    );
+    expect(cmQuotedCsv.success).toBe(true);
+    const cmDiffs = cmQuotedCsv.diffs as Array<Record<string, unknown>>;
+    expect(cmDiffs[0]?.path1Value).toBe(10);
+    expect(cmDiffs[0]?.path2Value).toBe(20);
+  });
 });
 

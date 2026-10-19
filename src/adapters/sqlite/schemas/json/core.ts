@@ -129,7 +129,7 @@ export const JsonUpdateSchema = z.object({
   ),
 });
 
-function splitTopLevelCommaPaths(input: string): string[] {
+export function splitTopLevelCommaPaths(input: string): string[] {
   const parts: string[] = [];
   let current = "";
   let inQuote: '"' | "'" | null = null;

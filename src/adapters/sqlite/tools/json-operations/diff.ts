@@ -35,7 +35,11 @@ import {
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
 
-import { JsonDiffSchema, JsonDiffOutputSchema } from "../../schemas/json.js";
+import {
+  JsonDiffSchema,
+  JsonDiffOutputSchema,
+  splitTopLevelCommaPaths,
+} from "../../schemas/json.js";
 
 /** Hard cap to prevent OOM on large tables */
 const MAX_LIMIT = 100;
@@ -216,10 +220,9 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
                   // fall through
                 }
               } else if (trimmed.includes(",")) {
-                pathsVal = trimmed
-                  .split(",")
-                  .map((s) => s.trim())
-                  .filter((s) => s.length > 0);
+                pathsVal = splitTopLevelCommaPaths(trimmed).filter(
+                  (s) => s.length > 0,
+                );
               }
             }
             if (Array.isArray(pathsVal) && pathsVal.length === 2) {
@@ -276,32 +279,40 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
         const safeExtract2 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) THEN json_extract(${column}, ?) ELSE NULL END`;
         const safeType1 = `CASE WHEN ${column} IS NULL THEN NULL WHEN NOT (${isValidExpr}) THEN 'invalid' ELSE json_type(${column}, ?) END`;
         const safeType2 = `CASE WHEN ${column} IS NULL THEN NULL WHEN NOT (${isValidExpr}) THEN 'invalid' ELSE json_type(${column}, ?) END`;
-        const safeIntText1 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) AND json_type(${column}, ?) = 'integer' THEN CAST(json_extract(${column}, ?) AS TEXT) ELSE NULL END`;
-        const safeIntText2 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) AND json_type(${column}, ?) = 'integer' THEN CAST(json_extract(${column}, ?) AS TEXT) ELSE NULL END`;
+        const safeIntText1 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) AND json_type(${column}, ?) = 'integer' THEN (${column} -> ?) ELSE NULL END`;
+        const safeIntText2 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) AND json_type(${column}, ?) = 'integer' THEN (${column} -> ?) ELSE NULL END`;
 
         const pragmaQuery = resolvedTarget.schema
-          ? `PRAGMA ${quoteSingleIdentifier(resolvedTarget.schema)}.table_info(${quoteSingleIdentifier(resolvedTarget.table)})`
-          : `PRAGMA table_info(${quoteSingleIdentifier(resolvedTarget.table)})`;
+          ? `PRAGMA ${quoteSingleIdentifier(resolvedTarget.schema)}.table_xinfo(${quoteSingleIdentifier(resolvedTarget.table)})`
+          : `PRAGMA table_xinfo(${quoteSingleIdentifier(resolvedTarget.table)})`;
         const pragmaResult = await adapter.executeReadQuery(pragmaQuery);
-        const columns = (pragmaResult.rows ?? []).map((r) => String(r["name"]));
-        const pkColumns = (pragmaResult.rows ?? [])
+        const visibleRows = (pragmaResult.rows ?? []).filter(
+          (r) => Number(r["hidden"] ?? 0) !== 1,
+        );
+        const columns = visibleRows.map((r) => String(r["name"]));
+        const pkColumns = visibleRows
           .filter((r) => Number(r["pk"]) > 0)
           .sort((a, b) => Number(a["pk"]) - Number(b["pk"]))
           .map((r) => String(r["name"]));
 
+        const safe64IntExpr = (expr: string): string =>
+          `CASE WHEN typeof(${expr}) = 'integer' AND (${expr} > 9007199254740991 OR ${expr} < -9007199254740991) THEN CAST(${expr} AS TEXT) ELSE ${expr} END`;
+
         let idSelect = "";
-        const idColumnName = columns.find((c) => c.toLowerCase() === "id");
+        const idColumnName =
+          columns.find((c) => c.toLowerCase() === "id") ??
+          columns.find((c) => /^(?:rowid|_rowid_|oid)$/i.test(c));
         const hasIdColumn = pkColumns.length === 0 && idColumnName !== undefined;
         if (pkColumns.length > 0) {
           idSelect =
             pkColumns
               .map(
                 (pk, idx) =>
-                  `${quoteSingleIdentifier(pk)} as __mcp_pk_${idx}__`,
+                  `${safe64IntExpr(quoteSingleIdentifier(pk))} as __mcp_pk_${idx}__`,
               )
               .join(", ") + ", ";
         } else if (hasIdColumn && idColumnName !== undefined) {
-          idSelect = `${quoteSingleIdentifier(idColumnName)} as __mcp_id__, `;
+          idSelect = `${safe64IntExpr(quoteSingleIdentifier(idColumnName))} as __mcp_id__, `;
         }
 
         const allColNamesLower = new Set(columns.map((c) => c.toLowerCase()));
@@ -316,7 +327,7 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
               : "";
         const rowidSelectExpr =
           unshadowedRowid !== undefined
-            ? `${unshadowedRowid} as __mcp_rowid__`
+            ? `${safe64IntExpr(unshadowedRowid)} as __mcp_rowid__`
             : "NULL as __mcp_rowid__";
         const defaultOrderExpr =
           unshadowedRowid !== undefined
@@ -358,9 +369,13 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
           // Use SQLite's string-based IS NOT as a bloom filter.
           // We check both value and type to correctly distinguish explicit null from missing paths.
           // We also include rows with malformed JSON so they correctly throw an error rather than being silently filtered.
-          baseSql += ` AND (${safeExtract1} IS NOT ${safeExtract2} OR ${safeType1} IS NOT ${safeType2} OR ${safeType1} = 'invalid' OR ${safeType2} = 'invalid')`;
+          baseSql += ` AND (${safeExtract1} IS NOT ${safeExtract2} OR ${safeIntText1} IS NOT ${safeIntText2} OR ${safeType1} IS NOT ${safeType2} OR ${safeType1} = 'invalid' OR ${safeType2} = 'invalid')`;
           queryParams.push(
             input.path1,
+            input.path2,
+            input.path1,
+            input.path1,
+            input.path2,
             input.path2,
             input.path1,
             input.path2,
@@ -406,7 +421,7 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
                 msg.toLowerCase().includes("oid"))
             ) {
               baseSql = baseSql.replace(
-                /^SELECT\s+(?:rowid|_rowid_|oid)\s+as\s+__mcp_rowid__,/i,
+                `SELECT ${rowidSelectExpr},`,
                 "SELECT NULL as __mcp_rowid__,",
               );
               baseSql = baseSql.replace(
