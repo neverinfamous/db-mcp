@@ -291,6 +291,61 @@ describe("Core Tools - DML Edge Cases", () => {
       expect(validDoUpdate.success).toBe(true);
       expect(validDoUpdate.rowsAffected).toBe(1);
     });
+
+    it("should support statement/values/args/version aliases, pre-validate stacked/unsafe queries before OCC checks, and handle escaped-quote table names", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "ver""tbl" (id INTEGER PRIMARY KEY, val TEXT, _version INTEGER DEFAULT 1)',
+      );
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "set" (id INTEGER PRIMARY KEY, val TEXT, _version INTEGER DEFAULT 1)',
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TABLE plain_target (id INTEGER PRIMARY KEY, val TEXT)",
+      );
+
+      // 1. Stacked statements against a versioned table must fail with DB_DANGEROUS_PATTERN (validation), not CONFLICT_ERROR
+      const stackedRes = (await tools.get("sqlite_write_query")?.({
+        statement:
+          'UPDATE "ver""tbl" SET val = \'a\' WHERE id = 1; DELETE FROM "ver""tbl" WHERE id = 1',
+      })) as { success: boolean; code?: string; category?: string };
+      expect(stackedRes.success).toBe(false);
+      expect(stackedRes.code).toBe("DB_DANGEROUS_PATTERN");
+      expect(stackedRes.category).toBe("validation");
+
+      // 2. Escaped-quote versioned table without expectedVersion must fail with CONFLICT_ERROR
+      const missingVerRes = (await tools.get("sqlite_write_query")?.({
+        statement: 'UPDATE "ver""tbl" SET val = ? WHERE id = ?',
+        args: ["updated", 1],
+      })) as { success: boolean; code?: string };
+      expect(missingVerRes.success).toBe(false);
+      expect(missingVerRes.code).toBe("CONFLICT_ERROR");
+
+      // 3. ON CONFLICT DO UPDATE SET on an unversioned table must not falsely match versioned table named "set"
+      const upsertPlainRes = (await tools.get("sqlite_write_query")?.({
+        statement:
+          "INSERT INTO plain_target (id, val) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET val = excluded.val",
+        values: [1, "first"],
+      })) as { success: boolean; rowsAffected: number };
+      expect(upsertPlainRes.success).toBe(true);
+      expect(upsertPlainRes.rowsAffected).toBe(1);
+
+      // 4. Insert and update using statement/args/version aliases on versioned table
+      const insVer = (await tools.get("sqlite_write_query")?.({
+        statement: 'INSERT INTO "ver""tbl" (id, val, _version) VALUES (?, ?, 1)',
+        args: [1, "init"],
+      })) as { success: boolean; rowsAffected: number };
+      expect(insVer.success).toBe(true);
+
+      const updVer = (await tools.get("sqlite_write_query")?.({
+        statement:
+          'UPDATE "ver""tbl" SET val = ?, _version = _version + 1 WHERE id = ? AND _version = ?',
+        values: ["next", 1, 1],
+        version: 1,
+      })) as { success: boolean; rowsAffected: number };
+      expect(updVer.success).toBe(true);
+      expect(updVer.rowsAffected).toBe(1);
+    });
   });
 });
+
 

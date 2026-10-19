@@ -5,9 +5,10 @@ import { write } from "../../../../utils/annotations.js";
 import { formatHandlerError, ValidationError, ConflictError } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
 import { stripSqlComments } from "../../../sqlite-helpers.js";
-import { extractMainStatementAfterWith } from "../../../query-validation.js";
+import { extractMainStatementAfterWith, validateQuery } from "../../../query-validation.js";
 import { parseLeadingStatement } from "./sql-ast.js";
 import { rowString } from "../../../../utils/row-accessors.js";
+import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 
 /**
  * Execute a write SQL query (INSERT, UPDATE, DELETE)
@@ -30,7 +31,14 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
       };
       try {
         input = WriteQuerySchema.parse(
-          resolveAliases(params, { sql: "query", parameters: "params" }),
+          resolveAliases(params, {
+            sql: "query",
+            statement: "query",
+            parameters: "params",
+            values: "params",
+            args: "params",
+            version: "expectedVersion",
+          }),
         );
       } catch (error: unknown) {
         return {
@@ -120,6 +128,17 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
         };
       }
 
+      // Pre-validate query safety (stacked statements, unsafe functions, blocked PRAGMAs)
+      // before running OCC metadata lookups or WHERE _version checks.
+      try {
+        validateQuery(input.query, false);
+      } catch (error: unknown) {
+        return {
+          ...formatHandlerError(error),
+          rowsAffected: 0,
+        };
+      }
+
       const safeQuery = stripSqlComments(input.query).trim();
 
       // Strip string literals and identifiers in queryForStructure to match only top-level SQL keywords,
@@ -133,7 +152,7 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
         const c = safeQuery[i] ?? " ";
         if (inString) {
           if (c === stringChar) {
-            if ((stringChar === "'" || stringChar === '"') && safeQuery[i + 1] === stringChar) {
+            if ((stringChar === "'" || stringChar === '"' || stringChar === "`") && safeQuery[i + 1] === stringChar) {
               i++; // escaped quote
               queryForStructure += "  ";
               queryWithoutStringLiterals += stringChar === "'" ? "  " : `${c}${c}`;
@@ -171,20 +190,26 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
         // Group 1 matches the table name with or without quotes.
         // We use queryWithoutStringLiterals so single-quoted string literals do not trigger false positives,
         // while quoted identifiers ("...", `...`, [...]) remain intact.
-        const tableRegex =
-          /\b(?:UPDATE(?:\s+OR\s+(?:ROLLBACK|ABORT|REPLACE|FAIL|IGNORE))?|DELETE\s+FROM|REPLACE\s+INTO)\s+(?:(?:[a-zA-Z_][a-zA-Z0-9_]*|["'`[][^"'`\]]+["'`\]])\.)?([a-zA-Z_][a-zA-Z0-9_]*|["'`[][^"'`\]]+["'`\]])/gi;
+        const identPattern = `(?:[a-zA-Z_][a-zA-Z0-9_]*|"(?:[^"]|"")+"|\`(?:[^\`]|\`\`)+\\\`|\\[[^\\]]+\\])`;
+        const tableRegex = new RegExp(
+          `(?<!\\bDO\\s+)\\b(?:UPDATE(?:\\s+OR\\s+(?:ROLLBACK|ABORT|REPLACE|FAIL|IGNORE))?|DELETE\\s+FROM|REPLACE\\s+INTO)\\s+(?:${identPattern}\\s*\\.\\s*)?(${identPattern})`,
+          "gi",
+        );
         let match;
         while ((match = tableRegex.exec(queryWithoutStringLiterals)) !== null) {
           if (match[1]) {
-            // Strip quotes if present
-            tables.push(match[1].replace(/^["'`[]|["'`\]]$/g, ""));
+            tables.push(unquoteIdentifier(match[1]));
           }
         }
 
         if (/\bON\s+CONFLICT\b/i.test(queryForStructure) && /\bDO\s+UPDATE\b/i.test(queryForStructure)) {
-          const insertMatch = /\bINSERT\s+(?:OR\s+(?:ROLLBACK|ABORT|REPLACE|FAIL|IGNORE)\s+)?INTO\s+(?:(?:[a-zA-Z_][a-zA-Z0-9_]*|["'`[][^"'`\]]+["'`\]])\.)?([a-zA-Z_][a-zA-Z0-9_]*|["'`[][^"'`\]]+["'`\]])/i.exec(queryWithoutStringLiterals);
+          const insertRegex = new RegExp(
+            `\\bINSERT\\s+(?:OR\\s+(?:ROLLBACK|ABORT|REPLACE|FAIL|IGNORE)\\s+)?INTO\\s+(?:${identPattern}\\s*\\.\\s*)?(${identPattern})`,
+            "i",
+          );
+          const insertMatch = insertRegex.exec(queryWithoutStringLiterals);
           if (insertMatch?.[1]) {
-            tables.push(insertMatch[1].replace(/^["'`[]|["'`\]]$/g, ""));
+            tables.push(unquoteIdentifier(insertMatch[1]));
           }
         }
 

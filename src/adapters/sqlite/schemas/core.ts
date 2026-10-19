@@ -99,7 +99,14 @@ const coerceBoolean = (val: unknown): unknown => {
 };
 
 export const ReadQuerySchema = z.preprocess(
-  (val) => resolveAliases(val, { sql: "query" }),
+  (val) =>
+    resolveAliases(val, {
+      sql: "query",
+      statement: "query",
+      parameters: "params",
+      values: "params",
+      args: "params",
+    }),
   z.object({
     query: z.string().default("").describe("SELECT query to execute"), sql: z.string().optional().describe("Alias for query"),
   params: z
@@ -135,7 +142,15 @@ export const ReadQuerySchema = z.preprocess(
 }));
 
 export const WriteQuerySchema = z.preprocess(
-  (val) => resolveAliases(val, { sql: "query" }),
+  (val) =>
+    resolveAliases(val, {
+      sql: "query",
+      statement: "query",
+      parameters: "params",
+      values: "params",
+      args: "params",
+      version: "expectedVersion",
+    }),
   z.object({
     query: z.string().default("").describe("INSERT/UPDATE/DELETE query to execute"), sql: z.string().optional().describe("Alias for query"),
   params: z
