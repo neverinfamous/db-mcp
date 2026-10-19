@@ -912,7 +912,7 @@ function normalizeParams(
 
   // Array mapping — map positional args to named params
   const result: Record<string, unknown> = {};
-  const objectParams = new Set(["data", "value", "sets", "otherColumns", "mergeData", "metadata", "json", "filterPaths", "parameters", "params", "additionalData", "conditions", "baseline", "target", "indexes", "geometry1", "geometry2"]);
+  const objectParams = new Set(["data", "value", "sets", "otherColumns", "mergeData", "metadata", "json", "filterPaths", "parameters", "params", "additionalData", "additionalColumns", "conditions", "baseline", "target", "indexes", "geometry1", "geometry2"]);
 
   let effectiveParamMapping = paramMapping;
   if (isListTables) {
@@ -5996,6 +5996,84 @@ function normalizeParams(
       /^0[xXbBoO][0-9a-fA-F]+$/.test(s) ||
       /^[+-]?Infinity$/i.test(s) ||
       /^NaN$/i.test(s);
+    const isAddColsObject = (v: unknown, hasGeomType: boolean): boolean => {
+      if (!isRecord(v)) return false;
+      const toolOptKeys = new Set([
+        "tableName",
+        "table_name",
+        "table",
+        "geometryColumn",
+        "geometry_column",
+        "geomColumn",
+        "geom_column",
+        "geom",
+        "geometry",
+        "geometryType",
+        "geometry_type",
+        "geomType",
+        "geom_type",
+        "srid",
+        "epsg",
+        "crs",
+        "srs",
+        "dimension",
+        "dim",
+        "dimensions",
+        "coordDimension",
+        "coord_dimension",
+        "additionalColumns",
+        "additional_columns",
+        "columns",
+        "extraColumns",
+        "extra_columns",
+        "fields",
+      ]);
+      const keys = Object.keys(v);
+      if (keys.length === 0 || keys.some((k) => toolOptKeys.has(k))) {
+        return false;
+      }
+      const hasColNameKey =
+        typeof v["name"] === "string" ||
+        typeof v["column"] === "string" ||
+        typeof v["col"] === "string" ||
+        typeof v["field"] === "string" ||
+        typeof v["columnName"] === "string" ||
+        typeof v["colName"] === "string";
+      const rawTypeVal =
+        v["type"] ?? v["colType"] ?? v["columnType"] ?? v["dataType"];
+      if (hasColNameKey && (typeof rawTypeVal === "string" || rawTypeVal === null)) {
+        if (typeof rawTypeVal === "string") {
+          const upperType = rawTypeVal.trim().toUpperCase();
+          if (validGeomTypes.has(upperType) && !hasGeomType) {
+            return false;
+          }
+        }
+        return true;
+      }
+      const allToolKeys = new Set([
+        ...toolOptKeys,
+        "name",
+        "column",
+        "col",
+        "field",
+        "columnName",
+        "colName",
+        "type",
+        "colType",
+        "columnType",
+        "dataType",
+      ]);
+      return (
+        keys.every((k) => !allToolKeys.has(k)) &&
+        Object.values(v).every(
+          (val) =>
+            typeof val === "string" &&
+            /^(?:text|integer|int|real|blob|numeric|float|double(?:\s+precision)?|varchar|char|character(?:\s+varying)?|boolean|bool|date|datetime|timestamp|bigint|smallint|tinyint|decimal|number|clob|json|uuid)\b/i.test(
+              val.trim(),
+            ),
+        )
+      );
+    };
     const dynamicMapping: string[] = ["tableName"];
     const restKeys = [
       "geometryColumn",
@@ -6006,7 +6084,11 @@ function normalizeParams(
     ];
     for (let i = 1; i < args.length; i++) {
       const arg = args[i];
-      if (Array.isArray(arg) && !dynamicMapping.includes("additionalColumns")) {
+      if (
+        (Array.isArray(arg) ||
+          isAddColsObject(arg, dynamicMapping.includes("geometryType"))) &&
+        !dynamicMapping.includes("additionalColumns")
+      ) {
         dynamicMapping.push("additionalColumns");
       } else if (
         (typeof arg === "number" ||
@@ -6045,6 +6127,13 @@ function normalizeParams(
           !dynamicMapping.includes("dimension")
         ) {
           dynamicMapping.push("geometryType");
+        } else if (
+          !dynamicMapping.includes("geometryColumn") &&
+          !dynamicMapping.includes("srid") &&
+          !dynamicMapping.includes("dimension") &&
+          !/^[0-9]+d$/i.test(upper)
+        ) {
+          dynamicMapping.push("geometryColumn");
         } else if (!dynamicMapping.includes("dimension")) {
           dynamicMapping.push("dimension");
         } else {
@@ -8071,6 +8160,96 @@ function normalizeParams(
           );
         if (!isSingleIndexObj) {
           break; // It contains tool options rather than a single index definition
+        }
+      }
+      if (key === "additionalColumns") {
+        const toolOptKeys = new Set([
+          "tableName",
+          "table_name",
+          "table",
+          "geometryColumn",
+          "geometry_column",
+          "geomColumn",
+          "geom_column",
+          "geom",
+          "geometry",
+          "geometryType",
+          "geometry_type",
+          "geomType",
+          "geom_type",
+          "srid",
+          "epsg",
+          "crs",
+          "srs",
+          "dimension",
+          "dim",
+          "dimensions",
+          "dims",
+          "coordDimension",
+          "coord_dimension",
+          "idType",
+          "id_type",
+          "idColumn",
+          "id_column",
+          "vectorColumn",
+          "vector_column",
+          "additionalColumns",
+          "additional_columns",
+          "columns",
+          "extraColumns",
+          "extra_columns",
+          "fields",
+        ]);
+        const argKeys = Object.keys(arg);
+        const hasToolOptKey =
+          argKeys.length === 0 || argKeys.some((k) => toolOptKeys.has(k));
+        const hasColNameKey =
+          typeof Reflect.get(arg, "name") === "string" ||
+          typeof Reflect.get(arg, "column") === "string" ||
+          typeof Reflect.get(arg, "col") === "string" ||
+          typeof Reflect.get(arg, "field") === "string" ||
+          typeof Reflect.get(arg, "columnName") === "string" ||
+          typeof Reflect.get(arg, "colName") === "string";
+        const rawTypeVal: unknown =
+          Reflect.get(arg, "type") ??
+          Reflect.get(arg, "colType") ??
+          Reflect.get(arg, "columnType") ??
+          Reflect.get(arg, "dataType");
+        const isGeomTypeVal =
+          typeof rawTypeVal === "string" &&
+          /^(point|linestring|polygon|multipoint|multilinestring|multipolygon|geometry|geometrycollection)$/i.test(
+            rawTypeVal.trim(),
+          );
+        const isSingleColObj =
+          !hasToolOptKey &&
+          hasColNameKey &&
+          (typeof rawTypeVal === "string" || rawTypeVal === null) &&
+          (!isGeomTypeVal || result["geometryType"] !== undefined);
+        const allToolKeys = new Set([
+          ...toolOptKeys,
+          "name",
+          "column",
+          "col",
+          "field",
+          "columnName",
+          "colName",
+          "type",
+          "colType",
+          "columnType",
+          "dataType",
+        ]);
+        const isColMapObj =
+          !hasToolOptKey &&
+          argKeys.every((k) => !allToolKeys.has(k)) &&
+          Object.values(arg).every(
+            (val) =>
+              typeof val === "string" &&
+              /^(?:text|integer|int|real|blob|numeric|float|double(?:\s+precision)?|varchar|char|character(?:\s+varying)?|boolean|bool|date|datetime|timestamp|bigint|smallint|tinyint|decimal|number|clob|json|uuid)\b/i.test(
+                val.trim(),
+              ),
+          );
+        if (!isSingleColObj && !isColMapObj) {
+          break; // It contains tool options rather than a column definition or column map
         }
       }
       if (key === "metadata" && "metadata" in arg) {

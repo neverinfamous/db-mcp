@@ -28,6 +28,7 @@ const coerceNumber = (val: unknown): unknown => {
  * Returns undefined for empty strings so the schema default kicks in.
  */
 const coerceBoolean = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "string") {
     const trimmed = val.trim().toLowerCase();
     if (trimmed === "") return undefined;
@@ -120,19 +121,46 @@ export const LoadSpatialiteSchema = z.object({
   ),
 });
 
+const COLUMN_ITEM_NAME_KEYS = ["name", "column", "col", "field", "columnName"] as const;
+const COLUMN_ITEM_TYPE_KEYS = ["type", "dataType", "colType", "columnType"] as const;
+const COLUMN_ITEM_ALL_KEYS = new Set<string>([
+  ...COLUMN_ITEM_NAME_KEYS,
+  ...COLUMN_ITEM_TYPE_KEYS,
+]);
+
 const AdditionalColumnItemSchema = z.preprocess(
   (raw: unknown) => {
+    if (typeof raw === "string") {
+      const trimmed = raw.trim();
+      const spaceIdx = trimmed.search(/\s/);
+      if (spaceIdx > 0) {
+        return {
+          name: trimmed.slice(0, spaceIdx).trim(),
+          type: trimmed.slice(spaceIdx + 1).trim(),
+        };
+      }
+      return { name: trimmed, type: "TEXT" };
+    }
     if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
       const record: Record<string, unknown> = { ...raw };
-      if (!("name" in record)) {
-        if ("column" in record) {
-          record["name"] = record["column"];
-        } else if ("col" in record) {
-          record["name"] = record["col"];
+      if (!("name" in record) || record["name"] === undefined) {
+        for (const k of COLUMN_ITEM_NAME_KEYS) {
+          if (k in record && record[k] !== undefined) {
+            record["name"] = record[k];
+            break;
+          }
         }
       }
-      if (!("type" in record) && "dataType" in record) {
-        record["type"] = record["dataType"];
+      if (!("type" in record) || record["type"] === undefined) {
+        for (const k of COLUMN_ITEM_TYPE_KEYS) {
+          if (k in record && record[k] !== undefined) {
+            record["type"] = record[k];
+            break;
+          }
+        }
+      }
+      if (record["type"] === null) {
+        delete record["type"];
       }
       return record;
     }
@@ -140,22 +168,57 @@ const AdditionalColumnItemSchema = z.preprocess(
   },
   z.object({
     name: z.string().describe("Column name"),
-    type: z.string().optional().default("TEXT").describe("Column data type"),
+    type: z.preprocess(
+      (val: unknown) => (val === null ? undefined : val),
+      z.string().optional().default("TEXT").describe("Column data type"),
+    ),
   }),
 );
 
+const coerceAdditionalColumns = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  if (typeof val === "object" && !Array.isArray(val)) {
+    const record = val as Record<string, unknown>;
+    const keys = Object.keys(record);
+    if (keys.length === 0) return [];
+    const hasNameKey = COLUMN_ITEM_NAME_KEYS.some(
+      (k) => k in record && typeof record[k] === "string",
+    );
+    if (hasNameKey && keys.every((k) => COLUMN_ITEM_ALL_KEYS.has(k))) {
+      return [record];
+    }
+    if (
+      keys.every(
+        (k) => typeof record[k] === "string" || record[k] === null || record[k] === undefined,
+      )
+    ) {
+      return keys.map((name) => ({
+        name,
+        type: record[name] ?? "TEXT",
+      }));
+    }
+  }
+  return val;
+};
+
 export const CreateSpatialTableSchema = z.object({
   tableName: z.string().describe("Name of the spatial table to create"),
-  geometryColumn: z
-    .string()
-    .optional()
-    .default("geom")
-    .describe("Name of the geometry column"),
-  geometryType: z
-    .string()
-    .optional()
-    .default("POINT")
-    .describe("Type of geometry to store (e.g., POINT, LINESTRING, POLYGON, MULTIPOINT, MULTILINESTRING, MULTIPOLYGON, GEOMETRY)"),
+  geometryColumn: z.preprocess(
+    (val: unknown) => (val === null ? undefined : val),
+    z
+      .string()
+      .optional()
+      .default("geom")
+      .describe("Name of the geometry column"),
+  ),
+  geometryType: z.preprocess(
+    (val: unknown) => (val === null ? undefined : val),
+    z
+      .string()
+      .optional()
+      .default("POINT")
+      .describe("Type of geometry to store (e.g., POINT, LINESTRING, POLYGON, MULTIPOINT, MULTILINESTRING, MULTIPOLYGON, GEOMETRY)"),
+  ),
   srid: z.preprocess(
     coerceNumber,
     z
@@ -167,16 +230,22 @@ export const CreateSpatialTableSchema = z.object({
       .default(4326)
       .describe("Spatial Reference System ID (4326 for WGS84)"),
   ),
-  dimension: z
-    .string()
-    .optional()
-    .default("XY")
-    .describe("Coordinate dimension (XY, XYZ, XYM, XYZM, 2D, 3D)"),
-  additionalColumns: z
-    .array(AdditionalColumnItemSchema)
-    .optional()
-    .default([])
-    .describe("Additional non-spatial columns"),
+  dimension: z.preprocess(
+    (val: unknown) => (val === null ? undefined : val),
+    z
+      .string()
+      .optional()
+      .default("XY")
+      .describe("Coordinate dimension (XY, XYZ, XYM, XYZM, 2D, 3D)"),
+  ),
+  additionalColumns: z.preprocess(
+    coerceAdditionalColumns,
+    z
+      .array(AdditionalColumnItemSchema)
+      .optional()
+      .default([])
+      .describe("Additional non-spatial columns"),
+  ),
 });
 
 export const SpatialQuerySchema = z.object({

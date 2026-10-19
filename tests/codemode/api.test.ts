@@ -3406,6 +3406,60 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should disambiguate swapped geometryType/geometryColumn and single-column objects for spatialiteCreateTable", async () => {
+      const createTableTool: ToolDefinition = {
+        name: "sqlite_spatialite_create_table",
+        description: "Create spatial table",
+        group: "geo",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const api = createSqliteApi([createTableTool]);
+      const geoApi = api.geo as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      // Swapped (tableName, geometryType, geometryColumn, srid, dimension)
+      await geoApi["spatialiteCreateTable"]?.(
+        "places",
+        "POLYGON",
+        "boundary",
+        4326,
+        "XYZ",
+      );
+      expect(createTableTool.handler).toHaveBeenCalledWith(
+        {
+          tableName: "places",
+          geometryType: "POLYGON",
+          geometryColumn: "boundary",
+          srid: 4326,
+          dimension: "XYZ",
+        },
+        expect.any(Object),
+      );
+
+      // Positional single column definition object at 6th position
+      await geoApi["spatialiteCreateTable"]?.(
+        "places",
+        "geom",
+        "POINT",
+        4326,
+        "XY",
+        { column: "label", type: "TEXT" },
+      );
+      expect(createTableTool.handler).toHaveBeenCalledWith(
+        {
+          tableName: "places",
+          geometryColumn: "geom",
+          geometryType: "POINT",
+          srid: 4326,
+          dimension: "XY",
+          additionalColumns: { column: "label", type: "TEXT" },
+        },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {

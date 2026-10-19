@@ -64,6 +64,11 @@ describe("SpatiaLite Tools", () => {
         forceReload: "",
       })) as { success: boolean };
       expect(typeof r3.success).toBe("boolean");
+
+      const r4 = (await tools.get("sqlite_spatialite_load")?.({
+        forceReload: null,
+      })) as { success: boolean };
+      expect(typeof r4.success).toBe("boolean");
     });
   });
 
@@ -240,6 +245,54 @@ describe("SpatiaLite Tools", () => {
       expect(badSrid.success).toBe(false);
       expect(badSrid.code).toBe("VALIDATION_ERROR");
       expect(badSrid.category).toBe("validation");
+
+      // 9. Null optional fields, 3-part main.table.column, outer-quoted types/dims, and additionalColumns shorthands/conflicts
+      const nullDefaults = (await tools.get("sqlite_spatialite_create_table")?.({
+        tableName: "main . sp_null_defaults",
+        geometryColumn: null,
+        geometryType: '"POLYGON"',
+        srid: null,
+        dimension: "'XYZ'",
+        additionalColumns: [
+          "label TEXT",
+          "score DECIMAL(10, 2)",
+          { field: "note", colType: null },
+          { columnName: "val", columnType: "DOUBLE PRECISION" },
+        ],
+      })) as {
+        success: boolean;
+        tableName?: string;
+        geometryColumn?: string;
+        geometryType?: string;
+        dimension?: string;
+      };
+      expect(nullDefaults.success).toBe(true);
+      expect(nullDefaults.tableName).toBe("sp_null_defaults");
+      expect(nullDefaults.geometryColumn).toBe("geom");
+      expect(nullDefaults.geometryType).toBe("POLYGON");
+      expect(nullDefaults.dimension).toBe("XYZ");
+
+      // 3-part main.table.column idempotency + matching additionalColumns
+      const threePartIdemp = (await tools.get("sqlite_spatialite_create_table")?.({
+        tableName: "sp_null_defaults",
+        geometryColumn: "main.sp_null_defaults.geom",
+        geometryType: "POLYGON",
+        dimension: "XYZ",
+        additionalColumns: { label: "TEXT" },
+      })) as { success: boolean; alreadyExists?: boolean };
+      expect(threePartIdemp.success).toBe(true);
+      expect(threePartIdemp.alreadyExists).toBe(true);
+
+      // Existing table conflict when requesting missing additionalColumns
+      const missingAddColConflict = (await tools.get("sqlite_spatialite_create_table")?.({
+        tableName: "sp_null_defaults",
+        geometryColumn: "geom",
+        geometryType: "POLYGON",
+        dimension: "XYZ",
+        additionalColumns: [{ name: "nonexistent_extra_col", type: "TEXT" }],
+      })) as { success: boolean; code?: string };
+      expect(missingAddColConflict.success).toBe(false);
+      expect(missingAddColConflict.code).toBe("TABLE_ALREADY_EXISTS");
     });
   });
 

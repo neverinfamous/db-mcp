@@ -43,8 +43,12 @@ function normalizeSpatialTableName(raw: string): string {
   const trimmed = raw.trim();
   const parsedRef = parseTableReference(trimmed);
   if (parsedRef.schema !== undefined) {
-    if (parsedRef.schema.toLowerCase() === "main") {
-      return parsedRef.table;
+    if (parsedRef.schema.trim().toLowerCase() === "main") {
+      const tbl = parsedRef.table.trim();
+      const unquotedTbl = unquoteIdentifier(tbl);
+      return unquotedTbl !== tbl && unquotedTbl.trim() !== ""
+        ? unquotedTbl
+        : tbl;
     }
     return trimmed;
   }
@@ -58,8 +62,24 @@ function normalizeSpatialTableName(raw: string): string {
 function normalizeSpatialColumnName(raw: string, tableName: string): string {
   const trimmed = raw.trim();
   const parsedRef = parseTableReference(trimmed);
-  if (parsedRef.schema?.toLowerCase() === tableName.toLowerCase()) {
-    return parsedRef.table;
+  if (parsedRef.schema !== undefined) {
+    if (parsedRef.schema.trim().toLowerCase() === "main") {
+      const innerRef = parseTableReference(parsedRef.table.trim());
+      if (innerRef.schema?.trim().toLowerCase() === tableName.toLowerCase()) {
+        const col = innerRef.table.trim();
+        const unquotedCol = unquoteIdentifier(col);
+        return unquotedCol !== col && unquotedCol.trim() !== ""
+          ? unquotedCol
+          : col;
+      }
+    }
+    if (parsedRef.schema.trim().toLowerCase() === tableName.toLowerCase()) {
+      const col = parsedRef.table.trim();
+      const unquotedCol = unquoteIdentifier(col);
+      return unquotedCol !== col && unquotedCol.trim() !== ""
+        ? unquotedCol
+        : col;
+    }
   }
   const unquoted = unquoteIdentifier(trimmed);
   if (unquoted !== trimmed && unquoted.trim() !== "") {
@@ -90,11 +110,19 @@ export function createSpatialTableTool(
           name: "tableName",
           geomColumn: "geometryColumn",
           column: "geometryColumn",
+          col: "geometryColumn",
+          geom: "geometryColumn",
+          geometry: "geometryColumn",
           type: "geometryType",
           geomType: "geometryType",
+          epsg: "srid",
+          crs: "srid",
+          srs: "srid",
           dims: "dimension",
           dimensions: "dimension",
           columns: "additionalColumns",
+          extraColumns: "additionalColumns",
+          fields: "additionalColumns",
         });
         const input = CreateSpatialTableSchema.parse(aliased);
 
@@ -119,7 +147,9 @@ export function createSpatialTableTool(
           };
         }
 
-        const geometryType = input.geometryType.trim().toUpperCase();
+        const geometryType = unquoteIdentifier(input.geometryType.trim())
+          .trim()
+          .toUpperCase();
         if (!(VALID_GEOMETRY_TYPES as readonly string[]).includes(geometryType)) {
           return {
             success: false,
@@ -155,7 +185,9 @@ export function createSpatialTableTool(
 
         // Validate dimension
         const validDimensions = ["XY", "XYZ", "XYM", "XYZM", "2D", "3D"];
-        let dimension = input.dimension.trim().toUpperCase();
+        let dimension = unquoteIdentifier(input.dimension.trim())
+          .trim()
+          .toUpperCase();
         if (!validDimensions.includes(dimension)) {
           return {
             success: false,
@@ -200,7 +232,11 @@ export function createSpatialTableTool(
             };
           }
           
-          const colTypeRaw = col.type.trim().toUpperCase();
+          const colTypeRaw = unquoteIdentifier(col.type.trim())
+            .trim()
+            .toUpperCase()
+            .replace(/^DOUBLE\s+PRECISION\b/, "DOUBLE")
+            .replace(/^CHARACTER\s+VARYING\b/, "VARCHAR");
           const typeMatch = /^([A-Z]+)\s*(?:\(\s*\d+(?:\s*,\s*\d+)?\s*\))?$/.exec(colTypeRaw);
           const baseType = typeMatch?.[1] ?? "";
           
@@ -315,6 +351,30 @@ export function createSpatialTableTool(
                     `Table '${tableName}' already exists with dimension ${existingDim} for column '${geometryColumn}', which differs from requested dimension ${dimension}.`,
                   ),
                 );
+              }
+
+              if (input.additionalColumns.length > 0) {
+                const allColsCheck = await adapter.executeReadQuery(
+                  `SELECT name FROM pragma_table_info(?, 'main')`,
+                  [tableName],
+                );
+                const existingColNames = new Set(
+                  (allColsCheck.rows ?? []).map((r) =>
+                    rowString(r, "name").toLowerCase(),
+                  ),
+                );
+                if (existingColNames.size > 1) {
+                  const missingCols = input.additionalColumns
+                    .map((c) => normalizeSpatialColumnName(c.name, tableName))
+                    .filter((cName) => !existingColNames.has(cName.toLowerCase()));
+                  if (missingCols.length > 0) {
+                    return formatHandlerError(
+                      new Error(
+                        `Table '${tableName}' already exists without requested column(s) '${missingCols.join(", ")}'.`,
+                      ),
+                    );
+                  }
+                }
               }
 
               return {

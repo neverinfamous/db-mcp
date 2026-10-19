@@ -40,7 +40,7 @@ import {
 import { resolveAliases } from "../../../sqlite/types.js";
 
 function normalizeSpatialTableName(raw: string): string {
-  const trimmed = raw.trim();
+  const trimmed = raw.trim().replace(/\s*\.\s*/g, ".");
   const parsedRef = parseTableReference(trimmed);
   if (parsedRef.schema !== undefined) {
     if (parsedRef.schema.toLowerCase() === "main") {
@@ -56,7 +56,20 @@ function normalizeSpatialTableName(raw: string): string {
 }
 
 function normalizeSpatialColumnName(raw: string, tableName: string): string {
-  const trimmed = raw.trim();
+  const trimmed = raw.trim().replace(/\s*\.\s*/g, ".");
+  const parts = trimmed.split(".");
+  if (parts.length === 3) {
+    const schemaPart = unquoteIdentifier(parts[0] ?? "").trim();
+    const tblPart = unquoteIdentifier(parts[1] ?? "").trim();
+    const colPart = unquoteIdentifier(parts[2] ?? "").trim();
+    if (
+      schemaPart.toLowerCase() === "main" &&
+      tblPart.toLowerCase() === tableName.toLowerCase() &&
+      colPart !== ""
+    ) {
+      return colPart;
+    }
+  }
   const parsedRef = parseTableReference(trimmed);
   if (parsedRef.schema?.toLowerCase() === tableName.toLowerCase()) {
     return parsedRef.table;
