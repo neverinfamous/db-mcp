@@ -1067,6 +1067,57 @@ describe("JSON Operations Tools - Utility", () => {
         { rowid: 1, doc: '{"a":2,"b":1}' },
         { rowid: 2, doc: '{"c":4,"d":3}' },
       ]);
+
+      // 64-bit integer primary keys exceeding Number.MAX_SAFE_INTEGER
+      await adapter.executeWriteQuery(`
+        CREATE TABLE bigint_pk_norm (
+          id INTEGER PRIMARY KEY,
+          doc TEXT
+        )
+      `);
+      await adapter.executeWriteQuery(`
+        INSERT INTO bigint_pk_norm (id, doc) VALUES
+        (9007199254740993, '{"b": 1, "a": 2}'),
+        (-9007199254740993, '{"d": 3, "c": 4}')
+      `);
+      const bigintPkRes = (await tools.get("sqlite_json_normalize_column")?.({
+        table: "bigint_pk_norm",
+        column: "doc",
+      })) as {
+        success: boolean;
+        normalized: number;
+      };
+      expect(bigintPkRes.success).toBe(true);
+      expect(bigintPkRes.normalized).toBe(2);
+
+      const bigintCheck = await adapter.executeReadQuery(
+        "SELECT CAST(id AS TEXT) AS id_str, doc FROM bigint_pk_norm ORDER BY id",
+      );
+      expect(bigintCheck.rows).toEqual([
+        { id_str: "-9007199254740993", doc: '{"c":4,"d":3}' },
+        { id_str: "9007199254740993", doc: '{"a":2,"b":1}' },
+      ]);
+
+      // Keyless table with all rowid aliases (rowid, _rowid_, oid) shadowed
+      await adapter.executeWriteQuery(`
+        CREATE TABLE all_shadowed_norm (
+          rowid TEXT,
+          _rowid_ TEXT,
+          oid TEXT,
+          doc TEXT
+        )
+      `);
+      const allShadowedRes = (await tools.get("sqlite_json_normalize_column")?.(
+        {
+          table: "all_shadowed_norm",
+          column: "doc",
+        },
+      )) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(allShadowedRes.success).toBe(false);
+      expect(allShadowedRes.code).toBe("VALIDATION_ERROR");
     });
   });
 });

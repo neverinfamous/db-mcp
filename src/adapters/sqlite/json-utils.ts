@@ -96,7 +96,10 @@ export function normalizeJson(
       } else {
         parsed = JSON.parse(value);
       }
-    } catch {
+    } catch (err: unknown) {
+      if (err instanceof RangeError) {
+        throw err;
+      }
       changes.push("Input is not valid JSON");
       return {
         normalized: value,

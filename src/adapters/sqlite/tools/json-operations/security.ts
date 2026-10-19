@@ -58,7 +58,7 @@ const SENSITIVE_KEYS = new Set([
  * Equivalent to the postgres-mcp `~*` regex, translated to JS RegExp.
  */
 const SQL_INJECTION_PATTERN =
-  /\bSELECT\s+[\s\S]{1,500}?\bFROM\b|\bINSERT\s+INTO\b|\bUPDATE\s+[\s\S]{1,500}?\bSET\b|\bDELETE\s+FROM\b|\bDROP\s+(?:TABLE|DATABASE|INDEX|VIEW|TRIGGER)\b|\bUNION\s+(?:ALL\s+)?SELECT\b|--\s*$|;\s*(?:SELECT|INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|ATTACH|PRAGMA)\b|'\s*OR\s+(?:\d+\s*=\s*\d+|'[^']*'\s*=\s*'[^']*')/i;
+  /\bSELECT\s+[\s\S]{1,500}?\bFROM\b|\bINSERT\s+INTO\b|\bUPDATE\s+[\s\S]{1,500}?\bSET\b|\bDELETE\s+FROM\b|\bDROP\s+(?:TABLE|DATABASE|INDEX|VIEW|TRIGGER)\b|\bUNION\s+(?:ALL\s+)?SELECT\b|--\s*$|;\s*(?:SELECT|INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|ATTACH|PRAGMA)\b|'\s*OR\s+(?:\d+\s*=\s*\d+|'[^']*'\s*=\s*(?:'[^']*'|'[^']+))/i;
 
 /**
  * XSS patterns — matches common cross-site scripting attack vectors.
@@ -241,9 +241,16 @@ export function createJsonSecurityScanTool(
             continue;
           }
 
-          const checkString = (value: string, key: string): void => {
+          const checkString = (
+            value: string,
+            key: string,
+            propKey?: string,
+          ): void => {
             // 2. SQL injection pattern detection
-            if (SQL_INJECTION_PATTERN.test(value)) {
+            if (
+              SQL_INJECTION_PATTERN.test(value) ||
+              (propKey !== undefined && SQL_INJECTION_PATTERN.test(propKey))
+            ) {
               const mapKey = `sql_injection_pattern:${key}`;
               const existing = issueMap.get(mapKey);
               if (existing) {
@@ -258,7 +265,10 @@ export function createJsonSecurityScanTool(
             }
 
             // 3. XSS pattern detection
-            if (XSS_PATTERN.test(value)) {
+            if (
+              XSS_PATTERN.test(value) ||
+              (propKey !== undefined && XSS_PATTERN.test(propKey))
+            ) {
               const mapKey = `xss_pattern:${key}`;
               const existing = issueMap.get(mapKey);
               if (existing) {
@@ -273,7 +283,10 @@ export function createJsonSecurityScanTool(
             }
 
             // 4. Command injection pattern detection
-            if (CMD_INJECTION_PATTERN.test(value)) {
+            if (
+              CMD_INJECTION_PATTERN.test(value) ||
+              (propKey !== undefined && CMD_INJECTION_PATTERN.test(propKey))
+            ) {
               const mapKey = `cmd_injection_pattern:${key}`;
               const existing = issueMap.get(mapKey);
               if (existing) {
@@ -329,10 +342,13 @@ export function createJsonSecurityScanTool(
               }
 
               if (typeof value === "string") {
-                checkString(value, currentPath);
-              } else if (typeof value === "object" && value !== null) {
-                // Recurse into nested objects and arrays
-                scanObject(value, currentPath);
+                checkString(value, currentPath, key);
+              } else {
+                checkString(key, currentPath);
+                if (typeof value === "object" && value !== null) {
+                  // Recurse into nested objects and arrays
+                  scanObject(value, currentPath);
+                }
               }
             }
           };

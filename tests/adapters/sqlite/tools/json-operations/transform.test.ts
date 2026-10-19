@@ -360,4 +360,150 @@ describe("createJsonNormalizeColumnTool", () => {
     )) as any;
     expect(result.success).toBe(false);
   });
+
+  it("should preserve 64-bit integer primary keys and rowids using CAST(? AS INTEGER)", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list")) {
+        return Promise.resolve({
+          rows: [{ type: "table", schema: "main", wr: 0 }],
+        });
+      }
+      if (
+        sql.includes("pragma_table_info") ||
+        sql.includes("pragma_table_xinfo")
+      ) {
+        return Promise.resolve({
+          rows: [
+            { name: "id", pk: 1 },
+            { name: "data", pk: 0 },
+          ],
+        });
+      }
+      return Promise.resolve({
+        rows: [
+          {
+            _id_0_: "9007199254740993",
+            _id_bigint_0_: 1,
+            _mcp_rowid_: "9007199254740993",
+            _mcp_rowid_bigint_: 1,
+            raw_data: '{"b":1,"a":2}',
+            raw_type: "text",
+            json_data: '{"b":1,"a":2}',
+            is_valid: 1,
+            is_jsonb: 0,
+          },
+          {
+            _id_0_: null,
+            _id_bigint_0_: 0,
+            _mcp_rowid_: "9007199254740995",
+            _mcp_rowid_bigint_: 1,
+            raw_data: '{"d":1,"c":2}',
+            raw_type: "text",
+            json_data: '{"d":1,"c":2}',
+            is_valid: 1,
+            is_jsonb: 0,
+          },
+        ],
+      });
+    });
+    adapter.executeWriteQuery.mockResolvedValue({ rowsAffected: 1 });
+    const tool = createJsonNormalizeColumnTool(adapter);
+    const result = (await tool.handler(
+      { table: "users", column: "data" },
+      ctx,
+    )) as any;
+    expect(result.success).toBe(true);
+    expect(result.normalized).toBe(2);
+    expect(adapter.executeWriteQuery).toHaveBeenCalledWith(
+      expect.stringContaining('"id" = CAST(? AS INTEGER)'),
+      ["{\"a\":2,\"b\":1}", "9007199254740993"],
+    );
+    expect(adapter.executeWriteQuery).toHaveBeenCalledWith(
+      expect.stringContaining('_rowid_ = CAST(? AS INTEGER)'),
+      ["{\"c\":2,\"d\":1}", "9007199254740995"],
+    );
+  });
+
+  it("should use CAST(? AS INTEGER) in batch CASE UPDATE for single 64-bit integer PK", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list")) {
+        return Promise.resolve({
+          rows: [{ type: "table", schema: "main", wr: 0 }],
+        });
+      }
+      if (
+        sql.includes("pragma_table_info") ||
+        sql.includes("pragma_table_xinfo")
+      ) {
+        return Promise.resolve({
+          rows: [
+            { name: "id", pk: 1 },
+            { name: "data", pk: 0 },
+          ],
+        });
+      }
+      return Promise.resolve({
+        rows: [
+          {
+            _id_0_: "9007199254740993",
+            _id_bigint_0_: 1,
+            raw_data: '{"b":1,"a":2}',
+            raw_type: "text",
+            json_data: '{"b":1,"a":2}',
+            is_valid: 1,
+            is_jsonb: 0,
+          },
+        ],
+      });
+    });
+    adapter.executeWriteQuery.mockResolvedValue({ rowsAffected: 1 });
+    const tool = createJsonNormalizeColumnTool(adapter);
+    const result = (await tool.handler(
+      { table: "users", column: "data" },
+      ctx,
+    )) as any;
+    expect(result.success).toBe(true);
+    expect(result.normalized).toBe(1);
+    expect(adapter.executeWriteQuery).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'CASE "id" WHEN CAST(? AS INTEGER) THEN ? ELSE "data" END WHERE "id" IN (CAST(? AS INTEGER))',
+      ),
+      ["9007199254740993", '{"a":2,"b":1}', "9007199254740993"],
+    );
+  });
+
+  it("should reject keyless tables where all rowid aliases are shadowed", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list")) {
+        return Promise.resolve({
+          rows: [{ type: "table", schema: "main", wr: 0 }],
+        });
+      }
+      if (
+        sql.includes("pragma_table_info") ||
+        sql.includes("pragma_table_xinfo")
+      ) {
+        return Promise.resolve({
+          rows: [
+            { name: "rowid", pk: 0 },
+            { name: "_rowid_", pk: 0 },
+            { name: "oid", pk: 0 },
+            { name: "data", pk: 0 },
+          ],
+        });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+    const tool = createJsonNormalizeColumnTool(adapter);
+    const result = (await tool.handler(
+      { table: "shadowed_tbl", column: "data" },
+      ctx,
+    )) as any;
+    expect(result.success).toBe(false);
+    expect(result.code).toBe("VALIDATION_ERROR");
+    expect(result.error).toContain("all SQLite rowid aliases");
+  });
 });

@@ -532,5 +532,56 @@ describe("createJsonSecurityScanTool", () => {
     expect(literalPrefixedRes.success).toBe(true);
     expect(literalPrefixedRes.scannedRows).toBe(1);
   });
+
+  it("should detect injection patterns in JSON object keys and unclosed-quote SQLi tautologies", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (
+        sql.includes("pragma_table_list") ||
+        sql.includes("pragma_table_info") ||
+        sql.includes("pragma_table_xinfo")
+      ) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({
+        rows: [
+          {
+            json_data: JSON.stringify({
+              "<script>alert(1)</script>": 1,
+              "x'; DROP TABLE y--": 2,
+              "; cat /etc/passwd": 3,
+              login: "admin' OR '1'='1",
+              "<iframe src=x>": "<iframe src=y>",
+            }),
+          },
+        ],
+      });
+    });
+
+    const tool = createJsonSecurityScanTool(adapter);
+    const result = (await tool.handler(
+      { table: "users", column: "data" },
+      ctx,
+    )) as any;
+    expect(result.success).toBe(true);
+    expect(result.riskLevel).toBe("high");
+    expect(result.issues).toEqual(
+      expect.arrayContaining([
+        { type: "xss_pattern", key: "$.<script>alert(1)</script>", count: 1 },
+        {
+          type: "sql_injection_pattern",
+          key: "$.x'; DROP TABLE y--",
+          count: 1,
+        },
+        {
+          type: "cmd_injection_pattern",
+          key: "$.; cat /etc/passwd",
+          count: 1,
+        },
+        { type: "sql_injection_pattern", key: "$.login", count: 1 },
+        { type: "xss_pattern", key: "$.<iframe src=x>", count: 1 },
+      ]),
+    );
+  });
 });
 

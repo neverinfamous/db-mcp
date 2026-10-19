@@ -895,15 +895,24 @@ export function createJsonNormalizeColumnTool(
           .map((r) => String(r["name"]));
 
         const useRowId = pkColumns.length === 0;
+        if (useRowId && unshadowedRowid === undefined) {
+          throw new ValidationError(
+            `Cannot normalize keyless table '${input.table}' because all SQLite rowid aliases (rowid, _rowid_, oid) are shadowed by user columns`,
+            "VALIDATION_ERROR",
+          );
+        }
         const idColumns = useRowId
           ? [unshadowedRowid ?? "_rowid_"]
           : pkColumns.map((c) => quoteSingleIdentifier(c));
         const selectCols = idColumns
-          .map((c, i) => `${c} AS _id_${i}_`)
+          .map(
+            (c, i) =>
+              `CASE WHEN typeof(${c}) = 'integer' AND (${c} > 9007199254740991 OR ${c} < -9007199254740991) THEN CAST(${c} AS TEXT) ELSE ${c} END AS _id_${i}_, CASE WHEN typeof(${c}) = 'integer' AND (${c} > 9007199254740991 OR ${c} < -9007199254740991) THEN 1 ELSE 0 END AS _id_bigint_${i}_`,
+          )
           .join(", ");
         const rowidFallbackSelect =
           !useRowId && unshadowedRowid !== undefined
-            ? `, ${unshadowedRowid} AS _mcp_rowid_`
+            ? `, CASE WHEN typeof(${unshadowedRowid}) = 'integer' AND (${unshadowedRowid} > 9007199254740991 OR ${unshadowedRowid} < -9007199254740991) THEN CAST(${unshadowedRowid} AS TEXT) ELSE ${unshadowedRowid} END AS _mcp_rowid_, CASE WHEN typeof(${unshadowedRowid}) = 'integer' AND (${unshadowedRowid} > 9007199254740991 OR ${unshadowedRowid} < -9007199254740991) THEN 1 ELSE 0 END AS _mcp_rowid_bigint_`
             : "";
 
         let selectSql = `SELECT ${selectCols}${rowidFallbackSelect}, ${column} as raw_data, typeof(${column}) as raw_type, CASE WHEN ${isValidExpr} THEN json(${column}) ELSE NULL END as json_data, CASE WHEN ${isValidExpr} THEN 1 ELSE 0 END as is_valid, CASE WHEN ${isJsonbExpr} THEN 1 ELSE 0 END as is_jsonb FROM ${table}`;
@@ -951,21 +960,25 @@ export function createJsonNormalizeColumnTool(
         let errorCount = 0;
         let firstError: string | undefined;
 
-        const updatesJsonb: {
+        interface RowUpdateItem {
           idValues: unknown[];
+          idIsBigint: boolean[];
           rowidFallback: unknown;
+          rowidFallbackIsBigint: boolean;
           normalized: string;
-        }[] = [];
-        const updatesText: {
-          idValues: unknown[];
-          rowidFallback: unknown;
-          normalized: string;
-        }[] = [];
+        }
+        const updatesJsonb: RowUpdateItem[] = [];
+        const updatesText: RowUpdateItem[] = [];
 
         // Normalize each row
         for (const row of selectResult.rows ?? []) {
           const idValues = idColumns.map((_, i) => row[`_id_${i}_`]);
+          const idIsBigint = idColumns.map(
+            (_, i) => Number(row[`_id_bigint_${i}_`]) === 1,
+          );
           const rowidFallback = row["_mcp_rowid_"];
+          const rowidFallbackIsBigint =
+            Number(row["_mcp_rowid_bigint_"]) === 1;
           const rawData = row["raw_data"];
           const rawType = row["raw_type"];
           const jsonData = row["json_data"];
@@ -1023,10 +1036,17 @@ export function createJsonNormalizeColumnTool(
                 rawData instanceof Uint8Array);
 
             if (wasModified || needsFormatChange || isTextButMismatched) {
+              const updateItem: RowUpdateItem = {
+                idValues,
+                idIsBigint,
+                rowidFallback,
+                rowidFallbackIsBigint,
+                normalized,
+              };
               if (shouldOutputJsonb) {
-                updatesJsonb.push({ idValues, rowidFallback, normalized });
+                updatesJsonb.push(updateItem);
               } else {
-                updatesText.push({ idValues, rowidFallback, normalized });
+                updatesText.push(updateItem);
               }
             } else {
               unchangedCount++;
@@ -1044,11 +1064,7 @@ export function createJsonNormalizeColumnTool(
           input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
 
         const executeBatch = async (
-          batchUpdates: {
-            idValues: unknown[];
-            rowidFallback: unknown;
-            normalized: string;
-          }[],
+          batchUpdates: RowUpdateItem[],
           isJsonb: boolean,
         ): Promise<void> => {
           const BATCH_SIZE = 50;
@@ -1063,11 +1079,17 @@ export function createJsonNormalizeColumnTool(
               const params: unknown[] = [];
               let sql = `UPDATE ${table} SET ${column} = CASE ${pkCol} `;
               for (const u of batch) {
-                sql += `WHEN ? THEN ${isJsonb ? "jsonb(?)" : "?"} `;
+                const idPlaceholder = u.idIsBigint[0]
+                  ? "CAST(? AS INTEGER)"
+                  : "?";
+                sql += `WHEN ${idPlaceholder} THEN ${isJsonb ? "jsonb(?)" : "?"} `;
                 params.push(u.idValues[0], u.normalized);
               }
               sql += `ELSE ${column} END${versionUpdate} WHERE ${pkCol} IN (`;
-              sql += "?,".repeat(batch.length).slice(0, -1) + `)`;
+              sql +=
+                batch
+                  .map((u) => (u.idIsBigint[0] ? "CAST(? AS INTEGER)" : "?"))
+                  .join(",") + `)`;
               for (const u of batch) params.push(u.idValues[0]);
               if (input.expectedVersion !== undefined) {
                 sql += ` AND typeof(_version) = 'integer' AND _version = ?`;
@@ -1095,7 +1117,10 @@ export function createJsonNormalizeColumnTool(
                   u.rowidFallback !== undefined &&
                   u.rowidFallback !== null
                 ) {
-                  whereParts.push(`${unshadowedRowid} = ?`);
+                  const rowidPlaceholder = u.rowidFallbackIsBigint
+                    ? "CAST(? AS INTEGER)"
+                    : "?";
+                  whereParts.push(`${unshadowedRowid} = ${rowidPlaceholder}`);
                   whereBindParams.push(u.rowidFallback);
                 } else {
                   idColumns.forEach((c, idx) => {
@@ -1103,7 +1128,10 @@ export function createJsonNormalizeColumnTool(
                     if (val === null) {
                       whereParts.push(`${c} IS NULL`);
                     } else {
-                      whereParts.push(`${c} = ?`);
+                      const valPlaceholder = u.idIsBigint[idx]
+                        ? "CAST(? AS INTEGER)"
+                        : "?";
+                      whereParts.push(`${c} = ${valPlaceholder}`);
                       whereBindParams.push(val);
                     }
                   });
