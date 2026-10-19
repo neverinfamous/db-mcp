@@ -137,6 +137,22 @@ export function resolveStatWhereAliases(raw: unknown): unknown {
   if (rawWhereObj !== undefined && obj["conditions"] === undefined) {
     obj["conditions"] = rawWhereObj;
   }
+  const schemaCandidate = obj["schema"] ?? obj["database"] ?? obj["db"];
+  if (
+    typeof schemaCandidate === "string" &&
+    schemaCandidate.trim() !== "" &&
+    typeof obj["table"] === "string" &&
+    obj["table"].trim() !== ""
+  ) {
+    const parsedTbl = parseTableReference(obj["table"]);
+    if (parsedTbl.schema === undefined || parsedTbl.schema === "") {
+      const cleanSchema = unquoteIdentifier(schemaCandidate.trim());
+      const schemaPart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchema)
+        ? cleanSchema
+        : quoteSingleIdentifier(cleanSchema);
+      obj["table"] = `${schemaPart}.${obj["table"]}`;
+    }
+  }
   return obj;
 }
 

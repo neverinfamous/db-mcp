@@ -1159,4 +1159,144 @@ describe("Stats Tools", () => {
       expect(varIntZ.outlierCount).toBe(1);
     });
   });
+
+  describe("sqlite_stats_summary and sqlite_stats_frequency edge cases", () => {
+    it("should preserve 64-bit integers in frequency, normalize -0.0, and support wildcard/dynamic/FTS5 columns in summary", async () => {
+      const { createSqliteApi } = await import(
+        "../../../src/codemode/api.js"
+      );
+      const sqlite = createSqliteApi(
+        adapter.getToolDefinitions(),
+      ).createSandboxBindings() as {
+        stats: {
+          statsSummary: (...args: unknown[]) => Promise<{
+            success: boolean;
+            table: string;
+            summaries: {
+              column: string;
+              count?: number;
+              avg?: number | null;
+              min?: number | null;
+              max?: number | null;
+              error?: string;
+            }[];
+          }>;
+          summary: (...args: unknown[]) => Promise<{
+            success: boolean;
+            summaries: {
+              column: string;
+              count?: number;
+              avg?: number | null;
+              min?: number | null;
+              max?: number | null;
+              error?: string;
+            }[];
+          }>;
+          statsFrequency: (...args: unknown[]) => Promise<{
+            success: boolean;
+            column: string;
+            distinctValues: number;
+            distribution: { value: unknown; frequency: number }[];
+          }>;
+          freq: (...args: unknown[]) => Promise<{
+            success: boolean;
+            column: string;
+            distinctValues: number;
+            distribution: { value: unknown; frequency: number }[];
+          }>;
+        };
+      };
+
+      await adapter.executeWriteQuery(
+        "CREATE TABLE freq_edge (id INTEGER PRIMARY KEY, big64 INTEGER, neg_zero REAL, frequency TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO freq_edge (big64, neg_zero, frequency) VALUES
+          (9007199254740992, -0.0, 'alpha'),
+          (9007199254740993, -0.0, 'beta'),
+          (9007199254740993, -0.0, 'beta'),
+          (-9007199254740993, -0.0, 'gamma')`,
+      );
+
+      // 1. 64-bit integers outside safe JS integer range preserved as strings in frequency
+      const freqBig = await sqlite.stats.statsFrequency("freq_edge", "big64");
+      expect(freqBig.success).toBe(true);
+      expect(freqBig.distinctValues).toBe(3);
+      expect(freqBig.distribution[0]).toEqual({
+        value: "9007199254740993",
+        frequency: 2,
+      });
+      const bigValues = freqBig.distribution.map((d) => d.value);
+      expect(bigValues).toContain("9007199254740992");
+      expect(bigValues).toContain("-9007199254740993");
+
+      // 2. Column literally named 'frequency' does not collide with internal COUNT(*) alias
+      const freqColAlias = await sqlite.stats.freq("freq_edge", "frequency");
+      expect(freqColAlias.success).toBe(true);
+      expect(freqColAlias.distribution[0]).toEqual({
+        value: "beta",
+        frequency: 2,
+      });
+
+      // 3. -0.0 normalized to 0 in both summary and frequency
+      const freqNegZero = await sqlite.stats.statsFrequency(
+        "freq_edge",
+        "neg_zero",
+      );
+      expect(Object.is(freqNegZero.distribution[0]?.value, -0)).toBe(false);
+      expect(freqNegZero.distribution[0]?.value).toBe(0);
+
+      const sumNegZero = await sqlite.stats.statsSummary(
+        "freq_edge",
+        ["neg_zero"],
+      );
+      expect(sumNegZero.success).toBe(true);
+      expect(Object.is(sumNegZero.summaries[0]?.avg, -0)).toBe(false);
+      expect(Object.is(sumNegZero.summaries[0]?.min, -0)).toBe(false);
+      expect(Object.is(sumNegZero.summaries[0]?.max, -0)).toBe(false);
+
+      // 4. Wildcard column expansion ('*', 'table.*', 'main.table.*') and schema parameter in statsSummary
+      const sumWildcard = await sqlite.stats.statsSummary({
+        schema: "main",
+        table: "freq_edge",
+        columns: ["frequency", "freq_edge.*"],
+      });
+      expect(sumWildcard.success).toBe(true);
+      expect(sumWildcard.summaries.find((s) => s.column === "frequency")?.error).toBe(
+        "Not numeric",
+      );
+      expect(sumWildcard.summaries.some((s) => s.column === "big64")).toBe(
+        true,
+      );
+      expect(sumWildcard.summaries.some((s) => s.column === "neg_zero")).toBe(
+        true,
+      );
+
+      // 5. View with untyped expression column when WHERE matches 0 rows
+      await adapter.executeWriteQuery(
+        "CREATE VIEW v_freq_edge AS SELECT id, UPPER(frequency) AS upper_freq, neg_zero * 2.0 AS doubled FROM freq_edge",
+      );
+      const viewEmptyWhere = await sqlite.stats.summary(
+        "v_freq_edge",
+        undefined,
+        "id > 999999",
+      );
+      expect(viewEmptyWhere.success).toBe(true);
+      expect(
+        viewEmptyWhere.summaries.map((s) => s.column),
+      ).toEqual(["id", "doubled"]);
+
+      const viewExplicitEmptyWhere = await sqlite.stats.summary(
+        "v_freq_edge",
+        ["upper_freq", "doubled"],
+        "id > 999999",
+      );
+      expect(viewExplicitEmptyWhere.success).toBe(true);
+      expect(viewExplicitEmptyWhere.summaries).toEqual([
+        { column: "upper_freq", error: "Not numeric" },
+        { column: "doubled", count: 0, avg: null, min: null, max: null },
+      ]);
+    });
+  });
 });
+
