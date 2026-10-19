@@ -1687,5 +1687,108 @@ describe("Vector Tools", () => {
       expect(missingDottedGet.success).toBe(false);
       expect(missingDottedGet.code).toBe("TABLE_NOT_FOUND");
     });
+
+    it("should handle null optional fields, schema scoping, positional undefined/null disambiguation, small sampleSize past NaN BLOBs, and stale default dimensions", async () => {
+      await adapter.executeQuery(
+        "CREATE TABLE vec_adv_p4 (id INTEGER PRIMARY KEY, vector ANY, dimensions INTEGER DEFAULT 3, category TEXT)",
+      );
+      const nanBuf = new Uint8Array(new Float32Array([Number.NaN, 1, 2]).buffer);
+      const infBuf = new Uint8Array(
+        new Float32Array([Number.POSITIVE_INFINITY, 1, 2]).buffer,
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO vec_adv_p4 (id, vector, dimensions, category) VALUES (?, ?, 3, 'nan'), (?, ?, 3, 'inf'), (3, '[3, 4, 0]', 3, 'valid3'), (4, '[1, 2, 2, 4]', 3, 'stale_dim4')",
+        [1, nanBuf, 2, infBuf],
+      );
+
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      } as never);
+
+      // 1. Null optional fields in count and stats
+      const nullCount = (await api.vector["count"]?.({
+        table: "vec_adv_p4",
+        vectorColumn: null,
+        dimensions: null,
+        conditions: null,
+        whereClause: null,
+      })) as { success: boolean; count: number };
+      expect(nullCount.success).toBe(true);
+      expect(nullCount.count).toBe(4);
+
+      const nullStats = (await api.vector["stats"]?.({
+        table: "vec_adv_p4",
+        vectorColumn: null,
+        sampleSize: null,
+        conditions: null,
+        whereClause: null,
+      })) as { success: boolean; sampleSize: number };
+      expect(nullStats.success).toBe(true);
+      expect(nullStats.sampleSize).toBe(1);
+
+      // 2. Small sampleSize=1 skips leading NaN/Infinity BLOBs and finds valid vector
+      const smallSampleStats = (await api.vector["stats"]?.({
+        table: "vec_adv_p4",
+        sampleSize: 1,
+      })) as {
+        success: boolean;
+        sampleSize: number;
+        magnitudeStats: { min: number; max: number; avg: number };
+      };
+      expect(smallSampleStats.success).toBe(true);
+      expect(smallSampleStats.sampleSize).toBe(1);
+      expect(smallSampleStats.magnitudeStats.avg).toBeCloseTo(5);
+
+      // 3. Stale default dimensions=3 on 4D vector is still counted when filtering by dimensions=4
+      const staleDim4Count = (await api.vector["count"]?.({
+        table: "vec_adv_p4",
+        dimensions: 4,
+      })) as { success: boolean; count: number };
+      expect(staleDim4Count.success).toBe(true);
+      expect(staleDim4Count.count).toBe(1);
+
+      // 4. Positional undefined/null disambiguation in Code Mode
+      const posUndefCount = (await api.vector["count"]?.(
+        "vec_adv_p4",
+        undefined,
+        3,
+      )) as { success: boolean; count: number };
+      expect(posUndefCount.success).toBe(true);
+      expect(posUndefCount.count).toBe(1);
+
+      const posNullStats = (await api.vector["stats"]?.(
+        "vec_adv_p4",
+        null,
+        "vector",
+        1,
+      )) as { success: boolean; sampleSize: number };
+      expect(posNullStats.success).toBe(true);
+      expect(posNullStats.sampleSize).toBe(1);
+
+      // 5. Schema parameter scoping and trailing options with schema
+      const badSchemaCount = (await api.vector["count"]?.({
+        schema: "nonexistent_schema",
+        table: "vec_adv_p4",
+      })) as { success: boolean; code?: string };
+      expect(badSchemaCount.success).toBe(false);
+      expect(badSchemaCount.code).toBe("TABLE_NOT_FOUND");
+
+      const trailingSchemaStats = (await api.vector["stats"]?.("vec_adv_p4", {
+        schema: "main",
+        vectorColumn: "vector",
+        sampleSize: 1,
+      })) as { success: boolean; sampleSize: number };
+      expect(trailingSchemaStats.success).toBe(true);
+      expect(trailingSchemaStats.sampleSize).toBe(1);
+
+      const posSchemaStats = (await api.vector["stats"]?.(
+        "main",
+        "vec_adv_p4",
+        "vector",
+        1,
+      )) as { success: boolean; sampleSize: number };
+      expect(posSchemaStats.success).toBe(true);
+      expect(posSchemaStats.sampleSize).toBe(1);
+    });
   });
 });

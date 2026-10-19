@@ -6,6 +6,10 @@ import { OptionalWhereConditionsSchema } from "./where.js";
 import { z } from "zod";
 import { ErrorFieldsMixin } from "./error-mixin.js";
 import { resolveAliases } from "../types.js";
+import {
+  parseTableReference,
+  unquoteIdentifier,
+} from "../../../utils/identifiers.js";
 
 const isDecimalNumberString = (s: string): boolean => {
   const trimmed = s.trim();
@@ -303,6 +307,7 @@ const coerceReturnColumns = (val: unknown): unknown => {
 };
 
 const coerceNumber = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "string") {
     if (val.trim() === "") return undefined;
     if (!isDecimalNumberString(val)) return val;
@@ -511,11 +516,63 @@ export const VectorStoreSchema = z.preprocess(
   }),
 );
 
-const normalizeVectorWhereFields = (val: unknown): unknown => {
+const applyVectorTableScope = (val: unknown): unknown => {
   if (typeof val !== "object" || val === null || Array.isArray(val)) {
     return val;
   }
-  const obj = { ...(val as Record<string, unknown>) };
+  const record = { ...(val as Record<string, unknown>) };
+  if (
+    typeof record["schema"] === "string" &&
+    typeof record["table"] === "string" &&
+    record["table"].trim() !== ""
+  ) {
+    const rawSchemaTrimmed = record["schema"].trim();
+    const rawTableTrimmed = record["table"].trim();
+    if (rawSchemaTrimmed === "") {
+      return { ...record, table: `"".${rawTableTrimmed}` };
+    }
+    const rawSchema = unquoteIdentifier(rawSchemaTrimmed);
+    const rawTable = unquoteIdentifier(rawTableTrimmed);
+    if (rawSchema.trim() === "") {
+      return { ...record, table: `"".${rawTableTrimmed}` };
+    }
+    const parsed = parseTableReference(rawTableTrimmed);
+    if (parsed.schema === undefined) {
+      const isSimple =
+        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawSchema) &&
+        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTable);
+      return {
+        ...record,
+        table: isSimple
+          ? `${rawSchema}.${rawTable}`
+          : `"${rawSchema.replace(/"/g, '""')}"."${rawTable.replace(/"/g, '""')}"`,
+      };
+    }
+    if (
+      parsed.schema === "" ||
+      parsed.schema.toLowerCase() !== rawSchema.toLowerCase()
+    ) {
+      return {
+        ...record,
+        table: `"${rawSchema.replace(/"/g, '""')}"."${rawTable.replace(/"/g, '""')}"`,
+      };
+    }
+  }
+  return record;
+};
+
+const normalizeVectorWhereFields = (val: unknown): unknown => {
+  const scoped = applyVectorTableScope(val);
+  if (typeof scoped !== "object" || scoped === null || Array.isArray(scoped)) {
+    return scoped;
+  }
+  const obj = { ...(scoped as Record<string, unknown>) };
+  if (obj["conditions"] === null) {
+    delete obj["conditions"];
+  }
+  if (obj["whereClause"] === null) {
+    delete obj["whereClause"];
+  }
   if (
     typeof obj["whereClause"] === "object" &&
     obj["whereClause"] !== null &&
@@ -1142,10 +1199,18 @@ export const VectorCountSchema = z.preprocess(
     normalizeVectorWhereFields(
       resolveAliases(val, {
         tableName: "table",
+        table_name: "table",
         name: "table",
+        tbl: "table",
+        database: "schema",
+        db: "schema",
+        alias: "schema",
         vectorCol: "vectorColumn",
+        vector_column: "vectorColumn",
         embeddingColumn: "vectorColumn",
+        embedding_column: "vectorColumn",
         vecColumn: "vectorColumn",
+        vec_column: "vectorColumn",
         column: "vectorColumn",
         col: "vectorColumn",
         dims: "dimensions",
@@ -1153,16 +1218,20 @@ export const VectorCountSchema = z.preprocess(
         condition: "conditions",
         filter: "conditions",
         where: "whereClause",
+        where_clause: "whereClause",
       }),
     ),
   z.object({
     table: z.string().describe("Table name"),
-    vectorColumn: z
-      .string()
-      .optional()
-      .describe(
-        "Vector column name (required if filtering by dimensions and table lacks a dimensions column)",
-      ),
+    vectorColumn: z.preprocess(
+      (val: unknown) => (val === null ? undefined : val),
+      z
+        .string()
+        .optional()
+        .describe(
+          "Vector column name (required if filtering by dimensions and table lacks a dimensions column)",
+        ),
+    ),
     dimensions: z.preprocess(
       coerceNumber,
       z.number().int().min(1).optional().describe("Filter by dimension count"),
@@ -1182,27 +1251,41 @@ export const VectorStatsSchema = z.preprocess(
     normalizeVectorWhereFields(
       resolveAliases(val, {
         tableName: "table",
+        table_name: "table",
         name: "table",
+        tbl: "table",
+        database: "schema",
+        db: "schema",
+        alias: "schema",
         vectorCol: "vectorColumn",
+        vector_column: "vectorColumn",
         embeddingColumn: "vectorColumn",
+        embedding_column: "vectorColumn",
         vecColumn: "vectorColumn",
+        vec_column: "vectorColumn",
         column: "vectorColumn",
         col: "vectorColumn",
         sample: "sampleSize",
+        sample_size: "sampleSize",
         limit: "sampleSize",
         maxRows: "sampleSize",
+        max_rows: "sampleSize",
         condition: "conditions",
         filter: "conditions",
         where: "whereClause",
+        where_clause: "whereClause",
       }),
     ),
   z.object({
     table: z.string().describe("Table name"),
-    vectorColumn: z
-      .string()
-      .optional()
-      .default("vector")
-      .describe("Vector column name (default: 'vector')"),
+    vectorColumn: z.preprocess(
+      (val: unknown) => (val === null ? undefined : val),
+      z
+        .string()
+        .optional()
+        .default("vector")
+        .describe("Vector column name (default: 'vector')"),
+    ),
     sampleSize: z
       .preprocess(
         coerceNumber,
@@ -1221,22 +1304,35 @@ export const VectorStatsSchema = z.preprocess(
 
 export const VectorDimensionsSchema = z.preprocess(
   (val) =>
-    resolveAliases(val, {
-      tableName: "table",
-      name: "table",
-      vectorCol: "vectorColumn",
-      embeddingColumn: "vectorColumn",
-      vecColumn: "vectorColumn",
-      column: "vectorColumn",
-      col: "vectorColumn",
-    }),
+    applyVectorTableScope(
+      resolveAliases(val, {
+        tableName: "table",
+        table_name: "table",
+        name: "table",
+        tbl: "table",
+        database: "schema",
+        db: "schema",
+        alias: "schema",
+        vectorCol: "vectorColumn",
+        vector_column: "vectorColumn",
+        embeddingColumn: "vectorColumn",
+        embedding_column: "vectorColumn",
+        vecColumn: "vectorColumn",
+        vec_column: "vectorColumn",
+        column: "vectorColumn",
+        col: "vectorColumn",
+      }),
+    ),
   z.object({
     table: z.string().describe("Table name"),
-    vectorColumn: z
-      .string()
-      .optional()
-      .default("vector")
-      .describe("Vector column name (default: 'vector')"),
+    vectorColumn: z.preprocess(
+      (val: unknown) => (val === null ? undefined : val),
+      z
+        .string()
+        .optional()
+        .default("vector")
+        .describe("Vector column name (default: 'vector')"),
+    ),
   }),
 );
 

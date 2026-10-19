@@ -8041,28 +8041,49 @@ function normalizeParams(
     };
     const isWhereCond = (v: unknown): boolean =>
       Array.isArray(v) || isRecord(v) || isWhereString(v);
+    const isPlainIdentifierStr = (v: unknown): v is string =>
+      typeof v === "string" &&
+      v.trim() !== "" &&
+      !isNumericArg(v) &&
+      !isWhereString(v);
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      isPlainIdentifierStr(args[1]) &&
+      args.slice(2).some(isPlainIdentifierStr)
+    ) {
+      args = [`${args[0].trim()}.${args[1].trim()}`, ...args.slice(2)];
+    }
     if (args.length >= 2) {
-      const dynamicMapping: string[] = ["table"];
+      const slotForIndex = new Array<string | undefined>(args.length);
+      slotForIndex[0] = "table";
+      const usedSlots = new Set<string>(["table"]);
       for (let i = 1; i < args.length; i++) {
         const arg = args[i];
-        if (isNumericArg(arg) && !dynamicMapping.includes("dimensions")) {
-          dynamicMapping.push("dimensions");
-        } else if (isWhereCond(arg) && !dynamicMapping.includes("conditions")) {
-          dynamicMapping.push("conditions");
-        } else if (
-          typeof arg === "string" &&
-          !dynamicMapping.includes("vectorColumn")
-        ) {
-          dynamicMapping.push("vectorColumn");
-        } else if (!dynamicMapping.includes("dimensions")) {
-          dynamicMapping.push("dimensions");
-        } else if (!dynamicMapping.includes("vectorColumn")) {
-          dynamicMapping.push("vectorColumn");
-        } else if (!dynamicMapping.includes("conditions")) {
-          dynamicMapping.push("conditions");
+        if (arg === undefined || arg === null) continue;
+        if (isNumericArg(arg) && !usedSlots.has("dimensions")) {
+          slotForIndex[i] = "dimensions";
+          usedSlots.add("dimensions");
+        } else if (isWhereCond(arg) && !usedSlots.has("conditions")) {
+          slotForIndex[i] = "conditions";
+          usedSlots.add("conditions");
+        } else if (typeof arg === "string" && !usedSlots.has("vectorColumn")) {
+          slotForIndex[i] = "vectorColumn";
+          usedSlots.add("vectorColumn");
         }
       }
-      effectiveParamMapping = dynamicMapping;
+      const fallbackOrder = ["dimensions", "vectorColumn", "conditions"];
+      for (let i = 1; i < args.length; i++) {
+        if (slotForIndex[i] === undefined) {
+          const nextSlot =
+            fallbackOrder.find((s) => !usedSlots.has(s)) ?? "conditions";
+          slotForIndex[i] = nextSlot;
+          usedSlots.add(nextSlot);
+        }
+      }
+      effectiveParamMapping = slotForIndex.filter(
+        (s): s is string => s !== undefined,
+      );
     }
   }
 
@@ -8097,28 +8118,49 @@ function normalizeParams(
     };
     const isWhereCond = (v: unknown): boolean =>
       Array.isArray(v) || isRecord(v) || isWhereString(v);
+    const isPlainIdentifierStr = (v: unknown): v is string =>
+      typeof v === "string" &&
+      v.trim() !== "" &&
+      !isNumericArg(v) &&
+      !isWhereString(v);
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      isPlainIdentifierStr(args[1]) &&
+      args.slice(2).some(isPlainIdentifierStr)
+    ) {
+      args = [`${args[0].trim()}.${args[1].trim()}`, ...args.slice(2)];
+    }
     if (args.length >= 2) {
-      const dynamicMapping: string[] = ["table"];
+      const slotForIndex = new Array<string | undefined>(args.length);
+      slotForIndex[0] = "table";
+      const usedSlots = new Set<string>(["table"]);
       for (let i = 1; i < args.length; i++) {
         const arg = args[i];
-        if (isNumericArg(arg) && !dynamicMapping.includes("sampleSize")) {
-          dynamicMapping.push("sampleSize");
-        } else if (isWhereCond(arg) && !dynamicMapping.includes("conditions")) {
-          dynamicMapping.push("conditions");
-        } else if (
-          typeof arg === "string" &&
-          !dynamicMapping.includes("vectorColumn")
-        ) {
-          dynamicMapping.push("vectorColumn");
-        } else if (!dynamicMapping.includes("vectorColumn")) {
-          dynamicMapping.push("vectorColumn");
-        } else if (!dynamicMapping.includes("sampleSize")) {
-          dynamicMapping.push("sampleSize");
-        } else if (!dynamicMapping.includes("conditions")) {
-          dynamicMapping.push("conditions");
+        if (arg === undefined || arg === null) continue;
+        if (isNumericArg(arg) && !usedSlots.has("sampleSize")) {
+          slotForIndex[i] = "sampleSize";
+          usedSlots.add("sampleSize");
+        } else if (isWhereCond(arg) && !usedSlots.has("conditions")) {
+          slotForIndex[i] = "conditions";
+          usedSlots.add("conditions");
+        } else if (typeof arg === "string" && !usedSlots.has("vectorColumn")) {
+          slotForIndex[i] = "vectorColumn";
+          usedSlots.add("vectorColumn");
         }
       }
-      effectiveParamMapping = dynamicMapping;
+      const fallbackOrder = ["vectorColumn", "sampleSize", "conditions"];
+      for (let i = 1; i < args.length; i++) {
+        if (slotForIndex[i] === undefined) {
+          const nextSlot =
+            fallbackOrder.find((s) => !usedSlots.has(s)) ?? "conditions";
+          slotForIndex[i] = nextSlot;
+          usedSlots.add(nextSlot);
+        }
+      }
+      effectiveParamMapping = slotForIndex.filter(
+        (s): s is string => s !== undefined,
+      );
     }
   }
 
@@ -8923,6 +8965,10 @@ function normalizeParams(
                       "filter",
                       "where",
                       "whereClause",
+                      "schema",
+                      "database",
+                      "db",
+                      "alias",
                       "dimensions",
                       "dims",
                       "dimension",
@@ -8944,6 +8990,10 @@ function normalizeParams(
                         "filter",
                         "where",
                         "whereClause",
+                        "schema",
+                        "database",
+                        "db",
+                        "alias",
                         "sampleSize",
                         "sample",
                         "limit",

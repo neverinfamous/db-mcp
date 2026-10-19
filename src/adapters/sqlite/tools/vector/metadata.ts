@@ -107,24 +107,15 @@ export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
               table,
               rawVectorCol,
             );
-            if (dims.hasDimsColumn) {
-              if (dims.hasStandardVectorCol === true) {
-                const stdVec = quoteSingleIdentifier("vector");
-                vc = stdVec;
-                blobCond = `(dimensions IS NULL OR dimensions = ${input.dimensions}) AND ${getBlobVectorValidCondition(stdVec)} AND length(${stdVec}) = ${input.dimensions * 4}`;
-                whereParts.push(
-                  `(dimensions IS NULL OR dimensions = ${input.dimensions}) AND (CASE WHEN ${getJsonArrayValidCondition(stdVec)} THEN json_array_length(${stdVec}) = ${input.dimensions} AND NOT EXISTS (SELECT 1 FROM json_each(${stdVec}) WHERE type NOT IN ('integer', 'real')) WHEN ${getBlobVectorValidCondition(stdVec)} THEN length(${stdVec}) = ${input.dimensions * 4} ELSE 0 END)`,
-                );
-              } else {
-                whereParts.push(`dimensions = ${input.dimensions}`);
-              }
-            } else if (dims.hasStandardVectorCol === true) {
+            if (dims.hasStandardVectorCol === true) {
               const stdVec = quoteSingleIdentifier("vector");
               vc = stdVec;
               blobCond = `${getBlobVectorValidCondition(stdVec)} AND length(${stdVec}) = ${input.dimensions * 4}`;
               whereParts.push(
                 `CASE WHEN ${getJsonArrayValidCondition(stdVec)} THEN json_array_length(${stdVec}) = ${input.dimensions} AND NOT EXISTS (SELECT 1 FROM json_each(${stdVec}) WHERE type NOT IN ('integer', 'real')) WHEN ${getBlobVectorValidCondition(stdVec)} THEN length(${stdVec}) = ${input.dimensions * 4} ELSE 0 END`,
               );
+            } else if (dims.hasDimsColumn) {
+              whereParts.push(`dimensions = ${input.dimensions}`);
             } else {
               // Ensure table actually exists so missing tables report TABLE_NOT_FOUND
               await adapter.executeReadQuery(`SELECT 1 FROM ${table} LIMIT 0`);
@@ -301,7 +292,7 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Fetch sample of vectors (allowing headroom in case binary BLOBs contain non-finite floats)
-        const fetchLimit = Math.min(input.sampleSize * 2, 100000);
+        const fetchLimit = Math.min(Math.max(input.sampleSize * 2, 50), 100000);
         const sql = `SELECT ${getVectorSelectExpression(vectorColumn)} as _vec FROM ${table} WHERE ${whereParts.join(" AND ")} LIMIT ${fetchLimit}`;
         const result = await adapter.executeReadQuery(sql, queryParams);
 
@@ -383,7 +374,7 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
           magnitudeStats: {
             min: minMag,
             max: maxMag,
-            avg: avgMag,
+            avg: Math.min(maxMag, Math.max(minMag, avgMag)),
           },
         };
       } catch (error: unknown) {
