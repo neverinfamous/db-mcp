@@ -264,5 +264,71 @@ describe("Introspection Tools - Schema Diff", () => {
       expect(lightweightRes.success).toBe(true);
       expect(lightweightRes.summary.totalChanges).toBeGreaterThan(0);
     });
+
+    it("should handle BigInt defaultValue, name-only table snapshots, and before/after/destination aliases", async () => {
+      const bigIntRes = (await tools.get("sqlite_schema_diff")?.({
+        before: {
+          tables: [
+            {
+              name: "users",
+              columns: [
+                {
+                  name: "id",
+                  type: "INTEGER",
+                  nullable: false,
+                  primaryKey: true,
+                  defaultValue: 9007199254740993n,
+                },
+              ],
+            },
+          ],
+        },
+        after: {
+          tables: [
+            {
+              name: "users",
+              columns: [
+                {
+                  name: "id",
+                  type: "INTEGER",
+                  nullable: false,
+                  primaryKey: true,
+                  defaultValue: 9007199254740994n,
+                },
+              ],
+            },
+          ],
+        },
+      })) as {
+        success: boolean;
+        sections: {
+          tables: {
+            modified: { name: string; changes: { type: string; baseline?: string; target?: string }[] }[];
+          };
+        };
+      };
+
+      expect(bigIntRes.success).toBe(true);
+      const colChange = bigIntRes.sections.tables.modified[0]?.changes[0];
+      expect(colChange?.type).toBe("column_default_changed");
+      expect(colChange?.baseline).toBe('"9007199254740993"');
+      expect(colChange?.target).toBe('"9007199254740994"');
+
+      // Name-only inline table entry (without columns or columnCount) should not falsely flag column_count_changed
+      const nameOnlyRes = (await tools.get("sqlite_schema_diff")?.({
+        source: { tables: [{ name: "users" }] },
+        destination: "current",
+      })) as {
+        success: boolean;
+        sections: { tables: { modified: unknown[] } };
+        summary: { totalChanges: number; severity: string };
+      };
+
+      expect(nameOnlyRes.success).toBe(true);
+      expect(nameOnlyRes.sections.tables.modified).toHaveLength(0);
+      expect(nameOnlyRes.summary.totalChanges).toBe(0);
+      expect(nameOnlyRes.summary.severity).toBe("none");
+    });
   });
 });
+

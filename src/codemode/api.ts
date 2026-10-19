@@ -530,9 +530,15 @@ function normalizeParams(
         }
         if (
           methodName === "constraintAnalysis" ||
-          methodName === "constraints"
+          methodName === "constraints" ||
+          scopedKey === "introspection.constraintAnalysis" ||
+          scopedKey === "introspection.constraints"
         ) {
-          if (typeof arg === "boolean") {
+          if (
+            typeof arg === "boolean" ||
+            (typeof arg === "string" &&
+              ["true", "false"].includes(arg.trim().toLowerCase()))
+          ) {
             return { excludeSystemTables: arg };
           }
           if (Array.isArray(arg)) {

@@ -153,8 +153,12 @@ function diffTableColumns(
         target: String(targetCol.primaryKey),
       });
     }
-    const baseDef = JSON.stringify(baseCol.defaultValue ?? null);
-    const targetDef = JSON.stringify(targetCol.defaultValue ?? null);
+    const serializeDefaultValue = (val: unknown): string =>
+      JSON.stringify(val ?? null, (_key, v: unknown) =>
+        typeof v === "bigint" ? v.toString() : v,
+      );
+    const baseDef = serializeDefaultValue(baseCol.defaultValue);
+    const targetDef = serializeDefaultValue(targetCol.defaultValue);
     if (baseDef !== targetDef) {
       changes.push({
         type: "column_default_changed",
@@ -209,6 +213,10 @@ export function createSchemaDiffTool(adapter: SqliteAdapter): ToolDefinition {
             from: "baseline",
             to: "target",
             source: "baseline",
+            destination: "target",
+            dest: "target",
+            before: "baseline",
+            after: "target",
             excludeSystem: "excludeSystemTables",
             exclude_system: "excludeSystemTables",
             exclude_system_tables: "excludeSystemTables",
@@ -291,9 +299,9 @@ export function createSchemaDiffTool(adapter: SqliteAdapter): ToolDefinition {
             const baseColumns = baseTable.columns;
             const targetColumns = targetTable.columns;
             const baseColCount =
-              baseTable.columnCount ?? baseColumns?.length ?? 0;
+              baseTable.columnCount ?? baseColumns?.length;
             const targetColCount =
-              targetTable.columnCount ?? targetColumns?.length ?? 0;
+              targetTable.columnCount ?? targetColumns?.length;
             
             // Only diff columns if both snapshots included column data (not compact)
             if (baseColumns !== undefined && targetColumns !== undefined) {
@@ -301,7 +309,11 @@ export function createSchemaDiffTool(adapter: SqliteAdapter): ToolDefinition {
               if (changes.length > 0) {
                 modified.push({ name: baseTable.name, changes });
               }
-            } else if (baseColCount !== targetColCount) {
+            } else if (
+              baseColCount !== undefined &&
+              targetColCount !== undefined &&
+              baseColCount !== targetColCount
+            ) {
               modified.push({
                 name: baseTable.name,
                 changes: [{
