@@ -54,7 +54,21 @@ export const JsonInsertSchema = z.object({
     })
     .describe("JSON column name"),
   data: z.unknown().describe("JSON data to insert as a new row"),
-  otherColumns: z.record(z.string(), z.unknown()).optional().describe("Values for other columns in the table"),
+  otherColumns: z
+    .preprocess((val) => {
+      if (val === null) return undefined;
+      if (typeof val === "string") {
+        const trimmed = val.trim();
+        if (trimmed === "") return undefined;
+        try {
+          return JSON.parse(trimmed) as unknown;
+        } catch {
+          return val;
+        }
+      }
+      return val;
+    }, z.record(z.string(), z.unknown()).optional())
+    .describe("Values for other columns in the table"),
 });
 
 const coerceDecimalInteger = (val: unknown): unknown => {

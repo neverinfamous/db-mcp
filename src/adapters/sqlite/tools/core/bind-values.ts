@@ -48,8 +48,28 @@ function decodeSerializedBuffer(data: unknown): Buffer {
 
 function stringifyObject(value: object): string {
   try {
-    return JSON.stringify(value);
+    return JSON.stringify(
+      value,
+      function (this: unknown, key: string, val: unknown) {
+        const orig: unknown =
+          typeof this === "object" && this !== null
+            ? Reflect.get(this, key)
+            : val;
+        if (typeof orig === "number" && !Number.isFinite(orig)) {
+          throw new ValidationError(
+            `Invalid numeric value (${String(orig)}): must be a finite number`,
+          );
+        }
+        if (isDate(orig) && isNaN(orig.getTime())) {
+          throw new ValidationError("Invalid Date provided to normalizeValue");
+        }
+        return val;
+      },
+    );
   } catch (err: unknown) {
+    if (err instanceof ValidationError) {
+      throw err;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     if (msg.toLowerCase().includes("circular")) {
       throw new ValidationError("Cannot stringify circular objects to JSON.");

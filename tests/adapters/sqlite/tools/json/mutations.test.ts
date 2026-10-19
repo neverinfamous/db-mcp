@@ -196,6 +196,33 @@ describe("JSON Mutation Tools", () => {
       })) as { success: boolean; code: string };
       expect(badBufRes.success).toBe(false);
       expect(badBufRes.code).toBe("VALIDATION_ERROR");
+
+      const nestedNanRes = (await tools.get("sqlite_json_insert")?.({
+        table: "doc_types",
+        column: "data",
+        data: { ok: false },
+        otherColumns: { created_at: { nested: Number.NaN } },
+      })) as { success: boolean; code: string };
+      expect(nestedNanRes.success).toBe(false);
+      expect(nestedNanRes.code).toBe("VALIDATION_ERROR");
+
+      const nestedNullKeyRes = (await tools.get("sqlite_json_insert")?.({
+        table: "doc_types",
+        column: "data",
+        data: { ok: false },
+        otherColumns: { created_at: { "bad\x00key": 1 } },
+      })) as { success: boolean; code: string };
+      expect(nestedNullKeyRes.success).toBe(false);
+      expect(nestedNullKeyRes.code).toBe("INVALID_JSON_PATH");
+
+      const jsonStrOtherRes = (await tools.get("sqlite_json_insert")?.({
+        table: "doc_types",
+        column: "data",
+        data: { ok: true },
+        otherColumns: '{"created_at":"2026-02-01"}',
+      })) as { success: boolean; rowsAffected: number };
+      expect(jsonStrOtherRes.success).toBe(true);
+      expect(jsonStrOtherRes.rowsAffected).toBe(1);
     });
   });
 
@@ -333,14 +360,14 @@ describe("JSON Mutation Tools", () => {
 
     it("should support rowid conditions, table-prefixed literal dotted columns, skip corrupt JSONB blobs, and reject invalid mutation paths and null-byte keys", async () => {
       await adapter.executeWriteQuery(
-        `CREATE TABLE tbl_pref (id INTEGER PRIMARY KEY, doc TEXT, "tbl_pref.doc" TEXT)`,
+        `CREATE TABLE tbl_pref (id INTEGER PRIMARY KEY, doc TEXT, "tbl_pref.doc" TEXT, "tbl_pref.rowid" INTEGER)`,
       );
 
       const insRes = (await tools.get("sqlite_json_insert")?.({
         table: "tbl_pref",
         column: '"tbl_pref.doc"',
         data: { hello: "world", arr: ["a", "b"] },
-        otherColumns: { doc: '{"regular":true}' },
+        otherColumns: { doc: '{"regular":true}', '"tbl_pref.rowid"': 777 },
       })) as { success: boolean; rowsAffected: number; lastInsertRowid: number };
       expect(insRes.success).toBe(true);
       expect(insRes.rowsAffected).toBe(1);
@@ -362,6 +389,30 @@ describe("JSON Mutation Tools", () => {
       })) as { success: boolean; rowsAffected: number };
       expect(updRowid.success).toBe(true);
       expect(updRowid.rowsAffected).toBe(1);
+
+      const updLiteralRowidCol = (await tools.get("sqlite_json_update")?.({
+        table: "tbl_pref",
+        column: '"tbl_pref.doc"',
+        paths: ["$.hello"],
+        value: "updated_via_literal_tbl_rowid",
+        conditions: { "tbl_pref.rowid": 777 },
+      })) as { success: boolean; rowsAffected: number };
+      expect(updLiteralRowidCol.success).toBe(true);
+      expect(updLiteralRowidCol.rowsAffected).toBe(1);
+
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "upd_no_rowid" (id INT PRIMARY KEY, doc TEXT) WITHOUT ROWID',
+      );
+      const withoutRowidErr = (await tools.get("sqlite_json_update")?.({
+        table: "upd_no_rowid",
+        column: "doc",
+        path: "$.hello",
+        value: "x",
+        conditions: { rowid: 1 },
+      })) as { success: boolean; code: string; error: string };
+      expect(withoutRowidErr.success).toBe(false);
+      expect(withoutRowidErr.code).toBe("COLUMN_NOT_FOUND");
+      expect(withoutRowidErr.error).toContain("in table 'upd_no_rowid'");
 
       await adapter.executeWriteQuery(
         `INSERT INTO tbl_pref (id, "tbl_pref.doc") VALUES (2, X'CC04FFFFFFFF')`,

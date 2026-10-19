@@ -51,7 +51,10 @@ import {
 import { normalizeBindValue } from "../core/bind-values.js";
 
 import { serializeJson } from "./helpers.js";
-import { isRowidAlias } from "../json-operations/helpers.js";
+import {
+  isRowidAlias,
+  unwrapSinglePathParam,
+} from "../json-operations/helpers.js";
 import { validateColumnExists } from "../column-validation.js";
 
 /**
@@ -202,6 +205,7 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
                 "VALIDATION_ERROR",
               );
             }
+            validateNoNullByteKeys(rawVal);
             safeKeys.push(safeKey);
             queryParams.push(normalizeBindValue(rawVal));
           }
@@ -314,6 +318,7 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
           columnName: "column",
           col: "column",
           jsonPath: "path",
+          paths: "path",
           newValue: "value",
           data: "value",
           condition: "conditions",
@@ -321,6 +326,7 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
           where: "whereClause",
           version: "expectedVersion",
         });
+        aliasedParams = unwrapSinglePathParam(aliasedParams);
         if (isRecord(aliasedParams)) {
           const target: Record<string, unknown> = { ...aliasedParams };
           if (typeof target["conditions"] === "string") {
@@ -406,13 +412,29 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
           for (const cond of input.conditions) {
             if (!cond.isExpression) {
               quoteTableColumn(cond.column, resolvedTarget.table);
-              if (!isRowidAlias(cond.column, resolvedTarget.table)) {
+              try {
                 const resolvedCondCol = await validateColumnExists(
                   adapter,
                   input.table,
                   cond.column,
                 );
                 resolvedColMap.set(cond.column, resolvedCondCol);
+              } catch (colErr: unknown) {
+                if (isRowidAlias(cond.column, resolvedTarget.table)) {
+                  try {
+                    const safeRowidCol = quoteTableColumn(
+                      cond.column,
+                      resolvedTarget.table,
+                    );
+                    await adapter.executeReadQuery(
+                      `SELECT ${safeRowidCol} FROM ${safeTable} LIMIT 0`,
+                    );
+                  } catch {
+                    throw colErr;
+                  }
+                } else {
+                  throw colErr;
+                }
               }
             }
           }
