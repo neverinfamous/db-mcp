@@ -600,6 +600,112 @@ describe("FTS Tools", () => {
       })) as Record<string, unknown>;
       expect(nonePhraseHead["success"]).toBe(false);
       expect(nonePhraseHead["category"]).toBe("validation");
+
+      // 64-bit integer rowid and column preservation, quoted CSV columns, quoted column filters,
+      // 3-part schema validation, explicit schema parameter, and dropped external content columns
+      await adapter.executeWriteQuery(
+        `CREATE VIRTUAL TABLE big_fts USING fts5("col,comma", "col.dot")`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO big_fts(rowid, "col,comma", "col.dot") VALUES (9007199254740993, 'bigpos_token', 9007199254740995), (-9007199254740993, 'bigneg_token', -9007199254740995)`,
+      );
+
+      const bigSearch = (await tools.get("sqlite_fts_search")?.({
+        table: "big_fts",
+        query: "bigpos_token",
+        columns: '"col,comma", "col.dot"',
+      })) as Record<string, unknown>;
+      expect(bigSearch["success"]).toBe(true);
+      const bigRows = bigSearch["results"] as Record<string, unknown>[];
+      expect(bigRows[0]?.["rowid"]).toBe("9007199254740993");
+      expect(bigRows[0]?.["col.dot"]).toBe("9007199254740995");
+
+      const bigWildcard = (await tools.get("sqlite_fts_search")?.({
+        table: "big_fts",
+        query: "*",
+      })) as Record<string, unknown>;
+      expect(bigWildcard["success"]).toBe(true);
+      const bigWildRows = bigWildcard["results"] as Record<string, unknown>[];
+      expect(bigWildRows[0]?.["rowid"]).toBe("-9007199254740993");
+
+      // Quoted column filter in query & invalid parenthesized column prefix sanitization
+      const quotedQueryFilter = (await tools.get("sqlite_fts_search")?.({
+        table: "big_fts",
+        query: '"col,comma":bigpos_token',
+      })) as Record<string, unknown>;
+      expect(quotedQueryFilter["success"]).toBe(true);
+      expect(quotedQueryFilter["rowCount"]).toBe(1);
+
+      const badParenFilter = (await tools.get("sqlite_fts_search")?.({
+        table: "big_fts",
+        query: "badcol:(bigpos_token OR bigneg_token)",
+      })) as Record<string, unknown>;
+      expect(badParenFilter["success"]).toBe(true);
+
+      // 3-part schema mismatch on columns should fail
+      const bad3PartSchema = (await tools.get("sqlite_fts_search")?.({
+        table: "big_fts",
+        query: "bigpos_token",
+        columns: ['temp.big_fts."col,comma"'],
+      })) as Record<string, unknown>;
+      expect(bad3PartSchema["success"]).toBe(false);
+      expect(bad3PartSchema["code"]).toBe("COLUMN_NOT_FOUND");
+
+      // Temp FTS table with explicit schema and swapped 2-arg positional (schema, table) in fts_rebuild
+      await adapter.executeWriteQuery(
+        `CREATE VIRTUAL TABLE temp.big_fts USING fts5(title)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO temp.big_fts VALUES ('temp_only_value')`,
+      );
+      const tempSearch = (await tools.get("sqlite_fts_search")?.({
+        schema: "temp",
+        table: "big_fts",
+        query: "temp_only_value",
+      })) as Record<string, unknown>;
+      expect(tempSearch["success"]).toBe(true);
+      expect(tempSearch["rowCount"]).toBe(1);
+
+      const swappedRebuild = (await tools.get("sqlite_fts_rebuild")?.({
+        table: "temp",
+        schema: "big_fts",
+      })) as Record<string, unknown>;
+      expect(swappedRebuild["success"]).toBe(true);
+      expect(swappedRebuild["tableName"]).toBe("big_fts");
+
+      // Dropped column on external content table
+      await adapter.executeWriteQuery(
+        `CREATE TABLE ext_col_src (id INTEGER PRIMARY KEY, title TEXT, body TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO ext_col_src VALUES (1, 'Alpha', 'Beta')`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE VIRTUAL TABLE ext_col_fts USING fts5(title, body, content='ext_col_src', content_rowid='id')`,
+      );
+      await tools.get("sqlite_fts_rebuild")?.({ table: "ext_col_fts" });
+      await adapter.executeWriteQuery(
+        `ALTER TABLE ext_col_src DROP COLUMN body`,
+      );
+
+      const extColSearch = (await tools.get("sqlite_fts_search")?.({
+        table: "ext_col_fts",
+        query: "Alpha",
+      })) as Record<string, unknown>;
+      expect(extColSearch["success"]).toBe(false);
+      expect(extColSearch["code"]).toBe("COLUMN_NOT_FOUND");
+      expect(String(extColSearch["error"])).toContain(
+        "external content table 'ext_col_src'",
+      );
+
+      const extColRebuild = (await tools.get("sqlite_fts_rebuild")?.({
+        table: "ext_col_fts",
+      })) as Record<string, unknown>;
+      expect(extColRebuild["success"]).toBe(false);
+      expect(extColRebuild["code"]).toBe("COLUMN_NOT_FOUND");
+      expect(String(extColRebuild["error"])).toContain(
+        "external content table 'ext_col_src'",
+      );
     });
   });
 });

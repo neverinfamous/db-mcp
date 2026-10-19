@@ -443,21 +443,19 @@ const resolveTableAlias = (val: unknown): unknown => {
         } catch {
           columns = [rawColumns];
         }
-      } else if (
-        trimmed.includes(",") &&
-        !trimmed.startsWith('"') &&
-        !trimmed.startsWith("'") &&
-        !trimmed.startsWith("`") &&
-        !trimmed.startsWith("[")
-      ) {
-        columns = trimmed
-          .split(",")
-          .map((s) => s.trim())
-          .filter((s) => s.length > 0);
+      } else if (trimmed.includes(",")) {
+        const splitParts = splitTopLevelCommaList(trimmed);
+        if (splitParts.length > 1) {
+          columns = splitParts.filter((s) => s.length > 0);
+        } else {
+          columns = [rawColumns];
+        }
       } else {
         columns = [rawColumns];
       }
     }
+    const schema =
+      normalized["schema"] ?? normalized["database"] ?? normalized["db"];
     const highlight =
       normalized["highlight"] ??
       normalized["snippets"] ??
@@ -486,6 +484,7 @@ const resolveTableAlias = (val: unknown): unknown => {
 
     const res: Record<string, unknown> = { ...normalized };
     if (table !== undefined) res["table"] = table;
+    if (schema !== undefined) res["schema"] = schema;
     if (query !== undefined) res["query"] = query;
     if (columns !== undefined) res["columns"] = columns;
     if (highlight !== undefined) res["highlight"] = highlight;
@@ -510,6 +509,7 @@ export const FtsSearchSchema = z.preprocess(
       .describe("FTS table name"),
     tableName: z.string().optional().describe("Alias for table"),
     ftsTable: z.string().optional().describe("Alias for table"),
+    schema: z.string().optional().describe("Database schema name"),
     query: z
       .string()
       .min(1, "Query cannot be empty")
@@ -578,6 +578,7 @@ export const FtsRebuildSchema = z.preprocess(
       .describe("FTS table name to rebuild"),
     tableName: z.string().optional().describe("Alias for table"),
     ftsTable: z.string().optional().describe("Alias for table"),
+    schema: z.string().optional().describe("Database schema name"),
   }),
 );
 export type FtsRebuildInput = z.infer<typeof FtsRebuildSchema>;

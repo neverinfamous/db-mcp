@@ -4,8 +4,14 @@ import {
   ValidationError,
   ExtensionNotAvailableError,
 } from "../../../../utils/errors/index.js";
-import { unquoteIdentifier } from "../../../../utils/identifiers.js";
-import { validateIdentifierReference } from "../column-validation.js";
+import {
+  parseTableReference,
+  unquoteIdentifier,
+} from "../../../../utils/identifiers.js";
+import {
+  validateIdentifierReference,
+  validateTableExists,
+} from "../column-validation.js";
 import { resolveBareColumnName } from "./helpers.js";
 
 /**
@@ -43,6 +49,139 @@ export function throwFts5UnavailableError(): never {
 }
 
 /**
+ * Resolve FTS table target with optional explicit schema parameter and
+ * optional swapped 2-arg positional (schema, table) disambiguation.
+ */
+export async function resolveFtsTableTarget(
+  adapter: SqliteAdapter,
+  rawTable: string,
+  rawSchema?: string,
+  allowSwappedPositional = false,
+): Promise<{ schema: string; table: string; displayTable: string }> {
+  if (rawSchema === undefined || rawSchema.trim() === "") {
+    const resolved = await validateTableExists(adapter, rawTable);
+    return { ...resolved, displayTable: rawTable };
+  }
+
+  const dbList = await adapter.executeReadQuery("PRAGMA database_list");
+  const knownSchemas = new Set<string>(["main", "temp"]);
+  for (const r of dbList.rows ?? []) {
+    if (typeof r["name"] === "string" && r["name"] !== "") {
+      knownSchemas.add(r["name"]);
+    }
+  }
+  const findMatchingSchema = (candidate: string): string | undefined => {
+    for (const s of knownSchemas) {
+      if (s.toLowerCase() === candidate.toLowerCase()) {
+        return s;
+      }
+    }
+    return undefined;
+  };
+
+  let effectiveTable = rawTable;
+  let effectiveSchema = rawSchema;
+  if (allowSwappedPositional) {
+    const cleanTable = unquoteIdentifier(rawTable.trim());
+    const cleanSchema = unquoteIdentifier(rawSchema.trim());
+    if (
+      findMatchingSchema(cleanTable) !== undefined &&
+      findMatchingSchema(cleanSchema) === undefined
+    ) {
+      effectiveSchema = rawTable;
+      effectiveTable = rawSchema;
+    }
+  }
+
+  validateIdentifierReference(effectiveSchema);
+  validateIdentifierReference(effectiveTable);
+
+  const cleanTargetSchema = unquoteIdentifier(effectiveSchema.trim());
+  const matchedSchema = findMatchingSchema(cleanTargetSchema);
+  if (!matchedSchema) {
+    throw new ValidationError(
+      `Database schema '${cleanTargetSchema}' does not exist`,
+      "INVALID_SCHEMA",
+      {
+        suggestion:
+          "Run PRAGMA database_list to see attached database schemas.",
+      },
+    );
+  }
+
+  const parsed = parseTableReference(effectiveTable);
+  const fullUnquoted = unquoteIdentifier(effectiveTable.trim());
+
+  // Check if effectiveTable is a literal table name in matchedSchema first
+  const literalCheck = await adapter.executeReadQuery(
+    "SELECT schema, name FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(schema) = LOWER(?) AND LOWER(name) = LOWER(?)",
+    [matchedSchema, fullUnquoted],
+  );
+  if (literalCheck.rows && literalCheck.rows.length > 0) {
+    const row = literalCheck.rows[0];
+    return {
+      schema: typeof row?.["schema"] === "string" ? row["schema"] : matchedSchema,
+      table: typeof row?.["name"] === "string" ? row["name"] : fullUnquoted,
+      displayTable: effectiveTable,
+    };
+  }
+
+  // If effectiveTable has a schema prefix (e.g. main.tbl or temp.tbl), verify it matches matchedSchema
+  if (parsed.schema !== undefined && parsed.schema !== "") {
+    if (parsed.schema.toLowerCase() !== matchedSchema.toLowerCase()) {
+      throw new ResourceNotFoundError(
+        `Table '${effectiveTable}' does not exist in schema '${matchedSchema}'`,
+        "TABLE_NOT_FOUND",
+        {
+          suggestion:
+            "Ensure the schema parameter matches the table's schema qualifier.",
+          resourceType: "table",
+          resourceName: effectiveTable,
+        },
+      );
+    }
+    const qualifiedCheck = await adapter.executeReadQuery(
+      "SELECT schema, name FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(schema) = LOWER(?) AND LOWER(name) = LOWER(?)",
+      [matchedSchema, parsed.table],
+    );
+    if (qualifiedCheck.rows && qualifiedCheck.rows.length > 0) {
+      const row = qualifiedCheck.rows[0];
+      return {
+        schema: typeof row?.["schema"] === "string" ? row["schema"] : matchedSchema,
+        table: typeof row?.["name"] === "string" ? row["name"] : parsed.table,
+        displayTable: effectiveTable,
+      };
+    }
+  }
+
+  // Handle system schema tables (sqlite_master / sqlite_schema) so verifyFts5Table reports VALIDATION_ERROR
+  const isSystemSchemaTable = [
+    "sqlite_master",
+    "sqlite_schema",
+    "sqlite_temp_master",
+    "sqlite_temp_schema",
+  ].includes(fullUnquoted.toLowerCase());
+  if (isSystemSchemaTable) {
+    return {
+      schema: matchedSchema,
+      table: fullUnquoted,
+      displayTable: effectiveTable,
+    };
+  }
+
+  throw new ResourceNotFoundError(
+    `Table '${effectiveTable}' does not exist`,
+    "TABLE_NOT_FOUND",
+    {
+      suggestion:
+        "Table not found. Run sqlite_list_tables to see available tables.",
+      resourceType: "table",
+      resourceName: effectiveTable,
+    },
+  );
+}
+
+/**
  * Verify a table is actually an FTS5 virtual table
  * @throws ValidationError if it is not an FTS5 table
  */
@@ -58,7 +197,6 @@ export async function verifyFts5Table(
     schema = resolved.schema !== "" ? resolved.schema : null;
     tableBaseName = resolved.table;
   } else {
-    const { parseTableReference, unquoteIdentifier } = await import("../../../../utils/identifiers.js");
     const parsed = parseTableReference(tableName);
     if (parsed.schema) {
       const dbList = await adapter.executeReadQuery("PRAGMA database_list");
@@ -116,12 +254,13 @@ export async function verifyFts5Table(
 /**
  * Resolve and validate a column reference against an FTS5 table's column list.
  * Supports quoted identifiers, case-insensitive matching, literal dotted column names,
- * and `table.column` qualified references.
+ * and `table.column` / `schema.table.column` qualified references.
  */
 export function resolveFtsColumn(
   col: string,
   tableCols: string[],
   tableName: string,
+  tableSchema?: string,
 ): { bareCol: string; colIdx: number } {
   if (col.includes("\x00")) {
     validateIdentifierReference(col);
@@ -144,6 +283,7 @@ export function resolveFtsColumn(
     col,
     unquoteIdentifier(tableName.trim()),
     existingSet,
+    tableSchema !== undefined && tableSchema !== "" ? tableSchema : "main",
   );
   let idx = tableCols.indexOf(bare);
   if (idx === -1) {
@@ -165,7 +305,7 @@ export function resolveFtsColumn(
 
 /**
  * Translates SQLite FTS5 query errors (syntax, detail=none/column restrictions,
- * invalid column filters, or missing external content tables) into structured DbMcpErrors.
+ * invalid column filters, or missing external content tables/columns) into structured DbMcpErrors.
  */
 export async function handleFtsQueryError(
   err: unknown,
@@ -187,6 +327,43 @@ export async function handleFtsQueryError(
       return new ValidationError(
         `Unsupported FTS5 query for table '${tableName}' configuration: ${err.message}`,
         "FTS_UNSUPPORTED_QUERY",
+      );
+    }
+    // Check if an external content table is missing a column referenced by FTS5 (SQLite aliases the content table as 'T')
+    const extColMatch = /(?:no such column:\s*|Column ')T\.([^'\s]+)/i.exec(
+      err.message,
+    );
+    if (extColMatch?.[1]) {
+      const missingCol = extColMatch[1];
+      let sqlText = createSql ?? "";
+      if (!sqlText) {
+        const createSqlRes = await adapter.executeReadQuery(
+          `SELECT sql FROM sqlite_master WHERE type='table' AND LOWER(name)=LOWER(?)`,
+          [unquoteIdentifier(tableName.trim())],
+        );
+        const rawSql = createSqlRes.rows?.[0]?.["sql"];
+        sqlText = typeof rawSql === "string" ? rawSql : "";
+      }
+      const contentMatch =
+        /\bcontent\s*=\s*('(?:[^']|'')*'|"(?:[^"]|"")*"|\[[^\]]*\]|`[^`]*`|[a-zA-Z0-9_$.]+)(?=\s*(?:,|\)))/i.exec(
+          sqlText,
+        );
+      const sourceTable = contentMatch?.[1]
+        ? unquoteIdentifier(contentMatch[1])
+        : "";
+      const sourceDesc = sourceTable
+        ? `external content table '${sourceTable}' for FTS table '${tableName}'`
+        : `external content table for FTS table '${tableName}'`;
+      return new ResourceNotFoundError(
+        `Column '${missingCol}' not found in ${sourceDesc}`,
+        "COLUMN_NOT_FOUND",
+        {
+          resourceType: "column",
+          resourceName: missingCol,
+          suggestion: sourceTable
+            ? `Ensure column '${missingCol}' exists in source content table '${sourceTable}', or recreate the FTS index '${tableName}'.`
+            : `Ensure column '${missingCol}' exists in the source content table, or recreate the FTS index '${tableName}'.`,
+        },
       );
     }
     if (

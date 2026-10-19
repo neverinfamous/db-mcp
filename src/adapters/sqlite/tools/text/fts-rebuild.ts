@@ -7,7 +7,6 @@ import {
   ResourceNotFoundError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
-import { validateTableExists } from "../column-validation.js";
 import {
   FtsRebuildSchema,
   FtsRebuildOutputSchema,
@@ -17,7 +16,9 @@ import {
   isFts5UnavailableError,
   createFts5UnavailableError,
   throwFts5UnavailableError,
+  resolveFtsTableTarget,
   verifyFts5Table,
+  handleFtsQueryError,
 } from "./fts-utils.js";
 
 /**
@@ -33,25 +34,37 @@ export function createFtsRebuildTool(adapter: SqliteAdapter): ToolDefinition {
     requiredScopes: ["admin"],
     annotations: admin("FTS Rebuild"),
     handler: async (params: unknown, _context: RequestContext) => {
+      let rawTableName = "";
+      let createSql = "";
       try {
         const input = FtsRebuildSchema.parse(params);
+        rawTableName = input.table;
 
         // Upfront FTS5 availability check
         if (!isFts5Available(adapter)) {
           throwFts5UnavailableError();
         }
 
-        // Validate FTS table name and existence
-        const resolved = await validateTableExists(adapter, input.table);
-        const createSql = await verifyFts5Table(adapter, input.table, resolved);
+        // Validate FTS table name and existence (with optional schema or swapped positional schema/table)
+        const resolved = await resolveFtsTableTarget(
+          adapter,
+          input.table,
+          input.schema,
+          true,
+        );
+        rawTableName = resolved.displayTable;
+        createSql = await verifyFts5Table(
+          adapter,
+          resolved.displayTable,
+          resolved,
+        );
         const safeTableBaseName = quoteSingleIdentifier(resolved.table);
         const safeTable = resolved.schema ? `${quoteSingleIdentifier(resolved.schema)}.${safeTableBaseName}` : safeTableBaseName;
-
 
         // Contentless FTS5 tables (content='') cannot be rebuilt
         if (/\bcontent\s*=\s*(?:''|"")(?:\s*,|\s*\))/i.test(createSql)) {
           throw new ValidationError(
-            `Cannot rebuild contentless FTS5 table '${input.table}' (content='')`,
+            `Cannot rebuild contentless FTS5 table '${resolved.displayTable}' (content='')`,
             "VALIDATION_ERROR",
             {
               suggestion:
@@ -74,12 +87,12 @@ export function createFtsRebuildTool(adapter: SqliteAdapter): ToolDefinition {
             );
             if (!extCheck.rows || extCheck.rows.length === 0) {
               throw new ResourceNotFoundError(
-                `Source content table '${extTableName}' not found for external content FTS table '${input.table}'`,
+                `Source content table '${extTableName}' not found for external content FTS table '${resolved.displayTable}'`,
                 "TABLE_NOT_FOUND",
                 {
                   resourceType: "table",
                   resourceName: extTableName,
-                  suggestion: `Recreate the missing content table '${extTableName}' or drop the FTS index '${input.table}'.`,
+                  suggestion: `Recreate the missing content table '${extTableName}' or drop the FTS index '${resolved.displayTable}'.`,
                 },
               );
             }
@@ -92,14 +105,15 @@ export function createFtsRebuildTool(adapter: SqliteAdapter): ToolDefinition {
 
         return {
           success: true,
-          message: `FTS5 index '${input.table}' rebuilt`,
-          tableName: input.table,
+          message: `FTS5 index '${resolved.displayTable}' rebuilt`,
+          tableName: resolved.displayTable,
         };
       } catch (error: unknown) {
         if (isFts5UnavailableError(error)) {
           return formatHandlerError(createFts5UnavailableError());
         }
         if (
+          !(error instanceof ValidationError) &&
           error instanceof Error &&
           error.message.toLowerCase().includes("contentless fts5 table")
         ) {
@@ -114,7 +128,9 @@ export function createFtsRebuildTool(adapter: SqliteAdapter): ToolDefinition {
             ),
           );
         }
-        return formatHandlerError(error);
+        return formatHandlerError(
+          await handleFtsQueryError(error, adapter, rawTableName, createSql),
+        );
       }
     },
   };

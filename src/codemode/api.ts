@@ -2312,9 +2312,15 @@ function normalizeParams(
       ];
       for (let i = 2; i < args.length; i++) {
         const arg = args[i];
+        const trimmedStr = typeof arg === "string" ? arg.trim() : "";
+        const isBoolStr =
+          typeof arg === "string" && /^(?:true|false)$/i.test(trimmedStr);
+        const isNumericStr =
+          typeof arg === "string" && /^[+-]?\d+$/.test(trimmedStr);
+
         if (Array.isArray(arg) && !dynamicMapping.includes("columns")) {
           dynamicMapping.push("columns");
-        } else if (typeof arg === "number") {
+        } else if (typeof arg === "number" || isNumericStr) {
           if (!dynamicMapping.includes("limit")) {
             dynamicMapping.push("limit");
           } else if (!dynamicMapping.includes("offset")) {
@@ -2323,7 +2329,7 @@ function normalizeParams(
             const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
             if (fallback !== undefined) dynamicMapping.push(fallback);
           }
-        } else if (typeof arg === "boolean") {
+        } else if (typeof arg === "boolean" || isBoolStr) {
           const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
           if (nextBool !== undefined) {
             dynamicMapping.push(nextBool);
@@ -2332,7 +2338,7 @@ function normalizeParams(
           if (
             i === 2 &&
             !dynamicMapping.includes("columns") &&
-            !/^eyJ[A-Za-z0-9+/=_-]+$/.test(arg.trim())
+            !/^eyJ[A-Za-z0-9+/=_-]+$/.test(trimmedStr)
           ) {
             dynamicMapping.push("columns");
           } else if (!dynamicMapping.includes("cursor")) {

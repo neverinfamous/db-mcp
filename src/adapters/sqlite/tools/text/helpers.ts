@@ -405,6 +405,7 @@ export function resolveBareColumnName(
   colRef: string,
   resolvedTableName: string,
   existingColumns?: ReadonlySet<string>,
+  resolvedSchema?: string,
 ): string {
   const rawUnquoted = unquoteIdentifier(colRef);
   if (existingColumns?.has(rawUnquoted.toLowerCase()) === true) {
@@ -422,18 +423,25 @@ export function resolveBareColumnName(
     if (colParsed.schema.toLowerCase() === resolvedTableName.toLowerCase()) {
       return colParsed.table;
     }
-    const innerUnquoted = unquoteIdentifier(colParsed.table);
+    const effectiveSchema =
+      resolvedSchema && resolvedSchema !== "" ? resolvedSchema : "main";
     if (
-      innerUnquoted.toLowerCase().startsWith(prefix) &&
-      innerUnquoted.length > prefix.length
+      resolvedSchema === undefined ||
+      colParsed.schema.toLowerCase() === effectiveSchema.toLowerCase()
     ) {
-      return unquoteIdentifier(innerUnquoted.slice(prefix.length));
-    }
-    const innerParsed = parseTableReference(colParsed.table);
-    if (
-      innerParsed.schema?.toLowerCase() === resolvedTableName.toLowerCase()
-    ) {
-      return innerParsed.table;
+      const innerUnquoted = unquoteIdentifier(colParsed.table);
+      if (
+        innerUnquoted.toLowerCase().startsWith(prefix) &&
+        innerUnquoted.length > prefix.length
+      ) {
+        return unquoteIdentifier(innerUnquoted.slice(prefix.length));
+      }
+      const innerParsed = parseTableReference(colParsed.table);
+      if (
+        innerParsed.schema?.toLowerCase() === resolvedTableName.toLowerCase()
+      ) {
+        return innerParsed.table;
+      }
     }
   }
   return rawUnquoted;
@@ -841,12 +849,20 @@ export function sanitizeFtsQuery(query: string, validColumns?: string[]): string
   // so inner special characters, parentheses, colons, commas, and operators are preserved.
   const quotedLiterals: string[] = [];
   clean = clean.replace(
-    /(^|[\s(:])?"([^"]+)"(?=[\s)*,]|$)?/g,
-    (_m: string, pre: string | undefined, inner: string) => {
+    /(^|[\s(:])?"([^"]+)"(?=[\s)*,:]|$)?/g,
+    (
+      match: string,
+      pre: string | undefined,
+      inner: string,
+      offset: number,
+      fullStr: string,
+    ) => {
       const idx = quotedLiterals.length;
       quotedLiterals.push(`"${inner}"`);
       const leading = pre ?? " ";
-      return `${leading}__FTS_QUOTE_${String(idx)}__ `;
+      const nextChar = fullStr[offset + match.length];
+      const trailing = nextChar === ":" ? "" : " ";
+      return `${leading}__FTS_QUOTE_${String(idx)}__${trailing}`;
     },
   );
   clean = clean.replace(/\s+/g, " ").trim();
@@ -900,23 +916,51 @@ export function sanitizeFtsQuery(query: string, validColumns?: string[]): string
     clean = clean.replace(/\s+/g, " ").trim();
   }
 
-  // 6. Prevent invalid column filters (e.g. http://...)
+  // 6. Prevent invalid column filters (e.g. http://... or badcol:(...))
   if (validColumns && validColumns.length > 0) {
+    const colGroupRegex = /(^|\s|AND |OR |NOT |\()([a-zA-Z0-9_]+):(?=\()/gi;
+    clean = clean.replace(colGroupRegex, (_match: string, prefix: string, col: string) => {
+      const candidateCol = /^__FTS_QUOTE_\d+__$/.test(col)
+        ? restoreQuotes(col, true)
+        : col;
+      const matchedCol = validColumns.find(
+        (vc) => vc.toLowerCase() === candidateCol.toLowerCase(),
+      );
+      if (!matchedCol) {
+        const qIdx = quotedLiterals.length;
+        quotedLiterals.push(`"${candidateCol.replace(/"/g, '""')}"`);
+        return `${prefix}__FTS_QUOTE_${String(qIdx)}__ AND `;
+      }
+      if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(matchedCol)) {
+        return `${prefix}${matchedCol}:`;
+      }
+      const qIdx = quotedLiterals.length;
+      quotedLiterals.push(`"${matchedCol.replace(/"/g, '""')}"`);
+      return `${prefix}__FTS_QUOTE_${String(qIdx)}__:`;
+    });
     const colFilterRegex = /(^|\s|AND |OR |NOT |\()([a-zA-Z0-9_]+):([^\s()][^\s()]*)/gi;
     clean = clean.replace(colFilterRegex, (_match: string, prefix: string, col: string, val: string) => {
-      if (/^__FTS_QUOTE_\d+__$/.test(col)) {
-        return `${prefix}"${restoreQuotes(col, true)}:${restoreQuotes(val, true)}"`;
-      }
+      const candidateCol = /^__FTS_QUOTE_\d+__$/.test(col)
+        ? restoreQuotes(col, true)
+        : col;
       const matchedCol = validColumns.find(
-        (vc) => vc.toLowerCase() === col.toLowerCase(),
+        (vc) => vc.toLowerCase() === candidateCol.toLowerCase(),
       );
       if (!matchedCol) {
         // Not a valid column, so it's not a column filter. Escape the colon by wrapping the whole thing in quotes
-        return `${prefix}"${col}:${restoreQuotes(val, true)}"`;
+        return `${prefix}"${candidateCol}:${restoreQuotes(val, true)}"`;
       }
-      return `${prefix}${matchedCol}:${val}`;
+      if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(matchedCol)) {
+        return `${prefix}${matchedCol}:${val}`;
+      }
+      const qIdx = quotedLiterals.length;
+      quotedLiterals.push(`"${matchedCol.replace(/"/g, '""')}"`);
+      return `${prefix}__FTS_QUOTE_${String(qIdx)}__:${val}`;
     });
   } else {
+    clean = clean.replace(/(__FTS_QUOTE_\d+__):(?=\()/g, (_m: string, qCol: string) => {
+      return `${qCol} AND `;
+    });
     clean = clean.replace(/(__FTS_QUOTE_\d+__):([^\s()]+)/g, (_m: string, qCol: string, val: string) => {
       return `"${restoreQuotes(qCol, true)}:${restoreQuotes(val, true)}"`;
     });
