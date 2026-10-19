@@ -532,7 +532,48 @@ const coerceSelectColumns = (val: unknown): unknown => {
       }
     }
     if (trimmed.includes(",")) {
-      return trimmed.split(",").map((s) => s.trim());
+      const parts: string[] = [];
+      let current = "";
+      let quoteChar: string | null = null;
+      let bracketDepth = 0;
+      let hasUnquotedComma = false;
+
+      for (let i = 0; i < trimmed.length; i++) {
+        const ch = trimmed[i] ?? "";
+        if (quoteChar !== null) {
+          current += ch;
+          if (ch === quoteChar) {
+            if (trimmed[i + 1] === quoteChar) {
+              current += trimmed[i + 1] ?? "";
+              i++;
+            } else {
+              quoteChar = null;
+            }
+          }
+          continue;
+        }
+        if (ch === '"' || ch === "'" || ch === "`") {
+          quoteChar = ch;
+          current += ch;
+        } else if (ch === "[") {
+          bracketDepth++;
+          current += ch;
+        } else if (ch === "]" && bracketDepth > 0) {
+          bracketDepth--;
+          current += ch;
+        } else if (ch === "," && bracketDepth === 0) {
+          hasUnquotedComma = true;
+          parts.push(current.trim());
+          current = "";
+        } else {
+          current += ch;
+        }
+      }
+
+      if (hasUnquotedComma) {
+        parts.push(current.trim());
+        return parts;
+      }
     }
     return [val];
   }

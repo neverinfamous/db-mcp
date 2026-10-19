@@ -5521,29 +5521,69 @@ function normalizeParams(
     methodName === "diffDate" ||
     scopedKey === "core.diffDate"
   ) {
-    const baseKeys =
+    const isDateAdd =
       methodName === "dateAdd" ||
       scopedKey === "core.dateAdd" ||
       methodName === "addDate" ||
-      scopedKey === "core.addDate"
-        ? ["table", "column", "amount", "unit"]
+      scopedKey === "core.addDate";
+    const hasTupleColumns =
+      !isDateAdd &&
+      Array.isArray(args[1]) &&
+      args[1].length === 2 &&
+      args[1].every((item) => typeof item === "string");
+    const hasSingleTupleColumn =
+      isDateAdd &&
+      Array.isArray(args[1]) &&
+      args[1].length === 1 &&
+      typeof args[1][0] === "string";
+    const baseKeys = isDateAdd
+      ? hasSingleTupleColumn
+        ? ["table", "columns", "amount", "unit"]
+        : ["table", "column", "amount", "unit"]
+      : hasTupleColumns
+        ? ["table", "columns", "unit"]
         : ["table", "column1", "column2", "unit"];
-    if (args.length >= 5 && typeof args[4] === "number") {
-      effectiveParamMapping = [...baseKeys, "limit", "selectColumns", "conditions"];
-    } else if (
-      args.length >= 5 &&
-      Array.isArray(args[4]) &&
-      args[4].length > 0 &&
-      args[4].every((item) => typeof item === "string")
-    ) {
-      effectiveParamMapping = [...baseKeys, "selectColumns", "limit", "conditions"];
-    } else if (
-      args.length >= 6 &&
-      Array.isArray(args[5]) &&
-      args[5].every((item) => typeof item === "string")
-    ) {
-      effectiveParamMapping = [...baseKeys, "conditions", "selectColumns", "limit"];
+
+    const dynamicMapping: string[] = [...baseKeys];
+    const optionalKeys = ["conditions", "limit", "selectColumns"];
+    for (let i = baseKeys.length; i < args.length; i++) {
+      const arg = args[i];
+      if (
+        (typeof arg === "number" ||
+          (typeof arg === "string" &&
+            arg.trim() !== "" &&
+            /^-?\d+(?:\.\d+)?$/.test(arg.trim()))) &&
+        !dynamicMapping.includes("limit")
+      ) {
+        dynamicMapping.push("limit");
+      } else if (
+        Array.isArray(arg) &&
+        arg.length > 0 &&
+        arg.every((item) => typeof item === "string") &&
+        !dynamicMapping.includes("selectColumns")
+      ) {
+        dynamicMapping.push("selectColumns");
+      } else if (
+        (isRecord(arg) ||
+          (Array.isArray(arg) &&
+            (arg.length === 0 || arg.some((item) => isRecord(item)))) ||
+          typeof arg === "string") &&
+        !dynamicMapping.includes("conditions")
+      ) {
+        dynamicMapping.push("conditions");
+      } else {
+        const fallback = optionalKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) {
+          dynamicMapping.push(fallback);
+        }
+      }
     }
+    for (const key of optionalKeys) {
+      if (!dynamicMapping.includes(key)) {
+        dynamicMapping.push(key);
+      }
+    }
+    effectiveParamMapping = dynamicMapping;
   }
 
   if (
@@ -8367,6 +8407,25 @@ function normalizeParams(
                         "returnColumns",
                         "columns",
                         "select",
+                        ...(result["column"] !== undefined ||
+                        result["column1"] !== undefined ||
+                        result["columns"] !== undefined
+                          ? []
+                          : [
+                              "column",
+                              "columnName",
+                              "col",
+                              "column1",
+                              "column2",
+                              "col1",
+                              "col2",
+                              "columnName1",
+                              "columnName2",
+                              "startColumn",
+                              "endColumn",
+                              "amount",
+                              "unit",
+                            ]),
                       ])
                   : methodName === "set" ||
                       methodName === "put" ||

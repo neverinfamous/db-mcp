@@ -83,11 +83,13 @@ export function createEnableVersioningTool(
         };
       }
 
-      const pragmaListQuery = `SELECT type FROM pragma_table_list(?) WHERE LOWER(schema) = LOWER(?) LIMIT 1`;
+      const pragmaListQuery = `SELECT type, wr FROM pragma_table_list(?) WHERE LOWER(schema) = LOWER(?) LIMIT 1`;
       const pragmaListParams = [table, schema];
       const tableCheck = await adapter.executeReadQuery(pragmaListQuery, pragmaListParams);
+      let isWithoutRowid = false;
       if (tableCheck.rows && tableCheck.rows.length > 0) {
         const tableType = tableCheck.rows[0]?.["type"];
+        isWithoutRowid = Number(tableCheck.rows[0]?.["wr"]) === 1;
         if (tableType === "view" || tableType === "virtual" || tableType === "shadow") {
           return {
             ...formatHandlerError(
@@ -194,18 +196,27 @@ export function createEnableVersioningTool(
           }
         }
 
-        const pkColumns = (pragmaCheck.rows ?? [])
+        const pkRows = (pragmaCheck.rows ?? [])
           .filter((col: Record<string, unknown>) => Number(col["pk"]) > 0)
-          .sort((a: Record<string, unknown>, b: Record<string, unknown>) => Number(a["pk"]) - Number(b["pk"]))
-          .map((col: Record<string, unknown>) => String(col["name"]));
+          .sort((a: Record<string, unknown>, b: Record<string, unknown>) => Number(a["pk"]) - Number(b["pk"]));
 
         let whereClause: string;
-        if (pkColumns.length > 0) {
-          whereClause = pkColumns
-            .map(
-              (col: string) =>
-                `${quoteSingleIdentifier(col)} = NEW.${quoteSingleIdentifier(col)}`,
-            )
+        if (pkRows.length > 0) {
+          whereClause = pkRows
+            .map((colObj: Record<string, unknown>) => {
+              const col = String(colObj["name"]);
+              const safeCol = quoteSingleIdentifier(col);
+              const isSingleIntPk =
+                pkRows.length === 1 &&
+                String(colObj["type"]).toUpperCase() === "INTEGER";
+              const isGuaranteedNonNull =
+                isWithoutRowid ||
+                isSingleIntPk ||
+                Number(colObj["notnull"]) > 0;
+              return isGuaranteedNonNull
+                ? `${safeCol} = NEW.${safeCol}`
+                : `${safeCol} IS NEW.${safeCol}`;
+            })
             .join(" AND ");
         } else {
           const existingColsLower = new Set(

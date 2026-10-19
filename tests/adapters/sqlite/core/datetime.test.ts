@@ -511,5 +511,136 @@ describe("Core Tools - Datetime", () => {
       expect(resBigIntOut.success).toBe(false);
       expect(resBigIntOut.code).toBe("VALIDATION_ERROR");
     });
+
+    it("should normalize julianday ULP drift, validate 3-part schema.table.rowid, parse quoted CSV selectColumns with commas, and support Code Mode positional permutations", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE dt_edge (id INTEGER PRIMARY KEY, start_dt TEXT, end_dt TEXT, "col,with,comma" TEXT, "dt_edge.rowid" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO dt_edge VALUES
+          (1, '2024-02-28 17:00:00', '2024-03-01 12:00:00', 'c1', 'lit_rowid_1'),
+          (2, '2026-01-01 02:00:00', '2026-01-02 00:00:00', 'c2', 'lit_rowid_2')`,
+      );
+
+      // 1. julianday ULP drift normalization (exact 43 hours and 172800.5 seconds, preserving 22/24 repeating days)
+      const hrsRes = (await tools.get("sqlite_date_diff")?.({
+        table: "dt_edge",
+        column1: "end_dt",
+        column2: "start_dt",
+        unit: "hours",
+        conditions: [{ column: "id", operator: "=", value: 1 }],
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(hrsRes.success).toBe(true);
+      expect(hrsRes.rows?.[0]?.["date_diff_result"]).toBe(43);
+
+      const secRes = (await tools.get("sqlite_date_diff")?.({
+        table: "dt_edge",
+        column1: "1709294400.5",
+        column2: "1709121600",
+        unit: "seconds",
+        limit: 1,
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(secRes.success).toBe(true);
+      expect(secRes.rows?.[0]?.["date_diff_result"]).toBe(172800.5);
+
+      const fracDaysRes = (await tools.get("sqlite_date_diff")?.({
+        table: "dt_edge",
+        column1: "end_dt",
+        column2: "start_dt",
+        unit: "days",
+        conditions: [{ column: "id", operator: "=", value: 2 }],
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(fracDaysRes.success).toBe(true);
+      expect(fracDaysRes.rows?.[0]?.["date_diff_result"]).toBeCloseTo(22 / 24, 9);
+      expect(fracDaysRes.rows?.[0]?.["date_diff_result"]).not.toBe(0.917);
+
+      // 2. 3-part bogus_schema.dt_edge.rowid rejected, while literal "dt_edge.rowid" andquoted CSV selectColumns succeed
+      const badSchemaSel = (await tools.get("sqlite_date_diff")?.({
+        table: "dt_edge",
+        column1: "end_dt",
+        column2: "start_dt",
+        unit: "days",
+        selectColumns: ["bogus_schema.dt_edge.rowid"],
+      })) as { success: boolean; code?: string };
+      expect(badSchemaSel.success).toBe(false);
+      expect(badSchemaSel.code).toBe("COLUMN_NOT_FOUND");
+
+      const badSchemaCond = (await tools.get("sqlite_date_diff")?.({
+        table: "dt_edge",
+        column1: "end_dt",
+        column2: "start_dt",
+        unit: "days",
+        conditions: [{ column: "bogus_schema.dt_edge.rowid", operator: "=", value: 1 }],
+      })) as { success: boolean; code?: string };
+      expect(badSchemaCond.success).toBe(false);
+      expect(badSchemaCond.code).toBe("COLUMN_NOT_FOUND");
+
+      const quotedCsvRes = (await tools.get("sqlite_date_diff")?.({
+        table: "dt_edge",
+        column1: "end_dt",
+        column2: "start_dt",
+        unit: "hours",
+        selectColumns: '"col,with,comma", "dt_edge.rowid"',
+        conditions: [{ column: "dt_edge.rowid", operator: "=", value: "lit_rowid_1" }],
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(quotedCsvRes.success).toBe(true);
+      expect(quotedCsvRes.rows?.[0]?.["col,with,comma"]).toBe("c1");
+      expect(quotedCsvRes.rows?.[0]?.["dt_edge.rowid"]).toBe("lit_rowid_1");
+      expect(quotedCsvRes.rows?.[0]?.["date_diff_result"]).toBe(43);
+
+      // 3. Code Mode positional permutations for dateDiff / diffDate
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        timestamp: new Date(),
+        requestId: "test",
+        scopes: ["read", "write", "admin"],
+      } as never);
+
+      // Numeric string limit at arg 4
+      const strLimitRes = (await api.core["dateDiff"]?.(
+        "dt_edge",
+        "end_dt",
+        "start_dt",
+        "hours",
+        "1",
+      )) as { success: boolean; count?: number };
+      expect(strLimitRes.success).toBe(true);
+      expect(strLimitRes.count).toBe(1);
+
+      // 2-tuple columns array at arg 1
+      const tupleRes = (await api.core["diffDate"]?.(
+        "dt_edge",
+        ["end_dt", "start_dt"],
+        "hours",
+        { id: 1 },
+        ["id"],
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(tupleRes.success).toBe(true);
+      expect(tupleRes.rows?.[0]?.["id"]).toBe(1);
+      expect(tupleRes.rows?.[0]?.["date_diff_result"]).toBe(43);
+
+      // (table, col1, col2, unit, limit, conditionsObj, selectColsArray)
+      const permRes = (await api.core["dateDiff"]?.(
+        "dt_edge",
+        "end_dt",
+        "start_dt",
+        "hours",
+        1,
+        { id: 1 },
+        ["id"],
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(permRes.success).toBe(true);
+      expect(permRes.rows?.[0]?.["id"]).toBe(1);
+      expect(permRes.rows?.[0]?.["date_diff_result"]).toBe(43);
+
+      // 2-arg (table, optionsObj)
+      const twoArgRes = (await api.core["dateDiff"]?.("dt_edge", {
+        column1: "end_dt",
+        column2: "start_dt",
+        unit: "hours",
+        conditions: { id: 1 },
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(twoArgRes.success).toBe(true);
+      expect(twoArgRes.rows?.[0]?.["date_diff_result"]).toBe(43);
+    });
   });
 });

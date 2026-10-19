@@ -57,6 +57,7 @@ function formatDateOperand(
   val: string,
   resolvedTableName: string,
   resolvedColMap?: ReadonlyMap<string, string>,
+  resolvedSchema?: string | null,
 ): string {
   const trimmed = val.trim();
   if (isDateLiteral(val)) {
@@ -78,7 +79,54 @@ function formatDateOperand(
   if (resolved !== undefined) {
     return quoteSingleIdentifier(resolved);
   }
-  return quoteTableColumn(val, resolvedTableName);
+  return quoteTableColumn(val, resolvedTableName, resolvedSchema);
+}
+
+async function resolveDottedRowidLiterals(
+  adapter: SqliteAdapter,
+  table: string,
+  schema: string,
+  candidates: string[],
+  resolvedColMap: Map<string, string>,
+): Promise<void> {
+  if (candidates.length === 0) return;
+  const pragmaRes = await adapter.executeReadQuery(
+    `SELECT name FROM pragma_table_xinfo(?, ?)`,
+    [table, schema],
+  );
+  const existing = new Map<string, string>();
+  for (const row of pragmaRes.rows ?? []) {
+    if (typeof row["name"] === "string") {
+      existing.set(row["name"].toLowerCase(), row["name"]);
+    }
+  }
+  for (const cand of candidates) {
+    const rawUnquoted = unquoteIdentifier(cand.trim());
+    const match = existing.get(rawUnquoted.toLowerCase());
+    if (match !== undefined) {
+      resolvedColMap.set(cand, match);
+    }
+  }
+}
+
+function normalizeJulianDiffValue(
+  val: unknown,
+  unit: "days" | "hours" | "minutes" | "seconds",
+): unknown {
+  if (typeof val !== "number" || !Number.isFinite(val)) return val;
+  const roundedMs = Math.round(val * 1000) / 1000;
+  const tolerance =
+    unit === "seconds"
+      ? 1e-4
+      : unit === "minutes"
+        ? 5e-6
+        : unit === "hours"
+          ? 1e-7
+          : 1e-8;
+  if (Math.abs(val - roundedMs) <= tolerance) {
+    return roundedMs === 0 ? 0 : roundedMs;
+  }
+  return val === 0 ? 0 : val;
 }
 
 /**
@@ -113,27 +161,40 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         target = await resolveConvenienceTableTarget(adapter, table);
         const colsToValidate: string[] = [];
+        const dottedRowidCandidates: string[] = [];
         if (!isDateLiteral(column)) {
-          quoteTableColumn(column, target.table);
+          quoteTableColumn(column, target.table, target.schema);
           colsToValidate.push(column);
         }
         if (selectColumns && selectColumns.length > 0) {
           const extraCols = selectColumns.filter((c: string) => c.trim() !== "*");
           for (const col of extraCols) {
-            const quotedSelCol = quoteTableColumn(col, target.table);
+            const quotedSelCol = quoteTableColumn(
+              col,
+              target.table,
+              target.schema,
+            );
             const bareSelCol = unquoteIdentifier(quotedSelCol);
             if (!/^(rowid|_rowid_|oid)$/i.test(bareSelCol)) {
               colsToValidate.push(col);
+            } else if (unquoteIdentifier(col.trim()).includes(".")) {
+              dottedRowidCandidates.push(col);
             }
           }
         }
         if (input.conditions && input.conditions.length > 0) {
           for (const cond of input.conditions) {
             if (!cond.isExpression) {
-              const quotedCondCol = quoteTableColumn(cond.column, target.table);
+              const quotedCondCol = quoteTableColumn(
+                cond.column,
+                target.table,
+                target.schema,
+              );
               const bareCondCol = unquoteIdentifier(quotedCondCol);
               if (!/^(rowid|_rowid_|oid)$/i.test(bareCondCol)) {
                 colsToValidate.push(cond.column);
+              } else if (unquoteIdentifier(cond.column.trim()).includes(".")) {
+                dottedRowidCandidates.push(cond.column);
               }
             }
           }
@@ -152,6 +213,13 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
         }
+        await resolveDottedRowidLiterals(
+          adapter,
+          target.table,
+          target.schema,
+          dottedRowidCandidates,
+          resolvedColMap,
+        );
         if (selectColumns && selectColumns.length > 0) {
           selectCols =
             selectColumns
@@ -160,7 +228,7 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
                 const resolvedSel = resolvedColMap.get(c);
                 return resolvedSel !== undefined
                   ? quoteSingleIdentifier(resolvedSel)
-                  : quoteTableColumn(c, target.table);
+                  : quoteTableColumn(c, target.table, target.schema);
               })
               .join(", ") + ", ";
         }
@@ -168,6 +236,7 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
           column,
           target.table,
           resolvedColMap,
+          target.schema,
         );
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -186,6 +255,7 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
                 input.conditions,
                 target.table,
                 resolvedColMap,
+                target.schema,
               )
             : undefined;
         const { sql: whereSql, params: whereParams } = buildWhereClause(
@@ -253,31 +323,44 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         target = await resolveConvenienceTableTarget(adapter, table);
         const colsToValidate: string[] = [];
+        const dottedRowidCandidates: string[] = [];
         if (!isDateLiteral(column1)) {
-          quoteTableColumn(column1, target.table);
+          quoteTableColumn(column1, target.table, target.schema);
           colsToValidate.push(column1);
         }
         if (!isDateLiteral(column2)) {
-          quoteTableColumn(column2, target.table);
+          quoteTableColumn(column2, target.table, target.schema);
           colsToValidate.push(column2);
         }
         if (selectColumns && selectColumns.length > 0) {
           const extraCols = selectColumns.filter((c: string) => c.trim() !== "*");
           for (const col of extraCols) {
-            const quotedSelCol = quoteTableColumn(col, target.table);
+            const quotedSelCol = quoteTableColumn(
+              col,
+              target.table,
+              target.schema,
+            );
             const bareSelCol = unquoteIdentifier(quotedSelCol);
             if (!/^(rowid|_rowid_|oid)$/i.test(bareSelCol)) {
               colsToValidate.push(col);
+            } else if (unquoteIdentifier(col.trim()).includes(".")) {
+              dottedRowidCandidates.push(col);
             }
           }
         }
         if (input.conditions && input.conditions.length > 0) {
           for (const cond of input.conditions) {
             if (!cond.isExpression) {
-              const quotedCondCol = quoteTableColumn(cond.column, target.table);
+              const quotedCondCol = quoteTableColumn(
+                cond.column,
+                target.table,
+                target.schema,
+              );
               const bareCondCol = unquoteIdentifier(quotedCondCol);
               if (!/^(rowid|_rowid_|oid)$/i.test(bareCondCol)) {
                 colsToValidate.push(cond.column);
+              } else if (unquoteIdentifier(cond.column.trim()).includes(".")) {
+                dottedRowidCandidates.push(cond.column);
               }
             }
           }
@@ -297,9 +380,26 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
         }
+        await resolveDottedRowidLiterals(
+          adapter,
+          target.table,
+          target.schema,
+          dottedRowidCandidates,
+          resolvedColMap,
+        );
 
-        quotedCol1 = formatDateOperand(column1, target.table, resolvedColMap);
-        quotedCol2 = formatDateOperand(column2, target.table, resolvedColMap);
+        quotedCol1 = formatDateOperand(
+          column1,
+          target.table,
+          resolvedColMap,
+          target.schema,
+        );
+        quotedCol2 = formatDateOperand(
+          column2,
+          target.table,
+          resolvedColMap,
+          target.schema,
+        );
         if (selectColumns && selectColumns.length > 0) {
           selectCols =
             selectColumns
@@ -308,7 +408,7 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
                 const resolvedSel = resolvedColMap.get(c);
                 return resolvedSel !== undefined
                   ? quoteSingleIdentifier(resolvedSel)
-                  : quoteTableColumn(c, target.table);
+                  : quoteTableColumn(c, target.table, target.schema);
               })
               .join(", ") + ", ";
         }
@@ -333,6 +433,7 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
                 input.conditions,
                 target.table,
                 resolvedColMap,
+                target.schema,
               )
             : undefined;
         const { sql: whereSql, params: whereParams } = buildWhereClause(
@@ -353,11 +454,18 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         const result = await adapter.executeReadQuery(query, queryParams);
+        const normalizedRows = result.rows?.map((row) => ({
+          ...row,
+          date_diff_result: normalizeJulianDiffValue(
+            row["date_diff_result"],
+            unit,
+          ),
+        }));
 
         return {
           success: true,
-          rows: result.rows,
-          count: result.rows?.length ?? 0,
+          rows: normalizedRows,
+          count: normalizedRows?.length ?? 0,
           executionTimeMs: result.executionTimeMs,
         };
       } catch (error: unknown) {

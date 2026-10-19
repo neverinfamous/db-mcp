@@ -134,6 +134,28 @@ describe("Core Tools - Versioning", () => {
       })) as { success: boolean; code?: string };
       expect(enCorruptVer.success).toBe(false);
       expect(enCorruptVer.code).toBe("CONFIG_ERROR");
+
+      // 6. Nullable composite PK columns on rowid table must increment _version even when a PK column is NULL
+      await adapter.executeWriteQuery(
+        "CREATE TABLE null_comp_pk (k1 TEXT NOT NULL, k2 TEXT, val TEXT, PRIMARY KEY (k1, k2))",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO null_comp_pk VALUES ('a', NULL, 'v1'), ('a', 'b', 'v1')",
+      );
+      const enNullComp = (await tools.get("sqlite_enable_versioning")?.({
+        table: "null_comp_pk",
+      })) as { success: boolean };
+      expect(enNullComp.success).toBe(true);
+      await adapter.executeWriteQuery(
+        "UPDATE null_comp_pk SET val = 'v2' WHERE k1 = 'a'",
+      );
+      const nullCompRows = await adapter.executeReadQuery(
+        "SELECT k1, k2, val, _version FROM null_comp_pk ORDER BY k2",
+      );
+      expect(nullCompRows.rows).toEqual([
+        { k1: "a", k2: null, val: "v2", _version: 2 },
+        { k1: "a", k2: "b", val: "v2", _version: 2 },
+      ]);
     });
   });
 
