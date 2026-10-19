@@ -1055,10 +1055,13 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   // Stats
   statsBasic: ["table", "column", "conditions"],
   "stats.statsBasic": ["table", "column", "conditions"],
+  basic: ["table", "column", "conditions"],
+  "stats.basic": ["table", "column", "conditions"],
   average: ["table", "column", "conditions"],
   "stats.average": ["table", "column", "conditions"],
   statsCount: ["table", "column", "distinct", "conditions"],
   "stats.statsCount": ["table", "column", "distinct", "conditions"],
+  "stats.count": ["table", "column", "distinct", "conditions"],
   statsGroupBy: [
     "table",
     "valueColumn",

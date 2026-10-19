@@ -338,5 +338,129 @@ describe("Statistics Basic & Count Edge Cases", () => {
     expect(res.stats.sum).toBe(1e308);
     expect(res.stats.avg).toBeCloseTo(1e308 / 3, -292);
   });
+
+  it("handles 64-bit integer sum overflow and -0 normalization without throwing", async () => {
+    await adapter.executeWriteQuery(
+      "CREATE TABLE huge_ints (grp TEXT, val INTEGER, z REAL)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO huge_ints VALUES ('a', 6000000000000000000, -0.0), ('a', 6000000000000000000, -0.0)",
+    );
+
+    const basicIntRes = (await tools.get("sqlite_stats_basic")?.({
+      table: "huge_ints",
+      field: "val",
+    })) as {
+      success: boolean;
+      stats: { count: number; sum: number; avg: number };
+    };
+    expect(basicIntRes.success).toBe(true);
+    expect(basicIntRes.stats.count).toBe(2);
+    expect(basicIntRes.stats.sum).toBe(1.2e19);
+    expect(basicIntRes.stats.avg).toBe(6e18);
+
+    const groupSumRes = (await tools.get("sqlite_stats_group_by")?.({
+      table: "huge_ints",
+      valueColumn: "val",
+      groupByColumn: "grp",
+      stat: "sum",
+    })) as {
+      success: boolean;
+      results: { grp: string; _mcp_stat_value: number }[];
+    };
+    expect(groupSumRes.success).toBe(true);
+    expect(groupSumRes.results[0]?._mcp_stat_value).toBe(1.2e19);
+
+    const negZeroRes = (await tools.get("sqlite_stats_basic")?.({
+      table: "huge_ints",
+      valueColumn: "z",
+    })) as {
+      success: boolean;
+      stats: {
+        sum: number;
+        avg: number;
+        min: number;
+        max: number;
+        range: number;
+      };
+    };
+    expect(negZeroRes.success).toBe(true);
+    expect(Object.is(negZeroRes.stats.sum, -0)).toBe(false);
+    expect(Object.is(negZeroRes.stats.avg, -0)).toBe(false);
+    expect(Object.is(negZeroRes.stats.min, -0)).toBe(false);
+    expect(Object.is(negZeroRes.stats.max, -0)).toBe(false);
+    expect(Object.is(negZeroRes.stats.range, -0)).toBe(false);
+  });
+
+  it("supports table-qualified wildcard table.* in statsCount and Code Mode option-key condition objects", async () => {
+    const qualStar = (await tools.get("sqlite_stats_count")?.({
+      table: "sales",
+      column: "sales.*",
+    })) as { success: boolean; count: number };
+    expect(qualStar.success).toBe(true);
+    expect(qualStar.count).toBe(5);
+
+    const qualStarDistinct = (await tools.get("sqlite_stats_count")?.({
+      table: "sales",
+      column: "main.sales.*",
+      distinct: true,
+    })) as { success: boolean; code: string };
+    expect(qualStarDistinct.success).toBe(false);
+    expect(qualStarDistinct.code).toBe("VALIDATION_ERROR");
+
+    await adapter.executeWriteQuery(
+      "CREATE TABLE opt_cols (type TEXT, mode TEXT, amount REAL, value REAL)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO opt_cols VALUES ('A', 'fast', 10, 100), ('B', 'slow', 20, 200)",
+    );
+
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      timestamp: new Date(),
+      requestId: "test-req-2",
+    });
+    const bindings = api.createSandboxBindings();
+    const statsApi = bindings["stats"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+
+    const basicOptKeyCond = (await statsApi["statsBasic"]?.(
+      "opt_cols",
+      "value",
+      { type: "A", mode: "fast", amount: 10 },
+    )) as { success: boolean; stats: { count: number; sum: number } };
+    expect(basicOptKeyCond.success).toBe(true);
+    expect(basicOptKeyCond.stats.count).toBe(1);
+    expect(basicOptKeyCond.stats.sum).toBe(100);
+
+    const countStrDistinct = (await statsApi["statsCount"]?.(
+      "sales",
+      "category",
+      "true",
+      { category: "Fruit" },
+    )) as { success: boolean; count: number; distinct: boolean };
+    expect(countStrDistinct.success).toBe(true);
+    expect(countStrDistinct.distinct).toBe(true);
+    expect(countStrDistinct.count).toBe(1);
+
+    const countReordered = (await statsApi["statsCount"]?.(
+      "sales",
+      { category: "Fruit" },
+      "category",
+      true,
+    )) as { success: boolean; count: number; distinct: boolean };
+    expect(countReordered.success).toBe(true);
+    expect(countReordered.distinct).toBe(true);
+    expect(countReordered.count).toBe(1);
+
+    const countJsonCond = (await statsApi["statsCount"]?.(
+      "sales",
+      '{"category":"Fruit"}',
+    )) as { success: boolean; count: number };
+    expect(countJsonCond.success).toBe(true);
+    expect(countJsonCond.count).toBe(3);
+  });
 });
+
 

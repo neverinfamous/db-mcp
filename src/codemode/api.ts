@@ -4038,9 +4038,17 @@ function normalizeParams(
   }
 
   if (
-    (methodName === "count" || scopedKey === "core.count") &&
-    groupName !== "vector"
+    ((methodName === "count" || scopedKey === "core.count") &&
+      groupName !== "vector") ||
+    methodName === "statsCount" ||
+    scopedKey === "stats.statsCount" ||
+    scopedKey === "stats.count"
   ) {
+    const isStatsCount =
+      methodName === "statsCount" ||
+      scopedKey === "stats.statsCount" ||
+      scopedKey === "stats.count" ||
+      (groupName === "stats" && methodName === "count");
     const isBoolLike = (v: unknown): boolean =>
       typeof v === "boolean" ||
       (typeof v === "string" && /^(?:true|false)$/i.test(v.trim()));
@@ -4060,6 +4068,10 @@ function normalizeParams(
         /(?:[=<>!]+|\s+(?:is|not|in|like|glob|between|and|or)\s+)/i.test(v)
       );
     };
+    const isUnsafeWhereString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      (/[;]|--|\/\*/.test(v) ||
+        /(?:[=<>!]+|\s+(?:is|not|in|like|glob|between|and|or)\s+)/i.test(v));
     const isColumnLike = (v: unknown): boolean => {
       if (typeof v !== "string") return false;
       const trimmed = v.trim();
@@ -4078,7 +4090,8 @@ function normalizeParams(
       ) {
         return true;
       }
-      return /^[a-zA-Z_][a-zA-Z0-9_.-]*$/.test(trimmed);
+      if (/^[a-zA-Z_.][a-zA-Z0-9_.-]*\.\*$/.test(trimmed)) return true;
+      return trimmed !== "." && /^[a-zA-Z_.][a-zA-Z0-9_.-]*$/.test(trimmed);
     };
     const isWhereCond = (v: unknown): boolean =>
       Array.isArray(v) || isRecord(v) || isWhereString(v);
@@ -4090,8 +4103,19 @@ function normalizeParams(
           dynamicMapping.push("distinct");
         } else if (isColumnLike(arg) && !dynamicMapping.includes("column")) {
           dynamicMapping.push("column");
-        } else if (isWhereCond(arg) && !dynamicMapping.includes("conditions")) {
+        } else if (
+          (isWhereCond(arg) || isUnsafeWhereString(arg)) &&
+          !dynamicMapping.includes("conditions")
+        ) {
           dynamicMapping.push("conditions");
+        } else if (isStatsCount) {
+          if (!dynamicMapping.includes("column")) {
+            dynamicMapping.push("column");
+          } else if (!dynamicMapping.includes("distinct")) {
+            dynamicMapping.push("distinct");
+          } else if (!dynamicMapping.includes("conditions")) {
+            dynamicMapping.push("conditions");
+          }
         } else if (!dynamicMapping.includes("conditions")) {
           dynamicMapping.push("conditions");
         } else if (!dynamicMapping.includes("column")) {
@@ -4101,26 +4125,6 @@ function normalizeParams(
         }
       }
       effectiveParamMapping = dynamicMapping;
-    }
-  }
-
-  if (methodName === "statsCount" || scopedKey === "stats.statsCount") {
-    const isWhereString = (v: unknown): boolean =>
-      typeof v === "string" &&
-      !/[;]|--|\/\*/.test(v) &&
-      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
-    if (args.length >= 2) {
-      if (typeof args[1] === "boolean") {
-        effectiveParamMapping = ["table", "distinct", "conditions"];
-      } else if (
-        Array.isArray(args[1]) ||
-        isRecord(args[1]) ||
-        isWhereString(args[1])
-      ) {
-        effectiveParamMapping = ["table", "conditions", "distinct"];
-      } else if (args.length >= 3 && typeof args[2] !== "boolean") {
-        effectiveParamMapping = ["table", "column", "conditions", "distinct"];
-      }
     }
   }
 
@@ -8622,6 +8626,7 @@ function normalizeParams(
                 ])
               : (methodName === "count" && groupName !== "vector") ||
                   scopedKey === "core.count" ||
+                  scopedKey === "stats.count" ||
                   methodName === "statsCount" ||
                   scopedKey === "stats.statsCount"
                 ? new Set([
@@ -8630,11 +8635,28 @@ function normalizeParams(
                     "filter",
                     "where",
                     "whereClause",
-                    "column",
-                    "columnName",
-                    "distinct",
+                    ...(result["column"] === undefined
+                      ? ["column", "columnName", "col", "field", "valueColumn"]
+                      : []),
+                    ...(result["distinct"] === undefined ? ["distinct"] : []),
                   ])
-                : (groupName === "vector" && methodName === "count") ||
+                : methodName === "statsBasic" ||
+                    scopedKey === "stats.statsBasic" ||
+                    methodName === "basic" ||
+                    scopedKey === "stats.basic" ||
+                    methodName === "average" ||
+                    scopedKey === "stats.average"
+                  ? new Set([
+                      "conditions",
+                      "condition",
+                      "filter",
+                      "where",
+                      "whereClause",
+                      ...(result["column"] === undefined
+                        ? ["column", "columnName", "col", "field", "valueColumn"]
+                        : []),
+                    ])
+                  : (groupName === "vector" && methodName === "count") ||
                     scopedKey === "vector.count" ||
                     methodName === "vectorCount" ||
                     scopedKey === "vector.vectorCount"

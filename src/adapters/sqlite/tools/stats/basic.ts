@@ -3,6 +3,7 @@ import {
   validateColumnsExist,
   validateTableExists,
   validateNumericColumn,
+  extractBareColumnName,
   VALID_STAT_TYPES,
   formatCellValue,
   formatStatTable,
@@ -58,6 +59,8 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
           name: "table",
           columnName: "column",
           col: "column",
+          field: "column",
+          valueColumn: "column",
         });
         aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = BasicStatsSchema.parse(aliasedParams);
@@ -75,7 +78,7 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
         let sql = `SELECT
                   COUNT(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as count,
-                  SUM(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as sum,
+                  SUM(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN CAST(${column} AS REAL) END) as sum,
                   AVG(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as avg,
                   MIN(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as min,
                   MAX(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as max
@@ -97,9 +100,13 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
         const toNumberOrNull = (val: unknown): number | null => {
           if (val === null || val === undefined) return null;
-          if (typeof val === "number") return Number.isFinite(val) ? val : null;
+          if (typeof val === "number") {
+            if (!Number.isFinite(val)) return null;
+            return val === 0 ? 0 : val;
+          }
           const num = Number(val);
-          return Number.isFinite(num) ? num : null;
+          if (!Number.isFinite(num)) return null;
+          return num === 0 ? 0 : num;
         };
 
         const countVal = Number(row?.["count"] ?? 0);
@@ -125,7 +132,12 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const rangeValRaw = minVal !== null && maxVal !== null ? maxVal - minVal : null;
-        const rangeVal = rangeValRaw !== null && Number.isFinite(rangeValRaw) ? rangeValRaw : null;
+        const rangeVal =
+          rangeValRaw !== null && Number.isFinite(rangeValRaw)
+            ? rangeValRaw === 0
+              ? 0
+              : rangeValRaw
+            : null;
 
         return {
           success: true,
@@ -165,17 +177,37 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
           name: "table",
           columnName: "column",
           col: "column",
+          field: "column",
+          valueColumn: "column",
         });
         aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = StatsCountSchema.parse(aliasedParams);
 
         const tableCheck = await validateTableExists(adapter, input.table);
+        let normalizedInputCol = input.column;
+        if (
+          normalizedInputCol &&
+          normalizedInputCol !== "*" &&
+          normalizedInputCol !== "1" &&
+          !/["'`\]]\s*$/.test(normalizedInputCol) &&
+          extractBareColumnName(
+            normalizedInputCol,
+            tableCheck.table,
+            tableCheck.schema,
+          ) === "*"
+        ) {
+          normalizedInputCol = "*";
+        }
         let resolvedCol: string | undefined;
-        if (input.column && input.column !== "*" && input.column !== "1") {
+        if (
+          normalizedInputCol &&
+          normalizedInputCol !== "*" &&
+          normalizedInputCol !== "1"
+        ) {
           resolvedCol = await validateColumnExists(
             adapter,
             input.table,
-            input.column,
+            normalizedInputCol,
           );
         }
 
@@ -183,10 +215,10 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (
           input.distinct &&
-          (input.column === undefined ||
-            input.column === null ||
-            input.column === "*" ||
-            input.column === "1")
+          (normalizedInputCol === undefined ||
+            normalizedInputCol === null ||
+            normalizedInputCol === "*" ||
+            normalizedInputCol === "1")
         ) {
           throw new ValidationError(
             "Distinct count requires a specific column name to be specified (cannot use *)",
@@ -340,6 +372,10 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
           const finiteExpr = `CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN ${valueColumn} END`;
           const scaledExpr = `CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN ${valueColumn} / 4294967296.0 END`;
           sql += `CASE WHEN ABS(AVG(${finiteExpr})) < 9e999 THEN AVG(${finiteExpr}) ELSE AVG(${scaledExpr}) * 4294967296.0 END as _mcp_stat_value`;
+        } else if (statType === "sum") {
+          const finiteRealExpr = `CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN CAST(${valueColumn} AS REAL) END`;
+          const scaledExpr = `CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN ${valueColumn} / 4294967296.0 END`;
+          sql += `CASE WHEN ABS(SUM(${finiteRealExpr})) < 9e999 THEN SUM(${finiteRealExpr}) ELSE SUM(${scaledExpr}) * 4294967296.0 END as _mcp_stat_value`;
         } else if (statType !== "count") {
           sql += `${statFunc}(CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN ${valueColumn} END) as _mcp_stat_value`;
         } else {
