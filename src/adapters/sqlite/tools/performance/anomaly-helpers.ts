@@ -9,6 +9,7 @@ import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { TableInfo } from "../../../../types/index.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
 import {
+  parseTableReference,
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
@@ -23,6 +24,13 @@ import {
   quoteTableColumn,
   normalizeConvenienceConditions,
 } from "../core/convenience.js";
+
+import {
+  resolveConvenienceTableTarget,
+  validateConvenienceTableExists,
+} from "../core/convenience-schemas.js";
+import { getAttachedDatabaseNames } from "../admin/helpers.js";
+import type { ErrorResponse } from "../../../../utils/errors/index.js";
 
 export const round4 = (n: number): number => {
   if (!Number.isFinite(n)) return 0;
@@ -45,6 +53,66 @@ export function computePowerOf2Scale(maxAbs: number): number {
     return Number.isFinite(scale) && scale > 0 ? scale : 1;
   }
   return 1;
+}
+
+/**
+ * Validate and resolve the target table for detectQueryAnomalies, including
+ * attached-DB (schema, table) positional fallback.
+ */
+export async function resolveAnomalyTargetInput(
+  adapter: SqliteAdapter,
+  tableInput: string,
+  columnInput: string | undefined,
+): Promise<{
+  error?: ErrorResponse;
+  effectiveTable: string;
+  effectiveColumn: string | undefined;
+  resolvedTarget?: { safeTable: string; schema: string; table: string };
+}> {
+  let effectiveTable = tableInput;
+  let effectiveColumn = columnInput;
+  const rawTableUnquoted = unquoteIdentifier(effectiveTable);
+  if (rawTableUnquoted.trim() === "") {
+    quoteSingleIdentifier("");
+  }
+  let tableValidationErr = await validateConvenienceTableExists(
+    adapter,
+    effectiveTable,
+  );
+  if (
+    tableValidationErr !== null &&
+    effectiveColumn !== undefined &&
+    !effectiveTable.trim().includes(".")
+  ) {
+    const dbNames = await getAttachedDatabaseNames(adapter);
+    const matchedDb = dbNames.find(
+      (name) => name.toLowerCase() === rawTableUnquoted.trim().toLowerCase(),
+    );
+    if (matchedDb !== undefined) {
+      const candidateTable = `${quoteSingleIdentifier(matchedDb)}.${quoteSingleIdentifier(unquoteIdentifier(effectiveColumn))}`;
+      const candErr = await validateConvenienceTableExists(
+        adapter,
+        candidateTable,
+      );
+      if (candErr === null) {
+        effectiveTable = candidateTable;
+        effectiveColumn = undefined;
+        tableValidationErr = null;
+      }
+    }
+  }
+  if (tableValidationErr !== null) {
+    return {
+      error: tableValidationErr,
+      effectiveTable,
+      effectiveColumn,
+    };
+  }
+  const resolvedTarget = await resolveConvenienceTableTarget(
+    adapter,
+    effectiveTable,
+  );
+  return { effectiveTable, effectiveColumn, resolvedTarget };
 }
 
 /**
@@ -110,6 +178,27 @@ export function preprocessDetectAnomaliesInput(params: unknown): unknown {
       normalized["table"] = normalized["tbl"];
     } else if (normalized["name"] !== undefined) {
       normalized["table"] = normalized["name"];
+    }
+  }
+  const rawSchemaAlias =
+    normalized["schema"] ??
+    normalized["database"] ??
+    normalized["db"] ??
+    normalized["alias"];
+  if (
+    typeof rawSchemaAlias === "string" &&
+    rawSchemaAlias.trim() !== "" &&
+    typeof normalized["table"] === "string" &&
+    normalized["table"].trim() !== ""
+  ) {
+    const cleanSchema = unquoteIdentifier(rawSchemaAlias.trim());
+    const parsedTbl = parseTableReference(normalized["table"]);
+    if (
+      parsedTbl.schema === undefined ||
+      parsedTbl.schema === "" ||
+      parsedTbl.schema.toLowerCase() !== cleanSchema.toLowerCase()
+    ) {
+      normalized["table"] = `${quoteSingleIdentifier(cleanSchema)}.${quoteSingleIdentifier(unquoteIdentifier(normalized["table"]))}`;
     }
   }
   if (normalized["column"] === undefined) {
@@ -235,12 +324,13 @@ export async function resolveAnomalyTargets(
   columnInput: string | undefined,
   columnsInput: string[] | undefined,
   conditionsInput: WhereCondition[] | undefined,
+  resolvedSchema?: string | null,
 ): Promise<{
   columnsToAnalyze: string[];
   normalizedConditions: WhereCondition[] | undefined;
 }> {
   const resolveCanonicalColumn = async (colRef: string): Promise<string> => {
-    quoteTableColumn(colRef, resolvedTableName);
+    quoteTableColumn(colRef, resolvedTableName, resolvedSchema);
     const resolvedCol = await validateColumnExists(
       adapter,
       rawTableInput,
@@ -314,7 +404,7 @@ export async function resolveAnomalyTargets(
     const resolvedCondMap = new Map<string, string>();
     for (const cond of conditionsInput) {
       if (!cond.isExpression) {
-        quoteTableColumn(cond.column, resolvedTableName);
+        quoteTableColumn(cond.column, resolvedTableName, resolvedSchema);
         const resolvedCondCol = await validateColumnExists(
           adapter,
           rawTableInput,
@@ -327,6 +417,7 @@ export async function resolveAnomalyTargets(
       conditionsInput,
       resolvedTableName,
       resolvedCondMap,
+      resolvedSchema,
     );
   }
 

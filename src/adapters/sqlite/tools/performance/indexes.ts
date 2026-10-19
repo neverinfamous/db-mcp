@@ -75,13 +75,35 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const input = IndexHitRateSchema.parse(params ?? {});
 
-        const targetTable =
+        let targetTable =
           input.table ?? input.tableName ?? input.tbl ?? input.name;
-        const targetSchema =
+        let targetSchema =
           input.schema ?? input.database ?? input.db ?? input.alias;
 
         let validatedSchema: string | undefined;
         if (targetSchema !== undefined) {
+          const dbNames = await getAttachedDatabaseNames(adapter);
+          const prelimRawSchema = unquoteIdentifier(targetSchema).trim();
+          let matchedDb = dbNames.find(
+            (name) => name.toLowerCase() === prelimRawSchema.toLowerCase(),
+          );
+          if (
+            matchedDb === undefined &&
+            targetTable !== undefined &&
+            !targetTable.trim().includes(".")
+          ) {
+            const rawTargetTable = unquoteIdentifier(targetTable).trim();
+            const targetAsDb = dbNames.find(
+              (name) => name.toLowerCase() === rawTargetTable.toLowerCase(),
+            );
+            if (targetAsDb !== undefined) {
+              const prevSchema = targetSchema;
+              targetSchema = targetAsDb;
+              targetTable = prevSchema;
+              matchedDb = targetAsDb;
+            }
+          }
+
           const trimmedSchema = targetSchema.trim();
           const isQuotedSchema =
             (trimmedSchema.startsWith('"') && trimmedSchema.endsWith('"')) ||
@@ -95,8 +117,7 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
           const rawSchema = validateAdminSchemaIdentifier(targetSchema);
-          const dbNames = await getAttachedDatabaseNames(adapter);
-          const matchedDb = dbNames.find(
+          matchedDb ??= dbNames.find(
             (name) => name.toLowerCase() === rawSchema.toLowerCase(),
           );
           if (matchedDb === undefined) {
@@ -162,12 +183,30 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
             extraWhere = ` WHERE tbl COLLATE NOCASE = ?`;
             queryParams.push(matchedTable);
           } else {
-            const resolved = await validateTableExists(adapter, targetTable);
-            const resolvedSchema =
-              resolved.schema !== "" ? resolved.schema : "main";
-            statTable = `${quoteSingleIdentifier(resolvedSchema)}.sqlite_stat1`;
-            extraWhere = ` WHERE tbl COLLATE NOCASE = ?`;
-            queryParams.push(resolved.table);
+            try {
+              const resolved = await validateTableExists(adapter, targetTable);
+              const resolvedSchema =
+                resolved.schema !== "" ? resolved.schema : "main";
+              statTable = `${quoteSingleIdentifier(resolvedSchema)}.sqlite_stat1`;
+              extraWhere = ` WHERE tbl COLLATE NOCASE = ?`;
+              queryParams.push(resolved.table);
+            } catch (err: unknown) {
+              const rawCand = unquoteIdentifier(targetTable).trim();
+              const dbNames = await getAttachedDatabaseNames(adapter);
+              const matchedDb = dbNames.find(
+                (name) => name.toLowerCase() === rawCand.toLowerCase(),
+              );
+              if (
+                matchedDb !== undefined &&
+                !targetTable.trim().includes(".")
+              ) {
+                validatedSchema = matchedDb;
+                statTable = `${quoteSingleIdentifier(matchedDb)}.sqlite_stat1`;
+                targetTable = undefined;
+              } else {
+                throw err;
+              }
+            }
           }
         }
         

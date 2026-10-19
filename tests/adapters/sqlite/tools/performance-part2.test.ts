@@ -25,35 +25,14 @@ describe("Performance Part 2 Tools", () => {
 
   beforeEach(async () => {
     adapter = createTestAdapter();
-    await adapter.connect({
-      type: "sqlite",
-      connectionString: ":memory:",
-    });
-
-    await adapter.executeWriteQuery(`
-      CREATE TABLE sales (
-        id INTEGER PRIMARY KEY,
-        product TEXT,
-        price REAL,
-        quantity INTEGER
-      )
-    `);
-    await adapter.executeWriteQuery(`
-      CREATE INDEX idx_sales_price ON sales(price)
-    `);
-    await adapter.executeWriteQuery(`
-      INSERT INTO sales (id, product, price, quantity) VALUES
-      (1, 'A', 10.0, 5),
-      (2, 'B', 10.5, 6),
-      (3, 'C', 9.8, 5),
-      (4, 'D', 10.2, 5),
-      (5, 'E', 10.1, 6),
-      (6, 'F', 9.9, 5),
-      (7, 'G', 10.0, 5),
-      (8, 'H', 10.3, 6),
-      (9, 'I', 9.7, 5),
-      (10, 'J', 500.0, 100)
-    `);
+    await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+    await adapter.executeWriteQuery(
+      "CREATE TABLE sales (id INTEGER PRIMARY KEY, product TEXT, price REAL, quantity INTEGER)",
+    );
+    await adapter.executeWriteQuery("CREATE INDEX idx_sales_price ON sales(price)");
+    await adapter.executeWriteQuery(
+      "INSERT INTO sales (id, product, price, quantity) VALUES (1,'A',10.0,5),(2,'B',10.5,6),(3,'C',9.8,5),(4,'D',10.2,5),(5,'E',10.1,6),(6,'F',9.9,5),(7,'G',10.0,5),(8,'H',10.3,6),(9,'I',9.7,5),(10,'J',500.0,100)",
+    );
     await adapter.executeWriteQuery("ANALYZE");
 
     tools = new Map();
@@ -169,7 +148,6 @@ describe("Performance Part 2 Tools", () => {
     });
 
     it("should enforce strict schema-scoped table lookup and support Code Mode schema arguments", async () => {
-      // Explicit schema: "temp" + table: "main.sales" should not silently resolve to main
       const crossRes = (await tools.get("sqlite_index_hit_rate")?.({
         schema: "temp",
         table: "main.sales",
@@ -177,47 +155,49 @@ describe("Performance Part 2 Tools", () => {
       expect(crossRes.success).toBe(false);
       expect(crossRes.code).toBe("TABLE_NOT_FOUND");
 
-      // Dotted table in both main and temp should resolve in main when schema: "main"
-      await adapter.executeWriteQuery(
-        'CREATE TABLE main."both.dot_p2" (id INTEGER PRIMARY KEY, v REAL)',
-      );
-      await adapter.executeWriteQuery(
-        'CREATE INDEX main."idx_both_main" ON "both.dot_p2"(v)',
-      );
-      await adapter.executeWriteQuery(
-        'INSERT INTO main."both.dot_p2" VALUES (1, 10.0)',
-      );
+      await adapter.executeWriteQuery('CREATE TABLE main."both.dot_p2" (id INTEGER PRIMARY KEY, v REAL)');
+      await adapter.executeWriteQuery('CREATE INDEX main."idx_both_main" ON "both.dot_p2"(v)');
+      await adapter.executeWriteQuery('INSERT INTO main."both.dot_p2" VALUES (1, 10.0)');
       await adapter.executeWriteQuery("ANALYZE main");
-      await adapter.executeWriteQuery(
-        'CREATE TEMP TABLE "both.dot_p2" (id INTEGER PRIMARY KEY, v REAL)',
-      );
+      await adapter.executeWriteQuery('CREATE TEMP TABLE "both.dot_p2" (id INTEGER PRIMARY KEY, v REAL)');
 
       const mainDotRes = (await tools.get("sqlite_index_hit_rate")?.({
         db: "main",
         tbl: "both.dot_p2",
-      })) as {
-        success: boolean;
-        hitRates: { table: string; index: string }[];
-      };
+      })) as { success: boolean; hitRates: { table: string; index: string }[] };
       expect(mainDotRes.success).toBe(true);
       expect(mainDotRes.hitRates.length).toBe(1);
       expect(mainDotRes.hitRates[0]?.index).toBe("idx_both_main");
 
-      // Code Mode single-arg ("temp") and 2-arg ("main", "sales")
-      const cmTemp = (await api.performance["indexHitRate"]?.("temp")) as {
-        success: boolean;
-      };
+      const cmTemp = (await api.performance["indexHitRate"]?.("temp")) as { success: boolean };
       expect(cmTemp.success).toBe(true);
 
-      const cmTwoArg = (await api.performance["indexHitRate"]?.(
-        "main",
-        "sales",
-      )) as {
+      const cmTwoArg = (await api.performance["indexHitRate"]?.("main", "sales")) as {
         success: boolean;
         hitRates: { table: string }[];
       };
       expect(cmTwoArg.success).toBe(true);
       expect(cmTwoArg.hitRates.length).toBe(1);
+
+      await tools.get("sqlite_attach_database")?.({ path: ":memory:", alias: "aux_p2" });
+      await adapter.executeWriteQuery("CREATE TABLE aux_p2.aux_sales (id INTEGER PRIMARY KEY, price REAL)");
+      await adapter.executeWriteQuery("CREATE INDEX aux_p2.idx_aux_price ON aux_sales(price)");
+      await adapter.executeWriteQuery("INSERT INTO aux_p2.aux_sales VALUES (1, 10.0), (2, 500.0)");
+      await adapter.executeWriteQuery("ANALYZE aux_p2");
+
+      const cmAuxSchema = (await api.performance["indexHitRate"]?.("aux_p2")) as {
+        success: boolean;
+        hitRates: { table: string; index: string }[];
+      };
+      expect(cmAuxSchema.success).toBe(true);
+      expect(cmAuxSchema.hitRates[0]?.table).toBe("aux_sales");
+
+      const cmAuxSwapped = (await api.performance["indexHitRate"]?.("aux_p2", "aux_sales")) as {
+        success: boolean;
+        hitRates: { table: string; index: string }[];
+      };
+      expect(cmAuxSwapped.success).toBe(true);
+      expect(cmAuxSwapped.hitRates[0]?.index).toBe("idx_aux_price");
     });
   });
 
@@ -435,8 +415,6 @@ describe("Performance Part 2 Tools", () => {
       await adapter.executeWriteQuery(
         "INSERT INTO temp.sales (id, temp_metric) VALUES (11, 500.0)",
       );
-
-      // Warm listTables cache to ensure temp.sales is not overwritten by main.sales
       await adapter.listTables();
 
       const shadowRes = (await tools.get("sqlite_detect_query_anomalies")?.({
@@ -444,52 +422,72 @@ describe("Performance Part 2 Tools", () => {
         cols: '["temp_metric", "gen_metric"]',
         zScore: 2.0,
         maxResults: 5,
-      })) as {
-        success: boolean;
-        totalColumnsAnalyzed: number;
-        totalAnomalies: number;
-      };
+      })) as { success: boolean; totalColumnsAnalyzed: number; totalAnomalies: number };
       expect(shadowRes.success).toBe(true);
       expect(shadowRes.totalColumnsAnalyzed).toBe(2);
       expect(shadowRes.totalAnomalies).toBe(2);
 
       const csvRes = (await tools.get("sqlite_detect_query_anomalies")?.({
-        table: "main.sales",
+        table: "sales",
+        schema: "main",
         column: "price, quantity",
-      })) as {
-        success: boolean;
-        totalColumnsAnalyzed: number;
-      };
+      })) as { success: boolean; totalColumnsAnalyzed: number };
       expect(csvRes.success).toBe(true);
       expect(csvRes.totalColumnsAnalyzed).toBe(2);
     });
 
-    it("should disambiguate Code Mode positional arguments for detectQueryAnomalies", async () => {
-      const res1 = (await api.performance["detectQueryAnomalies"]?.(
-        "sales",
-        1.5,
-        5,
-      )) as { success: boolean; totalAnomalies: number };
+    it("should disambiguate Code Mode positional arguments, option aliases, and condition maps for detectQueryAnomalies", async () => {
+      const res1 = (await api.performance["detectQueryAnomalies"]?.("sales", 1.5, 5)) as {
+        success: boolean;
+        totalAnomalies: number;
+      };
       expect(res1.success).toBe(true);
       expect(res1.totalAnomalies).toBeGreaterThan(0);
 
-      const res2 = (await api.performance["anomalies"]?.(
-        "sales",
-        ["price", "quantity"],
-        1.5,
-        5,
-      )) as { success: boolean; totalColumnsAnalyzed: number };
+      const res2 = (await api.performance["anomalies"]?.("sales", ["price", "quantity"], 1.5, 5)) as {
+        success: boolean;
+        totalColumnsAnalyzed: number;
+      };
       expect(res2.success).toBe(true);
       expect(res2.totalColumnsAnalyzed).toBe(2);
 
-      const res3 = (await api.performance["detectQueryAnomalies"]?.(
-        "sales",
-        "price",
-        "1.5",
-        "5",
-      )) as { success: boolean; totalColumnsAnalyzed: number };
+      const res3 = (await api.performance["detectQueryAnomalies"]?.("sales", "price", "1.5", "5")) as {
+        success: boolean;
+        totalColumnsAnalyzed: number;
+      };
       expect(res3.success).toBe(true);
       expect(res3.totalColumnsAnalyzed).toBe(1);
+
+      const resAlias = (await api.performance["detectQueryAnomalies"]?.("sales", {
+        zScore: 1.5,
+        topK: 2,
+      })) as { success: boolean; totalAnomalies: number };
+      expect(resAlias.success).toBe(true);
+      expect(resAlias.totalAnomalies).toBeGreaterThan(0);
+
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TABLE val_cond_t (id INTEGER PRIMARY KEY, value REAL, score REAL)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO temp.val_cond_t VALUES (1,10,5),(2,10,5),(3,10,5),(4,10,5),(5,10,5),(6,10,5),(7,10,5),(8,10,5),(9,10,5),(10,20,999)",
+      );
+      const resValCond = (await api.performance["detectQueryAnomalies"]?.(
+        "temp.val_cond_t",
+        "score",
+        1.5,
+        5,
+        { value: 10 },
+      )) as { success: boolean; totalAnomalies: number };
+      expect(resValCond.success).toBe(true);
+      expect(resValCond.totalAnomalies).toBe(0);
+
+      const resSchemaPos = (await api.performance["detectQueryAnomalies"]?.(
+        "main",
+        "sales",
+        1.5,
+      )) as { success: boolean; totalAnomalies: number };
+      expect(resSchemaPos.success).toBe(true);
+      expect(resSchemaPos.totalAnomalies).toBeGreaterThan(0);
     });
   });
 });

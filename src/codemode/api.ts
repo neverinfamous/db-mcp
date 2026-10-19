@@ -7034,9 +7034,30 @@ function normalizeParams(
     scopedKey === "stats.statsDetectAnomalies" ||
     scopedKey === "stats.detectAnomalies"
   ) {
-    const dynamicMapping: string[] = ["table"];
+    const isLeadingSchemaArg =
+      args.length >= 2 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      ["main", "temp"].includes(
+        args[0]
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim()
+          .toLowerCase(),
+      ) &&
+      !["main", "temp"].includes(
+        args[1]
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim()
+          .toLowerCase(),
+      );
+    const dynamicMapping: string[] = isLeadingSchemaArg
+      ? ["schema", "table"]
+      : ["table"];
+    const startIdx = isLeadingSchemaArg ? 2 : 1;
     const restKeys = ["column", "threshold", "limit", "conditions"];
-    for (let i = 1; i < args.length; i++) {
+    for (let i = startIdx; i < args.length; i++) {
       const arg = args[i];
       const isNumericStr =
         typeof arg === "string" &&
@@ -9573,6 +9594,59 @@ function normalizeParams(
                         ...(result["maxOutliers"] === undefined &&
                         result["limit"] === undefined
                           ? ["limit", "max"]
+                          : []),
+                      ])
+                    : methodName === "detectQueryAnomalies" ||
+                      methodName === "anomalies" ||
+                      methodName === "detectAnomalies" ||
+                      methodName === "queryAnomalies" ||
+                      methodName === "statsDetectAnomalies" ||
+                      scopedKey === "performance.detectQueryAnomalies" ||
+                      scopedKey === "performance.anomalies" ||
+                      scopedKey === "performance.detectAnomalies" ||
+                      scopedKey === "performance.queryAnomalies"
+                    ? new Set([
+                        "conditions",
+                        "condition",
+                        "filter",
+                        "where",
+                        "whereClause",
+                        "where_clause",
+                        "schema",
+                        "database",
+                        "db",
+                        "alias",
+                        ...(result["column"] === undefined &&
+                        result["columns"] === undefined
+                          ? [
+                              "column",
+                              "columnName",
+                              "col",
+                              "field",
+                              "columns",
+                              "cols",
+                              "columnNames",
+                              "fields",
+                              "selectColumns",
+                            ]
+                          : []),
+                        ...(result["threshold"] === undefined
+                          ? [
+                              "threshold",
+                              "zScore",
+                              "zscore",
+                              "z_score",
+                              "minZScore",
+                            ]
+                          : []),
+                        ...(result["limit"] === undefined
+                          ? [
+                              "limit",
+                              "maxResults",
+                              "max",
+                              "topK",
+                              "maxAnomalies",
+                            ]
                           : []),
                       ])
                     : methodName === "statsRegression" ||

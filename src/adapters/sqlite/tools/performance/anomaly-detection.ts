@@ -22,24 +22,18 @@ import type {
 import { readOnly } from "../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { rowString } from "../../../../utils/row-accessors.js";
-import {
-  quoteSingleIdentifier,
-  unquoteIdentifier,
-} from "../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
   PerformanceDetectAnomaliesOutputSchema,
   DetectAnomaliesSchema,
 } from "../../schemas/performance.js";
 import type { WhereCondition } from "../../schemas/where.js";
-import {
-  resolveConvenienceTableTarget,
-  validateConvenienceTableExists,
-} from "../core/convenience-schemas.js";
 import { buildWhereClause } from "../../../../utils/where-clause.js";
 import {
   computePowerOf2Scale,
   preprocessDetectAnomaliesInput,
   resolveAnomalyTableInfo,
+  resolveAnomalyTargetInput,
   resolveAnomalyTargets,
   resolveRowidExpr,
   round4,
@@ -86,37 +80,37 @@ export function createDetectQueryAnomaliesTool(
           preprocessDetectAnomaliesInput(params),
         );
 
-        const rawTableUnquoted = unquoteIdentifier(input.table);
-        if (rawTableUnquoted.trim() === "") {
-          quoteSingleIdentifier("");
+        const targetRes = await resolveAnomalyTargetInput(
+          adapter,
+          input.table,
+          input.column,
+        );
+        if (
+          targetRes.error !== undefined ||
+          targetRes.resolvedTarget === undefined
+        ) {
+          return targetRes.error;
         }
-        const tableValidationErr = await validateConvenienceTableExists(
-          adapter,
-          input.table,
-        );
-        if (tableValidationErr) return tableValidationErr;
-        const resolvedTarget = await resolveConvenienceTableTarget(
-          adapter,
-          input.table,
-        );
+        const { effectiveTable, effectiveColumn, resolvedTarget } = targetRes;
 
         const threshold = Math.max(0.5, Math.min(100, input.threshold));
         const limit = Math.floor(Math.max(1, Math.min(500, input.limit)));
 
         const tableInfo = await resolveAnomalyTableInfo(
           adapter,
-          input.table,
+          effectiveTable,
           resolvedTarget,
         );
         const { columnsToAnalyze, normalizedConditions } =
           await resolveAnomalyTargets(
             adapter,
-            input.table,
+            effectiveTable,
             resolvedTarget.table,
             tableInfo,
-            input.column,
+            effectiveColumn,
             input.columns,
             input.conditions,
+            resolvedTarget.schema,
           );
 
         if (columnsToAnalyze.length === 0) {
