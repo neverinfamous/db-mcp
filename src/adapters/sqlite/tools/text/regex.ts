@@ -12,6 +12,7 @@ import {
   buildRegexWhereClause,
   sanitizeCleanRow,
   extractCellStringValues,
+  truncateSurrogateSafe,
 } from "./helpers.js";
 /**
  * Regex and Split Tools
@@ -387,7 +388,11 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
           tableCheck.table,
           existingColumns,
         );
-        const quotedCol = quoteSingleIdentifier(colName);
+        const quotedCol =
+          !existingColumns.has(colName.toLowerCase()) &&
+          ["rowid", "_rowid_", "oid"].includes(colName.toLowerCase())
+            ? colName.toLowerCase()
+            : quoteSingleIdentifier(colName);
         const colExpr = `CASE WHEN typeof(${quotedCol}) = 'blob' AND COALESCE(json_valid(${quotedCol}, 8), 0) = 1 THEN json(${quotedCol}) WHEN typeof(${quotedCol}) = 'integer' AND (${quotedCol} > 9007199254740991 OR ${quotedCol} < -9007199254740991) THEN CAST(${quotedCol} AS TEXT) ELSE ${quotedCol} END as __col__`;
         let sql = await buildRegexSelectSql(
           adapter,
@@ -468,11 +473,11 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
                       : "";
               }
               if (original.length > 500000) {
-                original = original.substring(0, 500000);
+                original = truncateSurrogateSafe(original, 500000);
               }
               const maxSplits = input.maxSplits ?? 100;
               if (input.delimiter === "") {
-                parts = Array.from(original.slice(0, 402)).slice(
+                parts = Array.from(truncateSurrogateSafe(original, 402)).slice(
                   0,
                   Math.min(200, maxSplits),
                 );
@@ -483,7 +488,7 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
                 parts = parts.map((p) => p.trim());
               }
               parts = parts.map((p) =>
-                p.length > 1000 ? p.substring(0, 1000) : p,
+                p.length > 1000 ? truncateSurrogateSafe(p, 1000) : p,
               );
             }
             rows.push({

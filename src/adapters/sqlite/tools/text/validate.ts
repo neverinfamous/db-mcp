@@ -11,6 +11,7 @@ import {
   extractRowId,
   buildRegexSelectSql,
   buildRegexWhereClause,
+  truncateSurrogateSafe,
 } from "./helpers.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
@@ -30,21 +31,6 @@ import {
   TextNormalizeOutputSchema,
   TextValidateOutputSchema,
 } from "../../schemas/text.js";
-
-/**
- * Truncate a string without splitting a UTF-16 surrogate pair at the boundary.
- */
-function truncateSurrogateSafe(
-  str: string,
-  maxLen: number,
-  suffix = "",
-): string {
-  if (str.length <= maxLen) return str;
-  const lastCode = str.charCodeAt(maxLen - 1);
-  const end =
-    lastCode >= 0xd800 && lastCode <= 0xdbff ? maxLen - 1 : maxLen;
-  return str.slice(0, end) + suffix;
-}
 
 /**
  * Normalize text (Unicode normalization or accent stripping)

@@ -13,6 +13,7 @@ import {
   extractRowId,
   buildRegexSelectSql,
   buildRegexWhereClause,
+  truncateSurrogateSafe,
 } from "./helpers.js";
 /**
  * Text Formatting Tools
@@ -74,7 +75,11 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
             tableCheck.table,
             existingColumns,
           );
-          const quotedCol = quoteSingleIdentifier(colName);
+          const quotedCol =
+            !existingColumns.has(colName.toLowerCase()) &&
+            ["rowid", "_rowid_", "oid"].includes(colName.toLowerCase())
+              ? colName.toLowerCase()
+              : quoteSingleIdentifier(colName);
           const colAlias = `__mcp_concat_${String(idx)}__`;
           return {
             colName,
@@ -150,14 +155,16 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
                       : "";
               }
               if (strVal.length > 10000) {
-                strVal = strVal.substring(0, 10000);
+                strVal = truncateSurrogateSafe(strVal, 10000);
               }
               parts.push(strVal);
             }
           }
           const joined = parts.join(input.separator);
           const finalVal =
-            joined.length > 10000 ? joined.substring(0, 10000) : joined;
+            joined.length > 10000
+              ? truncateSurrogateSafe(joined, 10000)
+              : joined;
           const rowid = extractRowId(r, i);
 
           return { rowid, value: finalVal };

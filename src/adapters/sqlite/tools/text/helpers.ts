@@ -171,12 +171,33 @@ function preprocessTextToolParams(
         delete normalized["conditions"];
       }
     }
-  } else if (
-    normalized["whereClause"] !== undefined &&
-    (Array.isArray(normalized["whereClause"]) || isRecord(normalized["whereClause"]))
-  ) {
-    normalized["conditions"] = normalized["whereClause"];
-    delete normalized["whereClause"];
+  } else if (normalized["whereClause"] !== undefined) {
+    if (
+      Array.isArray(normalized["whereClause"]) ||
+      isRecord(normalized["whereClause"])
+    ) {
+      normalized["conditions"] = normalized["whereClause"];
+      delete normalized["whereClause"];
+    } else if (
+      typeof normalized["whereClause"] === "string" &&
+      normalized["conditions"] === undefined
+    ) {
+      const trimmedWhere = normalized["whereClause"].trim();
+      if (
+        (trimmedWhere.startsWith("{") && trimmedWhere.endsWith("}")) ||
+        (trimmedWhere.startsWith("[") && trimmedWhere.endsWith("]"))
+      ) {
+        try {
+          const parsed = JSON.parse(trimmedWhere) as unknown;
+          if (Array.isArray(parsed) || isRecord(parsed)) {
+            normalized["conditions"] = parsed;
+            delete normalized["whereClause"];
+          }
+        } catch {
+          // Leave as SQL whereClause
+        }
+      }
+    }
   }
 
   if (isRecord(normalized["conditions"])) {
@@ -189,7 +210,7 @@ function preprocessTextToolParams(
     } else {
       normalized["conditions"] = Object.entries(cond).map(([column, value]) => ({
         column,
-        operator: value === null ? "IS" : "=",
+        operator: value === null ? "IS" : Array.isArray(value) ? "IN" : "=",
         value,
       }));
     }
@@ -689,11 +710,26 @@ export async function buildRegexWhereClause(
   return { whereSql, whereParams };
 }
 
+/**
+ * Truncate a string without splitting a UTF-16 surrogate pair at the boundary.
+ */
+export function truncateSurrogateSafe(
+  str: string,
+  maxLen: number,
+  suffix = "",
+): string {
+  if (str.length <= maxLen) return str;
+  const lastCode = str.charCodeAt(maxLen - 1);
+  const end =
+    lastCode >= 0xd800 && lastCode <= 0xdbff ? maxLen - 1 : maxLen;
+  return str.slice(0, end) + suffix;
+}
+
 export function sanitizeCleanRow(cleanRow: Record<string, unknown>): void {
   for (const k of Object.keys(cleanRow)) {
     const val = cleanRow[k];
     if (typeof val === "string" && val.length > 500000) {
-      cleanRow[k] = val.substring(0, 500000);
+      cleanRow[k] = truncateSurrogateSafe(val, 500000);
     } else if (
       val instanceof Uint8Array ||
       (typeof Buffer !== "undefined" && Buffer.isBuffer(val))
@@ -722,9 +758,7 @@ export function extractCellStringValues(
       return null;
     }
     if (typeof rawValue === "string") {
-      return rawValue.length > 500000
-        ? rawValue.substring(0, 500000)
-        : rawValue;
+      return truncateSurrogateSafe(rawValue, 500000);
     }
     if (rawValue instanceof Uint8Array) {
       const slice =

@@ -156,6 +156,27 @@ describe("Text Transform Tools", () => {
       })) as { success: boolean; code?: string };
       expect(wrRowidSplit.success).toBe(false);
       expect(wrRowidSplit.code).toBe("COLUMN_NOT_FOUND");
+
+      // Array-valued condition object map (IN operator) & surrogate-safe 1000-char part truncation
+      await adapter.executeWriteQuery(
+        "INSERT INTO texts (id, name, email, description) VALUES (?, 'EmojiBoundary', ?, 'test')",
+        [99, "a".repeat(999) + "🚀"],
+      );
+      const inCondSplit = (await tools.get("sqlite_text_split")?.({
+        table: "texts",
+        column: "email",
+        delimiter: ",",
+        filter: { id: [1, 99] },
+      })) as {
+        success: boolean;
+        rowCount: number;
+        rows: { rowid: number | string; parts: string[] }[];
+      };
+      expect(inCondSplit.success).toBe(true);
+      expect(inCondSplit.rowCount).toBe(2);
+      const boundaryPart = inCondSplit.rows.find((r) => r.rowid === 99)?.parts[0] ?? "";
+      expect(boundaryPart.length).toBe(999);
+      expect(boundaryPart.charCodeAt(boundaryPart.length - 1)).toBe("a".charCodeAt(0));
     });
   });
 
@@ -193,6 +214,27 @@ describe("Text Transform Tools", () => {
       expect(result.success).toBe(true);
       expect(result.rowCount).toBe(1);
       expect(result.rows[0]?.value).toContain("Alice Smith");
+
+      // Array-valued JSON whereClause map & surrogate-safe 10000-char truncation
+      await adapter.executeWriteQuery(
+        "INSERT INTO texts (id, name, email, description) VALUES (?, ?, 'e@x.com', 'd')",
+        [100, "b".repeat(9999) + "🚀"],
+      );
+      const inWhereConcat = (await tools.get("sqlite_text_concat")?.({
+        table: "texts",
+        columns: ["name"],
+        separator: "",
+        whereClause: '{"id":[1,100]}',
+      })) as {
+        success: boolean;
+        rowCount: number;
+        rows: { rowid: number | string; value: string }[];
+      };
+      expect(inWhereConcat.success).toBe(true);
+      expect(inWhereConcat.rowCount).toBe(2);
+      const boundaryVal = inWhereConcat.rows.find((r) => r.rowid === 100)?.value ?? "";
+      expect(boundaryVal.length).toBe(9999);
+      expect(boundaryVal.charCodeAt(boundaryVal.length - 1)).toBe("b".charCodeAt(0));
     });
 
     it("should preserve exact whitespace in TEXT columns that look like JSON literals and support aliases, TEMP table shadowing, and WITHOUT ROWID", async () => {
