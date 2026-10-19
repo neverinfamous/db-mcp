@@ -337,6 +337,70 @@ describe("JSON Query Tools", () => {
         expect(badRes.code).toBe("INVALID_JSON_PATH");
       }
     });
+
+    it("should handle Object.prototype keys, hyphenated keys, suffix collisions, quote-aware CSV paths, and 64-bit integers", async () => {
+      await adapter.executeWriteQuery(
+        `INSERT INTO documents (id, data) VALUES
+         (10, '{"toString": "ts", "valueOf": "vo", "__proto__": {"p": 1}, "-dash": 42, "a,b": "comma", "a": 1, "a_2": 2, "b": {"a": 3}, "big": 9007199254740993}')`,
+      );
+
+      const protoRes = (await tools.get("sqlite_json_select")?.({
+        table: "documents",
+        column: "data",
+        paths: [
+          "$.toString",
+          "$.valueOf",
+          "$.__proto__",
+          "$.-dash",
+          "$.a",
+          "$.a_2",
+          "$.b.a",
+          "$.big",
+        ],
+        conditions: { id: 10 },
+      })) as {
+        success: boolean;
+        rowCount: number;
+        rows: Record<string, unknown>[];
+      };
+      expect(protoRes.success).toBe(true);
+      expect(protoRes.rowCount).toBe(1);
+      expect(protoRes.rows[0]?.["toString"]).toBe("ts");
+      expect(protoRes.rows[0]?.["valueOf"]).toBe("vo");
+      expect(protoRes.rows[0]?.["__proto__"]).toEqual({ p: 1 });
+      expect(protoRes.rows[0]?.["-dash"]).toBe(42);
+      expect(protoRes.rows[0]?.["a"]).toBe(1);
+      expect(protoRes.rows[0]?.["a_2"]).toBe(2);
+      expect(protoRes.rows[0]?.["a_3"]).toBe(3);
+      expect(protoRes.rows[0]?.["big"]).toBe("9007199254740993");
+
+      const csvQuotedRes = (await tools.get("sqlite_json_select")?.({
+        table: "documents",
+        column: "data",
+        paths: '  $."a,b" , $."-dash"  ',
+        conditions: { id: 10 },
+      })) as {
+        success: boolean;
+        rowCount: number;
+        rows: Record<string, unknown>[];
+      };
+      expect(csvQuotedRes.success).toBe(true);
+      expect(csvQuotedRes.rows[0]).toEqual({
+        "a,b": "comma",
+        "-dash": 42,
+      });
+
+      const fullDocRes = (await tools.get("sqlite_json_select")?.({
+        table: "documents",
+        column: "data",
+        conditions: { id: 10 },
+      })) as {
+        success: boolean;
+        rows: { data: Record<string, unknown> }[];
+      };
+      expect(fullDocRes.success).toBe(true);
+      expect(fullDocRes.rows[0]?.data["big"]).toBe("9007199254740993");
+    });
   });
 
   describe("sqlite_json_query", () => {
@@ -484,6 +548,43 @@ describe("JSON Query Tools", () => {
       expect(rowidQueryRes.success).toBe(true);
       expect(rowidQueryRes.rowCount).toBe(1);
       expect(rowidQueryRes.rows[0]).toEqual({ category: "tech", price: 200 });
+    });
+
+    it("should match arrays with floats/unordered objects, 64-bit BigInts, and byte buffers in filterPaths", async () => {
+      await adapter.executeWriteQuery(
+        `INSERT INTO documents (id, data) VALUES
+         (20, '{"nums": [1.0, 2], "objArr": [{"b": 2, "a": 1}], "big": 9007199254740993, "bytes": [1, 2]}')`,
+      );
+
+      const arrMatch = (await tools.get("sqlite_json_query")?.({
+        table: "documents",
+        column: "data",
+        filterPaths: {
+          "$.nums": [1, 2],
+          "$.objArr": [{ a: 1, b: 2 }],
+          "$.big": 9007199254740993n,
+          "$.bytes": new Uint8Array([1, 2]),
+        },
+        selectPaths: '$."big", $.nums',
+      })) as {
+        success: boolean;
+        rowCount: number;
+        rows: Record<string, unknown>[];
+      };
+      expect(arrMatch.success).toBe(true);
+      expect(arrMatch.rowCount).toBe(1);
+      expect(arrMatch.rows[0]).toEqual({
+        big: "9007199254740993",
+        nums: [1, 2],
+      });
+
+      const outOfRangeBigInt = (await tools.get("sqlite_json_query")?.({
+        table: "documents",
+        column: "data",
+        filterPaths: { "$.big": 9223372036854775808n },
+      })) as { success: boolean; code: string };
+      expect(outOfRangeBigInt.success).toBe(false);
+      expect(outOfRangeBigInt.code).toBe("VALIDATION_ERROR");
     });
   });
 

@@ -357,7 +357,20 @@ export function parseJsonValue(value: unknown): JsonValue {
   // Text JSON string
   if (typeof value === "string") {
     try {
-      const parsed: unknown = JSON.parse(value);
+      const parsed: unknown = JSON.parse(
+        value,
+        (_key: string, val: unknown, context?: { source?: string }) => {
+          if (
+            typeof val === "number" &&
+            context?.source !== undefined &&
+            /^-?\d+$/.test(context.source) &&
+            !Number.isSafeInteger(val)
+          ) {
+            return context.source;
+          }
+          return val;
+        },
+      );
       return parsed as JsonValue;
     } catch {
       // Return as-is if not valid JSON

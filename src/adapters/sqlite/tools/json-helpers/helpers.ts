@@ -21,10 +21,10 @@ export function extractColumnNameFromPath(path: string): string {
   const remaining = path.slice(1);
 
   // Find the last meaningful segment
-  // Match .key, ."key", ["key"], ['key'], or [index]
+  // Match .key, ."key", .'key', ["key"], ['key'], or [index]
   const segments: string[] = [];
   const regex =
-    /\.([\p{L}\p{N}_$@][\p{L}\p{N}_$@ -]*)|\[(#?-?\d+|\*)\]|\."((?:[^"\\]|\\.)+)"|\["((?:[^"\\]|\\.)+)"\]|\['((?:[^'\\]|\\.)+)'\]/gu;
+    /\.([\p{L}\p{N}_$@-][\p{L}\p{N}_$@ -]*)|\[(#?-?\d+|\*)\]|\."((?:[^"\\]|\\.)+)"|\.'((?:[^'\\]|\\.)+)'|\["((?:[^"\\]|\\.)+)"\]|\['((?:[^'\\]|\\.)+)'\]/gu;
   let match;
   while ((match = regex.exec(remaining)) !== null) {
     if (match[1]) {
@@ -32,9 +32,11 @@ export function extractColumnNameFromPath(path: string): string {
     } else if (match[3]) {
       segments.push(match[3].replace(/\\(["\\])/g, "$1"));
     } else if (match[4]) {
-      segments.push(match[4].replace(/\\(["\\])/g, "$1"));
+      segments.push(match[4].replace(/\\(['\\])/g, "$1"));
     } else if (match[5]) {
-      segments.push(match[5].replace(/\\(['\\])/g, "$1"));
+      segments.push(match[5].replace(/\\(["\\])/g, "$1"));
+    } else if (match[6]) {
+      segments.push(match[6].replace(/\\(['\\])/g, "$1"));
     } else if (match[2] !== undefined) {
       segments.push(match[2] === "*" ? "items" : `item_${match[2]}`);
     }
@@ -52,16 +54,26 @@ export function extractColumnNameFromPath(path: string): string {
  */
 export function getUniqueColumnNames(paths: string[]): string[] {
   const names: string[] = [];
-  const counts: Record<string, number> = {};
+  const counts = new Map<string, number>();
+  const usedNames = new Set<string>();
 
   for (const path of paths) {
     const baseName = extractColumnNameFromPath(path);
-    if ((counts[baseName] ?? 0) === 0) {
-      counts[baseName] = 1;
+    const currentCount = counts.get(baseName) ?? 0;
+    if (currentCount === 0 && !usedNames.has(baseName)) {
+      counts.set(baseName, 1);
+      usedNames.add(baseName);
       names.push(baseName);
     } else {
-      counts[baseName] = (counts[baseName] ?? 0) + 1;
-      names.push(`${baseName}_${counts[baseName]}`);
+      let nextCount = Math.max(currentCount + 1, 2);
+      let candidate = `${baseName}_${nextCount}`;
+      while (usedNames.has(candidate)) {
+        nextCount++;
+        candidate = `${baseName}_${nextCount}`;
+      }
+      counts.set(baseName, nextCount);
+      usedNames.add(candidate);
+      names.push(candidate);
     }
   }
 

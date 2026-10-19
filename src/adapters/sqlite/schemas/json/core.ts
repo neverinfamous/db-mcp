@@ -129,6 +129,38 @@ export const JsonUpdateSchema = z.object({
   ),
 });
 
+function splitTopLevelCommaPaths(input: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let inQuote: '"' | "'" | null = null;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (inQuote !== null) {
+      if (ch === "\\" && i + 1 < input.length) {
+        current += ch + (input[i + 1] ?? "");
+        i++;
+        continue;
+      }
+      if (ch === inQuote) {
+        inQuote = null;
+      }
+      current += ch ?? "";
+    } else {
+      if (ch === '"' || ch === "'") {
+        inQuote = ch;
+        current += ch;
+      } else if (ch === ",") {
+        parts.push(current.trim());
+        current = "";
+      } else {
+        current += ch ?? "";
+      }
+    }
+  }
+  parts.push(current.trim());
+  return parts;
+}
+
 const coercePathsArray = (val: unknown): unknown => {
   if (typeof val === "string") {
     const trimmed = val.trim();
@@ -136,23 +168,30 @@ const coercePathsArray = (val: unknown): unknown => {
       try {
         const parsed: unknown = JSON.parse(trimmed);
         if (Array.isArray(parsed)) {
-          return parsed;
+          return parsed.map((item: unknown) =>
+            typeof item === "string" && item.trim().startsWith("$")
+              ? item.trim()
+              : item,
+          );
         }
       } catch {
         // Fall through to single path string
       }
     }
-    if (
-      !trimmed.includes('"') &&
-      !trimmed.includes("'") &&
-      trimmed.includes(",")
-    ) {
-      const parts = trimmed.split(",").map((p) => p.trim());
+    if (trimmed.includes(",")) {
+      const parts = splitTopLevelCommaPaths(trimmed);
       if (parts.length > 1 && parts.every((p) => p.startsWith("$"))) {
         return parts;
       }
     }
-    return [val];
+    return [trimmed.startsWith("$") ? trimmed : val];
+  }
+  if (Array.isArray(val)) {
+    return val.map((item: unknown) =>
+      typeof item === "string" && item.trim().startsWith("$")
+        ? item.trim()
+        : item,
+    );
   }
   return val;
 };

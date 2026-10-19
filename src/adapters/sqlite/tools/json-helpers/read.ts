@@ -113,6 +113,19 @@ function escapeJsonKeyForPath(key: string): string {
   return key.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
 
+function setOwnRowProperty(
+  target: Record<string, unknown>,
+  key: string,
+  value: unknown,
+): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
+}
+
 function appendFilterPathCondition(
   path: string,
   value: unknown,
@@ -121,6 +134,7 @@ function appendFilterPathCondition(
   conditions: string[],
   queryParams: unknown[],
   depth = 0,
+  seen = new WeakSet(),
 ): void {
   if (value === null) {
     conditions.push(
@@ -137,25 +151,47 @@ function appendFilterPathCondition(
       `CASE WHEN ${isValidExpr} THEN json_extract(${safeColumn}, ?) = ? ELSE 0 END`,
     );
     queryParams.push(path, value.toISOString());
-  } else if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
-    const bufferVal = Buffer.isBuffer(value) ? value : Buffer.from(value);
+  } else if (
+    Buffer.isBuffer(value) ||
+    value instanceof Uint8Array ||
+    Object.prototype.toString.call(value) === "[object Uint8Array]"
+  ) {
+    const bufferVal = Buffer.isBuffer(value)
+      ? value
+      : Buffer.from(value as Uint8Array);
+    const byteArrayJson = JSON.stringify(Array.from(bufferVal));
     try {
       const jsonStr = bufferVal.toString("utf8");
       const parsed = JSON.parse(jsonStr) as unknown;
+      const subConds: string[] = [];
+      const subParams: unknown[] = [];
       appendFilterPathCondition(
         path,
         parsed,
         safeColumn,
         isValidExpr,
-        conditions,
-        queryParams,
+        subConds,
+        subParams,
         depth,
+        seen,
       );
+      if (subConds.length > 0) {
+        conditions.push(
+          `((${subConds.join(" AND ")}) OR (CASE WHEN ${isValidExpr} THEN (CASE WHEN json_type(${safeColumn}, ?) = 'array' THEN json(json_extract(${safeColumn}, ?)) ELSE NULL END) = json(?) ELSE 0 END))`,
+        );
+        queryParams.push(...subParams, path, path, byteArrayJson);
+      }
     } catch {
       conditions.push(
-        `CASE WHEN ${isValidExpr} THEN json_extract(${safeColumn}, ?) = ? ELSE 0 END`,
+        `CASE WHEN ${isValidExpr} THEN (json_extract(${safeColumn}, ?) = ? OR (CASE WHEN json_type(${safeColumn}, ?) = 'array' THEN json(json_extract(${safeColumn}, ?)) ELSE NULL END) = json(?)) ELSE 0 END`,
       );
-      queryParams.push(path, bufferVal.toString("utf8"));
+      queryParams.push(
+        path,
+        bufferVal.toString("utf8"),
+        path,
+        path,
+        byteArrayJson,
+      );
     }
   } else if (typeof value === "string") {
     conditions.push(
@@ -181,8 +217,79 @@ function appendFilterPathCondition(
       `CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) IN ('integer', 'real') AND json_extract(${safeColumn}, ?) = ? ELSE 0 END`,
     );
     queryParams.push(path, path, value);
-  } else if (isRecord(value) && !ArrayBuffer.isView(value)) {
-    const jsonStr = serializeJson(value);
+  } else if (typeof value === "bigint") {
+    if (value < -9223372036854775808n || value > 9223372036854775807n) {
+      throw new ValidationError(
+        `BigInt value (${value.toString()}) exceeds SQLite 64-bit signed integer range`,
+        "VALIDATION_ERROR",
+        {
+          suggestion: "Provide a 64-bit signed integer within range.",
+        },
+      );
+    }
+    conditions.push(
+      `CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) IN ('integer', 'real') AND json_extract(${safeColumn}, ?) = ? ELSE 0 END`,
+    );
+    queryParams.push(path, path, value);
+  } else if (Array.isArray(value)) {
+    if (seen.has(value)) {
+      throw new ValidationError(
+        "Circular reference detected in JSON structure",
+        "VALIDATION_ERROR",
+        {
+          suggestion: "Remove circular references before serialization.",
+        },
+      );
+    }
+    if (value.length === 0) {
+      conditions.push(
+        `CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) = 'array' AND json_array_length(${safeColumn}, ?) = 0 ELSE 0 END`,
+      );
+      queryParams.push(path, path);
+    } else if (value.length <= 20 && depth < 5) {
+      seen.add(value);
+      try {
+        conditions.push(
+          `CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) = 'array' AND json_array_length(${safeColumn}, ?) = ? ELSE 0 END`,
+        );
+        queryParams.push(path, path, value.length);
+        for (let i = 0; i < value.length; i++) {
+          appendFilterPathCondition(
+            `${path}[${i}]`,
+            value[i] ?? null,
+            safeColumn,
+            isValidExpr,
+            conditions,
+            queryParams,
+            depth + 1,
+            seen,
+          );
+        }
+      } finally {
+        seen.delete(value);
+      }
+    } else {
+      const jsonStr = serializeJson(value);
+      conditions.push(
+        `CASE WHEN ${isValidExpr} THEN (CASE WHEN json_type(${safeColumn}, ?) IN ('object', 'array') THEN json(json_extract(${safeColumn}, ?)) ELSE NULL END) = json(?) ELSE 0 END`,
+      );
+      queryParams.push(path, path, jsonStr);
+    }
+  } else if (
+    isRecord(value) &&
+    !ArrayBuffer.isView(value) &&
+    !(value instanceof ArrayBuffer) &&
+    Object.prototype.toString.call(value) !== "[object ArrayBuffer]"
+  ) {
+    if (seen.has(value)) {
+      throw new ValidationError(
+        "Circular reference detected in JSON structure",
+        "VALIDATION_ERROR",
+        {
+          suggestion: "Remove circular references before serialization.",
+        },
+      );
+    }
     const entries = Object.entries(value).filter(([, v]) => v !== undefined);
     for (const [k] of entries) {
       if (k.includes("\x00")) {
@@ -196,28 +303,35 @@ function appendFilterPathCondition(
       }
     }
     if (entries.length > 0 && entries.length <= 20 && depth < 5) {
-      const removePlaceholders = entries.map(() => "?").join(", ");
-      conditions.push(
-        `CASE WHEN ${isValidExpr} THEN (CASE WHEN json_type(${safeColumn}, ?) = 'object' THEN json(json_remove(json_extract(${safeColumn}, ?), ${removePlaceholders})) = '{}' ELSE 0 END) ELSE 0 END`,
-      );
-      queryParams.push(
-        path,
-        path,
-        ...entries.map(([k]) => `$."${escapeJsonKeyForPath(k)}"`),
-      );
-      for (const [k, v] of entries) {
-        const childPath = `${path}."${escapeJsonKeyForPath(k)}"`;
-        appendFilterPathCondition(
-          childPath,
-          v,
-          safeColumn,
-          isValidExpr,
-          conditions,
-          queryParams,
-          depth + 1,
+      seen.add(value);
+      try {
+        const removePlaceholders = entries.map(() => "?").join(", ");
+        conditions.push(
+          `CASE WHEN ${isValidExpr} THEN (CASE WHEN json_type(${safeColumn}, ?) = 'object' THEN json(json_remove(json_extract(${safeColumn}, ?), ${removePlaceholders})) = '{}' ELSE 0 END) ELSE 0 END`,
         );
+        queryParams.push(
+          path,
+          path,
+          ...entries.map(([k]) => `$."${escapeJsonKeyForPath(k)}"`),
+        );
+        for (const [k, v] of entries) {
+          const childPath = `${path}."${escapeJsonKeyForPath(k)}"`;
+          appendFilterPathCondition(
+            childPath,
+            v,
+            safeColumn,
+            isValidExpr,
+            conditions,
+            queryParams,
+            depth + 1,
+            seen,
+          );
+        }
+      } finally {
+        seen.delete(value);
       }
     } else {
+      const jsonStr = serializeJson(value);
       conditions.push(
         `CASE WHEN ${isValidExpr} THEN (CASE WHEN json_type(${safeColumn}, ?) IN ('object', 'array') THEN json(json_extract(${safeColumn}, ?)) ELSE NULL END) = json(?) ELSE 0 END`,
       );
@@ -358,30 +472,51 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
         const isValidExpr = isJsonbSupported() ? `json_error_position(${safeColumn}) = 0` : `json_valid(${safeColumn}) = 1`;
 
         let selectClause: string;
+        let valAliases: string[] = [];
         let typeAliases: string[] = [];
+        const fullColAlias =
+          resolvedMainCol === "__proto__" ? "__val_full" : resolvedMainCol;
         if (input.paths && input.paths.length > 0) {
           // Extract specific paths with meaningful column names
           const columnNames = getUniqueColumnNames(input.paths);
+          valAliases = columnNames.map((col, i) => {
+            if (col !== "__proto__") return col;
+            let alias = `__val_${i}`;
+            while (columnNames.includes(alias)) {
+              alias += "_v";
+            }
+            return alias;
+          });
           typeAliases = input.paths.map((_, i) => {
             let alias = `__type_${i}`;
-            while (columnNames.includes(alias)) {
+            while (columnNames.includes(alias) || valAliases.includes(alias)) {
               alias += "_t";
             }
             return alias;
           });
           const extracts = input.paths.map((path, i) => {
             validateJsonReadPath(path, "json_select");
-            queryParams.push(path, path, path, path);
-            const quotedColAlias = quoteSingleIdentifier(columnNames[i] ?? "value");
+            queryParams.push(
+              path,
+              path,
+              path,
+              path,
+              path,
+              path,
+              path,
+              path,
+            );
+            const quotedColAlias = quoteSingleIdentifier(valAliases[i] ?? "value");
             const quotedTypeAlias = quoteSingleIdentifier(typeAliases[i] ?? `__type_${i}`);
-            return `CASE WHEN ${isValidExpr} THEN (CASE WHEN typeof(json_extract(${safeColumn}, ?)) = 'blob' THEN json(json_extract(${safeColumn}, ?)) ELSE json_extract(${safeColumn}, ?) END) ELSE NULL END as ${quotedColAlias}, CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) ELSE NULL END as ${quotedTypeAlias}`;
+            return `CASE WHEN ${isValidExpr} THEN (CASE WHEN typeof(json_extract(${safeColumn}, ?)) = 'blob' THEN json(json_extract(${safeColumn}, ?)) WHEN json_type(${safeColumn}, ?) = 'integer' AND (json_extract(${safeColumn}, ?) > 9007199254740991 OR json_extract(${safeColumn}, ?) < -9007199254740991) THEN CAST(json_extract(${safeColumn}, ?) AS TEXT) ELSE json_extract(${safeColumn}, ?) END) ELSE NULL END as ${quotedColAlias}, CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) ELSE NULL END as ${quotedTypeAlias}`;
           });
           selectClause = extracts.join(", ");
         } else {
           // Wrap with json() to ensure JSONB binary data is returned as readable text
           // This handles both text JSON (no-op) and JSONB (converts to text)
           // Protected against malformed JSON and corrupt/non-JSONB blobs
-          selectClause = `CASE WHEN ${isValidExpr} THEN json(${safeColumn}) WHEN typeof(${safeColumn}) = 'blob' THEN NULL ELSE ${safeColumn} END as ${safeColumn}`;
+          const safeFullAlias = quoteSingleIdentifier(fullColAlias);
+          selectClause = `CASE WHEN ${isValidExpr} THEN json(${safeColumn}) WHEN typeof(${safeColumn}) = 'blob' THEN NULL ELSE ${safeColumn} END as ${safeFullAlias}`;
         }
 
         let sql = `SELECT ${selectClause} FROM ${safeTable}`;
@@ -406,10 +541,11 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
               const columnNames = getUniqueColumnNames(input.paths);
               for (let i = 0; i < columnNames.length; i++) {
                 const colName = columnNames[i];
+                const valAlias = valAliases[i];
                 const typeAlias = typeAliases[i];
-                if (!colName || !typeAlias) continue;
+                if (!colName || !valAlias || !typeAlias) continue;
                 const typeVal = row[typeAlias];
-                let val: unknown = row[colName];
+                let val: unknown = row[valAlias];
                 
                 if (Buffer.isBuffer(val) || val instanceof Uint8Array) {
                   val = Buffer.isBuffer(val) ? val.toString("utf8") : Buffer.from(val).toString("utf8");
@@ -422,16 +558,21 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
                 } else if (typeVal !== "text") {
                   val = parseJsonValue(val);
                 }
-                parsedRow[colName] = val;
+                setOwnRowProperty(parsedRow, colName, val);
               }
             } else {
               for (const key in row) {
                 if (Object.prototype.hasOwnProperty.call(row, key)) {
                   const cellVal = row[key];
-                  parsedRow[key] =
+                  const outKey =
+                    key === fullColAlias ? resolvedMainCol : key;
+                  setOwnRowProperty(
+                    parsedRow,
+                    outKey,
                     Buffer.isBuffer(cellVal) || cellVal instanceof Uint8Array
                       ? null
-                      : parseJsonValue(cellVal);
+                      : parseJsonValue(cellVal),
+                  );
                 }
               }
             }
@@ -554,27 +695,48 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
         
         // Build select clause with meaningful column names
         let selectClause: string;
+        let valAliases: string[] = [];
         let typeAliases: string[] = [];
+        const fullColAlias =
+          resolvedMainCol === "__proto__" ? "__val_full" : resolvedMainCol;
         if (input.selectPaths && input.selectPaths.length > 0) {
           const columnNames = getUniqueColumnNames(input.selectPaths);
+          valAliases = columnNames.map((col, i) => {
+            if (col !== "__proto__") return col;
+            let alias = `__val_${i}`;
+            while (columnNames.includes(alias)) {
+              alias += "_v";
+            }
+            return alias;
+          });
           typeAliases = input.selectPaths.map((_, i) => {
             let alias = `__type_${i}`;
-            while (columnNames.includes(alias)) {
+            while (columnNames.includes(alias) || valAliases.includes(alias)) {
               alias += "_t";
             }
             return alias;
           });
           const extracts = input.selectPaths.map((path, i) => {
             validateJsonReadPath(path, "json_query");
-            queryParams.push(path, path, path, path);
-            const quotedColAlias = quoteSingleIdentifier(columnNames[i] ?? "value");
+            queryParams.push(
+              path,
+              path,
+              path,
+              path,
+              path,
+              path,
+              path,
+              path,
+            );
+            const quotedColAlias = quoteSingleIdentifier(valAliases[i] ?? "value");
             const quotedTypeAlias = quoteSingleIdentifier(typeAliases[i] ?? `__type_${i}`);
-            return `CASE WHEN ${isValidExpr} THEN (CASE WHEN typeof(json_extract(${safeColumn}, ?)) = 'blob' THEN json(json_extract(${safeColumn}, ?)) ELSE json_extract(${safeColumn}, ?) END) ELSE NULL END as ${quotedColAlias}, CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) ELSE NULL END as ${quotedTypeAlias}`;
+            return `CASE WHEN ${isValidExpr} THEN (CASE WHEN typeof(json_extract(${safeColumn}, ?)) = 'blob' THEN json(json_extract(${safeColumn}, ?)) WHEN json_type(${safeColumn}, ?) = 'integer' AND (json_extract(${safeColumn}, ?) > 9007199254740991 OR json_extract(${safeColumn}, ?) < -9007199254740991) THEN CAST(json_extract(${safeColumn}, ?) AS TEXT) ELSE json_extract(${safeColumn}, ?) END) ELSE NULL END as ${quotedColAlias}, CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) ELSE NULL END as ${quotedTypeAlias}`;
           });
           selectClause = extracts.join(", ");
         } else {
           // Wrap with json() to ensure JSONB binary data is returned as text
-          selectClause = `CASE WHEN ${isValidExpr} THEN json(${safeColumn}) WHEN typeof(${safeColumn}) = 'blob' THEN NULL ELSE ${safeColumn} END as ${safeColumn}`;
+          const safeFullAlias = quoteSingleIdentifier(fullColAlias);
+          selectClause = `CASE WHEN ${isValidExpr} THEN json(${safeColumn}) WHEN typeof(${safeColumn}) = 'blob' THEN NULL ELSE ${safeColumn} END as ${safeFullAlias}`;
         }
 
         // Build where clause from filters
@@ -591,9 +753,11 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
           }
           for (const [path, value] of filterEntries) {
             if (value === undefined) continue;
-            validateJsonReadPath(path, "json_query");
+            const normalizedFilterPath =
+              path.trim().startsWith("$") ? path.trim() : path;
+            validateJsonReadPath(normalizedFilterPath, "json_query");
             appendFilterPathCondition(
-              path,
+              normalizedFilterPath,
               value,
               safeColumn,
               isValidExpr,
@@ -630,10 +794,11 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
               const columnNames = getUniqueColumnNames(input.selectPaths);
               for (let i = 0; i < columnNames.length; i++) {
                 const colName = columnNames[i];
+                const valAlias = valAliases[i];
                 const typeAlias = typeAliases[i];
-                if (!colName || !typeAlias) continue;
+                if (!colName || !valAlias || !typeAlias) continue;
                 const typeVal = row[typeAlias];
-                let val: unknown = row[colName];
+                let val: unknown = row[valAlias];
                 
                 if (Buffer.isBuffer(val) || val instanceof Uint8Array) {
                   val = Buffer.isBuffer(val) ? val.toString("utf8") : Buffer.from(val).toString("utf8");
@@ -646,16 +811,21 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
                 } else if (typeVal !== "text") {
                   val = parseJsonValue(val);
                 }
-                parsedRow[colName] = val;
+                setOwnRowProperty(parsedRow, colName, val);
               }
             } else {
               for (const key in row) {
                 if (Object.prototype.hasOwnProperty.call(row, key)) {
                   const cellVal = row[key];
-                  parsedRow[key] =
+                  const outKey =
+                    key === fullColAlias ? resolvedMainCol : key;
+                  setOwnRowProperty(
+                    parsedRow,
+                    outKey,
                     Buffer.isBuffer(cellVal) || cellVal instanceof Uint8Array
                       ? null
-                      : parseJsonValue(cellVal);
+                      : parseJsonValue(cellVal),
+                  );
                 }
               }
             }
