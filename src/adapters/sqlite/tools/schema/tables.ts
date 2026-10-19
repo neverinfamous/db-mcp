@@ -893,13 +893,57 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
   };
 }
 
+function skipDdlQuotedOrComment(ddl: string, idx: number): number {
+  const ch = ddl[idx];
+  const next = ddl[idx + 1] ?? "";
+  if (ch === "'" || ch === '"' || ch === "`") {
+    let i = idx + 1;
+    while (i < ddl.length) {
+      if (ddl[i] === ch) {
+        if (ddl[i + 1] === ch) {
+          i += 2;
+          continue;
+        }
+        return i + 1;
+      }
+      i++;
+    }
+    return i;
+  }
+  if (ch === "[") {
+    let i = idx + 1;
+    while (i < ddl.length) {
+      if (ddl[i] === "]") {
+        if (ddl[i + 1] === "]") {
+          i += 2;
+          continue;
+        }
+        return i + 1;
+      }
+      i++;
+    }
+    return i;
+  }
+  if (ch === "-" && next === "-") {
+    let i = idx + 2;
+    while (i < ddl.length && ddl[i] !== "\n" && ddl[i] !== "\r") i++;
+    return i;
+  }
+  if (ch === "/" && next === "*") {
+    let i = idx + 2;
+    while (i < ddl.length && !(ddl[i] === "*" && ddl[i + 1] === "/")) i++;
+    return Math.min(ddl.length, i + 2);
+  }
+  return idx;
+}
+
 /**
  * Extract generated column expression from SQLite table DDL.
  * Supports:
  * - Both `GENERATED ALWAYS AS (...)` and shorthand `AS (...)`
  * - Parameterized types with commas like `DECIMAL(10, 2)` or untyped columns
- * - Column names quoted with quotes, backticks, brackets, or unquoted
- * - Balanced nested parentheses and quoted string literals
+ * - Column names quoted with quotes, backticks, brackets, or unquoted (including Unicode)
+ * - Arbitrary parenthesis nesting before `AS (...)` and quoted string literals
  */
 export function extractGeneratedExpression(
   ddl: string,
@@ -907,82 +951,153 @@ export function extractGeneratedExpression(
 ): string | undefined {
   if (!ddl || !colName) return undefined;
 
-  const cleanDdl = ddl.replace(
-    /('(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[(?:]]|[^\]])*\])|--[^\r\n]*|\/\*[\s\S]*?\*\//g,
-    (_match, quoted: string | undefined) => quoted ?? " ",
-  );
-
-  const doubleQuoted = colName.replace(/"/g, '""').replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const backticked = colName.replace(/`/g, '``').replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const bracketed = colName.replace(/]/g, ']]').replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const escapedRaw = colName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-  const colPattern = new RegExp(
-    `(?:^|[,(])\\s*(?:"${doubleQuoted}"|\`${backticked}\`|\\[${bracketed}\\]|\\b${escapedRaw}\\b)(?:[^,()'"\`]|"[^"]*"|'[^']*'|\`[^\`]*\`|\\((?:[^()'"\`]|"[^"]*"|'[^']*'|\`[^\`]*\`|\\([^)]*\\))*\\))*?\\s+(?:GENERATED\\s+ALWAYS\\s+)?AS\\s*\\(`,
-    "i",
-  );
-
-  const match = colPattern.exec(cleanDdl);
-  if (!match) return undefined;
-
-  const startIndex = match.index + match[0].length;
-  let depth = 1;
-  let inSingleQuote = false;
-  let inDoubleQuote = false;
-  let inBacktick = false;
-  let inBracket = false;
-  let i = startIndex;
-
-  while (i < cleanDdl.length && depth > 0) {
-    const char = cleanDdl[i];
-    const nextChar = i + 1 < cleanDdl.length ? (cleanDdl[i + 1] ?? "") : "";
-
-    if (inSingleQuote) {
-      if (char === "'") {
-        if (nextChar === "'") {
-          i++;
-        } else {
-          inSingleQuote = false;
-        }
-      }
-    } else if (inDoubleQuote) {
-      if (char === '"') {
-        if (nextChar === '"') {
-          i++;
-        } else {
-          inDoubleQuote = false;
-        }
-      }
-    } else if (inBacktick) {
-      if (char === "`") {
-        if (nextChar === "`") {
-          i++;
-        } else {
-          inBacktick = false;
-        }
-      }
-    } else if (inBracket) {
-      if (char === "]") {
-        if (nextChar === "]") {
-          i++;
-        } else {
-          inBracket = false;
-        }
-      }
-    } else {
-      if (char === "'") inSingleQuote = true;
-      else if (char === '"') inDoubleQuote = true;
-      else if (char === "`") inBacktick = true;
-      else if (char === "[") inBracket = true;
-      else if (char === "(") depth++;
-      else if (char === ")") {
-        depth--;
-        if (depth === 0) {
-          return cleanDdl.substring(startIndex, i).trim();
-        }
-      }
+  let i = 0;
+  let bodyStart = -1;
+  while (i < ddl.length) {
+    const nextIdx = skipDdlQuotedOrComment(ddl, i);
+    if (nextIdx > i) {
+      i = nextIdx;
+      continue;
+    }
+    if (ddl[i] === "(") {
+      bodyStart = i + 1;
+      break;
     }
     i++;
+  }
+  if (bodyStart === -1) return undefined;
+
+  const items: string[] = [];
+  let depth = 1;
+  let itemStart = bodyStart;
+  i = bodyStart;
+  while (i < ddl.length && depth > 0) {
+    const nextIdx = skipDdlQuotedOrComment(ddl, i);
+    if (nextIdx > i) {
+      i = nextIdx;
+      continue;
+    }
+    const ch = ddl[i];
+    if (ch === "(") {
+      depth++;
+    } else if (ch === ")") {
+      depth--;
+      if (depth === 0) {
+        items.push(ddl.slice(itemStart, i));
+        break;
+      }
+    } else if (ch === "," && depth === 1) {
+      items.push(ddl.slice(itemStart, i));
+      itemStart = i + 1;
+    }
+    i++;
+  }
+
+  for (const item of items) {
+    let pos = 0;
+    while (pos < item.length) {
+      if (/\s/.test(item[pos] ?? "")) {
+        pos++;
+        continue;
+      }
+      if (
+        (item[pos] === "-" && item[pos + 1] === "-") ||
+        (item[pos] === "/" && item[pos + 1] === "*")
+      ) {
+        pos = skipDdlQuotedOrComment(item, pos);
+        continue;
+      }
+      break;
+    }
+    if (pos >= item.length) continue;
+
+    let ident: string;
+    const firstCh = item[pos];
+    if (
+      firstCh === '"' ||
+      firstCh === "'" ||
+      firstCh === "`" ||
+      firstCh === "["
+    ) {
+      const endToken = skipDdlQuotedOrComment(item, pos);
+      ident = unquoteIdentifier(item.slice(pos, endToken));
+      pos = endToken;
+    } else {
+      const startToken = pos;
+      while (pos < item.length && !/[\s,()"'`[\]]/.test(item[pos] ?? "")) {
+        if (
+          (item[pos] === "-" && item[pos + 1] === "-") ||
+          (item[pos] === "/" && item[pos + 1] === "*")
+        ) {
+          break;
+        }
+        pos++;
+      }
+      ident = item.slice(startToken, pos);
+    }
+
+    if (ident.toLowerCase() !== colName.toLowerCase()) continue;
+
+    let colDepth = 0;
+    while (pos < item.length) {
+      const nextIdx = skipDdlQuotedOrComment(item, pos);
+      if (nextIdx > pos) {
+        pos = nextIdx;
+        continue;
+      }
+      const ch = item[pos];
+      if (ch === "(") {
+        colDepth++;
+        pos++;
+        continue;
+      }
+      if (ch === ")") {
+        colDepth = Math.max(0, colDepth - 1);
+        pos++;
+        continue;
+      }
+      if (colDepth === 0) {
+        const prevCh = pos > 0 ? (item[pos - 1] ?? "") : " ";
+        if (/[\s)/]/.test(prevCh) && /^AS(?=[\s(]|--|\/\*)/i.test(item.slice(pos))) {
+          let lookahead = pos + 2;
+          while (lookahead < item.length) {
+            if (/\s/.test(item[lookahead] ?? "")) {
+              lookahead++;
+              continue;
+            }
+            if (
+              (item[lookahead] === "-" && item[lookahead + 1] === "-") ||
+              (item[lookahead] === "/" && item[lookahead + 1] === "*")
+            ) {
+              lookahead = skipDdlQuotedOrComment(item, lookahead);
+              continue;
+            }
+            break;
+          }
+          if (item[lookahead] === "(") {
+            const exprStart = lookahead + 1;
+            let exprDepth = 1;
+            let k = exprStart;
+            while (k < item.length && exprDepth > 0) {
+              const nextK = skipDdlQuotedOrComment(item, k);
+              if (nextK > k) {
+                k = nextK;
+                continue;
+              }
+              if (item[k] === "(") exprDepth++;
+              else if (item[k] === ")") {
+                exprDepth--;
+                if (exprDepth === 0) {
+                  return item.slice(exprStart, k).trim();
+                }
+              }
+              k++;
+            }
+          }
+        }
+      }
+      pos++;
+    }
   }
 
   return undefined;
@@ -1084,9 +1199,42 @@ export function createDescribeTableTool(
         let targetTableRef = input.table;
 
         if (input.schema !== undefined) {
+          let schemaArg = input.schema;
+          try {
+            const schemas = await getDatabaseSchemas(adapter);
+            const rawSchemaInput = unquoteIdentifier(schemaArg.trim()).trim();
+            const isSchemaValid = schemas.some(
+              (s) => s.toLowerCase() === rawSchemaInput.toLowerCase(),
+            );
+            if (!isSchemaValid && parsed.schema === undefined && rawSchemaInput !== "") {
+              const tableAsSchema = schemas.find(
+                (s) => s.toLowerCase() === rawUnquotedTable.trim().toLowerCase(),
+              );
+              if (
+                tableAsSchema !== undefined &&
+                ((await checkTableOrViewInSchema(tableAsSchema, rawSchemaInput)) ||
+                  (!(await checkTableOrViewInSchema("main", rawUnquotedTable)) &&
+                    !(await checkTableOrViewInSchema("temp", rawUnquotedTable))))
+              ) {
+                const swappedTable = schemaArg;
+                schemaArg = tableAsSchema;
+                input = {
+                  ...input,
+                  table: swappedTable,
+                  schema: tableAsSchema,
+                };
+                rawUnquotedTable = unquoteIdentifier(swappedTable);
+                quoteSingleIdentifier(rawUnquotedTable);
+                quoteIdentifier(swappedTable);
+                parsed = parseTableReference(swappedTable);
+              }
+            }
+          } catch {
+            // Fall through to resolveExplicitSchema validation
+          }
           const explicitSchema = await resolveExplicitSchema(
             adapter,
-            input.schema,
+            schemaArg,
           );
           if (parsed.schema !== undefined) {
             if (parsed.schema.toLowerCase() !== explicitSchema.toLowerCase()) {
@@ -1102,7 +1250,7 @@ export function createDescribeTableTool(
                   )
                 ) {
                   throw new ValidationError(
-                    `Conflicting schema definitions: '${input.schema}' vs '${parsed.schema}'`,
+                    `Conflicting schema definitions: '${schemaArg}' vs '${parsed.schema}'`,
                   );
                 }
               }

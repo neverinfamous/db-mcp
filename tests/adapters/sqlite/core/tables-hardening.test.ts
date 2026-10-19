@@ -318,5 +318,113 @@ describe("Schema Tables Hardening", () => {
       expect(includeSys.tables.map((t) => t.name)).toContain("spatial_ref_sys");
     });
   });
+
+  describe("sqlite_describe_table and sqlite_drop_table hardening", () => {
+    it("should extract generated expressions for Unicode column names, deeply nested CHECK constraints, and ignore spoofed string literals", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE gen_edge_tbl (
+          a TEXT DEFAULT ', e INT GENERATED ALWAYS AS (999)',
+          가격 INTEGER DEFAULT 10,
+          합계 INTEGER GENERATED ALWAYS AS (가격 * 2) STORED,
+          deep_col INTEGER CHECK (((가격 > 0))) GENERATED ALWAYS AS (가격 + 1) VIRTUAL,
+          e INTEGER GENERATED ALWAYS AS (1 + 1) VIRTUAL
+        )`,
+      );
+
+      const desc = (await tools.get("sqlite_describe_table")?.({
+        table: "gen_edge_tbl",
+      })) as {
+        success: boolean;
+        columns: {
+          name: string;
+          isGenerated?: boolean;
+          generatedType?: string;
+          generatedExpression?: string;
+        }[];
+      };
+      expect(desc.success).toBe(true);
+
+      const unicodeCol = desc.columns.find((c) => c.name === "합계");
+      expect(unicodeCol?.isGenerated).toBe(true);
+      expect(unicodeCol?.generatedType).toBe("STORED");
+      expect(unicodeCol?.generatedExpression).toBe("가격 * 2");
+
+      const deepCol = desc.columns.find((c) => c.name === "deep_col");
+      expect(deepCol?.isGenerated).toBe(true);
+      expect(deepCol?.generatedType).toBe("VIRTUAL");
+      expect(deepCol?.generatedExpression).toBe("가격 + 1");
+
+      const spoofedTarget = desc.columns.find((c) => c.name === "e");
+      expect(spoofedTarget?.isGenerated).toBe(true);
+      expect(spoofedTarget?.generatedExpression).toBe("1 + 1");
+    });
+
+    it("should support swapped (schema, table) positional arguments for attached databases in describeTable and dropTable", async () => {
+      await adapter.executeScript("ATTACH DATABASE ':memory:' AS aux_db");
+      await adapter.executeWriteQuery(
+        "CREATE TABLE aux_db.aux_only_tbl (id INTEGER PRIMARY KEY, label TEXT)",
+      );
+
+      const api = createSqliteApi(adapter.getToolDefinitions());
+
+      const descSwapped = (await api.schema.describeTable(
+        "aux_db",
+        "aux_only_tbl",
+      )) as {
+        success: boolean;
+        table: string;
+        columns: { name: string }[];
+      };
+      expect(descSwapped.success).toBe(true);
+      expect(descSwapped.table).toBe("aux_only_tbl");
+      expect(descSwapped.columns.map((c) => c.name)).toEqual(["id", "label"]);
+
+      const dropSwapped = (await api.schema.dropTable(
+        "aux_db",
+        "aux_only_tbl",
+      )) as {
+        success: boolean;
+        message?: string;
+      };
+      expect(dropSwapped.success).toBe(true);
+      expect(dropSwapped.message).toContain("aux_only_tbl");
+
+      await adapter.executeScript("DETACH DATABASE aux_db");
+    });
+
+    it("should format clean TABLE_NOT_FOUND errors and schema-aware suggestions for describeTable and dropTable", async () => {
+      await adapter.executeWriteQuery("CREATE TABLE users_main (id INTEGER)");
+
+      const descMissingWithSchema = (await tools.get("sqlite_describe_table")?.({
+        table: "nonexistent_xyz",
+        schema: "main",
+      })) as {
+        success: boolean;
+        error?: string;
+        code?: string;
+        details?: { resourceName?: string };
+      };
+      expect(descMissingWithSchema.success).toBe(false);
+      expect(descMissingWithSchema.code).toBe("TABLE_NOT_FOUND");
+      expect(descMissingWithSchema.error).toBe(
+        "Table 'nonexistent_xyz' does not exist",
+      );
+      expect(descMissingWithSchema.details?.resourceName).toBe(
+        "nonexistent_xyz",
+      );
+
+      const dropQualifiedTypo = (await tools.get("sqlite_drop_table")?.({
+        table: "main.users_mai",
+        ifExists: false,
+      })) as {
+        success: boolean;
+        code?: string;
+        suggestion?: string;
+      };
+      expect(dropQualifiedTypo.success).toBe(false);
+      expect(dropQualifiedTypo.code).toBe("TABLE_NOT_FOUND");
+      expect(dropQualifiedTypo.suggestion).toContain("users_main");
+    });
+  });
 });
 

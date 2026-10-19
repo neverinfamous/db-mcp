@@ -103,9 +103,42 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
       let tableExists = false;
       try {
         if (input.schema !== undefined) {
+          let schemaArg = input.schema;
+          try {
+            const schemas = await getDatabaseSchemas(adapter);
+            const rawSchemaInput = unquoteIdentifier(schemaArg.trim()).trim();
+            const isSchemaValid = schemas.some(
+              (s) => s.toLowerCase() === rawSchemaInput.toLowerCase(),
+            );
+            if (!isSchemaValid && parsed.schema === undefined && rawSchemaInput !== "") {
+              const tableAsSchema = schemas.find(
+                (s) => s.toLowerCase() === rawUnquotedTable.trim().toLowerCase(),
+              );
+              if (
+                tableAsSchema !== undefined &&
+                ((await checkTableInSchema(tableAsSchema, rawSchemaInput)) ||
+                  (!(await checkTableInSchema("main", rawUnquotedTable)) &&
+                    !(await checkTableInSchema("temp", rawUnquotedTable))))
+              ) {
+                const swappedTable = schemaArg;
+                schemaArg = tableAsSchema;
+                input = {
+                  ...input,
+                  table: swappedTable,
+                  schema: tableAsSchema,
+                };
+                rawUnquotedTable = unquoteIdentifier(swappedTable);
+                quoteSingleIdentifier(rawUnquotedTable);
+                quoteIdentifier(swappedTable);
+                parsed = parseTableReference(swappedTable);
+              }
+            }
+          } catch {
+            // Fall through to resolveExplicitSchema validation
+          }
           const explicitSchema = await resolveExplicitSchema(
             adapter,
-            input.schema,
+            schemaArg,
           );
           if (parsed.schema !== undefined) {
             if (parsed.schema.toLowerCase() !== explicitSchema.toLowerCase()) {
@@ -121,7 +154,7 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
                   )
                 ) {
                   throw new ValidationError(
-                    `Conflicting schema definitions: '${input.schema}' vs '${parsed.schema}'`,
+                    `Conflicting schema definitions: '${schemaArg}' vs '${parsed.schema}'`,
                   );
                 }
               }
@@ -235,7 +268,26 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
         const allTables = await adapter.listTables();
-        const suggestion = suggestTableName(input.table, allTables.map(t => t.name));
+        const candidateNames = allTables.map((t) => t.name);
+        if (parsed.schema && parsed.schema.toLowerCase() !== "main") {
+          try {
+            const masterTbl =
+              parsed.schema.toLowerCase() === "temp"
+                ? "sqlite_temp_master"
+                : `${quoteSingleIdentifier(parsed.schema)}.sqlite_master`;
+            const schemaRows = await adapter.executeReadQuery(
+              `SELECT name FROM ${masterTbl} WHERE type IN ('table', 'view')`,
+            );
+            for (const row of schemaRows.rows ?? []) {
+              if (typeof row["name"] === "string") {
+                candidateNames.push(row["name"]);
+              }
+            }
+          } catch {
+            // ignore
+          }
+        }
+        const suggestion = suggestTableName(baseTableName, candidateNames);
         return formatHandlerError(
           new ResourceNotFoundError(`Table '${input.table}' does not exist`, "TABLE_NOT_FOUND", {
             suggestion,

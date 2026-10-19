@@ -533,24 +533,34 @@ export class SchemaManager {
           );
         }
       } else {
-        tablesResult = await this.executor.executeReadQuery(
-          "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')",
-        );
+        try {
+          tablesResult = await this.executor.executeReadQuery(
+            "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') UNION ALL SELECT name FROM sqlite_temp_master WHERE type IN ('table', 'view')",
+          );
+        } catch {
+          tablesResult = await this.executor.executeReadQuery(
+            "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')",
+          );
+        }
       }
       const allTables = (tablesResult.rows ?? []).map((r) => rowString(r, "name"));
-      
+
       const parsedTableName = parsed.table;
-      
-      if (!allTables.includes(parsedTableName)) {
+
+      if (!allTables.some((t) => t.toLowerCase() === parsedTableName.toLowerCase())) {
+        const displayTableName =
+          tableName.startsWith('"') && tableName.endsWith('"')
+            ? parsedTableName
+            : tableName;
         const suggestion = suggestTableName(parsedTableName, allTables);
         throw new DbMcpError(
-          `Table '${tableName}' does not exist`,
+          `Table '${displayTableName}' does not exist`,
           "TABLE_NOT_FOUND",
           ErrorCategory.RESOURCE,
           {
             suggestion,
-            details: { resourceType: "table", resourceName: tableName }
-          }
+            details: { resourceType: "table", resourceName: displayTableName },
+          },
         );
       }
     }
