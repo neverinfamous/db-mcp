@@ -1418,7 +1418,177 @@ describe("Vector Tools", () => {
       expect(corruptDimsRes.dimensions).toBeNull();
     });
   });
+
+  describe("sqlite_vector_create_table and sqlite_vector_store hardening", () => {
+    it("should support shorthand additionalColumns formats, validate existing table columns, and handle Code Mode createTable positional variants", async () => {
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      } as never);
+
+      // 1. Shorthand additionalColumns: string specs, single column object, column map object, fields alias, and null defaults
+      const strColsRes = (await api.vector["createTable"]?.({
+        table: "vec_shorthand_str",
+        dims: 3,
+        idType: null,
+        fields: ["title TEXT", "score REAL", "tag"],
+      })) as { success: boolean; sql?: string };
+      expect(strColsRes.success).toBe(true);
+      expect(strColsRes.sql).toContain('"title" TEXT');
+      expect(strColsRes.sql).toContain('"score" REAL');
+      expect(strColsRes.sql).toContain('"tag" TEXT');
+
+      const singleColRes = (await api.vector["createTable"]?.(
+        "vec_shorthand_single",
+        "TEXT",
+        2,
+        { column: "category", dataType: "TEXT" },
+      )) as { success: boolean; sql?: string };
+      expect(singleColRes.success).toBe(true);
+      expect(singleColRes.sql).toContain("id TEXT PRIMARY KEY");
+      expect(singleColRes.sql).toContain('"category" TEXT');
+
+      const mapColRes = (await api.vector["createTable"]?.(
+        "vec_shorthand_map",
+        2,
+        { author: "TEXT", count: "INTEGER" },
+        "ANY",
+      )) as { success: boolean; sql?: string };
+      expect(mapColRes.success).toBe(true);
+      expect(mapColRes.sql).toContain('"author" TEXT');
+      expect(mapColRes.sql).toContain('"count" INTEGER');
+
+      // 2. Existing table missing requested additionalColumns or missing id/vector even when dimensions column matches
+      const missingAddColRes = (await api.vector["createTable"]?.({
+        tableName: "vec_shorthand_str",
+        dimensions: 3,
+        additionalColumns: [{ name: "missing_col", type: "TEXT" }],
+      })) as { success: boolean; error?: string };
+      expect(missingAddColRes.success).toBe(false);
+      expect(missingAddColRes.error).toContain("missing_col");
+
+      await adapter.executeQuery(
+        "CREATE TABLE fake_vec_with_dims (other_id INTEGER PRIMARY KEY, dimensions INTEGER DEFAULT 3)",
+      );
+      const fakeVecRes = (await api.vector["createTable"]?.({
+        tableName: "fake_vec_with_dims",
+        dimensions: 3,
+      })) as { success: boolean; error?: string };
+      expect(fakeVecRes.success).toBe(false);
+      expect(fakeVecRes.error).toContain("not a valid vector table");
+    });
+
+    it("should resolve literal table-prefixed columns, fallback on non-unique idColumn, and support Code Mode store trailing options", async () => {
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      } as never);
+
+      // 1. Literal table-prefixed columns in store and batchStore
+      await adapter.executeQuery(
+        'CREATE TABLE "lit_store_tbl" ("lit_store_tbl.id" INTEGER PRIMARY KEY, "lit_store_tbl.vec" TEXT, "lit_store_tbl.meta" TEXT)',
+      );
+      const litStoreRes = (await api.vector["store"]?.(
+        "lit_store_tbl",
+        1n,
+        [0.5, 0.5],
+        {
+          idColumn: "lit_store_tbl.id",
+          vectorColumn: "lit_store_tbl.vec",
+          metadata: { "lit_store_tbl.meta": "first" },
+        },
+      )) as { success: boolean; id: number; dimensions: number };
+      expect(litStoreRes.success).toBe(true);
+      expect(litStoreRes.id).toBe(1);
+
+      const litBatchRes = (await api.vector["batchStore"]?.({
+        table: "lit_store_tbl",
+        idColumn: "lit_store_tbl.id",
+        vectorColumn: "lit_store_tbl.vec",
+        items: [
+          {
+            id: 2n,
+            vector: [0.1, 0.9],
+            metadata: { "lit_store_tbl.meta": "second" },
+          },
+        ],
+      })) as { success: boolean; stored: number };
+      expect(litBatchRes.success).toBe(true);
+      expect(litBatchRes.stored).toBe(1);
+
+      const litGet = (await api.vector["get"]?.("lit_store_tbl", 1, {
+        idColumn: "lit_store_tbl.id",
+        vectorColumn: "lit_store_tbl.vec",
+      })) as {
+        success: boolean;
+        vector: number[];
+        metadata: Record<string, unknown>;
+      };
+      expect(litGet.success).toBe(true);
+      expect(litGet.vector).toEqual([0.5, 0.5]);
+      expect(litGet.metadata["lit_store_tbl.meta"]).toBe("first");
+
+      // 2. Custom table with non-unique idColumn fallback for store and batchStore
+      await adapter.executeQuery(
+        "CREATE TABLE custom_nonunique_vec (doc_id INTEGER, emb TEXT, dimensions INTEGER DEFAULT 2, tag TEXT)",
+      );
+      const nonUniqueInsert = (await api.vector["store"]?.(
+        "custom_nonunique_vec",
+        10,
+        [1, 2],
+        {
+          idColumn: "doc_id",
+          vectorColumn: "emb",
+          meta: { tag: "v1" },
+        },
+      )) as { success: boolean };
+      expect(nonUniqueInsert.success).toBe(true);
+
+      const nonUniqueUpdate = (await api.vector["store"]?.(
+        "custom_nonunique_vec",
+        10,
+        [3, 4],
+        "doc_id",
+        "emb",
+        { tag: "v2" },
+      )) as { success: boolean };
+      expect(nonUniqueUpdate.success).toBe(true);
+
+      const nonUniqueBatch = (await api.vector["batchStore"]?.({
+        table: "custom_nonunique_vec",
+        idColumn: "doc_id",
+        vectorColumn: "emb",
+        items: [
+          { id: 10, vector: [5, 6], metadata: { tag: "v3" } },
+          { id: 20, vector: [7, 8], metadata: { tag: "new" } },
+        ],
+      })) as { success: boolean; stored: number };
+      expect(nonUniqueBatch.success).toBe(true);
+      expect(nonUniqueBatch.stored).toBe(2);
+
+      const rows = await adapter.executeReadQuery(
+        "SELECT doc_id, emb, tag FROM custom_nonunique_vec ORDER BY doc_id",
+      );
+      expect(rows.rows).toEqual([
+        { doc_id: 10, emb: "[5,6]", tag: "v3" },
+        { doc_id: 20, emb: "[7,8]", tag: "new" },
+      ]);
+
+      // 3. Invalid Date in metadata should return VALIDATION_ERROR in store
+      const badDateStore = (await api.vector["store"]?.(
+        "custom_nonunique_vec",
+        30,
+        [1, 1],
+        {
+          idColumn: "doc_id",
+          vectorColumn: "emb",
+          metadata: { tag: new Date("invalid-date") },
+        },
+      )) as { success: boolean; code?: string };
+      expect(badDateStore.success).toBe(false);
+      expect(badDateStore.code).toBe("VALIDATION_ERROR");
+    });
+  });
 });
+
 
 
 

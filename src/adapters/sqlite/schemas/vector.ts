@@ -427,29 +427,62 @@ export const VectorDistanceOutputSchema = z
 // Input Schemas
 // =============================================================================
 
+const coerceVectorId = (val: unknown): unknown => {
+  if (typeof val === "bigint") {
+    if (
+      val >= BigInt(Number.MIN_SAFE_INTEGER) &&
+      val <= BigInt(Number.MAX_SAFE_INTEGER)
+    ) {
+      return Number(val);
+    }
+    return String(val);
+  }
+  return val;
+};
+
 export const VectorStoreSchema = z.preprocess(
   (val) =>
     resolveAliases(val, {
       tableName: "table",
+      table_name: "table",
       name: "table",
       idCol: "idColumn",
+      id_column: "idColumn",
+      pk: "idColumn",
+      primaryKey: "idColumn",
       vectorCol: "vectorColumn",
+      vector_column: "vectorColumn",
       embeddingColumn: "vectorColumn",
       vecColumn: "vectorColumn",
+      column: "vectorColumn",
+      col: "vectorColumn",
+      rowId: "id",
       vec: "vector",
       embedding: "vector",
       meta: "metadata",
     }),
   z.object({
     table: z.string().describe("Table name"),
-    idColumn: z.string().optional().default("id").describe("ID column name"),
-    vectorColumn: z.string().optional().default("vector").describe("Vector column name"),
-    id: z.union([z.string(), z.number()]).describe("Row identifier"),
+    idColumn: z.preprocess(
+      (val: unknown) => (val === null ? undefined : val),
+      z.string().optional().default("id").describe("ID column name"),
+    ),
+    vectorColumn: z.preprocess(
+      (val: unknown) => (val === null ? undefined : val),
+      z.string().optional().default("vector").describe("Vector column name"),
+    ),
+    id: z.preprocess(
+      coerceVectorId,
+      z.union([z.string(), z.number()]).describe("Row identifier"),
+    ),
     vector: z.preprocess(
       coerceNumberArray,
       z.array(z.number()).min(1).describe("Vector data as array of numbers"),
     ),
-    metadata: z.record(z.string(), z.unknown()).optional().describe("Additional columns to store"),
+    metadata: z.preprocess(
+      (val: unknown) => (val === null ? undefined : val),
+      z.record(z.string(), z.unknown()).optional().describe("Additional columns to store"),
+    ),
   }),
 );
 
@@ -667,15 +700,116 @@ export const VectorSearchSchema = z.preprocess(
   }),
 );
 
+const VECTOR_COLUMN_ITEM_NAME_KEYS = [
+  "name",
+  "column",
+  "col",
+  "field",
+  "columnName",
+  "colName",
+] as const;
+const VECTOR_COLUMN_ITEM_TYPE_KEYS = [
+  "type",
+  "dataType",
+  "colType",
+  "columnType",
+] as const;
+const VECTOR_COLUMN_ITEM_ALL_KEYS = new Set<string>([
+  ...VECTOR_COLUMN_ITEM_NAME_KEYS,
+  ...VECTOR_COLUMN_ITEM_TYPE_KEYS,
+]);
+
+const VectorAdditionalColumnItemSchema = z.preprocess(
+  (raw: unknown) => {
+    if (typeof raw === "string") {
+      const trimmed = raw.trim();
+      const spaceIdx = trimmed.search(/\s/);
+      if (spaceIdx > 0) {
+        return {
+          name: trimmed.slice(0, spaceIdx).trim(),
+          type: trimmed.slice(spaceIdx + 1).trim(),
+        };
+      }
+      return { name: trimmed, type: "TEXT" };
+    }
+    if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
+      const record: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
+      if (!("name" in record) || record["name"] === undefined) {
+        for (const k of VECTOR_COLUMN_ITEM_NAME_KEYS) {
+          if (k in record && record[k] !== undefined) {
+            record["name"] = record[k];
+            break;
+          }
+        }
+      }
+      if (!("type" in record) || record["type"] === undefined) {
+        for (const k of VECTOR_COLUMN_ITEM_TYPE_KEYS) {
+          if (k in record && record[k] !== undefined) {
+            record["type"] = record[k];
+            break;
+          }
+        }
+      }
+      if (record["type"] === null) {
+        delete record["type"];
+      }
+      return record;
+    }
+    return raw;
+  },
+  z.object({
+    name: z.string(),
+    type: z.preprocess(
+      (val: unknown) => (val === null ? undefined : val),
+      z.string().optional().default("TEXT"),
+    ),
+  }),
+);
+
+const coerceVectorAdditionalColumns = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  if (typeof val === "object" && !Array.isArray(val)) {
+    const record = val as Record<string, unknown>;
+    const keys = Object.keys(record);
+    if (keys.length === 0) return [];
+    const hasNameKey = VECTOR_COLUMN_ITEM_NAME_KEYS.some(
+      (k) => k in record && typeof record[k] === "string",
+    );
+    if (hasNameKey && keys.every((k) => VECTOR_COLUMN_ITEM_ALL_KEYS.has(k))) {
+      return [record];
+    }
+    if (
+      keys.every(
+        (k) =>
+          typeof record[k] === "string" ||
+          record[k] === null ||
+          record[k] === undefined,
+      )
+    ) {
+      return keys.map((name) => ({
+        name,
+        type: record[name] ?? "TEXT",
+      }));
+    }
+  }
+  return val;
+};
+
 export const VectorCreateTableSchema = z.preprocess(
   (val) =>
     resolveAliases(val, {
       table: "tableName",
+      table_name: "tableName",
       name: "tableName",
       dims: "dimensions",
       dimension: "dimensions",
+      dim: "dimensions",
+      id_type: "idType",
       columns: "additionalColumns",
       extraColumns: "additionalColumns",
+      extra_columns: "additionalColumns",
+      additional_columns: "additionalColumns",
+      fields: "additionalColumns",
     }),
   z.object({
     tableName: z.string().describe("Name of the vector table"),
@@ -685,20 +819,25 @@ export const VectorCreateTableSchema = z.preprocess(
     ),
     idType: z
       .preprocess(
-        (val) => (typeof val === "string" ? val.trim().toUpperCase() : val),
+        (val: unknown) => {
+          if (val === null) return undefined;
+          if (typeof val === "string") {
+            const upper = val.trim().toUpperCase();
+            return upper === "INT" ? "INTEGER" : upper;
+          }
+          return val;
+        },
         z.enum(["INTEGER", "TEXT", "ANY"]).optional().default("INTEGER"),
       )
       .describe("Type of the ID column (INTEGER, TEXT, ANY)"),
-    additionalColumns: z
-      .array(
-        z.object({
-          name: z.string(),
-          type: z.string(),
-        }),
-      )
-      .optional()
-      .default([])
-      .describe("Additional columns"),
+    additionalColumns: z.preprocess(
+      coerceVectorAdditionalColumns,
+      z
+        .array(VectorAdditionalColumnItemSchema)
+        .optional()
+        .default([])
+        .describe("Additional columns"),
+    ),
   }),
 );
 
@@ -818,39 +957,56 @@ export const VectorBatchStoreSchema = z.preprocess(
   (val) =>
     resolveAliases(val, {
       tableName: "table",
+      table_name: "table",
       name: "table",
       idCol: "idColumn",
+      id_column: "idColumn",
+      pk: "idColumn",
+      primaryKey: "idColumn",
       vectorCol: "vectorColumn",
+      vector_column: "vectorColumn",
       embeddingColumn: "vectorColumn",
       vecColumn: "vectorColumn",
+      column: "vectorColumn",
+      col: "vectorColumn",
       rows: "items",
       vectors: "items",
       data: "items",
     }),
   z.object({
     table: z.string().describe("Table name"),
-    idColumn: z
-      .string()
-      .optional()
-      .default("id")
-      .describe("ID column name (default: 'id')"),
-    vectorColumn: z
-      .string()
-      .optional()
-      .default("vector")
-      .describe("Vector column name (default: 'vector')"),
+    idColumn: z.preprocess(
+      (val: unknown) => (val === null ? undefined : val),
+      z
+        .string()
+        .optional()
+        .default("id")
+        .describe("ID column name (default: 'id')"),
+    ),
+    vectorColumn: z.preprocess(
+      (val: unknown) => (val === null ? undefined : val),
+      z
+        .string()
+        .optional()
+        .default("vector")
+        .describe("Vector column name (default: 'vector')"),
+    ),
     items: z.preprocess(
       coerceArray,
       z.array(
         z.preprocess(
           (item) =>
             resolveAliases(item, {
+              rowId: "id",
               vec: "vector",
               embedding: "vector",
               meta: "metadata",
             }),
           z.object({
-            id: z.union([z.string(), z.number()]).describe("Row identifier"),
+            id: z.preprocess(
+              coerceVectorId,
+              z.union([z.string(), z.number()]).describe("Row identifier"),
+            ),
             vector: z
               .preprocess(
                 coerceNumberArray,
@@ -860,10 +1016,13 @@ export const VectorBatchStoreSchema = z.preprocess(
                   .describe("Vector data as array of numbers"),
               )
               .describe("Vector data"),
-            metadata: z
-              .record(z.string(), z.unknown())
-              .optional()
-              .describe("Additional columns to store"),
+            metadata: z.preprocess(
+              (val: unknown) => (val === null ? undefined : val),
+              z
+                .record(z.string(), z.unknown())
+                .optional()
+                .describe("Additional columns to store"),
+            ),
           }),
         ),
       ),

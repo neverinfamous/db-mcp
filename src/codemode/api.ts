@@ -7544,7 +7544,20 @@ function normalizeParams(
     methodName === "vectorCreateTable" ||
     scopedKey === "vector.vectorCreateTable"
   ) {
-    if (args.length >= 3 && typeof args[2] === "string") {
+    if (
+      args.length >= 3 &&
+      typeof args[1] === "string" &&
+      /^(?:integer|int|text|any)$/i.test(args[1].trim()) &&
+      (typeof args[2] === "number" ||
+        (typeof args[2] === "string" && /^\d+$/.test(args[2].trim())))
+    ) {
+      effectiveParamMapping = [
+        "tableName",
+        "idType",
+        "dimensions",
+        "additionalColumns",
+      ];
+    } else if (args.length >= 3 && typeof args[2] === "string") {
       effectiveParamMapping = [
         "tableName",
         "dimensions",
@@ -7553,7 +7566,8 @@ function normalizeParams(
       ];
     } else if (
       args.length >= 4 &&
-      Array.isArray(args[2]) &&
+      (Array.isArray(args[2]) ||
+        (typeof args[2] === "object" && args[2] !== null)) &&
       typeof args[3] === "string"
     ) {
       effectiveParamMapping = [
@@ -7583,10 +7597,43 @@ function normalizeParams(
       args.length >= 3 &&
       args.length <= 4 &&
       (typeof args[1] === "number" ||
+        typeof args[1] === "bigint" ||
         isVectorLikeArg(args[2]) ||
         args.length === 3)
     ) {
       effectiveParamMapping = ["table", "id", "vector", "metadata"];
+    } else if (
+      args.length >= 5 &&
+      args.length <= 6 &&
+      isVectorLikeArg(args[2]) &&
+      typeof args[3] === "string" &&
+      typeof args[4] === "string"
+    ) {
+      effectiveParamMapping = [
+        "table",
+        "id",
+        "vector",
+        "idColumn",
+        "vectorColumn",
+        "metadata",
+      ];
+    } else if (
+      args.length >= 5 &&
+      args.length <= 6 &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string" &&
+      !isVectorLikeArg(args[2]) &&
+      !isVectorLikeArg(args[3]) &&
+      isVectorLikeArg(args[4])
+    ) {
+      effectiveParamMapping = [
+        "table",
+        "idColumn",
+        "vectorColumn",
+        "id",
+        "vector",
+        "metadata",
+      ];
     } else if (
       args.length >= 4 &&
       args.length <= 5 &&
@@ -8487,28 +8534,55 @@ function normalizeParams(
           break; // It contains tool options rather than a column definition or column map
         }
       }
-      if (key === "metadata" && "metadata" in arg) {
+      if (key === "metadata") {
         const argKeys = Object.keys(arg);
-        const storeOptionKeys = new Set([
-          "table",
-          "tableName",
-          "name",
+        const explicitStoreOptionKeys = new Set([
           "idColumn",
           "id_column",
           "idCol",
+          "pk",
+          "primaryKey",
           "vectorColumn",
           "vector_column",
           "vectorCol",
           "embeddingColumn",
           "vecColumn",
+          "column",
+          "col",
+        ]);
+        const storeOptionKeys = new Set([
+          ...explicitStoreOptionKeys,
+          "table",
+          "tableName",
+          "table_name",
+          "name",
           "id",
+          "rowId",
           "vector",
           "vec",
           "embedding",
           "metadata",
           "meta",
         ]);
-        if (argKeys.length > 0 && argKeys.every((k) => storeOptionKeys.has(k))) {
+        const hasExplicitOptKey = argKeys.some((k) =>
+          explicitStoreOptionKeys.has(k),
+        );
+        const rawMetaVal =
+          "metadata" in arg
+            ? Reflect.get(arg, "metadata")
+            : "meta" in arg
+              ? Reflect.get(arg, "meta")
+              : undefined;
+        const hasNestedMetaObj =
+          ("metadata" in arg || "meta" in arg) &&
+          (rawMetaVal === null ||
+            rawMetaVal === undefined ||
+            (typeof rawMetaVal === "object" && !Array.isArray(rawMetaVal)));
+        if (
+          argKeys.length > 0 &&
+          argKeys.every((k) => storeOptionKeys.has(k)) &&
+          (hasExplicitOptKey || hasNestedMetaObj)
+        ) {
           break; // It wraps metadata/options in a tool options object
         }
       }

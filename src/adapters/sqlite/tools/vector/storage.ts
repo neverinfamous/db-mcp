@@ -385,41 +385,12 @@ export function createVectorCreateTableTool(
           tableName,
         );
         
-        if (tableExists) {
-          const objType = rowString(tableCheck.rows?.[0], 'type');
-          if (objType !== "table") {
-            throw new ValidationError(
-              `Cannot create vector table '${input.tableName}' because an object of type '${objType}' already exists with that name`
-            );
-          }
-          if (expectedDims !== undefined && expectedDims !== input.dimensions) {
-            throw new ValidationError(
-              `Vector table '${input.tableName}' already exists with ${expectedDims} dimensions (requested ${input.dimensions})`
-            );
-          } else if (expectedDims === undefined) {
-            const pragmaQuery = parsed.schema
-              ? `PRAGMA ${quoteSingleIdentifier(parsed.schema)}.table_info(${quoteSingleIdentifier(parsed.table)})`
-              : `PRAGMA table_info(${quoteSingleIdentifier(parsed.table)})`;
-            const pragma = await adapter.executeReadQuery(pragmaQuery);
-            const cols = Array.isArray(pragma.rows) ? pragma.rows.map(r => typeof r['name'] === 'string' ? r['name'].toLowerCase() : '') : [];
-            if (!cols.includes('id') || !cols.includes('vector')) {
-              throw new ValidationError(
-                `Table '${input.tableName}' already exists but is not a valid vector table (missing 'id' or 'vector' columns)`
-              );
-            }
-            if (!hasDimsColumn) {
-              throw new ValidationError(
-                `Table '${input.tableName}' already exists but is missing the 'dimensions' column. Cannot ensure requested dimensions.`
-              );
-            }
-          }
-        }
-
         const columns = [
           `id ${input.idType} PRIMARY KEY`,
           "vector TEXT NOT NULL", // JSON array
           `dimensions INTEGER DEFAULT ${input.dimensions}`,
         ];
+        const requestedAdditionalCols: string[] = [];
 
         if (input.additionalColumns.length > 0) {
           const reservedNames = new Set([
@@ -461,6 +432,7 @@ export function createVectorCreateTableTool(
               );
             }
             seenCols.add(lowerCol);
+            requestedAdditionalCols.push(unquotedCol);
             const colName = quoteSingleIdentifier(unquotedCol);
             const trimmedType = col.type.trim();
             if (trimmedType === "") {
@@ -484,6 +456,54 @@ export function createVectorCreateTableTool(
               );
             }
             columns.push(`${colName} ${safeType}`);
+          }
+        }
+
+        if (tableExists) {
+          const objType = rowString(tableCheck.rows?.[0], "type");
+          if (objType !== "table") {
+            throw new ValidationError(
+              `Cannot create vector table '${input.tableName}' because an object of type '${objType}' already exists with that name`,
+            );
+          }
+          const pragmaQuery = parsed.schema
+            ? `PRAGMA ${quoteSingleIdentifier(parsed.schema)}.table_info(${quoteSingleIdentifier(parsed.table)})`
+            : `PRAGMA table_info(${quoteSingleIdentifier(parsed.table)})`;
+          const pragma = await adapter.executeReadQuery(pragmaQuery);
+          const pragmaRows = Array.isArray(pragma.rows) ? pragma.rows : [];
+          const hasPragmaCols =
+            pragmaRows.length > 0 && pragmaRows[0]?.["name"] !== undefined;
+          const cols = hasPragmaCols
+            ? pragmaRows.map((r) =>
+                typeof r["name"] === "string" ? r["name"].toLowerCase() : "",
+              )
+            : [];
+          if (
+            (hasPragmaCols || expectedDims === undefined) &&
+            (!cols.includes("id") || !cols.includes("vector"))
+          ) {
+            throw new ValidationError(
+              `Table '${input.tableName}' already exists but is not a valid vector table (missing 'id' or 'vector' columns)`,
+            );
+          }
+          if (expectedDims !== undefined && expectedDims !== input.dimensions) {
+            throw new ValidationError(
+              `Vector table '${input.tableName}' already exists with ${expectedDims} dimensions (requested ${input.dimensions})`,
+            );
+          } else if (expectedDims === undefined && !hasDimsColumn) {
+            throw new ValidationError(
+              `Table '${input.tableName}' already exists but is missing the 'dimensions' column. Cannot ensure requested dimensions.`,
+            );
+          }
+          if (hasPragmaCols && requestedAdditionalCols.length > 0) {
+            const missingAdditional = requestedAdditionalCols.filter(
+              (c) => !cols.includes(c.toLowerCase()),
+            );
+            if (missingAdditional.length > 0) {
+              throw new ValidationError(
+                `Vector table '${input.tableName}' already exists but is missing requested additional column(s): ${missingAdditional.join(", ")}`,
+              );
+            }
           }
         }
 
@@ -744,8 +764,16 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate and quote identifiers (supports literal dotted tables and quoted/qualified columns)
         const resolvedTable = await resolveVectorTableTarget(adapter, input.table);
         const table = resolvedTable.safeTable;
-        const idColumn = quoteTableColumn(input.idColumn, resolvedTable.table);
-        const vectorColumn = quoteTableColumn(input.vectorColumn, resolvedTable.table);
+        const idColumn = await resolveVectorColumn(
+          adapter,
+          resolvedTable,
+          input.idColumn,
+        );
+        const vectorColumn = await resolveVectorColumn(
+          adapter,
+          resolvedTable,
+          input.vectorColumn,
+        );
         const rawIdCol = unquoteIdentifier(idColumn);
         const rawVectorCol = unquoteIdentifier(vectorColumn);
 
@@ -787,6 +815,7 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
         let metadataCols = "";
         let metadataVals = "";
         let metadataUpdates = "";
+        const quotedMetaCols: string[] = [];
         const metadataParams: unknown[] = [];
         
         const metadataEntries = input.metadata
@@ -804,10 +833,13 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
             rawVectorCol.toLowerCase(),
           ]);
           const seenMetaCols = new Set<string>();
-          const quotedMetaCols: string[] = [];
 
           for (const [key, rawVal] of metadataEntries) {
-            const quotedKey = quoteTableColumn(key, resolvedTable.table);
+            const quotedKey = await resolveVectorColumn(
+              adapter,
+              resolvedTable,
+              key,
+            );
             const rawKey = unquoteIdentifier(quotedKey);
             const lowerKey = rawKey.toLowerCase();
 
@@ -838,6 +870,12 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
                 "VALIDATION_ERROR",
               );
             }
+            if (rawVal instanceof Date && isNaN(rawVal.getTime())) {
+              throw new ValidationError(
+                `Invalid date value for metadata key '${key}'`,
+                "VALIDATION_ERROR",
+              );
+            }
             metadataParams.push(normalizeBindValue(rawVal));
           }
 
@@ -859,7 +897,43 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
           ? [input.id, vectorJson, input.vector.length, ...metadataParams]
           : [input.id, vectorJson, ...metadataParams];
 
-        await adapter.executeWriteQuery(sql, sqlParams);
+        try {
+          await adapter.executeWriteQuery(sql, sqlParams);
+        } catch (err: unknown) {
+          const errMsg = err instanceof Error ? err.message : String(err);
+          if (
+            errMsg.includes(
+              "ON CONFLICT clause does not match any PRIMARY KEY or UNIQUE constraint",
+            )
+          ) {
+            await verifyVectorColumnsExist(adapter, resolvedTable, [
+              { rawCol: rawIdCol, allowRowid: true },
+              { rawCol: rawVectorCol },
+            ]);
+            const fallbackMetaSet =
+              quotedMetaCols.length > 0
+                ? ", " + quotedMetaCols.map((qCol) => `${qCol} = ?`).join(", ")
+                : "";
+            const updateSql = hasDimsColumn
+              ? `UPDATE ${table} SET ${vectorColumn} = ?, dimensions = ?${fallbackMetaSet} WHERE ${idColumn} = ?`
+              : `UPDATE ${table} SET ${vectorColumn} = ?${fallbackMetaSet} WHERE ${idColumn} = ?`;
+            const updateParams = hasDimsColumn
+              ? [vectorJson, input.vector.length, ...metadataParams, input.id]
+              : [vectorJson, ...metadataParams, input.id];
+            const updateRes = await adapter.executeWriteQuery(
+              updateSql,
+              updateParams,
+            );
+            if ((updateRes.rowsAffected ?? 0) === 0) {
+              const insertSql = hasDimsColumn
+                ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions${metadataCols}) VALUES (?, ?, ?${metadataVals})`
+                : `INSERT INTO ${table} (${idColumn}, ${vectorColumn}${metadataCols}) VALUES (?, ?${metadataVals})`;
+              await adapter.executeWriteQuery(insertSql, sqlParams);
+            }
+          } else {
+            throw err;
+          }
+        }
 
         return {
           success: true,
@@ -894,8 +968,16 @@ export function createVectorBatchStoreTool(
         // Validate and quote identifiers (supports literal dotted tables and quoted/qualified columns)
         const resolvedTable = await resolveVectorTableTarget(adapter, input.table);
         const table = resolvedTable.safeTable;
-        const idColumn = quoteTableColumn(input.idColumn, resolvedTable.table);
-        const vectorColumn = quoteTableColumn(input.vectorColumn, resolvedTable.table);
+        const idColumn = await resolveVectorColumn(
+          adapter,
+          resolvedTable,
+          input.idColumn,
+        );
+        const vectorColumn = await resolveVectorColumn(
+          adapter,
+          resolvedTable,
+          input.vectorColumn,
+        );
         const rawIdCol = unquoteIdentifier(idColumn);
         const rawVectorCol = unquoteIdentifier(vectorColumn);
 
@@ -987,6 +1069,7 @@ export function createVectorBatchStoreTool(
         const groups: NormalizedBatchGroup[] = [];
         const groupIndexByKey = new Map<string, number>();
         const lastGroupIndexById = new Map<string, number>();
+        const resolvedMetaColCache = new Map<string, string>();
         for (const item of input.items) {
           if (typeof item.id === "number" && !Number.isFinite(item.id)) {
             throw new ValidationError(
@@ -1006,7 +1089,15 @@ export function createVectorBatchStoreTool(
           }[] = [];
 
           for (const [key, rawVal] of metadataEntries) {
-            const quotedKey = quoteTableColumn(key, resolvedTable.table);
+            let quotedKey = resolvedMetaColCache.get(key);
+            if (quotedKey === undefined) {
+              quotedKey = await resolveVectorColumn(
+                adapter,
+                resolvedTable,
+                key,
+              );
+              resolvedMetaColCache.set(key, quotedKey);
+            }
             const rawKey = unquoteIdentifier(quotedKey);
             const lowerKey = rawKey.toLowerCase();
 
@@ -1123,7 +1214,53 @@ export function createVectorBatchStoreTool(
                 ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions${metadataCols}) VALUES ${placeholders} ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}, dimensions = excluded.dimensions${metadataUpdates}`
                 : `INSERT INTO ${table} (${idColumn}, ${vectorColumn}${metadataCols}) VALUES ${placeholders} ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}${metadataUpdates}`;
 
-              await adapter.executeWriteQuery(sql, chunkParams);
+              try {
+                await adapter.executeWriteQuery(sql, chunkParams);
+              } catch (err: unknown) {
+                const errMsg = err instanceof Error ? err.message : String(err);
+                if (
+                  errMsg.includes(
+                    "ON CONFLICT clause does not match any PRIMARY KEY or UNIQUE constraint",
+                  )
+                ) {
+                  await verifyVectorColumnsExist(adapter, resolvedTable, [
+                    { rawCol: rawIdCol, allowRowid: true },
+                    { rawCol: rawVectorCol },
+                  ]);
+                  const fallbackMetaSet =
+                    quotedCols.length > 0
+                      ? ", " + quotedCols.map((qCol) => `${qCol} = ?`).join(", ")
+                      : "";
+                  const fallbackMetaVals =
+                    quotedCols.length > 0
+                      ? ", " + quotedCols.map(() => "?").join(", ")
+                      : "";
+                  const updateSql = hasDimsColumn
+                    ? `UPDATE ${table} SET ${vectorColumn} = ?, dimensions = ?${fallbackMetaSet} WHERE ${idColumn} = ?`
+                    : `UPDATE ${table} SET ${vectorColumn} = ?${fallbackMetaSet} WHERE ${idColumn} = ?`;
+                  const insertSql = hasDimsColumn
+                    ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions${metadataCols}) VALUES (?, ?, ?${fallbackMetaVals})`
+                    : `INSERT INTO ${table} (${idColumn}, ${vectorColumn}${metadataCols}) VALUES (?, ?${fallbackMetaVals})`;
+
+                  for (const row of chunk) {
+                    const updateParams = hasDimsColumn
+                      ? [row.vectorJson, row.dims, ...row.metaVals, row.id]
+                      : [row.vectorJson, ...row.metaVals, row.id];
+                    const updateRes = await adapter.executeWriteQuery(
+                      updateSql,
+                      updateParams,
+                    );
+                    if ((updateRes.rowsAffected ?? 0) === 0) {
+                      const insertParams = hasDimsColumn
+                        ? [row.id, row.vectorJson, row.dims, ...row.metaVals]
+                        : [row.id, row.vectorJson, ...row.metaVals];
+                      await adapter.executeWriteQuery(insertSql, insertParams);
+                    }
+                  }
+                } else {
+                  throw err;
+                }
+              }
               stored += chunk.length;
             }
           }
