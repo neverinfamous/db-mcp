@@ -77,7 +77,7 @@ const TRIM_PARAM_ALIASES: Record<string, string> = {
 const CASE_PARAM_ALIASES: Record<string, string> = {
   tableName: "table", name: "table", tbl: "table",
   columnName: "column", col: "column", field: "column",
-  case: "mode", type: "mode", operation: "mode", action: "mode", format: "mode", to: "mode", direction: "mode",
+  caseMode: "mode", case: "mode", type: "mode", operation: "mode", action: "mode", format: "mode", to: "mode", direction: "mode",
   maxResults: "limit", maxRows: "limit", topK: "limit", skip: "offset",
   condition: "conditions", filter: "conditions", where: "whereClause",
 };

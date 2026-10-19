@@ -280,6 +280,61 @@ describe("Text Helpers", () => {
         rowid: 1,
         substring: "Sub",
       });
+
+      // caseMode alias in sqlite_text_case
+      const caseModeRes = (await tools.get("sqlite_text_case")?.({
+        table: "blob_edge",
+        column: "transformed",
+        caseMode: "upper",
+        conditions: { id: 1 },
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; transformed: string | null }[];
+      };
+      expect(caseModeRes.success).toBe(true);
+      expect(caseModeRes.results[0]).toEqual({
+        rowid: 1,
+        transformed: "MIXED",
+      });
+
+      // Implicit ROWID column and surrogate-safe 10,000-unit truncation in sqlite_text_substring
+      const implicitRowidSub = (await tools.get("sqlite_text_substring")?.({
+        table: "blob_edge",
+        column: "ROWID",
+        start: 1,
+        length: 1,
+        conditions: { id: 2 },
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; substring: string | null }[];
+      };
+      expect(implicitRowidSub.success).toBe(true);
+      expect(implicitRowidSub.results[0]).toEqual({
+        rowid: 2,
+        substring: "2",
+      });
+
+      await adapter.executeWriteQuery(
+        "INSERT INTO blob_edge (id, raw, transformed, substring) VALUES (?, X'', ?, ?)",
+        [3, "a".repeat(9999) + "😀", "a".repeat(9999) + "😀"],
+      );
+      const surrogateSub = (await tools.get("sqlite_text_substring")?.({
+        table: "blob_edge",
+        column: "substring",
+        start: 1,
+        length: 10000,
+        conditions: { id: 3 },
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; substring: string }[];
+      };
+      expect(surrogateSub.success).toBe(true);
+      expect(surrogateSub.results[0]?.substring.length).toBe(9999);
+      expect(
+        surrogateSub.results[0]?.substring.charCodeAt(
+          surrogateSub.results[0].substring.length - 1,
+        ),
+      ).toBe(0x61);
     });
 
     it("should preserve surrogate pairs at index 199..200 on empty delimiter, 64-bit integer precision, 3-part column refs, quoted CSV columns, and pagination aliases in text_split and text_concat", async () => {

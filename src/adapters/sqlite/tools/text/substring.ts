@@ -8,6 +8,7 @@ import {
   extractRowId,
   buildRegexSelectSql,
   buildRegexWhereClause,
+  truncateSurrogateSafe,
 } from "./helpers.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -46,16 +47,24 @@ export function createTextSubstringTool(
 
         // Validate and quote identifiers, then verify column exists
         const tableCheck = await validateTableExists(adapter, input.table);
-        await validateColumnExists(adapter, input.table, input.column);
+        const resolvedCol = await validateColumnExists(
+          adapter,
+          input.table,
+          input.column,
+        );
 
         const table = formatRegexTable(input.table, tableCheck);
         const existingColumns = await getTableColumnSet(adapter, tableCheck);
         const colName = resolveBareColumnName(
-          input.column,
+          resolvedCol,
           tableCheck.table,
           existingColumns,
         );
-        const column = quoteSingleIdentifier(colName);
+        const column =
+          !existingColumns.has(colName.toLowerCase()) &&
+          ["rowid", "_rowid_", "oid"].includes(colName.toLowerCase())
+            ? colName.toLowerCase()
+            : quoteSingleIdentifier(colName);
 
         const valExpr = `CASE WHEN typeof(${column}) = 'blob' THEN CASE WHEN COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) ELSE CAST(${column} AS TEXT) END ELSE ${column} END`;
         let substrExpr = "";
@@ -113,7 +122,7 @@ export function createTextSubstringTool(
               substring = new TextDecoder().decode(slice);
             }
             if (typeof substring === "string" && substring.length > 10000) {
-              substring = substring.substring(0, 10000);
+              substring = truncateSurrogateSafe(substring, 10000);
             }
             results.push({ rowid, substring });
           }

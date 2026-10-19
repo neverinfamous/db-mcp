@@ -208,6 +208,7 @@ function applyMethodAliasDefaults(
       methodName === "uppercase" ||
       methodName === "toUpperCase") &&
     target["mode"] === undefined &&
+    target["caseMode"] === undefined &&
     target["case"] === undefined &&
     target["type"] === undefined &&
     target["operation"] === undefined &&
@@ -222,6 +223,7 @@ function applyMethodAliasDefaults(
       methodName === "lowercase" ||
       methodName === "toLowerCase") &&
     target["mode"] === undefined &&
+    target["caseMode"] === undefined &&
     target["case"] === undefined &&
     target["type"] === undefined &&
     target["operation"] === undefined &&
@@ -9008,7 +9010,17 @@ function normalizeParams(
                               methodName === "textCase" ||
                               scopedKey === "text.textCase") &&
                             result["mode"] === undefined
-                              ? ["mode", "caseMode", "direction"]
+                              ? [
+                                  "mode",
+                                  "caseMode",
+                                  "case",
+                                  "type",
+                                  "operation",
+                                  "action",
+                                  "format",
+                                  "to",
+                                  "direction",
+                                ]
                               : []),
                           ])
                         : methodName === "substring" ||
@@ -9032,10 +9044,27 @@ function normalizeParams(
                                 "offset",
                                 "skip",
                                 ...(result["start"] === undefined
-                                  ? ["start", "from", "index", "position", "pos"]
+                                  ? [
+                                      "start",
+                                      "startIndex",
+                                      "startPos",
+                                      "from",
+                                      "index",
+                                      "position",
+                                      "pos",
+                                    ]
                                   : []),
                                 ...(result["length"] === undefined
-                                  ? ["length", "len", "count"]
+                                  ? [
+                                      "length",
+                                      "len",
+                                      "count",
+                                      "numChars",
+                                      ...(typeof Reflect.get(arg, "size") ===
+                                      "number"
+                                        ? ["size"]
+                                        : []),
+                                    ]
                                   : []),
                               ])
                           : methodName === "fuzzyMatch" ||

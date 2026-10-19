@@ -3527,6 +3527,76 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should disambiguate text.case and text.substring trailing option aliases vs condition maps", async () => {
+      const caseTool: ToolDefinition = {
+        name: "sqlite_text_case",
+        description: "Text case",
+        group: "text",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const substringTool: ToolDefinition = {
+        name: "sqlite_text_substring",
+        description: "Text substring",
+        group: "text",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const api = createSqliteApi([caseTool, substringTool]);
+      const textApi = api.text as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      // 2 positional args + { case: "upper", limit: 2 } -> options object, not conditions
+      await textApi["case"]?.("users", "username", {
+        case: "upper",
+        limit: 2,
+      });
+      expect(caseTool.handler).toHaveBeenCalledWith(
+        { table: "users", column: "username", case: "upper", limit: 2 },
+        expect.any(Object),
+      );
+
+      // 2 positional args + { caseMode: "lower" } -> options object
+      await textApi["case"]?.("users", "username", {
+        caseMode: "lower",
+      });
+      expect(caseTool.handler).toHaveBeenCalledWith(
+        { table: "users", column: "username", caseMode: "lower" },
+        expect.any(Object),
+      );
+
+      // 3 positional args + { startIndex, numChars, limit } in substring
+      await textApi["substring"]?.("users", "username", {
+        startIndex: 1,
+        numChars: 4,
+        limit: 2,
+      });
+      expect(substringTool.handler).toHaveBeenCalledWith(
+        {
+          table: "users",
+          column: "username",
+          startIndex: 1,
+          numChars: 4,
+          limit: 2,
+        },
+        expect.any(Object),
+      );
+
+      // 3 positional args (table, column, start) + { size: 3 } numeric length alias
+      await textApi["substring"]?.("users", "username", 1, {
+        size: 3,
+      });
+      expect(substringTool.handler).toHaveBeenCalledWith(
+        {
+          table: "users",
+          column: "username",
+          start: 1,
+          size: 3,
+        },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {
