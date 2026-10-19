@@ -8,7 +8,10 @@ import { RowRecordSchema } from "./common.js";
 import { ErrorFieldsMixin } from "./error-mixin.js";
 import { resolveAliases } from "../types.js";
 import { isRecord } from "../../../utils/type-guards.js";
-import { unquoteIdentifier } from "../../../utils/identifiers.js";
+import {
+  parseTableReference,
+  unquoteIdentifier,
+} from "../../../utils/identifiers.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
@@ -358,13 +361,53 @@ export const BatchInsertSchema = z.preprocess(
   }),
 );
 
+const applySchemaToTable = (target: Record<string, unknown>): void => {
+  if (
+    typeof target["schema"] === "string" &&
+    typeof target["table"] === "string" &&
+    target["table"].trim() !== ""
+  ) {
+    const rawSchemaTrimmed = target["schema"].trim();
+    const rawTableTrimmed = target["table"].trim();
+    if (rawSchemaTrimmed === "") {
+      target["table"] = `"".${rawTableTrimmed}`;
+      return;
+    }
+    const rawSchema = unquoteIdentifier(rawSchemaTrimmed);
+    const rawTable = unquoteIdentifier(rawTableTrimmed);
+    if (rawSchema.trim() === "") {
+      target["table"] = `"".${rawTableTrimmed}`;
+      return;
+    }
+    const parsed = parseTableReference(rawTableTrimmed);
+    if (parsed.schema === undefined) {
+      const isSimple =
+        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawSchema) &&
+        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTable);
+      target["table"] = isSimple
+        ? `${rawSchema}.${rawTable}`
+        : `"${rawSchema.replace(/"/g, '""')}"."${rawTable.replace(/"/g, '""')}"`;
+    } else if (
+      parsed.schema === "" ||
+      parsed.schema.toLowerCase() !== rawSchema.toLowerCase()
+    ) {
+      target["table"] = `"${rawSchema.replace(/"/g, '""')}"."${rawTable.replace(/"/g, '""')}"`;
+    }
+  }
+};
+
 const preprocessFilterParams = (
   val: unknown,
   extraAliases?: Record<string, string>,
 ): unknown => {
   const aliases: Record<string, string> = {
     tableName: "table",
+    table_name: "table",
     name: "table",
+    tbl: "table",
+    database: "schema",
+    db: "schema",
+    alias: "schema",
     condition: "conditions",
     filter: "conditions",
     where: "whereClause",
@@ -373,6 +416,7 @@ const preprocessFilterParams = (
   const resolved = resolveAliases(val, aliases);
   if (isRecord(resolved)) {
     const target: Record<string, unknown> = { ...resolved };
+    applySchemaToTable(target);
     if (typeof target["conditions"] === "string") {
       try {
         const parsed = JSON.parse(target["conditions"]) as unknown;
@@ -384,12 +428,33 @@ const preprocessFilterParams = (
         target["whereClause"] = target["conditions"];
         delete target["conditions"];
       }
-    } else if (
-      target["whereClause"] !== undefined &&
-      (Array.isArray(target["whereClause"]) || isRecord(target["whereClause"]))
-    ) {
-      target["conditions"] = target["whereClause"];
-      delete target["whereClause"];
+    } else if (target["whereClause"] !== undefined) {
+      if (
+        Array.isArray(target["whereClause"]) ||
+        isRecord(target["whereClause"])
+      ) {
+        target["conditions"] = target["whereClause"];
+        delete target["whereClause"];
+      } else if (
+        typeof target["whereClause"] === "string" &&
+        target["conditions"] === undefined
+      ) {
+        const trimmedWhere = target["whereClause"].trim();
+        if (
+          (trimmedWhere.startsWith("{") && trimmedWhere.endsWith("}")) ||
+          (trimmedWhere.startsWith("[") && trimmedWhere.endsWith("]"))
+        ) {
+          try {
+            const parsed = JSON.parse(trimmedWhere) as unknown;
+            if (Array.isArray(parsed) || isRecord(parsed)) {
+              target["conditions"] = parsed;
+              delete target["whereClause"];
+            }
+          } catch {
+            // Leave as SQL whereClause (e.g. bracketed identifier `[col] = 1`)
+          }
+        }
+      }
     }
     return target;
   }
@@ -767,7 +832,23 @@ export const DateDiffSchema = z.preprocess(
 // =============================================================================
 
 export const EnableVersioningSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table", name: "table" }),
+  (val) => {
+    const resolved = resolveAliases(val, {
+      tableName: "table",
+      table_name: "table",
+      name: "table",
+      tbl: "table",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
+    });
+    if (isRecord(resolved)) {
+      const target: Record<string, unknown> = { ...resolved };
+      applySchemaToTable(target);
+      return target;
+    }
+    return resolved;
+  },
   z.object({
     table: z
       .string()
@@ -790,13 +871,25 @@ export const EnableVersioningOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const DisableVersioningSchema = z.preprocess(
-  (val) =>
-    resolveAliases(val, {
+  (val) => {
+    const resolved = resolveAliases(val, {
       tableName: "table",
+      table_name: "table",
       name: "table",
+      tbl: "table",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
       if_exists: "ifExists",
       ignoreMissing: "ifExists",
-    }),
+    });
+    if (isRecord(resolved)) {
+      const target: Record<string, unknown> = { ...resolved };
+      applySchemaToTable(target);
+      return target;
+    }
+    return resolved;
+  },
   z.object({
     table: z
       .string()
@@ -857,6 +950,7 @@ export const CheckVersionSchema = z.preprocess(
             message: "rowId must be a finite number",
           }),
           z.string(),
+          z.bigint(),
         ])
         .optional()
         .describe("Primary key or rowid value of the row"),
@@ -951,6 +1045,7 @@ export const ConditionalUpdateSchema = z.preprocess(
             message: "rowId must be a finite number",
           }),
           z.string(),
+          z.bigint(),
         ])
         .optional()
         .describe("Primary key or rowid value of the row"),

@@ -100,12 +100,33 @@ function applyConditionPolymorphism(target: Record<string, unknown>): void {
       target["whereClause"] = target["conditions"];
       delete target["conditions"];
     }
-  } else if (
-    target["whereClause"] !== undefined &&
-    (Array.isArray(target["whereClause"]) || isRecord(target["whereClause"]))
-  ) {
-    target["conditions"] = target["whereClause"];
-    delete target["whereClause"];
+  } else if (target["whereClause"] !== undefined) {
+    if (
+      Array.isArray(target["whereClause"]) ||
+      isRecord(target["whereClause"])
+    ) {
+      target["conditions"] = target["whereClause"];
+      delete target["whereClause"];
+    } else if (
+      typeof target["whereClause"] === "string" &&
+      target["conditions"] === undefined
+    ) {
+      const trimmedWhere = target["whereClause"].trim();
+      if (
+        (trimmedWhere.startsWith("{") && trimmedWhere.endsWith("}")) ||
+        (trimmedWhere.startsWith("[") && trimmedWhere.endsWith("]"))
+      ) {
+        try {
+          const parsed = JSON.parse(trimmedWhere) as unknown;
+          if (Array.isArray(parsed) || isRecord(parsed)) {
+            target["conditions"] = parsed;
+            delete target["whereClause"];
+          }
+        } catch {
+          // Leave as SQL whereClause
+        }
+      }
+    }
   }
 
   if (isRecord(target["conditions"])) {
@@ -321,6 +342,7 @@ function normalizeParams(
     if (
       typeof arg === "string" ||
       typeof arg === "number" ||
+      typeof arg === "bigint" ||
       typeof arg === "boolean" ||
       Array.isArray(arg)
     ) {
@@ -5617,7 +5639,12 @@ function normalizeParams(
       typeof args[1] === "string" &&
       args[1].trim() !== "" &&
       isNaN(Number(args[1].trim())) &&
-      typeof args[2] === "number"
+      !isConditionString(args[1]) &&
+      (typeof args[2] === "number" ||
+        typeof args[2] === "bigint" ||
+        (typeof args[2] === "string" &&
+          args[2].trim() !== "" &&
+          !isConditionString(args[2])))
     ) {
       effectiveParamMapping = ["table", "idColumn", "rowId"];
     }
@@ -5637,6 +5664,7 @@ function normalizeParams(
         /[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
     const isRowIdScalarArg = (v: unknown): boolean =>
       typeof v === "number" ||
+      typeof v === "bigint" ||
       (typeof v === "string" && v.trim() !== "" && !isConditionString(v));
     const isExplicitCondArg = (v: unknown): boolean =>
       Array.isArray(v) ||
@@ -8384,9 +8412,22 @@ function normalizeParams(
                       "expectedVersion",
                       "version",
                       "rowId",
+                      "row_id",
                       "idColumn",
+                      "id_column",
                       "pk",
                       "primaryKey",
+                      ...("rowId" in arg || "row_id" in arg || "id" in arg
+                        ? ["column", "columnName"]
+                        : []),
+                      ...("idColumn" in arg ||
+                      "id_column" in arg ||
+                      "column" in arg ||
+                      "columnName" in arg ||
+                      "pk" in arg ||
+                      "primaryKey" in arg
+                        ? ["id"]
+                        : []),
                     ])
                   : methodName === "dateAdd" ||
                       scopedKey === "core.dateAdd" ||

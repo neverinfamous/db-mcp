@@ -197,7 +197,60 @@ export async function validateConvenienceTableExists(
  * - Alias: tableName/name → table
  */
 export function preprocessTableParams(input: unknown): unknown {
-  return resolveAliases(input, { tableName: "table", name: "table" });
+  const resolved = resolveAliases(input, {
+    tableName: "table",
+    table_name: "table",
+    name: "table",
+    tbl: "table",
+    database: "schema",
+    db: "schema",
+    alias: "schema",
+  });
+  if (
+    typeof resolved === "object" &&
+    resolved !== null &&
+    !Array.isArray(resolved)
+  ) {
+    const record = resolved as Record<string, unknown>;
+    if (
+      typeof record["schema"] === "string" &&
+      typeof record["table"] === "string" &&
+      record["table"].trim() !== ""
+    ) {
+      const rawSchemaTrimmed = record["schema"].trim();
+      const rawTableTrimmed = record["table"].trim();
+      if (rawSchemaTrimmed === "") {
+        return { ...record, table: `"".${rawTableTrimmed}` };
+      }
+      const rawSchema = unquoteIdentifier(rawSchemaTrimmed);
+      const rawTable = unquoteIdentifier(rawTableTrimmed);
+      if (rawSchema.trim() === "") {
+        return { ...record, table: `"".${rawTableTrimmed}` };
+      }
+      const parsed = parseTableReference(rawTableTrimmed);
+      if (parsed.schema === undefined) {
+        const isSimple =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawSchema) &&
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTable);
+        return {
+          ...record,
+          table: isSimple
+            ? `${rawSchema}.${rawTable}`
+            : `"${rawSchema.replace(/"/g, '""')}"."${rawTable.replace(/"/g, '""')}"`,
+        };
+      }
+      if (
+        parsed.schema === "" ||
+        parsed.schema.toLowerCase() !== rawSchema.toLowerCase()
+      ) {
+        return {
+          ...record,
+          table: `"${rawSchema.replace(/"/g, '""')}"."${rawTable.replace(/"/g, '""')}"`,
+        };
+      }
+    }
+  }
+  return resolved;
 }
 
 // =============================================================================
@@ -362,7 +415,7 @@ export async function checkUpsertVersionCorruption(
     }
     if (
       rawVer !== undefined &&
-      (typeof rawVer !== "number" || !Number.isInteger(rawVer))
+      (typeof rawVer !== "number" || !Number.isSafeInteger(rawVer))
     ) {
       return new ConfigurationError(
         `Table '${inputTable}' has a corrupted _version column (expected integer number).`,
@@ -404,7 +457,7 @@ export async function checkUpsertVersionCorruption(
     }
     if (
       rawVer !== undefined &&
-      (typeof rawVer !== "number" || !Number.isInteger(rawVer))
+      (typeof rawVer !== "number" || !Number.isSafeInteger(rawVer))
     ) {
       return new ConfigurationError(
         `Table '${inputTable}' has a corrupted _version column (expected integer number).`,

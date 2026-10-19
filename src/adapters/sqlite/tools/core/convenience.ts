@@ -155,7 +155,7 @@ export function normalizeConvenienceConditions<
   });
 }
 
-async function resolveConvenienceColumn(
+export async function resolveConvenienceColumn(
   adapter: SqliteAdapter,
   rawTable: string,
   target: { safeTable: string; schema: string; table: string },

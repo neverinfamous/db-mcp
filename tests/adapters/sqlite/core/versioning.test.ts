@@ -1182,7 +1182,225 @@ describe("Core Tools - Versioning", () => {
       expect(posStrRow3ArgOpts.success).toBe(true);
       expect(posStrRow3ArgOpts.currentVersion).toBe(7);
     });
+
+    it("should handle literal table-prefixed columns, 3-part column schema validation, multi-trigger disableVersioning, unsafe integer _version, BigInt rowId, and explicit schema/JSON whereClause", async () => {
+      // 1. Literal table-prefixed PK and columns ("lit_tbl.id", "lit_tbl.rowid", "lit_tbl.val")
+      await adapter.executeWriteQuery(
+        'CREATE TABLE lit_tbl ("lit_tbl.id" INTEGER PRIMARY KEY, "lit_tbl.rowid" TEXT, "lit_tbl.val" TEXT, _version INTEGER DEFAULT 1)',
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO lit_tbl VALUES (10, 'r_ten', 'v1', 1)",
+      );
+
+      // Default PK lookup with literal "lit_tbl.id" PK
+      const chkDefaultPk = (await tools.get("sqlite_check_version")?.({
+        table: "lit_tbl",
+        rowId: 10,
+      })) as { success: boolean; version?: number };
+      expect(chkDefaultPk.success).toBe(true);
+      expect(chkDefaultPk.version).toBe(1);
+
+      // Explicit idColumn with literal "lit_tbl.rowid"
+      const chkLitRowid = (await tools.get("sqlite_check_version")?.({
+        table: "lit_tbl",
+        rowId: "r_ten",
+        idColumn: "lit_tbl.rowid",
+      })) as { success: boolean; version?: number };
+      expect(chkLitRowid.success).toBe(true);
+      expect(chkLitRowid.version).toBe(1);
+
+      // Conditions with literal "lit_tbl.id" and "lit_tbl.rowid"
+      const chkLitCond = (await tools.get("sqlite_check_version")?.({
+        table: "lit_tbl",
+        conditions: [
+          { column: "lit_tbl.id", operator: "=", value: 10 },
+          { column: "lit_tbl.rowid", operator: "=", value: "r_ten" },
+        ],
+      })) as { success: boolean; version?: number };
+      expect(chkLitCond.success).toBe(true);
+      expect(chkLitCond.version).toBe(1);
+
+      // conditionalUpdate with literal table-prefixed PK, idColumn, conditions, and data column
+      const cuLitDefaultPk = (await tools.get("sqlite_conditional_update")?.({
+        table: "lit_tbl",
+        rowId: 10,
+        expectedVersion: 1,
+        data: { "lit_tbl.val": "v2" },
+      })) as { success: boolean; currentVersion?: number };
+      expect(cuLitDefaultPk.success).toBe(true);
+      expect(cuLitDefaultPk.currentVersion).toBe(2);
+
+      // 2. 3-part column schema validation: bogus schema must fail with COLUMN_NOT_FOUND
+      const bad3PartIdCol = (await tools.get("sqlite_check_version")?.({
+        table: "lit_tbl",
+        rowId: 10,
+        idColumn: "bogus_schema.lit_tbl.id",
+      })) as { success: boolean; code?: string };
+      expect(bad3PartIdCol.success).toBe(false);
+      expect(bad3PartIdCol.code).toBe("COLUMN_NOT_FOUND");
+
+      const bad3PartCond = (await tools.get("sqlite_check_version")?.({
+        table: "lit_tbl",
+        conditions: [
+          { column: "bogus_schema.lit_tbl.id", operator: "=", value: 10 },
+        ],
+      })) as { success: boolean; code?: string };
+      expect(bad3PartCond.success).toBe(false);
+      expect(bad3PartCond.code).toBe("COLUMN_NOT_FOUND");
+
+      const bad3PartData = (await tools.get("sqlite_conditional_update")?.({
+        table: "lit_tbl",
+        rowId: 10,
+        expectedVersion: 2,
+        data: { "bogus_schema.lit_tbl.val": "v3" },
+      })) as { success: boolean; code?: string };
+      expect(bad3PartData.success).toBe(false);
+      expect(bad3PartData.code).toBe("COLUMN_NOT_FOUND");
+
+      // 3. Multiple _mcp_version_* triggers on a table dropped cleanly by disableVersioning (and restored on failure)
+      await adapter.executeWriteQuery(
+        "CREATE TABLE multi_trig_tbl (id INTEGER PRIMARY KEY, val TEXT)",
+      );
+      await tools.get("sqlite_enable_versioning")?.({
+        table: "multi_trig_tbl",
+      });
+      await adapter.executeWriteQuery(`
+        CREATE TRIGGER _mcp_version_multi_trig_tbl_legacy
+        AFTER UPDATE ON multi_trig_tbl
+        FOR EACH ROW
+        WHEN NEW._version = OLD._version
+        BEGIN
+          UPDATE multi_trig_tbl SET _version = OLD._version + 1 WHERE id = NEW.id;
+        END;
+      `);
+      // First test restoration of both triggers when DROP COLUMN fails due to index
+      await adapter.executeWriteQuery(
+        "CREATE INDEX idx_multi_trig_ver ON multi_trig_tbl(_version)",
+      );
+      const failMultiDis = (await tools.get("sqlite_disable_versioning")?.({
+        table: "multi_trig_tbl",
+      })) as { success: boolean; code?: string };
+      expect(failMultiDis.success).toBe(false);
+      expect(failMultiDis.code).toBe("DROP_COLUMN_FAILED");
+
+      const restoredMultiTrigs = await adapter.executeReadQuery(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='multi_trig_tbl'",
+      );
+      expect(restoredMultiTrigs.rows?.length).toBe(2);
+
+      // Now drop the index and verify disableVersioning drops both triggers and _version column
+      await adapter.executeWriteQuery("DROP INDEX idx_multi_trig_ver");
+      const okMultiDis = (await tools.get("sqlite_disable_versioning")?.({
+        table: "multi_trig_tbl",
+      })) as { success: boolean };
+      expect(okMultiDis.success).toBe(true);
+
+      const remainingMultiTrigs = await adapter.executeReadQuery(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='multi_trig_tbl'",
+      );
+      expect(remainingMultiTrigs.rows?.length).toBe(0);
+
+      // 4. Unsafe integer _version (>= 2^53) rejected with CONFIG_ERROR and BigInt rowId supported
+      await adapter.executeWriteQuery(
+        "CREATE TABLE bigint_ver_tbl (id INTEGER PRIMARY KEY, val TEXT, _version INTEGER DEFAULT 1)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO bigint_ver_tbl (id, val, _version) VALUES (9007199254740993, 'big_id', 1), (2, 'unsafe_ver', 9007199254740993)",
+      );
+
+      // BigInt rowId in checkVersion and conditionalUpdate
+      const chkBigInt = (await tools.get("sqlite_check_version")?.({
+        table: "bigint_ver_tbl",
+        rowId: 9007199254740993n,
+      })) as { success: boolean; version?: number };
+      expect(chkBigInt.success).toBe(true);
+      expect(chkBigInt.version).toBe(1);
+
+      const cuBigInt = (await tools.get("sqlite_conditional_update")?.({
+        table: "bigint_ver_tbl",
+        rowId: 9007199254740993n,
+        expectedVersion: 1,
+        data: { val: "big_id_v2" },
+      })) as { success: boolean; currentVersion?: number };
+      expect(cuBigInt.success).toBe(true);
+      expect(cuBigInt.currentVersion).toBe(2);
+
+      // Unsafe integer _version on row 2 must return CONFIG_ERROR in checkVersion, conditionalUpdate, enableVersioning, and upsert
+      const chkUnsafeVer = (await tools.get("sqlite_check_version")?.({
+        table: "bigint_ver_tbl",
+        rowId: 2,
+      })) as { success: boolean; code?: string };
+      expect(chkUnsafeVer.success).toBe(false);
+      expect(chkUnsafeVer.code).toBe("CONFIG_ERROR");
+
+      const cuUnsafeVer = (await tools.get("sqlite_conditional_update")?.({
+        table: "bigint_ver_tbl",
+        rowId: 2,
+        expectedVersion: 1,
+        data: { val: "should_fail" },
+      })) as { success: boolean; code?: string };
+      expect(cuUnsafeVer.success).toBe(false);
+      expect(cuUnsafeVer.code).toBe("CONFIG_ERROR");
+
+      const enUnsafeVer = (await tools.get("sqlite_enable_versioning")?.({
+        table: "bigint_ver_tbl",
+      })) as { success: boolean; code?: string };
+      expect(enUnsafeVer.success).toBe(false);
+      expect(enUnsafeVer.code).toBe("CONFIG_ERROR");
+
+      const upsertUnsafeVer = (await tools.get("sqlite_upsert")?.({
+        table: "bigint_ver_tbl",
+        conflictColumns: ["id"],
+        expectedVersion: 1,
+        data: { id: 2, val: "should_fail" },
+      })) as { success: boolean; code?: string };
+      expect(upsertUnsafeVer.success).toBe(false);
+      expect(upsertUnsafeVer.code).toBe("CONFIG_ERROR");
+
+      // 5. Explicit schema parameter when shadowed by temp + JSON-encoded whereClause + Code Mode paired options
+      await adapter.executeWriteQuery(
+        "CREATE TABLE main.schema_param_tbl (id INTEGER PRIMARY KEY, val TEXT, _version INTEGER DEFAULT 7)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO main.schema_param_tbl VALUES (1, 'main_row', 7)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TABLE schema_param_tbl (id INTEGER PRIMARY KEY, val TEXT, _version INTEGER DEFAULT 99)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO temp.schema_param_tbl VALUES (1, 'temp_row', 99)",
+      );
+
+      const chkExplicitMain = (await tools.get("sqlite_check_version")?.({
+        schema: "main",
+        table: "schema_param_tbl",
+        whereClause: '{"id": 1}',
+      })) as { success: boolean; version?: number };
+      expect(chkExplicitMain.success).toBe(true);
+      expect(chkExplicitMain.version).toBe(7);
+
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        timestamp: new Date(),
+        requestId: "test",
+        scopes: ["read", "write", "admin"],
+      } as never);
+
+      const cmPairedOpts = (await api.core["checkVersion"]?.(
+        "main.schema_param_tbl",
+        { rowId: 1, column: "id" },
+      )) as { success: boolean; version?: number };
+      expect(cmPairedOpts.success).toBe(true);
+      expect(cmPairedOpts.version).toBe(7);
+
+      const cmBigIntPos = (await api.core["checkVersion"]?.(
+        "bigint_ver_tbl",
+        9007199254740993n,
+      )) as { success: boolean; version?: number };
+      expect(cmBigIntPos.success).toBe(true);
+      expect(cmBigIntPos.version).toBe(2);
+    });
   });
 });
+
 
 

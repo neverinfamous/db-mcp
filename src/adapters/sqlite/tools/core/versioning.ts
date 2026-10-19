@@ -25,6 +25,7 @@ import {
 import {
   normalizeConvenienceConditions,
   quoteTableColumn,
+  resolveConvenienceColumn,
 } from "./convenience.js";
 import { normalizeBindValue as normalizeValue } from "./bind-values.js";
 import {
@@ -182,7 +183,7 @@ export function createEnableVersioningTool(
             };
           }
           const corruptCheck = await adapter.executeReadQuery(
-            `SELECT 1 FROM ${safeTable} WHERE _version IS NOT NULL AND typeof(_version) != 'integer' LIMIT 1`,
+            `SELECT 1 FROM ${safeTable} WHERE _version IS NOT NULL AND (typeof(_version) != 'integer' OR _version > 9007199254740991 OR _version < -9007199254740991) LIMIT 1`,
           );
           if ((corruptCheck.rows?.length ?? 0) > 0) {
             return {
@@ -403,17 +404,24 @@ export function createDisableVersioningTool(
 
         // Inspect existing triggers in the target schema to avoid dropping another table's trigger
         // (e.g. "dot.tbl" vs "dot_tbl") and to save trigger SQL for rollback if DROP COLUMN fails.
-        let savedTriggerSql: string | undefined;
-        let shouldDropTrigger = true;
+        const savedTriggerSqls: string[] = [];
+        const triggerNamesToDrop: string[] = [];
         const tableTrigCheck = await adapter.executeReadQuery(
-          `SELECT name, sql FROM ${safeSchema}.sqlite_schema WHERE type = 'trigger' AND LOWER(tbl_name) = LOWER(?) AND LOWER(name) LIKE '_mcp_version_%' LIMIT 1`,
+          `SELECT name, sql FROM ${safeSchema}.sqlite_schema WHERE type = 'trigger' AND LOWER(tbl_name) = LOWER(?) AND LOWER(name) LIKE '_mcp_version_%'`,
           [table],
         );
-        const tableTrigRow = tableTrigCheck.rows?.[0];
-        if (tableTrigRow && typeof tableTrigRow["name"] === "string") {
-          rawTriggerName = tableTrigRow["name"];
-          if (typeof tableTrigRow["sql"] === "string") {
-            savedTriggerSql = tableTrigRow["sql"];
+        const tableTrigRows = tableTrigCheck.rows ?? [];
+        if (tableTrigRows.length > 0) {
+          for (const row of tableTrigRows) {
+            if (typeof row["name"] === "string") {
+              triggerNamesToDrop.push(row["name"]);
+            }
+            if (typeof row["sql"] === "string" && row["sql"] !== "") {
+              savedTriggerSqls.push(row["sql"]);
+            }
+          }
+          if (triggerNamesToDrop[0] !== undefined) {
+            rawTriggerName = triggerNamesToDrop[0];
           }
         } else {
           const nameTrigCheck = await adapter.executeReadQuery(
@@ -422,10 +430,10 @@ export function createDisableVersioningTool(
           );
           const nameTrigOwner = nameTrigCheck.rows?.[0]?.["tbl_name"];
           if (
-            typeof nameTrigOwner === "string" &&
-            nameTrigOwner.toLowerCase() !== table.toLowerCase()
+            typeof nameTrigOwner !== "string" ||
+            nameTrigOwner.toLowerCase() === table.toLowerCase()
           ) {
-            shouldDropTrigger = false;
+            triggerNamesToDrop.push(rawTriggerName);
           }
         }
 
@@ -435,11 +443,11 @@ export function createDisableVersioningTool(
         const safeTriggerName = isSchemaQualified
           ? `${safeSchema}.${triggerName}`
           : triggerName;
-        const dbTriggerName = `${safeSchema}.${triggerName}`;
 
-        if (shouldDropTrigger) {
+        for (const trig of triggerNamesToDrop) {
+          const quotedTrig = quoteSingleIdentifier(trig);
           await adapter.executeWriteQuery(
-            `DROP TRIGGER IF EXISTS ${dbTriggerName};`,
+            `DROP TRIGGER IF EXISTS ${safeSchema}.${quotedTrig};`,
           );
         }
 
@@ -455,7 +463,7 @@ export function createDisableVersioningTool(
               `ALTER TABLE ${safeTable} DROP COLUMN ${dropVersionColRef};`,
             );
           } catch (dropError: unknown) {
-            if (typeof savedTriggerSql === "string" && savedTriggerSql !== "") {
+            for (const savedTriggerSql of savedTriggerSqls) {
               try {
                 const qualifiedTriggerSql = savedTriggerSql.replace(
                   /^(\s*CREATE\s+TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?)/i,
@@ -625,9 +633,28 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
             clauses.push(`(${sanitizeWhereClause(input.whereClause)})`);
           }
           if (hasConditions && input.conditions !== undefined) {
+            const resolvedColMap = new Map<string, string>();
+            for (const cond of input.conditions) {
+              if (!cond.isExpression) {
+                const resolved = await resolveConvenienceColumn(
+                  adapter,
+                  input.table,
+                  target,
+                  cond.column,
+                );
+                if (
+                  !resolved.isImplicitRowid &&
+                  resolved.resolvedCol !== undefined
+                ) {
+                  resolvedColMap.set(cond.column, resolved.resolvedCol);
+                }
+              }
+            }
             const normalizedConditions = normalizeConvenienceConditions(
               input.conditions,
               table,
+              resolvedColMap,
+              schema,
             );
             const clause = buildWhereClause(normalizedConditions);
             if (clause.sql !== "") {
@@ -637,14 +664,23 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
           }
           whereSql = clauses.join(" AND ");
         } else {
-          const existingColsLower = new Set(
-            pragmaRows.map((col: Record<string, unknown>) =>
-              String(col["name"]).toLowerCase(),
-            ),
-          );
-          let defaultIdColumn = "rowid";
-          let useUnquotedRowidAlias = false;
-          if (!input.idColumn) {
+          let idCol: string;
+          if (input.idColumn) {
+            const resolvedIdCol = await resolveConvenienceColumn(
+              adapter,
+              input.table,
+              target,
+              input.idColumn,
+            );
+            idCol = resolvedIdCol.sqlExpr;
+          } else {
+            const existingColsLower = new Set(
+              pragmaRows.map((col: Record<string, unknown>) =>
+                String(col["name"]).toLowerCase(),
+              ),
+            );
+            let defaultIdColumn = "rowid";
+            let useUnquotedRowidAlias = false;
             const pkColumns = pragmaRows
               .filter((col: Record<string, unknown>) => Number(col["pk"]) > 0)
               .sort((a: Record<string, unknown>, b: Record<string, unknown>) => Number(a["pk"]) - Number(b["pk"]))
@@ -673,10 +709,10 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
               defaultIdColumn = rowidAlias;
               useUnquotedRowidAlias = true;
             }
+            idCol = useUnquotedRowidAlias
+              ? defaultIdColumn
+              : quoteSingleIdentifier(defaultIdColumn);
           }
-          const idCol = useUnquotedRowidAlias
-            ? defaultIdColumn
-            : quoteTableColumn(input.idColumn || defaultIdColumn, table);
           whereSql = `${idCol} = ?`;
           queryParams.push(normalizeValue(input.rowId));
         }
@@ -724,7 +760,7 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
         if (
           versionKey &&
           typeof row[versionKey] === "number" &&
-          Number.isInteger(row[versionKey])
+          Number.isSafeInteger(row[versionKey])
         ) {
           return { success: true, version: row[versionKey], row };
         } else {
@@ -887,7 +923,7 @@ export function createConditionalUpdateTool(
         const safeVersionCol = quoteSingleIdentifier(versionColName);
 
         const rawQuotedColumns = rawColumns.map((c) =>
-          quoteTableColumn(c, table),
+          quoteTableColumn(c, table, schema),
         );
         if (
           rawQuotedColumns.some(
@@ -901,7 +937,16 @@ export function createConditionalUpdateTool(
           );
         }
 
-        const quotedColumns = columns.map((c) => quoteTableColumn(c, table));
+        const quotedColumns: string[] = [];
+        for (const c of columns) {
+          const resolvedCol = await resolveConvenienceColumn(
+            adapter,
+            input.table,
+            target,
+            c,
+          );
+          quotedColumns.push(resolvedCol.sqlExpr);
+        }
         const seenColumns = new Set<string>();
         for (const qc of quotedColumns) {
           const lower = qc.toLowerCase();
@@ -933,9 +978,28 @@ export function createConditionalUpdateTool(
             clauses.push(`(${sanitizeWhereClause(input.whereClause)})`);
           }
           if (hasConditions && input.conditions !== undefined) {
+            const resolvedColMap = new Map<string, string>();
+            for (const cond of input.conditions) {
+              if (!cond.isExpression) {
+                const resolved = await resolveConvenienceColumn(
+                  adapter,
+                  input.table,
+                  target,
+                  cond.column,
+                );
+                if (
+                  !resolved.isImplicitRowid &&
+                  resolved.resolvedCol !== undefined
+                ) {
+                  resolvedColMap.set(cond.column, resolved.resolvedCol);
+                }
+              }
+            }
             const normalizedConditions = normalizeConvenienceConditions(
               input.conditions,
               table,
+              resolvedColMap,
+              schema,
             );
             const clause = buildWhereClause(normalizedConditions);
             if (clause.sql !== "") {
@@ -947,14 +1011,23 @@ export function createConditionalUpdateTool(
           }
           whereSql = clauses.join(" AND ");
         } else {
-          const existingColsLower = new Set(
-            pragmaRows.map((col: Record<string, unknown>) =>
-              String(col["name"]).toLowerCase(),
-            ),
-          );
-          let defaultIdColumn = "rowid";
-          let useUnquotedRowidAlias = false;
-          if (!input.idColumn) {
+          let idCol: string;
+          if (input.idColumn) {
+            const resolvedIdCol = await resolveConvenienceColumn(
+              adapter,
+              input.table,
+              target,
+              input.idColumn,
+            );
+            idCol = resolvedIdCol.sqlExpr;
+          } else {
+            const existingColsLower = new Set(
+              pragmaRows.map((col: Record<string, unknown>) =>
+                String(col["name"]).toLowerCase(),
+              ),
+            );
+            let defaultIdColumn = "rowid";
+            let useUnquotedRowidAlias = false;
             const pkColumns = pragmaRows
               .filter((col: Record<string, unknown>) => Number(col["pk"]) > 0)
               .sort(
@@ -986,10 +1059,10 @@ export function createConditionalUpdateTool(
               defaultIdColumn = rowidAlias;
               useUnquotedRowidAlias = true;
             }
+            idCol = useUnquotedRowidAlias
+              ? defaultIdColumn
+              : quoteSingleIdentifier(defaultIdColumn);
           }
-          const idCol = useUnquotedRowidAlias
-            ? defaultIdColumn
-            : quoteTableColumn(input.idColumn || defaultIdColumn, table);
           whereSql = `${idCol} = ?`;
           normalizedWhereParams.push(normalizeValue(input.rowId));
         }
@@ -1003,7 +1076,7 @@ export function createConditionalUpdateTool(
         queryParams.push(...normalizedWhereParams);
         queryParams.push(input.expectedVersion);
 
-        const updateSql = `UPDATE ${safeTable} SET ${setClauses} WHERE (${whereSql}) AND ${safeVersionCol} = ? AND typeof(${safeVersionCol}) = 'integer' AND NOT EXISTS (SELECT 1 FROM ${safeTable} WHERE (${whereSql}) AND (${safeVersionCol} IS NULL OR ${safeVersionCol} != ? OR typeof(${safeVersionCol}) != 'integer')) RETURNING *`;
+        const updateSql = `UPDATE ${safeTable} SET ${setClauses} WHERE (${whereSql}) AND ${safeVersionCol} = ? AND typeof(${safeVersionCol}) = 'integer' AND ${safeVersionCol} <= 9007199254740991 AND ${safeVersionCol} >= -9007199254740991 AND NOT EXISTS (SELECT 1 FROM ${safeTable} WHERE (${whereSql}) AND (${safeVersionCol} IS NULL OR ${safeVersionCol} != ? OR typeof(${safeVersionCol}) != 'integer' OR ${safeVersionCol} > 9007199254740991 OR ${safeVersionCol} < -9007199254740991)) RETURNING *`;
         const result = await adapter.executeWriteQuery(updateSql, queryParams);
 
         if (result.rowsAffected === 0) {
@@ -1055,7 +1128,7 @@ export function createConditionalUpdateTool(
                 ),
               );
             }
-            if (typeof rawVer !== "number" || !Number.isInteger(rawVer)) {
+            if (typeof rawVer !== "number" || !Number.isSafeInteger(rawVer)) {
               return formatHandlerError(
                 new ConfigurationError(
                   `Table '${input.table}' has a corrupted _version column (expected integer number).`,
