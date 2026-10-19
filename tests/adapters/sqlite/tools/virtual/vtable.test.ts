@@ -275,6 +275,56 @@ describe("createListVirtualTablesTool", () => {
     expect(res.virtualTables[0]?.name).toBe("read_fts");
     expect(adapter.executeWriteQuery).not.toHaveBeenCalled();
   });
+
+  it("should resolve attached database when passed as single pattern or swapped with schema", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string, params?: unknown[]) => {
+      if (sql === "PRAGMA database_list") {
+        return Promise.resolve({
+          rows: [{ name: "main" }, { name: "stress_mem_db" }],
+        });
+      }
+      if (sql.includes('"stress_mem_db".sqlite_master')) {
+        if (params && params.length > 0 && params[0] === "stress_mem_db") {
+          return Promise.resolve({ rows: [] });
+        }
+        return Promise.resolve({
+          rows: [
+            {
+              name: "vt_using_keyword",
+              sql: "CREATE VIRTUAL TABLE vt_using_keyword USING rtree(id, x0, x1)",
+            },
+          ],
+        });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+    const tool = createListVirtualTablesTool(adapter);
+
+    const singleArgRes = (await tool.handler(
+      { pattern: "stress_mem_db" },
+      ctx,
+    )) as {
+      success: boolean;
+      count: number;
+      virtualTables: { schema: string; name: string }[];
+    };
+    expect(singleArgRes.success).toBe(true);
+    expect(singleArgRes.count).toBe(1);
+    expect(singleArgRes.virtualTables[0]?.schema).toBe("stress_mem_db");
+
+    const swappedRes = (await tool.handler(
+      { schema: "vt_using_keyword", pattern: "stress_mem_db" },
+      ctx,
+    )) as {
+      success: boolean;
+      count: number;
+      virtualTables: { schema: string; name: string }[];
+    };
+    expect(swappedRes.success).toBe(true);
+    expect(swappedRes.count).toBe(1);
+    expect(swappedRes.virtualTables[0]?.name).toBe("vt_using_keyword");
+  });
 });
 
 // =============================================================================

@@ -333,7 +333,7 @@ function normalizeParams(
           (typeof arg === "boolean" ||
             typeof arg === "number" ||
             (typeof arg === "string" &&
-              ["true", "false"].includes(arg.trim().toLowerCase())))
+              ["true", "false", "1", "0"].includes(arg.trim().toLowerCase())))
         ) {
           return { analyze: arg };
         }
@@ -7672,7 +7672,7 @@ function normalizeParams(
     (typeof args[0] === "boolean" ||
       typeof args[0] === "number" ||
       (typeof args[0] === "string" &&
-        ["true", "false"].includes(args[0].trim().toLowerCase())))
+        ["true", "false", "1", "0"].includes(args[0].trim().toLowerCase())))
   ) {
     effectiveParamMapping = ["analyze", "schema"];
   }
@@ -7708,11 +7708,12 @@ function normalizeParams(
         secondLower !== "main" &&
         secondLower !== "temp") ||
       (!args[0].includes("%") &&
+        !args[0].includes("*") &&
+        (args[1].includes("%") || args[1].includes("*"))) ||
+      (!args[0].includes("%") &&
         !args[0].includes("_") &&
         !args[0].includes("*") &&
-        (args[1].includes("%") ||
-          args[1].includes("_") ||
-          args[1].includes("*")))
+        args[1].includes("_"))
     ) {
       effectiveParamMapping = ["schema", "pattern"];
     }

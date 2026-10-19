@@ -44,6 +44,7 @@ export function createListVirtualTablesTool(
           );
         }
 
+        let effectivePattern = input.pattern;
         let normalizedSchema: string | undefined;
         if (input.schema !== undefined) {
           normalizedSchema = validateAdminSchemaIdentifier(input.schema);
@@ -83,23 +84,33 @@ export function createListVirtualTablesTool(
           } else if (lowerSchema === "main" || lowerSchema === "temp") {
             targetDatabases = [lowerSchema];
           } else {
-            throw new ResourceNotFoundError(
-              `Database schema '${normalizedSchema}' not found`,
-              "DATABASE_NOT_FOUND",
-              {
-                resourceType: "database",
-                resourceName: normalizedSchema,
-                suggestion:
-                  "Verify the attached database name exists using PRAGMA database_list.",
-              },
-            );
+            const unquotedPattern =
+              effectivePattern !== undefined
+                ? unquoteIdentifier(effectivePattern.trim()).trim()
+                : "";
+            const patternAsDb =
+              unquotedPattern !== ""
+                ? databases.find(
+                    (d) => d.toLowerCase() === unquotedPattern.toLowerCase(),
+                  )
+                : undefined;
+            if (patternAsDb !== undefined && input.schema !== undefined) {
+              targetDatabases = [patternAsDb];
+              effectivePattern = input.schema;
+            } else {
+              throw new ResourceNotFoundError(
+                `Database schema '${normalizedSchema}' not found`,
+                "DATABASE_NOT_FOUND",
+                {
+                  resourceType: "database",
+                  resourceName: normalizedSchema,
+                  suggestion:
+                    "Verify the attached database name exists using PRAGMA database_list.",
+                },
+              );
+            }
           }
         }
-
-        const parsedPattern =
-          input.pattern !== undefined
-            ? parseTableReference(input.pattern)
-            : undefined;
 
         const virtualTables: {
           schema: string;
@@ -124,64 +135,93 @@ export function createListVirtualTablesTool(
           }
         };
 
-        for (const dbName of targetDatabases) {
-          let sql = `SELECT name, sql FROM "${dbName.replace(/"/g, '""')}".sqlite_master WHERE type = 'table' AND sql LIKE '%VIRTUAL%'`;
-          const queryParams: unknown[] = [];
+        const collectFromDatabases = async (
+          dbsToSearch: string[],
+          patternFilter: string | undefined,
+        ): Promise<void> => {
+          const parsedPattern =
+            patternFilter !== undefined
+              ? parseTableReference(patternFilter)
+              : undefined;
 
-          if (input.pattern !== undefined) {
-            const candidates: string[] = [];
-            addPatternCandidate(candidates, input.pattern);
-            const unquotedPat = unquoteIdentifier(input.pattern.trim());
-            if (unquotedPat !== input.pattern) {
-              addPatternCandidate(candidates, unquotedPat);
-            }
-            if (parsedPattern?.schema?.toLowerCase() === dbName.toLowerCase()) {
-              addPatternCandidate(candidates, parsedPattern.table);
-              addPatternCandidate(
-                candidates,
-                unquoteIdentifier(parsedPattern.table.trim()),
-              );
-            }
+          for (const dbName of dbsToSearch) {
+            let sql = `SELECT name, sql FROM "${dbName.replace(/"/g, '""')}".sqlite_master WHERE type = 'table' AND sql LIKE '%VIRTUAL%'`;
+            const queryParams: unknown[] = [];
 
-            if (candidates.length === 1) {
-              sql += ` AND name LIKE ?`;
-              queryParams.push(candidates[0]);
-            } else if (candidates.length > 1) {
-              sql += ` AND (${candidates.map(() => "name LIKE ?").join(" OR ")})`;
-              queryParams.push(...candidates);
-            }
-          }
-
-          let rows: Record<string, unknown>[] = [];
-          try {
-            const result = await runCatalogRead(sql, queryParams);
-            rows = result.rows ?? [];
-          } catch {
-            // Ignore errors for unreadable attached databases
-            continue;
-          }
-
-          for (const row of rows) {
-            if (row !== null && row !== undefined) {
-              const sqlStr = typeof row["sql"] === "string" ? row["sql"] : "";
-
-              // Clean up comments from the entire string to simplify parsing
-              const cleanedSql = stripSqlComments(sqlStr).trim();
-
-              // Ensure it is actually a virtual table, allowing for spaces/newlines
-              if (!/^CREATE\s+VIRTUAL\s+TABLE/i.test(cleanedSql)) {
-                continue;
+            if (patternFilter !== undefined) {
+              const candidates: string[] = [];
+              addPatternCandidate(candidates, patternFilter);
+              const unquotedPat = unquoteIdentifier(patternFilter.trim());
+              if (unquotedPat !== patternFilter) {
+                addPatternCandidate(candidates, unquotedPat);
+              }
+              if (parsedPattern?.schema?.toLowerCase() === dbName.toLowerCase()) {
+                addPatternCandidate(candidates, parsedPattern.table);
+                addPatternCandidate(
+                  candidates,
+                  unquoteIdentifier(parsedPattern.table.trim()),
+                );
               }
 
-              const moduleName = extractVirtualTableModule(cleanedSql);
-
-              virtualTables.push({
-                schema: dbName,
-                name: typeof row["name"] === "string" ? row["name"] : "",
-                module: moduleName,
-                sql: sqlStr,
-              });
+              if (candidates.length === 1) {
+                sql += ` AND name LIKE ?`;
+                queryParams.push(candidates[0]);
+              } else if (candidates.length > 1) {
+                sql += ` AND (${candidates.map(() => "name LIKE ?").join(" OR ")})`;
+                queryParams.push(...candidates);
+              }
             }
+
+            let rows: Record<string, unknown>[];
+            try {
+              const result = await runCatalogRead(sql, queryParams);
+              rows = result.rows ?? [];
+            } catch {
+              // Ignore errors for unreadable attached databases
+              continue;
+            }
+
+            for (const row of rows) {
+              if (row !== null && row !== undefined) {
+                const sqlStr = typeof row["sql"] === "string" ? row["sql"] : "";
+
+                // Clean up comments from the entire string to simplify parsing
+                const cleanedSql = stripSqlComments(sqlStr).trim();
+
+                // Ensure it is actually a virtual table, allowing for spaces/newlines
+                if (!/^CREATE\s+VIRTUAL\s+TABLE/i.test(cleanedSql)) {
+                  continue;
+                }
+
+                const moduleName = extractVirtualTableModule(cleanedSql);
+
+                virtualTables.push({
+                  schema: dbName,
+                  name: typeof row["name"] === "string" ? row["name"] : "",
+                  module: moduleName,
+                  sql: sqlStr,
+                });
+              }
+            }
+          }
+        };
+
+        await collectFromDatabases(targetDatabases, effectivePattern);
+
+        if (
+          virtualTables.length === 0 &&
+          normalizedSchema === undefined &&
+          effectivePattern !== undefined
+        ) {
+          const unquotedPat = unquoteIdentifier(effectivePattern.trim()).trim();
+          const matchedAttachedDb = databases.find(
+            (d) =>
+              d.toLowerCase() === unquotedPat.toLowerCase() &&
+              d.toLowerCase() !== "main" &&
+              d.toLowerCase() !== "temp",
+          );
+          if (matchedAttachedDb !== undefined) {
+            await collectFromDatabases([matchedAttachedDb], undefined);
           }
         }
 
