@@ -532,9 +532,20 @@ export function createPragmaTableInfoTool(
           );
         }
 
+        const targetSchemaLower = targetSchema?.toLowerCase();
+        const resolvedTableOut =
+          input.schema !== undefined &&
+          targetSchemaLower !== undefined &&
+          targetSchemaLower ===
+            unquoteIdentifier(input.table).trim().toLowerCase() &&
+          targetSchemaLower !==
+            unquoteIdentifier(input.schema).trim().toLowerCase()
+            ? actualTarget
+            : input.table;
+
         return {
           success: true,
-          table: input.table,
+          table: resolvedTableOut,
           columns,
         };
       } catch (error: unknown) {

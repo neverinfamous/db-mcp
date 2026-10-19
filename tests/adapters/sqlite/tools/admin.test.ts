@@ -965,6 +965,29 @@ describe("Admin Tools", () => {
       })) as { success: boolean; columns: { name: string }[] };
       expect(aliasSchemaRes.success).toBe(true);
       expect(aliasSchemaRes.columns.map((c) => c.name)).toEqual(["id", "label"]);
+
+      await tools.get("sqlite_attach_database")?.({
+        path: ":memory:",
+        alias: "aux_ti",
+      });
+      try {
+        await adapter.executeWriteQuery(
+          'CREATE TABLE aux_ti."dot.ti" (id INTEGER PRIMARY KEY, ext_col TEXT)',
+        );
+        const swappedRes = (await tools.get("sqlite_pragma_table_info")?.({
+          table: "aux_ti",
+          schema: "dot.ti",
+        })) as {
+          success: boolean;
+          table: string;
+          columns: { name: string }[];
+        };
+        expect(swappedRes.success).toBe(true);
+        expect(swappedRes.table).toBe("dot.ti");
+        expect(swappedRes.columns.map((c) => c.name)).toEqual(["id", "ext_col"]);
+      } finally {
+        await tools.get("sqlite_detach_database")?.({ alias: "aux_ti" });
+      }
     });
   });
 

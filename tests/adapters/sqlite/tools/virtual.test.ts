@@ -411,6 +411,55 @@ describe("Virtual Table Tools", () => {
       expect(shadowedRes.objects?.[0]?.totalCells).toBe(
         explicitTempRes.objects?.[0]?.totalCells,
       );
+
+      // Attached database: unquoted dotted table, single-arg schema name, and swapped (schema, table)
+      await tools.get("sqlite_attach_database")?.({
+        path: ":memory:",
+        alias: "aux_stat_db",
+      });
+      try {
+        await adapter.executeWriteQuery(
+          'CREATE TABLE aux_stat_db."ext_dot.stat" (id INTEGER PRIMARY KEY, val TEXT)',
+        );
+        await adapter.executeWriteQuery(
+          'INSERT INTO aux_stat_db."ext_dot.stat" VALUES (1, \'a\')',
+        );
+
+        const extDotImplicit = (await tools.get("sqlite_dbstat")?.({
+          table: "ext_dot.stat",
+          summarize: true,
+        })) as {
+          success: boolean;
+          objects?: { name: string }[];
+        };
+        expect(extDotImplicit.success).toBe(true);
+        expect(extDotImplicit.objects?.[0]?.name).toBe("ext_dot.stat");
+
+        const extSingleArgDb = (await tools.get("sqlite_dbstat")?.({
+          table: "aux_stat_db",
+          summarize: true,
+        })) as {
+          success: boolean;
+          objects?: { name: string }[];
+        };
+        expect(extSingleArgDb.success).toBe(true);
+        expect(
+          extSingleArgDb.objects?.some((o) => o.name === "ext_dot.stat"),
+        ).toBe(true);
+
+        const extSwappedPositional = (await tools.get("sqlite_dbstat")?.({
+          table: "aux_stat_db",
+          schema: "ext_dot.stat",
+          summarize: true,
+        })) as {
+          success: boolean;
+          objects?: { name: string }[];
+        };
+        expect(extSwappedPositional.success).toBe(true);
+        expect(extSwappedPositional.objects?.[0]?.name).toBe("ext_dot.stat");
+      } finally {
+        await tools.get("sqlite_detach_database")?.({ alias: "aux_stat_db" });
+      }
     });
   });
 

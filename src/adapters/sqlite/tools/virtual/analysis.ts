@@ -87,13 +87,38 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           ? normalizeDbName(normalizedSchema)
           : "main";
       let tableName = input.table;
+      let effectiveTableInput = input.table;
 
       if (typeof input.table === "string") {
-        const unquotedRaw = unquoteIdentifier(input.table);
-        const parsed = parseTableReference(input.table);
+        let unquotedRaw = unquoteIdentifier(input.table);
+        let parsed = parseTableReference(input.table);
         let resolvedFromExactCheck = false;
 
         if (normalizedSchema !== undefined) {
+          const schemaLower = normalizedSchema.toLowerCase();
+          const attachedDbs = await getAttachedDatabaseNames(adapter);
+          const matchedSchemaDb = attachedDbs.find(
+            (d) => d.toLowerCase() === schemaLower,
+          );
+          if (matchedSchemaDb !== undefined) {
+            dbName = normalizeDbName(matchedSchemaDb);
+          } else {
+            const targetAsDb = attachedDbs.find(
+              (d) =>
+                d.toLowerCase() === unquotedRaw.trim().toLowerCase() &&
+                d.toLowerCase() !== "main" &&
+                d.toLowerCase() !== "temp",
+            );
+            if (targetAsDb !== undefined) {
+              const swappedTable = input.schema ?? normalizedSchema;
+              effectiveTableInput = swappedTable;
+              normalizedSchema = targetAsDb;
+              dbName = normalizeDbName(targetAsDb);
+              unquotedRaw = unquoteIdentifier(swappedTable);
+              parsed = parseTableReference(swappedTable);
+            }
+          }
+
           if (
             parsed.schema !== undefined &&
             parsed.schema !== "" &&
@@ -143,40 +168,66 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             if (exactCheck?.rows && exactCheck.rows.length > 0) {
               tableName = rowString(exactCheck.rows[0], "name", unquotedRaw);
               resolvedFromExactCheck = true;
-            } else if (parsed.schema !== undefined && parsed.schema !== "") {
-              dbName = normalizeDbName(parsed.schema);
-              tableName = parsed.table;
             } else {
-              let foundInAttached = false;
               const attachedDbs = await getAttachedDatabaseNames(adapter);
-              for (const candDb of attachedDbs) {
-                if (
-                  candDb.toLowerCase() === "main" ||
-                  candDb.toLowerCase() === "temp"
-                ) {
-                  continue;
-                }
-                try {
-                  const extCheck = await runCatalogQuery(
-                    `SELECT name FROM ${quoteSingleIdentifier(candDb)}.sqlite_master WHERE type IN ('table', 'index', 'view') AND name='${unquotedRaw.replace(/'/g, "''")}' COLLATE NOCASE`,
-                  );
-                  if (extCheck?.rows && extCheck.rows.length > 0) {
-                    dbName = candDb;
-                    tableName = rowString(
-                      extCheck.rows[0],
-                      "name",
-                      unquotedRaw,
-                    );
-                    foundInAttached = true;
-                    resolvedFromExactCheck = true;
-                    break;
+              const matchedSchemaDb =
+                parsed.schema !== undefined && parsed.schema !== ""
+                  ? attachedDbs.find(
+                      (d) => d.toLowerCase() === parsed.schema?.toLowerCase(),
+                    )
+                  : undefined;
+
+              if (matchedSchemaDb !== undefined) {
+                dbName = normalizeDbName(matchedSchemaDb);
+                tableName = parsed.table;
+              } else {
+                let foundInAttached = false;
+                for (const candDb of attachedDbs) {
+                  if (
+                    candDb.toLowerCase() === "main" ||
+                    candDb.toLowerCase() === "temp"
+                  ) {
+                    continue;
                   }
-                } catch {
-                  // Ignore
+                  try {
+                    const extCheck = await runCatalogQuery(
+                      `SELECT name FROM ${quoteSingleIdentifier(candDb)}.sqlite_master WHERE type IN ('table', 'index', 'view') AND name='${unquotedRaw.replace(/'/g, "''")}' COLLATE NOCASE`,
+                    );
+                    if (extCheck?.rows && extCheck.rows.length > 0) {
+                      dbName = candDb;
+                      tableName = rowString(
+                        extCheck.rows[0],
+                        "name",
+                        unquotedRaw,
+                      );
+                      foundInAttached = true;
+                      resolvedFromExactCheck = true;
+                      break;
+                    }
+                  } catch {
+                    // Ignore
+                  }
                 }
-              }
-              if (!foundInAttached) {
-                tableName = unquotedRaw;
+                if (!foundInAttached) {
+                  if (parsed.schema !== undefined && parsed.schema !== "") {
+                    dbName = normalizeDbName(parsed.schema);
+                    tableName = parsed.table;
+                  } else {
+                    const matchedAttachedDb = attachedDbs.find(
+                      (d) =>
+                        d.toLowerCase() === unquotedRaw.trim().toLowerCase() &&
+                        d.toLowerCase() !== "main" &&
+                        d.toLowerCase() !== "temp",
+                    );
+                    if (matchedAttachedDb !== undefined) {
+                      dbName = matchedAttachedDb;
+                      tableName = undefined;
+                      effectiveTableInput = undefined;
+                    } else {
+                      tableName = unquotedRaw;
+                    }
+                  }
+                }
               }
             }
           }
@@ -215,18 +266,20 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
       }
       const dbNameEscaped = typeof dbName === "string" ? dbName.replace(/'/g, "''") : "main";
       const parsedInputTable =
-        input.table !== undefined ? parseTableReference(input.table) : undefined;
+        effectiveTableInput !== undefined
+          ? parseTableReference(effectiveTableInput)
+          : undefined;
       const displayTable =
-        normalizedSchema !== undefined && input.table !== undefined
+        normalizedSchema !== undefined && effectiveTableInput !== undefined
           ? parsedInputTable?.schema?.toLowerCase() ===
             normalizedSchema.toLowerCase()
-            ? input.table
-            : `${normalizedSchema}.${input.table}`
-          : (input.table ?? "unknown");
+            ? effectiveTableInput
+            : `${normalizedSchema}.${effectiveTableInput}`
+          : (effectiveTableInput ?? "unknown");
 
       try {
         let allowedTablesSql = "";
-        if (!input.table && input.excludeSystemTables) {
+        if (tableName === undefined && input.excludeSystemTables) {
           const masterSchemaPrefix =
             dbName === "main" ? "" : `${quoteSingleIdentifier(dbName)}.`;
           const masterResult = await adapter.executeQuery(
@@ -289,7 +342,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           } else {
             allowedTablesSql = ` WHERE 1=0`;
           }
-        } else if (!input.table && dbName !== "main" && dbName !== "temp") {
+        } else if (tableName === undefined && dbName !== "main" && dbName !== "temp") {
           await adapter.executeQuery(
             `SELECT 1 FROM ${quoteSingleIdentifier(dbName)}.sqlite_master LIMIT 1`,
           );
@@ -596,7 +649,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
 
           return {
             success: true,
-            table: input.table,
+            table: effectiveTableInput ?? input.table,
             rowCount,
             estimatedPages,
             totalDatabasePages: totalPages,
