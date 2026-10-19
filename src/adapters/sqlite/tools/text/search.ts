@@ -11,6 +11,7 @@ import {
   buildRegexSelectSql,
   buildRegexWhereClause,
   sanitizeCleanRow,
+  truncateSurrogateSafe,
 } from "./helpers.js";
 /**
  * Text Search and Analysis Tools
@@ -72,7 +73,7 @@ function normalizeSearchCellValue(rawValue: unknown): string {
       }
     }
   }
-  return value.length > 32768 ? value.substring(0, 32768) : value;
+  return value.length > 32768 ? truncateSurrogateSafe(value, 32768) : value;
 }
 
 export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
@@ -92,12 +93,16 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Validate table, column, and WHERE conditions before checking empty search
         const tableCheck = await validateTableExists(adapter, input.table);
-        await validateColumnExists(adapter, input.table, input.column);
+        const resolvedCol = await validateColumnExists(
+          adapter,
+          input.table,
+          input.column,
+        );
 
         const table = formatRegexTable(input.table, tableCheck);
         const existingColumns = await getTableColumnSet(adapter, tableCheck);
         const colName = resolveBareColumnName(
-          input.column,
+          resolvedCol,
           tableCheck.table,
           existingColumns,
         );
@@ -137,8 +142,8 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const colExpr = isJsonbSupported()
-          ? `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) ELSE ${column} END`
-          : column;
+          ? `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) WHEN typeof(${column}) = 'integer' AND (${column} > 9007199254740991 OR ${column} < -9007199254740991) THEN CAST(${column} AS TEXT) ELSE ${column} END`
+          : `CASE WHEN typeof(${column}) = 'integer' AND (${column} > 9007199254740991 OR ${column} < -9007199254740991) THEN CAST(${column} AS TEXT) ELSE ${column} END`;
         const selectCols = `${colExpr} AS __mcp_fuzzy_value__`;
         const baseSql = await buildRegexSelectSql(
           adapter,
@@ -209,14 +214,16 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
               } = {
                 rowid,
                 value:
-                  value.length > 255 ? value.substring(0, 252) + "..." : value,
+                  value.length > 255
+                    ? truncateSurrogateSafe(value, 252, "...")
+                    : value,
                 tokenDistance: bestDistance,
                 distance: bestDistance,
               };
               if (bestToken) {
                 matchObj.matchedToken =
                   bestToken.length > 255
-                    ? bestToken.substring(0, 252) + "..."
+                    ? truncateSurrogateSafe(bestToken, 252, "...")
                     : bestToken;
               }
               matches.push(matchObj);
@@ -231,7 +238,9 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
               matches.push({
                 rowid,
                 value:
-                  value.length > 255 ? value.substring(0, 252) + "..." : value,
+                  value.length > 255
+                    ? truncateSurrogateSafe(value, 252, "...")
+                    : value,
                 distance,
               });
             }
@@ -293,12 +302,16 @@ export function createPhoneticMatchTool(
 
         // Validate table, column, and WHERE conditions
         const tableCheck = await validateTableExists(adapter, input.table);
-        await validateColumnExists(adapter, input.table, input.column);
+        const resolvedCol = await validateColumnExists(
+          adapter,
+          input.table,
+          input.column,
+        );
 
         const table = formatRegexTable(input.table, tableCheck);
         const existingColumns = await getTableColumnSet(adapter, tableCheck);
         const colName = resolveBareColumnName(
-          input.column,
+          resolvedCol,
           tableCheck.table,
           existingColumns,
         );
@@ -341,8 +354,8 @@ export function createPhoneticMatchTool(
           searchCodes[0] ?? (algorithm === "soundex" ? "0000" : "");
 
         const colExpr = isJsonbSupported()
-          ? `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) ELSE ${column} END`
-          : column;
+          ? `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) WHEN typeof(${column}) = 'integer' AND (${column} > 9007199254740991 OR ${column} < -9007199254740991) THEN CAST(${column} AS TEXT) ELSE ${column} END`
+          : `CASE WHEN typeof(${column}) = 'integer' AND (${column} > 9007199254740991 OR ${column} < -9007199254740991) THEN CAST(${column} AS TEXT) ELSE ${column} END`;
         const selectCols = input.includeRowData
           ? `*, ${colExpr} AS __mcp_phonetic_value__`
           : `${colExpr} AS __mcp_phonetic_value__`;
@@ -390,7 +403,9 @@ export function createPhoneticMatchTool(
               } = {
                 rowid,
                 value:
-                  value.length > 255 ? value.substring(0, 252) + "..." : value,
+                  value.length > 255
+                    ? truncateSurrogateSafe(value, 252, "...")
+                    : value,
                 phoneticCode: code,
               };
               if (input.includeRowData) {

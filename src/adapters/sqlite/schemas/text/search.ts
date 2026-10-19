@@ -265,24 +265,139 @@ export const TextSentimentOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-const resolveTableColumnAliases = (val: unknown): unknown => {
+const normalizeWherePolymorphism = (res: Record<string, unknown>): void => {
+  if (res["conditions"] === undefined) {
+    res["conditions"] = res["condition"] ?? res["filter"];
+  }
+  if (res["whereClause"] === undefined && res["where"] !== undefined) {
+    res["whereClause"] = res["where"];
+  }
+  if (typeof res["conditions"] === "string") {
+    const trimmed = res["conditions"].trim();
+    if (trimmed !== "") {
+      try {
+        const parsed = JSON.parse(trimmed) as unknown;
+        if (Array.isArray(parsed) || isRecord(parsed)) {
+          res["conditions"] = parsed;
+        } else {
+          res["whereClause"] = res["conditions"];
+          delete res["conditions"];
+        }
+      } catch {
+        res["whereClause"] = res["conditions"];
+        delete res["conditions"];
+      }
+    }
+  } else if (
+    res["whereClause"] !== undefined &&
+    (Array.isArray(res["whereClause"]) || isRecord(res["whereClause"]))
+  ) {
+    res["conditions"] = res["whereClause"];
+    delete res["whereClause"];
+  }
+};
+
+const pickAliasValue = (...vals: unknown[]): unknown => {
+  for (const v of vals) {
+    if (v !== undefined && !(typeof v === "string" && v.trim() === "")) {
+      return v;
+    }
+  }
+  return vals.find((v) => v !== undefined);
+};
+
+const resolveFuzzyMatchAliases = (val: unknown): unknown => {
   if (isRecord(val)) {
-    const table = val["table"] ?? val["tableName"];
-    const column = val["column"] ?? val["columnName"];
-    const res: Record<string, unknown> = { ...val };
-    if (table !== undefined && val["table"] === undefined) {
-      res["table"] = table;
+    const res: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val)) {
+      res[k.replace(/_([a-z])/g, (_, l: string) => l.toUpperCase())] = v;
     }
-    if (column !== undefined && val["column"] === undefined) {
-      res["column"] = column;
+    const table = pickAliasValue(res["table"], res["tableName"], res["tbl"]);
+    const column = pickAliasValue(
+      res["column"],
+      res["columnName"],
+      res["col"],
+      res["field"],
+    );
+    const search =
+      res["search"] ??
+      res["query"] ??
+      res["searchTerm"] ??
+      res["term"] ??
+      res["pattern"] ??
+      res["text"] ??
+      res["value"];
+    const maxDistance =
+      res["maxDistance"] ??
+      res["distance"] ??
+      res["maxDist"] ??
+      res["editDistance"] ??
+      res["threshold"];
+    const tokenize =
+      res["tokenize"] ?? res["tokenized"] ?? res["splitWords"];
+    const limit =
+      res["limit"] ?? res["maxResults"] ?? res["maxRows"] ?? res["topK"];
+    const offset = res["offset"] ?? res["skip"];
+
+    if (table !== undefined) res["table"] = table;
+    if (column !== undefined) res["column"] = column;
+    if (search !== undefined) res["search"] = search;
+    if (maxDistance !== undefined) res["maxDistance"] = maxDistance;
+    if (tokenize !== undefined) res["tokenize"] = tokenize;
+    if (limit !== undefined) res["limit"] = limit;
+    if (offset !== undefined) res["offset"] = offset;
+    normalizeWherePolymorphism(res);
+    return res;
+  }
+  return val;
+};
+
+const resolvePhoneticMatchAliases = (val: unknown): unknown => {
+  if (isRecord(val)) {
+    const res: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val)) {
+      res[k.replace(/_([a-z])/g, (_, l: string) => l.toUpperCase())] = v;
     }
+    const table = pickAliasValue(res["table"], res["tableName"], res["tbl"]);
+    const column = pickAliasValue(
+      res["column"],
+      res["columnName"],
+      res["col"],
+      res["field"],
+    );
+    const search =
+      res["search"] ??
+      res["query"] ??
+      res["searchTerm"] ??
+      res["term"] ??
+      res["text"] ??
+      res["value"];
+    const algorithm =
+      res["algorithm"] ?? res["algo"] ?? res["phoneticAlgorithm"];
+    const includeRowData =
+      res["includeRowData"] ??
+      res["includeRow"] ??
+      res["returnRowData"] ??
+      res["fullRow"];
+    const limit =
+      res["limit"] ?? res["maxResults"] ?? res["maxRows"] ?? res["topK"];
+    const offset = res["offset"] ?? res["skip"];
+
+    if (table !== undefined) res["table"] = table;
+    if (column !== undefined) res["column"] = column;
+    if (search !== undefined) res["search"] = search;
+    if (algorithm !== undefined) res["algorithm"] = algorithm;
+    if (includeRowData !== undefined) res["includeRowData"] = includeRowData;
+    if (limit !== undefined) res["limit"] = limit;
+    if (offset !== undefined) res["offset"] = offset;
+    normalizeWherePolymorphism(res);
     return res;
   }
   return val;
 };
 
 export const FuzzyMatchSchema = z.preprocess(
-  resolveTableColumnAliases,
+  resolveFuzzyMatchAliases,
   z.object({
     table: z
       .string()
@@ -340,7 +455,7 @@ export const FuzzyMatchSchema = z.preprocess(
 );
 
 export const PhoneticMatchSchema = z.preprocess(
-  resolveTableColumnAliases,
+  resolvePhoneticMatchAliases,
   z.object({
     table: z
       .string()
@@ -395,47 +510,6 @@ export const PhoneticMatchSchema = z.preprocess(
     ),
   }),
 );
-
-const normalizeWherePolymorphism = (res: Record<string, unknown>): void => {
-  if (res["conditions"] === undefined) {
-    res["conditions"] = res["condition"] ?? res["filter"];
-  }
-  if (res["whereClause"] === undefined && res["where"] !== undefined) {
-    res["whereClause"] = res["where"];
-  }
-  if (typeof res["conditions"] === "string") {
-    const trimmed = res["conditions"].trim();
-    if (trimmed !== "") {
-      try {
-        const parsed = JSON.parse(trimmed) as unknown;
-        if (Array.isArray(parsed) || isRecord(parsed)) {
-          res["conditions"] = parsed;
-        } else {
-          res["whereClause"] = res["conditions"];
-          delete res["conditions"];
-        }
-      } catch {
-        res["whereClause"] = res["conditions"];
-        delete res["conditions"];
-      }
-    }
-  } else if (
-    res["whereClause"] !== undefined &&
-    (Array.isArray(res["whereClause"]) || isRecord(res["whereClause"]))
-  ) {
-    res["conditions"] = res["whereClause"];
-    delete res["whereClause"];
-  }
-};
-
-const pickAliasValue = (...vals: unknown[]): unknown => {
-  for (const v of vals) {
-    if (v !== undefined && !(typeof v === "string" && v.trim() === "")) {
-      return v;
-    }
-  }
-  return vals.find((v) => v !== undefined);
-};
 
 const resolveAdvancedSearchAliases = (val: unknown): unknown => {
   if (isRecord(val)) {

@@ -241,6 +241,62 @@ describe("Text Search Tools", () => {
       )) as { matchCount: number; matches: { rowid: number }[] };
       expect(byLimitAfterCond.matchCount).toBe(1);
       expect(byLimitAfterCond.matches[0]?.rowid).toBe(1);
+
+      const byWhereAndFullNumeric = (await fuzzyFn?.(
+        "fuzzy_conds",
+        "name",
+        "Alice",
+        "id = 1",
+        2,
+        true,
+        5,
+        0,
+      )) as { matchCount: number; matches: { rowid: number }[] };
+      expect(byWhereAndFullNumeric.matchCount).toBe(1);
+      expect(byWhereAndFullNumeric.matches).toHaveLength(1);
+      expect(byWhereAndFullNumeric.matches[0]?.rowid).toBe(1);
+    });
+
+    it("should preserve 64-bit integer precision and avoid splitting surrogate pairs at 252-char truncation boundary", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE fuzzy_edge (id INTEGER PRIMARY KEY, big_num INTEGER, emoji_text TEXT)`,
+      );
+      const boundaryEmoji = `${"A".repeat(251)}😀${"B".repeat(20)}`;
+      await adapter.executeWriteQuery(
+        `INSERT INTO fuzzy_edge VALUES (1, 9007199254740993, ?)`,
+        [boundaryEmoji],
+      );
+
+      const bigIntRes = (await tools.get("sqlite_fuzzy_match")?.({
+        tbl: "fuzzy_edge",
+        col: "big_num",
+        query: "9007199254740993",
+        distance: 0,
+        tokenized: false,
+      })) as {
+        success: boolean;
+        matchCount: number;
+        matches: { rowid: number; value: string; distance: number }[];
+      };
+      expect(bigIntRes.success).toBe(true);
+      expect(bigIntRes.matchCount).toBe(1);
+      expect(bigIntRes.matches[0]?.value).toBe("9007199254740993");
+      expect(bigIntRes.matches[0]?.distance).toBe(0);
+
+      const emojiRes = (await tools.get("sqlite_fuzzy_match")?.({
+        table: "fuzzy_edge",
+        column: "emoji_text",
+        search: "A".repeat(251),
+        maxDistance: 25,
+        tokenize: false,
+      })) as {
+        success: boolean;
+        matchCount: number;
+        matches: { value: string }[];
+      };
+      expect(emojiRes.success).toBe(true);
+      expect(emojiRes.matchCount).toBe(1);
+      expect(emojiRes.matches[0]?.value).toBe(`${"A".repeat(251)}...`);
     });
   });
 
@@ -286,10 +342,10 @@ describe("Text Search Tools", () => {
       expect(emptyAlgo.error).toMatch(/Invalid algorithm/i);
 
       await adapter.executeWriteQuery(
-        `CREATE TABLE phonetic_blobs (id BLOB PRIMARY KEY, rowid TEXT, name TEXT, raw_blob BLOB) WITHOUT ROWID`,
+        `CREATE TABLE phonetic_blobs (id BLOB PRIMARY KEY, rowid TEXT, name TEXT, big_num INTEGER, json_col BLOB, raw_blob BLOB) WITHOUT ROWID`,
       );
       await adapter.executeWriteQuery(
-        `INSERT INTO phonetic_blobs VALUES (X'CAFE', 'user_shadow', 'Stephen', X'DEADBEEF')`,
+        `INSERT INTO phonetic_blobs VALUES (X'CAFE', 'user_shadow', 'Stephen', 9007199254740993, jsonb('{"role":"admin"}'), X'DEADBEEF')`,
       );
 
       const blobRes = (await tools.get("sqlite_phonetic_match")?.({
@@ -310,7 +366,28 @@ describe("Text Search Tools", () => {
       expect(blobRes.success).toBe(true);
       expect(blobRes.matchCount).toBe(1);
       expect(blobRes.matches[0]?.rowid).toBe("X'CAFE'");
+      expect(blobRes.matches[0]?.row?.["big_num"]).toBe("9007199254740993");
+      expect(blobRes.matches[0]?.row?.["json_col"]).toBe('{"role":"admin"}');
       expect(blobRes.matches[0]?.row?.["raw_blob"]).toBe("[Blob: 4 bytes]");
+
+      // Surrogate-safe truncation at 252 chars
+      await adapter.executeWriteQuery(
+        `INSERT INTO phonetic_blobs VALUES (X'BEEF', 'shadow2', ?, 1, NULL, NULL)`,
+        [`${"A".repeat(251)}😀${"B".repeat(20)}`],
+      );
+      const emojiPhonetic = (await tools.get("sqlite_phonetic_match")?.({
+        table: "phonetic_blobs",
+        column: "name",
+        search: "AB",
+        algorithm: "soundex",
+      })) as {
+        success: boolean;
+        matchCount: number;
+        matches: { value: string }[];
+      };
+      expect(emojiPhonetic.success).toBe(true);
+      expect(emojiPhonetic.matchCount).toBe(1);
+      expect(emojiPhonetic.matches[0]?.value).toBe(`${"A".repeat(251)}...`);
     });
 
     it("should support implicit rowid column and Code Mode positional condition disambiguation", async () => {

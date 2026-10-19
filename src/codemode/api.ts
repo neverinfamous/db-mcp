@@ -3016,8 +3016,10 @@ function normalizeParams(
         "limit",
         "offset",
       ];
+      const totalNumericArgs = args.slice(3).filter((v) => isNumericArg(v)).length;
       for (let i = 3; i < args.length; i++) {
         const arg = args[i];
+        const hasBooleanAfter = args.slice(i + 1).some((v) => isBooleanArg(v));
         if (arg === undefined) {
           const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
           if (fallback !== undefined) dynamicMapping.push(fallback);
@@ -3031,7 +3033,9 @@ function normalizeParams(
         } else if (isNumericArg(arg)) {
           if (
             !dynamicMapping.includes("maxDistance") &&
-            !dynamicMapping.includes("conditions")
+            (!dynamicMapping.includes("conditions") ||
+              totalNumericArgs >= 3 ||
+              hasBooleanAfter)
           ) {
             dynamicMapping.push("maxDistance");
           } else if (!dynamicMapping.includes("limit")) {

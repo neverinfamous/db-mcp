@@ -27,6 +27,7 @@ import {
   validateColumnExists as baseValidateColumnExists,
   validateColumnsExist as baseValidateColumnsExist,
 } from "../column-validation.js";
+import { isJsonbSupported } from "../../json-utils.js";
 
 export { validateTableExists };
 
@@ -599,11 +600,30 @@ export async function buildRegexSelectSql(
       : `json_array(${pkCols.map((c) => formatPkCol(c)).join(", ")})`;
   };
 
+  let effectiveSelectCols = selectCols;
+  if (selectCols.startsWith("*, ") && tableRows.length > 0) {
+    const jsonbOk = isJsonbSupported();
+    const expandedCols = tableRows
+      .filter(
+        (r): r is Record<string, unknown> & { name: string } =>
+          typeof r["name"] === "string",
+      )
+      .map((r) => {
+        const qCol = quoteSingleIdentifier(r.name);
+        return jsonbOk
+          ? `CASE WHEN typeof(${qCol}) = 'blob' AND COALESCE(json_valid(${qCol}, 8), 0) = 1 THEN json(${qCol}) WHEN typeof(${qCol}) = 'integer' AND (${qCol} > 9007199254740991 OR ${qCol} < -9007199254740991) THEN CAST(${qCol} AS TEXT) ELSE ${qCol} END AS ${qCol}`
+          : `CASE WHEN typeof(${qCol}) = 'integer' AND (${qCol} > 9007199254740991 OR ${qCol} < -9007199254740991) THEN CAST(${qCol} AS TEXT) ELSE ${qCol} END AS ${qCol}`;
+      });
+    if (expandedCols.length > 0) {
+      effectiveSelectCols = `${expandedCols.join(", ")}, ${selectCols.slice(3)}`;
+    }
+  }
+
   const unshadowedAlias = ROWID_ALIASES.find(
     (alias) => !userNonPkCols.has(alias),
   );
   if (unshadowedAlias === undefined && pkCols.length > 0) {
-    return `SELECT ${formatPkExpr()} as __mcp_rowid__, ${selectCols} FROM ${tableSql}`;
+    return `SELECT ${formatPkExpr()} as __mcp_rowid__, ${effectiveSelectCols} FROM ${tableSql}`;
   }
   const rowidAlias = unshadowedAlias ?? "rowid";
   const rowidExpr = `CASE WHEN typeof(${rowidAlias}) = 'integer' AND (${rowidAlias} > 9007199254740991 OR ${rowidAlias} < -9007199254740991) THEN CAST(${rowidAlias} AS TEXT) ELSE ${rowidAlias} END`;
@@ -612,7 +632,7 @@ export async function buildRegexSelectSql(
     await adapter.executeReadQuery(
       `SELECT ${rowidAlias} FROM ${tableSql} LIMIT 1`,
     );
-    return `SELECT ${rowidExpr} as __mcp_rowid__, ${selectCols} FROM ${tableSql}`;
+    return `SELECT ${rowidExpr} as __mcp_rowid__, ${effectiveSelectCols} FROM ${tableSql}`;
   } catch (err: unknown) {
     const isRowidError =
       (err instanceof Error &&
@@ -632,9 +652,9 @@ export async function buildRegexSelectSql(
     }
 
     if (pkCols.length > 0) {
-      return `SELECT ${formatPkExpr()} as __mcp_rowid__, ${selectCols} FROM ${tableSql}`;
+      return `SELECT ${formatPkExpr()} as __mcp_rowid__, ${effectiveSelectCols} FROM ${tableSql}`;
     }
-    return `SELECT ${selectCols} FROM ${tableSql}`;
+    return `SELECT ${effectiveSelectCols} FROM ${tableSql}`;
   }
 }
 
