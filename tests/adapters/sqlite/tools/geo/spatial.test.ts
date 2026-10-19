@@ -470,6 +470,75 @@ describe("Geo Tools - Spatial", () => {
       expect(res.unit).toBe("miles");
       expect(res.distance).toBeGreaterThan(1.5);
     });
+
+    it("should match exact antimeridian (+-180) and polar (+-90) points with radius 0 and support center/point aliases", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE extreme_geo (id INTEGER PRIMARY KEY, label TEXT, lat REAL, lon REAL)",
+      );
+      await adapter.executeWriteQuery(`
+        INSERT INTO extreme_geo (id, label, lat, lon) VALUES
+          (1, 'antimeridian_pos', 0.0, 180.0),
+          (2, 'antimeridian_neg', 0.0, -180.0),
+          (3, 'north_pole_a', 90.0, -135.0),
+          (4, 'north_pole_b', 90.0, 45.0),
+          (5, 'south_pole_a', -90.0, -90.0)
+      `);
+
+      const neg180Res = (await getTool().handler(
+        {
+          table: "extreme_geo",
+          latColumn: "lat",
+          lonColumn: "lon",
+          center: [0, -180],
+          radius: 0,
+        },
+        mockContext,
+      )) as { success: boolean; rowCount: number };
+      expect(neg180Res.success).toBe(true);
+      expect(neg180Res.rowCount).toBe(2);
+
+      const pos180Res = (await getTool().handler(
+        {
+          table: "extreme_geo",
+          latColumn: "lat",
+          lonColumn: "lon",
+          point: { lat: 0, lon: 180 },
+          radius: 0,
+        },
+        mockContext,
+      )) as { success: boolean; rowCount: number };
+      expect(pos180Res.success).toBe(true);
+      expect(pos180Res.rowCount).toBe(2);
+
+      const northPoleRes = (await getTool().handler(
+        {
+          table: "extreme_geo",
+          latColumn: "lat",
+          lonColumn: "lon",
+          centerLat: 90,
+          centerLon: 0,
+          radius: 0,
+        },
+        mockContext,
+      )) as { success: boolean; rowCount: number };
+      expect(northPoleRes.success).toBe(true);
+      expect(northPoleRes.rowCount).toBe(2);
+
+      const southPoleRes = (await getTool().handler(
+        {
+          table: "extreme_geo",
+          latColumn: "lat",
+          lonColumn: "lon",
+          centerLat: -90,
+          centerLon: 180,
+          radius: 0,
+        },
+        mockContext,
+      )) as { success: boolean; rowCount: number };
+      expect(southPoleRes.success).toBe(true);
+      expect(southPoleRes.rowCount).toBe(1);
+    });
   });
 });
+
 

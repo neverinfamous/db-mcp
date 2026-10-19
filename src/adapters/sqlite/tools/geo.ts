@@ -163,9 +163,9 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (lonDelta >= 180) {
           lonCondition = `CAST(${target.safeLonCol} AS REAL) BETWEEN -180 AND 180`;
-        } else if (minLon < -180 || maxLon > 180) {
-          const nMin = minLon < -180 ? minLon + 360 : minLon;
-          const nMax = maxLon > 180 ? maxLon - 360 : maxLon;
+        } else if (minLon <= -180 || maxLon >= 180) {
+          const nMin = minLon <= -180 ? minLon + 360 : minLon;
+          const nMax = maxLon >= 180 ? maxLon - 360 : maxLon;
           if (nMin > nMax) {
             lonCondition = `(CAST(${target.safeLonCol} AS REAL) >= ? OR CAST(${target.safeLonCol} AS REAL) <= ?)`;
             queryParams.push(nMin, nMax);
@@ -252,10 +252,10 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
           results = results.map((row) => {
             const stripped: Record<string, unknown> = {};
             for (const k in row) {
-              if (target.stripLat && actualLatKey !== undefined && k === actualLatKey) {
+              if (k !== "distance" && target.stripLat && actualLatKey !== undefined && k === actualLatKey) {
                 continue;
               }
-              if (target.stripLon && actualLonKey !== undefined && k === actualLonKey) {
+              if (k !== "distance" && target.stripLon && actualLonKey !== undefined && k === actualLonKey) {
                 continue;
               }
               stripped[k] = row[k];
