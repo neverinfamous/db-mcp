@@ -151,4 +151,188 @@ describe("Statistics Hypothesis & Window RowNumber Edge Cases", () => {
     expect(swappedVeg[0]?.price).toBe(25.0);
     expect(swappedVeg[0]?.row_number).toBe(1);
   });
+
+  it("handles opposing 64-bit integer columns and subnormal float stdDev in statsHypothesis ttest_two", async () => {
+    await adapter.executeWriteQuery(
+      `CREATE TABLE int64_ttest (id INTEGER PRIMARY KEY, big_pos INTEGER, big_neg INTEGER, tiny1 REAL, tiny2 REAL)`,
+    );
+    await adapter.executeWriteQuery(`
+      INSERT INTO int64_ttest VALUES
+        (1, 9007199254740991, -9007199254740991, 1e-200, 2e-200),
+        (2, 9007199254740992, -9007199254740992, 2e-200, 4e-200),
+        (3, 9007199254740993, -9007199254740993, 4e-200, 7e-200),
+        (4, 9007199254740995, -9007199254740995, 5e-200, 9e-200)
+    `);
+
+    const oppRes = (await tools.get("sqlite_stats_hypothesis")?.({
+      table: "int64_ttest",
+      testType: "ttest_two",
+      column: "big_pos",
+      column2: "big_neg",
+    })) as {
+      success: boolean;
+      statistic: number;
+      details: {
+        group1: { mean: number; variance: number; n: number };
+        group2: { mean: number; variance: number; n: number };
+      };
+    };
+    expect(oppRes.success).toBe(true);
+    expect(oppRes.statistic).toBeGreaterThan(0);
+    expect(oppRes.details.group1.variance).toBeCloseTo(2.9166666667, 5);
+    expect(oppRes.details.group2.variance).toBeCloseTo(2.9166666667, 5);
+
+    const tinyRes = (await tools.get("sqlite_stats_hypothesis")?.({
+      table: "int64_ttest",
+      testType: "ttest_two",
+      column: "tiny1",
+      column2: "tiny2",
+    })) as {
+      success: boolean;
+      statistic: number;
+      details: {
+        group1: { variance: number; stdDev?: number };
+        group2: { variance: number; stdDev?: number };
+      };
+    };
+    expect(tinyRes.success).toBe(true);
+    expect(tinyRes.details.group1.variance).toBe(0);
+    expect(tinyRes.details.group1.stdDev).toBeGreaterThan(0);
+    expect(tinyRes.details.group2.stdDev).toBeGreaterThan(0);
+  });
+
+  it("supports schema/where/cross-column aliases and Code Mode CSV/JSON columns + trailing options in statsHypothesis", async () => {
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      timestamp: new Date(),
+      requestId: "test-req-hyp",
+    });
+    const bindings = api.createSandboxBindings();
+    const statsApi = bindings["stats"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+
+    // Where object convenience filter + schema alias + cross-aliased groupColumn/column2
+    const chiRes = (await tools.get("sqlite_stats_hypothesis")?.({
+      table: "sales",
+      schema: "main",
+      testType: "chi_square",
+      column: "category",
+      column2: "product",
+      where: { category: ["Fruit", "Vegetable"] },
+    })) as { success: boolean; statistic: number };
+    expect(chiRes.success).toBe(true);
+
+    const ttestGroupAlias = (await tools.get("sqlite_stats_hypothesis")?.({
+      table: "sales",
+      database: "main",
+      testType: "ttest_two",
+      column: "price",
+      groupColumn: "quantity",
+    })) as { success: boolean; statistic: number };
+    expect(ttestGroupAlias.success).toBe(true);
+
+    // Code Mode CSV columns string and trailing options object
+    const cmCsvTtest = (await statsApi["statsHypothesis"]?.(
+      "sales",
+      "ttest_two",
+      "price, quantity",
+      {
+        schema: "main",
+        where: { category: ["Fruit", "Vegetable"] },
+      },
+    )) as { success: boolean; statistic: number };
+    expect(cmCsvTtest.success).toBe(true);
+
+    const cmJsonChi = (await statsApi["statsHypothesis"]?.(
+      "sales",
+      '["category", "product"]',
+      { testType: "chi_square", db: "main" },
+    )) as { success: boolean; statistic: number };
+    expect(cmJsonChi.success).toBe(true);
+
+    const cmTtestOneTrailing = (await statsApi["statsHypothesis"]?.(
+      "sales",
+      "ttest_one",
+      "price",
+      {
+        expectedMean: 20,
+        where: { category: "Fruit" },
+      },
+    )) as {
+      success: boolean;
+      details: { expectedMean: number; sampleSize: number };
+    };
+    expect(cmTtestOneTrailing.success).toBe(true);
+    expect(cmTtestOneTrailing.details.expectedMean).toBe(20);
+    expect(cmTtestOneTrailing.details.sampleSize).toBe(3);
+  });
+
+  it("supports rowid aliasing, table.* wildcards, 64-bit integer precision, schema aliases, and rejects empty selectColumns in windowRowNumber", async () => {
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      timestamp: new Date(),
+      requestId: "test-req-win",
+    });
+    const bindings = api.createSandboxBindings();
+    const statsApi = bindings["stats"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+
+    await adapter.executeWriteQuery(
+      `CREATE TABLE win_int64 (id INTEGER PRIMARY KEY, big_pos INTEGER, label TEXT)`,
+    );
+    await adapter.executeWriteQuery(`
+      INSERT INTO win_int64 VALUES
+        (10, 9007199254740993, 'A'),
+        (20, -9007199254740993, 'B')
+    `);
+
+    // 1. Rejects empty selectColumns array/string
+    const emptyArr = (await tools.get("sqlite_window_row_number")?.({
+      table: "win_int64",
+      orderBy: "id",
+      selectColumns: [],
+    })) as { success: boolean };
+    expect(emptyArr.success).toBe(false);
+
+    const emptyStr = (await tools.get("sqlite_window_row_number")?.({
+      table: "win_int64",
+      orderBy: "id",
+      selectColumns: "   ",
+    })) as { success: boolean };
+    expect(emptyStr.success).toBe(false);
+
+    // 2. Preserves 64-bit integers outside Number.MAX_SAFE_INTEGER as exact strings and aliases rowid properly
+    const rowidAndInt64 = (await tools.get("sqlite_window_row_number")?.({
+      table: "win_int64",
+      schema: "main",
+      orderBy: "id ASC",
+      selectColumns: ["rowid", "big_pos"],
+    })) as {
+      success: boolean;
+      rows: { rowid: number; big_pos: string; row_number: number }[];
+    };
+    expect(rowidAndInt64.success).toBe(true);
+    expect(rowidAndInt64.rows[0]?.rowid).toBe(10);
+    expect(rowidAndInt64.rows[0]?.big_pos).toBe("9007199254740993");
+    expect(rowidAndInt64.rows[1]?.big_pos).toBe("-9007199254740993");
+
+    // 3. Supports table.* and main.table.* wildcards and Code Mode trailing schema option
+    const wildcardRes = (await statsApi["windowRowNumber"]?.(
+      "win_int64",
+      "id ASC",
+      {
+        schema: "main",
+        selectColumns: ["win_int64.*"],
+      },
+    )) as {
+      success: boolean;
+      rows: { id: number; label: string; row_number: number }[];
+    };
+    expect(wildcardRes.success).toBe(true);
+    expect(wildcardRes.rows).toHaveLength(2);
+  });
 });
+
+

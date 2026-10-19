@@ -4,6 +4,7 @@ import {
   validateTableExists,
   formatStatTable,
   buildStatWhereClause,
+  resolveStatWhereAliases,
 } from "../helpers.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type {
@@ -49,31 +50,33 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Hypothesis Testing"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const aliasedParams = resolveAliases(params, {
-          tableName: "table",
-          name: "table",
-          tbl: "table",
-          columnName: "column",
-          col: "column",
-          field: "column",
-          column1: "column",
-          col1: "column",
-          field1: "column",
-          columnName1: "column",
-          col2: "column2",
-          field2: "column2",
-          columnName2: "column2",
-          group: "groupColumn",
-          groupBy: "groupColumn",
-          groupByColumn: "groupColumn",
-          groupField: "groupColumn",
-          mean: "expectedMean",
-          mu: "expectedMean",
-          populationMean: "expectedMean",
-          targetMean: "expectedMean",
-          test: "testType",
-          type: "testType",
-        });
+        const aliasedParams = resolveStatWhereAliases(
+          resolveAliases(params, {
+            tableName: "table",
+            name: "table",
+            tbl: "table",
+            columnName: "column",
+            col: "column",
+            field: "column",
+            column1: "column",
+            col1: "column",
+            field1: "column",
+            columnName1: "column",
+            col2: "column2",
+            field2: "column2",
+            columnName2: "column2",
+            group: "groupColumn",
+            groupBy: "groupColumn",
+            groupByColumn: "groupColumn",
+            groupField: "groupColumn",
+            mean: "expectedMean",
+            mu: "expectedMean",
+            populationMean: "expectedMean",
+            targetMean: "expectedMean",
+            test: "testType",
+            type: "testType",
+          }),
+        );
         const input = HypothesisSchema.parse(aliasedParams);
 
         const tableCheck = await validateTableExists(adapter, input.table);
@@ -500,24 +503,31 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
 
           const rawMaxAbs1 = row0?.["max_abs1"];
           const rawMaxAbs2 = row0?.["max_abs2"];
-          const jointMaxAbs = Math.max(
-            rawMaxAbs1 !== undefined && rawMaxAbs1 !== null
+          const maxAbs1 =
+            rawMaxAbs1 !== undefined &&
+            rawMaxAbs1 !== null &&
+            Number.isFinite(Number(rawMaxAbs1))
               ? Number(rawMaxAbs1)
-              : 0,
-            rawMaxAbs2 !== undefined && rawMaxAbs2 !== null
+              : 0;
+          const maxAbs2 =
+            rawMaxAbs2 !== undefined &&
+            rawMaxAbs2 !== null &&
+            Number.isFinite(Number(rawMaxAbs2))
               ? Number(rawMaxAbs2)
-              : 0,
-          );
-          const jointMin = Math.min(min1, min2);
-          const jointMax = Math.max(max1, max2);
-          const useJointIntShift =
+              : 0;
+          const jointMaxAbs = Math.max(maxAbs1, maxAbs2);
+          const useIntShift1 =
             hasMinMax1 &&
-            hasMinMax2 &&
             intMin1 !== null &&
+            maxAbs1 >= 4503599627370496 &&
+            maxAbs1 <= 9223372036854775808 &&
+            (min1 >= 0 || max1 < 0);
+          const useIntShift2 =
+            hasMinMax2 &&
             intMin2 !== null &&
-            jointMaxAbs >= 4503599627370496 &&
-            jointMaxAbs <= 9223372036854775808 &&
-            (jointMin >= 0 || jointMax < 0);
+            maxAbs2 >= 4503599627370496 &&
+            maxAbs2 <= 9223372036854775808 &&
+            (min2 >= 0 || max2 < 0);
 
           let scale = Number.isFinite(jointMaxAbs)
             ? computePowerOf2Scale(jointMaxAbs)
@@ -532,12 +542,26 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
           let tStatistic: number;
           let df: number;
 
-          if (useJointIntShift && intMin1 !== null && intMin2 !== null) {
-            const jointIntBaseStr =
-              BigInt(intMin1) <= BigInt(intMin2) ? intMin1 : intMin2;
-            const jointIntBase = Number(jointIntBaseStr);
-            const val1Expr = `(CASE WHEN typeof(${safeColumn}) = 'integer' THEN CAST(${safeColumn} - CAST('${jointIntBaseStr}' AS INTEGER) AS REAL) ELSE CAST(${safeColumn} AS REAL) - CAST(CAST('${jointIntBaseStr}' AS INTEGER) AS REAL) END)`;
-            const val2Expr = `(CASE WHEN typeof(${safeColumn2}) = 'integer' THEN CAST(${safeColumn2} - CAST('${jointIntBaseStr}' AS INTEGER) AS REAL) ELSE CAST(${safeColumn2} AS REAL) - CAST(CAST('${jointIntBaseStr}' AS INTEGER) AS REAL) END)`;
+          if (
+            (useIntShift1 && intMin1 !== null) ||
+            (useIntShift2 && intMin2 !== null)
+          ) {
+            const baseStr1 = useIntShift1 && intMin1 !== null ? intMin1 : null;
+            const baseStr2 = useIntShift2 && intMin2 !== null ? intMin2 : null;
+            const intBase1 = baseStr1 !== null ? Number(baseStr1) : 0;
+            const intBase2 = baseStr2 !== null ? Number(baseStr2) : 0;
+            const baseDiff =
+              baseStr1 !== null && baseStr2 !== null
+                ? Number(BigInt(baseStr1) - BigInt(baseStr2))
+                : intBase1 - intBase2;
+            const val1Expr =
+              baseStr1 !== null
+                ? `(CASE WHEN typeof(${safeColumn}) = 'integer' THEN CAST(${safeColumn} - CAST('${baseStr1}' AS INTEGER) AS REAL) ELSE CAST(${safeColumn} AS REAL) - CAST(CAST('${baseStr1}' AS INTEGER) AS REAL) END)`
+                : `CAST(${safeColumn} AS REAL)`;
+            const val2Expr =
+              baseStr2 !== null
+                ? `(CASE WHEN typeof(${safeColumn2}) = 'integer' THEN CAST(${safeColumn2} - CAST('${baseStr2}' AS INTEGER) AS REAL) ELSE CAST(${safeColumn2} AS REAL) - CAST(CAST('${baseStr2}' AS INTEGER) AS REAL) END)`
+                : `CAST(${safeColumn2} AS REAL)`;
 
             const shiftedStats = await adapter.executeReadQuery(
               `SELECT
@@ -555,10 +579,14 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
             );
             scale = computePowerOf2Scale(sMaxAbs);
             const sm1 = isConst1
-              ? (min1 - jointIntBase) / scale
+              ? baseStr1 !== null
+                ? 0
+                : min1 / scale
               : Number(sRow?.["sm1"] ?? NaN) / scale;
             const sm2 = isConst2
-              ? (min2 - jointIntBase) / scale
+              ? baseStr2 !== null
+                ? 0
+                : min2 / scale
               : Number(sRow?.["sm2"] ?? NaN) / scale;
 
             const ssFb = await adapter.executeReadQuery(
@@ -599,8 +627,8 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
             const scaledVar2 = isConst2
               ? 0
               : Math.max(0, Number(rawSs2) / (n2 - 1));
-            mean1 = isConst1 ? min1 : jointIntBase + sm1 * scale;
-            mean2 = isConst2 ? min2 : jointIntBase + sm2 * scale;
+            mean1 = isConst1 ? min1 : intBase1 + sm1 * scale;
+            mean2 = isConst2 ? min2 : intBase2 + sm2 * scale;
             stdDev1 = Math.sqrt(scaledVar1) * scale;
             stdDev2 = Math.sqrt(scaledVar2) * scale;
             var1 = scaledVar1 * scale * scale;
@@ -614,7 +642,7 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
                 ErrorCategory.VALIDATION,
               );
             }
-            tStatistic = (sm1 - sm2) / scaledDenom;
+            tStatistic = (baseDiff / scale + (sm1 - sm2)) / scaledDenom;
             const dfNum = Math.pow(scaledVar1 / n1 + scaledVar2 / n2, 2);
             const dfDen =
               Math.pow(scaledVar1 / n1, 2) / (n1 - 1) +
@@ -795,7 +823,8 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
               group1: {
                 mean: mean1,
                 variance: Number.isFinite(var1) ? var1 : null,
-                ...(stdDev1 !== undefined && !Number.isFinite(var1)
+                ...(stdDev1 !== undefined &&
+                (!Number.isFinite(var1) || (var1 === 0 && stdDev1 > 0))
                   ? { stdDev: stdDev1 }
                   : {}),
                 n: n1,
@@ -803,7 +832,8 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
               group2: {
                 mean: mean2,
                 variance: Number.isFinite(var2) ? var2 : null,
-                ...(stdDev2 !== undefined && !Number.isFinite(var2)
+                ...(stdDev2 !== undefined &&
+                (!Number.isFinite(var2) || (var2 === 0 && stdDev2 > 0))
                   ? { stdDev: stdDev2 }
                   : {}),
                 n: n2,

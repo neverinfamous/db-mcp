@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { WhereConditionSchema, normalizeConditions } from "../../../sqlite/schemas/where.js";
 import { coerceNumber } from "./helpers.js";
+import {
+  parseTableReference,
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
 
 const RANK_TYPE_MAP: Record<string, string> = {
   rank: "rank",
@@ -174,6 +179,26 @@ const resolveRowNumberAliases = (raw: unknown): unknown => {
   if (typeof obj["selectColumns"] === "string") {
     obj["selectColumns"] = parseSelectColumnsString(obj["selectColumns"]);
   }
+  const schemaCandidate = obj["schema"] ?? obj["database"] ?? obj["db"];
+  if (
+    typeof schemaCandidate === "string" &&
+    schemaCandidate.trim() !== "" &&
+    typeof obj["table"] === "string" &&
+    obj["table"].trim() !== ""
+  ) {
+    const parsedTbl = parseTableReference(obj["table"]);
+    if (parsedTbl.schema === undefined || parsedTbl.schema === "") {
+      const cleanSchema = unquoteIdentifier(schemaCandidate.trim());
+      const schemaPart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchema)
+        ? cleanSchema
+        : quoteSingleIdentifier(cleanSchema);
+      const rawTbl = obj["table"].trim();
+      const tblPart = rawTbl.startsWith(".")
+        ? quoteSingleIdentifier(unquoteIdentifier(rawTbl))
+        : rawTbl;
+      obj["table"] = `${schemaPart}.${tblPart}`;
+    }
+  }
   return obj;
 };
 
@@ -316,7 +341,8 @@ export const RowNumberSchema = z.preprocess(
     orderBy: z.string().trim().min(1).describe("Column(s) to order by"),
     partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
     selectColumns: z
-      .array(z.string())
+      .array(z.string().trim().min(1))
+      .min(1)
       .optional()
       .describe("Columns to include in result"),
     conditions: z

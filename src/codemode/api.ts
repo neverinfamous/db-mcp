@@ -140,7 +140,7 @@ function applyConditionPolymorphism(target: Record<string, unknown>): void {
     } else {
       target["conditions"] = Object.entries(cond).map(([column, value]) => ({
         column,
-        operator: value === null ? "IS" : "=",
+        operator: value === null ? "IS" : Array.isArray(value) ? "IN" : "=",
         value,
       }));
     }
@@ -4833,9 +4833,51 @@ function normalizeParams(
       return undefined;
     };
 
+    const isTwoColString = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const trimmed = v.trim();
+      if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+        try {
+          const parsed: unknown = JSON.parse(trimmed);
+          return (
+            Array.isArray(parsed) &&
+            parsed.length === 2 &&
+            typeof parsed[0] === "string" &&
+            typeof parsed[1] === "string"
+          );
+        } catch {
+          return false;
+        }
+      }
+      if (
+        trimmed.includes(",") &&
+        !trimmed.startsWith('"') &&
+        !trimmed.startsWith("'") &&
+        !trimmed.startsWith("`")
+      ) {
+        const parts = trimmed
+          .split(",")
+          .map((s) => s.trim())
+          .filter((s) => s !== "");
+        return parts.length === 2;
+      }
+      return false;
+    };
+
     const detectedTest = args
       .slice(1)
-      .map(classifyHypothesisTest)
+      .map((a) => {
+        const direct = classifyHypothesisTest(a);
+        if (direct !== undefined) return direct;
+        if (isRecord(a)) {
+          return classifyHypothesisTest(
+            Reflect.get(a, "testType") ??
+              Reflect.get(a, "test") ??
+              Reflect.get(a, "type"),
+          );
+        }
+        return undefined;
+      })
       .find((t) => t !== undefined);
     const dynamicMapping: string[] = ["table"];
     const secondColKey =
@@ -4856,10 +4898,11 @@ function normalizeParams(
       ) {
         dynamicMapping.push("testType");
       } else if (
-        Array.isArray(arg) &&
-        arg.length === 2 &&
-        typeof arg[0] === "string" &&
-        typeof arg[1] === "string" &&
+        ((Array.isArray(arg) &&
+          arg.length === 2 &&
+          typeof arg[0] === "string" &&
+          typeof arg[1] === "string") ||
+          isTwoColString(arg)) &&
         !dynamicMapping.includes("columns") &&
         !dynamicMapping.includes("column")
       ) {
@@ -10158,6 +10201,48 @@ function normalizeParams(
                           );
                         })),
                       ])
+                    : methodName === "statsHypothesis" ||
+                      scopedKey === "stats.statsHypothesis" ||
+                      methodName === "hypothesis" ||
+                      scopedKey === "stats.hypothesis" ||
+                      methodName === "ttest" ||
+                      scopedKey === "stats.ttest"
+                    ? new Set([
+                        "conditions",
+                        "condition",
+                        "filter",
+                        "where",
+                        "whereClause",
+                        "schema",
+                        "database",
+                        "db",
+                        "expectedMean",
+                        "mean",
+                        "mu",
+                        "populationMean",
+                        "targetMean",
+                        "testType",
+                        "test",
+                        "type",
+                        "column",
+                        "columnName",
+                        "col",
+                        "field",
+                        "column1",
+                        "col1",
+                        "field1",
+                        "columnName1",
+                        "columns",
+                        "column2",
+                        "col2",
+                        "field2",
+                        "columnName2",
+                        "groupColumn",
+                        "group",
+                        "groupBy",
+                        "groupByColumn",
+                        "groupField",
+                      ])
                     : methodName === "windowRowNumber" ||
                       scopedKey === "stats.windowRowNumber" ||
                       methodName === "rowNumber" ||
@@ -10168,6 +10253,9 @@ function normalizeParams(
                         "filter",
                         "where",
                         "whereClause",
+                        "schema",
+                        "database",
+                        "db",
                         "orderDirection",
                         "sortOrder",
                         "dir",

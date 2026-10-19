@@ -11,6 +11,7 @@ import {
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import { quoteTableColumn } from "../../../sqlite/tools/core/convenience.js";
+import { extractBareColumnName } from "../../../sqlite/tools/stats/helpers.js";
 
 const ROWID_ALIASES = new Set(["rowid", "_rowid_", "oid"]);
 const VALID_ORDER_MODIFIERS =
@@ -456,24 +457,48 @@ export async function resolveSelectColumns(
   table: string,
   selectColumns: string[] | undefined,
   rankCol?: string,
-): Promise<{ columnList: string; hint?: string }> {
+  options?: { includeProjectedColumns?: boolean },
+): Promise<{ columnList: string; hint?: string; projectedColumns?: string[] }> {
   const tableCheck = await validateWindowTableExists(adapter, table);
   const resolvedTable = tableCheck.table;
   const resolvedSchema = tableCheck.schema ?? null;
 
   if (selectColumns && selectColumns.length > 0) {
     const sanitizedCols: string[] = [];
+    const projectedCols: string[] = [];
+    let hasWildcard = false;
     for (const c of selectColumns) {
       const trimmed = c.trim();
-      if (trimmed === "*") {
+      const isWildcard =
+        trimmed === "*" ||
+        (!/["'`\]]\s*$/.test(trimmed) &&
+          extractBareColumnName(
+            trimmed,
+            resolvedTable,
+            resolvedSchema ?? undefined,
+          ) === "*");
+      if (isWildcard) {
+        hasWildcard = true;
         sanitizedCols.push("*");
         continue;
       }
       const resolvedCol = await validateColumnInTable(adapter, table, trimmed);
-      sanitizedCols.push(quoteSingleIdentifier(resolvedCol));
+      projectedCols.push(resolvedCol);
+      if (ROWID_ALIASES.has(resolvedCol.toLowerCase())) {
+        sanitizedCols.push(
+          `${quoteSingleIdentifier(resolvedCol)} AS ${quoteSingleIdentifier(resolvedCol)}`,
+        );
+      } else {
+        sanitizedCols.push(quoteSingleIdentifier(resolvedCol));
+      }
     }
     return {
       columnList: sanitizedCols.join(", "),
+      ...(options?.includeProjectedColumns &&
+      !hasWildcard &&
+      projectedCols.length > 0
+        ? { projectedColumns: projectedCols }
+        : {}),
     };
   }
 
@@ -586,10 +611,18 @@ export async function resolveSelectColumns(
     return {
       columnList: included.map((c) => quoteSingleIdentifier(c)).join(", "),
       hint: `Excluded ${excluded.length} long-content column(s) (${excluded.join(", ")}) to reduce payload. Use selectColumns to override.`,
+      ...(options?.includeProjectedColumns && included.length > 0
+        ? { projectedColumns: included }
+        : {}),
     };
   }
 
-  return { columnList: "*" };
+  return {
+    columnList: "*",
+    ...(options?.includeProjectedColumns && included.length > 0
+      ? { projectedColumns: included }
+      : {}),
+  };
 }
 
 /**

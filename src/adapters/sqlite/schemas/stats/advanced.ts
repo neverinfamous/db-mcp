@@ -1,6 +1,34 @@
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
+import {
+  parseTableReference,
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
+
+const applySchemaQualification = (obj: Record<string, unknown>): void => {
+  const schemaCandidate = obj["schema"] ?? obj["database"] ?? obj["db"];
+  if (
+    typeof schemaCandidate === "string" &&
+    schemaCandidate.trim() !== "" &&
+    typeof obj["table"] === "string" &&
+    obj["table"].trim() !== ""
+  ) {
+    const parsedTbl = parseTableReference(obj["table"]);
+    if (parsedTbl.schema === undefined || parsedTbl.schema === "") {
+      const cleanSchema = unquoteIdentifier(schemaCandidate.trim());
+      const schemaPart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchema)
+        ? cleanSchema
+        : quoteSingleIdentifier(cleanSchema);
+      const rawTbl = obj["table"].trim();
+      const tblPart = rawTbl.startsWith(".")
+        ? quoteSingleIdentifier(unquoteIdentifier(rawTbl))
+        : rawTbl;
+      obj["table"] = `${schemaPart}.${tblPart}`;
+    }
+  }
+};
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
@@ -276,6 +304,7 @@ const resolveHypothesisAliases = (raw: unknown): unknown => {
       delete obj["conditions"];
     }
   }
+  const coercedType = coerceTestType(obj["testType"]);
   const parsedCols =
     typeof obj["columns"] === "string"
       ? parseSelectColumnsString(obj["columns"])
@@ -283,7 +312,6 @@ const resolveHypothesisAliases = (raw: unknown): unknown => {
   if (Array.isArray(parsedCols) && parsedCols.length >= 1) {
     if (obj["column"] === undefined) obj["column"] = parsedCols[0];
     if (parsedCols.length >= 2) {
-      const coercedType = coerceTestType(obj["testType"]);
       if (coercedType === "chi_square") {
         if (obj["groupColumn"] === undefined) obj["groupColumn"] = parsedCols[1];
       } else {
@@ -291,6 +319,16 @@ const resolveHypothesisAliases = (raw: unknown): unknown => {
       }
     }
   }
+  if (coercedType === "chi_square") {
+    if (obj["groupColumn"] === undefined && obj["column2"] !== undefined) {
+      obj["groupColumn"] = obj["column2"];
+    }
+  } else if (coercedType === "ttest_two") {
+    if (obj["column2"] === undefined && obj["groupColumn"] !== undefined) {
+      obj["column2"] = obj["groupColumn"];
+    }
+  }
+  applySchemaQualification(obj);
   return obj;
 };
 
@@ -675,6 +713,7 @@ const resolveWindowRowNumberAliases = (raw: unknown): unknown => {
   if (typeof obj["selectColumns"] === "string") {
     obj["selectColumns"] = parseSelectColumnsString(obj["selectColumns"]);
   }
+  applySchemaQualification(obj);
   return obj;
 };
 
@@ -884,7 +923,7 @@ export const WindowRowNumberSchema = z.preprocess(
     table: z.string().trim().min(1).describe("Table name"),
     orderBy: z.string().trim().min(1).describe("Column(s) to order by (determines row number)"),
     partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
-    selectColumns: z.array(z.string()).optional().describe("Columns to include in result"),
+    selectColumns: z.array(z.string().trim().min(1)).min(1).optional().describe("Columns to include in result"),
     conditions: z
       .preprocess(
         normalizeConditions,

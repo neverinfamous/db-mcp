@@ -134,7 +134,7 @@ export function resolveStatWhereAliases(raw: unknown): unknown {
       delete obj["conditions"];
     }
   }
-  if (rawWhereObj !== undefined && obj["conditions"] === undefined) {
+  if (rawWhereObj !== undefined) {
     obj["conditions"] = rawWhereObj;
   }
   const schemaCandidate = obj["schema"] ?? obj["database"] ?? obj["db"];
@@ -150,7 +150,11 @@ export function resolveStatWhereAliases(raw: unknown): unknown {
       const schemaPart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchema)
         ? cleanSchema
         : quoteSingleIdentifier(cleanSchema);
-      obj["table"] = `${schemaPart}.${obj["table"]}`;
+      const rawTbl = obj["table"].trim();
+      const tblPart = rawTbl.startsWith(".")
+        ? quoteSingleIdentifier(unquoteIdentifier(rawTbl))
+        : rawTbl;
+      obj["table"] = `${schemaPart}.${tblPart}`;
     }
   }
   return obj;

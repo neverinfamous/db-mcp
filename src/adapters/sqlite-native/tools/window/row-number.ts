@@ -60,10 +60,16 @@ export function createRowNumberTool(
             )
           : "";
 
-        const { columnList: columns, hint } = await resolveSelectColumns(
+        const {
+          columnList: columns,
+          hint,
+          projectedColumns,
+        } = await resolveSelectColumns(
           adapter,
           input.table,
           input.selectColumns,
+          undefined,
+          { includeProjectedColumns: true },
         );
         const partition = sanitizedPartition
           ? `PARTITION BY ${sanitizedPartition}`
@@ -125,7 +131,25 @@ export function createRowNumberTool(
           sql += ` OFFSET ${input.offset}`;
         }
 
-        const result = await adapter.executeReadQuery(sql, queryParams);
+        const uniqueProjectedCols = [
+          ...new Set(
+            (projectedColumns ?? []).filter(
+              (col) => col.toLowerCase() !== "row_number",
+            ),
+          ),
+        ];
+        const finalSql =
+          uniqueProjectedCols.length > 0
+            ? `SELECT ${uniqueProjectedCols
+                .map((col) => {
+                  const qc = quoteSingleIdentifier(col);
+                  return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
+                })
+                .concat(['"row_number"'])
+                .join(", ")} FROM (${sql})`
+            : sql;
+
+        const result = await adapter.executeReadQuery(finalSql, queryParams);
 
         const response: Record<string, unknown> = {
           success: true,
