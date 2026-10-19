@@ -219,16 +219,24 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Validate and quote identifiers, then verify column exists
         const tableCheck = await validateTableExists(adapter, input.table);
-        await validateColumnExists(adapter, input.table, input.column);
+        const resolvedCol = await validateColumnExists(
+          adapter,
+          input.table,
+          input.column,
+        );
 
         const table = formatRegexTable(input.table, tableCheck);
         const existingColumns = await getTableColumnSet(adapter, tableCheck);
         const colName = resolveBareColumnName(
-          input.column,
+          resolvedCol,
           tableCheck.table,
           existingColumns,
         );
-        const column = quoteSingleIdentifier(colName);
+        const column =
+          !existingColumns.has(colName.toLowerCase()) &&
+          ["rowid", "_rowid_", "oid"].includes(colName.toLowerCase())
+            ? colName.toLowerCase()
+            : quoteSingleIdentifier(colName);
 
         let trimFunc: string;
         switch (normalizedMode) {
@@ -298,7 +306,7 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
                       : trimmedStr.trim();
               }
               if (trimmedStr.length > 10000) {
-                trimmedStr = trimmedStr.substring(0, 10000);
+                trimmedStr = truncateSurrogateSafe(trimmedStr, 10000);
               }
               trimmed = trimmedStr;
             }
@@ -357,16 +365,24 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Validate and quote identifiers, then verify column exists
         const tableCheck = await validateTableExists(adapter, input.table);
-        await validateColumnExists(adapter, input.table, input.column);
+        const resolvedCol = await validateColumnExists(
+          adapter,
+          input.table,
+          input.column,
+        );
 
         const table = formatRegexTable(input.table, tableCheck);
         const existingColumns = await getTableColumnSet(adapter, tableCheck);
         const colName = resolveBareColumnName(
-          input.column,
+          resolvedCol,
           tableCheck.table,
           existingColumns,
         );
-        const column = quoteSingleIdentifier(colName);
+        const column =
+          !existingColumns.has(colName.toLowerCase()) &&
+          ["rowid", "_rowid_", "oid"].includes(colName.toLowerCase())
+            ? colName.toLowerCase()
+            : quoteSingleIdentifier(colName);
 
         const valExpr = `CASE WHEN typeof(${column}) = 'blob' THEN CASE WHEN COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) ELSE CAST(${column} AS TEXT) END ELSE ${column} END`;
         const sqlFunc = normalizedMode === "upper" ? "upper" : "lower";
@@ -429,7 +445,7 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
                 let strValue: string = transformed;
                 strValue = normalizedMode === "upper" ? strValue.toUpperCase() : strValue.toLowerCase();
                 if (strValue.length > 10000) {
-                  strValue = strValue.substring(0, 10000);
+                  strValue = truncateSurrogateSafe(strValue, 10000);
                 }
                 transformed = strValue;
               }

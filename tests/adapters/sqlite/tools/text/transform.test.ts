@@ -467,6 +467,28 @@ describe("Text Transform Tools", () => {
       })) as { success: boolean; code?: string };
       expect(unsafeVersion.success).toBe(false);
       expect(unsafeVersion.code).toBe("VALIDATION_ERROR");
+
+      // Unquoted table.column vs quoted "table.column" disambiguation when both exist
+      await adapter.executeWriteQuery(
+        'CREATE TABLE rep_ambig (id INTEGER PRIMARY KEY, val TEXT, "rep_ambig.val" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO rep_ambig VALUES (1, 'bare_old', 'dotted_old')",
+      );
+      const unquotedRep = (await tools.get("sqlite_text_replace")?.({
+        tbl: "rep_ambig",
+        column: "rep_ambig.val",
+        search: "old",
+        replacement: "new",
+        conditions: { id: 1 },
+      })) as { success: boolean; rowsAffected: number };
+      expect(unquotedRep.success).toBe(true);
+      expect(unquotedRep.rowsAffected).toBe(1);
+      const afterUnquoted = await adapter.executeReadQuery(
+        'SELECT val, "rep_ambig.val" AS dotted FROM rep_ambig WHERE id = 1',
+      );
+      expect(afterUnquoted.rows?.[0]?.val).toBe("bare_new");
+      expect(afterUnquoted.rows?.[0]?.dotted).toBe("dotted_old");
     });
   });
 
@@ -576,6 +598,40 @@ describe("Text Transform Tools", () => {
       expect(wrTrim.success).toBe(true);
       expect(wrTrim.results[0]?.rowid).toBe("X'DEAD'");
       expect(wrTrim.results[0]?.trimmed).toBe("hello");
+
+      // Surrogate-safe 10,000-character truncation & tbl/maxResults/skip aliases + implicit rowid target
+      await adapter.executeWriteQuery(
+        "INSERT INTO texts (id, name, email, description) VALUES (?, 'SurrogateTrim', 's@x.io', ?)",
+        [105, `  ${"x".repeat(9999)}🚀  `],
+      );
+      const surrogateTrim = (await tools.get("sqlite_text_trim")?.({
+        tbl: "texts",
+        column: "description",
+        conditions: { id: 105 },
+        maxResults: 1,
+        skip: 0,
+      })) as {
+        success: boolean;
+        results: { original: string; trimmed: string }[];
+      };
+      expect(surrogateTrim.success).toBe(true);
+      expect(surrogateTrim.results[0]?.trimmed.length).toBe(9999);
+      expect(
+        surrogateTrim.results[0]?.trimmed.charCodeAt(
+          surrogateTrim.results[0].trimmed.length - 1,
+        ),
+      ).toBe("x".charCodeAt(0));
+
+      const implicitRowidTrim = (await tools.get("sqlite_text_trim")?.({
+        tbl: "texts",
+        column: "rowid",
+        conditions: { id: 1 },
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; trimmed: string }[];
+      };
+      expect(implicitRowidTrim.success).toBe(true);
+      expect(implicitRowidTrim.results[0]?.trimmed).toBe("1");
     });
   });
 

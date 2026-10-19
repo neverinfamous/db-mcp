@@ -59,7 +59,7 @@ const CONCAT_PARAM_ALIASES: Record<string, string> = {
   condition: "conditions", filter: "conditions", where: "whereClause",
 };
 const REPLACE_PARAM_ALIASES: Record<string, string> = {
-  tableName: "table", name: "table",
+  tableName: "table", name: "table", tbl: "table",
   columnName: "column", col: "column", field: "column",
   searchPattern: "search", find: "search", from: "search", oldText: "search",
   replaceWith: "replacement", replace: "replacement", with: "replacement", newText: "replacement", to: "replacement", value: "replacement",
@@ -67,39 +67,44 @@ const REPLACE_PARAM_ALIASES: Record<string, string> = {
   condition: "conditions", filter: "conditions", where: "whereClause",
 };
 const TRIM_PARAM_ALIASES: Record<string, string> = {
-  tableName: "table", name: "table",
+  tableName: "table", name: "table", tbl: "table",
   columnName: "column", col: "column", field: "column",
   side: "mode",
   chars: "characters", char: "characters", trimChars: "characters",
+  maxResults: "limit", maxRows: "limit", topK: "limit", skip: "offset",
   condition: "conditions", filter: "conditions", where: "whereClause",
 };
 const CASE_PARAM_ALIASES: Record<string, string> = {
-  tableName: "table", name: "table",
+  tableName: "table", name: "table", tbl: "table",
   columnName: "column", col: "column", field: "column",
   case: "mode", type: "mode", operation: "mode", action: "mode", format: "mode", to: "mode", direction: "mode",
+  maxResults: "limit", maxRows: "limit", topK: "limit", skip: "offset",
   condition: "conditions", filter: "conditions", where: "whereClause",
 };
 const SUBSTRING_PARAM_ALIASES: Record<string, string> = {
-  tableName: "table", name: "table",
+  tableName: "table", name: "table", tbl: "table",
   columnName: "column", col: "column", field: "column",
   startIndex: "start", startPos: "start", position: "start", pos: "start", from: "start", index: "start",
   len: "length", count: "length", size: "length", numChars: "length",
+  maxResults: "limit", maxRows: "limit", topK: "limit", skip: "offset",
   condition: "conditions", filter: "conditions", where: "whereClause",
 };
 const FUZZY_PARAM_ALIASES: Record<string, string> = {
-  tableName: "table", name: "table",
+  tableName: "table", name: "table", tbl: "table",
   columnName: "column", col: "column", field: "column",
   query: "search", searchTerm: "search", term: "search", pattern: "search", text: "search", value: "search",
   distance: "maxDistance", maxDist: "maxDistance", editDistance: "maxDistance", threshold: "maxDistance",
   tokenized: "tokenize", splitWords: "tokenize",
+  maxResults: "limit", maxRows: "limit", topK: "limit", skip: "offset",
   condition: "conditions", filter: "conditions", where: "whereClause",
 };
 const PHONETIC_PARAM_ALIASES: Record<string, string> = {
-  tableName: "table", name: "table",
+  tableName: "table", name: "table", tbl: "table",
   columnName: "column", col: "column", field: "column",
   query: "search", searchTerm: "search", term: "search", pattern: "search", text: "search", value: "search",
   algo: "algorithm", method: "algorithm", phoneticAlgorithm: "algorithm", type: "algorithm", mode: "algorithm",
   includeRow: "includeRowData", returnRowData: "includeRowData", fullRow: "includeRowData",
+  maxResults: "limit", maxRows: "limit", topK: "limit", skip: "offset",
   condition: "conditions", filter: "conditions", where: "whereClause",
 };
 const NORMALIZE_PARAM_ALIASES: Record<string, string> = {

@@ -49,7 +49,11 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Validate and quote identifiers, then verify target column exists in table schema
         const tableCheck = await validateTableExists(adapter, tableStr);
-        await validateColumnExists(adapter, tableStr, columnStr);
+        const resolvedCol = await validateColumnExists(
+          adapter,
+          tableStr,
+          columnStr,
+        );
 
         if (tableCheck.table.toLowerCase().startsWith("sqlite_")) {
           throw new ValidationError("Cannot modify system tables");
@@ -58,7 +62,7 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
         const table = formatRegexTable(tableStr, tableCheck);
         const existingColumns = await getTableColumnSet(adapter, tableCheck);
         const colName = resolveBareColumnName(
-          columnStr,
+          resolvedCol,
           tableCheck.table,
           existingColumns,
         );

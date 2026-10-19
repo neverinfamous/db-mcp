@@ -8963,7 +8963,11 @@ function normalizeParams(
                           "where",
                           "whereClause",
                           "limit",
+                          "maxResults",
+                          "maxRows",
+                          "topK",
                           "offset",
+                          "skip",
                           ...(result["mode"] !== undefined
                             ? []
                             : ["mode", "side"]),
@@ -8994,7 +8998,11 @@ function normalizeParams(
                             "where",
                             "whereClause",
                             "limit",
+                            "maxResults",
+                            "maxRows",
+                            "topK",
                             "offset",
+                            "skip",
                             ...((methodName === "case" ||
                               scopedKey === "text.case" ||
                               methodName === "textCase" ||
@@ -9018,7 +9026,11 @@ function normalizeParams(
                                 "where",
                                 "whereClause",
                                 "limit",
+                                "maxResults",
+                                "maxRows",
+                                "topK",
                                 "offset",
+                                "skip",
                                 ...(result["start"] === undefined
                                   ? ["start", "from", "index", "position", "pos"]
                                   : []),
@@ -9037,7 +9049,11 @@ function normalizeParams(
                                 "where",
                                 "whereClause",
                                 "limit",
+                                "maxResults",
+                                "maxRows",
+                                "topK",
                                 "offset",
+                                "skip",
                                 ...(result["maxDistance"] === undefined
                                   ? [
                                       "maxDistance",
@@ -9062,7 +9078,11 @@ function normalizeParams(
                                   "where",
                                   "whereClause",
                                   "limit",
+                                  "maxResults",
+                                  "maxRows",
+                                  "topK",
                                   "offset",
+                                  "skip",
                                   ...(result["includeRowData"] === undefined
                                     ? [
                                         "includeRowData",
