@@ -3460,6 +3460,73 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should disambiguate spatialiteImport spaced EWKT, string srid, and additionalData records with option-like column names", async () => {
+      const importTool: ToolDefinition = {
+        name: "sqlite_spatialite_import",
+        description: "Import spatial data",
+        group: "geo",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const api = createSqliteApi([importTool]);
+      const geoApi = api.geo as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      // Spaced EWKT with omitted format
+      await geoApi["spatialiteImport"]?.(
+        "places",
+        "SRID = 4326; POINT(1 2)",
+        "geom",
+        "4326",
+      );
+      expect(importTool.handler).toHaveBeenCalledWith(
+        {
+          tableName: "places",
+          data: "SRID = 4326; POINT(1 2)",
+          geometryColumn: "geom",
+          srid: "4326",
+        },
+        expect.any(Object),
+      );
+
+      // Positional additionalData containing keys like "type", "extra", or "values"
+      await geoApi["spatialiteImport"]?.(
+        "places",
+        "wkt",
+        "POINT(1 2)",
+        { type: "park", extra: "bench", values: "100" },
+      );
+      expect(importTool.handler).toHaveBeenCalledWith(
+        {
+          tableName: "places",
+          format: "wkt",
+          data: "POINT(1 2)",
+          additionalData: { type: "park", extra: "bench", values: "100" },
+        },
+        expect.any(Object),
+      );
+
+      // Trailing options object with valid option value types
+      await geoApi["spatialiteImport"]?.(
+        "places",
+        "wkt",
+        "POINT(1 2)",
+        { geometryColumn: "geom", srid: 4326, extra: { label: "HQ" } },
+      );
+      expect(importTool.handler).toHaveBeenCalledWith(
+        {
+          tableName: "places",
+          format: "wkt",
+          data: "POINT(1 2)",
+          geometryColumn: "geom",
+          srid: 4326,
+          extra: { label: "HQ" },
+        },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {

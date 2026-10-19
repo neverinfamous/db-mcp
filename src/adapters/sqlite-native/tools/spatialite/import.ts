@@ -144,10 +144,17 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                   throw new Error(addResult.error);
                 }
               }
-              let pragmaRes = await adapter.executeReadQuery(
-                "SELECT name FROM pragma_table_info(?, ?)",
-                [tableInfo.pragmaTable, tableInfo.pragmaSchema],
-              );
+              let pragmaRes: { rows?: Record<string, unknown>[] } = {
+                rows: [],
+              };
+              try {
+                pragmaRes = await adapter.executeReadQuery(
+                  "SELECT name FROM pragma_table_info(?, ?)",
+                  [tableInfo.pragmaTable, tableInfo.pragmaSchema],
+                );
+              } catch {
+                // Unknown schema prefix falls through to TABLE_NOT_FOUND below
+              }
               if (
                 (pragmaRes.rows?.length ?? 0) === 0 &&
                 !tableInfo.hasExplicitSchema &&
@@ -171,12 +178,18 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                 )
                 .filter((n) => n !== "");
               if (existingCols.length === 0) {
+                const missingTableName =
+                  tableInfo.hasExplicitSchema &&
+                  tableInfo.pragmaSchema.toLowerCase() !== "main" &&
+                  tableInfo.pragmaSchema.toLowerCase() !== "temp"
+                    ? `${tableInfo.pragmaSchema}.${tableInfo.pragmaTable}`
+                    : tableInfo.pragmaTable;
                 throw new ResourceNotFoundError(
-                  `Table '${tableInfo.pragmaTable}' not found`,
+                  `Table '${missingTableName}' not found`,
                   "TABLE_NOT_FOUND",
                   {
                     resourceType: "table",
-                    resourceName: tableInfo.pragmaTable,
+                    resourceName: missingTableName,
                   },
                 );
               }

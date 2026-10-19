@@ -6206,11 +6206,19 @@ function normalizeParams(
       const trimmed = v.trim();
       return (
         trimmed.startsWith("{") ||
-        /^(?:SRID=\s*-?\d+\s*;\s*)?(?:POINT|LINESTRING|POLYGON|MULTIPOINT|MULTILINESTRING|MULTIPOLYGON|GEOMETRYCOLLECTION)\b/i.test(
+        /^(?:SRID\s*=\s*[^;]+\s*;\s*)?(?:POINT|LINESTRING|POLYGON|MULTIPOINT|MULTILINESTRING|MULTIPOLYGON|GEOMETRYCOLLECTION|CIRCULARSTRING|COMPOUNDCURVE|CURVEPOLYGON|MULTICURVE|MULTISURFACE|POLYHEDRALSURFACE|TRIANGLE|TIN)\b/i.test(
           trimmed,
         )
       );
     };
+    const isNumericLikeSrid = (v: unknown): boolean =>
+      typeof v === "number" ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        (/^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/.test(v.trim()) ||
+          /^0[xXbBoO][0-9a-fA-F]+$/.test(v.trim()) ||
+          /^[+-]?Infinity$/i.test(v.trim()) ||
+          /^NaN$/i.test(v.trim())));
     const dynamicMapping: string[] = ["tableName"];
     if (args.length >= 2) {
       if (isFormatArg(args[1])) {
@@ -6226,7 +6234,7 @@ function normalizeParams(
       const restKeys = ["additionalData", "srid", "geometryColumn"];
       for (let i = startIdx; i < args.length; i++) {
         const arg = args[i];
-        if (typeof arg === "number" && !dynamicMapping.includes("srid")) {
+        if (isNumericLikeSrid(arg) && !dynamicMapping.includes("srid")) {
           dynamicMapping.push("srid");
         } else if (
           typeof arg === "string" &&
@@ -8483,27 +8491,54 @@ function normalizeParams(
       }
       if (key === "additionalData") {
         const argKeys = Object.keys(arg);
-        const importOptionKeys = new Set([
-          "srid",
-          "geometryColumn",
-          "geometry_column",
-          "geomColumn",
-          "geom_column",
-          "column",
-          "additionalData",
-          "additional_data",
-          "properties",
-          "attributes",
-          "values",
-          "extra",
-          "format",
-          "type",
-        ]);
-        if (
-          argKeys.length > 0 &&
-          argKeys.every((k) => importOptionKeys.has(k)) &&
-          !(argKeys.length === 1 && (argKeys[0] === "format" || argKeys[0] === "type"))
-        ) {
+        const isImportOptionKey = (k: string): boolean => {
+          const val: unknown = Reflect.get(arg, k);
+          if (
+            k === "geometryColumn" ||
+            k === "geometry_column" ||
+            k === "geomColumn" ||
+            k === "geom_column"
+          ) {
+            return (
+              result["geometryColumn"] === undefined && typeof val === "string"
+            );
+          }
+          if (k === "column") {
+            return (
+              result["geometryColumn"] === undefined &&
+              typeof val === "string" &&
+              ("srid" in arg ||
+                "additionalData" in arg ||
+                "additional_data" in arg)
+            );
+          }
+          if (k === "srid") {
+            return (
+              result["srid"] === undefined &&
+              (typeof val === "number" ||
+                (typeof val === "string" && /^\s*[-+]?\d+\s*$/.test(val)))
+            );
+          }
+          if (
+            k === "additionalData" ||
+            k === "additional_data" ||
+            k === "properties" ||
+            k === "attributes" ||
+            k === "values" ||
+            k === "extra"
+          ) {
+            return isRecord(val);
+          }
+          if (k === "format" || k === "type") {
+            return (
+              result["format"] === undefined &&
+              typeof val === "string" &&
+              /^(?:wkt|geojson)$/i.test(val.trim())
+            );
+          }
+          return false;
+        };
+        if (argKeys.length > 0 && argKeys.every(isImportOptionKey)) {
           break; // It only contains tool options, handle as options
         }
       }

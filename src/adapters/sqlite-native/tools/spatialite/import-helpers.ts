@@ -207,7 +207,7 @@ export function parseGeoJsonFeatures(
  * to PostGIS EWKT syntax expected by SpatiaLite's `GeomFromEWKT`.
  */
 function normalizeEwktDimensions(wktBody: string): string {
-  return wktBody
+  let normalized = wktBody
     .replace(
       /\b(POINT|LINESTRING|POLYGON|MULTIPOINT|MULTILINESTRING|MULTIPOLYGON|GEOMETRYCOLLECTION)(?:\s+ZM|ZM|\s+Z|Z)\s*\(/gi,
       "$1(",
@@ -216,6 +216,15 @@ function normalizeEwktDimensions(wktBody: string): string {
       /\b(POINT|LINESTRING|POLYGON|MULTIPOINT|MULTILINESTRING|MULTIPOLYGON|GEOMETRYCOLLECTION)\s+M\s*\(/gi,
       "$1M(",
     );
+  if (
+    /\bGEOMETRYCOLLECTION\s*\(/i.test(normalized) &&
+    /\b(?:POINT|LINESTRING|POLYGON|MULTIPOINT|MULTILINESTRING|MULTIPOLYGON)M\s*\(/i.test(
+      normalized,
+    )
+  ) {
+    normalized = normalized.replace(/\b(GEOMETRYCOLLECTION)\s*\(/gi, "$1M(");
+  }
+  return normalized;
 }
 
 /**
@@ -224,7 +233,7 @@ function normalizeEwktDimensions(wktBody: string): string {
  */
 export function normalizeWktImplicit3d(rawWkt: string): string {
   const numRe = "[-+]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?";
-  return rawWkt.replace(
+  let normalized = rawWkt.replace(
     new RegExp(
       `\\b(POINT|LINESTRING|POLYGON|MULTIPOINT|MULTILINESTRING|MULTIPOLYGON)\\s*(\\(+\\s*${numRe}\\s+${numRe}\\s+${numRe}(?:\\s+(${numRe}))?\\s*[,)])`,
       "gi",
@@ -239,6 +248,37 @@ export function normalizeWktImplicit3d(rawWkt: string): string {
       return `${geomType}${dimMod}${coordPart}`;
     },
   );
+  if (/\bGEOMETRYCOLLECTION\s*\(/i.test(normalized)) {
+    if (
+      /\b(?:POINT|LINESTRING|POLYGON|MULTIPOINT|MULTILINESTRING|MULTIPOLYGON)\s*ZM\s*\(/i.test(
+        normalized,
+      )
+    ) {
+      normalized = normalized.replace(
+        /\b(GEOMETRYCOLLECTION)\s*\(/gi,
+        "$1 ZM(",
+      );
+    } else if (
+      /\b(?:POINT|LINESTRING|POLYGON|MULTIPOINT|MULTILINESTRING|MULTIPOLYGON)\s*Z\s*\(/i.test(
+        normalized,
+      )
+    ) {
+      normalized = normalized.replace(
+        /\b(GEOMETRYCOLLECTION)\s*\(/gi,
+        "$1 Z(",
+      );
+    } else if (
+      /\b(?:POINT|LINESTRING|POLYGON|MULTIPOINT|MULTILINESTRING|MULTIPOLYGON)\s*M\s*\(/i.test(
+        normalized,
+      )
+    ) {
+      normalized = normalized.replace(
+        /\b(GEOMETRYCOLLECTION)\s*\(/gi,
+        "$1 M(",
+      );
+    }
+  }
+  return normalized;
 }
 
 /**

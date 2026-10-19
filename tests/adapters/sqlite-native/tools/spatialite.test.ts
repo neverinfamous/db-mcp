@@ -508,5 +508,46 @@ describe("SpatiaLite Tools", () => {
       expect(result.success).toBe(false);
       expect(result.error).toBeDefined();
     });
+
+    it("should return TABLE_NOT_FOUND for empty FeatureCollection on nonexistent dotted table and support 3D/M GeometryCollection WKT/EWKT", async () => {
+      const loadRes = (await tools.get("sqlite_spatialite_load")?.({})) as {
+        success: boolean;
+      };
+      if (!loadRes.success) return;
+
+      const emptyFcMissing = (await tools.get("sqlite_spatialite_import")?.({
+        tableName: "dot.no_such_tbl",
+        format: "geojson",
+        data: { type: "FeatureCollection", features: [] },
+      })) as { success: boolean; code?: string; error?: string };
+      expect(emptyFcMissing.success).toBe(false);
+      expect(emptyFcMissing.code).toBe("TABLE_NOT_FOUND");
+      expect(emptyFcMissing.error).toContain("dot.no_such_tbl");
+
+      await tools.get("sqlite_spatialite_create_table")?.({
+        tableName: "imp_gc_3d",
+        geometryColumn: "geom",
+        geometryType: "GEOMETRY",
+        srid: 4326,
+        dimension: "XYZM",
+      });
+
+      const gc3d = (await tools.get("sqlite_spatialite_import")?.({
+        tableName: "imp_gc_3d",
+        format: "wkt",
+        data: "GEOMETRYCOLLECTION(POINT(1 2 3), LINESTRING(0 0 1, 1 1 2))",
+      })) as { success: boolean; rowsAffected?: number };
+      expect(gc3d.success).toBe(true);
+      expect(gc3d.rowsAffected).toBe(1);
+
+      const gcM = (await tools.get("sqlite_spatialite_import")?.({
+        tableName: "imp_gc_3d",
+        format: "wkt",
+        data: "SRID=4326;GEOMETRYCOLLECTION(POINT M(1 2 5))",
+      })) as { success: boolean; rowsAffected?: number };
+      expect(gcM.success).toBe(true);
+      expect(gcM.rowsAffected).toBe(1);
+    });
   });
 });
+
