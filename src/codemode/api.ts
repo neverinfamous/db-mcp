@@ -8172,7 +8172,7 @@ function normalizeParams(
     args.length >= 3 &&
     typeof args[0] === "string" &&
     typeof args[1] === "string" &&
-    typeof args[2] === "string"
+    (typeof args[2] === "string" || isRecord(args[2]))
   ) {
     args = [`${args[0].trim()}.${args[1].trim()}`, ...args.slice(2)];
   }

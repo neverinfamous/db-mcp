@@ -142,7 +142,7 @@ const coerceNumberArray = (val: unknown): unknown => {
           }
         }
         // If JSON parsing fails, check if it's clearly a text string before falling back to binary.
-        const isPrintableAscii = /^[\x20-\x7E]*$/.test(str);
+        const isPrintableAscii = /^[\t\n\r\x20-\x7E]*$/.test(str);
         if (
           isPrintableAscii &&
           !str.includes("\uFFFD") &&
@@ -162,7 +162,7 @@ const coerceNumberArray = (val: unknown): unknown => {
         const floatArray = new Float32Array(buffer);
         if (floatArray.length > 0) {
           if (
-            /^[\x20-\x7E]*$/.test(str) &&
+            /^[\t\n\r\x20-\x7E]*$/.test(str) &&
             !str.includes("\uFFFD") &&
             !floatArray.every(
               (n) =>

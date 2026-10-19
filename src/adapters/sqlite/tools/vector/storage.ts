@@ -119,12 +119,37 @@ export async function resolveVectorColumn(
   resolvedTable: { safeTable: string; schema?: string; table: string },
   colRef: string,
 ): Promise<string> {
-  const defaultQuoted = quoteTableColumn(colRef, resolvedTable.table);
+  const defaultQuoted = quoteTableColumn(
+    colRef,
+    resolvedTable.table,
+    resolvedTable.schema,
+  );
   const trimmedCol = colRef.trim();
   const rawFull = unquoteIdentifier(trimmedCol);
   const rawStripped = unquoteIdentifier(defaultQuoted);
   if (rawStripped.toLowerCase() === rawFull.toLowerCase()) {
     return defaultQuoted;
+  }
+  const colParsed = parseTableReference(trimmedCol);
+  if (
+    resolvedTable.schema === undefined &&
+    colParsed.schema !== undefined &&
+    colParsed.schema !== "" &&
+    colParsed.schema.toLowerCase() !== resolvedTable.table.toLowerCase() &&
+    !rawFull
+      .toLowerCase()
+      .startsWith(`${resolvedTable.table.toLowerCase()}.`)
+  ) {
+    try {
+      const schemaCheck = await adapter.executeReadQuery(
+        `PRAGMA ${quoteSingleIdentifier(colParsed.schema)}.table_xinfo(${quoteSingleIdentifier(resolvedTable.table)})`,
+      );
+      if (!schemaCheck.rows || schemaCheck.rows.length === 0) {
+        return quoteSingleIdentifier(rawFull);
+      }
+    } catch {
+      return quoteSingleIdentifier(rawFull);
+    }
   }
   const schemaPrefix = resolvedTable.schema
     ? `${quoteSingleIdentifier(resolvedTable.schema)}.`
@@ -147,7 +172,7 @@ export async function resolveVectorColumn(
       );
       const isSingleOuterQuoted =
         rawFull !== trimmedCol &&
-        parseTableReference(trimmedCol).schema === undefined;
+        colParsed.schema === undefined;
       if (
         exactFull !== undefined &&
         (isSingleOuterQuoted ||

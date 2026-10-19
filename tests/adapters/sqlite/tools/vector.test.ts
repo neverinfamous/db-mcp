@@ -12,6 +12,7 @@ import {
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
 import { createSqliteApi } from "../../../../src/codemode/api.js";
+import { parseVector } from "../../../../src/adapters/sqlite/tools/vector/helpers.js";
 
 describe("Vector Tools", () => {
   let adapter: TestAdapter;
@@ -1790,5 +1791,84 @@ describe("Vector Tools", () => {
       expect(posSchemaStats.success).toBe(true);
       expect(posSchemaStats.sampleSize).toBe(1);
     });
+
+    it("handles dimensions 2-arg/3-arg schema resolution, 3-part wrong-schema column rejection, and multi-line ASCII buffer rejection in normalize", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE vec_adv_p5 (id INTEGER PRIMARY KEY, vector TEXT, emb TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO vec_adv_p5 (id, vector, emb) VALUES (1, '[1, 2, 3]', '[4, 5, 6, 7]')",
+      );
+
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      } as never);
+
+      // 1. 2-arg ("main", "vec_adv_p5") and ("vec_adv_p5", "main") positional schema resolution
+      const dimSchemaFirst = (await api.vector["dimensions"]?.(
+        "main",
+        "vec_adv_p5",
+      )) as { success: boolean; dimensions: number | null };
+      expect(dimSchemaFirst.success).toBe(true);
+      expect(dimSchemaFirst.dimensions).toBe(3);
+
+      const dimSchemaSecond = (await api.vector["dimensions"]?.(
+        "vec_adv_p5",
+        "main",
+      )) as { success: boolean; dimensions: number | null };
+      expect(dimSchemaSecond.success).toBe(true);
+      expect(dimSchemaSecond.dimensions).toBe(3);
+
+      // 2. 3-arg ("main", "vec_adv_p5", { vectorColumn: "emb" }) resolution
+      const dim3ArgOpts = (await api.vector["dimensions"]?.(
+        "main",
+        "vec_adv_p5",
+        { vectorColumn: "emb" },
+      )) as { success: boolean; dimensions: number | null };
+      expect(dim3ArgOpts.success).toBe(true);
+      expect(dim3ArgOpts.dimensions).toBe(4);
+
+      // 3. 3-part schema.table.column with wrong schema is rejected even when table is unprefixed
+      const wrongSchemaCol = (await api.vector["dimensions"]?.({
+        table: "vec_adv_p5",
+        vectorColumn: "wrong_schema.vec_adv_p5.vector",
+      })) as { success: boolean; code?: string };
+      expect(wrongSchemaCol.success).toBe(false);
+      expect(wrongSchemaCol.code).toBe("COLUMN_NOT_FOUND");
+
+      // Valid 3-part main.vec_adv_p5.emb succeeds
+      const validSchemaCol = (await api.vector["dimensions"]?.({
+        table: "vec_adv_p5",
+        vectorColumn: "main.vec_adv_p5.emb",
+      })) as { success: boolean; dimensions: number | null };
+      expect(validSchemaCol.success).toBe(true);
+      expect(validSchemaCol.dimensions).toBe(4);
+
+      // 4. Multi-line ASCII malformed JSON / text in 8-byte or 12-byte Uint8Array is rejected (not decoded as Float32Array)
+      const multilineInvalidBuf = new TextEncoder().encode("[\n  1, 2"); // 8 bytes (multiple of 4)
+      const normInvalidBuf = (await api.vector["normalize"]?.(
+        multilineInvalidBuf,
+      )) as { success: boolean; error?: string };
+      expect(normInvalidBuf.success).toBe(false);
+
+      expect(() => parseVector(multilineInvalidBuf)).toThrow(
+        /Invalid vector format/,
+      );
+
+      // Valid multi-line JSON in 8-byte Uint8Array still parses as JSON
+      const multilineValidBuf = new TextEncoder().encode("[\n 3, 4]"); // 8 bytes
+      const normValidBuf = (await api.vector["normalize"]?.(
+        multilineValidBuf,
+      )) as {
+        success: boolean;
+        normalized: number[];
+        originalMagnitude: number;
+      };
+      expect(normValidBuf.success).toBe(true);
+      expect(normValidBuf.originalMagnitude).toBeCloseTo(5);
+      expect(normValidBuf.normalized[0]).toBeCloseTo(0.6);
+      expect(normValidBuf.normalized[1]).toBeCloseTo(0.8);
+    });
   });
 });
+

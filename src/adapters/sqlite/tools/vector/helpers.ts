@@ -257,7 +257,7 @@ export function parseVector(value: unknown): number[] {
         }
       }
       if (result === undefined && str) {
-        const isPrintableAscii = /^[\x20-\x7E]*$/.test(str);
+        const isPrintableAscii = /^[\t\n\r\x20-\x7E]*$/.test(str);
         if (
           isPrintableAscii &&
           !str.includes("\uFFFD") &&
@@ -281,7 +281,7 @@ export function parseVector(value: unknown): number[] {
         if (floatArray.length > 0) {
           if (
             str &&
-            /^[\x20-\x7E]*$/.test(str) &&
+            /^[\t\n\r\x20-\x7E]*$/.test(str) &&
             !str.includes("\uFFFD") &&
             !floatArray.every(
               (n) =>
