@@ -1129,14 +1129,17 @@ function normalizeParams(
     }
   }
   if (isCreateIndex) {
+    const isColumnListOrExpr = (s: string): boolean =>
+      /[(),]|\s+(?:ASC|DESC|COLLATE)\b|^\[.*\]$/i.test(s.trim());
     const isIndexFirst =
       args.length >= 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
       (Array.isArray(args[2]) ||
         (typeof args[2] === "string" &&
-          /^idx[_-]|[_-]idx$/i.test(args[0].trim()) &&
-          !/^idx[_-]|[_-]idx$/i.test(args[2].trim())));
+          ((/^idx[_-]|[_-]idx$/i.test(args[0].trim()) &&
+            !/^idx[_-]|[_-]idx$/i.test(args[2].trim())) ||
+            (isColumnListOrExpr(args[2]) && !isColumnListOrExpr(args[0])))));
     const baseMapping = isIndexFirst
       ? ["indexName", "table", "columns"]
       : ["table", "columns", "indexName"];

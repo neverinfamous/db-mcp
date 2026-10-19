@@ -611,6 +611,71 @@ describe("Core Tools - Introspection", () => {
       expect(sysSpatiaRes.success).toBe(false);
       expect(sysSpatiaRes.code).toBe("SYSTEM_TABLE_PROTECTED");
     });
+
+    it("should support attached-DB single-target and swapped (schema, table) in get_indexes, positional swap recovery in create_index, and existing-index non-deterministic/collation/parameter validation", async () => {
+      await adapter.rawQuery("ATTACH DATABASE ':memory:' AS aux_idx_db");
+      await adapter.executeWriteQuery(
+        "CREATE TABLE aux_idx_db.aux_tbl (id INTEGER PRIMARY KEY, col_a TEXT, col_b INTEGER)",
+      );
+
+      // 1. Swapped positional (indexName, table, column) mapped as { table: indexName, columns: [table], indexName: column }
+      const swappedCreate = (await tools.get("sqlite_create_index")?.({
+        table: "custom_index_one",
+        columns: ["aux_idx_db.aux_tbl"],
+        indexName: "col_a",
+      })) as { success: boolean; message?: string; sql?: string };
+      expect(swappedCreate.success).toBe(true);
+      expect(swappedCreate.message).toContain("custom_index_one");
+      expect(swappedCreate.sql).toContain('"aux_idx_db"."custom_index_one" ON "aux_tbl" ("col_a")');
+
+      // 2. Existing index (ifNotExists: true) rejects non-deterministic functions, unknown collations, and bind parameters
+      const nonDetExisting = (await tools.get("sqlite_create_index")?.({
+        indexName: "custom_index_one",
+        table: "aux_tbl",
+        schema: "aux_idx_db",
+        columns: ["random()"],
+        ifNotExists: true,
+      })) as { success: boolean; code?: string };
+      expect(nonDetExisting.success).toBe(false);
+      expect(nonDetExisting.code).toBe("NON_DETERMINISTIC_FUNCTION");
+
+      const badCollateExisting = (await tools.get("sqlite_create_index")?.({
+        indexName: "custom_index_one",
+        table: "aux_tbl",
+        schema: "aux_idx_db",
+        columns: ["col_a COLLATE NO_SUCH_COLLATION"],
+        ifNotExists: true,
+      })) as { success: boolean; code?: string };
+      expect(badCollateExisting.success).toBe(false);
+      expect(badCollateExisting.code).toBe("VALIDATION_ERROR");
+
+      const badParamExisting = (await tools.get("sqlite_create_index")?.({
+        indexName: "custom_index_one",
+        table: "aux_tbl",
+        schema: "aux_idx_db",
+        columns: ["col_a"],
+        condition: "col_b > ?1",
+        ifNotExists: true,
+      })) as { success: boolean; code?: string };
+      expect(badParamExisting.success).toBe(false);
+      expect(badParamExisting.code).toBe("VALIDATION_ERROR");
+
+      // 3. get_indexes single-target attached DB fallback ({ table: "aux_idx_db" }) and swapped ({ table: "aux_idx_db", schema: "aux_tbl" })
+      const singleTargetAux = (await tools.get("sqlite_get_indexes")?.({
+        table: "aux_idx_db",
+      })) as { success: boolean; count?: number; indexes?: { name: string }[] };
+      expect(singleTargetAux.success).toBe(true);
+      expect(singleTargetAux.count).toBe(1);
+      expect(singleTargetAux.indexes?.[0]?.name).toBe("custom_index_one");
+
+      const swappedAux = (await tools.get("sqlite_get_indexes")?.({
+        table: "aux_idx_db",
+        schema: "aux_tbl",
+      })) as { success: boolean; count?: number; indexes?: { name: string }[] };
+      expect(swappedAux.success).toBe(true);
+      expect(swappedAux.count).toBe(1);
+      expect(swappedAux.indexes?.[0]?.name).toBe("custom_index_one");
+    });
   });
 });
 

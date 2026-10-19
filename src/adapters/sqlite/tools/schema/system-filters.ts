@@ -517,10 +517,12 @@ export async function validateExistingIndexTarget(
   }
   if (
     condition !== "" ||
-    formattedColumns.some((c) => c.columnName === undefined)
+    formattedColumns.some(
+      (c) => c.columnName === undefined || /\bCOLLATE\b/i.test(c.sql),
+    )
   ) {
-    const exprList = formattedColumns.map((c) => c.exprSql).join(", ");
-    const probeSql = `EXPLAIN QUERY PLAN SELECT ${exprList} FROM ${quoteSingleIdentifier(targetSchema)}.${quoteSingleIdentifier(actualTableName)}${condition}`;
+    const colSqlList = formattedColumns.map((c) => c.sql).join(", ");
+    const probeSql = `EXPLAIN CREATE INDEX ${quoteSingleIdentifier(targetSchema)}."__mcp_idx_probe__" ON ${quoteSingleIdentifier(actualTableName)} (${colSqlList})${condition}`;
     await adapter.executeReadQuery(probeSql);
   }
 }

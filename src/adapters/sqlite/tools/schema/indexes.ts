@@ -55,7 +55,27 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
         try {
           schemaPrefix = await resolveExplicitSchema(adapter, input.schema);
         } catch (error: unknown) {
-          return formatHandlerError(error);
+          if (
+            error instanceof ResourceNotFoundError &&
+            input.table !== undefined
+          ) {
+            try {
+              const swappedSchema = await resolveExplicitSchema(
+                adapter,
+                input.table,
+              );
+              schemaPrefix = swappedSchema;
+              input = {
+                ...input,
+                table: input.schema,
+                schema: swappedSchema,
+              };
+            } catch {
+              return formatHandlerError(error);
+            }
+          } else {
+            return formatHandlerError(error);
+          }
         }
       }
 
@@ -75,7 +95,29 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
           schemaPrefix = resolved.schema;
           actualTableName = resolved.table;
         } catch (error: unknown) {
-          return formatHandlerError(error);
+          if (
+            error instanceof ResourceNotFoundError &&
+            schemaPrefix === null
+          ) {
+            const parsedTbl = parseTableReference(input.table);
+            if (parsedTbl.schema === undefined) {
+              const cleanTarget = unquoteIdentifier(input.table.trim()).trim();
+              const schemas = await getDatabaseSchemas(adapter);
+              const matchedDb = schemas.find(
+                (s) => s.toLowerCase() === cleanTarget.toLowerCase(),
+              );
+              if (matchedDb !== undefined) {
+                schemaPrefix = matchedDb;
+                actualTableName = undefined;
+              } else {
+                return formatHandlerError(error);
+              }
+            } else {
+              return formatHandlerError(error);
+            }
+          } else {
+            return formatHandlerError(error);
+          }
         }
       }
 
@@ -135,7 +177,7 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
           (idx) =>
             !isSpatialiteSystemIndex(idx.name) &&
             !isSpatialiteSystemTable(idx.table) &&
-            (input.table !== undefined || !idx.table.toLowerCase().startsWith("_mcp_")),
+            (actualTableName !== undefined || !idx.table.toLowerCase().startsWith("_mcp_")),
         );
       }
 
@@ -187,38 +229,85 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
         }
       }
 
-      const rawUnquotedIndex = unquoteIdentifier(input.indexName);
-      const parsedIndex = parseTableReference(input.indexName);
-      let actualIndexName = rawUnquotedIndex;
-      let indexSchema = explicitSchema;
-
-      let targetSchema: string;
-      let actualTableName: string;
-      let tableRefToValidate: string;
-      try {
+      const resolveIndexNameAndSchema = async (
+        idxInput: string,
+      ): Promise<{ actualIndexName: string; indexSchema: string | undefined }> => {
+        const rawUnquoted = unquoteIdentifier(idxInput);
+        const parsedIdx = parseTableReference(idxInput);
+        let resolvedName = rawUnquoted;
+        let resolvedSchema = explicitSchema;
         if (
-          !isEntirelyQuotedIdentifier(input.indexName.trim()) &&
-          parsedIndex.schema !== undefined &&
-          parsedIndex.schema !== ""
+          !isEntirelyQuotedIdentifier(idxInput.trim()) &&
+          parsedIdx.schema !== undefined &&
+          parsedIdx.schema !== ""
         ) {
           const schemas = await getDatabaseSchemas(adapter);
           const knownSchemas = new Set(schemas.map((s) => s.toLowerCase()));
           knownSchemas.add("main");
-          if (knownSchemas.has(parsedIndex.schema.toLowerCase())) {
-            actualIndexName = parsedIndex.table;
-            indexSchema = parsedIndex.schema;
+          if (knownSchemas.has(parsedIdx.schema.toLowerCase())) {
+            resolvedName = parsedIdx.table;
+            resolvedSchema = parsedIdx.schema;
             if (
               explicitSchema !== undefined &&
-              parsedIndex.schema.toLowerCase() !== explicitSchema.toLowerCase()
+              parsedIdx.schema.toLowerCase() !== explicitSchema.toLowerCase()
             ) {
-              return formatHandlerError(
-                new ValidationError(`Schema mismatch: index schema '${parsedIndex.schema}' does not match schema '${explicitSchema}'`),
+              throw new ValidationError(
+                `Schema mismatch: index schema '${parsedIdx.schema}' does not match schema '${explicitSchema}'`,
               );
             }
           }
         }
+        return { actualIndexName: resolvedName, indexSchema: resolvedSchema };
+      };
 
-        const resolved = await resolveScopedTableRef(adapter, input.table, explicitSchema);
+      let actualIndexName: string;
+      let indexSchema: string | undefined;
+      let targetSchema: string;
+      let actualTableName: string;
+      let tableRefToValidate: string;
+      try {
+        const idxResolved = await resolveIndexNameAndSchema(input.indexName);
+        actualIndexName = idxResolved.actualIndexName;
+        indexSchema = idxResolved.indexSchema;
+
+        let resolved: { schema: string; table: string; tableRefToValidate: string };
+        try {
+          resolved = await resolveScopedTableRef(adapter, input.table, explicitSchema);
+        } catch (tblErr: unknown) {
+          const firstCol = input.columns[0];
+          if (
+            tblErr instanceof ResourceNotFoundError &&
+            input.columns.length === 1 &&
+            firstCol !== undefined
+          ) {
+            try {
+              validateTargetIdentifier(firstCol, "Table");
+              const swappedResolved = await resolveScopedTableRef(
+                adapter,
+                firstCol,
+                explicitSchema,
+              );
+              const swappedIndexName = input.table;
+              const swappedCol = input.indexName;
+              const swappedIdxResolved = await resolveIndexNameAndSchema(
+                swappedIndexName,
+              );
+              actualIndexName = swappedIdxResolved.actualIndexName;
+              indexSchema = swappedIdxResolved.indexSchema;
+              input = {
+                ...input,
+                indexName: swappedIndexName,
+                table: firstCol,
+                columns: [swappedCol],
+              };
+              resolved = swappedResolved;
+            } catch {
+              throw tblErr;
+            }
+          } else {
+            throw tblErr;
+          }
+        }
         targetSchema = resolved.schema;
         actualTableName = resolved.table;
         tableRefToValidate = resolved.tableRefToValidate;
