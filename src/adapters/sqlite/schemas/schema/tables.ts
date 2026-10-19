@@ -85,80 +85,246 @@ const coerceBoolean = (val: unknown): unknown => {
   return val;
 };
 
+const preprocessCreateColumn = (val: unknown): unknown => {
+  const resolved = resolveAliases(val, {
+    col: "name",
+    column: "name",
+    columnName: "name",
+    column_name: "name",
+    dataType: "type",
+    columnType: "type",
+    data_type: "type",
+    column_type: "type",
+    pk: "primaryKey",
+    primary_key: "primaryKey",
+    autoincrement: "autoIncrement",
+    auto_increment: "autoIncrement",
+    default: "defaultValue",
+    default_value: "defaultValue",
+    as: "generatedAs",
+    generated_as: "generatedAs",
+    expression: "generatedAs",
+    generated_type: "generatedType",
+  });
+  if (
+    typeof resolved === "object" &&
+    resolved !== null &&
+    !Array.isArray(resolved)
+  ) {
+    const rec: Record<string, unknown> = { ...resolved };
+    if (rec["nullable"] === undefined) {
+      const notNullVal = rec["notNull"] ?? rec["not_null"];
+      const coerced = coerceBoolean(notNullVal);
+      if (typeof coerced === "boolean") {
+        rec["nullable"] = !coerced;
+      }
+    }
+    if (typeof rec["generatedType"] === "string") {
+      rec["generatedType"] = rec["generatedType"].trim().toUpperCase();
+    }
+    return rec;
+  }
+  return resolved;
+};
+
+const normalizeFkAction = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    return val.trim().toUpperCase().replace(/[\s_-]+/g, " ");
+  }
+  return val;
+};
+
 export const CreateTableSchema = z.preprocess(
-  (val) => resolveAliases(val, { tableName: "table", name: "table" }),
-  z.object({
-    table: z.string().min(1, "Table name cannot be empty").describe("Name of the table to create"),
-    tableName: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
-  columns: z
-    .array(
-      z.object({
-        name: z.string().min(1, "Column name cannot be empty"),
-        type: z.string().regex(/^[a-zA-Z0-9_]+(?:[ \t]+[a-zA-Z0-9_]+)*(?:\s*(?:\(|\[)\s*[0-9]+(?:\s*,\s*[0-9]+)?\s*(?:\)|\]))?$/, "Invalid data type format"),
-        nullable: z.preprocess(coerceBoolean, z.boolean().optional().default(true)),
-        primaryKey: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
-        autoIncrement: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
-        unique: z.preprocess(coerceBoolean, z.boolean().optional().default(false)),
-        defaultValue: z.unknown().optional(),
-        check: z.string().min(1, "Check constraint cannot be empty").optional().describe("Column-level CHECK constraint (e.g., 'length(name) > 0')"),
-        generatedAs: z.string().min(1, "Generated expression cannot be empty").optional().describe("Expression for generated column (e.g. 'price * quantity')"),
-        generatedType: z.enum(["VIRTUAL", "STORED"]).optional().describe("Type of generated column (defaults to VIRTUAL)"),
-      }),
-    )
-    .min(1, "At least one column definition is required")
-    .max(2000)
-    .describe("Column definitions"),
-  foreignKeys: z
-    .array(
-      z.preprocess(
-        (val) =>
-          resolveAliases(val, {
-            referencesTable: "targetTable",
-            table: "targetTable",
-            referencesColumn: "targetColumn",
-            references: "targetColumn",
-          }),
-        z.object({
-          column: z.string().min(1).describe("Local column name"),
-          targetTable: z.string().min(1).describe("Target table name"),
-          targetColumn: z
-            .string()
-            .min(1)
+  (val) =>
+    resolveAliases(val, {
+      tableName: "table",
+      name: "table",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
+      temp: "temporary",
+      if_not_exists: "ifNotExists",
+      without_rowid: "withoutRowid",
+      primary_key: "primaryKey",
+      foreign_keys: "foreignKeys",
+      check_constraints: "checkConstraints",
+      checks: "checkConstraints",
+    }),
+  z
+    .object({
+      table: z
+        .string()
+        .min(1, "Table name cannot be empty")
+        .describe("Name of the table to create"),
+      tableName: z
+        .string()
+        .min(1, "Table name cannot be empty")
+        .optional()
+        .describe("Alias for table"),
+      schema: z
+        .string()
+        .optional()
+        .describe(
+          "Database schema name (default: main, or temp/attached alias)",
+        ),
+      temporary: z
+        .preprocess(
+          coerceBoolean,
+          z
+            .boolean()
             .optional()
-            .describe("Target column name (defaults to primary key)"),
-          onDelete: z
-            .enum(["NO ACTION", "RESTRICT", "SET NULL", "SET DEFAULT", "CASCADE"])
-            .optional(),
-          onUpdate: z
-            .enum(["NO ACTION", "RESTRICT", "SET NULL", "SET DEFAULT", "CASCADE"])
-            .optional(),
-        }),
+            .default(false)
+            .describe("Create a temporary table in the temp schema"),
+        ),
+      columns: z
+        .array(
+          z.preprocess(
+            preprocessCreateColumn,
+            z.object({
+              name: z.string().min(1, "Column name cannot be empty"),
+              type: z
+                .string()
+                .regex(
+                  /^[a-zA-Z0-9_]+(?:[ \t]+[a-zA-Z0-9_]+)*(?:\s*(?:\(|\[)\s*[0-9]+(?:\s*,\s*[0-9]+)?\s*(?:\)|\]))?$/,
+                  "Invalid data type format",
+                ),
+              nullable: z.preprocess(
+                coerceBoolean,
+                z.boolean().optional().default(true),
+              ),
+              primaryKey: z.preprocess(
+                coerceBoolean,
+                z.boolean().optional().default(false),
+              ),
+              autoIncrement: z.preprocess(
+                coerceBoolean,
+                z.boolean().optional().default(false),
+              ),
+              unique: z.preprocess(
+                coerceBoolean,
+                z.boolean().optional().default(false),
+              ),
+              defaultValue: z.unknown().optional(),
+              check: z
+                .string()
+                .min(1, "Check constraint cannot be empty")
+                .optional()
+                .describe(
+                  "Column-level CHECK constraint (e.g., 'length(name) > 0')",
+                ),
+              generatedAs: z
+                .string()
+                .min(1, "Generated expression cannot be empty")
+                .optional()
+                .describe(
+                  "Expression for generated column (e.g. 'price * quantity')",
+                ),
+              generatedType: z
+                .enum(["VIRTUAL", "STORED"])
+                .optional()
+                .describe("Type of generated column (defaults to VIRTUAL)"),
+            }),
+          ),
+        )
+        .min(1, "At least one column definition is required")
+        .max(2000)
+        .describe("Column definitions"),
+      foreignKeys: z
+        .array(
+          z.preprocess(
+            (val) =>
+              resolveAliases(val, {
+                referencesTable: "targetTable",
+                table: "targetTable",
+                referencesColumn: "targetColumn",
+                references: "targetColumn",
+                on_delete: "onDelete",
+                on_update: "onUpdate",
+              }),
+            z.object({
+              column: z.string().min(1).describe("Local column name"),
+              targetTable: z.string().min(1).describe("Target table name"),
+              targetColumn: z
+                .string()
+                .min(1)
+                .optional()
+                .describe("Target column name (defaults to primary key)"),
+              onDelete: z
+                .preprocess(
+                  normalizeFkAction,
+                  z.enum([
+                    "NO ACTION",
+                    "RESTRICT",
+                    "SET NULL",
+                    "SET DEFAULT",
+                    "CASCADE",
+                  ]),
+                )
+                .optional(),
+              onUpdate: z
+                .preprocess(
+                  normalizeFkAction,
+                  z.enum([
+                    "NO ACTION",
+                    "RESTRICT",
+                    "SET NULL",
+                    "SET DEFAULT",
+                    "CASCADE",
+                  ]),
+                )
+                .optional(),
+            }),
+          ),
+        )
+        .optional()
+        .describe("Foreign key constraints"),
+      checkConstraints: z
+        .array(z.string().min(1, "Check constraint cannot be empty"))
+        .optional()
+        .describe("CHECK constraints (e.g., 'price > 0')"),
+      primaryKey: z
+        .array(z.string().min(1, "Primary key column name cannot be empty"))
+        .optional()
+        .describe("Table-level composite primary key (array of column names)"),
+      ifNotExists: z.preprocess(
+        coerceBoolean,
+        z.boolean().optional().default(true).describe("Add IF NOT EXISTS clause"),
       ),
-    )
-    .optional()
-    .describe("Foreign key constraints"),
-  checkConstraints: z
-    .array(z.string().min(1, "Check constraint cannot be empty"))
-    .optional()
-    .describe("CHECK constraints (e.g., 'price > 0')"),
-  primaryKey: z
-    .array(z.string().min(1, "Primary key column name cannot be empty"))
-    .optional()
-    .describe("Table-level composite primary key (array of column names)"),
-  ifNotExists: z.preprocess(coerceBoolean, z.boolean().optional().default(true).describe("Add IF NOT EXISTS clause")),
-  strict: z.preprocess(coerceBoolean, z.boolean().optional().default(false).describe("Create a STRICT table (SQLite 3.37+). Enforces column type checking instead of dynamic typing.")),
-  withoutRowid: z.preprocess(coerceBoolean, z.boolean().optional().default(false).describe("Create a WITHOUT ROWID table")),
-}).refine(data => {
-  const pkColumns = data.columns.filter(
-    (c) => c.primaryKey || /\bPRIMARY\s+KEY\b/i.test(c.type),
-  );
-  const hasTablePk = data.primaryKey && data.primaryKey.length > 0;
-  if (hasTablePk && pkColumns.length > 0) return false;
-  return pkColumns.length <= 1;
-}, {
-  message: "Multiple primary keys cannot be defined at the column level, and column-level primary keys cannot be mixed with table-level primary keys. Use table-level constraints for composite primary keys.",
-  path: ["columns"]
-}));
+      strict: z.preprocess(
+        coerceBoolean,
+        z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe(
+            "Create a STRICT table (SQLite 3.37+). Enforces column type checking instead of dynamic typing.",
+          ),
+      ),
+      withoutRowid: z.preprocess(
+        coerceBoolean,
+        z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe("Create a WITHOUT ROWID table"),
+      ),
+    })
+    .refine(
+      (data) => {
+        const pkColumns = data.columns.filter(
+          (c) => c.primaryKey || /\bPRIMARY\s+KEY\b/i.test(c.type),
+        );
+        const hasTablePk = data.primaryKey && data.primaryKey.length > 0;
+        if (hasTablePk && pkColumns.length > 0) return false;
+        return pkColumns.length <= 1;
+      },
+      {
+        message:
+          "Multiple primary keys cannot be defined at the column level, and column-level primary keys cannot be mixed with table-level primary keys. Use table-level constraints for composite primary keys.",
+        path: ["columns"],
+      },
+    ),
+);
 
 
 export const DescribeTableSchema = z.preprocess(
@@ -210,8 +376,8 @@ const coerceDecimalNumber = (val: unknown): unknown => {
 };
 
 export const ListTablesSchema = z.preprocess(
-  (val) =>
-    resolveAliases(val, {
+  (val) => {
+    const resolved = resolveAliases(val, {
       pattern: "search",
       filter: "search",
       like: "search",
@@ -220,18 +386,69 @@ export const ListTablesSchema = z.preprocess(
       table: "search",
       tableName: "search",
       excludeSystem: "excludeSystemTables",
-    }),
+      database: "schema",
+      db: "schema",
+      alias: "schema",
+    });
+    if (
+      typeof resolved === "object" &&
+      resolved !== null &&
+      !Array.isArray(resolved)
+    ) {
+      const rec: Record<string, unknown> = { ...resolved };
+      if (rec["excludeSystemTables"] === undefined) {
+        const inc = rec["includeSystemTables"] ?? rec["includeSystem"];
+        const coerced = coerceBoolean(inc);
+        if (typeof coerced === "boolean") {
+          rec["excludeSystemTables"] = !coerced;
+        }
+      }
+      return rec;
+    }
+    return resolved;
+  },
   z.object({
-    excludeSystemTables: z.preprocess(coerceBoolean, z.boolean().optional().default(true).describe("Exclude SpatiaLite system tables (geometry_columns, spatial_ref_sys, etc.)")),
+    excludeSystemTables: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .default(true)
+        .describe(
+          "Exclude SpatiaLite system tables (geometry_columns, spatial_ref_sys, etc.)",
+        ),
+    ),
     limit: z.preprocess(
       coerceDecimalNumber,
-      z.number().int().min(1).max(1000).optional().default(100).describe("Maximum number of tables to return")
+      z
+        .number()
+        .int()
+        .min(1)
+        .max(1000)
+        .optional()
+        .default(100)
+        .describe("Maximum number of tables to return"),
     ),
     offset: z.preprocess(
       coerceDecimalNumber,
-      z.number().int().min(0).optional().default(0).describe("Offset for pagination")
+      z
+        .number()
+        .int()
+        .min(0)
+        .optional()
+        .default(0)
+        .describe("Offset for pagination"),
     ),
-    search: z.string().optional().describe("Optional search term to filter table names"),
+    search: z
+      .string()
+      .optional()
+      .describe("Optional search term to filter table names"),
+    schema: z
+      .string()
+      .optional()
+      .describe(
+        "Optional database schema name to filter tables (e.g., 'main', 'temp', or attached database alias)",
+      ),
   }),
 );
 

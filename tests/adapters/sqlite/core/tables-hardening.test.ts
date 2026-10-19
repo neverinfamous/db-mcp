@@ -154,6 +154,76 @@ describe("Schema Tables Hardening", () => {
       expect(res.success).toBe(false);
       expect(res.code).toBe("SYSTEM_TABLE_PROTECTED");
     });
+
+    it("should support 64-bit signed BigInt defaultValue and reject out-of-range BigInt", async () => {
+      const validBigInt = (await tools.get("sqlite_create_table")?.({
+        table: "bigint_def_tbl",
+        columns: [
+          { name: "id", type: "INTEGER", primaryKey: true },
+          { name: "big_val", type: "INTEGER", defaultValue: 9007199254740993n },
+        ],
+      })) as { success: boolean; sql?: string };
+      expect(validBigInt.success).toBe(true);
+      expect(validBigInt.sql).toContain("DEFAULT 9007199254740993");
+
+      const outOfRangeBigInt = (await tools.get("sqlite_create_table")?.({
+        table: "bigint_bad_tbl",
+        columns: [
+          {
+            name: "big_val",
+            type: "INTEGER",
+            defaultValue: 999999999999999999999999999n,
+          },
+        ],
+      })) as { success: boolean; code?: string };
+      expect(outOfRangeBigInt.success).toBe(false);
+      expect(outOfRangeBigInt.code).toBe("VALIDATION_ERROR");
+    });
+
+    it("should support explicit schema, temporary, and column/FK aliases in create_table", async () => {
+      const tempCreate = (await tools.get("sqlite_create_table")?.({
+        table: "temp_scoped_tbl",
+        schema: "temp",
+        columns: [
+          {
+            col: "id",
+            dataType: "INTEGER",
+            pk: true,
+            notNull: true,
+          },
+          {
+            column: "val",
+            columnType: "INTEGER",
+            default: 10,
+          },
+          {
+            name: "doubled",
+            type: "INTEGER",
+            as: "val * 2",
+            generatedType: "stored",
+          },
+        ],
+      })) as { success: boolean; sql?: string };
+      expect(tempCreate.success).toBe(true);
+      expect(tempCreate.sql).toContain('"temp"."temp_scoped_tbl"');
+      expect(tempCreate.sql).toContain("GENERATED ALWAYS AS (val * 2) STORED");
+
+      const badSchema = (await tools.get("sqlite_create_table")?.({
+        table: "bad_schema_tbl",
+        schema: "nonexistent_db",
+        columns: [{ name: "id", type: "INTEGER" }],
+      })) as { success: boolean; code?: string };
+      expect(badSchema.success).toBe(false);
+      expect(badSchema.code).toBe("DATABASE_NOT_FOUND");
+
+      const conflictSchema = (await tools.get("sqlite_create_table")?.({
+        table: "main.conflict_tbl",
+        schema: "temp",
+        columns: [{ name: "id", type: "INTEGER" }],
+      })) as { success: boolean; code?: string };
+      expect(conflictSchema.success).toBe(false);
+      expect(conflictSchema.code).toBe("VALIDATION_ERROR");
+    });
   });
 
   describe("sqlite_list_tables and Code Mode normalization", () => {
@@ -211,5 +281,42 @@ describe("Schema Tables Hardening", () => {
       expect(res.success).toBe(false);
       expect(res.code).toBe("VALIDATION_ERROR");
     });
+
+    it("should support explicit schema filtering and includeSystemTables inverted alias in list_tables", async () => {
+      await adapter.executeWriteQuery("CREATE TABLE main_only_tbl (id INTEGER)");
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TABLE temp_only_tbl (id INTEGER, label TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TABLE spatial_ref_sys (srid INTEGER)",
+      );
+
+      const tempList = (await tools.get("sqlite_list_tables")?.({
+        schema: "temp",
+      })) as {
+        success: boolean;
+        count: number;
+        tables: { name: string; columnCount: number }[];
+      };
+      expect(tempList.success).toBe(true);
+      expect(tempList.tables.map((t) => t.name)).toContain("temp_only_tbl");
+      expect(tempList.tables.map((t) => t.name)).not.toContain("main_only_tbl");
+      expect(
+        tempList.tables.find((t) => t.name === "temp_only_tbl")?.columnCount,
+      ).toBe(2);
+
+      const badSchemaList = (await tools.get("sqlite_list_tables")?.({
+        schema: "nonexistent_db",
+      })) as { success: boolean; code?: string };
+      expect(badSchemaList.success).toBe(false);
+      expect(badSchemaList.code).toBe("DATABASE_NOT_FOUND");
+
+      const includeSys = (await tools.get("sqlite_list_tables")?.({
+        includeSystemTables: true,
+      })) as { success: boolean; tables: { name: string }[] };
+      expect(includeSys.success).toBe(true);
+      expect(includeSys.tables.map((t) => t.name)).toContain("spatial_ref_sys");
+    });
   });
 });
+

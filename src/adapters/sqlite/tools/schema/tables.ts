@@ -141,17 +141,39 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
       let input;
       try {
         input = CreateTableSchema.parse(
-          resolveAliases(params, { tableName: "table", name: "table" }),
+          resolveAliases(params, {
+            tableName: "table",
+            name: "table",
+            database: "schema",
+            db: "schema",
+            alias: "schema",
+            temp: "temporary",
+          }),
         );
       } catch (error: unknown) {
         return { ...formatHandlerError(error), sql: "" };
       }
 
+      let explicitSchema: string | undefined;
+      if (input.schema !== undefined) {
+        try {
+          explicitSchema = await resolveExplicitSchema(adapter, input.schema);
+          if (input.temporary && explicitSchema.toLowerCase() !== "temp") {
+            throw new ValidationError(
+              `Conflicting schema definitions: cannot specify temporary: true with schema '${input.schema}'`,
+            );
+          }
+        } catch (err: unknown) {
+          return { ...formatHandlerError(err), sql: "" };
+        }
+      }
+
       // Validate and resolve table name (including dotted, leading-dot, and schema-qualified names)
       let safeTable: string;
       let parsed: { schema?: string; table: string };
+      let rawUnquotedTable: string;
       try {
-        const rawUnquotedTable = unquoteIdentifier(input.table);
+        rawUnquotedTable = unquoteIdentifier(input.table);
         if (rawUnquotedTable.trim() === "") {
           throw new Error("Identifier cannot be empty or whitespace");
         }
@@ -173,8 +195,62 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
         if (parsed.table.trim() === "") {
           throw new Error("Table name cannot be empty or whitespace");
         }
+      } catch (err: unknown) {
+        const truncatedTable =
+          input.table.length > 50
+            ? input.table.substring(0, 50) + "..."
+            : input.table;
+        return {
+          ...formatHandlerError(
+            new ValidationError(
+              `Invalid table name '${truncatedTable}': ${err instanceof Error ? err.message : String(err)}`,
+            ),
+          ),
+          sql: "",
+        };
+      }
 
-        if (parsed.schema && parsed.schema.toLowerCase() !== "main") {
+      try {
+        if (explicitSchema !== undefined) {
+          if (parsed.schema !== undefined) {
+            if (parsed.schema.toLowerCase() !== explicitSchema.toLowerCase()) {
+              const schemas = await getDatabaseSchemas(adapter);
+              if (
+                schemas.some(
+                  (s) => s.toLowerCase() === parsed.schema?.toLowerCase(),
+                )
+              ) {
+                throw new ValidationError(
+                  `Conflicting schema definitions: '${input.schema}' vs '${parsed.schema}'`,
+                );
+              }
+              parsed = { schema: explicitSchema, table: rawUnquotedTable };
+            } else {
+              parsed = { schema: explicitSchema, table: parsed.table };
+            }
+          } else {
+            parsed = { schema: explicitSchema, table: parsed.table };
+          }
+        } else if (input.temporary) {
+          if (
+            parsed.schema !== undefined &&
+            parsed.schema.toLowerCase() !== "temp"
+          ) {
+            const schemas = await getDatabaseSchemas(adapter);
+            if (
+              schemas.some(
+                (s) => s.toLowerCase() === parsed.schema?.toLowerCase(),
+              )
+            ) {
+              throw new ValidationError(
+                `Conflicting schema definitions: cannot specify temporary: true with schema '${parsed.schema}'`,
+              );
+            }
+            parsed = { schema: "temp", table: rawUnquotedTable };
+          } else {
+            parsed = { schema: "temp", table: parsed.table };
+          }
+        } else if (parsed.schema && parsed.schema.toLowerCase() !== "main") {
           let resolvedToMainLiteral = false;
           try {
             const mainCheck = await adapter.executeQuery(
@@ -190,11 +266,13 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
           }
           if (!resolvedToMainLiteral && parsed.schema) {
             try {
-              const dbsResult = await adapter.executeReadQuery("PRAGMA database_list");
+              const dbsResult =
+                await adapter.executeReadQuery("PRAGMA database_list");
               const dbNames = (dbsResult.rows ?? [])
                 .map((r) => (typeof r["name"] === "string" ? r["name"] : ""))
                 .filter(Boolean);
-              const knownSchemas = dbNames.length > 0 ? dbNames : ["main", "temp"];
+              const knownSchemas =
+                dbNames.length > 0 ? dbNames : ["main", "temp"];
               if (!knownSchemas.some((n) => n.toLowerCase() === "temp")) {
                 knownSchemas.push("temp");
               }
@@ -213,8 +291,8 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         if (parsed.table.toLowerCase().startsWith("sqlite_")) {
-          throw new Error(
-            `Table names starting with 'sqlite_' are reserved for internal use`,
+          throw new ValidationError(
+            `Invalid table name '${input.table}': Table names starting with 'sqlite_' are reserved for internal use`,
           );
         }
 
@@ -222,15 +300,7 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
           ? `${quoteSingleIdentifier(parsed.schema)}.${quoteSingleIdentifier(parsed.table)}`
           : quoteSingleIdentifier(parsed.table);
       } catch (err: unknown) {
-        const truncatedTable = input.table.length > 50 ? input.table.substring(0, 50) + "..." : input.table;
-        return {
-          ...formatHandlerError(
-            new ValidationError(
-              `Invalid table name '${truncatedTable}': ${err instanceof Error ? err.message : String(err)}`,
-            ),
-          ),
-          sql: "",
-        };
+        return { ...formatHandlerError(err), sql: "" };
       }
 
       if (isSpatialiteSystemTable(parsed.table)) {
@@ -414,6 +484,16 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
                 );
               }
               defaultVal = String(col.defaultValue);
+            } else if (typeof col.defaultValue === "bigint") {
+              if (
+                col.defaultValue < -9223372036854775808n ||
+                col.defaultValue > 9223372036854775807n
+              ) {
+                throw new ValidationError(
+                  `Invalid BigInt defaultValue for column '${col.name}': value exceeds 64-bit signed integer range`,
+                );
+              }
+              defaultVal = String(col.defaultValue);
             } else if (typeof col.defaultValue === "boolean") {
               defaultVal = String(col.defaultValue);
             } else if (col.defaultValue === null) {
@@ -428,11 +508,17 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
             } else if (isArrayBuffer(col.defaultValue)) {
               const hex = Buffer.from(col.defaultValue).toString("hex").toUpperCase();
               defaultVal = `X'${hex}'`;
-            } else if (col.defaultValue instanceof Date) {
-              if (isNaN(col.defaultValue.getTime())) {
-                throw new ValidationError(`Invalid Date provided for defaultValue of column '${col.name}'`);
+            } else if (
+              col.defaultValue instanceof Date ||
+              Object.prototype.toString.call(col.defaultValue) === "[object Date]"
+            ) {
+              const time = Date.prototype.getTime.call(col.defaultValue);
+              if (isNaN(time)) {
+                throw new ValidationError(
+                  `Invalid Date provided for defaultValue of column '${col.name}'`,
+                );
               }
-              defaultVal = `'${col.defaultValue.toISOString()}'`;
+              defaultVal = `'${new Date(time).toISOString()}'`;
             } else {
               defaultVal = `'${JSON.stringify(col.defaultValue).replace(/'/g, "''")}'`;
             }
@@ -609,6 +695,9 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
             table: "search",
             tableName: "search",
             excludeSystem: "excludeSystemTables",
+            database: "schema",
+            db: "schema",
+            alias: "schema",
           }),
         );
       } catch (error: unknown) {
@@ -619,7 +708,107 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
         };
       }
 
-      let tables = await adapter.listTables();
+      if (input.search?.includes("\x00")) {
+        return {
+          ...formatHandlerError(
+            new ValidationError(
+              "Invalid search pattern: cannot contain null bytes",
+            ),
+          ),
+          count: 0,
+          tables: [],
+        };
+      }
+
+      let explicitSchema: string | undefined;
+      if (input.schema !== undefined) {
+        try {
+          explicitSchema = await resolveExplicitSchema(adapter, input.schema);
+        } catch (error: unknown) {
+          return {
+            ...formatHandlerError(error),
+            count: 0,
+            tables: [],
+          };
+        }
+      }
+
+      let tables: {
+        name: string;
+        type: "table" | "view" | "materialized_view";
+        rowCount?: number | undefined;
+        columns?: { name: string; type: string }[] | undefined;
+      }[];
+
+      if (
+        explicitSchema !== undefined &&
+        explicitSchema.toLowerCase() !== "main"
+      ) {
+        const masterTable =
+          explicitSchema.toLowerCase() === "temp"
+            ? "sqlite_temp_master"
+            : `${quoteSingleIdentifier(explicitSchema)}.sqlite_master`;
+        const rawRes = await adapter.executeQuery(
+          `SELECT name, type, sql FROM ${masterTable} WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY name`,
+        );
+        const rawRows = rawRes.rows ?? [];
+        const ftsTables = new Set<string>();
+        for (const r of rawRows) {
+          const rName = rowString(r, "name");
+          const rSql = rowString(r, "sql");
+          if (
+            rSql.toUpperCase().includes("VIRTUAL TABLE") &&
+            rSql.toLowerCase().includes("using fts5")
+          ) {
+            ftsTables.add(rName);
+          }
+        }
+        const scopedTables: {
+          name: string;
+          type: "table" | "view";
+          columns: { name: string; type: string }[];
+        }[] = [];
+        for (const r of rawRows) {
+          const rName = rowString(r, "name");
+          const rType = r["type"] === "view" ? "view" : "table";
+          let isShadow = false;
+          for (const suffix of [
+            "_data",
+            "_idx",
+            "_content",
+            "_docsize",
+            "_config",
+          ]) {
+            if (
+              rName.endsWith(suffix) &&
+              ftsTables.has(rName.slice(0, -suffix.length))
+            ) {
+              isShadow = true;
+              break;
+            }
+          }
+          if (ftsTables.has(rName) || isShadow) continue;
+          const cols: { name: string; type: string }[] = [];
+          try {
+            const xinfo = await adapter.executeQuery(
+              `PRAGMA ${quoteSingleIdentifier(explicitSchema)}.table_xinfo(${quoteSingleIdentifier(rName)})`,
+            );
+            for (const cRow of xinfo.rows ?? []) {
+              if (rowNumber(cRow, "hidden") === 1) continue;
+              cols.push({
+                name: rowString(cRow, "name"),
+                type: rowString(cRow, "type", "UNKNOWN"),
+              });
+            }
+          } catch {
+            // ignore broken view/virtual table column lookup
+          }
+          scopedTables.push({ name: rName, type: rType, columns: cols });
+        }
+        tables = scopedTables;
+      } else {
+        tables = await adapter.listTables();
+      }
 
       // Filter out SpatiaLite system tables/views, internal db-mcp tables, and actual virtual table shadow tables
       if (input.excludeSystemTables) {
