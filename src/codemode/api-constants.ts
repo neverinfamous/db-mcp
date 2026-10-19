@@ -188,6 +188,10 @@ export const METHOD_ALIASES: Record<string, Record<string, string>> = {
     detach: "detachDatabase",
     databaseList: "pragmaDatabaseList",
     verify: "verifyBackup",
+    sqlDump: "dump",
+    exportSql: "dump",
+    exportDump: "dump",
+    compact: "vacuumInto",
   },
   transactions: {
     start: "begin",

@@ -419,9 +419,9 @@ export function validateAdminSchemaIdentifier(schemaInput: string): string {
     (trimmed.startsWith("`") && trimmed.endsWith("`")) ||
     (trimmed.startsWith("[") && trimmed.endsWith("]"));
 
-  if (!isQuoted && (trimmed.startsWith(".") || trimmed.endsWith("."))) {
+  if (!isQuoted && trimmed.includes(".")) {
     throw new ValidationError(
-      `Invalid schema identifier "${schemaInput}": Schema name cannot start or end with an unquoted dot.`,
+      `Invalid schema identifier "${schemaInput}": Schema name cannot contain an unquoted dot.`,
       "INVALID_IDENTIFIER",
       {
         suggestion:

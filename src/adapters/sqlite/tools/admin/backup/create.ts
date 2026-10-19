@@ -454,14 +454,11 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
       if (input.schema !== undefined) {
         const rawTrimmed = input.schema.trim();
         cleanSchema = unquoteIdentifier(rawTrimmed).trim();
-        if (
-          cleanSchema === rawTrimmed &&
-          (rawTrimmed.startsWith(".") || rawTrimmed.endsWith("."))
-        ) {
+        if (cleanSchema === rawTrimmed && rawTrimmed.includes(".")) {
           return {
             ...formatHandlerError(
               new ValidationError(
-                `Invalid schema identifier '${input.schema}': leading or trailing dot is not allowed.`,
+                `Invalid schema identifier '${input.schema}': unquoted dot is not allowed.`,
                 "VALIDATION_ERROR",
                 {
                   suggestion:

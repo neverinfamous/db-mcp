@@ -136,9 +136,13 @@ export const VacuumIntoCopySchema = z.preprocess(
   (val) =>
     resolveAliases(val, {
       targetPath: "outputPath",
+      backupPath: "outputPath",
       filePath: "outputPath",
       filepath: "outputPath",
       path: "outputPath",
+      file: "outputPath",
+      destination: "outputPath",
+      dest: "outputPath",
       database: "schema",
       alias: "schema",
       db: "schema",
@@ -157,9 +161,13 @@ export const VacuumIntoCopySchema = z.preprocess(
         "Path for the output database file. Creates a compacted copy of the database.",
       ),
       targetPath: vacuumPathField.optional().describe("Alias for outputPath"),
+      backupPath: vacuumPathField.optional().describe("Alias for outputPath"),
       filePath: vacuumPathField.optional().describe("Alias for outputPath"),
       filepath: vacuumPathField.optional().describe("Alias for outputPath"),
       path: vacuumPathField.optional().describe("Alias for outputPath"),
+      file: vacuumPathField.optional().describe("Alias for outputPath"),
+      destination: vacuumPathField.optional().describe("Alias for outputPath"),
+      dest: vacuumPathField.optional().describe("Alias for outputPath"),
     })
     .strict(),
 );

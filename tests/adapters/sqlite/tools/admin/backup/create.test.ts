@@ -277,7 +277,7 @@ describe("Admin Tools - Backup Create & Vacuum Into", () => {
       expect(badSchemaOnlyRes.code).toBe("DATABASE_NOT_FOUND");
     });
 
-    it("should include target table in details.resourceName when schema does not exist", async () => {
+    it("should include database alias in details.resourceName when schema does not exist", async () => {
       const res = (await tools.get("sqlite_analyze")?.({
         table: "badschema.nonexistent",
       })) as {
@@ -287,7 +287,7 @@ describe("Admin Tools - Backup Create & Vacuum Into", () => {
       };
       expect(res.success).toBe(false);
       expect(res.code).toBe("DATABASE_NOT_FOUND");
-      expect(res.details?.resourceName).toBe("badschema.nonexistent");
+      expect(res.details?.resourceName).toBe("badschema");
     });
   });
 
@@ -403,6 +403,14 @@ describe("Admin Tools - Backup Create & Vacuum Into", () => {
       })) as { success: boolean; code?: string };
       expect(trailingDot.success).toBe(false);
       expect(trailingDot.code).toBe("VALIDATION_ERROR");
+
+      const middleDot = (await tools.get("sqlite_vacuum_into")?.({
+        backupPath: vacuumTarget,
+        schema: "main.sub",
+      })) as { success: boolean; code?: string; category?: string };
+      expect(middleDot.success).toBe(false);
+      expect(middleDot.code).toBe("VALIDATION_ERROR");
+      expect(middleDot.category).toBe("validation");
     });
 
     it("should reject vacuuming the temp schema instead of silently succeeding without creating a file", async () => {

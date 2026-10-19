@@ -217,5 +217,54 @@ describe("Admin Tools - Dump", () => {
       expect(dumpContent).toContain("CREATE VIRTUAL TABLE ft_vocab USING fts5vocab");
       expect(dumpContent).not.toContain('INSERT INTO "ft_vocab"');
     });
+
+    it("should not allow TEMP tables to shadow main tables, should preserve sqlite3_* user tables, and should survive orphaned external-content FTS5 tables", async () => {
+      // 1. TEMP table shadowing main.test_data with completely different schema
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TABLE test_data (only_in_temp INTEGER)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO temp.test_data VALUES (999999)",
+      );
+
+      // 2. User table starting with 'sqlite' + non-underscore character
+      await adapter.executeWriteQuery(
+        "CREATE TABLE sqlite3_logs (id INTEGER PRIMARY KEY, msg TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO sqlite3_logs VALUES (1, 'retained_log')",
+      );
+
+      // 3. Orphaned external-content FTS5 table whose content table was dropped
+      await adapter.executeWriteQuery(
+        "CREATE TABLE orphan_src (id INTEGER PRIMARY KEY, body TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE VIRTUAL TABLE orphan_fts USING fts5(body, content='orphan_src', content_rowid='id')",
+      );
+      await adapter.executeWriteQuery("DROP TABLE orphan_src");
+
+      const res = (await tools.get("sqlite_dump")?.({
+        dumpPath: dumpTarget,
+      })) as { success: boolean };
+      expect(res.success).toBe(true);
+
+      const dumpContent = fs.readFileSync(dumpTarget, "utf8");
+      // Main test_data rows must be dumped, NOT temp.test_data
+      expect(dumpContent).toContain(
+        `INSERT INTO "test_data" ("id", "num", "flag", "str") VALUES`,
+      );
+      expect(dumpContent).not.toContain("only_in_temp");
+      expect(dumpContent).not.toContain("999999");
+
+      // sqlite3_logs DDL and data must be included
+      expect(dumpContent).toContain("CREATE TABLE sqlite3_logs");
+      expect(dumpContent).toContain(
+        `INSERT INTO "sqlite3_logs" ("id", "msg") VALUES (1, 'retained_log');`,
+      );
+
+      // Orphaned FTS5 table DDL is dumped without crashing the dump
+      expect(dumpContent).toContain("CREATE VIRTUAL TABLE orphan_fts");
+    });
   });
 });

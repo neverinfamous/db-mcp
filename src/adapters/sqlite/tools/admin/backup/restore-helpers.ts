@@ -423,7 +423,7 @@ export async function collectDumpTableMetadata(
   for (const t of tables) {
     try {
       const xinfo = await adapter.executeReadQuery(
-        `PRAGMA table_xinfo(${quoteSingleIdentifier(t.name)})`,
+        `PRAGMA main.table_xinfo(${quoteSingleIdentifier(t.name)})`,
       );
       const xRows = xinfo.rows ?? [];
       const cols: string[] = [];
@@ -448,7 +448,7 @@ export async function collectDumpTableMetadata(
     } catch {
       try {
         const ti = await adapter.executeReadQuery(
-          `PRAGMA table_info(${quoteIdentifier(t.name)})`,
+          `PRAGMA main.table_info(${quoteIdentifier(t.name)})`,
         );
         const tRows = ti.rows ?? [];
         const cols: string[] = [];

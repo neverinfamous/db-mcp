@@ -212,9 +212,16 @@ export const SqlDumpSchema = z.preprocess(
   (val) =>
     resolveAliases(val, {
       targetPath: "outputPath",
+      backupPath: "outputPath",
+      dumpPath: "outputPath",
+      sqlPath: "outputPath",
+      exportPath: "outputPath",
       filePath: "outputPath",
       filepath: "outputPath",
       path: "outputPath",
+      file: "outputPath",
+      destination: "outputPath",
+      dest: "outputPath",
     }),
   z
     .object({
@@ -222,9 +229,16 @@ export const SqlDumpSchema = z.preprocess(
         "Absolute path where the SQL text dump file will be written (e.g. '/path/to/dump.sql')",
       ),
       targetPath: dumpPathField.optional().describe("Alias for outputPath"),
+      backupPath: dumpPathField.optional().describe("Alias for outputPath"),
+      dumpPath: dumpPathField.optional().describe("Alias for outputPath"),
+      sqlPath: dumpPathField.optional().describe("Alias for outputPath"),
+      exportPath: dumpPathField.optional().describe("Alias for outputPath"),
       filePath: dumpPathField.optional().describe("Alias for outputPath"),
       filepath: dumpPathField.optional().describe("Alias for outputPath"),
       path: dumpPathField.optional().describe("Alias for outputPath"),
+      file: dumpPathField.optional().describe("Alias for outputPath"),
+      destination: dumpPathField.optional().describe("Alias for outputPath"),
+      dest: dumpPathField.optional().describe("Alias for outputPath"),
     })
     .strict(),
 );

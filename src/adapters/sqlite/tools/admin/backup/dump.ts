@@ -207,16 +207,18 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
 
         await sendProgress(progress, 2, 4, "Exporting schema...");
 
-        const tables: { name: string; isWithoutRowid: boolean }[] = [];
-
+        const tables: { name: string; isWithoutRowid: boolean; isVirtual?: boolean }[] = [];
         const tableListResult = await adapter.executeReadQuery("PRAGMA table_list");
         const shadowTables = new Set<string>();
         for (const r of tableListResult.rows ?? []) {
-          if (r["type"] === "shadow") shadowTables.add(rowString(r, "name"));
+          const rowSchema = r["schema"] !== undefined ? rowString(r, "schema") : "main";
+          if ((rowSchema === "" || rowSchema.toLowerCase() === "main") && r["type"] === "shadow") {
+            shadowTables.add(rowString(r, "name"));
+          }
         }
 
         const schemaResult = await adapter.executeReadQuery(
-          `SELECT type, name, sql FROM sqlite_master WHERE type IN ('table', 'index', 'view', 'trigger') AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY CASE type WHEN 'table' THEN 1 WHEN 'index' THEN 2 WHEN 'view' THEN 3 WHEN 'trigger' THEN 4 END, name`,
+          `SELECT type, name, sql FROM sqlite_master WHERE type IN ('table', 'index', 'view', 'trigger') AND sql IS NOT NULL AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY CASE type WHEN 'table' THEN 1 WHEN 'index' THEN 2 WHEN 'view' THEN 3 WHEN 'trigger' THEN 4 END, name`,
         );
 
         const rows = schemaResult.rows ?? [];
@@ -238,26 +240,16 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
 
               if (isVirtual) {
                 const upperSql = cleanSql.toUpperCase();
-                if (
-                  /\bUSING\s+(FTS[345]?\b|RTREE\b|GEOPOLY\b|VEC0\b)/.test(
-                    upperSql,
-                  )
-                ) {
-                  shouldDumpData = true;
-                  if (
+                if (/\bUSING\s+(FTS[345]?\b|RTREE\b|GEOPOLY\b|VEC0\b)/.test(upperSql)) {
+                  shouldDumpData = !(
                     /\bUSING\s+FTS[45]\b/i.test(cleanSql) &&
                     /\bCONTENT\s*=\s*(?:''|"")/i.test(sqlStr)
-                  ) {
-                    shouldDumpData = false;
-                  }
+                  );
                 }
               }
 
               if (shouldDumpData) {
-                tables.push({
-                  name,
-                  isWithoutRowid: /\bWITHOUT\s+ROWID\b/i.test(cleanSql),
-                });
+                tables.push({ name, isWithoutRowid: /\bWITHOUT\s+ROWID\b/i.test(cleanSql), isVirtual });
               }
             }
           }
@@ -265,13 +257,10 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Include system tables that contain user/schema state data
         const systemTablesResult = await adapter.executeReadQuery(
-          `SELECT name FROM sqlite_master WHERE type = 'table' AND (name = 'sqlite_sequence' OR name LIKE 'sqlite_stat%') ORDER BY name`,
+          `SELECT name FROM sqlite_master WHERE type = 'table' AND (name = 'sqlite_sequence' OR name LIKE 'sqlite\\_stat%' ESCAPE '\\') ORDER BY name`,
         );
         for (const r of systemTablesResult.rows ?? []) {
-          tables.push({
-            name: rowString(r, "name"),
-            isWithoutRowid: false,
-          });
+          tables.push({ name: rowString(r, "name"), isWithoutRowid: false });
         }
 
         const { pkColumnsByTable, allColumnsByTable, allColNamesLowerByTable } =
@@ -288,6 +277,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
         for (const tableObj of tables) {
           const table = tableObj.name;
           const quotedTable = quoteSingleIdentifier(table);
+          const qualifiedMainTable = `"main".${quotedTable}`;
 
           if (table === "sqlite_sequence" || table.startsWith("sqlite_stat")) {
             const prefix = table.startsWith("sqlite_stat") ? "ANALYZE sqlite_master;\n" : "";
@@ -335,7 +325,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
             const queryParams: unknown[] = [];
 
             if (useRowid && rowidCol !== null) {
-              query = `SELECT ${rowidCol} as ${rowidAlias}, ${colsSelectStr} FROM ${quotedTable}`;
+              query = `SELECT ${rowidCol} as ${rowidAlias}, ${colsSelectStr} FROM ${qualifiedMainTable}`;
               if (lastRowid !== null) {
                 query += ` WHERE ${rowidCol} > ?`;
                 queryParams.push(lastRowid);
@@ -347,7 +337,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
               (lastPkVals === null ||
                 lastPkVals.every((v) => v !== null && v !== undefined))
             ) {
-              query = `SELECT ${colsSelectStr} FROM ${quotedTable}`;
+              query = `SELECT ${colsSelectStr} FROM ${qualifiedMainTable}`;
               if (lastPkVals?.length === pkCols.length) {
                 const cols = pkCols.map((c) => quoteColumnIdentifier(c)).join(", ");
                 const qs = pkCols.map(() => "?").join(", ");
@@ -358,23 +348,31 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
               query += ` ORDER BY ${order} LIMIT ${limit}`;
             } else if (pkCols.length > 0) {
               const order = pkCols.map((c) => `${quoteColumnIdentifier(c)} ASC`).join(", ");
-              query = `SELECT ${colsSelectStr} FROM ${quotedTable} ORDER BY ${order} LIMIT ${limit} OFFSET ${offset}`;
+              query = `SELECT ${colsSelectStr} FROM ${qualifiedMainTable} ORDER BY ${order} LIMIT ${limit} OFFSET ${offset}`;
             } else {
-              query = `SELECT ${colsSelectStr} FROM ${quotedTable} LIMIT ${limit} OFFSET ${offset}`;
+              query = `SELECT ${colsSelectStr} FROM ${qualifiedMainTable} LIMIT ${limit} OFFSET ${offset}`;
             }
 
             let tableRows: Record<string, unknown>[] = [];
 
-            const nativeDb = getNativeDatabase(adapter);
-            if (nativeDb) {
-              const stmt = nativeDb.prepare(query);
-              stmt.safeIntegers(true);
-              tableRows = (
-                queryParams.length > 0 ? stmt.all(...queryParams) : stmt.all()
-              ).filter(isRecord);
-            } else {
-              const tableResult = await adapter.executeReadQuery(query, queryParams);
-              tableRows = tableResult.rows ?? [];
+            try {
+              const nativeDb = getNativeDatabase(adapter);
+              if (nativeDb) {
+                const stmt = nativeDb.prepare(query);
+                stmt.safeIntegers(true);
+                tableRows = (
+                  queryParams.length > 0 ? stmt.all(...queryParams) : stmt.all()
+                ).filter(isRecord);
+              } else {
+                const tableResult = await adapter.executeReadQuery(query, queryParams);
+                tableRows = tableResult.rows ?? [];
+              }
+            } catch (queryErr) {
+              if (tableObj.isVirtual) {
+                hasMore = false;
+                break;
+              }
+              throw queryErr;
             }
 
             if (tableRows.length === 0) {
