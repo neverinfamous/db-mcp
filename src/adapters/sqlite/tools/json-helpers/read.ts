@@ -48,6 +48,7 @@ import { isRecord } from "../../../../utils/type-guards.js";
 import {
   findInvalidJsonJsValue,
   isRowidAlias,
+  unwrapSingleStringFields,
 } from "../json-operations/helpers.js";
 
 function validateJsonReadPath(path: string, toolName: string): void {
@@ -969,19 +970,24 @@ export function createAnalyzeJsonSchemaTool(
       const queryParams: unknown[] = [];
       let input;
       try {
-        const aliasedParams = resolveAliases(params, {
-          tableName: "table",
-          name: "table",
-          collection: "table",
-          columnName: "column",
-          col: "column",
-          jsonColumn: "column",
-          dataColumn: "column",
-          limit: "sampleSize",
-          sample: "sampleSize",
-          maxRows: "sampleSize",
-          sample_size: "sampleSize",
-        });
+        const aliasedParams = unwrapSingleStringFields(
+          resolveAliases(params, {
+            tableName: "table",
+            name: "table",
+            collection: "table",
+            collectionName: "table",
+            columnName: "column",
+            col: "column",
+            field: "column",
+            jsonColumn: "column",
+            dataColumn: "column",
+            limit: "sampleSize",
+            sample: "sampleSize",
+            maxRows: "sampleSize",
+            sample_size: "sampleSize",
+          }),
+          ["table", "column"],
+        );
         input = AnalyzeJsonSchemaSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);

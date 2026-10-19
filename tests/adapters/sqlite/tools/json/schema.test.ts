@@ -514,6 +514,35 @@ describe("JSON Schema Tools", () => {
       expect(cmRes.success).toBe(true);
       expect(cmRes.indexCount).toBe(1);
       expect(cmRes.sql[0]).not.toContain("created_at");
+
+      // 5. collectionName, indexedPaths, and broken view TABLE_EXISTS
+      const collAliasRes = (await tools.get("sqlite_create_json_collection")?.({
+        collectionName: ["coll_alias_test"],
+        idColumn: ["doc_id"],
+        dataColumn: '["payload"]',
+        indexedPaths: { column: "$.nested.key", name: "idx_nested_key" },
+      })) as { success: boolean; indexCount: number; sql: string[] };
+      expect(collAliasRes.success).toBe(true);
+      expect(collAliasRes.indexCount).toBe(1);
+      expect(collAliasRes.sql[1]).toContain('"idx_nested_key"');
+
+      await adapter.executeWriteQuery("CREATE TABLE temp_src_v (id INT)");
+      await adapter.executeWriteQuery(
+        "CREATE VIEW broken_v AS SELECT * FROM temp_src_v",
+      );
+      await adapter.executeWriteQuery("DROP TABLE temp_src_v");
+      const brokenViewRes = (await tools.get("sqlite_create_json_collection")?.({
+        tableName: "broken_v",
+      })) as { success: boolean; code: string };
+      expect(brokenViewRes.success).toBe(false);
+      expect(brokenViewRes.code).toBe("TABLE_EXISTS");
+
+      const analyzeAliasRes = (await tools.get("sqlite_json_analyze_schema")?.({
+        collectionName: ["documents"],
+        field: '["data"]',
+      })) as { success: boolean; schema: { sampleSize: number } };
+      expect(analyzeAliasRes.success).toBe(true);
+      expect(analyzeAliasRes.schema.sampleSize).toBeGreaterThanOrEqual(0);
     });
   });
 });

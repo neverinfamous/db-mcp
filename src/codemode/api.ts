@@ -6890,11 +6890,14 @@ function normalizeParams(
           "jsonPath" in arg ||
           "field" in arg ||
           "expr" in arg ||
-          "expression" in arg) &&
+          "expression" in arg ||
+          "column" in arg) &&
         !(
           "tableName" in arg ||
           "table" in arg ||
+          "name" in arg ||
           "collection" in arg ||
+          "collectionName" in arg ||
           "idColumn" in arg ||
           "idCol" in arg ||
           "dataColumn" in arg ||
@@ -6904,7 +6907,10 @@ function normalizeParams(
           "withTimestamps" in arg ||
           "includeTimestamps" in arg ||
           "indexes" in arg ||
-          "index" in arg
+          "index" in arg ||
+          "indexedPaths" in arg ||
+          "indexPaths" in arg ||
+          "paths" in arg
         ) &&
         !dynamicMapping.includes("indexes")
       ) {

@@ -54,6 +54,7 @@ import { serializeJson } from "./helpers.js";
 import {
   isRowidAlias,
   unwrapSinglePathParam,
+  unwrapSingleStringFields,
 } from "../json-operations/helpers.js";
 import { validateColumnExists } from "../column-validation.js";
 
@@ -916,30 +917,36 @@ export function createJsonCollectionTool(
     handler: async (params: unknown, _context: RequestContext) => {
       let input: CreateJsonCollectionInput;
       try {
-        const aliasedParams = resolveAliases(params, {
-          table: "tableName",
-          name: "tableName",
-          collection: "tableName",
-          id: "idColumn",
-          idCol: "idColumn",
-          pk: "idColumn",
-          primaryKey: "idColumn",
-          data: "dataColumn",
-          dataCol: "dataColumn",
-          column: "dataColumn",
-          columnName: "dataColumn",
-          jsonColumn: "dataColumn",
-          col: "dataColumn",
-          timestamp: "timestamps",
-          withTimestamps: "timestamps",
-          includeTimestamps: "timestamps",
-          index: "indexes",
-          paths: "indexes",
-          indexPaths: "indexes",
-          index_paths: "indexes",
-          path: "indexes",
-          jsonPath: "indexes",
-        });
+        const aliasedParams = unwrapSingleStringFields(
+          resolveAliases(params, {
+            table: "tableName",
+            name: "tableName",
+            collection: "tableName",
+            collectionName: "tableName",
+            id: "idColumn",
+            idCol: "idColumn",
+            pk: "idColumn",
+            primaryKey: "idColumn",
+            data: "dataColumn",
+            dataCol: "dataColumn",
+            column: "dataColumn",
+            columnName: "dataColumn",
+            jsonColumn: "dataColumn",
+            col: "dataColumn",
+            timestamp: "timestamps",
+            withTimestamps: "timestamps",
+            includeTimestamps: "timestamps",
+            index: "indexes",
+            paths: "indexes",
+            indexPaths: "indexes",
+            index_paths: "indexes",
+            indexedPaths: "indexes",
+            indexed_paths: "indexes",
+            path: "indexes",
+            jsonPath: "indexes",
+          }),
+          ["tableName", "idColumn", "dataColumn"],
+        );
         input = CreateJsonCollectionSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -1025,12 +1032,42 @@ export function createJsonCollectionTool(
         const safeDataCol = quoteSingleIdentifier(dataCol);
         const sqls: string[] = [];
 
-        // Check if table already exists using PRAGMA table_info which respects schema prefixes
+        // Check if table or view already exists using PRAGMA table_info and sqlite_master fallback
+        // (wrapping PRAGMA table_info in try/catch handles broken views whose underlying table was dropped)
         const checkSql = resolvedSchema
           ? `PRAGMA ${quoteSingleIdentifier(resolvedSchema)}.table_info(${quoteSingleIdentifier(actualTableName)})`
           : `PRAGMA table_info(${quoteSingleIdentifier(actualTableName)})`;
-        const checkResult = await adapter.executeReadQuery(checkSql, []);
-        const tableExists = (checkResult.rows?.length ?? 0) > 0;
+        let tableExists = false;
+        try {
+          const checkResult = await adapter.executeReadQuery(checkSql, []);
+          tableExists = (checkResult.rows?.length ?? 0) > 0;
+        } catch {
+          tableExists = false;
+        }
+        if (!tableExists) {
+          try {
+            const masterTable =
+              resolvedSchema?.toLowerCase() === "temp"
+                ? "sqlite_temp_master"
+                : resolvedSchema !== undefined
+                  ? `${quoteSingleIdentifier(resolvedSchema)}.sqlite_master`
+                  : "sqlite_master";
+            const masterCheck = await adapter.executeReadQuery(
+              `SELECT type FROM ${masterTable} WHERE lower(name) = lower(?) AND type IN ('table', 'view')`,
+              [actualTableName],
+            );
+            tableExists = (masterCheck.rows?.length ?? 0) > 0;
+            if (!tableExists && resolvedSchema === undefined) {
+              const tempMasterCheck = await adapter.executeReadQuery(
+                "SELECT type FROM sqlite_temp_master WHERE lower(name) = lower(?) AND type IN ('table', 'view')",
+                [actualTableName],
+              );
+              tableExists = (tempMasterCheck.rows?.length ?? 0) > 0;
+            }
+          } catch {
+            // Fall through if metadata query fails
+          }
+        }
 
         if (tableExists) {
           throw new QueryError(
