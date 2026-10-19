@@ -322,8 +322,17 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate FTS table name
-        const resolved = await resolveFtsTableTarget(adapter, input.table);
-        createSql = await verifyFts5Table(adapter, input.table, resolved);
+        const resolved = await resolveFtsTableTarget(
+          adapter,
+          input.table,
+          input.schema,
+        );
+        rawTableName = resolved.displayTable;
+        createSql = await verifyFts5Table(
+          adapter,
+          resolved.displayTable,
+          resolved,
+        );
         const safeTableBaseName = quoteSingleIdentifier(resolved.table);
         const safeTable = resolved.schema ? `${quoteSingleIdentifier(resolved.schema)}.${safeTableBaseName}` : safeTableBaseName;
 
@@ -446,8 +455,17 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate FTS table name and existence
-        const resolved = await resolveFtsTableTarget(adapter, input.table);
-        createSql = await verifyFts5Table(adapter, input.table, resolved);
+        const resolved = await resolveFtsTableTarget(
+          adapter,
+          input.table,
+          input.schema,
+        );
+        rawTableName = resolved.displayTable;
+        createSql = await verifyFts5Table(
+          adapter,
+          resolved.displayTable,
+          resolved,
+        );
         const safeTableBaseName = quoteSingleIdentifier(resolved.table);
         const safeTable = resolved.schema ? `${quoteSingleIdentifier(resolved.schema)}.${safeTableBaseName}` : safeTableBaseName;
 
@@ -457,10 +475,13 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
         const colResultValidCols = await adapter.executeReadQuery(pragmaQueryValidCols, []);
         const validColumnsSearch = (colResultValidCols.rows ?? []).map((r) => String(r["name"]));
 
-        // Determine column index for highlight/snippet (default: 0)
+        // Determine column index for highlight/snippet (default: 0, or '*' for all-columns default)
         let columnIndex = 0;
         let snippetColumnIndex = -1;
-        if (input.column) {
+        if (
+          input.column &&
+          (input.column.trim() !== "*" || validColumnsSearch.includes("*"))
+        ) {
           const resolvedCol = resolveFtsColumn(
             input.column,
             validColumnsSearch,

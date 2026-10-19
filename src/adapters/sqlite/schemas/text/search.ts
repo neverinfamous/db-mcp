@@ -1053,6 +1053,7 @@ const resolveTableAlias = (val: unknown): unknown => {
     const snippetWords =
       normalized["snippetWords"] ??
       normalized["maxWords"] ??
+      normalized["maxTokens"] ??
       normalized["words"] ??
       normalized["tokens"] ??
       normalized["snippetTokens"] ??
@@ -1065,6 +1066,8 @@ const resolveTableAlias = (val: unknown): unknown => {
     const limit =
       normalized["limit"] ?? normalized["maxResults"] ?? normalized["topK"];
     const offset = normalized["offset"] ?? normalized["skip"];
+    const schema =
+      normalized["schema"] ?? normalized["db"] ?? normalized["database"];
 
     const res: Record<string, unknown> = { ...normalized };
     if (table !== undefined) res["table"] = table;
@@ -1076,6 +1079,7 @@ const resolveTableAlias = (val: unknown): unknown => {
     if (includeRowData !== undefined) res["includeRowData"] = includeRowData;
     if (limit !== undefined) res["limit"] = limit;
     if (offset !== undefined) res["offset"] = offset;
+    if (schema !== undefined) res["schema"] = schema;
     return res;
   }
   return val;
@@ -1091,6 +1095,10 @@ export const FtsHeadlineSchema = z.preprocess(
       .describe("FTS5 table name"),
     tableName: z.string().optional().describe("Alias for table"),
     ftsTable: z.string().optional().describe("Alias for table"),
+    schema: z
+      .string()
+      .optional()
+      .describe("Database schema name (e.g., 'main' or 'temp')"),
     query: z
       .string()
       .min(1, "Query cannot be empty")

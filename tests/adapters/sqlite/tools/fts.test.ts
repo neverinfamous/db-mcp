@@ -666,6 +666,24 @@ describe("FTS Tools", () => {
       expect(tempSearch["success"]).toBe(true);
       expect(tempSearch["rowCount"]).toBe(1);
 
+      const tempMatchInfo = (await tools.get("sqlite_fts_match_info")?.({
+        schema: "temp",
+        table: "big_fts",
+        query: "temp_only_value",
+      })) as Record<string, unknown>;
+      expect(tempMatchInfo["success"]).toBe(true);
+      expect(tempMatchInfo["rowCount"]).toBe(1);
+
+      const tempHeadline = (await tools.get("sqlite_fts_headline")?.({
+        schema: "temp",
+        table: "big_fts",
+        query: "temp_only_value",
+        column: "*",
+        maxTokens: 5,
+      })) as Record<string, unknown>;
+      expect(tempHeadline["success"]).toBe(true);
+      expect(tempHeadline["rowCount"]).toBe(1);
+
       const swappedRebuild = (await tools.get("sqlite_fts_rebuild")?.({
         table: "temp",
         schema: "big_fts",
@@ -695,6 +713,26 @@ describe("FTS Tools", () => {
       expect(extColSearch["success"]).toBe(false);
       expect(extColSearch["code"]).toBe("COLUMN_NOT_FOUND");
       expect(String(extColSearch["error"])).toContain(
+        "external content table 'ext_col_src'",
+      );
+
+      const extColMatch = (await tools.get("sqlite_fts_match_info")?.({
+        table: "ext_col_fts",
+        query: "Alpha",
+      })) as Record<string, unknown>;
+      expect(extColMatch["success"]).toBe(false);
+      expect(extColMatch["code"]).toBe("COLUMN_NOT_FOUND");
+      expect(String(extColMatch["error"])).toContain(
+        "external content table 'ext_col_src'",
+      );
+
+      const extColHeadline = (await tools.get("sqlite_fts_headline")?.({
+        table: "ext_col_fts",
+        query: "Alpha",
+      })) as Record<string, unknown>;
+      expect(extColHeadline["success"]).toBe(false);
+      expect(extColHeadline["code"]).toBe("COLUMN_NOT_FOUND");
+      expect(String(extColHeadline["error"])).toContain(
         "external content table 'ext_col_src'",
       );
 

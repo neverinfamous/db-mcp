@@ -2480,7 +2480,8 @@ function normalizeParams(
             nextTrimmed !== undefined &&
             /^\[\/?[^\]]*\]$/.test(nextTrimmed);
           const isMarkerLike =
-            /^<[^>]+>$|^[*_~`>|<={}[\]()]+$/.test(trimmedStr) ||
+            (!(trimmedStr === "*" && typeof nextArg !== "string") &&
+              /^<[^>]+>$|^[*_~`>|<={}[\]()]+$/.test(trimmedStr)) ||
             isBracketTagPair;
           if (
             !dynamicMapping.includes("column") &&

@@ -6,6 +6,7 @@ import {
 } from "../../../../utils/errors/index.js";
 import {
   parseTableReference,
+  quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/identifiers.js";
 import {
@@ -394,6 +395,44 @@ export async function handleFtsQueryError(
       if (contentMatch?.[1]) {
         const sourceTable = unquoteIdentifier(contentMatch[1]);
         if (sourceTable !== "") {
+          if (err.message.includes("SQL logic error")) {
+            try {
+              const srcColsRes = await adapter.executeReadQuery(
+                `PRAGMA table_info(${quoteSingleIdentifier(sourceTable)})`,
+                [],
+              );
+              const srcCols = (srcColsRes.rows ?? []).map((r) =>
+                String(r["name"]).toLowerCase(),
+              );
+              if (srcCols.length > 0) {
+                const srcColSet = new Set(srcCols);
+                const ftsBaseName = unquoteIdentifier(tableName.trim());
+                const ftsColsRes = await adapter.executeReadQuery(
+                  `PRAGMA table_info(${quoteSingleIdentifier(ftsBaseName)})`,
+                  [],
+                );
+                const ftsCols = (ftsColsRes.rows ?? []).map((r) =>
+                  String(r["name"]),
+                );
+                const missingCol = ftsCols.find(
+                  (c) => !srcColSet.has(c.toLowerCase()),
+                );
+                if (missingCol !== undefined) {
+                  return new ResourceNotFoundError(
+                    `Column '${missingCol}' not found in external content table '${sourceTable}' for FTS table '${tableName}'`,
+                    "COLUMN_NOT_FOUND",
+                    {
+                      resourceType: "column",
+                      resourceName: missingCol,
+                      suggestion: `Ensure column '${missingCol}' exists in source content table '${sourceTable}', or recreate the FTS index '${tableName}'.`,
+                    },
+                  );
+                }
+              }
+            } catch {
+              // Fall through to TABLE_NOT_FOUND
+            }
+          }
           return new ResourceNotFoundError(
             `Source content table '${sourceTable}' not found for external content FTS table '${tableName}'`,
             "TABLE_NOT_FOUND",

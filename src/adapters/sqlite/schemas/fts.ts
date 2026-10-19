@@ -593,6 +593,10 @@ export const FtsMatchInfoSchema = z.preprocess(
       .describe("FTS table name"),
     tableName: z.string().optional().describe("Alias for table"),
     ftsTable: z.string().optional().describe("Alias for table"),
+    schema: z
+      .string()
+      .optional()
+      .describe("Database schema name (e.g., 'main' or 'temp')"),
     query: z
       .string()
       .min(1, "Query cannot be empty")
