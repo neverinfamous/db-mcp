@@ -695,6 +695,54 @@ describe("Core Tools - Convenience", () => {
       })) as { success: boolean; code?: string };
       expect(resQuotedWsTable.success).toBe(false);
       expect(resQuotedWsTable.code).toBe("INVALID_IDENTIFIER");
+
+      // Wrong schema prefix in 3-part rowid reference must fail with COLUMN_NOT_FOUND
+      const resWrongSchemaRowidCol = (await tools.get("sqlite_count")?.({
+        table: "dot.count_tbl",
+        column: "wrong_schema.dot.count_tbl.rowid",
+      })) as { success: boolean; code?: string };
+      expect(resWrongSchemaRowidCol.success).toBe(false);
+      expect(resWrongSchemaRowidCol.code).toBe("COLUMN_NOT_FOUND");
+
+      const resWrongSchemaRowidCond = (await tools.get("sqlite_count")?.({
+        table: "dot.count_tbl",
+        conditions: [
+          { column: "wrong_schema.dot.count_tbl.rowid", operator: "=", value: 1 },
+        ],
+      })) as { success: boolean; code?: string };
+      expect(resWrongSchemaRowidCond.success).toBe(false);
+      expect(resWrongSchemaRowidCond.code).toBe("COLUMN_NOT_FOUND");
+
+      // Literal "<tableName>.rowid" physical column must take precedence over implicit rowid
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "lit_rowid_tbl" ("id" INTEGER PRIMARY KEY, "lit_rowid_tbl.rowid" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "lit_rowid_tbl" VALUES (1, 'hello'), (2, NULL)`,
+      );
+
+      const resLitRowidCol = (await tools.get("sqlite_count")?.({
+        table: "lit_rowid_tbl",
+        col: '"lit_rowid_tbl.rowid"',
+      })) as { success: boolean; count: number };
+      expect(resLitRowidCol.success).toBe(true);
+      expect(resLitRowidCol.count).toBe(1);
+
+      const resLitRowidCond = (await tools.get("sqlite_count")?.({
+        table: "lit_rowid_tbl",
+        conditions: [
+          { column: '"lit_rowid_tbl.rowid"', operator: "=", value: "hello" },
+        ],
+      })) as { success: boolean; count: number };
+      expect(resLitRowidCond.success).toBe(true);
+      expect(resLitRowidCond.count).toBe(1);
+
+      const resImplicitRowidOnLitTbl = (await tools.get("sqlite_count")?.({
+        table: "lit_rowid_tbl",
+        column: "rowid",
+      })) as { success: boolean; count: number };
+      expect(resImplicitRowidOnLitTbl.success).toBe(true);
+      expect(resImplicitRowidOnLitTbl.count).toBe(2);
     });
   });
 
@@ -779,6 +827,30 @@ describe("Core Tools - Convenience", () => {
       })) as { success: boolean; code?: string };
       expect(resWsTable.success).toBe(false);
       expect(resWsTable.code).toBe("VALIDATION_ERROR");
+
+      const resWrongSchemaRowid = (await tools.get("sqlite_exists")?.({
+        table: ".lead_exists",
+        conditions: [
+          { column: "wrong_schema..lead_exists.rowid", operator: "=", value: 1 },
+        ],
+      })) as { success: boolean; code?: string };
+      expect(resWrongSchemaRowid.success).toBe(false);
+      expect(resWrongSchemaRowid.code).toBe("COLUMN_NOT_FOUND");
+
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "lit_exists_tbl" ("id" INTEGER PRIMARY KEY, "lit_exists_tbl.rowid" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "lit_exists_tbl" VALUES (1, 'hello')`,
+      );
+      const resLitExists = (await tools.get("sqlite_exists")?.({
+        table: "lit_exists_tbl",
+        conditions: [
+          { column: '"lit_exists_tbl.rowid"', operator: "=", value: "hello" },
+        ],
+      })) as { success: boolean; exists: boolean };
+      expect(resLitExists.success).toBe(true);
+      expect(resLitExists.exists).toBe(true);
     });
   });
 

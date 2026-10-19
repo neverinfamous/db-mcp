@@ -1439,6 +1439,32 @@ describe("codemode api", () => {
         expect.any(Object),
       );
 
+      // count("test_orders", { user_id: 1 }, true, "status") -> conditions + distinct + column
+      await coreApi["count"]?.("test_orders", { user_id: 1 }, true, "status");
+      expect(countTool.handler).toHaveBeenCalledWith(
+        {
+          table: "test_orders",
+          conditions: [{ column: "user_id", operator: "=", value: 1 }],
+          distinct: true,
+          column: "status",
+        },
+        expect.any(Object),
+      );
+
+      // count("test_users", '[{"column":"role","operator":"IN","value":["admin","user"]}]') -> JSON condition string mapped to conditions
+      await coreApi["count"]?.(
+        "test_users",
+        '[{"column":"role","operator":"IN","value":["admin","user"]}]',
+      );
+      expect(countTool.handler).toHaveBeenCalledWith(
+        {
+          table: "test_users",
+          conditions:
+            '[{"column":"role","operator":"IN","value":["admin","user"]}]',
+        },
+        expect.any(Object),
+      );
+
       // exists("test_users", { column: "username", operator: "=", value: "alice" }) -> single WhereCondition object
       await coreApi["exists"]?.("test_users", {
         column: "username",
