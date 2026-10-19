@@ -84,7 +84,7 @@ const MAX_SQLITE_INT64 = 9223372036854775807n;
  * foreign members (e.g. `id`, `title`, custom metadata) that SpatiaLite's
  * `GeomFromGeoJSON` C parser would otherwise reject.
  */
-function sanitizeGeoJsonGeometry(
+export function sanitizeGeoJsonGeometry(
   geom: Record<string, unknown>,
 ): Record<string, unknown> {
   const typeVal = geom["type"];
@@ -222,17 +222,23 @@ function normalizeEwktDimensions(wktBody: string): string {
  * Normalize 3D/4D coordinate tuples lacking an explicit `Z`/`ZM` modifier in plain WKT
  * so SpatiaLite's `GeomFromText` can parse them.
  */
-function normalizeWktImplicit3d(rawWkt: string): string {
+export function normalizeWktImplicit3d(rawWkt: string): string {
   const numRe = "[-+]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?";
-  const match = new RegExp(
-    `^(\\s*(?:POINT|LINESTRING|POLYGON|MULTIPOINT|MULTILINESTRING|MULTIPOLYGON))\\s*(\\(+\\s*${numRe}\\s+${numRe}\\s+${numRe}(?:\\s+(${numRe}))?\\s*[,)])`,
-    "i",
-  ).exec(rawWkt);
-  if (match?.[1] !== undefined && match[2] !== undefined) {
-    const dimMod = match[3] !== undefined ? " ZM" : " Z";
-    return `${match[1]}${dimMod}${rawWkt.slice(match[1].length).trimStart()}`;
-  }
-  return rawWkt;
+  return rawWkt.replace(
+    new RegExp(
+      `\\b(POINT|LINESTRING|POLYGON|MULTIPOINT|MULTILINESTRING|MULTIPOLYGON)\\s*(\\(+\\s*${numRe}\\s+${numRe}\\s+${numRe}(?:\\s+(${numRe}))?\\s*[,)])`,
+      "gi",
+    ),
+    (
+      _full: string,
+      geomType: string,
+      coordPart: string,
+      fourthCoord: string | undefined,
+    ) => {
+      const dimMod = fourthCoord !== undefined ? " ZM" : " Z";
+      return `${geomType}${dimMod}${coordPart}`;
+    },
+  );
 }
 
 /**

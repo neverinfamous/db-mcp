@@ -397,6 +397,43 @@ describe("SpatiaLite Tools", () => {
 
       expect(result.success).toBe(false);
     });
+
+    it("should support 3-part main.table.column and outer-quoted qualified identifiers", async () => {
+      const loadRes = (await tools.get("sqlite_spatialite_load")?.({})) as {
+        success: boolean;
+      };
+      if (!loadRes.success) return;
+
+      await tools.get("sqlite_spatialite_create_table")?.({
+        tableName: "idx_qual_tbl",
+        geometryColumn: "geom",
+        geometryType: "POINT",
+      });
+
+      const r1 = (await tools.get("sqlite_spatialite_index")?.({
+        tableName: '"main.idx_qual_tbl"',
+        geometryColumn: '"main.idx_qual_tbl.geom"',
+        action: "create",
+      })) as { success: boolean; indexed?: boolean };
+      expect(r1.success).toBe(true);
+      expect(r1.indexed).toBe(true);
+
+      const r2 = (await tools.get("sqlite_spatialite_index")?.({
+        tableName: '"main"."idx_qual_tbl"',
+        geometryColumn: '"main"."idx_qual_tbl"."geom"',
+        action: "check",
+      })) as { success: boolean; indexed?: boolean };
+      expect(r2.success).toBe(true);
+      expect(r2.indexed).toBe(true);
+
+      const r3 = (await tools.get("sqlite_spatialite_index")?.({
+        tableName: "idx_qual_tbl",
+        geometryColumn: '"idx_qual_tbl.geom"',
+        action: "drop",
+      })) as { success: boolean; indexed?: boolean };
+      expect(r3.success).toBe(true);
+      expect(r3.indexed).toBe(false);
+    });
   });
 
   describe("sqlite_spatialite_transform", () => {
@@ -408,6 +445,41 @@ describe("SpatiaLite Tools", () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toBeDefined();
+    });
+
+    it("should support GeoJSON foreign members and implicit 3D/4D WKT and EWKT geometries", async () => {
+      const loadRes = (await tools.get("sqlite_spatialite_load")?.({})) as {
+        success: boolean;
+      };
+      if (!loadRes.success) return;
+
+      const geojsonForeign = (await tools.get("sqlite_spatialite_transform")?.({
+        operation: "buffer",
+        geometry1: {
+          type: "Point",
+          coordinates: [-73.99, 40.75],
+          id: "pt-1",
+          title: "Midtown",
+        },
+        distance: 0.01,
+      })) as { success: boolean; result?: string };
+      expect(geojsonForeign.success).toBe(true);
+      expect(geojsonForeign.result).toContain("POLYGON");
+
+      const wkt3d = (await tools.get("sqlite_spatialite_transform")?.({
+        operation: "envelope",
+        geometry1: "POLYGON((0 0 10, 0 2 10, 2 2 10, 2 0 10, 0 0 10))",
+      })) as { success: boolean; result?: string };
+      expect(wkt3d.success).toBe(true);
+      expect(wkt3d.result).toContain("POLYGON");
+
+      const ewkt3d = (await tools.get("sqlite_spatialite_transform")?.({
+        operation: "buffer",
+        geometry1: "SRID=4326;POINT(1 2 3)",
+        distance: 1,
+      })) as { success: boolean; result?: string };
+      expect(ewkt3d.success).toBe(true);
+      expect(ewkt3d.result).toContain("POLYGON");
     });
   });
 

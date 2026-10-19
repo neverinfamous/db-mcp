@@ -5,6 +5,10 @@ import { SpatialiteTransformOutputSchema } from "../../../sqlite/schemas/index.j
 import { resolveAliases } from "../../../sqlite/types.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import { ensureSpatialite } from "./loader.js";
+import {
+  normalizeWktImplicit3d,
+  sanitizeGeoJsonGeometry,
+} from "./import-helpers.js";
 import { rowStringOrNull } from "../../../../utils/row-accessors.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { GeometryTransformSchema, VALID_OPERATIONS } from "./schemas.js";
@@ -31,7 +35,9 @@ function prepareGeometryInput(
         parsed["type"] === "Feature" &&
         isRecord(parsed["geometry"])
       ) {
-        geoJsonStr = JSON.stringify(parsed["geometry"]);
+        geoJsonStr = JSON.stringify(
+          sanitizeGeoJsonGeometry(parsed["geometry"]),
+        );
       } else if (
         isRecord(parsed) &&
         parsed["type"] === "FeatureCollection" &&
@@ -41,7 +47,7 @@ function prepareGeometryInput(
         const geometries: Record<string, unknown>[] = [];
         for (const feat of parsed["features"]) {
           if (isRecord(feat) && isRecord(feat["geometry"])) {
-            geometries.push(feat["geometry"]);
+            geometries.push(sanitizeGeoJsonGeometry(feat["geometry"]));
           } else {
             geometries.length = 0;
             break;
@@ -55,6 +61,8 @@ function prepareGeometryInput(
             geometries,
           });
         }
+      } else if (isRecord(parsed)) {
+        geoJsonStr = JSON.stringify(sanitizeGeoJsonGeometry(parsed));
       }
     } catch {
       // Let SpatiaLite GeomFromGeoJSON reject invalid JSON
@@ -70,7 +78,7 @@ function prepareGeometryInput(
   const ewktMatch = /^SRID\s*=\s*(-?\d+)\s*;\s*([\s\S]+)$/i.exec(trimmed);
   if (ewktMatch !== null) {
     const embeddedSrid = Number(ewktMatch[1]);
-    const wktBody = (ewktMatch[2] ?? "").trim();
+    const wktBody = normalizeWktImplicit3d((ewktMatch[2] ?? "").trim());
     const effectiveSrid =
       !sridWasExplicit &&
       Number.isInteger(embeddedSrid) &&
@@ -89,7 +97,7 @@ function prepareGeometryInput(
   return {
     sqlExpr: "GeomFromText(?, CAST(? AS INTEGER))",
     parseExpr: "GeomFromText(?)",
-    textParam: rawGeom,
+    textParam: normalizeWktImplicit3d(rawGeom),
     sridParam: defaultSrid,
   };
 }
