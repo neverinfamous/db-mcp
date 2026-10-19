@@ -242,7 +242,7 @@ function stripCommentsAndLiterals(sql: string): string {
 }
 
 const SQL_IDENT_CAPTURE =
-  `(?:"((?:[^"]|"")+)"|'((?:[^']|'')*)'|\`((?:[^\`]|\`\`)+)\`|\\[([^\\]]+)\\]|(\\w+))`;
+  `(?:"((?:[^"]|"")+)"|'((?:[^']|'')*)'|\`((?:[^\`]|\`\`)+)\`|\\[([^\\]]+)\\]|([A-Za-z0-9_$\\u0080-\\uFFFF]+))`;
 const SQL_TABLE_REF_PART = `(?:${SQL_IDENT_CAPTURE}\\s*\\.\\s*)?${SQL_IDENT_CAPTURE}`;
 
 function unescapeMatchedIdent(
@@ -459,9 +459,9 @@ export function createMigrationRisksTool(
             };
 
             // Track table creations in this batch to prevent false alarms on DROP
-            if (/^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE\b/i.test(analyzedPart)) {
+            if (/^CREATE\s+(?:(?:TEMP|TEMPORARY|VIRTUAL)\s+)?TABLE\b/i.test(analyzedPart)) {
               const createTableRegex = new RegExp(
-                `CREATE\\s+(?:(TEMP|TEMPORARY)\\s+)?TABLE(?:\\s+IF\\s+NOT\\s+EXISTS)?(?:\\s+|(?=["'\`\\[]))${SQL_TABLE_REF_PART}`,
+                `CREATE\\s+(?:(TEMP|TEMPORARY)\\s+|VIRTUAL\\s+)?TABLE(?:\\s+IF\\s+NOT\\s+EXISTS)?(?:\\s+|(?=["'\`\\[]))${SQL_TABLE_REF_PART}`,
                 "i",
               );
               const match = createTableRegex.exec(noCommentsPart);
@@ -592,7 +592,8 @@ export function createMigrationRisksTool(
               const isAddColumn = /\bADD\s+(?:COLUMN\s+)?/i.test(analyzedPart);
               if (isAddColumn && /\bNOT\s+NULL\b/i.test(analyzedPart)) {
                 if (
-                  !/\bDEFAULT\b/i.test(analyzedPart) &&
+                  (!/\bDEFAULT\b/i.test(analyzedPart) ||
+                    /\bDEFAULT\s+NULL\b/i.test(analyzedPart)) &&
                   !/\b(?:GENERATED\s+ALWAYS\s+)?AS\s*\(/i.test(analyzedPart)
                 ) {
                   addRisk(
@@ -634,17 +635,32 @@ export function createMigrationRisksTool(
               );
               const renameTableMatch = renameTableRegex.exec(noCommentsPart);
               if (renameTableMatch) {
-                const { table: oldTableName } = extractTableRefFromGroups(
-                  renameTableMatch.slice(1, 11),
-                );
+                const { schema: renameSchema, table: oldTableName } =
+                  extractTableRefFromGroups(renameTableMatch.slice(1, 11));
                 const newTableName = unescapeMatchedIdent(
                   renameTableMatch.slice(11, 16),
                 );
                 if (oldTableName && newTableName) {
                   const oldLower = oldTableName.toLowerCase();
                   const newLower = newTableName.toLowerCase();
+                  const isTempRename =
+                    renameSchema?.toLowerCase() === "temp" ||
+                    (renameSchema?.toLowerCase() !== "main" &&
+                      tempCreatedInBatch.has(oldLower));
 
-                  if (existingTables.has(newLower) || createdInBatch.has(newLower)) {
+                  if (isTempRename) {
+                    if (tempCreatedInBatch.has(newLower)) {
+                      addRisk(
+                        "high",
+                        "syntax",
+                        `Target table '${newTableName}' already exists. RENAME TO will fail.`,
+                        "Ensure target table name is unique or drop it first.",
+                      );
+                    } else if (tempCreatedInBatch.has(oldLower)) {
+                      tempCreatedInBatch.delete(oldLower);
+                      tempCreatedInBatch.add(newLower);
+                    }
+                  } else if (existingTables.has(newLower) || createdInBatch.has(newLower)) {
                     addRisk(
                       "high",
                       "syntax",
@@ -689,14 +705,17 @@ export function createMigrationRisksTool(
                 ? extractTableRefFromGroups(tableMatch.slice(1, 11))
                 : { schema: undefined, table: undefined };
               const isTempDrop = dropSchema?.toLowerCase() === "temp";
+              const isMainDrop = dropSchema?.toLowerCase() === "main";
               const lowerTableName = tableName?.toLowerCase();
 
               if (
                 lowerTableName &&
                 (isTempDrop
                   ? tempCreatedInBatch.has(lowerTableName)
-                  : createdInBatch.has(lowerTableName) ||
-                    tempCreatedInBatch.has(lowerTableName))
+                  : isMainDrop
+                    ? createdInBatch.has(lowerTableName)
+                    : createdInBatch.has(lowerTableName) ||
+                      tempCreatedInBatch.has(lowerTableName))
               ) {
                 // Table was created in this same migration batch, so dropping it is not a data loss risk
                 addRisk(
@@ -704,7 +723,7 @@ export function createMigrationRisksTool(
                   "destructive",
                   `DROP TABLE '${tableName}' is dropping a table created in the same batch.`,
                 );
-                if (isTempDrop || tempCreatedInBatch.has(lowerTableName)) {
+                if (isTempDrop || (!isMainDrop && tempCreatedInBatch.has(lowerTableName))) {
                   tempCreatedInBatch.delete(lowerTableName);
                 } else {
                   createdInBatch.delete(lowerTableName);

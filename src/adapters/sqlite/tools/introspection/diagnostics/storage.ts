@@ -118,7 +118,7 @@ export function createStorageAnalysisTool(
                FROM main.dbstat d
                JOIN main.sqlite_master m ON d.name = m.name COLLATE NOCASE AND m.type IN ('table', 'index')
                ${excludeSystem ? "WHERE m.tbl_name NOT LIKE 'sqlite_%' AND m.tbl_name NOT LIKE '_mcp_%'" : ""}
-               GROUP BY m.tbl_name
+               GROUP BY m.tbl_name COLLATE NOCASE
                ORDER BY size_bytes DESC`,
             );
 

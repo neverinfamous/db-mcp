@@ -1265,6 +1265,58 @@ describe("Introspection Schema Tools", () => {
       const r5 = result.risks.find((r) => r.statementIndex === 5);
       expect(r5?.riskLevel).toBe("critical");
     });
+
+    it("should distinguish DROP TABLE main.tbl from TEMP batch tables, track TEMP RENAME TO, track CREATE VIRTUAL TABLE, flag NOT NULL DEFAULT NULL, and parse $ identifiers", async () => {
+      const result = (await tools.get("sqlite_migration_risks")?.({
+        statements: [
+          // 0: Create TEMP table with same name as existing main table 'departments'
+          "CREATE TEMP TABLE departments (id INT)",
+          // 1: Explicitly dropping main.departments while temp.departments exists in batch must still be critical
+          "DROP TABLE main.departments",
+          // 2: Rename temp.departments to temp_depts_renamed and drop it (both low/0 risk)
+          "ALTER TABLE temp.departments RENAME TO temp_depts_renamed",
+          // 3: Dropping renamed temp table created in same batch is low risk
+          "DROP TABLE temp_depts_renamed",
+          // 4: CREATE VIRTUAL TABLE tracked in batch so dropping it in statement 5 is low risk
+          "CREATE VIRTUAL TABLE batch_fts USING fts5(title)",
+          // 5: Dropping virtual table created in same batch is low risk
+          "DROP TABLE batch_fts",
+          // 6: ADD COLUMN NOT NULL DEFAULT NULL is a high risk alter_limitation
+          "ALTER TABLE employees ADD COLUMN bad_col TEXT NOT NULL DEFAULT NULL",
+          // 7 & 8: Unquoted table names with $ should not be truncated at $
+          "CREATE TABLE tbl$1 (id INT)",
+          "CREATE TABLE tbl$2 (id INT)",
+        ],
+      })) as {
+        success: boolean;
+        risks: {
+          statementIndex: number;
+          riskLevel: string;
+          category: string;
+          description: string;
+        }[];
+      };
+
+      expect(result.success).toBe(true);
+      const r1 = result.risks.find((r) => r.statementIndex === 1);
+      expect(r1?.riskLevel).toBe("critical");
+      expect(r1?.description).toContain("employees");
+
+      const r3 = result.risks.find((r) => r.statementIndex === 3);
+      expect(r3?.riskLevel).toBe("low");
+      expect(r3?.category).toBe("destructive");
+
+      const r5 = result.risks.find((r) => r.statementIndex === 5);
+      expect(r5?.riskLevel).toBe("low");
+      expect(r5?.category).toBe("destructive");
+
+      const r6 = result.risks.find((r) => r.statementIndex === 6);
+      expect(r6?.riskLevel).toBe("high");
+      expect(r6?.category).toBe("alter_limitation");
+
+      // Statement 8 ('tbl$2') must not collide with statement 7 ('tbl$1')
+      expect(result.risks.some((r) => r.statementIndex === 8)).toBe(false);
+    });
   });
 
   // ===========================================================================
