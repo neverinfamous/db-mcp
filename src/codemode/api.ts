@@ -4137,7 +4137,9 @@ function normalizeParams(
     const isWhereString = (v: unknown): boolean =>
       typeof v === "string" &&
       !/[;]|--|\/\*/.test(v) &&
-      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or|not)\s+|\s+null\b/i.test(v) ||
+        (v.trim().startsWith("{") && v.trim().endsWith("}")) ||
+        (v.trim().startsWith("[") && v.trim().endsWith("]")));
     const hasGroupOption = (v: unknown): boolean =>
       isRecord(v) &&
       ("groupBy" in v ||
@@ -4149,7 +4151,9 @@ function normalizeParams(
         "by" in v);
     const isStatWord = (v: unknown): boolean =>
       typeof v === "string" &&
-      /^(?:sum|avg|min|max|count)$/i.test(v.trim());
+      /^(?:sum|avg|mean|average|min|minimum|max|maximum|count|cnt|total)$/i.test(
+        v.trim(),
+      );
     const isOrderByWord = (v: unknown): boolean =>
       typeof v === "string" && /^(?:value|group)$/i.test(v.trim());
     const isOrderDirWord = (v: unknown): boolean =>
@@ -4164,7 +4168,7 @@ function normalizeParams(
     } else if (args.length >= 3 && typeof args[1] === "string") {
       const thirdIsOption =
         (typeof args[2] === "string" &&
-          args[2].trim().toLowerCase() === "count") ||
+          /^(?:count|cnt)$/i.test(args[2].trim())) ||
         isOrderByWord(args[2]) ||
         isOrderDirWord(args[2]) ||
         typeof args[2] === "number" ||
@@ -4217,7 +4221,9 @@ function normalizeParams(
     const isWhereString = (v: unknown): boolean =>
       typeof v === "string" &&
       !/[;]|--|\/\*/.test(v) &&
-      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or|not)\s+|\s+null\b/i.test(v) ||
+        (v.trim().startsWith("{") && v.trim().endsWith("}")) ||
+        (v.trim().startsWith("[") && v.trim().endsWith("]")));
     if (
       args.length >= 3 &&
       (Array.isArray(args[2]) || isRecord(args[2]) || isWhereString(args[2]))
@@ -9456,6 +9462,100 @@ function normalizeParams(
                               "lngCol",
                               "lngColumn",
                             ]
+                          : []),
+                      ])
+                    : methodName === "statsGroupBy" ||
+                      scopedKey === "stats.statsGroupBy" ||
+                      methodName === "groupBy" ||
+                      scopedKey === "stats.groupBy"
+                    ? new Set([
+                        "conditions",
+                        "condition",
+                        "filter",
+                        "where",
+                        "whereClause",
+                        "orderBy",
+                        "sortBy",
+                        "orderDirection",
+                        "sortOrder",
+                        "dir",
+                        "maxGroups",
+                        "maxResults",
+                        "maxRows",
+                        "groupBy",
+                        "groupByColumn",
+                        "groupColumn",
+                        "valueColumn",
+                        ...(result["valueColumn"] === undefined &&
+                        result["column"] === undefined
+                          ? ["column", "columnName", "col", "field"]
+                          : []),
+                        ...(result["groupByColumn"] === undefined
+                          ? ["by"]
+                          : []),
+                        ...(result["stat"] === undefined
+                          ? [
+                              "stat",
+                              "statistic",
+                              "agg",
+                              "aggregate",
+                              "aggregation",
+                              ...(["fn", "func"].filter((k) => {
+                                const v: unknown = Reflect.get(arg, k);
+                                return (
+                                  typeof v === "string" &&
+                                  /^(?:sum|avg|mean|average|min|minimum|max|maximum|count|cnt|total)$/i.test(
+                                    v.trim(),
+                                  )
+                                );
+                              })),
+                            ]
+                          : []),
+                        ...(result["orderBy"] === undefined ||
+                        result["orderDirection"] === undefined
+                          ? (["order", "sort", "direction"].filter((k) => {
+                              const v: unknown = Reflect.get(arg, k);
+                              return (
+                                typeof v === "string" &&
+                                /^(?:value|group|asc|desc)$/i.test(v.trim())
+                              );
+                            }))
+                          : []),
+                        ...(result["limit"] === undefined
+                          ? ["limit", "n", "top", "max"]
+                          : []),
+                      ])
+                    : methodName === "statsHistogram" ||
+                      scopedKey === "stats.statsHistogram" ||
+                      methodName === "histogram" ||
+                      scopedKey === "stats.histogram"
+                    ? new Set([
+                        "conditions",
+                        "condition",
+                        "filter",
+                        "where",
+                        "whereClause",
+                        ...(result["buckets"] === undefined
+                          ? [
+                              "buckets",
+                              "bins",
+                              "nbins",
+                              "numBuckets",
+                              "bucketCount",
+                              "binCount",
+                              "tiles",
+                              ...(["n", "count", "groups"].filter((k) => {
+                                const v: unknown = Reflect.get(arg, k);
+                                return (
+                                  typeof v === "number" ||
+                                  (typeof v === "string" &&
+                                    /^\s*-?\d+\s*$/.test(v))
+                                );
+                              })),
+                            ]
+                          : []),
+                        ...(result["column"] === undefined
+                          ? ["column", "columnName", "col", "field", "valueColumn"]
                           : []),
                       ])
                     : methodName === "statsPercentile" ||

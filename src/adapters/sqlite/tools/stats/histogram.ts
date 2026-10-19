@@ -42,12 +42,20 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
         let aliasedParams = resolveAliases(params, {
           tableName: "table",
           name: "table",
+          tbl: "table",
           columnName: "column",
           col: "column",
+          field: "column",
+          valueColumn: "column",
           numBuckets: "buckets",
           bins: "buckets",
+          nbins: "buckets",
           bucketCount: "buckets",
           binCount: "buckets",
+          tiles: "buckets",
+          groups: "buckets",
+          n: "buckets",
+          count: "buckets",
         });
         aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = HistogramSchema.parse(aliasedParams);
@@ -97,12 +105,14 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        const minVal = rowNumber(minMaxResult.rows?.[0], "min_val");
-        const maxVal = rowNumber(minMaxResult.rows?.[0], "max_val");
+        const normZero = (n: number): number => (n === 0 ? 0 : n);
+        const minVal = normZero(rowNumber(minMaxResult.rows?.[0], "min_val"));
+        const maxVal = normZero(rowNumber(minMaxResult.rows?.[0], "max_val"));
         const rawRange = maxVal - minVal;
-        const bucketSize = Number.isFinite(rawRange)
+        const rawBucketSize = Number.isFinite(rawRange)
           ? rawRange / input.buckets
           : maxVal / input.buckets - minVal / input.buckets;
+        const bucketSize = normZero(rawBucketSize);
 
         if (!Number.isFinite(bucketSize)) {
           throw new ValidationError(
@@ -139,7 +149,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
             ? direct
             : ((input.buckets - k) / input.buckets) * minVal +
               (k / input.buckets) * maxVal;
-          return Math.min(maxVal, Math.max(minVal, interpolated));
+          return normZero(Math.min(maxVal, Math.max(minVal, interpolated)));
         };
 
         const bucketCases = [];

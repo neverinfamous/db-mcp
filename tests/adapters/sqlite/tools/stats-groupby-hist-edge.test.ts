@@ -287,5 +287,126 @@ describe("Statistics GroupBy & Histogram Edge Cases", () => {
     };
     expect(hist4Map.success).toBe(true);
     expect(hist4Map.buckets.reduce((s, b) => s + b.count, 0)).toBe(3);
+
+    // Condition map keys like "type", "status", "id", "name", "mode" must NOT be swallowed as tool options
+    await adapter.executeWriteQuery(
+      "CREATE TABLE typed_items (id INTEGER PRIMARY KEY, type TEXT, status TEXT, grp TEXT, val REAL)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO typed_items (id, type, status, grp, val) VALUES (1, 'A', 'active', 'G1', 10), (2, 'A', 'active', 'G2', 20), (3, 'B', 'inactive', 'G1', 100)",
+    );
+
+    const gbTypeMap = (await statsApi["statsGroupBy"]?.(
+      "typed_items",
+      "val",
+      "grp",
+      "sum",
+      { type: "A" },
+    )) as {
+      success: boolean;
+      rowCount: number;
+      results: Record<string, unknown>[];
+    };
+    expect(gbTypeMap.success).toBe(true);
+    expect(gbTypeMap.rowCount).toBe(2);
+    const g1Filtered = gbTypeMap.results.find((r) => r["grp"] === "G1");
+    expect(g1Filtered?.["_mcp_stat_value"]).toBe(10);
+
+    const histTypeMap = (await statsApi["statsHistogram"]?.(
+      "typed_items",
+      "val",
+      2,
+      { type: "A" },
+    )) as {
+      success: boolean;
+      buckets: { count: number }[];
+    };
+    expect(histTypeMap.success).toBe(true);
+    expect(histTypeMap.buckets.reduce((s, b) => s + b.count, 0)).toBe(2);
+
+    const hist3TypeMap = (await statsApi["statsHistogram"]?.(
+      "typed_items",
+      "val",
+      { status: "active" },
+      2,
+    )) as {
+      success: boolean;
+      buckets: { count: number }[];
+    };
+    expect(hist3TypeMap.success).toBe(true);
+    expect(hist3TypeMap.buckets.reduce((s, b) => s + b.count, 0)).toBe(2);
+  });
+
+  it("handles table.* wildcard normalization, _mcp_stat_value groupBy collision, 64-bit integer group keys, and -0 normalization", async () => {
+    const gbTableStarCount = (await tools.get("sqlite_stats_group_by")?.({
+      tbl: "sales",
+      field: "sales.*",
+      group: "category",
+      agg: "cnt",
+    })) as {
+      success: boolean;
+      statistic: string;
+      results: Record<string, unknown>[];
+    };
+    expect(gbTableStarCount.success).toBe(true);
+    expect(gbTableStarCount.statistic).toBe("count");
+    expect(
+      gbTableStarCount.results.find((r) => r["category"] === "Fruit")?.[
+        "_mcp_stat_value"
+      ],
+    ).toBe(3);
+
+    const gbTableStarSum = (await tools.get("sqlite_stats_group_by")?.({
+      table: "sales",
+      column: "sales.*",
+      groupBy: "category",
+      stat: "sum",
+    })) as { success: boolean; code: string };
+    expect(gbTableStarSum.success).toBe(false);
+    expect(gbTableStarSum.code).toBe("VALIDATION_ERROR");
+
+    await adapter.executeWriteQuery(
+      'CREATE TABLE stat_collision ("_mcp_stat_value" TEXT, val REAL, big_grp INTEGER)',
+    );
+    await adapter.executeWriteQuery(
+      `INSERT INTO stat_collision VALUES
+        ('g_high', 50.0, 9007199254740992),
+        ('g_low', -0.0, 9007199254740993)`,
+    );
+
+    const gbCollision = (await tools.get("sqlite_stats_group_by")?.({
+      table: "stat_collision",
+      column: "val",
+      groupBy: "_mcp_stat_value",
+      stat: "sum",
+      orderBy: "value",
+      orderDirection: "desc",
+    })) as {
+      success: boolean;
+      results: Record<string, unknown>[];
+    };
+    expect(gbCollision.success).toBe(true);
+    expect(gbCollision.results[0]?.["_mcp_group_key"]).toBe("g_high");
+    expect(gbCollision.results[0]?.["_mcp_stat_value"]).toBe(50);
+    expect(gbCollision.results[1]?.["_mcp_group_key"]).toBe("g_low");
+    expect(Object.is(gbCollision.results[1]?.["_mcp_stat_value"], -0)).toBe(
+      false,
+    );
+    expect(gbCollision.results[1]?.["_mcp_stat_value"]).toBe(0);
+
+    const gbBigIntGroup = (await tools.get("sqlite_stats_group_by")?.({
+      table: "stat_collision",
+      column: "val",
+      groupBy: "big_grp",
+      stat: "count",
+      orderBy: "group",
+      orderDirection: "asc",
+    })) as {
+      success: boolean;
+      results: Record<string, unknown>[];
+    };
+    expect(gbBigIntGroup.success).toBe(true);
+    expect(gbBigIntGroup.results[0]?.["big_grp"]).toBe("9007199254740992");
+    expect(gbBigIntGroup.results[1]?.["big_grp"]).toBe("9007199254740993");
   });
 });

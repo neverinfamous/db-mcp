@@ -453,7 +453,7 @@ export function formatCellValue(val: unknown): unknown {
   if (typeof val === 'number') {
     if (Number.isNaN(val)) return "NaN";
     if (!Number.isFinite(val)) return val > 0 ? "Infinity" : "-Infinity";
-    return val;
+    return val === 0 ? 0 : val;
   }
   if (val instanceof Uint8Array) {
     // Node.js Buffer extends Uint8Array, so this covers Buffers too

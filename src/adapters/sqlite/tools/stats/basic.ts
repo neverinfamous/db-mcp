@@ -282,17 +282,33 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
         let aliasedParams = resolveAliases(params, {
           tableName: "table",
           name: "table",
+          tbl: "table",
           valueColumn: "column",
           columnName: "column",
           col: "column",
+          field: "column",
           groupByColumn: "groupBy",
           groupColumn: "groupBy",
           by: "groupBy",
+          group: "groupBy",
           statistic: "stat",
+          agg: "stat",
+          aggregate: "stat",
+          aggregation: "stat",
+          fn: "stat",
+          func: "stat",
           sort: "orderBy",
+          sortBy: "orderBy",
           direction: "orderDirection",
           order: "orderDirection",
+          sortOrder: "orderDirection",
+          dir: "orderDirection",
           maxGroups: "limit",
+          maxResults: "limit",
+          maxRows: "limit",
+          max: "limit",
+          n: "limit",
+          top: "limit",
         });
         aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = GroupByStatsSchema.parse(aliasedParams);
@@ -301,7 +317,16 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const rawValueCol = input.valueColumn ?? input.column;
         const groupByCol = input.groupByColumn ?? input.groupBy;
         const rawStat = input.stat ?? input.statistic ?? "count";
-        const statType = rawStat.trim().toLowerCase();
+        const rawStatTrimmed = rawStat.trim().toLowerCase();
+        const statSynonyms: Record<string, (typeof VALID_STAT_TYPES)[number]> = {
+          mean: "avg",
+          average: "avg",
+          cnt: "count",
+          total: "sum",
+          minimum: "min",
+          maximum: "max",
+        };
+        const statType = statSynonyms[rawStatTrimmed] ?? rawStatTrimmed;
 
         // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
         if (
@@ -314,7 +339,7 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        const valueCol =
+        const initialValueCol =
           (rawValueCol === undefined || rawValueCol === null) &&
           statType === "count"
             ? "*"
@@ -322,12 +347,26 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (tableName === undefined || tableName === null)
           throw new ValidationError("table (or tableName) is required");
-        if (valueCol === undefined || valueCol === null)
+        if (initialValueCol === undefined || initialValueCol === null)
           throw new ValidationError("valueColumn (or column) is required");
         if (groupByCol === undefined || groupByCol === null)
           throw new ValidationError("groupByColumn (or groupBy) is required");
 
         const tableCheck = await validateTableExists(adapter, tableName);
+        let valueCol = initialValueCol;
+        if (
+          valueCol !== "*" &&
+          valueCol !== "1" &&
+          !/["'`\]]\s*$/.test(valueCol) &&
+          extractBareColumnName(
+            valueCol,
+            tableCheck.table,
+            tableCheck.schema,
+          ) === "*"
+        ) {
+          valueCol = "*";
+        }
+
         const colsToValidate = [groupByCol];
         if (valueCol !== "*" && valueCol !== "1") {
           colsToValidate.push(valueCol);
@@ -366,20 +405,25 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const groupByColumn = quoteSingleIdentifier(resolvedGroupByCol);
 
         const statFunc = statType.toUpperCase();
+        const aggSqlAlias =
+          resolvedGroupByCol.toLowerCase() === "_mcp_agg_val"
+            ? "_mcp_agg_val_2"
+            : "_mcp_agg_val";
+        const groupSelectExpr = `CASE WHEN typeof(${groupByColumn}) = 'integer' AND (${groupByColumn} > 9007199254740991 OR ${groupByColumn} < -9007199254740991) THEN CAST(${groupByColumn} AS TEXT) ELSE ${groupByColumn} END`;
 
-        let sql = `SELECT ${groupByColumn}, `;
+        let sql = `SELECT ${groupSelectExpr} as _mcp_group_key, `;
         if (statType === "avg") {
           const finiteExpr = `CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN ${valueColumn} END`;
           const scaledExpr = `CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN ${valueColumn} / 4294967296.0 END`;
-          sql += `CASE WHEN ABS(AVG(${finiteExpr})) < 9e999 THEN AVG(${finiteExpr}) ELSE AVG(${scaledExpr}) * 4294967296.0 END as _mcp_stat_value`;
+          sql += `CASE WHEN ABS(AVG(${finiteExpr})) < 9e999 THEN AVG(${finiteExpr}) ELSE AVG(${scaledExpr}) * 4294967296.0 END as ${aggSqlAlias}`;
         } else if (statType === "sum") {
           const finiteRealExpr = `CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN CAST(${valueColumn} AS REAL) END`;
           const scaledExpr = `CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN ${valueColumn} / 4294967296.0 END`;
-          sql += `CASE WHEN ABS(SUM(${finiteRealExpr})) < 9e999 THEN SUM(${finiteRealExpr}) ELSE SUM(${scaledExpr}) * 4294967296.0 END as _mcp_stat_value`;
+          sql += `CASE WHEN ABS(SUM(${finiteRealExpr})) < 9e999 THEN SUM(${finiteRealExpr}) ELSE SUM(${scaledExpr}) * 4294967296.0 END as ${aggSqlAlias}`;
         } else if (statType !== "count") {
-          sql += `${statFunc}(CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN ${valueColumn} END) as _mcp_stat_value`;
+          sql += `${statFunc}(CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN ${valueColumn} END) as ${aggSqlAlias}`;
         } else {
-          sql += `${statFunc}(${valueColumn}) as _mcp_stat_value`;
+          sql += `${statFunc}(${valueColumn}) as ${aggSqlAlias}`;
         }
         sql += `\n                  FROM ${table}`;
 
@@ -397,27 +441,26 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const orderDirection = input.orderDirection === "asc" ? "ASC" : "DESC";
         const orderClause =
           input.orderBy === "value"
-            ? `CASE WHEN _mcp_stat_value IS NULL THEN 1 ELSE 0 END, _mcp_stat_value ${orderDirection}`
+            ? `CASE WHEN ${aggSqlAlias} IS NULL THEN 1 ELSE 0 END, ${aggSqlAlias} ${orderDirection}`
             : `${groupByColumn} ${orderDirection}`;
         sql += ` GROUP BY ${groupByColumn} ORDER BY ${orderClause} LIMIT ${input.limit}`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
+        const outputGroupKey =
+          resolvedGroupByCol === "_mcp_stat_value"
+            ? "_mcp_group_key"
+            : resolvedGroupByCol;
 
         const formattedResults =
           result.rows?.map((row) => {
-            const formatted: Record<string, unknown> = {};
-            for (const key in row) {
-              if (key === "_mcp_stat_value") {
-                const val = row[key];
-                formatted[key] =
-                  typeof val === "number" && !Number.isFinite(val)
-                    ? null
-                    : formatCellValue(val);
-              } else {
-                formatted[key] = formatCellValue(row[key]);
-              }
-            }
-            return formatted;
+            const val = row[aggSqlAlias];
+            return {
+              [outputGroupKey]: formatCellValue(row["_mcp_group_key"]),
+              _mcp_stat_value:
+                typeof val === "number" && !Number.isFinite(val)
+                  ? null
+                  : formatCellValue(val),
+            };
           }) ?? [];
 
         return {
