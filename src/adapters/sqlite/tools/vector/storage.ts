@@ -1354,7 +1354,11 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const expandedIds: (string | number)[] = [];
+        const unsafeIntStrings: string[] = [];
         const seenIds = new Set<string>();
+        const seenUnsafeInts = new Set<string>();
+        const minInt64 = -9223372036854775808n;
+        const maxInt64 = 9223372036854775807n;
         for (const id of input.ids) {
           if (typeof id === "number" && !Number.isFinite(id)) {
             throw new ValidationError(
@@ -1389,19 +1393,47 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
               !/^0[xbo]/i.test(trimmedId) &&
               Number.isFinite(Number(trimmedId))
             ) {
+              const isIntegerLiteral = /^[+-]?\d+$/.test(trimmedId);
               const numId = Number(trimmedId);
-              const numKey = `number:${String(numId)}`;
-              if (!seenIds.has(numKey)) {
-                seenIds.add(numKey);
-                expandedIds.push(numId);
+              if (!isIntegerLiteral || Number.isSafeInteger(numId)) {
+                const numKey = `number:${String(numId)}`;
+                if (!seenIds.has(numKey)) {
+                  seenIds.add(numKey);
+                  expandedIds.push(numId);
+                }
+              } else {
+                try {
+                  const bigVal = BigInt(trimmedId);
+                  if (bigVal >= minInt64 && bigVal <= maxInt64) {
+                    const canonicalInt = bigVal.toString();
+                    const canonicalKey = `string:${canonicalInt}`;
+                    if (!seenIds.has(canonicalKey)) {
+                      seenIds.add(canonicalKey);
+                      expandedIds.push(canonicalInt);
+                    }
+                    if (!seenUnsafeInts.has(canonicalInt)) {
+                      seenUnsafeInts.add(canonicalInt);
+                      unsafeIntStrings.push(canonicalInt);
+                    }
+                  }
+                } catch {
+                  // Not a valid BigInt
+                }
               }
             }
           }
         }
 
         // Parameterized to prevent SQL injection, using json_each to bypass variables limit
-        const sql = `DELETE FROM ${table} WHERE ${idColumn} IN (SELECT value FROM json_each(?))`;
-        const result = await adapter.executeWriteQuery(sql, [JSON.stringify(expandedIds)]);
+        const sql =
+          unsafeIntStrings.length > 0
+            ? `DELETE FROM ${table} WHERE ${idColumn} IN (SELECT value FROM json_each(?) UNION ALL SELECT CAST(value AS INTEGER) FROM json_each(?))`
+            : `DELETE FROM ${table} WHERE ${idColumn} IN (SELECT value FROM json_each(?))`;
+        const sqlParams =
+          unsafeIntStrings.length > 0
+            ? [JSON.stringify(expandedIds), JSON.stringify(unsafeIntStrings)]
+            : [JSON.stringify(expandedIds)];
+        const result = await adapter.executeWriteQuery(sql, sqlParams);
         if (result.rowsAffected === 0) {
           await verifyIdColumnExists();
         }

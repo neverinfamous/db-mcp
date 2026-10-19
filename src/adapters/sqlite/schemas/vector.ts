@@ -195,14 +195,52 @@ const coerceArray = (val: unknown): unknown => {
   return val;
 };
 
+const MIN_SQLITE_INT64 = -9223372036854775808n;
+const MAX_SQLITE_INT64 = 9223372036854775807n;
+
+const coerceVectorId = (val: unknown): unknown => {
+  if (typeof val === "bigint") {
+    if (val < MIN_SQLITE_INT64 || val > MAX_SQLITE_INT64) {
+      return val;
+    }
+    if (
+      val >= BigInt(Number.MIN_SAFE_INTEGER) &&
+      val <= BigInt(Number.MAX_SAFE_INTEGER)
+    ) {
+      return Number(val);
+    }
+    return String(val);
+  }
+  return val;
+};
+
+const toSafeIdNum = (v: unknown): unknown => {
+  if (typeof v !== "string" || !isDecimalNumberString(v)) return v;
+  const trimmed = v.trim();
+  const num = Number(trimmed);
+  if (/^[+-]?\d+$/.test(trimmed) && !Number.isSafeInteger(num)) {
+    return trimmed;
+  }
+  return num;
+};
+
 const coerceDeleteIds = (val: unknown): unknown => {
-  if (Array.isArray(val)) return val;
+  if (Array.isArray(val)) {
+    return (val as unknown[]).map(coerceVectorId);
+  }
+  if (typeof val === "bigint") {
+    const coerced = coerceVectorId(val);
+    return typeof coerced === "bigint" ? val : [coerced];
+  }
   if (typeof val === "string") {
-    try {
-      const parsed = JSON.parse(val) as unknown;
-      if (Array.isArray(parsed)) return parsed;
-    } catch {
-      /* ignore */
+    const hasUnsafeIntToken = /(?<!["'\w.-])[+-]?\d{16,}(?!["'\w.-])/.test(val);
+    if (!hasUnsafeIntToken) {
+      try {
+        const parsed = JSON.parse(val) as unknown;
+        if (Array.isArray(parsed)) return parsed;
+      } catch {
+        /* ignore */
+      }
     }
     const trimmed = val.trim();
     if (/^\[.*\]$/s.test(trimmed)) {
@@ -220,7 +258,7 @@ const coerceDeleteIds = (val: unknown): unknown => {
           ) {
             return p.slice(1, -1);
           }
-          return toNum(p);
+          return toSafeIdNum(p);
         });
       }
     }
@@ -230,7 +268,7 @@ const coerceDeleteIds = (val: unknown): unknown => {
         .map((s) => s.trim())
         .filter((s) => s.length > 0);
       if (parts.length > 1 && parts.every((p) => isDecimalNumberString(p))) {
-        return parts.map((p) => Number(p));
+        return parts.map((p) => toSafeIdNum(p));
       }
     }
     if (trimmed !== "") return [val];
@@ -426,19 +464,6 @@ export const VectorDistanceOutputSchema = z
 // =============================================================================
 // Input Schemas
 // =============================================================================
-
-const coerceVectorId = (val: unknown): unknown => {
-  if (typeof val === "bigint") {
-    if (
-      val >= BigInt(Number.MIN_SAFE_INTEGER) &&
-      val <= BigInt(Number.MAX_SAFE_INTEGER)
-    ) {
-      return Number(val);
-    }
-    return String(val);
-  }
-  return val;
-};
 
 export const VectorStoreSchema = z.preprocess(
   (val) =>
@@ -1034,22 +1059,30 @@ export const VectorDeleteSchema = z.preprocess(
   (val) =>
     resolveAliases(val, {
       tableName: "table",
+      table_name: "table",
       name: "table",
       idCol: "idColumn",
+      id_column: "idColumn",
       pk: "idColumn",
       primaryKey: "idColumn",
+      primary_key: "idColumn",
       id: "ids",
       rowId: "ids",
+      row_id: "ids",
       rowIds: "ids",
+      row_ids: "ids",
       values: "ids",
     }),
   z.object({
     table: z.string().describe("Table name"),
-    idColumn: z
-      .string()
-      .optional()
-      .default("id")
-      .describe("ID column name (default: 'id')"),
+    idColumn: z.preprocess(
+      (val: unknown) => (val === null ? undefined : val),
+      z
+        .string()
+        .optional()
+        .default("id")
+        .describe("ID column name (default: 'id')"),
+    ),
     ids: z.preprocess(
       coerceDeleteIds,
       z.array(z.union([z.string(), z.number()])).describe("IDs to delete"),
@@ -1061,30 +1094,46 @@ export const VectorGetSchema = z.preprocess(
   (val) =>
     resolveAliases(val, {
       tableName: "table",
+      table_name: "table",
       name: "table",
       idCol: "idColumn",
+      id_column: "idColumn",
       pk: "idColumn",
       primaryKey: "idColumn",
+      primary_key: "idColumn",
       vectorCol: "vectorColumn",
+      vector_column: "vectorColumn",
       embeddingColumn: "vectorColumn",
+      embedding_column: "vectorColumn",
       vecColumn: "vectorColumn",
+      vec_column: "vectorColumn",
       column: "vectorColumn",
       col: "vectorColumn",
       rowId: "id",
+      row_id: "id",
     }),
   z.object({
     table: z.string().describe("Table name"),
-    idColumn: z
-      .string()
-      .optional()
-      .default("id")
-      .describe("ID column name (default: 'id')"),
-    vectorColumn: z
-      .string()
-      .optional()
-      .default("vector")
-      .describe("Vector column name (default: 'vector')"),
-    id: z.union([z.string(), z.number()]).describe("Row identifier"),
+    idColumn: z.preprocess(
+      (val: unknown) => (val === null ? undefined : val),
+      z
+        .string()
+        .optional()
+        .default("id")
+        .describe("ID column name (default: 'id')"),
+    ),
+    vectorColumn: z.preprocess(
+      (val: unknown) => (val === null ? undefined : val),
+      z
+        .string()
+        .optional()
+        .default("vector")
+        .describe("Vector column name (default: 'vector')"),
+    ),
+    id: z.preprocess(
+      coerceVectorId,
+      z.union([z.string(), z.number()]).describe("Row identifier"),
+    ),
   }),
 );
 

@@ -1586,9 +1586,106 @@ describe("Vector Tools", () => {
       expect(badDateStore.success).toBe(false);
       expect(badDateStore.code).toBe("VALIDATION_ERROR");
     });
+
+    it("should preserve 64-bit integer ID precision and support BigInt/aliases in sqlite_vector_get and sqlite_vector_delete", async () => {
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      } as never);
+
+      // 1. INTEGER PRIMARY KEY table with adjacent >53-bit integers (2^53 and 2^53 + 1)
+      await adapter.executeQuery(
+        "CREATE TABLE vec_int64_pk (id INTEGER PRIMARY KEY, vector TEXT, big_meta INTEGER)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO vec_int64_pk VALUES (9007199254740992, '[1, 0]', 9007199254740992), (9007199254740993, '[0, 1]', 9007199254740995)",
+      );
+
+      const getInt64 = (await api.vector["get"]?.({
+        table_name: "vec_int64_pk",
+        row_id: 9007199254740993n,
+        id_column: null,
+        vector_column: null,
+      })) as {
+        success: boolean;
+        id: string | number;
+        vector: number[];
+        metadata: Record<string, unknown>;
+      };
+      expect(getInt64.success).toBe(true);
+      expect(getInt64.id).toBe("9007199254740993");
+      expect(getInt64.vector).toEqual([0, 1]);
+      expect(getInt64.metadata["id"]).toBe("9007199254740993");
+      expect(getInt64.metadata["big_meta"]).toBe("9007199254740995");
+
+      // Delete only 9007199254740993 via JSON array string; 9007199254740992 must remain
+      const delInt64 = (await api.vector["delete"]?.({
+        table_name: "vec_int64_pk",
+        row_ids: "[9007199254740993]",
+        id_column: null,
+      })) as { success: boolean; deleted: number };
+      expect(delInt64.success).toBe(true);
+      expect(delInt64.deleted).toBe(1);
+
+      const remainingInt64 = await adapter.executeReadQuery(
+        "SELECT CAST(id AS TEXT) AS id_str FROM vec_int64_pk",
+      );
+      expect(remainingInt64.rows).toEqual([{ id_str: "9007199254740992" }]);
+
+      // 2. ANY PRIMARY KEY table with integer-stored >53-bit IDs
+      await adapter.executeQuery(
+        "CREATE TABLE vec_any64_pk (doc_id ANY PRIMARY KEY, vector TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO vec_any64_pk VALUES (9007199254740992, '[1, 0]'), (9007199254740993, '[0, 1]')",
+      );
+
+      const getAny64 = (await api.vector["get"]?.("vec_any64_pk", 9007199254740993n, {
+        idColumn: "doc_id",
+      })) as { success: boolean; vector: number[]; metadata: Record<string, unknown> };
+      expect(getAny64.success).toBe(true);
+      expect(getAny64.vector).toEqual([0, 1]);
+      expect(getAny64.metadata["doc_id"]).toBe("9007199254740993");
+
+      const delAny64 = (await api.vector["delete"]?.(
+        "vec_any64_pk",
+        9007199254740993n,
+        { idColumn: "doc_id" },
+      )) as { success: boolean; deleted: number };
+      expect(delAny64.success).toBe(true);
+      expect(delAny64.deleted).toBe(1);
+
+      const remainingAny64 = await adapter.executeReadQuery(
+        "SELECT CAST(doc_id AS TEXT) AS id_str FROM vec_any64_pk",
+      );
+      expect(remainingAny64.rows).toEqual([{ id_str: "9007199254740992" }]);
+
+      // 3. Code Mode vector.delete with multiple string IDs and trailing { idColumn }
+      await adapter.executeWriteQuery(
+        "INSERT INTO vec_any64_pk VALUES ('str_a', '[1, 1]'), ('str_b', '[2, 2]')",
+      );
+      const delMultiStrOpts = (await api.vector["delete"]?.(
+        "vec_any64_pk",
+        "str_a",
+        "str_b",
+        { idColumn: "doc_id" },
+      )) as { success: boolean; deleted: number };
+      expect(delMultiStrOpts.success).toBe(true);
+      expect(delMultiStrOpts.deleted).toBe(2);
+
+      // 4. Out-of-range >64-bit BigInt rejected with VALIDATION_ERROR, nonexistent dotted table returns TABLE_NOT_FOUND
+      const outOfRangeGet = (await api.vector["get"]?.(
+        "vec_int64_pk",
+        999999999999999999999n,
+      )) as { success: boolean; code?: string };
+      expect(outOfRangeGet.success).toBe(false);
+      expect(outOfRangeGet.code).toBe("VALIDATION_ERROR");
+
+      const missingDottedGet = (await api.vector["get"]?.(
+        "nonexistent_schema.missing_tbl",
+        1,
+      )) as { success: boolean; code?: string };
+      expect(missingDottedGet.success).toBe(false);
+      expect(missingDottedGet.code).toBe("TABLE_NOT_FOUND");
+    });
   });
 });
-
-
-
-

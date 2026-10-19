@@ -7965,13 +7965,36 @@ function normalizeParams(
         "table",
         hasIdsInOpts ? "idColumn" : "ids",
       ];
-    } else if (args.length >= 3 && typeof args[1] === "number") {
+    } else if (
+      args.length >= 3 &&
+      (typeof args[1] === "number" ||
+        typeof args[1] === "bigint" ||
+        Array.isArray(args[1]))
+    ) {
       effectiveParamMapping = [
         "table",
         ...Array.from({ length: args.length - 1 }, () => "ids"),
       ];
     } else if (args.length >= 4 && typeof args[1] === "string") {
-      if (Array.isArray(args[2]) || isPlainOptionsObj(args[3])) {
+      const lastArg = args[args.length - 1];
+      const lastOpts = isPlainOptionsObj(lastArg) ? lastArg : undefined;
+      const hasIdColInOpts =
+        lastOpts !== undefined &&
+        ("idColumn" in lastOpts ||
+          "id_column" in lastOpts ||
+          "idCol" in lastOpts ||
+          "pk" in lastOpts ||
+          "primaryKey" in lastOpts ||
+          "primary_key" in lastOpts);
+      if (hasIdColInOpts) {
+        effectiveParamMapping = [
+          "table",
+          ...Array.from({ length: args.length - 1 }, () => "ids"),
+        ];
+      } else if (
+        Array.isArray(args[2]) ||
+        (args.length === 4 && isPlainOptionsObj(args[3]))
+      ) {
         effectiveParamMapping = ["table", "idColumn", "ids"];
       } else if (isIdColName(args[1])) {
         effectiveParamMapping = [

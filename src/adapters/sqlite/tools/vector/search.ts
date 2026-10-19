@@ -435,13 +435,16 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         };
 
         let result;
+        let matchedByCastInt = false;
+        let matchedParam: string | number = input.id;
         try {
           result = await adapter.executeReadQuery(sql, [input.id]);
           if (
             (!result.rows || result.rows.length === 0) &&
             typeof input.id === "number"
           ) {
-            result = await adapter.executeReadQuery(sql, [String(input.id)]);
+            matchedParam = String(input.id);
+            result = await adapter.executeReadQuery(sql, [matchedParam]);
           } else if (
             (!result.rows || result.rows.length === 0) &&
             typeof input.id === "string"
@@ -452,7 +455,29 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
               !/^0[xbo]/i.test(trimmedId) &&
               Number.isFinite(Number(trimmedId))
             ) {
-              result = await adapter.executeReadQuery(sql, [Number(trimmedId)]);
+              const isIntegerLiteral = /^[+-]?\d+$/.test(trimmedId);
+              const numId = Number(trimmedId);
+              if (!isIntegerLiteral || Number.isSafeInteger(numId)) {
+                matchedParam = numId;
+                result = await adapter.executeReadQuery(sql, [numId]);
+              } else {
+                try {
+                  const bigVal = BigInt(trimmedId);
+                  if (
+                    bigVal >= -9223372036854775808n &&
+                    bigVal <= 9223372036854775807n
+                  ) {
+                    const castSql = `SELECT *, ${getVectorSelectExpression(vectorColumn)} as ${vectorAlias} FROM ${table} WHERE ${idColumn} = CAST(? AS INTEGER) LIMIT 1`;
+                    matchedParam = bigVal.toString();
+                    matchedByCastInt = true;
+                    result = await adapter.executeReadQuery(castSql, [
+                      matchedParam,
+                    ]);
+                  }
+                } catch {
+                  // Not a valid BigInt
+                }
+              }
             }
           }
         } catch (error: unknown) {
@@ -462,7 +487,8 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
           } catch (innerError: unknown) {
             if (
               innerError instanceof ValidationError ||
-              innerError instanceof ResourceNotFoundError
+              (innerError instanceof ResourceNotFoundError &&
+                innerError.code === "COLUMN_NOT_FOUND")
             ) {
               throw innerError;
             }
@@ -494,7 +520,53 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         }
         const vectorData = parseVector(rawVector);
 
-        const metadata = omitVectorColumns(row, vectorAlias, rawVectorCol);
+        let rowForMetadata: Record<string, unknown> = row;
+        const unsafeIntCols = Object.entries(row)
+          .filter(
+            ([k, v]) =>
+              k !== vectorAlias &&
+              k.toLowerCase() !== rawVectorCol.toLowerCase() &&
+              typeof v === "number" &&
+              Number.isInteger(v) &&
+              !Number.isSafeInteger(v),
+          )
+          .map(([k]) => k);
+        if (unsafeIntCols.length > 0) {
+          try {
+            const selectTextCols = unsafeIntCols
+              .map(
+                (col, idx) =>
+                  `CAST(${quoteSingleIdentifier(col)} AS TEXT) AS __mcp_u_${String(idx)}`,
+              )
+              .join(", ");
+            const whereExpr = matchedByCastInt
+              ? `${idColumn} = CAST(? AS INTEGER)`
+              : `${idColumn} = ?`;
+            const textRes = await adapter.executeReadQuery(
+              `SELECT ${selectTextCols} FROM ${table} WHERE ${whereExpr} LIMIT 1`,
+              [matchedParam],
+            );
+            const textRow = textRes.rows?.[0];
+            if (textRow) {
+              rowForMetadata = { ...row };
+              for (let idx = 0; idx < unsafeIntCols.length; idx++) {
+                const colName = unsafeIntCols[idx];
+                const textVal = textRow[`__mcp_u_${String(idx)}`];
+                if (colName !== undefined && typeof textVal === "string") {
+                  rowForMetadata[colName] = textVal;
+                }
+              }
+            }
+          } catch {
+            // Fall back to row as-is
+          }
+        }
+
+        const metadata = omitVectorColumns(
+          rowForMetadata,
+          vectorAlias,
+          rawVectorCol,
+        );
 
         return {
           success: true,
