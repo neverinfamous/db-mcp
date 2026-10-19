@@ -112,8 +112,11 @@ export function resolveStatWhereAliases(raw: unknown): unknown {
       obj["conditions"] = obj["where"];
     }
   }
-  if (typeof obj["whereClause"] === "object" && obj["whereClause"] !== null) {
-    if (obj["conditions"] === undefined) obj["conditions"] = obj["whereClause"];
+  const rawWhereObj =
+    typeof obj["whereClause"] === "object" && obj["whereClause"] !== null
+      ? obj["whereClause"]
+      : undefined;
+  if (rawWhereObj !== undefined) {
     delete obj["whereClause"];
   }
   if (
@@ -130,6 +133,9 @@ export function resolveStatWhereAliases(raw: unknown): unknown {
       obj["whereClause"] = obj["conditions"];
       delete obj["conditions"];
     }
+  }
+  if (rawWhereObj !== undefined && obj["conditions"] === undefined) {
+    obj["conditions"] = rawWhereObj;
   }
   return obj;
 }

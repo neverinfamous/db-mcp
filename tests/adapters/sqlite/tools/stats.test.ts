@@ -725,6 +725,45 @@ describe("Statistics Tools", () => {
       expect(badCond.success).toBe(false);
       expect(badCond.code).toBe("COLUMN_NOT_FOUND");
     });
+
+    it("should preserve rowid aliases, table.* wildcards, 64-bit integers, and swapped conditions/whereClause", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE bigint_top (id INTEGER PRIMARY KEY, big_val INTEGER, grp TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO bigint_top VALUES (1, 9007199254740991, 'A'), (2, 9007199254740992, 'A'), (3, 9007199254740993, 'A'), (4, 9223372036854775807, 'B')",
+      );
+
+      const bigRes = (await tools.get("sqlite_stats_top_n")?.({
+        table: "bigint_top",
+        column: "big_val",
+        n: 3,
+        selectColumns: ["id", "bigint_top.ID", "rowid", "big_val"],
+        conditions: "id >= 1",
+        whereClause: { grp: "A" } as unknown as string,
+      })) as {
+        success: boolean;
+        rows: Record<string, unknown>[];
+      };
+      expect(bigRes.success).toBe(true);
+      expect(bigRes.rows).toEqual([
+        { id: 3, rowid: 3, big_val: "9007199254740993" },
+        { id: 2, rowid: 2, big_val: "9007199254740992" },
+        { id: 1, rowid: 1, big_val: 9007199254740991 },
+      ]);
+
+      const starRes = (await tools.get("sqlite_stats_top_n")?.({
+        table: "sales",
+        column: "price",
+        n: 1,
+        selectColumns: ["sales.*"],
+      })) as {
+        success: boolean;
+        rows: Record<string, unknown>[];
+      };
+      expect(starRes.success).toBe(true);
+      expect(starRes.rows[0]?.["product"]).toBe("Cake");
+    });
   });
 
   describe("sqlite_stats_distinct", () => {
@@ -744,7 +783,7 @@ describe("Statistics Tools", () => {
       expect(result.values).toContain("Dairy");
     });
 
-    it("should handle dotted identifiers, parameter aliases, and condition column validation", async () => {
+    it("should handle dotted identifiers, parameter aliases, 64-bit integers, and condition column validation", async () => {
       await adapter.executeWriteQuery(
         'CREATE TABLE "dot.dist" ("my.col" TEXT, "other.col" TEXT)',
       );
@@ -765,6 +804,30 @@ describe("Statistics Tools", () => {
       expect(dotRes.success).toBe(true);
       expect(dotRes.distinctCount).toBe(2);
       expect(dotRes.values).toEqual(["x", "y"]);
+
+      await adapter.executeWriteQuery(
+        "CREATE TABLE bigint_dist (val INTEGER)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO bigint_dist VALUES (-9223372036854775808), (9007199254740991), (9007199254740992), (9007199254740993), (9223372036854775807)",
+      );
+      const bigDist = (await tools.get("sqlite_stats_distinct")?.({
+        table: "bigint_dist",
+        column: "val",
+      })) as {
+        success: boolean;
+        distinctCount: number;
+        values: unknown[];
+      };
+      expect(bigDist.success).toBe(true);
+      expect(bigDist.distinctCount).toBe(5);
+      expect(bigDist.values).toEqual([
+        "-9223372036854775808",
+        9007199254740991,
+        "9007199254740992",
+        "9007199254740993",
+        "9223372036854775807",
+      ]);
 
       const badCond = (await tools.get("sqlite_stats_distinct")?.({
         table: "sales",

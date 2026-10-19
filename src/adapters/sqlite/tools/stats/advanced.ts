@@ -89,7 +89,6 @@ export function createDistinctValuesTool(
         const table = formatStatTable(tableName, tableCheck);
         const column = quoteSingleIdentifier(rawColName);
 
-        let sql = `SELECT DISTINCT ${column} as value FROM ${table}`;
         const { whereSql, whereParams: queryParams } =
           await buildStatWhereClause(
             adapter,
@@ -97,12 +96,10 @@ export function createDistinctValuesTool(
             tableCheck.table,
             input,
           );
-        let whereSqlStr = "";
-        if (whereSql !== "") {
-          whereSqlStr = ` WHERE ${whereSql}`;
-          sql += whereSqlStr;
-        }
-        sql += ` ORDER BY ${column} ASC LIMIT ${input.limit}`;
+        const whereSqlStr = whereSql !== "" ? ` WHERE ${whereSql}` : "";
+        const selectExpr =
+          "CASE WHEN typeof(_mcp_val) = 'integer' AND (_mcp_val > 9007199254740991 OR _mcp_val < -9007199254740991) THEN CAST(_mcp_val AS TEXT) ELSE _mcp_val END";
+        const sql = `SELECT ${selectExpr} as value FROM (SELECT DISTINCT ${column} as _mcp_val FROM ${table}${whereSqlStr} ORDER BY ${column} ASC LIMIT ${input.limit})`;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 

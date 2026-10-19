@@ -79,9 +79,17 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
           tableName,
           columnName,
         );
+        const isWildcardColumn = (col: string): boolean =>
+          col === "*" ||
+          (!/["'`\]]\s*$/.test(col) &&
+            extractBareColumnName(col, tableCheck.table, tableCheck.schema) ===
+              "*");
+
         let resolvedSelectCols: string[] = [];
         if (input.selectColumns && input.selectColumns.length > 0) {
-          const colsToValidate = input.selectColumns.filter((c) => c !== "*");
+          const colsToValidate = input.selectColumns.filter(
+            (c) => !isWildcardColumn(c),
+          );
           if (colsToValidate.length > 0) {
             resolvedSelectCols = await validateColumnsExist(
               adapter,
@@ -95,21 +103,37 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
         const column = quoteSingleIdentifier(rawRankColName);
         const order = (input.direction ?? input.orderDirection).toUpperCase();
 
-        let columnList: string;
+        let innerColumnList: string;
+        let projectedCols: string[] = [];
+        let hasWildcard = false;
         let hint: string | undefined;
 
         if (input.selectColumns && input.selectColumns.length > 0) {
           // Explicit column selection — use resolved column names
           let resolvedIdx = 0;
-          columnList = input.selectColumns
-            .map((col) => {
-              if (col === "*") return "*";
-              const resolvedCol =
-                resolvedSelectCols[resolvedIdx++] ??
-                extractBareColumnName(col, tableCheck.table, tableCheck.schema);
-              return quoteSingleIdentifier(resolvedCol);
-            })
-            .join(", ");
+          const seenCols = new Set<string>();
+          const innerParts: string[] = [];
+          for (const col of input.selectColumns) {
+            if (isWildcardColumn(col)) {
+              if (!hasWildcard) {
+                hasWildcard = true;
+                innerParts.push("*");
+              }
+              continue;
+            }
+            const resolvedCol =
+              resolvedSelectCols[resolvedIdx++] ??
+              extractBareColumnName(col, tableCheck.table, tableCheck.schema);
+            const lowerCol = resolvedCol.toLowerCase();
+            if (seenCols.has(lowerCol)) {
+              continue;
+            }
+            seenCols.add(lowerCol);
+            projectedCols.push(resolvedCol);
+            const quotedCol = quoteSingleIdentifier(resolvedCol);
+            innerParts.push(`${quotedCol} AS ${quotedCol}`);
+          }
+          innerColumnList = innerParts.join(", ");
         } else {
           // Auto-limit: exclude TEXT/BLOB columns likely to hold long content
           const pragmaQuery = tableCheck.schema
@@ -135,7 +159,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
             cols = [];
           }
           if (cols.length === 0) {
-            const tableInfo = await adapter.describeTable(tableCheck.table);
+            const tableInfo = await adapter.describeTable(tableName);
             cols = tableInfo.columns ?? [];
           }
           const TEXT_TYPES = new Set([
@@ -222,16 +246,29 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
                 "VALIDATION_ERROR"
               );
             }
-            columnList = included
-              .map((col) => quoteSingleIdentifier(col))
+            projectedCols = included;
+            innerColumnList = included
+              .map((col) => {
+                const quotedCol = quoteSingleIdentifier(col);
+                return `${quotedCol} AS ${quotedCol}`;
+              })
               .join(", ");
             hint = `Excluded ${excluded.length} long-content column(s) (${excluded.join(", ")}) to reduce payload. Use selectColumns to override.`;
+          } else if (included.length > 0) {
+            projectedCols = included;
+            innerColumnList = included
+              .map((col) => {
+                const quotedCol = quoteSingleIdentifier(col);
+                return `${quotedCol} AS ${quotedCol}`;
+              })
+              .join(", ");
           } else {
-            columnList = "*";
+            hasWildcard = true;
+            innerColumnList = "*";
           }
         }
 
-        let sql = `SELECT ${columnList} FROM ${table}`;
+        let innerSql = `SELECT ${innerColumnList} FROM ${table}`;
         const { whereSql, whereParams: queryParams } =
           await buildStatWhereClause(
             adapter,
@@ -240,9 +277,20 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
             input,
           );
         if (whereSql !== "") {
-          sql += ` WHERE ${whereSql}`;
+          innerSql += ` WHERE ${whereSql}`;
         }
-        sql += ` ORDER BY ${column} ${order} NULLS LAST LIMIT ${input.n}`;
+        innerSql += ` ORDER BY ${column} ${order} NULLS LAST LIMIT ${input.n}`;
+
+        const uniqueProjectedCols = [...new Set(projectedCols)];
+        const sql =
+          !hasWildcard && uniqueProjectedCols.length > 0
+            ? `SELECT ${uniqueProjectedCols
+                .map((col) => {
+                  const qc = quoteSingleIdentifier(col);
+                  return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
+                })
+                .join(", ")} FROM (${innerSql})`
+            : innerSql;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
 
