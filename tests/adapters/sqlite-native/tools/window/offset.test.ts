@@ -261,8 +261,9 @@ describe("Window Function Tools - Offset", () => {
 
       const res2 = (await getTool().handler(
         {
-          table: "sales",
-          column: "amount",
+          schema: "main",
+          tbl: "sales",
+          field: "amount",
           sortColumn: "sale_date",
           sortOrder: "DESC",
           type: "lag",
@@ -278,6 +279,23 @@ describe("Window Function Tools - Offset", () => {
       expect(res2.success).toBe(true);
       expect(res2.direction).toBe("lag");
       expect(res2.rowCount).toBe(3);
+
+      const errRes = (await getTool().handler(
+        {
+          table: "sales",
+          column: "amount",
+          orderBy: "abs(id) DESC",
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        code: string;
+        error: string;
+      };
+      expect(errRes.success).toBe(false);
+      expect(errRes.code).toBe("NATIVE_WINDOW_INVALID_ORDERBY");
+      expect(errRes.error).not.toContain("<redacted_path>");
+      expect(errRes.error).toContain("ASC/DESC/NULLS");
     });
   });
 });

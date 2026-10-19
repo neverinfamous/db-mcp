@@ -416,6 +416,22 @@ describe("Window Function Tools - Ranking", () => {
       expect(cumeRes.success).toBe(true);
       expect(cumeRes.rankType).toBe("cume_dist");
       expect(cumeRes.rowCount).toBe(4);
+
+      const errRes = (await getTool().handler(
+        {
+          table: "sales",
+          orderBy: "abs(amount) DESC",
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        code: string;
+        error: string;
+      };
+      expect(errRes.success).toBe(false);
+      expect(errRes.code).toBe("NATIVE_WINDOW_INVALID_ORDERBY");
+      expect(errRes.error).not.toContain("<redacted_path>");
+      expect(errRes.error).toContain("ASC/DESC/NULLS");
     });
   });
 

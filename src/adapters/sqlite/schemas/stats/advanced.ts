@@ -517,6 +517,7 @@ const resolveSampleAliases = (raw: unknown): unknown => {
   if (typeof obj["selectColumns"] === "string") {
     obj["selectColumns"] = parseSelectColumnsString(obj["selectColumns"]);
   }
+  applySchemaQualification(obj);
   return obj;
 };
 
@@ -619,11 +620,20 @@ const RANK_TYPE_MAP: Record<string, string> = {
   percentrank: "percent_rank",
   percent: "percent_rank",
   pct_rank: "percent_rank",
+  pctrank: "percent_rank",
+  "pct-rank": "percent_rank",
+  pct: "percent_rank",
   cume_dist: "cume_dist",
   "cume-dist": "cume_dist",
   cumedist: "cume_dist",
-  cumulative_distribution: "cume_dist",
   cume: "cume_dist",
+  cumulative: "cume_dist",
+  cumulative_dist: "cume_dist",
+  "cumulative-dist": "cume_dist",
+  cumulativedist: "cume_dist",
+  cumulative_distribution: "cume_dist",
+  "cumulative-distribution": "cume_dist",
+  cumulativedistribution: "cume_dist",
 };
 
 const coerceRankType = (val: unknown): unknown => {
@@ -736,9 +746,10 @@ const resolveWindowRankAliases = (raw: unknown): unknown => {
   if (obj["type"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["type"];
   if (obj["method"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["method"];
   if (obj["function"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["function"];
-  if (obj["func"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["func"];
-  if (obj["rank"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["rank"];
   if (obj["rankFunction"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["rankFunction"];
+  if (obj["func"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["func"];
+  if (obj["mode"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["mode"];
+  if (obj["rank"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["rank"];
   return obj;
 };
 
@@ -747,6 +758,7 @@ const resolveWindowLagLeadAliases = (raw: unknown): unknown => {
   const obj = { ...(raw as Record<string, unknown>) };
   if (obj["tableName"] !== undefined && obj["table"] === undefined) obj["table"] = obj["tableName"];
   if (obj["name"] !== undefined && obj["table"] === undefined) obj["table"] = obj["name"];
+  if (obj["tbl"] !== undefined && obj["table"] === undefined) obj["table"] = obj["tbl"];
   if (obj["col"] !== undefined && obj["column"] === undefined) obj["column"] = obj["col"];
   if (obj["columnName"] !== undefined && obj["column"] === undefined) obj["column"] = obj["columnName"];
   if (obj["targetColumn"] !== undefined && obj["column"] === undefined) obj["column"] = obj["targetColumn"];
@@ -755,13 +767,21 @@ const resolveWindowLagLeadAliases = (raw: unknown): unknown => {
   if (obj["order"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["order"];
   if (obj["sort"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sort"];
   if (obj["sortBy"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sortBy"];
+  if (obj["orderColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["orderColumn"];
+  if (obj["sortColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sortColumn"];
   if (obj["operation"] !== undefined && obj["direction"] === undefined) obj["direction"] = obj["operation"];
   if (obj["type"] !== undefined && obj["direction"] === undefined) obj["direction"] = obj["type"];
   if (obj["method"] !== undefined && obj["direction"] === undefined) obj["direction"] = obj["method"];
   if (obj["function"] !== undefined && obj["direction"] === undefined) obj["direction"] = obj["function"];
   if (obj["func"] !== undefined && obj["direction"] === undefined) obj["direction"] = obj["func"];
-  if (obj["dir"] !== undefined && obj["direction"] === undefined) obj["direction"] = obj["dir"];
   if (obj["mode"] !== undefined && obj["direction"] === undefined) obj["direction"] = obj["mode"];
+  if (
+    obj["dir"] !== undefined &&
+    !(typeof obj["dir"] === "string" && /^(asc|desc)$/i.test(obj["dir"].trim())) &&
+    obj["direction"] === undefined
+  ) {
+    obj["direction"] = obj["dir"];
+  }
   if (obj["lagOffset"] !== undefined && obj["offset"] === undefined) obj["offset"] = obj["lagOffset"];
   if (obj["leadOffset"] !== undefined && obj["offset"] === undefined) obj["offset"] = obj["leadOffset"];
   if (obj["step"] !== undefined && obj["offset"] === undefined) obj["offset"] = obj["step"];
@@ -769,15 +789,23 @@ const resolveWindowLagLeadAliases = (raw: unknown): unknown => {
   if (obj["default"] !== undefined && obj["defaultValue"] === undefined) obj["defaultValue"] = obj["default"];
   if (obj["fallback"] !== undefined && obj["defaultValue"] === undefined) obj["defaultValue"] = obj["fallback"];
   if (obj["partition"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["partition"];
+  if (obj["partitionColumn"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["partitionColumn"];
   if (obj["groupBy"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupBy"];
   if (obj["groupByColumn"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupByColumn"];
   if (obj["groupColumn"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupColumn"];
   if (obj["columns"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["columns"];
   if (obj["select"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["select"];
   if (obj["returnColumns"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["returnColumns"];
+  if (obj["cols"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["cols"];
+  if (obj["fields"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["fields"];
+  if (obj["columnNames"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["columnNames"];
+  if (obj["selectColumn"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["selectColumn"];
   if (obj["n"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["n"];
   if (obj["top"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["top"];
   if (obj["max"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["max"];
+  if (obj["count"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["count"];
+  if (obj["maxResults"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["maxResults"];
+  if (obj["maxRows"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["maxRows"];
   if (obj["skip"] !== undefined && obj["pageOffset"] === undefined) obj["pageOffset"] = obj["skip"];
   if (obj["condition"] !== undefined && obj["conditions"] === undefined) obj["conditions"] = obj["condition"];
   if (obj["filter"] !== undefined && obj["conditions"] === undefined) obj["conditions"] = obj["filter"];
@@ -807,12 +835,28 @@ const resolveWindowLagLeadAliases = (raw: unknown): unknown => {
   if (Array.isArray(obj["orderBy"]) && obj["orderBy"].every((v) => typeof v === "string")) {
     obj["orderBy"] = obj["orderBy"].join(", ");
   }
+  const orderDir =
+    obj["orderDirection"] ??
+    obj["sortOrder"] ??
+    (typeof obj["dir"] === "string" && /^(asc|desc)$/i.test(obj["dir"].trim())
+      ? obj["dir"]
+      : undefined);
+  if (
+    typeof obj["orderBy"] === "string" &&
+    typeof orderDir === "string" &&
+    /^(asc|desc)$/i.test(orderDir.trim()) &&
+    !/\b(asc|desc)\b/i.test(obj["orderBy"]) &&
+    !obj["orderBy"].includes(",")
+  ) {
+    obj["orderBy"] = `${obj["orderBy"].trim()} ${orderDir.trim().toUpperCase()}`;
+  }
   if (Array.isArray(obj["partitionBy"]) && obj["partitionBy"].every((v) => typeof v === "string")) {
     obj["partitionBy"] = obj["partitionBy"].join(", ");
   }
   if (typeof obj["selectColumns"] === "string") {
     obj["selectColumns"] = parseSelectColumnsString(obj["selectColumns"]);
   }
+  applySchemaQualification(obj);
   return obj;
 };
 
@@ -1026,6 +1070,7 @@ const resolveWindowRunningTotalAliases = (raw: unknown): unknown => {
   if (typeof obj["selectColumns"] === "string") {
     obj["selectColumns"] = parseSelectColumnsString(obj["selectColumns"]);
   }
+  applySchemaQualification(obj);
   return obj;
 };
 

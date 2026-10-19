@@ -232,7 +232,13 @@ async function getWindowColumnList(
       }
       if (resolvedTableName !== undefined) {
         const resolvedCol = await validateColumnExists(adapter, table, trimmed);
-        sanitizedCols.push(quoteSingleIdentifier(resolvedCol));
+        if (ROWID_ALIASES.has(resolvedCol.toLowerCase())) {
+          sanitizedCols.push(
+            `${quoteSingleIdentifier(resolvedCol)} AS ${quoteSingleIdentifier(resolvedCol)}`,
+          );
+        } else {
+          sanitizedCols.push(quoteSingleIdentifier(resolvedCol));
+        }
       } else if (/^["`[].*["`\]]$/.test(trimmed)) {
         sanitizedCols.push(quoteSingleIdentifier(unquoteIdentifier(trimmed)));
       } else {

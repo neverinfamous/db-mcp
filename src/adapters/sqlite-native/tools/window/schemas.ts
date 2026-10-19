@@ -100,6 +100,29 @@ const parseSelectColumnsString = (raw: string): unknown => {
   return [trimmed];
 };
 
+const applySchemaQualification = (obj: Record<string, unknown>): void => {
+  const schemaCandidate = obj["schema"] ?? obj["database"] ?? obj["db"];
+  if (
+    typeof schemaCandidate === "string" &&
+    schemaCandidate.trim() !== "" &&
+    typeof obj["table"] === "string" &&
+    obj["table"].trim() !== ""
+  ) {
+    const parsedTbl = parseTableReference(obj["table"]);
+    if (parsedTbl.schema === undefined || parsedTbl.schema === "") {
+      const cleanSchema = unquoteIdentifier(schemaCandidate.trim());
+      const schemaPart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchema)
+        ? cleanSchema
+        : quoteSingleIdentifier(cleanSchema);
+      const rawTbl = obj["table"].trim();
+      const tblPart = rawTbl.startsWith(".")
+        ? quoteSingleIdentifier(unquoteIdentifier(rawTbl))
+        : rawTbl;
+      obj["table"] = `${schemaPart}.${tblPart}`;
+    }
+  }
+};
+
 const resolveRowNumberAliases = (raw: unknown): unknown => {
   if (typeof raw !== "object" || raw === null) return raw;
   const obj = { ...(raw as Record<string, unknown>) };
@@ -179,26 +202,7 @@ const resolveRowNumberAliases = (raw: unknown): unknown => {
   if (typeof obj["selectColumns"] === "string") {
     obj["selectColumns"] = parseSelectColumnsString(obj["selectColumns"]);
   }
-  const schemaCandidate = obj["schema"] ?? obj["database"] ?? obj["db"];
-  if (
-    typeof schemaCandidate === "string" &&
-    schemaCandidate.trim() !== "" &&
-    typeof obj["table"] === "string" &&
-    obj["table"].trim() !== ""
-  ) {
-    const parsedTbl = parseTableReference(obj["table"]);
-    if (parsedTbl.schema === undefined || parsedTbl.schema === "") {
-      const cleanSchema = unquoteIdentifier(schemaCandidate.trim());
-      const schemaPart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchema)
-        ? cleanSchema
-        : quoteSingleIdentifier(cleanSchema);
-      const rawTbl = obj["table"].trim();
-      const tblPart = rawTbl.startsWith(".")
-        ? quoteSingleIdentifier(unquoteIdentifier(rawTbl))
-        : rawTbl;
-      obj["table"] = `${schemaPart}.${tblPart}`;
-    }
-  }
+  applySchemaQualification(obj);
   return obj;
 };
 
@@ -234,10 +238,12 @@ const resolveLagLeadAliases = (raw: unknown): unknown => {
   const obj = { ...(raw as Record<string, unknown>) };
   if (obj["tableName"] !== undefined && obj["table"] === undefined) obj["table"] = obj["tableName"];
   if (obj["name"] !== undefined && obj["table"] === undefined) obj["table"] = obj["name"];
+  if (obj["tbl"] !== undefined && obj["table"] === undefined) obj["table"] = obj["tbl"];
   if (obj["valueColumn"] !== undefined && obj["column"] === undefined) obj["column"] = obj["valueColumn"];
   if (obj["targetColumn"] !== undefined && obj["column"] === undefined) obj["column"] = obj["targetColumn"];
   if (obj["col"] !== undefined && obj["column"] === undefined) obj["column"] = obj["col"];
   if (obj["columnName"] !== undefined && obj["column"] === undefined) obj["column"] = obj["columnName"];
+  if (obj["field"] !== undefined && obj["column"] === undefined) obj["column"] = obj["field"];
   if (obj["order"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["order"];
   if (obj["sort"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sort"];
   if (obj["sortBy"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sortBy"];
@@ -330,6 +336,7 @@ const resolveLagLeadAliases = (raw: unknown): unknown => {
   if (typeof obj["selectColumns"] === "string") {
     obj["selectColumns"] = parseSelectColumnsString(obj["selectColumns"]);
   }
+  applySchemaQualification(obj);
   return obj;
 };
 
@@ -542,6 +549,7 @@ const resolveRunningTotalAliases = (raw: unknown): unknown => {
   if (typeof obj["selectColumns"] === "string") {
     obj["selectColumns"] = parseSelectColumnsString(obj["selectColumns"]);
   }
+  applySchemaQualification(obj);
   return obj;
 };
 
