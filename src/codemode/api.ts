@@ -4000,49 +4000,66 @@ function normalizeParams(
     (methodName === "count" || scopedKey === "core.count") &&
     groupName !== "vector"
   ) {
-    const isWhereString = (v: unknown): boolean =>
-      typeof v === "string" &&
-      !/[;]|--|\/\*/.test(v) &&
-      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
-    const isColumnLike = (v: unknown): boolean => {
+    const isBoolLike = (v: unknown): boolean =>
+      typeof v === "boolean" ||
+      (typeof v === "string" && /^(?:true|false)$/i.test(v.trim()));
+    const isWhereString = (v: unknown): boolean => {
       if (typeof v !== "string") return false;
       const trimmed = v.trim();
-      if (trimmed === "*" || trimmed === "1") return true;
-      if (isWhereString(trimmed)) return false;
       if (
-        (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) ||
-        (trimmed.startsWith("`") && trimmed.endsWith("`") && trimmed.length >= 2) ||
-        (trimmed.startsWith("[") && trimmed.endsWith("]") && trimmed.length >= 2)
+        (trimmed.startsWith("[") &&
+          trimmed.endsWith("]") &&
+          (trimmed.includes("{") || trimmed === "[]")) ||
+        (trimmed.startsWith("{") && trimmed.endsWith("}"))
       ) {
         return true;
       }
       return (
-        /^[a-zA-Z_][a-zA-Z0-9_.-]*$/.test(trimmed) &&
-        !/^(true|false)$/i.test(trimmed)
+        !/[;]|--|\/\*/.test(v) &&
+        /(?:[=<>!]+|\s+(?:is|not|in|like|glob|between|and|or)\s+)/i.test(v)
       );
     };
-    if (args.length === 2 && isColumnLike(args[1])) {
-      effectiveParamMapping = ["table", "column"];
-    } else if (args.length === 2 && typeof args[1] === "boolean") {
-      effectiveParamMapping = ["table", "distinct"];
-    } else if (args.length === 3 && isColumnLike(args[1])) {
-      if (typeof args[2] === "boolean") {
-        effectiveParamMapping = ["table", "column", "distinct"];
-      } else {
-        effectiveParamMapping = ["table", "column", "conditions"];
+    const isColumnLike = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const trimmed = v.trim();
+      if (trimmed === "*" || trimmed === "1") return true;
+      if (isWhereString(trimmed) || isBoolLike(trimmed)) return false;
+      if (
+        (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) ||
+        (trimmed.startsWith("`") && trimmed.endsWith("`") && trimmed.length >= 2) ||
+        (trimmed.startsWith("[") &&
+          trimmed.endsWith("]") &&
+          trimmed.length >= 2 &&
+          !trimmed.slice(1, -1).includes("[") &&
+          !trimmed.slice(1, -1).includes("]") &&
+          !trimmed.includes("{") &&
+          !trimmed.includes("}"))
+      ) {
+        return true;
       }
-    } else if (
-      args.length === 3 &&
-      typeof args[2] === "boolean" &&
-      (Array.isArray(args[1]) || isRecord(args[1]) || isWhereString(args[1]))
-    ) {
-      effectiveParamMapping = ["table", "conditions", "distinct"];
-    } else if (args.length >= 4 && isColumnLike(args[1])) {
-      if (typeof args[2] === "boolean") {
-        effectiveParamMapping = ["table", "column", "distinct", "conditions"];
-      } else {
-        effectiveParamMapping = ["table", "column", "conditions", "distinct"];
+      return /^[a-zA-Z_][a-zA-Z0-9_.-]*$/.test(trimmed);
+    };
+    const isWhereCond = (v: unknown): boolean =>
+      Array.isArray(v) || isRecord(v) || isWhereString(v);
+    if (args.length >= 2) {
+      const dynamicMapping: string[] = ["table"];
+      for (let i = 1; i < args.length; i++) {
+        const arg = args[i];
+        if (isBoolLike(arg) && !dynamicMapping.includes("distinct")) {
+          dynamicMapping.push("distinct");
+        } else if (isColumnLike(arg) && !dynamicMapping.includes("column")) {
+          dynamicMapping.push("column");
+        } else if (isWhereCond(arg) && !dynamicMapping.includes("conditions")) {
+          dynamicMapping.push("conditions");
+        } else if (!dynamicMapping.includes("conditions")) {
+          dynamicMapping.push("conditions");
+        } else if (!dynamicMapping.includes("column")) {
+          dynamicMapping.push("column");
+        } else if (!dynamicMapping.includes("distinct")) {
+          dynamicMapping.push("distinct");
+        }
       }
+      effectiveParamMapping = dynamicMapping;
     }
   }
 

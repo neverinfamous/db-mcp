@@ -401,7 +401,12 @@ const preprocessFilterParams = (
 // =============================================================================
 
 export const CountSchema = z.preprocess(
-  (val) => preprocessFilterParams(val, { columnName: "column" }),
+  (val) =>
+    preprocessFilterParams(val, {
+      columnName: "column",
+      column_name: "column",
+      col: "column",
+    }),
   z.object({
     table: z
       .string()

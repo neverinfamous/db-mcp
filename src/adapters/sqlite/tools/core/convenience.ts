@@ -27,15 +27,11 @@ import {
   TruncateSchema,
 } from "../../schemas/core.js";
 import {
-  quoteConvenienceTable,
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
   preprocessTableParams,
 } from "./convenience-schemas.js";
-import {
-  validateColumnExists,
-  validateColumnsExist,
-} from "../column-validation.js";
+import { validateColumnExists } from "../column-validation.js";
 
 import {
   quoteSingleIdentifier,
@@ -49,6 +45,8 @@ import {
   ExistsOutputSchema,
 } from "../../schemas/core.js";
 
+const ROWID_ALIASES = new Set(["rowid", "_rowid_", "oid"]);
+
 /**
  * Quote a column reference against a resolved table name, preserving literal dotted
  * columns (e.g. "my.col") while resolving table-qualified columns (e.g. "users.id").
@@ -56,6 +54,7 @@ import {
 export function quoteTableColumn(
   colRef: string,
   resolvedTableName: string,
+  resolvedSchema?: string | null,
 ): string {
   const trimmedRef = colRef.trim();
   const rawUnquoted = unquoteIdentifier(trimmedRef);
@@ -83,25 +82,32 @@ export function quoteTableColumn(
     if (colParsed.schema.toLowerCase() === resolvedTableName.toLowerCase()) {
       return quoteSingleIdentifier(colParsed.table);
     }
-    const innerUnquoted = unquoteIdentifier(colParsed.table);
     if (
-      innerUnquoted.toLowerCase().startsWith(prefix) &&
-      innerUnquoted.length > prefix.length
+      resolvedSchema === undefined ||
+      resolvedSchema === null ||
+      resolvedSchema === "" ||
+      colParsed.schema.toLowerCase() === resolvedSchema.toLowerCase()
     ) {
-      return quoteSingleIdentifier(
-        unquoteIdentifier(innerUnquoted.slice(prefix.length)),
-      );
-    }
-    const innerParsed = parseTableReference(colParsed.table);
-    if (
-      innerParsed.schema !== undefined &&
-      innerParsed.schema !== "" &&
-      innerParsed.schema.toLowerCase() === resolvedTableName.toLowerCase()
-    ) {
-      if (innerParsed.table === "") {
-        quoteSingleIdentifier("");
+      const innerUnquoted = unquoteIdentifier(colParsed.table);
+      if (
+        innerUnquoted.toLowerCase().startsWith(prefix) &&
+        innerUnquoted.length > prefix.length
+      ) {
+        return quoteSingleIdentifier(
+          unquoteIdentifier(innerUnquoted.slice(prefix.length)),
+        );
       }
-      return quoteSingleIdentifier(innerParsed.table);
+      const innerParsed = parseTableReference(colParsed.table);
+      if (
+        innerParsed.schema !== undefined &&
+        innerParsed.schema !== "" &&
+        innerParsed.schema.toLowerCase() === resolvedTableName.toLowerCase()
+      ) {
+        if (innerParsed.table === "") {
+          quoteSingleIdentifier("");
+        }
+        return quoteSingleIdentifier(innerParsed.table);
+      }
     }
   }
   return quoteSingleIdentifier(rawUnquoted);
@@ -118,14 +124,22 @@ export function normalizeConvenienceConditions<
   conditions: T[],
   resolvedTableName: string,
   resolvedColumnMap?: ReadonlyMap<string, string>,
+  resolvedSchema?: string | null,
 ): T[] {
   return conditions.map((cond) => {
     if (cond.isExpression) return cond;
     const mappedCol = resolvedColumnMap?.get(cond.column);
-    const quotedCol =
-      mappedCol !== undefined
-        ? quoteSingleIdentifier(mappedCol)
-        : quoteTableColumn(cond.column, resolvedTableName);
+    if (mappedCol !== undefined) {
+      return {
+        ...cond,
+        column: quoteSingleIdentifier(mappedCol),
+      };
+    }
+    const quotedCol = quoteTableColumn(
+      cond.column,
+      resolvedTableName,
+      resolvedSchema,
+    );
     const bareCol = unquoteIdentifier(quotedCol);
     if (/^(rowid|_rowid_|oid)$/i.test(bareCol)) {
       return {
@@ -139,6 +153,48 @@ export function normalizeConvenienceConditions<
       column: quotedCol,
     };
   });
+}
+
+async function resolveConvenienceColumn(
+  adapter: SqliteAdapter,
+  rawTable: string,
+  target: { safeTable: string; schema: string; table: string },
+  colRef: string,
+): Promise<{
+  sqlExpr: string;
+  resolvedCol?: string;
+  isImplicitRowid: boolean;
+}> {
+  const quotedCandidate = quoteTableColumn(
+    colRef,
+    target.table,
+    target.schema,
+  );
+  try {
+    const resolvedCol = await validateColumnExists(adapter, rawTable, colRef);
+    return {
+      sqlExpr: quoteSingleIdentifier(resolvedCol),
+      resolvedCol,
+      isImplicitRowid: false,
+    };
+  } catch (colErr: unknown) {
+    const bareCol = unquoteIdentifier(quotedCandidate);
+    if (ROWID_ALIASES.has(bareCol.toLowerCase())) {
+      const lowerRowid = bareCol.toLowerCase();
+      try {
+        await adapter.executeReadQuery(
+          `SELECT ${lowerRowid} FROM ${target.safeTable} LIMIT 0`,
+        );
+        return {
+          sqlExpr: lowerRowid,
+          isImplicitRowid: true,
+        };
+      } catch {
+        throw colErr;
+      }
+    }
+    throw colErr;
+  }
 }
 
 /**
@@ -166,13 +222,17 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         let aliasedParams = resolveAliases(params, {
           tableName: "table",
+          table_name: "table",
           name: "table",
           columnName: "column",
+          column_name: "column",
+          col: "column",
         });
         aliasedParams = resolveAliases(aliasedParams, {
           condition: "conditions",
           filter: "conditions",
           where: "whereClause",
+          where_clause: "whereClause",
         });
         input = CountSchema.parse(aliasedParams);
       } catch (error: unknown) {
@@ -183,57 +243,44 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
       if (validationError) return validationError;
 
       try {
-        const safeTable = await quoteConvenienceTable(adapter, input.table);
-        const resolvedTableName = parseTableReference(safeTable).table;
+        const target = await resolveConvenienceTableTarget(adapter, input.table);
+        const safeTable = target.safeTable;
+        const resolvedTableName = target.table;
+        const resolvedSchema = target.schema;
         let column = "*";
-        if (input.column && input.column !== "*") {
-          if (input.column === "1") {
+        const trimmedColumn = input.column?.trim();
+        if (trimmedColumn && trimmedColumn !== "*") {
+          if (trimmedColumn === "1" && input.column?.trim() === "1" && !/^["'`[]/.test(input.column.trim())) {
             column = "1";
-          } else {
-            const quotedCol = quoteTableColumn(input.column, resolvedTableName);
-            const bareCol = unquoteIdentifier(quotedCol);
-            if (/^(rowid|_rowid_|oid)$/i.test(bareCol)) {
-              column = bareCol.toLowerCase();
-            } else {
-              const resolvedCol = await validateColumnExists(
-                adapter,
-                input.table,
-                input.column,
-              );
-              column = quoteSingleIdentifier(resolvedCol);
-            }
+          } else if (input.column) {
+            const resolved = await resolveConvenienceColumn(
+              adapter,
+              input.table,
+              target,
+              input.column,
+            );
+            column = resolved.sqlExpr;
           }
         }
 
         if (input.distinct && (column === "*" || column === "1")) {
           throw new ValidationError(
-            "A specific column must be provided when using distinct = true. COUNT(DISTINCT *) is not supported."
+            "A specific column must be provided when using distinct = true. COUNT(DISTINCT *) is not supported.",
           );
         }
 
         const resolvedColMap = new Map<string, string>();
         if (input.conditions !== undefined && input.conditions.length > 0) {
-          const colsToValidate: string[] = [];
           for (const cond of input.conditions) {
-            if (!cond.isExpression) {
-              const quotedCondCol = quoteTableColumn(cond.column, resolvedTableName);
-              const bareCondCol = unquoteIdentifier(quotedCondCol);
-              if (!/^(rowid|_rowid_|oid)$/i.test(bareCondCol)) {
-                colsToValidate.push(cond.column);
-              }
-            }
-          }
-          if (colsToValidate.length > 0) {
-            const resolvedCols = await validateColumnsExist(
-              adapter,
-              input.table,
-              colsToValidate,
-            );
-            for (let i = 0; i < colsToValidate.length; i++) {
-              const orig = colsToValidate[i];
-              const resolved = resolvedCols[i];
-              if (orig !== undefined && resolved !== undefined) {
-                resolvedColMap.set(orig, resolved);
+            if (!cond.isExpression && !resolvedColMap.has(cond.column)) {
+              const resolved = await resolveConvenienceColumn(
+                adapter,
+                input.table,
+                target,
+                cond.column,
+              );
+              if (!resolved.isImplicitRowid && resolved.resolvedCol !== undefined) {
+                resolvedColMap.set(cond.column, resolved.resolvedCol);
               }
             }
           }
@@ -250,6 +297,7 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
             input.conditions,
             resolvedTableName,
             resolvedColMap,
+            resolvedSchema,
           );
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             normalizedConditions,
@@ -295,12 +343,14 @@ export function createExistsTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         let aliasedParams = resolveAliases(params, {
           tableName: "table",
+          table_name: "table",
           name: "table",
         });
         aliasedParams = resolveAliases(aliasedParams, {
           condition: "conditions",
           filter: "conditions",
           where: "whereClause",
+          where_clause: "whereClause",
         });
         input = ExistsSchema.parse(aliasedParams);
       } catch (error: unknown) {
@@ -311,31 +361,22 @@ export function createExistsTool(adapter: SqliteAdapter): ToolDefinition {
       if (validationError) return validationError;
 
       try {
-        const safeTable = await quoteConvenienceTable(adapter, input.table);
-        const resolvedTableName = parseTableReference(safeTable).table;
+        const target = await resolveConvenienceTableTarget(adapter, input.table);
+        const safeTable = target.safeTable;
+        const resolvedTableName = target.table;
+        const resolvedSchema = target.schema;
         const resolvedColMap = new Map<string, string>();
         if (input.conditions !== undefined && input.conditions.length > 0) {
-          const colsToValidate: string[] = [];
           for (const cond of input.conditions) {
-            if (!cond.isExpression) {
-              const quotedCondCol = quoteTableColumn(cond.column, resolvedTableName);
-              const bareCondCol = unquoteIdentifier(quotedCondCol);
-              if (!/^(rowid|_rowid_|oid)$/i.test(bareCondCol)) {
-                colsToValidate.push(cond.column);
-              }
-            }
-          }
-          if (colsToValidate.length > 0) {
-            const resolvedCols = await validateColumnsExist(
-              adapter,
-              input.table,
-              colsToValidate,
-            );
-            for (let i = 0; i < colsToValidate.length; i++) {
-              const orig = colsToValidate[i];
-              const resolved = resolvedCols[i];
-              if (orig !== undefined && resolved !== undefined) {
-                resolvedColMap.set(orig, resolved);
+            if (!cond.isExpression && !resolvedColMap.has(cond.column)) {
+              const resolved = await resolveConvenienceColumn(
+                adapter,
+                input.table,
+                target,
+                cond.column,
+              );
+              if (!resolved.isImplicitRowid && resolved.resolvedCol !== undefined) {
+                resolvedColMap.set(cond.column, resolved.resolvedCol);
               }
             }
           }
@@ -350,6 +391,7 @@ export function createExistsTool(adapter: SqliteAdapter): ToolDefinition {
             input.conditions,
             resolvedTableName,
             resolvedColMap,
+            resolvedSchema,
           );
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             normalizedConditions,
