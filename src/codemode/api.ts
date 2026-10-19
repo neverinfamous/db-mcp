@@ -1301,9 +1301,18 @@ function normalizeParams(
         (val.trim().startsWith("[") &&
           val.trim().endsWith("]") &&
           !/^\[\s*["']/.test(val.trim())));
-    const isSqlConditionStr = (val: unknown): boolean =>
-      typeof val === "string" &&
-      /[=<>!]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(val);
+    const isSqlConditionStr = (val: unknown): boolean => {
+      if (typeof val !== "string" || /^\s*case\b[\s\S]*\bend\s*$/i.test(val)) {
+        return false;
+      }
+      const unquoted = val.replace(
+        /'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]/g,
+        " ",
+      );
+      return /[=<>!]|\s+(?:is|in|like|glob|between|and|or|not)\s+|^\s*not\s+/i.test(
+        unquoted,
+      );
+    };
     const hasExplicitValOrAggInObj = (val: unknown): boolean =>
       isRecord(val) &&
       ("valueColumn" in val ||
@@ -6493,7 +6502,13 @@ function normalizeParams(
         !dynamicMapping.includes("groupByColumn") &&
         !isJsonConditionStr &&
         (typeof arg !== "string" ||
-          !/[=<>!]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(arg))
+          /^\s*case\b[\s\S]*\bend\s*$/i.test(arg) ||
+          !/[=<>!]|\s+(?:is|in|like|glob|between|and|or|not)\s+|^\s*not\s+/i.test(
+            arg.replace(
+              /'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]/g,
+              " ",
+            ),
+          ))
       ) {
         dynamicMapping.push("groupByColumn");
       } else if (!dynamicMapping.includes("conditions")) {

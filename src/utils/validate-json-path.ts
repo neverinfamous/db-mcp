@@ -260,6 +260,7 @@ export function validateSafeExpression(expr: string, param = "expression"): void
   let inQuote: string | null = null;
   let parenDepth = 0;
   let strippedExpr = "";
+  let topLevelExpr = "";
   for (let i = 0; i < expr.length; i++) {
     const ch = expr[i];
     if (inQuote !== null) {
@@ -269,10 +270,12 @@ export function validateSafeExpression(expr: string, param = "expression"): void
         } else {
           inQuote = null;
           strippedExpr += " ";
+          if (parenDepth === 0) topLevelExpr += " ";
         }
       } else if (inQuote === "[" && ch === "]") {
         inQuote = null;
         strippedExpr += " ";
+        if (parenDepth === 0) topLevelExpr += " ";
       }
     } else {
       if (ch === "'" || ch === '"' || ch === "`" || ch === "[") {
@@ -288,8 +291,16 @@ export function validateSafeExpression(expr: string, param = "expression"): void
               "INVALID_EXPRESSION",
             );
           }
+        } else if (ch === "," && parenDepth === 0) {
+          throw new ValidationError(
+            `Invalid ${param}: multiple expressions or top-level commas are not allowed`,
+            "INVALID_EXPRESSION",
+          );
         }
         strippedExpr += ch ?? "";
+        if (parenDepth === 0 && ch !== "(" && ch !== ")") {
+          topLevelExpr += ch ?? "";
+        }
       }
     }
   }
@@ -305,10 +316,16 @@ export function validateSafeExpression(expr: string, param = "expression"): void
       "INVALID_EXPRESSION",
     );
   }
+  if (/\bas\b/i.test(topLevelExpr)) {
+    throw new ValidationError(
+      `Invalid ${param}: column aliases (AS) are not allowed in ${param}`,
+      "INVALID_EXPRESSION",
+    );
+  }
 
   // Disallow forbidden SQL keywords
   if (
-    /\b(select|insert|update|delete|drop|alter|create|union|join|where|from|limit|offset|into|table|pragma|attach|detach|begin|commit|rollback|savepoint|release|vacuum|analyze|reindex|replace|explain)\b/i.test(
+    /\b(select|insert|update|delete|drop|alter|create|union|join|where|from|limit|offset|into|table|pragma|attach|detach|begin|commit|rollback|savepoint|release|vacuum|analyze|reindex|replace|explain|over|filter|window)\b/i.test(
       strippedExpr,
     )
   ) {

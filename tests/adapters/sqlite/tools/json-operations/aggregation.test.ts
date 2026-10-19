@@ -109,20 +109,22 @@ describe("JSON Operations Tools - Aggregation", () => {
       })) as { success: boolean; code?: string };
       expect(emptyGroup.success).toBe(false);
 
-      // Reject aggregate expression and unbalanced parens when allowExpressions=true
-      const aggExpr = (await tools.get("sqlite_json_group_array")?.({
-        table: "json_docs",
-        valueColumn: "COUNT(*)",
-        allowExpressions: true,
-      })) as { success: boolean; code?: string };
-      expect(aggExpr.success).toBe(false);
-
-      const unbalExpr = (await tools.get("sqlite_json_group_array")?.({
-        table: "json_docs",
-        valueColumn: "json_extract(data, '$.name'",
-        allowExpressions: true,
-      })) as { success: boolean; code?: string };
-      expect(unbalExpr.success).toBe(false);
+      // Reject aggregate expression, unbalanced parens, top-level comma, and AS alias when allowExpressions=true
+      for (const badExpr of [
+        "COUNT(*)",
+        "json_extract(data, '$.name'",
+        "id, data",
+        "id AS alias",
+        "row_number() OVER ()",
+      ]) {
+        const badRes = (await tools.get("sqlite_json_group_array")?.({
+          table: "json_docs",
+          valueColumn: badExpr,
+          allowExpressions: true,
+        })) as { success: boolean; code?: string };
+        expect(badRes.success).toBe(false);
+        expect(badRes.code).toBe("INVALID_EXPRESSION");
+      }
 
       // Literal table-prefixed column, hyphenated/spaced columns, and Code Mode positional args
       await adapter.executeWriteQuery(`
@@ -168,6 +170,15 @@ describe("JSON Operations Tools - Aggregation", () => {
       )) as { success: boolean; rows: Record<string, unknown>[] };
       expect(posJsonCondRes.success).toBe(true);
       expect(posJsonCondRes.rows[0]?.array_result).toEqual(["d1"]);
+
+      const posCaseGroupRes = (await groupArrFn?.(
+        "edge_agg",
+        "col-with-dash",
+        "CASE WHEN id <= 2 THEN 'low' ELSE 'high' END",
+        { allowExpressions: true },
+      )) as { success: boolean; rows: Record<string, unknown>[] };
+      expect(posCaseGroupRes.success).toBe(true);
+      expect(posCaseGroupRes.rows.length).toBe(2);
     });
   });
 

@@ -48,6 +48,41 @@ import {
   resolveAndValidateAggregateExpression,
 } from "./helpers.js";
 
+async function resolveColumnOrExpression(
+  adapter: SqliteAdapter,
+  rawTable: string,
+  resolvedTableName: string,
+  colInput: string,
+  safeTable: string,
+  allowExpressions: boolean,
+  paramName: string,
+): Promise<string> {
+  if (!allowExpressions) {
+    return resolveAndValidateGroupColumn(
+      adapter,
+      rawTable,
+      resolvedTableName,
+      colInput,
+      safeTable,
+    );
+  }
+  try {
+    return await resolveAndValidateGroupColumn(
+      adapter,
+      rawTable,
+      resolvedTableName,
+      colInput,
+      safeTable,
+    );
+  } catch (err: unknown) {
+    if (isRowidAlias(colInput, resolvedTableName)) {
+      throw err;
+    }
+    validateSafeExpression(colInput, paramName);
+    return colInput;
+  }
+}
+
 function collectRowidCols(
   allowExpressions: boolean,
   cols: (string | undefined)[],
@@ -136,42 +171,34 @@ export function createJsonGroupArrayTool(
 
         // Validate as identifier unless allowExpressions is true
         // Build inner query to apply limit BEFORE aggregation to prevent massive payloads/OOM
-        let valCol: string;
-        if (input.allowExpressions) {
-          validateSafeExpression(input.valueColumn, "valueColumn");
-          valCol = input.valueColumn;
-        } else {
-          valCol = await resolveAndValidateGroupColumn(
-            adapter,
-            input.table,
-            resolvedTarget.table,
-            input.valueColumn,
-            safeTable,
-          );
-        }
+        const valCol = await resolveColumnOrExpression(
+          adapter,
+          input.table,
+          resolvedTarget.table,
+          input.valueColumn,
+          safeTable,
+          input.allowExpressions,
+          "valueColumn",
+        );
 
         let groupByCol: string | undefined;
         let groupAlias: string | undefined;
         if (input.groupByColumn) {
-          if (input.allowExpressions) {
-            validateSafeExpression(input.groupByColumn, "groupByColumn");
-            groupByCol = input.groupByColumn;
-            groupAlias = '"group_val"';
-          } else {
-            const sanitizedAlias = await resolveAndValidateGroupColumn(
-              adapter,
-              input.table,
-              resolvedTarget.table,
-              input.groupByColumn,
-              safeTable,
-            );
-            groupByCol = sanitizedAlias;
-            groupAlias =
-              sanitizedAlias === '"array_result"' ||
-              sanitizedAlias === '"object_result"'
-                ? '"group_val"'
-                : sanitizedAlias;
-          }
+          groupByCol = await resolveColumnOrExpression(
+            adapter,
+            input.table,
+            resolvedTarget.table,
+            input.groupByColumn,
+            safeTable,
+            input.allowExpressions,
+            "groupByColumn",
+          );
+          groupAlias =
+            input.allowExpressions ||
+            groupByCol === '"array_result"' ||
+            groupByCol === '"object_result"'
+              ? '"group_val"'
+              : groupByCol;
         }
 
         const normalizedConditions = await resolveNormalizedConditions(
@@ -401,25 +428,21 @@ export function createJsonGroupObjectTool(
         let groupByCol: string | undefined;
         let groupAlias: string | undefined;
         if (input.groupByColumn) {
-          if (input.allowExpressions) {
-            validateSafeExpression(input.groupByColumn, "groupByColumn");
-            groupByCol = input.groupByColumn;
-            groupAlias = '"group_val"';
-          } else {
-            const sanitizedAlias = await resolveAndValidateGroupColumn(
-              adapter,
-              input.table,
-              resolvedTarget.table,
-              input.groupByColumn,
-              safeTable,
-            );
-            groupByCol = sanitizedAlias;
-            groupAlias =
-              sanitizedAlias === '"object_result"' ||
-              sanitizedAlias === '"array_result"'
-                ? '"group_val"'
-                : sanitizedAlias;
-          }
+          groupByCol = await resolveColumnOrExpression(
+            adapter,
+            input.table,
+            resolvedTarget.table,
+            input.groupByColumn,
+            safeTable,
+            input.allowExpressions,
+            "groupByColumn",
+          );
+          groupAlias =
+            input.allowExpressions ||
+            groupByCol === '"object_result"' ||
+            groupByCol === '"array_result"'
+              ? '"group_val"'
+              : groupByCol;
         }
 
         // Handle aggregate function mode - uses subquery pattern
@@ -435,18 +458,15 @@ export function createJsonGroupObjectTool(
 
           let keyCol: string;
           if (input.keyColumn) {
-            if (input.allowExpressions) {
-              validateSafeExpression(input.keyColumn, "keyColumn");
-              keyCol = input.keyColumn;
-            } else {
-              keyCol = await resolveAndValidateGroupColumn(
-                adapter,
-                input.table,
-                resolvedTarget.table,
-                input.keyColumn,
-                safeTable,
-              );
-            }
+            keyCol = await resolveColumnOrExpression(
+              adapter,
+              input.table,
+              resolvedTarget.table,
+              input.keyColumn,
+              safeTable,
+              input.allowExpressions,
+              "keyColumn",
+            );
           } else {
             keyCol = "rowid";
           }
@@ -563,35 +583,28 @@ export function createJsonGroupObjectTool(
         const rawValueCol = input.valueColumn ?? "";
         let keyColumn: string;
         if (input.keyColumn) {
-          if (input.allowExpressions) {
-            validateSafeExpression(input.keyColumn, "keyColumn");
-            keyColumn = input.keyColumn;
-          } else {
-            keyColumn = await resolveAndValidateGroupColumn(
-              adapter,
-              input.table,
-              resolvedTarget.table,
-              input.keyColumn,
-              safeTable,
-            );
-          }
+          keyColumn = await resolveColumnOrExpression(
+            adapter,
+            input.table,
+            resolvedTarget.table,
+            input.keyColumn,
+            safeTable,
+            input.allowExpressions,
+            "keyColumn",
+          );
         } else {
           keyColumn = "rowid";
         }
 
-        let valueColumn: string;
-        if (input.allowExpressions) {
-          validateSafeExpression(rawValueCol, "valueColumn");
-          valueColumn = rawValueCol;
-        } else {
-          valueColumn = await resolveAndValidateGroupColumn(
-            adapter,
-            input.table,
-            resolvedTarget.table,
-            rawValueCol,
-            safeTable,
-          );
-        }
+        const valueColumn = await resolveColumnOrExpression(
+          adapter,
+          input.table,
+          resolvedTarget.table,
+          rawValueCol,
+          safeTable,
+          input.allowExpressions,
+          "valueColumn",
+        );
 
         const rowidCols = collectRowidCols(input.allowExpressions, [
           keyColumn,

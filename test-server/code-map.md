@@ -75,7 +75,7 @@ src/
 │   ├── annotations.ts              # MCP tool annotation helpers (readOnly, destructive hints)
 │   ├── icons.ts                    # MCP icon definitions per tool group
 │   ├── identifiers.ts              # SQL identifier validation/sanitization (table names, columns)
-│   ├── validate-json-path.ts       # JSONPath validation helper (prefix, unbalanced brackets/quotes, null bytes, unquoted negative array index rejection)
+│   ├── validate-json-path.ts       # JSONPath, aggregate function & safe expression validation (prefix, unbalanced brackets/quotes/parens, null bytes, unquoted negative array index, top-level comma/AS alias, and window/filter rejection)
 │   ├── progress-utils.ts           # MCP progress notification helpers
 │   ├── stream-utils.ts             # MCP streaming result chunks utility
 │   ├── resource-annotations.ts     # MCP resource annotation helpers
