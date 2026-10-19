@@ -16,6 +16,7 @@ import {
   validateSameDirPath,
   assertSafeIoPath,
   quoteSingleIdentifier,
+  unquoteIdentifier,
 } from "../../../../utils/index.js";
 import {
   formatHandlerError,
@@ -281,39 +282,35 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const targetSchema =
           input.schema ?? input.database ?? input.db ?? input.alias;
 
-        let validatedSchema: string | undefined;
-        if (targetSchema !== undefined) {
-          const rawSchema = validateAdminSchemaIdentifier(targetSchema);
-          const dbNames = await getAttachedDatabaseNames(adapter);
-          const matchedDb = dbNames.find(
-            (n) => n.toLowerCase() === rawSchema.toLowerCase(),
-          );
-          if (!matchedDb) {
-            throw new ResourceNotFoundError(
-              `Database schema '${rawSchema}' does not exist`,
-              "DATABASE_NOT_FOUND",
-              {
-                suggestion:
-                  "Run sqlite_pragma_database_list to see attached databases.",
-                resourceType: "database",
-                resourceName: rawSchema,
-              },
-            );
-          }
-          validatedSchema = matchedDb;
-        }
-
         let schemas = ["main"];
         let tableNameStr: string | undefined = targetTable;
 
         if (targetTable !== undefined) {
-          if (validatedSchema !== undefined) {
-            const { actualTarget, displayTarget } = await resolveAdminTarget(
-              adapter,
-              targetTable,
-              validatedSchema,
+          if (targetSchema !== undefined) {
+            const {
+              targetSchema: resolvedSchema,
+              actualTarget,
+              displayTarget,
+              dbNames,
+            } = await resolveAdminTarget(adapter, targetTable, targetSchema);
+            const rawSchema =
+              resolvedSchema ?? validateAdminSchemaIdentifier(targetSchema);
+            const matchedDb = dbNames.find(
+              (n) => n.toLowerCase() === rawSchema.toLowerCase(),
             );
-            const qualifiedLookup = `${quoteSingleIdentifier(validatedSchema)}.${quoteSingleIdentifier(actualTarget)}`;
+            if (!matchedDb) {
+              throw new ResourceNotFoundError(
+                `Database schema '${rawSchema}' does not exist`,
+                "DATABASE_NOT_FOUND",
+                {
+                  suggestion:
+                    "Run sqlite_pragma_database_list to see attached databases.",
+                  resourceType: "database",
+                  resourceName: rawSchema,
+                },
+              );
+            }
+            const qualifiedLookup = `${quoteSingleIdentifier(matchedDb)}.${quoteSingleIdentifier(actualTarget)}`;
             try {
               const resolved = await validateTableExists(
                 adapter,
@@ -334,12 +331,46 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
               );
             }
           } else {
-            const resolved = await validateTableExists(adapter, targetTable);
-            schemas = [resolved.schema];
-            tableNameStr = resolved.table;
+            try {
+              const resolved = await validateTableExists(adapter, targetTable);
+              schemas = [resolved.schema];
+              tableNameStr = resolved.table;
+            } catch (err: unknown) {
+              const cleanTarget = unquoteIdentifier(targetTable.trim()).trim();
+              const dbNames = await getAttachedDatabaseNames(adapter);
+              const matchedAttachedDb = dbNames.find(
+                (n) =>
+                  n.toLowerCase() === cleanTarget.toLowerCase() &&
+                  n.toLowerCase() !== "main" &&
+                  n.toLowerCase() !== "temp",
+              );
+              if (matchedAttachedDb !== undefined) {
+                schemas = [matchedAttachedDb];
+                tableNameStr = undefined;
+              } else {
+                throw err;
+              }
+            }
           }
-        } else if (validatedSchema !== undefined) {
-          schemas = [validatedSchema];
+        } else if (targetSchema !== undefined) {
+          const rawSchema = validateAdminSchemaIdentifier(targetSchema);
+          const dbNames = await getAttachedDatabaseNames(adapter);
+          const matchedDb = dbNames.find(
+            (n) => n.toLowerCase() === rawSchema.toLowerCase(),
+          );
+          if (!matchedDb) {
+            throw new ResourceNotFoundError(
+              `Database schema '${rawSchema}' does not exist`,
+              "DATABASE_NOT_FOUND",
+              {
+                suggestion:
+                  "Run sqlite_pragma_database_list to see attached databases.",
+                resourceType: "database",
+                resourceName: rawSchema,
+              },
+            );
+          }
+          schemas = [matchedDb];
         } else {
           const dbsResult = await adapter.executeQuery("pragma database_list");
           schemas = (dbsResult.rows ?? []).map((row) => rowString(row, "name"));
@@ -385,25 +416,79 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const toIndexKey = (schema: string, name: string): string =>
           JSON.stringify([schema.toLowerCase(), name.toLowerCase()]);
 
-        if (!input.excludeSystemIndexes && tableNameStr !== undefined) {
-          const sch = schemas[0] ?? "main";
+        if (!input.excludeSystemIndexes) {
           const existingKeys = new Set(
-            rawIndexes.map((r) => toIndexKey(rowString(r, "schema"), rowString(r, "name"))),
+            rawIndexes.map((r) =>
+              toIndexKey(rowString(r, "schema"), rowString(r, "name")),
+            ),
           );
-          try {
-            const escapedTable = tableNameStr.replace(/'/g, "''");
-            const escapedSch = sch.replace(/'/g, "''");
-            const listRes = await adapter.executeQuery(
-              `SELECT name FROM pragma_index_list('${escapedTable}', '${escapedSch}')`,
-            );
-            for (const lRow of listRes.rows ?? []) {
-              const idxName = rowString(lRow, "name");
-              if (idxName && !existingKeys.has(toIndexKey(sch, idxName))) {
-                rawIndexes.push({ schema: sch, name: idxName, table: tableNameStr, sql: null });
+          const candidateTables: { schema: string; table: string }[] = [];
+          if (tableNameStr !== undefined) {
+            candidateTables.push({
+              schema: schemas[0] ?? "main",
+              table: tableNameStr,
+            });
+          } else {
+            try {
+              const wrQueries = schemas.map((sch) => {
+                const master =
+                  sch.toLowerCase() === "temp"
+                    ? "sqlite_temp_master"
+                    : "sqlite_master";
+                return `SELECT '${sch.replace(/'/g, "''")}' as schema, name as "table" FROM ${quoteSingleIdentifier(sch)}.${master} WHERE type = 'table' AND sql LIKE '%WITHOUT%ROWID%'`;
+              });
+              if (wrQueries.length > 0) {
+                const wrRes = await adapter.executeQuery(
+                  wrQueries.join("\nUNION ALL\n"),
+                );
+                for (const wrRow of wrRes.rows ?? []) {
+                  const wrSchema = rowString(wrRow, "schema");
+                  const wrTable = rowString(wrRow, "table");
+                  if (wrSchema && wrTable) {
+                    candidateTables.push({ schema: wrSchema, table: wrTable });
+                  }
+                }
               }
+            } catch {
+              // Ignore if WITHOUT ROWID discovery query fails
             }
-          } catch {
-            // Ignore when pragma_index_list is unavailable
+          }
+
+          let addedAutoIndex = false;
+          for (const { schema: sch, table: tbl } of candidateTables) {
+            try {
+              const escapedTable = tbl.replace(/'/g, "''");
+              const escapedSch = sch.replace(/'/g, "''");
+              const listRes = await adapter.executeQuery(
+                `SELECT name FROM pragma_index_list('${escapedTable}', '${escapedSch}')`,
+              );
+              for (const lRow of listRes.rows ?? []) {
+                const idxName = rowString(lRow, "name");
+                if (idxName && !existingKeys.has(toIndexKey(sch, idxName))) {
+                  existingKeys.add(toIndexKey(sch, idxName));
+                  rawIndexes.push({
+                    schema: sch,
+                    name: idxName,
+                    table: tbl,
+                    sql: null,
+                  });
+                  addedAutoIndex = true;
+                }
+              }
+            } catch {
+              // Ignore when pragma_index_list is unavailable
+            }
+          }
+
+          if (addedAutoIndex && tableNameStr === undefined) {
+            rawIndexes.sort((a, b) => {
+              const cmpTbl = rowString(a, "table").localeCompare(
+                rowString(b, "table"),
+              );
+              return cmpTbl !== 0
+                ? cmpTbl
+                : rowString(a, "name").localeCompare(rowString(b, "name"));
+            });
           }
         }
 
@@ -417,7 +502,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
             (isSpatialiteSystemIndex(indexName) ||
               isSpatialiteSystemTable(rowTable) ||
               indexName.toLowerCase().startsWith("sqlite_autoindex_") ||
-              (targetTable === undefined &&
+              (tableNameStr === undefined &&
                 rowTable.toLowerCase().startsWith("_mcp_")))
           ) {
             continue;

@@ -3354,6 +3354,32 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should normalize single-argument boolean strings for admin.indexStats", async () => {
+      const indexStatsTool: ToolDefinition = {
+        name: "sqlite_index_stats",
+        description: "Index stats",
+        group: "admin",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const api = createSqliteApi([indexStatsTool]);
+      const adminApi = api.admin as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      await adminApi["indexStats"]?.("false");
+      expect(indexStatsTool.handler).toHaveBeenCalledWith(
+        { excludeSystemIndexes: false },
+        expect.any(Object),
+      );
+
+      await adminApi["indexStats"]?.("true");
+      expect(indexStatsTool.handler).toHaveBeenCalledWith(
+        { excludeSystemIndexes: true },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {

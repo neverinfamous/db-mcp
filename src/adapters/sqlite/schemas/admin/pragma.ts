@@ -146,7 +146,10 @@ export const PragmaTableInfoSchema = z.preprocess(
     .strict(),
 );
 
-export const PragmaDatabaseListSchema = z.object({}).strict();
+export const PragmaDatabaseListSchema = z.preprocess(
+  (val) => (val === undefined ? {} : val),
+  z.object({}).strict(),
+);
 
 export const PragmaDatabaseListOutputSchema = z
   .object({

@@ -563,6 +563,66 @@ describe("Admin Tools", () => {
       expect(wrRes.indexes[0]?.name).toBe("sqlite_autoindex_without_rowid_idx_1");
       expect(wrRes.indexes[0]?.unique).toBe(true);
       expect(wrRes.indexes[0]?.columns.map((c) => c.name)).toEqual(["id"]);
+
+      // WITHOUT ROWID PK autoindex is also included when table is omitted and includeSystemIndexes: true
+      const wrAllRes = (await tools.get("sqlite_index_stats")?.({
+        schema: "main",
+        includeSystemIndexes: true,
+      })) as {
+        success: boolean;
+        indexes: { name: string; table: string }[];
+      };
+      expect(wrAllRes.success).toBe(true);
+      expect(
+        wrAllRes.indexes.some(
+          (i) =>
+            i.name === "sqlite_autoindex_without_rowid_idx_1" &&
+            i.table === "without_rowid_idx",
+        ),
+      ).toBe(true);
+
+      // Attached database: swapped (schema, table) and single-argument attached DB name
+      await tools.get("sqlite_attach_database")?.({
+        path: ":memory:",
+        alias: "aux_idx_db",
+      });
+      try {
+        await adapter.executeWriteQuery(
+          "CREATE TABLE aux_idx_db.aux_items (id INTEGER PRIMARY KEY, code TEXT)",
+        );
+        await adapter.executeWriteQuery(
+          "CREATE UNIQUE INDEX aux_idx_db.idx_aux_code ON aux_items(code)",
+        );
+
+        const swappedRes = (await tools.get("sqlite_index_stats")?.({
+          table: "aux_idx_db",
+          schema: "aux_items",
+        })) as {
+          success: boolean;
+          indexes: { schema: string; name: string; table: string; unique: boolean }[];
+        };
+        expect(swappedRes.success).toBe(true);
+        expect(swappedRes.indexes).toHaveLength(1);
+        expect(swappedRes.indexes[0]).toMatchObject({
+          schema: "aux_idx_db",
+          name: "idx_aux_code",
+          table: "aux_items",
+          unique: true,
+        });
+
+        const singleAttachedRes = (await tools.get("sqlite_index_stats")?.({
+          table: "aux_idx_db",
+        })) as {
+          success: boolean;
+          indexes: { schema: string; name: string; table: string }[];
+        };
+        expect(singleAttachedRes.success).toBe(true);
+        expect(singleAttachedRes.indexes).toHaveLength(1);
+        expect(singleAttachedRes.indexes[0]?.schema).toBe("aux_idx_db");
+        expect(singleAttachedRes.indexes[0]?.name).toBe("idx_aux_code");
+      } finally {
+        await tools.get("sqlite_detach_database")?.({ alias: "aux_idx_db" });
+      }
     });
   });
 
@@ -620,6 +680,18 @@ describe("Admin Tools", () => {
       // Should have at least the main database
       expect(result.databases.length).toBeGreaterThan(0);
       expect(result.databases[0].name).toBe("main");
+
+      // Should also accept undefined input directly and reject null or unknown keys
+      const undefRes = (await tools.get("sqlite_pragma_database_list")?.(
+        undefined,
+      )) as { success: boolean };
+      expect(undefRes.success).toBe(true);
+
+      const nullRes = (await tools.get("sqlite_pragma_database_list")?.(
+        null,
+      )) as { success: boolean; code?: string };
+      expect(nullRes.success).toBe(false);
+      expect(nullRes.code).toBe("VALIDATION_ERROR");
     });
   });
 

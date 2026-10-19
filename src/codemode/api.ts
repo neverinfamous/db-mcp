@@ -386,6 +386,14 @@ function normalizeParams(
           }
           if (
             typeof arg === "string" &&
+            ["true", "false"].includes(arg.trim().toLowerCase())
+          ) {
+            return {
+              excludeSystemIndexes: arg.trim().toLowerCase() === "true",
+            };
+          }
+          if (
+            typeof arg === "string" &&
             ["main", "temp"].includes(
               arg
                 .trim()
