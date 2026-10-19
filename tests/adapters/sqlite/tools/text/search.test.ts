@@ -857,6 +857,100 @@ describe("Text Search Tools", () => {
       expect(multiPhraseRes.success).toBe(true);
       expect(multiPhraseRes.matchCount).toBe(1);
     });
+
+    it("should preserve 64-bit integer precision, avoid surrogate splitting at 100-char boundary, and disambiguate Code Mode positional conditions", async () => {
+      const boundaryEmoji = "A".repeat(99) + "😀" + "B".repeat(20);
+      await adapter.executeWriteQuery(
+        `CREATE TABLE adv_precision (id INTEGER PRIMARY KEY, big_num INTEGER, emoji_text TEXT, type TEXT, mode TEXT, method TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO adv_precision VALUES (1, 9007199254740993, ?, 'vip', 'fast', 'POST'), (2, -9007199254740995, 'Alice Smith', 'regular', 'slow', 'GET')`,
+        [boundaryEmoji],
+      );
+
+      // 64-bit integer precision
+      const bigIntRes = (await tools.get("sqlite_advanced_search")?.({
+        tbl: "adv_precision",
+        col: "big_num",
+        q: "9007199254740993",
+        technique: "exact",
+        maxRows: 5,
+      })) as {
+        success: boolean;
+        matchCount: number;
+        matches: { rowid: number; text: string }[];
+      };
+      expect(bigIntRes.success).toBe(true);
+      expect(bigIntRes.matchCount).toBe(1);
+      expect(bigIntRes.matches[0]?.rowid).toBe(1);
+      expect(bigIntRes.matches[0]?.text).toBe("9007199254740993");
+
+      // Surrogate-safe truncation at 100-char boundary for text and searchTerm
+      const emojiRes = (await tools.get("sqlite_advanced_search")?.({
+        table: "adv_precision",
+        column: "emoji_text",
+        searchTerm: boundaryEmoji,
+        techniques: ["exact"],
+      })) as {
+        success: boolean;
+        searchTerm: string;
+        matchCount: number;
+        matches: { text: string }[];
+      };
+      expect(emojiRes.success).toBe(true);
+      expect(emojiRes.matchCount).toBe(1);
+      expect(emojiRes.searchTerm).toBe("A".repeat(99) + "...");
+      expect(emojiRes.matches[0]?.text).toBe("A".repeat(99) + "...");
+
+      // Code Mode positional condition disambiguation
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const advFn = api.text["advancedSearch"];
+      expect(advFn).toBeDefined();
+
+      const byType = (await advFn?.("adv_precision", "emoji_text", "Alice", {
+        type: "regular",
+      })) as {
+        success: boolean;
+        matchCount: number;
+        matches: { rowid: number }[];
+      };
+      expect(byType.success).toBe(true);
+      expect(byType.matchCount).toBe(1);
+      expect(byType.matches[0]?.rowid).toBe(2);
+
+      const byMethodCond = (await advFn?.(
+        "adv_precision",
+        "emoji_text",
+        "Alice",
+        undefined,
+        "0.5",
+        { method: "GET" },
+        "5",
+        "0",
+        "true",
+      )) as {
+        success: boolean;
+        matchCount: number;
+        facets?: Record<string, number>;
+        matches: { rowid: number }[];
+      };
+      expect(byMethodCond.success).toBe(true);
+      expect(byMethodCond.matchCount).toBe(1);
+      expect(byMethodCond.facets).toBeDefined();
+      expect(byMethodCond.matches[0]?.rowid).toBe(2);
+
+      const byJsonWhere = (await advFn?.(
+        "adv_precision",
+        "emoji_text",
+        "Alice",
+        '{"mode":"fast"}',
+      )) as {
+        success: boolean;
+        matchCount: number;
+      };
+      expect(byJsonWhere.success).toBe(true);
+      expect(byJsonWhere.matchCount).toBe(0);
+    });
   });
 
   describe("sqlite_hybrid_search", () => {
@@ -1055,6 +1149,88 @@ describe("Text Search Tools", () => {
       )) as { success: boolean; matchCount: number };
       expect(posFtsTableRes.success).toBe(true);
       expect(posFtsTableRes.matchCount).toBe(1);
+    });
+
+    it("should preserve 64-bit rowids in RRF fusion and whereSql filtering, truncate query surrogate-safely, and disambiguate Code Mode positional conditions", async () => {
+      const longEmojiQuery = "Database " + "a".repeat(90) + "😀" + "b".repeat(10);
+      await adapter.executeWriteQuery(
+        `CREATE TABLE hyb_big (id INTEGER PRIMARY KEY, title TEXT, embedding TEXT, type TEXT, mode TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO hyb_big VALUES (9007199254740993, ?, '[1.0, 0.0, 0.0]', 'vip', 'fast'), (2, 'Database Backup', '[0.8, 0.2, 0.0]', 'regular', 'slow')`,
+        [longEmojiQuery],
+      );
+      await adapter.executeWriteQuery(
+        `CREATE VIRTUAL TABLE hyb_big_fts USING fts5(title, content='hyb_big', content_rowid='id')`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO hyb_big_fts(rowid, title) SELECT id, title FROM hyb_big`,
+      );
+
+      // 64-bit rowid RRF fusion + whereSql filtering + surrogate-safe query truncation
+      const fusedRes = (await tools.get("sqlite_hybrid_search")?.({
+        table: "hyb_big",
+        ftsTable: "hyb_big_fts",
+        query: longEmojiQuery,
+        vectorColumn: "embedding",
+        queryVector: [1.0, 0.0, 0.0],
+        conditions: { type: "vip" },
+        maxRows: 5,
+      })) as {
+        success: boolean;
+        query: string;
+        matchCount: number;
+        results: {
+          rowid: string | number;
+          ftsRank: number | null;
+          vectorSimilarity: number | null;
+        }[];
+      };
+      expect(fusedRes.success).toBe(true);
+      expect(fusedRes.query).toBe("Database " + "a".repeat(90) + "...");
+      expect(fusedRes.matchCount).toBe(1);
+      expect(fusedRes.results[0]?.rowid).toBe("9007199254740993");
+      expect(fusedRes.results[0]?.ftsRank).toBe(1);
+      expect(fusedRes.results[0]?.vectorSimilarity).toBeCloseTo(1.0);
+
+      // Code Mode positional condition disambiguation
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const hybridFn = api.text["hybridSearch"];
+
+      const byTypeObj = (await hybridFn?.(
+        "hyb_big",
+        "embedding",
+        "Database",
+        [1.0, 0.0, 0.0],
+        { type: "vip" },
+      )) as {
+        success: boolean;
+        matchCount: number;
+        results: { rowid: string | number }[];
+      };
+      expect(byTypeObj.success).toBe(true);
+      expect(byTypeObj.matchCount).toBe(1);
+      expect(byTypeObj.results[0]?.rowid).toBe("9007199254740993");
+
+      const byJsonCondAndOffsetZero = (await hybridFn?.(
+        "hyb_big",
+        "embedding",
+        "Database",
+        [1.0, 0.0, 0.0],
+        undefined,
+        "cosine",
+        5,
+        0,
+        60,
+        '{"mode":"slow"}',
+      )) as {
+        success: boolean;
+        matchCount: number;
+        results: { rowid: string | number }[];
+      };
+      expect(byJsonCondAndOffsetZero.success).toBe(true);
+      expect(byJsonCondAndOffsetZero.matchCount).toBe(1);
+      expect(byJsonCondAndOffsetZero.results[0]?.rowid).toBe(2);
     });
 
     it("should handle edge case rrfK values", async () => {

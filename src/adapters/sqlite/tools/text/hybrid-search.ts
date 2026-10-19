@@ -5,7 +5,8 @@ import {
   formatRegexTable,
   getTableColumnSet,
   resolveBareColumnName,
-   sanitizeFtsQuery,
+  sanitizeFtsQuery,
+  truncateSurrogateSafe,
   validateColumnExists,
   validateTableExists,
 } from "./helpers.js";
@@ -271,7 +272,9 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
               );
               if (sanitizedQuery) {
                 const queryEscaped = sanitizedQuery.replace(/'/g, "''");
-                const ftsSql = `SELECT rowid as id, rank as score FROM ${ftsTableSql} WHERE ${ftsBaseName} MATCH '${queryEscaped}' ORDER BY rank LIMIT 1000`;
+                const ftsRowidExpr =
+                  "CASE WHEN typeof(rowid) = 'integer' AND (rowid > 9007199254740991 OR rowid < -9007199254740991) THEN CAST(rowid AS TEXT) ELSE rowid END";
+                const ftsSql = `SELECT ${ftsRowidExpr} as id, rank as score FROM ${ftsTableSql} WHERE ${ftsBaseName} MATCH '${queryEscaped}' ORDER BY rank LIMIT 1000`;
                 const result = await adapter.executeReadQuery(ftsSql, []);
                 const rows = result.rows ?? [];
                 textResults = [];
@@ -476,7 +479,7 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
           success: true,
           query:
             rawQuery.length > 100
-              ? rawQuery.slice(0, 100) + "..."
+              ? truncateSurrogateSafe(rawQuery, 100, "...")
               : rawQuery,
           matchCount: combined.size,
           results: sortedCombined,

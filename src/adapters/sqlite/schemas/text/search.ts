@@ -551,7 +551,8 @@ const resolveAdvancedSearchAliases = (val: unknown): unknown => {
       res["similarityThreshold"];
     const includeFacets =
       res["includeFacets"] ?? res["facets"] ?? res["returnFacets"];
-    const limit = res["limit"] ?? res["maxResults"] ?? res["topK"];
+    const limit =
+      res["limit"] ?? res["maxResults"] ?? res["maxRows"] ?? res["topK"];
     const offset = res["offset"] ?? res["skip"];
 
     if (table !== undefined) res["table"] = table;
@@ -708,7 +709,8 @@ const resolveHybridSearchAliases = (val: unknown): unknown => {
       res["distanceMetric"],
       res["similarityMetric"],
     );
-    const limit = res["limit"] ?? res["maxResults"] ?? res["topK"];
+    const limit =
+      res["limit"] ?? res["maxResults"] ?? res["maxRows"] ?? res["topK"];
     const offset = res["offset"] ?? res["skip"];
 
     if (table !== undefined) res["table"] = table;

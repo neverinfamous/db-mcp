@@ -5,6 +5,7 @@ import {
   formatRegexTable,
   getTableColumnSet,
   resolveBareColumnName,
+  truncateSurrogateSafe,
   VALID_SEARCH_TECHNIQUES,
   validateColumnExists,
   validateTableExists,
@@ -38,8 +39,8 @@ function computeFuzzySimilarity(
   const lenDiff = Math.abs(a.length - b.length);
   const lengthBoundSim = 1 - lenDiff / maxFullLen;
   if (lengthBoundSim < threshold) return 0;
-  const aComp = a.length > 255 ? a.slice(0, 255) : a;
-  const bComp = b.length > 255 ? b.slice(0, 255) : b;
+  const aComp = a.length > 255 ? truncateSurrogateSafe(a, 255) : a;
+  const bComp = b.length > 255 ? truncateSurrogateSafe(b, 255) : b;
   const compMaxLen = Math.max(aComp.length, bComp.length);
   const maxDist = Math.ceil(compMaxLen * (1 - threshold));
   const distance = levenshtein(aComp, bComp, maxDist);
@@ -124,8 +125,8 @@ export function createAdvancedSearchTool(
         const queryParams: unknown[] = [...whereParams];
         const conditions = whereSql !== "" ? ` AND (${whereSql})` : "";
         const valExpr = isJsonbSupported()
-          ? `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) ELSE ${column} END`
-          : column;
+          ? `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) WHEN typeof(${column}) = 'integer' AND (${column} > 9007199254740991 OR ${column} < -9007199254740991) THEN CAST(${column} AS TEXT) ELSE ${column} END`
+          : `CASE WHEN typeof(${column}) = 'integer' AND (${column} > 9007199254740991 OR ${column} < -9007199254740991) THEN CAST(${column} AS TEXT) ELSE ${column} END`;
         const baseSelect = await buildRegexSelectSql(
           adapter,
           table,
@@ -209,7 +210,7 @@ export function createAdvancedSearchTool(
               }
             }
           }
-          if (text.length > 32768) text = text.substring(0, 32768);
+          if (text.length > 32768) text = truncateSurrogateSafe(text, 32768);
           const textLower = text.toLowerCase();
           const matches: { type: string; score: number }[] = [];
 
@@ -313,7 +314,10 @@ export function createAdvancedSearchTool(
             const rowid = extractRowId(row, rowIdx + 1);
             allMatches.push({
               rowid,
-              text: text.length > 100 ? text.slice(0, 100) + "..." : text,
+              text:
+                text.length > 100
+                  ? truncateSurrogateSafe(text, 100, "...")
+                  : text,
               matchTypes: matches.map((m) => m.type),
               bestScore: Math.round(best.score * 1000) / 1000,
               bestType: best.type,
@@ -342,7 +346,7 @@ export function createAdvancedSearchTool(
           success: true,
           searchTerm:
             input.searchTerm.length > 100
-              ? input.searchTerm.slice(0, 100) + "..."
+              ? truncateSurrogateSafe(input.searchTerm, 100, "...")
               : input.searchTerm,
           techniques,
           matchCount: allMatches.length,

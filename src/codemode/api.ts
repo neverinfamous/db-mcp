@@ -3799,11 +3799,52 @@ function normalizeParams(
   if (
     (methodName === "advancedSearch" ||
       scopedKey === "text.advancedSearch" ||
+      (groupName === "text" && methodName === "search") ||
       scopedKey === "text.search" ||
       methodName === "multiSearch" ||
       scopedKey === "text.multiSearch") &&
     args.length >= 4
   ) {
+    const isWhereString = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const trimmed = v.trim();
+      if (
+        (trimmed.startsWith("[") &&
+          trimmed.endsWith("]") &&
+          trimmed.includes("{")) ||
+        (trimmed.startsWith("{") && trimmed.endsWith("}"))
+      ) {
+        return true;
+      }
+      return (
+        !/[;]|--|\/\*/.test(v) &&
+        /[=<>!]|\b(is|in|like|glob|between|and|or|not|null)\b/i.test(v)
+      );
+    };
+    const isNumericArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        !/^0[xbo]/i.test(v.trim()) &&
+        Number.isFinite(Number(v.trim())));
+    const isBooleanArg = (v: unknown): boolean =>
+      typeof v === "boolean" ||
+      (typeof v === "string" && /^(true|false)$/i.test(v.trim()));
+    const isTechniquesString = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const trimmed = v.trim();
+      if (
+        trimmed.startsWith("[") &&
+        trimmed.endsWith("]") &&
+        !trimmed.includes("{")
+      ) {
+        return true;
+      }
+      return /^(exact|fuzzy|phonetic)(\s*,\s*(exact|fuzzy|phonetic))*$/i.test(
+        trimmed,
+      );
+    };
+
     const dynamicMapping: string[] = ["table", "column", "searchTerm"];
     let assignedTechniques = false;
     let assignedFuzzyThreshold = false;
@@ -3812,69 +3853,82 @@ function normalizeParams(
     let assignedIncludeFacets = false;
     let assignedConditions = false;
 
+    const markAssigned = (slot: string): void => {
+      dynamicMapping.push(slot);
+      if (slot === "techniques") assignedTechniques = true;
+      else if (slot === "fuzzyThreshold") assignedFuzzyThreshold = true;
+      else if (slot === "conditions") assignedConditions = true;
+      else if (slot === "limit") assignedLimit = true;
+      else if (slot === "offset") assignedOffset = true;
+      else if (slot === "includeFacets") assignedIncludeFacets = true;
+    };
+    const restKeys = [
+      "techniques",
+      "fuzzyThreshold",
+      "conditions",
+      "limit",
+      "offset",
+      "includeFacets",
+    ];
+
     for (let i = 3; i < args.length; i++) {
       const arg = args[i];
-      if (Array.isArray(arg)) {
+      if (arg === undefined) {
+        const nextSlot = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (nextSlot !== undefined) {
+          markAssigned(nextSlot);
+        }
+      } else if (Array.isArray(arg)) {
         if (arg.length > 0 && isRecord(arg[0]) && !assignedConditions) {
-          dynamicMapping.push("conditions");
-          assignedConditions = true;
+          markAssigned("conditions");
         } else {
-          dynamicMapping.push("techniques");
-          assignedTechniques = true;
+          markAssigned("techniques");
         }
-      } else if (typeof arg === "string") {
-        if (
-          /^(exact|fuzzy|phonetic)(\s*,\s*(exact|fuzzy|phonetic))*$/i.test(
-            arg.trim(),
-          )
-        ) {
-          dynamicMapping.push("techniques");
-          assignedTechniques = true;
-        } else if (
-          /[=<>!]|\b(is|in|like|between|and|or|not|null)\b/i.test(arg) &&
-          !assignedConditions
-        ) {
-          dynamicMapping.push("conditions");
-          assignedConditions = true;
-        } else if (!assignedTechniques) {
-          dynamicMapping.push("techniques");
-          assignedTechniques = true;
-        } else {
-          dynamicMapping.push("conditions");
-          assignedConditions = true;
-        }
-      } else if (typeof arg === "number") {
+      } else if (isBooleanArg(arg) && !assignedIncludeFacets) {
+        markAssigned("includeFacets");
+      } else if (isNumericArg(arg)) {
+        const numVal =
+          typeof arg === "number"
+            ? arg
+            : typeof arg === "string"
+              ? Number(arg.trim())
+              : 0;
+        const hasLaterNumeric = args
+          .slice(i + 1)
+          .some((later) => isNumericArg(later));
         if (
           !assignedFuzzyThreshold &&
-          (arg < 1 ||
-            !Number.isInteger(arg) ||
-            (assignedTechniques && !assignedLimit && arg <= 1))
+          (numVal < 1 ||
+            !Number.isInteger(numVal) ||
+            (assignedTechniques &&
+              !assignedLimit &&
+              numVal <= 1 &&
+              (!assignedConditions || hasLaterNumeric)))
         ) {
-          dynamicMapping.push("fuzzyThreshold");
-          assignedFuzzyThreshold = true;
+          markAssigned("fuzzyThreshold");
         } else if (!assignedLimit) {
-          dynamicMapping.push("limit");
-          assignedLimit = true;
+          markAssigned("limit");
         } else if (!assignedOffset) {
-          dynamicMapping.push("offset");
-          assignedOffset = true;
+          markAssigned("offset");
         } else {
-          dynamicMapping.push("fuzzyThreshold");
-          assignedFuzzyThreshold = true;
+          markAssigned("fuzzyThreshold");
         }
-      } else if (typeof arg === "boolean") {
-        dynamicMapping.push("includeFacets");
-        assignedIncludeFacets = true;
+      } else if (typeof arg === "string") {
+        if (isTechniquesString(arg)) {
+          markAssigned("techniques");
+        } else if (isWhereString(arg) && !assignedConditions) {
+          markAssigned("conditions");
+        } else if (!assignedTechniques) {
+          markAssigned("techniques");
+        } else {
+          markAssigned("conditions");
+        }
       } else if (isRecord(arg)) {
-        dynamicMapping.push("conditions");
-        assignedConditions = true;
+        markAssigned("conditions");
       } else if (!assignedTechniques) {
-        dynamicMapping.push("techniques");
-        assignedTechniques = true;
+        markAssigned("techniques");
       } else {
-        dynamicMapping.push(
-          !assignedIncludeFacets ? "includeFacets" : "conditions",
-        );
+        markAssigned(!assignedIncludeFacets ? "includeFacets" : "conditions");
       }
     }
     effectiveParamMapping = dynamicMapping;
@@ -3898,9 +3952,25 @@ function normalizeParams(
       typeof v === "string" &&
       /^(cosine|l2|euclidean|dot|inner_product|ip|manhattan)$/i.test(v.trim());
 
-    const isSqlConditionLikeArg = (v: unknown): boolean =>
+    const isSqlConditionLikeArg = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const trimmed = v.trim();
+      if (
+        (trimmed.startsWith("[") &&
+          trimmed.endsWith("]") &&
+          trimmed.includes("{")) ||
+        (trimmed.startsWith("{") && trimmed.endsWith("}"))
+      ) {
+        return true;
+      }
+      return /[=<>!]|\b(is|in|like|glob|between|and|or|not|null)\b/i.test(v);
+    };
+
+    const isNumericStringArg = (v: unknown): boolean =>
       typeof v === "string" &&
-      /[=<>!]|\b(is|in|like|between|and|or|not|null)\b/i.test(v);
+      v.trim() !== "" &&
+      !/^0[xbo]/i.test(v.trim()) &&
+      Number.isFinite(Number(v.trim()));
 
     const hasAnyVectorArg = args.slice(1).some(isVectorLikeArg);
     const nonConditionStringArgCount = args
@@ -3910,7 +3980,8 @@ function normalizeParams(
           typeof v === "string" &&
           !isVectorLikeArg(v) &&
           !isMetricLikeArg(v) &&
-          !isSqlConditionLikeArg(v),
+          !isSqlConditionLikeArg(v) &&
+          !isNumericStringArg(v),
       ).length;
 
     const dynamicMapping: string[] = ["table"];
@@ -3920,24 +3991,93 @@ function normalizeParams(
     let assignedFtsTable = false;
     let assignedMetric = false;
     let assignedLimit = false;
+    let assignedOffset = false;
     let assignedRrfK = false;
     let assignedFtsWeight = false;
     let assignedVectorWeight = false;
     let assignedConditions = false;
 
+    const markHybridAssigned = (slot: string): void => {
+      dynamicMapping.push(slot);
+      if (slot === "vectorColumn") assignedVectorColumn = true;
+      else if (slot === "query") assignedQuery = true;
+      else if (slot === "queryVector") assignedQueryVector = true;
+      else if (slot === "ftsTable") assignedFtsTable = true;
+      else if (slot === "metric") assignedMetric = true;
+      else if (slot === "limit") assignedLimit = true;
+      else if (slot === "offset") assignedOffset = true;
+      else if (slot === "rrfK") assignedRrfK = true;
+      else if (slot === "ftsWeight") assignedFtsWeight = true;
+      else if (slot === "vectorWeight") assignedVectorWeight = true;
+      else if (slot === "conditions") assignedConditions = true;
+    };
+    const hybridRestKeys = [
+      "vectorColumn",
+      "query",
+      "queryVector",
+      "ftsTable",
+      "metric",
+      "limit",
+      "offset",
+      "rrfK",
+      "ftsWeight",
+      "vectorWeight",
+      "conditions",
+    ];
+
     for (let i = 1; i < args.length; i++) {
       const arg = args[i];
-      if (isVectorLikeArg(arg) && !assignedQueryVector) {
-        dynamicMapping.push("queryVector");
-        assignedQueryVector = true;
+      if (arg === undefined) {
+        const nextSlot = hybridRestKeys.find((k) => !dynamicMapping.includes(k));
+        if (nextSlot !== undefined) {
+          markHybridAssigned(nextSlot);
+        }
+      } else if (isVectorLikeArg(arg) && !assignedQueryVector) {
+        markHybridAssigned("queryVector");
       } else if (
         Array.isArray(arg) &&
         arg.length > 0 &&
         isRecord(arg[0]) &&
         !assignedConditions
       ) {
-        dynamicMapping.push("conditions");
-        assignedConditions = true;
+        markHybridAssigned("conditions");
+      } else if (
+        typeof arg === "number" ||
+        ((assignedQuery || assignedQueryVector) && isNumericStringArg(arg))
+      ) {
+        const numVal =
+          typeof arg === "number"
+            ? arg
+            : typeof arg === "string"
+              ? Number(arg.trim())
+              : 0;
+        if (
+          !assignedFtsWeight &&
+          !Number.isInteger(numVal) &&
+          numVal >= 0 &&
+          numVal <= 1
+        ) {
+          markHybridAssigned("ftsWeight");
+        } else if (
+          assignedFtsWeight &&
+          !assignedVectorWeight &&
+          numVal >= 0 &&
+          numVal <= 1
+        ) {
+          markHybridAssigned("vectorWeight");
+        } else if (!assignedLimit) {
+          markHybridAssigned("limit");
+        } else if (!assignedOffset && (numVal === 0 || assignedRrfK)) {
+          markHybridAssigned("offset");
+        } else if (!assignedRrfK) {
+          markHybridAssigned("rrfK");
+        } else if (!assignedFtsWeight) {
+          markHybridAssigned("ftsWeight");
+        } else if (!assignedVectorWeight) {
+          markHybridAssigned("vectorWeight");
+        } else {
+          markHybridAssigned("offset");
+        }
       } else if (typeof arg === "string") {
         if (
           isMetricLikeArg(arg) &&
@@ -3945,77 +4085,35 @@ function normalizeParams(
           hasAnyVectorArg &&
           (assignedQuery || assignedQueryVector)
         ) {
-          dynamicMapping.push("metric");
-          assignedMetric = true;
+          markHybridAssigned("metric");
         } else if (
           isSqlConditionLikeArg(arg) &&
           !assignedConditions &&
           (assignedQuery || assignedVectorColumn)
         ) {
-          dynamicMapping.push("conditions");
-          assignedConditions = true;
+          markHybridAssigned("conditions");
         } else if (
           !assignedVectorColumn &&
           (hasAnyVectorArg || nonConditionStringArgCount >= 2)
         ) {
-          dynamicMapping.push("vectorColumn");
-          assignedVectorColumn = true;
+          markHybridAssigned("vectorColumn");
         } else if (!assignedQuery) {
-          dynamicMapping.push("query");
-          assignedQuery = true;
+          markHybridAssigned("query");
         } else if (isMetricLikeArg(arg) && !assignedMetric) {
-          dynamicMapping.push("metric");
-          assignedMetric = true;
+          markHybridAssigned("metric");
         } else if (isSqlConditionLikeArg(arg) && !assignedConditions) {
-          dynamicMapping.push("conditions");
-          assignedConditions = true;
+          markHybridAssigned("conditions");
         } else if (!assignedFtsTable) {
-          dynamicMapping.push("ftsTable");
-          assignedFtsTable = true;
+          markHybridAssigned("ftsTable");
         } else if (!assignedMetric) {
-          dynamicMapping.push("metric");
-          assignedMetric = true;
+          markHybridAssigned("metric");
         } else {
-          dynamicMapping.push("conditions");
-          assignedConditions = true;
-        }
-      } else if (typeof arg === "number") {
-        if (
-          !assignedFtsWeight &&
-          !Number.isInteger(arg) &&
-          arg >= 0 &&
-          arg <= 1
-        ) {
-          dynamicMapping.push("ftsWeight");
-          assignedFtsWeight = true;
-        } else if (
-          assignedFtsWeight &&
-          !assignedVectorWeight &&
-          arg >= 0 &&
-          arg <= 1
-        ) {
-          dynamicMapping.push("vectorWeight");
-          assignedVectorWeight = true;
-        } else if (!assignedLimit) {
-          dynamicMapping.push("limit");
-          assignedLimit = true;
-        } else if (!assignedRrfK) {
-          dynamicMapping.push("rrfK");
-          assignedRrfK = true;
-        } else if (!assignedFtsWeight) {
-          dynamicMapping.push("ftsWeight");
-          assignedFtsWeight = true;
-        } else if (!assignedVectorWeight) {
-          dynamicMapping.push("vectorWeight");
-          assignedVectorWeight = true;
-        } else {
-          dynamicMapping.push("offset");
+          markHybridAssigned("conditions");
         }
       } else if (isRecord(arg)) {
-        dynamicMapping.push("conditions");
-        assignedConditions = true;
+        markHybridAssigned("conditions");
       } else {
-        dynamicMapping.push(
+        markHybridAssigned(
           !assignedQueryVector ? "queryVector" : "conditions",
         );
       }
@@ -9132,14 +9230,141 @@ function normalizeParams(
                                       ]
                                     : []),
                                 ])
-                              : (methodName === "normalize" ||
-                                    methodName === "textNormalize" ||
-                                    scopedKey === "text.normalize" ||
-                                    scopedKey === "text.textNormalize") &&
-                                  groupName !== "vector" &&
-                                  groupName !== "json" &&
-                                  scopedKey !== "vector.normalize" &&
-                                  scopedKey !== "json.normalize"
+                              : methodName === "advancedSearch" ||
+                                  scopedKey === "text.advancedSearch" ||
+                                  (groupName === "text" &&
+                                    methodName === "search") ||
+                                  scopedKey === "text.search" ||
+                                  methodName === "multiSearch" ||
+                                  scopedKey === "text.multiSearch"
+                                ? new Set([
+                                    "conditions",
+                                    "condition",
+                                    "filter",
+                                    "where",
+                                    "whereClause",
+                                    "limit",
+                                    "maxResults",
+                                    "maxRows",
+                                    "topK",
+                                    "offset",
+                                    "skip",
+                                    ...(result["techniques"] === undefined
+                                      ? [
+                                          "techniques",
+                                          "technique",
+                                          "methods",
+                                          ...(["method"].filter((k) => {
+                                            const v: unknown = Reflect.get(
+                                              arg,
+                                              k,
+                                            );
+                                            return (
+                                              Array.isArray(v) ||
+                                              (typeof v === "string" &&
+                                                /^(?:exact|fuzzy|phonetic)(?:\s*,\s*(?:exact|fuzzy|phonetic))*$/i.test(
+                                                  v.trim(),
+                                                )) ||
+                                              argKeys.length > 1
+                                            );
+                                          })),
+                                        ]
+                                      : []),
+                                    ...(result["fuzzyThreshold"] === undefined
+                                      ? [
+                                          "fuzzyThreshold",
+                                          "threshold",
+                                          "minSimilarity",
+                                          "similarityThreshold",
+                                        ]
+                                      : []),
+                                    ...(result["includeFacets"] === undefined
+                                      ? [
+                                          "includeFacets",
+                                          "facets",
+                                          "returnFacets",
+                                        ]
+                                      : []),
+                                  ])
+                                : methodName === "hybridSearch" ||
+                                    scopedKey === "text.hybridSearch" ||
+                                    methodName === "hybrid" ||
+                                    scopedKey === "text.hybrid"
+                                  ? new Set([
+                                      "conditions",
+                                      "condition",
+                                      "filter",
+                                      "where",
+                                      "whereClause",
+                                      "limit",
+                                      "maxResults",
+                                      "maxRows",
+                                      "topK",
+                                      "offset",
+                                      "skip",
+                                      ...(result["query"] === undefined
+                                        ? [
+                                            "query",
+                                            "searchTerm",
+                                            "search",
+                                            "text",
+                                            "term",
+                                            "q",
+                                          ]
+                                        : []),
+                                      ...(result["vectorColumn"] === undefined
+                                        ? [
+                                            "vectorColumn",
+                                            "vectorCol",
+                                            "vecCol",
+                                            "embeddingColumn",
+                                            "vecColumn",
+                                            "column",
+                                            "columnName",
+                                            "col",
+                                            "vector",
+                                          ]
+                                        : []),
+                                      ...(result["queryVector"] === undefined
+                                        ? [
+                                            "queryVector",
+                                            "embedding",
+                                            "vec",
+                                            "vector",
+                                          ]
+                                        : []),
+                                      ...(result["ftsTable"] === undefined
+                                        ? ["ftsTable", "fts", "ftsIndex"]
+                                        : []),
+                                      ...(result["rrfK"] === undefined
+                                        ? ["rrfK", "k"]
+                                        : []),
+                                      ...(result["ftsWeight"] === undefined
+                                        ? ["ftsWeight", "textWeight"]
+                                        : []),
+                                      ...(result["vectorWeight"] === undefined
+                                        ? [
+                                            "vectorWeight",
+                                            "vecWeight",
+                                            "embeddingWeight",
+                                          ]
+                                        : []),
+                                      ...(result["metric"] === undefined
+                                        ? [
+                                            "metric",
+                                            "distanceMetric",
+                                            "similarityMetric",
+                                          ]
+                                        : []),
+                                    ])
+                                  : (methodName === "normalize" ||
+                                      methodName === "textNormalize" ||
+                                      scopedKey === "text.normalize" ||
+                                      scopedKey === "text.textNormalize") &&
+                                    groupName !== "vector" &&
+                                    groupName !== "json" &&
+                                    scopedKey !== "vector.normalize" &&
+                                    scopedKey !== "json.normalize"
                                 ? new Set([
                                     "conditions",
                                     "condition",
