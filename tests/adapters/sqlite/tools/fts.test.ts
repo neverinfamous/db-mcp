@@ -335,13 +335,27 @@ describe("FTS Tools", () => {
 
       const leadDot = (await tools.get("sqlite_fts_create")?.({
         tableName: ".lead_fts",
-        columns: "title, body",
+        columns: '"title", "body"',
       })) as Record<string, unknown>;
       expect(leadDot["success"]).toBe(true);
       const checkLead = await adapter.executeReadQuery(
         `SELECT name FROM sqlite_master WHERE name = '.lead_fts'`,
       );
       expect(checkLead.rows?.length).toBe(1);
+
+      for (const reservedInput of [
+        { tableName: "sqlite_reserved_fts", columns: ["title"] },
+        { tableName: "sys_fts", sourceTable: "sqlite_master", columns: ["name"] },
+        { tableName: "shad_src_fts", sourceTable: ".lead_fts_data", columns: ["block"] },
+      ]) {
+        const res = (await tools.get("sqlite_fts_create")?.(reservedInput)) as Record<string, unknown>;
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+      }
+      const orphanCheck = await adapter.executeReadQuery(
+        `SELECT name FROM sqlite_master WHERE name IN ('sys_fts', 'shad_src_fts')`,
+      );
+      expect(orphanCheck.rows?.length ?? 0).toBe(0);
     });
 
     it("should handle views, system tables, table-qualified columns, detail=none, contentless, and dropped external content tables in search and rebuild", async () => {

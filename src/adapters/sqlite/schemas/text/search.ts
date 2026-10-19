@@ -2,7 +2,6 @@ import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { isRecord } from "../../../../utils/type-guards.js";
-import { parseTableReference } from "../../../../utils/identifiers.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "number") {
@@ -825,6 +824,38 @@ export const HybridSearchSchema = z.preprocess(
   }),
 );
 
+const splitUnquotedDots = (ref: string): string[] => {
+  const parts: string[] = [];
+  let current = "";
+  let inQuote: string | null = null;
+  for (let i = 0; i < ref.length; i++) {
+    const ch = ref[i] ?? "";
+    if (inQuote !== null) {
+      current += ch;
+      if (inQuote === "[") {
+        if (ch === "]") inQuote = null;
+      } else if (ch === inQuote) {
+        if (ref[i + 1] === inQuote) {
+          current += ref[i + 1] ?? "";
+          i++;
+        } else {
+          inQuote = null;
+        }
+      }
+    } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+      inQuote = ch;
+      current += ch;
+    } else if (ch === ".") {
+      parts.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  parts.push(current.trim());
+  return parts;
+};
+
 const resolveSentimentAliases = (val: unknown): unknown => {
   if (isRecord(val)) {
     const res: Record<string, unknown> = {};
@@ -849,16 +880,27 @@ const resolveSentimentAliases = (val: unknown): unknown => {
       typeof column === "string" &&
       column.includes(".")
     ) {
-      const colParsed = parseTableReference(column.trim());
-      if (colParsed.schema !== undefined && colParsed.schema !== "") {
-        const innerParsed = parseTableReference(colParsed.table);
-        if (innerParsed.schema !== undefined && innerParsed.schema !== "") {
-          table = `${colParsed.schema}.${innerParsed.schema}`;
-          column = innerParsed.table;
-        } else {
-          table = colParsed.schema;
-          column = colParsed.table;
-        }
+      const dotParts = splitUnquotedDots(column.trim());
+      if (
+        dotParts.length === 2 &&
+        dotParts[0] !== undefined &&
+        dotParts[0] !== "" &&
+        dotParts[1] !== undefined &&
+        dotParts[1] !== ""
+      ) {
+        table = dotParts[0];
+        column = dotParts[1];
+      } else if (
+        dotParts.length === 3 &&
+        dotParts[0] !== undefined &&
+        dotParts[0] !== "" &&
+        dotParts[1] !== undefined &&
+        dotParts[1] !== "" &&
+        dotParts[2] !== undefined &&
+        dotParts[2] !== ""
+      ) {
+        table = `${dotParts[0]}.${dotParts[1]}`;
+        column = dotParts[2];
       }
     }
     const returnWords =

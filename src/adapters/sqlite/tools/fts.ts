@@ -137,6 +137,12 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
           safeTargetTable = quoteSingleIdentifier(targetTableBaseName);
         }
 
+        if (targetTableBaseName.toLowerCase().startsWith("sqlite_")) {
+          throw new ValidationError(
+            `Table name '${targetTableBaseName}' is reserved by SQLite for internal use (cannot start with 'sqlite_').`,
+          );
+        }
+
         let effectiveTSchema = tSchema ?? "main";
         const checkTargetExistsAsFts5 = async (
           schemaToCheck: string,
@@ -231,6 +237,25 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
 
+          if (baseContentName.toLowerCase().startsWith("sqlite_")) {
+            throw new ValidationError(
+              `System tables ('${effectiveContentTable}') are not supported for FTS5 external content (cannot create triggers on system tables).`,
+            );
+          }
+
+          const ftsShadowNames = [
+            "_data",
+            "_idx",
+            "_content",
+            "_docsize",
+            "_config",
+          ].map((suffix) => `${targetTableBaseName.toLowerCase()}${suffix}`);
+          if (ftsShadowNames.includes(baseContentName.toLowerCase())) {
+            throw new ValidationError(
+              `FTS table '${targetTableName}' cannot use '${effectiveContentTable}' as its content table because '${baseContentName}' conflicts with an FTS5 internal shadow table name.`,
+            );
+          }
+
           safeContentTable =
             cSchema &&
             cSchema.toLowerCase() !== "main" &&
@@ -278,6 +303,11 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
             if (type === "virtual") {
               throw new ValidationError(
                 `Virtual tables are not supported for FTS5 external content (cannot create triggers on virtual tables).`,
+              );
+            }
+            if (type === "shadow") {
+              throw new ValidationError(
+                `Shadow tables ('${effectiveContentTable}') are not supported for FTS5 external content (cannot create triggers on shadow tables).`,
               );
             }
           }

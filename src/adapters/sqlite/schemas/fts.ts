@@ -172,6 +172,38 @@ export const FtsHeadlineOutputSchema = z
 
 
 
+const splitTopLevelCommaList = (input: string): string[] => {
+  const parts: string[] = [];
+  let current = "";
+  let inQuote: string | null = null;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i] ?? "";
+    if (inQuote !== null) {
+      current += ch;
+      if (inQuote === "[") {
+        if (ch === "]") inQuote = null;
+      } else if (ch === inQuote) {
+        if (input[i + 1] === inQuote) {
+          current += input[i + 1] ?? "";
+          i++;
+        } else {
+          inQuote = null;
+        }
+      }
+    } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+      inQuote = ch;
+      current += ch;
+    } else if (ch === ",") {
+      parts.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  parts.push(current.trim());
+  return parts;
+};
+
 const pickFtsAlias = (...vals: unknown[]): unknown => {
   for (const v of vals) {
     if (v !== undefined && !(typeof v === "string" && v.trim() === "")) {
@@ -229,17 +261,13 @@ const resolveFtsCreateAliases = (val: unknown): unknown => {
         } catch {
           columns = [rawColumns];
         }
-      } else if (
-        trimmed.includes(",") &&
-        !trimmed.startsWith('"') &&
-        !trimmed.startsWith("'") &&
-        !trimmed.startsWith("`") &&
-        !trimmed.startsWith("[")
-      ) {
-        columns = trimmed
-          .split(",")
-          .map((s) => s.trim())
-          .filter((s) => s.length > 0);
+      } else if (trimmed.includes(",")) {
+        const splitParts = splitTopLevelCommaList(trimmed);
+        if (splitParts.length > 1) {
+          columns = splitParts.filter((s) => s.length > 0);
+        } else {
+          columns = [rawColumns];
+        }
       } else {
         columns = [rawColumns];
       }

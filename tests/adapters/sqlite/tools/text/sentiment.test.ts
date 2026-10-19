@@ -411,6 +411,18 @@ describe("Text Sentiment Tool", () => {
       expect(dotRes["success"]).toBe(true);
       expect(dotRes["rowCount"]).toBe(1);
 
+      const dotColOnlyQuoted = (await sentimentTool({
+        column: '"dot.sent"."dot.col"',
+      })) as Record<string, unknown>;
+      expect(dotColOnlyQuoted["success"]).toBe(true);
+      expect(dotColOnlyQuoted["rowCount"]).toBe(1);
+
+      const dotColOnlySchemaQuoted = (await sentimentTool({
+        column: 'main."dot.sent"."dot.col"',
+      })) as Record<string, unknown>;
+      expect(dotColOnlySchemaQuoted["success"]).toBe(true);
+      expect(dotColOnlySchemaQuoted["rowCount"]).toBe(1);
+
       const jbRes = (await sentimentTool({
         table: "dot.sent",
         column: "jb",
