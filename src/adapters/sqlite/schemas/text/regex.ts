@@ -4,19 +4,32 @@ import { RowRecordSchema } from "../common.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 
 const coerceNumber = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "number") {
-    return Number.isFinite(val) ? val : String(val);
+    if (!Number.isFinite(val)) return String(val);
+    return Object.is(val, -0) ? 0 : val;
+  }
+  if (typeof val === "bigint") {
+    return val >= BigInt(Number.MIN_SAFE_INTEGER) &&
+      val <= BigInt(Number.MAX_SAFE_INTEGER)
+      ? Number(val)
+      : val.toString();
   }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
     if (!/^-?\d+$/.test(trimmed)) return val;
     const num = Number(trimmed);
-    return Number.isFinite(num) ? num : val;
+    return Number.isFinite(num) ? (Object.is(num, -0) ? 0 : num) : val;
   }
   return val;
 };
 const coerceBoolean = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  if (typeof val === "number") {
+    if (val === 1) return true;
+    if (val === 0) return false;
+  }
   if (typeof val === "string") {
     const lower = val.trim().toLowerCase();
     if (lower === "true" || lower === "1") return true;
@@ -82,7 +95,10 @@ export const RegexExtractSchema = z.object({
     coerceNumber,
     z.number().int().min(0).optional().default(0).describe("Capture group index"),
   ),
-  flags: z.string().max(10).regex(/^[gimsuy]*$/, { message: "Invalid flags. Only g, i, m, s, u, y are allowed." }).optional().describe("Regex flags (e.g., 'i', 'g', 'm')"),
+  flags: z.preprocess(
+    (v) => (v === null ? undefined : v),
+    z.string().max(10).regex(/^[gimsuy]*$/, { message: "Invalid flags. Only g, i, m, s, u, y are allowed." }).optional().describe("Regex flags (e.g., 'i', 'g', 'm')"),
+  ),
   conditions: z
     .preprocess(
       normalizeConditions,
@@ -92,13 +108,16 @@ export const RegexExtractSchema = z.object({
         .optional(),
     )
     .describe("Optional WHERE conditions"),
-  whereClause: z
-    .string()
-    .refine((w) => w.trim().length > 0, {
-      message: "WHERE clause cannot be empty",
-    })
-    .optional()
-    .describe("Deprecated: Use conditions instead"),
+  whereClause: z.preprocess(
+    (v) => (v === null ? undefined : v),
+    z
+      .string()
+      .refine((w) => w.trim().length > 0, {
+        message: "WHERE clause cannot be empty",
+      })
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
+  ),
   limit: z.preprocess(
     coerceNumber,
     z.number().int().min(1).max(1000).optional().default(100),
@@ -136,7 +155,10 @@ export const RegexMatchSchema = z.object({
     .refine(isValidRegexPattern, {
       message: "Invalid regular expression pattern",
     }),
-  flags: z.string().max(10).regex(/^[gimsuy]*$/, { message: "Invalid flags. Only g, i, m, s, u, y are allowed." }).optional().describe("Regex flags (e.g., 'i', 'g', 'm')"),
+  flags: z.preprocess(
+    (v) => (v === null ? undefined : v),
+    z.string().max(10).regex(/^[gimsuy]*$/, { message: "Invalid flags. Only g, i, m, s, u, y are allowed." }).optional().describe("Regex flags (e.g., 'i', 'g', 'm')"),
+  ),
   invertMatch: z.preprocess(
     coerceBoolean,
     z.boolean().optional().default(false).describe("If true, return rows that do not match the regex pattern"),
@@ -150,13 +172,16 @@ export const RegexMatchSchema = z.object({
         .optional(),
     )
     .describe("Optional WHERE conditions"),
-  whereClause: z
-    .string()
-    .refine((w) => w.trim().length > 0, {
-      message: "WHERE clause cannot be empty",
-    })
-    .optional()
-    .describe("Deprecated: Use conditions instead"),
+  whereClause: z.preprocess(
+    (v) => (v === null ? undefined : v),
+    z
+      .string()
+      .refine((w) => w.trim().length > 0, {
+        message: "WHERE clause cannot be empty",
+      })
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
+  ),
   limit: z.preprocess(
     coerceNumber,
     z.number().int().min(1).max(1000).optional().default(100),

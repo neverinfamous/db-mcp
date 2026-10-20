@@ -142,7 +142,13 @@ function preprocessTextToolParams(
   for (const [key, value] of Object.entries(params)) {
     normalized[key.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase())] = value;
   }
-  for (const [alias, canonical] of Object.entries(aliasMap)) {
+  const effectiveAliases: Record<string, string> = {
+    database: "schema",
+    db: "schema",
+    alias: "schema",
+    ...aliasMap,
+  };
+  for (const [alias, canonical] of Object.entries(effectiveAliases)) {
     const cur = normalized[canonical];
     if (
       (cur === undefined ||
@@ -154,10 +160,68 @@ function preprocessTextToolParams(
             canonical === "pattern" ||
             canonical === "mode" ||
             canonical === "algorithm" ||
-            canonical === "customPattern"))) &&
+            canonical === "customPattern" ||
+            canonical === "schema"))) &&
       normalized[alias] !== undefined
     ) {
       normalized[canonical] = normalized[alias];
+    }
+  }
+
+  for (const regexKey of ["pattern", "customPattern"] as const) {
+    const rawRegex = normalized[regexKey];
+    if (
+      rawRegex !== null &&
+      typeof rawRegex === "object" &&
+      (rawRegex instanceof RegExp ||
+        Object.prototype.toString.call(rawRegex) === "[object RegExp]" ||
+        ("source" in rawRegex &&
+          typeof rawRegex.source === "string" &&
+          "flags" in rawRegex &&
+          typeof rawRegex.flags === "string"))
+    ) {
+      const source = String(Reflect.get(rawRegex, "source"));
+      const rxFlags = String(Reflect.get(rawRegex, "flags"));
+      normalized[regexKey] = source;
+      const flagsKey = regexKey === "customPattern" ? "customFlags" : "flags";
+      if (normalized[flagsKey] === undefined || normalized[flagsKey] === null) {
+        if (rxFlags !== "") {
+          normalized[flagsKey] = rxFlags;
+        }
+      }
+    }
+  }
+
+  if (
+    typeof normalized["schema"] === "string" &&
+    typeof normalized["table"] === "string" &&
+    normalized["table"].trim() !== ""
+  ) {
+    const rawSchemaTrimmed = normalized["schema"].trim();
+    const rawTableTrimmed = normalized["table"].trim();
+    if (rawSchemaTrimmed === "") {
+      normalized["table"] = `"".${rawTableTrimmed}`;
+    } else {
+      const rawSchema = unquoteIdentifier(rawSchemaTrimmed);
+      const rawTable = unquoteIdentifier(rawTableTrimmed);
+      if (rawSchema.trim() === "") {
+        normalized["table"] = `"".${rawTableTrimmed}`;
+      } else {
+        const parsed = parseTableReference(rawTableTrimmed);
+        if (parsed.schema === undefined) {
+          const isSimple =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawSchema) &&
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTable);
+          normalized["table"] = isSimple
+            ? `${rawSchema}.${rawTable}`
+            : `"${rawSchema.replace(/"/g, '""')}"."${rawTable.replace(/"/g, '""')}"`;
+        } else if (
+          parsed.schema === "" ||
+          parsed.schema.toLowerCase() !== rawSchema.toLowerCase()
+        ) {
+          normalized["table"] = `"${rawSchema.replace(/"/g, '""')}"."${rawTable.replace(/"/g, '""')}"`;
+        }
+      }
     }
   }
 

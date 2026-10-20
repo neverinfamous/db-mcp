@@ -52,9 +52,28 @@ export function executeRegexSafely(
   flags = "",
   invertMatch = false,
 ): (boolean | string | null | undefined)[] {
+  let effectiveFlags = flags;
+  if (!effectiveFlags.includes("u") && !effectiveFlags.includes("v")) {
+    const hasUnicodeEscape =
+      /\\[pP]\{[^}]+\}/.test(pattern) || /\\u\{[0-9a-fA-F]+\}/.test(pattern);
+    if (hasUnicodeEscape) {
+      effectiveFlags += "u";
+    } else {
+      try {
+        new RegExp(pattern, effectiveFlags);
+      } catch {
+        try {
+          new RegExp(pattern, effectiveFlags + "u");
+          effectiveFlags += "u";
+        } catch {
+          // Leave effectiveFlags unchanged so VM reports the original error
+        }
+      }
+    }
+  }
   const context = vm.createContext({
     pattern,
-    flags,
+    flags: effectiveFlags,
     values,
     groupIndex,
     matchLimit,
@@ -182,7 +201,11 @@ async function runChunkedRegexOperation(
 }> {
   const queryParams: unknown[] = [];
   const tableCheck = await validateTableExists(adapter, input.table);
-  await validateColumnExists(adapter, input.table, input.column);
+  const resolvedCol = await validateColumnExists(
+    adapter,
+    input.table,
+    input.column,
+  );
 
   executeRegexSafely(
     input.pattern,
@@ -197,11 +220,16 @@ async function runChunkedRegexOperation(
   const table = formatRegexTable(input.table, tableCheck);
   const existingColumns = await getTableColumnSet(adapter, tableCheck);
   const colName = resolveBareColumnName(
-    input.column,
+    resolvedCol,
     tableCheck.table,
     existingColumns,
+    tableCheck.schema,
   );
-  const quotedCol = quoteSingleIdentifier(colName);
+  const quotedCol =
+    !existingColumns.has(colName.toLowerCase()) &&
+    ["rowid", "_rowid_", "oid"].includes(colName.toLowerCase())
+      ? colName.toLowerCase()
+      : quoteSingleIdentifier(colName);
   const colExpr = `CASE WHEN typeof(${quotedCol}) = 'blob' AND COALESCE(json_valid(${quotedCol}, 8), 0) = 1 THEN json(${quotedCol}) WHEN typeof(${quotedCol}) = 'integer' AND (${quotedCol} > 9007199254740991 OR ${quotedCol} < -9007199254740991) THEN CAST(${quotedCol} AS TEXT) ELSE ${quotedCol} END`;
   const selectCols = input.includeRowData
     ? `*, ${colExpr} AS __mcp_regex_col__`

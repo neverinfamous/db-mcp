@@ -164,7 +164,8 @@ function isBinaryOrDateValue(val: unknown): boolean {
     val instanceof Uint8Array ||
     val instanceof ArrayBuffer ||
     ArrayBuffer.isView(val) ||
-    val instanceof Date
+    val instanceof Date ||
+    val instanceof RegExp
   ) {
     return true;
   }
@@ -175,6 +176,7 @@ function isBinaryOrDateValue(val: unknown): boolean {
     tag === "[object SharedArrayBuffer]" ||
     tag === "[object DataView]" ||
     tag === "[object Date]" ||
+    tag === "[object RegExp]" ||
     /^\[object (?:Int|Uint|Float)(?:8|16|32|64)(?:Clamped)?Array\]$/.test(tag)
   );
 }
@@ -2810,17 +2812,37 @@ function normalizeParams(
       (typeof v === "string" && /^(?:true|false)$/i.test(v.trim()));
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
+      typeof v === "bigint" ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
         Number.isFinite(Number(v.trim())));
+    const isRegExpValue = (v: unknown): boolean =>
+      v instanceof RegExp ||
+      Object.prototype.toString.call(v) === "[object RegExp]";
+    const cleanSchemaStr = (s: string): string =>
+      s
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+    const hasLeadingSchema =
+      args.length >= 4 &&
+      typeof args[0] === "string" &&
+      ["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string" &&
+      (typeof args[3] === "string" || isRegExpValue(args[3]));
+    const startIdx = hasLeadingSchema ? 4 : 3;
 
-    if (args.length > 3) {
-      const dynamicMapping: string[] = ["table", "column", "pattern"];
+    if (hasLeadingSchema || args.length > 3) {
+      const dynamicMapping: string[] = hasLeadingSchema
+        ? ["schema", "table", "column", "pattern"]
+        : ["table", "column", "pattern"];
       const restKeys = isExtract
         ? ["groupIndex", "flags", "conditions", "limit", "offset", "includeRowData"]
         : ["flags", "invertMatch", "conditions", "limit", "offset", "includeRowData"];
-      for (let i = 3; i < args.length; i++) {
+      for (let i = startIdx; i < args.length; i++) {
         const arg = args[i];
         if (isBoolArg(arg)) {
           if (!isExtract && !dynamicMapping.includes("invertMatch")) {
@@ -11513,6 +11535,10 @@ function normalizeParams(
                                         "filter",
                                         "where",
                                         "whereClause",
+                                        "schema",
+                                        "database",
+                                        "db",
+                                        "alias",
                                         "limit",
                                         "maxResults",
                                         "maxRows",
@@ -11530,6 +11556,18 @@ function normalizeParams(
                                         "invertMatch",
                                         "invert",
                                         "negate",
+                                        ...(result["pattern"] === undefined
+                                          ? [
+                                              "pattern",
+                                              "regex",
+                                              "regexp",
+                                              "expr",
+                                              "expression",
+                                            ]
+                                          : []),
+                                        ...(result["column"] === undefined
+                                          ? ["column", "columnName", "col", "field"]
+                                          : []),
                                         ...(result["groupIndex"] === undefined
                                           ? (["group", "index"].filter((k) => {
                                               const v: unknown = Reflect.get(
@@ -11538,6 +11576,7 @@ function normalizeParams(
                                               );
                                               return (
                                                 typeof v === "number" ||
+                                                typeof v === "bigint" ||
                                                 (typeof v === "string" &&
                                                   /^\s*-?\d+\s*$/.test(v))
                                               );
