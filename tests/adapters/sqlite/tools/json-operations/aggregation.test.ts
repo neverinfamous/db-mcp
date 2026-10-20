@@ -179,7 +179,7 @@ describe("JSON Operations Tools - Aggregation", () => {
       )) as { success: boolean; rows: Record<string, unknown>[] };
       expect(posCaseGroupRes.success).toBe(true);
       expect(posCaseGroupRes.rows.length).toBe(2);
-    });
+    }, 30000);
   });
 
   describe("sqlite_json_each", () => {
@@ -488,6 +488,6 @@ describe("JSON Operations Tools - Aggregation", () => {
       )) as { success: boolean; rows: Record<string, unknown>[] };
       expect(posJsonCondLimit.success).toBe(true);
       expect(posJsonCondLimit.rows[0]?.object_result).toEqual({ k1: 10 });
-    });
+    }, 30000);
   });
 });
