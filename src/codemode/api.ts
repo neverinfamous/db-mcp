@@ -6113,6 +6113,19 @@ function normalizeParams(
     methodName === "withinRadius" ||
     scopedKey === "geo.withinRadius"
   ) {
+    const hasLeadingSchema =
+      args.length >= 2 &&
+      typeof args[0] === "string" &&
+      /^(?:main|temp)$/i.test(args[0].trim()) &&
+      typeof args[1] === "string";
+    const coordIdx = hasLeadingSchema ? 2 : 1;
+    const coordArg = args[coordIdx];
+    const hasCoordTuple =
+      Array.isArray(coordArg) &&
+      coordArg.length === 2 &&
+      typeof coordArg[0] === "string" &&
+      typeof coordArg[1] === "string";
+    const centerIdx = coordIdx + (hasCoordTuple ? 1 : 2);
     const isCenterTupleOrObj = (val: unknown): boolean =>
       (Array.isArray(val) && val.length >= 2) ||
       (isRecord(val) &&
@@ -6121,11 +6134,16 @@ function normalizeParams(
           "lon" in val ||
           "lng" in val ||
           "longitude" in val));
-    const hasCompactCenter = args.length >= 5 && isCenterTupleOrObj(args[3]);
+    const hasCompactCenter =
+      args.length >= centerIdx + 2 && isCenterTupleOrObj(args[centerIdx]);
+    const prefixNearby = [
+      ...(hasLeadingSchema ? ["schema", "table"] : ["table"]),
+      ...(hasCoordTuple ? ["coordColumns"] : ["latColumn", "lonColumn"]),
+    ];
     const baseNearby = hasCompactCenter
-      ? ["table", "latColumn", "lonColumn", "center", "radius"]
-      : ["table", "latColumn", "lonColumn", "centerLat", "centerLon", "radius"];
-    if (hasCompactCenter) {
+      ? [...prefixNearby, "center", "radius"]
+      : [...prefixNearby, "centerLat", "centerLon", "radius"];
+    if (hasLeadingSchema || hasCoordTuple || hasCompactCenter) {
       effectiveParamMapping = baseNearby;
     }
     if (args.length > baseNearby.length) {
@@ -6197,16 +6215,53 @@ function normalizeParams(
     methodName === "geoBoundingBox" ||
     scopedKey === "geo.geoBoundingBox"
   ) {
-    const baseBbox = [
-      "table",
-      "latColumn",
-      "lonColumn",
-      "minLat",
-      "maxLat",
-      "minLon",
-      "maxLon",
+    const hasLeadingSchema =
+      args.length >= 2 &&
+      typeof args[0] === "string" &&
+      /^(?:main|temp)$/i.test(args[0].trim()) &&
+      typeof args[1] === "string";
+    const coordIdx = hasLeadingSchema ? 2 : 1;
+    const coordArg = args[coordIdx];
+    const hasCoordTuple =
+      Array.isArray(coordArg) &&
+      coordArg.length === 2 &&
+      typeof coordArg[0] === "string" &&
+      typeof coordArg[1] === "string";
+    const boundsIdx = coordIdx + (hasCoordTuple ? 1 : 2);
+    const isBoundsTupleOrObj = (val: unknown): boolean =>
+      (Array.isArray(val) &&
+        val.length === 4 &&
+        val.every(
+          (item) => typeof item === "number" || typeof item === "string",
+        )) ||
+      (isRecord(val) &&
+        ("minLat" in val ||
+          "maxLat" in val ||
+          "minLon" in val ||
+          "maxLon" in val ||
+          "minLatitude" in val ||
+          "maxLatitude" in val ||
+          "minLongitude" in val ||
+          "maxLongitude" in val ||
+          "minLng" in val ||
+          "maxLng" in val ||
+          "south" in val ||
+          "north" in val ||
+          "west" in val ||
+          "east" in val));
+    const hasCompactBounds =
+      args.length > boundsIdx && isBoundsTupleOrObj(args[boundsIdx]);
+    const prefixBbox = [
+      ...(hasLeadingSchema ? ["schema", "table"] : ["table"]),
+      ...(hasCoordTuple ? ["coordColumns"] : ["latColumn", "lonColumn"]),
     ];
-    if (args.length > 7) {
+    const baseBbox = hasCompactBounds
+      ? [...prefixBbox, "bounds"]
+      : [...prefixBbox, "minLat", "maxLat", "minLon", "maxLon"];
+    if (hasLeadingSchema || hasCoordTuple || hasCompactBounds) {
+      effectiveParamMapping = baseBbox;
+    }
+    if (args.length > baseBbox.length) {
       const isSqlCondStr = (s: string): boolean => {
         const t = s.trim();
         return (
@@ -6221,7 +6276,7 @@ function normalizeParams(
         );
       const dynamicMapping = [...baseBbox];
       const restKeys = ["limit", "returnColumns", "conditions"];
-      for (let i = 7; i < args.length; i++) {
+      for (let i = baseBbox.length; i < args.length; i++) {
         const arg = args[i];
         if (
           (typeof arg === "number" ||
@@ -6266,8 +6321,26 @@ function normalizeParams(
     methodName === "geoCluster" ||
     scopedKey === "geo.geoCluster"
   ) {
-    const baseCluster = ["table", "latColumn", "lonColumn"];
-    if (args.length > 3) {
+    const hasLeadingSchema =
+      args.length >= 2 &&
+      typeof args[0] === "string" &&
+      /^(?:main|temp)$/i.test(args[0].trim()) &&
+      typeof args[1] === "string";
+    const coordIdx = hasLeadingSchema ? 2 : 1;
+    const coordArg = args[coordIdx];
+    const hasCoordTuple =
+      Array.isArray(coordArg) &&
+      coordArg.length === 2 &&
+      typeof coordArg[0] === "string" &&
+      typeof coordArg[1] === "string";
+    const baseCluster = [
+      ...(hasLeadingSchema ? ["schema", "table"] : ["table"]),
+      ...(hasCoordTuple ? ["coordColumns"] : ["latColumn", "lonColumn"]),
+    ];
+    if (hasLeadingSchema || hasCoordTuple) {
+      effectiveParamMapping = baseCluster;
+    }
+    if (args.length > baseCluster.length) {
       const isSqlCondStr = (s: string): boolean => {
         const t = s.trim();
         return (
@@ -6282,7 +6355,7 @@ function normalizeParams(
         );
       const dynamicMapping = [...baseCluster];
       const restKeys = ["gridSize", "limit", "conditions"];
-      for (let i = 3; i < args.length; i++) {
+      for (let i = baseCluster.length; i < args.length; i++) {
         const arg = args[i];
         if (
           typeof arg === "number" ||
@@ -10026,15 +10099,31 @@ function normalizeParams(
                         "filter",
                         "where",
                         "whereClause",
-                        ...(result["limit"] === undefined ? ["limit"] : []),
+                        "schema",
+                        "database",
+                        "db",
+                        ...(result["limit"] === undefined
+                          ? ["limit", "maxResults", "maxRows", "topK", "max"]
+                          : []),
                         ...(result["returnColumns"] === undefined
-                          ? ["returnColumns", "selectColumns", "columns"]
+                          ? [
+                              "returnColumns",
+                              "selectColumns",
+                              "columns",
+                              "select",
+                              "cols",
+                              "fields",
+                              "columnNames",
+                            ]
                           : []),
                         ...(result["minLat"] === undefined ||
                         result["maxLat"] === undefined ||
                         result["minLon"] === undefined ||
                         result["maxLon"] === undefined
                           ? [
+                              "bounds",
+                              "bbox",
+                              "boundingBox",
                               "minLat",
                               "maxLat",
                               "minLon",
@@ -10062,6 +10151,9 @@ function normalizeParams(
                               "longitudeColumn",
                               "lngCol",
                               "lngColumn",
+                              "coordColumns",
+                              "coordinates",
+                              "coords",
                             ]
                           : []),
                       ])
@@ -10075,12 +10167,31 @@ function normalizeParams(
                         "filter",
                         "where",
                         "whereClause",
-                        ...(result["limit"] === undefined ? ["limit"] : []),
+                        "schema",
+                        "database",
+                        "db",
+                        ...(result["limit"] === undefined
+                          ? [
+                              "limit",
+                              "maxResults",
+                              "maxRows",
+                              "topK",
+                              "max",
+                              "maxClusters",
+                            ]
+                          : []),
                         ...(result["gridSize"] === undefined
                           ? [
                               "gridSize",
                               "cellSize",
-                              ...(["grid", "size", "resolution"].filter((k) => {
+                              ...([
+                                "grid",
+                                "size",
+                                "resolution",
+                                "step",
+                                "degree",
+                                "degrees",
+                              ].filter((k) => {
                                 const v: unknown = Reflect.get(arg, k);
                                 return (
                                   typeof v === "number" ||
@@ -10103,6 +10214,9 @@ function normalizeParams(
                               "longitudeColumn",
                               "lngCol",
                               "lngColumn",
+                              "coordColumns",
+                              "coordinates",
+                              "coords",
                             ]
                           : []),
                       ])
@@ -10117,21 +10231,46 @@ function normalizeParams(
                         "filter",
                         "where",
                         "whereClause",
-                        ...(result["unit"] === undefined ? ["unit", "units"] : []),
-                        ...(result["limit"] === undefined ? ["limit"] : []),
+                        "schema",
+                        "database",
+                        "db",
+                        ...(result["unit"] === undefined
+                          ? ["unit", "units", "distanceUnit"]
+                          : []),
+                        ...(result["limit"] === undefined
+                          ? ["limit", "maxResults", "maxRows", "topK", "max"]
+                          : []),
                         ...(result["returnColumns"] === undefined
-                          ? ["returnColumns", "selectColumns", "columns"]
+                          ? [
+                              "returnColumns",
+                              "selectColumns",
+                              "columns",
+                              "select",
+                              "cols",
+                              "fields",
+                              "columnNames",
+                            ]
                           : []),
                         ...(result["centerLat"] === undefined ||
                         result["centerLon"] === undefined ||
                         result["radius"] === undefined
                           ? [
+                              "center",
+                              "point",
                               "centerLat",
                               "centerLon",
                               "centerLng",
                               "centerLatitude",
                               "centerLongitude",
+                              "lat",
+                              "latitude",
+                              "lon",
+                              "lng",
+                              "longitude",
                               "radius",
+                              "rad",
+                              "maxDistance",
+                              "distance",
                             ]
                           : []),
                         ...(result["latColumn"] === undefined ||
@@ -10145,6 +10284,9 @@ function normalizeParams(
                               "longitudeColumn",
                               "lngCol",
                               "lngColumn",
+                              "coordColumns",
+                              "coordinates",
+                              "coords",
                             ]
                           : []),
                       ])

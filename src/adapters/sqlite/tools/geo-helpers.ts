@@ -377,11 +377,20 @@ export async function resolveGeoTableAndColumns(
     } else {
       const implicitRowidCols = resolvedReturnActual.filter((c) => !colMap.has(c.toLowerCase()));
       if (implicitRowidCols.length > 0) {
+        const seenImplicit = new Set<string>();
+        const uniqueImplicitCols: string[] = [];
+        for (const col of implicitRowidCols) {
+          const lower = col.toLowerCase();
+          if (!seenImplicit.has(lower)) {
+            seenImplicit.add(lower);
+            uniqueImplicitCols.push(col);
+          }
+        }
         const baseSelect =
           visibleCols.length > 0 ? visibleCols.map(formatSafeSelectCol) : ["*"];
         selectCols = [
           ...baseSelect,
-          ...implicitRowidCols.map(formatSafeSelectCol),
+          ...uniqueImplicitCols.map(formatSafeSelectCol),
         ].join(", ");
       }
     }
@@ -463,9 +472,25 @@ export function resolveGeoTableAliases(params: unknown): unknown {
       schemaVal.trim() !== "" &&
       typeof rec["table"] === "string" &&
       rec["table"].trim() !== "" &&
-      !rec["table"].includes(".")
+      parseTableReference(rec["table"].trim()).schema === undefined
     ) {
       rec["table"] = `${quoteSingleIdentifier(unquoteIdentifier(schemaVal.trim()))}.${quoteSingleIdentifier(unquoteIdentifier(rec["table"].trim()))}`;
+    }
+
+    const coordCols =
+      rec["coordColumns"] ??
+      rec["coordinates"] ??
+      rec["coords"] ??
+      (Array.isArray(rec["latColumn"]) ? rec["latColumn"] : undefined);
+    if (
+      Array.isArray(coordCols) &&
+      coordCols.length >= 2 &&
+      typeof coordCols[0] === "string" &&
+      typeof coordCols[1] === "string"
+    ) {
+      if (Array.isArray(rec["latColumn"])) rec["latColumn"] = coordCols[0];
+      else rec["latColumn"] ??= coordCols[0];
+      rec["lonColumn"] ??= coordCols[1];
     }
 
     const isColumnName = (v: unknown): boolean =>
@@ -516,6 +541,42 @@ export function resolveGeoTableAliases(params: unknown): unknown {
       }
     }
 
+    const boundsVal = rec["bounds"] ?? rec["bbox"] ?? rec["boundingBox"];
+    if (boundsVal !== undefined) {
+      if (Array.isArray(boundsVal) && boundsVal.length >= 4) {
+        rec["minLat"] ??= boundsVal[0];
+        rec["maxLat"] ??= boundsVal[1];
+        rec["minLon"] ??= boundsVal[2];
+        rec["maxLon"] ??= boundsVal[3];
+      } else if (typeof boundsVal === "object" && boundsVal !== null) {
+        const bp = boundsVal as Record<string, unknown>;
+        const bMinLat =
+          bp["minLat"] ?? bp["min_lat"] ?? bp["minLatitude"] ?? bp["min_latitude"] ?? bp["south"];
+        const bMaxLat =
+          bp["maxLat"] ?? bp["max_lat"] ?? bp["maxLatitude"] ?? bp["max_latitude"] ?? bp["north"];
+        const bMinLon =
+          bp["minLon"] ??
+          bp["min_lon"] ??
+          bp["minLng"] ??
+          bp["min_lng"] ??
+          bp["minLongitude"] ??
+          bp["min_longitude"] ??
+          bp["west"];
+        const bMaxLon =
+          bp["maxLon"] ??
+          bp["max_lon"] ??
+          bp["maxLng"] ??
+          bp["max_lng"] ??
+          bp["maxLongitude"] ??
+          bp["max_longitude"] ??
+          bp["east"];
+        if (bMinLat !== undefined) rec["minLat"] ??= bMinLat;
+        if (bMaxLat !== undefined) rec["maxLat"] ??= bMaxLat;
+        if (bMinLon !== undefined) rec["minLon"] ??= bMinLon;
+        if (bMaxLon !== undefined) rec["maxLon"] ??= bMaxLon;
+      }
+    }
+
     if (typeof rec["conditions"] === "string") {
       let isJsonObjOrArr = false;
       try {
@@ -528,9 +589,27 @@ export function resolveGeoTableAliases(params: unknown): unknown {
         if (rec["whereClause"] === undefined) rec["whereClause"] = rec["conditions"];
         delete rec["conditions"];
       }
-    } else if (rec["whereClause"] !== undefined && typeof rec["whereClause"] === "object" && rec["whereClause"] !== null) {
-      if (rec["conditions"] === undefined) rec["conditions"] = rec["whereClause"];
-      delete rec["whereClause"];
+    } else if (rec["whereClause"] !== undefined) {
+      if (typeof rec["whereClause"] === "object" && rec["whereClause"] !== null) {
+        if (rec["conditions"] === undefined) rec["conditions"] = rec["whereClause"];
+        delete rec["whereClause"];
+      } else if (typeof rec["whereClause"] === "string" && rec["conditions"] === undefined) {
+        const trimmedWhere = rec["whereClause"].trim();
+        if (
+          (trimmedWhere.startsWith("{") && trimmedWhere.endsWith("}")) ||
+          (trimmedWhere.startsWith("[") && trimmedWhere.endsWith("]"))
+        ) {
+          try {
+            const parsed = JSON.parse(trimmedWhere) as unknown;
+            if (Array.isArray(parsed) || (typeof parsed === "object" && parsed !== null)) {
+              rec["conditions"] = parsed;
+              delete rec["whereClause"];
+            }
+          } catch {
+            // Leave as SQL whereClause
+          }
+        }
+      }
     }
 
     return rec;
