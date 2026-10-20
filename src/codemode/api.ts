@@ -7378,11 +7378,77 @@ function normalizeParams(
   }
 
   if (
+    methodName === "analyzeSchema" ||
+    scopedKey === "json.analyzeSchema" ||
+    (groupName === "json" && methodName === "schema") ||
+    scopedKey === "json.schema"
+  ) {
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string" &&
+      args[2].trim() !== "" &&
+      isNaN(Number(args[2].trim()))
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      if (
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase())
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
+  }
+
+  if (
     methodName === "createJsonCollection" ||
     scopedKey === "json.createJsonCollection" ||
     methodName === "collection" ||
     scopedKey === "json.collection"
   ) {
+    if (
+      args.length >= 2 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string"
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const isSecondArgOption =
+        cleanArg1.toLowerCase() === "true" ||
+        cleanArg1.toLowerCase() === "false" ||
+        rawTbl.startsWith("$") ||
+        rawTbl.startsWith("[") ||
+        rawTbl.startsWith("{");
+      if (
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !isSecondArgOption
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
     const dynamicMapping: string[] = ["tableName"];
     const stringKeys = ["idColumn", "dataColumn"];
     for (let i = 1; i < args.length; i++) {

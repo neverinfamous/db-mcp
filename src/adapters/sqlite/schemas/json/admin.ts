@@ -5,6 +5,7 @@ import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 
 const coerceNumber = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
@@ -15,7 +16,11 @@ const coerceNumber = (val: unknown): unknown => {
   return val;
 };
 
+const coerceOptionalString = (val: unknown): unknown =>
+  val === null ? undefined : val;
+
 const coerceBoolean = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "string") {
     const lower = val.trim().toLowerCase();
     if (lower === "true" || lower === "1") return true;
@@ -168,6 +173,8 @@ const coerceIndexItem = (item: unknown): unknown => {
   }
   if (isRecord(item)) {
     const normalized: Record<string, unknown> = { ...item };
+    if (normalized["name"] === null) delete normalized["name"];
+    if (normalized["indexName"] === null) delete normalized["indexName"];
     if (!("path" in normalized) || normalized["path"] === undefined) {
       const aliasPath =
         normalized["jsonPath"] ??
@@ -190,7 +197,41 @@ const coerceIndexItem = (item: unknown): unknown => {
   return item;
 };
 
+const splitCsvJsonPaths = (input: string): string[] => {
+  const parts: string[] = [];
+  let current = "";
+  let inDouble = false;
+  let inSingle = false;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i] ?? "";
+    if (ch === "\\" && (inDouble || inSingle) && i + 1 < input.length) {
+      current += ch + (input[i + 1] ?? "");
+      i++;
+      continue;
+    }
+    if (ch === '"' && !inSingle) {
+      inDouble = !inDouble;
+    } else if (ch === "'" && !inDouble) {
+      inSingle = !inSingle;
+    } else if (ch === "," && !inDouble && !inSingle) {
+      if (current.trim().length > 0) parts.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  if (current.trim().length > 0) parts.push(current.trim());
+  return parts;
+};
+
 const coerceCollectionIndexes = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  if (typeof val === "string" && val.includes(",")) {
+    const parts = splitCsvJsonPaths(val.trim());
+    if (parts.length > 1 && parts.every((p) => p.startsWith("$"))) {
+      return parts.map((path) => ({ path }));
+    }
+  }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
@@ -239,7 +280,7 @@ export const CreateJsonCollectionSchema = z
         message: "Table name cannot be empty",
       })
       .describe("Collection table name"),
-    idColumn: z
+    idColumn: z.preprocess(coerceOptionalString, z
       .string()
       .min(1, "idColumn cannot be empty")
       .refine((c) => c.trim().length > 0, {
@@ -247,8 +288,8 @@ export const CreateJsonCollectionSchema = z
       })
       .optional()
       .default("id")
-      .describe("ID column name"),
-    dataColumn: z
+      .describe("ID column name")),
+    dataColumn: z.preprocess(coerceOptionalString, z
       .string()
       .min(1, "dataColumn cannot be empty")
       .refine((c) => c.trim().length > 0, {
@@ -256,7 +297,7 @@ export const CreateJsonCollectionSchema = z
       })
       .optional()
       .default("data")
-      .describe("JSON data column name"),
+      .describe("JSON data column name")),
     timestamps: z
       .preprocess(coerceBoolean, z.boolean().optional().default(true))
       .describe("Add created_at/updated_at columns"),

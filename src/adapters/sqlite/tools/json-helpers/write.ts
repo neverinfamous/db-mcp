@@ -939,36 +939,94 @@ export function createJsonCollectionTool(
     handler: async (params: unknown, _context: RequestContext) => {
       let input: CreateJsonCollectionInput;
       try {
-        const aliasedParams = unwrapSingleStringFields(
-          resolveAliases(params, {
-            table: "tableName",
-            name: "tableName",
-            collection: "tableName",
-            collectionName: "tableName",
-            id: "idColumn",
-            idCol: "idColumn",
-            pk: "idColumn",
-            primaryKey: "idColumn",
-            data: "dataColumn",
-            dataCol: "dataColumn",
-            column: "dataColumn",
-            columnName: "dataColumn",
-            jsonColumn: "dataColumn",
-            col: "dataColumn",
-            timestamp: "timestamps",
-            withTimestamps: "timestamps",
-            includeTimestamps: "timestamps",
-            index: "indexes",
-            paths: "indexes",
-            indexPaths: "indexes",
-            index_paths: "indexes",
-            indexedPaths: "indexes",
-            indexed_paths: "indexes",
-            path: "indexes",
-            jsonPath: "indexes",
-          }),
-          ["tableName", "idColumn", "dataColumn"],
-        );
+        const resolvedObj = resolveAliases(params, {
+          table: "tableName",
+          table_name: "tableName",
+          tbl: "tableName",
+          name: "tableName",
+          collection: "tableName",
+          collectionName: "tableName",
+          collection_name: "tableName",
+          database: "schema",
+          db: "schema",
+          alias: "schema",
+          id: "idColumn",
+          idCol: "idColumn",
+          id_column: "idColumn",
+          pk: "idColumn",
+          primaryKey: "idColumn",
+          primary_key: "idColumn",
+          data: "dataColumn",
+          dataCol: "dataColumn",
+          data_column: "dataColumn",
+          column: "dataColumn",
+          columnName: "dataColumn",
+          column_name: "dataColumn",
+          jsonColumn: "dataColumn",
+          json_column: "dataColumn",
+          col: "dataColumn",
+          timestamp: "timestamps",
+          withTimestamps: "timestamps",
+          with_timestamps: "timestamps",
+          includeTimestamps: "timestamps",
+          include_timestamps: "timestamps",
+          index: "indexes",
+          paths: "indexes",
+          indexPaths: "indexes",
+          index_paths: "indexes",
+          indexedPaths: "indexes",
+          indexed_paths: "indexes",
+          path: "indexes",
+          jsonPath: "indexes",
+        });
+        const unwrappedParams = unwrapSingleStringFields(resolvedObj, [
+          "tableName",
+          "idColumn",
+          "dataColumn",
+          "schema",
+        ]);
+        let aliasedParams: unknown = unwrappedParams;
+        if (isRecord(unwrappedParams)) {
+          const rawSchemaVal = unwrappedParams["schema"];
+          const rawTableVal = unwrappedParams["tableName"];
+          if (
+            typeof rawSchemaVal === "string" &&
+            typeof rawTableVal === "string" &&
+            rawTableVal.trim() !== ""
+          ) {
+            const rawSchemaTrimmed = rawSchemaVal.trim();
+            const rawTableTrimmed = rawTableVal.trim();
+            const rawSchema = unquoteIdentifier(rawSchemaTrimmed);
+            const rawTable = unquoteIdentifier(rawTableTrimmed);
+            if (rawSchemaTrimmed === "" || rawSchema.trim() === "") {
+              aliasedParams = {
+                ...unwrappedParams,
+                tableName: `"".${rawTableTrimmed}`,
+              };
+            } else {
+              const parsedRef = parseTableReference(rawTableTrimmed);
+              if (parsedRef.schema === undefined) {
+                const isSimple =
+                  /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawSchema) &&
+                  /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTable);
+                aliasedParams = {
+                  ...unwrappedParams,
+                  tableName: isSimple
+                    ? `${rawSchema}.${rawTable}`
+                    : `"${rawSchema.replace(/"/g, '""')}"."${rawTable.replace(/"/g, '""')}"`,
+                };
+              } else if (
+                parsedRef.schema === "" ||
+                parsedRef.schema.toLowerCase() !== rawSchema.toLowerCase()
+              ) {
+                aliasedParams = {
+                  ...unwrappedParams,
+                  tableName: `"${rawSchema.replace(/"/g, '""')}"."${rawTable.replace(/"/g, '""')}"`,
+                };
+              }
+            }
+          }
+        }
         input = CreateJsonCollectionSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -1042,13 +1100,65 @@ export function createJsonCollectionTool(
           ? `${quoteSingleIdentifier(resolvedSchema)}.${quoteSingleIdentifier(actualTableName)}`
           : quoteSingleIdentifier(actualTableName);
 
-        const idCol = unquoteIdentifier(input.idColumn ?? "id");
-        const dataCol = unquoteIdentifier(input.dataColumn ?? "data");
+        const resolveCollectionCol = (rawColInput: string): string => {
+          const trimmedCol = rawColInput.trim();
+          const colParsed = parseTableReference(trimmedCol);
+          if (colParsed.schema !== undefined && colParsed.schema !== "") {
+            if (colParsed.table.trim() === "") {
+              quoteSingleIdentifier("");
+            }
+            if (
+              colParsed.schema.toLowerCase() === actualTableName.toLowerCase() &&
+              !colParsed.table.includes(".")
+            ) {
+              return colParsed.table;
+            }
+            const effectiveSchema = (resolvedSchema ?? "main").toLowerCase();
+            if (colParsed.schema.toLowerCase() === effectiveSchema) {
+              const innerParsed = parseTableReference(colParsed.table);
+              if (
+                innerParsed.schema !== undefined &&
+                innerParsed.schema !== "" &&
+                innerParsed.schema.toLowerCase() ===
+                  actualTableName.toLowerCase() &&
+                innerParsed.table.trim() !== ""
+              ) {
+                return innerParsed.table;
+              }
+            }
+            throw new ValidationError(
+              `Column qualifier in '${rawColInput}' does not match table '${actualTableName}'`,
+              "VALIDATION_ERROR",
+            );
+          }
+          return unquoteIdentifier(trimmedCol);
+        };
+
+        const idCol = resolveCollectionCol(input.idColumn ?? "id");
+        const dataCol = resolveCollectionCol(input.dataColumn ?? "data");
         if (idCol.trim().length === 0 || dataCol.trim().length === 0) {
           throw new ValidationError(
             "Invalid identifier: must be a non-empty string",
             "INVALID_IDENTIFIER",
           );
+        }
+        if (idCol.trim().toLowerCase() === dataCol.trim().toLowerCase()) {
+          throw new ValidationError(
+            "dataColumn: idColumn and dataColumn cannot have the same name",
+            "VALIDATION_ERROR",
+          );
+        }
+        if (input.timestamps) {
+          const reserved = ["created_at", "updated_at"];
+          if (
+            reserved.includes(idCol.trim().toLowerCase()) ||
+            reserved.includes(dataCol.trim().toLowerCase())
+          ) {
+            throw new ValidationError(
+              "idColumn: idColumn and dataColumn cannot be named 'created_at' or 'updated_at' when timestamps are enabled",
+              "VALIDATION_ERROR",
+            );
+          }
         }
         const safeIdCol = quoteSingleIdentifier(idCol);
         const safeDataCol = quoteSingleIdentifier(dataCol);

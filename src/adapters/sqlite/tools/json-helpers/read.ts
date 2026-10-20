@@ -29,6 +29,7 @@ import {
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
 import {
+  preprocessTableParams,
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
@@ -978,21 +979,23 @@ export function createAnalyzeJsonSchemaTool(
       let input;
       try {
         const aliasedParams = unwrapSingleStringFields(
-          resolveAliases(params, {
-            tableName: "table",
-            name: "table",
-            collection: "table",
-            collectionName: "table",
-            columnName: "column",
-            col: "column",
-            field: "column",
-            jsonColumn: "column",
-            dataColumn: "column",
-            limit: "sampleSize",
-            sample: "sampleSize",
-            maxRows: "sampleSize",
-            sample_size: "sampleSize",
-          }),
+          preprocessTableParams(
+            resolveAliases(params, {
+              tableName: "table",
+              name: "table",
+              collection: "table",
+              collectionName: "table",
+              columnName: "column",
+              col: "column",
+              field: "column",
+              jsonColumn: "column",
+              dataColumn: "column",
+              limit: "sampleSize",
+              sample: "sampleSize",
+              maxRows: "sampleSize",
+              sample_size: "sampleSize",
+            }),
+          ),
           ["table", "column"],
         );
         input = AnalyzeJsonSchemaSchema.parse(aliasedParams);
