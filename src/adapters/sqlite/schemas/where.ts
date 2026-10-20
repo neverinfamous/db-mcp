@@ -112,6 +112,7 @@ export type WhereCondition = z.infer<typeof WhereConditionSchema>;
  * 4. JSON-encoded string representing any of the above
  */
 export const normalizeConditions = (val: unknown): unknown => {
+  if (val === null) return undefined;
   let parsed: unknown = val;
   if (typeof val === "string") {
     try {

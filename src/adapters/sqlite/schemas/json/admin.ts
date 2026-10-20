@@ -387,6 +387,8 @@ export const JsonSecurityScanSchema = z.object({
       message: "WHERE clause cannot be empty",
     })
     .optional()
+    .nullable()
+    .transform((v) => v ?? undefined)
     .describe("Deprecated: Use conditions instead"),
 });
 
@@ -443,6 +445,8 @@ export const JsonStorageInfoSchema = z.object({
       message: "WHERE clause cannot be empty",
     })
     .optional()
+    .nullable()
+    .transform((v) => v ?? undefined)
     .describe("Deprecated: Use conditions instead"),
 });
 

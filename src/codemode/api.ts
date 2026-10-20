@@ -7311,6 +7311,34 @@ function normalizeParams(
         /[=<>!()]|\b(?:is|in|like|glob|between|and|or|not|null)\b/i.test(t)
       );
     };
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string" &&
+      args[2].trim() !== "" &&
+      isNaN(Number(args[2].trim())) &&
+      !isConditionStr(args[2])
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      if (
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase())
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
     const dynamicMapping: string[] = ["table", "column"];
     const restKeys = ["sampleSize", "conditions"];
     for (let i = 2; i < args.length; i++) {
@@ -7390,6 +7418,43 @@ function normalizeParams(
     methodName === "toJsonb" ||
     scopedKey === "json.toJsonb"
   ) {
+    const isConditionStr = (s: string): boolean => {
+      const t = s.trim();
+      return (
+        t === "" ||
+        t.startsWith("{") ||
+        t.startsWith("[") ||
+        /[=<>!()]|\b(?:is|in|like|glob|between|and|or|not|null)\b/i.test(t)
+      );
+    };
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string" &&
+      args[2].trim() !== "" &&
+      isNaN(Number(args[2].trim())) &&
+      !isConditionStr(args[2])
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      if (
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase())
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
     const dynamicMapping: string[] = ["table", "column"];
     const restKeys = ["conditions", "expectedVersion"];
     for (let i = 2; i < args.length; i++) {
@@ -9772,6 +9837,7 @@ function normalizeParams(
                         "schema",
                         "database",
                         "db",
+                        "alias",
                         ...(["version"].filter((k) => {
                           const v: unknown = arg[k as keyof typeof arg];
                           return (
@@ -9781,6 +9847,22 @@ function normalizeParams(
                             argKeys.length > 1
                           );
                         })),
+                        ...((methodName === "jsonbConvert" ||
+                          scopedKey === "json.jsonbConvert" ||
+                          methodName === "convert" ||
+                          scopedKey === "json.convert" ||
+                          methodName === "toJsonb" ||
+                          scopedKey === "json.toJsonb") &&
+                        result["column"] === undefined
+                          ? [
+                              "column",
+                              "columnName",
+                              "col",
+                              "field",
+                              "jsonColumn",
+                              "dataColumn",
+                            ]
+                          : []),
                         ...((methodName === "arrayAppend" ||
                           methodName === "append" ||
                           methodName === "push" ||
@@ -10496,6 +10578,22 @@ function normalizeParams(
                           "whereClause",
                           "sampleSize",
                           "maxRows",
+                          "maxResults",
+                          "topK",
+                          "schema",
+                          "database",
+                          "db",
+                          "alias",
+                          ...(result["column"] === undefined
+                            ? [
+                                "column",
+                                "columnName",
+                                "col",
+                                "field",
+                                "jsonColumn",
+                                "dataColumn",
+                              ]
+                            : []),
                           ...(["sample", "limit"].filter((k) => {
                             const v: unknown = arg[k as keyof typeof arg];
                             return (
@@ -10522,6 +10620,20 @@ function normalizeParams(
                             "targetFormat",
                             "mode",
                             "expectedVersion",
+                            "schema",
+                            "database",
+                            "db",
+                            "alias",
+                            ...(result["column"] === undefined
+                              ? [
+                                  "column",
+                                  "columnName",
+                                  "col",
+                                  "field",
+                                  "jsonColumn",
+                                  "dataColumn",
+                                ]
+                              : []),
                             ...(["version"].filter((k) => {
                               const v: unknown = arg[k as keyof typeof arg];
                               return (

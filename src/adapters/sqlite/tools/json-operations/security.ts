@@ -28,6 +28,7 @@ import {
   resolveValidatedColumnAndConditions,
 } from "./helpers.js";
 import {
+  preprocessTableParams,
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
@@ -101,21 +102,27 @@ export function createJsonSecurityScanTool(
 
       try {
         const aliasedParams = unwrapSingleStringFields(
-          resolveConditionsPolymorphism(
-            resolveAliases(params, {
-              tableName: "table",
-              name: "table",
-              columnName: "column",
-              col: "column",
-              jsonColumn: "column",
-              field: "column",
-              sample: "sampleSize",
-              limit: "sampleSize",
-              maxRows: "sampleSize",
-              condition: "conditions",
-              filter: "conditions",
-              where: "whereClause",
-            }),
+          preprocessTableParams(
+            resolveConditionsPolymorphism(
+              resolveAliases(params, {
+                tableName: "table",
+                name: "table",
+                tbl: "table",
+                columnName: "column",
+                col: "column",
+                jsonColumn: "column",
+                field: "column",
+                dataColumn: "column",
+                sample: "sampleSize",
+                limit: "sampleSize",
+                maxRows: "sampleSize",
+                maxResults: "sampleSize",
+                topK: "sampleSize",
+                condition: "conditions",
+                filter: "conditions",
+                where: "whereClause",
+              }),
+            ),
           ),
           ["table", "column"],
         );

@@ -105,6 +105,12 @@ export function findInvalidJsonJsValue(
 export function resolveConditionsPolymorphism(params: unknown): unknown {
   if (!isRecord(params)) return params;
   const target: Record<string, unknown> = { ...params };
+  if (target["whereClause"] === null) {
+    delete target["whereClause"];
+  }
+  if (target["conditions"] === null) {
+    delete target["conditions"];
+  }
   if (typeof target["conditions"] === "string") {
     try {
       const parsed = JSON.parse(target["conditions"]) as unknown;
@@ -178,7 +184,11 @@ export function validateJsonEachPath(path: string): void {
   }
 }
 
-function stripTablePrefix(colRef: string, resolvedTableName: string): string {
+function stripTablePrefix(
+  colRef: string,
+  resolvedTableName: string,
+  resolvedSchema?: string | null,
+): string {
   const unquoted = unquoteIdentifier(colRef);
   const tablePrefix = `${resolvedTableName.toLowerCase()}.`;
   if (unquoted.toLowerCase().startsWith(tablePrefix)) {
@@ -189,21 +199,28 @@ function stripTablePrefix(colRef: string, resolvedTableName: string): string {
     if (parsed.schema.toLowerCase() === resolvedTableName.toLowerCase()) {
       return parsed.table;
     }
-    const innerUnquoted = unquoteIdentifier(parsed.table);
     if (
-      innerUnquoted.toLowerCase().startsWith(tablePrefix) &&
-      innerUnquoted.length > tablePrefix.length
+      resolvedSchema === undefined ||
+      resolvedSchema === null ||
+      resolvedSchema === "" ||
+      parsed.schema.toLowerCase() === resolvedSchema.toLowerCase()
     ) {
-      return unquoteIdentifier(innerUnquoted.slice(tablePrefix.length));
-    }
-    const innerParsed = parseTableReference(parsed.table);
-    if (
-      innerParsed.schema !== undefined &&
-      innerParsed.schema !== "" &&
-      innerParsed.schema.toLowerCase() === resolvedTableName.toLowerCase() &&
-      innerParsed.table !== ""
-    ) {
-      return innerParsed.table;
+      const innerUnquoted = unquoteIdentifier(parsed.table);
+      if (
+        innerUnquoted.toLowerCase().startsWith(tablePrefix) &&
+        innerUnquoted.length > tablePrefix.length
+      ) {
+        return unquoteIdentifier(innerUnquoted.slice(tablePrefix.length));
+      }
+      const innerParsed = parseTableReference(parsed.table);
+      if (
+        innerParsed.schema !== undefined &&
+        innerParsed.schema !== "" &&
+        innerParsed.schema.toLowerCase() === resolvedTableName.toLowerCase() &&
+        innerParsed.table !== ""
+      ) {
+        return innerParsed.table;
+      }
     }
   }
   return colRef;
@@ -212,9 +229,10 @@ function stripTablePrefix(colRef: string, resolvedTableName: string): string {
 export function isRowidAlias(
   colRef: string,
   resolvedTableName: string,
+  resolvedSchema?: string | null,
 ): boolean {
   const colName = unquoteIdentifier(
-    stripTablePrefix(colRef, resolvedTableName),
+    stripTablePrefix(colRef, resolvedTableName, resolvedSchema),
   );
   return /^(rowid|_rowid_|oid)$/i.test(colName);
 }
@@ -299,14 +317,18 @@ export async function resolveNormalizedConditions<
 >(
   adapter: SqliteAdapter,
   rawTable: string,
-  resolvedTarget: { table: string; safeTable: string },
+  resolvedTarget: { table: string; safeTable: string; schema?: string },
   conditions?: T[],
 ): Promise<T[] | undefined> {
   if (!conditions) return undefined;
   const resolvedColMap = new Map<string, string>();
   for (const cond of conditions) {
     if (!cond.isExpression) {
-      const rawCondCol = quoteTableColumn(cond.column, resolvedTarget.table);
+      const rawCondCol = quoteTableColumn(
+        cond.column,
+        resolvedTarget.table,
+        resolvedTarget.schema,
+      );
       try {
         const resolvedCondCol = await validateColumnExists(
           adapter,
@@ -322,11 +344,14 @@ export async function resolveNormalizedConditions<
           resolvedColMap.set(cond.column, resolvedCondCol);
         }
       } catch (colErr: unknown) {
-        if (isRowidAlias(cond.column, resolvedTarget.table)) {
+        if (
+          isRowidAlias(cond.column, resolvedTarget.table, resolvedTarget.schema)
+        ) {
           try {
             const safeRowidCol = quoteTableColumn(
               cond.column,
               resolvedTarget.table,
+              resolvedTarget.schema,
             );
             await adapter.executeReadQuery(
               `SELECT ${safeRowidCol} FROM ${resolvedTarget.safeTable} LIMIT 0`,
@@ -344,6 +369,7 @@ export async function resolveNormalizedConditions<
     conditions,
     resolvedTarget.table,
     resolvedColMap,
+    resolvedTarget.schema,
   );
 }
 
@@ -352,14 +378,18 @@ export async function resolveValidatedColumnAndConditions<
 >(
   adapter: SqliteAdapter,
   rawTable: string,
-  resolvedTarget: { table: string; safeTable: string },
+  resolvedTarget: { table: string; safeTable: string; schema?: string },
   column: string,
   conditions?: T[],
 ): Promise<{
   safeColumn: string;
   normalizedConditions: T[] | undefined;
 }> {
-  const rawSafeMainCol = quoteTableColumn(column, resolvedTarget.table);
+  const rawSafeMainCol = quoteTableColumn(
+    column,
+    resolvedTarget.table,
+    resolvedTarget.schema,
+  );
   const resolvedMainCol = await validateColumnExists(
     adapter,
     rawTable,

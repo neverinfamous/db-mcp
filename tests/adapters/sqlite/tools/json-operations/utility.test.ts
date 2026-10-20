@@ -710,6 +710,53 @@ describe("JSON Operations Tools - Utility", () => {
       expect(badOccRes.details?.conflictType).toBe(
         "version_mismatch_or_not_found",
       );
+
+      // STRICT table TEXT column and generated column rejection, wrong-schema rowid condition, null optionals, and Code Mode ("main", table, col)
+      await adapter.executeWriteQuery(
+        `CREATE TABLE strict_conv_j11 (id INT PRIMARY KEY, doc TEXT, any_doc ANY) STRICT`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO strict_conv_j11 VALUES (1, '{"a":1}', '{"b":2}')`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TABLE gen_conv_j11 (id INTEGER PRIMARY KEY, doc TEXT, gen_doc TEXT GENERATED ALWAYS AS (doc) VIRTUAL)`,
+      );
+
+      const strictTextConv = (await tools.get("sqlite_jsonb_convert")?.({
+        tbl: "strict_conv_j11",
+        dataColumn: "doc",
+        schema: "main",
+        conditions: null,
+        whereClause: null,
+        expectedVersion: null,
+      })) as { success: boolean; code?: string };
+      expect(strictTextConv.success).toBe(false);
+      expect(strictTextConv.code).toBe("VALIDATION_ERROR");
+
+      const strictAnyConv = (await api.json["jsonbConvert"]?.(
+        "main",
+        "strict_conv_j11",
+        "any_doc",
+      )) as { success: boolean; rowsAffected: number };
+      expect(strictAnyConv.success).toBe(true);
+      expect(strictAnyConv.rowsAffected).toBe(1);
+
+      const genColConv = (await tools.get("sqlite_jsonb_convert")?.({
+        table: "gen_conv_j11",
+        column: "gen_doc",
+      })) as { success: boolean; code?: string };
+      expect(genColConv.success).toBe(false);
+      expect(genColConv.code).toBe("VALIDATION_ERROR");
+
+      const wrongSchemaRowidConv = (await tools.get("sqlite_jsonb_convert")?.({
+        table: "main.pfx_conv_j11",
+        column: "pfx_conv_j11.doc",
+        conditions: [
+          { column: "temp.pfx_conv_j11.rowid", operator: "=", value: 1 },
+        ],
+      })) as { success: boolean; code?: string };
+      expect(wrongSchemaRowidConv.success).toBe(false);
+      expect(wrongSchemaRowidConv.code).toBe("COLUMN_NOT_FOUND");
     });
   });
 
@@ -875,6 +922,52 @@ describe("JSON Operations Tools - Utility", () => {
       expect(nrInfoRes.success).toBe(false);
       expect(nrInfoRes.code).toBe("COLUMN_NOT_FOUND");
       expect(nrInfoRes.details?.["sql"]).toBeUndefined();
+
+      // STRICT TEXT column recommendation, tbl/dataColumn/schema/maxResults aliases, null optionals, wrong-schema rowid condition, and Code Mode ("main", table, col)
+      await adapter.executeWriteQuery(
+        `CREATE TABLE strict_info_j11 (id INT PRIMARY KEY, doc TEXT) STRICT`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO strict_info_j11 VALUES (1, '{"a":1}')`,
+      );
+      const strictInfoRes = (await tools.get("sqlite_json_storage_info")?.({
+        tbl: "strict_info_j11",
+        dataColumn: "doc",
+        schema: "main",
+        maxResults: 5,
+        conditions: null,
+        whereClause: null,
+      })) as {
+        success: boolean;
+        sampleSize: number;
+        recommendation: string;
+      };
+      expect(strictInfoRes.success).toBe(true);
+      expect(strictInfoRes.sampleSize).toBe(1);
+      expect(strictInfoRes.recommendation).toContain("STRICT");
+
+      const cmMainInfoRes = (await api.json["storageInfo"]?.(
+        "main",
+        "strict_info_j11",
+        "doc",
+      )) as {
+        success: boolean;
+        sampleSize: number;
+      };
+      expect(cmMainInfoRes.success).toBe(true);
+      expect(cmMainInfoRes.sampleSize).toBe(1);
+
+      const wrongSchemaRowidInfo = (await tools.get(
+        "sqlite_json_storage_info",
+      )?.({
+        table: "main.pfx_info_j11",
+        column: "pfx_info_j11.doc",
+        conditions: [
+          { column: "temp.pfx_info_j11.rowid", operator: "=", value: 1 },
+        ],
+      })) as { success: boolean; code?: string };
+      expect(wrongSchemaRowidInfo.success).toBe(false);
+      expect(wrongSchemaRowidInfo.code).toBe("COLUMN_NOT_FOUND");
     });
   });
 

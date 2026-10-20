@@ -53,6 +53,7 @@ import {
   resolveValidatedColumnAndConditions,
 } from "./helpers.js";
 import {
+  preprocessTableParams,
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
@@ -300,19 +301,23 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
       let input;
       try {
         const aliasedParams = unwrapSingleStringFields(
-          resolveConditionsPolymorphism(
-            resolveAliases(params, {
-              tableName: "table",
-              name: "table",
-              columnName: "column",
-              col: "column",
-              jsonColumn: "column",
-              field: "column",
-              condition: "conditions",
-              filter: "conditions",
-              where: "whereClause",
-              version: "expectedVersion",
-            }),
+          preprocessTableParams(
+            resolveConditionsPolymorphism(
+              resolveAliases(params, {
+                tableName: "table",
+                name: "table",
+                tbl: "table",
+                columnName: "column",
+                col: "column",
+                jsonColumn: "column",
+                field: "column",
+                dataColumn: "column",
+                condition: "conditions",
+                filter: "conditions",
+                where: "whereClause",
+                version: "expectedVersion",
+              }),
+            ),
           ),
           ["table", "column"],
         );
@@ -349,11 +354,12 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const tableTypeInfo = await adapter.executeReadQuery(
-          "SELECT type, schema FROM pragma_table_list WHERE LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)",
+          "SELECT type, schema, strict FROM pragma_table_list WHERE LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)",
           [tableName, resolvedTarget.schema],
         );
         const resolvedRow = tableTypeInfo.rows?.[0];
         const tableType = resolvedRow?.["type"];
+        const isStrict = Number(resolvedRow?.["strict"] ?? 0) === 1;
         if (tableType === "view") {
           throw new ValidationError(
             "Cannot convert columns in a view",
@@ -381,6 +387,32 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
             "Cannot convert _version column to JSONB. It is managed automatically by OCC triggers.",
             "VALIDATION_ERROR",
           );
+        }
+
+        const colXInfo = await adapter.executeReadQuery(
+          "SELECT type, hidden FROM pragma_table_xinfo(?, ?) WHERE LOWER(name) = LOWER(?)",
+          [tableName, resolvedTarget.schema, unquoteIdentifier(column)],
+        );
+        const colInfoRow = colXInfo.rows?.[0];
+        const colHidden = Number(colInfoRow?.["hidden"] ?? 0);
+        if (colHidden === 2 || colHidden === 3) {
+          throw new ValidationError(
+            `Cannot convert generated column '${unquoteIdentifier(column)}' to JSONB`,
+            "VALIDATION_ERROR",
+          );
+        }
+        if (isStrict && typeof colInfoRow?.["type"] === "string") {
+          const colDeclaredType = colInfoRow["type"].trim().toUpperCase();
+          if (
+            colDeclaredType !== "" &&
+            colDeclaredType !== "BLOB" &&
+            colDeclaredType !== "ANY"
+          ) {
+            throw new ValidationError(
+              `Cannot convert '${unquoteIdentifier(column)}' (${colDeclaredType}) to binary JSONB in STRICT table '${tableName}'. STRICT tables only allow binary JSONB in BLOB or ANY columns.`,
+              "VALIDATION_ERROR",
+            );
+          }
         }
 
         // Check JSONB support
@@ -564,21 +596,27 @@ export function createJsonStorageInfoTool(
       let input;
       try {
         const aliasedParams = unwrapSingleStringFields(
-          resolveConditionsPolymorphism(
-            resolveAliases(params, {
-              tableName: "table",
-              name: "table",
-              columnName: "column",
-              col: "column",
-              jsonColumn: "column",
-              field: "column",
-              sample: "sampleSize",
-              limit: "sampleSize",
-              maxRows: "sampleSize",
-              condition: "conditions",
-              filter: "conditions",
-              where: "whereClause",
-            }),
+          preprocessTableParams(
+            resolveConditionsPolymorphism(
+              resolveAliases(params, {
+                tableName: "table",
+                name: "table",
+                tbl: "table",
+                columnName: "column",
+                col: "column",
+                jsonColumn: "column",
+                field: "column",
+                dataColumn: "column",
+                sample: "sampleSize",
+                limit: "sampleSize",
+                maxRows: "sampleSize",
+                maxResults: "sampleSize",
+                topK: "sampleSize",
+                condition: "conditions",
+                filter: "conditions",
+                where: "whereClause",
+              }),
+            ),
           ),
           ["table", "column"],
         );
@@ -663,16 +701,49 @@ export function createJsonStorageInfoTool(
         const invalidCount = Number(row["invalidCount"] ?? 0);
         const total = Number(row["total"] ?? 0);
 
+        let isStrictNonBlobCol = false;
+        try {
+          const tableTypeInfo = await adapter.executeReadQuery(
+            "SELECT strict FROM pragma_table_list WHERE LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)",
+            [resolvedTarget.table, resolvedTarget.schema],
+          );
+          if (Number(tableTypeInfo.rows?.[0]?.["strict"] ?? 0) === 1) {
+            const colXInfo = await adapter.executeReadQuery(
+              "SELECT type FROM pragma_table_xinfo(?, ?) WHERE LOWER(name) = LOWER(?)",
+              [
+                resolvedTarget.table,
+                resolvedTarget.schema,
+                unquoteIdentifier(col),
+              ],
+            );
+            const colTypeVal = colXInfo.rows?.[0]?.["type"];
+            if (typeof colTypeVal === "string") {
+              const colDeclaredType = colTypeVal.trim().toUpperCase();
+              if (
+                colDeclaredType !== "" &&
+                colDeclaredType !== "BLOB" &&
+                colDeclaredType !== "ANY"
+              ) {
+                isStrictNonBlobCol = true;
+              }
+            }
+          }
+        } catch {
+          // Best-effort STRICT metadata check
+        }
+
         let recommendation = "";
         if (textCount > 0 && jsonbCount > 0) {
           recommendation = `Column has mixed formats (${textCount} text, ${jsonbCount} JSONB). Run sqlite_jsonb_convert to unify.`;
         } else if (jsonbCount === 0 && textCount > 0) {
-          recommendation = isJsonbSupported()
-            ? "Column uses text JSON. Consider converting to JSONB for better performance."
-            : "Column uses text JSON. (JSONB requires SQLite 3.45+)";
+          recommendation = !isJsonbSupported()
+            ? "Column uses text JSON. (JSONB requires SQLite 3.45+)"
+            : isStrictNonBlobCol
+              ? "Column uses text JSON in a STRICT table column that does not allow BLOB values (use ANY or BLOB column type for JSONB)."
+              : "Column uses text JSON. Consider converting to JSONB for better performance.";
         } else if (jsonbCount > 0) {
           recommendation = "Column already uses JSONB format.";
-        } else if (invalidCount > 0) {
+        } else if (invalidCount > 0 || unknownCount > 0) {
           recommendation = "Column contains only malformed JSON or non-JSON data.";
         } else {
           recommendation = "No JSON data found in sample.";
@@ -725,22 +796,26 @@ export function createJsonNormalizeColumnTool(
       let input;
       try {
         const aliasedParams = unwrapSingleStringFields(
-          resolveConditionsPolymorphism(
-            resolveAliases(params, {
-              tableName: "table",
-              name: "table",
-              columnName: "column",
-              col: "column",
-              jsonColumn: "column",
-              field: "column",
-              format: "outputFormat",
-              targetFormat: "outputFormat",
-              mode: "outputFormat",
-              condition: "conditions",
-              filter: "conditions",
-              where: "whereClause",
-              version: "expectedVersion",
-            }),
+          preprocessTableParams(
+            resolveConditionsPolymorphism(
+              resolveAliases(params, {
+                tableName: "table",
+                name: "table",
+                tbl: "table",
+                columnName: "column",
+                col: "column",
+                jsonColumn: "column",
+                field: "column",
+                dataColumn: "column",
+                format: "outputFormat",
+                targetFormat: "outputFormat",
+                mode: "outputFormat",
+                condition: "conditions",
+                filter: "conditions",
+                where: "whereClause",
+                version: "expectedVersion",
+              }),
+            ),
           ),
           ["table", "column"],
         );

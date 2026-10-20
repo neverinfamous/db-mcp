@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 
 const coerceDecimalInteger = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
@@ -14,6 +15,7 @@ const coerceDecimalInteger = (val: unknown): unknown => {
 };
 
 const coerceBoolean = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "string") {
     const lower = val.trim().toLowerCase();
     if (lower === "true" || lower === "1") return true;
@@ -117,6 +119,8 @@ export const JsonMergeSchema = z.object({
       message: "WHERE clause cannot be empty",
     })
     .optional()
+    .nullable()
+    .transform((v) => v ?? undefined)
     .describe("Deprecated: Use conditions instead"),
   deep: z.preprocess(
     coerceBoolean,
@@ -169,6 +173,8 @@ export const JsonDiffSchema = z.object({
       message: "WHERE clause cannot be empty",
     })
     .optional()
+    .nullable()
+    .transform((v) => v ?? undefined)
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(
     coerceDecimalInteger,
@@ -246,6 +252,8 @@ export const JsonbConvertSchema = z.object({
       message: "WHERE clause cannot be empty",
     })
     .optional()
+    .nullable()
+    .transform((v) => v ?? undefined)
     .describe("Deprecated: Use conditions instead"),
   expectedVersion: z.preprocess(
     coerceDecimalInteger,
@@ -294,6 +302,8 @@ export const JsonNormalizeColumnSchema = z.object({
       message: "WHERE clause cannot be empty",
     })
     .optional()
+    .nullable()
+    .transform((v) => v ?? undefined)
     .describe("Deprecated: Use conditions instead"),
   outputFormat: z.preprocess(
     (val) => (typeof val === "string" ? val.trim().toLowerCase() : val),
