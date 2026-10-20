@@ -43,8 +43,11 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
         let aliasedParams = resolveAliases(params, {
           tableName: "table",
           name: "table",
+          tbl: "table",
           columnName: "column",
           col: "column",
+          field: "column",
+          valueColumn: "column",
           percentile: "percentiles",
           p: "percentiles",
           pct: "percentiles",
@@ -62,7 +65,7 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
           input.table,
           input.column,
         );
-        await validateNumericColumn(adapter, input.table, input.column);
+        await validateNumericColumn(adapter, input.table, resolvedCol);
 
         const table = formatStatTable(input.table, tableCheck);
         const column = quoteSingleIdentifier(resolvedCol);
@@ -130,7 +133,7 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
             if (rawVal !== null && rawVal !== undefined) {
               const numVal = Number(rawVal);
               if (Number.isFinite(numVal)) {
-                finalVal = numVal;
+                finalVal = numVal === 0 ? 0 : numVal;
               }
             }
             percentiles.push({

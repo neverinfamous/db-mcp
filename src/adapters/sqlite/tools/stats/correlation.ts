@@ -97,8 +97,9 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
           !Array.isArray(rawParams)
         ) {
           const rec = rawParams as Record<string, unknown>;
-          if (rec["columns"] !== undefined) {
-            const parsedCols = parseCorrelationColumns(rec["columns"]);
+          // Check columns/cols tuple
+          if (rec["columns"] !== undefined || rec["cols"] !== undefined) {
+            const parsedCols = parseCorrelationColumns(rec["columns"] ?? rec["cols"]);
             const hasCol1 =
               typeof rec["column1"] === "string" &&
               rec["column1"].trim() !== "";
@@ -122,12 +123,17 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
         let aliasedParams = resolveAliases(rawParams, {
           tableName: "table",
           name: "table",
+          tbl: "table",
           col1: "column1",
           columnName1: "column1",
+          field1: "column1",
+          xColumnName: "column1",
           xColumn: "column1",
           x: "column1",
           col2: "column2",
           columnName2: "column2",
+          field2: "column2",
+          yColumnName: "column2",
           yColumn: "column2",
           y: "column2",
         });
@@ -140,8 +146,12 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
           input.table,
           [input.column1, input.column2],
         );
-        await validateNumericColumn(adapter, input.table, input.column1);
-        await validateNumericColumn(adapter, input.table, input.column2);
+        const bareCol1 =
+          resolvedCol1 ?? extractBareColumnName(input.column1, tableCheck.table);
+        await validateNumericColumn(adapter, input.table, bareCol1);
+        const bareCol2 =
+          resolvedCol2 ?? extractBareColumnName(input.column2, tableCheck.table);
+        await validateNumericColumn(adapter, input.table, bareCol2);
 
         const table = formatStatTable(input.table, tableCheck);
         const col1 = quoteSingleIdentifier(
@@ -350,7 +360,7 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
         const roundedCorrelation =
           correlation === null || Number.isNaN(correlation)
             ? null
-            : Math.round(correlation * 10000) / 10000;
+            : Math.round(correlation * 10000) / 10000 + 0;
 
         let strength: string | undefined;
         let direction: string | undefined;

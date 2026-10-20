@@ -4704,9 +4704,36 @@ function normalizeParams(
       "q" in v ||
       "quantiles" in v;
     const isCondArg = (v: unknown): boolean =>
-      (isRecord(v) && !hasPctOptionKey(v)) ||
-      isWhereCondArray(v) ||
+          (isRecord(v) && !hasPctOptionKey(v)) || isWhereCondArray(v) ||
       isWhereString(v);
+
+    if (
+      args.length >= 4 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string" &&
+      !isNumericPct(args[2]) &&
+      !isWhereString(args[2])
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      if (
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase())
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
 
     if (
       args.length >= 4 &&
@@ -4803,6 +4830,43 @@ function normalizeParams(
       }
       return false;
     };
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string"
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const isTupleAt2 =
+        (Array.isArray(args[2]) &&
+          args[2].length === 2 &&
+          typeof args[2][0] === "string" &&
+          typeof args[2][1] === "string") ||
+        isTwoColString(args[2]);
+      const isTwoColsAt2And3 =
+        args.length >= 4 &&
+        typeof args[2] === "string" &&
+        !isWhereString(args[2]) &&
+        typeof args[3] === "string" &&
+        !isWhereString(args[3]);
+      if (
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        (isTupleAt2 || isTwoColsAt2And3)
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
     if (
       args.length >= 2 &&
       ((Array.isArray(args[1]) &&
@@ -11526,6 +11590,12 @@ function normalizeParams(
                               "quantiles",
                             ]
                           : []),
+                        ...(result["column"] === undefined
+                          ? ["column", "columnName", "col", "field", "valueColumn"]
+                          : []),
+                        "schema",
+                        "database",
+                        "db",
                       ])
                     : methodName === "statsCorrelation" ||
                       scopedKey === "stats.statsCorrelation" ||
@@ -11555,9 +11625,17 @@ function normalizeParams(
                               "yColumn",
                               "x",
                               "y",
+                              "field1",
+                              "field2",
+                              "xColumnName",
+                              "yColumnName",
                               "columns",
+                              "cols",
                             ]
                           : []),
+                        "schema",
+                        "database",
+                        "db",
                       ])
                     : methodName === "statsTopN" ||
                       scopedKey === "stats.statsTopN" ||
@@ -11747,9 +11825,15 @@ function normalizeParams(
                               "col2",
                               "columnName1",
                               "columnName2",
+                              "field1",
+                              "field2",
                               "columns",
+                              "cols",
                             ]
                           : []),
+                        "schema",
+                        "database",
+                        "db",
                       ])
                     : methodName === "windowRank" ||
                       scopedKey === "stats.windowRank" ||
