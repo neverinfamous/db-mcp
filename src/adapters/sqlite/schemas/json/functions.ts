@@ -2,6 +2,7 @@ import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { isRecord } from "../../../../utils/type-guards.js";
+import { splitTopLevelCommaPaths } from "./core.js";
 export const JsonExtractOutputSchema = z
   .object({
     success: z.boolean(),
@@ -119,11 +120,11 @@ const coercePathsArray = (val: unknown): unknown => {
       }
     }
     if (
-      !trimmed.includes('"') &&
-      !trimmed.includes("'") &&
+      trimmed.length > 0 &&
+      trimmed.startsWith("$") &&
       trimmed.includes(",")
     ) {
-      const parts = trimmed.split(",").map((p) => p.trim());
+      const parts = splitTopLevelCommaPaths(trimmed);
       if (parts.length > 1 && parts.every((p) => p.startsWith("$"))) {
         return parts;
       }

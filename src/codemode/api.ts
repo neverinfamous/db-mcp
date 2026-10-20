@@ -7165,25 +7165,41 @@ function normalizeParams(
       "newValue",
       "data",
     ]);
+    let candidateSetsArg: unknown = args[2];
+    if (typeof candidateSetsArg === "string") {
+      const trimmedCandidate = candidateSetsArg.trim();
+      if (
+        (trimmedCandidate.startsWith("[") && trimmedCandidate.endsWith("]")) ||
+        (trimmedCandidate.startsWith("{") && trimmedCandidate.endsWith("}"))
+      ) {
+        try {
+          candidateSetsArg = JSON.parse(trimmedCandidate);
+        } catch {
+          // Leave as raw string
+        }
+      }
+    }
     const isSetsArg =
       isSetMethod &&
-      ((Array.isArray(args[2]) &&
-        args[2].length > 0 &&
-        args[2].every(
+      ((Array.isArray(candidateSetsArg) &&
+        candidateSetsArg.length > 0 &&
+        candidateSetsArg.every(
           (item) =>
             isRecord(item) &&
             (typeof item["path"] === "string" ||
               typeof item["jsonPath"] === "string"),
         )) ||
-        (isRecord(args[2]) &&
-          (((typeof args[2]["path"] === "string" ||
-            typeof args[2]["jsonPath"] === "string") &&
-            ("value" in args[2] ||
-              "newValue" in args[2] ||
-              "data" in args[2]) &&
-            Object.keys(args[2]).every((k) => allowedSingleSetKeys.has(k))) ||
-            (Object.keys(args[2]).length > 0 &&
-              Object.keys(args[2]).every((k) => k.startsWith("$"))))));
+        (isRecord(candidateSetsArg) &&
+          (((typeof candidateSetsArg["path"] === "string" ||
+            typeof candidateSetsArg["jsonPath"] === "string") &&
+            ("value" in candidateSetsArg ||
+              "newValue" in candidateSetsArg ||
+              "data" in candidateSetsArg) &&
+            Object.keys(candidateSetsArg).every((k) =>
+              allowedSingleSetKeys.has(k),
+            )) ||
+            (Object.keys(candidateSetsArg).length > 0 &&
+              Object.keys(candidateSetsArg).every((k) => k.startsWith("$"))))));
     const dynamicMapping: string[] = isSetsArg
       ? ["table", "column", "sets"]
       : ["table", "column", "path", "value"];

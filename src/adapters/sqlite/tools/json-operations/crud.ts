@@ -6,6 +6,7 @@ import {
   JsonExtractSchema,
   JsonSetSchema,
   JsonRemoveSchema,
+  splitTopLevelCommaPaths,
 } from "../../schemas/json.js";
 /**
  * JSON CRUD Tools
@@ -45,6 +46,7 @@ import {
 import { serializeJson } from "../json-helpers/helpers.js";
 import { resolveAliases } from "../../types.js";
 import {
+  preprocessTableParams,
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
@@ -420,22 +422,35 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input;
       try {
-        let aliasedParams = resolveConditionsPolymorphism(
-          resolveAliases(params, {
-            tableName: "table",
-            name: "table",
-            columnName: "column",
-            col: "column",
-            jsonPath: "path",
-            newValue: "value",
-            data: "value",
-            updates: "sets",
-            entries: "sets",
-            condition: "conditions",
-            filter: "conditions",
-            where: "whereClause",
-            version: "expectedVersion",
-          }),
+        let aliasedParams = unwrapSingleStringFields(
+          preprocessTableParams(
+            resolveConditionsPolymorphism(
+              resolveAliases(params, {
+                tableName: "table",
+                name: "table",
+                tbl: "table",
+                columnName: "column",
+                col: "column",
+                field: "column",
+                jsonColumn: "column",
+                dataColumn: "column",
+                jsonPath: "path",
+                targetPath: "path",
+                objectPath: "path",
+                arrayPath: "path",
+                newValue: "value",
+                data: "value",
+                set: "sets",
+                updates: "sets",
+                entries: "sets",
+                condition: "conditions",
+                filter: "conditions",
+                where: "whereClause",
+                version: "expectedVersion",
+              }),
+            ),
+          ),
+          ["table", "column"],
         );
         if (isRecord(aliasedParams) && Array.isArray(aliasedParams["path"])) {
           const pathArr = aliasedParams["path"];
@@ -472,7 +487,33 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
           };
           delete rest["path"];
           aliasedParams = rest;
+        } else if (
+          isRecord(aliasedParams) &&
+          typeof aliasedParams["path"] === "string" &&
+          aliasedParams["sets"] === undefined &&
+          aliasedParams["value"] === undefined
+        ) {
+          const trimmedPath = aliasedParams["path"].trim();
+          if (
+            (trimmedPath.startsWith("[") && trimmedPath.endsWith("]")) ||
+            (trimmedPath.startsWith("{") && trimmedPath.endsWith("}"))
+          ) {
+            try {
+              const parsed: unknown = JSON.parse(trimmedPath);
+              if (Array.isArray(parsed) || isRecord(parsed)) {
+                const rest: Record<string, unknown> = {
+                  ...aliasedParams,
+                  sets: parsed,
+                };
+                delete rest["path"];
+                aliasedParams = rest;
+              }
+            } catch {
+              // Fall through to Zod validation
+            }
+          }
         }
+        aliasedParams = unwrapSinglePathParam(aliasedParams);
         input = JsonSetSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -679,20 +720,32 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input;
       try {
-        let aliasedParams = resolveConditionsPolymorphism(
-          resolveAliases(params, {
-            tableName: "table",
-            name: "table",
-            columnName: "column",
-            col: "column",
-            jsonPath: "path",
-            jsonPaths: "paths",
-            keys: "paths",
-            condition: "conditions",
-            filter: "conditions",
-            where: "whereClause",
-            version: "expectedVersion",
-          }),
+        let aliasedParams = unwrapSingleStringFields(
+          preprocessTableParams(
+            resolveConditionsPolymorphism(
+              resolveAliases(params, {
+                tableName: "table",
+                name: "table",
+                tbl: "table",
+                columnName: "column",
+                col: "column",
+                field: "column",
+                jsonColumn: "column",
+                dataColumn: "column",
+                jsonPath: "path",
+                targetPath: "path",
+                objectPath: "path",
+                arrayPath: "path",
+                jsonPaths: "paths",
+                keys: "paths",
+                condition: "conditions",
+                filter: "conditions",
+                where: "whereClause",
+                version: "expectedVersion",
+              }),
+            ),
+          ),
+          ["table", "column"],
         );
         if (isRecord(aliasedParams) && Array.isArray(aliasedParams["path"])) {
           const pathArr = aliasedParams["path"];
@@ -728,25 +781,25 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
                 parsed.length > 0 &&
                 parsed.every((p) => typeof p === "string")
               ) {
-                paths.push(...parsed);
+                paths.push(
+                  ...parsed.map((p: string) =>
+                    p.trim().startsWith("$") ? p.trim() : p,
+                  ),
+                );
                 expanded = true;
               }
             } catch {
               // Fall through to single path string
             }
-          } else if (
-            !trimmedPath.includes('"') &&
-            !trimmedPath.includes("'") &&
-            trimmedPath.includes(",")
-          ) {
-            const parts = trimmedPath.split(",").map((p) => p.trim());
+          } else if (trimmedPath.includes(",")) {
+            const parts = splitTopLevelCommaPaths(trimmedPath);
             if (parts.length > 1 && parts.every((p) => p.startsWith("$"))) {
               paths.push(...parts);
               expanded = true;
             }
           }
           if (!expanded) {
-            paths.push(input.path);
+            paths.push(trimmedPath.startsWith("$") ? trimmedPath : input.path);
           }
         }
         if (input.paths && input.paths.length > 0) {
