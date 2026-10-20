@@ -183,12 +183,12 @@ async function analyzeColumns(
   const validExpr = (qc: string): string =>
     `${qc} IS NOT NULL AND typeof(${qc}) IN ('integer', 'real') AND ${qc} > -1e999 AND ${qc} < 1e999`;
 
-  // 1. Batch Compute Mean, Count, and Max Absolute Value
+  // 1. Batch Compute Mean, Count, Bounds, and 64-bit Integer Bounds
   const countSelects = columns
     .map((col, i) => {
       const qc = quoteSingleIdentifier(col);
       const valid = validExpr(qc);
-      return `SUM(CASE WHEN ${valid} THEN 1 ELSE 0 END) as cnt_${i}, AVG(CASE WHEN ${valid} THEN CAST(${qc} AS REAL) ELSE NULL END) as mean_${i}, MAX(CASE WHEN ${valid} THEN ABS(CAST(${qc} AS REAL)) ELSE NULL END) as maxabs_${i}`;
+      return `SUM(CASE WHEN ${valid} THEN 1 ELSE 0 END) as cnt_${i}, AVG(CASE WHEN ${valid} THEN CAST(${qc} AS REAL) ELSE NULL END) as mean_${i}, MIN(CASE WHEN ${valid} THEN CAST(${qc} AS REAL) ELSE NULL END) as min_${i}, MAX(CASE WHEN ${valid} THEN CAST(${qc} AS REAL) ELSE NULL END) as max_${i}, MAX(CASE WHEN ${valid} THEN ABS(CAST(${qc} AS REAL)) ELSE NULL END) as maxabs_${i}, CAST(MIN(CASE WHEN ${valid} AND typeof(${qc}) = 'integer' THEN ${qc} END) AS TEXT) as intmin_${i}, CAST(MAX(CASE WHEN ${valid} AND typeof(${qc}) = 'integer' THEN ${qc} END) AS TEXT) as intmax_${i}`;
     })
     .join(", ");
 
@@ -198,22 +198,49 @@ async function analyzeColumns(
   );
   const statsRow = statsResult.rows?.[0] ?? {};
 
-  // Compute per-column scale factor (prevents SQLite sum/variance overflow near ±1e308 or underflow near ±1e-200)
+  // Compute per-column scale factor and 64-bit integer baseline shift
   const colScales: number[] = [];
   const colScaledMeans: number[] = [];
   const colMeans: number[] = [];
+  const colBaseExprs: string[] = [];
+  const colIntBases: number[] = [];
+  const colConstant: boolean[] = [];
   const overflowMeanSelects: string[] = [];
 
   for (const [i, col] of columns.entries()) {
+    const qc = quoteSingleIdentifier(col);
+    const minVal = toNum(statsRow[`min_${i}`]);
+    const maxVal = toNum(statsRow[`max_${i}`]);
     const maxabs = toNum(statsRow[`maxabs_${i}`]);
-    const scale = computePowerOf2Scale(maxabs);
+    const rawIntMin = statsRow[`intmin_${i}`];
+    const rawIntMax = statsRow[`intmax_${i}`];
+    const intMin =
+      typeof rawIntMin === "string" && /^-?\d+$/.test(rawIntMin) ? rawIntMin : null;
+    const intMax =
+      typeof rawIntMax === "string" && /^-?\d+$/.test(rawIntMax) ? rawIntMax : null;
+    const isConst = minVal === maxVal && (intMin === null || intMin === intMax);
+    colConstant[i] = isConst;
+    const useIntShift =
+      !isConst &&
+      intMin !== null &&
+      maxabs >= 4503599627370496 &&
+      maxabs <= 9223372036854775808 &&
+      (minVal >= 0 || maxVal < 0);
+    const baseExpr = useIntShift
+      ? `(CASE WHEN typeof(${qc}) = 'integer' THEN CAST(${qc} - CAST('${intMin}' AS INTEGER) AS REAL) ELSE CAST(${qc} AS REAL) - CAST(CAST('${intMin}' AS INTEGER) AS REAL) END)`
+      : `CAST(${qc} AS REAL)`;
+    colBaseExprs[i] = baseExpr;
+    colIntBases[i] = useIntShift ? Number(intMin) : 0;
+
+    const scale = useIntShift ? 1 : computePowerOf2Scale(maxabs);
     colScales[i] = scale;
     const rawMean = toNum(statsRow[`mean_${i}`]);
-    if (scale !== 1 && (!Number.isFinite(rawMean) || scale < 1)) {
-      const qc = quoteSingleIdentifier(col);
+    if (useIntShift || (scale !== 1 && (!Number.isFinite(rawMean) || scale < 1))) {
       const valid = validExpr(qc);
+      const expr =
+        scale !== 1 ? `(${baseExpr} / ${String(scale)})` : baseExpr;
       overflowMeanSelects.push(
-        `AVG(CASE WHEN ${valid} THEN (CAST(${qc} AS REAL) / ${String(scale)}) ELSE NULL END) as smean_${i}`,
+        `AVG(CASE WHEN ${valid} THEN ${expr} ELSE NULL END) as smean_${i}`,
       );
       colScaledMeans[i] = NaN;
       colMeans[i] = NaN;
@@ -234,23 +261,26 @@ async function analyzeColumns(
         const sm = toNum(smeanRow[`smean_${i}`]);
         const scale = colScales[i] ?? 1;
         colScaledMeans[i] = sm;
-        colMeans[i] = sm * scale;
+        colMeans[i] = (colIntBases[i] ?? 0) + sm * scale;
       }
     }
   }
 
+  const getColValExpr = (i: number, qc: string): string => {
+    const base = colBaseExprs[i] ?? `CAST(${qc} AS REAL)`;
+    const scale = colScales[i] ?? 1;
+    return scale !== 1 ? `(${base} / ${String(scale)})` : base;
+  };
+
   // 2. Batch Compute Variance
   const varSelects = columns
     .map((col, i) => {
+      if (colConstant[i]) return `0 as var_${i}`;
       const qc = quoteSingleIdentifier(col);
       const valid = validExpr(qc);
-      const scale = colScales[i] ?? 1;
       const smean = colScaledMeans[i] ?? 0;
       if (!Number.isFinite(smean)) return `0 as var_${i}`;
-      const valExpr =
-        scale !== 1
-          ? `(CAST(${qc} AS REAL) / ${String(scale)})`
-          : `CAST(${qc} AS REAL)`;
+      const valExpr = getColValExpr(i, qc);
       return `AVG(CASE WHEN ${valid} THEN (${valExpr} - ${String(smean)}) * (${valExpr} - ${String(smean)}) ELSE NULL END) as var_${i}`;
     })
     .join(", ");
@@ -265,8 +295,7 @@ async function analyzeColumns(
   const acSelects = columns
     .map((col, i) => {
       const count = toNum(statsRow[`cnt_${i}`]);
-      if (count < 2) return `0 as ac_${i}`;
-      const scale = colScales[i] ?? 1;
+      if (count < 2 || colConstant[i]) return `0 as ac_${i}`;
       const smean = colScaledMeans[i] ?? 0;
       const svariance = toNum(varRow[`var_${i}`]);
       if (!Number.isFinite(smean) || !Number.isFinite(svariance) || svariance < 0) return `0 as ac_${i}`;
@@ -278,10 +307,7 @@ async function analyzeColumns(
       const slo = smean - threshold * sstddev;
       const shi = smean + threshold * sstddev;
       if (!Number.isFinite(slo) || !Number.isFinite(shi)) return `0 as ac_${i}`;
-      const valExpr =
-        scale !== 1
-          ? `(CAST(${qc} AS REAL) / ${String(scale)})`
-          : `CAST(${qc} AS REAL)`;
+      const valExpr = getColValExpr(i, qc);
       const boundFilter = `(${valExpr} < ${String(slo)} OR ${valExpr} > ${String(shi)})`;
       return `SUM(CASE WHEN ${valid} AND ${boundFilter} THEN 1 ELSE 0 END) as ac_${i}`;
     })
@@ -309,7 +335,7 @@ async function analyzeColumns(
 
   for (const [i, col] of columns.entries()) {
     const count = toNum(statsRow[`cnt_${i}`]);
-    if (count < 2) continue;
+    if (count < 2 || colConstant[i]) continue;
 
     const scale = colScales[i] ?? 1;
     const smean = colScaledMeans[i] ?? 0;
@@ -329,10 +355,7 @@ async function analyzeColumns(
     const shi = smean + threshold * sstddev;
     if (!Number.isFinite(slo) || !Number.isFinite(shi)) continue;
 
-    const valExpr =
-      scale !== 1
-        ? `(CAST(${qc} AS REAL) / ${String(scale)})`
-        : `CAST(${qc} AS REAL)`;
+    const valExpr = getColValExpr(i, qc);
     const boundFilter = `(${valExpr} < ${String(slo)} OR ${valExpr} > ${String(shi)})`;
     const zScoreExpr = `ABS((${valExpr} - ${String(smean)}) / ${String(sstddev)})`;
 
@@ -350,7 +373,11 @@ async function analyzeColumns(
   }
   
   if (colsToFetch.length > 0) {
-    const rowidExpr = await resolveRowidExpr(adapter, qt, tableInfo);
+    const rawRowidExpr = await resolveRowidExpr(adapter, qt, tableInfo);
+    const rowidExpr =
+      rawRowidExpr === "NULL"
+        ? "NULL"
+        : `CASE WHEN typeof(${rawRowidExpr}) = 'integer' AND (${rawRowidExpr} > 9007199254740991 OR ${rawRowidExpr} < -9007199254740991) THEN CAST(${rawRowidExpr} AS TEXT) ELSE ${rawRowidExpr} END`;
 
     const queryParts = colsToFetch.map((c) => {
       const whereBase = validExpr(c.qc);
@@ -378,17 +405,11 @@ async function analyzeColumns(
       batchedRowsGrouped = new Map();
       for (const r of batchedRows) {
         const colName = rowString(r, "_col_name");
-        if (colName) {
-          let list = batchedRowsGrouped.get(colName);
-          if (!list) {
-            list = [];
-            batchedRowsGrouped.set(colName, list);
-          }
-          list.push(r);
-        }
+        if (!colName) continue;
+        const list = batchedRowsGrouped.get(colName) ?? [];
+        list.push(r);
+        batchedRowsGrouped.set(colName, list);
       }
-      
-      // Sort each list by z_score DESC since UNION ALL loses inner ORDER BY
       for (const list of batchedRowsGrouped.values()) {
         list.sort((a, b) => toNum(b["z_score"]) - toNum(a["z_score"]));
       }
@@ -399,41 +420,34 @@ async function analyzeColumns(
       if (batchedRowsGrouped) {
         deviations = batchedRowsGrouped.get(c.col) ?? [];
       } else {
-        const whereBase = validExpr(c.qc);
         const devResult = await adapter.executeReadQuery(
-          `SELECT ${rowidExpr} as rowid, ${c.qc} as value, ${c.zScoreExpr} as z_score FROM ${qt} WHERE ${whereBase} AND ${c.boundFilter}${extraWhere} ORDER BY z_score DESC LIMIT ${String(limit)}`,
-          whereParams
+          `SELECT ${rowidExpr} as rowid, ${c.qc} as value, ${c.zScoreExpr} as z_score FROM ${qt} WHERE ${validExpr(c.qc)} AND ${c.boundFilter}${extraWhere} ORDER BY z_score DESC LIMIT ${String(limit)}`,
+          whereParams,
         );
         deviations = devResult.rows ?? [];
       }
-      
-      const topDeviations: { rowid: number | string | null; value: number; zScore: number }[] = [];
-      for (const r of deviations.slice(0, limit)) {
+
+      const topDeviations = deviations.slice(0, limit).map((r) => {
         const rawRowid = r["rowid"];
-        let rowid: number | string | null = null;
-        if (typeof rawRowid === "number" || typeof rawRowid === "string") {
-          rowid = rawRowid;
-        } else if (typeof rawRowid === "bigint") {
-          rowid = rawRowid.toString();
-        } else if (rawRowid !== null && rawRowid !== undefined) {
-          if (rawRowid instanceof Uint8Array || (typeof Buffer !== "undefined" && Buffer.isBuffer(rawRowid))) {
-            rowid = Buffer.from(rawRowid).toString("hex");
-          } else if (typeof rawRowid === "object") {
-            rowid = JSON.stringify(rawRowid);
-          } else {
-            rowid = null; // Unreachable for valid SQLite returns
-          }
-        }
-        
-        topDeviations.push({
+        const rowid: number | string | null =
+          typeof rawRowid === "number" || typeof rawRowid === "string"
+            ? rawRowid
+            : typeof rawRowid === "bigint"
+              ? rawRowid.toString()
+              : rawRowid instanceof Uint8Array ||
+                  (typeof Buffer !== "undefined" && Buffer.isBuffer(rawRowid))
+                ? Buffer.from(rawRowid).toString("hex")
+                : rawRowid !== null &&
+                    rawRowid !== undefined &&
+                    typeof rawRowid === "object"
+                  ? JSON.stringify(rawRowid)
+                  : null;
+        return {
           rowid,
           value: toNum(r["value"]),
           zScore: Math.round(toNum(r["z_score"]) * 100) / 100,
-        });
-      }
-      
-      const cMean = round4(c.mean);
-      const cStddev = round4(c.stddev);
+        };
+      });
 
       totalAnomalies += c.anomalyCount;
       const pct = (c.anomalyCount / c.count) * 100;
@@ -441,8 +455,8 @@ async function analyzeColumns(
 
       anomalies.push({
         column: c.col,
-        mean: cMean,
-        stddev: cStddev,
+        mean: round4(c.mean),
+        stddev: round4(c.stddev),
         anomalyCount: c.anomalyCount,
         totalRows: c.count,
         topDeviations,

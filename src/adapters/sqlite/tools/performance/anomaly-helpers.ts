@@ -101,6 +101,21 @@ export async function resolveAnomalyTargetInput(
       }
     }
   }
+  if (
+    tableValidationErr !== null &&
+    rawTableUnquoted !== effectiveTable.trim() &&
+    rawTableUnquoted.includes(".") &&
+    !rawTableUnquoted.startsWith(".")
+  ) {
+    const unquotedErr = await validateConvenienceTableExists(
+      adapter,
+      rawTableUnquoted,
+    );
+    if (unquotedErr === null) {
+      effectiveTable = rawTableUnquoted;
+      tableValidationErr = null;
+    }
+  }
   if (tableValidationErr !== null) {
     return {
       error: tableValidationErr,
@@ -165,20 +180,46 @@ export async function resolveAnomalyTableInfo(
   return adapter.describeTable(rawTableInput);
 }
 
+function splitTopLevelCsv(input: string): string[] {
+  const parts: string[] = [];
+  let cur = "";
+  let quote: string | null = null;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i] ?? "";
+    if (quote !== null) {
+      cur += ch;
+      if (ch === quote) {
+        if (quote !== "]" && input[i + 1] === quote) cur += input[++i] ?? "";
+        else quote = null;
+      }
+    } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+      quote = ch === "[" ? "]" : ch;
+      cur += ch;
+    } else if (ch === ",") {
+      if (cur.trim() !== "") parts.push(cur.trim());
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur.trim() !== "") parts.push(cur.trim());
+  return parts;
+}
+
 /**
  * Normalize parameter aliases and polymorphism for detectQueryAnomalies before Zod parsing.
  */
 export function preprocessDetectAnomaliesInput(params: unknown): unknown {
   if (!isRecord(params)) return params;
-  const normalized: Record<string, unknown> = { ...params };
-  if (normalized["table"] === undefined) {
-    if (normalized["tableName"] !== undefined) {
-      normalized["table"] = normalized["tableName"];
-    } else if (normalized["tbl"] !== undefined) {
-      normalized["table"] = normalized["tbl"];
-    } else if (normalized["name"] !== undefined) {
-      normalized["table"] = normalized["name"];
-    }
+  const normalized: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(params)) {
+    if (val === null && key !== "table") continue;
+    normalized[key] = val;
+  }
+  if (normalized["table"] === undefined || normalized["table"] === null) {
+    const tblAlias =
+      normalized["tableName"] ?? normalized["tbl"] ?? normalized["name"];
+    if (tblAlias !== undefined) normalized["table"] = tblAlias;
   }
   const rawSchemaAlias =
     normalized["schema"] ??
@@ -201,45 +242,23 @@ export function preprocessDetectAnomaliesInput(params: unknown): unknown {
       normalized["table"] = `${quoteSingleIdentifier(cleanSchema)}.${quoteSingleIdentifier(unquoteIdentifier(normalized["table"]))}`;
     }
   }
-  if (normalized["column"] === undefined) {
-    if (normalized["columnName"] !== undefined) {
-      normalized["column"] = normalized["columnName"];
-    } else if (normalized["col"] !== undefined) {
-      normalized["column"] = normalized["col"];
-    } else if (normalized["field"] !== undefined) {
-      normalized["column"] = normalized["field"];
-    }
-  }
-  if (normalized["columns"] === undefined) {
-    const colsAlias =
-      normalized["cols"] ??
-      normalized["columnNames"] ??
-      normalized["fields"] ??
-      normalized["selectColumns"];
-    if (colsAlias !== undefined) {
-      normalized["columns"] = colsAlias;
-    }
-  }
-  if (normalized["threshold"] === undefined) {
-    const threshAlias =
-      normalized["zScore"] ??
-      normalized["zscore"] ??
-      normalized["z_score"] ??
-      normalized["minZScore"];
-    if (threshAlias !== undefined) {
-      normalized["threshold"] = threshAlias;
-    }
-  }
-  if (normalized["limit"] === undefined) {
-    const limitAlias =
-      normalized["maxResults"] ??
-      normalized["max"] ??
-      normalized["topK"] ??
-      normalized["maxAnomalies"];
-    if (limitAlias !== undefined) {
-      normalized["limit"] = limitAlias;
-    }
-  }
+  normalized["column"] ??=
+    normalized["columnName"] ?? normalized["col"] ?? normalized["field"];
+  normalized["columns"] ??=
+    normalized["cols"] ??
+    normalized["columnNames"] ??
+    normalized["fields"] ??
+    normalized["selectColumns"];
+  normalized["threshold"] ??=
+    normalized["zScore"] ??
+    normalized["zscore"] ??
+    normalized["z_score"] ??
+    normalized["minZScore"];
+  normalized["limit"] ??=
+    normalized["maxResults"] ??
+    normalized["max"] ??
+    normalized["topK"] ??
+    normalized["maxAnomalies"];
   if (
     Array.isArray(normalized["column"]) &&
     normalized["columns"] === undefined
@@ -251,17 +270,13 @@ export function preprocessDetectAnomaliesInput(params: unknown): unknown {
     if (trimmedCols.startsWith("[") && trimmedCols.endsWith("]")) {
       try {
         const parsedCols = JSON.parse(trimmedCols) as unknown;
-        if (Array.isArray(parsedCols)) {
-          normalized["columns"] = parsedCols;
-        }
+        if (Array.isArray(parsedCols)) normalized["columns"] = parsedCols;
       } catch {
         // Leave as string to fall through below
       }
     }
     if (typeof normalized["columns"] === "string") {
-      if (normalized["column"] === undefined) {
-        normalized["column"] = normalized["columns"];
-      }
+      normalized["column"] ??= normalized["columns"];
       delete normalized["columns"];
     }
   }
@@ -282,16 +297,8 @@ export function preprocessDetectAnomaliesInput(params: unknown): unknown {
       }
     }
   }
-  if (normalized["conditions"] === undefined) {
-    if (normalized["condition"] !== undefined) {
-      normalized["conditions"] = normalized["condition"];
-    } else if (normalized["filter"] !== undefined) {
-      normalized["conditions"] = normalized["filter"];
-    }
-  }
-  if (normalized["whereClause"] === undefined && normalized["where"] !== undefined) {
-    normalized["whereClause"] = normalized["where"];
-  }
+  normalized["conditions"] ??= normalized["condition"] ?? normalized["filter"];
+  normalized["whereClause"] ??= normalized["where"];
   if (typeof normalized["conditions"] === "string") {
     try {
       const parsed = JSON.parse(normalized["conditions"]) as unknown;
@@ -303,12 +310,33 @@ export function preprocessDetectAnomaliesInput(params: unknown): unknown {
       normalized["whereClause"] ??= normalized["conditions"];
       delete normalized["conditions"];
     }
-  } else if (
-    normalized["whereClause"] !== undefined &&
-    (Array.isArray(normalized["whereClause"]) || isRecord(normalized["whereClause"]))
-  ) {
-    normalized["conditions"] ??= normalized["whereClause"];
-    delete normalized["whereClause"];
+  } else if (normalized["whereClause"] !== undefined) {
+    if (
+      Array.isArray(normalized["whereClause"]) ||
+      isRecord(normalized["whereClause"])
+    ) {
+      normalized["conditions"] ??= normalized["whereClause"];
+      delete normalized["whereClause"];
+    } else if (
+      typeof normalized["whereClause"] === "string" &&
+      normalized["conditions"] === undefined
+    ) {
+      const trimmedWhere = normalized["whereClause"].trim();
+      if (
+        (trimmedWhere.startsWith("{") && trimmedWhere.endsWith("}")) ||
+        (trimmedWhere.startsWith("[") && trimmedWhere.endsWith("]"))
+      ) {
+        try {
+          const parsed = JSON.parse(trimmedWhere) as unknown;
+          if (Array.isArray(parsed) || isRecord(parsed)) {
+            normalized["conditions"] = parsed;
+            delete normalized["whereClause"];
+          }
+        } catch {
+          // Leave as SQL whereClause
+        }
+      }
+    }
   }
   return normalized;
 }
@@ -352,10 +380,7 @@ export async function resolveAnomalyTargets(
         c.name.toLowerCase() === columnInput.trim().toLowerCase(),
     );
     if (!exactMatch && columnInput.includes(",")) {
-      const parts = columnInput
-        .split(",")
-        .map((p) => p.trim())
-        .filter((p) => p.length > 0);
+      const parts = splitTopLevelCsv(columnInput);
       if (parts.length > 1) {
         const seenLower = new Set<string>();
         columnsToAnalyze = [];

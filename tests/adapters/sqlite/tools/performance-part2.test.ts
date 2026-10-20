@@ -198,6 +198,13 @@ describe("Performance Part 2 Tools", () => {
       };
       expect(cmAuxSwapped.success).toBe(true);
       expect(cmAuxSwapped.hitRates[0]?.index).toBe("idx_aux_price");
+
+      const outerQuoted = (await tools.get("sqlite_index_hit_rate")?.({
+        table: '"main.sales"',
+        schema: null,
+      })) as { success: boolean; hitRates: { table: string }[] };
+      expect(outerQuoted.success).toBe(true);
+      expect(outerQuoted.hitRates[0]?.table).toBe("sales");
     });
   });
 
@@ -356,20 +363,20 @@ describe("Performance Part 2 Tools", () => {
       expect(worRes.anomalies[0]?.topDeviations[0]?.rowid).toBe(11);
     });
 
-    it("should handle extreme IEEE-754 floats (±1.5e308, ±1e-200) and ignore ±Infinity (1e999)", async () => {
+    it("should handle extreme IEEE-754 floats (±1.5e308, ±1e-200), 64-bit integers, and ignore ±Infinity (1e999)", async () => {
       await adapter.executeWriteQuery(
-        "CREATE TABLE extreme_flt (id INTEGER PRIMARY KEY, v_big REAL, v_tiny REAL, v_inf REAL)",
+        "CREATE TABLE extreme_flt (id INTEGER PRIMARY KEY, v_big REAL, v_tiny REAL, v_inf REAL, v_i64 INTEGER)",
       );
       for (let i = 1; i <= 10; i++) {
         await adapter.executeWriteQuery(
-          `INSERT INTO extreme_flt VALUES (${String(i)}, 1.5e308, 1e-200, 10.0)`,
+          `INSERT INTO extreme_flt VALUES (${String(i)}, 1.5e308, 1e-200, 10.0, 1000000000000000001)`,
         );
       }
       await adapter.executeWriteQuery(
-        "INSERT INTO extreme_flt VALUES (11, -1.5e308, 5e-199, 500.0)",
+        "INSERT INTO extreme_flt VALUES (9007199254740993, -1.5e308, 5e-199, 500.0, 1000000000000000050)",
       );
       await adapter.executeWriteQuery(
-        "INSERT INTO extreme_flt VALUES (12, NULL, NULL, 1e999)",
+        "INSERT INTO extreme_flt VALUES (12, NULL, NULL, 1e999, NULL)",
       );
 
       const res = (await tools.get("sqlite_detect_query_anomalies")?.({
@@ -383,54 +390,54 @@ describe("Performance Part 2 Tools", () => {
           mean: number;
           stddev: number;
           anomalyCount: number;
-          topDeviations: { rowid: number; value: number; zScore: number }[];
+          topDeviations: { rowid: number | string; value: number; zScore: number }[];
         }[];
       };
       expect(res.success).toBe(true);
-      expect(res.totalAnomalies).toBe(3);
+      expect(res.totalAnomalies).toBe(5);
       const bigAnom = res.anomalies.find((a) => a.column === "v_big");
       const tinyAnom = res.anomalies.find((a) => a.column === "v_tiny");
       const infAnom = res.anomalies.find((a) => a.column === "v_inf");
-      expect(bigAnom).toBeDefined();
+      const i64Anom = res.anomalies.find((a) => a.column === "v_i64");
       expect(Number.isFinite(bigAnom?.mean)).toBe(true);
       expect(Number.isFinite(bigAnom?.stddev)).toBe(true);
-      expect(bigAnom?.topDeviations[0]?.rowid).toBe(11);
-      expect(tinyAnom).toBeDefined();
-      expect((tinyAnom?.mean ?? 0) > 0).toBe(true);
-      expect((tinyAnom?.stddev ?? 0) > 0).toBe(true);
-      expect(tinyAnom?.topDeviations[0]?.rowid).toBe(11);
-      expect(infAnom).toBeDefined();
-      expect(infAnom?.topDeviations[0]?.rowid).toBe(11);
+      expect(bigAnom?.topDeviations[0]?.rowid).toBe("9007199254740993");
+      expect((tinyAnom?.mean ?? 0) > 0 && (tinyAnom?.stddev ?? 0) > 0).toBe(true);
+      expect(tinyAnom?.topDeviations[0]?.rowid).toBe("9007199254740993");
+      expect(infAnom?.topDeviations[0]?.rowid).toBe("9007199254740993");
+      expect(i64Anom?.topDeviations[0]?.rowid).toBe("9007199254740993");
     });
 
     it("should handle temp tables shadowing main tables, generated columns, and JSON/CSV column aliases", async () => {
       await adapter.executeWriteQuery(
-        "CREATE TEMP TABLE sales (id INTEGER PRIMARY KEY, temp_metric REAL, gen_metric REAL GENERATED ALWAYS AS (temp_metric * 2) VIRTUAL)",
+        'CREATE TEMP TABLE sales (id INTEGER PRIMARY KEY, "col,1" REAL, gen_metric REAL GENERATED ALWAYS AS ("col,1" * 2) VIRTUAL)',
       );
       for (let i = 1; i <= 10; i++) {
         await adapter.executeWriteQuery(
-          `INSERT INTO temp.sales (id, temp_metric) VALUES (${String(i)}, 10.0)`,
+          `INSERT INTO temp.sales (id, "col,1") VALUES (${String(i)}, 10.0)`,
         );
       }
       await adapter.executeWriteQuery(
-        "INSERT INTO temp.sales (id, temp_metric) VALUES (11, 500.0)",
+        'INSERT INTO temp.sales (id, "col,1") VALUES (11, 500.0)',
       );
       await adapter.listTables();
 
       const shadowRes = (await tools.get("sqlite_detect_query_anomalies")?.({
         tbl: "sales",
-        cols: '["temp_metric", "gen_metric"]',
+        cols: '"col,1", "gen_metric"',
         zScore: 2.0,
         maxResults: 5,
+        whereClause: null,
       })) as { success: boolean; totalColumnsAnalyzed: number; totalAnomalies: number };
       expect(shadowRes.success).toBe(true);
       expect(shadowRes.totalColumnsAnalyzed).toBe(2);
       expect(shadowRes.totalAnomalies).toBe(2);
 
       const csvRes = (await tools.get("sqlite_detect_query_anomalies")?.({
-        table: "sales",
-        schema: "main",
+        table: '"main.sales"',
         column: "price, quantity",
+        threshold: null,
+        limit: null,
       })) as { success: boolean; totalColumnsAnalyzed: number };
       expect(csvRes.success).toBe(true);
       expect(csvRes.totalColumnsAnalyzed).toBe(2);

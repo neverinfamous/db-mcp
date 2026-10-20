@@ -166,6 +166,26 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
                 validatedSchema,
                 rawUnquoted,
               );
+              if (
+                matchedTable === undefined &&
+                rawUnquoted !== targetTable.trim() &&
+                rawUnquoted.includes(".") &&
+                !rawUnquoted.startsWith(".")
+              ) {
+                const innerParsed = parseTableReference(rawUnquoted);
+                if (
+                  innerParsed.schema !== undefined &&
+                  innerParsed.schema !== "" &&
+                  innerParsed.schema.toLowerCase() ===
+                    validatedSchema.toLowerCase()
+                ) {
+                  matchedTable = await checkTableExistsInSchema(
+                    adapter,
+                    validatedSchema,
+                    innerParsed.table,
+                  );
+                }
+              }
             }
             if (matchedTable === undefined) {
               throw new ResourceNotFoundError(
@@ -203,6 +223,17 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
                 validatedSchema = matchedDb;
                 statTable = `${quoteSingleIdentifier(matchedDb)}.sqlite_stat1`;
                 targetTable = undefined;
+              } else if (
+                rawCand !== targetTable.trim() &&
+                rawCand.includes(".") &&
+                !rawCand.startsWith(".")
+              ) {
+                const resolved = await validateTableExists(adapter, rawCand);
+                const resolvedSchema =
+                  resolved.schema !== "" ? resolved.schema : "main";
+                statTable = `${quoteSingleIdentifier(resolvedSchema)}.sqlite_stat1`;
+                extraWhere = ` WHERE tbl COLLATE NOCASE = ?`;
+                queryParams.push(resolved.table);
               } else {
                 throw err;
               }

@@ -2,7 +2,11 @@ import { z } from "zod";
 import { ErrorFieldsMixin } from "./error-mixin.js";
 import { WhereConditionSchema, normalizeConditions } from "./where.js";
 
+const nullToUndefined = (val: unknown): unknown =>
+  val === null ? undefined : val;
+
 const coerceNumber = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
@@ -14,6 +18,7 @@ const coerceNumber = (val: unknown): unknown => {
 };
 
 const coerceBoolean = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "string") {
     const lower = val.trim().toLowerCase();
     if (lower === "true" || lower === "1") return true;
@@ -66,14 +71,14 @@ export type QueryCostInput = z.infer<typeof QueryCostSchema>;
 
 export const IndexHitRateSchema = z
   .object({
-    table: z.string().optional().describe("Optional table to filter by"),
-    tableName: z.string().optional().describe("Alias for table"),
-    tbl: z.string().optional().describe("Alias for table"),
-    name: z.string().optional().describe("Alias for table"),
-    schema: z.string().optional().describe("Optional database schema (default: main)"),
-    database: z.string().optional().describe("Alias for schema"),
-    db: z.string().optional().describe("Alias for schema"),
-    alias: z.string().optional().describe("Alias for schema"),
+    table: z.preprocess(nullToUndefined, z.string().optional()).describe("Optional table to filter by"),
+    tableName: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for table"),
+    tbl: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for table"),
+    name: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for table"),
+    schema: z.preprocess(nullToUndefined, z.string().optional()).describe("Optional database schema (default: main)"),
+    database: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
+    db: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
+    alias: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
   })
   .default(() => ({}));
 export type IndexHitRateInput = z.infer<typeof IndexHitRateSchema>;
@@ -136,17 +141,15 @@ export type DetectSchemaRisksInput = z.infer<typeof DetectSchemaRisksSchema>;
 
 export const DetectAnomaliesSchema = z.object({
   table: z.string().describe("Table name to analyze"),
-  tableName: z.string().optional().describe("Alias for table"),
-  name: z.string().optional().describe("Alias for table"),
+  tableName: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for table"),
+  name: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for table"),
   column: z
-    .string()
-    .optional()
+    .preprocess(nullToUndefined, z.string().optional())
     .describe("Single numeric column to analyze (alternative to columns)"),
-  columnName: z.string().optional().describe("Alias for column"),
-  col: z.string().optional().describe("Alias for column"),
+  columnName: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for column"),
+  col: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for column"),
   columns: z
-    .array(z.string())
-    .optional()
+    .preprocess(nullToUndefined, z.array(z.string()).optional())
     .describe("Numeric columns to analyze (default: all numeric columns)"),
   threshold: z.preprocess(
     coerceNumber,
@@ -178,8 +181,7 @@ export const DetectAnomaliesSchema = z.object({
   condition: z.unknown().optional().describe("Alias for conditions"),
   filter: z.unknown().optional().describe("Alias for conditions"),
   whereClause: z
-    .string()
-    .optional()
+    .preprocess(nullToUndefined, z.string().optional())
     .describe("Deprecated: Use conditions instead"),
   where: z.unknown().optional().describe("Alias for whereClause"),
 });
