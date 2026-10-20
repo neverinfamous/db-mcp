@@ -49,7 +49,7 @@ function parseTriggerDetails(sql: string): { event: string; timing: string } {
     const nextChar = sql[i + 1] || "";
 
     if (inLineComment) {
-      if (char === "\n") {
+      if (char === "\n" || char === "\r") {
         inLineComment = false;
         cleanSql += " ";
       }
@@ -86,7 +86,7 @@ function parseTriggerDetails(sql: string): { event: string; timing: string } {
       }
     } else {
       if (char === stringChar) {
-        if ((char === "'" || char === '"' || char === "`") && nextChar === char) {
+        if ((char === "'" || char === '"' || char === "`" || char === "]") && nextChar === char) {
           cleanSql += char + char;
           i++;
           continue;
@@ -98,7 +98,7 @@ function parseTriggerDetails(sql: string): { event: string; timing: string } {
     cleanSql += char;
   }
 
-  const identToken = `(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|\`(?:[^\`]|\`\`)*\`|\\[[^\\]]*\\]|[^\\s."'\\\`[\\].]+)`;
+  const identToken = `(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|\`(?:[^\`]|\`\`)*\`|\\[(?:[^\\]]|\\]\\])*\\]|[^\\s."'\\\`[\\].]+)`;
   const regex = new RegExp(
     `CREATE\\s+(?:TEMP\\s+|TEMPORARY\\s+)?TRIGGER\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?${identToken}(?:\\s*\\.\\s*${identToken})?\\s*(BEFORE|AFTER|INSTEAD\\s+OF)?\\s*(DELETE|INSERT|UPDATE)\\b`,
     "is",
@@ -127,7 +127,7 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const queryParams: unknown[] = [];
-        const input = ListTriggersSchema.parse(params);
+        let input = ListTriggersSchema.parse(params);
 
         let schemaPrefix: string | null = null;
         let actualTableName: string | undefined = input.table;
@@ -136,7 +136,31 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
           try {
             schemaPrefix = await resolveExplicitSchema(adapter, input.schema);
           } catch (error: unknown) {
-            return formatHandlerError(error);
+            if (
+              error instanceof ResourceNotFoundError &&
+              input.table !== undefined
+            ) {
+              try {
+                const swappedSchema = await resolveExplicitSchema(
+                  adapter,
+                  input.table,
+                );
+                const swappedTableCandidate = input.schema;
+                const checkRef = `${quoteSingleIdentifier(swappedSchema)}.${quoteSingleIdentifier(unquoteIdentifier(swappedTableCandidate))}`;
+                await validateTableExists(adapter, checkRef);
+                schemaPrefix = swappedSchema;
+                input = {
+                  ...input,
+                  table: swappedTableCandidate,
+                  schema: swappedSchema,
+                };
+                actualTableName = swappedTableCandidate;
+              } catch {
+                return formatHandlerError(error);
+              }
+            } else {
+              return formatHandlerError(error);
+            }
           }
         }
 
@@ -224,6 +248,71 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
                 } catch {
                   return formatHandlerError(error);
                 }
+              } else if (
+                error instanceof ResourceNotFoundError &&
+                entirelyQuoted
+              ) {
+                const parsedUnquoted = parseTableReference(
+                  unquoteIdentifier(input.table.trim()),
+                );
+                const unquotedSchemaMatched =
+                  parsedUnquoted.schema !== undefined &&
+                  parsedUnquoted.schema !== "" &&
+                  parsedUnquoted.table.trim() !== ""
+                    ? knownSchemas.find(
+                        (s) =>
+                          s.toLowerCase() ===
+                          parsedUnquoted.schema?.toLowerCase(),
+                      )
+                    : undefined;
+                if (
+                  unquotedSchemaMatched !== undefined &&
+                  (schemaPrefix === null ||
+                    schemaPrefix.toLowerCase() ===
+                      unquotedSchemaMatched.toLowerCase() ||
+                    schemaPrefix.toLowerCase() === "temp")
+                ) {
+                  try {
+                    const resolvedUnquoted = await validateTableExists(
+                      adapter,
+                      `${quoteSingleIdentifier(unquotedSchemaMatched)}.${quoteSingleIdentifier(parsedUnquoted.table)}`,
+                    );
+                    actualTableName = resolvedUnquoted.table;
+                    if (schemaPrefix?.toLowerCase() !== "temp") {
+                      schemaPrefix = resolvedUnquoted.schema;
+                    }
+                  } catch {
+                    return formatHandlerError(error);
+                  }
+                } else if (schemaPrefix === null && parsed.schema === undefined) {
+                  const cleanTarget = unquoteIdentifier(input.table.trim()).trim();
+                  const matchedDb = knownSchemas.find(
+                    (s) => s.toLowerCase() === cleanTarget.toLowerCase(),
+                  );
+                  if (matchedDb !== undefined) {
+                    schemaPrefix = matchedDb;
+                    actualTableName = undefined;
+                  } else {
+                    return formatHandlerError(error);
+                  }
+                } else {
+                  return formatHandlerError(error);
+                }
+              } else if (
+                error instanceof ResourceNotFoundError &&
+                schemaPrefix === null &&
+                parsed.schema === undefined
+              ) {
+                const cleanTarget = unquoteIdentifier(input.table.trim()).trim();
+                const matchedDb = knownSchemas.find(
+                  (s) => s.toLowerCase() === cleanTarget.toLowerCase(),
+                );
+                if (matchedDb !== undefined) {
+                  schemaPrefix = matchedDb;
+                  actualTableName = undefined;
+                } else {
+                  return formatHandlerError(error);
+                }
               } else {
                 return formatHandlerError(error);
               }
@@ -277,7 +366,7 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
           if (
             input.excludeSystemTriggers &&
             (isSpatialiteSystemTable(tblName) ||
-              (input.table === undefined && tblName.toLowerCase().startsWith("_mcp_")))
+              (actualTableName === undefined && tblName.toLowerCase().startsWith("_mcp_")))
           ) {
             continue;
           }

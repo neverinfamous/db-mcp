@@ -15,6 +15,17 @@ const coerceBoolean = (val: unknown): unknown => {
   return val;
 };
 
+const stripNullFields = (
+  rec: Record<string, unknown>,
+  keys: readonly string[],
+): void => {
+  for (const k of keys) {
+    if (rec[k] === null) {
+      rec[k] = undefined;
+    }
+  }
+};
+
 // =============================================================================
 // List Triggers Schema
 // =============================================================================
@@ -33,23 +44,23 @@ export const ListTriggersSchema = z.preprocess(
     if (
       typeof resolved === "object" &&
       resolved !== null &&
-      !Array.isArray(resolved) &&
-      !(
-        "excludeSystemTriggers" in resolved &&
-        resolved.excludeSystemTriggers !== undefined
-      )
+      !Array.isArray(resolved)
     ) {
-      const inc: unknown =
-        "includeSystemTriggers" in resolved &&
-        resolved.includeSystemTriggers !== undefined
-          ? resolved.includeSystemTriggers
-          : "includeSystem" in resolved
-            ? resolved.includeSystem
-            : undefined;
-      const coerced = coerceBoolean(inc);
-      if (typeof coerced === "boolean") {
-        Object.assign(resolved, { excludeSystemTriggers: !coerced });
+      const rec: Record<string, unknown> = { ...resolved };
+      stripNullFields(rec, [
+        "table",
+        "tableName",
+        "schema",
+        "excludeSystemTriggers",
+      ]);
+      if (rec["excludeSystemTriggers"] === undefined) {
+        const inc = rec["includeSystemTriggers"] ?? rec["includeSystem"];
+        const coerced = coerceBoolean(inc);
+        if (typeof coerced === "boolean") {
+          rec["excludeSystemTriggers"] = !coerced;
+        }
       }
+      return rec;
     }
     return resolved;
   },
@@ -189,8 +200,8 @@ const coerceTriggerColumns = (val: unknown): unknown => {
 };
 
 export const CreateTriggerSchema = z.preprocess(
-  (val) =>
-    resolveAliases(val, {
+  (val) => {
+    const resolved = resolveAliases(val, {
       triggerName: "name",
       trigger: "name",
       tableName: "table",
@@ -208,7 +219,30 @@ export const CreateTriggerSchema = z.preprocess(
       database: "schema",
       db: "schema",
       alias: "schema",
-    }),
+    });
+    if (
+      typeof resolved === "object" &&
+      resolved !== null &&
+      !Array.isArray(resolved)
+    ) {
+      const rec: Record<string, unknown> = { ...resolved };
+      stripNullFields(rec, [
+        "triggerName",
+        "tableName",
+        "schema",
+        "timing",
+        "columns",
+        "updateColumns",
+        "whenClause",
+        "when",
+        "forEachRow",
+        "ifNotExists",
+        "temporary",
+      ]);
+      return rec;
+    }
+    return resolved;
+  },
   z.object({
     name: z.string().describe("Trigger name"),
     triggerName: z.string().optional().describe("Alias for name"),
@@ -280,8 +314,8 @@ export const CreateTriggerOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const DropTriggerSchema = z.preprocess(
-  (val) =>
-    resolveAliases(val, {
+  (val) => {
+    const resolved = resolveAliases(val, {
       triggerName: "name",
       trigger: "name",
       if_exists: "ifExists",
@@ -289,7 +323,18 @@ export const DropTriggerSchema = z.preprocess(
       database: "schema",
       db: "schema",
       alias: "schema",
-    }),
+    });
+    if (
+      typeof resolved === "object" &&
+      resolved !== null &&
+      !Array.isArray(resolved)
+    ) {
+      const rec: Record<string, unknown> = { ...resolved };
+      stripNullFields(rec, ["triggerName", "trigger", "schema", "ifExists"]);
+      return rec;
+    }
+    return resolved;
+  },
   z.object({
     name: z.string().describe("Trigger name to drop"),
     triggerName: z.string().optional().describe("Alias for name"),

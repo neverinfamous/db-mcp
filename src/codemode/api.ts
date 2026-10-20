@@ -8179,11 +8179,39 @@ function normalizeParams(
   }
 
   if (methodName === "dropIndex" || scopedKey === "schema.dropIndex") {
-    if (typeof args[0] === "boolean") {
-      effectiveParamMapping = ["ifExists", "indexName", "schema"];
+    if (
+      typeof args[0] === "boolean" ||
+      (typeof args[0] === "string" &&
+        ["true", "false"].includes(args[0].trim().toLowerCase()) &&
+        typeof args[1] === "string")
+    ) {
+      if (typeof args[1] === "string" && typeof args[2] === "string") {
+        const secondLower = args[1]
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim()
+          .toLowerCase();
+        const thirdLower = args[2]
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim()
+          .toLowerCase();
+        if (
+          (secondLower === "main" || secondLower === "temp") &&
+          !["main", "temp"].includes(thirdLower)
+        ) {
+          effectiveParamMapping = ["ifExists", "schema", "indexName"];
+        } else {
+          effectiveParamMapping = ["ifExists", "indexName", "schema"];
+        }
+      } else {
+        effectiveParamMapping = ["ifExists", "indexName", "schema"];
+      }
     } else if (
       typeof args[0] === "string" &&
-      typeof args[1] === "boolean" &&
+      (typeof args[1] === "boolean" ||
+        (typeof args[1] === "string" &&
+          ["true", "false", "1", "0"].includes(args[1].trim().toLowerCase()))) &&
       typeof args[2] === "string"
     ) {
       const firstLower = args[0]
@@ -8191,7 +8219,15 @@ function normalizeParams(
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim()
         .toLowerCase();
-      if (firstLower === "main" || firstLower === "temp") {
+      const thirdLower = args[2]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+      if (
+        (firstLower === "main" || firstLower === "temp") &&
+        !["main", "temp"].includes(thirdLower)
+      ) {
         effectiveParamMapping = ["schema", "ifExists", "indexName"];
       }
     } else if (typeof args[0] === "string" && typeof args[1] === "string") {

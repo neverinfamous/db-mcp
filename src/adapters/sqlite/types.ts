@@ -142,7 +142,11 @@ export function resolveAliases(
       const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
         letter.toUpperCase(),
       );
-      if (obj[camelKey] === undefined && obj[key] !== undefined) {
+      if (
+        (obj[camelKey] === undefined ||
+          (obj[camelKey] === null && obj[key] !== null)) &&
+        obj[key] !== undefined
+      ) {
         obj[camelKey] = obj[key];
       }
     }
@@ -152,7 +156,10 @@ export function resolveAliases(
   for (const [alias, canonical] of Object.entries(aliasMap)) {
     if (
       (obj[canonical] === undefined ||
-        (typeof obj[canonical] === "string" && obj[canonical].trim() === "")) &&
+        (obj[canonical] === null && obj[alias] !== null) ||
+        (typeof obj[canonical] === "string" &&
+          obj[canonical].trim() === "" &&
+          obj[alias] !== null)) &&
       obj[alias] !== undefined
     ) {
       obj[canonical] = obj[alias];

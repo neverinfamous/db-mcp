@@ -526,10 +526,10 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
           : `SELECT '${s.replace(/'/g, "''")}' as schema_name, tbl_name FROM ${quoteSingleIdentifier(s)}.sqlite_master WHERE type='index' AND name=? COLLATE NOCASE`;
       const buildAllSchemasQuery = (): string => schemas.map(buildSchemaQuery).join(" UNION ALL ");
 
-      const trimmedIndexInput = input.indexName.trim();
-      const rawUnquotedIndex = unquoteIdentifier(trimmedIndexInput);
-      const entirelyQuoted = isEntirelyQuotedIdentifier(trimmedIndexInput);
-      const parsed = parseTableReference(trimmedIndexInput);
+      let trimmedIndexInput = input.indexName.trim();
+      let rawUnquotedIndex = unquoteIdentifier(trimmedIndexInput);
+      let entirelyQuoted = isEntirelyQuotedIdentifier(trimmedIndexInput);
+      let parsed = parseTableReference(trimmedIndexInput);
       let actualIndexName = entirelyQuoted || parsed.schema === "" ? rawUnquotedIndex : parsed.table;
       let schemaPrefix =
         !entirelyQuoted && parsed.schema !== undefined && parsed.schema !== ""
@@ -537,7 +537,48 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
           : null;
 
       if (input.schema !== undefined) {
-        const rawSchema = unquoteIdentifier(input.schema.trim()).trim();
+        let rawSchema = unquoteIdentifier(input.schema.trim()).trim();
+        if (!isKnownSchema(rawSchema) && schemaPrefix === null && rawSchema !== "") {
+          const indexAsSchema = schemas.find(
+            (s) => s.toLowerCase() === rawUnquotedIndex.trim().toLowerCase(),
+          );
+          if (indexAsSchema !== undefined) {
+            const existsInSwapped = await adapter.executeReadQuery(
+              buildSchemaQuery(indexAsSchema),
+              [rawSchema],
+            );
+            const existsAsIndex = await adapter.executeReadQuery(
+              buildAllSchemasQuery(),
+              Array.from({ length: schemas.length }, () => rawUnquotedIndex),
+            );
+            if (
+              (existsInSwapped.rows?.length ?? 0) > 0 ||
+              (existsAsIndex.rows?.length ?? 0) === 0
+            ) {
+              const swappedIndexInput = input.schema;
+              input = {
+                ...input,
+                indexName: swappedIndexInput,
+                schema: indexAsSchema,
+              };
+              trimmedIndexInput = swappedIndexInput.trim();
+              rawUnquotedIndex = unquoteIdentifier(trimmedIndexInput);
+              entirelyQuoted = isEntirelyQuotedIdentifier(trimmedIndexInput);
+              parsed = parseTableReference(trimmedIndexInput);
+              actualIndexName =
+                entirelyQuoted || parsed.schema === ""
+                  ? rawUnquotedIndex
+                  : parsed.table;
+              schemaPrefix =
+                !entirelyQuoted &&
+                parsed.schema !== undefined &&
+                parsed.schema !== ""
+                  ? parsed.schema
+                  : null;
+              rawSchema = indexAsSchema;
+            }
+          }
+        }
         if (!isKnownSchema(rawSchema)) {
           return formatHandlerError(
             new ResourceNotFoundError(`Schema '${rawSchema}' does not exist or is not attached`, "SCHEMA_NOT_FOUND", {
@@ -617,19 +658,21 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
           if (input.schema === undefined) schemaPrefix = null;
         }
       }
-      if (
-        (checkResult.rows?.length ?? 0) === 0 &&
-        entirelyQuoted &&
-        parsed.schema !== undefined &&
-        parsed.schema !== "" &&
-        isKnownSchema(parsed.schema) &&
-        (input.schema === undefined || parsed.schema.toLowerCase() === schemaPrefix?.toLowerCase())
-      ) {
-        const schemaRes = await adapter.executeReadQuery(buildSchemaQuery(parsed.schema), [parsed.table]);
-        if ((schemaRes.rows?.length ?? 0) > 0) {
-          checkResult = schemaRes;
-          actualIndexName = parsed.table;
-          schemaPrefix = parsed.schema;
+      if ((checkResult.rows?.length ?? 0) === 0 && entirelyQuoted) {
+        const parsedUnquoted = parseTableReference(rawUnquotedIndex);
+        if (
+          parsedUnquoted.schema !== undefined &&
+          parsedUnquoted.schema !== "" &&
+          parsedUnquoted.table.trim() !== "" &&
+          isKnownSchema(parsedUnquoted.schema) &&
+          (input.schema === undefined || parsedUnquoted.schema.toLowerCase() === schemaPrefix?.toLowerCase())
+        ) {
+          const schemaRes = await adapter.executeReadQuery(buildSchemaQuery(parsedUnquoted.schema), [parsedUnquoted.table]);
+          if ((schemaRes.rows?.length ?? 0) > 0) {
+            checkResult = schemaRes;
+            actualIndexName = parsedUnquoted.table;
+            schemaPrefix = parsedUnquoted.schema;
+          }
         }
       }
 
