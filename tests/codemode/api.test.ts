@@ -2615,6 +2615,13 @@ describe("codemode api", () => {
         { pattern: "test_articles*", schema: "main" },
         expect.any(Object),
       );
+
+      // listVirtualTables("att_db", "dot.rtree") -> { schema: "att_db", pattern: "dot.rtree" }
+      await adminApi["listVirtualTables"]?.("att_db", "dot.rtree");
+      expect(listVtTool.handler).toHaveBeenCalledWith(
+        { schema: "att_db", pattern: "dot.rtree" },
+        expect.any(Object),
+      );
     });
 
     it("should disambiguate positional arguments for admin.attachDatabase and admin.detachDatabase", async () => {

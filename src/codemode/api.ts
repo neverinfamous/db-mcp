@@ -8234,7 +8234,8 @@ function normalizeParams(
       (!args[0].includes("%") &&
         !args[0].includes("_") &&
         !args[0].includes("*") &&
-        args[1].includes("_"))
+        args[1].includes("_")) ||
+      (!firstLower.includes(".") && secondLower.includes("."))
     ) {
       effectiveParamMapping = ["schema", "pattern"];
     }

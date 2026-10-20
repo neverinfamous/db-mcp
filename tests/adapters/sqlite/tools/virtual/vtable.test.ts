@@ -147,7 +147,17 @@ describe("createListVirtualTablesTool", () => {
     adapter.executeWriteQuery.mockImplementation((sql: string) => {
       if (sql === "PRAGMA database_list") {
         return Promise.resolve({
-          rows: [{ name: "main" }, { name: "temp" }],
+          rows: [{ name: "main" }, { name: "temp" }, { name: "att_db" }],
+        });
+      }
+      if (sql.includes('"att_db".sqlite_master')) {
+        return Promise.resolve({
+          rows: [
+            {
+              name: "dot.rtree",
+              sql: 'CREATE VIRTUAL TABLE "dot.rtree" USING rtree(id, x1, x2)',
+            },
+          ],
         });
       }
       if (sql.includes('"temp".sqlite_master')) {
@@ -245,6 +255,19 @@ describe("createListVirtualTablesTool", () => {
     };
     expect(globPatternRes.success).toBe(true);
     expect(globPatternRes.count).toBe(1);
+
+    const swappedDottedPatternRes = (await tool.handler(
+      { pattern: "att_db", schema: "dot.rtree" },
+      ctx,
+    )) as {
+      success: boolean;
+      count: number;
+      virtualTables: { schema: string; name: string }[];
+    };
+    expect(swappedDottedPatternRes.success).toBe(true);
+    expect(swappedDottedPatternRes.count).toBe(1);
+    expect(swappedDottedPatternRes.virtualTables[0]?.schema).toBe("att_db");
+    expect(swappedDottedPatternRes.virtualTables[0]?.name).toBe("dot.rtree");
   });
 
   it("should prefer executeReadQuery when available to avoid write-query row caps", async () => {
