@@ -31,6 +31,7 @@ import {
   resolveValidatedColumnAndConditions,
 } from "./helpers.js";
 import {
+  preprocessTableParams,
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
@@ -178,30 +179,41 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("JSON Diff"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        let aliasedParams = resolveConditionsPolymorphism(
-          resolveAliases(params, {
-            tableName: "table",
-            name: "table",
-            columnName: "column",
-            col: "column",
-            jsonColumn: "column",
-            field: "column",
-            firstPath: "path1",
-            leftPath: "path1",
-            sourcePath: "path1",
-            fromPath: "path1",
-            secondPath: "path2",
-            rightPath: "path2",
-            targetPath: "path2",
-            toPath: "path2",
-            condition: "conditions",
-            filter: "conditions",
-            where: "whereClause",
-            diffOnly: "onlyDifferences",
-            differencesOnly: "onlyDifferences",
-            maxRows: "limit",
-            skip: "offset",
-          }),
+        let aliasedParams = preprocessTableParams(
+          resolveConditionsPolymorphism(
+            resolveAliases(params, {
+              tableName: "table",
+              name: "table",
+              tbl: "table",
+              columnName: "column",
+              col: "column",
+              jsonColumn: "column",
+              dataColumn: "column",
+              field: "column",
+              firstPath: "path1",
+              leftPath: "path1",
+              sourcePath: "path1",
+              fromPath: "path1",
+              pathA: "path1",
+              p1: "path1",
+              secondPath: "path2",
+              rightPath: "path2",
+              targetPath: "path2",
+              toPath: "path2",
+              pathB: "path2",
+              p2: "path2",
+              condition: "conditions",
+              filter: "conditions",
+              where: "whereClause",
+              diffOnly: "onlyDifferences",
+              differencesOnly: "onlyDifferences",
+              maxRows: "limit",
+              maxResults: "limit",
+              topK: "limit",
+              skip: "offset",
+              pageOffset: "offset",
+            }),
+          ),
         );
         if (isRecord(aliasedParams)) {
           const nextParams: Record<string, unknown> = { ...aliasedParams };
@@ -230,12 +242,14 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
               nextParams["path2"] = pathsVal[1];
             }
           }
-          aliasedParams = unwrapSingleStringFields(nextParams, [
-            "table",
-            "column",
-            "path1",
-            "path2",
-          ]);
+          aliasedParams = preprocessTableParams(
+            unwrapSingleStringFields(nextParams, [
+              "table",
+              "column",
+              "path1",
+              "path2",
+            ]),
+          );
         }
 
         const input = JsonDiffSchema.parse(aliasedParams);

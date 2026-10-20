@@ -76,16 +76,26 @@ export function toolNameToMethodName(
  * - If whereClause is an array or object of conditions, map to conditions
  */
 function applyConditionPolymorphism(target: Record<string, unknown>): void {
+  if (target["whereClause"] === null) {
+    delete target["whereClause"];
+  }
+  if (target["conditions"] === null) {
+    delete target["conditions"];
+  }
   if (target["conditions"] === undefined) {
-    if (target["condition"] !== undefined) {
+    if (target["condition"] !== undefined && target["condition"] !== null) {
       target["conditions"] = target["condition"];
       delete target["condition"];
-    } else if (target["filter"] !== undefined) {
+    } else if (target["filter"] !== undefined && target["filter"] !== null) {
       target["conditions"] = target["filter"];
       delete target["filter"];
     }
   }
-  if (target["whereClause"] === undefined && target["where"] !== undefined) {
+  if (
+    target["whereClause"] === undefined &&
+    target["where"] !== undefined &&
+    target["where"] !== null
+  ) {
     target["whereClause"] = target["where"];
     delete target["where"];
   }
@@ -7647,10 +7657,47 @@ function normalizeParams(
   }
 
   if (
-    (groupName === "json" && methodName === "diff") ||
+    (groupName === "json" &&
+      (methodName === "diff" ||
+        methodName === "compare" ||
+        methodName === "jsonDiff")) ||
     scopedKey === "json.diff" ||
-    (groupName === undefined && methodName === "diff")
+    scopedKey === "json.compare" ||
+    scopedKey === "json.jsonDiff" ||
+    (groupName === undefined &&
+      (methodName === "diff" ||
+        methodName === "compare" ||
+        methodName === "jsonDiff"))
   ) {
+    if (
+      args.length >= 4 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string"
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const rawCol = args[2].trim();
+      if (
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !rawTbl.startsWith("$") &&
+        !rawCol.startsWith("$") &&
+        !rawCol.startsWith("[")
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
     let isPathsTuple =
       Array.isArray(args[2]) &&
       args[2].length === 2 &&
@@ -10064,6 +10111,62 @@ function normalizeParams(
                                 );
                               })),
                         ])
+                    : methodName === "diff" ||
+                        scopedKey === "json.diff" ||
+                        methodName === "compare" ||
+                        scopedKey === "json.compare" ||
+                        methodName === "jsonDiff" ||
+                        scopedKey === "json.jsonDiff"
+                      ? new Set([
+                          "conditions",
+                          "condition",
+                          "filter",
+                          "where",
+                          "whereClause",
+                          "limit",
+                          "maxResults",
+                          "maxRows",
+                          "topK",
+                          "offset",
+                          "skip",
+                          "pageOffset",
+                          "onlyDifferences",
+                          "diffOnly",
+                          "differencesOnly",
+                          "schema",
+                          "database",
+                          "db",
+                          "alias",
+                          ...(result["path1"] !== undefined &&
+                          result["path2"] !== undefined
+                            ? []
+                            : [
+                                "path1",
+                                "path2",
+                                "firstPath",
+                                "secondPath",
+                                "leftPath",
+                                "rightPath",
+                                "sourcePath",
+                                "targetPath",
+                                "fromPath",
+                                "toPath",
+                                "pathA",
+                                "pathB",
+                                "p1",
+                                "p2",
+                                "paths",
+                              ].filter((k) => {
+                                const v: unknown =
+                                  arg[k as keyof typeof arg];
+                                return (
+                                  (typeof v === "string" &&
+                                    v.trim().startsWith("$")) ||
+                                  Array.isArray(v) ||
+                                  argKeys.length > 1
+                                );
+                              })),
+                        ])
                     : methodName === "trim" ||
                         scopedKey === "text.trim" ||
                         methodName === "textTrim" ||
@@ -12266,9 +12369,17 @@ function normalizeParams(
   }
 
   if (
-    (groupName === "json" && methodName === "diff") ||
+    (groupName === "json" &&
+      (methodName === "diff" ||
+        methodName === "compare" ||
+        methodName === "jsonDiff")) ||
     scopedKey === "json.diff" ||
-    (groupName === undefined && methodName === "diff")
+    scopedKey === "json.compare" ||
+    scopedKey === "json.jsonDiff" ||
+    (groupName === undefined &&
+      (methodName === "diff" ||
+        methodName === "compare" ||
+        methodName === "jsonDiff"))
   ) {
     let pathsArr: unknown = result["paths"];
     if (typeof pathsArr === "string") {
