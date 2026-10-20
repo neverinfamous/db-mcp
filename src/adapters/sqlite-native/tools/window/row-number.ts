@@ -81,7 +81,7 @@ export function createRowNumberTool(
 
         let sql = `
                 SELECT ${columns},
-                    ROW_NUMBER() OVER (${partition} ORDER BY ${orderByExpr}) as row_number
+                    ROW_NUMBER() OVER (${partition} ORDER BY ${orderByExpr}) as _mcp_row_number_
                 FROM ${safeTable}
             `;
 
@@ -139,15 +139,15 @@ export function createRowNumberTool(
           ),
         ];
         const finalSql =
-          uniqueProjectedCols.length > 0
+          (projectedColumns ?? []).length > 0
             ? `SELECT ${uniqueProjectedCols
                 .map((col) => {
                   const qc = quoteSingleIdentifier(col);
                   return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
                 })
-                .concat(['"row_number"'])
+                .concat(['"_mcp_row_number_" AS "row_number"'])
                 .join(", ")} FROM (${sql})`
-            : sql;
+            : sql.replace("as _mcp_row_number_", "as row_number");
 
         const result = await adapter.executeReadQuery(finalSql, queryParams);
 

@@ -330,6 +330,9 @@ const resolveHypothesisAliases = (raw: unknown): unknown => {
       obj["column2"] = obj["groupColumn"];
     }
   }
+  for (const k of ["column2", "groupColumn", "expectedMean", "whereClause", "conditions"]) {
+    if (obj[k] === null) obj[k] = undefined;
+  }
   applySchemaQualification(obj);
   return obj;
 };
@@ -717,13 +720,20 @@ const resolveWindowRowNumberAliases = (raw: unknown): unknown => {
     !/\b(asc|desc)\b/i.test(obj["orderBy"]) &&
     !obj["orderBy"].includes(",")
   ) {
-    obj["orderBy"] = `${obj["orderBy"].trim()} ${dir.trim().toUpperCase()}`;
+    const upperDir = dir.trim().toUpperCase();
+    const trimmedOrder = obj["orderBy"].trim();
+    obj["orderBy"] = /\bnulls\s+(?:first|last)\s*$/i.test(trimmedOrder)
+      ? trimmedOrder.replace(/\s+\b(nulls\s+(?:first|last))\s*$/i, ` ${upperDir} $1`)
+      : `${trimmedOrder} ${upperDir}`;
   }
   if (Array.isArray(obj["partitionBy"]) && obj["partitionBy"].every((v) => typeof v === "string")) {
     obj["partitionBy"] = obj["partitionBy"].join(", ");
   }
   if (typeof obj["selectColumns"] === "string") {
     obj["selectColumns"] = parseSelectColumnsString(obj["selectColumns"]);
+  }
+  for (const k of ["partitionBy", "selectColumns", "whereClause", "conditions", "limit", "offset"]) {
+    if (obj[k] === null) obj[k] = undefined;
   }
   applySchemaQualification(obj);
   return obj;
@@ -743,7 +753,11 @@ const resolveWindowRankAliases = (raw: unknown): unknown => {
     !/\b(asc|desc)\b/i.test(obj["orderBy"]) &&
     !obj["orderBy"].includes(",")
   ) {
-    obj["orderBy"] = `${obj["orderBy"].trim()} ${dir.trim().toUpperCase()}`;
+    const upperDir = dir.trim().toUpperCase();
+    const trimmedOrder = obj["orderBy"].trim();
+    obj["orderBy"] = /\bnulls\s+(?:first|last)\s*$/i.test(trimmedOrder)
+      ? trimmedOrder.replace(/\s+\b(nulls\s+(?:first|last))\s*$/i, ` ${upperDir} $1`)
+      : `${trimmedOrder} ${upperDir}`;
   }
   if (obj["type"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["type"];
   if (obj["method"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["method"];
@@ -752,6 +766,7 @@ const resolveWindowRankAliases = (raw: unknown): unknown => {
   if (obj["func"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["func"];
   if (obj["mode"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["mode"];
   if (obj["rank"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["rank"];
+  if (obj["rankType"] === null) delete obj["rankType"];
   return obj;
 };
 

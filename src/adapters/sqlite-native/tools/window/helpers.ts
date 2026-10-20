@@ -251,14 +251,15 @@ export async function validateColumnInTable(
     const exactMatch = tableInfo.rows.find(
       (r) => rowString(r, "name").toLowerCase() === unquotedCol.toLowerCase(),
     );
-    if (exactMatch) {
-      return rowString(exactMatch, "name");
-    }
     const bareMatch = tableInfo.rows.find(
       (r) => rowString(r, "name").toLowerCase() === bareCol.toLowerCase(),
     );
-    if (bareMatch) {
-      return rowString(bareMatch, "name");
+    if (colParsed.schema === undefined || colParsed.schema === "") {
+      if (exactMatch) return rowString(exactMatch, "name");
+      if (bareMatch) return rowString(bareMatch, "name");
+    } else {
+      if (bareMatch) return rowString(bareMatch, "name");
+      if (exactMatch) return rowString(exactMatch, "name");
     }
     const firstName = rowString(tableInfo.rows[0] ?? {}, "name");
     return firstName !== "" ? firstName : bareCol;
@@ -492,11 +493,34 @@ export async function resolveSelectColumns(
         sanitizedCols.push(quoteSingleIdentifier(resolvedCol));
       }
     }
+    if (options?.includeProjectedColumns && hasWildcard) {
+      let wcInfo: { rows?: Record<string, unknown>[] } | undefined;
+      try {
+        wcInfo = await adapter.executeReadQuery(
+          `SELECT name FROM pragma_table_xinfo(?, ?) WHERE hidden != 1`,
+          [resolvedTable, resolvedSchema],
+        );
+      } catch {
+        // Ignore
+      }
+      if (!wcInfo?.rows || wcInfo.rows.length === 0) {
+        try {
+          wcInfo = await adapter.executeReadQuery(
+            `SELECT name FROM pragma_table_xinfo(?) WHERE hidden != 1`,
+            [resolvedTable],
+          );
+        } catch {
+          // Ignore
+        }
+      }
+      for (const r of wcInfo?.rows ?? []) {
+        const name = rowString(r, "name");
+        if (name !== "") projectedCols.push(name);
+      }
+    }
     return {
       columnList: sanitizedCols.join(", "),
-      ...(options?.includeProjectedColumns &&
-      !hasWildcard &&
-      projectedCols.length > 0
+      ...(options?.includeProjectedColumns && projectedCols.length > 0
         ? { projectedColumns: projectedCols }
         : {}),
     };
