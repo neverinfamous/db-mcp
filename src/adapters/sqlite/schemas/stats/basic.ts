@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 
 const coerceNumber = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
@@ -14,6 +15,7 @@ const coerceNumber = (val: unknown): unknown => {
 };
 
 const coerceBoolean = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "string") {
     const lower = val.toLowerCase().trim();
     if (lower === "true" || lower === "1" || lower === "yes" || lower === "on") return true;
@@ -79,6 +81,7 @@ const splitCsvOutsideQuotes = (trimmed: string): string[] | null => {
 };
 
 const coerceSelectColumns = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return [];
@@ -279,9 +282,9 @@ export const TopNSchema = z.object({
 
 export const DistinctValuesSchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),
-  tableName: z.string().trim().min(1).optional().describe("Alias for table name"),
+  tableName: z.preprocess((v) => (v === null ? undefined : v), z.string().trim().min(1).optional()).describe("Alias for table name"),
   column: z.string().trim().min(1).describe("Column to get distinct values"),
-  columnName: z.string().trim().min(1).optional().describe("Alias for column name"),
+  columnName: z.preprocess((v) => (v === null ? undefined : v), z.string().trim().min(1).optional()).describe("Alias for column name"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100).describe("Maximum number of distinct values to return")),
   conditions: z
     .preprocess(
@@ -290,14 +293,13 @@ export const DistinctValuesSchema = z.object({
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
-    .string()
-    .optional()
+    .preprocess((v) => (v === null ? undefined : v), z.string().optional())
     .describe("Deprecated: Use conditions instead"),
 });
 
 export const SummaryStatsSchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),
-  tableName: z.string().trim().min(1).optional().describe("Alias for table name"),
+  tableName: z.preprocess((v) => (v === null ? undefined : v), z.string().trim().min(1).optional()).describe("Alias for table name"),
   columns: z
     .preprocess(
       coerceSelectColumns,
@@ -311,8 +313,7 @@ export const SummaryStatsSchema = z.object({
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
-    .string()
-    .optional()
+    .preprocess((v) => (v === null ? undefined : v), z.string().optional())
     .describe("Deprecated: Use conditions instead"),
 });
 

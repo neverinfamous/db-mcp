@@ -13,6 +13,9 @@ const coerceNumber = (val: unknown): unknown => {
   return val;
 };
 
+const coerceOptionalNumber = (val: unknown): unknown =>
+  val === null ? undefined : coerceNumber(val);
+
 const coercePercentiles = (val: unknown): unknown => {
   if (typeof val === "number" && Number.isFinite(val)) {
     return [val];
@@ -126,7 +129,7 @@ export const HistogramSchema = z.object({
   column: z.string().trim().min(1).describe("Numeric column"),
   columnName: z.string().trim().min(1).optional().describe("Alias for column name"),
   buckets: z.preprocess(
-    coerceNumber,
+    coerceOptionalNumber,
     z.number().int().min(1).max(100).optional().default(10).describe("Number of buckets"),
   ),
   conditions: z
@@ -169,10 +172,10 @@ export const PercentileSchema = z.object({
 
 export const FrequencySchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),
-  tableName: z.string().trim().min(1).optional().describe("Alias for table name"),
+  tableName: z.preprocess((v) => (v === null ? undefined : v), z.string().trim().min(1).optional()).describe("Alias for table name"),
   column: z.string().trim().min(1).describe("Column to count frequency"),
-  columnName: z.string().trim().min(1).optional().describe("Alias for column name"),
-  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(20).describe("Maximum number of frequency buckets to return")),
+  columnName: z.preprocess((v) => (v === null ? undefined : v), z.string().trim().min(1).optional()).describe("Alias for column name"),
+  limit: z.preprocess(coerceOptionalNumber, z.number().int().min(1).max(1000).optional().default(20).describe("Maximum number of frequency buckets to return")),
   conditions: z
     .preprocess(
       normalizeConditions,
@@ -180,8 +183,7 @@ export const FrequencySchema = z.object({
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
-    .string()
-    .optional()
+    .preprocess((v) => (v === null ? undefined : v), z.string().optional())
     .describe("Deprecated: Use conditions instead"),
 });
 

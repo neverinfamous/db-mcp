@@ -5058,10 +5058,40 @@ function normalizeParams(
         return true;
       }
       return (
-        !/[;]|--|\/\*/.test(v) &&
-        (/[=<>!]|\b(?:is|in|like|glob|between|and|or|not|null)\b/i.test(v))
+        !/^["'`[].*["'`\]]$/.test(trimmed) &&
+        (/[=<>!;]|--|\/\*|\b(?:is|in|like|glob|between|and|or|not|null)\b/i.test(
+          trimmed,
+        ))
       );
     };
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string"
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      if (
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !isWhereString(args[1]) &&
+        !isWhereString(args[2]) &&
+        isNaN(Number(args[2].trim()))
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
     if (
       args.length >= 3 &&
       (Array.isArray(args[2]) || isRecord(args[2]) || isWhereString(args[2]))
@@ -5075,6 +5105,7 @@ function normalizeParams(
     scopedKey === "stats.statsSummary" ||
     methodName === "summary" ||
     scopedKey === "stats.summary" ||
+    methodName === "describe" ||
     scopedKey === "stats.describe"
   ) {
     const isWhereString = (v: unknown): boolean => {
@@ -5089,12 +5120,39 @@ function normalizeParams(
         return true;
       }
       return (
-        !/[;]|--|\/\*/.test(v) &&
-        (/[=<>!]|\b(?:is|in|like|glob|between|and|or|not|null)\b/i.test(v))
+        !/^["'`[].*["'`\]]$/.test(trimmed) &&
+        (/[=<>!;]|--|\/\*|\b(?:is|in|like|glob|between|and|or|not|null)\b/i.test(
+          trimmed,
+        ))
       );
     };
     const isStringArray = (v: unknown): boolean =>
       Array.isArray(v) && v.every((item) => typeof item === "string");
+    if (
+      args.length >= 2 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string"
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      if (
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !isWhereString(args[1])
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
     if (
       args.length >= 2 &&
       ((Array.isArray(args[1]) && !isStringArray(args[1])) ||
@@ -11759,6 +11817,9 @@ function normalizeParams(
                         "filter",
                         "where",
                         "whereClause",
+                        "schema",
+                        "database",
+                        "db",
                         ...(result["columns"] === undefined
                           ? [
                               "columns",

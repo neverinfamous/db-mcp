@@ -560,6 +560,38 @@ describe("Stats Tools", () => {
       expect(condSwapped.success).toBe(true);
       expect(condSwapped.distinctValues).toBe(2);
       expect(condSwapped.distribution).toHaveLength(2);
+
+      // Schema-first positional arguments and null optional fields
+      const schemaFirstRes = await sqlite.stats.statsFrequency(
+        "main",
+        "sales",
+        "category",
+        1,
+      );
+      expect(schemaFirstRes.success).toBe(true);
+      expect(schemaFirstRes.distinctValues).toBe(2);
+      expect(schemaFirstRes.distribution).toEqual([
+        { value: "Electronics", frequency: 3 },
+      ]);
+
+      const nullOptRes = await sqlite.stats.statsFrequency({
+        table: "sales",
+        tableName: null,
+        column: "category",
+        columnName: null,
+        limit: null,
+        whereClause: null,
+      });
+      expect(nullOptRes.success).toBe(true);
+      expect(nullOptRes.distinctValues).toBe(2);
+
+      const sqliPosRes = (await sqlite.stats.statsFrequency(
+        "sales",
+        "category",
+        "1=1; DROP TABLE sales",
+      )) as { success: boolean; code?: string };
+      expect(sqliPosRes.success).toBe(false);
+      expect(sqliPosRes.code).toBe("UNSAFE_WHERE_CLAUSE");
     });
   });
 
@@ -670,6 +702,44 @@ describe("Stats Tools", () => {
         { column: "uprod", error: "Not numeric" },
         { column: "double_amount", count: 5, avg: 320, min: 100, max: 600 },
       ]);
+
+      // Schema-first positional arguments, trailing schema option, and null optional fields
+      const schemaFirstSummary = await sqlite.stats.statsSummary(
+        "main",
+        "sales",
+        ["amount"],
+      );
+      expect(schemaFirstSummary.success).toBe(true);
+      expect(schemaFirstSummary.summaries).toEqual([
+        { column: "amount", count: 5, avg: 160, min: 50, max: 300 },
+      ]);
+
+      const trailingSchemaOpt = await sqlite.stats.statsSummary(
+        "sales",
+        ["amount"],
+        { schema: "main" },
+      );
+      expect(trailingSchemaOpt.success).toBe(true);
+      expect(trailingSchemaOpt.summaries).toEqual([
+        { column: "amount", count: 5, avg: 160, min: 50, max: 300 },
+      ]);
+
+      const nullSummaryOpt = await sqlite.stats.statsSummary({
+        table: "sales",
+        tableName: null,
+        columns: null,
+        whereClause: null,
+      });
+      expect(nullSummaryOpt.success).toBe(true);
+      expect(nullSummaryOpt.summaries.length).toBeGreaterThanOrEqual(2);
+
+      const sqliSummaryPos = (await sqlite.stats.statsSummary(
+        "sales",
+        "1=1; DROP TABLE sales",
+        ["amount"],
+      )) as { success: boolean; code?: string };
+      expect(sqliSummaryPos.success).toBe(false);
+      expect(sqliSummaryPos.code).toBe("UNSAFE_WHERE_CLAUSE");
     });
   });
 
