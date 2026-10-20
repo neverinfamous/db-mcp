@@ -468,9 +468,9 @@ export async function resolveAdminTarget(
   let displayTarget = targetInput;
 
   if (schemaInput !== undefined) {
-    const requestedSchema = validateAdminSchemaIdentifier(schemaInput);
+    const candidateSchemaClean = unquoteIdentifier(schemaInput).trim();
     const matchedDb = dbNames.find(
-      (n) => n.toLowerCase() === requestedSchema.toLowerCase(),
+      (n) => n.toLowerCase() === candidateSchemaClean.toLowerCase(),
     );
     if (matchedDb === undefined) {
       const targetAsDb = dbNames.find(
@@ -483,6 +483,7 @@ export async function resolveAdminTarget(
         return resolveAdminTarget(adapter, schemaInput, targetAsDb);
       }
     }
+    const requestedSchema = validateAdminSchemaIdentifier(schemaInput);
     targetSchema = matchedDb ?? requestedSchema;
     if (parsed.schema?.toLowerCase() === requestedSchema.toLowerCase()) {
       const literalExists =

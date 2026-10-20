@@ -63,7 +63,10 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
         if (input.schema !== undefined) {
-          normalizedSchema = validateAdminSchemaIdentifier(input.schema);
+          normalizedSchema =
+            "table" in input && typeof input.table === "string"
+              ? unquoteIdentifier(input.schema).trim()
+              : validateAdminSchemaIdentifier(input.schema);
         }
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -116,6 +119,28 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
               dbName = normalizeDbName(targetAsDb);
               unquotedRaw = unquoteIdentifier(swappedTable);
               parsed = parseTableReference(swappedTable);
+              try {
+                quoteSingleIdentifier(unquotedRaw);
+                if (parsed.schema !== undefined) {
+                  quoteSingleIdentifier(parsed.table);
+                  if (
+                    parsed.schema !== "" ||
+                    /^(""|''|``|\[\])\./.test(swappedTable.trim())
+                  ) {
+                    quoteSingleIdentifier(parsed.schema);
+                  }
+                }
+              } catch (error: unknown) {
+                return formatHandlerError(error);
+              }
+            } else {
+              try {
+                normalizedSchema = validateAdminSchemaIdentifier(
+                  input.schema ?? normalizedSchema,
+                );
+              } catch (error: unknown) {
+                return formatHandlerError(error);
+              }
             }
           }
 
@@ -694,7 +719,10 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         input = VacuumSchema.parse(params);
         if (input.schema !== undefined) {
-          normalizedSchema = validateAdminSchemaIdentifier(input.schema);
+          normalizedSchema =
+            "table" in input && typeof input.table === "string"
+              ? unquoteIdentifier(input.schema).trim()
+              : validateAdminSchemaIdentifier(input.schema);
         }
       } catch (error: unknown) {
         return formatHandlerError(error);
