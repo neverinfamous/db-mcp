@@ -47,11 +47,14 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
           columnName: "column",
           col: "column",
           field: "column",
+          valueColumn: "column",
+          targetColumn: "column",
           limit: "n",
           top: "n",
           count: "n",
           max: "n",
           maxResults: "n",
+          maxRows: "n",
           order: "orderDirection",
           sort: "orderDirection",
           sortOrder: "orderDirection",
@@ -108,14 +111,59 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
         let hasWildcard = false;
         let hint: string | undefined;
 
+        const fetchTableColumns = async (): Promise<
+          { name: string; type?: string }[]
+        > => {
+          const pragmaQuery = tableCheck.schema
+            ? "SELECT name, type, hidden FROM pragma_table_xinfo(?, ?)"
+            : "SELECT name, type, hidden FROM pragma_table_xinfo(?)";
+          const pragmaParams: unknown[] = tableCheck.schema
+            ? [tableCheck.table, tableCheck.schema]
+            : [tableCheck.table];
+          let cols: { name: string; type?: string }[];
+          try {
+            const pragmaRes = await adapter.executeReadQuery(
+              pragmaQuery,
+              pragmaParams,
+            );
+            cols = (pragmaRes.rows ?? [])
+              .filter((r) => Number(r["hidden"] ?? 0) !== 1)
+              .map((r) => ({
+                name: typeof r["name"] === "string" ? r["name"] : "",
+                type: typeof r["type"] === "string" ? r["type"] : "",
+              }))
+              .filter((c) => c.name !== "");
+          } catch {
+            cols = [];
+          }
+          if (cols.length === 0) {
+            const tableInfo = await adapter.describeTable(tableName);
+            cols = tableInfo.columns ?? [];
+          }
+          return cols;
+        };
+
         if (input.selectColumns && input.selectColumns.length > 0) {
           // Explicit column selection — use resolved column names
           let resolvedIdx = 0;
           const seenCols = new Set<string>();
           const innerParts: string[] = [];
+          let cachedWildcardCols: { name: string; type?: string }[] | undefined;
           for (const col of input.selectColumns) {
             if (isWildcardColumn(col)) {
-              if (!hasWildcard) {
+              cachedWildcardCols ??= await fetchTableColumns();
+              if (cachedWildcardCols.length > 0) {
+                for (const wc of cachedWildcardCols) {
+                  const lowerWc = wc.name.toLowerCase();
+                  if (seenCols.has(lowerWc)) {
+                    continue;
+                  }
+                  seenCols.add(lowerWc);
+                  projectedCols.push(wc.name);
+                  const quotedWc = quoteSingleIdentifier(wc.name);
+                  innerParts.push(`${quotedWc} AS ${quotedWc}`);
+                }
+              } else if (!hasWildcard) {
                 hasWildcard = true;
                 innerParts.push("*");
               }
@@ -136,32 +184,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
           innerColumnList = innerParts.join(", ");
         } else {
           // Auto-limit: exclude TEXT/BLOB columns likely to hold long content
-          const pragmaQuery = tableCheck.schema
-            ? "SELECT name, type, hidden FROM pragma_table_xinfo(?, ?)"
-            : "SELECT name, type, hidden FROM pragma_table_xinfo(?)";
-          const pragmaParams: unknown[] = tableCheck.schema
-            ? [tableCheck.table, tableCheck.schema]
-            : [tableCheck.table];
-          let cols: { name: string; type?: string }[] = [];
-          try {
-            const pragmaRes = await adapter.executeReadQuery(
-              pragmaQuery,
-              pragmaParams,
-            );
-            cols = (pragmaRes.rows ?? [])
-              .filter((r) => Number(r["hidden"] ?? 0) !== 1)
-              .map((r) => ({
-                name: typeof r["name"] === "string" ? r["name"] : "",
-                type: typeof r["type"] === "string" ? r["type"] : "",
-              }))
-              .filter((c) => c.name !== "");
-          } catch {
-            cols = [];
-          }
-          if (cols.length === 0) {
-            const tableInfo = await adapter.describeTable(tableName);
-            cols = tableInfo.columns ?? [];
-          }
+          const cols = await fetchTableColumns();
           const TEXT_TYPES = new Set([
             "text",
             "blob",

@@ -4952,13 +4952,24 @@ function normalizeParams(
               ];
             }
           } else if (isSelectColsArg(args[3])) {
-            effectiveParamMapping = [
-              "table",
-              "column",
-              "n",
-              "selectColumns",
-              "conditions",
-            ];
+            if (args.length >= 5 && isDirectionString(args[4])) {
+              effectiveParamMapping = [
+                "table",
+                "column",
+                "n",
+                "selectColumns",
+                "orderDirection",
+                "conditions",
+              ];
+            } else {
+              effectiveParamMapping = [
+                "table",
+                "column",
+                "n",
+                "selectColumns",
+                "conditions",
+              ];
+            }
           } else if (isCondArg(args[3])) {
             effectiveParamMapping = ["table", "column", "n", "conditions"];
           }
@@ -4990,12 +5001,31 @@ function normalizeParams(
           ];
         }
       } else if (isSelectColsArg(args[2])) {
-        effectiveParamMapping = [
-          "table",
-          "column",
-          "selectColumns",
-          "conditions",
-        ];
+        if (args.length >= 4 && isNumericArg(args[3])) {
+          effectiveParamMapping = [
+            "table",
+            "column",
+            "selectColumns",
+            "n",
+            "orderDirection",
+            "conditions",
+          ];
+        } else if (args.length >= 4 && isDirectionString(args[3])) {
+          effectiveParamMapping = [
+            "table",
+            "column",
+            "selectColumns",
+            "orderDirection",
+            "conditions",
+          ];
+        } else {
+          effectiveParamMapping = [
+            "table",
+            "column",
+            "selectColumns",
+            "conditions",
+          ];
+        }
       } else if (isCondArg(args[2])) {
         effectiveParamMapping = ["table", "column", "conditions"];
       }
@@ -11656,6 +11686,20 @@ function normalizeParams(
                         "columnNames",
                         "selectColumn",
                         "maxResults",
+                        "maxRows",
+                        "schema",
+                        "database",
+                        "db",
+                        ...(result["column"] === undefined
+                          ? [
+                              "column",
+                              "columnName",
+                              "col",
+                              "field",
+                              "valueColumn",
+                              "targetColumn",
+                            ]
+                          : []),
                         ...(result["n"] === undefined
                           ? ["n", "limit", "top", "count", "max"]
                           : []),
@@ -11686,6 +11730,19 @@ function normalizeParams(
                         "whereClause",
                         "maxResults",
                         "maxRows",
+                        "schema",
+                        "database",
+                        "db",
+                        ...(result["column"] === undefined
+                          ? [
+                              "column",
+                              "columnName",
+                              "col",
+                              "field",
+                              "valueColumn",
+                              "targetColumn",
+                            ]
+                          : []),
                         ...(result["limit"] === undefined
                           ? ["limit", "n", "top", "count", "max"]
                           : []),
