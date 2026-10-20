@@ -522,6 +522,19 @@ const resolveSampleAliases = (raw: unknown): unknown => {
   if (typeof obj["selectColumns"] === "string") {
     obj["selectColumns"] = parseSelectColumnsString(obj["selectColumns"]);
   }
+  for (const k of [
+    "sampleSize",
+    "method",
+    "fraction",
+    "percentage",
+    "strataColumn",
+    "seed",
+    "selectColumns",
+    "whereClause",
+    "conditions",
+  ]) {
+    if (obj[k] === null) obj[k] = undefined;
+  }
   applySchemaQualification(obj);
   return obj;
 };

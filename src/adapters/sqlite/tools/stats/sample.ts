@@ -5,6 +5,7 @@ import {
   validateColumnsExist,
   formatStatTable,
   buildStatWhereClause,
+  extractBareColumnName,
 } from "./helpers.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
@@ -61,13 +62,63 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
+        const isWildcardColumn = (col: string): boolean =>
+          col === "*" ||
+          (!/["'`\]]\s*$/.test(col) &&
+            extractBareColumnName(col, tableCheck.table, tableCheck.schema) ===
+              "*");
+
+        const fetchTableColumns = async (): Promise<
+          { name: string; type?: string }[]
+        > => {
+          const pragmaQuery = tableCheck.schema
+            ? "SELECT name, type, hidden FROM pragma_table_xinfo(?, ?)"
+            : "SELECT name, type, hidden FROM pragma_table_xinfo(?)";
+          const pragmaParams: unknown[] = tableCheck.schema
+            ? [tableCheck.table, tableCheck.schema]
+            : [tableCheck.table];
+          let cols: { name: string; type?: string }[];
+          try {
+            const pragmaRes = await adapter.executeReadQuery(
+              pragmaQuery,
+              pragmaParams,
+            );
+            cols = (pragmaRes.rows ?? [])
+              .filter((r) => Number(r["hidden"] ?? 0) !== 1)
+              .map((r) => ({
+                name:
+                  typeof r["name"] === "string"
+                    ? r["name"]
+                    : typeof r["name"] === "number"
+                      ? String(r["name"])
+                      : "",
+                type: typeof r["type"] === "string" ? r["type"] : "",
+              }))
+              .filter((c) => c.name !== "");
+          } catch {
+            cols = [];
+          }
+          if (cols.length === 0) {
+            try {
+              const tableInfo = await adapter.describeTable(input.table);
+              cols = tableInfo.columns ?? [];
+            } catch {
+              cols = [];
+            }
+          }
+          return cols;
+        };
+
         // Build column list
         let columnList = "*";
+        let projectedCols: string[] = [];
+        let hasWildcard = false;
         let hint: string | undefined;
         if (input.selectColumns && input.selectColumns.length > 0) {
-          const colsToValidate = input.selectColumns
-            .map((c) => c.trim())
-            .filter((c) => c !== "*");
+          const trimmedCols = input.selectColumns.map((c) => c.trim());
+          const colsToValidate = trimmedCols.filter(
+            (c) => !isWildcardColumn(c),
+          );
           let resolvedSelectCols: string[] = [];
           if (colsToValidate.length > 0) {
             resolvedSelectCols = await validateColumnsExist(
@@ -77,40 +128,45 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
           let resolvedIdx = 0;
-          columnList = input.selectColumns
-            .map((c) => {
-              const trimmed = c.trim();
-              if (trimmed === "*") return "*";
-              return quoteSingleIdentifier(
-                resolvedSelectCols[resolvedIdx++] ?? trimmed,
+          const seenCols = new Set<string>();
+          const innerParts: string[] = [];
+          let cachedWildcardCols: { name: string; type?: string }[] | undefined;
+          for (const trimmed of trimmedCols) {
+            if (isWildcardColumn(trimmed)) {
+              cachedWildcardCols ??= await fetchTableColumns();
+              if (cachedWildcardCols.length > 0) {
+                for (const wc of cachedWildcardCols) {
+                  const lowerWc = wc.name.toLowerCase();
+                  if (seenCols.has(lowerWc)) continue;
+                  seenCols.add(lowerWc);
+                  projectedCols.push(wc.name);
+                  const quotedWc = quoteSingleIdentifier(wc.name);
+                  innerParts.push(`${quotedWc} AS ${quotedWc}`);
+                }
+              } else if (!hasWildcard) {
+                hasWildcard = true;
+                innerParts.push("*");
+              }
+              continue;
+            }
+            const resolvedCol =
+              resolvedSelectCols[resolvedIdx++] ??
+              extractBareColumnName(
+                trimmed,
+                tableCheck.table,
+                tableCheck.schema,
               );
-            })
-            .join(", ");
+            const lowerCol = resolvedCol.toLowerCase();
+            if (seenCols.has(lowerCol)) continue;
+            seenCols.add(lowerCol);
+            projectedCols.push(resolvedCol);
+            const quotedCol = quoteSingleIdentifier(resolvedCol);
+            innerParts.push(`${quotedCol} AS ${quotedCol}`);
+          }
+          columnList = innerParts.join(", ");
         } else {
           // Auto-limit: exclude TEXT/BLOB columns likely to hold long content
-          let cols: { name: string; type?: string }[] = [];
-          try {
-            const tableInfo = await adapter.describeTable(input.table);
-            cols = tableInfo.columns ?? [];
-          } catch {
-            const pragmaRows = await adapter.executeReadQuery(
-              `SELECT name, type FROM pragma_table_info(?)`,
-              [tableCheck.table],
-            );
-            cols = (pragmaRows.rows ?? []).map((r) => {
-              const nameVal = r["name"];
-              const typeVal = r["type"];
-              return {
-                name:
-                  typeof nameVal === "string"
-                    ? nameVal
-                    : typeof nameVal === "number"
-                      ? String(nameVal)
-                      : "",
-                type: typeof typeVal === "string" ? typeVal : "",
-              };
-            });
-          }
+          const cols = await fetchTableColumns();
           const TEXT_TYPES = new Set([
             "text",
             "blob",
@@ -152,8 +208,7 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
           for (const c of cols) {
             const typeLower = (c.type ?? "").toLowerCase();
             const nameLower = c.name.toLowerCase();
-            const isStrataCol =
-              nameLower === resolvedStrataCol?.toLowerCase();
+            const isStrataCol = nameLower === resolvedStrataCol?.toLowerCase();
             const isBlob =
               typeLower === "blob" ||
               typeLower === "clob" ||
@@ -183,17 +238,39 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
           }
 
           if (excluded.length > 0) {
+            if (
+              included.length === 0 &&
+              resolvedStrataCol !== undefined &&
+              ["rowid", "_rowid_", "oid"].includes(
+                resolvedStrataCol.toLowerCase(),
+              )
+            ) {
+              included.push(resolvedStrataCol.toLowerCase());
+            }
             if (included.length === 0) {
               throw new ValidationError(
                 `All columns in table '${input.table}' were filtered out as long-content text/blob. You must explicitly provide 'selectColumns' to retrieve data.`,
                 "VALIDATION_ERROR",
               );
             }
+            projectedCols = included;
             columnList = included
-              .map((col) => quoteSingleIdentifier(col))
+              .map((col) => {
+                const quotedCol = quoteSingleIdentifier(col);
+                return `${quotedCol} AS ${quotedCol}`;
+              })
               .join(", ");
             hint = `Excluded ${excluded.length} long-content column(s) (${excluded.join(", ")}) to reduce payload. Use selectColumns to override.`;
+          } else if (included.length > 0) {
+            projectedCols = included;
+            columnList = included
+              .map((col) => {
+                const quotedCol = quoteSingleIdentifier(col);
+                return `${quotedCol} AS ${quotedCol}`;
+              })
+              .join(", ");
           } else {
+            hasWildcard = true;
             columnList = "*";
           }
         }
@@ -260,7 +337,7 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
           return emptyResponse;
         }
 
-        let sql: string;
+        let innerSql: string;
         const sampleQueryParams: unknown[] = [...countQueryParams];
         const method = input.method;
 
@@ -272,8 +349,7 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
             ((rawSeed % 2147483647n) + 2147483647n) % 2147483647n,
           );
           seedMult =
-            1103515245 +
-            Number((BigInt(seedNorm) * 654435747n) % 1000000007n);
+            1103515245 + Number((BigInt(seedNorm) * 654435747n) % 1000000007n);
           seedAdd = Number(
             (BigInt(seedNorm) * 123456789n + 987654321n) % 2147483647n,
           );
@@ -284,11 +360,12 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
             1,
             Math.floor(totalRows / Math.max(1, effectiveSize)),
           );
+          const kBig = BigInt(k);
           const s =
             input.seed !== undefined
-              ? ((Math.trunc(input.seed) % k) + k) % k
+              ? Number(((BigInt(Math.trunc(input.seed)) % kBig) + kBig) % kBig)
               : 0;
-          sql = `SELECT * FROM (SELECT ${columnList}, row_number() over () as __rn FROM ${table}${whereSqlStr}) WHERE (__rn - 1 - ${s}) % ${k} = 0 LIMIT ${effectiveSize}`;
+          innerSql = `SELECT * FROM (SELECT ${columnList}, row_number() over () as _mcp_rn_ FROM ${table}${whereSqlStr}) WHERE (_mcp_rn_ - 1 - ${s}) % ${k} = 0 LIMIT ${effectiveSize}`;
         } else if (method === "bernoulli") {
           const p =
             input.fraction ??
@@ -297,9 +374,9 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
               : effectiveSize / Math.max(1, totalRows));
           const threshold = Math.floor(Math.min(1, Math.max(0, p)) * 1000000);
           if (input.seed !== undefined) {
-            sql = `SELECT * FROM (SELECT ${columnList}, row_number() over () as __rn FROM ${table}${whereSqlStr}) WHERE (((__rn * ${seedMult} + ${seedAdd}) % 2147483647) % 1000000) < ${threshold} LIMIT ${MAX_SAMPLE_SIZE}`;
+            innerSql = `SELECT * FROM (SELECT ${columnList}, row_number() over () as _mcp_rn_ FROM ${table}${whereSqlStr}) WHERE (((_mcp_rn_ * ${seedMult} + ${seedAdd}) % 2147483647) % 1000000) < ${threshold} LIMIT ${MAX_SAMPLE_SIZE}`;
           } else {
-            sql = `SELECT * FROM (SELECT ${columnList} FROM ${table}${whereSqlStr}) WHERE (abs(random()) % 1000000) < ${threshold} LIMIT ${MAX_SAMPLE_SIZE}`;
+            innerSql = `SELECT * FROM (SELECT ${columnList} FROM ${table}${whereSqlStr}) WHERE (abs(random()) % 1000000) < ${threshold} LIMIT ${MAX_SAMPLE_SIZE}`;
           }
         } else if (method === "stratified") {
           const strataCol = quoteSingleIdentifier(
@@ -315,28 +392,39 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
           );
           const perStratum = Math.max(1, Math.ceil(effectiveSize / numStrata));
           if (input.seed !== undefined) {
-            const orderExpr = `((__rn_base * ${seedMult} + ${seedAdd}) % 2147483647)`;
-            sql = `SELECT * FROM (
-              SELECT *, row_number() over (PARTITION BY __strata ORDER BY ${orderExpr}) as __rn
+            const orderExpr = `((_mcp_rn_base_ * ${seedMult} + ${seedAdd}) % 2147483647)`;
+            innerSql = `SELECT * FROM (
+              SELECT *, row_number() over (PARTITION BY _mcp_strata_ ORDER BY ${orderExpr}) as _mcp_rn_
               FROM (
-                SELECT ${columnList}, ${strataCol} as __strata, row_number() over () as __rn_base
+                SELECT ${columnList}, ${strataCol} as _mcp_strata_, row_number() over () as _mcp_rn_base_
                 FROM ${table}${whereSqlStr}
               )
-            ) WHERE __rn <= ${perStratum} ORDER BY __rn, __strata LIMIT ${effectiveSize}`;
+            ) WHERE _mcp_rn_ <= ${perStratum} ORDER BY _mcp_rn_, _mcp_strata_ LIMIT ${effectiveSize}`;
           } else {
-            sql = `SELECT * FROM (
-              SELECT ${columnList}, row_number() over (PARTITION BY ${strataCol} ORDER BY RANDOM()) as __rn
+            innerSql = `SELECT * FROM (
+              SELECT ${columnList}, row_number() over (PARTITION BY ${strataCol} ORDER BY RANDOM()) as _mcp_rn_
               FROM ${table}${whereSqlStr}
-            ) WHERE __rn <= ${perStratum} ORDER BY __rn LIMIT ${effectiveSize}`;
+            ) WHERE _mcp_rn_ <= ${perStratum} ORDER BY _mcp_rn_ LIMIT ${effectiveSize}`;
           }
         } else {
           // random / reservoir
           if (input.seed !== undefined) {
-            sql = `SELECT * FROM (SELECT ${columnList}, row_number() over () as __rn FROM ${table}${whereSqlStr}) ORDER BY ((__rn * ${seedMult} + ${seedAdd}) % 2147483647) LIMIT ${effectiveSize}`;
+            innerSql = `SELECT * FROM (SELECT ${columnList}, row_number() over () as _mcp_rn_ FROM ${table}${whereSqlStr}) ORDER BY ((_mcp_rn_ * ${seedMult} + ${seedAdd}) % 2147483647) LIMIT ${effectiveSize}`;
           } else {
-            sql = `SELECT ${columnList} FROM ${table}${whereSqlStr} ORDER BY RANDOM() LIMIT ${effectiveSize}`;
+            innerSql = `SELECT ${columnList} FROM ${table}${whereSqlStr} ORDER BY RANDOM() LIMIT ${effectiveSize}`;
           }
         }
+
+        const uniqueProjectedCols = [...new Set(projectedCols)];
+        const sql =
+          !hasWildcard && uniqueProjectedCols.length > 0
+            ? `SELECT ${uniqueProjectedCols
+                .map((col) => {
+                  const qc = quoteSingleIdentifier(col);
+                  return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
+                })
+                .join(", ")} FROM (${innerSql})`
+            : innerSql;
 
         const result = await adapter.executeReadQuery(sql, sampleQueryParams);
 
@@ -351,9 +439,9 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
               const formattedRow: Record<string, unknown> = {};
               for (const key in row) {
                 if (
-                  key === "__rn" ||
-                  key === "__rn_base" ||
-                  key === "__strata"
+                  key === "_mcp_rn_" ||
+                  key === "_mcp_rn_base_" ||
+                  key === "_mcp_strata_"
                 ) {
                   continue;
                 }

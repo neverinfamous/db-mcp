@@ -3427,6 +3427,16 @@ describe("codemode api", () => {
         },
         expect.any(Object),
       );
+
+      // statsSample with schema-first positional args
+      await statsApi["statsSample"]?.("main", "test_products", 3);
+      expect(statsSampleTool.handler).toHaveBeenCalledWith(
+        {
+          table: "main.test_products",
+          sampleSize: 3,
+        },
+        expect.any(Object),
+      );
     });
 
     it("should normalize single-argument boolean strings for admin.indexStats", async () => {

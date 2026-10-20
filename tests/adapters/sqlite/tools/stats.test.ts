@@ -1570,6 +1570,39 @@ describe("Statistics Tools", () => {
       expect(levels.size).toBe(4);
       expect(balancedRes.rows[0]).toHaveProperty("log_level");
       expect(balancedRes.rows[0]).not.toHaveProperty("message");
+
+      // Null optional fields, 64-bit integer string preservation, rowid aliases, and table.* wildcards
+      await adapter.executeWriteQuery(
+        "CREATE TABLE bigint_sample (id INTEGER PRIMARY KEY, big_val INTEGER)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO bigint_sample VALUES (1, 9007199254740993), (2, -9007199254740993)",
+      );
+      const bigSampleRes = (await tools.get("sqlite_stats_sample")?.({
+        table: "bigint_sample",
+        sampleSize: null,
+        method: null,
+        fraction: null,
+        percentage: null,
+        strataColumn: null,
+        seed: 42,
+        selectColumns: ["rowid", "_rowid_", "oid", "bigint_sample.*"],
+        whereClause: null,
+        conditions: null,
+      })) as {
+        success: boolean;
+        rows: Record<string, unknown>[];
+      };
+      expect(bigSampleRes.success).toBe(true);
+      expect(bigSampleRes.rows.length).toBe(2);
+      const row1 = bigSampleRes.rows.find((r) => r["id"] === 1);
+      expect(row1).toEqual({
+        rowid: 1,
+        _rowid_: 1,
+        oid: 1,
+        id: 1,
+        big_val: "9007199254740993",
+      });
     });
   });
 

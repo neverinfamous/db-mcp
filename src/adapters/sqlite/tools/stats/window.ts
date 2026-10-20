@@ -5,6 +5,7 @@ import {
   formatCellValue,
   formatStatTable,
   buildStatWhereClause,
+  extractBareColumnName,
 } from "./helpers.js";
 import { quoteTableColumn } from "../core/convenience.js";
 
@@ -218,20 +219,32 @@ async function getWindowColumnList(
   selectColumns?: string[],
   resolvedTableName?: string,
   rankCol?: string,
-): Promise<{ columnList: string; hint?: string }> {
+  resolvedSchema?: string,
+): Promise<{ columnList: string; hint?: string; projectedColumns?: string[] }> {
   let columnList: string;
   let hint: string | undefined;
+  let projectedColumns: string[] | undefined;
 
   if (selectColumns && selectColumns.length > 0) {
     const sanitizedCols: string[] = [];
+    const projected: string[] = [];
+    let hasWildcard = false;
     for (const col of selectColumns) {
       const trimmed = col.trim();
-      if (trimmed === "*") {
+      const isWildcard =
+        trimmed === "*" ||
+        (!/["'`\]]\s*$/.test(trimmed) &&
+          resolvedTableName !== undefined &&
+          extractBareColumnName(trimmed, resolvedTableName, resolvedSchema) ===
+            "*");
+      if (isWildcard) {
+        hasWildcard = true;
         sanitizedCols.push("*");
         continue;
       }
       if (resolvedTableName !== undefined) {
         const resolvedCol = await validateColumnExists(adapter, table, trimmed);
+        projected.push(resolvedCol);
         if (ROWID_ALIASES.has(resolvedCol.toLowerCase())) {
           sanitizedCols.push(
             `${quoteSingleIdentifier(resolvedCol)} AS ${quoteSingleIdentifier(resolvedCol)}`,
@@ -240,12 +253,22 @@ async function getWindowColumnList(
           sanitizedCols.push(quoteSingleIdentifier(resolvedCol));
         }
       } else if (/^["`[].*["`\]]$/.test(trimmed)) {
-        sanitizedCols.push(quoteSingleIdentifier(unquoteIdentifier(trimmed)));
+        const unquoted = unquoteIdentifier(trimmed);
+        projected.push(unquoted);
+        sanitizedCols.push(quoteSingleIdentifier(unquoted));
       } else {
+        projected.push(trimmed);
         sanitizedCols.push(quoteIdentifier(trimmed));
       }
     }
+    if (hasWildcard && resolvedTableName !== undefined) {
+      const tableInfo = await adapter.describeTable(table);
+      for (const c of tableInfo.columns ?? []) {
+        if (c.name !== "") projected.push(c.name);
+      }
+    }
     columnList = sanitizedCols.join(", ");
+    if (projected.length > 0) projectedColumns = projected;
   } else {
     // Auto-limit: exclude TEXT/BLOB columns likely to hold long content
     const tableInfo = await adapter.describeTable(table);
@@ -293,9 +316,14 @@ async function getWindowColumnList(
     } else {
       columnList = "*";
     }
+    if (included.length > 0) projectedColumns = included;
   }
 
-  return hint ? { columnList, hint } : { columnList };
+  return {
+    columnList,
+    ...(hint ? { hint } : {}),
+    ...(projectedColumns ? { projectedColumns } : {}),
+  };
 }
 
 export function createWindowRankTool(
@@ -666,19 +694,23 @@ export function createWindowNtileTool(adapter: SqliteAdapter): ToolDefinition {
         const tableCheck = await validateTableExists(adapter, input.table);
 
         const table = formatStatTable(input.table, tableCheck);
-        const partitionSql = input.partitionBy
-          ? `PARTITION BY ${await sanitizePartitionBy(input.partitionBy, tableCheck.table, adapter, input.table)}`
+        const partitionExpr = input.partitionBy
+          ? await sanitizePartitionBy(input.partitionBy, tableCheck.table, adapter, input.table)
           : "";
-        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${await sanitizeOrderByExpr(input.orderBy, tableCheck.table, adapter, input.table)})`;
+        const partitionSql = partitionExpr ? `PARTITION BY ${partitionExpr}` : "";
+        const orderByExpr = await sanitizeOrderByExpr(input.orderBy, tableCheck.table, adapter, input.table);
+        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${orderByExpr})`;
 
-        const { columnList, hint } = await getWindowColumnList(
+        const { columnList, hint, projectedColumns } = await getWindowColumnList(
           adapter,
           input.table,
           input.selectColumns,
           tableCheck.table,
+          undefined,
+          tableCheck.schema,
         );
 
-        let sql = `SELECT ${columnList}, NTILE(${input.buckets}) ${overClause} as ntile FROM ${table}`;
+        let sql = `SELECT ${columnList}, NTILE(${input.buckets}) ${overClause} as _mcp_ntile_ FROM ${table}`;
         const { whereSql, whereParams } = await buildStatWhereClause(
           adapter,
           input.table,
@@ -689,10 +721,32 @@ export function createWindowNtileTool(adapter: SqliteAdapter): ToolDefinition {
           sql += ` WHERE ${whereSql}`;
           queryParams.push(...whereParams);
         }
+        const outerOrderBy = partitionExpr
+          ? `ORDER BY ${partitionExpr}, ${orderByExpr}`
+          : `ORDER BY ${orderByExpr}`;
+        sql += ` ${outerOrderBy}`;
         if (input.limit) sql += ` LIMIT ${input.limit}`;
         if (input.offset !== undefined && input.offset > 0) sql += ` OFFSET ${input.offset}`;
 
-        const result = await adapter.executeReadQuery(sql, queryParams);
+        const uniqueProjectedCols = [
+          ...new Set(
+            (projectedColumns ?? []).filter(
+              (col) => col.toLowerCase() !== "ntile",
+            ),
+          ),
+        ];
+        const finalSql =
+          (projectedColumns ?? []).length > 0
+            ? `SELECT ${uniqueProjectedCols
+                .map((col) => {
+                  const qc = quoteSingleIdentifier(col);
+                  return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
+                })
+                .concat(['"_mcp_ntile_" AS "ntile"'])
+                .join(", ")} FROM (${sql})`
+            : sql.replace("as _mcp_ntile_", "as ntile");
+
+        const result = await adapter.executeReadQuery(finalSql, queryParams);
         return { success: true, buckets: input.buckets, rowCount: result.rows?.length ?? 0, rows: result.rows?.map(row => { const formatted: Record<string, unknown> = {}; for (const k in row) { formatted[k] = formatCellValue(row[k]); } return formatted; }) ?? [], ...(hint ? { hint } : {}) };
       } catch (error: unknown) {
         return formatHandlerError(error);

@@ -6439,6 +6439,34 @@ function normalizeParams(
       /^(random|systematic|stratified|bernoulli|reservoir)(?:[_-\s]*sampling)?$/i.test(
         v.trim(),
       );
+    if (
+      args.length >= 2 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string"
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      if (
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !isSamplingMethod(args[1]) &&
+        !isWhereString(args[1]) &&
+        !isNumericArg(args[1]) &&
+        !/[,[\]*]/.test(args[1])
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
     const hasStratifiedMethod = args.slice(1).some((a) => {
       if (typeof a === "string") {
         return /^stratified(?:[_-\s]*sampling)?$/i.test(a.trim());
@@ -12875,6 +12903,10 @@ function normalizeParams(
                         "filter",
                         "where",
                         "whereClause",
+                        "schema",
+                        "database",
+                        "db",
+                        "alias",
                         "sampleSize",
                         "samplingMethod",
                         "sampleMethod",
