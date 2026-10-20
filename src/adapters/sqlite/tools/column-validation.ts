@@ -54,11 +54,12 @@ export async function validateTableExists(
   tableName: string,
 ): Promise<{ schema: string; table: string }> {
   validateIdentifierReference(tableName);
-  const parsed = parseTableReference(tableName);
+  const trimmedTableName = tableName.trim();
+  const parsed = parseTableReference(trimmedTableName);
   const schema: string | null =
     parsed.schema !== undefined && parsed.schema !== "" ? parsed.schema : null;
   const table =
-    parsed.schema === "" ? unquoteIdentifier(tableName) : parsed.table;
+    parsed.schema === "" ? unquoteIdentifier(trimmedTableName) : parsed.table;
 
   let pragmaQuery = "SELECT schema, name FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?)";
   
@@ -78,7 +79,7 @@ export async function validateTableExists(
   if ((!tableCheck.rows || tableCheck.rows.length === 0) && schema) {
     // If schema-qualified lookup failed, fall back to checking if tableName itself
     // is a table name containing literal dots in the available schemas (e.g. "dot.test")
-    const unquoted = unquoteIdentifier(tableName);
+    const unquoted = unquoteIdentifier(trimmedTableName);
     const fallbackCheck = await adapter.executeReadQuery(
       "SELECT schema, name FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?)",
       [unquoted],

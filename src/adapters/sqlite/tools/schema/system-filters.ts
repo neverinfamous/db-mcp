@@ -351,9 +351,10 @@ export async function resolveScopedTableRef(
   rawTableInput: string,
   explicitSchema?: string | null,
 ): Promise<{ schema: string; table: string; tableRefToValidate: string }> {
-  const parsedTable = parseTableReference(rawTableInput);
-  const rawUnquoted = unquoteIdentifier(rawTableInput);
-  const entirelyQuoted = isEntirelyQuotedIdentifier(rawTableInput.trim());
+  const trimmedTableInput = rawTableInput.trim();
+  const parsedTable = parseTableReference(trimmedTableInput);
+  const rawUnquoted = unquoteIdentifier(trimmedTableInput);
+  const entirelyQuoted = isEntirelyQuotedIdentifier(trimmedTableInput);
 
   if (explicitSchema !== undefined && explicitSchema !== null) {
     const literalQualifiedRef = `${quoteSingleIdentifier(explicitSchema)}.${quoteSingleIdentifier(rawUnquoted)}`;

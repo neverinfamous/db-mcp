@@ -1224,30 +1224,82 @@ function normalizeParams(
     }
   }
   if (isCreateIndex) {
+    const stripOuterQuotes = (s: string): string =>
+      s.trim().replace(/^["'`[]|["'`\]]$/g, "").trim();
     const isColumnListOrExpr = (s: string): boolean =>
       /[(),]|\s+(?:ASC|DESC|COLLATE)\b|^\[.*\]$/i.test(s.trim());
-    const isIndexFirst =
-      args.length >= 3 &&
+    const isIndexLike = (s: string): boolean => {
+      const base =
+        stripOuterQuotes(s)
+          .split(".")
+          .pop()
+          ?.replace(/^["'`[]|["'`\]]$/g, "")
+          .trim() ?? "";
+      return /^(?:idx|ix|uq|uniq|unique|index|fk|pk)[_-]|[_-](?:idx|ix|uq|uniq|unique|index)$/i.test(
+        base,
+      );
+    };
+    const isBoolStr = (s: string): boolean =>
+      ["true", "false"].includes(stripOuterQuotes(s).toLowerCase());
+    const isKnownSchemaStr = (s: string): boolean =>
+      ["main", "temp"].includes(stripOuterQuotes(s).toLowerCase());
+    const isWhereLikeStr = (s: string): boolean =>
+      /[=<>!]|\s+(?:is|in|like|glob|between|and|or|not)\b/i.test(s.trim());
+
+    let baseMapping: string[];
+    if (
+      args.length >= 4 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string" &&
+      (Array.isArray(args[3]) ||
+        (typeof args[3] === "string" &&
+          !isBoolStr(args[3]) &&
+          !isKnownSchemaStr(args[3]) &&
+          !isWhereLikeStr(args[3]) &&
+          (isColumnListOrExpr(args[3]) ||
+            (isKnownSchemaStr(args[0]) &&
+              (isIndexLike(args[1]) || isIndexLike(args[2]))))))
+    ) {
+      baseMapping =
+        isIndexLike(args[2]) && !isIndexLike(args[1])
+          ? ["schema", "table", "indexName", "columns"]
+          : ["schema", "indexName", "table", "columns"];
+    } else if (
+      args.length >= 4 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
       (Array.isArray(args[2]) ||
-        (typeof args[2] === "string" &&
-          ((/^idx[_-]|[_-]idx$/i.test(args[0].trim()) &&
-            !/^idx[_-]|[_-]idx$/i.test(args[2].trim())) ||
-            (isColumnListOrExpr(args[2]) && !isColumnListOrExpr(args[0])))));
-    const baseMapping = isIndexFirst
-      ? ["indexName", "table", "columns"]
-      : ["table", "columns", "indexName"];
-    if (args.length > 3) {
+        (typeof args[2] === "string" && isColumnListOrExpr(args[2]))) &&
+      typeof args[3] === "string" &&
+      !isBoolStr(args[3]) &&
+      !isKnownSchemaStr(args[3]) &&
+      !isWhereLikeStr(args[3]) &&
+      (isKnownSchemaStr(args[0]) ||
+        (!isIndexLike(args[0]) && isIndexLike(args[3])))
+    ) {
+      baseMapping = ["schema", "table", "columns", "indexName"];
+    } else {
+      const isIndexFirst =
+        args.length >= 3 &&
+        typeof args[0] === "string" &&
+        typeof args[1] === "string" &&
+        (Array.isArray(args[2]) ||
+          (typeof args[2] === "string" &&
+            ((isIndexLike(args[0]) && !isIndexLike(args[2])) ||
+              (isColumnListOrExpr(args[2]) && !isColumnListOrExpr(args[0])))));
+      baseMapping = isIndexFirst
+        ? ["indexName", "table", "columns"]
+        : ["table", "columns", "indexName"];
+    }
+    if (args.length > baseMapping.length) {
       const dynamicMapping = [...baseMapping];
       const boolKeys = ["unique", "ifNotExists"];
-      for (let i = 3; i < args.length; i++) {
+      for (let i = baseMapping.length; i < args.length; i++) {
         const arg = args[i];
         const cleanStr =
-          typeof arg === "string"
-            ? arg.trim().replace(/^["'`[]|["'`\]]$/g, "").trim().toLowerCase()
-            : "";
-        if (typeof arg === "boolean") {
+          typeof arg === "string" ? stripOuterQuotes(arg).toLowerCase() : "";
+        if (typeof arg === "boolean" || cleanStr === "true" || cleanStr === "false") {
           const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
           if (nextBool !== undefined) {
             dynamicMapping.push(nextBool);

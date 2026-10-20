@@ -15,6 +15,7 @@ import {
   isSpatialiteSystemTable,
   isSpatialiteSystemView,
 } from "../../../../src/adapters/sqlite/tools/core/index.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
 
 describe("Core Tools - Introspection", () => {
   let adapter: TestAdapter;
@@ -675,6 +676,94 @@ describe("Core Tools - Introspection", () => {
       expect(swappedAux.success).toBe(true);
       expect(swappedAux.count).toBe(1);
       expect(swappedAux.indexes?.[0]?.name).toBe("custom_index_one");
+    });
+
+    it("should coerce null optional fields, trim padded quoted identifiers, and support schema-first & string-boolean Code Mode positional args", async () => {
+      await adapter.rawQuery("ATTACH DATABASE ':memory:' AS aux_pos_db");
+      await adapter.executeWriteQuery(
+        "CREATE TABLE ws_idx_tbl (id INTEGER PRIMARY KEY, email TEXT, username TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TABLE aux_pos_db.aux_pos_tbl (id INTEGER PRIMARY KEY, code TEXT)",
+      );
+
+      // 1. Padded quoted identifiers and null optional fields in create_index / get_indexes / drop_index
+      const cNullWs = (await tools.get("sqlite_create_index")?.({
+        indexName: '  "idx_ws_email"  ',
+        table: '  "ws_idx_tbl"  ',
+        columns: ['  "email"  '],
+        name: null,
+        tableName: null,
+        schema: null,
+        unique: null,
+        ifNotExists: null,
+        condition: null,
+        where: null,
+      })) as { success: boolean; sql?: string };
+      expect(cNullWs.success).toBe(true);
+      expect(cNullWs.sql).toContain('"idx_ws_email" ON "ws_idx_tbl" ("email")');
+
+      const gNullWs = (await tools.get("sqlite_get_indexes")?.({
+        table: '  "ws_idx_tbl"  ',
+        tableName: null,
+        schema: null,
+        excludeSystemIndexes: null,
+      })) as { success: boolean; count?: number; indexes?: { name: string }[] };
+      expect(gNullWs.success).toBe(true);
+      expect(gNullWs.count).toBe(1);
+      expect(gNullWs.indexes?.[0]?.name).toBe("idx_ws_email");
+
+      const dNullWs = (await tools.get("sqlite_drop_index")?.({
+        indexName: '  "idx_ws_email"  ',
+        name: null,
+        schema: null,
+        ifExists: null,
+      })) as { success: boolean };
+      expect(dNullWs.success).toBe(true);
+
+      // 2. Code Mode positional permutations: string booleans, schema-first 4-arg, and attached-DB 4th arg
+      const api = createSqliteApi(adapter.getToolDefinitions()).createSandboxBindings();
+      const schemaApi = api["schema"] as Record<
+        string,
+        (...args: unknown[]) => Promise<Record<string, unknown>>
+      >;
+
+      const posStrBool = await schemaApi["createIndex"]?.(
+        "ws_idx_tbl",
+        ["email"],
+        "idx_pos_str_bool",
+        "true",
+        "true",
+      );
+      expect(posStrBool?.["success"]).toBe(true);
+      expect(String(posStrBool?.["sql"])).toContain("CREATE UNIQUE INDEX IF NOT EXISTS");
+
+      const posSchemaFirst1 = await schemaApi["createIndex"]?.(
+        "main",
+        "ws_idx_tbl",
+        ["username"],
+        "idx_schema_first_1",
+      );
+      expect(posSchemaFirst1?.["success"]).toBe(true);
+      expect(String(posSchemaFirst1?.["sql"])).toContain('"idx_schema_first_1" ON "ws_idx_tbl" ("username")');
+
+      const posSchemaFirst2 = await schemaApi["createIndex"]?.(
+        "main",
+        "idx_schema_first_2",
+        "ws_idx_tbl",
+        ["email", "username"],
+      );
+      expect(posSchemaFirst2?.["success"]).toBe(true);
+      expect(String(posSchemaFirst2?.["sql"])).toContain('"idx_schema_first_2" ON "ws_idx_tbl" ("email", "username")');
+
+      const posAuxFourthArg = await schemaApi["createIndex"]?.(
+        "aux_pos_tbl",
+        ["code"],
+        "idx_aux_fourth",
+        "aux_pos_db",
+      );
+      expect(posAuxFourthArg?.["success"]).toBe(true);
+      expect(String(posAuxFourthArg?.["sql"])).toContain('"aux_pos_db"."idx_aux_fourth" ON "aux_pos_tbl" ("code")');
     });
   });
 });

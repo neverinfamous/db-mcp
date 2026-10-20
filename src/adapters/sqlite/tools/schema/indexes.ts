@@ -227,17 +227,36 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
         } catch (error: unknown) {
           return formatHandlerError(error);
         }
+      } else if (
+        input.condition !== undefined &&
+        /^[A-Za-z_][A-Za-z0-9_]*$/.test(
+          unquoteIdentifier(input.condition.trim()).trim(),
+        )
+      ) {
+        try {
+          const condAsSchema = await resolveExplicitSchema(
+            adapter,
+            input.condition,
+          );
+          await resolveScopedTableRef(adapter, input.table, condAsSchema);
+          explicitSchema = condAsSchema;
+          delete input.condition;
+          input.schema = condAsSchema;
+        } catch {
+          // Not a valid attached schema for this table; keep as WHERE condition
+        }
       }
 
       const resolveIndexNameAndSchema = async (
         idxInput: string,
       ): Promise<{ actualIndexName: string; indexSchema: string | undefined }> => {
-        const rawUnquoted = unquoteIdentifier(idxInput);
-        const parsedIdx = parseTableReference(idxInput);
+        const trimmedIdx = idxInput.trim();
+        const rawUnquoted = unquoteIdentifier(trimmedIdx);
+        const parsedIdx = parseTableReference(trimmedIdx);
         let resolvedName = rawUnquoted;
         let resolvedSchema = explicitSchema;
         if (
-          !isEntirelyQuotedIdentifier(idxInput.trim()) &&
+          !isEntirelyQuotedIdentifier(trimmedIdx) &&
           parsedIdx.schema !== undefined &&
           parsedIdx.schema !== ""
         ) {
@@ -275,6 +294,9 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
           resolved = await resolveScopedTableRef(adapter, input.table, explicitSchema);
         } catch (tblErr: unknown) {
           const firstCol = input.columns[0];
+          let recoveredResolved:
+            | { schema: string; table: string; tableRefToValidate: string }
+            | undefined = undefined;
           if (
             tblErr instanceof ResourceNotFoundError &&
             input.columns.length === 1 &&
@@ -300,13 +322,43 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
                 table: firstCol,
                 columns: [swappedCol],
               };
-              resolved = swappedResolved;
+              recoveredResolved = swappedResolved;
             } catch {
-              throw tblErr;
+              // Fall through to check (indexName, table) swap
             }
-          } else {
+          }
+          if (
+            recoveredResolved === undefined &&
+            tblErr instanceof ResourceNotFoundError
+          ) {
+            try {
+              validateTargetIdentifier(input.indexName, "Table");
+              const swappedTblResolved = await resolveScopedTableRef(
+                adapter,
+                input.indexName,
+                explicitSchema,
+              );
+              const swappedIndexName = input.table;
+              const swappedTableName = input.indexName;
+              const swappedIdxResolved = await resolveIndexNameAndSchema(
+                swappedIndexName,
+              );
+              actualIndexName = swappedIdxResolved.actualIndexName;
+              indexSchema = swappedIdxResolved.indexSchema;
+              input = {
+                ...input,
+                indexName: swappedIndexName,
+                table: swappedTableName,
+              };
+              recoveredResolved = swappedTblResolved;
+            } catch {
+              // Fall through
+            }
+          }
+          if (recoveredResolved === undefined) {
             throw tblErr;
           }
+          resolved = recoveredResolved;
         }
         targetSchema = resolved.schema;
         actualTableName = resolved.table;
@@ -474,9 +526,10 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
           : `SELECT '${s.replace(/'/g, "''")}' as schema_name, tbl_name FROM ${quoteSingleIdentifier(s)}.sqlite_master WHERE type='index' AND name=? COLLATE NOCASE`;
       const buildAllSchemasQuery = (): string => schemas.map(buildSchemaQuery).join(" UNION ALL ");
 
-      const rawUnquotedIndex = unquoteIdentifier(input.indexName);
-      const entirelyQuoted = isEntirelyQuotedIdentifier(input.indexName.trim());
-      const parsed = parseTableReference(input.indexName);
+      const trimmedIndexInput = input.indexName.trim();
+      const rawUnquotedIndex = unquoteIdentifier(trimmedIndexInput);
+      const entirelyQuoted = isEntirelyQuotedIdentifier(trimmedIndexInput);
+      const parsed = parseTableReference(trimmedIndexInput);
       let actualIndexName = entirelyQuoted || parsed.schema === "" ? rawUnquotedIndex : parsed.table;
       let schemaPrefix =
         !entirelyQuoted && parsed.schema !== undefined && parsed.schema !== ""
@@ -484,7 +537,7 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
           : null;
 
       if (input.schema !== undefined) {
-        const rawSchema = unquoteIdentifier(input.schema).trim();
+        const rawSchema = unquoteIdentifier(input.schema.trim()).trim();
         if (!isKnownSchema(rawSchema)) {
           return formatHandlerError(
             new ResourceNotFoundError(`Schema '${rawSchema}' does not exist or is not attached`, "SCHEMA_NOT_FOUND", {

@@ -19,6 +19,17 @@ const coerceBoolean = (val: unknown): unknown => {
   return val;
 };
 
+const stripNullFields = (
+  rec: Record<string, unknown>,
+  keys: readonly string[],
+): void => {
+  for (const k of keys) {
+    if (rec[k] === null) {
+      rec[k] = undefined;
+    }
+  }
+};
+
 const IndexEntrySchema = z.object({
   name: z.string(),
   table: z.string(),
@@ -153,8 +164,8 @@ const coerceColumns = (val: unknown): unknown => {
 };
 
 export const CreateIndexSchema = z.preprocess(
-  (val) =>
-    resolveAliases(val, {
+  (val) => {
+    const resolved = resolveAliases(val, {
       tableName: "table",
       name: "indexName",
       index: "indexName",
@@ -168,7 +179,26 @@ export const CreateIndexSchema = z.preprocess(
       database: "schema",
       db: "schema",
       alias: "schema",
-    }),
+    });
+    if (
+      typeof resolved === "object" &&
+      resolved !== null &&
+      !Array.isArray(resolved)
+    ) {
+      const rec: Record<string, unknown> = { ...resolved };
+      stripNullFields(rec, [
+        "name",
+        "tableName",
+        "schema",
+        "unique",
+        "ifNotExists",
+        "condition",
+        "where",
+      ]);
+      return rec;
+    }
+    return resolved;
+  },
   z.object({
     indexName: z.string().describe("Name of the index"),
     name: z.string().optional().describe("Alias for indexName"),
@@ -200,23 +230,23 @@ export const GetIndexesSchema = z.preprocess(
     if (
       typeof resolved === "object" &&
       resolved !== null &&
-      !Array.isArray(resolved) &&
-      !(
-        "excludeSystemIndexes" in resolved &&
-        resolved.excludeSystemIndexes !== undefined
-      )
+      !Array.isArray(resolved)
     ) {
-      const inc: unknown =
-        "includeSystemIndexes" in resolved &&
-        resolved.includeSystemIndexes !== undefined
-          ? resolved.includeSystemIndexes
-          : "includeSystem" in resolved
-            ? resolved.includeSystem
-            : undefined;
-      const coerced = coerceBoolean(inc);
-      if (typeof coerced === "boolean") {
-        Object.assign(resolved, { excludeSystemIndexes: !coerced });
+      const rec: Record<string, unknown> = { ...resolved };
+      stripNullFields(rec, [
+        "table",
+        "tableName",
+        "schema",
+        "excludeSystemIndexes",
+      ]);
+      if (rec["excludeSystemIndexes"] === undefined) {
+        const inc = rec["includeSystemIndexes"] ?? rec["includeSystem"];
+        const coerced = coerceBoolean(inc);
+        if (typeof coerced === "boolean") {
+          rec["excludeSystemIndexes"] = !coerced;
+        }
       }
+      return rec;
     }
     return resolved;
   },
@@ -235,8 +265,8 @@ export const GetIndexesSchema = z.preprocess(
 );
 
 export const DropIndexSchema = z.preprocess(
-  (val) =>
-    resolveAliases(val, {
+  (val) => {
+    const resolved = resolveAliases(val, {
       name: "indexName",
       index: "indexName",
       index_name: "indexName",
@@ -245,7 +275,18 @@ export const DropIndexSchema = z.preprocess(
       database: "schema",
       db: "schema",
       alias: "schema",
-    }),
+    });
+    if (
+      typeof resolved === "object" &&
+      resolved !== null &&
+      !Array.isArray(resolved)
+    ) {
+      const rec: Record<string, unknown> = { ...resolved };
+      stripNullFields(rec, ["name", "schema", "ifExists"]);
+      return rec;
+    }
+    return resolved;
+  },
   z.object({
     indexName: z.string().describe("Name of the index to drop"),
     name: z.string().optional().describe("Alias for indexName"),
