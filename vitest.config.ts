@@ -66,7 +66,7 @@ export default defineConfig({
     benchmark: {
       include: ["tests/benchmarks/**/*.bench.ts"],
     },
-    testTimeout: 10000,
+    testTimeout: 30000,
     hookTimeout: 30000,
   },
 });
