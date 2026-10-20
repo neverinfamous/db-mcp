@@ -860,12 +860,13 @@ export function createJsonNormalizeColumnTool(
         }
 
         const tableTypeInfo = await adapter.executeReadQuery(
-          "SELECT type, schema, wr FROM pragma_table_list WHERE LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)",
+          "SELECT type, schema, wr, strict FROM pragma_table_list WHERE LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)",
           [tableName, schema],
         );
         const resolvedRow = tableTypeInfo.rows?.[0];
         const tableType = resolvedRow?.["type"];
         const isWithoutRowid = Number(resolvedRow?.["wr"] ?? 0) === 1;
+        const isStrict = Number(resolvedRow?.["strict"] ?? 0) === 1;
         if (tableType === "view") {
           throw new ValidationError(
             "Cannot normalize columns in a view",
@@ -893,6 +894,39 @@ export function createJsonNormalizeColumnTool(
             "Cannot normalize _version column. It is managed automatically by OCC triggers.",
             "VALIDATION_ERROR",
           );
+        }
+
+        const colXInfo = await adapter.executeReadQuery(
+          "SELECT type, hidden FROM pragma_table_xinfo(?, ?) WHERE LOWER(name) = LOWER(?)",
+          [tableName, schema, unquoteIdentifier(column)],
+        );
+        const colInfoRow = colXInfo.rows?.[0];
+        const colHidden = Number(colInfoRow?.["hidden"] ?? 0);
+        if (colHidden === 2 || colHidden === 3) {
+          throw new ValidationError(
+            `Cannot normalize generated column '${unquoteIdentifier(column)}'`,
+            "VALIDATION_ERROR",
+          );
+        }
+        if (isStrict && typeof colInfoRow?.["type"] === "string") {
+          const colDeclaredType = colInfoRow["type"].trim().toUpperCase();
+          if (
+            input.outputFormat === "jsonb" &&
+            colDeclaredType !== "" &&
+            colDeclaredType !== "BLOB" &&
+            colDeclaredType !== "ANY"
+          ) {
+            throw new ValidationError(
+              `Cannot normalize '${unquoteIdentifier(column)}' (${colDeclaredType}) to binary JSONB in STRICT table '${tableName}'. STRICT tables only allow binary JSONB in BLOB or ANY columns.`,
+              "VALIDATION_ERROR",
+            );
+          }
+          if (input.outputFormat === "text" && colDeclaredType === "BLOB") {
+            throw new ValidationError(
+              `Cannot normalize '${unquoteIdentifier(column)}' (BLOB) to text JSON in STRICT table '${tableName}'. STRICT tables do not allow TEXT values in BLOB columns.`,
+              "VALIDATION_ERROR",
+            );
+          }
         }
 
         if (input.expectedVersion === undefined) {

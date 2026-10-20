@@ -7376,6 +7376,35 @@ function normalizeParams(
         /[=<>!()]|\b(?:is|in|like|glob|between|and|or|not|null)\b/i.test(t)
       );
     };
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string" &&
+      args[2].trim() !== "" &&
+      isNaN(Number(args[2].trim())) &&
+      !["text", "jsonb", "preserve"].includes(args[2].trim().toLowerCase()) &&
+      !isConditionStr(args[2])
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      if (
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase())
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
     const dynamicMapping: string[] = ["table", "column"];
     const restKeys = ["outputFormat", "conditions", "expectedVersion"];
     for (let i = 2; i < args.length; i++) {
