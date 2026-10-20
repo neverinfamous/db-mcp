@@ -429,7 +429,6 @@ export function createMigrationRisksTool(
 
             const noCommentsPart = stripSqlComments(cleanedPart).trim();
             const analyzedPart = stripCommentsAndLiterals(cleanedPart).trim();
-            const upper = analyzedPart.toUpperCase();
             const effectiveAnalyzedPart = /^WITH\b/i.test(analyzedPart)
               ? (extractMainStatementAfterWith(analyzedPart) ?? analyzedPart)
               : analyzedPart;
@@ -563,7 +562,7 @@ export function createMigrationRisksTool(
               if (
                 /\b(?:MODIFY|CHANGE)\s+(?:COLUMN\s+)?(?:\w+|["'`[\]])/i.test(analyzedPart) ||
                 /\bALTER\s+COLUMN\b/i.test(analyzedPart) ||
-                /\bALTER\s+TABLE\s+(?:(?:\w+|"(?:[^"]|"")+"|'(?:[^']|'')+'|`(?:[^`]|``)+`|\[[^\]]+\])\s*\.\s*)?(?:"(?:[^"]|"")+"|'(?:[^']|'')*'|`(?:[^`]|``)+`|\[[^\]]+\]|\w+)\s+ALTER\s+(?:COLUMN\s+)?(?:\w+|["'`[\]])/i.test(analyzedPart)
+                /\bALTER\s+TABLE\s+(?:(?:\w+|"(?:[^"]|"")+"|'(?:[^']|'')*'|`(?:[^`]|``)+`|\[[^\]]+\])\s*\.\s*)?(?:"(?:[^"]|"")+"|'(?:[^']|'')*'|`(?:[^`]|``)+`|\[[^\]]+\]|\w+)\s+ALTER\s+(?:COLUMN\s+)?(?:\w+|["'`[\]])/i.test(analyzedPart)
               ) {
                 addRisk(
                   "critical",
@@ -572,7 +571,14 @@ export function createMigrationRisksTool(
                   "Use the copy-table strategy: create new table, copy data, drop old, rename.",
                 );
               }
-              if (/\bDROP\s+(?:COLUMN\s+)?(?:\w+|["'`[\]])/i.test(analyzedPart)) {
+              if (/\bDROP\s+(?:CONSTRAINT\b|PRIMARY\s+KEY\b|FOREIGN\s+KEY\b)/i.test(analyzedPart)) {
+                addRisk(
+                  "critical",
+                  "alter_limitation",
+                  "SQLite does not support dropping constraints (DROP CONSTRAINT, DROP PRIMARY KEY, DROP FOREIGN KEY) via ALTER TABLE.",
+                  "Create a new table without the constraint, copy data, drop old, and rename.",
+                );
+              } else if (/\bDROP\s+(?:COLUMN\s+)?(?:\w+|["'`[\]])/i.test(analyzedPart)) {
                 addRisk(
                   "high",
                   "alter_limitation",
@@ -589,7 +595,32 @@ export function createMigrationRisksTool(
                   "Verify SQLite version >= 3.25.0.",
                 );
               }
-              const isAddColumn = /\bADD\s+(?:COLUMN\s+)?/i.test(analyzedPart);
+              const isTableConstraintAdd = /\bADD\s+(?:CONSTRAINT\b|FOREIGN\s+KEY\b|CHECK\s*\()/i.test(analyzedPart);
+              const isAddColumn = !isTableConstraintAdd && /\bADD\s+(?:COLUMN\s+)?/i.test(analyzedPart);
+              if (isTableConstraintAdd) {
+                addRisk(
+                  "critical",
+                  "alter_limitation",
+                  "SQLite does not support ADD CONSTRAINT, ADD FOREIGN KEY, or ADD CHECK via ALTER TABLE.",
+                  "Create a new table with the constraint, copy data, drop old, and rename.",
+                );
+              }
+              if (isAddColumn && /\b(?:GENERATED\s+ALWAYS\s+)?AS\s*\([\s\S]*\)\s*STORED\b/i.test(analyzedPart)) {
+                addRisk(
+                  "critical",
+                  "alter_limitation",
+                  "SQLite does not support adding a STORED generated column via ALTER TABLE (only VIRTUAL generated columns can be added).",
+                  "Use a VIRTUAL generated column or recreate the table via the copy-table strategy.",
+                );
+              }
+              if (isAddColumn && /\bDEFAULT\s+CURRENT_(?:TIME|DATE|TIMESTAMP)\b/i.test(analyzedPart)) {
+                addRisk(
+                  "high",
+                  "alter_limitation",
+                  "Adding a column with a non-constant DEFAULT (CURRENT_TIME, CURRENT_DATE, CURRENT_TIMESTAMP) will fail if the table has existing rows.",
+                  "Use a constant DEFAULT or add the column as nullable and backfill.",
+                );
+              }
               if (isAddColumn && /\bNOT\s+NULL\b/i.test(analyzedPart)) {
                 if (
                   (!/\bDEFAULT\b/i.test(analyzedPart) ||
@@ -618,14 +649,6 @@ export function createMigrationRisksTool(
                   "alter_limitation",
                   "Adding a UNIQUE column that may conflict with existing data will fail.",
                   "Verify no duplicate values exist, or add the column as nullable first.",
-                );
-              }
-              if (/\bADD\s+CONSTRAINT\b/i.test(analyzedPart)) {
-                addRisk(
-                  "critical",
-                  "alter_limitation",
-                  "SQLite does not support ADD CONSTRAINT via ALTER TABLE.",
-                  "Create a new table with the constraint, copy data, drop old, and rename.",
                 );
               }
 
@@ -824,8 +847,8 @@ export function createMigrationRisksTool(
 
           // CREATE TABLE with FTS5
           if (
-            upper.includes("CREATE VIRTUAL TABLE") &&
-            upper.includes("FTS5")
+            /^CREATE\s+VIRTUAL\s+TABLE\b/i.test(analyzedPart) &&
+            /\bFTS5\b/i.test(analyzedPart)
           ) {
             addRisk(
               "low",
@@ -836,11 +859,7 @@ export function createMigrationRisksTool(
           }
 
           // Transaction-wrapped DDL
-          if (
-            upper.startsWith("BEGIN") ||
-            upper === "COMMIT" ||
-            upper === "ROLLBACK"
-          ) {
+          if (/^(?:BEGIN|COMMIT|ROLLBACK|END)\b/i.test(analyzedPart)) {
             addRisk(
               "low",
               "transaction",
@@ -849,7 +868,7 @@ export function createMigrationRisksTool(
           }
 
           // PRAGMA writable_schema
-          if (/^PRAGMA\s+(?:['"`[]?\w+['"`\]]?\s*\.\s*)?['"`[]?writable_schema['"`\]]?(?:\s*=\s*|\s*\(\s*)['"`]?(?:1|ON|TRUE)['"`]?(?:\s*\)|(?:\s|$|;))/i.test(noCommentsPart)) {
+          if (/^PRAGMA(?:\s+|(?=['"`[]))(?:['"`[]?\w+['"`\]]?\s*\.\s*)?['"`[]?writable_schema['"`\]]?(?:\s*=\s*|\s*\(\s*)['"`]?(?:1|ON|TRUE|YES)['"`]?(?:\s*\)|(?:\s|$|;))/i.test(noCommentsPart)) {
             addRisk(
               "critical",
               "corruption",
@@ -859,7 +878,7 @@ export function createMigrationRisksTool(
           }
 
           // sqlite_master direct modification
-          if (/^(?:UPDATE\s+(?:OR\s+\w+\s+)?|(?:INSERT|REPLACE)\s+(?:OR\s+\w+\s+)?(?:INTO\s+)?|DELETE\s+(?:FROM\s+)?)(?:['"`[]?\w+['"`\]]?\s*\.\s*)?['"`[]?(?:sqlite_master|sqlite_schema|sqlite_temp_master|sqlite_temp_schema)['"`\]]?(?:\s|\(|$)/i.test(effectiveNoCommentsPart)) {
+          if (/^(?:UPDATE(?:\s+OR\s+\w+)?(?:\s+|(?=['"`[]))|(?:INSERT|REPLACE)(?:\s+OR\s+\w+)?(?:\s+INTO)?(?:\s+|(?=['"`[]))|DELETE(?:\s+FROM)?(?:\s+|(?=['"`[])))(?:['"`[]?\w+['"`\]]?\s*\.\s*)?['"`[]?(?:sqlite_master|sqlite_schema|sqlite_temp_master|sqlite_temp_schema)['"`\]]?(?:\s|\(|$|(?<=["'`\]]))/i.test(effectiveNoCommentsPart)) {
             addRisk(
               "critical",
               "corruption",

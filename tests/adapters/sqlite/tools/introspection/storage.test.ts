@@ -145,5 +145,37 @@ describe("Storage Analysis Tool", () => {
       expect(tbl?.rowCount).toBe(3);
       expect(tbl?.avgRowBytes).toBeGreaterThan(0);
     });
+
+    it("should coerce null optional parameters and always exclude internal sqlite_ and _mcp_ tables even when excludeSystemTables is false", async () => {
+      await adapter.executeWriteQuery("CREATE TABLE _mcp_internal_test (id INTEGER PRIMARY KEY)");
+      await adapter.executeWriteQuery("CREATE TABLE user_storage_tbl (id INTEGER PRIMARY KEY, name TEXT)");
+      await adapter.executeWriteQuery("INSERT INTO user_storage_tbl (name) VALUES ('a')");
+
+      const nullRes = (await tools.get("sqlite_storage_analysis")?.({
+        includeTableDetails: null,
+        excludeSystemTables: null,
+        limit: null,
+      })) as {
+        success: boolean;
+        tables: { name: string }[];
+      };
+      expect(nullRes.success).toBe(true);
+      expect(nullRes.tables.some((t) => t.name === "user_storage_tbl")).toBe(true);
+
+      const includeSysRes = (await tools.get("sqlite_storage_analysis")?.({
+        includeSystemTables: true,
+        tableDetails: true,
+        maxResults: 20,
+      })) as {
+        success: boolean;
+        tables: { name: string }[];
+      };
+      expect(includeSysRes.success).toBe(true);
+      expect(
+        includeSysRes.tables.some(
+          (t) => t.name.startsWith("sqlite_") || t.name.startsWith("_mcp_"),
+        ),
+      ).toBe(false);
+    });
   });
 });

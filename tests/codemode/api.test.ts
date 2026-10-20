@@ -414,6 +414,15 @@ describe("codemode api", () => {
         { statements: ["DROP TABLE test_users", "VACUUM"] },
         expect.any(Object),
       );
+
+      await api.introspection.migrationRisks(
+        ["DROP TABLE test_users"],
+        "VACUUM",
+      );
+      expect(risksTool.handler).toHaveBeenCalledWith(
+        { statements: ["DROP TABLE test_users", "VACUUM"] },
+        expect.any(Object),
+      );
     });
 
     it("should handle vacuum positional arguments", async () => {

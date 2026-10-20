@@ -1338,6 +1338,83 @@ describe("Introspection Schema Tools", () => {
       // Statement 8 ('tbl$2') must not collide with statement 7 ('tbl$1')
       expect(result.risks.some((r) => r.statementIndex === 8)).toBe(false);
     });
+
+    it("should detect DROP CONSTRAINT/PRIMARY KEY/FOREIGN KEY, ADD FOREIGN KEY/CHECK, STORED generated columns, non-constant DEFAULT, multi-space FTS5, transaction variants, adjacent quotes on sqlite_master/writable_schema, and null/JSON-array inputs", async () => {
+      const result = (await tools.get("sqlite_migration_risks")?.({
+        statements: JSON.stringify([
+          "ALTER TABLE employees DROP CONSTRAINT chk_age",
+          "ALTER TABLE employees DROP PRIMARY KEY",
+          "ALTER TABLE employees DROP FOREIGN KEY fk_dept",
+          "ALTER TABLE employees ADD FOREIGN KEY (department_id) REFERENCES departments(id)",
+          "ALTER TABLE employees ADD CHECK (salary > 0)",
+          "ALTER TABLE employees ADD COLUMN gen_col TEXT GENERATED ALWAYS AS (name) STORED",
+          "ALTER TABLE employees ADD COLUMN created_at TEXT DEFAULT CURRENT_TIMESTAMP",
+          "CREATE  VIRTUAL  TABLE docs_fts USING fts5(content)",
+          "COMMIT TRANSACTION",
+          "ROLLBACK TRANSACTION",
+          "END TRANSACTION",
+          'DELETE FROM"sqlite_master"',
+          'UPDATE"sqlite_master"SET sql = NULL WHERE 1=1',
+          "PRAGMA writable_schema = YES",
+          'PRAGMA"writable_schema"=1',
+        ]),
+        statement: null,
+        sql: null,
+      })) as {
+        success: boolean;
+        risks: {
+          statementIndex: number;
+          riskLevel: string;
+          category: string;
+          description: string;
+        }[];
+        summary: { totalStatements: number; totalRisks: number; highestRisk: string };
+      };
+
+      expect(result.success).toBe(true);
+      expect(result.summary.totalStatements).toBe(15);
+      // 0, 1, 2: DROP CONSTRAINT / PRIMARY KEY / FOREIGN KEY -> critical (not high DROP COLUMN)
+      for (const idx of [0, 1, 2, 3, 4, 5]) {
+        const risk = result.risks.find((r) => r.statementIndex === idx);
+        expect(risk?.riskLevel).toBe("critical");
+        expect(risk?.category).toBe("alter_limitation");
+      }
+      // 6: DEFAULT CURRENT_TIMESTAMP -> high
+      const r6 = result.risks.find((r) => r.statementIndex === 6);
+      expect(r6?.riskLevel).toBe("high");
+      expect(r6?.category).toBe("alter_limitation");
+      // 7: multi-space FTS5 -> low
+      const r7 = result.risks.find((r) => r.statementIndex === 7);
+      expect(r7?.riskLevel).toBe("low");
+      expect(r7?.category).toBe("fts5");
+      // 8, 9, 10: COMMIT/ROLLBACK/END TRANSACTION -> low
+      for (const idx of [8, 9, 10]) {
+        const risk = result.risks.find((r) => r.statementIndex === idx);
+        expect(risk?.riskLevel).toBe("low");
+        expect(risk?.category).toBe("transaction");
+      }
+      // 11, 12, 13, 14: corruption -> critical
+      for (const idx of [11, 12, 13, 14]) {
+        const risk = result.risks.find(
+          (r) => r.statementIndex === idx && r.category === "corruption",
+        );
+        expect(risk?.riskLevel).toBe("critical");
+      }
+
+      // Also verify fallback to sql when statement is whitespace/empty and statements is null
+      const fallbackRes = (await tools.get("sqlite_migration_risks")?.({
+        statements: null,
+        statement: "   ",
+        sql: "DROP TABLE departments",
+      })) as {
+        success: boolean;
+        summary: { totalStatements: number; totalRisks: number; highestRisk: string };
+      };
+      expect(fallbackRes.success).toBe(true);
+      expect(fallbackRes.summary.totalStatements).toBe(1);
+      expect(fallbackRes.summary.totalRisks).toBe(1);
+      expect(fallbackRes.summary.highestRisk).toBe("critical");
+    });
   });
 
   // ===========================================================================

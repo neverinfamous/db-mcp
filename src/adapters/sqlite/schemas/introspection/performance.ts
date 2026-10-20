@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 
 const coerceNumber = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
@@ -13,6 +14,7 @@ const coerceNumber = (val: unknown): unknown => {
 };
 
 const coerceBoolean = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "string") {
     const lower = val.toLowerCase().trim();
     if (lower === "true" || lower === "1") return true;
@@ -313,23 +315,47 @@ export const IndexAuditSchema = z
 
 export type IndexAuditInput = z.infer<typeof IndexAuditSchema>;
 
+const coerceStatements = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) return parsed;
+      } catch {
+        // Fall through to single-string statement array
+      }
+    }
+    return [val];
+  }
+  return val;
+};
+
 export const MigrationRisksSchema = z
   .object({
     statements: z
       .preprocess(
-        (val: unknown): unknown => (typeof val === "string" ? [val] : val),
+        coerceStatements,
         z
           .array(z.string().trim().min(1, "statement cannot be empty string"))
-          .max(100, "Maximum 100 statements can be analyzed at once"),
+          .max(100, "Maximum 100 statements can be analyzed at once")
+          .optional(),
       )
       .optional()
       .describe("Array of DDL statements to analyze for risks"),
     statement: z
-      .string()
+      .preprocess(
+        (val: unknown): unknown => (val === null ? undefined : val),
+        z.string().optional(),
+      )
       .optional()
       .describe("Single DDL statement to analyze (alias for statements)"),
     sql: z
-      .string()
+      .preprocess(
+        (val: unknown): unknown => (val === null ? undefined : val),
+        z.string().optional(),
+      )
       .optional()
       .describe(
         "Single DDL statement or script to analyze (alias for statements)",
@@ -355,9 +381,12 @@ export const MigrationRisksSchema = z
     let stmts: string[] = [];
     if (data.statements !== undefined && data.statements.length > 0) {
       stmts = data.statements;
-    } else if (typeof data.statement === "string") {
+    } else if (
+      typeof data.statement === "string" &&
+      data.statement.trim() !== ""
+    ) {
       stmts = [data.statement];
-    } else if (typeof data.sql === "string") {
+    } else if (typeof data.sql === "string" && data.sql.trim() !== "") {
       stmts = [data.sql];
     }
     return {

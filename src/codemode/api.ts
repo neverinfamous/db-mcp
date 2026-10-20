@@ -864,13 +864,17 @@ function normalizeParams(
         methodName === "risks" ||
         scopedKey === "introspection.migrationRisks" ||
         scopedKey === "introspection.risks") &&
-      typeof args[0] === "string" &&
-      typeof args[1] === "string"
+      (typeof args[0] === "string" || Array.isArray(args[0])) &&
+      (typeof args[1] === "string" || Array.isArray(args[1]))
     ) {
       const stmts: string[] = [];
       for (const a of args) {
         if (typeof a === "string") {
           stmts.push(a);
+        } else if (Array.isArray(a)) {
+          for (const item of a) {
+            if (typeof item === "string") stmts.push(item);
+          }
         }
       }
       result[paramMapping] = stmts;

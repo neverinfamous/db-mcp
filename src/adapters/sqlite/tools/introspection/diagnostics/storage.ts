@@ -74,8 +74,11 @@ export function createStorageAnalysisTool(
         const input = StorageAnalysisSchema.parse(
           mapStrictAliases(params, {
             includeDetails: "includeTableDetails",
+            tableDetails: "includeTableDetails",
+            details: "includeTableDetails",
             excludeSystem: "excludeSystemTables",
             maxTables: "limit",
+            maxResults: "limit",
           }),
         );
 
@@ -117,7 +120,7 @@ export function createStorageAnalysisTool(
               `SELECT m.tbl_name as name, SUM(d.pgsize) as size_bytes, COUNT(d.name) as page_count
                FROM main.dbstat d
                JOIN main.sqlite_master m ON d.name = m.name COLLATE NOCASE AND m.type IN ('table', 'index')
-               ${excludeSystem ? "WHERE m.tbl_name NOT LIKE 'sqlite_%' AND m.tbl_name NOT LIKE '_mcp_%'" : ""}
+               WHERE m.tbl_name NOT LIKE 'sqlite_%' AND m.tbl_name NOT LIKE '_mcp_%'
                GROUP BY m.tbl_name COLLATE NOCASE
                ORDER BY size_bytes DESC`,
             );
@@ -179,7 +182,7 @@ export function createStorageAnalysisTool(
             // dbstat not available — fallback to basic table list
             const tablesResult = await adapter.executeReadQuery(
               `SELECT name, sql FROM main.sqlite_master
-               WHERE type = 'table' ${excludeSystem ? "AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%'" : ""}
+               WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%'
                ORDER BY name`,
             );
 
