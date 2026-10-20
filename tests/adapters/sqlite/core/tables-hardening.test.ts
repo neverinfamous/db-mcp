@@ -564,6 +564,51 @@ describe("Schema Tables Hardening", () => {
       expect(dropSwapped.success).toBe(true);
       expect(dropSwapped.message).toContain("aux_only_tbl");
 
+      await adapter.executeWriteQuery(
+        'CREATE TABLE aux_db.".lead_aux_tbl" (id INTEGER PRIMARY KEY)',
+      );
+      const descLeadSwapped = (await api.schema.describeTable(
+        "aux_db",
+        ".lead_aux_tbl",
+      )) as {
+        success: boolean;
+        table: string;
+      };
+      expect(descLeadSwapped.success).toBe(true);
+      expect(descLeadSwapped.table).toBe(".lead_aux_tbl");
+
+      const dropBoolFirst = (await api.schema.dropTable(
+        true,
+        "aux_db",
+        ".lead_aux_tbl",
+      )) as {
+        success: boolean;
+        message?: string;
+      };
+      expect(dropBoolFirst.success).toBe(true);
+      expect(dropBoolFirst.message).toContain(".lead_aux_tbl");
+
+      const dropBoolFirstMissing = (await api.schema.dropTable(
+        true,
+        "nonexistent_bool_first",
+      )) as {
+        success: boolean;
+        message?: string;
+      };
+      expect(dropBoolFirstMissing.success).toBe(true);
+      expect(dropBoolFirstMissing.message).toContain("does not exist");
+
+      const dropSchemaBoolTable = (await api.schema.dropTable(
+        "main",
+        true,
+        "nonexistent_schema_bool_tbl",
+      )) as {
+        success: boolean;
+        message?: string;
+      };
+      expect(dropSchemaBoolTable.success).toBe(true);
+      expect(dropSchemaBoolTable.message).toContain("does not exist");
+
       await adapter.executeScript("DETACH DATABASE aux_db");
     });
 

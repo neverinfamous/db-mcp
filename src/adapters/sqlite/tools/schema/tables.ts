@@ -1493,6 +1493,13 @@ export function createDescribeTableTool(
                 quoteSingleIdentifier(rawUnquotedTable);
                 quoteIdentifier(swappedTable);
                 parsed = parseTableReference(swappedTable);
+                if (
+                  parsed.schema === "" &&
+                  swappedTable.trim().startsWith(".") &&
+                  rawUnquotedTable.slice(1).trim() !== ""
+                ) {
+                  parsed = { table: rawUnquotedTable };
+                }
               }
             }
           } catch {

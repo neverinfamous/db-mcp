@@ -8200,7 +8200,58 @@ function normalizeParams(
     scopedKey === "schema.dropTable" ||
     scopedKey === "schema.drop"
   ) {
-    if (typeof args[0] === "string" && typeof args[1] === "string") {
+    if (
+      typeof args[0] === "boolean" ||
+      (typeof args[0] === "string" &&
+        ["true", "false"].includes(args[0].trim().toLowerCase()) &&
+        typeof args[1] === "string")
+    ) {
+      if (typeof args[1] === "string" && typeof args[2] === "string") {
+        const secondLower = args[1]
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim()
+          .toLowerCase();
+        const thirdLower = args[2]
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim()
+          .toLowerCase();
+        if (
+          (secondLower === "main" || secondLower === "temp") &&
+          !["main", "temp"].includes(thirdLower)
+        ) {
+          effectiveParamMapping = ["ifExists", "schema", "table"];
+        } else {
+          effectiveParamMapping = ["ifExists", "table", "schema"];
+        }
+      } else {
+        effectiveParamMapping = ["ifExists", "table", "schema"];
+      }
+    } else if (
+      typeof args[0] === "string" &&
+      (typeof args[1] === "boolean" ||
+        (typeof args[1] === "string" &&
+          ["true", "false", "1", "0"].includes(args[1].trim().toLowerCase()))) &&
+      typeof args[2] === "string"
+    ) {
+      const firstLower = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+      const thirdLower = args[2]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+      if (
+        (firstLower === "main" || firstLower === "temp") &&
+        !["main", "temp"].includes(thirdLower)
+      ) {
+        effectiveParamMapping = ["schema", "ifExists", "table"];
+      }
+    } else if (typeof args[0] === "string" && typeof args[1] === "string") {
       const firstLower = args[0]
         .trim()
         .replace(/^["'`[]|["'`\]]$/g, "")
