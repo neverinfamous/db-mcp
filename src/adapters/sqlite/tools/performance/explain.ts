@@ -10,6 +10,7 @@ import {
   QueryCostSchema,
 } from "../../schemas/performance.js";
 import {
+  SYNTHETIC_TABLES,
   stripLeadingExplainAndComments,
   isExplainableQuery,
   collectLocalSyntheticTables,
@@ -129,8 +130,12 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
         );
         const planRows = result.rows ?? [];
         const localSyntheticTables = collectLocalSyntheticTables(planRows);
+        const dynamicSyntheticTables = collectLocalSyntheticTables(
+          planRows,
+          false,
+        );
         const hasConstantRowTableInSql =
-          /\b(?:FROM|JOIN|UPDATE|INTO)\s+["'`[]?constant\s+row["'`\]]?/i.test(
+          /\b(?:FROM|JOIN|UPDATE|INTO)\s+(?:["'`[]?[A-Za-z0-9_]+["'`\]]?\s*\.\s*)?["'`[]?constant\s+row["'`\]]?/i.test(
             cleanSql,
           );
 
@@ -156,15 +161,26 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
                     localSyntheticTables,
                   )
                 : undefined;
+            const targetTable = resolvedTable ?? rawTable;
+            const targetUpper = targetTable?.toUpperCase();
+            const isExplicitStaticSyntheticTableInSql =
+              targetTable !== undefined &&
+              targetUpper !== undefined &&
+              SYNTHETIC_TABLES.has(targetUpper) &&
+              !dynamicSyntheticTables.has(targetUpper) &&
+              new RegExp(
+                `\\b(?:FROM|JOIN|UPDATE|INTO)\\s+(?:["'\`[]?[A-Za-z0-9_]+["'\`\\]]?\\s*\\.\\s*)?["'\`[]?${targetTable.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["'\`\\]]?(?=[\\s,;)]|$)`,
+                "i",
+              ).test(cleanSql);
             const isSyntheticTarget =
-              (rawTable !== undefined &&
-                localSyntheticTables.has(rawTable.toUpperCase())) ||
-              (resolvedTable !== undefined &&
-                localSyntheticTables.has(resolvedTable.toUpperCase()));
+              targetUpper !== undefined &&
+              localSyntheticTables.has(targetUpper) &&
+              !isExplicitStaticSyntheticTableInSql;
 
             if (valuesMatch?.[1] !== undefined) {
               cost += Math.min(50, Math.max(1, Number(valuesMatch[1])));
             } else if (
+              isSyntheticTarget &&
               /^scan\s+constant\s+row$/i.test(detail) &&
               !hasConstantRowTableInSql
             ) {

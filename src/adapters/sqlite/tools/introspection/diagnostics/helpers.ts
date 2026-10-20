@@ -163,8 +163,11 @@ export function extractIndexColumnCollations(sqlDef: string | null, columnCount:
   return result;
 }
 
-export function collectLocalSyntheticTables(planRows: Record<string, unknown>[]): Set<string> {
-  const localSyntheticTables = new Set(SYNTHETIC_TABLES);
+export function collectLocalSyntheticTables(
+  planRows: Record<string, unknown>[],
+  includeStatic = true,
+): Set<string> {
+  const localSyntheticTables = new Set(includeStatic ? SYNTHETIC_TABLES : []);
   for (const row of planRows) {
     const rawDetail = row["detail"];
     const detail =
@@ -263,7 +266,12 @@ export function resolveTableAliasFromSql(
   sql: string,
   localSyntheticTables: Set<string>,
 ): string {
-  if (tableOrAlias === "" || tableOrAlias === "unknown" || localSyntheticTables.has(tableOrAlias.toUpperCase())) {
+  const upper = tableOrAlias.toUpperCase();
+  if (
+    tableOrAlias === "" ||
+    tableOrAlias === "unknown" ||
+    (localSyntheticTables.has(upper) && !SYNTHETIC_TABLES.has(upper))
+  ) {
     return tableOrAlias;
   }
   const cleaned = maskSqlLiterals(sql, false);
