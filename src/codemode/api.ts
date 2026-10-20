@@ -3240,22 +3240,45 @@ function normalizeParams(
         )
       );
     };
+    const cleanSchemaStr = (s: string): string =>
+      s
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
+      typeof v === "bigint" ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
         Number.isFinite(Number(v.trim())));
+    const hasLeadingSchema =
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      ["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string" &&
+      (isFixedModeMethod ||
+        args.length >= 4 ||
+        !/^(upper|uppercase|touppercase|to_upper|lower|lowercase|tolowercase|to_lower)$/i.test(
+          args[2].trim(),
+        )) &&
+      !isWhereString(args[2]);
+    const startIdx = hasLeadingSchema ? 3 : 2;
 
-    if (args.length >= 3) {
-      const dynamicMapping: string[] = ["table", "column"];
+    if (hasLeadingSchema || args.length >= 3) {
+      const dynamicMapping: string[] = hasLeadingSchema
+        ? ["schema", "table", "column"]
+        : ["table", "column"];
       const restKeys = isFixedModeMethod
         ? ["conditions", "limit", "offset", "mode"]
         : ["mode", "conditions", "limit", "offset"];
-      for (let i = 2; i < args.length; i++) {
+      for (let i = startIdx; i < args.length; i++) {
         const arg = args[i];
         if (
           typeof arg === "number" ||
+          typeof arg === "bigint" ||
           (isNumericArg(arg) &&
             (isFixedModeMethod || dynamicMapping.includes("mode")))
         ) {
@@ -3276,7 +3299,9 @@ function normalizeParams(
           if (
             !dynamicMapping.includes("mode") &&
             (!isFixedModeMethod ||
-              /^(upper|uppercase|lower|lowercase)$/i.test(arg.trim()))
+              /^(upper|uppercase|touppercase|to_upper|lower|lowercase|tolowercase|to_lower)$/i.test(
+                arg.trim(),
+              ))
           ) {
             dynamicMapping.push("mode");
           } else if (!dynamicMapping.includes("conditions")) {
@@ -3303,6 +3328,12 @@ function normalizeParams(
     methodName === "textSubstr" ||
     scopedKey === "text.textSubstr"
   ) {
+    const cleanSchemaStr = (s: string): string =>
+      s
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
     const isWhereString = (v: unknown): boolean => {
       if (typeof v !== "string") return false;
       const trimmed = v.trim();
@@ -3323,17 +3354,37 @@ function normalizeParams(
     };
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
+      typeof v === "bigint" ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
         Number.isFinite(Number(v.trim())));
+    const hasLeadingSchema =
+      args.length >= 4 &&
+      typeof args[0] === "string" &&
+      ["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string" &&
+      !isNumericArg(args[2]) &&
+      (isNumericArg(args[3]) || isRecord(args[3]));
+    const hasPositionalStart = !hasLeadingSchema || isNumericArg(args[3]);
+    const startIdx = hasLeadingSchema ? (hasPositionalStart ? 4 : 3) : 3;
 
-    if (args.length >= 4) {
-      const dynamicMapping: string[] = ["table", "column", "start"];
+    if (hasLeadingSchema || args.length >= 4) {
+      const dynamicMapping: string[] = hasLeadingSchema
+        ? hasPositionalStart
+          ? ["schema", "table", "column", "start"]
+          : ["schema", "table", "column"]
+        : ["table", "column", "start"];
       const restKeys = ["length", "conditions", "limit", "offset"];
-      for (let i = 3; i < args.length; i++) {
+      for (let i = startIdx; i < args.length; i++) {
         const arg = args[i];
-        if (arg === undefined && i === 3 && !dynamicMapping.includes("length")) {
+        if (
+          (arg === undefined || arg === null) &&
+          i === startIdx &&
+          hasPositionalStart &&
+          !dynamicMapping.includes("length")
+        ) {
           dynamicMapping.push("length");
         } else if (
           (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
@@ -11280,17 +11331,20 @@ function normalizeParams(
                             "filter",
                             "where",
                             "whereClause",
+                            "schema",
+                            "database",
+                            "db",
+                            "alias",
                             "limit",
                             "maxResults",
                             "maxRows",
                             "topK",
                             "offset",
                             "skip",
-                            ...((methodName === "case" ||
-                              scopedKey === "text.case" ||
-                              methodName === "textCase" ||
-                              scopedKey === "text.textCase") &&
-                            result["mode"] === undefined
+                            ...(result["column"] === undefined
+                              ? ["column", "columnName", "col", "field"]
+                              : []),
+                            ...(result["mode"] === undefined
                               ? [
                                   "mode",
                                   "caseMode",
@@ -11318,12 +11372,19 @@ function normalizeParams(
                                 "filter",
                                 "where",
                                 "whereClause",
+                                "schema",
+                                "database",
+                                "db",
+                                "alias",
                                 "limit",
                                 "maxResults",
                                 "maxRows",
                                 "topK",
                                 "offset",
                                 "skip",
+                                ...(result["column"] === undefined
+                                  ? ["column", "columnName", "col", "field"]
+                                  : []),
                                 ...(result["start"] === undefined
                                   ? [
                                       "start",
@@ -11342,7 +11403,14 @@ function normalizeParams(
                                       "count",
                                       "numChars",
                                       ...(typeof Reflect.get(arg, "size") ===
-                                      "number"
+                                        "number" ||
+                                      typeof Reflect.get(arg, "size") ===
+                                        "bigint" ||
+                                      (typeof Reflect.get(arg, "size") ===
+                                        "string" &&
+                                        /^\s*-?\d+\s*$/.test(
+                                          String(Reflect.get(arg, "size")),
+                                        ))
                                         ? ["size"]
                                         : []),
                                     ]

@@ -348,11 +348,21 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
         const input = TextCaseSchema.parse(preprocessCaseParams(params));
         const queryParams: unknown[] = [];
 
-        const rawMode = input.mode ? input.mode.trim().toLowerCase() : "";
+        const rawMode = input.mode
+          ? input.mode
+              .trim()
+              .replace(/^["'`]|["'`]$/g, "")
+              .trim()
+              .toLowerCase()
+          : "";
         const normalizedMode =
-          rawMode === "uppercase"
+          rawMode === "uppercase" ||
+          rawMode === "touppercase" ||
+          rawMode === "to_upper"
             ? "upper"
-            : rawMode === "lowercase"
+            : rawMode === "lowercase" ||
+                rawMode === "tolowercase" ||
+                rawMode === "to_lower"
               ? "lower"
               : rawMode;
 

@@ -59,6 +59,7 @@ export function createTextSubstringTool(
           resolvedCol,
           tableCheck.table,
           existingColumns,
+          tableCheck.schema,
         );
         const column =
           !existingColumns.has(colName.toLowerCase()) &&
@@ -69,11 +70,14 @@ export function createTextSubstringTool(
         const valExpr = `CASE WHEN typeof(${column}) = 'blob' THEN CASE WHEN COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) ELSE CAST(${column} AS TEXT) END ELSE ${column} END`;
         let substrExpr = "";
         if (input.length !== undefined) {
-          let safeLength = input.length;
-          if (safeLength > 10000) safeLength = 10000;
-          if (safeLength < -10000) safeLength = -10000;
-          substrExpr = `substr(${valExpr}, ?, ?) AS __mcp_substring__`;
-          queryParams.push(input.start, safeLength);
+          if (input.length < 0) {
+            substrExpr = `substr(substr(${valExpr}, ?, ?), 1, 10000) AS __mcp_substring__`;
+            queryParams.push(input.start, input.length);
+          } else {
+            const safeLength = input.length > 10000 ? 10000 : input.length;
+            substrExpr = `substr(${valExpr}, ?, ?) AS __mcp_substring__`;
+            queryParams.push(input.start, safeLength);
+          }
         } else {
           substrExpr = `substr(substr(${valExpr}, ?), 1, 10000) AS __mcp_substring__`;
           queryParams.push(input.start);
