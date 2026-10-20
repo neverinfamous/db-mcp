@@ -41,6 +41,9 @@ const coerceNumber = (val: unknown): unknown => {
   return val;
 };
 
+const coerceOptionalNumber = (val: unknown): unknown =>
+  val === null ? undefined : coerceNumber(val);
+
 const OUTLIER_METHOD_MAP: Record<string, string> = {
   iqr: "iqr",
   interquartile: "iqr",
@@ -50,6 +53,7 @@ const OUTLIER_METHOD_MAP: Record<string, string> = {
 };
 
 const coerceOutlierMethod = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "string") {
     const normalized = val.trim().toLowerCase();
     return OUTLIER_METHOD_MAP[normalized] ?? val;
@@ -158,7 +162,7 @@ export const OutlierSchema = z.object({
     z.enum(["iqr", "zscore"]).optional().default("iqr").describe("Outlier detection method: 'iqr' or 'zscore'"),
   ),
   threshold: z.preprocess(
-    coerceNumber,
+    coerceOptionalNumber,
     z
       .number()
       .positive()
@@ -174,12 +178,11 @@ export const OutlierSchema = z.object({
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
-    .string()
-    .optional()
+    .preprocess((v) => (v === null ? undefined : v), z.string().optional())
     .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100).describe("Maximum number of outlier records to retrieve from the database")),
+  limit: z.preprocess(coerceOptionalNumber, z.number().int().min(1).max(1000).optional().default(100).describe("Maximum number of outlier records to retrieve from the database")),
   maxOutliers: z.preprocess(
-    coerceNumber,
+    coerceOptionalNumber,
     z
       .number()
       .int()
@@ -197,7 +200,7 @@ export const RegressionSchema = z.object({
   xColumn: z.string().trim().min(1).describe("Independent variable column"),
   yColumn: z.string().trim().min(1).describe("Dependent variable column"),
   degree: z.preprocess(
-    coerceNumber,
+    coerceOptionalNumber,
     z.number().int().min(1).max(3).optional().default(1).describe("Polynomial degree (1=linear)"),
   ),
   conditions: z
@@ -207,8 +210,7 @@ export const RegressionSchema = z.object({
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
-    .string()
-    .optional()
+    .preprocess((v) => (v === null ? undefined : v), z.string().optional())
     .describe("Deprecated: Use conditions instead"),
 });
 

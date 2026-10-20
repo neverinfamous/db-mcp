@@ -105,8 +105,10 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           !Array.isArray(rawParams)
         ) {
           const rec = rawParams as Record<string, unknown>;
-          if (rec["columns"] !== undefined) {
-            const parsedCols = parseRegressionColumns(rec["columns"]);
+          if (rec["columns"] !== undefined || rec["cols"] !== undefined) {
+            const parsedCols = parseRegressionColumns(
+              rec["columns"] ?? rec["cols"],
+            );
             const hasXCol =
               typeof (
                 rec["xColumn"] ??
@@ -114,7 +116,8 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
                 rec["xColumnName"] ??
                 rec["column1"] ??
                 rec["col1"] ??
-                rec["columnName1"]
+                rec["columnName1"] ??
+                rec["field1"]
               ) === "string";
             const hasYCol =
               typeof (
@@ -123,7 +126,8 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
                 rec["yColumnName"] ??
                 rec["column2"] ??
                 rec["col2"] ??
-                rec["columnName2"]
+                rec["columnName2"] ??
+                rec["field2"]
               ) === "string";
             if (parsedCols !== null && parsedCols.length === 2) {
               rawParams = {
@@ -148,11 +152,13 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           column1: "xColumn",
           col1: "xColumn",
           columnName1: "xColumn",
+          field1: "xColumn",
           yColumnName: "yColumn",
           y: "yColumn",
           column2: "yColumn",
           col2: "yColumn",
           columnName2: "yColumn",
+          field2: "yColumn",
         });
         aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = RegressionSchema.parse(aliasedParams);

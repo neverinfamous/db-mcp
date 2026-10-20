@@ -5215,6 +5215,35 @@ function normalizeParams(
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
         Number.isFinite(Number(v.trim())));
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string"
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      if (
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !isWhereString(args[1]) &&
+        !isMethodString(args[2]) &&
+        !isNumericArg(args[2]) &&
+        !isWhereString(args[2])
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
     if (args.length >= 3) {
       const dynamicMapping: string[] = ["table", "column"];
       const restKeys = ["method", "threshold", "maxOutliers", "conditions"];
@@ -5314,6 +5343,45 @@ function normalizeParams(
       }
       return false;
     };
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string"
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const isTupleAt2 =
+        (Array.isArray(args[2]) &&
+          args[2].length === 2 &&
+          typeof args[2][0] === "string" &&
+          typeof args[2][1] === "string") ||
+        isTwoColString(args[2]);
+      const isTwoColsAt2And3 =
+        args.length >= 4 &&
+        typeof args[2] === "string" &&
+        !isWhereString(args[2]) &&
+        !isNumericArg(args[2]) &&
+        typeof args[3] === "string" &&
+        !isWhereString(args[3]) &&
+        !isNumericArg(args[3]);
+      if (
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        (isTupleAt2 || isTwoColsAt2And3)
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
     const isColsTuple =
       args.length >= 2 &&
       ((Array.isArray(args[1]) &&
@@ -11849,16 +11917,29 @@ function normalizeParams(
                         "filter",
                         "where",
                         "whereClause",
+                        "schema",
+                        "database",
+                        "db",
                         "maxOutliers",
                         "maxResults",
                         "maxRows",
+                        ...(result["column"] === undefined
+                          ? [
+                              "column",
+                              "columnName",
+                              "col",
+                              "field",
+                              "valueColumn",
+                              "targetColumn",
+                            ]
+                          : []),
                         ...(result["method"] === undefined ? ["method"] : []),
                         ...(result["threshold"] === undefined
                           ? ["threshold"]
                           : []),
                         ...(result["maxOutliers"] === undefined &&
                         result["limit"] === undefined
-                          ? ["limit", "max"]
+                          ? ["limit", "max", "n", "top", "count"]
                           : []),
                       ])
                     : methodName === "detectQueryAnomalies" ||

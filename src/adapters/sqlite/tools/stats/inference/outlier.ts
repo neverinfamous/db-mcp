@@ -148,9 +148,14 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
           columnName: "column",
           col: "column",
           field: "column",
+          valueColumn: "column",
+          targetColumn: "column",
           max: "maxOutliers",
           maxResults: "maxOutliers",
           maxRows: "maxOutliers",
+          n: "maxOutliers",
+          top: "maxOutliers",
+          count: "maxOutliers",
         });
         aliasedParams = resolveStatWhereAliases(aliasedParams);
 
@@ -158,8 +163,10 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
           typeof aliasedParams === "object" && aliasedParams !== null
             ? (aliasedParams as Record<string, unknown>)
             : {};
-        const hasExplicitLimit = rawObj["limit"] !== undefined;
-        const hasExplicitMaxOutliers = rawObj["maxOutliers"] !== undefined;
+        const hasExplicitLimit =
+          rawObj["limit"] !== undefined && rawObj["limit"] !== null;
+        const hasExplicitMaxOutliers =
+          rawObj["maxOutliers"] !== undefined && rawObj["maxOutliers"] !== null;
 
         const input = OutlierSchema.parse(aliasedParams);
 
