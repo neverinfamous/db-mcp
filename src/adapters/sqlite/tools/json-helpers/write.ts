@@ -610,26 +610,33 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input: JsonMergeInput;
       try {
-        let aliasedParams = resolveAliases(params, {
-          tableName: "table",
-          name: "table",
-          columnName: "column",
-          col: "column",
-          data: "mergeData",
-          patch: "mergeData",
-          value: "mergeData",
-          values: "mergeData",
-          object: "mergeData",
-          json: "mergeData",
-          doc: "mergeData",
-          document: "mergeData",
-          condition: "conditions",
-          filter: "conditions",
-          where: "whereClause",
-          version: "expectedVersion",
-          deepMerge: "deep",
-          recursive: "deep",
-        });
+        let aliasedParams = unwrapSingleStringFields(
+          resolveAliases(params, {
+            tableName: "table",
+            name: "table",
+            columnName: "column",
+            col: "column",
+            field: "column",
+            jsonColumn: "column",
+            dataColumn: "column",
+            merge_data: "mergeData",
+            data: "mergeData",
+            patch: "mergeData",
+            value: "mergeData",
+            values: "mergeData",
+            object: "mergeData",
+            json: "mergeData",
+            doc: "mergeData",
+            document: "mergeData",
+            condition: "conditions",
+            filter: "conditions",
+            where: "whereClause",
+            version: "expectedVersion",
+            deepMerge: "deep",
+            recursive: "deep",
+          }),
+          ["table", "column"],
+        );
         if (isRecord(aliasedParams)) {
           const target: Record<string, unknown> = { ...aliasedParams };
           if (typeof target["conditions"] === "string") {
@@ -795,14 +802,29 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
         const versionUpdate =
           input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
         const nonEmptyCol = `nullif(nullif(${safeColumn}, ''), X'')`;
+        const safeCol = `ifnull(${nonEmptyCol}, '{}')`;
+        const health =
+          typeof adapter.getHealth === "function"
+            ? await adapter.getHealth()
+            : { version: "3.46.0" };
+        const version = health.version || "0.0.0";
+        let jsonValidCheck = `(json_valid(${safeCol}) = 1)`;
+        const match = /^(\d+)\.(\d+)/.exec(version);
+        if (match && isJsonbSupported()) {
+          const major = parseInt(match[1] || "0", 10);
+          const minor = parseInt(match[2] || "0", 10);
+          if (major > 3 || (major === 3 && minor >= 45)) {
+            jsonValidCheck = `(json_valid(${safeCol}, 9) = 1)`;
+          }
+        }
 
         // Deep merge -> use json_patch
         if (input.deep) {
           if (isJsonbSupported()) {
-            sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN typeof(${safeColumn}) = 'blob' AND length(${safeColumn}) > 0 THEN jsonb_patch(COALESCE(${nonEmptyCol}, jsonb('{}')), json(?)) ELSE json_patch(COALESCE(${nonEmptyCol}, '{}'), json(?)) END${versionUpdate}`;
+            sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} WHEN typeof(${safeColumn}) = 'blob' AND length(${safeColumn}) > 0 THEN jsonb_patch(COALESCE(${nonEmptyCol}, jsonb('{}')), json(?)) ELSE json_patch(COALESCE(${nonEmptyCol}, '{}'), json(?)) END${versionUpdate}`;
             queryParams.push(mergeJson, mergeJson);
           } else {
-            sql = `UPDATE ${safeTable} SET ${safeColumn} = json_patch(COALESCE(${nonEmptyCol}, '{}'), json(?))${versionUpdate}`;
+            sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} ELSE json_patch(COALESCE(${nonEmptyCol}, '{}'), json(?)) END${versionUpdate}`;
             queryParams.push(mergeJson);
           }
         } else {
@@ -854,10 +876,10 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
           }
 
           if (isJsonb) {
-            sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN typeof(${safeColumn}) = 'blob' AND length(${safeColumn}) > 0 THEN ${setExprBlob} ELSE ${setExpr} END${versionUpdate}`;
+            sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} WHEN typeof(${safeColumn}) = 'blob' AND length(${safeColumn}) > 0 THEN ${setExprBlob} ELSE ${setExpr} END${versionUpdate}`;
             queryParams.push(...chunkParams, ...chunkParams);
           } else {
-            sql = `UPDATE ${safeTable} SET ${safeColumn} = ${setExpr}${versionUpdate}`;
+            sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} ELSE ${setExpr} END${versionUpdate}`;
             queryParams.push(...chunkParams);
           }
         }

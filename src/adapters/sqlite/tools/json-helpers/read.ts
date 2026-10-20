@@ -48,6 +48,7 @@ import { isRecord } from "../../../../utils/type-guards.js";
 import {
   findInvalidJsonJsValue,
   isRowidAlias,
+  unwrapSinglePathParam,
   unwrapSingleStringFields,
 } from "../json-operations/helpers.js";
 
@@ -860,11 +861,17 @@ export function createJsonValidatePathTool(): ToolDefinition {
     handler: (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        const aliasedParams = resolveAliases(params, {
-          jsonPath: "path",
-          expr: "path",
-          expression: "path",
-        });
+        const aliasedParams = unwrapSinglePathParam(
+          resolveAliases(params, {
+            jsonPath: "path",
+            selectPath: "path",
+            targetPath: "path",
+            objectPath: "path",
+            arrayPath: "path",
+            expr: "path",
+            expression: "path",
+          }),
+        );
         input = JsonValidatePathSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return Promise.resolve(formatHandlerError(error));

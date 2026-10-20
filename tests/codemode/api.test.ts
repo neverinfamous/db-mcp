@@ -3680,6 +3680,141 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should disambiguate json.merge 3-arg mergeData documents vs tool option wrappers and 4-arg condition maps", async () => {
+      const mergeTool: ToolDefinition = {
+        name: "sqlite_json_merge",
+        description: "JSON merge",
+        group: "json",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const api = createSqliteApi([mergeTool]);
+      const jsonApi = api.json as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      // 1. 3rd arg has extra keys outside option keys -> treated as mergeData document
+      await jsonApi["merge"]?.("docs", "data", {
+        data: { a: 1 },
+        deep: true,
+        author: "Alice",
+      });
+      expect(mergeTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "docs",
+          column: "data",
+          mergeData: { data: { a: 1 }, deep: true, author: "Alice" },
+        },
+        expect.any(Object),
+      );
+
+      // 2. 3rd arg has non-integer version string -> treated as mergeData document
+      await jsonApi["merge"]?.("docs", "data", {
+        data: { a: 1 },
+        version: "2.0.0",
+      });
+      expect(mergeTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "docs",
+          column: "data",
+          mergeData: { data: { a: 1 }, version: "2.0.0" },
+        },
+        expect.any(Object),
+      );
+
+      // 3. 3rd arg has non-boolean deep string -> treated as mergeData document
+      await jsonApi["merge"]?.("docs", "data", {
+        data: { a: 1 },
+        deep: "ocean",
+      });
+      expect(mergeTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "docs",
+          column: "data",
+          mergeData: { data: { a: 1 }, deep: "ocean" },
+        },
+        expect.any(Object),
+      );
+
+      // 4. 3rd arg has scalar value -> treated as mergeData document
+      await jsonApi["merge"]?.("docs", "data", {
+        value: 42,
+        deep: true,
+      });
+      expect(mergeTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "docs",
+          column: "data",
+          mergeData: { value: 42, deep: true },
+        },
+        expect.any(Object),
+      );
+
+      // 5. 3rd arg has plain word filter -> treated as mergeData document
+      await jsonApi["merge"]?.("docs", "data", {
+        value: { a: 1 },
+        filter: "active",
+      });
+      expect(mergeTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "docs",
+          column: "data",
+          mergeData: { value: { a: 1 }, filter: "active" },
+        },
+        expect.any(Object),
+      );
+
+      // 6. 3rd arg is a genuine tool options wrapper -> unwrapped as tool options
+      await jsonApi["merge"]?.("docs", "data", {
+        data: { a: 1 },
+        deep: true,
+        where: "id = 1",
+      });
+      expect(mergeTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "docs",
+          column: "data",
+          data: { a: 1 },
+          deep: true,
+          whereClause: "id = 1",
+        },
+        expect.any(Object),
+      );
+
+      // 7. 4th arg with non-integer version or non-boolean deep -> treated as condition map
+      await jsonApi["merge"]?.(
+        "docs",
+        "data",
+        { a: 1 },
+        { version: "v1" },
+      );
+      expect(mergeTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "docs",
+          column: "data",
+          mergeData: { a: 1 },
+          conditions: [{ column: "version", operator: "=", value: "v1" }],
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi["merge"]?.(
+        "docs",
+        "data",
+        { a: 1 },
+        { deep: "sub" },
+      );
+      expect(mergeTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "docs",
+          column: "data",
+          mergeData: { a: 1 },
+          conditions: [{ column: "deep", operator: "=", value: "sub" }],
+        },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {

@@ -666,6 +666,47 @@ describe("JSON Mutation Tools", () => {
         b: 2,
       });
     });
+
+    it("should skip malformed JSON text and corrupt JSONB blobs during shallow and deep merge", async () => {
+      await adapter.executeWriteQuery(
+        `INSERT INTO documents (id, data) VALUES (2, '{malformed json'), (3, X'DEADBEEF'), (4, X'CC04FFFFFFFF')`,
+      );
+
+      // Shallow merge across all rows (valid row 1 + malformed rows 2, 3, 4)
+      const shallowRes = (await tools.get("sqlite_json_merge")?.({
+        table: ["documents"],
+        field: ["data"],
+        merge_data: { shallowAdded: true },
+        deep: false,
+      })) as { success: boolean; rowsAffected: number };
+      expect(shallowRes.success).toBe(true);
+      expect(shallowRes.rowsAffected).toBe(4);
+
+      // Deep merge across all rows
+      const deepRes = (await tools.get("sqlite_json_merge")?.({
+        table: "documents",
+        column: "data",
+        mergeData: { deepAdded: 123 },
+        deep: true,
+      })) as { success: boolean; rowsAffected: number };
+      expect(deepRes.success).toBe(true);
+      expect(deepRes.rowsAffected).toBe(4);
+
+      const check = await adapter.executeReadQuery(
+        "SELECT id, typeof(data) as t, data FROM documents ORDER BY id",
+      );
+      const row1 = JSON.parse(check.rows?.[0]?.data as string);
+      expect(row1).toEqual({
+        name: "Product",
+        price: 50,
+        shallowAdded: true,
+        deepAdded: 123,
+      });
+      // Malformed string and corrupt blobs are preserved untouched
+      expect(check.rows?.[1]?.data).toBe("{malformed json");
+      expect(check.rows?.[2]?.t).toBe("blob");
+      expect(check.rows?.[3]?.t).toBe("blob");
+    });
   });
 });
 

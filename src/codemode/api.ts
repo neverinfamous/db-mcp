@@ -9230,30 +9230,114 @@ function normalizeParams(
         }
       }
       if (key === "mergeData") {
+        const allowedMergeOptionKeys = new Set([
+          "mergeData",
+          "merge_data",
+          "data",
+          "patch",
+          "value",
+          "values",
+          "object",
+          "json",
+          "doc",
+          "document",
+          "conditions",
+          "condition",
+          "filter",
+          "where",
+          "whereClause",
+          "where_clause",
+          "deep",
+          "deepMerge",
+          "deep_merge",
+          "recursive",
+          "expectedVersion",
+          "expected_version",
+          "version",
+        ]);
+        const argKeys = Object.keys(arg);
+        const allKeysAreOptionKeys =
+          argKeys.length > 0 &&
+          argKeys.every((k) => allowedMergeOptionKeys.has(k));
+        const hasExplicitMergeDataKey =
+          "mergeData" in arg || "merge_data" in arg || "patch" in arg;
+        const mergeDataCandidateKeys = [
+          "mergeData",
+          "merge_data",
+          "patch",
+          "data",
+          "value",
+          "values",
+          "object",
+          "json",
+          "doc",
+          "document",
+        ];
+        const hasValidMergeDataValue = mergeDataCandidateKeys.some((k) => {
+          if (!(k in arg)) return false;
+          if (k === "mergeData" || k === "merge_data") return true;
+          const v: unknown = Reflect.get(arg, k);
+          return (
+            isRecord(v) ||
+            (typeof v === "string" &&
+              v.trim().startsWith("{") &&
+              v.trim().endsWith("}"))
+          );
+        });
+        const deepOptionKeys = ["deep", "deepMerge", "deep_merge", "recursive"];
+        const versionOptionKeys = [
+          "expectedVersion",
+          "expected_version",
+          "version",
+        ];
+        const condOptionKeys = [
+          "conditions",
+          "condition",
+          "filter",
+          "where",
+          "whereClause",
+          "where_clause",
+        ];
+        const hasOptionKey =
+          deepOptionKeys.some((k) => k in arg) ||
+          versionOptionKeys.some((k) => k in arg) ||
+          condOptionKeys.some((k) => k in arg);
+        const optionsLookValid =
+          hasExplicitMergeDataKey ||
+          (deepOptionKeys.every((k) => {
+            if (!(k in arg)) return true;
+            const v: unknown = Reflect.get(arg, k);
+            return (
+              typeof v === "boolean" ||
+              (typeof v === "string" && /^(?:true|false|1|0)$/i.test(v.trim()))
+            );
+          }) &&
+            versionOptionKeys.every((k) => {
+              if (!(k in arg)) return true;
+              const v: unknown = Reflect.get(arg, k);
+              return (
+                typeof v === "number" ||
+                (typeof v === "string" && /^\s*-?\d+\s*$/.test(v))
+              );
+            }) &&
+            ["filter", "condition", "where"].every((k) => {
+              if (!(k in arg)) return true;
+              const v: unknown = Reflect.get(arg, k);
+              if (typeof v === "string") {
+                const trimmed = v.trim();
+                return (
+                  /[=<>!()\s]/.test(trimmed) ||
+                  trimmed.startsWith("{") ||
+                  trimmed.startsWith("[")
+                );
+              }
+              return Array.isArray(v) || isRecord(v);
+            }));
         if (
-          ("mergeData" in arg ||
-            "merge_data" in arg ||
-            "data" in arg ||
-            "patch" in arg ||
-            "value" in arg ||
-            "values" in arg ||
-            "object" in arg ||
-            "json" in arg ||
-            "doc" in arg ||
-            "document" in arg) &&
-          ("conditions" in arg ||
-            "condition" in arg ||
-            "filter" in arg ||
-            "where" in arg ||
-            "whereClause" in arg ||
-            "where_clause" in arg ||
-            "deep" in arg ||
-            "deepMerge" in arg ||
-            "deep_merge" in arg ||
-            "recursive" in arg ||
-            "expectedVersion" in arg ||
-            "expected_version" in arg ||
-            "version" in arg)
+          allKeysAreOptionKeys &&
+          hasValidMergeDataValue &&
+          hasOptionKey &&
+          optionsLookValid
         ) {
           break; // It contains tool options rather than mergeData itself
         }
@@ -10275,10 +10359,26 @@ function normalizeParams(
                               "where",
                               "whereClause",
                               "expectedVersion",
-                              "version",
-                              "deep",
-                              "deepMerge",
-                              "recursive",
+                              ...(["version"].filter((k) => {
+                                const v: unknown = arg[k as keyof typeof arg];
+                                return (
+                                  typeof v === "number" ||
+                                  (typeof v === "string" &&
+                                    /^\s*-?\d+(?:\.\d+)?\s*$/.test(v)) ||
+                                  argKeys.length > 1
+                                );
+                              })),
+                              ...(["deep", "deepMerge", "recursive"].filter(
+                                (k) => {
+                                  const v: unknown = arg[k as keyof typeof arg];
+                                  return (
+                                    typeof v === "boolean" ||
+                                    (typeof v === "string" &&
+                                      /^(?:true|false|1|0)$/i.test(v.trim())) ||
+                                    argKeys.length > 1
+                                  );
+                                },
+                              )),
                             ])
                           : methodName === "boundingBox" ||
                       methodName === "bbox" ||
