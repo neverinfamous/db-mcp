@@ -297,6 +297,63 @@ describe("Text Search Tools", () => {
       expect(emojiRes.success).toBe(true);
       expect(emojiRes.matchCount).toBe(1);
       expect(emojiRes.matches[0]?.value).toBe(`${"A".repeat(251)}...`);
+
+      // >255-char Levenshtein tail penalty prevents false positive when prefix has edits + tail length diff > maxDistance
+      const long258WithSub = `${"A".repeat(254)}BXYZ`;
+      await adapter.executeWriteQuery(
+        `INSERT INTO fuzzy_edge VALUES (2, 42, ?)`,
+        [long258WithSub],
+      );
+      const noFalsePositive = (await tools.get("sqlite_fuzzy_match")?.({
+        schema: "main",
+        name: "fuzzy_edge",
+        column: "emoji_text",
+        search: "A".repeat(255),
+        maxDistance: 3,
+        tokenize: false,
+        limit: 10n,
+        offset: -0,
+        whereClause: null,
+      })) as {
+        success: boolean;
+        matchCount: number;
+      };
+      expect(noFalsePositive.success).toBe(true);
+      expect(noFalsePositive.matchCount).toBe(0);
+
+      const exactDist4 = (await tools.get("sqlite_fuzzy_match")?.({
+        schema: "main",
+        name: "fuzzy_edge",
+        column: "emoji_text",
+        search: "A".repeat(255),
+        maxDistance: 4n,
+        tokenize: "",
+        splitWords: false,
+      })) as {
+        success: boolean;
+        matchCount: number;
+        matches: { rowid: number; distance: number }[];
+      };
+      expect(exactDist4.success).toBe(true);
+      expect(exactDist4.matchCount).toBe(1);
+      expect(exactDist4.matches[0]?.rowid).toBe(2);
+      expect(exactDist4.matches[0]?.distance).toBe(4);
+
+      // Schema-first Code Mode positional call with BigInt maxDistance
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const schemaPosRes = (await api.text["fuzzyMatch"]?.(
+        "main",
+        "texts",
+        "name",
+        "Alice",
+        2n,
+        true,
+      )) as {
+        success: boolean;
+        matchCount: number;
+      };
+      expect(schemaPosRes.success).toBe(true);
+      expect(schemaPosRes.matchCount).toBeGreaterThan(0);
     });
   });
 
@@ -463,6 +520,38 @@ describe("Text Search Tools", () => {
       expect(byUndef.matchCount).toBe(1);
       expect(byUndef.matches[0]?.rowid).toBe(1);
       expect(byUndef.matches[0]?.row).toBeDefined();
+
+      // Schema-first positional call, quoted algorithm, and null/BigInt/empty-string coercion
+      const schemaPosPhonetic = (await phoneticFn?.(
+        "main",
+        "phonetic_conds",
+        "name",
+        "Stephen",
+        '"metaphone"',
+        5n,
+      )) as {
+        success: boolean;
+        matchCount: number;
+      };
+      expect(schemaPosPhonetic.success).toBe(true);
+      expect(schemaPosPhonetic.matchCount).toBe(2);
+
+      const aliasFallbackPhonetic = (await tools.get("sqlite_phonetic_match")?.({
+        schema: "main",
+        name: "phonetic_conds",
+        column: "name",
+        pattern: "Stephen",
+        algorithm: "",
+        method: "'metaphone'",
+        limit: "",
+        offset: null,
+        includeRowData: null,
+      })) as {
+        success: boolean;
+        matchCount: number;
+      };
+      expect(aliasFallbackPhonetic.success).toBe(true);
+      expect(aliasFallbackPhonetic.matchCount).toBe(2);
     });
   });
 

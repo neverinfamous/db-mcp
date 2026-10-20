@@ -3,27 +3,44 @@ import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 
+const nullToUndefined = (val: unknown): unknown =>
+  val === null ? undefined : val;
+
 const coerceNumber = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "number") {
-    return Number.isFinite(val) ? val : String(val);
+    if (!Number.isFinite(val)) return String(val);
+    return Object.is(val, -0) ? 0 : val;
+  }
+  if (typeof val === "bigint") {
+    if (
+      val <= BigInt(Number.MAX_SAFE_INTEGER) &&
+      val >= BigInt(Number.MIN_SAFE_INTEGER)
+    ) {
+      return Number(val);
+    }
+    return val;
   }
   if (typeof val === "string") {
     const trimmed = val.trim();
-    if (trimmed === "") return val;
+    if (trimmed === "") return undefined;
     if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(trimmed)) return val;
     const num = Number(trimmed);
-    return Number.isFinite(num) ? num : val;
+    if (!Number.isFinite(num)) return val;
+    return Object.is(num, -0) ? 0 : num;
   }
   return val;
 };
 
 const coerceBoolean = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "number") {
     if (val === 1) return true;
     if (val === 0) return false;
   }
   if (typeof val === "string") {
     const lower = val.trim().toLowerCase();
+    if (lower === "") return undefined;
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
   }
@@ -311,7 +328,26 @@ const resolveFuzzyMatchAliases = (val: unknown): unknown => {
     for (const [k, v] of Object.entries(val)) {
       res[k.replace(/_([a-z])/g, (_, l: string) => l.toUpperCase())] = v;
     }
-    const table = pickAliasValue(res["table"], res["tableName"], res["tbl"]);
+    const rawSchema = pickAliasValue(
+      res["schema"],
+      res["database"],
+      res["db"],
+      res["alias"],
+    );
+    const rawTable = pickAliasValue(
+      res["table"],
+      res["tableName"],
+      res["name"],
+      res["tbl"],
+    );
+    const table =
+      typeof rawSchema === "string" &&
+      rawSchema.trim() !== "" &&
+      typeof rawTable === "string" &&
+      rawTable.trim() !== "" &&
+      !rawTable.includes(".")
+        ? `${rawSchema.trim()}.${rawTable.trim()}`
+        : rawTable;
     const column = pickAliasValue(
       res["column"],
       res["columnName"],
@@ -357,7 +393,26 @@ const resolvePhoneticMatchAliases = (val: unknown): unknown => {
     for (const [k, v] of Object.entries(val)) {
       res[k.replace(/_([a-z])/g, (_, l: string) => l.toUpperCase())] = v;
     }
-    const table = pickAliasValue(res["table"], res["tableName"], res["tbl"]);
+    const rawSchema = pickAliasValue(
+      res["schema"],
+      res["database"],
+      res["db"],
+      res["alias"],
+    );
+    const rawTable = pickAliasValue(
+      res["table"],
+      res["tableName"],
+      res["name"],
+      res["tbl"],
+    );
+    const table =
+      typeof rawSchema === "string" &&
+      rawSchema.trim() !== "" &&
+      typeof rawTable === "string" &&
+      rawTable.trim() !== "" &&
+      !rawTable.includes(".")
+        ? `${rawSchema.trim()}.${rawTable.trim()}`
+        : rawTable;
     const column = pickAliasValue(
       res["column"],
       res["columnName"],
@@ -369,10 +424,17 @@ const resolvePhoneticMatchAliases = (val: unknown): unknown => {
       res["query"] ??
       res["searchTerm"] ??
       res["term"] ??
+      res["pattern"] ??
       res["text"] ??
       res["value"];
-    const algorithm =
-      res["algorithm"] ?? res["algo"] ?? res["phoneticAlgorithm"];
+    const algorithm = pickAliasValue(
+      res["algorithm"],
+      res["algo"],
+      res["phoneticAlgorithm"],
+      res["method"],
+      res["type"],
+      res["mode"],
+    );
     const includeRowData =
       res["includeRowData"] ??
       res["includeRow"] ??
@@ -405,7 +467,9 @@ export const FuzzyMatchSchema = z.preprocess(
         message: "Table name cannot be empty",
       })
       .describe("Table name"),
-    tableName: z.string().optional().describe("Alias for table"),
+    tableName: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for table"),
     column: z
       .string()
       .min(1, "Column name is required")
@@ -413,7 +477,9 @@ export const FuzzyMatchSchema = z.preprocess(
         message: "Column name cannot be empty",
       })
       .describe("Column to search"),
-    columnName: z.string().optional().describe("Alias for column"),
+    columnName: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for column"),
     search: z.string().max(1000, "Search string is too long").describe("Search string"),
     maxDistance: z.preprocess(
       coerceNumber,
@@ -439,11 +505,15 @@ export const FuzzyMatchSchema = z.preprocess(
       )
       .describe("Optional WHERE conditions"),
     whereClause: z
-      .string()
-      .refine((w) => w.trim().length > 0, {
-        message: "WHERE clause cannot be empty",
-      })
-      .optional()
+      .preprocess(
+        nullToUndefined,
+        z
+          .string()
+          .refine((w) => w.trim().length > 0, {
+            message: "WHERE clause cannot be empty",
+          })
+          .optional(),
+      )
       .describe("Deprecated: Use conditions instead"),
     limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(10)),
     offset: z.preprocess(
@@ -463,7 +533,9 @@ export const PhoneticMatchSchema = z.preprocess(
         message: "Table name cannot be empty",
       })
       .describe("Table name"),
-    tableName: z.string().optional().describe("Alias for table"),
+    tableName: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for table"),
     column: z
       .string()
       .min(1, "Column name is required")
@@ -471,12 +543,12 @@ export const PhoneticMatchSchema = z.preprocess(
         message: "Column name cannot be empty",
       })
       .describe("Column to search"),
-    columnName: z.string().optional().describe("Alias for column"),
+    columnName: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for column"),
     search: z.string().max(1000, "Search string is too long").describe("Search string"),
     algorithm: z
-      .string()
-      .optional()
-      .default("soundex")
+      .preprocess(nullToUndefined, z.string().optional().default("soundex"))
       .describe("Phonetic algorithm: 'soundex' or 'metaphone'"),
     conditions: z
       .preprocess(
@@ -488,11 +560,15 @@ export const PhoneticMatchSchema = z.preprocess(
       )
       .describe("Optional WHERE conditions"),
     whereClause: z
-      .string()
-      .refine((w) => w.trim().length > 0, {
-        message: "WHERE clause cannot be empty",
-      })
-      .optional()
+      .preprocess(
+        nullToUndefined,
+        z
+          .string()
+          .refine((w) => w.trim().length > 0, {
+            message: "WHERE clause cannot be empty",
+          })
+          .optional(),
+      )
       .describe("Deprecated: Use conditions instead"),
     limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100)),
     offset: z.preprocess(

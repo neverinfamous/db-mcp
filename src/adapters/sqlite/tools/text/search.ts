@@ -287,7 +287,11 @@ export function createPhoneticMatchTool(
         );
         const queryParams: unknown[] = [];
 
-        const algorithm = input.algorithm.trim().toLowerCase();
+        const algorithm = input.algorithm
+          .trim()
+          .replace(/^["'`]|["'`]$/g, "")
+          .trim()
+          .toLowerCase();
 
         // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
         if (

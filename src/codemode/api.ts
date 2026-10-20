@@ -3421,6 +3421,12 @@ function normalizeParams(
     methodName === "fuzzy" ||
     scopedKey === "text.fuzzy"
   ) {
+    const cleanSchemaStr = (s: string): string =>
+      s
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
     const isWhereString = (v: unknown): boolean => {
       if (typeof v !== "string") return false;
       const trimmed = v.trim();
@@ -3441,6 +3447,7 @@ function normalizeParams(
     };
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
+      typeof v === "bigint" ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
@@ -3448,9 +3455,22 @@ function normalizeParams(
     const isBooleanArg = (v: unknown): boolean =>
       typeof v === "boolean" ||
       (typeof v === "string" && /^(true|false)$/i.test(v.trim()));
+    const hasLeadingSchema =
+      args.length >= 4 &&
+      typeof args[0] === "string" &&
+      ["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string" &&
+      typeof args[3] === "string" &&
+      !isWhereString(args[3]) &&
+      !isBooleanArg(args[3]) &&
+      !isNumericArg(args[3]);
+    const startIdx = hasLeadingSchema ? 4 : 3;
 
-    if (args.length >= 4) {
-      const dynamicMapping: string[] = ["table", "column", "search"];
+    if (hasLeadingSchema || args.length >= 4) {
+      const dynamicMapping: string[] = hasLeadingSchema
+        ? ["schema", "table", "column", "search"]
+        : ["table", "column", "search"];
       const restKeys = [
         "maxDistance",
         "tokenize",
@@ -3458,8 +3478,10 @@ function normalizeParams(
         "limit",
         "offset",
       ];
-      const totalNumericArgs = args.slice(3).filter((v) => isNumericArg(v)).length;
-      for (let i = 3; i < args.length; i++) {
+      const totalNumericArgs = args
+        .slice(startIdx)
+        .filter((v) => isNumericArg(v)).length;
+      for (let i = startIdx; i < args.length; i++) {
         const arg = args[i];
         const hasBooleanAfter = args.slice(i + 1).some((v) => isBooleanArg(v));
         if (arg === undefined) {
@@ -3504,6 +3526,12 @@ function normalizeParams(
     methodName === "phonetic" ||
     scopedKey === "text.phonetic"
   ) {
+    const cleanSchemaStr = (s: string): string =>
+      s
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
     const isWhereString = (v: unknown): boolean => {
       if (typeof v !== "string") return false;
       const trimmed = v.trim();
@@ -3524,6 +3552,7 @@ function normalizeParams(
     };
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
+      typeof v === "bigint" ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
@@ -3531,9 +3560,23 @@ function normalizeParams(
     const isBooleanArg = (v: unknown): boolean =>
       typeof v === "boolean" ||
       (typeof v === "string" && /^(true|false)$/i.test(v.trim()));
+    const hasLeadingSchema =
+      args.length >= 4 &&
+      typeof args[0] === "string" &&
+      ["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string" &&
+      typeof args[3] === "string" &&
+      !isWhereString(args[3]) &&
+      !isBooleanArg(args[3]) &&
+      !isNumericArg(args[3]) &&
+      (args.length >= 5 || !/^(soundex|metaphone)$/i.test(args[3].trim()));
+    const startIdx = hasLeadingSchema ? 4 : 3;
 
-    if (args.length >= 4) {
-      const dynamicMapping: string[] = ["table", "column", "search"];
+    if (hasLeadingSchema || args.length >= 4) {
+      const dynamicMapping: string[] = hasLeadingSchema
+        ? ["schema", "table", "column", "search"]
+        : ["table", "column", "search"];
       const restKeys = [
         "algorithm",
         "conditions",
@@ -3541,7 +3584,7 @@ function normalizeParams(
         "offset",
         "includeRowData",
       ];
-      for (let i = 3; i < args.length; i++) {
+      for (let i = startIdx; i < args.length; i++) {
         const arg = args[i];
         if (arg === undefined) {
           const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
