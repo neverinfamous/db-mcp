@@ -40,6 +40,7 @@ export function createOptimizeTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, context: RequestContext) => {
       const operations: string[] = [];
       const start = Date.now();
+      let resolvedTargetInput: string | undefined;
 
       try {
         const input = OptimizeSchema.parse(params);
@@ -66,9 +67,11 @@ export function createOptimizeTool(adapter: SqliteAdapter): ToolDefinition {
             targetSchema,
             actualTarget,
             displayTarget: resolvedDisplay,
+            resolvedTargetInput: resolvedInput,
             dbNames,
           } = await resolveAdminTarget(adapter, targetTable, input.schema);
           displayTarget = resolvedDisplay;
+          resolvedTargetInput = resolvedInput;
           if (targetSchema) {
             targetSql = ` ${quoteSingleIdentifier(targetSchema)}.${quoteSingleIdentifier(actualTarget)}`;
           } else {
@@ -237,7 +240,7 @@ export function createOptimizeTool(adapter: SqliteAdapter): ToolDefinition {
         };
       } catch (error: unknown) {
         const response = formatHandlerError(error);
-        enrichAdminResourceError(response, params);
+        enrichAdminResourceError(response, params, resolvedTargetInput);
 
         return {
           ...response,

@@ -30,6 +30,7 @@ export function createAnalyzeTool(adapter: SqliteAdapter): ToolDefinition {
     requiredScopes: ["admin"],
     annotations: admin("Analyze Tables"),
     handler: async (params: unknown, _context: RequestContext) => {
+      let resolvedTargetInput: string | undefined;
       try {
         const input = AnalyzeSchema.parse(params);
 
@@ -43,6 +44,7 @@ export function createAnalyzeTool(adapter: SqliteAdapter): ToolDefinition {
           );
           const { targetSchema, actualTarget } = resolved;
           displayTarget = resolved.displayTarget;
+          resolvedTargetInput = resolved.resolvedTargetInput;
 
           const sanitized = targetSchema
             ? `${quoteSingleIdentifier(targetSchema)}.${quoteSingleIdentifier(actualTarget)}`
@@ -85,7 +87,7 @@ export function createAnalyzeTool(adapter: SqliteAdapter): ToolDefinition {
         };
       } catch (error: unknown) {
         const response = formatHandlerError(error);
-        enrichAdminResourceError(response, params);
+        enrichAdminResourceError(response, params, resolvedTargetInput);
         return response;
       }
     },

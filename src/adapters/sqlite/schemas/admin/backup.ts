@@ -17,6 +17,9 @@ export const BackupSchema = z.preprocess(
       filePath: "targetPath",
       filepath: "targetPath",
       path: "targetPath",
+      file: "targetPath",
+      destination: "targetPath",
+      dest: "targetPath",
     }),
   z
     .object({
@@ -26,6 +29,9 @@ export const BackupSchema = z.preprocess(
       filePath: backupPathField.optional().describe("Alias for targetPath"),
       filepath: backupPathField.optional().describe("Alias for targetPath"),
       path: backupPathField.optional().describe("Alias for targetPath"),
+      file: backupPathField.optional().describe("Alias for targetPath"),
+      destination: backupPathField.optional().describe("Alias for targetPath"),
+      dest: backupPathField.optional().describe("Alias for targetPath"),
     })
     .strict(),
 );

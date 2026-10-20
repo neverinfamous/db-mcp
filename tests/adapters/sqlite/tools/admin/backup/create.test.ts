@@ -146,6 +146,13 @@ describe("Admin Tools - Backup Create & Vacuum Into", () => {
       })) as { success: boolean; path?: string };
       expect(aliasRes.success).toBe(true);
       expect(aliasRes.path).toBe(backupTarget);
+
+      if (fs.existsSync(backupTarget)) fs.unlinkSync(backupTarget);
+      const destRes = (await tools.get("sqlite_backup")?.({
+        destination: backupTarget,
+      })) as { success: boolean; path?: string };
+      expect(destRes.success).toBe(true);
+      expect(destRes.path).toBe(backupTarget);
     });
 
     it("should reject directory target path with IS_DIRECTORY", async () => {
@@ -288,6 +295,26 @@ describe("Admin Tools - Backup Create & Vacuum Into", () => {
       expect(res.success).toBe(false);
       expect(res.code).toBe("DATABASE_NOT_FOUND");
       expect(res.details?.resourceName).toBe("badschema");
+
+      await tools.get("sqlite_attach_database")?.({
+        filepath: ":memory:",
+        alias: "att_an",
+      });
+      try {
+        const swappedMissingRes = (await tools.get("sqlite_analyze")?.({
+          table: "att_an",
+          schema: "missing_tbl",
+        })) as {
+          success: boolean;
+          code?: string;
+          details?: { resourceName?: string };
+        };
+        expect(swappedMissingRes.success).toBe(false);
+        expect(swappedMissingRes.code).toBe("TABLE_NOT_FOUND");
+        expect(swappedMissingRes.details?.resourceName).toBe("missing_tbl");
+      } finally {
+        await tools.get("sqlite_detach_database")?.({ alias: "att_an" });
+      }
     });
   });
 

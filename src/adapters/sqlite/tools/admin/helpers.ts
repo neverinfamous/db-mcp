@@ -447,6 +447,7 @@ export async function resolveAdminTarget(
   targetSchema: string | undefined;
   actualTarget: string;
   displayTarget: string;
+  resolvedTargetInput: string;
   dbNames: string[];
 }> {
   const rawUnquotedTarget = unquoteIdentifier(targetInput);
@@ -591,6 +592,7 @@ export async function resolveAdminTarget(
     targetSchema,
     actualTarget,
     displayTarget,
+    resolvedTargetInput: targetInput,
     dbNames,
   };
 }
@@ -601,11 +603,13 @@ export async function resolveAdminTarget(
 export function enrichAdminResourceError(
   response: ErrorResponse,
   params: unknown,
+  resolvedTargetInput?: string,
 ): void {
   if (response.category !== "resource") return;
 
   const target =
-    typeof params === "object" && params !== null
+    resolvedTargetInput ??
+    (typeof params === "object" && params !== null
       ? "tableName" in params && typeof params.tableName === "string"
         ? params.tableName
         : "table" in params && typeof params.table === "string"
@@ -627,7 +631,7 @@ export function enrichAdminResourceError(
                           typeof params.setting === "string"
                         ? params.setting
                         : undefined
-      : undefined;
+      : undefined);
 
   const schemaParam =
     typeof params === "object" && params !== null

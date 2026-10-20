@@ -34,14 +34,16 @@ export function createIntegrityCheckTool(
     requiredScopes: ["admin"],
     annotations: readOnly("Integrity Check"),
     handler: async (params: unknown, _context: RequestContext) => {
+      let resolvedTargetInput: string | undefined;
       try {
         const input = IntegrityCheckSchema.parse(params);
         let targetTable = input.tableName ?? input.table;
 
         let sql = `PRAGMA integrity_check(${input.maxErrors})`;
         if (targetTable) {
-          const { targetSchema, actualTarget, dbNames } =
+          const { targetSchema, actualTarget, resolvedTargetInput: resolvedInput, dbNames } =
             await resolveAdminTarget(adapter, targetTable, input.schema);
+          resolvedTargetInput = resolvedInput;
           if (targetSchema) {
             const quotedSchema = quoteSingleIdentifier(targetSchema);
             sql = `PRAGMA ${quotedSchema}.integrity_check('${actualTarget.replace(/'/g, "''")}')`;
@@ -108,7 +110,7 @@ export function createIntegrityCheckTool(
         };
       } catch (error: unknown) {
         const response = formatHandlerError(error);
-        enrichAdminResourceError(response, params);
+        enrichAdminResourceError(response, params, resolvedTargetInput);
         return response;
       }
     },

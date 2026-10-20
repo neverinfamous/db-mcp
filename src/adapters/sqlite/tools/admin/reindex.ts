@@ -34,6 +34,7 @@ export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
     requiredScopes: ["admin"],
     annotations: admin("Reindex"),
     handler: async (params: unknown, _context: RequestContext) => {
+      let resolvedTargetInput: string | undefined;
       try {
         const input = ReindexSchema.parse(params);
         const start = Date.now();
@@ -74,6 +75,7 @@ export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
             targetSchema = resolved.targetSchema;
             actualTarget = resolved.actualTarget;
             displayTarget = resolved.displayTarget;
+            resolvedTargetInput = resolved.resolvedTargetInput;
           } catch (e: unknown) {
             throw new ValidationError(
               e instanceof Error ? e.message : String(e),
@@ -103,7 +105,7 @@ export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
         };
       } catch (error: unknown) {
         const response = formatHandlerError(error);
-        enrichAdminResourceError(response, params);
+        enrichAdminResourceError(response, params, resolvedTargetInput);
         return { ...response, sql: "" };
       }
     },
