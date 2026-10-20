@@ -865,13 +865,20 @@ const resolveWindowLagLeadAliases = (raw: unknown): unknown => {
     !/\b(asc|desc)\b/i.test(obj["orderBy"]) &&
     !obj["orderBy"].includes(",")
   ) {
-    obj["orderBy"] = `${obj["orderBy"].trim()} ${orderDir.trim().toUpperCase()}`;
+    const upperDir = orderDir.trim().toUpperCase();
+    const trimmedOrder = obj["orderBy"].trim();
+    obj["orderBy"] = /\bnulls\s+(?:first|last)\s*$/i.test(trimmedOrder)
+      ? trimmedOrder.replace(/\s+\b(nulls\s+(?:first|last))\s*$/i, ` ${upperDir} $1`)
+      : `${trimmedOrder} ${upperDir}`;
   }
   if (Array.isArray(obj["partitionBy"]) && obj["partitionBy"].every((v) => typeof v === "string")) {
     obj["partitionBy"] = obj["partitionBy"].join(", ");
   }
   if (typeof obj["selectColumns"] === "string") {
     obj["selectColumns"] = parseSelectColumnsString(obj["selectColumns"]);
+  }
+  for (const k of ["direction", "offset", "partitionBy", "selectColumns", "whereClause", "conditions", "limit", "pageOffset"]) {
+    if (obj[k] === null) obj[k] = undefined;
   }
   applySchemaQualification(obj);
   return obj;
@@ -883,7 +890,7 @@ export const WindowRankSchema = z.preprocess(
     table: z.string().trim().min(1).describe("Table name"),
     orderBy: z.string().trim().min(1).describe("Column(s) to order by (determines rank)"),
     partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
-    selectColumns: z.array(z.string()).optional().describe("Columns to include in result"),
+    selectColumns: z.array(z.string().trim().min(1)).min(1).optional().describe("Columns to include in result"),
     rankType: z.preprocess(
       coerceRankType,
       z.enum(["rank", "dense_rank", "percent_rank", "cume_dist"]).optional().default("rank").describe("Rank function type")
@@ -913,7 +920,7 @@ export const WindowLagLeadSchema = z.preprocess(
     offset: z.preprocess(coerceNumber, z.number().int().min(0).optional().default(1).describe("Number of rows to look back/ahead")),
     defaultValue: z.union([z.string(), z.number(), z.boolean(), z.null()]).optional().describe("Default value if no row exists"),
     partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
-    selectColumns: z.array(z.string()).optional().describe("Columns to include in result"),
+    selectColumns: z.array(z.string().trim().min(1)).min(1).optional().describe("Columns to include in result"),
     conditions: z
       .preprocess(
         normalizeConditions,

@@ -58,10 +58,16 @@ export function createRankTool(adapter: NativeSqliteAdapter): ToolDefinition {
             )
           : "";
 
-        const { columnList: columns, hint } = await resolveSelectColumns(
+        const {
+          columnList: columns,
+          hint,
+          projectedColumns,
+        } = await resolveSelectColumns(
           adapter,
           input.table,
           input.selectColumns,
+          undefined,
+          { includeProjectedColumns: true },
         );
         const partition = sanitizedPartition
           ? `PARTITION BY ${sanitizedPartition}`
@@ -71,10 +77,11 @@ export function createRankTool(adapter: NativeSqliteAdapter): ToolDefinition {
           schema: tableCheck.schema ?? "",
           table: tableCheck.table,
         });
+        const internalAlias = `_mcp_${input.rankType}_`;
 
         let sql = `
                 SELECT ${columns},
-                    ${rankFunc}() OVER (${partition} ORDER BY ${orderByExpr}) as ${input.rankType}
+                    ${rankFunc}() OVER (${partition} ORDER BY ${orderByExpr}) as ${internalAlias}
                 FROM ${safeTable}
             `;
 
@@ -123,7 +130,25 @@ export function createRankTool(adapter: NativeSqliteAdapter): ToolDefinition {
           sql += ` OFFSET ${input.offset}`;
         }
 
-        const result = await adapter.executeReadQuery(sql, queryParams);
+        const uniqueProjectedCols = [
+          ...new Set(
+            (projectedColumns ?? []).filter(
+              (col) => col.toLowerCase() !== input.rankType.toLowerCase(),
+            ),
+          ),
+        ];
+        const finalSql =
+          (projectedColumns ?? []).length > 0
+            ? `SELECT ${uniqueProjectedCols
+                .map((col) => {
+                  const qc = quoteSingleIdentifier(col);
+                  return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
+                })
+                .concat([`${quoteSingleIdentifier(internalAlias)} AS ${quoteSingleIdentifier(input.rankType)}`])
+                .join(", ")} FROM (${sql})`
+            : sql.replace(`as ${internalAlias}`, `as ${input.rankType}`);
+
+        const result = await adapter.executeReadQuery(finalSql, queryParams);
 
         const response: Record<string, unknown> = {
           success: true,

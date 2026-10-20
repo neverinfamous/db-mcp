@@ -75,11 +75,16 @@ export function createLagLeadTool(
             )
           : "";
 
-        const { columnList: columns, hint } = await resolveSelectColumns(
+        const {
+          columnList: columns,
+          hint,
+          projectedColumns,
+        } = await resolveSelectColumns(
           adapter,
           input.table,
           input.selectColumns,
           resolvedCol,
+          { includeProjectedColumns: true },
         );
         const partition = sanitizedPartition
           ? `PARTITION BY ${sanitizedPartition}`
@@ -96,10 +101,12 @@ export function createLagLeadTool(
           schema: tableCheck.schema ?? "",
           table: tableCheck.table,
         });
+        const outAlias = `${normalizedDirection}_value`;
+        const internalAlias = `_mcp_${outAlias}_`;
 
         let sql = `
                 SELECT ${columns},
-                    ${func}(${safeCol}, ${input.offset}${defaultVal}) OVER (${partition} ORDER BY ${orderByExpr}) as ${normalizedDirection}_value
+                    ${func}(${safeCol}, ${input.offset}${defaultVal}) OVER (${partition} ORDER BY ${orderByExpr}) as ${internalAlias}
                 FROM ${safeTable}
             `;
 
@@ -148,7 +155,29 @@ export function createLagLeadTool(
           sql += ` OFFSET ${input.pageOffset}`;
         }
 
-        const result = await adapter.executeReadQuery(sql, queryParams);
+        const uniqueProjectedCols = [
+          ...new Set(
+            (projectedColumns ?? []).filter(
+              (col) => col.toLowerCase() !== outAlias.toLowerCase(),
+            ),
+          ),
+        ];
+        const qInternal = quoteSingleIdentifier(internalAlias);
+        const qOut = quoteSingleIdentifier(outAlias);
+        const finalSql =
+          (projectedColumns ?? []).length > 0
+            ? `SELECT ${uniqueProjectedCols
+                .map((col) => {
+                  const qc = quoteSingleIdentifier(col);
+                  return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
+                })
+                .concat([
+                  `CASE WHEN typeof(${qInternal}) = 'integer' AND (${qInternal} > 9007199254740991 OR ${qInternal} < -9007199254740991) THEN CAST(${qInternal} AS TEXT) ELSE ${qInternal} END AS ${qOut}`,
+                ])
+                .join(", ")} FROM (${sql})`
+            : sql.replace(`as ${internalAlias}`, `as ${outAlias}`);
+
+        const result = await adapter.executeReadQuery(finalSql, queryParams);
 
         const response: Record<string, unknown> = {
           success: true,

@@ -333,6 +333,80 @@ describe("Statistics Hypothesis & Window RowNumber Edge Cases", () => {
     expect(wildcardRes.success).toBe(true);
     expect(wildcardRes.rows).toHaveLength(2);
   });
+
+  it("supports 64-bit integer precision, schema-first positional args, NULLS FIRST/LAST + orderDirection, and rejects empty selectColumns in windowRank and windowLagLead", async () => {
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      timestamp: new Date(),
+      requestId: "test-req-rank-lag",
+    });
+    const bindings = api.createSandboxBindings();
+    const statsApi = bindings["stats"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+
+    await adapter.executeWriteQuery(
+      `CREATE TABLE win_rank_lag (id INTEGER PRIMARY KEY, big_pos INTEGER, label TEXT)`,
+    );
+    await adapter.executeWriteQuery(`
+      INSERT INTO win_rank_lag VALUES
+        (10, 9007199254740993, 'A'),
+        (20, -9007199254740993, 'B'),
+        (30, NULL, 'A')
+    `);
+
+    // 1. Rejects empty selectColumns array/string in both windowRank and windowLagLead
+    const emptyRank = (await tools.get("sqlite_window_rank")?.({
+      table: "win_rank_lag",
+      orderBy: "id",
+      selectColumns: [],
+    })) as { success: boolean };
+    expect(emptyRank.success).toBe(false);
+
+    const emptyLag = (await tools.get("sqlite_window_lag_lead")?.({
+      table: "win_rank_lag",
+      column: "big_pos",
+      orderBy: "id",
+      selectColumns: "   ",
+    })) as { success: boolean };
+    expect(emptyLag.success).toBe(false);
+
+    // 2. Preserves 64-bit integer precision and supports schema-first positional calls in Code Mode
+    const rankRes = (await statsApi["windowRank"]?.(
+      "main",
+      "win_rank_lag",
+      "id ASC",
+      ["rowid", "big_pos"],
+    )) as {
+      success: boolean;
+      rows: { rowid: number; big_pos: string | null; rank: number }[];
+    };
+    expect(rankRes.success).toBe(true);
+    expect(rankRes.rows[0]?.rowid).toBe(10);
+    expect(rankRes.rows[0]?.big_pos).toBe("9007199254740993");
+    expect(rankRes.rows[1]?.big_pos).toBe("-9007199254740993");
+
+    const lagRes = (await statsApi["windowLagLead"]?.(
+      "main",
+      "win_rank_lag",
+      "big_pos",
+      "big_pos NULLS LAST",
+      {
+        orderDirection: "DESC",
+        selectColumns: ["id", "big_pos"],
+      },
+    )) as {
+      success: boolean;
+      rows: { id: number; big_pos: string | null; lag_value: string | null }[];
+    };
+    expect(lagRes.success).toBe(true);
+    expect(lagRes.rows[0]?.big_pos).toBe("9007199254740993");
+    expect(lagRes.rows[0]?.lag_value).toBeNull();
+    expect(lagRes.rows[1]?.big_pos).toBe("-9007199254740993");
+    expect(lagRes.rows[1]?.lag_value).toBe("9007199254740993");
+    expect(lagRes.rows[2]?.big_pos).toBeNull();
+    expect(lagRes.rows[2]?.lag_value).toBe("-9007199254740993");
+  });
 });
 
 

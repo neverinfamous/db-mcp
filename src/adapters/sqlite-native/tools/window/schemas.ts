@@ -399,7 +399,8 @@ export const RankSchema = z.preprocess(
     orderBy: z.string().trim().min(1).describe("Column(s) to order by (determines rank)"),
     partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
     selectColumns: z
-      .array(z.string())
+      .array(z.string().trim().min(1))
+      .min(1)
       .optional()
       .describe("Columns to include in result"),
     rankType: z.preprocess(
@@ -454,7 +455,8 @@ export const LagLeadSchema = z.preprocess(
     defaultValue: z.union([z.string(), z.number(), z.boolean(), z.null()]).optional().describe("Default value if no row exists"),
     partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
     selectColumns: z
-      .array(z.string())
+      .array(z.string().trim().min(1))
+      .min(1)
       .optional()
       .describe("Columns to include in result"),
     conditions: z

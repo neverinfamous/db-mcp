@@ -3793,6 +3793,56 @@ function normalizeParams(
       "windowCumeDist",
     ].includes(methodName);
 
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string"
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const hasOrderAt2 =
+        typeof args[2] === "string" ||
+        isStringArray(args[2]) ||
+        (isRecord(args[2]) &&
+          ("orderBy" in args[2] ||
+            "order_by" in args[2] ||
+            "order" in args[2] ||
+            "sort" in args[2] ||
+            "sortBy" in args[2] ||
+            "sort_by" in args[2] ||
+            "orderColumn" in args[2] ||
+            "order_column" in args[2] ||
+            "sortColumn" in args[2] ||
+            "sort_column" in args[2] ||
+            "rankColumn" in args[2] ||
+            "rank_column" in args[2] ||
+            "valueColumn" in args[2] ||
+            "value_column" in args[2] ||
+            "targetColumn" in args[2] ||
+            "target_column" in args[2]));
+      if (
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !/\b(asc|desc|nulls)\b/i.test(args[1]) &&
+        !isWhereString(args[1]) &&
+        !isNumericArg(args[1]) &&
+        !isRankTypeArg(args[1]) &&
+        hasOrderAt2
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
+
     const hasOrderByOption =
       isRecord(args[2]) &&
       ("orderBy" in args[2] ||
@@ -3931,6 +3981,38 @@ function normalizeParams(
       v.every((item) => typeof item === "string");
     const isDirectionArg = (v: unknown): boolean =>
       typeof v === "string" && /^(lag|lead)$/i.test(v.trim());
+
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string"
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const hasColOrOptsAt2 =
+        (args.length >= 4 && typeof args[2] === "string") || isRecord(args[2]);
+      if (
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !/\b(asc|desc|nulls)\b/i.test(args[1]) &&
+        !isWhereString(args[1]) &&
+        !isNumericArg(args[1]) &&
+        !isDirectionArg(args[1]) &&
+        hasColOrOptsAt2
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
 
     const hasOrderByOption =
       isRecord(args[3]) &&
@@ -12136,6 +12218,9 @@ function normalizeParams(
                         "filter",
                         "where",
                         "whereClause",
+                        "schema",
+                        "database",
+                        "db",
                         "orderDirection",
                         "sortOrder",
                         "dir",
@@ -12152,6 +12237,7 @@ function normalizeParams(
                         "partitionBy",
                         "partitionColumn",
                         "groupBy",
+                        "groupByColumn",
                         "groupColumn",
                         ...(result["orderBy"] === undefined
                           ? [
@@ -12167,6 +12253,7 @@ function normalizeParams(
                               "column",
                               "col",
                               "columnName",
+                              "field",
                             ]
                           : []),
                         ...(result["partitionBy"] === undefined
@@ -12209,6 +12296,9 @@ function normalizeParams(
                         "filter",
                         "where",
                         "whereClause",
+                        "schema",
+                        "database",
+                        "db",
                         "orderDirection",
                         "sortOrder",
                         "dir",
@@ -12230,12 +12320,14 @@ function normalizeParams(
                         "partitionBy",
                         "partitionColumn",
                         "groupBy",
+                        "groupByColumn",
                         "groupColumn",
                         ...(result["column"] === undefined
                           ? [
                               "column",
                               "columnName",
                               "col",
+                              "field",
                               "valueColumn",
                               "targetColumn",
                             ]
@@ -12260,7 +12352,15 @@ function normalizeParams(
                         ...(result["limit"] === undefined
                           ? ["limit", "n", "top", "count", "max"]
                           : []),
-                        ...(["direction", "func", "function", "method", "type"].filter(
+                        ...([
+                          "direction",
+                          "func",
+                          "function",
+                          "method",
+                          "type",
+                          "operation",
+                          "mode",
+                        ].filter(
                           (k) => {
                             const v: unknown = Reflect.get(arg, k);
                             return (
