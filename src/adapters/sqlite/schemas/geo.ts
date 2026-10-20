@@ -91,8 +91,20 @@ const coerceNumber = (val: unknown): unknown => {
   return val;
 };
 
+const coerceOptionalNumber = (val: unknown): unknown => {
+  if (val === null || val === undefined) return undefined;
+  return coerceNumber(val);
+};
+
+const coerceOptionalString = (val: unknown): unknown =>
+  val === null ? undefined : val;
+
+const coerceOptionalConditions = (val: unknown): unknown =>
+  val === null ? undefined : val;
+
 const UNIT_ALIASES: Record<string, string> = {
   km: "km",
+  kms: "km",
   kilometer: "km",
   kilometers: "km",
   kilometre: "km",
@@ -108,10 +120,11 @@ const UNIT_ALIASES: Record<string, string> = {
 };
 
 /**
- * Coerce empty string units to undefined, normalize common unit aliases,
+ * Coerce empty string or null units to undefined, normalize common unit aliases,
  * and keep invalid units so Zod can reject them.
  */
 const coerceUnit = (val: unknown): unknown => {
+  if (val === null || val === undefined) return undefined;
   if (typeof val === "string") {
     const trimmed = val.trim().toLowerCase();
     if (trimmed === "") return undefined;
@@ -121,9 +134,49 @@ const coerceUnit = (val: unknown): unknown => {
 };
 
 /**
+ * Split a comma-separated column list while preserving commas inside
+ * SQLite identifier quotes ("...", '...', `...`, [...]).
+ */
+function splitQuotedCommaColumns(input: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let inQuote: '"' | "'" | "`" | "]" | null = null;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (inQuote !== null) {
+      if (ch === inQuote) {
+        if (input[i + 1] === inQuote) {
+          current += ch + ch;
+          i++;
+          continue;
+        }
+        inQuote = null;
+      }
+      current += ch ?? "";
+    } else if (ch === '"' || ch === "'" || ch === "`") {
+      inQuote = ch;
+      current += ch;
+    } else if (ch === "[") {
+      inQuote = "]";
+      current += ch;
+    } else if (ch === ",") {
+      const trimmed = current.trim();
+      if (trimmed.length > 0) parts.push(trimmed);
+      current = "";
+    } else {
+      current += ch ?? "";
+    }
+  }
+  const finalTrimmed = current.trim();
+  if (finalTrimmed.length > 0) parts.push(finalTrimmed);
+  return parts;
+}
+
+/**
  * Coerce single or comma-separated string returnColumns into string[].
  */
 const coerceReturnColumns = (val: unknown): unknown => {
+  if (val === null || val === undefined) return undefined;
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return [];
@@ -132,13 +185,10 @@ const coerceReturnColumns = (val: unknown): unknown => {
         const parsed = JSON.parse(trimmed) as unknown;
         if (Array.isArray(parsed)) return parsed;
       } catch {
-        // Fall through to comma-split
+        // Fall through to quote-aware comma-split
       }
     }
-    return trimmed
-      .split(",")
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0);
+    return splitQuotedCommaColumns(trimmed);
   }
   return val;
 };
@@ -184,14 +234,13 @@ export const GeoNearbySchema = z.object({
     coerceUnit,
     z.enum(["km", "miles", "meters"]).optional().default("km").describe("Unit of distance (km, miles, or meters)"),
   ),
-  limit: z.preprocess(coerceNumber, z.number().int().nonnegative().optional().default(100).describe("Maximum number of results to return")),
+  limit: z.preprocess(coerceOptionalNumber, z.number().int().nonnegative().optional().default(100).describe("Maximum number of results to return")),
   returnColumns: z
     .preprocess(coerceReturnColumns, z.array(z.string()).optional())
     .describe("Optional list of columns to return"),
-  conditions: OptionalWhereConditionsSchema.describe("Optional WHERE conditions"),
+  conditions: z.preprocess(coerceOptionalConditions, OptionalWhereConditionsSchema).describe("Optional WHERE conditions"),
   whereClause: z
-    .string()
-    .optional()
+    .preprocess(coerceOptionalString, z.string().optional())
     .describe("Optional SQL WHERE clause"),
 });
 export type GeoNearbyInput = z.infer<typeof GeoNearbySchema>;
@@ -204,14 +253,13 @@ export const GeoBoundingBoxSchema = z.object({
   maxLat: z.preprocess(coerceNumber, z.number().min(-90).max(90).describe("Maximum latitude (must be >= minLat)")),
   minLon: z.preprocess(coerceNumber, z.number().min(-180).max(180).describe("Minimum longitude (can be > maxLon to cross antimeridian)")),
   maxLon: z.preprocess(coerceNumber, z.number().min(-180).max(180).describe("Maximum longitude")),
-  limit: z.preprocess(coerceNumber, z.number().int().nonnegative().optional().default(100).describe("Maximum number of results to return")),
+  limit: z.preprocess(coerceOptionalNumber, z.number().int().nonnegative().optional().default(100).describe("Maximum number of results to return")),
   returnColumns: z
     .preprocess(coerceReturnColumns, z.array(z.string()).optional())
     .describe("Optional list of columns to return"),
-  conditions: OptionalWhereConditionsSchema.describe("Optional WHERE conditions"),
+  conditions: z.preprocess(coerceOptionalConditions, OptionalWhereConditionsSchema).describe("Optional WHERE conditions"),
   whereClause: z
-    .string()
-    .optional()
+    .preprocess(coerceOptionalString, z.string().optional())
     .describe("Optional SQL WHERE clause"),
 }).refine(data => data.minLat <= data.maxLat, {
   message: "minLat must be less than or equal to maxLat",
@@ -224,14 +272,13 @@ export const GeoClusterSchema = z.object({
   latColumn: z.string().describe("Latitude column"),
   lonColumn: z.string().describe("Longitude column"),
   gridSize: z.preprocess(
-    coerceNumber,
+    coerceOptionalNumber,
     z.number().positive().max(360).optional().default(0.1).describe("Grid size in degrees"),
   ),
-  conditions: OptionalWhereConditionsSchema.describe("Optional WHERE conditions"),
+  conditions: z.preprocess(coerceOptionalConditions, OptionalWhereConditionsSchema).describe("Optional WHERE conditions"),
   whereClause: z
-    .string()
-    .optional()
+    .preprocess(coerceOptionalString, z.string().optional())
     .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(coerceNumber, z.number().int().nonnegative().optional().default(100).describe("Maximum number of results to return")),
+  limit: z.preprocess(coerceOptionalNumber, z.number().int().nonnegative().optional().default(100).describe("Maximum number of results to return")),
 });
 export type GeoClusterInput = z.infer<typeof GeoClusterSchema>;

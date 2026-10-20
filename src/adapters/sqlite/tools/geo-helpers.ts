@@ -100,7 +100,7 @@ export function parseCoordinateValue(raw: unknown, min: number, max: number): nu
  * SQLite's `CAST('' AS REAL) = 0.0` and `CAST('abc' AS REAL) = 0.0` coercion).
  */
 export function numericCoordSqlFilter(safeCol: string): string {
-  const s = `TRIM(${safeCol})`;
+  const s = `TRIM(${safeCol}, ' ' || char(9, 10, 11, 12, 13))`;
   return `(${safeCol} IS NOT NULL AND (typeof(${safeCol}) IN ('integer', 'real') OR (typeof(${safeCol}) = 'text' AND ${s} != '' AND ${s} NOT GLOB '*[^0-9.+-eE]*' AND ${s} GLOB '*[0-9]*' AND ${s} NOT GLOB '*.*.*' AND ${s} NOT GLOB '*[eE]*[eE]*' AND ${s} NOT GLOB '*[eE]*.*' AND ${s} NOT GLOB '[eE]*' AND ${s} NOT GLOB '[-+][eE]*' AND ${s} NOT GLOB '.[eE]*' AND ${s} NOT GLOB '[-+].[eE]*' AND ${s} NOT GLOB '*[eE+-]' AND REPLACE(REPLACE(REPLACE(REPLACE(SUBSTR(${s}, 2), 'e+', 'e0'), 'e-', 'e0'), 'E+', 'e0'), 'E-', 'e0') NOT GLOB '*[+-]*')))`;
 }
 
@@ -183,19 +183,24 @@ export async function resolveGeoTableAndColumns(
       : quoteSingleIdentifier(resolvedTable);
 
   // Fetch actual columns of the resolved table
-  let pragmaQuery = "SELECT name FROM pragma_table_xinfo(?)";
+  let pragmaQuery = "SELECT name, hidden FROM pragma_table_xinfo(?)";
   const pragmaParams: unknown[] = [resolvedTable];
   if (schema !== "") {
-    pragmaQuery = "SELECT name FROM pragma_table_xinfo(?, ?)";
+    pragmaQuery = "SELECT name, hidden FROM pragma_table_xinfo(?, ?)";
     pragmaParams.push(schema);
   }
 
   const colMap = new Map<string, string>();
+  const visibleCols: string[] = [];
   try {
     const pragmaResult = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
     for (const row of pragmaResult.rows ?? []) {
       const colName = row["name"];
-      if (typeof colName === "string") colMap.set(colName.toLowerCase(), colName);
+      const hidden = row["hidden"];
+      if (typeof colName === "string") {
+        colMap.set(colName.toLowerCase(), colName);
+        if (hidden !== 1) visibleCols.push(colName);
+      }
     }
   } catch {
     // Fallback to describeTable below
@@ -204,30 +209,30 @@ export async function resolveGeoTableAndColumns(
   if (colMap.size === 0) {
     try {
       const desc = await adapter.describeTable(tableName);
-      for (const col of desc.columns ?? []) colMap.set(col.name.toLowerCase(), col.name);
+      for (const col of desc.columns ?? []) {
+        colMap.set(col.name.toLowerCase(), col.name);
+        visibleCols.push(col.name);
+      }
     } catch {
       // Ignore describeTable fallback error
     }
   }
 
-  let hasImplicitRowid: boolean | null = null;
-  const checkImplicitRowid = async (): Promise<boolean> => {
-    if (hasImplicitRowid !== null) return hasImplicitRowid;
+  const implicitRowidMap = new Map<string, boolean>();
+  const checkImplicitRowid = async (alias: string): Promise<boolean> => {
+    const lower = alias.toLowerCase();
+    const cached = implicitRowidMap.get(lower);
+    if (cached !== undefined) return cached;
     try {
-      await adapter.executeReadQuery(`SELECT rowid FROM ${safeTable} LIMIT 0`);
-      hasImplicitRowid = true;
+      await adapter.executeReadQuery(`SELECT ${quoteSingleIdentifier(lower)} FROM ${safeTable} LIMIT 0`);
+      implicitRowidMap.set(lower, true);
+      return true;
     } catch {
-      hasImplicitRowid = false;
+      implicitRowidMap.set(lower, false);
+      return false;
     }
-    return hasImplicitRowid;
   };
 
-  const allColRefs = [
-    latColumn,
-    lonColumn,
-    ...(returnColumns ?? []).filter((c) => c.trim() !== "*" && (!includeCoordColsInSelect || c.trim().toLowerCase() !== "distance")),
-    ...(conditionColumns ?? []),
-  ];
   const tablePrefix = `${resolvedTable.toLowerCase()}.`;
   const effectiveSchema = (schema !== "" ? schema : "main").toLowerCase();
   const extractCandidate = (colRef: string): { candidate: string; validQualifier: boolean } => {
@@ -257,13 +262,42 @@ export async function resolveGeoTableAndColumns(
     return { candidate: colParsed.schema === "" ? rawUnquoted : colParsed.table, validQualifier: true };
   };
 
+  const isWildcardRef = (colRef: string): boolean => {
+    const trimmed = colRef.trim();
+    if (trimmed === "*") return true;
+    const rawUnquoted = unquoteIdentifier(trimmed);
+    if (colMap.has("*") || colMap.has(rawUnquoted.toLowerCase())) return false;
+    const { candidate, validQualifier } = extractCandidate(trimmed);
+    return validQualifier && candidate.trim() === "*";
+  };
+
+  const isDistanceSyntheticRef = (colRef: string): boolean => {
+    if (!includeCoordColsInSelect) return false;
+    const trimmed = colRef.trim();
+    const rawUnquoted = unquoteIdentifier(trimmed);
+    if (colMap.has(rawUnquoted.toLowerCase())) return false;
+    if (trimmed.toLowerCase() === "distance") return true;
+    const { candidate, validQualifier } = extractCandidate(trimmed);
+    return (
+      validQualifier &&
+      !colMap.has(candidate.trim().toLowerCase()) &&
+      candidate.trim().toLowerCase() === "distance"
+    );
+  };
+
+  const allColRefs = [
+    latColumn,
+    lonColumn,
+    ...(returnColumns ?? []).filter((c) => !isWildcardRef(c) && !isDistanceSyntheticRef(c)),
+    ...(conditionColumns ?? []),
+  ];
+
   for (const ref of allColRefs) {
     const rawUnquoted = unquoteIdentifier(ref);
     if (colMap.has(rawUnquoted.toLowerCase())) continue;
     const { candidate, validQualifier } = extractCandidate(ref);
     if (validQualifier && !colMap.has(candidate.toLowerCase()) && /^(rowid|_rowid_|oid)$/i.test(candidate.trim())) {
-      await checkImplicitRowid();
-      break;
+      await checkImplicitRowid(candidate.trim());
     }
   }
 
@@ -278,8 +312,9 @@ export async function resolveGeoTableAndColumns(
     if (validQualifier) {
       const qualMatch = colMap.get(candidate.toLowerCase()) ?? colMap.get(candidate.trim().toLowerCase());
       if (qualMatch !== undefined) return qualMatch;
-      if (hasImplicitRowid === true && /^(rowid|_rowid_|oid)$/i.test(candidate.trim())) {
-        return candidate.trim().toLowerCase();
+      const candLower = candidate.trim().toLowerCase();
+      if (implicitRowidMap.get(candLower) === true && /^(rowid|_rowid_|oid)$/i.test(candLower)) {
+        return candLower;
       }
     }
 
@@ -303,17 +338,21 @@ export async function resolveGeoTableAndColumns(
     for (const col of conditionColumns) resolveActualColumn(col);
   }
 
-  let selectCols = "*";
+  const formatSafeSelectCol = (col: string): string => {
+    const q = quoteSingleIdentifier(col);
+    return `CASE WHEN typeof(${q}) = 'integer' AND (${q} > 9007199254740991 OR ${q} < -9007199254740991) THEN CAST(${q} AS TEXT) ELSE ${q} END AS ${q}`;
+  };
+
+  let selectCols =
+    visibleCols.length > 0 ? visibleCols.map(formatSafeSelectCol).join(", ") : "*";
   let stripLat = false;
   let stripLon = false;
 
   if (returnColumns !== undefined && returnColumns.length > 0) {
-    const nonWildcardCols = returnColumns.filter((c) => c.trim() !== "*");
-    const colsToResolve = includeCoordColsInSelect
-      ? nonWildcardCols.filter((c) => c.trim().toLowerCase() !== "distance")
-      : nonWildcardCols;
+    const nonWildcardCols = returnColumns.filter((c) => !isWildcardRef(c));
+    const colsToResolve = nonWildcardCols.filter((c) => !isDistanceSyntheticRef(c));
     const resolvedReturnActual = colsToResolve.map((c) => resolveActualColumn(c));
-    const hasWildcard = returnColumns.some((c) => c.trim() === "*");
+    const hasWildcard = returnColumns.some((c) => isWildcardRef(c));
     if (!hasWildcard) {
       const requestedLower = new Set(resolvedReturnActual.map((c) => c.toLowerCase()));
       const colsToSelect = includeCoordColsInSelect
@@ -330,8 +369,7 @@ export async function resolveGeoTableAndColumns(
           const lower = col.toLowerCase();
           if (!seenLower.has(lower)) {
             seenLower.add(lower);
-            const q = quoteSingleIdentifier(col);
-            selectActual.push(colMap.has(lower) ? q : `${q} AS ${q}`);
+            selectActual.push(formatSafeSelectCol(col));
           }
         }
         selectCols = selectActual.join(", ");
@@ -339,12 +377,11 @@ export async function resolveGeoTableAndColumns(
     } else {
       const implicitRowidCols = resolvedReturnActual.filter((c) => !colMap.has(c.toLowerCase()));
       if (implicitRowidCols.length > 0) {
+        const baseSelect =
+          visibleCols.length > 0 ? visibleCols.map(formatSafeSelectCol) : ["*"];
         selectCols = [
-          "*",
-          ...implicitRowidCols.map((c) => {
-            const q = quoteSingleIdentifier(c);
-            return `${q} AS ${q}`;
-          }),
+          ...baseSelect,
+          ...implicitRowidCols.map(formatSafeSelectCol),
         ].join(", ");
       }
     }
@@ -372,13 +409,8 @@ export async function resolveGeoTableAndColumns(
  */
 export function resolveGeoDistanceAliases(params: unknown): unknown {
   const aliased = resolveAliases(params, {
-    latitude1: "lat1",
-    longitude1: "lon1",
-    lng1: "lon1",
-    latitude2: "lat2",
-    longitude2: "lon2",
-    lng2: "lon2",
-    units: "unit",
+    latitude1: "lat1", longitude1: "lon1", lng1: "lon1",
+    latitude2: "lat2", longitude2: "lon2", lng2: "lon2", units: "unit",
   });
   if (typeof aliased === "object" && aliased !== null && !Array.isArray(aliased)) {
     const rec = { ...(aliased as Record<string, unknown>) };
@@ -393,15 +425,9 @@ export function resolveGeoDistanceAliases(params: unknown): unknown {
       return null;
     };
     const p1 = extractPt(rec["point1"] ?? rec["from"]);
-    if (p1) {
-      rec["lat1"] ??= p1[0];
-      rec["lon1"] ??= p1[1];
-    }
+    if (p1) { rec["lat1"] ??= p1[0]; rec["lon1"] ??= p1[1]; }
     const p2 = extractPt(rec["point2"] ?? rec["to"]);
-    if (p2) {
-      rec["lat2"] ??= p2[0];
-      rec["lon2"] ??= p2[1];
-    }
+    if (p2) { rec["lat2"] ??= p2[0]; rec["lon2"] ??= p2[1]; }
     return rec;
   }
   return aliased;
@@ -412,43 +438,36 @@ export function resolveGeoDistanceAliases(params: unknown): unknown {
  */
 export function resolveGeoTableAliases(params: unknown): unknown {
   let aliased = resolveAliases(params, {
-    tableName: "table",
-    name: "table",
-    latCol: "latColumn",
-    latitudeColumn: "latColumn",
-    lonCol: "lonColumn",
-    lngCol: "lonColumn",
-    lngColumn: "lonColumn",
-    longitudeColumn: "lonColumn",
-    centerLatitude: "centerLat",
-    centerLongitude: "centerLon",
-    centerLng: "centerLon",
-    minLatitude: "minLat",
-    maxLatitude: "maxLat",
-    minLongitude: "minLon",
-    minLng: "minLon",
-    maxLongitude: "maxLon",
-    maxLng: "maxLon",
-    south: "minLat",
-    north: "maxLat",
-    west: "minLon",
-    east: "maxLon",
-    grid: "gridSize",
-    cellSize: "gridSize",
-    size: "gridSize",
-    resolution: "gridSize",
-    selectColumns: "returnColumns",
-    columns: "returnColumns",
-    units: "unit",
+    tableName: "table", name: "table", tbl: "table", rel: "table", relation: "table",
+    latCol: "latColumn", latitudeColumn: "latColumn",
+    lonCol: "lonColumn", lngCol: "lonColumn", lngColumn: "lonColumn", longitudeColumn: "lonColumn",
+    centerLatitude: "centerLat", centerLongitude: "centerLon", centerLng: "centerLon",
+    minLatitude: "minLat", maxLatitude: "maxLat",
+    minLongitude: "minLon", minLng: "minLon", maxLongitude: "maxLon", maxLng: "maxLon",
+    south: "minLat", north: "maxLat", west: "minLon", east: "maxLon",
+    grid: "gridSize", cellSize: "gridSize", size: "gridSize", resolution: "gridSize",
+    selectColumns: "returnColumns", columns: "returnColumns", select: "returnColumns",
+    cols: "returnColumns", fields: "returnColumns", columnNames: "returnColumns",
+    maxResults: "limit", maxRows: "limit", topK: "limit", max: "limit",
+    rad: "radius", maxDistance: "radius", units: "unit",
   });
   aliased = resolveAliases(aliased, {
-    condition: "conditions",
-    filter: "conditions",
-    where: "whereClause",
+    condition: "conditions", filter: "conditions", where: "whereClause",
   });
 
   if (typeof aliased === "object" && aliased !== null && !Array.isArray(aliased)) {
     const rec = { ...(aliased as Record<string, unknown>) };
+    const schemaVal = rec["schema"] ?? rec["database"] ?? rec["db"];
+    if (
+      typeof schemaVal === "string" &&
+      schemaVal.trim() !== "" &&
+      typeof rec["table"] === "string" &&
+      rec["table"].trim() !== "" &&
+      !rec["table"].includes(".")
+    ) {
+      rec["table"] = `${quoteSingleIdentifier(unquoteIdentifier(schemaVal.trim()))}.${quoteSingleIdentifier(unquoteIdentifier(rec["table"].trim()))}`;
+    }
+
     const isColumnName = (v: unknown): boolean =>
       typeof v === "string" && v.trim() !== "" && !DECIMAL_NUMBER_REGEX.test(v.trim());
 
@@ -457,8 +476,7 @@ export function resolveGeoTableAliases(params: unknown): unknown {
         if (
           rec["latColumn"] === undefined &&
           (isColumnName(rec[k]) ||
-            (typeof rec[k] === "string" &&
-              (rec["centerLat"] !== undefined || rec["radius"] === undefined)))
+            (typeof rec[k] === "string" && (rec["centerLat"] !== undefined || rec["radius"] === undefined)))
         ) {
           rec["latColumn"] = rec[k];
           rec[k] = undefined;
@@ -473,8 +491,7 @@ export function resolveGeoTableAliases(params: unknown): unknown {
         if (
           rec["lonColumn"] === undefined &&
           (isColumnName(rec[k]) ||
-            (typeof rec[k] === "string" &&
-              (rec["centerLon"] !== undefined || rec["radius"] === undefined)))
+            (typeof rec[k] === "string" && (rec["centerLon"] !== undefined || rec["radius"] === undefined)))
         ) {
           rec["lonColumn"] = rec[k];
           rec[k] = undefined;

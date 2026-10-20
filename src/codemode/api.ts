@@ -6113,15 +6113,22 @@ function normalizeParams(
     methodName === "withinRadius" ||
     scopedKey === "geo.withinRadius"
   ) {
-    const baseNearby = [
-      "table",
-      "latColumn",
-      "lonColumn",
-      "centerLat",
-      "centerLon",
-      "radius",
-    ];
-    if (args.length > 6) {
+    const isCenterTupleOrObj = (val: unknown): boolean =>
+      (Array.isArray(val) && val.length >= 2) ||
+      (isRecord(val) &&
+        ("lat" in val ||
+          "latitude" in val ||
+          "lon" in val ||
+          "lng" in val ||
+          "longitude" in val));
+    const hasCompactCenter = args.length >= 5 && isCenterTupleOrObj(args[3]);
+    const baseNearby = hasCompactCenter
+      ? ["table", "latColumn", "lonColumn", "center", "radius"]
+      : ["table", "latColumn", "lonColumn", "centerLat", "centerLon", "radius"];
+    if (hasCompactCenter) {
+      effectiveParamMapping = baseNearby;
+    }
+    if (args.length > baseNearby.length) {
       const isSqlCondStr = (s: string): boolean => {
         const t = s.trim();
         return (
@@ -6136,7 +6143,7 @@ function normalizeParams(
         );
       const dynamicMapping = [...baseNearby];
       const restKeys = ["unit", "limit", "returnColumns", "conditions"];
-      for (let i = 6; i < args.length; i++) {
+      for (let i = baseNearby.length; i < args.length; i++) {
         const arg = args[i];
         if (
           (typeof arg === "number" ||
@@ -6158,8 +6165,15 @@ function normalizeParams(
         } else if (typeof arg === "string") {
           if (isSqlCondStr(arg) && !dynamicMapping.includes("conditions")) {
             dynamicMapping.push("conditions");
+          } else if (
+            arg.includes(",") &&
+            !dynamicMapping.includes("returnColumns")
+          ) {
+            dynamicMapping.push("returnColumns");
           } else if (!dynamicMapping.includes("unit")) {
             dynamicMapping.push("unit");
+          } else if (!dynamicMapping.includes("returnColumns")) {
+            dynamicMapping.push("returnColumns");
           } else if (!dynamicMapping.includes("conditions")) {
             dynamicMapping.push("conditions");
           } else {
