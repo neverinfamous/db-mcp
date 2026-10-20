@@ -35,6 +35,7 @@ import {
 } from "../../schemas/json.js";
 import { resolveAliases } from "../../types.js";
 import {
+  preprocessTableParams,
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
@@ -129,26 +130,34 @@ export function createJsonGroupArrayTool(
       let input;
       try {
         const aliasedParams = unwrapSingleStringFields(
-          resolveConditionsPolymorphism(
-            resolveAliases(params, {
-              tableName: "table",
-              name: "table",
-              column: "valueColumn",
-              columnName: "valueColumn",
-              col: "valueColumn",
-              valColumn: "valueColumn",
-              value: "valueColumn",
-              groupBy: "groupByColumn",
-              groupColumn: "groupByColumn",
-              group: "groupByColumn",
-              allowExpression: "allowExpressions",
-              expressions: "allowExpressions",
-              condition: "conditions",
-              filter: "conditions",
-              where: "whereClause",
-            }),
+          preprocessTableParams(
+            resolveConditionsPolymorphism(
+              resolveAliases(params, {
+                tableName: "table",
+                name: "table",
+                tbl: "table",
+                column: "valueColumn",
+                columnName: "valueColumn",
+                col: "valueColumn",
+                valColumn: "valueColumn",
+                value: "valueColumn",
+                groupBy: "groupByColumn",
+                groupColumn: "groupByColumn",
+                group: "groupByColumn",
+                allowExpression: "allowExpressions",
+                expressions: "allowExpressions",
+                condition: "conditions",
+                filter: "conditions",
+                where: "whereClause",
+                maxResults: "limit",
+                maxRows: "limit",
+                topK: "limit",
+                skip: "offset",
+                pageOffset: "offset",
+              }),
+            ),
           ),
-          ["valueColumn", "groupByColumn"],
+          ["table", "valueColumn", "groupByColumn"],
         );
         input = JsonGroupArraySchema.parse(aliasedParams);
       } catch (error: unknown) {
@@ -232,9 +241,13 @@ export function createJsonGroupArrayTool(
             ? ` LIMIT ${input.limit} OFFSET ${input.offset}`
             : ` LIMIT ${input.limit}`;
 
+        const safeGroupSelectExpr =
+          groupByCol !== undefined && groupAlias !== undefined
+            ? `CASE WHEN typeof(${groupByCol}) = 'integer' AND (${groupByCol} > 9007199254740991 OR ${groupByCol} < -9007199254740991) THEN CAST(${groupByCol} AS TEXT) ELSE ${groupByCol} END AS ${groupAlias}`
+            : undefined;
         let sql = `SELECT json_group_array(${valCol}) as array_result FROM (${innerSql}) AS ${subqueryAlias}`;
-        if (groupByCol !== undefined && groupAlias !== undefined) {
-          sql = `SELECT ${groupByCol} AS ${groupAlias}, json_group_array(${valCol}) as array_result FROM (${innerSql}) AS ${subqueryAlias} GROUP BY ${groupByCol}`;
+        if (groupByCol !== undefined && safeGroupSelectExpr !== undefined) {
+          sql = `SELECT ${safeGroupSelectExpr}, json_group_array(${valCol}) as array_result FROM (${innerSql}) AS ${subqueryAlias} GROUP BY ${groupByCol}`;
         }
 
         let result;
@@ -269,8 +282,8 @@ export function createJsonGroupArrayTool(
                 ? ` LIMIT ${input.limit} OFFSET ${input.offset}`
                 : ` LIMIT ${input.limit}`;
             let fallbackSql = `SELECT json_group_array(${valCol}) as array_result FROM (${fallbackInnerSql}) AS ${subqueryAlias}`;
-            if (groupByCol !== undefined && groupAlias !== undefined) {
-              fallbackSql = `SELECT ${groupByCol} AS ${groupAlias}, json_group_array(${valCol}) as array_result FROM (${fallbackInnerSql}) AS ${subqueryAlias} GROUP BY ${groupByCol}`;
+            if (groupByCol !== undefined && safeGroupSelectExpr !== undefined) {
+              fallbackSql = `SELECT ${safeGroupSelectExpr}, json_group_array(${valCol}) as array_result FROM (${fallbackInnerSql}) AS ${subqueryAlias} GROUP BY ${groupByCol}`;
             }
             result = await adapter.executeReadQuery(fallbackSql, queryParams);
           } else {
@@ -357,34 +370,42 @@ export function createJsonGroupObjectTool(
           !hasKeyCol && hasValueOrAgg ? "keyColumn" : "valueColumn";
 
         const aliasedParams = unwrapSingleStringFields(
-          resolveConditionsPolymorphism(
-            resolveAliases(params, {
-              tableName: "table",
-              name: "table",
-              key: "keyColumn",
-              keyCol: "keyColumn",
-              keyColumnName: "keyColumn",
-              value: "valueColumn",
-              valColumn: "valueColumn",
-              valueCol: "valueColumn",
-              valueColumnName: "valueColumn",
-              column: columnTarget,
-              columnName: columnTarget,
-              col: columnTarget,
-              groupBy: "groupByColumn",
-              groupColumn: "groupByColumn",
-              group: "groupByColumn",
-              aggregate: "aggregateFunction",
-              agg: "aggregateFunction",
-              aggFunction: "aggregateFunction",
-              allowExpression: "allowExpressions",
-              expressions: "allowExpressions",
-              condition: "conditions",
-              filter: "conditions",
-              where: "whereClause",
-            }),
+          preprocessTableParams(
+            resolveConditionsPolymorphism(
+              resolveAliases(params, {
+                tableName: "table",
+                name: "table",
+                tbl: "table",
+                key: "keyColumn",
+                keyCol: "keyColumn",
+                keyColumnName: "keyColumn",
+                value: "valueColumn",
+                valColumn: "valueColumn",
+                valueCol: "valueColumn",
+                valueColumnName: "valueColumn",
+                column: columnTarget,
+                columnName: columnTarget,
+                col: columnTarget,
+                groupBy: "groupByColumn",
+                groupColumn: "groupByColumn",
+                group: "groupByColumn",
+                aggregate: "aggregateFunction",
+                agg: "aggregateFunction",
+                aggFunction: "aggregateFunction",
+                allowExpression: "allowExpressions",
+                expressions: "allowExpressions",
+                condition: "conditions",
+                filter: "conditions",
+                where: "whereClause",
+                maxResults: "limit",
+                maxRows: "limit",
+                topK: "limit",
+                skip: "offset",
+                pageOffset: "offset",
+              }),
+            ),
           ),
-          ["keyColumn", "valueColumn", "groupByColumn"],
+          ["table", "keyColumn", "valueColumn", "groupByColumn"],
         );
         input = JsonGroupObjectSchema.parse(aliasedParams);
       } catch (error: unknown) {
@@ -495,7 +516,7 @@ export function createJsonGroupObjectTool(
                 ? ` LIMIT ${input.limit} OFFSET ${input.offset}`
                 : ` LIMIT ${input.limit}`;
 
-            outerSelect = `_sub.group_key AS ${groupAlias}, json_group_object(_sub.agg_key, _sub.agg_value) as object_result`;
+            outerSelect = `CASE WHEN typeof(_sub.group_key) = 'integer' AND (_sub.group_key > 9007199254740991 OR _sub.group_key < -9007199254740991) THEN CAST(_sub.group_key AS TEXT) ELSE _sub.group_key END AS ${groupAlias}, json_group_object(_sub.agg_key, _sub.agg_value) as object_result`;
             outerGroupBy = ` GROUP BY _sub.group_key`;
           } else {
             subquery = `SELECT ${keyCol} as agg_key, ${safeAggExpr} as agg_value FROM ${safeTable}`;
@@ -633,9 +654,13 @@ export function createJsonGroupObjectTool(
             ? ` LIMIT ${input.limit} OFFSET ${input.offset}`
             : ` LIMIT ${input.limit}`;
 
+        const safeGroupObjSelectExpr =
+          groupByCol !== undefined && groupAlias !== undefined
+            ? `CASE WHEN typeof(${groupByCol}) = 'integer' AND (${groupByCol} > 9007199254740991 OR ${groupByCol} < -9007199254740991) THEN CAST(${groupByCol} AS TEXT) ELSE ${groupByCol} END AS ${groupAlias}`
+            : undefined;
         let sql = `SELECT json_group_object(${keyColumn}, ${valueColumn}) as object_result FROM (${innerSql}) AS ${subqueryAlias}`;
-        if (groupByCol !== undefined && groupAlias !== undefined) {
-          sql = `SELECT ${groupByCol} AS ${groupAlias}, json_group_object(${keyColumn}, ${valueColumn}) as object_result FROM (${innerSql}) AS ${subqueryAlias} GROUP BY ${groupByCol}`;
+        if (groupByCol !== undefined && safeGroupObjSelectExpr !== undefined) {
+          sql = `SELECT ${safeGroupObjSelectExpr}, json_group_object(${keyColumn}, ${valueColumn}) as object_result FROM (${innerSql}) AS ${subqueryAlias} GROUP BY ${groupByCol}`;
         }
 
         let result;
@@ -680,8 +705,8 @@ export function createJsonGroupObjectTool(
                 ? ` LIMIT ${input.limit} OFFSET ${input.offset}`
                 : ` LIMIT ${input.limit}`;
             let fallbackSql = `SELECT json_group_object(${keyColumn}, ${valueColumn}) as object_result FROM (${fallbackInnerSql}) AS ${subqueryAlias}`;
-            if (groupByCol !== undefined && groupAlias !== undefined) {
-              fallbackSql = `SELECT ${groupByCol} AS ${groupAlias}, json_group_object(${keyColumn}, ${valueColumn}) as object_result FROM (${fallbackInnerSql}) AS ${subqueryAlias} GROUP BY ${groupByCol}`;
+            if (groupByCol !== undefined && safeGroupObjSelectExpr !== undefined) {
+              fallbackSql = `SELECT ${safeGroupObjSelectExpr}, json_group_object(${keyColumn}, ${valueColumn}) as object_result FROM (${fallbackInnerSql}) AS ${subqueryAlias} GROUP BY ${groupByCol}`;
             }
             result = await adapter.executeReadQuery(fallbackSql, queryParams);
           } else {

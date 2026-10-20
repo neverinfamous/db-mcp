@@ -1,5 +1,5 @@
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
-import { isJsonbSupported } from "../../json-utils.js";
+import { isJsonbSupported, parseJsonValue } from "../../json-utils.js";
 /**
  * JSON Query and Aggregation Tools
  *
@@ -270,6 +270,8 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
             ? ` LIMIT ${input.limit} OFFSET ${input.offset}`
             : ` LIMIT ${input.limit}`;
 
+        const safeEachValueExpr = `CASE WHEN je.type = 'integer' AND (je.value > 9007199254740991 OR je.value < -9007199254740991) THEN CAST(je.value AS TEXT) ELSE je.value END as value`;
+
         // Use table alias and CROSS JOIN to avoid ambiguity with json_each() output columns
         // json_each() returns: key, value, type, atom, id, parent, fullkey, path
         // If the source table has any of these columns (e.g., 'id'), they must be qualified
@@ -282,14 +284,14 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
           if (whereSql !== "") {
             // Apply the WHERE clause in a subquery on the base table to completely avoid
             // column ambiguity when joining against json_each
-            sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM (SELECT rowid, * FROM ${safeTable} WHERE (${whereSql}) AND ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) AS je`;
+            sql = `SELECT t.rowid as row_id, je.key, ${safeEachValueExpr}, je.type FROM (SELECT rowid, * FROM ${safeTable} WHERE (${whereSql}) AND ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) AS je`;
             queryParams.push(...whereParams, path);
           } else {
-            sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM (SELECT rowid, * FROM ${safeTable} WHERE ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) AS je`;
+            sql = `SELECT t.rowid as row_id, je.key, ${safeEachValueExpr}, je.type FROM (SELECT rowid, * FROM ${safeTable} WHERE ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) AS je`;
             queryParams.push(path);
           }
         } else {
-          sql = `SELECT t.rowid as row_id, je.key, je.value, je.type FROM (SELECT rowid, * FROM ${safeTable} WHERE ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) AS je`;
+          sql = `SELECT t.rowid as row_id, je.key, ${safeEachValueExpr}, je.type FROM (SELECT rowid, * FROM ${safeTable} WHERE ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) AS je`;
           queryParams.push(path);
         }
         sql += limitClause;
@@ -315,12 +317,12 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
                 getWhereClause(input),
               );
               if (whereSql !== "") {
-                fallbackSql = `SELECT null as row_id, je.key, je.value, je.type FROM (SELECT * FROM ${safeTable} WHERE (${whereSql}) AND ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) AS je${limitClause}`;
+                fallbackSql = `SELECT null as row_id, je.key, ${safeEachValueExpr}, je.type FROM (SELECT * FROM ${safeTable} WHERE (${whereSql}) AND ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) AS je${limitClause}`;
               } else {
-                fallbackSql = `SELECT null as row_id, je.key, je.value, je.type FROM (SELECT * FROM ${safeTable} WHERE ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) AS je${limitClause}`;
+                fallbackSql = `SELECT null as row_id, je.key, ${safeEachValueExpr}, je.type FROM (SELECT * FROM ${safeTable} WHERE ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) AS je${limitClause}`;
               }
             } else {
-              fallbackSql = `SELECT null as row_id, je.key, je.value, je.type FROM (SELECT * FROM ${safeTable} WHERE ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) AS je${limitClause}`;
+              fallbackSql = `SELECT null as row_id, je.key, ${safeEachValueExpr}, je.type FROM (SELECT * FROM ${safeTable} WHERE ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) AS je${limitClause}`;
             }
             result = await adapter.executeReadQuery(fallbackSql, queryParams);
           } else {
@@ -339,11 +341,7 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
               (t === "object" || t === "array") &&
               typeof val === "string"
             ) {
-              try {
-                val = JSON.parse(val);
-              } catch {
-                // Keep original if parsing fails
-              }
+              val = parseJsonValue(val);
             }
             // text, integer, real, null remain as is (except text is not double-parsed)
 

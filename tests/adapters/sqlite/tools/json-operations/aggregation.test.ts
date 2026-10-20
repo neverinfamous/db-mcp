@@ -179,6 +179,32 @@ describe("JSON Operations Tools - Aggregation", () => {
       )) as { success: boolean; rows: Record<string, unknown>[] };
       expect(posCaseGroupRes.success).toBe(true);
       expect(posCaseGroupRes.rows.length).toBe(2);
+
+      // 64-bit integer groupByColumn, tbl/schema/maxResults/skip aliases, and Code Mode { type: ... } condition map
+      await adapter.executeWriteQuery(
+        `CREATE TABLE big_agg (id INTEGER PRIMARY KEY, big_grp INTEGER, type TEXT, val TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO big_agg VALUES (1, 9007199254740993, 'article', 'a1'), (2, -9007199254740993, 'note', 'n1')`,
+      );
+      const bigGrpRes = (await tools.get("sqlite_json_group_array")?.({
+        tbl: ["big_agg"],
+        schema: "main",
+        valueColumn: "val",
+        groupByColumn: "big_grp",
+        maxResults: 2,
+        skip: 0,
+      })) as { success: boolean; rows: Record<string, unknown>[] };
+      expect(bigGrpRes.success).toBe(true);
+      expect(bigGrpRes.rows[0]?.big_grp).toBe("-9007199254740993");
+      expect(bigGrpRes.rows[1]?.big_grp).toBe("9007199254740993");
+
+      const typeCondRes = (await groupArrFn?.("big_agg", "val", { type: "article" })) as {
+        success: boolean;
+        rows: Record<string, unknown>[];
+      };
+      expect(typeCondRes.success).toBe(true);
+      expect(typeCondRes.rows[0]?.array_result).toEqual(["a1"]);
     }, 30000);
   });
 
@@ -205,34 +231,28 @@ describe("JSON Operations Tools - Aggregation", () => {
         ) WITHOUT ROWID
       `);
       await adapter.executeWriteQuery(`
-        INSERT INTO shadow_each VALUES ('k1', 'text-shadow', '["x", "y"]', '{"a": 1}'), ('k2', 'text-shadow-2', 'invalid', X'CC04FFFFFFFF')
+        INSERT INTO shadow_each VALUES ('k1', 'text-shadow', '[9007199254740993, {"big": -9007199254740995}]', '{"a": 1}'), ('k2', 'text-shadow-2', 'invalid', X'CC04FFFFFFFF')
       `);
 
       const shadowRes = (await tools.get("sqlite_json_each")?.({
         table: "shadow_each",
         column: "doc",
-      })) as {
-        success: boolean;
-        rowCount: number;
-        elements: Record<string, unknown>[];
-      };
+      })) as { success: boolean; rowCount: number; elements: Record<string, unknown>[] };
       expect(shadowRes.success).toBe(true);
       expect(shadowRes.rowCount).toBe(1);
       expect(shadowRes.elements[0]?.row_id).toBeUndefined();
       expect(shadowRes.elements[0]?.key).toBe("a");
 
-      // Literal table-prefixed column, field alias, and JSON-serialized single-element path array
+      // Literal table-prefixed column, field alias, JSON-serialized path array, and 64-bit integer preservation
       const litEachRes = (await tools.get("sqlite_json_each")?.({
         table: "shadow_each",
         field: "shadow_each.arr",
         path: '["$"]',
-      })) as {
-        success: boolean;
-        rowCount: number;
-        elements: Record<string, unknown>[];
-      };
+      })) as { success: boolean; rowCount: number; elements: Record<string, unknown>[] };
       expect(litEachRes.success).toBe(true);
       expect(litEachRes.rowCount).toBe(2);
+      expect(litEachRes.elements[0]?.value).toBe("9007199254740993");
+      expect(litEachRes.elements[1]?.value).toEqual({ big: "-9007199254740995" });
     });
   });
 

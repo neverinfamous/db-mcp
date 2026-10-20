@@ -9838,6 +9838,69 @@ function normalizeParams(
                             ? []
                             : ["filterPaths", "filters"]),
                         ])
+                    : methodName === "groupArray" ||
+                        scopedKey === "json.groupArray" ||
+                        methodName === "groupObject" ||
+                        scopedKey === "json.groupObject"
+                      ? new Set([
+                          "conditions",
+                          "condition",
+                          "filter",
+                          "where",
+                          "whereClause",
+                          "limit",
+                          "maxResults",
+                          "maxRows",
+                          "topK",
+                          "offset",
+                          "skip",
+                          "pageOffset",
+                          "allowExpressions",
+                          "allowExpression",
+                          "expressions",
+                          "rawExpression",
+                          "schema",
+                          "database",
+                          "db",
+                          "alias",
+                          ...(methodName === "groupObject" ||
+                          scopedKey === "json.groupObject"
+                            ? [
+                                "aggregateFunction",
+                                "aggregate",
+                                "agg",
+                                "aggFunction",
+                                ...(result["keyColumn"] === undefined
+                                  ? [
+                                      "keyColumn",
+                                      "keyCol",
+                                      "keyColumnName",
+                                      "key",
+                                    ]
+                                  : []),
+                              ]
+                            : []),
+                          ...(result["groupByColumn"] === undefined
+                            ? [
+                                "groupByColumn",
+                                "groupBy",
+                                "groupColumn",
+                                "group",
+                              ]
+                            : []),
+                          ...(result["valueColumn"] === undefined
+                            ? [
+                                "valueColumn",
+                                "valColumn",
+                                "valueCol",
+                                "valueColumnName",
+                                "column",
+                                "columnName",
+                                "col",
+                                "value",
+                              ]
+                            : []),
+                        ])
                     : methodName === "type" ||
                         scopedKey === "json.type" ||
                         methodName === "arrayLength" ||
