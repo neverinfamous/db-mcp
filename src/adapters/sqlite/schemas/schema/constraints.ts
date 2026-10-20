@@ -5,15 +5,38 @@ import { resolveAliases } from "../../types.js";
 // List Constraints Schema
 // =============================================================================
 
+const stripNullFields = (
+  rec: Record<string, unknown>,
+  keys: readonly string[],
+): void => {
+  for (const k of keys) {
+    if (rec[k] === null) {
+      rec[k] = undefined;
+    }
+  }
+};
+
 export const ListConstraintsSchema = z.preprocess(
-  (val) =>
-    resolveAliases(val, {
+  (val) => {
+    const resolved = resolveAliases(val, {
       tableName: "table",
       name: "table",
+      tbl: "table",
       database: "schema",
       db: "schema",
       alias: "schema",
-    }),
+    });
+    if (
+      typeof resolved === "object" &&
+      resolved !== null &&
+      !Array.isArray(resolved)
+    ) {
+      const rec: Record<string, unknown> = { ...resolved };
+      stripNullFields(rec, ["tableName", "name", "schema"]);
+      return rec;
+    }
+    return resolved;
+  },
   z.object({
     table: z.string().describe("Table name to inspect constraints for"),
     tableName: z.string().optional().describe("Alias for table"),

@@ -19,6 +19,7 @@ import {
   isEntirelyQuotedIdentifier,
   isSpatialiteSystemTable,
   resolveExplicitSchema,
+  stripRedundantColumnQualifier,
   validateTargetIdentifier,
 } from "./system-filters.js";
 import { validateQuery } from "../../../query-validation.js";
@@ -50,25 +51,30 @@ export function normalizeSingleIdentifier(raw: string, label: string): string {
 }
 
 /**
- * Resolve a column name input, stripping a redundant table prefix (e.g. "users.age")
- * when the table does not contain a literal dotted column with that full name.
+ * Resolve a column name input, stripping a redundant table or schema.table prefix
+ * (e.g. "users.age" or "main.users.age") when the table does not contain a literal
+ * dotted column with that full name.
  */
 export function resolveAlterColumnInput(
   rawCol: string,
   actualTableName: string,
   existingColNames: string[],
+  targetSchema?: string,
 ): string {
   const unquoted = unquoteIdentifier(rawCol);
+  const existingSet = new Set(existingColNames.map((c) => c.toLowerCase()));
   if (
-    !existingColNames.some((c) => c.toLowerCase() === unquoted.toLowerCase()) &&
+    !existingSet.has(unquoted.toLowerCase()) &&
     !isEntirelyQuotedIdentifier(rawCol.trim())
   ) {
-    const parsedCol = parseTableReference(rawCol);
-    if (
-      parsedCol.schema?.toLowerCase() === actualTableName.toLowerCase() &&
-      parsedCol.table.trim() !== ""
-    ) {
-      return normalizeSingleIdentifier(parsedCol.table, "column name");
+    const stripped = stripRedundantColumnQualifier(
+      rawCol,
+      existingSet,
+      actualTableName,
+      targetSchema,
+    );
+    if (stripped !== undefined && stripped.trim() !== "") {
+      return normalizeSingleIdentifier(stripped, "column name");
     }
   }
   return normalizeSingleIdentifier(rawCol, "column name");
@@ -190,7 +196,34 @@ export async function resolveAlterTableTarget(
 ): Promise<ResolvedAlterTarget> {
   let resolvedInputSchema: string | undefined;
   if (rawSchemaInput !== undefined) {
-    resolvedInputSchema = await resolveExplicitSchema(adapter, rawSchemaInput);
+    try {
+      resolvedInputSchema = await resolveExplicitSchema(adapter, rawSchemaInput);
+    } catch (error: unknown) {
+      if (error instanceof ResourceNotFoundError) {
+        try {
+          const swappedSchema = await resolveExplicitSchema(
+            adapter,
+            rawTableInput,
+          );
+          const swappedTableCandidate = rawSchemaInput;
+          const checkRes = await adapter.executeReadQuery(
+            `SELECT 1 FROM ${quoteSingleIdentifier(swappedSchema)}.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
+            [unquoteIdentifier(swappedTableCandidate)],
+          );
+          if ((checkRes.rows?.length ?? 0) > 0) {
+            resolvedInputSchema = swappedSchema;
+            rawTableInput = swappedTableCandidate;
+            rawSchemaInput = swappedSchema;
+          } else {
+            throw error;
+          }
+        } catch {
+          throw error;
+        }
+      } else {
+        throw error;
+      }
+    }
   }
 
   try {

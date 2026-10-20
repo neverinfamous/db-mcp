@@ -26,7 +26,6 @@ import {
   resolveExplicitSchema,
   validateTargetIdentifier,
 } from "./system-filters.js";
-import { resolveAliases } from "../../types.js";
 import {
   ListConstraintsSchema,
   ListConstraintsOutputSchema,
@@ -212,15 +211,7 @@ export function createListConstraintsTool(
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = ListConstraintsSchema.parse(
-          resolveAliases(params, {
-            tableName: "table",
-            name: "table",
-            database: "schema",
-            db: "schema",
-            alias: "schema",
-          }),
-        );
+        input = ListConstraintsSchema.parse(params);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -228,10 +219,40 @@ export function createListConstraintsTool(
       try {
         let resolvedInputSchema: string | undefined;
         if (input.schema !== undefined) {
-          resolvedInputSchema = await resolveExplicitSchema(
-            adapter,
-            input.schema,
-          );
+          try {
+            resolvedInputSchema = await resolveExplicitSchema(
+              adapter,
+              input.schema,
+            );
+          } catch (error: unknown) {
+            if (error instanceof ResourceNotFoundError) {
+              try {
+                const swappedSchema = await resolveExplicitSchema(
+                  adapter,
+                  input.table,
+                );
+                const swappedTableCandidate = input.schema;
+                const checkRes = await adapter.executeReadQuery(
+                  `SELECT 1 FROM ${quoteSingleIdentifier(swappedSchema)}.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
+                  [unquoteIdentifier(swappedTableCandidate)],
+                );
+                if ((checkRes.rows?.length ?? 0) > 0) {
+                  resolvedInputSchema = swappedSchema;
+                  input = {
+                    ...input,
+                    table: swappedTableCandidate,
+                    schema: swappedSchema,
+                  };
+                } else {
+                  throw error;
+                }
+              } catch {
+                throw error;
+              }
+            } else {
+              throw error;
+            }
+          }
         }
 
         try {

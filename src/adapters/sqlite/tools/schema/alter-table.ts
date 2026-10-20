@@ -98,6 +98,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               input.column,
               actualTableName,
               existingCols,
+              resolvedSchema,
             );
             if (
               existingCols.some((c) => c.toLowerCase() === colStr.toLowerCase())
@@ -217,11 +218,13 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               input.column,
               actualTableName,
               colNames,
+              resolvedSchema,
             );
             const newNameStr = resolveAlterColumnInput(
               input.newName,
               actualTableName,
               colNames,
+              resolvedSchema,
             );
 
             const sourceCol = colNames.find(
@@ -276,6 +279,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               input.column,
               actualTableName,
               dropColNames,
+              resolvedSchema,
             );
 
             const matchedDropCol = dropColNames.find(

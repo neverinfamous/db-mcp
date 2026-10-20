@@ -555,7 +555,9 @@ function normalizeParams(
         }
         if (
           methodName === "constraintAnalysis" ||
-          methodName === "constraints" ||
+          (methodName === "constraints" &&
+            groupName !== "schema" &&
+            groupName !== "core") ||
           scopedKey === "introspection.constraintAnalysis" ||
           scopedKey === "introspection.constraints"
         ) {

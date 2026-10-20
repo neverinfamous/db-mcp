@@ -21,20 +21,40 @@ const coerceBoolean = (val: unknown): unknown => {
 const normalizeOperation = (val: unknown): unknown => {
   if (typeof val === "string") {
     const lower = val.trim().toLowerCase().replace(/[\s-]+/g, "_");
-    if (lower === "add" || lower === "add_col") return "add_column";
-    if (lower === "rename_col") return "rename_column";
-    if (lower === "drop" || lower === "drop_col") return "drop_column";
-    if (lower === "rename" || lower === "rename_tbl") return "rename_table";
+    if (lower === "add" || lower === "add_col" || lower === "addcolumn")
+      return "add_column";
+    if (lower === "rename_col" || lower === "renamecolumn")
+      return "rename_column";
+    if (lower === "drop" || lower === "drop_col" || lower === "dropcolumn")
+      return "drop_column";
+    if (
+      lower === "rename" ||
+      lower === "rename_tbl" ||
+      lower === "renametable"
+    )
+      return "rename_table";
     return lower;
   }
   return val;
 };
 
+const stripNullFields = (
+  rec: Record<string, unknown>,
+  keys: readonly string[],
+): void => {
+  for (const k of keys) {
+    if (rec[k] === null) {
+      rec[k] = undefined;
+    }
+  }
+};
+
 export const AlterTableSchema = z.preprocess(
-  (val) =>
-    resolveAliases(val, {
+  (val) => {
+    const resolved = resolveAliases(val, {
       tableName: "table",
       name: "table",
+      tbl: "table",
       op: "operation",
       action: "operation",
       columnName: "column",
@@ -50,7 +70,31 @@ export const AlterTableSchema = z.preprocess(
       database: "schema",
       db: "schema",
       alias: "schema",
-    }),
+    });
+    if (
+      typeof resolved === "object" &&
+      resolved !== null &&
+      !Array.isArray(resolved)
+    ) {
+      const rec: Record<string, unknown> = { ...resolved };
+      stripNullFields(rec, [
+        "column",
+        "newName",
+        "type",
+        "nullable",
+        "schema",
+      ]);
+      if (rec["nullable"] === undefined) {
+        const notNullVal = rec["notNull"] ?? rec["not_null"];
+        const coerced = coerceBoolean(notNullVal);
+        if (typeof coerced === "boolean") {
+          rec["nullable"] = !coerced;
+        }
+      }
+      return rec;
+    }
+    return resolved;
+  },
   z.object({
     table: z.string().describe("Table name to alter"),
     operation: z.preprocess(
