@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 
 const coerceBoolean = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "string") {
     const lower = val.toLowerCase().trim();
     if (lower === "true" || lower === "1") return true;
@@ -94,10 +95,10 @@ export const CascadeSimulatorOutputSchema = z
 export const DependencyGraphSchema = z
   .object({
     table: z
-      .string()
-      .trim()
-      .min(1, "Table name cannot be empty")
-      .optional()
+      .preprocess(
+        (val) => (val === null ? undefined : val),
+        z.string().trim().min(1, "Table name cannot be empty").optional(),
+      )
       .describe("Optional table name to filter the graph"),
     includeRowCounts: z.preprocess(
       coerceBoolean,
@@ -134,8 +135,13 @@ export const TopologicalSortSchema = z
   .object({
     direction: z
       .preprocess(
-        (val) => (typeof val === "string" ? val.trim().toLowerCase() : val),
-        z.enum(["create", "drop"])
+        (val) =>
+          val === null
+            ? undefined
+            : typeof val === "string"
+              ? val.trim().toLowerCase()
+              : val,
+        z.enum(["create", "drop"]).optional(),
       )
       .optional()
       .describe(
@@ -165,8 +171,13 @@ export const CascadeSimulatorSchema = z
       .describe("Table name to simulate deletion from"),
     operation: z
       .preprocess(
-        (val) => (typeof val === "string" ? val.trim().toUpperCase() : val),
-        z.enum(["DELETE", "DROP", "TRUNCATE", "UPDATE"])
+        (val) =>
+          val === null
+            ? undefined
+            : typeof val === "string"
+              ? val.trim().toUpperCase()
+              : val,
+        z.enum(["DELETE", "DROP", "TRUNCATE", "UPDATE"]).optional(),
       )
       .optional()
       .describe("Operation to simulate (default: DELETE)"),

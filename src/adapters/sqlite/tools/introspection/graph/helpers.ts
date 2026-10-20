@@ -374,6 +374,37 @@ export function mapStrictAliases(
       Reflect.deleteProperty(obj, alias);
     }
   }
+  const includeKeys = [
+    "includeSystemTables",
+    "includeSystem",
+    "include_system_tables",
+    "include_system",
+  ];
+  let rawInclude: unknown;
+  for (const k of includeKeys) {
+    if (k in obj) {
+      if (rawInclude === undefined) rawInclude = obj[k];
+      Reflect.deleteProperty(obj, k);
+    }
+  }
+  if (
+    (obj["excludeSystemTables"] === undefined || obj["excludeSystemTables"] === null) &&
+    rawInclude !== undefined &&
+    rawInclude !== null
+  ) {
+    if (typeof rawInclude === "boolean") {
+      obj["excludeSystemTables"] = !rawInclude;
+    } else if (typeof rawInclude === "number" && (rawInclude === 1 || rawInclude === 0)) {
+      obj["excludeSystemTables"] = rawInclude === 0;
+    } else if (typeof rawInclude === "string") {
+      const lower = rawInclude.trim().toLowerCase();
+      if (lower === "true" || lower === "1") obj["excludeSystemTables"] = false;
+      else if (lower === "false" || lower === "0") obj["excludeSystemTables"] = true;
+      else obj["excludeSystemTables"] = rawInclude;
+    } else {
+      obj["excludeSystemTables"] = rawInclude;
+    }
+  }
   return obj;
 }
 

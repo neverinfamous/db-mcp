@@ -520,14 +520,26 @@ function normalizeParams(
           return { compact: arg };
         }
         if (
-          (methodName === "dependencyGraph" || methodName === "deps") &&
-          typeof arg === "boolean"
+          (methodName === "dependencyGraph" ||
+            methodName === "deps" ||
+            scopedKey === "introspection.dependencyGraph" ||
+            scopedKey === "introspection.deps") &&
+          (typeof arg === "boolean" ||
+            typeof arg === "number" ||
+            (typeof arg === "string" &&
+              ["true", "false", "1", "0"].includes(arg.trim().toLowerCase())))
         ) {
           return { includeRowCounts: arg };
         }
         if (
-          (methodName === "topologicalSort" || methodName === "toposort") &&
-          typeof arg === "boolean"
+          (methodName === "topologicalSort" ||
+            methodName === "toposort" ||
+            scopedKey === "introspection.topologicalSort" ||
+            scopedKey === "introspection.toposort") &&
+          (typeof arg === "boolean" ||
+            typeof arg === "number" ||
+            (typeof arg === "string" &&
+              ["true", "false", "1", "0"].includes(arg.trim().toLowerCase())))
         ) {
           return { excludeSystemTables: arg };
         }
@@ -8753,12 +8765,48 @@ function normalizeParams(
     scopedKey === "introspection.dependencyGraph" ||
     scopedKey === "introspection.deps"
   ) {
-    if (typeof args[0] === "boolean") {
-      effectiveParamMapping = [
-        "includeRowCounts",
-        "nodesOnly",
-        "excludeSystemTables",
-      ];
+    const isBoolLike = (val: unknown): boolean =>
+      typeof val === "boolean" ||
+      typeof val === "number" ||
+      (typeof val === "string" &&
+        ["true", "false", "1", "0"].includes(val.trim().toLowerCase()));
+    const boolKeys = [
+      "includeRowCounts",
+      "nodesOnly",
+      "excludeSystemTables",
+    ];
+    const defaultRest = [
+      "table",
+      "includeRowCounts",
+      "nodesOnly",
+      "excludeSystemTables",
+    ];
+    const dynamicMapping: string[] = [];
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i];
+      if (isBoolLike(arg)) {
+        const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
+        if (nextBool !== undefined) {
+          dynamicMapping.push(nextBool);
+        } else {
+          const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      } else if (typeof arg === "string" && !dynamicMapping.includes("table")) {
+        dynamicMapping.push("table");
+      } else if (
+        (arg === undefined || arg === null) &&
+        i === 0 &&
+        !dynamicMapping.includes("table")
+      ) {
+        dynamicMapping.push("table");
+      } else {
+        const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      }
+    }
+    if (dynamicMapping.length > 0) {
+      effectiveParamMapping = dynamicMapping;
     }
   } else if (
     methodName === "topologicalSort" ||
@@ -8766,7 +8814,12 @@ function normalizeParams(
     scopedKey === "introspection.topologicalSort" ||
     scopedKey === "introspection.toposort"
   ) {
-    if (typeof args[0] === "boolean") {
+    if (
+      typeof args[0] === "boolean" ||
+      typeof args[0] === "number" ||
+      (typeof args[0] === "string" &&
+        ["true", "false", "1", "0"].includes(args[0].trim().toLowerCase()))
+    ) {
       effectiveParamMapping = ["excludeSystemTables", "direction"];
     }
   }

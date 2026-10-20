@@ -194,6 +194,27 @@ describe("Introspection Schema Tools", () => {
       expect(tsResult.success).toBe(true);
       const empOrder = tsResult.order.find((o) => o.table === "employees");
       expect(empOrder?.dependencies).toEqual(["departments"]);
+
+      const dgNullIncludeRes = (await tools.get("sqlite_dependency_graph")?.({
+        table: null,
+        includeRowCounts: null,
+        includeSystemTables: false,
+      })) as {
+        success: boolean;
+        nodes: { table: string; rowCount?: number }[];
+      };
+      expect(dgNullIncludeRes.success).toBe(true);
+      expect(dgNullIncludeRes.nodes.length).toBeGreaterThanOrEqual(3);
+
+      const tsNullIncludeRes = (await tools.get("sqlite_topological_sort")?.({
+        direction: null,
+        includeSystemTables: false,
+      })) as {
+        success: boolean;
+        direction: string;
+      };
+      expect(tsNullIncludeRes.success).toBe(true);
+      expect(tsNullIncludeRes.direction).toBe("create");
     });
   });
 

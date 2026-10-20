@@ -248,6 +248,18 @@ describe("codemode api", () => {
         expect.any(Object),
       );
 
+      await api.introspection.dependencyGraph(false, "test_orders");
+      expect(depGraphTool.handler).toHaveBeenCalledWith(
+        { includeRowCounts: false, table: "test_orders" },
+        expect.any(Object),
+      );
+
+      await api.introspection.dependencyGraph("false", "true");
+      expect(depGraphTool.handler).toHaveBeenCalledWith(
+        { includeRowCounts: "false", nodesOnly: "true" },
+        expect.any(Object),
+      );
+
       await api.introspection.topologicalSort("drop");
       expect(topoTool.handler).toHaveBeenCalledWith(
         { direction: "drop" },
@@ -257,6 +269,12 @@ describe("codemode api", () => {
       await api.introspection.topologicalSort(false, "drop");
       expect(topoTool.handler).toHaveBeenCalledWith(
         { excludeSystemTables: false, direction: "drop" },
+        expect.any(Object),
+      );
+
+      await api.introspection.topologicalSort("false", "drop");
+      expect(topoTool.handler).toHaveBeenCalledWith(
+        { excludeSystemTables: "false", direction: "drop" },
         expect.any(Object),
       );
     });
