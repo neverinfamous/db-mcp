@@ -3074,16 +3074,32 @@ function normalizeParams(
     methodName === "textReplace" ||
     scopedKey === "text.textReplace"
   ) {
+    const cleanSchemaStr = (s: string): string =>
+      s
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+    const hasLeadingSchema =
+      args.length >= 2 &&
+      typeof args[0] === "string" &&
+      ["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+      typeof args[1] === "string" &&
+      (args.length >= 5 || isRecord(args[args.length - 1]));
+    const startIdx = hasLeadingSchema ? 5 : 4;
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
+      typeof v === "bigint" ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
         Number.isFinite(Number(v.trim())));
-    if (args.length > 4) {
-      const dynamicMapping: string[] = ["table", "column", "search", "replacement"];
+    if (hasLeadingSchema || args.length > 4) {
+      const dynamicMapping: string[] = hasLeadingSchema
+        ? ["schema", "table", "column", "search", "replacement"]
+        : ["table", "column", "search", "replacement"];
       const restKeys = ["conditions", "expectedVersion"];
-      for (let i = 4; i < args.length; i++) {
+      for (let i = startIdx; i < args.length; i++) {
         const arg = args[i];
         if (isNumericArg(arg) && !dynamicMapping.includes("expectedVersion")) {
           dynamicMapping.push("expectedVersion");
@@ -3103,8 +3119,24 @@ function normalizeParams(
     methodName === "textTrim" ||
     scopedKey === "text.textTrim"
   ) {
+    const cleanSchemaStr = (s: string): string =>
+      s
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+    const hasLeadingSchema =
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      ["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string" &&
+      (args.length >= 4 ||
+        !["both", "left", "right"].includes(args[2].trim().toLowerCase()));
+    const startIdx = hasLeadingSchema ? 3 : 2;
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
+      typeof v === "bigint" ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
@@ -3115,13 +3147,16 @@ function normalizeParams(
       /^\s*(?:"[^"]+"|[a-zA-Z_][a-zA-Z0-9_.]*)\s*(?:(?:[=<>!]+)\s*(?:'[^']*'|"[^"]*"|-?\d+(?:\.\d+)?\b)|\s+(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s+(?:'[^']*'|"[^"]*"|[a-zA-Z0-9_(+-]))/i.test(
         v,
       );
-    if (args.length >= 3) {
-      const dynamicMapping: string[] = ["table", "column"];
+    if (hasLeadingSchema || args.length >= 3) {
+      const dynamicMapping: string[] = hasLeadingSchema
+        ? ["schema", "table", "column"]
+        : ["table", "column"];
       const restKeys = ["mode", "characters", "conditions", "limit", "offset"];
-      for (let i = 2; i < args.length; i++) {
+      for (let i = startIdx; i < args.length; i++) {
         const arg = args[i];
         if (
           typeof arg === "number" ||
+          typeof arg === "bigint" ||
           (dynamicMapping.includes("characters") && isNumericArg(arg))
         ) {
           if (!dynamicMapping.includes("limit")) {
@@ -10922,7 +10957,11 @@ function normalizeParams(
                           methodName === "convert" ||
                           scopedKey === "json.convert" ||
                           methodName === "toJsonb" ||
-                          scopedKey === "json.toJsonb") &&
+                          scopedKey === "json.toJsonb" ||
+                          methodName === "replace" ||
+                          scopedKey === "text.replace" ||
+                          methodName === "textReplace" ||
+                          scopedKey === "text.textReplace") &&
                         result["column"] === undefined
                           ? [
                               "column",
@@ -10931,6 +10970,34 @@ function normalizeParams(
                               "field",
                               "jsonColumn",
                               "dataColumn",
+                            ]
+                          : []),
+                        ...((methodName === "replace" ||
+                          scopedKey === "text.replace" ||
+                          methodName === "textReplace" ||
+                          scopedKey === "text.textReplace") &&
+                        result["search"] === undefined
+                          ? [
+                              "search",
+                              "searchPattern",
+                              "find",
+                              "from",
+                              "oldText",
+                            ]
+                          : []),
+                        ...((methodName === "replace" ||
+                          scopedKey === "text.replace" ||
+                          methodName === "textReplace" ||
+                          scopedKey === "text.textReplace") &&
+                        result["replacement"] === undefined
+                          ? [
+                              "replacement",
+                              "replaceWith",
+                              "replace",
+                              "with",
+                              "newText",
+                              "to",
+                              "value",
                             ]
                           : []),
                         ...((methodName === "arrayAppend" ||
@@ -11171,15 +11238,22 @@ function normalizeParams(
                           "filter",
                           "where",
                           "whereClause",
+                          "schema",
+                          "database",
+                          "db",
+                          "alias",
                           "limit",
                           "maxResults",
                           "maxRows",
                           "topK",
                           "offset",
                           "skip",
+                          ...(result["column"] === undefined
+                            ? ["column", "columnName", "col", "field"]
+                            : []),
                           ...(result["mode"] !== undefined
                             ? []
-                            : ["mode", "side"]),
+                            : ["mode", "side", "direction", "trimMode", "type"]),
                           ...(result["characters"] !== undefined
                             ? []
                             : ["characters", "chars", "char", "trimChars"]),
@@ -11667,6 +11741,10 @@ function normalizeParams(
                                           "filter",
                                           "where",
                                           "whereClause",
+                                          "schema",
+                                          "database",
+                                          "db",
+                                          "alias",
                                           "limit",
                                           "maxResults",
                                           "maxRows",
@@ -11681,6 +11759,9 @@ function normalizeParams(
                                           "maxParts",
                                           "trim",
                                           "trimParts",
+                                          ...(result["column"] === undefined
+                                            ? ["column", "columnName", "col", "field"]
+                                            : []),
                                         ])
                                       : methodName === "concat" ||
                                           scopedKey === "text.concat" ||
@@ -11692,6 +11773,10 @@ function normalizeParams(
                                             "filter",
                                             "where",
                                             "whereClause",
+                                            "schema",
+                                            "database",
+                                            "db",
+                                            "alias",
                                             "limit",
                                             "maxResults",
                                             "maxRows",
@@ -11704,6 +11789,18 @@ function normalizeParams(
                                             "delimiter",
                                             "includeSource",
                                             "includeColumns",
+                                            ...(result["columns"] === undefined
+                                              ? [
+                                                  "columns",
+                                                  "columnNames",
+                                                  "cols",
+                                                  "fields",
+                                                  "column",
+                                                  "columnName",
+                                                  "col",
+                                                  "field",
+                                                ]
+                                              : []),
                                           ])
                                         : methodName === "storageInfo" ||
                         scopedKey === "json.storageInfo" ||

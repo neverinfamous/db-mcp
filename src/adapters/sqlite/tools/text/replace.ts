@@ -65,6 +65,7 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
           resolvedCol,
           tableCheck.table,
           existingColumns,
+          tableCheck.schema,
         );
 
         if (colName.toLowerCase() === "_version") {

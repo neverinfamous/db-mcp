@@ -205,7 +205,7 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
         const input = TextTrimSchema.parse(preprocessTrimParams(params));
         const queryParams: unknown[] = [];
 
-        const normalizedMode = input.mode ? input.mode.trim().toLowerCase() : "both";
+        const normalizedMode = input.mode.trim().toLowerCase();
 
         // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
         if (
@@ -254,7 +254,7 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
 
         const valExpr = `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) ELSE ${column} END`;
         const effectiveChars = input.characters ?? DEFAULT_TRIM_WHITESPACE;
-        const trimExpr = `${trimFunc}(${valExpr}, ?) AS trimmed`;
+        const trimExpr = `${trimFunc}(${valExpr}, ?) AS __mcp_trimmed__`;
         queryParams.push(effectiveChars);
 
         let sql = await buildRegexSelectSql(
@@ -291,7 +291,10 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
           const row = rows[i];
           if (row) {
             const rowid = extractRowId(row, i);
-            let trimmed = row["trimmed"];
+            let trimmed =
+              row["__mcp_trimmed__"] !== undefined
+                ? row["__mcp_trimmed__"]
+                : row["trimmed"];
             if (trimmed instanceof Uint8Array) {
               const slice =
                 trimmed.length > 300000 ? trimmed.subarray(0, 300000) : trimmed;

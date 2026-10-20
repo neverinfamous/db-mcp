@@ -70,7 +70,7 @@ const REPLACE_PARAM_ALIASES: Record<string, string> = {
 const TRIM_PARAM_ALIASES: Record<string, string> = {
   tableName: "table", name: "table", tbl: "table",
   columnName: "column", col: "column", field: "column",
-  side: "mode",
+  side: "mode", direction: "mode", trimMode: "mode", type: "mode",
   chars: "characters", char: "characters", trimChars: "characters",
   maxResults: "limit", maxRows: "limit", topK: "limit", skip: "offset",
   condition: "conditions", filter: "conditions", where: "whereClause",
@@ -152,6 +152,7 @@ function preprocessTextToolParams(
     const cur = normalized[canonical];
     if (
       (cur === undefined ||
+        (cur === null && normalized[alias] !== null) ||
         (typeof cur === "string" &&
           cur.trim() === "" &&
           (canonical === "table" ||
