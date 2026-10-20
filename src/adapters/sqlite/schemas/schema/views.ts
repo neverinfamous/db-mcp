@@ -34,22 +34,65 @@ const coerceBoolean = (val: unknown): unknown => {
   return val;
 };
 
+const stripNullFields = (
+  rec: Record<string, unknown>,
+  keys: readonly string[],
+): void => {
+  for (const k of keys) {
+    if (rec[k] === null) {
+      rec[k] = undefined;
+    }
+  }
+};
+
 export const CreateViewSchema = z.preprocess(
-  (val) =>
-    resolveAliases(val, {
+  (val) => {
+    const resolved = resolveAliases(val, {
       view: "viewName",
+      view_name: "viewName",
       name: "viewName",
       tableName: "viewName",
       table: "viewName",
       query: "selectQuery",
       sql: "selectQuery",
       select: "selectQuery",
+      select_query: "selectQuery",
       temp: "temporary",
       orReplace: "replace",
+      or_replace: "replace",
+      if_not_exists: "ifNotExists",
       database: "schema",
       db: "schema",
       alias: "schema",
-    }),
+    });
+    if (
+      typeof resolved === "object" &&
+      resolved !== null &&
+      !Array.isArray(resolved)
+    ) {
+      const rec: Record<string, unknown> = { ...resolved };
+      stripNullFields(rec, [
+        "view",
+        "name",
+        "tableName",
+        "table",
+        "schema",
+        "database",
+        "db",
+        "alias",
+        "query",
+        "sql",
+        "select",
+        "replace",
+        "orReplace",
+        "ifNotExists",
+        "temporary",
+        "temp",
+      ]);
+      return rec;
+    }
+    return resolved;
+  },
   z.object({
     viewName: z.string().describe("Name of the view"),
     view: z.string().optional().describe("Alias for viewName"),
@@ -120,7 +163,25 @@ export const ListViewsSchema = z.preprocess(
       resolved !== null &&
       !Array.isArray(resolved)
     ) {
-      const rec = resolved as Record<string, unknown>;
+      const rec: Record<string, unknown> = { ...resolved };
+      stripNullFields(rec, [
+        "pattern",
+        "filter",
+        "like",
+        "query",
+        "search",
+        "name",
+        "view",
+        "viewName",
+        "schema",
+        "database",
+        "db",
+        "alias",
+        "excludeSystemViews",
+        "excludeSystem",
+        "limit",
+        "offset",
+      ]);
       if (rec["excludeSystemViews"] === undefined) {
         const inc =
           rec["includeSystemViews"] ??
@@ -131,6 +192,7 @@ export const ListViewsSchema = z.preprocess(
           rec["excludeSystemViews"] = !coerced;
         }
       }
+      return rec;
     }
     return resolved;
   },
@@ -193,8 +255,8 @@ export const ListViewsSchema = z.preprocess(
 );
 
 export const DropViewSchema = z.preprocess(
-  (val) =>
-    resolveAliases(val, {
+  (val) => {
+    const resolved = resolveAliases(val, {
       view: "viewName",
       view_name: "viewName",
       name: "viewName",
@@ -206,7 +268,29 @@ export const DropViewSchema = z.preprocess(
       if_exists: "ifExists",
       ignoreMissing: "ifExists",
       ignore_missing: "ifExists",
-    }),
+    });
+    if (
+      typeof resolved === "object" &&
+      resolved !== null &&
+      !Array.isArray(resolved)
+    ) {
+      const rec: Record<string, unknown> = { ...resolved };
+      stripNullFields(rec, [
+        "view",
+        "name",
+        "tableName",
+        "table",
+        "schema",
+        "database",
+        "db",
+        "alias",
+        "ifExists",
+        "ignoreMissing",
+      ]);
+      return rec;
+    }
+    return resolved;
+  },
   z.object({
     viewName: z.string().describe("Name of the view to drop"),
     view: z.string().optional().describe("Alias for viewName"),

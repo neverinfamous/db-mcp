@@ -8107,10 +8107,25 @@ function normalizeParams(
   }
 
   if (methodName === "createView" || scopedKey === "schema.createView") {
+    const looksLikeViewQuery = (v: unknown): boolean =>
+      typeof v === "string" &&
+      /^(?:\s*(?:--[^\n]*\n|\/\*[\s\S]*?\*\/))*\s*(?:SELECT|WITH|VALUES)\b/i.test(
+        v,
+      );
+    const isSchemaFirst =
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string" &&
+      !looksLikeViewQuery(args[1]) &&
+      looksLikeViewQuery(args[2]);
     const boolKeys = ["replace", "ifNotExists", "temporary"];
-    const dynamicMapping: string[] = ["viewName", "selectQuery"];
+    const dynamicMapping: string[] = isSchemaFirst
+      ? ["schema", "viewName", "selectQuery"]
+      : ["viewName", "selectQuery"];
+    const startIdx = isSchemaFirst ? 3 : 2;
     let boolIdx = 0;
-    for (let i = 2; i < args.length; i++) {
+    for (let i = startIdx; i < args.length; i++) {
       const arg = args[i];
       if (
         typeof arg === "string" &&
@@ -8125,7 +8140,7 @@ function normalizeParams(
         dynamicMapping.push("schema");
       }
     }
-    if (args.length > 2) {
+    if (isSchemaFirst || args.length > 2) {
       effectiveParamMapping = dynamicMapping;
     }
   }

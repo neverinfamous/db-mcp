@@ -3,6 +3,9 @@ import { ErrorFieldsMixin } from "../error-mixin.js";
 import { resolveAliases } from "../../types.js";
 
 const coerceNumber = (val: unknown): unknown => {
+  if (typeof val === "bigint") {
+    return Number(val);
+  }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "" || /^[+-]?0[xXbBoO]/i.test(trimmed)) return val;
@@ -10,6 +13,17 @@ const coerceNumber = (val: unknown): unknown => {
     return isNaN(num) ? val : num;
   }
   return val;
+};
+
+const stripNullFields = (
+  rec: Record<string, unknown>,
+  keys: readonly string[],
+): void => {
+  for (const k of keys) {
+    if (rec[k] === null) {
+      rec[k] = undefined;
+    }
+  }
 };
 
 /**
@@ -24,15 +38,40 @@ export const GenerateSeriesOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const GenerateSeriesSchema = z.preprocess(
-  (val) =>
-    resolveAliases(val, {
+  (val) => {
+    const resolved = resolveAliases(val, {
       from: "start",
       end: "stop",
       to: "stop",
       increment: "step",
+      by: "step",
+      stepSize: "step",
       maxResults: "limit",
+      maxRows: "limit",
+      max: "limit",
       count: "limit",
-    }),
+    });
+    if (
+      typeof resolved === "object" &&
+      resolved !== null &&
+      !Array.isArray(resolved)
+    ) {
+      const rec: Record<string, unknown> = { ...resolved };
+      stripNullFields(rec, [
+        "from",
+        "stop",
+        "end",
+        "to",
+        "step",
+        "increment",
+        "limit",
+        "maxResults",
+        "count",
+      ]);
+      return rec;
+    }
+    return resolved;
+  },
   z.object({
     start: z.preprocess(
       coerceNumber,

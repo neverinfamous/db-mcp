@@ -144,7 +144,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
         const { rawUnquotedView, parsed, dbNamesLower } = target;
         let { viewName } = target;
 
-        const schemaPrefix = parsed.schema ?? null;
+        let schemaPrefix = parsed.schema ?? null;
         let actualViewName = parsed.table;
 
         // Check for SpatiaLite system views or SQLite internal views
@@ -167,12 +167,20 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
           schemaPrefix &&
           schemaPrefix.toLowerCase() !== "temp"
         ) {
-          return formatHandlerError(
-            new ValidationError(
-              "Temporary views cannot have a schema prefix other than 'temp'",
-              "VALIDATION_ERROR",
-            ),
-          );
+          if (
+            input.schema !== undefined ||
+            dbNamesLower.includes(schemaPrefix.toLowerCase())
+          ) {
+            return formatHandlerError(
+              new ValidationError(
+                "Temporary views cannot have a schema prefix other than 'temp'",
+                "VALIDATION_ERROR",
+              ),
+            );
+          }
+          schemaPrefix = null;
+          actualViewName = rawUnquotedView;
+          viewName = quoteSingleIdentifier(rawUnquotedView);
         }
 
         if (input.selectQuery.includes("\0")) {
@@ -326,10 +334,10 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
                 /CREATE\s+VIEW/i,
                 "CREATE TEMP VIEW",
               );
-            } else if (dbNameLower !== "main" && dbNameLower !== "temp") {
+            } else if (dbNameLower !== "temp") {
               const escapedDb = dbName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
               const schemaPrefixPattern = new RegExp(
-                `CREATE\\s+VIEW\\s+(?:["'\`\\[]?${escapedDb}["'\`\\]]?\\.)?`,
+                `CREATE\\s+VIEW\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(?:["'\`\\[]?${escapedDb}["'\`\\]]?\\.)?`,
                 "i",
               );
               sqlToRestore = sqlToRestore.replace(
@@ -355,13 +363,13 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
                     typeof s === "string" && s.trim().length > 0,
                 )
                 .map((s) => {
-                  if (dbNameLower !== "main" && dbNameLower !== "temp") {
+                  if (dbNameLower !== "temp") {
                     const escapedDb = dbName.replace(
                       /[.*+?^${}()|[\]\\]/g,
                       "\\$&",
                     );
                     const triggerPrefixPattern = new RegExp(
-                      `CREATE\\s+TRIGGER\\s+(?:["'\`\\[]?${escapedDb}["'\`\\]]?\\.)?`,
+                      `CREATE\\s+TRIGGER\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(?:["'\`\\[]?${escapedDb}["'\`\\]]?\\.)?`,
                       "i",
                     );
                     return s.replace(
@@ -374,25 +382,32 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
             }
 
             // If the target is not temp, we must also backup temp triggers that belong to this view
+            // (unless temp has its own shadowing table/view with the same name)
             if (targetDbLower !== "temp") {
-              const tempTriggerQuery = `SELECT sql FROM sqlite_temp_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE`;
-              const tempTriggerRes = await adapter.executeQuery(
-                tempTriggerQuery,
+              const tempShadowCheck = await adapter.executeQuery(
+                `SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE`,
                 triggerParams,
               );
-              if (tempTriggerRes.rows) {
-                const tempTriggers = tempTriggerRes.rows
-                  .map((r) => r["sql"])
-                  .filter(
-                    (s): s is string =>
-                      typeof s === "string" && s.trim().length > 0,
-                  )
-                  .map((s) =>
-                    !/CREATE\s+TEMP(?:ORARY)?\s+TRIGGER/i.test(s)
-                      ? s.replace(/CREATE\s+TRIGGER/i, "CREATE TEMP TRIGGER")
-                      : s,
-                  );
-                originalTriggers.push(...tempTriggers);
+              if ((tempShadowCheck.rows?.length ?? 0) === 0) {
+                const tempTriggerQuery = `SELECT sql FROM sqlite_temp_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE`;
+                const tempTriggerRes = await adapter.executeQuery(
+                  tempTriggerQuery,
+                  triggerParams,
+                );
+                if (tempTriggerRes.rows) {
+                  const tempTriggers = tempTriggerRes.rows
+                    .map((r) => r["sql"])
+                    .filter(
+                      (s): s is string =>
+                        typeof s === "string" && s.trim().length > 0,
+                    )
+                    .map((s) =>
+                      !/CREATE\s+TEMP(?:ORARY)?\s+TRIGGER/i.test(s)
+                        ? s.replace(/CREATE\s+TRIGGER/i, "CREATE TEMP TRIGGER")
+                        : s,
+                    );
+                  originalTriggers.push(...tempTriggers);
+                }
               }
             }
 

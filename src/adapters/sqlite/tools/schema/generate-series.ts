@@ -73,10 +73,11 @@ export function createGenerateSeriesTool(
       }
 
       if (input.start === input.stop) {
+        const singleVal = input.start === 0 ? 0 : input.start;
         return Promise.resolve({
           success: true,
           count: limit >= 1 ? 1 : 0,
-          values: limit >= 1 ? [input.start] : [],
+          values: limit >= 1 ? [singleVal] : [],
         });
       }
 
@@ -118,12 +119,13 @@ export function createGenerateSeriesTool(
           break;
         }
 
-        const value =
+        const rawRounded =
           decimals > 0 && decimals <= 15 && Math.abs(rawValue) < 1e15
             ? Number(rawValue.toFixed(decimals))
             : isFloat && decimals > 15
               ? parseFloat(rawValue.toPrecision(15))
               : rawValue;
+        const value = rawRounded === 0 ? 0 : rawRounded;
         if (values.length > 0 && value === values[values.length - 1]) {
           break;
         }

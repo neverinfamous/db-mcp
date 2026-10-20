@@ -652,6 +652,132 @@ describe("Generate Series and View Tools Edge Cases", () => {
       };
       expect(ignoreMissingRes.success).toBe(true);
     });
+
+    it("should handle null optional fields, BigInt inputs, -0 normalization, temp-shadow trigger preservation on replace, and schema-first createView in Code Mode", async () => {
+      const api = createSqliteApi(
+        adapter.getToolDefinitions(),
+      ).createSandboxBindings();
+      const schemaApi = api["schema"] as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      const seriesNullOpt = (await schemaApi["generateSeries"]?.(
+        1,
+        5,
+        null,
+        3,
+      )) as {
+        success: boolean;
+        count: number;
+        values: number[];
+      };
+      expect(seriesNullOpt.success).toBe(true);
+      expect(seriesNullOpt.values).toEqual([1, 2, 3]);
+
+      const seriesBigInt = (await schemaApi["generateSeries"]?.({
+        start: 2n,
+        stop: 6n,
+        by: 2n,
+        maxRows: 2n,
+      })) as {
+        success: boolean;
+        values: number[];
+      };
+      expect(seriesBigInt.success).toBe(true);
+      expect(seriesBigInt.values).toEqual([2, 4]);
+
+      const seriesNegZero = (await schemaApi["generateSeries"]?.({
+        start: -0,
+        stop: -0,
+        step: 1,
+      })) as {
+        success: boolean;
+        values: number[];
+      };
+      expect(seriesNegZero.success).toBe(true);
+      expect(Object.is(seriesNegZero.values[0], -0)).toBe(false);
+
+      const dotTempView = (await tools.get("sqlite_create_view")?.({
+        viewName: "dot.temp_v_only",
+        selectQuery: "SELECT 1 AS a",
+        temporary: true,
+        schema: null,
+        ifNotExists: null,
+      })) as {
+        success: boolean;
+        sql: string;
+      };
+      expect(dotTempView.success).toBe(true);
+      expect(dotTempView.sql).toContain('CREATE TEMP VIEW "dot.temp_v_only"');
+
+      const badMainTempView = (await tools.get("sqlite_create_view")?.({
+        viewName: "main.temp_v_bad",
+        selectQuery: "SELECT 1 AS a",
+        temporary: true,
+      })) as {
+        success: boolean;
+        code: string;
+      };
+      expect(badMainTempView.success).toBe(false);
+      expect(badMainTempView.code).toBe("VALIDATION_ERROR");
+
+      const schemaFirstCm = (await schemaApi["createView"]?.(
+        "temp",
+        "cm_sf_view",
+        "SELECT 99 AS val",
+        true,
+      )) as {
+        success: boolean;
+        sql: string;
+      };
+      expect(schemaFirstCm.success).toBe(true);
+      expect(schemaFirstCm.sql).toContain('"temp"."cm_sf_view"');
+
+      // Main view with INSTEAD OF trigger replaced while shadowed by temp view
+      await tools.get("sqlite_create_view")?.({
+        viewName: "shadow_trig_v",
+        selectQuery: "SELECT 10 AS v",
+      });
+      await tools.get("sqlite_create_trigger")?.({
+        name: "shadow_trig_v_ins",
+        table: "shadow_trig_v",
+        timing: "INSTEAD OF",
+        event: "INSERT",
+        body: "SELECT 1;",
+      });
+      await tools.get("sqlite_create_view")?.({
+        viewName: "shadow_trig_v",
+        selectQuery: "SELECT 20 AS v",
+        temporary: true,
+      });
+
+      const replaceMainShadowed = (await tools.get("sqlite_create_view")?.({
+        viewName: "shadow_trig_v",
+        selectQuery: "SELECT 30 AS v",
+        replace: true,
+      })) as {
+        success: boolean;
+      };
+      expect(replaceMainShadowed.success).toBe(true);
+
+      const mainTrigs = (await tools.get("sqlite_list_triggers")?.({
+        table: "shadow_trig_v",
+        schema: "main",
+      })) as {
+        success: boolean;
+        count: number;
+      };
+      const tempTrigs = (await tools.get("sqlite_list_triggers")?.({
+        table: "shadow_trig_v",
+        schema: "temp",
+      })) as {
+        success: boolean;
+        count: number;
+      };
+      expect(mainTrigs.count).toBe(1);
+      expect(tempTrigs.count).toBe(0);
+    });
   });
 });
 
