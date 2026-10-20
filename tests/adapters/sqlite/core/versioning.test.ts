@@ -1181,6 +1181,46 @@ describe("Core Tools - Versioning", () => {
       )) as { success: boolean; currentVersion?: number };
       expect(posStrRow3ArgOpts.success).toBe(true);
       expect(posStrRow3ArgOpts.currentVersion).toBe(7);
+
+      // (table, data, expectedVersion, idLookupRecord)
+      const posDataVerIdObj = (await api.core["conditionalUpdate"]?.(
+        "str_pk_cu",
+        { name: "Bob V8" },
+        7,
+        { code: "B2" },
+      )) as { success: boolean; currentVersion?: number };
+      expect(posDataVerIdObj.success).toBe(true);
+      expect(posDataVerIdObj.currentVersion).toBe(8);
+
+      // (table, data, expectedVersion, trailingTargetOptions)
+      const posDataVerTargetOpts = (await api.core["conditionalUpdate"]?.(
+        "str_pk_cu",
+        { name: "Bob V9" },
+        8,
+        { rowId: "B2", idColumn: "code" },
+      )) as { success: boolean; currentVersion?: number };
+      expect(posDataVerTargetOpts.success).toBe(true);
+      expect(posDataVerTargetOpts.currentVersion).toBe(9);
+
+      // (table, rowId, data, trailingVersionOptions)
+      const posRowIdDataVerOpts = (await api.core["conditionalUpdate"]?.(
+        "custom_pk_cv",
+        42,
+        { val: "x6" },
+        { expectedVersion: 7 },
+      )) as { success: boolean; currentVersion?: number };
+      expect(posRowIdDataVerOpts.success).toBe(true);
+      expect(posRowIdDataVerOpts.currentVersion).toBe(8);
+
+      // (table, data, rowId, trailingVersionOptions)
+      const posDataRowIdVerOpts = (await api.core["conditionalUpdate"]?.(
+        "custom_pk_cv",
+        { val: "x7" },
+        42,
+        { expectedVersion: 8 },
+      )) as { success: boolean; currentVersion?: number };
+      expect(posDataRowIdVerOpts.success).toBe(true);
+      expect(posDataRowIdVerOpts.currentVersion).toBe(9);
     });
 
     it("should handle literal table-prefixed columns, 3-part column schema validation, multi-trigger disableVersioning, unsafe integer _version, BigInt rowId, and explicit schema/JSON whereClause", async () => {

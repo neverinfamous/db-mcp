@@ -5922,9 +5922,47 @@ function normalizeParams(
       typeof v === "number" ||
       typeof v === "bigint" ||
       (typeof v === "string" && v.trim() !== "" && !isConditionString(v));
+    const isCondOptionRecord = (v: unknown): boolean => {
+      if (!isRecord(v)) return false;
+      const keys = Object.keys(v);
+      const condOptKeys = new Set([
+        "conditions",
+        "condition",
+        "filter",
+        "where",
+        "whereClause",
+        "where_clause",
+        "rowId",
+        "row_id",
+        "idColumn",
+        "id_column",
+        "pk",
+        "primaryKey",
+        "expectedVersion",
+        "expected_version",
+        "version",
+      ]);
+      return keys.length > 0 && keys.every((k) => condOptKeys.has(k));
+    };
+    const hasExpectedVersionKey = (v: unknown): boolean =>
+      isRecord(v) &&
+      ("expectedVersion" in v || "expected_version" in v || "version" in v);
+    const isIdLookupRecord = (v: unknown): boolean => {
+      if (!isRecord(v) || isCondOptionRecord(v)) return false;
+      const keys = Object.keys(v);
+      return (
+        keys.length > 0 &&
+        keys.every((k) =>
+          /^(?:id|rowid|_rowid_|oid|uuid|code|key|[a-z0-9_]+_id|[a-z0-9]+Id)$/i.test(
+            k.replace(/^["'`[]|["'`\]]$/g, ""),
+          ),
+        )
+      );
+    };
     const isExplicitCondArg = (v: unknown): boolean =>
       Array.isArray(v) ||
       isConditionString(v) ||
+      isCondOptionRecord(v) ||
       (isRecord(v) &&
         ("column" in v || "field" in v || "col" in v) &&
         ("operator" in v || "op" in v));
@@ -5982,16 +6020,44 @@ function normalizeParams(
           "rowId",
           "idColumn",
         ];
+      } else if (
+        isRowIdScalarArg(args[1]) &&
+        isRecord(args[2]) &&
+        !isExplicitCondArg(args[2]) &&
+        (!isNumericVersionArg(args[1]) || hasExpectedVersionKey(args[3]))
+      ) {
+        effectiveParamMapping = ["table", "rowId", "data", "conditions"];
+      } else if (
+        isRecord(args[1]) &&
+        !isExplicitCondArg(args[1]) &&
+        isRowIdScalarArg(args[2]) &&
+        (!isNumericVersionArg(args[2]) || hasExpectedVersionKey(args[3]))
+      ) {
+        effectiveParamMapping = ["table", "data", "rowId", "conditions"];
       } else if (isNumericVersionArg(args[2])) {
-        effectiveParamMapping = isExplicitCondArg(args[3])
-          ? ["table", "data", "expectedVersion", "conditions"]
-          : ["table", "conditions", "expectedVersion", "data"];
+        effectiveParamMapping =
+          isExplicitCondArg(args[3]) ||
+          (isIdLookupRecord(args[3]) && !isIdLookupRecord(args[1]))
+            ? ["table", "data", "expectedVersion", "conditions"]
+            : ["table", "conditions", "expectedVersion", "data"];
       } else if (isNumericVersionArg(args[1])) {
-        effectiveParamMapping = isExplicitCondArg(args[2])
-          ? ["table", "expectedVersion", "conditions", "data"]
-          : ["table", "expectedVersion", "data", "conditions"];
-      } else if (isExplicitCondArg(args[1])) {
-        effectiveParamMapping = ["table", "conditions", "data", "expectedVersion"];
+        effectiveParamMapping =
+          isExplicitCondArg(args[2]) ||
+          (isIdLookupRecord(args[2]) && !isIdLookupRecord(args[3]))
+            ? ["table", "expectedVersion", "conditions", "data"]
+            : ["table", "expectedVersion", "data", "conditions"];
+      } else if (
+        isExplicitCondArg(args[1]) ||
+        (isIdLookupRecord(args[1]) &&
+          !isIdLookupRecord(args[2]) &&
+          isNumericVersionArg(args[3]))
+      ) {
+        effectiveParamMapping = [
+          "table",
+          "conditions",
+          "data",
+          "expectedVersion",
+        ];
       }
     } else if (args.length === 3 && isExplicitCondArg(args[1])) {
       effectiveParamMapping = ["table", "conditions", "data"];
