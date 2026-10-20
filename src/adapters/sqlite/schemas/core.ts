@@ -207,18 +207,50 @@ const parseColumnListString = (raw: string): string[] | undefined => {
       /* fall through */
     }
   }
-  if (
-    trimmed.includes(",") &&
-    !trimmed.startsWith('"') &&
-    !trimmed.startsWith("'") &&
-    !trimmed.startsWith("`") &&
-    !trimmed.startsWith("[")
-  ) {
-    const parts = trimmed
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (parts.length > 0) return parts;
+  if (trimmed.includes(",")) {
+    const parts: string[] = [];
+    let current = "";
+    let quoteChar: string | null = null;
+    let bracketDepth = 0;
+    let hasUnquotedComma = false;
+
+    for (let i = 0; i < trimmed.length; i++) {
+      const ch = trimmed[i] ?? "";
+      if (quoteChar !== null) {
+        current += ch;
+        if (ch === quoteChar) {
+          if (trimmed[i + 1] === quoteChar) {
+            current += trimmed[i + 1] ?? "";
+            i++;
+          } else {
+            quoteChar = null;
+          }
+        }
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === "`") {
+        quoteChar = ch;
+        current += ch;
+      } else if (ch === "[") {
+        bracketDepth++;
+        current += ch;
+      } else if (ch === "]" && bracketDepth > 0) {
+        bracketDepth--;
+        current += ch;
+      } else if (ch === "," && bracketDepth === 0) {
+        hasUnquotedComma = true;
+        parts.push(current.trim());
+        current = "";
+      } else {
+        current += ch;
+      }
+    }
+
+    if (hasUnquotedComma && quoteChar === null && bracketDepth === 0) {
+      parts.push(current.trim());
+      const filtered = parts.filter(Boolean);
+      if (filtered.length > 0) return filtered;
+    }
   }
   return undefined;
 };
@@ -241,11 +273,51 @@ const coerceReturning = (val: unknown): unknown => {
   return coerceBoolean(val);
 };
 
+const applySchemaToTable = (target: Record<string, unknown>): void => {
+  if (
+    typeof target["schema"] === "string" &&
+    typeof target["table"] === "string" &&
+    target["table"].trim() !== ""
+  ) {
+    const rawSchemaTrimmed = target["schema"].trim();
+    const rawTableTrimmed = target["table"].trim();
+    if (rawSchemaTrimmed === "") {
+      target["table"] = `"".${rawTableTrimmed}`;
+      return;
+    }
+    const rawSchema = unquoteIdentifier(rawSchemaTrimmed);
+    const rawTable = unquoteIdentifier(rawTableTrimmed);
+    if (rawSchema.trim() === "") {
+      target["table"] = `"".${rawTableTrimmed}`;
+      return;
+    }
+    const parsed = parseTableReference(rawTableTrimmed);
+    if (parsed.schema === undefined) {
+      const isSimple =
+        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawSchema) &&
+        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTable);
+      target["table"] = isSimple
+        ? `${rawSchema}.${rawTable}`
+        : `"${rawSchema.replace(/"/g, '""')}"."${rawTable.replace(/"/g, '""')}"`;
+    } else if (
+      parsed.schema === "" ||
+      parsed.schema.toLowerCase() !== rawSchema.toLowerCase()
+    ) {
+      target["table"] = `"${rawSchema.replace(/"/g, '""')}"."${rawTable.replace(/"/g, '""')}"`;
+    }
+  }
+};
+
 export const UpsertSchema = z.preprocess(
-  (val) =>
-    resolveAliases(val, {
+  (val) => {
+    const resolved = resolveAliases(val, {
       tableName: "table",
+      table_name: "table",
       name: "table",
+      tbl: "table",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
       values: "data",
       row: "data",
       record: "data",
@@ -254,7 +326,14 @@ export const UpsertSchema = z.preprocess(
       onConflict: "conflictColumns",
       updateColumn: "updateColumns",
       version: "expectedVersion",
-    }),
+    });
+    if (isRecord(resolved)) {
+      const target: Record<string, unknown> = { ...resolved };
+      applySchemaToTable(target);
+      return target;
+    }
+    return resolved;
+  },
   z.object({
     table: z.string().min(1, "Table name is required").describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),
@@ -328,16 +407,28 @@ export const UpsertSchema = z.preprocess(
 // =============================================================================
 
 export const BatchInsertSchema = z.preprocess(
-  (val) =>
-    resolveAliases(val, {
+  (val) => {
+    const resolved = resolveAliases(val, {
       tableName: "table",
+      table_name: "table",
       name: "table",
+      tbl: "table",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
       data: "rows",
       values: "rows",
       items: "rows",
       records: "rows",
       conflictAction: "onConflict",
-    }),
+    });
+    if (isRecord(resolved)) {
+      const target: Record<string, unknown> = { ...resolved };
+      applySchemaToTable(target);
+      return target;
+    }
+    return resolved;
+  },
   z.object({
     table: z.string().min(1, "Table name is required").describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),
@@ -360,41 +451,6 @@ export const BatchInsertSchema = z.preprocess(
       .describe("Columns to return, or true for all columns"),
   }),
 );
-
-const applySchemaToTable = (target: Record<string, unknown>): void => {
-  if (
-    typeof target["schema"] === "string" &&
-    typeof target["table"] === "string" &&
-    target["table"].trim() !== ""
-  ) {
-    const rawSchemaTrimmed = target["schema"].trim();
-    const rawTableTrimmed = target["table"].trim();
-    if (rawSchemaTrimmed === "") {
-      target["table"] = `"".${rawTableTrimmed}`;
-      return;
-    }
-    const rawSchema = unquoteIdentifier(rawSchemaTrimmed);
-    const rawTable = unquoteIdentifier(rawTableTrimmed);
-    if (rawSchema.trim() === "") {
-      target["table"] = `"".${rawTableTrimmed}`;
-      return;
-    }
-    const parsed = parseTableReference(rawTableTrimmed);
-    if (parsed.schema === undefined) {
-      const isSimple =
-        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawSchema) &&
-        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTable);
-      target["table"] = isSimple
-        ? `${rawSchema}.${rawTable}`
-        : `"${rawSchema.replace(/"/g, '""')}"."${rawTable.replace(/"/g, '""')}"`;
-    } else if (
-      parsed.schema === "" ||
-      parsed.schema.toLowerCase() !== rawSchema.toLowerCase()
-    ) {
-      target["table"] = `"${rawSchema.replace(/"/g, '""')}"."${rawTable.replace(/"/g, '""')}"`;
-    }
-  }
-};
 
 const preprocessFilterParams = (
   val: unknown,

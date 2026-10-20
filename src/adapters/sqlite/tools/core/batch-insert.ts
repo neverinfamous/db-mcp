@@ -19,9 +19,9 @@ import {
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "./convenience-schemas.js";
-import { quoteTableColumn } from "./convenience.js";
+
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
-import { normalizeBindValue as normalizeValue } from "./bind-values.js";
+import { normalizeBindValue as normalizeValue, getTableColumnMap, quoteWriteColumn, formatReturningColumn } from "./bind-values.js";
 
 let batchSavepointCounter = 0;
 
@@ -68,6 +68,7 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
         return { ...formatHandlerError(error), rowsAffected: 0 };
       }
       const { safeTable, schema, table } = target;
+      const existingCols = await getTableColumnMap(adapter, table, schema);
 
       if (input.onConflict === "REPLACE") {
         try {
@@ -113,18 +114,18 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
         {
           columnsLower: string[];
           safeColumns: string[];
-          rows: Record<string, unknown>[];
+          rows: Map<string, unknown>[];
         }
       >();
 
       try {
         for (const row of input.rows) {
-          const normalizedRow: Record<string, unknown> = {};
+          const normalizedRow = new Map<string, unknown>();
           const colMeta: { lower: string; safeCol: string }[] = [];
           const seenLower = new Set<string>();
 
           for (const k of Object.keys(row)) {
-            const safeCol = quoteTableColumn(k, table);
+            const safeCol = quoteWriteColumn(k, table, schema, existingCols);
             const canonicalLower = unquoteIdentifier(safeCol).toLowerCase();
             if (canonicalLower === "_version") {
               throw new ValidationError(
@@ -140,7 +141,7 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
               );
             }
             seenLower.add(canonicalLower);
-            normalizedRow[canonicalLower] = row[k];
+            normalizedRow.set(canonicalLower, row[k]);
             colMeta.push({ lower: canonicalLower, safeCol });
           }
 
@@ -200,7 +201,7 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
               const rowValueGroup: string[] = [];
               for (const colLower of columnsLower) {
                 rowValueGroup.push("?");
-                chunkQueryParams.push(normalizeValue(row[colLower]));
+                chunkQueryParams.push(normalizeValue(row.get(colLower)));
               }
               valueGroups.push(`(${rowValueGroup.join(", ")})`);
             }
@@ -215,7 +216,7 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
                 input.returning.length > 0
               ) {
                 const safeReturning = input.returning.map((c) =>
-                  c.trim() === "*" ? "*" : quoteTableColumn(c, table),
+                  formatReturningColumn(c, table, schema, existingCols),
                 );
                 sql += ` RETURNING ${safeReturning.join(", ")}`;
               }

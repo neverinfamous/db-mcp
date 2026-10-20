@@ -6,7 +6,13 @@
  * bind, using runtime type guards (cross-realm safe) rather than casts.
  */
 
+import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
+import {
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/identifiers.js";
+import { quoteTableColumn } from "./convenience.js";
 
 function toStringTag(value: unknown): string {
   return Object.prototype.toString.call(value);
@@ -129,4 +135,76 @@ export function normalizeBindValue(v: unknown): unknown {
     return stringifyObject(v);
   }
   return v;
+}
+
+export async function getTableColumnMap(
+  adapter: SqliteAdapter,
+  table: string,
+  schema: string,
+): Promise<Map<string, string>> {
+  const existing = new Map<string, string>();
+  try {
+    const pragmaRes = await adapter.executeReadQuery(
+      `SELECT name FROM pragma_table_xinfo(?, ?) WHERE hidden != 1`,
+      [table, schema],
+    );
+    for (const row of pragmaRes.rows ?? []) {
+      if (typeof row["name"] === "string") {
+        existing.set(row["name"].toLowerCase(), row["name"]);
+      }
+    }
+  } catch {
+    // Ignore pragma errors
+  }
+  return existing;
+}
+
+export function quoteWriteColumn(
+  colRef: string,
+  resolvedTableName: string,
+  resolvedSchema?: string | null,
+  existingColumns?: ReadonlyMap<string, string>,
+): string {
+  const trimmedRef = colRef.trim();
+  const rawUnquoted = unquoteIdentifier(trimmedRef);
+  if (rawUnquoted.trim() === "") {
+    throw new ValidationError(
+      "Column name cannot be empty",
+      "INVALID_IDENTIFIER",
+    );
+  }
+  quoteSingleIdentifier(rawUnquoted);
+  if (existingColumns !== undefined) {
+    const exactMatch = existingColumns.get(rawUnquoted.toLowerCase());
+    if (exactMatch !== undefined) {
+      return quoteSingleIdentifier(exactMatch);
+    }
+  }
+  return quoteTableColumn(colRef, resolvedTableName, resolvedSchema);
+}
+
+export function formatReturningColumn(
+  colRef: string,
+  resolvedTableName: string,
+  resolvedSchema?: string | null,
+  existingColumns?: ReadonlyMap<string, string>,
+): string {
+  if (colRef.trim() === "*") return "*";
+  const safeCol = quoteWriteColumn(
+    colRef,
+    resolvedTableName,
+    resolvedSchema,
+    existingColumns,
+  );
+  const unquoted = unquoteIdentifier(safeCol);
+  if (unquoted === "*" && !existingColumns?.has("*")) {
+    return "*";
+  }
+  if (
+    /^(rowid|_rowid_|oid)$/i.test(unquoted) &&
+    !existingColumns?.has(unquoted.toLowerCase())
+  ) {
+    return `${safeCol} AS ${safeCol}`;
+  }
+  return safeCol;
 }

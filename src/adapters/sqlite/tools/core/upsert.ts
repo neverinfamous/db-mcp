@@ -21,9 +21,9 @@ import {
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "./convenience-schemas.js";
-import { quoteTableColumn } from "./convenience.js";
+
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
-import { normalizeBindValue as normalizeValue } from "./bind-values.js";
+import { normalizeBindValue as normalizeValue, getTableColumnMap, quoteWriteColumn, formatReturningColumn } from "./bind-values.js";
 
 let upsertSavepointCounter = 0;
 
@@ -63,7 +63,7 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
         const definedData: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(rawData)) {
           if (v !== undefined) {
-            definedData[k] = v;
+            Object.defineProperty(definedData, k, { value: v, enumerable: true, configurable: true, writable: true });
           }
         }
         if (Object.keys(definedData).length === 0) {
@@ -93,6 +93,7 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
         return { ...formatHandlerError(error), rowsAffected: 0 };
       }
       const { safeTable, schema, table } = target;
+      const existingCols = await getTableColumnMap(adapter, table, schema);
 
       const rawColumns = Object.keys(input.data);
       const safeColumns: string[] = [];
@@ -101,7 +102,7 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         for (const k of rawDataKeys) {
-          const safeCol = quoteTableColumn(k, table);
+          const safeCol = quoteWriteColumn(k, table, schema, existingCols);
           const unquotedLower = unquoteIdentifier(safeCol).toLowerCase();
           if (unquotedLower === "_version") {
             throw new ValidationError(
@@ -110,7 +111,7 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
         for (const k of rawColumns) {
-          const safeCol = quoteTableColumn(k, table);
+          const safeCol = quoteWriteColumn(k, table, schema, existingCols);
           const unquotedLower = unquoteIdentifier(safeCol).toLowerCase();
           if (columnsLowerMap.has(unquotedLower)) {
             throw new ValidationError(
@@ -137,7 +138,7 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         for (const c of input.conflictColumns) {
-          const safeConflictCol = quoteTableColumn(c, table);
+          const safeConflictCol = quoteWriteColumn(c, table, schema, existingCols);
           const lower = unquoteIdentifier(safeConflictCol).toLowerCase();
           if (!conflictColsLower.has(lower)) {
             conflictColsLower.add(lower);
@@ -147,7 +148,7 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (explicitUpdateCols !== undefined) {
           for (const c of explicitUpdateCols) {
-            const safeUpdCol = quoteTableColumn(c, table);
+            const safeUpdCol = quoteWriteColumn(c, table, schema, existingCols);
             const lower = unquoteIdentifier(safeUpdCol).toLowerCase();
             if (lower === "_version") {
               throw new ValidationError(
@@ -214,7 +215,7 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
 
           if (explicitUpdateCols !== undefined) {
             const missingCols = explicitUpdateCols.filter((c) => {
-              const lower = unquoteIdentifier(quoteTableColumn(c, table)).toLowerCase();
+              const lower = unquoteIdentifier(quoteWriteColumn(c, table, schema, existingCols)).toLowerCase();
               return !columnsLowerMap.has(lower);
             });
             if (missingCols.length > 0) {
@@ -236,7 +237,7 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
           if (colsToUpdateLower.length > 0) {
             let updateSets = colsToUpdateLower
               .map((lower: string) => {
-                const safeCol = safeColumnByLower.get(lower) ?? quoteTableColumn(lower, table);
+                const safeCol = safeColumnByLower.get(lower) ?? quoteWriteColumn(lower, table, schema, existingCols);
                 return `${safeCol} = EXCLUDED.${safeCol}`;
               })
               .join(", ");
@@ -314,12 +315,12 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
             input.returning.length > 0
           ) {
             const safeReturning = input.returning.map((c) =>
-              c.trim() === "*" ? "*" : quoteTableColumn(c, table),
+              formatReturningColumn(c, table, schema, existingCols),
             );
             const hasExplicitVersion = input.returning.some(
               (c) =>
                 c.trim() === "*" ||
-                unquoteIdentifier(quoteTableColumn(c, table)).toLowerCase() === "_version",
+                formatReturningColumn(c, table, schema, existingCols) === "*" || unquoteIdentifier(quoteWriteColumn(c, table, schema, existingCols)).toLowerCase() === "_version",
             );
             if (
               input.expectedVersion !== undefined &&
