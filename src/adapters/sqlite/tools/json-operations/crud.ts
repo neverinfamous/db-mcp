@@ -221,27 +221,36 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
       let input;
       try {
         let aliasedParams = unwrapSingleStringFields(
-          resolveConditionsPolymorphism(
-            resolveAliases(params, {
-              tableName: "table",
-              name: "table",
-              columnName: "column",
-              col: "column",
-              field: "column",
-              jsonColumn: "column",
-              jsonPath: "path",
-              selectPath: "path",
-              selectPaths: "path",
-              paths: "path",
-              expr: "path",
-              expression: "path",
-              targetPath: "path",
-              objectPath: "path",
-              arrayPath: "path",
-              condition: "conditions",
-              filter: "conditions",
-              where: "whereClause",
-            }),
+          preprocessTableParams(
+            resolveConditionsPolymorphism(
+              resolveAliases(params, {
+                tableName: "table",
+                name: "table",
+                tbl: "table",
+                columnName: "column",
+                col: "column",
+                field: "column",
+                jsonColumn: "column",
+                dataColumn: "column",
+                jsonPath: "path",
+                selectPath: "path",
+                selectPaths: "path",
+                paths: "path",
+                expr: "path",
+                expression: "path",
+                targetPath: "path",
+                objectPath: "path",
+                arrayPath: "path",
+                condition: "conditions",
+                filter: "conditions",
+                where: "whereClause",
+                maxResults: "limit",
+                maxRows: "limit",
+                topK: "limit",
+                skip: "offset",
+                pageOffset: "offset",
+              }),
+            ),
           ),
           ["table", "column"],
         );
@@ -1008,26 +1017,39 @@ export function createJsonTypeTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input;
       try {
-        let aliasedParams = resolveConditionsPolymorphism(
-          resolveAliases(params, {
-            tableName: "table",
-            name: "table",
-            columnName: "column",
-            col: "column",
-            field: "column",
-            jsonPath: "path",
-            arrayPath: "path",
-            targetPath: "path",
-            objectPath: "path",
-            selectPath: "path",
-            selectPaths: "path",
-            paths: "path",
-            expr: "path",
-            expression: "path",
-            condition: "conditions",
-            filter: "conditions",
-            where: "whereClause",
-          }),
+        let aliasedParams = unwrapSingleStringFields(
+          preprocessTableParams(
+            resolveConditionsPolymorphism(
+              resolveAliases(params, {
+                tableName: "table",
+                name: "table",
+                tbl: "table",
+                columnName: "column",
+                col: "column",
+                field: "column",
+                jsonColumn: "column",
+                dataColumn: "column",
+                jsonPath: "path",
+                arrayPath: "path",
+                targetPath: "path",
+                objectPath: "path",
+                selectPath: "path",
+                selectPaths: "path",
+                paths: "path",
+                expr: "path",
+                expression: "path",
+                condition: "conditions",
+                filter: "conditions",
+                where: "whereClause",
+                maxResults: "limit",
+                maxRows: "limit",
+                topK: "limit",
+                skip: "offset",
+                pageOffset: "offset",
+              }),
+            ),
+          ),
+          ["table", "column"],
         );
         aliasedParams = unwrapSinglePathParam(aliasedParams);
         input = JsonTypeSchema.parse(aliasedParams);
@@ -1122,26 +1144,39 @@ export function createJsonArrayLengthTool(
       const queryParams: unknown[] = [];
       let input;
       try {
-        let aliasedParams = resolveConditionsPolymorphism(
-          resolveAliases(params, {
-            tableName: "table",
-            name: "table",
-            columnName: "column",
-            col: "column",
-            field: "column",
-            jsonPath: "path",
-            arrayPath: "path",
-            targetPath: "path",
-            objectPath: "path",
-            selectPath: "path",
-            selectPaths: "path",
-            paths: "path",
-            expr: "path",
-            expression: "path",
-            condition: "conditions",
-            filter: "conditions",
-            where: "whereClause",
-          }),
+        let aliasedParams = unwrapSingleStringFields(
+          preprocessTableParams(
+            resolveConditionsPolymorphism(
+              resolveAliases(params, {
+                tableName: "table",
+                name: "table",
+                tbl: "table",
+                columnName: "column",
+                col: "column",
+                field: "column",
+                jsonColumn: "column",
+                dataColumn: "column",
+                jsonPath: "path",
+                arrayPath: "path",
+                targetPath: "path",
+                objectPath: "path",
+                selectPath: "path",
+                selectPaths: "path",
+                paths: "path",
+                expr: "path",
+                expression: "path",
+                condition: "conditions",
+                filter: "conditions",
+                where: "whereClause",
+                maxResults: "limit",
+                maxRows: "limit",
+                topK: "limit",
+                skip: "offset",
+                pageOffset: "offset",
+              }),
+            ),
+          ),
+          ["table", "column"],
         );
         aliasedParams = unwrapSinglePathParam(aliasedParams);
         input = JsonArrayLengthSchema.parse(aliasedParams);
@@ -1272,26 +1307,35 @@ export function createJsonArrayAppendTool(
       const queryParams: unknown[] = [];
       let input;
       try {
-        let aliasedParams = resolveConditionsPolymorphism(
-          resolveAliases(params, {
-            tableName: "table",
-            name: "table",
-            columnName: "column",
-            col: "column",
-            field: "column",
-            jsonPath: "path",
-            arrayPath: "path",
-            targetPath: "path",
-            paths: "path",
-            newValue: "value",
-            data: "value",
-            item: "value",
-            element: "value",
-            condition: "conditions",
-            filter: "conditions",
-            where: "whereClause",
-            version: "expectedVersion",
-          }),
+        let aliasedParams = unwrapSingleStringFields(
+          preprocessTableParams(
+            resolveConditionsPolymorphism(
+              resolveAliases(params, {
+                tableName: "table",
+                name: "table",
+                tbl: "table",
+                columnName: "column",
+                col: "column",
+                field: "column",
+                jsonColumn: "column",
+                dataColumn: "column",
+                jsonPath: "path",
+                arrayPath: "path",
+                targetPath: "path",
+                objectPath: "path",
+                paths: "path",
+                newValue: "value",
+                data: "value",
+                item: "value",
+                element: "value",
+                condition: "conditions",
+                filter: "conditions",
+                where: "whereClause",
+                version: "expectedVersion",
+              }),
+            ),
+          ),
+          ["table", "column"],
         );
         aliasedParams = unwrapSinglePathParam(aliasedParams);
         input = JsonArrayAppendSchema.parse(aliasedParams);

@@ -23,6 +23,7 @@ import {
 } from "../../schemas/json.js";
 import { resolveAliases } from "../../types.js";
 import {
+  preprocessTableParams,
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
@@ -31,6 +32,7 @@ import {
   validateJsonKeysPath,
   validateJsonEachPath,
   unwrapSinglePathParam,
+  unwrapSingleStringFields,
   resolveValidatedColumnAndConditions,
 } from "./helpers.js";
 
@@ -49,26 +51,39 @@ export function createJsonKeysTool(adapter: SqliteAdapter): ToolDefinition {
       let input;
 
       try {
-        let aliasedParams = resolveConditionsPolymorphism(
-          resolveAliases(params, {
-            tableName: "table",
-            name: "table",
-            columnName: "column",
-            col: "column",
-            field: "column",
-            jsonPath: "path",
-            arrayPath: "path",
-            objectPath: "path",
-            targetPath: "path",
-            selectPath: "path",
-            selectPaths: "path",
-            paths: "path",
-            expr: "path",
-            expression: "path",
-            condition: "conditions",
-            filter: "conditions",
-            where: "whereClause",
-          }),
+        let aliasedParams = unwrapSingleStringFields(
+          preprocessTableParams(
+            resolveConditionsPolymorphism(
+              resolveAliases(params, {
+                tableName: "table",
+                name: "table",
+                tbl: "table",
+                columnName: "column",
+                col: "column",
+                field: "column",
+                jsonColumn: "column",
+                dataColumn: "column",
+                jsonPath: "path",
+                arrayPath: "path",
+                objectPath: "path",
+                targetPath: "path",
+                selectPath: "path",
+                selectPaths: "path",
+                paths: "path",
+                expr: "path",
+                expression: "path",
+                condition: "conditions",
+                filter: "conditions",
+                where: "whereClause",
+                maxResults: "limit",
+                maxRows: "limit",
+                topK: "limit",
+                skip: "offset",
+                pageOffset: "offset",
+              }),
+            ),
+          ),
+          ["table", "column"],
         );
         aliasedParams = unwrapSinglePathParam(aliasedParams);
         input = JsonKeysSchema.parse(aliasedParams);
@@ -171,26 +186,39 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input;
       try {
-        let aliasedParams = resolveConditionsPolymorphism(
-          resolveAliases(params, {
-            tableName: "table",
-            name: "table",
-            columnName: "column",
-            col: "column",
-            field: "column",
-            jsonPath: "path",
-            arrayPath: "path",
-            objectPath: "path",
-            targetPath: "path",
-            selectPath: "path",
-            selectPaths: "path",
-            paths: "path",
-            expr: "path",
-            expression: "path",
-            condition: "conditions",
-            filter: "conditions",
-            where: "whereClause",
-          }),
+        let aliasedParams = unwrapSingleStringFields(
+          preprocessTableParams(
+            resolveConditionsPolymorphism(
+              resolveAliases(params, {
+                tableName: "table",
+                name: "table",
+                tbl: "table",
+                columnName: "column",
+                col: "column",
+                field: "column",
+                jsonColumn: "column",
+                dataColumn: "column",
+                jsonPath: "path",
+                arrayPath: "path",
+                objectPath: "path",
+                targetPath: "path",
+                selectPath: "path",
+                selectPaths: "path",
+                paths: "path",
+                expr: "path",
+                expression: "path",
+                condition: "conditions",
+                filter: "conditions",
+                where: "whereClause",
+                maxResults: "limit",
+                maxRows: "limit",
+                topK: "limit",
+                skip: "offset",
+                pageOffset: "offset",
+              }),
+            ),
+          ),
+          ["table", "column"],
         );
         aliasedParams = unwrapSinglePathParam(aliasedParams);
         input = JsonEachSchema.parse(aliasedParams);

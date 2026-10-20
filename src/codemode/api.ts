@@ -7060,7 +7060,7 @@ function normalizeParams(
       !args[2].trim().startsWith("$") &&
       (isStructuredConditionsArray ||
         (isRecord(args[3]) &&
-          ("conditions" in args[3] ||
+          (("conditions" in args[3] ||
             "condition" in args[3] ||
             "filter" in args[3] ||
             "where" in args[3] ||
@@ -7072,15 +7072,34 @@ function normalizeParams(
             "path" in args[3] ||
             "jsonPath" in args[3] ||
             "arrayPath" in args[3] ||
-            "targetPath" in args[3]) &&
-          !(
-            "value" in args[3] ||
-            "newValue" in args[3] ||
-            "new_value" in args[3] ||
-            "data" in args[3] ||
-            "item" in args[3] ||
-            "element" in args[3]
-          )));
+            "targetPath" in args[3] ||
+            "schema" in args[3] ||
+            "database" in args[3] ||
+            "db" in args[3] ||
+            ((typeof args[3]["column"] === "string" ||
+              typeof args[3]["col"] === "string" ||
+              typeof args[3]["field"] === "string") &&
+              ("operator" in args[3] ||
+                "op" in args[3] ||
+                "value" in args[3] ||
+                "val" in args[3])) ||
+            (!/invalid|bad|err|malformed/i.test(args[2]) &&
+              Object.keys(args[3]).length > 0 &&
+              Object.values(args[3]).every(
+                (v) =>
+                  typeof v === "string" ||
+                  typeof v === "number" ||
+                  typeof v === "boolean" ||
+                  v === null,
+              ))) &&
+            !(
+              "value" in args[3] ||
+              "newValue" in args[3] ||
+              "new_value" in args[3] ||
+              "data" in args[3] ||
+              "item" in args[3] ||
+              "element" in args[3]
+            ))));
     const omitsPath =
       args.length === 3 ||
       !isStringOrSinglePathArray ||
@@ -9750,6 +9769,9 @@ function normalizeParams(
                         "where_clause",
                         "expectedVersion",
                         "expected_version",
+                        "schema",
+                        "database",
+                        "db",
                         ...(["version"].filter((k) => {
                           const v: unknown = arg[k as keyof typeof arg];
                           return (
@@ -9771,6 +9793,7 @@ function normalizeParams(
                               "jsonPath",
                               "arrayPath",
                               "targetPath",
+                              "objectPath",
                               "paths",
                             ]
                           : []),
@@ -9790,7 +9813,15 @@ function normalizeParams(
                           "where",
                           "whereClause",
                           "limit",
+                          "maxResults",
+                          "maxRows",
+                          "topK",
                           "offset",
+                          "skip",
+                          "pageOffset",
+                          "schema",
+                          "database",
+                          "db",
                           ...(result["paths"] !== undefined ||
                           result["selectPaths"] !== undefined
                             ? []
@@ -9826,7 +9857,15 @@ function normalizeParams(
                           "where",
                           "whereClause",
                           "limit",
+                          "maxResults",
+                          "maxRows",
+                          "topK",
                           "offset",
+                          "skip",
+                          "pageOffset",
+                          "schema",
+                          "database",
+                          "db",
                           ...(result["path"] !== undefined
                             ? []
                             : [
