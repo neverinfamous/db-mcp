@@ -1765,16 +1765,65 @@ function normalizeParams(
     }
   }
   if (
-    (methodName === "cascadeSimulator" ||
-      methodName === "cascade" ||
-      scopedKey === "introspection.cascadeSimulator" ||
-      scopedKey === "introspection.cascade") &&
-    (typeof args[1] === "boolean" ||
-      typeof args[1] === "number" ||
-      (typeof args[1] === "string" &&
-        ["true", "false", "1", "0"].includes(args[1].trim().toLowerCase())))
+    methodName === "cascadeSimulator" ||
+    methodName === "cascade" ||
+    scopedKey === "introspection.cascadeSimulator" ||
+    scopedKey === "introspection.cascade"
   ) {
-    effectiveParamMapping = ["table", "compact", "excludeSystemTables", "includeEstimatedRows"];
+    const isOpLike = (v: unknown): boolean =>
+      typeof v === "string" &&
+      ["delete", "drop", "truncate", "update"].includes(v.trim().toLowerCase());
+    const isBoolLike = (v: unknown): boolean =>
+      typeof v === "boolean" ||
+      typeof v === "number" ||
+      (typeof v === "string" &&
+        ["true", "false", "1", "0"].includes(v.trim().toLowerCase()));
+    const isSwappedOpTable =
+      args.length >= 2 &&
+      isOpLike(args[0]) &&
+      typeof args[1] === "string" &&
+      !isOpLike(args[1]) &&
+      !isBoolLike(args[1]);
+    const dynamicMapping: string[] = [];
+    const boolKeys = ["compact", "excludeSystemTables", "includeEstimatedRows"];
+    const defaultRest = [
+      "table",
+      "operation",
+      "compact",
+      "excludeSystemTables",
+      "includeEstimatedRows",
+    ];
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i];
+      if (i === 0 && isSwappedOpTable) {
+        dynamicMapping.push("operation");
+      } else if (i === 1 && isSwappedOpTable) {
+        dynamicMapping.push("table");
+      } else if (isBoolLike(arg)) {
+        const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
+        if (nextBool !== undefined) {
+          dynamicMapping.push(nextBool);
+        } else {
+          const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      } else if (typeof arg === "string") {
+        if (!dynamicMapping.includes("table")) {
+          dynamicMapping.push("table");
+        } else if (!dynamicMapping.includes("operation")) {
+          dynamicMapping.push("operation");
+        } else {
+          const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      } else {
+        const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      }
+    }
+    if (dynamicMapping.length > 0) {
+      effectiveParamMapping = dynamicMapping;
+    }
   }
   if (
     methodName === "analyzeCsvSchema" ||

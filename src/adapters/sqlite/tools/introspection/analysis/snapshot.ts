@@ -147,7 +147,7 @@ export async function captureSchemaSnapshot(
           SELECT m.name as tableName, p.* 
           FROM sqlite_master m
           LEFT JOIN pragma_table_xinfo(m.name, 'main') p ON p.hidden != 1
-          WHERE m.name IN (${placeholders})
+          WHERE m.type = 'table' AND m.name IN (${placeholders})
           ORDER BY m.name, p.cid
         `;
         const batchResult = await adapter.executeReadQuery(query, batch);
@@ -179,7 +179,7 @@ export async function captureSchemaSnapshot(
                p.*
              FROM sqlite_master m
              JOIN pragma_table_info(m.name, 'main') p
-             WHERE m.name IN (${placeholders})
+             WHERE m.type = 'table' AND m.name IN (${placeholders})
              ORDER BY m.name, p.cid`,
             batch
           );

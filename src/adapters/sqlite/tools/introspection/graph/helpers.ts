@@ -459,15 +459,18 @@ export async function resolveGraphTargetTable(
     };
   }
 
-  let entityCheck = await adapter.executeReadQuery(
-    `SELECT name, type FROM sqlite_master WHERE name=? COLLATE NOCASE`,
-    [rawUnquoted],
-  );
+  const entitySql =
+    "SELECT name, type FROM sqlite_master WHERE name=? COLLATE NOCASE ORDER BY CASE WHEN type='table' THEN 0 ELSE 1 END, CASE WHEN name=? THEN 0 ELSE 1 END";
+
+  let entityCheck = await adapter.executeReadQuery(entitySql, [rawUnquoted, rawUnquoted]);
   if ((entityCheck.rows?.length ?? 0) === 0 && parsed.schema?.toLowerCase() === "main") {
-    entityCheck = await adapter.executeReadQuery(
-      `SELECT name, type FROM sqlite_master WHERE name=? COLLATE NOCASE`,
-      [parsed.table],
-    );
+    entityCheck = await adapter.executeReadQuery(entitySql, [parsed.table, parsed.table]);
+  }
+  if ((entityCheck.rows?.length ?? 0) === 0 && parsed.schema === undefined && rawUnquoted.includes(".")) {
+    const innerParsed = parseTableReference(rawUnquoted);
+    if (innerParsed.schema?.toLowerCase() === "main" && innerParsed.table.trim() !== "") {
+      entityCheck = await adapter.executeReadQuery(entitySql, [innerParsed.table, innerParsed.table]);
+    }
   }
   if ((entityCheck.rows?.length ?? 0) === 0) {
     const tableNameStr = trimmed.length > 100 ? `${trimmed.substring(0, 97)}...` : trimmed;

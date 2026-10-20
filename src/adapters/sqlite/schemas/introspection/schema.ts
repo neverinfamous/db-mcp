@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 
 const coerceBoolean = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "string") {
     const lower = val.toLowerCase().trim();
     if (lower === "true" || lower === "1") return true;
@@ -132,13 +133,28 @@ export const ConstraintAnalysisOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
+const unquoteSectionItem = (s: string): string =>
+  s.trim().replace(/^["'`]|["'`]$/g, "").trim().toLowerCase();
+
 const normalizeSections = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "string") {
-    const trimmed = val.trim().toLowerCase();
+    const rawTrimmed = val.trim();
+    if (rawTrimmed.startsWith("[") && rawTrimmed.endsWith("]")) {
+      try {
+        const parsed: unknown = JSON.parse(rawTrimmed);
+        if (Array.isArray(parsed)) {
+          return normalizeSections(parsed);
+        }
+      } catch {
+        // Fall through to comma/string handling
+      }
+    }
+    const trimmed = unquoteSectionItem(rawTrimmed);
     if (trimmed.includes(",")) {
-      const parts = trimmed
+      const parts = rawTrimmed
         .split(",")
-        .map((s) => s.trim())
+        .map(unquoteSectionItem)
         .filter((s) => s.length > 0);
       return parts.length > 0 ? parts : [trimmed];
     }
@@ -147,11 +163,23 @@ const normalizeSections = (val: unknown): unknown => {
   if (Array.isArray(val)) {
     return val.flatMap((item: unknown) => {
       if (typeof item === "string") {
-        const trimmed = item.trim().toLowerCase();
+        const rawTrimmed = item.trim();
+        if (rawTrimmed.startsWith("[") && rawTrimmed.endsWith("]")) {
+          try {
+            const parsed: unknown = JSON.parse(rawTrimmed);
+            if (Array.isArray(parsed)) {
+              const nested = normalizeSections(parsed);
+              return Array.isArray(nested) ? (nested as unknown[]) : [nested];
+            }
+          } catch {
+            // Fall through
+          }
+        }
+        const trimmed = unquoteSectionItem(rawTrimmed);
         if (trimmed.includes(",")) {
-          const parts = trimmed
+          const parts = rawTrimmed
             .split(",")
-            .map((s) => s.trim())
+            .map(unquoteSectionItem)
             .filter((s) => s.length > 0);
           return parts.length > 0 ? parts : [trimmed];
         }
@@ -200,10 +228,10 @@ export type SchemaSnapshotInput = z.infer<typeof SchemaSnapshotSchema>;
 export const ConstraintAnalysisSchema = z
   .object({
     table: z
-      .string()
-      .trim()
-      .min(1, "Table name cannot be empty")
-      .optional()
+      .preprocess(
+        (val) => (val === null ? undefined : val),
+        z.string().trim().min(1, "Table name cannot be empty").optional(),
+      )
       .describe("Analyze constraints for a specific table only"),
     checks: z
       .preprocess(
