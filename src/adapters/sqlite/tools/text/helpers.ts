@@ -541,7 +541,12 @@ export async function validateColumnExists(
     return await baseValidateColumnExists(adapter, tableName, columnName);
   } catch (err: unknown) {
     const resolved = await validateTableExists(adapter, tableName);
-    const bareCol = resolveBareColumnName(columnName, resolved.table);
+    const bareCol = resolveBareColumnName(
+      columnName,
+      resolved.table,
+      undefined,
+      resolved.schema,
+    );
     if (
       (ROWID_ALIASES as readonly string[]).includes(bareCol.toLowerCase()) &&
       (await hasImplicitRowid(adapter, tableName, resolved, bareCol))
@@ -566,7 +571,12 @@ export async function validateColumnsExist(
     const finalCols = new Array<string>(columnNames.length).fill("");
     for (let i = 0; i < columnNames.length; i++) {
       const col = columnNames[i] ?? "";
-      const bareCol = resolveBareColumnName(col, resolved.table);
+      const bareCol = resolveBareColumnName(
+        col,
+        resolved.table,
+        undefined,
+        resolved.schema,
+      );
       if (
         (ROWID_ALIASES as readonly string[]).includes(bareCol.toLowerCase()) &&
         (await hasImplicitRowid(adapter, tableName, resolved, bareCol))

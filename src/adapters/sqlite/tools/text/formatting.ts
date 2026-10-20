@@ -74,6 +74,7 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
             resolvedCol,
             tableCheck.table,
             existingColumns,
+            tableCheck.schema,
           );
           const quotedCol =
             !existingColumns.has(colName.toLowerCase()) &&
@@ -231,6 +232,7 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
           resolvedCol,
           tableCheck.table,
           existingColumns,
+          tableCheck.schema,
         );
         const column =
           !existingColumns.has(colName.toLowerCase()) &&
@@ -377,6 +379,7 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
           resolvedCol,
           tableCheck.table,
           existingColumns,
+          tableCheck.schema,
         );
         const column =
           !existingColumns.has(colName.toLowerCase()) &&

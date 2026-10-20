@@ -2897,23 +2897,46 @@ function normalizeParams(
     methodName === "textSplit" ||
     scopedKey === "text.textSplit"
   ) {
+    const cleanSchemaStr = (s: string): string =>
+      s
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+    const hasLeadingSchema =
+      args.length >= 4 &&
+      typeof args[0] === "string" &&
+      ["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string" &&
+      typeof args[3] === "string";
+    const startIdx = hasLeadingSchema ? 4 : 3;
     const isWhereString = (v: unknown): boolean =>
       typeof v === "string" &&
       !/[;]|--|\/\*/.test(v) &&
-      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+      ((v.trim().startsWith("{") && v.trim().endsWith("}")) ||
+        (v.trim().startsWith("[") && v.trim().endsWith("]")) ||
+        /[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    const isBoolArg = (v: unknown): boolean =>
+      typeof v === "boolean" ||
+      (typeof v === "string" &&
+        ["true", "false"].includes(v.trim().toLowerCase()));
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
+      typeof v === "bigint" ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
         Number.isFinite(Number(v.trim())));
 
-    if (args.length > 3) {
-      const dynamicMapping: string[] = ["table", "column", "delimiter"];
+    if (hasLeadingSchema || args.length > 3) {
+      const dynamicMapping: string[] = hasLeadingSchema
+        ? ["schema", "table", "column", "delimiter"]
+        : ["table", "column", "delimiter"];
       const restKeys = ["conditions", "limit", "offset", "maxSplits", "trim"];
-      for (let i = 3; i < args.length; i++) {
+      for (let i = startIdx; i < args.length; i++) {
         const arg = args[i];
-        if (typeof arg === "boolean" && !dynamicMapping.includes("trim")) {
+        if (isBoolArg(arg) && !dynamicMapping.includes("trim")) {
           dynamicMapping.push("trim");
         } else if (isNumericArg(arg)) {
           if (!dynamicMapping.includes("limit")) {
@@ -2945,35 +2968,70 @@ function normalizeParams(
     methodName === "textConcat" ||
     scopedKey === "text.textConcat"
   ) {
+    const cleanSchemaStr = (s: string): string =>
+      s
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
     const isWhereString = (v: unknown): boolean =>
       typeof v === "string" &&
       !/[;]|--|\/\*/.test(v) &&
-      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+      ((v.trim().startsWith("{") && v.trim().endsWith("}")) ||
+        (v.trim().startsWith("[") && v.trim().endsWith("]")) ||
+        /[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    const isJsonCondString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      ((v.trim().startsWith("{") && v.trim().endsWith("}")) ||
+        (v.trim().startsWith("[") && v.trim().endsWith("]")));
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
+      typeof v === "bigint" ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
         Number.isFinite(Number(v.trim())));
     const isColIdentifier = (v: unknown): v is string =>
       typeof v === "string" &&
-      /^(?:[a-zA-Z_][a-zA-Z0-9_.]*|"[^"]+"|'[^']+'|`[^`]+`|\[[^\]]+\])$/.test(
+      /^(?:[a-zA-Z_][a-zA-Z0-9_.]*[a-zA-Z0-9]|[a-zA-Z]|"[^"]+"|'[^']+'|`[^`]+`|\[[^\]]+\])$/.test(
         v.trim(),
       );
-    if (
+    const hasLeadingSchema =
       args.length >= 3 &&
-      isColIdentifier(args[1]) &&
-      isColIdentifier(args[2])
+      typeof args[0] === "string" &&
+      ["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+      typeof args[1] === "string" &&
+      (Array.isArray(args[2]) ||
+        (typeof args[2] === "string" &&
+          (args[2].includes(",") ||
+            (args[2].trim().startsWith("[") && args[2].trim().endsWith("]")))) ||
+        (args.length >= 4 &&
+          isColIdentifier(args[2]) &&
+          isColIdentifier(args[3])));
+    const colStartIdx = hasLeadingSchema ? 2 : 1;
+    if (
+      args.length >= colStartIdx + 2 &&
+      isColIdentifier(args[colStartIdx]) &&
+      isColIdentifier(args[colStartIdx + 1])
     ) {
-      args = [args[0], [args[1], args[2]], ...args.slice(3)];
+      const colList: string[] = [];
+      let idx = colStartIdx;
+      while (idx < args.length && isColIdentifier(args[idx])) {
+        colList.push(args[idx] as string);
+        idx++;
+      }
+      args = [...args.slice(0, colStartIdx), colList, ...args.slice(idx)];
     }
 
-    if (args.length >= 3) {
-      const dynamicMapping: string[] = ["table", "columns"];
+    const startIdx = hasLeadingSchema ? 3 : 2;
+    if (hasLeadingSchema || args.length >= 3) {
+      const dynamicMapping: string[] = hasLeadingSchema
+        ? ["schema", "table", "columns"]
+        : ["table", "columns"];
       const restKeys = ["separator", "conditions", "limit", "offset"];
-      for (let i = 2; i < args.length; i++) {
+      for (let i = startIdx; i < args.length; i++) {
         const arg = args[i];
-        if (typeof arg === "number") {
+        if (typeof arg === "number" || typeof arg === "bigint") {
           if (!dynamicMapping.includes("limit")) {
             dynamicMapping.push("limit");
           } else if (!dynamicMapping.includes("offset")) {
@@ -2984,7 +3042,8 @@ function normalizeParams(
           }
         } else if (
           typeof arg === "string" &&
-          !dynamicMapping.includes("separator")
+          !dynamicMapping.includes("separator") &&
+          !isJsonCondString(arg)
         ) {
           dynamicMapping.push("separator");
         } else if (isNumericArg(arg)) {
@@ -13021,6 +13080,73 @@ function normalizeParams(
                           : []),
                         ...(result["selectColumns"] === undefined
                           ? ["columns", "select", "cols", "fields"]
+                          : []),
+                      ])
+                    : methodName === "split" ||
+                      scopedKey === "text.split" ||
+                      methodName === "textSplit" ||
+                      scopedKey === "text.textSplit"
+                    ? new Set([
+                        "conditions",
+                        "condition",
+                        "filter",
+                        "where",
+                        "whereClause",
+                        "schema",
+                        "database",
+                        "db",
+                        "alias",
+                        "limit",
+                        "maxResults",
+                        "maxRows",
+                        "topK",
+                        "offset",
+                        "skip",
+                        "maxSplits",
+                        "maxParts",
+                        "trim",
+                        "trimParts",
+                        ...(result["column"] === undefined
+                          ? ["column", "columnName", "col", "field"]
+                          : []),
+                        ...(result["delimiter"] === undefined
+                          ? ["delimiter", "delim", "sep", "separator"]
+                          : []),
+                      ])
+                    : methodName === "concat" ||
+                      scopedKey === "text.concat" ||
+                      methodName === "textConcat" ||
+                      scopedKey === "text.textConcat"
+                    ? new Set([
+                        "conditions",
+                        "condition",
+                        "filter",
+                        "where",
+                        "whereClause",
+                        "schema",
+                        "database",
+                        "db",
+                        "alias",
+                        "limit",
+                        "maxResults",
+                        "maxRows",
+                        "topK",
+                        "offset",
+                        "skip",
+                        ...(result["columns"] === undefined
+                          ? [
+                              "columns",
+                              "columnNames",
+                              "cols",
+                              "fields",
+                              "column",
+                              "columnName",
+                              "col",
+                              "field",
+                            ]
+                          : []),
+                        ...(result["separator"] === undefined
+                          ? ["separator", "sep", "delim", "delimiter"]
                           : []),
                       ])
                     : new Set([

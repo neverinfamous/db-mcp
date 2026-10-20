@@ -4,19 +4,38 @@ import { RowRecordSchema } from "../common.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 
 const coerceNumber = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "number") {
-    return Number.isFinite(val) ? val : String(val);
+    return Number.isFinite(val)
+      ? Object.is(val, -0)
+        ? 0
+        : val
+      : String(val);
+  }
+  if (typeof val === "bigint") {
+    if (
+      val >= BigInt(Number.MIN_SAFE_INTEGER) &&
+      val <= BigInt(Number.MAX_SAFE_INTEGER)
+    ) {
+      return Number(val);
+    }
+    return String(val);
   }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
     if (!/^-?\d+$/.test(trimmed)) return val;
     const num = Number(trimmed);
-    return Number.isFinite(num) ? num : val;
+    return Number.isSafeInteger(num) ? (Object.is(num, -0) ? 0 : num) : val;
   }
   return val;
 };
 const coerceBoolean = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  if (typeof val === "number") {
+    if (val === 1) return true;
+    if (val === 0) return false;
+  }
   if (typeof val === "string") {
     const lower = val.trim().toLowerCase();
     if (lower === "true" || lower === "1") return true;
@@ -25,6 +44,8 @@ const coerceBoolean = (val: unknown): unknown => {
   }
   return val;
 };
+const nullToUndefined = (val: unknown): unknown =>
+  val === null ? undefined : val;
 const splitTopLevelCommaList = (input: string): string[] => {
   const parts: string[] = [];
   let current = "";
@@ -175,13 +196,16 @@ export const TextSplitSchema = z.object({
         .optional(),
     )
     .describe("Optional WHERE conditions"),
-  whereClause: z
-    .string()
-    .refine((w) => w.trim().length > 0, {
-      message: "WHERE clause cannot be empty",
-    })
-    .optional()
-    .describe("Deprecated: Use conditions instead"),
+  whereClause: z.preprocess(
+    nullToUndefined,
+    z
+      .string()
+      .refine((w) => w.trim().length > 0, {
+        message: "WHERE clause cannot be empty",
+      })
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
+  ),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(10000).optional().default(100)).describe("Maximum number of rows to return"),
   offset: z.preprocess(coerceNumber, z.number().int().min(0).optional().describe("Offset for pagination")),
   maxSplits: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().describe("Maximum number of splits per text value")),
@@ -213,12 +237,15 @@ export const TextConcatSchema = z.object({
         .max(100),
     )
     .describe("Columns to concatenate"),
-  separator: z
-    .string()
-    .max(1000)
-    .optional()
-    .default("")
-    .describe("Separator between values"),
+  separator: z.preprocess(
+    nullToUndefined,
+    z
+      .string()
+      .max(1000)
+      .optional()
+      .default("")
+      .describe("Separator between values"),
+  ),
   conditions: z
     .preprocess(
       normalizeConditions,
@@ -228,13 +255,16 @@ export const TextConcatSchema = z.object({
         .optional(),
     )
     .describe("Optional WHERE conditions"),
-  whereClause: z
-    .string()
-    .refine((w) => w.trim().length > 0, {
-      message: "WHERE clause cannot be empty",
-    })
-    .optional()
-    .describe("Deprecated: Use conditions instead"),
+  whereClause: z.preprocess(
+    nullToUndefined,
+    z
+      .string()
+      .refine((w) => w.trim().length > 0, {
+        message: "WHERE clause cannot be empty",
+      })
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
+  ),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(10000).optional().default(100)).describe("Maximum number of rows to return"),
   offset: z.preprocess(coerceNumber, z.number().int().min(0).optional().describe("Offset for pagination")),
 });
@@ -254,16 +284,16 @@ export const TextReplaceSchema = z.object({
       message: "Column name cannot be empty",
     })
     .describe("Column to update"),
-  tableName: z.string().optional().describe("Legacy alias for table"),
-  columnName: z.string().optional().describe("Legacy alias for column"),
+  tableName: z.preprocess(nullToUndefined, z.string().optional().describe("Legacy alias for table")),
+  columnName: z.preprocess(nullToUndefined, z.string().optional().describe("Legacy alias for column")),
   search: z
     .string()
     .min(1, "Search string is required")
     .max(1000)
     .describe("Text to search for"),
   replacement: z.string().max(10000).describe("Replacement text"),
-  searchPattern: z.string().max(1000).optional().describe("Legacy alias for search"),
-  replaceWith: z.string().max(10000).optional().describe("Legacy alias for replacement"),
+  searchPattern: z.preprocess(nullToUndefined, z.string().max(1000).optional().describe("Legacy alias for search")),
+  replaceWith: z.preprocess(nullToUndefined, z.string().max(10000).optional().describe("Legacy alias for replacement")),
   conditions: z
     .preprocess(
       normalizeConditions,
@@ -273,13 +303,16 @@ export const TextReplaceSchema = z.object({
         .optional(),
     )
     .describe("Optional WHERE conditions"),
-  whereClause: z
-    .string()
-    .refine((w) => w.trim().length > 0, {
-      message: "WHERE clause cannot be empty",
-    })
-    .optional()
-    .describe("Deprecated: Use conditions instead"),
+  whereClause: z.preprocess(
+    nullToUndefined,
+    z
+      .string()
+      .refine((w) => w.trim().length > 0, {
+        message: "WHERE clause cannot be empty",
+      })
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
+  ),
   expectedVersion: z
     .preprocess(
       coerceNumber,
@@ -313,18 +346,24 @@ export const TextTrimSchema = z.object({
       message: "Column name cannot be empty",
     })
     .describe("Column to trim"),
-  tableName: z.string().optional().describe("Legacy alias for table"),
-  columnName: z.string().optional().describe("Legacy alias for column"),
-  mode: z
-    .string()
-    .optional()
-    .default("both")
-    .describe("Trim mode: 'both', 'left', or 'right'"),
-  characters: z
-    .string()
-    .max(1000)
-    .optional()
-    .describe("Characters to remove (default: whitespace)"),
+  tableName: z.preprocess(nullToUndefined, z.string().optional().describe("Legacy alias for table")),
+  columnName: z.preprocess(nullToUndefined, z.string().optional().describe("Legacy alias for column")),
+  mode: z.preprocess(
+    nullToUndefined,
+    z
+      .string()
+      .optional()
+      .default("both")
+      .describe("Trim mode: 'both', 'left', or 'right'"),
+  ),
+  characters: z.preprocess(
+    nullToUndefined,
+    z
+      .string()
+      .max(1000)
+      .optional()
+      .describe("Characters to remove (default: whitespace)"),
+  ),
   conditions: z
     .preprocess(
       normalizeConditions,
@@ -334,13 +373,16 @@ export const TextTrimSchema = z.object({
         .optional(),
     )
     .describe("Optional WHERE conditions"),
-  whereClause: z
-    .string()
-    .refine((w) => w.trim().length > 0, {
-      message: "WHERE clause cannot be empty",
-    })
-    .optional()
-    .describe("Deprecated: Use conditions instead"),
+  whereClause: z.preprocess(
+    nullToUndefined,
+    z
+      .string()
+      .refine((w) => w.trim().length > 0, {
+        message: "WHERE clause cannot be empty",
+      })
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
+  ),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(10000).optional().default(100)).describe("Maximum number of rows to return"),
   offset: z.preprocess(coerceNumber, z.number().int().min(0).optional().describe("Offset for pagination")),
 });
@@ -360,8 +402,8 @@ export const TextCaseSchema = z.object({
       message: "Column name cannot be empty",
     })
     .describe("Column to transform"),
-  tableName: z.string().optional().describe("Legacy alias for table"),
-  columnName: z.string().optional().describe("Legacy alias for column"),
+  tableName: z.preprocess(nullToUndefined, z.string().optional().describe("Legacy alias for table")),
+  columnName: z.preprocess(nullToUndefined, z.string().optional().describe("Legacy alias for column")),
   mode: z.string().describe("Case transformation: 'upper' or 'lower'"),
   conditions: z
     .preprocess(
@@ -372,13 +414,16 @@ export const TextCaseSchema = z.object({
         .optional(),
     )
     .describe("Optional WHERE conditions"),
-  whereClause: z
-    .string()
-    .refine((w) => w.trim().length > 0, {
-      message: "WHERE clause cannot be empty",
-    })
-    .optional()
-    .describe("Deprecated: Use conditions instead"),
+  whereClause: z.preprocess(
+    nullToUndefined,
+    z
+      .string()
+      .refine((w) => w.trim().length > 0, {
+        message: "WHERE clause cannot be empty",
+      })
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
+  ),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(10000).optional().default(100)).describe("Maximum number of rows to return"),
   offset: z.preprocess(coerceNumber, z.number().int().min(0).optional().describe("Offset for pagination")),
 });
@@ -398,8 +443,8 @@ export const TextSubstringSchema = z.object({
       message: "Column name cannot be empty",
     })
     .describe("Column to extract from"),
-  tableName: z.string().optional().describe("Legacy alias for table"),
-  columnName: z.string().optional().describe("Legacy alias for column"),
+  tableName: z.preprocess(nullToUndefined, z.string().optional().describe("Legacy alias for table")),
+  columnName: z.preprocess(nullToUndefined, z.string().optional().describe("Legacy alias for column")),
   start: z.preprocess(
     coerceNumber,
     z.number().int().describe("Start position (1-indexed)"),
@@ -417,13 +462,16 @@ export const TextSubstringSchema = z.object({
         .optional(),
     )
     .describe("Optional WHERE conditions"),
-  whereClause: z
-    .string()
-    .refine((w) => w.trim().length > 0, {
-      message: "WHERE clause cannot be empty",
-    })
-    .optional()
-    .describe("Deprecated: Use conditions instead"),
+  whereClause: z.preprocess(
+    nullToUndefined,
+    z
+      .string()
+      .refine((w) => w.trim().length > 0, {
+        message: "WHERE clause cannot be empty",
+      })
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
+  ),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(10000).optional().default(100)).describe("Maximum number of rows to return"),
   offset: z.preprocess(coerceNumber, z.number().int().min(0).optional().describe("Offset for pagination")),
 });
@@ -443,8 +491,8 @@ export const TextNormalizeSchema = z.object({
       message: "Column name cannot be empty",
     })
     .describe("Column to normalize"),
-  tableName: z.string().optional().describe("Legacy alias for table"),
-  columnName: z.string().optional().describe("Legacy alias for column"),
+  tableName: z.preprocess(nullToUndefined, z.string().optional().describe("Legacy alias for table")),
+  columnName: z.preprocess(nullToUndefined, z.string().optional().describe("Legacy alias for column")),
   mode: z
     .string()
     .describe(
@@ -459,13 +507,16 @@ export const TextNormalizeSchema = z.object({
         .optional(),
     )
     .describe("Optional WHERE conditions"),
-  whereClause: z
-    .string()
-    .refine((w) => w.trim().length > 0, {
-      message: "WHERE clause cannot be empty",
-    })
-    .optional()
-    .describe("Deprecated: Use conditions instead"),
+  whereClause: z.preprocess(
+    nullToUndefined,
+    z
+      .string()
+      .refine((w) => w.trim().length > 0, {
+        message: "WHERE clause cannot be empty",
+      })
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
+  ),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(10000).optional().default(100)).describe("Maximum number of rows to return"),
   offset: z.preprocess(
     coerceNumber,

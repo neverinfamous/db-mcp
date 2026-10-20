@@ -415,6 +415,7 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
           resolvedCol,
           tableCheck.table,
           existingColumns,
+          tableCheck.schema,
         );
         const quotedCol =
           !existingColumns.has(colName.toLowerCase()) &&
