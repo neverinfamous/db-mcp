@@ -448,16 +448,33 @@ export function createCreateTriggerTool(
       }
 
       const rawUnquotedTrigger = unquoteIdentifier(input.name);
+      const entirelyQuotedTrigger = isEntirelyQuotedIdentifier(input.name.trim());
       const parsedName = parseTableReference(input.name);
+      const parsedUnquotedName = entirelyQuotedTrigger
+        ? parseTableReference(rawUnquotedTrigger)
+        : undefined;
       let actualTriggerName = parsedName.schema === "" ? rawUnquotedTrigger : parsedName.table;
       let triggerSchema = parsedName.schema !== undefined && parsedName.schema !== "" ? parsedName.schema : undefined;
 
       const knownSchemas =
-        triggerSchema !== undefined || explicitSchema !== undefined
+        triggerSchema !== undefined ||
+        explicitSchema !== undefined ||
+        (parsedUnquotedName?.schema !== undefined && parsedUnquotedName.schema !== "")
           ? await getDatabaseSchemas(adapter)
           : [];
       const isKnownSchema = (s: string): boolean =>
         knownSchemas.some((k) => k.toLowerCase() === s.toLowerCase());
+
+      if (
+        entirelyQuotedTrigger &&
+        parsedUnquotedName?.schema !== undefined &&
+        parsedUnquotedName.schema !== "" &&
+        parsedUnquotedName.table.trim() !== "" &&
+        isKnownSchema(parsedUnquotedName.schema)
+      ) {
+        triggerSchema = parsedUnquotedName.schema;
+        actualTriggerName = parsedUnquotedName.table;
+      }
 
       if (explicitSchema !== undefined) {
         if (
@@ -996,9 +1013,9 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
         return formatHandlerError(new ValidationError(`Invalid trigger name '${truncatedName}': ${reason}`));
       }
 
-      const rawUnquotedTrigger = unquoteIdentifier(input.name);
-      const entirelyQuoted = isEntirelyQuotedIdentifier(input.name.trim());
-      const parsed = parseTableReference(input.name);
+      let rawUnquotedTrigger = unquoteIdentifier(input.name);
+      let entirelyQuoted = isEntirelyQuotedIdentifier(input.name.trim());
+      let parsed = parseTableReference(input.name);
       let actualTriggerName = entirelyQuoted || parsed.schema === "" ? rawUnquotedTrigger : parsed.table;
       let schemaPrefix =
         !entirelyQuoted && parsed.schema !== undefined && parsed.schema !== ""
@@ -1028,7 +1045,58 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
           const reason = err instanceof Error ? err.message : "must be a valid identifier";
           return formatHandlerError(new ValidationError(`Invalid schema name '${input.schema}': ${reason}`));
         }
-        const rawSchema = unquoteIdentifier(input.schema).trim();
+        let rawSchema = unquoteIdentifier(input.schema).trim();
+        if (!isKnownSchema(rawSchema) && schemaPrefix === null && rawSchema !== "") {
+          const triggerAsSchema = schemas.find(
+            (s) => s.toLowerCase() === rawUnquotedTrigger.trim().toLowerCase(),
+          );
+          if (triggerAsSchema !== undefined) {
+            const existsInSwapped = await adapter.executeReadQuery(
+              buildSchemaQuery(triggerAsSchema),
+              [rawSchema],
+            );
+            const existsAsTrigger = await adapter.executeReadQuery(
+              buildAllSchemasQuery(),
+              Array.from({ length: schemas.length }, () => rawUnquotedTrigger),
+            );
+            if (
+              (existsInSwapped.rows?.length ?? 0) > 0 ||
+              (existsAsTrigger.rows?.length ?? 0) === 0
+            ) {
+              const swappedTriggerInput = input.schema;
+              input = {
+                ...input,
+                name: swappedTriggerInput,
+                schema: triggerAsSchema,
+              };
+              rawUnquotedTrigger = unquoteIdentifier(swappedTriggerInput);
+              entirelyQuoted = isEntirelyQuotedIdentifier(swappedTriggerInput.trim());
+              parsed = parseTableReference(swappedTriggerInput);
+              actualTriggerName =
+                entirelyQuoted || parsed.schema === ""
+                  ? rawUnquotedTrigger
+                  : parsed.table;
+              schemaPrefix =
+                !entirelyQuoted &&
+                parsed.schema !== undefined &&
+                parsed.schema !== ""
+                  ? parsed.schema
+                  : null;
+              rawSchema = triggerAsSchema;
+              if (
+                isSpatialiteSystemTrigger(actualTriggerName) ||
+                isSpatialiteSystemTrigger(rawUnquotedTrigger)
+              ) {
+                return formatHandlerError(
+                  new ValidationError(
+                    `Cannot drop system trigger '${input.name}'`,
+                    "SYSTEM_TRIGGER_PROTECTED",
+                  ),
+                );
+              }
+            }
+          }
+        }
         if (!isKnownSchema(rawSchema)) {
           return formatHandlerError(
             new ResourceNotFoundError(`Schema '${rawSchema}' does not exist or is not attached`, "SCHEMA_NOT_FOUND", {

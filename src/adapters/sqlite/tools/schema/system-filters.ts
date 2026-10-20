@@ -396,6 +396,35 @@ export async function resolveScopedTableRef(
     } catch (err: unknown) {
       if (!(err instanceof ResourceNotFoundError)) throw err;
     }
+
+    if (entirelyQuoted) {
+      const parsedUnquoted = parseTableReference(rawUnquoted);
+      if (
+        parsedUnquoted.schema !== undefined &&
+        parsedUnquoted.schema !== "" &&
+        parsedUnquoted.table.trim() !== ""
+      ) {
+        if (parsedUnquoted.schema.toLowerCase() === explicitSchema.toLowerCase()) {
+          const schemaQualifiedRef = `${quoteSingleIdentifier(explicitSchema)}.${quoteSingleIdentifier(parsedUnquoted.table)}`;
+          try {
+            const resolved = await validateTableExists(adapter, schemaQualifiedRef);
+            if (resolved.schema.toLowerCase() === explicitSchema.toLowerCase()) {
+              return { schema: resolved.schema, table: resolved.table, tableRefToValidate: schemaQualifiedRef };
+            }
+          } catch (err: unknown) {
+            if (!(err instanceof ResourceNotFoundError)) throw err;
+          }
+        } else {
+          const schemas = await getDatabaseSchemas(adapter);
+          if (schemas.some((s) => s.toLowerCase() === parsedUnquoted.schema?.toLowerCase())) {
+            throw new ValidationError(
+              `Schema mismatch: table schema '${parsedUnquoted.schema}' does not match schema '${explicitSchema}'`,
+            );
+          }
+        }
+      }
+    }
+
     throw new ResourceNotFoundError(`Table '${rawTableInput}' does not exist`, "TABLE_NOT_FOUND", {
       suggestion: "Table not found. Run sqlite_list_tables to see available tables.",
       resourceType: "table",
@@ -403,8 +432,35 @@ export async function resolveScopedTableRef(
     });
   }
 
-  const resolved = await validateTableExists(adapter, rawTableInput);
-  return { schema: resolved.schema, table: resolved.table, tableRefToValidate: rawTableInput };
+  try {
+    const resolved = await validateTableExists(adapter, rawTableInput);
+    return { schema: resolved.schema, table: resolved.table, tableRefToValidate: rawTableInput };
+  } catch (err: unknown) {
+    if (!(err instanceof ResourceNotFoundError) || !entirelyQuoted) throw err;
+    const parsedUnquoted = parseTableReference(rawUnquoted);
+    if (
+      parsedUnquoted.schema !== undefined &&
+      parsedUnquoted.schema !== "" &&
+      parsedUnquoted.table.trim() !== ""
+    ) {
+      const schemas = await getDatabaseSchemas(adapter);
+      const matchedSchema = schemas.find(
+        (s) => s.toLowerCase() === parsedUnquoted.schema?.toLowerCase(),
+      );
+      if (matchedSchema !== undefined) {
+        const schemaQualifiedRef = `${quoteSingleIdentifier(matchedSchema)}.${quoteSingleIdentifier(parsedUnquoted.table)}`;
+        const resolved = await validateTableExists(adapter, schemaQualifiedRef);
+        if (resolved.schema.toLowerCase() === matchedSchema.toLowerCase()) {
+          return {
+            schema: resolved.schema,
+            table: resolved.table,
+            tableRefToValidate: schemaQualifiedRef,
+          };
+        }
+      }
+    }
+    throw err;
+  }
 }
 
 export async function loadIndexTableMetadata(

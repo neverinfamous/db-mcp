@@ -1329,33 +1329,95 @@ function normalizeParams(
     methodName === "createTrigger" ||
     scopedKey === "schema.createTrigger"
   ) {
+    const stripOuterQuotes = (s: string): string =>
+      s.trim().replace(/^["'`[]|["'`\]]$/g, "").trim();
+    const firstClean =
+      typeof args[0] === "string"
+        ? stripOuterQuotes(args[0]).toLowerCase()
+        : "";
+    const isSchemaFirst =
+      args.length >= 5 &&
+      ["main", "temp"].includes(firstClean) &&
+      ((typeof args[3] === "string" &&
+        /^(INSERT|UPDATE|DELETE)$/i.test(args[3].trim()) &&
+        typeof args[2] === "string" &&
+        !/^(BEFORE|AFTER|INSTEAD[\s_]+OF|INSERT|UPDATE|DELETE)$/i.test(
+          args[2].trim(),
+        )) ||
+        (args.length >= 6 &&
+          typeof args[3] === "string" &&
+          /^(BEFORE|AFTER|INSTEAD[\s_]+OF)$/i.test(args[3].trim()) &&
+          typeof args[4] === "string" &&
+          /^(INSERT|UPDATE|DELETE)$/i.test(args[4].trim())));
     const isTimingThird =
+      !isSchemaFirst &&
       args.length >= 5 &&
       typeof args[2] === "string" &&
       /^(BEFORE|AFTER|INSTEAD[\s_]+OF)$/i.test(args[2].trim());
-    const baseTriggerMapping = isTimingThird
-      ? ["name", "table", "timing", "event", "body"]
-      : ["name", "table", "event", "body"];
+    const isSchemaFirstTimingFourth =
+      isSchemaFirst &&
+      args.length >= 6 &&
+      typeof args[3] === "string" &&
+      /^(BEFORE|AFTER|INSTEAD[\s_]+OF)$/i.test(args[3].trim());
+    const baseTriggerMapping = isSchemaFirstTimingFourth
+      ? ["schema", "name", "table", "timing", "event", "body"]
+      : isSchemaFirst
+        ? ["schema", "name", "table", "event", "body"]
+        : isTimingThird
+          ? ["name", "table", "timing", "event", "body"]
+          : ["name", "table", "event", "body"];
     if (args.length > baseTriggerMapping.length) {
       const dynamicMapping = [...baseTriggerMapping];
       const boolKeys = ["ifNotExists", "temporary", "forEachRow"];
       for (let i = baseTriggerMapping.length; i < args.length; i++) {
         const arg = args[i];
-        if (typeof arg === "boolean") {
+        const cleanStr =
+          typeof arg === "string" ? stripOuterQuotes(arg).toLowerCase() : "";
+        if (
+          typeof arg === "boolean" ||
+          cleanStr === "true" ||
+          cleanStr === "false"
+        ) {
           const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
           if (nextBool !== undefined) {
             dynamicMapping.push(nextBool);
           }
+        } else if (Array.isArray(arg) && !dynamicMapping.includes("columns")) {
+          dynamicMapping.push("columns");
         } else if (
           typeof arg === "string" &&
           !dynamicMapping.includes("timing") &&
           /^(BEFORE|AFTER|INSTEAD[\s_]+OF)$/i.test(arg.trim())
         ) {
           dynamicMapping.push("timing");
-        } else if (typeof arg === "string" && !dynamicMapping.includes("whenClause")) {
+        } else if (
+          typeof arg === "string" &&
+          ["main", "temp"].includes(cleanStr) &&
+          !dynamicMapping.includes("schema")
+        ) {
+          dynamicMapping.push("schema");
+        } else if (
+          typeof arg === "string" &&
+          !dynamicMapping.includes("whenClause")
+        ) {
           dynamicMapping.push("whenClause");
-        } else if (Array.isArray(arg) && !dynamicMapping.includes("columns")) {
-          dynamicMapping.push("columns");
+        } else if (
+          typeof arg === "string" &&
+          !dynamicMapping.includes("schema")
+        ) {
+          dynamicMapping.push("schema");
+        } else {
+          const restKeys = [
+            "timing",
+            "whenClause",
+            "ifNotExists",
+            "temporary",
+            "schema",
+            "forEachRow",
+            "columns",
+          ];
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
         }
       }
       effectiveParamMapping = dynamicMapping;
@@ -8248,6 +8310,80 @@ function normalizeParams(
         effectiveParamMapping = ["schema", "indexName", "ifExists"];
       } else if (!["true", "false", "1", "0"].includes(secondLower)) {
         effectiveParamMapping = ["indexName", "schema", "ifExists"];
+      }
+    }
+  }
+
+  if (methodName === "dropTrigger" || scopedKey === "schema.dropTrigger") {
+    if (
+      typeof args[0] === "boolean" ||
+      (typeof args[0] === "string" &&
+        ["true", "false"].includes(args[0].trim().toLowerCase()) &&
+        typeof args[1] === "string")
+    ) {
+      if (typeof args[1] === "string" && typeof args[2] === "string") {
+        const secondLower = args[1]
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim()
+          .toLowerCase();
+        const thirdLower = args[2]
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim()
+          .toLowerCase();
+        if (
+          (secondLower === "main" || secondLower === "temp") &&
+          !["main", "temp"].includes(thirdLower)
+        ) {
+          effectiveParamMapping = ["ifExists", "schema", "name"];
+        } else {
+          effectiveParamMapping = ["ifExists", "name", "schema"];
+        }
+      } else {
+        effectiveParamMapping = ["ifExists", "name", "schema"];
+      }
+    } else if (
+      typeof args[0] === "string" &&
+      (typeof args[1] === "boolean" ||
+        (typeof args[1] === "string" &&
+          ["true", "false", "1", "0"].includes(args[1].trim().toLowerCase()))) &&
+      typeof args[2] === "string"
+    ) {
+      const firstLower = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+      const thirdLower = args[2]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+      if (
+        (firstLower === "main" || firstLower === "temp") &&
+        !["main", "temp"].includes(thirdLower)
+      ) {
+        effectiveParamMapping = ["schema", "ifExists", "name"];
+      }
+    } else if (typeof args[0] === "string" && typeof args[1] === "string") {
+      const firstLower = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+      const secondLower = args[1]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+      if (
+        (firstLower === "main" || firstLower === "temp") &&
+        !["true", "false", "1", "0", "main", "temp"].includes(secondLower)
+      ) {
+        effectiveParamMapping = ["schema", "name", "ifExists"];
+      } else if (!["true", "false", "1", "0"].includes(secondLower)) {
+        effectiveParamMapping = ["name", "schema", "ifExists"];
       }
     }
   }
