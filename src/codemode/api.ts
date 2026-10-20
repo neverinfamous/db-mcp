@@ -653,11 +653,32 @@ function normalizeParams(
           }
         }
         if (isListTables) {
-          if (typeof arg === "boolean") {
+          if (
+            typeof arg === "boolean" ||
+            (typeof arg === "string" &&
+              ["true", "false"].includes(arg.trim().toLowerCase()))
+          ) {
             return { excludeSystemTables: arg };
           }
-          if (typeof arg === "number") {
+          if (
+            typeof arg === "number" ||
+            (typeof arg === "string" &&
+              arg.trim() !== "" &&
+              /^-?\d+$/.test(arg.trim()))
+          ) {
             return { limit: arg };
+          }
+          if (
+            typeof arg === "string" &&
+            ["main", "temp"].includes(
+              arg
+                .trim()
+                .replace(/^["'`[]|["'`\]]$/g, "")
+                .trim()
+                .toLowerCase(),
+            )
+          ) {
+            return { schema: arg };
           }
         }
         if (isListViews) {
@@ -951,36 +972,82 @@ function normalizeParams(
 
   let effectiveParamMapping = paramMapping;
   if (isListTables) {
+    const restKeys = [
+      "search",
+      "excludeSystemTables",
+      "limit",
+      "offset",
+      "schema",
+    ];
     const dynamicMapping: string[] = [];
-    const defaultKeys = ["search", "limit", "offset", "excludeSystemTables"];
-    for (const arg of args) {
-      if (
-        typeof arg === "boolean" &&
-        !dynamicMapping.includes("excludeSystemTables")
-      ) {
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i];
+      if (arg === undefined) {
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+        continue;
+      }
+      const isBoolLike =
+        typeof arg === "boolean" ||
+        (typeof arg === "string" &&
+          ["true", "false"].includes(arg.trim().toLowerCase()));
+      const isNumLike =
+        typeof arg === "number" ||
+        (typeof arg === "string" &&
+          arg.trim() !== "" &&
+          /^-?\d+$/.test(arg.trim()));
+      if (isBoolLike && !dynamicMapping.includes("excludeSystemTables")) {
         dynamicMapping.push("excludeSystemTables");
-      } else if (
-        typeof arg === "string" &&
-        !dynamicMapping.includes("search")
-      ) {
-        dynamicMapping.push("search");
-      } else if (typeof arg === "number") {
-        if (!dynamicMapping.includes("limit")) {
-          dynamicMapping.push("limit");
-        } else if (!dynamicMapping.includes("offset")) {
-          dynamicMapping.push("offset");
+      } else if (isNumLike && !dynamicMapping.includes("limit")) {
+        dynamicMapping.push("limit");
+      } else if (isNumLike && !dynamicMapping.includes("offset")) {
+        dynamicMapping.push("offset");
+      } else if (typeof arg === "string") {
+        const cleaned = arg
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim()
+          .toLowerCase();
+        const nextStrArg = args
+          .slice(i + 1)
+          .find(
+            (a): a is string =>
+              typeof a === "string" &&
+              !["true", "false"].includes(a.trim().toLowerCase()) &&
+              !/^-?\d+$/.test(a.trim()),
+          );
+        const thisHasMultiWildcard = arg.includes("%") || arg.includes("*");
+        const nextHasMultiWildcard =
+          nextStrArg !== undefined &&
+          (nextStrArg.includes("%") || nextStrArg.includes("*"));
+        const thisHasAnyWildcard = thisHasMultiWildcard || arg.includes("_");
+        const nextHasAnyWildcard =
+          nextStrArg !== undefined &&
+          (nextHasMultiWildcard || nextStrArg.includes("_"));
+        if (
+          (cleaned === "main" ||
+            cleaned === "temp" ||
+            (!thisHasMultiWildcard && nextHasMultiWildcard) ||
+            (!thisHasAnyWildcard && nextHasAnyWildcard)) &&
+          !dynamicMapping.includes("schema")
+        ) {
+          dynamicMapping.push("schema");
+        } else if (!dynamicMapping.includes("search")) {
+          dynamicMapping.push("search");
+        } else if (!dynamicMapping.includes("schema")) {
+          dynamicMapping.push("schema");
         } else {
-          const fallback =
-            defaultKeys.find((k) => !dynamicMapping.includes(k)) ?? "offset";
-          dynamicMapping.push(fallback);
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
         }
       } else {
-        const fallback =
-          defaultKeys.find((k) => !dynamicMapping.includes(k)) ?? "search";
-        dynamicMapping.push(fallback);
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
       }
     }
-    effectiveParamMapping = dynamicMapping;
+    if (dynamicMapping.length > 0) {
+      effectiveParamMapping = dynamicMapping;
+    }
   }
   if (
     methodName === "getIndexes" ||
@@ -7943,6 +8010,44 @@ function normalizeParams(
       }
     }
     if (args.length > 2) {
+      effectiveParamMapping = dynamicMapping;
+    }
+  }
+
+  if (
+    (methodName === "createTable" ||
+      scopedKey === "schema.createTable" ||
+      scopedKey === "core.createTable") &&
+    groupName !== "vector" &&
+    scopedKey !== "vector.createTable"
+  ) {
+    const isSchemaFirst =
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      (Array.isArray(args[2]) || isRecord(args[2]));
+    const boolKeys = ["ifNotExists", "strict", "withoutRowid", "temporary"];
+    const dynamicMapping: string[] = isSchemaFirst
+      ? ["schema", "table", "columns"]
+      : ["table", "columns"];
+    const startIdx = isSchemaFirst ? 3 : 2;
+    let boolIdx = 0;
+    for (let i = startIdx; i < args.length; i++) {
+      const arg = args[i];
+      if (
+        typeof arg === "string" &&
+        !["true", "false", "1", "0"].includes(arg.trim().toLowerCase()) &&
+        !dynamicMapping.includes("schema")
+      ) {
+        dynamicMapping.push("schema");
+      } else if (boolIdx < boolKeys.length) {
+        dynamicMapping.push(boolKeys[boolIdx] ?? "ifNotExists");
+        boolIdx++;
+      } else if (!dynamicMapping.includes("schema")) {
+        dynamicMapping.push("schema");
+      }
+    }
+    if (isSchemaFirst || args.length > 2) {
       effectiveParamMapping = dynamicMapping;
     }
   }

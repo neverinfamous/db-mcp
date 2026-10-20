@@ -125,7 +125,7 @@ export function validateTargetIdentifier(raw: string, label: string): void {
   }
 }
 
-function stripRedundantColumnQualifier(
+export function stripRedundantColumnQualifier(
   colRef: string,
   tableColumnsLower: Set<string>,
   actualTableName?: string,

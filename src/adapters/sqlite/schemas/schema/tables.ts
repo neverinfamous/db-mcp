@@ -85,6 +85,17 @@ const coerceBoolean = (val: unknown): unknown => {
   return val;
 };
 
+const stripNullFields = (
+  rec: Record<string, unknown>,
+  keys: readonly string[],
+): void => {
+  for (const k of keys) {
+    if (rec[k] === null) {
+      rec[k] = undefined;
+    }
+  }
+};
+
 const preprocessCreateColumn = (val: unknown): unknown => {
   const resolved = resolveAliases(val, {
     col: "name",
@@ -112,6 +123,15 @@ const preprocessCreateColumn = (val: unknown): unknown => {
     !Array.isArray(resolved)
   ) {
     const rec: Record<string, unknown> = { ...resolved };
+    stripNullFields(rec, [
+      "nullable",
+      "primaryKey",
+      "autoIncrement",
+      "unique",
+      "check",
+      "generatedAs",
+      "generatedType",
+    ]);
     if (rec["nullable"] === undefined) {
       const notNullVal = rec["notNull"] ?? rec["not_null"];
       const coerced = coerceBoolean(notNullVal);
@@ -135,8 +155,8 @@ const normalizeFkAction = (val: unknown): unknown => {
 };
 
 export const CreateTableSchema = z.preprocess(
-  (val) =>
-    resolveAliases(val, {
+  (val) => {
+    const resolved = resolveAliases(val, {
       tableName: "table",
       name: "table",
       database: "schema",
@@ -149,7 +169,28 @@ export const CreateTableSchema = z.preprocess(
       foreign_keys: "foreignKeys",
       check_constraints: "checkConstraints",
       checks: "checkConstraints",
-    }),
+    });
+    if (
+      typeof resolved === "object" &&
+      resolved !== null &&
+      !Array.isArray(resolved)
+    ) {
+      const rec: Record<string, unknown> = { ...resolved };
+      stripNullFields(rec, [
+        "tableName",
+        "schema",
+        "temporary",
+        "foreignKeys",
+        "checkConstraints",
+        "primaryKey",
+        "ifNotExists",
+        "strict",
+        "withoutRowid",
+      ]);
+      return rec;
+    }
+    return resolved;
+  },
   z
     .object({
       table: z
@@ -232,15 +273,26 @@ export const CreateTableSchema = z.preprocess(
       foreignKeys: z
         .array(
           z.preprocess(
-            (val) =>
-              resolveAliases(val, {
+            (val) => {
+              const resolved = resolveAliases(val, {
                 referencesTable: "targetTable",
                 table: "targetTable",
                 referencesColumn: "targetColumn",
                 references: "targetColumn",
                 on_delete: "onDelete",
                 on_update: "onUpdate",
-              }),
+              });
+              if (
+                typeof resolved === "object" &&
+                resolved !== null &&
+                !Array.isArray(resolved)
+              ) {
+                const rec: Record<string, unknown> = { ...resolved };
+                stripNullFields(rec, ["targetColumn", "onDelete", "onUpdate"]);
+                return rec;
+              }
+              return resolved;
+            },
             z.object({
               column: z.string().min(1).describe("Local column name"),
               targetTable: z.string().min(1).describe("Target table name"),
@@ -328,14 +380,25 @@ export const CreateTableSchema = z.preprocess(
 
 
 export const DescribeTableSchema = z.preprocess(
-  (val) =>
-    resolveAliases(val, {
+  (val) => {
+    const resolved = resolveAliases(val, {
       tableName: "table",
       name: "table",
       database: "schema",
       db: "schema",
       alias: "schema",
-    }),
+    });
+    if (
+      typeof resolved === "object" &&
+      resolved !== null &&
+      !Array.isArray(resolved)
+    ) {
+      const rec: Record<string, unknown> = { ...resolved };
+      stripNullFields(rec, ["tableName", "name", "schema"]);
+      return rec;
+    }
+    return resolved;
+  },
   z.object({
     table: z.string().min(1, "Table name cannot be empty").describe("Name of the table to describe"),
     tableName: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
@@ -345,8 +408,8 @@ export const DescribeTableSchema = z.preprocess(
 );
 
 export const DropTableSchema = z.preprocess(
-  (val) =>
-    resolveAliases(val, {
+  (val) => {
+    const resolved = resolveAliases(val, {
       tableName: "table",
       name: "table",
       if_exists: "ifExists",
@@ -354,7 +417,18 @@ export const DropTableSchema = z.preprocess(
       database: "schema",
       db: "schema",
       alias: "schema",
-    }),
+    });
+    if (
+      typeof resolved === "object" &&
+      resolved !== null &&
+      !Array.isArray(resolved)
+    ) {
+      const rec: Record<string, unknown> = { ...resolved };
+      stripNullFields(rec, ["tableName", "name", "ifExists", "schema"]);
+      return rec;
+    }
+    return resolved;
+  },
   z.object({
     table: z.string().min(1, "Table name cannot be empty").describe("Name of the table to drop"),
     tableName: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
@@ -396,6 +470,13 @@ export const ListTablesSchema = z.preprocess(
       !Array.isArray(resolved)
     ) {
       const rec: Record<string, unknown> = { ...resolved };
+      stripNullFields(rec, [
+        "excludeSystemTables",
+        "limit",
+        "offset",
+        "search",
+        "schema",
+      ]);
       if (rec["excludeSystemTables"] === undefined) {
         const inc = rec["includeSystemTables"] ?? rec["includeSystem"];
         const coerced = coerceBoolean(inc);

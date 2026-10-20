@@ -16,6 +16,7 @@ import { DbMcpError, ErrorCategory, suggestTableName } from "../../utils/errors/
 import { quoteSingleIdentifier, parseTableReference, unquoteIdentifier } from "../../utils/index.js";
 import { metrics } from "../../observability/metrics.js";
 import { rowNumber, rowString, rowStringOrNull } from "../../utils/row-accessors.js";
+import { extractVirtualTableModule } from "./tools/virtual/helpers.js";
 
 export interface QueryExecutor {
   executeReadQuery(sql: string, params?: unknown[]): Promise<QueryResult>;
@@ -183,7 +184,14 @@ export class SchemaManager {
     for (const row of rawTablesResult.rows ?? []) {
       const name = rowString(row, "name");
       const sql = rowString(row, "sql");
-      if (sql.toUpperCase().includes("VIRTUAL TABLE") && sql.toLowerCase().includes("using fts5")) {
+      const strippedSql = sql.replace(
+        /^(?:\s*(?:--[^\r\n]*(?:\r?\n|$)|\/\*[\s\S]*?\*\/))*\s*/,
+        "",
+      );
+      if (
+        /^CREATE\s+VIRTUAL\s+TABLE\b/i.test(strippedSql) &&
+        extractVirtualTableModule(sql).toLowerCase() === "fts5"
+      ) {
         ftsTables.add(name);
       }
     }
@@ -192,8 +200,12 @@ export class SchemaManager {
       const name = rowString(row, "name");
       const type = row["type"] === "view" ? "view" : "table";
       const sql = rowString(row, "sql");
-      
-      const isVirtual = sql.toUpperCase().includes("VIRTUAL TABLE");
+      const strippedSql = sql.replace(
+        /^(?:\s*(?:--[^\r\n]*(?:\r?\n|$)|\/\*[\s\S]*?\*\/))*\s*/,
+        "",
+      );
+
+      const isVirtual = /^CREATE\s+VIRTUAL\s+TABLE\b/i.test(strippedSql);
       
       // Determine if this is a shadow table for an FTS5 table
       let isShadowTable = false;

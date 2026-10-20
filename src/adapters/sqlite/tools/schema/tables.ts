@@ -35,6 +35,7 @@ import {
 } from "../../schemas/schema.js";
 import { validateQuery } from "../../../query-validation.js";
 import { collectVirtualAndShadowTables } from "../introspection/diagnostics/helpers.js";
+import { extractVirtualTableModule } from "../virtual/helpers.js";
 
 import {
   isSpatialiteSystemTable,
@@ -42,6 +43,8 @@ import {
   isSpatialiteSystemView,
   resolveExplicitSchema,
   getDatabaseSchemas,
+  isEntirelyQuotedIdentifier,
+  stripRedundantColumnQualifier,
 } from "./system-filters.js";
 import {
   SQLITE_PRAGMA_COLUMN_HIDDEN_VIRTUAL,
@@ -102,6 +105,11 @@ function validateParenthesizedDdlExpression(expr: string, label: string): void {
         "Multiple stacked statements are not allowed.",
         "DB_DANGEROUS_PATTERN",
       );
+    } else if (ch === "," && depth === 0) {
+      throw new ValidationError(
+        `Invalid ${label}: contains an unparenthesized comma outside of function arguments`,
+        "DB_DANGEROUS_PATTERN",
+      );
     } else if (ch === "(") {
       depth++;
     } else if (ch === ")") {
@@ -118,6 +126,56 @@ function validateParenthesizedDdlExpression(expr: string, label: string): void {
       `Invalid ${label}: contains unbalanced parentheses or quotes`,
     );
   }
+}
+
+function findMatchingClosingParen(text: string, openIdx: number): number {
+  let depth = 0;
+  let i = openIdx;
+  while (i < text.length) {
+    const nextIdx = skipDdlQuotedOrComment(text, i);
+    if (nextIdx > i) {
+      i = nextIdx;
+      continue;
+    }
+    const ch = text[i];
+    if (ch === "(") {
+      depth++;
+    } else if (ch === ")") {
+      depth--;
+      if (depth === 0) {
+        return i;
+      }
+    }
+    i++;
+  }
+  return -1;
+}
+
+function unwrapOuterConstraintKeyword(
+  expr: string,
+  kind: "check" | "generated",
+): string {
+  const trimmed = expr.trim();
+  const prefixMatch =
+    kind === "check"
+      ? /^CHECK\s*\(/i.exec(trimmed)
+      : /^(?:GENERATED\s+ALWAYS\s+)?AS\s*\(/i.exec(trimmed);
+  if (!prefixMatch) {
+    return expr;
+  }
+  const openIdx = prefixMatch[0].length - 1;
+  const closeIdx = findMatchingClosingParen(trimmed, openIdx);
+  if (closeIdx === -1) {
+    return expr;
+  }
+  const afterClose = trimmed.slice(closeIdx + 1).trim();
+  if (
+    afterClose === "" ||
+    (kind === "generated" && /^(?:STORED|VIRTUAL)$/i.test(afterClose))
+  ) {
+    return trimmed.slice(openIdx + 1, closeIdx).trim();
+  }
+  return expr;
 }
 
 // =============================================================================
@@ -445,33 +503,57 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
           }
           
           if (col.generatedAs) {
-            validateParenthesizedDdlExpression(
+            const cleanedGeneratedAs = unwrapOuterConstraintKeyword(
               col.generatedAs,
+              "generated",
+            );
+            validateParenthesizedDdlExpression(
+              cleanedGeneratedAs,
               `generatedAs expression for column '${col.name}'`,
             );
             const type = col.generatedType === "STORED" ? "STORED" : "VIRTUAL";
-            parts.push(`GENERATED ALWAYS AS (${col.generatedAs}) ${type}`);
+            parts.push(`GENERATED ALWAYS AS (${cleanedGeneratedAs}) ${type}`);
           } else if (col.defaultValue !== undefined) {
             let defaultVal: string;
             if (typeof col.defaultValue === "string") {
+              if (col.defaultValue.includes("\x00")) {
+                throw new ValidationError(
+                  `Invalid defaultValue for column '${col.name}': cannot contain null bytes`,
+                );
+              }
+              const trimmedDefault = col.defaultValue.trim();
               // Check if it's a SQL expression (contains function call or keywords)
-              const normalized = col.defaultValue.toUpperCase().trim();
+              const normalized = trimmedDefault.toUpperCase();
               const isSqlExpression =
                 normalized === "DATETIME('NOW')" ||
                 normalized === "(DATETIME('NOW'))" ||
                 /^(CURRENT_TIMESTAMP|CURRENT_DATE|CURRENT_TIME|NULL)$/.test(normalized);
               
               if (isSqlExpression) {
-                defaultVal = normalized.startsWith("(") ? col.defaultValue : `(${col.defaultValue})`;
+                defaultVal = normalized.startsWith("(") ? trimmedDefault : `(${trimmedDefault})`;
               } else if (normalized.startsWith("(") && normalized.endsWith(")")) {
+                const unquotedDefault = trimmedDefault.replace(
+                  /('(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|--[^\r\n]*|\/\*[\s\S]*?\*\/)/g,
+                  " ",
+                );
+                if (/\bSELECT\b/i.test(unquotedDefault)) {
+                  throw new ValidationError(
+                    `Invalid defaultValue for column '${col.name}': subqueries are not allowed in DEFAULT expressions`,
+                  );
+                }
+                const closeIdx = findMatchingClosingParen(trimmedDefault, 0);
+                const candidateExpr =
+                  closeIdx === trimmedDefault.length - 1
+                    ? trimmedDefault
+                    : `(${trimmedDefault})`;
                 // If it starts and ends with parentheses, assume it's an expression like (strftime('%s','now'))
                 try {
-                   validateQuery(`SELECT 1 WHERE ${col.defaultValue}`, true);
-                   await adapter.executeReadQuery(`EXPLAIN SELECT 1 WHERE ${col.defaultValue}`);
-                   defaultVal = col.defaultValue;
+                  validateQuery(`SELECT 1 WHERE ${candidateExpr}`, true);
+                  await adapter.executeReadQuery(`EXPLAIN SELECT 1 WHERE ${candidateExpr}`);
+                  defaultVal = candidateExpr;
                 } catch {
-                   // Fallback to literal string if it doesn't validate as an expression
-                   defaultVal = `'${col.defaultValue.replace(/'/g, "''")}'`;
+                  // Fallback to literal string if it doesn't validate as an expression
+                  defaultVal = `'${col.defaultValue.replace(/'/g, "''")}'`;
                 }
               } else {
                 // Literal string value - quote it
@@ -520,16 +602,26 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
               }
               defaultVal = `'${new Date(time).toISOString()}'`;
             } else {
-              defaultVal = `'${JSON.stringify(col.defaultValue).replace(/'/g, "''")}'`;
+              const jsonStr = JSON.stringify(col.defaultValue) as string | undefined;
+              if (jsonStr === undefined || jsonStr.includes("\x00")) {
+                throw new ValidationError(
+                  `Invalid defaultValue for column '${col.name}': cannot serialize value or contains null bytes`,
+                );
+              }
+              defaultVal = `'${jsonStr.replace(/'/g, "''")}'`;
             }
             parts.push(`DEFAULT ${defaultVal}`);
           }
           if (col.check !== undefined) {
-            validateParenthesizedDdlExpression(
+            const cleanedColCheck = unwrapOuterConstraintKeyword(
               col.check,
+              "check",
+            );
+            validateParenthesizedDdlExpression(
+              cleanedColCheck,
               `CHECK constraint for column '${col.name}'`,
             );
-            parts.push(`CHECK (${col.check})`);
+            parts.push(`CHECK (${cleanedColCheck})`);
           }
           return parts.join(" ");
         }));
@@ -550,26 +642,53 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         if (input.foreignKeys && input.foreignKeys.length > 0) {
+          const effectiveTableSchema = (parsed.schema ?? "main").toLowerCase();
           for (const fk of input.foreignKeys) {
-            const rawFkCol = unquoteIdentifier(fk.column);
+            let rawFkCol = unquoteIdentifier(fk.column);
             if (rawFkCol.trim() === "") {
               throw new ValidationError("Foreign key column name cannot be empty or whitespace");
             }
             if (!seenColNamesLower.has(rawFkCol.toLowerCase())) {
-              throw new ValidationError(
-                `Foreign key column '${rawFkCol}' does not exist in table column definitions`,
+              const strippedFkCol = stripRedundantColumnQualifier(
+                fk.column,
+                seenColNamesLower,
+                parsed.table,
+                parsed.schema,
               );
+              if (strippedFkCol !== undefined) {
+                rawFkCol = strippedFkCol;
+              } else {
+                throw new ValidationError(
+                  `Foreign key column '${rawFkCol}' does not exist in table column definitions`,
+                );
+              }
             }
             const safeColumn = quoteSingleIdentifier(rawFkCol);
 
-            const parsedTarget = parseTableReference(fk.targetTable);
-            const rawTargetTable =
-              parsedTarget.schema &&
-              (parsedTarget.schema.toLowerCase() === "main" ||
-                parsedTarget.schema.toLowerCase() === "temp" ||
-                parsedTarget.schema.toLowerCase() === parsed.schema?.toLowerCase())
-                ? parsedTarget.table
-                : unquoteIdentifier(fk.targetTable);
+            const trimmedTargetTable = fk.targetTable.trim();
+            const parsedTarget = parseTableReference(trimmedTargetTable);
+            let rawTargetTable: string;
+            if (
+              !isEntirelyQuotedIdentifier(trimmedTargetTable) &&
+              parsedTarget.schema !== undefined &&
+              parsedTarget.schema.trim() !== ""
+            ) {
+              const targetSchemaRaw = unquoteIdentifier(parsedTarget.schema.trim());
+              const targetSchemaLower = targetSchemaRaw.toLowerCase();
+              if (targetSchemaLower === effectiveTableSchema) {
+                rawTargetTable = unquoteIdentifier(parsedTarget.table);
+              } else {
+                const knownSchemas = await getDatabaseSchemas(adapter);
+                if (knownSchemas.some((s) => s.toLowerCase() === targetSchemaLower)) {
+                  throw new ValidationError(
+                    `Cross-schema foreign keys are not supported in SQLite: table in schema '${parsed.schema ?? "main"}' cannot reference '${fk.targetTable}' in schema '${targetSchemaRaw}'`,
+                  );
+                }
+                rawTargetTable = unquoteIdentifier(fk.targetTable);
+              }
+            } else {
+              rawTargetTable = unquoteIdentifier(fk.targetTable);
+            }
             if (rawTargetTable.trim() === "") {
               throw new ValidationError("Foreign key targetTable cannot be empty or whitespace");
             }
@@ -577,7 +696,18 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
 
             let fkStr = `FOREIGN KEY (${safeColumn}) REFERENCES ${safeTargetTable}`;
             if (fk.targetColumn) {
-              const rawTargetCol = unquoteIdentifier(fk.targetColumn);
+              let rawTargetCol = unquoteIdentifier(fk.targetColumn);
+              if (!isEntirelyQuotedIdentifier(fk.targetColumn.trim())) {
+                const strippedTargetCol = stripRedundantColumnQualifier(
+                  fk.targetColumn,
+                  new Set(),
+                  rawTargetTable,
+                  parsed.schema,
+                );
+                if (strippedTargetCol !== undefined) {
+                  rawTargetCol = strippedTargetCol;
+                }
+              }
               if (rawTargetCol.trim() === "") {
                 throw new ValidationError("Foreign key targetColumn cannot be empty or whitespace");
               }
@@ -594,9 +724,20 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
           const seenPkColsLower = new Set<string>();
           const pkCols = input.primaryKey
             .map((col) => {
-              const rawPkCol = unquoteIdentifier(col);
+              let rawPkCol = unquoteIdentifier(col);
               if (rawPkCol.trim() === "") {
                 throw new ValidationError("Primary key column name cannot be empty or whitespace");
+              }
+              if (!seenColNamesLower.has(rawPkCol.toLowerCase())) {
+                const strippedPkCol = stripRedundantColumnQualifier(
+                  col,
+                  seenColNamesLower,
+                  parsed.table,
+                  parsed.schema,
+                );
+                if (strippedPkCol !== undefined) {
+                  rawPkCol = strippedPkCol;
+                }
               }
               const lowerPkCol = rawPkCol.toLowerCase();
               if (!seenColNamesLower.has(lowerPkCol)) {
@@ -626,8 +767,9 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (input.checkConstraints && input.checkConstraints.length > 0) {
           for (const chk of input.checkConstraints) {
-            validateParenthesizedDdlExpression(chk, "table CHECK constraint");
-            tableConstraints.push(`CHECK (${chk})`);
+            const cleanedChk = unwrapOuterConstraintKeyword(chk, "check");
+            validateParenthesizedDdlExpression(cleanedChk, "table CHECK constraint");
+            tableConstraints.push(`CHECK (${cleanedChk})`);
           }
         }
       } catch (error: unknown) {
@@ -721,15 +863,95 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       let explicitSchema: string | undefined;
+      let effectiveSearch = input.search;
       if (input.schema !== undefined) {
         try {
           explicitSchema = await resolveExplicitSchema(adapter, input.schema);
         } catch (error: unknown) {
-          return {
-            ...formatHandlerError(error),
-            count: 0,
-            tables: [],
-          };
+          if (
+            error instanceof ResourceNotFoundError &&
+            effectiveSearch !== undefined
+          ) {
+            try {
+              const swappedSchema = await resolveExplicitSchema(
+                adapter,
+                effectiveSearch,
+              );
+              explicitSchema = swappedSchema;
+              effectiveSearch = input.schema;
+            } catch {
+              return {
+                ...formatHandlerError(error),
+                count: 0,
+                tables: [],
+              };
+            }
+          } else {
+            return {
+              ...formatHandlerError(error),
+              count: 0,
+              tables: [],
+            };
+          }
+        }
+      }
+
+      if (
+        explicitSchema === undefined &&
+        effectiveSearch !== undefined &&
+        !isEntirelyQuotedIdentifier(effectiveSearch.trim())
+      ) {
+        const trimmedSearch = effectiveSearch.trim();
+        const parsedSearch = parseTableReference(trimmedSearch);
+        if (
+          parsedSearch.schema !== undefined &&
+          parsedSearch.schema.trim() !== "" &&
+          parsedSearch.table.trim() !== ""
+        ) {
+          try {
+            const knownSchemas = await getDatabaseSchemas(adapter);
+            const matchedSchema = knownSchemas.find(
+              (s) =>
+                s.toLowerCase() ===
+                unquoteIdentifier(parsedSearch.schema ?? "").trim().toLowerCase(),
+            );
+            if (matchedSchema !== undefined) {
+              const mainLiteralCheck = await adapter.executeReadQuery(
+                "SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE",
+                [unquoteIdentifier(trimmedSearch)],
+              );
+              if ((mainLiteralCheck.rows?.length ?? 0) === 0) {
+                explicitSchema = matchedSchema;
+                effectiveSearch = parsedSearch.table;
+              }
+            }
+          } catch {
+            // ignore and treat as regular search
+          }
+        } else if (
+          !trimmedSearch.includes("%") &&
+          !trimmedSearch.includes("*")
+        ) {
+          try {
+            const knownSchemas = await getDatabaseSchemas(adapter);
+            const candidateSchema = unquoteIdentifier(trimmedSearch).trim();
+            const matchedSchema = knownSchemas.find(
+              (s) => s.toLowerCase() === candidateSchema.toLowerCase(),
+            );
+            if (matchedSchema !== undefined) {
+              const mainTables = await adapter.listTables();
+              const lowerTerm = candidateSchema.toLowerCase();
+              const hasMatchingTable = mainTables.some((t) =>
+                t.name.toLowerCase().includes(lowerTerm),
+              );
+              if (!hasMatchingTable) {
+                explicitSchema = matchedSchema;
+                effectiveSearch = undefined;
+              }
+            }
+          } catch {
+            // ignore
+          }
         }
       }
 
@@ -756,9 +978,13 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
         for (const r of rawRows) {
           const rName = rowString(r, "name");
           const rSql = rowString(r, "sql");
+          const strippedSql = rSql.replace(
+            /^(?:\s*(?:--[^\r\n]*(?:\r?\n|$)|\/\*[\s\S]*?\*\/))*\s*/,
+            "",
+          );
           if (
-            rSql.toUpperCase().includes("VIRTUAL TABLE") &&
-            rSql.toLowerCase().includes("using fts5")
+            /^CREATE\s+VIRTUAL\s+TABLE\b/i.test(strippedSql) &&
+            extractVirtualTableModule(rSql).toLowerCase() === "fts5"
           ) {
             ftsTables.add(rName);
           }
@@ -812,7 +1038,15 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
 
       // Filter out SpatiaLite system tables/views, internal db-mcp tables, and actual virtual table shadow tables
       if (input.excludeSystemTables) {
-        const { shadowTables } = await collectVirtualAndShadowTables(adapter);
+        const schemaPrefix =
+          explicitSchema !== undefined &&
+          explicitSchema.toLowerCase() !== "main"
+            ? `${quoteSingleIdentifier(explicitSchema)}.`
+            : "";
+        const { shadowTables } = await collectVirtualAndShadowTables(
+          adapter,
+          schemaPrefix,
+        );
         tables = tables.filter((t) => {
           if (
             isSpatialiteSystemTable(t.name) ||
@@ -826,22 +1060,27 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
         });
       }
       
-      if (input.search) {
-        const term = input.search.toLowerCase();
-        const rawUnquoted = unquoteIdentifier(input.search);
+      if (effectiveSearch) {
+        const term = effectiveSearch.toLowerCase();
+        const rawUnquoted = unquoteIdentifier(effectiveSearch);
         const unquotedTerm = rawUnquoted.toLowerCase();
-        if (input.search.includes("%") || input.search.includes("*")) {
-          const regexStr = "^" + input.search
-            .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
-            .replace(/[%*]/g, '[\\s\\S]*') + "$";
+        if (effectiveSearch.includes("%") || effectiveSearch.includes("*")) {
+          const regexStr =
+            "^" +
+            effectiveSearch
+              .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
+              .replace(/[%*]/g, "[\\s\\S]*")
+              .replace(/_/g, "[\\s\\S]") +
+            "$";
           const regex = new RegExp(regexStr, "i");
           const unquotedRegex =
-            rawUnquoted !== input.search
+            rawUnquoted !== effectiveSearch
               ? new RegExp(
                   "^" +
                     rawUnquoted
                       .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
-                      .replace(/[%*]/g, "[\\s\\S]*") +
+                      .replace(/[%*]/g, "[\\s\\S]*")
+                      .replace(/_/g, "[\\s\\S]") +
                     "$",
                   "i",
                 )
@@ -858,6 +1097,27 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
             );
           });
         } else {
+          const underscoreRegex = effectiveSearch.includes("_")
+            ? new RegExp(
+                "^" +
+                  effectiveSearch
+                    .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
+                    .replace(/_/g, "[\\s\\S]") +
+                  "$",
+                "i",
+              )
+            : null;
+          const unquotedUnderscoreRegex =
+            rawUnquoted !== effectiveSearch && rawUnquoted.includes("_")
+              ? new RegExp(
+                  "^" +
+                    rawUnquoted
+                      .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
+                      .replace(/_/g, "[\\s\\S]") +
+                    "$",
+                  "i",
+                )
+              : null;
           tables = tables.filter((t) => {
             const quotedName = needsQuoting(t.name) ? quoteSingleIdentifier(t.name) : t.name;
             const lowerName = t.name.toLowerCase();
@@ -865,7 +1125,13 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
             return (
               lowerName.includes(term) ||
               lowerQuoted.includes(term) ||
-              (unquotedTerm !== "" && lowerName.includes(unquotedTerm))
+              (unquotedTerm !== "" && lowerName.includes(unquotedTerm)) ||
+              (underscoreRegex !== null &&
+                (underscoreRegex.test(t.name) ||
+                  underscoreRegex.test(quotedName))) ||
+              (unquotedUnderscoreRegex !== null &&
+                (unquotedUnderscoreRegex.test(t.name) ||
+                  unquotedUnderscoreRegex.test(quotedName)))
             );
           });
         }

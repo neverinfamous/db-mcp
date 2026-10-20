@@ -72,6 +72,126 @@ describe("Schema Tables Hardening", () => {
       })) as { success: boolean; code?: string };
       expect(tblCheckBreakout.success).toBe(false);
       expect(tblCheckBreakout.code).toBe("VALIDATION_ERROR");
+
+      const balancedCommaBreakout = (await tools.get("sqlite_create_table")?.({
+        table: "breakout_balanced_comma",
+        columns: [
+          {
+            name: "id",
+            type: "INTEGER",
+            check: "(id > 0), injected_col TEXT DEFAULT (1)",
+          },
+        ],
+      })) as { success: boolean; code?: string };
+      expect(balancedCommaBreakout.success).toBe(false);
+      expect(balancedCommaBreakout.code).toBe("DB_DANGEROUS_PATTERN");
+    });
+
+    it("should unwrap redundant outer CHECK (...) and GENERATED ALWAYS AS (...) wrappers and handle defaultValue edge cases", async () => {
+      const wrappedRes = (await tools.get("sqlite_create_table")?.({
+        table: "wrapped_constraints_tbl",
+        columns: [
+          {
+            name: "id",
+            type: "INTEGER",
+            primaryKey: true,
+            check: "CHECK (id > 0)",
+          },
+          {
+            name: "calc",
+            type: "INTEGER",
+            generatedAs: "GENERATED ALWAYS AS (id * 2) STORED",
+            generatedType: "STORED",
+          },
+          {
+            name: "expr_def",
+            type: "INTEGER",
+            defaultValue: "(1) + (2)",
+            nullable: null,
+          },
+        ],
+        checkConstraints: ["CHECK (id < 1000)"],
+        schema: null,
+        ifNotExists: null,
+      })) as { success: boolean; sql?: string };
+      expect(wrappedRes.success).toBe(true);
+      expect(wrappedRes.sql).toContain("CHECK (id > 0)");
+      expect(wrappedRes.sql).not.toContain("CHECK (CHECK");
+      expect(wrappedRes.sql).toContain("GENERATED ALWAYS AS (id * 2) STORED");
+      expect(wrappedRes.sql).toContain("DEFAULT ((1) + (2))");
+
+      const subqueryDefault = (await tools.get("sqlite_create_table")?.({
+        table: "bad_subquery_def",
+        columns: [
+          {
+            name: "id",
+            type: "INTEGER",
+            defaultValue: "(SELECT 1)",
+          },
+        ],
+      })) as { success: boolean; code?: string };
+      expect(subqueryDefault.success).toBe(false);
+      expect(subqueryDefault.code).toBe("VALIDATION_ERROR");
+
+      const nullByteDefault = (await tools.get("sqlite_create_table")?.({
+        table: "bad_null_def",
+        columns: [
+          {
+            name: "label",
+            type: "TEXT",
+            defaultValue: "abc\x00def",
+          },
+        ],
+      })) as { success: boolean; code?: string };
+      expect(nullByteDefault.success).toBe(false);
+      expect(nullByteDefault.code).toBe("VALIDATION_ERROR");
+    });
+
+    it("should strip redundant table/schema qualifiers in primaryKey and foreignKeys and reject cross-schema foreignKeys", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE parent_ref (id INTEGER PRIMARY KEY)",
+      );
+
+      const qualifiedConstraints = (await tools.get("sqlite_create_table")?.({
+        table: "child_ref",
+        columns: [
+          { name: "id", type: "INTEGER" },
+          { name: "parent_id", type: "INTEGER" },
+        ],
+        primaryKey: ["child_ref.id"],
+        foreignKeys: [
+          {
+            column: "main.child_ref.parent_id",
+            targetTable: "main.parent_ref",
+            targetColumn: "parent_ref.id",
+            onDelete: null,
+            onUpdate: null,
+          },
+        ],
+      })) as { success: boolean; sql?: string };
+      expect(qualifiedConstraints.success).toBe(true);
+      expect(qualifiedConstraints.sql).toContain('PRIMARY KEY ("id")');
+      expect(qualifiedConstraints.sql).toContain(
+        'FOREIGN KEY ("parent_id") REFERENCES "parent_ref"("id")',
+      );
+
+      const crossSchemaFk = (await tools.get("sqlite_create_table")?.({
+        table: "temp_child_fk",
+        schema: "temp",
+        columns: [
+          { name: "id", type: "INTEGER", primaryKey: true },
+          { name: "parent_id", type: "INTEGER" },
+        ],
+        foreignKeys: [
+          {
+            column: "parent_id",
+            targetTable: "main.parent_ref",
+            targetColumn: "id",
+          },
+        ],
+      })) as { success: boolean; code?: string };
+      expect(crossSchemaFk.success).toBe(false);
+      expect(crossSchemaFk.code).toBe("VALIDATION_ERROR");
     });
 
     it("should reject creating a table with the same name as an existing view even when ifNotExists is true", async () => {
@@ -316,6 +436,61 @@ describe("Schema Tables Hardening", () => {
       })) as { success: boolean; tables: { name: string }[] };
       expect(includeSys.success).toBe(true);
       expect(includeSys.tables.map((t) => t.name)).toContain("spatial_ref_sys");
+
+      // Normal table with VIRTUAL TABLE ... using fts5 in default value should NOT be hidden as FTS5
+      await adapter.executeWriteQuery(
+        "CREATE TABLE fake_fts_comment (id INTEGER PRIMARY KEY, note TEXT DEFAULT 'CREATE VIRTUAL TABLE x using fts5(a)')",
+      );
+      const listWithFakeFts = (await tools.get("sqlite_list_tables")?.({
+        search: "fake_fts_%",
+      })) as { success: boolean; count: number; tables: { name: string }[] };
+      expect(listWithFakeFts.success).toBe(true);
+      expect(listWithFakeFts.tables.map((t) => t.name)).toContain(
+        "fake_fts_comment",
+      );
+
+      // Single-character '_' LIKE wildcard and schema-qualified search
+      const underscoreSearch = (await tools.get("sqlite_list_tables")?.({
+        search: "main_only_tb_",
+        schema: null,
+        limit: null,
+        offset: null,
+      })) as { success: boolean; tables: { name: string }[] };
+      expect(underscoreSearch.success).toBe(true);
+      expect(underscoreSearch.tables.map((t) => t.name)).toContain(
+        "main_only_tbl",
+      );
+
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const singleArgTemp = (await api.schema.listTables("temp")) as {
+        success: boolean;
+        tables: { name: string }[];
+      };
+      expect(singleArgTemp.success).toBe(true);
+      expect(singleArgTemp.tables.map((t) => t.name)).toContain(
+        "temp_only_tbl",
+      );
+
+      const swappedSearchSchema = (await api.schema.listTables(
+        "temp",
+        "temp_only_%",
+      )) as {
+        success: boolean;
+        tables: { name: string }[];
+      };
+      expect(swappedSearchSchema.success).toBe(true);
+      expect(swappedSearchSchema.tables.map((t) => t.name)).toEqual([
+        "temp_only_tbl",
+      ]);
+
+      const schemaFirstCreate = (await api.schema.createTable(
+        "temp",
+        "temp_pos_created",
+        [{ name: "id", type: "INTEGER", primaryKey: true }],
+        true,
+      )) as { success: boolean; sql?: string };
+      expect(schemaFirstCreate.success).toBe(true);
+      expect(schemaFirstCreate.sql).toContain('"temp"."temp_pos_created"');
     });
   });
 
