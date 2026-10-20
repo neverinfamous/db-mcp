@@ -27,6 +27,7 @@ import {
   DropViewSchema,
 } from "../../schemas/schema.js";
 import {
+  isEntirelyQuotedIdentifier,
   isSpatialiteSystemView,
   validateTargetIdentifier,
 } from "./system-filters.js";
@@ -34,6 +35,7 @@ import {
   getMasterTableForSchema,
   getAttachedDatabaseNames,
   resolveDottedViewInMaster,
+  resolveListViewsScope,
   resolveViewTarget,
 } from "./view-helpers.js";
 
@@ -89,47 +91,11 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        let { dbNames } = await getAttachedDatabaseNames(adapter);
-
-        if (input.schema !== undefined) {
-          try {
-            validateTargetIdentifier(input.schema, "Schema");
-          } catch (err: unknown) {
-            return {
-              ...formatHandlerError(
-                new ValidationError(
-                  `Invalid schema name '${input.schema}': ${err instanceof Error ? err.message : String(err)}`,
-                  "VALIDATION_ERROR",
-                ),
-              ),
-              count: 0,
-              views: [],
-            };
-          }
-          const targetSchema = unquoteIdentifier(input.schema.trim()).trim();
-          const matchingDbs = dbNames.filter(
-            (n) => n.toLowerCase() === targetSchema.toLowerCase(),
-          );
-          if (matchingDbs.length === 0) {
-            return {
-              ...formatHandlerError(
-                new ResourceNotFoundError(
-                  `unknown database "${targetSchema}"`,
-                  "DATABASE_NOT_FOUND",
-                  {
-                    resourceType: "database",
-                    resourceName: targetSchema,
-                    suggestion:
-                      "Database alias not found. Check if the database was attached.",
-                  },
-                ),
-              ),
-              count: 0,
-              views: [],
-            };
-          }
-          dbNames = matchingDbs;
-        }
+        const { dbNames, effectivePattern } = await resolveListViewsScope(
+          adapter,
+          input.schema,
+          input.pattern,
+        );
 
         const unionParts = dbNames.map((dbName) => {
           const master = getMasterTableForSchema(dbName);
@@ -149,6 +115,7 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
         let views: {
           name: string;
           sql: string | null;
+          _schemaName: string;
           _raw: string;
           _bareName: string;
           _schemaRaw: string;
@@ -179,6 +146,7 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
                 ? formattedName
                 : `${formattedSchema}.${formattedName}`,
             sql: typeof row["sql"] === "string" ? row["sql"] : null,
+            _schemaName: schemaName,
             _raw:
               schemaName === "main" ? rawName : `${schemaName}.${rawName}`,
             _bareName: rawName,
@@ -197,8 +165,8 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        if (input.pattern) {
-          const rawPattern = input.pattern;
+        if (effectivePattern) {
+          const rawPattern = effectivePattern;
           const trimmedPattern = rawPattern.trim();
           const candidatePatterns = new Set<string>([rawPattern]);
           if (trimmedPattern.length > 0) {
@@ -247,7 +215,26 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
               v._schemaFormatted.toLowerCase() === term;
           });
 
-          views = views.filter((v) => matchers.some((m) => m(v)));
+          const matchedViews = views.filter((v) => matchers.some((m) => m(v)));
+          if (matchedViews.length === 0 && input.schema === undefined) {
+            const unquotedPat = unquoteIdentifier(trimmedPattern).trim();
+            const parsedPat = parseTableReference(trimmedPattern);
+            const matchedDb =
+              parsedPat.schema === undefined
+                ? dbNames.find(
+                    (n) => n.toLowerCase() === unquotedPat.toLowerCase(),
+                  )
+                : undefined;
+            views =
+              matchedDb !== undefined
+                ? views.filter(
+                    (v) =>
+                      v._schemaName.toLowerCase() === matchedDb.toLowerCase(),
+                  )
+                : matchedViews;
+          } else {
+            views = matchedViews;
+          }
         }
 
         const totalCount = views.length;
@@ -300,7 +287,35 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        if (input.schema !== undefined) {
+        const target = await resolveViewTarget(
+          adapter,
+          input.viewName,
+          input.schema,
+          { checkLiteralOnConflict: true, viewOnly: true },
+        );
+        const {
+          effectiveViewInput,
+          rawUnquotedView,
+          normalizedExplicitSchema,
+          dbNames,
+          dbNamesLower,
+        } = target;
+        let { parsed, viewName } = target;
+
+        if (effectiveViewInput !== input.viewName) {
+          try {
+            validateTargetIdentifier(effectiveViewInput, "View");
+          } catch (err: unknown) {
+            const truncatedName =
+              effectiveViewInput.substring(0, 50) +
+              (effectiveViewInput.length > 50 ? "..." : "");
+            return formatHandlerError(
+              new ValidationError(
+                `Invalid view name '${truncatedName}': ${err instanceof Error ? err.message : String(err)}`,
+              ),
+            );
+          }
+        } else if (input.schema !== undefined) {
           try {
             validateTargetIdentifier(input.schema, "Schema");
           } catch (err: unknown) {
@@ -315,20 +330,6 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        const target = await resolveViewTarget(
-          adapter,
-          input.viewName,
-          input.schema,
-          { checkLiteralOnConflict: true, viewOnly: true },
-        );
-        const {
-          rawUnquotedView,
-          normalizedExplicitSchema,
-          dbNames,
-          dbNamesLower,
-        } = target;
-        let { parsed, viewName } = target;
-
         const schemaPrefix = parsed.schema ?? null;
         let actualViewName = parsed.table;
 
@@ -336,11 +337,14 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
           isSpatialiteSystemView(actualViewName) ||
           isSpatialiteSystemView(rawUnquotedView) ||
           actualViewName.toLowerCase().startsWith("sqlite_") ||
-          rawUnquotedView.toLowerCase().startsWith("sqlite_")
+          rawUnquotedView.toLowerCase().startsWith("sqlite_") ||
+          parseTableReference(rawUnquotedView)
+            .table.toLowerCase()
+            .startsWith("sqlite_")
         ) {
           return formatHandlerError(
             new ValidationError(
-              `Cannot drop system view '${input.viewName}'`,
+              `Cannot drop system view '${effectiveViewInput}'`,
               "SYSTEM_VIEW_PROTECTED",
             ),
           );
@@ -353,7 +357,7 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
           if (input.ifExists && normalizedExplicitSchema === undefined) {
             return {
               success: true,
-              message: `View '${input.viewName}' did not exist (no action taken)`,
+              message: `View '${effectiveViewInput}' did not exist (no action taken)`,
             };
           }
           return formatHandlerError(
@@ -438,22 +442,62 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
+        if (
+          !viewExists &&
+          isEntirelyQuotedIdentifier(effectiveViewInput.trim())
+        ) {
+          const parsedUnquoted = parseTableReference(rawUnquotedView);
+          if (
+            parsedUnquoted.schema !== undefined &&
+            parsedUnquoted.schema !== "" &&
+            parsedUnquoted.table.trim() !== ""
+          ) {
+            const unquotedSchema = unquoteIdentifier(
+              parsedUnquoted.schema.trim(),
+            ).trim();
+            const unquotedTable = unquoteIdentifier(
+              parsedUnquoted.table.trim(),
+            );
+            const matchedDb = dbNames.find(
+              (d) => d.toLowerCase() === unquotedSchema.toLowerCase(),
+            );
+            if (
+              matchedDb !== undefined &&
+              (normalizedExplicitSchema === undefined ||
+                matchedDb.toLowerCase() ===
+                  normalizedExplicitSchema.toLowerCase())
+            ) {
+              const targetMaster = getMasterTableForSchema(matchedDb);
+              const schemaRes = await adapter.executeQuery(
+                `SELECT name FROM ${targetMaster} WHERE type='view' AND name=? COLLATE NOCASE`,
+                [unquotedTable],
+              );
+              if ((schemaRes.rows?.length ?? 0) > 0) {
+                actualViewName = unquotedTable;
+                resolvedSchema = matchedDb;
+                viewName = `${quoteSingleIdentifier(matchedDb)}.${quoteSingleIdentifier(unquotedTable)}`;
+                viewExists = true;
+              }
+            }
+          }
+        }
+
         if (!viewExists) {
           if (input.ifExists) {
             return {
               success: true,
-              message: `View '${input.viewName}' did not exist (no action taken)`,
+              message: `View '${effectiveViewInput}' did not exist (no action taken)`,
             };
           }
           return formatHandlerError(
             new ResourceNotFoundError(
-              `View '${input.viewName}' does not exist`,
+              `View '${effectiveViewInput}' does not exist`,
               "VIEW_NOT_FOUND",
               {
                 suggestion:
                   "View not found. Run sqlite_list_views to see available views.",
                 resourceType: "view",
-                resourceName: input.viewName,
+                resourceName: effectiveViewInput,
               },
             ),
           );
@@ -468,7 +512,7 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
 
         return {
           success: true,
-          message: `View '${input.viewName}' dropped`,
+          message: `View '${effectiveViewInput}' dropped`,
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
