@@ -5892,6 +5892,37 @@ function normalizeParams(
       v.length > 0 &&
       v.every((item) => typeof item === "string");
 
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string"
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const hasColOrOptsAt2 =
+        (args.length >= 4 && typeof args[2] === "string") || isRecord(args[2]);
+      if (
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !/\b(asc|desc|nulls)\b/i.test(args[1]) &&
+        !isWhereString(args[1]) &&
+        !isNumericArg(args[1]) &&
+        hasColOrOptsAt2
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
+
     const hasOrderByOption =
       isRecord(args[3]) &&
       ("orderBy" in args[3] ||
@@ -5918,9 +5949,11 @@ function normalizeParams(
       args.length >= 4 &&
       typeof args[2] === "string" &&
       !isNumericArg(args[2]) &&
+      !isWhereString(args[2]) &&
       !/\b(asc|desc|nulls)\b/i.test(args[2]) &&
       ((typeof args[3] === "string" &&
         !isNumericArg(args[3]) &&
+        !isWhereString(args[3]) &&
         /\b(asc|desc|nulls)\b/i.test(args[3])) ||
         (args.length === 4 && hasOrderByOption));
 
@@ -6008,6 +6041,38 @@ function normalizeParams(
       Array.isArray(v) &&
       v.length > 0 &&
       v.every((item) => typeof item === "string");
+
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string"
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const hasColOrOptsAt2 =
+        (args.length >= 4 && typeof args[2] === "string") || isRecord(args[2]);
+      if (
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !/\b(asc|desc|nulls)\b/i.test(args[1]) &&
+        !isWhereString(args[1]) &&
+        !isNumericArg(args[1]) &&
+        hasColOrOptsAt2
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
+
     const hasOrderByOptionAt = (idx: number): boolean =>
       isRecord(args[idx]) &&
       ("orderBy" in args[idx] ||
@@ -6036,9 +6101,11 @@ function normalizeParams(
         args.length >= 5 &&
         typeof args[3] === "string" &&
         !isNumericArg(args[3]) &&
+        !isWhereString(args[3]) &&
         !/\b(asc|desc|nulls)\b/i.test(args[3]) &&
         ((typeof args[4] === "string" &&
           !isNumericArg(args[4]) &&
+          !isWhereString(args[4]) &&
           /\b(asc|desc|nulls)\b/i.test(args[4])) ||
           (args.length === 5 && hasOrderByOptionAt(4)));
       dynamicMapping = isSwappedAfterWindowSize
@@ -6049,19 +6116,23 @@ function normalizeParams(
         args.length >= 4 &&
         typeof args[2] === "string" &&
         !isNumericArg(args[2]) &&
+        !isWhereString(args[2]) &&
         !/\b(asc|desc|nulls)\b/i.test(args[2]) &&
         ((typeof args[3] === "string" &&
           !isNumericArg(args[3]) &&
+          !isWhereString(args[3]) &&
           /\b(asc|desc|nulls)\b/i.test(args[3])) ||
           (args.length === 4 && hasOrderByOptionAt(3)));
       const isPartitionWindowSizeOrder =
         args.length >= 5 &&
         typeof args[2] === "string" &&
         !isNumericArg(args[2]) &&
+        !isWhereString(args[2]) &&
         !/\b(asc|desc|nulls)\b/i.test(args[2]) &&
         isNumericArg(args[3]) &&
         ((typeof args[4] === "string" &&
           !isNumericArg(args[4]) &&
+          !isWhereString(args[4]) &&
           /\b(asc|desc|nulls)\b/i.test(args[4])) ||
           (args.length === 5 && hasOrderByOptionAt(4)));
       dynamicMapping = isPartitionWindowSizeOrder
@@ -6146,6 +6217,41 @@ function normalizeParams(
       Array.isArray(v) &&
       v.length > 0 &&
       v.every((item) => typeof item === "string");
+
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string"
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const hasColOrOptsAt2 =
+        typeof args[2] === "string" ||
+        isNumericArg(args[2]) ||
+        isStringArray(args[2]) ||
+        isRecord(args[2]);
+      if (
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !/\b(asc|desc|nulls)\b/i.test(args[1]) &&
+        !isWhereString(args[1]) &&
+        !isNumericArg(args[1]) &&
+        hasColOrOptsAt2
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
+
     const hasOrderByOptionAt = (idx: number): boolean =>
       isRecord(args[idx]) &&
       ("orderBy" in args[idx] ||
@@ -12386,6 +12492,10 @@ function normalizeParams(
                         "filter",
                         "where",
                         "whereClause",
+                        "schema",
+                        "database",
+                        "db",
+                        "alias",
                         "orderDirection",
                         "sortOrder",
                         "dir",
@@ -12462,6 +12572,10 @@ function normalizeParams(
                         "filter",
                         "where",
                         "whereClause",
+                        "schema",
+                        "database",
+                        "db",
+                        "alias",
                         "orderDirection",
                         "sortOrder",
                         "dir",
@@ -12620,6 +12734,7 @@ function normalizeParams(
                         "schema",
                         "database",
                         "db",
+                        "alias",
                         "orderDirection",
                         "sortOrder",
                         "dir",
@@ -12678,6 +12793,10 @@ function normalizeParams(
                         "filter",
                         "where",
                         "whereClause",
+                        "schema",
+                        "database",
+                        "db",
+                        "alias",
                         "orderDirection",
                         "sortOrder",
                         "dir",

@@ -957,8 +957,13 @@ const resolveNtileAliases = (raw: unknown): unknown => {
     !/\b(asc|desc)\b/i.test(obj["orderBy"]) &&
     !obj["orderBy"].includes(",")
   ) {
-    obj["orderBy"] = `${obj["orderBy"].trim()} ${dir.trim().toUpperCase()}`;
+    const upperDir = dir.trim().toUpperCase();
+    const trimmedOrder = obj["orderBy"].trim();
+    obj["orderBy"] = /\bnulls\s+(?:first|last)\s*$/i.test(trimmedOrder)
+      ? trimmedOrder.replace(/\s+\b(nulls\s+(?:first|last))\s*$/i, ` ${upperDir} $1`)
+      : `${trimmedOrder} ${upperDir}`;
   }
+  if (obj["buckets"] === null) obj["buckets"] = undefined;
   return obj;
 };
 
@@ -969,7 +974,7 @@ export const WindowNtileSchema = z.preprocess(
   buckets: z.preprocess(coerceNumber, z.number().int().min(1).describe("Number of buckets (e.g. 4 for quartiles)")),
   orderBy: z.string().trim().min(1).describe("ORDER BY clause (e.g., 'revenue DESC')"),
   partitionBy: z.string().trim().min(1).optional().describe("Optional PARTITION BY clause"),
-  selectColumns: z.array(z.string().trim().min(1)).optional().describe("Columns to include in result (default: all non-blob columns)"),
+  selectColumns: z.array(z.string().trim().min(1)).min(1).optional().describe("Columns to include in result (default: all non-blob columns)"),
   conditions: z
     .preprocess(
       normalizeConditions,
@@ -1086,13 +1091,20 @@ const resolveWindowRunningTotalAliases = (raw: unknown): unknown => {
     !/\b(asc|desc)\b/i.test(obj["orderBy"]) &&
     !obj["orderBy"].includes(",")
   ) {
-    obj["orderBy"] = `${obj["orderBy"].trim()} ${dir.trim().toUpperCase()}`;
+    const upperDir = dir.trim().toUpperCase();
+    const trimmedOrder = obj["orderBy"].trim();
+    obj["orderBy"] = /\bnulls\s+(?:first|last)\s*$/i.test(trimmedOrder)
+      ? trimmedOrder.replace(/\s+\b(nulls\s+(?:first|last))\s*$/i, ` ${upperDir} $1`)
+      : `${trimmedOrder} ${upperDir}`;
   }
   if (Array.isArray(obj["partitionBy"]) && obj["partitionBy"].every((v) => typeof v === "string")) {
     obj["partitionBy"] = obj["partitionBy"].join(", ");
   }
   if (typeof obj["selectColumns"] === "string") {
     obj["selectColumns"] = parseSelectColumnsString(obj["selectColumns"]);
+  }
+  for (const k of ["partitionBy", "selectColumns", "whereClause", "conditions", "limit", "offset"]) {
+    if (obj[k] === null) obj[k] = undefined;
   }
   applySchemaQualification(obj);
   return obj;
@@ -1115,6 +1127,9 @@ const resolveWindowMovingAvgAliases = (raw: unknown): unknown => {
   if (obj["followingRows"] !== undefined && obj["following"] === undefined) obj["following"] = obj["followingRows"];
   if (obj["after"] !== undefined && obj["following"] === undefined) obj["following"] = obj["after"];
   if (obj["lookahead"] !== undefined && obj["following"] === undefined) obj["following"] = obj["lookahead"];
+  for (const k of ["windowSize", "preceding", "following"]) {
+    if (obj[k] === null) obj[k] = undefined;
+  }
   return obj;
 };
 
@@ -1125,7 +1140,7 @@ export const WindowRunningTotalSchema = z.preprocess(
     column: z.string().trim().min(1).describe("Numeric column to calculate running total"),
     orderBy: z.string().trim().min(1).describe("Column(s) to order by (usually date/time)"),
     partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
-    selectColumns: z.array(z.string()).optional().describe("Columns to include in result"),
+    selectColumns: z.array(z.string().trim().min(1)).min(1).optional().describe("Columns to include in result"),
     conditions: z
       .preprocess(
         normalizeConditions,
@@ -1148,7 +1163,7 @@ export const WindowMovingAvgSchema = z.preprocess(
     preceding: z.preprocess(coerceNumber, z.number().int().min(0).optional().describe("Number of preceding rows in the moving window")),
     following: z.preprocess(coerceNumber, z.number().int().min(0).optional().describe("Number of following rows in the moving window")),
     partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
-    selectColumns: z.array(z.string()).optional().describe("Columns to include in result"),
+    selectColumns: z.array(z.string().trim().min(1)).min(1).optional().describe("Columns to include in result"),
     conditions: z
       .preprocess(
         normalizeConditions,

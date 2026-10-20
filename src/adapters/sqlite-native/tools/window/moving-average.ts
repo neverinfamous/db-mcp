@@ -61,11 +61,16 @@ export function createMovingAverageTool(
           ? await validatePartitionByColumns(adapter, input.table, input.partitionBy)
           : "";
 
-        const { columnList: columns, hint } = await resolveSelectColumns(
+        const {
+          columnList: columns,
+          hint,
+          projectedColumns,
+        } = await resolveSelectColumns(
           adapter,
           input.table,
           input.selectColumns,
           resolvedCol,
+          { includeProjectedColumns: true },
         );
         const partition = sanitizedPartition
           ? `PARTITION BY ${sanitizedPartition}`
@@ -131,15 +136,33 @@ export function createMovingAverageTool(
           ? `ORDER BY ${sanitizedPartition}, ${orderByExpr}`
           : `ORDER BY ${orderByExpr}`;
 
+        const uniqueProjectedCols = [
+          ...new Set(
+            (projectedColumns ?? []).filter(
+              (col) => col.toLowerCase() !== "moving_avg",
+            ),
+          ),
+        ];
+
         const buildQuery = (avgExpr: string): string => {
-          let sql = `
+          let innerSql = `
                 SELECT ${columns},
-                    ${avgExpr} as moving_avg
+                    ${avgExpr} as _mcp_moving_avg_
                 FROM ${safeTable}${whereFragment} ${outerOrderBy} LIMIT ${input.limit}`;
           if (input.offset !== undefined && input.offset > 0) {
-            sql += ` OFFSET ${input.offset}`;
+            innerSql += ` OFFSET ${input.offset}`;
           }
-          return sql;
+          if ((projectedColumns ?? []).length > 0) {
+            const outerCols = uniqueProjectedCols
+              .map((col) => {
+                const qc = quoteSingleIdentifier(col);
+                return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
+              })
+              .concat(['"_mcp_moving_avg_" AS "moving_avg"'])
+              .join(", ");
+            return `SELECT ${outerCols} FROM (${innerSql})`;
+          }
+          return innerSql.replace("as _mcp_moving_avg_", "as moving_avg");
         };
 
         const windowClause = `OVER (${partition} ORDER BY ${orderByExpr} ${frameClause})`;

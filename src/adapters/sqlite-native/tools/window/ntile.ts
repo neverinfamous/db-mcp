@@ -64,11 +64,16 @@ export function createNtileTool(adapter: NativeSqliteAdapter): ToolDefinition {
             )
           : "";
 
-        const { columnList: columns, hint } = await resolveSelectColumns(
+        const {
+          columnList: columns,
+          hint,
+          projectedColumns,
+        } = await resolveSelectColumns(
           adapter,
           input.table,
           input.selectColumns,
           "ntile",
+          { includeProjectedColumns: true },
         );
         const partition = sanitizedPartition
           ? `PARTITION BY ${sanitizedPartition}`
@@ -80,7 +85,7 @@ export function createNtileTool(adapter: NativeSqliteAdapter): ToolDefinition {
 
         let sql = `
                 SELECT ${columns},
-                    NTILE(${input.buckets}) OVER (${partition} ORDER BY ${orderByExpr}) as ntile
+                    NTILE(${input.buckets}) OVER (${partition} ORDER BY ${orderByExpr}) as _mcp_ntile_
                 FROM ${safeTable}
             `;
 
@@ -129,7 +134,25 @@ export function createNtileTool(adapter: NativeSqliteAdapter): ToolDefinition {
           sql += ` OFFSET ${input.offset}`;
         }
 
-        const result = await adapter.executeReadQuery(sql, queryParams);
+        const uniqueProjectedCols = [
+          ...new Set(
+            (projectedColumns ?? []).filter(
+              (col) => col.toLowerCase() !== "ntile",
+            ),
+          ),
+        ];
+        const finalSql =
+          (projectedColumns ?? []).length > 0
+            ? `SELECT ${uniqueProjectedCols
+                .map((col) => {
+                  const qc = quoteSingleIdentifier(col);
+                  return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
+                })
+                .concat(['"_mcp_ntile_" AS "ntile"'])
+                .join(", ")} FROM (${sql})`
+            : sql.replace("as _mcp_ntile_", "as ntile");
+
+        const result = await adapter.executeReadQuery(finalSql, queryParams);
 
         const response: Record<string, unknown> = {
           success: true,

@@ -617,7 +617,8 @@ export const RunningTotalSchema = z.preprocess(
       .optional()
       .describe("Reset running total for each partition"),
     selectColumns: z
-      .array(z.string())
+      .array(z.string().trim().min(1))
+      .min(1)
       .optional()
       .describe("Columns to include in result"),
     conditions: z
@@ -667,7 +668,8 @@ export const MovingAverageSchema = z.preprocess(
     ),
     partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
     selectColumns: z
-      .array(z.string())
+      .array(z.string().trim().min(1))
+      .min(1)
       .optional()
       .describe("Columns to include in result"),
     conditions: z
@@ -715,8 +717,13 @@ const resolveNtileAliases = (raw: unknown): unknown => {
     !/\b(asc|desc)\b/i.test(obj["orderBy"]) &&
     !obj["orderBy"].includes(",")
   ) {
-    obj["orderBy"] = `${obj["orderBy"].trim()} ${dir.trim().toUpperCase()}`;
+    const upperDir = dir.trim().toUpperCase();
+    const trimmedOrder = obj["orderBy"].trim();
+    obj["orderBy"] = /\bnulls\s+(?:first|last)\s*$/i.test(trimmedOrder)
+      ? trimmedOrder.replace(/\s+\b(nulls\s+(?:first|last))\s*$/i, ` ${upperDir} $1`)
+      : `${trimmedOrder} ${upperDir}`;
   }
+  if (obj["buckets"] === null) obj["buckets"] = undefined;
   return obj;
 };
 
@@ -732,6 +739,7 @@ export const NtileSchema = z.preprocess(
     partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
     selectColumns: z
       .array(z.string().trim().min(1))
+      .min(1)
       .optional()
       .describe("Columns to include in result"),
     conditions: z
