@@ -5,6 +5,7 @@ import {
   ResourceNotFoundError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
+import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { SpatialiteImportOutputSchema } from "../../../sqlite/schemas/index.js";
 import { resolveAliases } from "../../../sqlite/types.js";
@@ -48,20 +49,47 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
           geojson: "data",
           geomColumn: "geometryColumn",
           column: "geometryColumn",
+          col: "geometryColumn",
+          epsg: "srid",
+          crs: "srid",
+          srs: "srid",
           properties: "additionalData",
           attributes: "additionalData",
           values: "additionalData",
           extra: "additionalData",
         });
+        if (isRecord(aliased) && typeof aliased["tableName"] === "string") {
+          const rawSchema =
+            aliased["schema"] ?? aliased["database"] ?? aliased["db"];
+          if (
+            typeof rawSchema === "string" &&
+            rawSchema.trim() !== "" &&
+            !aliased["tableName"].includes(".")
+          ) {
+            aliased["tableName"] =
+              `${rawSchema.trim()}.${aliased["tableName"].trim()}`;
+          }
+        }
+        const rawDataVal = isRecord(aliased) ? aliased["data"] : undefined;
+        const rawDataRecord =
+          isRecord(rawDataVal) &&
+          Object.prototype.toString.call(rawDataVal) === "[object Object]" &&
+          !Buffer.isBuffer(rawDataVal) &&
+          !ArrayBuffer.isView(rawDataVal)
+            ? rawDataVal
+            : undefined;
         if (
           isRecord(aliased) &&
-          (aliased["format"] === undefined || aliased["format"] === null)
+          (aliased["format"] === undefined ||
+            aliased["format"] === null ||
+            (typeof aliased["format"] === "string" &&
+              aliased["format"].trim() === ""))
         ) {
           if (isRecord(params) && params["wkt"] !== undefined) {
             aliased["format"] = "wkt";
           } else if (
             (isRecord(params) && params["geojson"] !== undefined) ||
-            isRecord(aliased["data"])
+            rawDataRecord !== undefined
           ) {
             aliased["format"] = "geojson";
           } else if (typeof aliased["data"] === "string") {
@@ -82,7 +110,15 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
 
         ensureSpatialite(adapter);
 
-        const formatLower = input.format.trim().toLowerCase();
+        const rawFormatClean = unquoteIdentifier(input.format.trim())
+          .trim()
+          .toLowerCase();
+        const formatLower =
+          rawFormatClean === "ewkt"
+            ? "wkt"
+            : rawFormatClean === "geo_json" || rawFormatClean === "geo-json"
+              ? "geojson"
+              : rawFormatClean;
         // Handler-level enum validation (schema uses z.string() to avoid SDK raw MCP errors)
         if (!VALID_FORMATS.some((format) => format === formatLower)) {
           return {
@@ -102,6 +138,7 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
           geomColInfo = resolveSpatialColumn(
             input.geometryColumn,
             tableInfo.pragmaTable,
+            input.tableName,
           );
         } catch (e) {
           return {
@@ -121,9 +158,10 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
           // Parse GeoJSON and convert with SRID
           try {
             const featuresToImport = parseGeoJsonFeatures(
-              input.data,
+              rawDataRecord ?? input.data,
               input.additionalData,
               tableInfo.pragmaTable,
+              input.tableName,
             );
 
             if (featuresToImport.length === 0) {
@@ -139,6 +177,7 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                   checkCols,
                   [],
                   [],
+                  input.tableName,
                 );
                 if (!addResult.success) {
                   throw new Error(addResult.error);
@@ -207,6 +246,7 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                 const colName = resolveSpatialColumn(
                   rawKey,
                   tableInfo.pragmaTable,
+                  input.tableName,
                 ).colName;
                 if (!existingCols.includes(colName.toLowerCase())) {
                   throw new ResourceNotFoundError(
@@ -275,6 +315,7 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                     columns,
                     placeholders,
                     insertParams,
+                    input.tableName,
                   );
                   if (!addResult.success) {
                     throw new Error(addResult.error);
@@ -397,6 +438,7 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
               columns,
               placeholders,
               insertParams,
+              input.tableName,
             );
             if (!addResult.success) {
               return {

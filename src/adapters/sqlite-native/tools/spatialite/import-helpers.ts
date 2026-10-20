@@ -46,15 +46,29 @@ export function mergeAdditionalData(
   baseData: Record<string, unknown> | undefined,
   overrideProps: Record<string, unknown>,
   tableName: string,
+  rawTableQualifier?: string,
 ): Record<string, unknown> {
   if (!baseData || Object.keys(baseData).length === 0) {
-    return { ...overrideProps };
+    const copy: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(overrideProps)) {
+      Object.defineProperty(copy, k, {
+        value: v,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    }
+    return copy;
   }
   const byNormLower = new Map<string, { key: string; value: unknown }>();
   for (const [k, v] of Object.entries(baseData)) {
     let normLower = k.toLowerCase();
     try {
-      normLower = resolveSpatialColumn(k, tableName).colName.toLowerCase();
+      normLower = resolveSpatialColumn(
+        k,
+        tableName,
+        rawTableQualifier,
+      ).colName.toLowerCase();
     } catch {
       // Let processAdditionalData report invalid column names
     }
@@ -63,7 +77,11 @@ export function mergeAdditionalData(
   for (const [k, v] of Object.entries(overrideProps)) {
     let normLower = k.toLowerCase();
     try {
-      normLower = resolveSpatialColumn(k, tableName).colName.toLowerCase();
+      normLower = resolveSpatialColumn(
+        k,
+        tableName,
+        rawTableQualifier,
+      ).colName.toLowerCase();
     } catch {
       // Let processAdditionalData report invalid column names
     }
@@ -71,7 +89,12 @@ export function mergeAdditionalData(
   }
   const merged: Record<string, unknown> = {};
   for (const entry of byNormLower.values()) {
-    merged[entry.key] = entry.value;
+    Object.defineProperty(merged, entry.key, {
+      value: entry.value,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
   }
   return merged;
 }
@@ -122,11 +145,36 @@ export function sanitizeGeoJsonGeometry(
  * Parse and validate GeoJSON string into an array of features to import.
  */
 export function parseGeoJsonFeatures(
-  rawJson: string,
+  rawJson: string | Record<string, unknown>,
   baseAdditionalData: Record<string, unknown> | undefined,
   pragmaTable: string,
+  rawTableQualifier?: string,
 ): GeoJsonFeatureToImport[] {
-  const parsed: unknown = JSON.parse(rawJson);
+  const stringifyCleanGeom = (geom: Record<string, unknown>): string =>
+    JSON.stringify(sanitizeGeoJsonGeometry(geom), (_k, v: unknown) =>
+      typeof v === "bigint" ? Number(v) : v,
+    );
+  const parsed: unknown =
+    typeof rawJson === "string"
+      ? JSON.parse(
+          rawJson,
+          (
+            _key: string,
+            val: unknown,
+            context?: { source?: string },
+          ): unknown => {
+            if (
+              typeof val === "number" &&
+              !Number.isSafeInteger(val) &&
+              typeof context?.source === "string" &&
+              /^-?\d+$/.test(context.source)
+            ) {
+              return BigInt(context.source);
+            }
+            return val;
+          },
+        )
+      : rawJson;
   if (parsed === null || typeof parsed !== "object") {
     throw new Error("Must be a JSON object");
   }
@@ -160,13 +208,16 @@ export function parseGeoJsonFeatures(
         throw new Error("Feature properties must be an object or null");
       }
       const featAdditionalData = isRecord(featProps)
-        ? mergeAdditionalData(baseAdditionalData, featProps, pragmaTable)
+        ? mergeAdditionalData(
+            baseAdditionalData,
+            featProps,
+            pragmaTable,
+            rawTableQualifier,
+          )
         : { ...(baseAdditionalData ?? {}) };
       featuresToImport.push({
         geomStr:
-          geometry === null
-            ? "null"
-            : JSON.stringify(sanitizeGeoJsonGeometry(geometry)),
+          geometry === null ? "null" : stringifyCleanGeom(geometry),
         additionalData: featAdditionalData,
       });
     }
@@ -182,19 +233,23 @@ export function parseGeoJsonFeatures(
       throw new Error("Feature properties must be an object or null");
     }
     const featAdditionalData = isRecord(featProps)
-      ? mergeAdditionalData(baseAdditionalData, featProps, pragmaTable)
+      ? mergeAdditionalData(
+          baseAdditionalData,
+          featProps,
+          pragmaTable,
+          rawTableQualifier,
+        )
       : { ...(baseAdditionalData ?? {}) };
     featuresToImport.push({
       geomStr:
         obj["geometry"] === null
           ? "null"
-          : JSON.stringify(sanitizeGeoJsonGeometry(obj["geometry"])),
+          : stringifyCleanGeom(obj["geometry"]),
       additionalData: featAdditionalData,
     });
   } else {
-    const cleanGeom = sanitizeGeoJsonGeometry(obj);
     featuresToImport.push({
-      geomStr: JSON.stringify(cleanGeom),
+      geomStr: stringifyCleanGeom(obj),
       additionalData: baseAdditionalData ?? {},
     });
   }
@@ -346,12 +401,13 @@ export function processAdditionalData(
   columns: string[],
   placeholders: string[],
   insertParams: unknown[],
+  rawTableQualifier?: string,
 ): { success: true } | { success: false; error: string } {
   const seenColumns = new Set<string>();
   for (const [key, value] of Object.entries(additionalData)) {
     let colInfo: { sqlIdent: string; colName: string };
     try {
-      colInfo = resolveSpatialColumn(key, tableName);
+      colInfo = resolveSpatialColumn(key, tableName, rawTableQualifier);
     } catch (e) {
       return {
         success: false,

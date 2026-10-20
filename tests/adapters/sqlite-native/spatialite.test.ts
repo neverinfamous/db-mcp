@@ -1718,4 +1718,108 @@ describe("createSpatialImportTool", () => {
     expect(emptyTempFcRes.success).toBe(true);
     expect(emptyTempFcRes.rowsAffected).toBe(0);
   });
+
+  it("should preserve BigInt, binary views, and validate NaN/Invalid Date in parsed GeoJSON Feature properties and JSON strings", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockResolvedValue({ rows: [{ valid: 1 }] });
+    adapter.executeWriteQuery.mockResolvedValue({ rowsAffected: 1 });
+    const tool = createSpatialImportTool(adapter);
+
+    // 1. Parsed GeoJSON Feature with BigInt, Uint8Array, and Date in properties
+    const featRes = (await tool.handler(
+      {
+        schema: "main",
+        tableName: "places",
+        col: "geom",
+        epsg: 4326,
+        format: "geo_json",
+        data: {
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [10, 20] },
+          properties: {
+            big_id: BigInt("9007199254740993"),
+            raw_blob: new Uint8Array([1, 2, 3]),
+            created_at: new Date("2026-01-15T12:00:00.000Z"),
+          },
+        },
+      },
+      ctx,
+    )) as any;
+    expect(featRes.success).toBe(true);
+    expect(adapter.executeWriteQuery).toHaveBeenLastCalledWith(
+      expect.stringContaining(
+        'INSERT INTO "main"."places" ("geom", "big_id", "raw_blob", "created_at")',
+      ),
+      [
+        '{"type":"Point","coordinates":[10,20]}',
+        4326,
+        BigInt("9007199254740993"),
+        Buffer.from([1, 2, 3]),
+        "2026-01-15T12:00:00.000Z",
+      ],
+    );
+
+    // 2. GeoJSON string with 64-bit integer beyond MAX_SAFE_INTEGER preserves BigInt
+    const jsonBigIntRes = (await tool.handler(
+      {
+        tableName: "places",
+        format: "geojson",
+        data: '{"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"big_id":9007199254740993}}',
+      },
+      ctx,
+    )) as any;
+    expect(jsonBigIntRes.success).toBe(true);
+    expect(adapter.executeWriteQuery).toHaveBeenLastCalledWith(
+      expect.stringContaining('INSERT INTO "places" ("geom", "big_id")'),
+      [
+        '{"type":"Point","coordinates":[1,2]}',
+        4326,
+        BigInt("9007199254740993"),
+      ],
+    );
+
+    // 3. Reject NaN in parsed GeoJSON Feature properties
+    const nanPropRes = (await tool.handler(
+      {
+        tableName: "places",
+        format: "geojson",
+        data: {
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [1, 2] },
+          properties: { score: Number.NaN },
+        },
+      },
+      ctx,
+    )) as any;
+    expect(nanPropRes.success).toBe(false);
+    expect(nanPropRes.code).toBe("VALIDATION_ERROR");
+
+    // 4. Reject Invalid Date in parsed GeoJSON Feature properties
+    const badDatePropRes = (await tool.handler(
+      {
+        tableName: "places",
+        format: "geojson",
+        data: {
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [1, 2] },
+          properties: { created_at: new Date("invalid") },
+        },
+      },
+      ctx,
+    )) as any;
+    expect(badDatePropRes.success).toBe(false);
+    expect(badDatePropRes.code).toBe("VALIDATION_ERROR");
+
+    // 5. Reject non-plain object (e.g. Date) passed as `data`
+    const nonPlainDataRes = (await tool.handler(
+      {
+        tableName: "places",
+        format: "geojson",
+        data: new Date("2026-01-01T00:00:00Z"),
+      },
+      ctx,
+    )) as any;
+    expect(nonPlainDataRes.success).toBe(false);
+    expect(nonPlainDataRes.code).toBe("VALIDATION_ERROR");
+  });
 });

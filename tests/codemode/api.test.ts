@@ -3547,6 +3547,41 @@ describe("codemode api", () => {
         },
         expect.any(Object),
       );
+
+      // 2-arg call: tableName + trailing options object containing data
+      await geoApi["spatialiteImport"]?.("places", {
+        format: "wkt",
+        data: "POINT(1 2)",
+        additionalData: { name: "FromOptions" },
+      });
+      expect(importTool.handler).toHaveBeenCalledWith(
+        {
+          tableName: "places",
+          format: "wkt",
+          data: "POINT(1 2)",
+          additionalData: { name: "FromOptions" },
+        },
+        expect.any(Object),
+      );
+
+      // Positional geometryColumn before format and data
+      await geoApi["spatialiteImport"]?.(
+        "places",
+        "geom",
+        "wkt",
+        "POINT(3 4)",
+        { name: "WithGeomCol" },
+      );
+      expect(importTool.handler).toHaveBeenCalledWith(
+        {
+          tableName: "places",
+          geometryColumn: "geom",
+          format: "wkt",
+          data: "POINT(3 4)",
+          additionalData: { name: "WithGeomCol" },
+        },
+        expect.any(Object),
+      );
     });
 
     it("should disambiguate text.case and text.substring trailing option aliases vs condition maps", async () => {

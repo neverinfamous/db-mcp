@@ -6607,9 +6607,15 @@ function normalizeParams(
     methodName === "import" ||
     scopedKey === "geo.import"
   ) {
-    const isFormatArg = (v: unknown): boolean =>
-      typeof v === "string" &&
-      ["wkt", "geojson"].includes(v.trim().toLowerCase());
+    const isFormatArg = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const clean = v
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+      return ["wkt", "ewkt", "geojson", "geo_json", "geo-json"].includes(clean);
+    };
     const isSpatialDataString = (v: unknown): boolean => {
       if (typeof v !== "string") return false;
       const trimmed = v.trim();
@@ -6620,6 +6626,12 @@ function normalizeParams(
         )
       );
     };
+    const isGeoJsonDataRecord = (v: unknown): boolean =>
+      isRecord(v) &&
+      ("coordinates" in v ||
+        "geometries" in v ||
+        "features" in v ||
+        (v["type"] === "Feature" && "geometry" in v));
     const isNumericLikeSrid = (v: unknown): boolean =>
       typeof v === "number" ||
       (typeof v === "string" &&
@@ -6628,14 +6640,48 @@ function normalizeParams(
           /^0[xXbBoO][0-9a-fA-F]+$/.test(v.trim()) ||
           /^[+-]?Infinity$/i.test(v.trim()) ||
           /^NaN$/i.test(v.trim())));
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      /^(?:main|temp)$/i.test(
+        args[0].trim().replace(/^["'`[]|["'`\]]$/g, ""),
+      ) &&
+      typeof args[1] === "string" &&
+      args[1].trim() !== "" &&
+      !isFormatArg(args[1]) &&
+      !isSpatialDataString(args[1])
+    ) {
+      const schemaPrefix = args[0].trim().replace(/^["'`[]|["'`\]]$/g, "");
+      args = [`${schemaPrefix}.${args[1].trim()}`, ...args.slice(2)];
+    }
     const dynamicMapping: string[] = ["tableName"];
     if (args.length >= 2) {
       if (isFormatArg(args[1])) {
         dynamicMapping.push("format", "data");
       } else if (isFormatArg(args[2])) {
-        dynamicMapping.push("data", "format");
+        if (isRecord(args[1]) || isSpatialDataString(args[1])) {
+          dynamicMapping.push("data", "format");
+        } else if (
+          typeof args[1] === "string" &&
+          (isSpatialDataString(args[3]) || isRecord(args[3]))
+        ) {
+          dynamicMapping.push("geometryColumn", "format", "data");
+        } else {
+          dynamicMapping.push("data", "format");
+        }
       } else if (isRecord(args[1]) || isSpatialDataString(args[1])) {
         dynamicMapping.push("data");
+      } else if (
+        typeof args[1] === "string" &&
+        (isSpatialDataString(args[2]) || isGeoJsonDataRecord(args[2])) &&
+        isFormatArg(args[3])
+      ) {
+        dynamicMapping.push("geometryColumn", "data", "format");
+      } else if (
+        typeof args[1] === "string" &&
+        (isSpatialDataString(args[2]) || isGeoJsonDataRecord(args[2]))
+      ) {
+        dynamicMapping.push("geometryColumn", "data");
       } else {
         dynamicMapping.push("format", "data");
       }
@@ -9006,6 +9052,44 @@ function normalizeParams(
       }
       if (
         key === "data" &&
+        (methodName === "spatialiteImport" ||
+          scopedKey === "geo.spatialiteImport" ||
+          methodName === "import" ||
+          scopedKey === "geo.import")
+      ) {
+        const isGeoJsonObj =
+          "coordinates" in arg ||
+          "geometries" in arg ||
+          "features" in arg ||
+          (Reflect.get(arg, "type") === "Feature" && "geometry" in arg);
+        if (
+          !isGeoJsonObj &&
+          ("data" in arg ||
+            "wkt" in arg ||
+            "geojson" in arg ||
+            "geom" in arg ||
+            "geometry" in arg ||
+            "format" in arg ||
+            "srid" in arg ||
+            "epsg" in arg ||
+            "crs" in arg ||
+            "srs" in arg ||
+            "geometryColumn" in arg ||
+            "geometry_column" in arg ||
+            "geomColumn" in arg ||
+            "geom_column" in arg ||
+            "additionalData" in arg ||
+            "additional_data" in arg ||
+            "properties" in arg ||
+            "attributes" in arg ||
+            "values" in arg ||
+            "extra" in arg)
+        ) {
+          break; // It contains tool options rather than a raw GeoJSON geometry object
+        }
+      }
+      if (
+        key === "data" &&
         (methodName === "insert" ||
           methodName === "add" ||
           scopedKey === "json.insert" ||
@@ -9143,16 +9227,19 @@ function normalizeParams(
               result["geometryColumn"] === undefined && typeof val === "string"
             );
           }
-          if (k === "column") {
+          if (k === "column" || k === "col") {
             return (
               result["geometryColumn"] === undefined &&
               typeof val === "string" &&
               ("srid" in arg ||
+                "epsg" in arg ||
+                "crs" in arg ||
+                "srs" in arg ||
                 "additionalData" in arg ||
                 "additional_data" in arg)
             );
           }
-          if (k === "srid") {
+          if (k === "srid" || k === "epsg" || k === "crs" || k === "srs") {
             return (
               result["srid"] === undefined &&
               (typeof val === "number" ||
@@ -9173,7 +9260,7 @@ function normalizeParams(
             return (
               result["format"] === undefined &&
               typeof val === "string" &&
-              /^(?:wkt|geojson)$/i.test(val.trim())
+              /^(?:wkt|ewkt|geojson|geo_json|geo-json)$/i.test(val.trim())
             );
           }
           return false;

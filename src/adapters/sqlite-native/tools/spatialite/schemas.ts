@@ -344,9 +344,18 @@ export const SpatialIndexSchema = z.object({
  * Coerce object-typed GeoJSON to JSON string for SpatiaLite import/transform.
  */
 const coerceGeometryData = (val: unknown): unknown => {
-  if (typeof val === "object" && val !== null && !Array.isArray(val)) {
+  if (
+    typeof val === "object" &&
+    val !== null &&
+    !Array.isArray(val) &&
+    Object.prototype.toString.call(val) === "[object Object]" &&
+    !Buffer.isBuffer(val) &&
+    !ArrayBuffer.isView(val)
+  ) {
     try {
-      return JSON.stringify(val);
+      return JSON.stringify(val, (_k, v: unknown) =>
+        typeof v === "bigint" ? v.toString() : v,
+      );
     } catch {
       return val;
     }
