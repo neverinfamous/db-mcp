@@ -1748,7 +1748,7 @@ function normalizeParams(
           dynamicMapping.push("queriesToAnalyze");
         } else if (
           isSeverityLike(arg) &&
-          (hasOtherTableString || dynamicMapping.includes("table")) &&
+          (hasOtherTableString || dynamicMapping.length > 0) &&
           !dynamicMapping.includes("minSeverity")
         ) {
           dynamicMapping.push("minSeverity");
@@ -11748,6 +11748,10 @@ function normalizeParams(
           "expected_version",
           "params",
           "parameters",
+          "queryParams",
+          "query_params",
+          "values",
+          "args",
           "query",
           "sql",
           "statement",
@@ -11757,7 +11761,15 @@ function normalizeParams(
           ("params" in arg &&
             (Array.isArray(arg.params) || isRecord(arg.params))) ||
           ("parameters" in arg &&
-            (Array.isArray(arg.parameters) || isRecord(arg.parameters)));
+            (Array.isArray(arg.parameters) || isRecord(arg.parameters))) ||
+          ("queryParams" in arg &&
+            (Array.isArray(arg.queryParams) || isRecord(arg.queryParams))) ||
+          ("query_params" in arg &&
+            (Array.isArray(arg.query_params) || isRecord(arg.query_params))) ||
+          ("values" in arg &&
+            (Array.isArray(arg.values) || isRecord(arg.values))) ||
+          ("args" in arg &&
+            (Array.isArray(arg.args) || isRecord(arg.args)));
         if (
           argKeys.length > 0 &&
           argKeys.every((k) => queryOptionKeys.has(k)) &&

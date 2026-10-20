@@ -118,25 +118,51 @@ function maskSqlLiterals(sql: string, maskIdentifiers: boolean): string {
   return out;
 }
 
-/**
- * Determine whether an index definition in `sqlite_master` represents a UNIQUE index.
- */
 export function isUniqueIndexSql(sqlDef: string | null): boolean {
   if (sqlDef === null || sqlDef === "") return true;
   return /^CREATE\s+UNIQUE\s+INDEX\b/i.test(stripSqlComments(sqlDef).trim());
 }
 
-/**
- * Determine whether an index definition in `sqlite_master` is a partial index (`... WHERE ...`).
- */
 export function isPartialIndexSql(sqlDef: string | null): boolean {
   if (sqlDef === null || sqlDef === "") return false;
   return /\)\s*WHERE\s+\S/i.test(maskSqlLiterals(sqlDef, true));
 }
 
-/**
- * Collect synthetic table/subquery/CTE names referenced in `EXPLAIN QUERY PLAN` rows.
- */
+export function extractIndexColumnCollations(sqlDef: string | null, columnCount: number): string[] {
+  const result = new Array<string>(columnCount).fill("binary");
+  if (sqlDef === null || sqlDef === "" || columnCount === 0) return result;
+  const masked = maskSqlLiterals(sqlDef, false);
+  const openIdx = masked.indexOf("(");
+  if (openIdx === -1) return result;
+  const closeIdx = skipParensAt(masked, openIdx);
+  const inner = masked.slice(openIdx + 1, Math.max(openIdx + 1, closeIdx - 1));
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < inner.length; i++) {
+    const m = IDENT_RE.exec(inner.slice(i));
+    if (m !== null && m[4] === undefined) {
+      i += m[0].length - 1;
+      continue;
+    }
+    if (inner[i] === "(") depth++;
+    else if (inner[i] === ")" && depth > 0) depth--;
+    else if (inner[i] === "," && depth === 0) {
+      parts.push(inner.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(inner.slice(start));
+  for (let k = 0; k < Math.min(columnCount, parts.length); k++) {
+    const colExpr = parts[k] ?? "";
+    const collMatch = /\bCOLLATE\s+("[^"]+"|`[^`]+`|\[[^\]]+\]|[A-Za-z0-9_]+)/i.exec(colExpr);
+    if (collMatch?.[1] !== undefined) {
+      result[k] = unquoteIdentifier(collMatch[1].trim()).toLowerCase();
+    }
+  }
+  return result;
+}
+
 export function collectLocalSyntheticTables(planRows: Record<string, unknown>[]): Set<string> {
   const localSyntheticTables = new Set(SYNTHETIC_TABLES);
   for (const row of planRows) {
@@ -237,14 +263,9 @@ export function resolveTableAliasFromSql(
   sql: string,
   localSyntheticTables: Set<string>,
 ): string {
-  if (
-    tableOrAlias === "" ||
-    tableOrAlias === "unknown" ||
-    localSyntheticTables.has(tableOrAlias.toUpperCase())
-  ) {
+  if (tableOrAlias === "" || tableOrAlias === "unknown" || localSyntheticTables.has(tableOrAlias.toUpperCase())) {
     return tableOrAlias;
   }
-
   const cleaned = maskSqlLiterals(sql, false);
   const len = cleaned.length;
   const clauseRegex = /\b(FROM|JOIN|UPDATE|INTO)\b/gi;
@@ -253,7 +274,6 @@ export function resolveTableAliasFromSql(
   while ((clauseMatch = clauseRegex.exec(cleaned)) !== null) {
     const kw = (clauseMatch[1] ?? "").toUpperCase();
     let cursor = clauseMatch.index + (clauseMatch[0]?.length ?? 0);
-
     if (kw === "UPDATE") {
       const orMatch = /^\s+OR\s+(?:ROLLBACK|ABORT|REPLACE|FAIL|IGNORE)\b/i.exec(cleaned.slice(cursor));
       if (orMatch !== null) cursor += orMatch[0].length;
@@ -262,7 +282,6 @@ export function resolveTableAliasFromSql(
     while (cursor < len) {
       cursor = skipWsAt(cleaned, cursor);
       if (cursor >= len) break;
-
       if (cleaned[cursor] === "(") {
         cursor = skipParensAt(cleaned, cursor);
         const maybeAs = readIdentAt(cleaned, cursor);
@@ -275,39 +294,23 @@ export function resolveTableAliasFromSql(
           }
         }
         cursor = skipWsAt(cleaned, cursor);
-        if (kw === "FROM" && cleaned[cursor] === ",") {
-          cursor++;
-          continue;
-        }
+        if (kw === "FROM" && cleaned[cursor] === ",") { cursor++; continue; }
         break;
       }
 
       const firstIdent = readIdentAt(cleaned, cursor);
-      if (
-        firstIdent === null ||
-        (!firstIdent.quoted && CLAUSE_STOP_KEYWORDS.has(firstIdent.value.toUpperCase()))
-      ) {
-        break;
-      }
-
+      if (firstIdent === null || (!firstIdent.quoted && CLAUSE_STOP_KEYWORDS.has(firstIdent.value.toUpperCase()))) break;
       let tableName = firstIdent.value;
       cursor = firstIdent.end;
-
       const dotCheck = skipWsAt(cleaned, cursor);
       if (cleaned[dotCheck] === ".") {
         const secondIdent = readIdentAt(cleaned, dotCheck + 1);
-        if (secondIdent !== null) {
-          tableName = secondIdent.value;
-          cursor = secondIdent.end;
-        }
+        if (secondIdent !== null) { tableName = secondIdent.value; cursor = secondIdent.end; }
       }
 
-      const indexedSuffixRe =
-        /^\s+(?:INDEXED\s+BY\s+(?:"[^"]+"|`[^`]+`|\[[^\]]+\]|[A-Za-z0-9_]+)|NOT\s+INDEXED)\b/i;
-
+      const indexedSuffixRe = /^\s+(?:INDEXED\s+BY\s+(?:"[^"]+"|`[^`]+`|\[[^\]]+\]|[A-Za-z0-9_]+)|NOT\s+INDEXED)\b/i;
       const indexedMatchBefore = indexedSuffixRe.exec(cleaned.slice(cursor));
       if (indexedMatchBefore !== null) cursor += indexedMatchBefore[0].length;
-
       const afterTableWs = skipWsAt(cleaned, cursor);
       if (cleaned[afterTableWs] === "(") cursor = skipParensAt(cleaned, afterTableWs);
 
@@ -322,23 +325,14 @@ export function resolveTableAliasFromSql(
           cursor = nextIdent.end;
         }
       }
-
       const indexedMatchAfter = indexedSuffixRe.exec(cleaned.slice(cursor));
       if (indexedMatchAfter !== null) cursor += indexedMatchAfter[0].length;
-
-      if (aliasToken !== null && aliasToken.value.toLowerCase() === tableOrAlias.toLowerCase()) {
-        return tableName;
-      }
-
+      if (aliasToken !== null && aliasToken.value.toLowerCase() === tableOrAlias.toLowerCase()) return tableName;
       cursor = skipWsAt(cleaned, cursor);
-      if (kw === "FROM" && cleaned[cursor] === ",") {
-        cursor++;
-        continue;
-      }
+      if (kw === "FROM" && cleaned[cursor] === ",") { cursor++; continue; }
       break;
     }
   }
-
   return tableOrAlias;
 }
 
@@ -425,8 +419,14 @@ export async function resolveIndexAuditTargetTable(
     return makeValidationError(`Invalid table name '${truncated}'`);
   }
 
-  const hasEmptySchemaPrefix =
-    parsed.schema?.trim() === "" && !trimmed.startsWith(".");
+  let innerParsed: { table: string; schema?: string } | undefined;
+  if (parsed.schema === undefined && rawUnquoted.includes(".") && !rawUnquoted.startsWith(".")) {
+    try { innerParsed = parseTableReference(rawUnquoted); } catch { /* Ignore */ }
+  }
+  const effectiveSchema = parsed.schema ?? innerParsed?.schema;
+  const effectiveTable = parsed.schema !== undefined ? parsed.table : (innerParsed?.table ?? parsed.table);
+
+  const hasEmptySchemaPrefix = parsed.schema?.trim() === "" && !trimmed.startsWith(".");
   if (
     trimmed.includes("\x00") || rawUnquoted.trim() === "" || rawUnquoted.length > 255 ||
     /^\.+$/.test(rawUnquoted.trim()) || parsed.table.trim() === "" ||
@@ -438,7 +438,7 @@ export async function resolveIndexAuditTargetTable(
   const catalogTables = new Set(["sqlite_master", "sqlite_schema", "sqlite_temp_master", "sqlite_temp_schema"]);
   if (
     catalogTables.has(rawUnquoted.toLowerCase()) ||
-    (parsed.schema !== undefined && ["main", "temp"].includes(parsed.schema.toLowerCase()) && catalogTables.has(parsed.table.toLowerCase()))
+    (effectiveSchema !== undefined && ["main", "temp"].includes(effectiveSchema.toLowerCase()) && catalogTables.has(effectiveTable.toLowerCase()))
   ) {
     return makeValidationError(`Cannot audit indexes on internal SQLite catalog table '${rawUnquoted}'.`);
   }
@@ -463,7 +463,7 @@ export async function resolveIndexAuditTargetTable(
     } catch { /* Ignore */ }
   }
 
-  if (parsed.schema !== undefined && !trimmed.startsWith(".")) {
+  if (effectiveSchema !== undefined && !trimmed.startsWith(".") && effectiveTable.trim() !== "") {
     const attachedSchemas = new Map<string, string>([["main", "main"], ["temp", "temp"]]);
     try {
       const dbList = await adapter.executeReadQuery(`PRAGMA database_list`);
@@ -473,12 +473,12 @@ export async function resolveIndexAuditTargetTable(
       }
     } catch { /* Ignore */ }
 
-    const canonicalSchema = attachedSchemas.get(parsed.schema.toLowerCase());
+    const canonicalSchema = attachedSchemas.get(effectiveSchema.toLowerCase());
     if (canonicalSchema !== undefined) {
       const prefix = canonicalSchema.toLowerCase() === "main" ? "main." : `${quoteSingleIdentifier(canonicalSchema)}.`;
       const schemaCheck = await adapter.executeReadQuery(
         `SELECT type, name, sql FROM ${prefix}sqlite_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE`,
-        [parsed.table],
+        [effectiveTable],
       );
       if ((schemaCheck.rows?.length ?? 0) > 0 && schemaCheck.rows?.[0]) {
         return finalizeTargetRow(schemaCheck.rows[0], trimmed, canonicalSchema, prefix);

@@ -281,72 +281,59 @@ describe("Introspection Query Tools", () => {
       expect(missingFkCols).toContain("lead_id");
     });
 
-    it("should audit dotted table names and reject views or invalid identifiers", async () => {
-      await adapter.executeWriteQuery(
-        `CREATE TABLE "dot.table" (id INTEGER PRIMARY KEY, val TEXT)`,
-      );
-      await adapter.executeWriteQuery(
-        `CREATE VIEW emp_view AS SELECT * FROM employees`,
-      );
+    it("should audit dotted table names, outer-quoted schemas, collations, and reject views or invalid identifiers", async () => {
+      await adapter.executeWriteQuery(`CREATE TABLE "dot.table" (id INTEGER PRIMARY KEY, val TEXT)`);
+      await adapter.executeWriteQuery(`CREATE VIEW emp_view AS SELECT * FROM employees`);
 
-      const dotRes = (await tools.get("sqlite_index_audit")?.({
-        table: "dot.table",
-      })) as { success: boolean };
+      const dotRes = (await tools.get("sqlite_index_audit")?.({ table: "dot.table" })) as { success: boolean };
       expect(dotRes.success).toBe(true);
 
-      const viewRes = (await tools.get("sqlite_index_audit")?.({
-        table: "emp_view",
-      })) as { success: boolean; code?: string };
+      const outerSchemaRes = (await tools.get("sqlite_index_audit")?.({ table: '"main.employees"' })) as { success: boolean };
+      expect(outerSchemaRes.success).toBe(true);
+
+      const viewRes = (await tools.get("sqlite_index_audit")?.({ table: "emp_view" })) as { success: boolean; code?: string };
       expect(viewRes.success).toBe(false);
       expect(viewRes.code).toBe("VALIDATION_ERROR");
 
-      const missingDotRes = (await tools.get("sqlite_index_audit")?.({
-        table: "nonexistent.table",
-      })) as { success: boolean; code?: string };
+      const missingDotRes = (await tools.get("sqlite_index_audit")?.({ table: "nonexistent.table" })) as { success: boolean; code?: string };
       expect(missingDotRes.success).toBe(false);
       expect(missingDotRes.code).toBe("TABLE_NOT_FOUND");
 
-      await adapter.executeWriteQuery(
-        `CREATE TABLE ".lead_audit" (id INTEGER PRIMARY KEY, code TEXT UNIQUE, email TEXT)`,
-      );
-      await adapter.executeWriteQuery(
-        `CREATE INDEX aaa_code_idx ON ".lead_audit"(code)`,
-      );
-      await adapter.executeWriteQuery(
-        `CREATE INDEX bbb_email_idx ON ".lead_audit"(email)`,
-      );
-      await adapter.executeWriteQuery(
-        `CREATE UNIQUE INDEX zzz_email_unique_idx ON ".lead_audit"(email)`,
-      );
+      await adapter.executeWriteQuery(`CREATE TABLE ".lead_audit" (id INTEGER PRIMARY KEY, code TEXT UNIQUE, email TEXT, name TEXT)`);
+      await adapter.executeWriteQuery(`CREATE INDEX aaa_code_idx ON ".lead_audit"(code)`);
+      await adapter.executeWriteQuery(`CREATE INDEX bbb_email_idx ON ".lead_audit"(email)`);
+      await adapter.executeWriteQuery(`CREATE UNIQUE INDEX zzz_email_unique_idx ON ".lead_audit"(email)`);
+      await adapter.executeWriteQuery(`CREATE INDEX idx_name_bin ON ".lead_audit"(name)`);
+      await adapter.executeWriteQuery(`CREATE INDEX idx_name_nocase ON ".lead_audit"(name COLLATE NOCASE)`);
+      await adapter.executeWriteQuery(`CREATE INDEX idx_name_nocase_code ON ".lead_audit"(name COLLATE NOCASE, code)`);
 
-      const leadRes = (await tools.get("sqlite_index_audit")?.({
-        table: ".lead_audit",
-      })) as {
+      const leadRes = (await tools.get("sqlite_index_audit")?.({ table_name: ".lead_audit", min_severity: null, queries_to_analyze: null })) as {
         success: boolean;
         findings: { type: string; index?: string; redundantOf?: string }[];
       };
       expect(leadRes.success).toBe(true);
-      const redundantMap = new Map(
-        leadRes.findings
-          .filter((f) => f.type === "redundant")
-          .map((f) => [f.index, f.redundantOf]),
-      );
+      const redundantMap = new Map(leadRes.findings.filter((f) => f.type === "redundant").map((f) => [f.index, f.redundantOf]));
       expect(redundantMap.get("aaa_code_idx")).toMatch(/^sqlite_autoindex_/);
       expect(redundantMap.get("bbb_email_idx")).toBe("zzz_email_unique_idx");
+      expect(redundantMap.has("idx_name_bin")).toBe(false);
+      expect(redundantMap.get("idx_name_nocase")).toBe("idx_name_nocase_code");
 
-      const dotOnlyRes = (await tools.get("sqlite_index_audit")?.({
-        table: '"."',
-      })) as { success: boolean; code?: string };
+      const suppressedComp = (await tools.get("sqlite_index_audit")?.({
+        table: null, recommend_composite: false, queries_to_analyze: [{ query: "SELECT * FROM employees WHERE name = ?", values: ["Alice"] }],
+      })) as { success: boolean; summary: { missingComposite: number } };
+      expect(suppressedComp.success).toBe(true);
+      expect(suppressedComp.summary.missingComposite).toBe(0);
+
+      const dotOnlyRes = (await tools.get("sqlite_index_audit")?.({ table: '"."' })) as { success: boolean; code?: string };
       expect(dotOnlyRes.code).toBe("VALIDATION_ERROR");
 
-      const catalogRes = (await tools.get("sqlite_index_audit")?.({
-        table: "main.sqlite_master",
-      })) as { success: boolean; code?: string };
+      const catalogRes = (await tools.get("sqlite_index_audit")?.({ table: "main.sqlite_master" })) as { success: boolean; code?: string };
       expect(catalogRes.code).toBe("VALIDATION_ERROR");
 
-      const sevFallback = (await tools.get("sqlite_index_audit")?.({
-        table: "warning",
-      })) as { success: boolean };
+      const outerCatalogRes = (await tools.get("sqlite_index_audit")?.({ table: '"main.sqlite_master"' })) as { success: boolean; code?: string };
+      expect(outerCatalogRes.code).toBe("VALIDATION_ERROR");
+
+      const sevFallback = (await tools.get("sqlite_index_audit")?.({ table: "warning" })) as { success: boolean };
       expect(sevFallback.success).toBe(true);
     });
   });
@@ -462,12 +449,12 @@ describe("Introspection Query Tools", () => {
     });
 
     it("should resolve table aliases in comma-joins after post-alias NOT INDEXED / INDEXED BY and not misclassify table names containing scan", async () => {
-      await adapter.executeWriteQuery(
-        `CREATE INDEX idx_emp_dept_comma ON employees(dept_id)`,
-      );
+      await adapter.executeWriteQuery(`CREATE INDEX idx_emp_dept_comma ON employees(dept_id)`);
 
       const result = (await tools.get("sqlite_query_plan")?.({
-        sql: "SELECT * FROM departments d NOT INDEXED, employees e INDEXED BY idx_emp_dept_comma WHERE e.dept_id = d.id",
+        sql: null,
+        query: "SELECT * FROM departments d NOT INDEXED, employees e INDEXED BY idx_emp_dept_comma WHERE e.dept_id = d.id",
+        parameters: null,
       })) as {
         success: boolean;
         plan: { detail: string; table?: string }[];
@@ -479,12 +466,10 @@ describe("Introspection Query Tools", () => {
       expect(tables).toContain("employees");
       expect(tables).not.toContain("e");
 
-      await adapter.executeWriteQuery(
-        `CREATE TABLE scan_logs (id INTEGER PRIMARY KEY, msg TEXT)`,
-      );
+      await adapter.executeWriteQuery(`CREATE TABLE scan_logs (id INTEGER PRIMARY KEY, msg TEXT)`);
       const pkPlan = (await tools.get("sqlite_query_plan")?.({
-        sql: "SELECT * FROM scan_logs WHERE id = ?",
-        parameters: [1],
+        statement: "SELECT * FROM scan_logs WHERE id = ?",
+        values: [1],
       })) as {
         success: boolean;
         plan: { scanType?: string }[];

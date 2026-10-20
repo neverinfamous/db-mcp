@@ -44,6 +44,10 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
         const mappedParams = mapStrictAliases(params, {
           statement: "sql",
           params: "parameters",
+          queryParams: "parameters",
+          query_params: "parameters",
+          values: "parameters",
+          args: "parameters",
         });
         const input = QueryPlanSchema.parse(mappedParams);
         const sql = (input.sql || input.query || "").trim();

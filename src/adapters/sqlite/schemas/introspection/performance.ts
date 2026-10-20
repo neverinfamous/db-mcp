@@ -194,42 +194,65 @@ export const StorageAnalysisSchema = z
 
 export type StorageAnalysisInput = z.infer<typeof StorageAnalysisSchema>;
 
-export const QueryPlanSchema = z.object({
-  sql: z.string().default("").describe("SQL query to analyze (SELECT/WITH/UPDATE/DELETE/INSERT/REPLACE/VALUES)"), query: z.string().optional().describe("Legacy alias for sql"),
-  parameters: z.union([z.array(z.unknown()), z.record(z.string(), z.unknown())]).optional().describe("Optional parameters to bind to the query"),
-}).strict();
+export const QueryPlanSchema = z
+  .object({
+    sql: z
+      .preprocess(
+        (val: unknown): unknown => (val === null ? undefined : val),
+        z.string().default(""),
+      )
+      .describe(
+        "SQL query to analyze (SELECT/WITH/UPDATE/DELETE/INSERT/REPLACE/VALUES)",
+      ),
+    query: z
+      .preprocess(
+        (val: unknown): unknown => (val === null ? undefined : val),
+        z.string().optional(),
+      )
+      .describe("Legacy alias for sql"),
+    parameters: z
+      .preprocess(
+        (val: unknown): unknown => (val === null ? undefined : val),
+        z.union([z.array(z.unknown()), z.record(z.string(), z.unknown())]).optional(),
+      )
+      .describe("Optional parameters to bind to the query"),
+  })
+  .strict();
 
 export type QueryPlanInput = z.infer<typeof QueryPlanSchema>;
 
-const coerceLowerEnum = (val: unknown): unknown =>
-  typeof val === "string" ? val.trim().toLowerCase() : val;
+const coerceLowerEnum = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  return typeof val === "string" ? val.trim().toLowerCase() : val;
+};
 
 const coerceQueryItem = (item: unknown): unknown => {
   if (typeof item === "object" && item !== null && !Array.isArray(item)) {
     const obj: Record<string, unknown> = { ...item };
-    if (obj["sql"] === undefined) {
-      if (obj["query"] !== undefined) {
+    if (obj["sql"] === undefined || obj["sql"] === null) {
+      if (typeof obj["query"] === "string") {
         obj["sql"] = obj["query"];
-        Reflect.deleteProperty(obj, "query");
-      } else if (obj["statement"] !== undefined) {
+      } else if (typeof obj["statement"] === "string") {
         obj["sql"] = obj["statement"];
-        Reflect.deleteProperty(obj, "statement");
       }
-    } else {
-      Reflect.deleteProperty(obj, "query");
-      Reflect.deleteProperty(obj, "statement");
     }
-    if (obj["parameters"] === undefined) {
-      if (obj["params"] !== undefined) {
-        obj["parameters"] = obj["params"];
-        Reflect.deleteProperty(obj, "params");
-      } else if (obj["queryParams"] !== undefined) {
-        obj["parameters"] = obj["queryParams"];
-        Reflect.deleteProperty(obj, "queryParams");
+    Reflect.deleteProperty(obj, "query");
+    Reflect.deleteProperty(obj, "statement");
+    if (obj["parameters"] === undefined || obj["parameters"] === null) {
+      const altParams =
+        obj["params"] ??
+        obj["queryParams"] ??
+        obj["query_params"] ??
+        obj["values"] ??
+        obj["args"];
+      if (altParams !== undefined && altParams !== null) {
+        obj["parameters"] = altParams;
+      } else {
+        Reflect.deleteProperty(obj, "parameters");
       }
-    } else {
-      Reflect.deleteProperty(obj, "params");
-      Reflect.deleteProperty(obj, "queryParams");
+    }
+    for (const k of ["params", "queryParams", "query_params", "values", "args"]) {
+      Reflect.deleteProperty(obj, k);
     }
     return obj;
   }
@@ -237,10 +260,11 @@ const coerceQueryItem = (item: unknown): unknown => {
 };
 
 const coerceQueriesToAnalyze = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "string") {
     return [val];
   }
-  if (typeof val === "object" && val !== null && !Array.isArray(val)) {
+  if (typeof val === "object" && !Array.isArray(val)) {
     return [coerceQueryItem(val)];
   }
   if (Array.isArray(val)) {
@@ -252,8 +276,10 @@ const coerceQueriesToAnalyze = (val: unknown): unknown => {
 export const IndexAuditSchema = z
   .object({
     table: z
-      .string()
-      .optional()
+      .preprocess(
+        (val: unknown): unknown => (val === null ? undefined : val),
+        z.string().optional(),
+      )
       .describe("Optional table name to audit (default: all tables)"),
     excludeSystemTables: z.preprocess(
       coerceBoolean,
@@ -278,7 +304,6 @@ export const IndexAuditSchema = z
       z
         .boolean()
         .optional()
-        .default(false)
         .describe(
           "Analyze queriesToAnalyze to recommend composite/partial indexes",
         )
@@ -293,11 +318,15 @@ export const IndexAuditSchema = z
               .object({
                 sql: z.string().describe("The SQL query string to analyze"),
                 parameters: z
-                  .union([
-                    z.array(z.unknown()),
-                    z.record(z.string(), z.unknown()),
-                  ])
-                  .optional()
+                  .preprocess(
+                    (val: unknown): unknown => (val === null ? undefined : val),
+                    z
+                      .union([
+                        z.array(z.unknown()),
+                        z.record(z.string(), z.unknown()),
+                      ])
+                      .optional(),
+                  )
                   .describe("Optional parameters to bind to the query"),
               })
               .strict(),
@@ -311,7 +340,7 @@ export const IndexAuditSchema = z
     ),
   })
   .strict()
-  .default({ recommendComposite: false });
+  .default({});
 
 export type IndexAuditInput = z.infer<typeof IndexAuditSchema>;
 
