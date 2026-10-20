@@ -227,6 +227,9 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
           columnName: "column",
           column_name: "column",
           col: "column",
+          field: "column",
+          valueColumn: "column",
+          value_column: "column",
         });
         aliasedParams = resolveAliases(aliasedParams, {
           condition: "conditions",
@@ -253,13 +256,30 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
           if (trimmedColumn === "1" && input.column?.trim() === "1" && !/^["'`[]/.test(input.column.trim())) {
             column = "1";
           } else if (input.column) {
-            const resolved = await resolveConvenienceColumn(
-              adapter,
-              input.table,
-              target,
-              input.column,
-            );
-            column = resolved.sqlExpr;
+            try {
+              const resolved = await resolveConvenienceColumn(
+                adapter,
+                input.table,
+                target,
+                input.column,
+              );
+              column = resolved.sqlExpr;
+            } catch (colErr: unknown) {
+              if (
+                !/["'`\]]\s*$/.test(trimmedColumn) &&
+                unquoteIdentifier(
+                  quoteTableColumn(
+                    trimmedColumn,
+                    resolvedTableName,
+                    resolvedSchema,
+                  ),
+                ) === "*"
+              ) {
+                column = "*";
+              } else {
+                throw colErr;
+              }
+            }
           }
         }
 

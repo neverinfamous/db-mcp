@@ -93,6 +93,10 @@ export const DateMathOutputSchema = z
 // =============================================================================
 
 const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "number") {
+    if (val === 1) return true;
+    if (val === 0) return false;
+  }
   if (typeof val === "string") {
     const lower = val.trim().toLowerCase();
     if (lower === "true" || lower === "1") return true;
@@ -472,6 +476,11 @@ const preprocessFilterParams = (
   const resolved = resolveAliases(val, aliases);
   if (isRecord(resolved)) {
     const target: Record<string, unknown> = { ...resolved };
+    if (target["column"] === null) delete target["column"];
+    if (target["distinct"] === null) delete target["distinct"];
+    if (target["conditions"] === null) delete target["conditions"];
+    if (target["whereClause"] === null) delete target["whereClause"];
+    if (target["schema"] === null) delete target["schema"];
     applySchemaToTable(target);
     if (typeof target["conditions"] === "string") {
       try {
@@ -527,6 +536,9 @@ export const CountSchema = z.preprocess(
       columnName: "column",
       column_name: "column",
       col: "column",
+      field: "column",
+      valueColumn: "column",
+      value_column: "column",
     }),
   z.object({
     table: z

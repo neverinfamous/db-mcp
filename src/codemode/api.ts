@@ -4159,6 +4159,38 @@ function normalizeParams(
   }
 
   if (
+    (methodName === "exists" || scopedKey === "core.exists") &&
+    args.length >= 2 &&
+    typeof args[0] === "string" &&
+    typeof args[1] === "string"
+  ) {
+    const cleanArg0 = args[0]
+      .trim()
+      .replace(/^["'`[]|["'`\]]$/g, "")
+      .trim();
+    const cleanArg1 = args[1]
+      .trim()
+      .replace(/^["'`[]|["'`\]]$/g, "")
+      .trim();
+    const isWhereOrJson1 =
+      (args[1].trim().startsWith("[") &&
+        args[1].trim().endsWith("]") &&
+        (args[1].includes("{") || args[1].trim() === "[]")) ||
+      (args[1].trim().startsWith("{") && args[1].trim().endsWith("}")) ||
+      /[;]|--|\/\*|(?:[=<>!]+|\s+(?:is|not|in|like|glob|between|and|or)\s+)/i.test(
+        args[1],
+      );
+    if (
+      ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+      cleanArg1 !== "" &&
+      !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+      !isWhereOrJson1
+    ) {
+      effectiveParamMapping = ["schema", "table", "conditions"];
+    }
+  }
+
+  if (
     ((methodName === "count" || scopedKey === "core.count") &&
       groupName !== "vector") ||
     methodName === "statsCount" ||
@@ -4217,8 +4249,39 @@ function normalizeParams(
     const isWhereCond = (v: unknown): boolean =>
       Array.isArray(v) || isRecord(v) || isWhereString(v);
     if (args.length >= 2) {
-      const dynamicMapping: string[] = ["table"];
-      for (let i = 1; i < args.length; i++) {
+      const cleanArg0 =
+        typeof args[0] === "string"
+          ? args[0].trim().replace(/^["'`[]|["'`\]]$/g, "").trim()
+          : "";
+      const cleanArg1 =
+        typeof args[1] === "string"
+          ? args[1].trim().replace(/^["'`[]|["'`\]]$/g, "").trim()
+          : "";
+      const isLeadingSchema =
+        typeof args[0] === "string" &&
+        typeof args[1] === "string" &&
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        cleanArg1 !== "*" &&
+        cleanArg1 !== "1" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !isBoolLike(args[1]) &&
+        !isWhereString(args[1]) &&
+        !isUnsafeWhereString(args[1]);
+      if (isLeadingSchema && isStatsCount) {
+        const rawTbl = (args[1] as string).trim();
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+      const useSchemaSlot = isLeadingSchema && !isStatsCount;
+      const dynamicMapping: string[] = useSchemaSlot
+        ? ["schema", "table"]
+        : ["table"];
+      for (let i = useSchemaSlot ? 2 : 1; i < args.length; i++) {
         const arg = args[i];
         if (isBoolLike(arg) && !dynamicMapping.includes("distinct")) {
           dynamicMapping.push("distinct");
@@ -8993,7 +9056,15 @@ function normalizeParams(
                     "where",
                     "whereClause",
                     ...(result["column"] === undefined
-                      ? ["column", "columnName", "col", "field", "valueColumn"]
+                      ? [
+                          "column",
+                          "columnName",
+                          "column_name",
+                          "col",
+                          "field",
+                          "valueColumn",
+                          "value_column",
+                        ]
                       : []),
                     ...(result["distinct"] === undefined ? ["distinct"] : []),
                   ])

@@ -743,6 +743,76 @@ describe("Core Tools - Convenience", () => {
       })) as { success: boolean; count: number };
       expect(resImplicitRowidOnLitTbl.success).toBe(true);
       expect(resImplicitRowidOnLitTbl.count).toBe(2);
+
+      // Table-qualified wildcard (table.* / schema.table.*), field/valueColumn aliases, numeric distinct, null optionals, and Code Mode leading schema
+      const resWildcard2 = (await tools.get("sqlite_count")?.({
+        table: "dot.count_tbl",
+        column: '"dot.count_tbl".*',
+      })) as { success: boolean; count: number };
+      expect(resWildcard2.success).toBe(true);
+      expect(resWildcard2.count).toBe(4);
+
+      const resWildcard3 = (await tools.get("sqlite_count")?.({
+        table: "lit_rowid_tbl",
+        column: "main.lit_rowid_tbl.*",
+      })) as { success: boolean; count: number };
+      expect(resWildcard3.success).toBe(true);
+      expect(resWildcard3.count).toBe(2);
+
+      const resWildcardDistinctErr = (await tools.get("sqlite_count")?.({
+        table: "lit_rowid_tbl",
+        column: "lit_rowid_tbl.*",
+        distinct: true,
+      })) as { success: boolean; code?: string };
+      expect(resWildcardDistinctErr.success).toBe(false);
+      expect(resWildcardDistinctErr.code).toBe("VALIDATION_ERROR");
+
+      const resFieldAlias = (await tools.get("sqlite_count")?.({
+        table: "dot.count_tbl",
+        field: "my.col",
+        distinct: 1,
+        conditions: null,
+        whereClause: null,
+      })) as { success: boolean; count: number };
+      expect(resFieldAlias.success).toBe(true);
+      expect(resFieldAlias.count).toBe(2);
+
+      const resValColAlias = (await tools.get("sqlite_count")?.({
+        table: "dot.count_tbl",
+        valueColumn: "my.col",
+        distinct: 0,
+      })) as { success: boolean; count: number };
+      expect(resValColAlias.success).toBe(true);
+      expect(resValColAlias.count).toBe(3);
+
+      const resNullOpts = (await tools.get("sqlite_count")?.({
+        table: "dot.count_tbl",
+        column: null,
+        distinct: null,
+      })) as { success: boolean; count: number };
+      expect(resNullOpts.success).toBe(true);
+      expect(resNullOpts.count).toBe(4);
+
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        timestamp: new Date(),
+        requestId: "test-count-api",
+        scopes: ["read", "write", "admin"],
+      } as never);
+      const resApiSchemaCount = (await api.core["count"]?.(
+        "main",
+        "dot.count_tbl",
+        "my.col",
+        true,
+      )) as { success: boolean; count: number };
+      expect(resApiSchemaCount.success).toBe(true);
+      expect(resApiSchemaCount.count).toBe(2);
+
+      const resApiFieldOptCount = (await api.core["count"]?.("dot.count_tbl", {
+        field: "my.col",
+        distinct: true,
+      })) as { success: boolean; count: number };
+      expect(resApiFieldOptCount.success).toBe(true);
+      expect(resApiFieldOptCount.count).toBe(2);
     });
   });
 
@@ -851,6 +921,27 @@ describe("Core Tools - Convenience", () => {
       })) as { success: boolean; exists: boolean };
       expect(resLitExists.success).toBe(true);
       expect(resLitExists.exists).toBe(true);
+
+      const resNullExistsOpts = (await tools.get("sqlite_exists")?.({
+        table: "lit_exists_tbl",
+        conditions: null,
+        whereClause: null,
+      })) as { success: boolean; exists: boolean };
+      expect(resNullExistsOpts.success).toBe(true);
+      expect(resNullExistsOpts.exists).toBe(true);
+
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        timestamp: new Date(),
+        requestId: "test-exists-api",
+        scopes: ["read", "write", "admin"],
+      } as never);
+      const resApiSchemaExists = (await api.core["exists"]?.(
+        "main",
+        "lit_exists_tbl",
+        { id: 1 },
+      )) as { success: boolean; exists: boolean };
+      expect(resApiSchemaExists.success).toBe(true);
+      expect(resApiSchemaExists.exists).toBe(true);
     });
   });
 
