@@ -2559,6 +2559,20 @@ describe("codemode api", () => {
         { schema: "temp", tableName: "fts_docs", ifExists: false },
         expect.any(Object),
       );
+
+      // dropVirtualTable("temp", true, "fts_docs") -> { schema: "temp", ifExists: true, tableName: "fts_docs" }
+      await adminApi["dropVirtualTable"]?.("temp", true, "fts_docs");
+      expect(dropVtTool.handler).toHaveBeenCalledWith(
+        { schema: "temp", ifExists: true, tableName: "fts_docs" },
+        expect.any(Object),
+      );
+
+      // dropVirtualTable(true, "fts_docs") -> { ifExists: true, tableName: "fts_docs" }
+      await adminApi["dropVirtualTable"]?.(true, "fts_docs");
+      expect(dropVtTool.handler).toHaveBeenCalledWith(
+        { ifExists: true, tableName: "fts_docs" },
+        expect.any(Object),
+      );
     });
 
     it("should disambiguate positional arguments and aliases for admin.vacuum and admin.listVirtualTables", async () => {

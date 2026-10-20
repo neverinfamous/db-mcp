@@ -82,15 +82,16 @@ export async function lookupVirtualTable(
   quoteIdentifier(rawName);
 
   let explicitSchema: string | undefined;
+  let isQuotedExplicitSchema = false;
   if (input.schema !== undefined) {
     const trimmedSchema = input.schema.trim();
-    const isQuotedSchema =
+    isQuotedExplicitSchema =
       (trimmedSchema.startsWith('"') && trimmedSchema.endsWith('"')) ||
       (trimmedSchema.startsWith("'") && trimmedSchema.endsWith("'")) ||
       (trimmedSchema.startsWith("`") && trimmedSchema.endsWith("`")) ||
       (trimmedSchema.startsWith("[") && trimmedSchema.endsWith("]"));
     if (
-      !isQuotedSchema &&
+      !isQuotedExplicitSchema &&
       (trimmedSchema.startsWith(".") || trimmedSchema.endsWith("."))
     ) {
       throw new InvalidIdentifierError(
@@ -120,7 +121,7 @@ export async function lookupVirtualTable(
     parsed.schema !== "" &&
     parsed.schema.toLowerCase() === explicitSchema.toLowerCase();
 
-  const displayTable =
+  let displayTable =
     explicitSchema !== undefined
       ? hasMatchingSchemaPrefix
         ? `${explicitSchema}.${parsed.table}`
@@ -151,13 +152,36 @@ export async function lookupVirtualTable(
   let schemaNotFound = false;
 
   if (explicitSchema !== undefined) {
-    const lowerSchema = schemaPart.toLowerCase();
-    const matchedDbName =
+    let lowerSchema = schemaPart.toLowerCase();
+    let matchedDbName =
       dbNames.find((n) => n.toLowerCase() === lowerSchema) ??
       (lowerSchema === "main" || lowerSchema === "temp"
         ? lowerSchema
         : undefined);
+    // Support swapped positional (schema, tableName) when tableName is an attached database name
+    if (!matchedDbName && parsed.schema === undefined) {
+      const swappedDb = dbNames.find(
+        (n) => n.toLowerCase() === rawUnquotedTable.toLowerCase(),
+      );
+      if (swappedDb) {
+        matchedDbName = swappedDb;
+        schemaPart = swappedDb;
+        lowerSchema = swappedDb.toLowerCase();
+        const swappedParsed = parseTableReference(explicitSchema);
+        actualTableName =
+          swappedParsed.schema?.toLowerCase() === lowerSchema
+            ? unquoteIdentifier(swappedParsed.table.trim())
+            : explicitSchema;
+        displayTable = `${swappedDb}.${actualTableName}`;
+      }
+    }
     if (!matchedDbName) {
+      if (!isQuotedExplicitSchema && explicitSchema.includes(".")) {
+        throw new InvalidIdentifierError(
+          input.schema ?? explicitSchema,
+          "Schema name cannot contain unquoted dots",
+        );
+      }
       schemaNotFound = true;
     } else {
       const prefix = quoteSingleIdentifier(matchedDbName) + ".";

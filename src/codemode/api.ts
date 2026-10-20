@@ -8259,9 +8259,10 @@ function normalizeParams(
       .replace(/^["'`[]|["'`\]]$/g, "")
       .toLowerCase();
     if (
-      (firstLower === "main" || firstLower === "temp") &&
-      secondLower !== "main" &&
-      secondLower !== "temp"
+      ((firstLower === "main" || firstLower === "temp") &&
+        secondLower !== "main" &&
+        secondLower !== "temp") ||
+      (!firstLower.includes(".") && secondLower.includes("."))
     ) {
       effectiveParamMapping = ["schema", "tableName"];
     }
@@ -8273,22 +8274,68 @@ function normalizeParams(
     scopedKey === "admin.dropVirtualTable" ||
     scopedKey === "admin.dropVtable"
   ) {
-    if (typeof args[0] === "string" && typeof args[1] === "string") {
-      const firstLower = args[0]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .toLowerCase();
-      const secondLower = args[1]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .toLowerCase();
+    const isBoolLikeArg = (v: unknown): boolean =>
+      typeof v === "boolean" ||
+      v === 1 ||
+      v === 0 ||
+      (typeof v === "string" &&
+        ["true", "false", "1", "0"].includes(v.trim().toLowerCase()));
+    const cleanStr = (v: unknown): string =>
+      typeof v === "string"
+        ? v
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .toLowerCase()
+        : "";
+    const isSchemaFirstPair = (s0: string, s1: string): boolean =>
+      ((s0 === "main" || s0 === "temp") && s1 !== "main" && s1 !== "temp") ||
+      (!s0.includes(".") && s1.includes("."));
+
+    if (args.length >= 3) {
       if (
-        (firstLower === "main" || firstLower === "temp") &&
-        !["true", "false", "1", "0", "main", "temp"].includes(secondLower)
+        isBoolLikeArg(args[0]) &&
+        typeof args[1] === "string" &&
+        typeof args[2] === "string"
       ) {
-        effectiveParamMapping = ["schema", "tableName", "ifExists"];
-      } else if (!["true", "false", "1", "0"].includes(secondLower)) {
-        effectiveParamMapping = ["tableName", "schema", "ifExists"];
+        effectiveParamMapping = isSchemaFirstPair(
+          cleanStr(args[1]),
+          cleanStr(args[2]),
+        )
+          ? ["ifExists", "schema", "tableName"]
+          : ["ifExists", "tableName", "schema"];
+      } else if (
+        typeof args[0] === "string" &&
+        isBoolLikeArg(args[1]) &&
+        typeof args[2] === "string"
+      ) {
+        effectiveParamMapping = isSchemaFirstPair(
+          cleanStr(args[0]),
+          cleanStr(args[2]),
+        )
+          ? ["schema", "ifExists", "tableName"]
+          : ["tableName", "ifExists", "schema"];
+      } else if (typeof args[0] === "string" && typeof args[1] === "string") {
+        effectiveParamMapping = isSchemaFirstPair(
+          cleanStr(args[0]),
+          cleanStr(args[1]),
+        )
+          ? ["schema", "tableName", "ifExists"]
+          : ["tableName", "schema", "ifExists"];
+      }
+    } else if (args.length === 2) {
+      if (isBoolLikeArg(args[0]) && typeof args[1] === "string") {
+        effectiveParamMapping = ["ifExists", "tableName", "schema"];
+      } else if (
+        typeof args[0] === "string" &&
+        typeof args[1] === "string" &&
+        !isBoolLikeArg(args[1])
+      ) {
+        effectiveParamMapping = isSchemaFirstPair(
+          cleanStr(args[0]),
+          cleanStr(args[1]),
+        )
+          ? ["schema", "tableName", "ifExists"]
+          : ["tableName", "schema", "ifExists"];
       }
     }
   }

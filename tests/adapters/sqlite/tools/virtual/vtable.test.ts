@@ -479,7 +479,7 @@ describe("createVirtualTableInfoTool", () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string, params?: unknown[]) => {
       if (sql.includes("PRAGMA database_list")) {
-        return Promise.resolve({ rows: [{ name: "main" }] });
+        return Promise.resolve({ rows: [{ name: "main" }, { name: "ext_db" }] });
       }
       if (sql.includes("sqlite_master") && params?.[0] === ".lead_vt") {
         return Promise.resolve({
@@ -488,6 +488,17 @@ describe("createVirtualTableInfoTool", () => {
               name: ".lead_vt",
               type: "table",
               sql: 'CREATE VIRTUAL TABLE ".lead_vt" USING rtree(id, minX, maxX)',
+            },
+          ],
+        });
+      }
+      if (sql.includes("sqlite_master") && params?.[0] === "ext_vt") {
+        return Promise.resolve({
+          rows: [
+            {
+              name: "ext_vt",
+              type: "table",
+              sql: "CREATE VIRTUAL TABLE ext_vt USING rtree(id, minX, maxX)",
             },
           ],
         });
@@ -507,6 +518,15 @@ describe("createVirtualTableInfoTool", () => {
     expect(leadRes.name).toBe("main..lead_vt");
     expect(leadRes.module).toBe("rtree");
 
+    // Swapped positional (schema, tableName) where tableName is an attached DB name
+    const swappedRes = (await tool.handler(
+      { tableName: "ext_db", schema: "ext_vt" },
+      ctx,
+    )) as { success: boolean; name?: string; module?: string };
+    expect(swappedRes.success).toBe(true);
+    expect(swappedRes.name).toBe("ext_db.ext_vt");
+    expect(swappedRes.module).toBe("rtree");
+
     for (const invalidInput of [
       { tableName: '""."my_vt"' },
       { tableName: '"" .my_vt' },
@@ -518,6 +538,7 @@ describe("createVirtualTableInfoTool", () => {
       { tableName: "my_vt", schema: "main." },
       { tableName: "my_vt", schema: ".main" },
       { tableName: "my_vt", schema: "." },
+      { tableName: "my_vt", schema: "a.b" },
     ]) {
       const errRes = (await tool.handler(invalidInput, ctx)) as {
         success: boolean;
