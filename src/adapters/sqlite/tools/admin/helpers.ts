@@ -450,14 +450,26 @@ export async function resolveAdminTarget(
   resolvedTargetInput: string;
   dbNames: string[];
 }> {
+  const trimmedTarget = targetInput.trim();
+  const isTargetQuoted =
+    (trimmedTarget.startsWith('"') && trimmedTarget.endsWith('"')) ||
+    (trimmedTarget.startsWith("'") && trimmedTarget.endsWith("'")) ||
+    (trimmedTarget.startsWith("`") && trimmedTarget.endsWith("`")) ||
+    (trimmedTarget.startsWith("[") && trimmedTarget.endsWith("]"));
+  if (!isTargetQuoted && /^\.+$/.test(trimmedTarget)) {
+    quoteSingleIdentifier("");
+  }
   const rawUnquotedTarget = unquoteIdentifier(targetInput);
   quoteSingleIdentifier(rawUnquotedTarget.trim());
   const parsed = parseTableReference(targetInput);
   if (parsed.schema !== undefined) {
+    if (!isTargetQuoted && /^\.+$/.test(parsed.table.trim())) {
+      quoteSingleIdentifier("");
+    }
     quoteSingleIdentifier(parsed.table.trim());
     if (
       parsed.schema !== "" ||
-      /^(""|''|``|\[\]|\s*["'`[][\s]*["'`\]])\./.test(targetInput.trim())
+      /^(""|''|``|\[\]|\s*["'`[][\s]*["'`\]])\./.test(trimmedTarget)
     ) {
       quoteSingleIdentifier(parsed.schema.trim());
     }

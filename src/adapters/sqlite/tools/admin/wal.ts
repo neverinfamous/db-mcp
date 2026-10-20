@@ -18,7 +18,17 @@ import {
 } from "../../../../utils/index.js";
 import { WalSchema, WalOutputSchema } from "../../schemas/admin.js";
 import { rowNumber, rowString } from "../../../../utils/row-accessors.js";
-import { validateAdminSchemaIdentifier } from "./helpers.js";
+import {
+  getAttachedDatabaseNames,
+  validateAdminSchemaIdentifier,
+} from "./helpers.js";
+
+const VALID_CHECKPOINT_MODES = new Set([
+  "PASSIVE",
+  "FULL",
+  "RESTART",
+  "TRUNCATE",
+]);
 
 export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
   return {
@@ -33,7 +43,57 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const start = Date.now();
-        const input = WalSchema.parse(params);
+        let normalizedParams = params;
+        if (
+          typeof params === "object" &&
+          params !== null &&
+          !Array.isArray(params)
+        ) {
+          const rawAction =
+            "action" in params && typeof params.action === "string"
+              ? params.action
+              : "operation" in params && typeof params.operation === "string"
+                ? params.operation
+                : undefined;
+          const hasExplicitSchema =
+            ("schema" in params && params.schema !== undefined) ||
+            ("database" in params && params.database !== undefined) ||
+            ("db" in params && params.db !== undefined) ||
+            ("alias" in params && params.alias !== undefined);
+          const rawMode =
+            "checkpointMode" in params &&
+            typeof params.checkpointMode === "string"
+              ? params.checkpointMode
+              : "mode" in params && typeof params.mode === "string"
+                ? params.mode
+                : undefined;
+          if (
+            rawAction !== undefined &&
+            unquoteIdentifier(rawAction.trim()).trim().toLowerCase() ===
+              "checkpoint" &&
+            !hasExplicitSchema &&
+            rawMode !== undefined
+          ) {
+            const cleanCandidate = unquoteIdentifier(rawMode.trim()).trim();
+            if (
+              cleanCandidate !== "" &&
+              !VALID_CHECKPOINT_MODES.has(cleanCandidate.toUpperCase())
+            ) {
+              const dbNames = await getAttachedDatabaseNames(adapter);
+              const matchedDb = dbNames.find(
+                (n) => n.toLowerCase() === cleanCandidate.toLowerCase(),
+              );
+              if (matchedDb !== undefined) {
+                const clone: Record<string, unknown> = { ...params };
+                delete clone["checkpointMode"];
+                delete clone["mode"];
+                clone["schema"] = matchedDb;
+                normalizedParams = clone;
+              }
+            }
+          }
+        }
+        const input = WalSchema.parse(normalizedParams);
 
         const cleanSchema =
           input.schema !== undefined

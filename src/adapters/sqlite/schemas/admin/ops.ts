@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
+import { isRecord } from "../../../../utils/type-guards.js";
 import { resolveAliases } from "../../types.js";
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
@@ -230,8 +231,8 @@ const reindexSchemaField = z
   .max(100, "Schema name exceeds maximum allowed length of 100 characters");
 
 export const ReindexSchema = z.preprocess(
-  (val) =>
-    resolveAliases(val, {
+  (val) => {
+    const resolved = resolveAliases(val, {
       table: "target",
       tableName: "target",
       index: "target",
@@ -241,7 +242,13 @@ export const ReindexSchema = z.preprocess(
       database: "schema",
       db: "schema",
       alias: "schema",
-    }),
+    });
+    if (isRecord(resolved)) {
+      delete resolved["table_name"];
+      delete resolved["index_name"];
+    }
+    return resolved;
+  },
   z
     .object({
       target: reindexTargetField
@@ -296,14 +303,19 @@ const walActionField = z.preprocess(
 );
 
 export const WalSchema = z.preprocess(
-  (val) =>
-    resolveAliases(val, {
+  (val) => {
+    const resolved = resolveAliases(val, {
       database: "schema",
       alias: "schema",
       db: "schema",
       mode: "checkpointMode",
       operation: "action",
-    }),
+    });
+    if (isRecord(resolved)) {
+      delete resolved["checkpoint_mode"];
+    }
+    return resolved;
+  },
   z
     .object({
       schema: walSchemaField

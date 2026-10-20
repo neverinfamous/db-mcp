@@ -190,6 +190,12 @@ describe("Admin Tools - Reindex", () => {
       })) as { success: boolean; code: string };
       expect(r5.success).toBe(false);
       expect(r5.code).toBe("VALIDATION_ERROR");
+
+      const r6 = (await tools.get("sqlite_reindex")?.({
+        target: "..",
+      })) as { success: boolean; code: string };
+      expect(r6.success).toBe(false);
+      expect(r6.code).toBe("VALIDATION_ERROR");
     });
 
     it("should support collation, db, and alias parameters and literal schema-prefixed table names", async () => {

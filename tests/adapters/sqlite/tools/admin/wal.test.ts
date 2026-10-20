@@ -220,6 +220,32 @@ describe("Admin Tools - WAL Management", () => {
       expect(res3Arg.success).toBe(true);
       expect(res3Arg.journalMode.toLowerCase()).toBe("wal");
 
+      const resSchemaFirst = (await walFn?.("main", "status")) as {
+        success: boolean;
+        journalMode: string;
+      };
+      expect(resSchemaFirst.success).toBe(true);
+      expect(resSchemaFirst.journalMode.toLowerCase()).toBe("wal");
+
+      const resSchemaFirstCp = (await walFn?.(
+        "main",
+        "checkpoint",
+        "TRUNCATE",
+      )) as {
+        success: boolean;
+        journalMode: string;
+      };
+      expect(resSchemaFirstCp.success).toBe(true);
+      expect(resSchemaFirstCp.journalMode.toLowerCase()).toBe("wal");
+
+      const resSnake = (await tools.get("sqlite_wal")?.({
+        action: "checkpoint",
+        checkpoint_mode: "PASSIVE",
+        schema: "main",
+      })) as { success: boolean; journalMode: string };
+      expect(resSnake.success).toBe(true);
+      expect(resSnake.journalMode.toLowerCase()).toBe("wal");
+
       const spy = vi
         .spyOn(adapter, "executeQuery")
         .mockRejectedValueOnce(

@@ -2140,8 +2140,13 @@ function normalizeParams(
   if (methodName === "wal" || scopedKey === "admin.wal") {
     const stripQuotes = (s: string): string =>
       s.trim().replace(/^["'`[]|["'`\]]$/g, "").trim();
+    const validActions = ["status", "enable", "disable", "checkpoint"];
     const actionArg =
       typeof args[0] === "string" ? stripQuotes(args[0]).toLowerCase() : "";
+    const secondActionArg =
+      args.length >= 2 && typeof args[1] === "string"
+        ? stripQuotes(args[1]).toLowerCase()
+        : "";
     const validModes = ["PASSIVE", "FULL", "RESTART", "TRUNCATE"];
     const secondArg =
       args.length >= 2 && typeof args[1] === "string"
@@ -2152,6 +2157,11 @@ function normalizeParams(
         ? stripQuotes(args[2]).toUpperCase()
         : "";
     if (
+      !validActions.includes(actionArg) &&
+      validActions.includes(secondActionArg)
+    ) {
+      effectiveParamMapping = ["schema", "action", "checkpointMode"];
+    } else if (
       actionArg === "status" ||
       actionArg === "enable" ||
       actionArg === "disable"

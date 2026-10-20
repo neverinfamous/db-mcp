@@ -526,7 +526,20 @@ function wrapReadonlyGuards(
         if (args.length > 0) {
           const arg0 = args[0];
           if (typeof arg0 === "string") {
-            action = arg0;
+            const norm0 = arg0
+              .trim()
+              .replace(/^["'`[]|["'`\]]$/g, "")
+              .trim()
+              .toLowerCase();
+            if (
+              !["status", "enable", "disable", "checkpoint"].includes(norm0) &&
+              args.length >= 2 &&
+              typeof args[1] === "string"
+            ) {
+              action = args[1];
+            } else {
+              action = arg0;
+            }
           } else if (
             typeof arg0 === "object" &&
             arg0 !== null &&
