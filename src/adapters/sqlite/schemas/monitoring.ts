@@ -6,7 +6,13 @@ import { resolveAliases } from "../types.js";
 // Input Schemas
 // =============================================================================
 
-export const ActiveLocksSchema = z.object({}).strict();
+const nullToUndefined = (val: unknown): unknown =>
+  val === null ? undefined : val;
+
+export const ActiveLocksSchema = z.preprocess(
+  (val) => val ?? {},
+  z.object({}).strict(),
+);
 
 const monitoringDatabaseField = z
   .string()
@@ -23,30 +29,38 @@ const monitoringDatabaseAliases = {
 
 const monitoringDatabaseObjectSchema = z
   .object({
-    database: monitoringDatabaseField
-      .optional()
+    database: z
+      .preprocess(nullToUndefined, monitoringDatabaseField.optional())
       .describe(
         "Optional database name to check (e.g., 'main', 'temp', or an attached database). Defaults to 'main'.",
       ),
-    schema: monitoringDatabaseField.optional().describe("Alias for database"),
-    alias: monitoringDatabaseField.optional().describe("Alias for database"),
-    db: monitoringDatabaseField.optional().describe("Alias for database"),
-    name: monitoringDatabaseField.optional().describe("Alias for database"),
+    schema: z
+      .preprocess(nullToUndefined, monitoringDatabaseField.optional())
+      .describe("Alias for database"),
+    alias: z
+      .preprocess(nullToUndefined, monitoringDatabaseField.optional())
+      .describe("Alias for database"),
+    db: z
+      .preprocess(nullToUndefined, monitoringDatabaseField.optional())
+      .describe("Alias for database"),
+    name: z
+      .preprocess(nullToUndefined, monitoringDatabaseField.optional())
+      .describe("Alias for database"),
   })
   .strict();
 
 export const WalSizeSchema = z.preprocess(
-  (val) => resolveAliases(val, monitoringDatabaseAliases),
+  (val) => resolveAliases(val ?? {}, monitoringDatabaseAliases),
   monitoringDatabaseObjectSchema,
 );
 
 export const MemoryUsageSchema = z.preprocess(
-  (val) => resolveAliases(val, monitoringDatabaseAliases),
+  (val) => resolveAliases(val ?? {}, monitoringDatabaseAliases),
   monitoringDatabaseObjectSchema,
 );
 
 export const DatabaseStatsSchema = z.preprocess(
-  (val) => resolveAliases(val, monitoringDatabaseAliases),
+  (val) => resolveAliases(val ?? {}, monitoringDatabaseAliases),
   monitoringDatabaseObjectSchema,
 );
 
@@ -69,34 +83,34 @@ const pragmaCompileOptionsAliases = {
 
 const pragmaCompileOptionsObjectSchema = z
   .object({
-    filter: pragmaCompileOptionsFilterField
-      .optional()
+    filter: z
+      .preprocess(nullToUndefined, pragmaCompileOptionsFilterField.optional())
       .describe(
         "Optional filter pattern (case-insensitive substring match) to limit returned options",
       ),
-    pattern: pragmaCompileOptionsFilterField
-      .optional()
+    pattern: z
+      .preprocess(nullToUndefined, pragmaCompileOptionsFilterField.optional())
       .describe("Alias for filter"),
-    search: pragmaCompileOptionsFilterField
-      .optional()
+    search: z
+      .preprocess(nullToUndefined, pragmaCompileOptionsFilterField.optional())
       .describe("Alias for filter"),
-    query: pragmaCompileOptionsFilterField
-      .optional()
+    query: z
+      .preprocess(nullToUndefined, pragmaCompileOptionsFilterField.optional())
       .describe("Alias for filter"),
-    option: pragmaCompileOptionsFilterField
-      .optional()
+    option: z
+      .preprocess(nullToUndefined, pragmaCompileOptionsFilterField.optional())
       .describe("Alias for filter"),
-    name: pragmaCompileOptionsFilterField
-      .optional()
+    name: z
+      .preprocess(nullToUndefined, pragmaCompileOptionsFilterField.optional())
       .describe("Alias for filter"),
-    like: pragmaCompileOptionsFilterField
-      .optional()
+    like: z
+      .preprocess(nullToUndefined, pragmaCompileOptionsFilterField.optional())
       .describe("Alias for filter"),
   })
   .strict();
 
 export const PragmaCompileOptionsSchema = z.preprocess(
-  (val) => resolveAliases(val, pragmaCompileOptionsAliases),
+  (val) => resolveAliases(val ?? {}, pragmaCompileOptionsAliases),
   pragmaCompileOptionsObjectSchema,
 );
 

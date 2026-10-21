@@ -32,6 +32,184 @@ describe("Monitoring Tools", () => {
     await adapter.disconnect();
   });
 
+  describe("sqlite_active_locks", () => {
+    it("should return active locks with empty/undefined params and Code Mode aliases", async () => {
+      const directRes = (await tools.get("sqlite_active_locks")?.({})) as {
+        success: boolean;
+        locks?: { database: string; status: string }[];
+      };
+      expect(directRes.success).toBe(true);
+      expect(Array.isArray(directRes.locks)).toBe(true);
+
+      const undefRes = (await tools.get("sqlite_active_locks")?.(undefined)) as {
+        success: boolean;
+        locks?: { database: string; status: string }[];
+      };
+      expect(undefRes.success).toBe(true);
+      expect(Array.isArray(undefRes.locks)).toBe(true);
+
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const bindings = api.createSandboxBindings();
+      const mon = bindings["monitoring"] as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      for (const call of [
+        () => mon["activeLocks"]?.(),
+        () => mon["activeLocks"]?.({}),
+        () => mon["locks"]?.(),
+        () => mon["locks"]?.({}),
+      ]) {
+        const res = (await call()) as {
+          success: boolean;
+          locks?: { database: string; status: string }[];
+        };
+        expect(res.success).toBe(true);
+        expect(Array.isArray(res.locks)).toBe(true);
+      }
+    });
+
+    it("should reject unknown keys and positional arguments on sqlite_active_locks", async () => {
+      const unknownKeyRes = (await tools.get("sqlite_active_locks")?.({
+        database: "main",
+      })) as {
+        success: boolean;
+        code?: string;
+        category?: string;
+      };
+      expect(unknownKeyRes.success).toBe(false);
+      expect(unknownKeyRes.code).toBe("VALIDATION_ERROR");
+      expect(unknownKeyRes.category).toBe("validation");
+
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const bindings = api.createSandboxBindings();
+      const mon = bindings["monitoring"] as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+      const posRes = (await mon["activeLocks"]?.("main")) as {
+        success: boolean;
+        code?: string;
+        category?: string;
+      };
+      expect(posRes.success).toBe(false);
+      expect(posRes.code).toBe("VALIDATION_ERROR");
+      expect(posRes.category).toBe("validation");
+    });
+  });
+
+  describe("sqlite_wal_size", () => {
+    it("should return WAL size for main and temp with trimmed/quoted names, null coercion, and parameter aliases", async () => {
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const bindings = api.createSandboxBindings();
+      const mon = bindings["monitoring"] as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      for (const variant of [
+        {},
+        undefined,
+        null,
+        { database: null },
+        { database: null, schema: "main" },
+        { database: "main", schema: null },
+        { database: "  main  " },
+        { database: '"main"' },
+        { database: "'main'" },
+        { database: "[main]" },
+        { database: "`main`" },
+        { database: "MAIN" },
+        { schema: "main" },
+        { alias: "main" },
+        { db: "main" },
+        { name: "main" },
+        { database: '"temp"' },
+        { schema: "TEMP" },
+      ]) {
+        const res = (await tools.get("sqlite_wal_size")?.(variant)) as {
+          success: boolean;
+          walSizeBytes?: number;
+        };
+        expect(res.success).toBe(true);
+        expect(typeof res.walSizeBytes).toBe("number");
+        expect(res.walSizeBytes).toBeGreaterThanOrEqual(0);
+      }
+
+      for (const call of [
+        () => mon["walSize"]?.(),
+        () => mon["walSize"]?.(null),
+        () => mon["walSize"]?.("main"),
+        () => mon["walSize"]?.('"temp"'),
+        () => mon["walSize"]?.({ schema: "main" }),
+      ]) {
+        const res = (await call()) as {
+          success: boolean;
+          walSizeBytes?: number;
+        };
+        expect(res.success).toBe(true);
+        expect(typeof res.walSizeBytes).toBe("number");
+      }
+    });
+
+    it("should reject empty, quoted-empty, null-byte, dot-containing, and unbalanced-quote identifiers on sqlite_wal_size", async () => {
+      for (const invalid of ["", "   "]) {
+        const res = (await tools.get("sqlite_wal_size")?.({
+          database: invalid,
+        })) as {
+          success: boolean;
+          code?: string;
+          category?: string;
+        };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("VALIDATION_ERROR");
+        expect(res.category).toBe("validation");
+      }
+
+      for (const invalid of [
+        '""',
+        "''",
+        "[]",
+        "``",
+        '"   "',
+        "main\x00",
+        "main.",
+        ".main",
+        "main.sub",
+        '"main',
+        'main"',
+        "[main",
+        "main; DROP TABLE test_users",
+      ]) {
+        const res = (await tools.get("sqlite_wal_size")?.({
+          database: invalid,
+        })) as {
+          success: boolean;
+          code?: string;
+          category?: string;
+        };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("INVALID_IDENTIFIER");
+        expect(res.category).toBe("validation");
+      }
+
+      const notFound = (await tools.get("sqlite_wal_size")?.({
+        database: '"nonexistent_wal_db"',
+      })) as {
+        success: boolean;
+        code?: string;
+        category?: string;
+        details?: { resourceType?: string; resourceName?: string };
+      };
+      expect(notFound.success).toBe(false);
+      expect(notFound.code).toBe("DATABASE_NOT_FOUND");
+      expect(notFound.category).toBe("resource");
+      expect(notFound.details?.resourceType).toBe("database");
+      expect(notFound.details?.resourceName).toBe("nonexistent_wal_db");
+    });
+  });
+
   describe("sqlite_memory_usage", () => {
     it("should return memory usage for main and temp with trimmed/quoted names and parameter aliases", async () => {
       const mainRes = (await tools.get("sqlite_memory_usage")?.({})) as {

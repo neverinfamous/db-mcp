@@ -48,14 +48,27 @@ async function resolveMonitoringDatabase(
   quoteSingleIdentifier(trimmed);
 
   const isQuoted =
-    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
-    (trimmed.startsWith("`") && trimmed.endsWith("`")) ||
-    (trimmed.startsWith("[") && trimmed.endsWith("]"));
+    trimmed.length >= 2 && unquoteIdentifier(trimmed) !== trimmed;
 
-  if (!isQuoted && (trimmed.startsWith(".") || trimmed.endsWith("."))) {
+  if (!isQuoted && trimmed.includes(".")) {
     throw new ValidationError(
-      `Invalid database identifier "${inputDb}": Database name cannot start or end with an unquoted dot.`,
+      `Invalid database identifier "${inputDb}": Database name cannot contain an unquoted dot.`,
+      "INVALID_IDENTIFIER",
+      {
+        suggestion:
+          "Provide a valid database name (e.g., 'main', 'temp', or an attached database alias).",
+      },
+    );
+  }
+
+  if (
+    !isQuoted &&
+    (/["'`[\];\s]/.test(trimmed) ||
+      trimmed.includes("--") ||
+      trimmed.includes("/*"))
+  ) {
+    throw new ValidationError(
+      `Invalid database identifier "${inputDb}": Database name contains invalid characters or unbalanced quotes.`,
       "INVALID_IDENTIFIER",
       {
         suggestion:
@@ -68,6 +81,20 @@ async function resolveMonitoringDatabase(
   if (unquoted === "") {
     throw new ValidationError(
       `Invalid database identifier "${inputDb}": Database name cannot be empty.`,
+      "INVALID_IDENTIFIER",
+      {
+        suggestion:
+          "Provide a valid database name (e.g., 'main', 'temp', or an attached database alias).",
+      },
+    );
+  }
+  if (
+    /[;\r\n]/.test(unquoted) ||
+    unquoted.includes("--") ||
+    unquoted.includes("/*")
+  ) {
+    throw new ValidationError(
+      `Invalid database identifier "${inputDb}": Database name contains invalid characters.`,
       "INVALID_IDENTIFIER",
       {
         suggestion:
