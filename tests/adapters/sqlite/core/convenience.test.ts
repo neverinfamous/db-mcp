@@ -1073,6 +1073,37 @@ describe("Core Tools - Convenience", () => {
       })) as { success: boolean; code?: string };
       expect(emptyQuoteErr.success).toBe(false);
       expect(emptyQuoteErr.code).toBe("INVALID_IDENTIFIER");
+
+      // System table protection
+      const sysErr1 = (await tools.get("sqlite_truncate")?.({
+        table: "sqlite_master",
+      })) as { success: boolean; code?: string; rowsAffected: number };
+      expect(sysErr1.success).toBe(false);
+      expect(sysErr1.code).toBe("SYSTEM_TABLE_PROTECTED");
+      expect(sysErr1.rowsAffected).toBe(0);
+
+      const sysErr2 = (await tools.get("sqlite_truncate")?.({
+        table: "sqlite_sequence",
+      })) as { success: boolean; code?: string; rowsAffected: number };
+      expect(sysErr2.success).toBe(false);
+      expect(sysErr2.code).toBe("SYSTEM_TABLE_PROTECTED");
+
+      // Code Mode positional permutations and schema/table disambiguation
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        timestamp: new Date(),
+        requestId: "test-truncate-api",
+        scopes: ["read", "write", "admin"],
+      } as never);
+      await adapter.executeWriteQuery(
+        'INSERT INTO "dot.trunc_seq" (val) VALUES (\'m4\')',
+      );
+      const posTruncRes = (await api.core["truncate"]?.(
+        "main",
+        "dot.trunc_seq",
+        true,
+      )) as { success: boolean; rowsAffected: number };
+      expect(posTruncRes.success).toBe(true);
+      expect(posTruncRes.rowsAffected).toBe(2);
     });
   });
 });

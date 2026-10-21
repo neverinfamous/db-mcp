@@ -7090,23 +7090,52 @@ function normalizeParams(
       scopedKey === "core.dateAdd" ||
       methodName === "addDate" ||
       scopedKey === "core.addDate";
+    const isNumericAmountArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      typeof v === "bigint" ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        /^-?\d+(?:\.\d+)?$/.test(v.trim()));
+    const hasLeadingSchema =
+      args.length >= 5 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      (isDateAdd
+        ? (typeof args[2] === "string" ||
+            (Array.isArray(args[2]) &&
+              args[2].length === 1 &&
+              typeof args[2][0] === "string")) &&
+          isNumericAmountArg(args[3]) &&
+          typeof args[4] === "string"
+        : (Array.isArray(args[2]) &&
+            args[2].length === 2 &&
+            args[2].every((item) => typeof item === "string") &&
+            typeof args[3] === "string") ||
+          (typeof args[2] === "string" &&
+            typeof args[3] === "string" &&
+            typeof args[4] === "string" &&
+            /^(?:days?|d|hours?|hrs?|h|minutes?|mins?|seconds?|secs?|s)$/i.test(
+              args[4].trim(),
+            )));
+    const colStartIdx = hasLeadingSchema ? 2 : 1;
     const hasTupleColumns =
       !isDateAdd &&
-      Array.isArray(args[1]) &&
-      args[1].length === 2 &&
-      args[1].every((item) => typeof item === "string");
+      Array.isArray(args[colStartIdx]) &&
+      args[colStartIdx].length === 2 &&
+      args[colStartIdx].every((item) => typeof item === "string");
     const hasSingleTupleColumn =
       isDateAdd &&
-      Array.isArray(args[1]) &&
-      args[1].length === 1 &&
-      typeof args[1][0] === "string";
-    const baseKeys = isDateAdd
+      Array.isArray(args[colStartIdx]) &&
+      args[colStartIdx].length === 1 &&
+      typeof args[colStartIdx][0] === "string";
+    const rawBaseKeys = isDateAdd
       ? hasSingleTupleColumn
         ? ["table", "columns", "amount", "unit"]
         : ["table", "column", "amount", "unit"]
       : hasTupleColumns
         ? ["table", "columns", "unit"]
         : ["table", "column1", "column2", "unit"];
+    const baseKeys = hasLeadingSchema ? ["schema", ...rawBaseKeys] : rawBaseKeys;
 
     const dynamicMapping: string[] = [...baseKeys];
     const optionalKeys = ["conditions", "limit", "selectColumns"];
@@ -7114,6 +7143,7 @@ function normalizeParams(
       const arg = args[i];
       if (
         (typeof arg === "number" ||
+          typeof arg === "bigint" ||
           (typeof arg === "string" &&
             arg.trim() !== "" &&
             /^-?\d+(?:\.\d+)?$/.test(arg.trim()))) &&
@@ -9543,6 +9573,83 @@ function normalizeParams(
   }
 
   if (
+    methodName === "truncate" ||
+    scopedKey === "core.truncate"
+  ) {
+    if (
+      (typeof args[0] === "boolean" ||
+        (typeof args[0] === "string" &&
+          ["true", "false", "1", "0"].includes(args[0].trim().toLowerCase()))) &&
+      typeof args[1] === "string"
+    ) {
+      if (typeof args[2] === "string") {
+        const secondLower = args[1]
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim()
+          .toLowerCase();
+        const thirdLower = args[2]
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim()
+          .toLowerCase();
+        if (
+          (secondLower === "main" || secondLower === "temp") &&
+          !["main", "temp"].includes(thirdLower)
+        ) {
+          effectiveParamMapping = ["restartIdentity", "schema", "table"];
+        } else {
+          effectiveParamMapping = ["restartIdentity", "table", "schema"];
+        }
+      } else {
+        effectiveParamMapping = ["restartIdentity", "table", "schema"];
+      }
+    } else if (
+      typeof args[0] === "string" &&
+      (typeof args[1] === "boolean" ||
+        (typeof args[1] === "string" &&
+          ["true", "false", "1", "0"].includes(args[1].trim().toLowerCase()))) &&
+      typeof args[2] === "string"
+    ) {
+      const firstLower = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+      const thirdLower = args[2]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+      if (
+        (firstLower === "main" || firstLower === "temp") &&
+        !["main", "temp"].includes(thirdLower)
+      ) {
+        effectiveParamMapping = ["schema", "restartIdentity", "table"];
+      }
+    } else if (typeof args[0] === "string" && typeof args[1] === "string") {
+      const firstLower = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+      const secondLower = args[1]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+      if (
+        (firstLower === "main" || firstLower === "temp") &&
+        !["true", "false", "1", "0", "main", "temp"].includes(secondLower)
+      ) {
+        effectiveParamMapping = ["schema", "table", "restartIdentity"];
+      } else if (!["true", "false", "1", "0"].includes(secondLower)) {
+        effectiveParamMapping = ["table", "schema", "restartIdentity"];
+      }
+    }
+  }
+
+  if (
     (groupName === "vector" && methodName === "createTable") ||
     scopedKey === "vector.createTable" ||
     methodName === "vectorCreateTable" ||
@@ -11723,10 +11830,33 @@ function normalizeParams(
                         "where",
                         "whereClause",
                         "limit",
+                        "maxResults",
+                        "max_results",
+                        "maxRows",
+                        "max_rows",
                         "selectColumns",
                         "returnColumns",
                         "columns",
+                        "cols",
+                        "fields",
+                        "columnNames",
                         "select",
+                        "database",
+                        "db",
+                        "alias",
+                        ...(["schema"].filter((k) => {
+                          const v: unknown = arg[k as keyof typeof arg];
+                          return (
+                            argKeys.length > 1 ||
+                            (typeof v === "string" &&
+                              /^(?:main|temp)$/i.test(
+                                v
+                                  .trim()
+                                  .replace(/^["'`[]|["'`\]]$/g, "")
+                                  .trim(),
+                              ))
+                          );
+                        })),
                         ...(result["column"] !== undefined ||
                         result["column1"] !== undefined ||
                         result["columns"] !== undefined
@@ -11734,7 +11864,9 @@ function normalizeParams(
                           : [
                               "column",
                               "columnName",
+                              "column_name",
                               "col",
+                              "field",
                               "column1",
                               "column2",
                               "col1",

@@ -32,6 +32,10 @@ import {
   preprocessTableParams,
 } from "./convenience-schemas.js";
 import { validateColumnExists } from "../column-validation.js";
+import {
+  getDatabaseSchemas,
+  isSpatialiteSystemTable,
+} from "../schema/system-filters.js";
 
 import {
   quoteSingleIdentifier,
@@ -456,37 +460,57 @@ export function createTruncateTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input;
       try {
-        const aliasedParams = preprocessTableParams(params);
-        input = TruncateSchema.parse(aliasedParams);
+        let normalizedParams = params;
+        if (typeof params === "object" && params !== null && !Array.isArray(params)) {
+          const rec = resolveAliases(params, {
+            tableName: "table", table_name: "table", name: "table", tbl: "table",
+            database: "schema", db: "schema", alias: "schema",
+          }) as Record<string, unknown>;
+          if (typeof rec["table"] === "string" && typeof rec["schema"] === "string") {
+            const rawSchema = unquoteIdentifier(rec["schema"].trim()).trim();
+            const rawTable = unquoteIdentifier(rec["table"].trim()).trim();
+            if (rawSchema !== "" && rawTable !== "" && parseTableReference(rec["table"].trim()).schema === undefined) {
+              const schemas = await getDatabaseSchemas(adapter).catch(() => ["main", "temp"]);
+              const isSchemaValid = schemas.some((s) => s.toLowerCase() === rawSchema.toLowerCase());
+              const tableAsSchema = !isSchemaValid ? schemas.find((s) => s.toLowerCase() === rawTable.toLowerCase()) : undefined;
+              if (tableAsSchema !== undefined) {
+                normalizedParams = { ...rec, table: rec["schema"], schema: tableAsSchema };
+              }
+            }
+          }
+        }
+        input = TruncateSchema.parse(preprocessTableParams(normalizedParams));
       } catch (error: unknown) {
         return { ...formatHandlerError(error), rowsAffected: 0 };
       }
 
       const validationError = await validateConvenienceTableExists(adapter, input.table);
+      if (validationError && validationError.code !== "TABLE_NOT_FOUND") {
+        return { ...validationError, rowsAffected: 0 };
+      }
+
+      try {
+        const parsedRef = parseTableReference(input.table);
+        const candidateTable = parsedRef.schema === "" ? unquoteIdentifier(input.table) : unquoteIdentifier(parsedRef.table);
+        if (isSpatialiteSystemTable(candidateTable) || candidateTable.toLowerCase().startsWith("sqlite_")) {
+          return { ...formatHandlerError(new ValidationError(`Cannot truncate system table '${input.table}'`, "SYSTEM_TABLE_PROTECTED")), rowsAffected: 0 };
+        }
+      } catch {
+        // Fall through to validationError or resolveConvenienceTableTarget
+      }
+
       if (validationError) return { ...validationError, rowsAffected: 0 };
 
       try {
         const target = await resolveConvenienceTableTarget(adapter, input.table);
-        // SQLite does not have TRUNCATE TABLE. We use DELETE FROM.
-        const sql = `DELETE FROM ${target.safeTable}`;
-        const result = await adapter.executeWriteQuery(sql, queryParams);
-
+        const result = await adapter.executeWriteQuery(`DELETE FROM ${target.safeTable}`, queryParams);
         if (input.restartIdentity) {
-          try {
-            await adapter.executeWriteQuery(
-              `DELETE FROM ${quoteSingleIdentifier(target.schema)}.sqlite_sequence WHERE name = ? COLLATE NOCASE`,
-              [target.table],
-            );
-          } catch {
-            // Ignore error if sqlite_sequence doesn't exist
-          }
+          await adapter.executeWriteQuery(
+            `DELETE FROM ${quoteSingleIdentifier(target.schema)}.sqlite_sequence WHERE name = ? COLLATE NOCASE`,
+            [target.table],
+          ).catch(() => undefined);
         }
-
-        return {
-          success: true,
-          rowsAffected: result.rowsAffected,
-          executionTimeMs: result.executionTimeMs,
-        };
+        return { success: true, rowsAffected: result.rowsAffected, executionTimeMs: result.executionTimeMs };
       } catch (error: unknown) {
         return { ...formatHandlerError(error), rowsAffected: 0 };
       }

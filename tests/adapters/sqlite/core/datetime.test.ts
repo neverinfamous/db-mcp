@@ -641,6 +641,38 @@ describe("Core Tools - Datetime", () => {
       })) as { success: boolean; rows?: Record<string, unknown>[] };
       expect(twoArgRes.success).toBe(true);
       expect(twoArgRes.rows?.[0]?.["date_diff_result"]).toBe(43);
+
+      // Table-qualified wildcard selectColumns and 64-bit integer string preservation
+      await adapter.executeWriteQuery(
+        "CREATE TABLE dt_64bit (id INTEGER PRIMARY KEY, big_val INTEGER, dt TEXT) WITHOUT ROWID",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO dt_64bit VALUES (1, 9007199254740993, '2026-01-01T00:00:00Z')",
+      );
+      const wildcard64Res = (await api.core["dateAdd"]?.(
+        "main",
+        "dt_64bit",
+        "dt",
+        1n,
+        "days",
+        { conditions: { id: 1 }, cols: ["dt_64bit.*"], maxResults: 5n },
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(wildcard64Res.success).toBe(true);
+      expect(wildcard64Res.rows?.[0]?.["big_val"]).toBe("9007199254740993");
+      expect(wildcard64Res.rows?.[0]?.["date_add_result"]).toBe(
+        "2026-01-02 00:00:00",
+      );
+
+      // WITHOUT ROWID implicit rowid pre-validation returns COLUMN_NOT_FOUND
+      const noRowidRes = (await tools.get("sqlite_date_add")?.({
+        table: "dt_64bit",
+        column: "dt",
+        amount: -0,
+        unit: "days",
+        selectColumns: ["rowid"],
+      })) as { success: boolean; code?: string };
+      expect(noRowidRes.success).toBe(false);
+      expect(noRowidRes.code).toBe("COLUMN_NOT_FOUND");
     });
   });
 });

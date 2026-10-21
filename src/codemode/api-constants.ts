@@ -465,7 +465,8 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   batchInsert: ["table", "rows", "returning", "onConflict"],
   count: ["table", "conditions", "column", "distinct"],
   exists: ["table", "conditions"],
-  truncate: ["table", "restartIdentity"],
+  truncate: ["table", "restartIdentity", "schema"],
+  "core.truncate": ["table", "restartIdentity", "schema"],
 
   // JSON
   extract: ["table", "column", "path", "conditions", "limit", "offset"],

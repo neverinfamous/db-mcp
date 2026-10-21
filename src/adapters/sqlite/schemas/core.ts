@@ -14,12 +14,25 @@ import {
 } from "../../../utils/identifiers.js";
 
 const coerceNumber = (val: unknown): unknown => {
+  if (typeof val === "number") {
+    return Object.is(val, -0) ? 0 : val;
+  }
+  if (typeof val === "bigint") {
+    if (
+      val >= BigInt(Number.MIN_SAFE_INTEGER) &&
+      val <= BigInt(Number.MAX_SAFE_INTEGER)
+    ) {
+      return Number(val);
+    }
+    return val;
+  }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
     if (/^[+-]?0[xbo]/i.test(trimmed)) return val;
     const num = Number(trimmed);
-    return isNaN(num) ? val : num;
+    if (isNaN(num)) return val;
+    return Object.is(num, -0) ? 0 : num;
   }
   return val;
 };
@@ -503,6 +516,16 @@ const preprocessFilterParams = (
     if (target["conditions"] === null) delete target["conditions"];
     if (target["whereClause"] === null) delete target["whereClause"];
     if (target["schema"] === null) delete target["schema"];
+    if (target["limit"] === null) delete target["limit"];
+    if (target["selectColumns"] === null) delete target["selectColumns"];
+    if (target["returnColumns"] === null) delete target["returnColumns"];
+    if (target["select"] === null) delete target["select"];
+    if (target["columns"] === null) delete target["columns"];
+    if (target["cols"] === null) delete target["cols"];
+    if (target["fields"] === null) delete target["fields"];
+    if (target["columnNames"] === null) delete target["columnNames"];
+    if (target["maxResults"] === null) delete target["maxResults"];
+    if (target["maxRows"] === null) delete target["maxRows"];
     applySchemaToTable(target);
     if (typeof target["conditions"] === "string") {
       try {
@@ -617,12 +640,30 @@ export const ExistsSchema = z.preprocess(
 // =============================================================================
 
 export const TruncateSchema = z.preprocess(
-  (val) =>
-    resolveAliases(val, {
+  (val) => {
+    const resolved = resolveAliases(val, {
       tableName: "table",
+      table_name: "table",
       name: "table",
+      tbl: "table",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
       resetIdentity: "restartIdentity",
-    }),
+      reset_identity: "restartIdentity",
+      restart_identity: "restartIdentity",
+    });
+    if (isRecord(resolved)) {
+      const target: Record<string, unknown> = { ...resolved };
+      if (target["restartIdentity"] === null) delete target["restartIdentity"];
+      if (target["resetIdentity"] === null) delete target["resetIdentity"];
+      if (target["schema"] === null) delete target["schema"];
+      if (target["tableName"] === null) delete target["tableName"];
+      applySchemaToTable(target);
+      return target;
+    }
+    return resolved;
+  },
   z.object({
     table: z
       .string()
@@ -740,6 +781,12 @@ export const DateAddSchema = z.preprocess(
     const resolved = preprocessFilterParams(val, {
       col: "column",
       columnName: "column",
+      column_name: "column",
+      field: "column",
+      maxResults: "limit",
+      max_results: "limit",
+      maxRows: "limit",
+      max_rows: "limit",
     });
     if (!isRecord(resolved)) return resolved;
     const copy = { ...resolved };
@@ -759,6 +806,12 @@ export const DateAddSchema = z.preprocess(
         copy["selectColumns"] = copy["returnColumns"];
       } else if (copy["select"] !== undefined) {
         copy["selectColumns"] = copy["select"];
+      } else if (copy["cols"] !== undefined) {
+        copy["selectColumns"] = copy["cols"];
+      } else if (copy["fields"] !== undefined) {
+        copy["selectColumns"] = copy["fields"];
+      } else if (copy["columnNames"] !== undefined) {
+        copy["selectColumns"] = copy["columnNames"];
       }
     }
     return copy;
@@ -830,6 +883,10 @@ export const DateDiffSchema = z.preprocess(
       columnName2: "column2",
       startColumn: "column2",
       endColumn: "column1",
+      maxResults: "limit",
+      max_results: "limit",
+      maxRows: "limit",
+      max_rows: "limit",
     });
     if (!isRecord(resolved)) return resolved;
     const copy = { ...resolved };
@@ -851,6 +908,12 @@ export const DateDiffSchema = z.preprocess(
         copy["selectColumns"] = copy["returnColumns"];
       } else if (copy["select"] !== undefined) {
         copy["selectColumns"] = copy["select"];
+      } else if (copy["cols"] !== undefined) {
+        copy["selectColumns"] = copy["cols"];
+      } else if (copy["fields"] !== undefined) {
+        copy["selectColumns"] = copy["fields"];
+      } else if (copy["columnNames"] !== undefined) {
+        copy["selectColumns"] = copy["columnNames"];
       }
     }
     return copy;
