@@ -492,8 +492,8 @@ export function createVectorCreateTableTool(
             );
           }
           const pragmaQuery = parsed.schema
-            ? `PRAGMA ${quoteSingleIdentifier(parsed.schema)}.table_info(${quoteSingleIdentifier(parsed.table)})`
-            : `PRAGMA table_info(${quoteSingleIdentifier(parsed.table)})`;
+            ? `PRAGMA ${quoteSingleIdentifier(parsed.schema)}.table_xinfo(${quoteSingleIdentifier(parsed.table)})`
+            : `PRAGMA table_xinfo(${quoteSingleIdentifier(parsed.table)})`;
           const pragma = await adapter.executeReadQuery(pragmaQuery);
           const pragmaRows = Array.isArray(pragma.rows) ? pragma.rows : [];
           const hasPragmaCols =
@@ -560,12 +560,14 @@ export async function validateDimensions(
 ): Promise<{
   expectedDims?: number;
   hasDimsColumn: boolean;
+  isDimsGenerated?: boolean;
   hasStandardVectorCol?: boolean;
   inferred: boolean;
   uniform?: boolean;
 }> {
   let expectedDims: number | undefined;
   let hasDimsColumn = false;
+  let isDimsGenerated = false;
   let hasStandardVectorCol = false;
   let inferred = false;
 
@@ -596,6 +598,8 @@ export async function validateDimensions(
       : undefined;
     if (dimsCol) {
       hasDimsColumn = true;
+      const hiddenVal = Number(dimsCol["hidden"]);
+      isDimsGenerated = hiddenVal === 2 || hiddenVal === 3;
       if (dimsCol["dflt_value"] !== undefined && dimsCol["dflt_value"] !== null) {
         // dflt_value might be a string like "'3'" or "3"
         const dfltValueStr =
@@ -698,6 +702,7 @@ export async function validateDimensions(
       if (!uniform) {
         return {
           hasDimsColumn,
+          ...(isDimsGenerated ? { isDimsGenerated: true } : {}),
           hasStandardVectorCol,
           inferred: false,
           uniform: false,
@@ -709,6 +714,7 @@ export async function validateDimensions(
         return {
           expectedDims,
           hasDimsColumn,
+          ...(isDimsGenerated ? { isDimsGenerated: true } : {}),
           hasStandardVectorCol,
           inferred,
           uniform: true,
@@ -716,6 +722,7 @@ export async function validateDimensions(
       }
       return {
         hasDimsColumn,
+        ...(isDimsGenerated ? { isDimsGenerated: true } : {}),
         hasStandardVectorCol,
         inferred,
         uniform,
@@ -732,6 +739,7 @@ export async function validateDimensions(
       if (dimCheck.rows && dimCheck.rows.length > 1) {
         return {
           hasDimsColumn,
+          ...(isDimsGenerated ? { isDimsGenerated: true } : {}),
           hasStandardVectorCol,
           inferred: false,
           uniform: false,
@@ -753,6 +761,7 @@ export async function validateDimensions(
   return {
     ...(expectedDims !== undefined ? { expectedDims } : {}),
     hasDimsColumn,
+    ...(isDimsGenerated ? { isDimsGenerated: true } : {}),
     hasStandardVectorCol,
     inferred,
   };
@@ -819,7 +828,7 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
             table,
             rawVectorCol,
           );
-          hasDimsColumn = dims.hasDimsColumn;
+          hasDimsColumn = dims.hasDimsColumn && !dims.isDimsGenerated;
           expectedDims = dims.expectedDims;
         } catch {
           // Table lacks dimensions column — skip validation
@@ -848,9 +857,7 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
           : [];
         if (metadataEntries.length > 0) {
           const coreCols = new Set([
-            "id",
-            "vector",
-            "dimensions",
+            ...(hasDimsColumn ? ["dimensions"] : []),
             "rowid",
             "_rowid_",
             "oid",
@@ -1042,7 +1049,7 @@ export function createVectorBatchStoreTool(
             table,
             rawVectorCol,
           );
-          hasDimsColumn = dims.hasDimsColumn;
+          hasDimsColumn = dims.hasDimsColumn && !dims.isDimsGenerated;
           expectedDims = dims.expectedDims;
         } catch {
           // Table lacks dimensions column — skip validation
@@ -1070,9 +1077,7 @@ export function createVectorBatchStoreTool(
         let stored = 0;
 
         const coreCols = new Set([
-          "id",
-          "vector",
-          "dimensions",
+          ...(hasDimsColumn ? ["dimensions"] : []),
           "rowid",
           "_rowid_",
           "oid",

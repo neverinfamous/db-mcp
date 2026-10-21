@@ -9499,6 +9499,57 @@ function normalizeParams(
   ) {
     if (
       args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      !/^(?:integer|int|text|any)$/i.test(args[1].trim()) &&
+      isNaN(Number(args[1].trim()))
+    ) {
+      if (
+        args.length >= 4 &&
+        typeof args[2] === "string" &&
+        /^(?:integer|int|text|any)$/i.test(args[2].trim()) &&
+        (typeof args[3] === "number" ||
+          (typeof args[3] === "string" && /^\d+$/.test(args[3].trim())))
+      ) {
+        effectiveParamMapping = [
+          "schema",
+          "tableName",
+          "idType",
+          "dimensions",
+          "additionalColumns",
+        ];
+      } else if (args.length >= 4 && typeof args[3] === "string") {
+        effectiveParamMapping = [
+          "schema",
+          "tableName",
+          "dimensions",
+          "idType",
+          "additionalColumns",
+        ];
+      } else if (
+        args.length >= 5 &&
+        (Array.isArray(args[3]) ||
+          (typeof args[3] === "object" && args[3] !== null)) &&
+        typeof args[4] === "string"
+      ) {
+        effectiveParamMapping = [
+          "schema",
+          "tableName",
+          "dimensions",
+          "additionalColumns",
+          "idType",
+        ];
+      } else {
+        effectiveParamMapping = [
+          "schema",
+          "tableName",
+          "dimensions",
+          "additionalColumns",
+          "idType",
+        ];
+      }
+    } else if (
+      args.length >= 3 &&
       typeof args[1] === "string" &&
       /^(?:integer|int|text|any)$/i.test(args[1].trim()) &&
       (typeof args[2] === "number" ||
@@ -10553,9 +10604,14 @@ function normalizeParams(
       }
       if (key === "additionalColumns") {
         const toolOptKeys = new Set([
+          "schema",
+          "database",
+          "db",
+          "alias",
           "tableName",
           "table_name",
           "table",
+          "tbl",
           "geometryColumn",
           "geometry_column",
           "geomColumn",
@@ -10659,7 +10715,12 @@ function normalizeParams(
         ]);
         const storeOptionKeys = new Set([
           ...explicitStoreOptionKeys,
+          "schema",
+          "database",
+          "db",
+          "alias",
           "table",
+          "tbl",
           "tableName",
           "table_name",
           "name",
