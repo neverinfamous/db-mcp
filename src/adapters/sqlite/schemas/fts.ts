@@ -206,12 +206,47 @@ const splitTopLevelCommaList = (input: string): string[] => {
 
 const pickFtsAlias = (...vals: unknown[]): unknown => {
   for (const v of vals) {
-    if (v !== undefined && !(typeof v === "string" && v.trim() === "")) {
+    if (
+      v !== undefined &&
+      v !== null &&
+      !(typeof v === "string" && v.trim() === "")
+    ) {
       return v;
     }
   }
-  return vals.find((v) => v !== undefined);
+  return (
+    vals.find((v) => v !== undefined && v !== null) ??
+    vals.find((v) => v !== undefined)
+  );
 };
+
+const FTS_CREATE_OPTIONAL_NULLABLE_KEYS = new Set([
+  "tableName",
+  "ftsTable",
+  "table",
+  "name",
+  "tbl",
+  "sourceTable",
+  "contentTable",
+  "source",
+  "content",
+  "cols",
+  "columnNames",
+  "column",
+  "col",
+  "field",
+  "tokenizer",
+  "tokenize",
+  "prefix",
+  "detail",
+  "columnsize",
+  "createTriggers",
+  "triggers",
+  "schema",
+  "database",
+  "db",
+  "alias",
+]);
 
 const resolveFtsCreateAliases = (val: unknown): unknown => {
   if (isRecord(val)) {
@@ -220,6 +255,9 @@ const resolveFtsCreateAliases = (val: unknown): unknown => {
       const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
         letter.toUpperCase(),
       );
+      if (value === null && FTS_CREATE_OPTIONAL_NULLABLE_KEYS.has(camelKey)) {
+        continue;
+      }
       if (normalized[camelKey] === undefined) {
         normalized[camelKey] = value;
       }
@@ -236,6 +274,12 @@ const resolveFtsCreateAliases = (val: unknown): unknown => {
       normalized["contentTable"],
       normalized["source"],
       normalized["content"],
+    );
+    const schema = pickFtsAlias(
+      normalized["schema"],
+      normalized["database"],
+      normalized["db"],
+      normalized["alias"],
     );
     const rawColumns = pickFtsAlias(
       normalized["columns"],
@@ -285,6 +329,9 @@ const resolveFtsCreateAliases = (val: unknown): unknown => {
     if (source !== undefined) {
       res["sourceTable"] = source;
     }
+    if (schema !== undefined) {
+      res["schema"] = schema;
+    }
     if (columns !== undefined) {
       res["columns"] = columns;
     }
@@ -318,6 +365,10 @@ export const FtsCreateSchema = z.preprocess(
         .describe(
           "Name of the FTS table to create (alias). Must provide either tableName or ftsTable.",
         ),
+      schema: z
+        .string()
+        .optional()
+        .describe("Database schema name (e.g., 'main' or 'temp')"),
       sourceTable: z
         .string()
         .refine((s) => s.trim().length > 0, "Source table name cannot be empty")

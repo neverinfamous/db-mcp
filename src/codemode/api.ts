@@ -811,10 +811,35 @@ function normalizeParams(
       typeof args[0] === "string" &&
       typeof args[1] === "string"
     ) {
-      const result: Record<string, unknown> = {
-        table: args[0],
-        column: args[1],
-      };
+      const cleanSchemaStr = (s: string): string =>
+        s
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim()
+          .toLowerCase();
+      const isWhereStr = (v: unknown): boolean =>
+        typeof v === "string" &&
+        !/[;]|--|\/\*/.test(v) &&
+        ((v.trim().startsWith("{") && v.trim().endsWith("}")) ||
+          (v.trim().startsWith("[") && v.trim().endsWith("]")) ||
+          /[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+      const hasLeadingSchema =
+        args.length >= 3 &&
+        ["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+        typeof args[2] === "string" &&
+        !/^(?:true|false|-?\d+)$/i.test(args[2].trim()) &&
+        !isWhereStr(args[2]);
+      const result: Record<string, unknown> = hasLeadingSchema
+        ? {
+            schema: args[0],
+            table: args[1],
+            column: args[2],
+          }
+        : {
+            table: args[0],
+            column: args[1],
+          };
+      const startIdx = hasLeadingSchema ? 3 : 2;
       const sentimentOptionKeys = new Set([
         "returnWords",
         "words",
@@ -831,8 +856,12 @@ function normalizeParams(
         "filter",
         "where",
         "whereClause",
+        "schema",
+        "database",
+        "db",
+        "alias",
       ]);
-      for (let i = 2; i < args.length; i++) {
+      for (let i = startIdx; i < args.length; i++) {
         const arg = args[i];
         if (
           (typeof arg === "boolean" ||
@@ -2461,7 +2490,20 @@ function normalizeParams(
     methodName === "fts" ||
     scopedKey === "text.fts"
   ) {
-    const thirdArg = args[2];
+    const cleanSchemaStr = (s: string): string =>
+      s
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+    const hasLeadingSchema =
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      ["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+      typeof args[1] === "string";
+    const schemaOffset = hasLeadingSchema ? 1 : 0;
+    const secondArg = args[1 + schemaOffset];
+    const thirdArg = args[2 + schemaOffset];
     const isThirdArgOptionOrObjWithoutCols =
       (isRecord(thirdArg) &&
         !(
@@ -2480,17 +2522,21 @@ function normalizeParams(
           thirdArg.trim(),
         ));
     const isStandalonePositional =
-      args.length >= 2 &&
-      (Array.isArray(args[1]) ||
-        (typeof args[1] === "string" &&
-          (args.length === 2 ||
-            args[1].includes(",") ||
-            /^\s*\[\s*["']/.test(args[1]) ||
+      args.length >= 2 + schemaOffset &&
+      (Array.isArray(secondArg) ||
+        (typeof secondArg === "string" &&
+          (args.length === 2 + schemaOffset ||
+            secondArg.includes(",") ||
+            /^\s*\[\s*["']/.test(secondArg) ||
             isThirdArgOptionOrObjWithoutCols)));
-    const dynamicMapping: string[] = isStandalonePositional
-      ? ["tableName", "columns"]
-      : ["tableName", "sourceTable", "columns"];
-    const startIdx = isStandalonePositional ? 2 : 3;
+    const dynamicMapping: string[] = hasLeadingSchema
+      ? isStandalonePositional
+        ? ["schema", "tableName", "columns"]
+        : ["schema", "tableName", "sourceTable", "columns"]
+      : isStandalonePositional
+        ? ["tableName", "columns"]
+        : ["tableName", "sourceTable", "columns"];
+    const startIdx = (isStandalonePositional ? 2 : 3) + schemaOffset;
     const restKeys = [
       "tokenizer",
       "createTriggers",

@@ -163,7 +163,8 @@ function preprocessTextToolParams(
             canonical === "algorithm" ||
             canonical === "customPattern" ||
             canonical === "schema"))) &&
-      normalized[alias] !== undefined
+      normalized[alias] !== undefined &&
+      normalized[alias] !== null
     ) {
       normalized[canonical] = normalized[alias];
     }

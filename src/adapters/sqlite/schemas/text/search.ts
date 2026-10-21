@@ -1020,11 +1020,46 @@ const splitUnquotedDots = (ref: string): string[] => {
   return parts;
 };
 
+const SENTIMENT_OPTIONAL_NULLABLE_KEYS = new Set([
+  "text",
+  "table",
+  "tableName",
+  "name",
+  "tbl",
+  "column",
+  "columnName",
+  "col",
+  "field",
+  "returnWords",
+  "words",
+  "includeWords",
+  "matchedWords",
+  "conditions",
+  "condition",
+  "filter",
+  "where",
+  "whereClause",
+  "limit",
+  "maxResults",
+  "maxRows",
+  "topK",
+  "offset",
+  "skip",
+  "schema",
+  "database",
+  "db",
+  "alias",
+]);
+
 const resolveSentimentAliases = (val: unknown): unknown => {
   if (isRecord(val)) {
     const res: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(val)) {
-      res[k.replace(/_([a-z])/g, (_, l: string) => l.toUpperCase())] = v;
+      const camelKey = k.replace(/_([a-z])/g, (_, l: string) => l.toUpperCase());
+      if (v === null && SENTIMENT_OPTIONAL_NULLABLE_KEYS.has(camelKey)) {
+        continue;
+      }
+      res[camelKey] = v;
     }
     let table = pickAliasValue(
       res["table"],

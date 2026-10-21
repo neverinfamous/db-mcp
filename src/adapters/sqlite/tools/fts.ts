@@ -109,6 +109,37 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
+        let explicitSchema: string | null = null;
+        if (input.schema !== undefined && input.schema.trim().length > 0) {
+          validateIdentifierReference(input.schema.trim());
+          const cleanSchema = unquoteIdentifier(input.schema.trim());
+          const dbList = await adapter.executeReadQuery("PRAGMA database_list");
+          const knownSchemas = new Set<string>(["main", "temp"]);
+          for (const r of dbList.rows ?? []) {
+            if (typeof r["name"] === "string" && r["name"] !== "") {
+              knownSchemas.add(r["name"]);
+            }
+          }
+          let matchedSchema: string | undefined;
+          for (const s of knownSchemas) {
+            if (s.toLowerCase() === cleanSchema.toLowerCase()) {
+              matchedSchema = s;
+              break;
+            }
+          }
+          if (matchedSchema === undefined) {
+            throw new ValidationError(
+              `Database schema '${cleanSchema}' does not exist`,
+              "INVALID_SCHEMA",
+              {
+                suggestion:
+                  "Run PRAGMA database_list to see attached database schemas.",
+              },
+            );
+          }
+          explicitSchema = matchedSchema;
+        }
+
         const targetParsed = parseTableReference(targetTableName);
         let tSchema: string | null = null;
         let targetTableBaseName = targetParsed.table;
@@ -124,15 +155,36 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
             );
             if (isRealSchema) {
               tSchema = targetParsed.schema;
+              if (
+                explicitSchema !== null &&
+                tSchema.toLowerCase() !== explicitSchema.toLowerCase()
+              ) {
+                throw new ValidationError(
+                  `FTS table '${targetTableName}' and schema '${explicitSchema}' must be in the same schema.`,
+                );
+              }
               safeTargetTable = `${quoteSingleIdentifier(tSchema)}.${quoteSingleIdentifier(targetTableBaseName)}`;
             } else {
               targetTableBaseName = unquoteIdentifier(targetTableName);
-              safeTargetTable = quoteSingleIdentifier(targetTableBaseName);
+              if (explicitSchema !== null) {
+                tSchema = explicitSchema;
+                safeTargetTable = `${quoteSingleIdentifier(tSchema)}.${quoteSingleIdentifier(targetTableBaseName)}`;
+              } else {
+                safeTargetTable = quoteSingleIdentifier(targetTableBaseName);
+              }
             }
           } else {
             targetTableBaseName = unquoteIdentifier(targetTableName);
-            safeTargetTable = quoteSingleIdentifier(targetTableBaseName);
+            if (explicitSchema !== null) {
+              tSchema = explicitSchema;
+              safeTargetTable = `${quoteSingleIdentifier(tSchema)}.${quoteSingleIdentifier(targetTableBaseName)}`;
+            } else {
+              safeTargetTable = quoteSingleIdentifier(targetTableBaseName);
+            }
           }
+        } else if (explicitSchema !== null) {
+          tSchema = explicitSchema;
+          safeTargetTable = `${quoteSingleIdentifier(tSchema)}.${quoteSingleIdentifier(targetTableBaseName)}`;
         } else {
           safeTargetTable = quoteSingleIdentifier(targetTableBaseName);
         }
@@ -203,13 +255,27 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
         let cleanColumns: string[];
 
         if (effectiveContentTable) {
+          let contentTableRefToValidate = effectiveContentTable;
+          if (
+            explicitSchema !== null &&
+            parseTableReference(effectiveContentTable).schema === undefined
+          ) {
+            const candidateBase = unquoteIdentifier(effectiveContentTable);
+            const explicitCheck = await adapter.executeReadQuery(
+              "SELECT name FROM pragma_table_list WHERE LOWER(schema) = LOWER(?) AND LOWER(name) = LOWER(?)",
+              [explicitSchema, candidateBase],
+            );
+            if (explicitCheck.rows && explicitCheck.rows.length > 0) {
+              contentTableRefToValidate = `${quoteSingleIdentifier(explicitSchema)}.${quoteSingleIdentifier(candidateBase)}`;
+            }
+          }
           const resolvedContent = await validateTableExists(
             adapter,
-            effectiveContentTable,
+            contentTableRefToValidate,
           );
           const cSchema = resolvedContent.schema;
           const baseContentName = resolvedContent.table;
-          resolvedContentTable = effectiveContentTable;
+          resolvedContentTable = contentTableRefToValidate;
 
           const effectiveCSchema = cSchema || "main";
 
@@ -263,8 +329,8 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
               ? `${quoteSingleIdentifier(cSchema)}.${quoteSingleIdentifier(baseContentName)}`
               : quoteSingleIdentifier(baseContentName);
 
-          if (!parseTableReference(effectiveContentTable).schema && tSchema) {
-            resolvedContentTable = `${tSchema}.${baseContentName}`;
+          if (!parseTableReference(resolvedContentTable).schema && tSchema) {
+            resolvedContentTable = `${quoteSingleIdentifier(tSchema)}.${quoteSingleIdentifier(baseContentName)}`;
           }
 
           // Pre-validate that the content table and columns exist before mutating
