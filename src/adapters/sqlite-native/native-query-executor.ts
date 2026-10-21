@@ -20,6 +20,25 @@ const READ_ONLY_PRAGMA_FN_PATTERN =
 const MUTATING_ARG_LESS_PRAGMA_PATTERN =
   /^\s*PRAGMA\s+(?:(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]|[\w_]+)\s*\.\s*)?["'`[]?(?:wal_checkpoint|optimize|incremental_vacuum|shrink_memory)["'`\]]?(?:\s*;|\s*$)/i;
 
+const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
+const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
+
+function normalizeSafeIntegerRow(
+  row: Record<string, unknown>,
+): Record<string, unknown> {
+  let normalized: Record<string, unknown> | undefined;
+  for (const [key, value] of Object.entries(row)) {
+    if (typeof value === "bigint") {
+      normalized ??= { ...row };
+      normalized[key] =
+        value >= MIN_SAFE_BIGINT && value <= MAX_SAFE_BIGINT
+          ? Number(value)
+          : value.toString();
+    }
+  }
+  return normalized ?? row;
+}
+
 /**
  * Determine whether a SQL string is a read-only query (SELECT, EXPLAIN, VALUES,
  * WITH ... SELECT/VALUES, or read-only PRAGMA) after stripping leading SQL comments.
@@ -76,6 +95,10 @@ export function nativeExecuteRead(
       );
     }
 
+    if (typeof stmt.safeIntegers === "function") {
+      stmt.safeIntegers(true);
+    }
+
     let rows;
     if (Array.isArray(normalizedParams)) {
       rows = stmt.all(...normalizedParams);
@@ -86,7 +109,9 @@ export function nativeExecuteRead(
     }
 
     return Promise.resolve({
-      rows: Array.isArray(rows) ? rows.filter(isRecord) : [],
+      rows: Array.isArray(rows)
+        ? rows.filter(isRecord).map(normalizeSafeIntegerRow)
+        : [],
       columns: stmt
         .columns()
         .map((c) => ({ name: c.name, type: c.type ?? "unknown" })),
@@ -115,6 +140,9 @@ export function nativeExecuteWrite(
     const normalizedParams = normalizeSqliteParams(params);
 
     if (stmt.reader) {
+      if (typeof stmt.safeIntegers === "function") {
+        stmt.safeIntegers(true);
+      }
       // If the query returns data (e.g., INSERT ... RETURNING)
       let iterator;
       if (Array.isArray(normalizedParams)) {
@@ -128,7 +156,7 @@ export function nativeExecuteWrite(
       let rowsAffected = 0;
       for (const row of iterator) {
         if (rowsAffected < 50 && isRecord(row)) {
-          rows.push(row);
+          rows.push(normalizeSafeIntegerRow(row));
         }
         rowsAffected++;
       }

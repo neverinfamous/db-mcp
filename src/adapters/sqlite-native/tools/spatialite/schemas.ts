@@ -11,6 +11,13 @@ import { z } from "zod";
  */
 const coerceNumber = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (typeof val === "bigint") {
+    const num = Number(val);
+    return Number.isSafeInteger(num) ? num : val;
+  }
+  if (typeof val === "number") {
+    return Object.is(val, -0) ? 0 : val;
+  }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
@@ -18,7 +25,7 @@ const coerceNumber = (val: unknown): unknown => {
       return val;
     }
     const num = Number(trimmed);
-    return Number.isFinite(num) ? num : val;
+    return Number.isFinite(num) ? (Object.is(num, -0) ? 0 : num) : val;
   }
   return val;
 };

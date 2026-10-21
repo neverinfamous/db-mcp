@@ -322,11 +322,23 @@ describe("SpatiaLite Tools", () => {
 
       const pragmaRes = (await tools.get("sqlite_spatialite_query")?.({
         query: "PRAGMA table_info(spatial_ref_sys)",
-        limit: 2,
+        limit: 2n,
       })) as { success: boolean; rowCount?: number; rows?: unknown[] };
       expect(pragmaRes.success).toBe(true);
       expect(pragmaRes.rowCount).toBe(2);
       expect(pragmaRes.rows).toHaveLength(2);
+
+      const bigIntRes = (await tools.get("sqlite_spatialite_query")?.({
+        query:
+          "SELECT 9007199254740993 AS pos_big, -9007199254740993 AS neg_big, 42 AS safe_int",
+      })) as {
+        success: boolean;
+        rows?: Record<string, unknown>[];
+      };
+      expect(bigIntRes.success).toBe(true);
+      expect(bigIntRes.rows?.[0]?.["pos_big"]).toBe("9007199254740993");
+      expect(bigIntRes.rows?.[0]?.["neg_big"]).toBe("-9007199254740993");
+      expect(bigIntRes.rows?.[0]?.["safe_int"]).toBe(42);
     });
   });
 
@@ -373,6 +385,73 @@ describe("SpatiaLite Tools", () => {
       })) as { success: boolean; code?: string };
       expect(resQuoted.success).toBe(false);
       expect(resQuoted.code).not.toBe("VALIDATION_ERROR");
+
+      // Test virtual generated geometry column on WITHOUT ROWID table, geometry-only PK, shadowed rowid, and 64-bit PKs
+      await adapter.executeWriteQuery(`
+        CREATE TABLE sp_wor_virtual (
+          pk INTEGER PRIMARY KEY,
+          geom BLOB GENERATED ALWAYS AS (MakePoint(pk, pk, 4326)) VIRTUAL
+        ) WITHOUT ROWID
+      `);
+      await adapter.executeWriteQuery(
+        "INSERT INTO sp_wor_virtual (pk) VALUES (9007199254740993), (9007199254740995)",
+      );
+      const resWorVirt = (await tools.get("sqlite_spatialite_analyze")?.({
+        analysisType: '"nearest-neighbor"',
+        sourceTable: "sp_wor_virtual",
+        schema: "main",
+        limit: 5n,
+      })) as {
+        success: boolean;
+        analysisType?: string;
+        results?: Record<string, unknown>[];
+      };
+      expect(resWorVirt.success).toBe(true);
+      expect(resWorVirt.analysisType).toBe("nearest_neighbor");
+      expect(resWorVirt.results?.[0]?.["source_id"]).toBe("9007199254740993");
+      expect(resWorVirt.results?.[0]?.["target_id"]).toBe("9007199254740995");
+
+      await adapter.executeWriteQuery(`
+        CREATE TABLE sp_geom_pk (
+          geom BLOB PRIMARY KEY
+        ) WITHOUT ROWID
+      `);
+      await adapter.executeWriteQuery(
+        "INSERT INTO sp_geom_pk (geom) VALUES (MakePoint(0, 0, 4326)), (MakePoint(3, 4, 4326))",
+      );
+      const resGeomPk = (await tools.get("sqlite_spatialite_analyze")?.({
+        analysisType: "nearest neighbor",
+        sourceTable: "sp_geom_pk",
+        geometryColumn: "geom",
+      })) as {
+        success: boolean;
+        results?: Record<string, unknown>[];
+      };
+      expect(resGeomPk.success).toBe(true);
+      expect(resGeomPk.results?.[0]?.["source_id"]).toBe("POINT(0 0)");
+
+      await adapter.executeWriteQuery(`
+        CREATE TABLE sp_shadow_rowid (
+          id INTEGER PRIMARY KEY,
+          rowid TEXT,
+          geom BLOB
+        )
+      `);
+      await adapter.executeWriteQuery(
+        "INSERT INTO sp_shadow_rowid (id, rowid, geom) VALUES (10, NULL, MakePoint(0, 0, 4326)), (20, NULL, MakePoint(3, 4, 4326))",
+      );
+      const resShadow = (await tools.get("sqlite_spatialite_analyze")?.({
+        analysisType: "nearest_neighbor",
+        sourceTable: "sp_shadow_rowid",
+        geometryColumn: "geom",
+      })) as {
+        success: boolean;
+        rowCount?: number;
+        results?: Record<string, unknown>[];
+      };
+      expect(resShadow.success).toBe(true);
+      expect(resShadow.rowCount).toBe(2);
+      expect(resShadow.results?.[0]?.["source_id"]).toBe(10);
     });
   });
 

@@ -4997,7 +4997,9 @@ function normalizeParams(
       scopedKey === "geo.spatialiteQuery" ||
       scopedKey === "geo.query") &&
     args.length >= 2 &&
-    typeof args[1] === "number"
+    (typeof args[1] === "number" ||
+      typeof args[1] === "bigint" ||
+      (typeof args[1] === "string" && /^\s*[-+]?\d+\s*$/.test(args[1])))
   ) {
     effectiveParamMapping = ["query", "limit", "params"];
   }
@@ -7961,7 +7963,14 @@ function normalizeParams(
     (groupName === "geo" && methodName === "analyze")
   ) {
     const analysisArg =
-      typeof args[0] === "string" ? args[0].trim().toLowerCase() : "";
+      typeof args[0] === "string"
+        ? args[0]
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+            .toLowerCase()
+            .replace(/[\s-]+/g, "_")
+        : "";
     const isExtent = analysisArg === "spatial_extent";
     const isPip = analysisArg === "point_in_polygon";
     const dynamicMapping: string[] = ["analysisType", "sourceTable"];
@@ -7974,9 +7983,17 @@ function normalizeParams(
         : ["excludeSelf", "includeGeometry"];
     for (let i = 2; i < args.length; i++) {
       const arg = args[i];
-      if (typeof arg === "number" && !dynamicMapping.includes("limit")) {
+      if (
+        (typeof arg === "number" ||
+          typeof arg === "bigint" ||
+          (typeof arg === "string" && /^\s*[-+]?\d+\s*$/.test(arg))) &&
+        !dynamicMapping.includes("limit")
+      ) {
         dynamicMapping.push("limit");
-      } else if (typeof arg === "boolean") {
+      } else if (
+        typeof arg === "boolean" ||
+        (typeof arg === "string" && /^\s*(?:true|false)\s*$/i.test(arg))
+      ) {
         const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
         if (nextBool !== undefined) {
           dynamicMapping.push(nextBool);

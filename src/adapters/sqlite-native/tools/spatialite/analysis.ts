@@ -12,17 +12,16 @@ import type {
   ToolDefinition,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import {
-  formatHandlerError,
-  ResourceNotFoundError,
-} from "../../../../utils/errors/index.js";
-import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
+import { formatHandlerError } from "../../../../utils/errors/index.js";
+import { unquoteIdentifier } from "../../../../utils/identifiers.js";
+import { isRecord } from "../../../../utils/type-guards.js";
 import {
   SpatialiteAnalyzeOutputSchema,
 } from "../../../sqlite/schemas/index.js";
 import { resolveAliases } from "../../../sqlite/types.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import {
+  resolveFallbackRowIdExpr,
   resolveSpatialColumn,
   resolveSpatialTable,
   type ResolvedSpatialTable,
@@ -32,140 +31,6 @@ import {
   SpatialAnalysisSchema,
   VALID_ANALYSIS_TYPES,
 } from "./schemas.js";
-
-/**
- * Inspect `pragma_table_info` for a `WITHOUT ROWID` table or `VIEW` to validate geometry column
- * existence and build a row identifier expression (`s."id"`, `json_array(...)`, or `AsText(...)`).
- */
-async function resolveFallbackRowIdExpr(
-  adapter: NativeSqliteAdapter,
-  tableInfo: ResolvedSpatialTable,
-  expectedGeomCol: string,
-  allowRowidProbe = false,
-): Promise<{ exprForAlias: (a: string) => string }> {
-  const pragmaRes = await adapter.executeReadQuery(
-    "SELECT name, pk FROM pragma_table_info(?, ?)",
-    [tableInfo.pragmaTable, tableInfo.pragmaSchema],
-  );
-  let rows = pragmaRes.rows ?? [];
-  if (
-    rows.length === 0 &&
-    !tableInfo.hasExplicitSchema &&
-    tableInfo.pragmaSchema === "main"
-  ) {
-    try {
-      const tempPragmaRes = await adapter.executeReadQuery(
-        "SELECT name, pk FROM pragma_table_info(?, 'temp')",
-        [tableInfo.pragmaTable],
-      );
-      if ((tempPragmaRes.rows?.length ?? 0) > 0) {
-        rows = tempPragmaRes.rows ?? [];
-        tableInfo.pragmaSchema = "temp";
-        tableInfo.canonicalKey = `temp.${tableInfo.pragmaTable.toLowerCase()}`;
-      }
-    } catch {
-      // Ignore temp fallback failure
-    }
-  }
-
-  const colNames: string[] = [];
-  const pkCols: { name: string; pk: number }[] = [];
-
-  for (const r of rows) {
-    const cName = typeof r["name"] === "string" ? r["name"] : "";
-    const pkVal = typeof r["pk"] === "number" ? r["pk"] : Number(r["pk"] ?? 0);
-    if (cName !== "") {
-      colNames.push(cName);
-      if (pkVal > 0) {
-        pkCols.push({ name: cName, pk: pkVal });
-      }
-    }
-  }
-
-  if (
-    colNames.length > 0 &&
-    !colNames.some((c) => c.toLowerCase() === expectedGeomCol.toLowerCase())
-  ) {
-    throw new ResourceNotFoundError(
-      `Column '${expectedGeomCol}' not found`,
-      "COLUMN_NOT_FOUND",
-      {
-        resourceType: "column",
-        resourceName: expectedGeomCol,
-        suggestion:
-          "Column not found. Use sqlite_describe_table to see available columns.",
-      },
-    );
-  }
-
-  pkCols.sort((x, y) => x.pk - y.pk);
-
-  if (pkCols.length === 1 && pkCols[0] !== undefined) {
-    const quotedPk = quoteSingleIdentifier(pkCols[0].name);
-    return {
-      exprForAlias: (a: string) => `${a}.${quotedPk}`,
-    };
-  }
-  if (pkCols.length > 1) {
-    return {
-      exprForAlias: (a: string) =>
-        `json_array(${pkCols.map((p) => `${a}.${quoteSingleIdentifier(p.name)}`).join(", ")})`,
-    };
-  }
-
-  const idCol = colNames.find(
-    (c) => c.toLowerCase() === "id" || c.toLowerCase() === "rowid",
-  );
-  if (idCol !== undefined) {
-    const quotedId = quoteSingleIdentifier(idCol);
-    return {
-      exprForAlias: (a: string) => `${a}.${quotedId}`,
-    };
-  }
-
-  if (allowRowidProbe) {
-    try {
-      await adapter.executeReadQuery(
-        `SELECT rowid FROM ${tableInfo.sqlExpr} LIMIT 0`,
-      );
-      return {
-        exprForAlias: (a: string) => `${a}.rowid`,
-      };
-    } catch {
-      // Table or view does not support .rowid pseudocolumn
-    }
-  }
-
-  const nonGeomCols = colNames.filter(
-    (c) => c.toLowerCase() !== expectedGeomCol.toLowerCase(),
-  );
-  if (nonGeomCols.length === 1 && nonGeomCols[0] !== undefined) {
-    const quotedCol = quoteSingleIdentifier(nonGeomCols[0]);
-    return {
-      exprForAlias: (a: string) => `${a}.${quotedCol}`,
-    };
-  }
-  const keyCol = nonGeomCols.find((c) =>
-    /(?:^|_)(?:id|key|code|uuid|name|label)$/i.test(c),
-  );
-  if (keyCol !== undefined) {
-    const quotedKey = quoteSingleIdentifier(keyCol);
-    return {
-      exprForAlias: (a: string) => `${a}.${quotedKey}`,
-    };
-  }
-  if (nonGeomCols.length > 1) {
-    return {
-      exprForAlias: (a: string) =>
-        `json_array(${nonGeomCols.map((c) => `${a}.${quoteSingleIdentifier(c)}`).join(", ")})`,
-    };
-  }
-
-  const quotedGeom = quoteSingleIdentifier(expectedGeomCol);
-  return {
-    exprForAlias: (a: string) => `AsText(${a}.${quotedGeom})`,
-  };
-}
 
 /**
  * Spatial analysis
@@ -200,11 +65,39 @@ export function createSpatialAnalysisTool(
           targetColumn: "targetGeometryColumn",
           maxRows: "limit",
         });
+        if (isRecord(aliased)) {
+          const rawSchema =
+            aliased["schema"] ?? aliased["database"] ?? aliased["db"];
+          const srcSchema = aliased["sourceSchema"] ?? rawSchema;
+          const tgtSchema = aliased["targetSchema"] ?? rawSchema;
+          if (
+            typeof srcSchema === "string" &&
+            srcSchema.trim() !== "" &&
+            typeof aliased["sourceTable"] === "string" &&
+            !aliased["sourceTable"].includes(".")
+          ) {
+            aliased["sourceTable"] =
+              `${srcSchema.trim()}.${aliased["sourceTable"].trim()}`;
+          }
+          if (
+            typeof tgtSchema === "string" &&
+            tgtSchema.trim() !== "" &&
+            typeof aliased["targetTable"] === "string" &&
+            aliased["targetTable"].trim() !== "" &&
+            !aliased["targetTable"].includes(".")
+          ) {
+            aliased["targetTable"] =
+              `${tgtSchema.trim()}.${aliased["targetTable"].trim()}`;
+          }
+        }
         const input = SpatialAnalysisSchema.parse(aliased);
 
         ensureSpatialite(adapter);
 
-        const analysisType = input.analysisType.trim().toLowerCase();
+        const analysisType = unquoteIdentifier(input.analysisType.trim())
+          .trim()
+          .toLowerCase()
+          .replace(/[\s-]+/g, "_");
 
         // Handler-level enum validation (schema uses z.string() to avoid SDK raw MCP errors)
         if (
@@ -387,6 +280,71 @@ export function createSpatialAnalysisTool(
         let result;
         try {
           result = await adapter.executeReadQuery(query, queryParams);
+          if (
+            analysisType !== "spatial_extent" &&
+            input.limit > 0 &&
+            ((result.rows?.length ?? 0) === 0 ||
+              result.rows?.some(
+                (r) =>
+                  r["source_id"] === null ||
+                  r["target_id"] === null ||
+                  r["id1"] === null ||
+                  r["id2"] === null,
+              ))
+          ) {
+            const hasShadowedRowid = async (
+              tInfo: ResolvedSpatialTable,
+            ): Promise<boolean> => {
+              try {
+                const pRes = await adapter.executeReadQuery(
+                  "SELECT name, pk FROM pragma_table_info(?, ?)",
+                  [tInfo.pragmaTable, tInfo.pragmaSchema],
+                );
+                return (pRes.rows ?? []).some(
+                  (r) =>
+                    typeof r["name"] === "string" &&
+                    r["name"].toLowerCase() === "rowid" &&
+                    Number(r["pk"] ?? 0) === 0,
+                );
+              } catch {
+                return false;
+              }
+            };
+            const srcShadowed = await hasShadowedRowid(srcTableInfo);
+            const tgtShadowed = sameTable
+              ? srcShadowed
+              : await hasShadowedRowid(effectiveTgtTable);
+            if (srcShadowed || tgtShadowed) {
+              const srcExpr = srcShadowed
+                ? (
+                    await resolveFallbackRowIdExpr(
+                      adapter,
+                      srcTableInfo,
+                      geomColInfo.colName,
+                      false,
+                      true,
+                    )
+                  ).exprForAlias
+                : (a: string) => `${a}.rowid`;
+              const tgtExpr = sameTable
+                ? srcExpr
+                : tgtShadowed
+                  ? (
+                      await resolveFallbackRowIdExpr(
+                        adapter,
+                        effectiveTgtTable,
+                        effectiveTgtGeom.colName,
+                        false,
+                        true,
+                      )
+                    ).exprForAlias
+                  : (a: string) => `${a}.rowid`;
+              result = await adapter.executeReadQuery(
+                buildQuery(srcExpr, tgtExpr),
+                queryParams,
+              );
+            }
+          }
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : String(err);
           // Fallback when source or target is a WITHOUT ROWID table or VIEW (no .rowid pseudocolumn)

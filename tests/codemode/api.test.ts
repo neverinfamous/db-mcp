@@ -3014,13 +3014,40 @@ describe("codemode api", () => {
         expect.any(Object),
       );
 
-      // spatialiteQuery with (query, limit, params)
+      // spatialiteQuery with (query, limit, params) including numeric-string and BigInt limit
       await spApi["spatialiteQuery"]?.("SELECT ? AS x", 5, [42]);
       expect(queryTool.handler).toHaveBeenCalledWith(
         {
           query: "SELECT ? AS x",
           limit: 5,
           params: [42],
+        },
+        expect.any(Object),
+      );
+      await spApi["spatialiteQuery"]?.("SELECT 1", "10");
+      expect(queryTool.handler).toHaveBeenCalledWith(
+        {
+          query: "SELECT 1",
+          limit: "10",
+        },
+        expect.any(Object),
+      );
+
+      // spatialiteAnalyze with hyphenated analysisType, numeric-string limit, and boolean-string flags
+      await spApi["spatialiteAnalyze"]?.(
+        "spatial-extent",
+        "pts",
+        "geom",
+        "5",
+        "true",
+      );
+      expect(analyzeTool.handler).toHaveBeenCalledWith(
+        {
+          analysisType: "spatial-extent",
+          sourceTable: "pts",
+          geometryColumn: "geom",
+          limit: "5",
+          includeGeometry: "true",
         },
         expect.any(Object),
       );
