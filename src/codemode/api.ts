@@ -165,7 +165,9 @@ function isBinaryOrDateValue(val: unknown): boolean {
     val instanceof ArrayBuffer ||
     ArrayBuffer.isView(val) ||
     val instanceof Date ||
-    val instanceof RegExp
+    val instanceof RegExp ||
+    val instanceof Set ||
+    val instanceof Map
   ) {
     return true;
   }
@@ -177,6 +179,8 @@ function isBinaryOrDateValue(val: unknown): boolean {
     tag === "[object DataView]" ||
     tag === "[object Date]" ||
     tag === "[object RegExp]" ||
+    tag === "[object Set]" ||
+    tag === "[object Map]" ||
     /^\[object (?:Int|Uint|Float)(?:8|16|32|64)(?:Clamped)?Array\]$/.test(tag)
   );
 }
@@ -9964,6 +9968,17 @@ function normalizeParams(
     methodName === "vectorGet" ||
     scopedKey === "vector.vectorGet"
   ) {
+    const isSqliteSchemaName = (v: unknown): v is string =>
+      typeof v === "string" &&
+      /^(?:main|temp)$/i.test(v.trim().replace(/^["'`[]|["'`\]]$/g, ""));
+    if (
+      args.length >= 3 &&
+      isSqliteSchemaName(args[0]) &&
+      typeof args[1] === "string"
+    ) {
+      args = [`${args[0].trim()}.${args[1].trim()}`, ...args.slice(2)];
+    }
+
     const isIdColName = (v: unknown): boolean => {
       if (typeof v !== "string") return false;
       const colLower = v
@@ -10061,6 +10076,17 @@ function normalizeParams(
     methodName === "vectorDelete" ||
     scopedKey === "vector.vectorDelete"
   ) {
+    const isSqliteSchemaName = (v: unknown): v is string =>
+      typeof v === "string" &&
+      /^(?:main|temp)$/i.test(v.trim().replace(/^["'`[]|["'`\]]$/g, ""));
+    if (
+      args.length >= 3 &&
+      isSqliteSchemaName(args[0]) &&
+      typeof args[1] === "string"
+    ) {
+      args = [`${args[0].trim()}.${args[1].trim()}`, ...args.slice(2)];
+    }
+
     const isPlainOptionsObj = (v: unknown): v is Record<string, unknown> =>
       typeof v === "object" &&
       v !== null &&
@@ -10082,6 +10108,29 @@ function normalizeParams(
         colLower.endsWith("_id")
       );
     };
+    const isNumericOrListIdArg = (v: unknown): boolean => {
+      if (
+        typeof v === "number" ||
+        typeof v === "bigint" ||
+        Array.isArray(v) ||
+        v instanceof Set ||
+        (ArrayBuffer.isView(v) && !(v instanceof DataView))
+      ) {
+        return true;
+      }
+      if (typeof v === "string") {
+        const trimmed = v.trim();
+        if (trimmed === "") return false;
+        if (
+          (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
+          trimmed.includes(",")
+        ) {
+          return true;
+        }
+        return !/^0[xbo]/i.test(trimmed) && Number.isFinite(Number(trimmed));
+      }
+      return false;
+    };
 
     if (args.length === 2) {
       effectiveParamMapping = ["table", "ids"];
@@ -10099,12 +10148,7 @@ function normalizeParams(
         "table",
         hasIdsInOpts ? "idColumn" : "ids",
       ];
-    } else if (
-      args.length >= 3 &&
-      (typeof args[1] === "number" ||
-        typeof args[1] === "bigint" ||
-        Array.isArray(args[1]))
-    ) {
+    } else if (args.length >= 3 && isNumericOrListIdArg(args[1])) {
       effectiveParamMapping = [
         "table",
         ...Array.from({ length: args.length - 1 }, () => "ids"),

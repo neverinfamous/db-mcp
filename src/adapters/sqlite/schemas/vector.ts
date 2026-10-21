@@ -18,9 +18,9 @@ const isDecimalNumberString = (s: string): boolean => {
 };
 
 const toNum = (v: unknown): unknown => {
-  return typeof v === "string" && isDecimalNumberString(v)
-    ? Number(v.trim())
-    : v;
+  const res =
+    typeof v === "string" && isDecimalNumberString(v) ? Number(v.trim()) : v;
+  return typeof res === "number" && Object.is(res, -0) ? 0 : res;
 };
 
 const isRawArrayBuffer = (val: unknown): val is ArrayBuffer =>
@@ -203,6 +203,9 @@ const MIN_SQLITE_INT64 = -9223372036854775808n;
 const MAX_SQLITE_INT64 = 9223372036854775807n;
 
 const coerceVectorId = (val: unknown): unknown => {
+  if (typeof val === "number" && Object.is(val, -0)) {
+    return 0;
+  }
   if (typeof val === "bigint") {
     if (val < MIN_SQLITE_INT64 || val > MAX_SQLITE_INT64) {
       return val;
@@ -225,12 +228,21 @@ const toSafeIdNum = (v: unknown): unknown => {
   if (/^[+-]?\d+$/.test(trimmed) && !Number.isSafeInteger(num)) {
     return trimmed;
   }
-  return num;
+  return Object.is(num, -0) ? 0 : num;
 };
 
 const coerceDeleteIds = (val: unknown): unknown => {
   if (Array.isArray(val)) {
     return (val as unknown[]).map(coerceVectorId);
+  }
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    return Array.from(val as Iterable<unknown>).map(coerceVectorId);
+  }
+  if (isNumericTypedArray(val)) {
+    return Array.from(val).map(coerceVectorId);
   }
   if (typeof val === "bigint") {
     const coerced = coerceVectorId(val);

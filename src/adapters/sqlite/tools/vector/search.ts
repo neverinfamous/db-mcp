@@ -499,15 +499,29 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
                 `Column '${input.vectorColumn}' not found or contains NULL. Available columns: ${availableCols}`,
               );
             }
-            const idExists =
-              cols.some((c) => c.toLowerCase() === rawIdCol.toLowerCase()) ||
-              ["rowid", "_rowid_", "oid"].includes(rawIdCol.toLowerCase());
-            if (!idExists) {
-              throw new ResourceNotFoundError(
-                `Column '${rawIdCol}' not found in table '${resolvedTable.table}'`,
-                "COLUMN_NOT_FOUND",
-                { resourceType: "column", resourceName: rawIdCol },
-              );
+            const idInCols = cols.some(
+              (c) => c.toLowerCase() === rawIdCol.toLowerCase(),
+            );
+            if (!idInCols) {
+              if (["rowid", "_rowid_", "oid"].includes(rawIdCol.toLowerCase())) {
+                try {
+                  await adapter.executeReadQuery(
+                    `SELECT rowid FROM ${table} LIMIT 0`,
+                  );
+                } catch {
+                  throw new ResourceNotFoundError(
+                    `Column '${rawIdCol}' not found in table '${resolvedTable.table}'`,
+                    "COLUMN_NOT_FOUND",
+                    { resourceType: "column", resourceName: rawIdCol },
+                  );
+                }
+              } else {
+                throw new ResourceNotFoundError(
+                  `Column '${rawIdCol}' not found in table '${resolvedTable.table}'`,
+                  "COLUMN_NOT_FOUND",
+                  { resourceType: "column", resourceName: rawIdCol },
+                );
+              }
             }
           }
         };
@@ -523,6 +537,13 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
           ) {
             matchedParam = String(input.id);
             result = await adapter.executeReadQuery(sql, [matchedParam]);
+            if (
+              (!result.rows || result.rows.length === 0) &&
+              Number.isInteger(input.id)
+            ) {
+              matchedParam = `${String(input.id)}.0`;
+              result = await adapter.executeReadQuery(sql, [matchedParam]);
+            }
           } else if (
             (!result.rows || result.rows.length === 0) &&
             typeof input.id === "string"
@@ -538,6 +559,24 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
               if (!isIntegerLiteral || Number.isSafeInteger(numId)) {
                 matchedParam = numId;
                 result = await adapter.executeReadQuery(sql, [numId]);
+                const canonicalStr = String(numId);
+                if (
+                  (!result.rows || result.rows.length === 0) &&
+                  canonicalStr !== input.id
+                ) {
+                  matchedParam = canonicalStr;
+                  result = await adapter.executeReadQuery(sql, [canonicalStr]);
+                }
+                if (
+                  (!result.rows || result.rows.length === 0) &&
+                  Number.isInteger(numId)
+                ) {
+                  const floatStr = `${canonicalStr}.0`;
+                  if (floatStr !== input.id) {
+                    matchedParam = floatStr;
+                    result = await adapter.executeReadQuery(sql, [floatStr]);
+                  }
+                }
               } else {
                 try {
                   const bigVal = BigInt(trimmedId);
@@ -545,12 +584,21 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
                     bigVal >= -9223372036854775808n &&
                     bigVal <= 9223372036854775807n
                   ) {
-                    const castSql = `SELECT *, ${getVectorSelectExpression(vectorColumn)} as ${vectorAlias} FROM ${table} WHERE ${idColumn} = CAST(? AS INTEGER) LIMIT 1`;
-                    matchedParam = bigVal.toString();
-                    matchedByCastInt = true;
-                    result = await adapter.executeReadQuery(castSql, [
-                      matchedParam,
-                    ]);
+                    const canonicalInt = bigVal.toString();
+                    if (canonicalInt !== input.id) {
+                      matchedParam = canonicalInt;
+                      result = await adapter.executeReadQuery(sql, [
+                        canonicalInt,
+                      ]);
+                    }
+                    if (!result.rows || result.rows.length === 0) {
+                      const castSql = `SELECT *, ${getVectorSelectExpression(vectorColumn)} as ${vectorAlias} FROM ${table} WHERE ${idColumn} = CAST(? AS INTEGER) LIMIT 1`;
+                      matchedParam = canonicalInt;
+                      matchedByCastInt = true;
+                      result = await adapter.executeReadQuery(castSql, [
+                        matchedParam,
+                      ]);
+                    }
                   }
                 } catch {
                   // Not a valid BigInt
@@ -582,6 +630,18 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         const row = result.rows[0];
         if (!row) {
           throw new ResourceNotFoundError("Vector not found", "VECTOR_NOT_FOUND", { resourceType: "vector", resourceName: String(input.id) });
+        }
+
+        const hasIdKey = Object.keys(row).some(
+          (k) =>
+            k !== vectorAlias && k.toLowerCase() === rawIdCol.toLowerCase(),
+        );
+        if (
+          !hasIdKey &&
+          (!["rowid", "_rowid_", "oid"].includes(rawIdCol.toLowerCase()) ||
+            String(input.id).toLowerCase() === rawIdCol.toLowerCase())
+        ) {
+          await checkColumnsExist();
         }
 
         const hasVectorKey = Object.keys(row).some(

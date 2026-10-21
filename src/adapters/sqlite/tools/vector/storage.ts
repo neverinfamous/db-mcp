@@ -1348,9 +1348,6 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
         const rawIdCol = unquoteIdentifier(idColumn);
 
         const verifyIdColumnExists = async (): Promise<void> => {
-          if (["rowid", "_rowid_", "oid"].includes(rawIdCol.toLowerCase())) {
-            return;
-          }
           const schemaPrefix = resolvedTable.schema
             ? `${quoteSingleIdentifier(resolvedTable.schema)}.`
             : "";
@@ -1364,6 +1361,20 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
           ) {
             const cols = pragma.rows.map((r) => String(r["name"]));
             if (!cols.some((c) => c.toLowerCase() === rawIdCol.toLowerCase())) {
+              if (["rowid", "_rowid_", "oid"].includes(rawIdCol.toLowerCase())) {
+                try {
+                  await adapter.executeReadQuery(
+                    `SELECT rowid FROM ${table} LIMIT 0`,
+                  );
+                  return;
+                } catch {
+                  throw new ResourceNotFoundError(
+                    `Column '${rawIdCol}' not found in table '${resolvedTable.table}'`,
+                    "COLUMN_NOT_FOUND",
+                    { resourceType: "column", resourceName: rawIdCol },
+                  );
+                }
+              }
               throw new ResourceNotFoundError(
                 `Column '${rawIdCol}' not found in table '${resolvedTable.table}'`,
                 "COLUMN_NOT_FOUND",
@@ -1431,6 +1442,20 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
                   seenIds.add(numKey);
                   expandedIds.push(numId);
                 }
+                const strId = String(numId);
+                const strKey = `string:${strId}`;
+                if (!seenIds.has(strKey)) {
+                  seenIds.add(strKey);
+                  expandedIds.push(strId);
+                }
+                if (Number.isInteger(numId)) {
+                  const floatStrId = `${strId}.0`;
+                  const floatKey = `string:${floatStrId}`;
+                  if (!seenIds.has(floatKey)) {
+                    seenIds.add(floatKey);
+                    expandedIds.push(floatStrId);
+                  }
+                }
               } else {
                 try {
                   const bigVal = BigInt(trimmedId);
@@ -1452,6 +1477,16 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
               }
             }
           }
+        }
+
+        if (
+          expandedIds.some(
+            (v) =>
+              typeof v === "string" &&
+              v.toLowerCase() === rawIdCol.toLowerCase(),
+          )
+        ) {
+          await verifyIdColumnExists();
         }
 
         // Parameterized to prevent SQL injection, using json_each to bypass variables limit

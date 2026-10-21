@@ -313,7 +313,7 @@ export function parseVector(value: unknown): number[] {
     if (result.some(n => Number.isNaN(n) || !Number.isFinite(n))) {
       throw new DbMcpError("Invalid vector format: contains non-finite numbers", "VECTOR_INVALID", ErrorCategory.VALIDATION);
     }
-    return result;
+    return result.map((n) => (Object.is(n, -0) ? 0 : n));
   }
   
   throw new DbMcpError(

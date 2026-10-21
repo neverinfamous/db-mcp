@@ -1894,6 +1894,125 @@ describe("Vector Tools", () => {
       expect(normValidBuf.normalized[0]).toBeCloseTo(0.6);
       expect(normValidBuf.normalized[1]).toBeCloseTo(0.8);
     });
+
+    it("handles vector.get and vector.delete cross-type ID coercion, -0 normalization, schema-first positional mapping, Set/TypedArray IDs, and WITHOUT ROWID validation", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE vec_adv_p3_strict (id TEXT PRIMARY KEY, vector TEXT) STRICT",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO vec_adv_p3_strict (id, vector) VALUES ('88', '[-0.0, 1.5]'), ('77.0', '[2.5, 3.5]'), ('0', '[-0.0, 0.0]'), ('1', '[1, 0]'), ('2', '[0, 1]'), ('3', '[1, 1]'), ('4', '[2, 2]')",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TABLE vec_adv_p3_nr (k TEXT PRIMARY KEY, vector TEXT) WITHOUT ROWID",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO vec_adv_p3_nr (k, vector) VALUES ('a', '[1, 2]')",
+      );
+
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      } as never);
+
+      // 1. Cross-type numeric string IDs ("  88  ", "+88", "88.0") on STRICT TEXT PK + -0 vector normalization
+      for (const queryId of ["  88  ", "+88", "88.0"]) {
+        const getRes = (await api.vector["get"]?.(
+          "vec_adv_p3_strict",
+          queryId,
+        )) as {
+          success: boolean;
+          id: unknown;
+          vector: number[];
+        };
+        expect(getRes.success).toBe(true);
+        expect(getRes.id).toBe(queryId);
+        expect(Object.is(getRes.vector[0], -0)).toBe(false);
+        expect(getRes.vector).toEqual([0, 1.5]);
+      }
+
+      // -0 ID normalization
+      const getNegZero = (await api.vector["get"]?.(
+        "vec_adv_p3_strict",
+        -0,
+      )) as {
+        success: boolean;
+        id: unknown;
+        vector: number[];
+      };
+      expect(getNegZero.success).toBe(true);
+      expect(Object.is(getNegZero.id, -0)).toBe(false);
+      expect(getNegZero.id).toBe(0);
+      expect(Object.is(getNegZero.vector[0], -0)).toBe(false);
+
+      // Integer 77 matching '77.0' in get
+      const getFloatStr = (await api.vector["get"]?.(
+        "vec_adv_p3_strict",
+        77,
+      )) as {
+        success: boolean;
+        id: unknown;
+      };
+      expect(getFloatStr.success).toBe(true);
+      expect(getFloatStr.id).toBe(77);
+
+      // 2. Schema-first positional mapping for get & delete
+      const getSchemaFirst = (await api.vector["get"]?.(
+        "main",
+        "vec_adv_p3_strict",
+        "vector",
+        "88",
+      )) as { success: boolean; id: unknown };
+      expect(getSchemaFirst.success).toBe(true);
+      expect(getSchemaFirst.id).toBe("88");
+
+      // 3. Variadic numeric string IDs ("1", "2") and Set / TypedArray in delete
+      const delVariadicStr = (await api.vector["delete"]?.(
+        "vec_adv_p3_strict",
+        "1",
+        "2",
+      )) as { success: boolean; deleted: number };
+      expect(delVariadicStr.success).toBe(true);
+      expect(delVariadicStr.deleted).toBe(2);
+
+      const delSet = (await api.vector["delete"]?.(
+        "main",
+        "vec_adv_p3_strict",
+        new Set(["  88  ", 77]),
+      )) as { success: boolean; deleted: number };
+      expect(delSet.success).toBe(true);
+      expect(delSet.deleted).toBe(2);
+
+      const delTypedArr = (await api.vector["delete"]?.(
+        "vec_adv_p3_strict",
+        new Int32Array([3, 4]),
+      )) as { success: boolean; deleted: number };
+      expect(delTypedArr.success).toBe(true);
+      expect(delTypedArr.deleted).toBe(2);
+
+      // 4. WITHOUT ROWID implicit rowid rejection & DQS nonexistent column rejection
+      const getWithoutRowid = (await api.vector["get"]?.({
+        table: "vec_adv_p3_nr",
+        idColumn: "rowid",
+        id: 1,
+      })) as { success: boolean; code?: string };
+      expect(getWithoutRowid.success).toBe(false);
+      expect(getWithoutRowid.code).toBe("COLUMN_NOT_FOUND");
+
+      const delWithoutRowid = (await api.vector["delete"]?.({
+        table: "vec_adv_p3_nr",
+        idColumn: "rowid",
+        ids: [1],
+      })) as { success: boolean; code?: string };
+      expect(delWithoutRowid.success).toBe(false);
+      expect(delWithoutRowid.code).toBe("COLUMN_NOT_FOUND");
+
+      const delDqsBadCol = (await api.vector["delete"]?.({
+        table: "vec_adv_p3_nr",
+        idColumn: "nonexistent_col",
+        ids: ["nonexistent_col"],
+      })) as { success: boolean; code?: string };
+      expect(delDqsBadCol.success).toBe(false);
+      expect(delDqsBadCol.code).toBe("COLUMN_NOT_FOUND");
+    });
   });
 });
 
