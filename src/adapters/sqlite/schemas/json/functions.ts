@@ -385,7 +385,12 @@ export const JsonTypeSchema = z.object({
       message: "Column name cannot be empty",
     })
     .describe("JSON column name"),
-  path: z.string().optional().describe("JSON path (defaults to $)"),
+  path: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined)
+    .describe("JSON path (defaults to $)"),
   conditions: z
     .preprocess(
       normalizeConditions,
@@ -427,7 +432,12 @@ export const JsonArrayLengthSchema = z.object({
       message: "Column name cannot be empty",
     })
     .describe("JSON column name"),
-  path: z.string().optional().describe("Path to array (defaults to $)"),
+  path: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined)
+    .describe("Path to array (defaults to $)"),
   conditions: z
     .preprocess(
       normalizeConditions,
@@ -469,7 +479,12 @@ export const JsonArrayAppendSchema = z.object({
       message: "Column name cannot be empty",
     })
     .describe("JSON column name"),
-  path: z.string().optional().describe("Path to array (defaults to $)"),
+  path: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined)
+    .describe("Path to array (defaults to $)"),
   value: z.unknown().describe("Value to append"),
   conditions: z
     .preprocess(
@@ -517,7 +532,12 @@ export const JsonKeysSchema = z.object({
       message: "Column name cannot be empty",
     })
     .describe("JSON column name"),
-  path: z.string().optional().describe("Path to object (defaults to $)"),
+  path: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined)
+    .describe("Path to object (defaults to $)"),
   conditions: z
     .preprocess(
       normalizeConditions,

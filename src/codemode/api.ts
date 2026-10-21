@@ -8379,6 +8379,7 @@ function normalizeParams(
       } else if (
         (typeof arg === "string" ||
           arg === undefined ||
+          arg === null ||
           (Array.isArray(arg) &&
             arg.length > 0 &&
             arg.every((item) => typeof item === "string"))) &&
