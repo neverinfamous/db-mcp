@@ -41,6 +41,7 @@ import {
 } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
 import {
+  preprocessTableParams,
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
@@ -76,18 +77,27 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
       let input: JsonInsertInput;
 
       try {
-        const aliasedParams = resolveAliases(params, {
-          tableName: "table",
-          name: "table",
-          columnName: "column",
-          col: "column",
-          value: "data",
-          json: "data",
-          document: "data",
-          doc: "data",
-          additionalColumns: "otherColumns",
-          extraColumns: "otherColumns",
-        });
+        const aliasedParams = unwrapSingleStringFields(
+          preprocessTableParams(
+            resolveAliases(params, {
+              tableName: "table",
+              name: "table",
+              tbl: "table",
+              columnName: "column",
+              col: "column",
+              field: "column",
+              jsonColumn: "column",
+              dataColumn: "column",
+              value: "data",
+              json: "data",
+              document: "data",
+              doc: "data",
+              additionalColumns: "otherColumns",
+              extraColumns: "otherColumns",
+            }),
+          ),
+          ["table", "column"],
+        );
         input = JsonInsertSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -313,20 +323,32 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input: JsonUpdateInput;
       try {
-        let aliasedParams = resolveAliases(params, {
-          tableName: "table",
-          name: "table",
-          columnName: "column",
-          col: "column",
-          jsonPath: "path",
-          paths: "path",
-          newValue: "value",
-          data: "value",
-          condition: "conditions",
-          filter: "conditions",
-          where: "whereClause",
-          version: "expectedVersion",
-        });
+        let aliasedParams = unwrapSingleStringFields(
+          preprocessTableParams(
+            resolveAliases(params, {
+              tableName: "table",
+              name: "table",
+              tbl: "table",
+              columnName: "column",
+              col: "column",
+              field: "column",
+              jsonColumn: "column",
+              dataColumn: "column",
+              jsonPath: "path",
+              paths: "path",
+              targetPath: "path",
+              objectPath: "path",
+              arrayPath: "path",
+              newValue: "value",
+              data: "value",
+              condition: "conditions",
+              filter: "conditions",
+              where: "whereClause",
+              version: "expectedVersion",
+            }),
+          ),
+          ["table", "column"],
+        );
         aliasedParams = unwrapSinglePathParam(aliasedParams);
         if (isRecord(aliasedParams)) {
           const target: Record<string, unknown> = { ...aliasedParams };
@@ -611,30 +633,33 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
       let input: JsonMergeInput;
       try {
         let aliasedParams = unwrapSingleStringFields(
-          resolveAliases(params, {
-            tableName: "table",
-            name: "table",
-            columnName: "column",
-            col: "column",
-            field: "column",
-            jsonColumn: "column",
-            dataColumn: "column",
-            merge_data: "mergeData",
-            data: "mergeData",
-            patch: "mergeData",
-            value: "mergeData",
-            values: "mergeData",
-            object: "mergeData",
-            json: "mergeData",
-            doc: "mergeData",
-            document: "mergeData",
-            condition: "conditions",
-            filter: "conditions",
-            where: "whereClause",
-            version: "expectedVersion",
-            deepMerge: "deep",
-            recursive: "deep",
-          }),
+          preprocessTableParams(
+            resolveAliases(params, {
+              tableName: "table",
+              name: "table",
+              tbl: "table",
+              columnName: "column",
+              col: "column",
+              field: "column",
+              jsonColumn: "column",
+              dataColumn: "column",
+              merge_data: "mergeData",
+              data: "mergeData",
+              patch: "mergeData",
+              value: "mergeData",
+              values: "mergeData",
+              object: "mergeData",
+              json: "mergeData",
+              doc: "mergeData",
+              document: "mergeData",
+              condition: "conditions",
+              filter: "conditions",
+              where: "whereClause",
+              version: "expectedVersion",
+              deepMerge: "deep",
+              recursive: "deep",
+            }),
+          ),
           ["table", "column"],
         );
         if (isRecord(aliasedParams)) {
