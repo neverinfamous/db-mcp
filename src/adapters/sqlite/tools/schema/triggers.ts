@@ -467,6 +467,8 @@ export function createCreateTriggerTool(
 
       if (
         entirelyQuotedTrigger &&
+        triggerSchema === undefined &&
+        explicitSchema === undefined &&
         parsedUnquotedName?.schema !== undefined &&
         parsedUnquotedName.schema !== "" &&
         parsedUnquotedName.table.trim() !== "" &&

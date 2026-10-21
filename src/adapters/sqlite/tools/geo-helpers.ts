@@ -224,7 +224,7 @@ export async function resolveGeoTableAndColumns(
     const cached = implicitRowidMap.get(lower);
     if (cached !== undefined) return cached;
     try {
-      await adapter.executeReadQuery(`SELECT ${quoteSingleIdentifier(lower)} FROM ${safeTable} LIMIT 0`);
+      await adapter.executeReadQuery(`SELECT ${lower} FROM ${safeTable} LIMIT 0`);
       implicitRowidMap.set(lower, true);
       return true;
     } catch {

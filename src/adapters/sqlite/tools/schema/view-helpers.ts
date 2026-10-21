@@ -161,10 +161,15 @@ export async function resolveViewTarget(
   let trimmedInputView = effectiveViewInput.trim();
   let rawUnquotedView = unquoteIdentifier(trimmedInputView);
   let viewName = quoteIdentifier(trimmedInputView);
-  let normalizedExplicitSchema =
-    inputSchema !== undefined
-      ? unquoteIdentifier(inputSchema.trim()).trim()
-      : undefined;
+  let normalizedExplicitSchema: string | undefined;
+  if (inputSchema !== undefined) {
+    try {
+      validateTargetIdentifier(inputSchema, "Schema");
+      normalizedExplicitSchema = unquoteIdentifier(inputSchema.trim()).trim();
+    } catch {
+      normalizedExplicitSchema = undefined;
+    }
+  }
 
   let parsed = parseTableReference(trimmedInputView);
   if (parsed.schema === "") {
