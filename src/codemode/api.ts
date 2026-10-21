@@ -10831,41 +10831,89 @@ function normalizeParams(
       ];
     }
   } else if (methodName === "batchInsert" || scopedKey === "core.batchInsert") {
+    const hasLeadingSchema =
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      (Array.isArray(args[2]) || isRecord(args[2]));
+    const thirdArg = hasLeadingSchema ? args[3] : args[2];
+    const prefix = hasLeadingSchema ? ["schema", "table"] : ["table"];
     if (
-      typeof args[2] === "string" &&
-      /^(?:ABORT|FAIL|IGNORE|REPLACE|ROLLBACK)$/i.test(args[2].trim())
+      typeof thirdArg === "string" &&
+      /^(?:ABORT|FAIL|IGNORE|REPLACE|ROLLBACK)$/i.test(thirdArg.trim())
     ) {
-      effectiveParamMapping = ["table", "rows", "onConflict", "returning"];
+      effectiveParamMapping = [...prefix, "rows", "onConflict", "returning"];
+    } else if (hasLeadingSchema) {
+      effectiveParamMapping = [
+        "schema",
+        "table",
+        "rows",
+        "returning",
+        "onConflict",
+      ];
     }
   } else if (methodName === "upsert" || scopedKey === "core.upsert") {
-    if (typeof args[2] === "boolean") {
-      effectiveParamMapping = ["table", "data", "returning", "expectedVersion"];
-    } else if (typeof args[2] === "number") {
-      effectiveParamMapping = ["table", "data", "expectedVersion", "returning"];
-    } else if (typeof args[3] === "boolean") {
+    const isBoolArg = (v: unknown): boolean =>
+      typeof v === "boolean" ||
+      (typeof v === "string" &&
+        ["true", "false"].includes(v.trim().toLowerCase()));
+    const hasLeadingSchema =
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      isRecord(args[2]);
+    const prefix = hasLeadingSchema ? ["schema", "table"] : ["table"];
+    const a2 = hasLeadingSchema ? args[3] : args[2];
+    const a3 = hasLeadingSchema ? args[4] : args[3];
+    const a4 = hasLeadingSchema ? args[5] : args[4];
+    if (isBoolArg(a2)) {
       effectiveParamMapping = [
-        "table",
+        ...prefix,
+        "data",
+        "returning",
+        "expectedVersion",
+      ];
+    } else if (typeof a2 === "number") {
+      effectiveParamMapping = [
+        ...prefix,
+        "data",
+        "expectedVersion",
+        "returning",
+      ];
+    } else if (isBoolArg(a3)) {
+      effectiveParamMapping = [
+        ...prefix,
         "data",
         "conflictColumns",
         "returning",
         "expectedVersion",
       ];
-    } else if (typeof args[3] === "number") {
+    } else if (typeof a3 === "number") {
       effectiveParamMapping = [
-        "table",
+        ...prefix,
         "data",
         "conflictColumns",
         "expectedVersion",
         "returning",
       ];
-    } else if (typeof args[4] === "number") {
+    } else if (typeof a4 === "number") {
       effectiveParamMapping = [
-        "table",
+        ...prefix,
         "data",
         "conflictColumns",
         "updateColumns",
         "expectedVersion",
         "returning",
+      ];
+    } else if (hasLeadingSchema) {
+      effectiveParamMapping = [
+        "schema",
+        "table",
+        "data",
+        "conflictColumns",
+        "updateColumns",
+        "returning",
+        "expectedVersion",
       ];
     }
   } else if (

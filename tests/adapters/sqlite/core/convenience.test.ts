@@ -171,6 +171,42 @@ describe("Core Tools - Convenience", () => {
         expect(resNonFinite.success).toBe(false);
         expect(resNonFinite.code).toBe("VALIDATION_ERROR");
       }
+
+      // Null optional parameters and whitespace-only table name
+      const resNullOpts = (await tools.get("sqlite_batch_insert")?.({
+        table: "batch_conflict",
+        rows: [{ id: 13, name: "NullOpts", val: 130 }],
+        onConflict: null,
+        returning: null,
+        schema: null,
+      })) as { success: boolean; rowsAffected: number };
+      expect(resNullOpts.success).toBe(true);
+      expect(resNullOpts.rowsAffected).toBe(1);
+
+      const resWsTable = (await tools.get("sqlite_batch_insert")?.({
+        table: "   ",
+        rows: [{ id: 14, name: "Ws", val: 1 }],
+      })) as { success: boolean; code?: string };
+      expect(resWsTable.success).toBe(false);
+      expect(resWsTable.code).toBe("VALIDATION_ERROR");
+
+      // Code Mode leading schema positional argument
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        timestamp: new Date(),
+        requestId: "test-batch-api",
+        scopes: ["read", "write", "admin"],
+      } as never);
+      const resApiSchemaBatch = (await api.core["batchInsert"]?.(
+        "main",
+        "batch_conflict",
+        [{ id: 14, name: "ViaApiSchema", val: 140 }],
+        "IGNORE",
+        ["id", "name"],
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(resApiSchemaBatch.success).toBe(true);
+      expect(resApiSchemaBatch.rows).toEqual([
+        { id: 14, name: "ViaApiSchema" },
+      ]);
     });
   });
 
@@ -520,6 +556,38 @@ describe("Core Tools - Convenience", () => {
       })) as { success: boolean; rows?: Record<string, unknown>[] };
       expect(resApiOpts.success).toBe(true);
       expect(resApiOpts.rows).toEqual([{ k1: "A", val1: "via_api", val2: 55 }]);
+
+      // 8. Null optional parameters, whitespace-only table name, and Code Mode leading schema + string boolean returning
+      const resNullOpts = (await tools.get("sqlite_upsert")?.({
+        table: "upsert_comp_csv",
+        data: { k1: "B", k2: "4", val1: "null_opts", val2: 40 },
+        conflictColumns: null,
+        updateColumns: null,
+        returning: null,
+        expectedVersion: null,
+        schema: null,
+      })) as { success: boolean; rowsAffected: number };
+      expect(resNullOpts.success).toBe(true);
+      expect(resNullOpts.rowsAffected).toBeGreaterThan(0);
+
+      const resWsTable = (await tools.get("sqlite_upsert")?.({
+        table: "   ",
+        data: { k1: "B", k2: "5", val1: "ws", val2: 1 },
+      })) as { success: boolean; code?: string };
+      expect(resWsTable.success).toBe(false);
+      expect(resWsTable.code).toBe("VALIDATION_ERROR");
+
+      const resApiSchemaUpsert = (await api.core["upsert"]?.(
+        "main",
+        "upsert_comp_csv",
+        { k1: "A", k2: "1", val1: "via_schema_api", val2: 66 },
+        ["k1", "k2"],
+        "true",
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(resApiSchemaUpsert.success).toBe(true);
+      expect(resApiSchemaUpsert.rows).toEqual([
+        { k1: "A", k2: "1", val1: "via_schema_api", val2: 66 },
+      ]);
     });
   });
 

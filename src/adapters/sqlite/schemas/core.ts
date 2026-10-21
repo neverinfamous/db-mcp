@@ -333,13 +333,26 @@ export const UpsertSchema = z.preprocess(
     });
     if (isRecord(resolved)) {
       const target: Record<string, unknown> = { ...resolved };
+      if (target["conflictColumns"] === null) delete target["conflictColumns"];
+      if (target["conflictColumn"] === null) delete target["conflictColumn"];
+      if (target["updateColumns"] === null) delete target["updateColumns"];
+      if (target["updateColumn"] === null) delete target["updateColumn"];
+      if (target["returning"] === null) delete target["returning"];
+      if (target["expectedVersion"] === null) delete target["expectedVersion"];
+      if (target["schema"] === null) delete target["schema"];
       applySchemaToTable(target);
       return target;
     }
     return resolved;
   },
   z.object({
-    table: z.string().min(1, "Table name is required").describe("Table name"),
+    table: z
+      .string()
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, {
+        message: "Table name cannot be empty",
+      })
+      .describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),
     data: z
       .record(z.string(), z.unknown())
@@ -428,13 +441,22 @@ export const BatchInsertSchema = z.preprocess(
     });
     if (isRecord(resolved)) {
       const target: Record<string, unknown> = { ...resolved };
+      if (target["onConflict"] === null) delete target["onConflict"];
+      if (target["returning"] === null) delete target["returning"];
+      if (target["schema"] === null) delete target["schema"];
       applySchemaToTable(target);
       return target;
     }
     return resolved;
   },
   z.object({
-    table: z.string().min(1, "Table name is required").describe("Table name"),
+    table: z
+      .string()
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, {
+        message: "Table name cannot be empty",
+      })
+      .describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),
     rows: z
       .array(z.record(z.string(), z.unknown()))
