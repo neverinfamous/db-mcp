@@ -74,6 +74,18 @@ export function quoteTableColumn(
     quoteSingleIdentifier("");
   }
   const prefix = `${resolvedTableName.toLowerCase()}.`;
+  const schemaTablePrefix = resolvedSchema
+    ? `${resolvedSchema.toLowerCase()}.${prefix}`
+    : "";
+  if (
+    schemaTablePrefix !== "" &&
+    rawUnquoted.toLowerCase().startsWith(schemaTablePrefix) &&
+    rawUnquoted.length > schemaTablePrefix.length
+  ) {
+    return quoteSingleIdentifier(
+      unquoteIdentifier(rawUnquoted.slice(schemaTablePrefix.length)),
+    );
+  }
   if (
     rawUnquoted.toLowerCase().startsWith(prefix) &&
     rawUnquoted.length > prefix.length

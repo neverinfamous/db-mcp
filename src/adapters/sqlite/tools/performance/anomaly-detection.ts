@@ -84,6 +84,7 @@ export function createDetectQueryAnomaliesTool(
           adapter,
           input.table,
           input.column,
+          input.schema,
         );
         if (
           targetRes.error !== undefined ||

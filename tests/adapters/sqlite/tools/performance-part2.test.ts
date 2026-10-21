@@ -199,46 +199,33 @@ describe("Performance Part 2 Tools", () => {
       expect(cmAuxSwapped.success).toBe(true);
       expect(cmAuxSwapped.hitRates[0]?.index).toBe("idx_aux_price");
 
-      const outerQuoted = (await tools.get("sqlite_index_hit_rate")?.({
-        table: '"main.sales"',
-        schema: null,
-      })) as { success: boolean; hitRates: { table: string }[] };
+      const outerQuoted = (await tools.get("sqlite_index_hit_rate")?.({ table: '"main.sales"', schema: null })) as { success: boolean; hitRates: { table: string }[] };
       expect(outerQuoted.success).toBe(true);
       expect(outerQuoted.hitRates[0]?.table).toBe("sales");
+      const exclSys = (await api.performance["indexHitRate"]?.(true)) as { success: boolean; hitRates: { index: string | null }[] };
+      expect(exclSys.success).toBe(true);
+      expect(exclSys.hitRates.every((h) => h.index !== null && !h.index.startsWith("sqlite_autoindex_"))).toBe(true);
     });
   });
 
   describe("sqlite_detect_query_anomalies", () => {
     it("should resolve unquoted dotted and leading-dot tables and columns", async () => {
-      await adapter.executeWriteQuery(
-        'CREATE TABLE "dot.anom_p2" (id INTEGER PRIMARY KEY, "val.col" REAL, ".lead_col" REAL)',
-      );
+      await adapter.executeWriteQuery('CREATE TABLE "dot.anom_p2" (id INTEGER PRIMARY KEY, "val.col" REAL, ".lead_col" REAL)');
       for (let i = 1; i <= 10; i++) {
-        await adapter.executeWriteQuery(
-          `INSERT INTO "dot.anom_p2" VALUES (${String(i)}, 10.0, 20.0)`,
-        );
+        await adapter.executeWriteQuery(`INSERT INTO "dot.anom_p2" VALUES (${String(i)}, 10.0, 20.0)`);
       }
-      await adapter.executeWriteQuery(
-        'INSERT INTO "dot.anom_p2" VALUES (11, 500.0, -500.0)',
-      );
+      await adapter.executeWriteQuery('INSERT INTO "dot.anom_p2" VALUES (11, 500.0, -500.0)');
 
       const dotRes = (await tools.get("sqlite_detect_query_anomalies")?.({
         table: "dot.anom_p2",
         column: "val.col",
         conditions: [{ column: "val.col", operator: ">", value: 0 }],
-      })) as {
-        success: boolean;
-        totalAnomalies: number;
-        anomalies: { column: string }[];
-      };
+      })) as { success: boolean; totalAnomalies: number; anomalies: { column: string }[] };
       expect(dotRes.success).toBe(true);
       expect(dotRes.totalAnomalies).toBe(1);
       expect(dotRes.anomalies[0]?.column).toBe("val.col");
 
-      const leadColRes = (await tools.get("sqlite_detect_query_anomalies")?.({
-        table: "dot.anom_p2",
-        column: ".lead_col",
-      })) as {
+      const leadColRes = (await tools.get("sqlite_detect_query_anomalies")?.({ table: "dot.anom_p2", column: ".lead_col" })) as {
         success: boolean;
         totalAnomalies: number;
         anomalies: { column: string }[];
@@ -258,8 +245,9 @@ describe("Performance Part 2 Tools", () => {
       expect(quotedCol.anomalies[0]?.column).toBe("price");
 
       const qualCol = (await tools.get("sqlite_detect_query_anomalies")?.({
-        table: "sales",
-        column: "sales.price",
+        table: '"main.sales"',
+        schema: "main",
+        column: '"main.sales.price"',
       })) as { success: boolean; totalAnomalies: number; anomalies: { column: string }[] };
       expect(qualCol.success).toBe(true);
       expect(qualCol.totalAnomalies).toBe(1);
@@ -268,14 +256,15 @@ describe("Performance Part 2 Tools", () => {
       const dupCols = (await tools.get("sqlite_detect_query_anomalies")?.({
         table: "sales",
         columns: ["price", "PRICE", '"price"', "sales.price"],
-      })) as {
-        success: boolean;
-        totalColumnsAnalyzed: number;
-        totalAnomalies: number;
-      };
+      })) as { success: boolean; totalColumnsAnalyzed: number; totalAnomalies: number };
       expect(dupCols.success).toBe(true);
       expect(dupCols.totalColumnsAnalyzed).toBe(1);
       expect(dupCols.totalAnomalies).toBe(1);
+
+      const badSchema = (await tools.get("sqlite_detect_query_anomalies")?.({ table: "sales", schema: "ghost_db" })) as { success: boolean; code?: string };
+      expect(badSchema.code).toBe("SCHEMA_NOT_FOUND");
+      const emptySchema = (await tools.get("sqlite_detect_query_anomalies")?.({ table: "sales", schema: "  " })) as { success: boolean; code?: string };
+      expect(emptySchema.code).toBe("INVALID_IDENTIFIER");
     });
 
     it("should reject empty and whitespace column names with INVALID_IDENTIFIER", async () => {

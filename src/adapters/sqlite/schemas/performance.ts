@@ -79,6 +79,12 @@ export const IndexHitRateSchema = z
     database: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
     db: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
     alias: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
+    excludeSystemIndexes: z
+      .preprocess(coerceBoolean, z.boolean().optional())
+      .describe("Exclude internal SQLite, FTS, and SpatiaLite system indexes"),
+    excludeSystem: z
+      .preprocess(coerceBoolean, z.boolean().optional())
+      .describe("Alias for excludeSystemIndexes"),
   })
   .default(() => ({}));
 export type IndexHitRateInput = z.infer<typeof IndexHitRateSchema>;
@@ -142,7 +148,12 @@ export type DetectSchemaRisksInput = z.infer<typeof DetectSchemaRisksSchema>;
 export const DetectAnomaliesSchema = z.object({
   table: z.string().describe("Table name to analyze"),
   tableName: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for table"),
+  tbl: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for table"),
   name: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for table"),
+  schema: z.preprocess(nullToUndefined, z.string().optional()).describe("Optional database schema (default: main)"),
+  database: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
+  db: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
+  alias: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
   column: z
     .preprocess(nullToUndefined, z.string().optional())
     .describe("Single numeric column to analyze (alternative to columns)"),

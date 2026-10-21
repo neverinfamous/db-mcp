@@ -145,7 +145,22 @@ function extractColumnCandidate(
 ): { colParsed: { schema?: string; table: string }; colNameToCheck: string } {
   const rawUnquoted = unquoteIdentifier(columnName);
   const tablePrefix = `${resolvedTableName.toLowerCase()}.`;
+  const schemaTablePrefix = resolvedSchema
+    ? `${resolvedSchema.toLowerCase()}.${tablePrefix}`
+    : "";
   const colParsed = parseTableReference(columnName);
+  if (
+    schemaTablePrefix !== "" &&
+    rawUnquoted.toLowerCase().startsWith(schemaTablePrefix) &&
+    rawUnquoted.length > schemaTablePrefix.length
+  ) {
+    return {
+      colParsed,
+      colNameToCheck: unquoteIdentifier(
+        rawUnquoted.slice(schemaTablePrefix.length),
+      ),
+    };
+  }
   if (
     rawUnquoted.toLowerCase().startsWith(tablePrefix) &&
     rawUnquoted.length > tablePrefix.length

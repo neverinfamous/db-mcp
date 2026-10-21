@@ -8,6 +8,10 @@ import {
 } from "../../../../utils/errors/index.js";
 import { validateTableExists } from "../column-validation.js";
 import {
+  isSpatialiteSystemIndex,
+  isSpatialiteSystemTable,
+} from "../core/index.js";
+import {
   getAttachedDatabaseNames,
   validateAdminSchemaIdentifier,
 } from "../admin/helpers.js";
@@ -21,7 +25,7 @@ import {
   IndexHitRateSchema,
 } from "../../schemas/performance.js";
 
-function validateTableIdentifierSyntax(tableName: string): void {
+export function validateTableIdentifierSyntax(tableName: string): void {
   const rawUnquoted = unquoteIdentifier(tableName);
   if (rawUnquoted.trim() === "") {
     quoteSingleIdentifier("");
@@ -42,7 +46,7 @@ function validateTableIdentifierSyntax(tableName: string): void {
   }
 }
 
-async function checkTableExistsInSchema(
+export async function checkTableExistsInSchema(
   adapter: SqliteAdapter,
   schemaName: string,
   tableName: string,
@@ -62,6 +66,133 @@ async function checkTableExistsInSchema(
   return typeof matched === "string" ? matched : undefined;
 }
 
+export async function resolveValidatedSchemaAndTable(
+  adapter: SqliteAdapter,
+  inputSchema: string,
+  inputTable?: string,
+): Promise<{
+  validatedSchema: string;
+  matchedTable: string | undefined;
+  effectiveTable: string | undefined;
+}> {
+  let targetSchema = inputSchema;
+  let targetTable = inputTable;
+  const dbNames = await getAttachedDatabaseNames(adapter);
+  const prelimRawSchema = unquoteIdentifier(targetSchema).trim();
+  let matchedDb = dbNames.find(
+    (name) => name.toLowerCase() === prelimRawSchema.toLowerCase(),
+  );
+  if (
+    matchedDb === undefined &&
+    targetTable !== undefined &&
+    !targetTable.trim().includes(".")
+  ) {
+    const rawTargetTable = unquoteIdentifier(targetTable).trim();
+    const targetAsDb = dbNames.find(
+      (name) => name.toLowerCase() === rawTargetTable.toLowerCase(),
+    );
+    if (targetAsDb !== undefined) {
+      const prevSchema = targetSchema;
+      targetSchema = targetAsDb;
+      targetTable = prevSchema;
+      matchedDb = targetAsDb;
+    }
+  }
+
+  const trimmedSchema = targetSchema.trim();
+  const isQuotedSchema =
+    (trimmedSchema.startsWith('"') && trimmedSchema.endsWith('"')) ||
+    (trimmedSchema.startsWith("'") && trimmedSchema.endsWith("'")) ||
+    (trimmedSchema.startsWith("`") && trimmedSchema.endsWith("`")) ||
+    (trimmedSchema.startsWith("[") && trimmedSchema.endsWith("]"));
+  if (!isQuotedSchema && trimmedSchema.includes(".")) {
+    throw new ValidationError(
+      `Invalid schema identifier '${targetSchema}': unquoted dot-qualified schema names are not allowed.`,
+      "INVALID_IDENTIFIER",
+    );
+  }
+  const rawSchema = validateAdminSchemaIdentifier(targetSchema);
+  matchedDb ??= dbNames.find(
+    (name) => name.toLowerCase() === rawSchema.toLowerCase(),
+  );
+  if (matchedDb === undefined) {
+    throw new ResourceNotFoundError(
+      `Database schema '${rawSchema}' does not exist`,
+      "SCHEMA_NOT_FOUND",
+      {
+        suggestion:
+          "Run sqlite_pragma_database_list to see attached databases.",
+        resourceType: "schema",
+        resourceName: rawSchema,
+      },
+    );
+  }
+  const validatedSchema = matchedDb;
+  if (targetTable === undefined) {
+    return {
+      validatedSchema,
+      matchedTable: undefined,
+      effectiveTable: undefined,
+    };
+  }
+
+  validateTableIdentifierSyntax(targetTable);
+  const rawUnquoted = unquoteIdentifier(targetTable);
+  const parsedInput = parseTableReference(targetTable);
+  let matchedTable: string | undefined;
+  if (
+    parsedInput.schema !== undefined &&
+    parsedInput.schema !== "" &&
+    parsedInput.schema.toLowerCase() === validatedSchema.toLowerCase()
+  ) {
+    matchedTable =
+      (await checkTableExistsInSchema(
+        adapter,
+        validatedSchema,
+        parsedInput.table,
+      )) ??
+      (await checkTableExistsInSchema(adapter, validatedSchema, rawUnquoted));
+  } else {
+    matchedTable = await checkTableExistsInSchema(
+      adapter,
+      validatedSchema,
+      rawUnquoted,
+    );
+    if (
+      matchedTable === undefined &&
+      rawUnquoted !== targetTable.trim() &&
+      rawUnquoted.includes(".") &&
+      !rawUnquoted.startsWith(".")
+    ) {
+      const innerParsed = parseTableReference(rawUnquoted);
+      if (
+        innerParsed.schema !== undefined &&
+        innerParsed.schema !== "" &&
+        innerParsed.schema.toLowerCase() === validatedSchema.toLowerCase()
+      ) {
+        matchedTable = await checkTableExistsInSchema(
+          adapter,
+          validatedSchema,
+          innerParsed.table,
+        );
+      }
+    }
+  }
+  if (matchedTable === undefined) {
+    throw new ResourceNotFoundError(
+      `Table '${rawUnquoted}' does not exist in schema '${validatedSchema}'`,
+      "TABLE_NOT_FOUND",
+      {
+        suggestion:
+          "Table not found. Run sqlite_list_tables to see available tables.",
+        resourceType: "table",
+        resourceName: rawUnquoted,
+      },
+    );
+  }
+  return { validatedSchema, matchedTable, effectiveTable: targetTable };
+}
+
 export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
   return {
     name: "sqlite_index_hit_rate",
@@ -77,166 +208,64 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
 
         let targetTable =
           input.table ?? input.tableName ?? input.tbl ?? input.name;
-        let targetSchema =
+        const targetSchema =
           input.schema ?? input.database ?? input.db ?? input.alias;
+        const excludeSystem =
+          input.excludeSystemIndexes ?? input.excludeSystem ?? false;
 
         let validatedSchema: string | undefined;
-        if (targetSchema !== undefined) {
-          const dbNames = await getAttachedDatabaseNames(adapter);
-          const prelimRawSchema = unquoteIdentifier(targetSchema).trim();
-          let matchedDb = dbNames.find(
-            (name) => name.toLowerCase() === prelimRawSchema.toLowerCase(),
-          );
-          if (
-            matchedDb === undefined &&
-            targetTable !== undefined &&
-            !targetTable.trim().includes(".")
-          ) {
-            const rawTargetTable = unquoteIdentifier(targetTable).trim();
-            const targetAsDb = dbNames.find(
-              (name) => name.toLowerCase() === rawTargetTable.toLowerCase(),
-            );
-            if (targetAsDb !== undefined) {
-              const prevSchema = targetSchema;
-              targetSchema = targetAsDb;
-              targetTable = prevSchema;
-              matchedDb = targetAsDb;
-            }
-          }
-
-          const trimmedSchema = targetSchema.trim();
-          const isQuotedSchema =
-            (trimmedSchema.startsWith('"') && trimmedSchema.endsWith('"')) ||
-            (trimmedSchema.startsWith("'") && trimmedSchema.endsWith("'")) ||
-            (trimmedSchema.startsWith("`") && trimmedSchema.endsWith("`")) ||
-            (trimmedSchema.startsWith("[") && trimmedSchema.endsWith("]"));
-          if (!isQuotedSchema && trimmedSchema.includes(".")) {
-            throw new ValidationError(
-              `Invalid schema identifier '${targetSchema}': unquoted dot-qualified schema names are not allowed.`,
-              "INVALID_IDENTIFIER",
-            );
-          }
-          const rawSchema = validateAdminSchemaIdentifier(targetSchema);
-          matchedDb ??= dbNames.find(
-            (name) => name.toLowerCase() === rawSchema.toLowerCase(),
-          );
-          if (matchedDb === undefined) {
-            throw new ResourceNotFoundError(
-              `Database schema '${rawSchema}' does not exist`,
-              "SCHEMA_NOT_FOUND",
-              {
-                suggestion:
-                  "Run sqlite_pragma_database_list to see attached databases.",
-                resourceType: "schema",
-                resourceName: rawSchema,
-              },
-            );
-          }
-          validatedSchema = matchedDb;
-        }
-
         let extraWhere = "";
         const queryParams: unknown[] = [];
-        let statTable = `${quoteSingleIdentifier(validatedSchema ?? "main")}.sqlite_stat1`;
-        if (targetTable !== undefined) {
-          validateTableIdentifierSyntax(targetTable);
-          if (validatedSchema !== undefined) {
-            const rawUnquoted = unquoteIdentifier(targetTable);
-            const parsedInput = parseTableReference(targetTable);
-            let matchedTable: string | undefined;
-            if (
-              parsedInput.schema !== undefined &&
-              parsedInput.schema !== "" &&
-              parsedInput.schema.toLowerCase() === validatedSchema.toLowerCase()
-            ) {
-              matchedTable =
-                (await checkTableExistsInSchema(
-                  adapter,
-                  validatedSchema,
-                  parsedInput.table,
-                )) ??
-                (await checkTableExistsInSchema(
-                  adapter,
-                  validatedSchema,
-                  rawUnquoted,
-                ));
-            } else {
-              matchedTable = await checkTableExistsInSchema(
-                adapter,
-                validatedSchema,
-                rawUnquoted,
-              );
-              if (
-                matchedTable === undefined &&
-                rawUnquoted !== targetTable.trim() &&
-                rawUnquoted.includes(".") &&
-                !rawUnquoted.startsWith(".")
-              ) {
-                const innerParsed = parseTableReference(rawUnquoted);
-                if (
-                  innerParsed.schema !== undefined &&
-                  innerParsed.schema !== "" &&
-                  innerParsed.schema.toLowerCase() ===
-                    validatedSchema.toLowerCase()
-                ) {
-                  matchedTable = await checkTableExistsInSchema(
-                    adapter,
-                    validatedSchema,
-                    innerParsed.table,
-                  );
-                }
-              }
-            }
-            if (matchedTable === undefined) {
-              throw new ResourceNotFoundError(
-                `Table '${rawUnquoted}' does not exist in schema '${validatedSchema}'`,
-                "TABLE_NOT_FOUND",
-                {
-                  suggestion:
-                    "Table not found. Run sqlite_list_tables to see available tables.",
-                  resourceType: "table",
-                  resourceName: rawUnquoted,
-                },
-              );
-            }
-            statTable = `${quoteSingleIdentifier(validatedSchema)}.sqlite_stat1`;
+        let statTable = `${quoteSingleIdentifier("main")}.sqlite_stat1`;
+
+        if (targetSchema !== undefined) {
+          const resolved = await resolveValidatedSchemaAndTable(
+            adapter,
+            targetSchema,
+            targetTable,
+          );
+          validatedSchema = resolved.validatedSchema;
+          targetTable = resolved.effectiveTable;
+          statTable = `${quoteSingleIdentifier(validatedSchema)}.sqlite_stat1`;
+          if (resolved.matchedTable !== undefined) {
             extraWhere = ` WHERE tbl COLLATE NOCASE = ?`;
-            queryParams.push(matchedTable);
-          } else {
-            try {
-              const resolved = await validateTableExists(adapter, targetTable);
+            queryParams.push(resolved.matchedTable);
+          }
+        } else if (targetTable !== undefined) {
+          validateTableIdentifierSyntax(targetTable);
+          try {
+            const resolved = await validateTableExists(adapter, targetTable);
+            const resolvedSchema =
+              resolved.schema !== "" ? resolved.schema : "main";
+            statTable = `${quoteSingleIdentifier(resolvedSchema)}.sqlite_stat1`;
+            extraWhere = ` WHERE tbl COLLATE NOCASE = ?`;
+            queryParams.push(resolved.table);
+          } catch (err: unknown) {
+            const rawCand = unquoteIdentifier(targetTable).trim();
+            const dbNames = await getAttachedDatabaseNames(adapter);
+            const matchedDb = dbNames.find(
+              (name) => name.toLowerCase() === rawCand.toLowerCase(),
+            );
+            if (
+              matchedDb !== undefined &&
+              !targetTable.trim().includes(".")
+            ) {
+              validatedSchema = matchedDb;
+              statTable = `${quoteSingleIdentifier(matchedDb)}.sqlite_stat1`;
+              targetTable = undefined;
+            } else if (
+              rawCand !== targetTable.trim() &&
+              rawCand.includes(".") &&
+              !rawCand.startsWith(".")
+            ) {
+              const resolved = await validateTableExists(adapter, rawCand);
               const resolvedSchema =
                 resolved.schema !== "" ? resolved.schema : "main";
               statTable = `${quoteSingleIdentifier(resolvedSchema)}.sqlite_stat1`;
               extraWhere = ` WHERE tbl COLLATE NOCASE = ?`;
               queryParams.push(resolved.table);
-            } catch (err: unknown) {
-              const rawCand = unquoteIdentifier(targetTable).trim();
-              const dbNames = await getAttachedDatabaseNames(adapter);
-              const matchedDb = dbNames.find(
-                (name) => name.toLowerCase() === rawCand.toLowerCase(),
-              );
-              if (
-                matchedDb !== undefined &&
-                !targetTable.trim().includes(".")
-              ) {
-                validatedSchema = matchedDb;
-                statTable = `${quoteSingleIdentifier(matchedDb)}.sqlite_stat1`;
-                targetTable = undefined;
-              } else if (
-                rawCand !== targetTable.trim() &&
-                rawCand.includes(".") &&
-                !rawCand.startsWith(".")
-              ) {
-                const resolved = await validateTableExists(adapter, rawCand);
-                const resolvedSchema =
-                  resolved.schema !== "" ? resolved.schema : "main";
-                statTable = `${quoteSingleIdentifier(resolvedSchema)}.sqlite_stat1`;
-                extraWhere = ` WHERE tbl COLLATE NOCASE = ?`;
-                queryParams.push(resolved.table);
-              } else {
-                throw err;
-              }
+            } else {
+              throw err;
             }
           }
         }
@@ -247,8 +276,32 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
         try {
           // Attempt to read from sqlite_stat1 if ANALYZE has been run
           const result = await adapter.executeReadQuery(`SELECT tbl as table_name, idx as index_name, stat FROM ${statTable}${extraWhere}`, queryParams);
-          if (result.rows && result.rows.length > 0) {
-            hitRates = result.rows.map((r: Record<string, unknown>) => ({
+          const rawRows = result.rows ?? [];
+          const filteredRows = excludeSystem
+            ? rawRows.filter((r: Record<string, unknown>) => {
+                const tblName =
+                  typeof r["table_name"] === "string" ? r["table_name"] : "";
+                const idxName =
+                  typeof r["index_name"] === "string" ? r["index_name"] : null;
+                if (idxName === null) return false;
+                if (
+                  idxName.toLowerCase().startsWith("sqlite_autoindex_") ||
+                  isSpatialiteSystemIndex(idxName) ||
+                  isSpatialiteSystemTable(tblName)
+                ) {
+                  return false;
+                }
+                if (
+                  targetTable === undefined &&
+                  tblName.toLowerCase().startsWith("_mcp_")
+                ) {
+                  return false;
+                }
+                return true;
+              })
+            : rawRows;
+          if (filteredRows.length > 0) {
+            hitRates = filteredRows.map((r: Record<string, unknown>) => ({
               table: r["table_name"],
               index: r["index_name"],
               stat: r["stat"],

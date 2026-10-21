@@ -9,7 +9,6 @@ import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { TableInfo } from "../../../../types/index.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
 import {
-  parseTableReference,
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
@@ -30,6 +29,7 @@ import {
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
 import { getAttachedDatabaseNames } from "../admin/helpers.js";
+import { resolveValidatedSchemaAndTable } from "./indexes.js";
 import type { ErrorResponse } from "../../../../utils/errors/index.js";
 
 export const round4 = (n: number): number => {
@@ -63,6 +63,7 @@ export async function resolveAnomalyTargetInput(
   adapter: SqliteAdapter,
   tableInput: string,
   columnInput: string | undefined,
+  schemaInput?: string,
 ): Promise<{
   error?: ErrorResponse;
   effectiveTable: string;
@@ -71,6 +72,21 @@ export async function resolveAnomalyTargetInput(
 }> {
   let effectiveTable = tableInput;
   let effectiveColumn = columnInput;
+  if (schemaInput !== undefined) {
+    const { validatedSchema, matchedTable } =
+      await resolveValidatedSchemaAndTable(adapter, schemaInput, effectiveTable);
+    const resolvedTable = matchedTable ?? unquoteIdentifier(effectiveTable);
+    const safeTable = `${quoteSingleIdentifier(validatedSchema)}.${quoteSingleIdentifier(resolvedTable)}`;
+    return {
+      effectiveTable: safeTable,
+      effectiveColumn,
+      resolvedTarget: {
+        safeTable,
+        schema: validatedSchema,
+        table: resolvedTable,
+      },
+    };
+  }
   const rawTableUnquoted = unquoteIdentifier(effectiveTable);
   if (rawTableUnquoted.trim() === "") {
     quoteSingleIdentifier("");
@@ -221,27 +237,8 @@ export function preprocessDetectAnomaliesInput(params: unknown): unknown {
       normalized["tableName"] ?? normalized["tbl"] ?? normalized["name"];
     if (tblAlias !== undefined) normalized["table"] = tblAlias;
   }
-  const rawSchemaAlias =
-    normalized["schema"] ??
-    normalized["database"] ??
-    normalized["db"] ??
-    normalized["alias"];
-  if (
-    typeof rawSchemaAlias === "string" &&
-    rawSchemaAlias.trim() !== "" &&
-    typeof normalized["table"] === "string" &&
-    normalized["table"].trim() !== ""
-  ) {
-    const cleanSchema = unquoteIdentifier(rawSchemaAlias.trim());
-    const parsedTbl = parseTableReference(normalized["table"]);
-    if (
-      parsedTbl.schema === undefined ||
-      parsedTbl.schema === "" ||
-      parsedTbl.schema.toLowerCase() !== cleanSchema.toLowerCase()
-    ) {
-      normalized["table"] = `${quoteSingleIdentifier(cleanSchema)}.${quoteSingleIdentifier(unquoteIdentifier(normalized["table"]))}`;
-    }
-  }
+  normalized["schema"] ??=
+    normalized["database"] ?? normalized["db"] ?? normalized["alias"];
   normalized["column"] ??=
     normalized["columnName"] ?? normalized["col"] ?? normalized["field"];
   normalized["columns"] ??=
