@@ -388,7 +388,10 @@ export const SpatialAnalysisSchema = z.object({
 export const SpatialIndexSchema = z.object({
   tableName: z.string().describe("Name of the spatial table"),
   geometryColumn: z.preprocess(
-    (val: unknown) => (val === null ? undefined : val),
+    (val: unknown) =>
+      val === null || (typeof val === "string" && val.trim() === "")
+        ? undefined
+        : val,
     z
       .string()
       .optional()
@@ -396,7 +399,10 @@ export const SpatialIndexSchema = z.object({
       .describe("Geometry column name"),
   ),
   action: z.preprocess(
-    (val: unknown) => (val === null ? undefined : val),
+    (val: unknown) =>
+      val === null || (typeof val === "string" && val.trim() === "")
+        ? undefined
+        : val,
     z
       .string()
       .optional()
@@ -437,7 +443,11 @@ export const GeometryTransformSchema = z.preprocess(
           record["distance"] = record["tolerance"];
         } else if ("radius" in record) {
           record["distance"] = record["radius"];
+        } else if ("width" in record) {
+          record["distance"] = record["width"];
         }
+      } else if (!("simplifyTolerance" in record) && "tolerance" in record) {
+        record["simplifyTolerance"] = record["tolerance"];
       }
       return record;
     }

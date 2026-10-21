@@ -669,6 +669,54 @@ describe("createSpatialIndexTool", () => {
     )) as any;
     expect(orphanColRes.success).toBe(false);
     expect(orphanColRes.code).toBe("COLUMN_NOT_FOUND");
+
+    // 5. Extended parameter aliases (tbl, col, geom, op, act), empty-string defaults, and non-main schema guard
+    const aliasAdapter = createMockAdapter();
+    aliasAdapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("geometry_columns")) {
+        return Promise.resolve({ rows: [{ spatial_index_enabled: 1 }] });
+      }
+      if (sql.includes("sqlite_master")) {
+        return Promise.resolve({ rows: [{ name: "places" }] });
+      }
+      if (sql.includes("CheckSpatialIndex")) {
+        return Promise.resolve({ rows: [{ CheckSpatialIndex: 1 }] });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+    const aliasIdxTool = createSpatialIndexTool(aliasAdapter);
+    const tblColAliasRes = (await aliasIdxTool.handler(
+      { tbl: "places", col: "location_pt", op: "check", schema: "main" },
+      ctx,
+    )) as any;
+    expect(tblColAliasRes.success).toBe(true);
+    expect(tblColAliasRes.action).toBe("check");
+    expect(aliasAdapter.executeReadQuery).toHaveBeenCalledWith(
+      expect.stringContaining("CheckSpatialIndex"),
+      ["places", "location_pt"],
+    );
+
+    const emptyDefaultsRes = (await aliasIdxTool.handler(
+      { tableName: "places", geometryColumn: "   ", action: "" },
+      ctx,
+    )) as any;
+    expect(emptyDefaultsRes.success).toBe(true);
+    expect(emptyDefaultsRes.action).toBe("create");
+    expect(emptyDefaultsRes.alreadyExists).toBe(true);
+
+    const tempSchemaOptRes = (await aliasIdxTool.handler(
+      { tableName: "places", schema: "temp", act: "check" },
+      ctx,
+    )) as any;
+    expect(tempSchemaOptRes.success).toBe(false);
+    expect(tempSchemaOptRes.code).toBe("VALIDATION_ERROR");
+
+    const tempPrefixRes = (await aliasIdxTool.handler(
+      { tableName: "temp.places", action: "check" },
+      ctx,
+    )) as any;
+    expect(tempPrefixRes.success).toBe(false);
+    expect(tempPrefixRes.code).toBe("VALIDATION_ERROR");
   });
 });
 
@@ -1287,6 +1335,52 @@ describe("createGeometryTransformTool", () => {
       expect.stringContaining("Simplify("),
       ['{"type":"LineString","coordinates":[[0,0],[1,0.1],[2,-0.1],[3,0]]}', 4326, 0.5],
     );
+
+    // Extended aliases (mode, other, target, width, epsg, tolerance alongside distance) and EWKT SRID mismatch guard
+    adapter.executeReadQuery.mockResolvedValueOnce({
+      rows: [{ result: "POLYGON((0 0, 2 0, 2 2, 0 2, 0 0))" }],
+    });
+    const modeOtherRes = (await tool.handler(
+      {
+        mode: "difference",
+        geometry: "POLYGON((0 0, 4 0, 4 4, 0 4, 0 0))",
+        other: "POLYGON((2 0, 4 0, 4 4, 2 4, 2 0))",
+        epsg: 3857,
+      },
+      ctx,
+    )) as any;
+    expect(modeOtherRes.success).toBe(true);
+    expect(modeOtherRes.operation).toBe("difference");
+
+    adapter.executeReadQuery.mockResolvedValueOnce({
+      rows: [{ result: "POLYGON((1 0, 0 -1, -1 0, 0 1, 1 0))" }],
+    });
+    const bufTolAliasRes = (await tool.handler(
+      {
+        operation: "buffer",
+        geometry1: "POINT(0 0)",
+        width: 1.5,
+        tolerance: 0.05,
+      },
+      ctx,
+    )) as any;
+    expect(bufTolAliasRes.success).toBe(true);
+    expect(adapter.executeReadQuery).toHaveBeenLastCalledWith(
+      expect.stringContaining("Simplify(Buffer("),
+      ["POINT(0 0)", 4326, 1.5, 0.05],
+    );
+
+    const sridMismatchRes = (await tool.handler(
+      {
+        operation: "intersection",
+        geometry1: "SRID=4326;POLYGON((0 0, 0 4, 4 4, 4 0, 0 0))",
+        target: "SRID=3857;POLYGON((2 2, 2 6, 6 6, 6 2, 2 2))",
+      },
+      ctx,
+    )) as any;
+    expect(sridMismatchRes.success).toBe(false);
+    expect(sridMismatchRes.code).toBe("VALIDATION_ERROR");
+    expect(String(sridMismatchRes.error)).toContain("SRID mismatch");
   });
 });
 

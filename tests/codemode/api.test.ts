@@ -3939,6 +3939,72 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should handle geo.spatialiteIndex and geo.spatialiteTransform positional permutations", async () => {
+      const idxTool: ToolDefinition = {
+        name: "sqlite_spatialite_index",
+        description: "Spatialite Index",
+        group: "geo",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const transformTool: ToolDefinition = {
+        name: "sqlite_spatialite_transform",
+        description: "Spatialite Transform",
+        group: "geo",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([idxTool, transformTool]);
+      const geoApi = api.geo as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      // 1. Swapped 3-arg: spatialiteIndex(tableName, action, geometryColumn)
+      await geoApi["spatialiteIndex"]?.("places", "check", "location_pt");
+      expect(idxTool.handler).toHaveBeenLastCalledWith(
+        {
+          tableName: "places",
+          action: "check",
+          geometryColumn: "location_pt",
+        },
+        expect.any(Object),
+      );
+
+      // 2. Leading schema arg: spatialiteIndex("main", tableName, geometryColumn, action)
+      await geoApi["index"]?.("main", "places", "geom", "check");
+      expect(idxTool.handler).toHaveBeenLastCalledWith(
+        {
+          tableName: "main.places",
+          geometryColumn: "geom",
+          action: "check",
+        },
+        expect.any(Object),
+      );
+
+      // 3. Action-first arg: spatialiteIndex(action, tableName, geometryColumn)
+      await geoApi["spatialiteIndex"]?.("drop", "places", "geom");
+      expect(idxTool.handler).toHaveBeenLastCalledWith(
+        {
+          action: "drop",
+          tableName: "places",
+          geometryColumn: "geom",
+        },
+        expect.any(Object),
+      );
+
+      // 4. 3-arg binary transform with operation third: spatialiteTransform(geom1, geom2, operation, srid)
+      await geoApi["transform"]?.("POINT(0 0)", "POINT(1 1)", "union", 4326);
+      expect(transformTool.handler).toHaveBeenLastCalledWith(
+        {
+          geometry1: "POINT(0 0)",
+          geometry2: "POINT(1 1)",
+          operation: "union",
+          srid: 4326,
+        },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {

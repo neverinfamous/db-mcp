@@ -122,19 +122,41 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
           op: "operation",
           type: "operation",
           action: "operation",
+          mode: "operation",
           geometry: "geometry1",
           geom: "geometry1",
           geom1: "geometry1",
           wkt: "geometry1",
           wkt1: "geometry1",
+          geojson: "geometry1",
+          geojson1: "geometry1",
           geom2: "geometry2",
           wkt2: "geometry2",
+          geojson2: "geometry2",
+          other: "geometry2",
+          target: "geometry2",
           otherGeometry: "geometry2",
           targetGeometry: "geometry2",
-          tolerance: "distance",
           radius: "distance",
+          width: "distance",
+          tolerance: "distance",
+          epsg: "srid",
+          crs: "srid",
+          srs: "srid",
           simplify: "simplifyTolerance",
         });
+        if (
+          isRecord(aliased) &&
+          aliased["simplifyTolerance"] === undefined &&
+          aliased["distance"] !== undefined &&
+          isRecord(params) &&
+          params["tolerance"] !== undefined &&
+          (params["distance"] !== undefined ||
+            params["radius"] !== undefined ||
+            params["width"] !== undefined)
+        ) {
+          aliased["simplifyTolerance"] = params["tolerance"];
+        }
         const sridWasExplicit =
           isRecord(aliased) &&
           aliased["srid"] !== undefined &&
@@ -189,6 +211,17 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
                 sridWasExplicit,
               )
             : undefined;
+
+        if (
+          binaryOps.includes(normalizedOp) &&
+          g2 !== undefined &&
+          g1.sridParam !== g2.sridParam
+        ) {
+          throw new ValidationError(
+            `SRID mismatch between geometry1 (${g1.sridParam}) and geometry2 (${g2.sridParam}). Binary spatial operations require matching SRIDs.`,
+            "VALIDATION_ERROR",
+          );
+        }
 
         // M-1b: Use parameterized queries for WKT geometry strings (CWE-89 remediation)
         let query: string;

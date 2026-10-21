@@ -4074,6 +4074,7 @@ function normalizeParams(
     ];
     const normOp0 = normalizeTransformOp(args[0]);
     const normOp1 = normalizeTransformOp(args[1]);
+    const normOp2 = normalizeTransformOp(args[2]);
     if (
       !knownTransformOps.includes(normOp0) &&
       knownTransformOps.includes(normOp1)
@@ -4091,6 +4092,12 @@ function normalizeParams(
           "simplifyTolerance",
         ];
       }
+    } else if (
+      !knownTransformOps.includes(normOp0) &&
+      !knownTransformOps.includes(normOp1) &&
+      ["intersection", "union", "difference"].includes(normOp2)
+    ) {
+      effectiveParamMapping = ["geometry1", "geometry2", "operation", "srid"];
     } else if (["intersection", "union", "difference"].includes(normOp0)) {
       effectiveParamMapping = ["operation", "geometry1", "geometry2", "srid"];
     } else if (["centroid", "envelope"].includes(normOp0)) {
@@ -4099,19 +4106,50 @@ function normalizeParams(
   }
 
   if (
-    (methodName === "spatialiteIndex" ||
-      scopedKey === "geo.spatialiteIndex" ||
-      (groupName === "geo" && methodName === "index")) &&
-    args.length >= 2 &&
-    typeof args[1] === "string" &&
-    ["create", "drop", "check"].includes(args[1].toLowerCase().trim()) &&
-    (args.length === 2 ||
-      (args.length === 3 &&
-        typeof args[2] === "object" &&
-        args[2] !== null &&
-        !Array.isArray(args[2])))
+    methodName === "spatialiteIndex" ||
+    scopedKey === "geo.spatialiteIndex" ||
+    (groupName === "geo" && methodName === "index")
   ) {
-    effectiveParamMapping = ["tableName", "action"];
+    const isIndexAction = (v: unknown): boolean =>
+      typeof v === "string" &&
+      ["create", "drop", "check"].includes(
+        v
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim()
+          .toLowerCase(),
+      );
+    const isSchemaPrefix = (v: unknown): v is string =>
+      typeof v === "string" &&
+      ["main", "temp"].includes(
+        v
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim()
+          .toLowerCase(),
+      );
+    if (
+      args.length >= 2 &&
+      isSchemaPrefix(args[0]) &&
+      typeof args[1] === "string" &&
+      !isIndexAction(args[1]) &&
+      (args.length >= 3 ||
+        !["geom", "geometry", "wkt", "point", "location", "the_geom", "shape"].includes(
+          args[1].trim().toLowerCase(),
+        ))
+    ) {
+      args = [`${args[0].trim()}.${args[1].trim()}`, ...args.slice(2)];
+    }
+    if (
+      args.length >= 2 &&
+      isIndexAction(args[0]) &&
+      typeof args[1] === "string" &&
+      !isIndexAction(args[1])
+    ) {
+      effectiveParamMapping = ["action", "tableName", "geometryColumn"];
+    } else if (args.length >= 2 && isIndexAction(args[1])) {
+      effectiveParamMapping = ["tableName", "action", "geometryColumn"];
+    }
   }
 
   if (
