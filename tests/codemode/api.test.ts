@@ -3195,6 +3195,37 @@ describe("codemode api", () => {
         },
         expect.any(Object),
       );
+
+      await jsonApi["select"]?.("main", "docs", "data", ["$.role"], 5);
+      expect(jsonSelectTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "main.docs",
+          column: "data",
+          paths: ["$.role"],
+          limit: 5,
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi["query"]?.(
+        "temp",
+        "docs",
+        "data",
+        { "$.role": "admin" },
+        ["$.score"],
+        { alias: "temp", maxResults: 3 },
+      );
+      expect(jsonQueryTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "temp.docs",
+          column: "data",
+          filterPaths: { "$.role": "admin" },
+          selectPaths: ["$.score"],
+          alias: "temp",
+          maxResults: 3,
+        },
+        expect.any(Object),
+      );
     });
 
     it("should handle listConstraints and alterTable positional arguments with schema and defaultValue disambiguation", async () => {

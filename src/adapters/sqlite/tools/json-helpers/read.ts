@@ -33,10 +33,7 @@ import {
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
-import {
-  quoteTableColumn,
-  normalizeConvenienceConditions,
-} from "../core/convenience.js";
+import { quoteTableColumn } from "../core/convenience.js";
 import { validateColumnExists } from "../column-validation.js";
 import {
   JsonQueryOutputSchema,
@@ -48,7 +45,8 @@ import { Buffer } from "node:buffer";
 import { isRecord } from "../../../../utils/type-guards.js";
 import {
   findInvalidJsonJsValue,
-  isRowidAlias,
+  resolveConditionsPolymorphism,
+  resolveNormalizedConditions,
   unwrapSinglePathParam,
   unwrapSingleStringFields,
 } from "../json-operations/helpers.js";
@@ -77,30 +75,6 @@ function validateJsonReadPath(path: string, toolName: string): void {
       "INVALID_JSON_PATH",
     );
   }
-}
-
-function resolveConditionsPolymorphism(params: unknown): unknown {
-  if (!isRecord(params)) return params;
-  const target: Record<string, unknown> = { ...params };
-  if (typeof target["conditions"] === "string") {
-    try {
-      const parsed = JSON.parse(target["conditions"]) as unknown;
-      if (!Array.isArray(parsed) && !isRecord(parsed)) {
-        target["whereClause"] = target["conditions"];
-        delete target["conditions"];
-      }
-    } catch {
-      target["whereClause"] = target["conditions"];
-      delete target["conditions"];
-    }
-  } else if (
-    target["whereClause"] !== undefined &&
-    (Array.isArray(target["whereClause"]) || isRecord(target["whereClause"]))
-  ) {
-    target["conditions"] = target["whereClause"];
-    delete target["whereClause"];
-  }
-  return target;
 }
 
 function escapeJsonKeyForPath(key: string): string {
@@ -389,23 +363,36 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
       let input: JsonSelectInput;
 
       try {
-        const aliasedParams = resolveConditionsPolymorphism(
-          resolveAliases(params, {
-            tableName: "table",
-            name: "table",
-            columnName: "column",
-            col: "column",
-            field: "column",
-            path: "paths",
-            selectPaths: "paths",
-            selectPath: "paths",
-            jsonPath: "paths",
-            jsonPaths: "paths",
-            keys: "paths",
-            condition: "conditions",
-            filter: "conditions",
-            where: "whereClause",
-          }),
+        const aliasedParams = preprocessTableParams(
+          unwrapSingleStringFields(
+            resolveConditionsPolymorphism(
+              resolveAliases(params, {
+                tableName: "table",
+                name: "table",
+                tbl: "table",
+                columnName: "column",
+                col: "column",
+                field: "column",
+                jsonColumn: "column",
+                dataColumn: "column",
+                path: "paths",
+                selectPaths: "paths",
+                selectPath: "paths",
+                jsonPath: "paths",
+                jsonPaths: "paths",
+                keys: "paths",
+                condition: "conditions",
+                filter: "conditions",
+                where: "whereClause",
+                maxResults: "limit",
+                maxRows: "limit",
+                topK: "limit",
+                skip: "offset",
+                pageOffset: "offset",
+              }),
+            ),
+            ["table", "column"],
+          ),
         );
         input = JsonSelectSchema.parse(aliasedParams);
       } catch (error: unknown) {
@@ -424,7 +411,11 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
           input.table,
         );
         const safeTable = resolvedTarget.safeTable;
-        quoteTableColumn(input.column, resolvedTarget.table);
+        quoteTableColumn(
+          input.column,
+          resolvedTarget.table,
+          resolvedTarget.schema,
+        );
         const resolvedMainCol = await validateColumnExists(
           adapter,
           input.table,
@@ -432,45 +423,12 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
         );
         const safeColumn = quoteSingleIdentifier(resolvedMainCol);
 
-        const resolvedColMap = new Map<string, string>();
-        if (input.conditions) {
-          for (const cond of input.conditions) {
-            if (!cond.isExpression) {
-              quoteTableColumn(cond.column, resolvedTarget.table);
-              try {
-                const resolvedCondCol = await validateColumnExists(
-                  adapter,
-                  input.table,
-                  cond.column,
-                );
-                resolvedColMap.set(cond.column, resolvedCondCol);
-              } catch (colErr: unknown) {
-                if (isRowidAlias(cond.column, resolvedTarget.table)) {
-                  try {
-                    const safeRowidCol = quoteTableColumn(
-                      cond.column,
-                      resolvedTarget.table,
-                    );
-                    await adapter.executeReadQuery(
-                      `SELECT ${safeRowidCol} FROM ${safeTable} LIMIT 0`,
-                    );
-                  } catch {
-                    throw colErr;
-                  }
-                } else {
-                  throw colErr;
-                }
-              }
-            }
-          }
-        }
-        const normalizedConditions = input.conditions
-          ? normalizeConvenienceConditions(
-              input.conditions,
-              resolvedTarget.table,
-              resolvedColMap,
-            )
-          : undefined;
+        const normalizedConditions = await resolveNormalizedConditions(
+          adapter,
+          input.table,
+          resolvedTarget,
+          input.conditions,
+        );
 
         const isValidExpr = isJsonbSupported() ? `json_error_position(${safeColumn}) = 0` : `json_valid(${safeColumn}) = 1`;
 
@@ -610,24 +568,37 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input: JsonQueryInput;
       try {
-        const aliasedParams = resolveConditionsPolymorphism(
-          resolveAliases(params, {
-            tableName: "table",
-            name: "table",
-            columnName: "column",
-            col: "column",
-            field: "column",
-            filters: "filterPaths",
-            paths: "selectPaths",
-            path: "selectPaths",
-            selectPath: "selectPaths",
-            jsonPath: "selectPaths",
-            jsonPaths: "selectPaths",
-            keys: "selectPaths",
-            condition: "conditions",
-            filter: "conditions",
-            where: "whereClause",
-          }),
+        const aliasedParams = preprocessTableParams(
+          unwrapSingleStringFields(
+            resolveConditionsPolymorphism(
+              resolveAliases(params, {
+                tableName: "table",
+                name: "table",
+                tbl: "table",
+                columnName: "column",
+                col: "column",
+                field: "column",
+                jsonColumn: "column",
+                dataColumn: "column",
+                filters: "filterPaths",
+                paths: "selectPaths",
+                path: "selectPaths",
+                selectPath: "selectPaths",
+                jsonPath: "selectPaths",
+                jsonPaths: "selectPaths",
+                keys: "selectPaths",
+                condition: "conditions",
+                filter: "conditions",
+                where: "whereClause",
+                maxResults: "limit",
+                maxRows: "limit",
+                topK: "limit",
+                skip: "offset",
+                pageOffset: "offset",
+              }),
+            ),
+            ["table", "column"],
+          ),
         );
         input = JsonQuerySchema.parse(aliasedParams);
       } catch (error: unknown) {
@@ -646,7 +617,11 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
           input.table,
         );
         const safeTable = resolvedTarget.safeTable;
-        quoteTableColumn(input.column, resolvedTarget.table);
+        quoteTableColumn(
+          input.column,
+          resolvedTarget.table,
+          resolvedTarget.schema,
+        );
         const resolvedMainCol = await validateColumnExists(
           adapter,
           input.table,
@@ -654,45 +629,12 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
         );
         const safeColumn = quoteSingleIdentifier(resolvedMainCol);
 
-        const resolvedColMap = new Map<string, string>();
-        if (input.conditions) {
-          for (const cond of input.conditions) {
-            if (!cond.isExpression) {
-              quoteTableColumn(cond.column, resolvedTarget.table);
-              try {
-                const resolvedCondCol = await validateColumnExists(
-                  adapter,
-                  input.table,
-                  cond.column,
-                );
-                resolvedColMap.set(cond.column, resolvedCondCol);
-              } catch (colErr: unknown) {
-                if (isRowidAlias(cond.column, resolvedTarget.table)) {
-                  try {
-                    const safeRowidCol = quoteTableColumn(
-                      cond.column,
-                      resolvedTarget.table,
-                    );
-                    await adapter.executeReadQuery(
-                      `SELECT ${safeRowidCol} FROM ${safeTable} LIMIT 0`,
-                    );
-                  } catch {
-                    throw colErr;
-                  }
-                } else {
-                  throw colErr;
-                }
-              }
-            }
-          }
-        }
-        const normalizedConditions = input.conditions
-          ? normalizeConvenienceConditions(
-              input.conditions,
-              resolvedTarget.table,
-              resolvedColMap,
-            )
-          : undefined;
+        const normalizedConditions = await resolveNormalizedConditions(
+          adapter,
+          input.table,
+          resolvedTarget,
+          input.conditions,
+        );
         
         const isValidExpr = isJsonbSupported() ? `json_error_position(${safeColumn}) = 0` : `json_valid(${safeColumn}) = 1`;
         

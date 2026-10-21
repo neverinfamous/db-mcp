@@ -72,6 +72,14 @@ export const JsonInsertSchema = z.object({
 });
 
 const coerceDecimalInteger = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  if (typeof val === "bigint") {
+    const num = Number(val);
+    return Number.isSafeInteger(num) ? num : val;
+  }
+  if (typeof val === "number") {
+    return Object.is(val, -0) ? 0 : val;
+  }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
@@ -114,7 +122,9 @@ export const JsonUpdateSchema = z.object({
       message: "WHERE clause cannot be empty",
     })
     .optional()
-    .describe("Optional SQL WHERE clause for complex conditions (e.g. using json_extract)"),
+    .describe("Optional SQL WHERE clause for complex conditions (e.g. using json_extract)")
+    .nullable()
+    .transform((v) => v ?? undefined),
   expectedVersion: z.preprocess(
     coerceDecimalInteger,
     z
@@ -162,6 +172,7 @@ export function splitTopLevelCommaPaths(input: string): string[] {
 }
 
 const coercePathsArray = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
@@ -229,7 +240,9 @@ export const JsonSelectSchema = z.object({
       message: "WHERE clause cannot be empty",
     })
     .optional()
-    .describe("Optional SQL WHERE clause for complex conditions (e.g. using json_extract)"),
+    .describe("Optional SQL WHERE clause for complex conditions (e.g. using json_extract)")
+    .nullable()
+    .transform((v) => v ?? undefined),
   offset: z.preprocess(
     coerceDecimalInteger,
     z.number().int().min(0).optional().default(0),
@@ -259,13 +272,14 @@ export const JsonQuerySchema = z.object({
     .preprocess((val) => {
       if (typeof val === "string") {
         try {
+          if (val.trim() === "") return undefined;
           return JSON.parse(val) as unknown;
         } catch {
           return val;
         }
       }
       return val;
-    }, z.record(z.string(), z.unknown(), { message: "filterPaths must be a JSON object" }))
+    }, z.record(z.string(), z.unknown(), { message: "filterPaths must be a JSON object" }).nullable().transform((v) => v ?? undefined).optional())
     .optional()
     .describe("Path-value filters"),
   selectPaths: z
@@ -286,7 +300,9 @@ export const JsonQuerySchema = z.object({
       message: "WHERE clause cannot be empty",
     })
     .optional()
-    .describe("Optional SQL WHERE clause for complex conditions (e.g. using json_extract)"),
+    .describe("Optional SQL WHERE clause for complex conditions (e.g. using json_extract)")
+    .nullable()
+    .transform((v) => v ?? undefined),
   offset: z.preprocess(
     coerceDecimalInteger,
     z.number().int().min(0).optional().default(0),

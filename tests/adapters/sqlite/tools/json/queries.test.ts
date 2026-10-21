@@ -400,6 +400,30 @@ describe("JSON Query Tools", () => {
       };
       expect(fullDocRes.success).toBe(true);
       expect(fullDocRes.rows[0]?.data["big"]).toBe("9007199254740993");
+
+      const schemaAliasRes = (await tools.get("sqlite_json_select")?.({
+        tbl: ["documents"],
+        schema: "main",
+        jsonColumn: ["data"],
+        paths: null,
+        conditions: null,
+        whereClause: null,
+        maxResults: 1n,
+        skip: -0,
+      })) as {
+        success: boolean;
+        rowCount: number;
+      };
+      expect(schemaAliasRes.success).toBe(true);
+      expect(schemaAliasRes.rowCount).toBe(1);
+
+      const badSchemaRes = (await tools.get("sqlite_json_select")?.({
+        table: "documents",
+        schema: "missing_schema",
+        column: "data",
+      })) as { success: boolean; code: string };
+      expect(badSchemaRes.success).toBe(false);
+      expect(badSchemaRes.code).toBe("TABLE_NOT_FOUND");
     });
   });
 
@@ -585,6 +609,31 @@ describe("JSON Query Tools", () => {
       })) as { success: boolean; code: string };
       expect(outOfRangeBigInt.success).toBe(false);
       expect(outOfRangeBigInt.code).toBe("VALIDATION_ERROR");
+
+      const querySchemaAliasRes = (await tools.get("sqlite_json_query")?.({
+        tbl: ["documents"],
+        db: "main",
+        dataColumn: ["data"],
+        filterPaths: null,
+        selectPaths: null,
+        conditions: null,
+        whereClause: null,
+        maxRows: 2n,
+        pageOffset: -0,
+      })) as {
+        success: boolean;
+        rowCount: number;
+      };
+      expect(querySchemaAliasRes.success).toBe(true);
+      expect(querySchemaAliasRes.rowCount).toBe(2);
+
+      const queryBadSchemaRes = (await tools.get("sqlite_json_query")?.({
+        table: "documents",
+        schema: "missing_schema",
+        column: "data",
+      })) as { success: boolean; code: string };
+      expect(queryBadSchemaRes.success).toBe(false);
+      expect(queryBadSchemaRes.code).toBe("TABLE_NOT_FOUND");
     });
   });
 

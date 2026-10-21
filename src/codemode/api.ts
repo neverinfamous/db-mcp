@@ -8181,6 +8181,42 @@ function normalizeParams(
         methodName === "search")) ||
     scopedKey === "json.query"
   ) {
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string"
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const rawCol = args[2].trim();
+      const isWhereLikeCol =
+        /[=<>!]|--|\/\*|;|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(
+          rawCol,
+        );
+      if (
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !rawTbl.startsWith("$") &&
+        !rawCol.startsWith("$") &&
+        !rawCol.startsWith("[") &&
+        !rawCol.startsWith("{") &&
+        !/^(?:true|false|-?\d+)$/i.test(rawCol) &&
+        !isWhereLikeCol
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
     const isQueryMethod =
       methodName === "query" ||
       methodName === "find" ||
@@ -12240,6 +12276,7 @@ function normalizeParams(
                           "schema",
                           "database",
                           "db",
+                          "alias",
                           ...(result["paths"] !== undefined ||
                           result["selectPaths"] !== undefined
                             ? []
