@@ -1815,6 +1815,104 @@ describe("Vector Tools", () => {
       )) as { success: boolean; sampleSize: number };
       expect(posSchemaStats.success).toBe(true);
       expect(posSchemaStats.sampleSize).toBe(1);
+
+      // 6. 2-arg and 3-arg positional schema resolution in count and stats
+      const count2ArgSchemaFirst = (await api.vector["count"]?.(
+        "main",
+        "vec_adv_p4",
+      )) as { success: boolean; count: number };
+      expect(count2ArgSchemaFirst.success).toBe(true);
+      expect(count2ArgSchemaFirst.count).toBe(4);
+
+      const count2ArgSchemaSecond = (await api.vector["count"]?.(
+        "vec_adv_p4",
+        "main",
+      )) as { success: boolean; count: number };
+      expect(count2ArgSchemaSecond.success).toBe(true);
+      expect(count2ArgSchemaSecond.count).toBe(4);
+
+      const count3ArgDims = (await api.vector["count"]?.(
+        "main",
+        "vec_adv_p4",
+        3,
+      )) as { success: boolean; count: number };
+      expect(count3ArgDims.success).toBe(true);
+      expect(count3ArgDims.count).toBe(1);
+
+      const count3ArgCond = (await api.vector["count"]?.(
+        "main",
+        "vec_adv_p4",
+        { category: "valid3" },
+      )) as { success: boolean; count: number };
+      expect(count3ArgCond.success).toBe(true);
+      expect(count3ArgCond.count).toBe(1);
+
+      const count3ArgOpts = (await api.vector["count"]?.(
+        "main",
+        "vec_adv_p4",
+        { vectorColumn: "vector", dimensions: 4 },
+      )) as { success: boolean; count: number };
+      expect(count3ArgOpts.success).toBe(true);
+      expect(count3ArgOpts.count).toBe(1);
+
+      const stats2ArgSchemaFirst = (await api.vector["stats"]?.(
+        "main",
+        "vec_adv_p4",
+      )) as { success: boolean; sampleSize: number };
+      expect(stats2ArgSchemaFirst.success).toBe(true);
+      expect(stats2ArgSchemaFirst.sampleSize).toBe(1);
+
+      const stats2ArgSchemaSecond = (await api.vector["stats"]?.(
+        "vec_adv_p4",
+        "main",
+      )) as { success: boolean; sampleSize: number };
+      expect(stats2ArgSchemaSecond.success).toBe(true);
+      expect(stats2ArgSchemaSecond.sampleSize).toBe(1);
+
+      const stats3ArgSample = (await api.vector["stats"]?.(
+        "main",
+        "vec_adv_p4",
+        1,
+      )) as { success: boolean; sampleSize: number };
+      expect(stats3ArgSample.success).toBe(true);
+      expect(stats3ArgSample.sampleSize).toBe(1);
+
+      const stats3ArgCond = (await api.vector["stats"]?.(
+        "main",
+        "vec_adv_p4",
+        { category: "valid3" },
+      )) as { success: boolean; sampleSize: number };
+      expect(stats3ArgCond.success).toBe(true);
+      expect(stats3ArgCond.sampleSize).toBe(1);
+
+      const stats3ArgOpts = (await api.vector["stats"]?.(
+        "main",
+        "vec_adv_p4",
+        { vectorColumn: "vector", sampleSize: 1 },
+      )) as { success: boolean; sampleSize: number };
+      expect(stats3ArgOpts.success).toBe(true);
+      expect(stats3ArgOpts.sampleSize).toBe(1);
+
+      // 7. WITHOUT ROWID table rejects rowid in conditions for count and stats
+      await adapter.executeQuery(
+        "CREATE TABLE vec_adv_p4_nr (k TEXT PRIMARY KEY, vector TEXT) WITHOUT ROWID",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO vec_adv_p4_nr (k, vector) VALUES ('a', '[3, 4]')",
+      );
+      const countNrRowid = (await api.vector["count"]?.({
+        table: "vec_adv_p4_nr",
+        conditions: { rowid: "rowid" },
+      })) as { success: boolean; code?: string };
+      expect(countNrRowid.success).toBe(false);
+      expect(countNrRowid.code).toBe("COLUMN_NOT_FOUND");
+
+      const statsNrRowid = (await api.vector["stats"]?.({
+        table: "vec_adv_p4_nr",
+        conditions: { _rowid_: "_rowid_" },
+      })) as { success: boolean; code?: string };
+      expect(statsNrRowid.success).toBe(false);
+      expect(statsNrRowid.code).toBe("COLUMN_NOT_FOUND");
     });
 
     it("handles dimensions 2-arg/3-arg schema resolution, 3-part wrong-schema column rejection, and multi-line ASCII buffer rejection in normalize", async () => {

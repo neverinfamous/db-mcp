@@ -10224,11 +10224,23 @@ function normalizeParams(
       v.trim() !== "" &&
       !isNumericArg(v) &&
       !isWhereString(v);
+    const hasVecColOpt = (v: unknown): boolean =>
+      isRecord(v) &&
+      ("vectorColumn" in v ||
+        "vector_column" in v ||
+        "vectorCol" in v ||
+        "embeddingColumn" in v ||
+        "embedding_column" in v ||
+        "vecColumn" in v ||
+        "vec_column" in v ||
+        "column" in v ||
+        "col" in v);
     if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
       isPlainIdentifierStr(args[1]) &&
-      args.slice(2).some(isPlainIdentifierStr)
+      (args.slice(2).some(isPlainIdentifierStr) ||
+        args.slice(2).some(hasVecColOpt))
     ) {
       args = [`${args[0].trim()}.${args[1].trim()}`, ...args.slice(2)];
     }
@@ -10301,11 +10313,23 @@ function normalizeParams(
       v.trim() !== "" &&
       !isNumericArg(v) &&
       !isWhereString(v);
+    const hasVecColOpt = (v: unknown): boolean =>
+      isRecord(v) &&
+      ("vectorColumn" in v ||
+        "vector_column" in v ||
+        "vectorCol" in v ||
+        "embeddingColumn" in v ||
+        "embedding_column" in v ||
+        "vecColumn" in v ||
+        "vec_column" in v ||
+        "column" in v ||
+        "col" in v);
     if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
       isPlainIdentifierStr(args[1]) &&
-      args.slice(2).some(isPlainIdentifierStr)
+      (args.slice(2).some(isPlainIdentifierStr) ||
+        args.slice(2).some(hasVecColOpt))
     ) {
       args = [`${args[0].trim()}.${args[1].trim()}`, ...args.slice(2)];
     }

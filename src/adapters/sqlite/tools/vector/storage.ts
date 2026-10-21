@@ -241,13 +241,20 @@ export async function verifyVectorColumnsExist(
   ) {
     const cols = pragma.rows.map((r) => String(r["name"]));
     for (const { rawCol, allowRowid } of columns) {
-      if (
-        allowRowid === true &&
-        ["rowid", "_rowid_", "oid"].includes(rawCol.toLowerCase())
-      ) {
-        continue;
-      }
       if (!cols.some((c) => c.toLowerCase() === rawCol.toLowerCase())) {
+        if (
+          allowRowid === true &&
+          ["rowid", "_rowid_", "oid"].includes(rawCol.toLowerCase())
+        ) {
+          try {
+            await adapter.executeReadQuery(
+              `SELECT rowid FROM ${resolvedTable.safeTable} LIMIT 0`,
+            );
+            continue;
+          } catch {
+            // Table is WITHOUT ROWID and has no explicit rowid column
+          }
+        }
         throw new ResourceNotFoundError(
           `Column '${rawCol}' not found in table '${resolvedTable.table}'`,
           "COLUMN_NOT_FOUND",
