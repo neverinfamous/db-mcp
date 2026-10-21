@@ -110,7 +110,7 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         let explicitSchema: string | null = null;
-        if (input.schema !== undefined && input.schema.trim().length > 0) {
+        if (input.schema !== undefined) {
           validateIdentifierReference(input.schema.trim());
           const cleanSchema = unquoteIdentifier(input.schema.trim());
           const dbList = await adapter.executeReadQuery("PRAGMA database_list");

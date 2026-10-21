@@ -1167,6 +1167,55 @@ export const TextSentimentSchema = z.preprocess(
   })
 );
 
+const FTS_HEADLINE_OPTIONAL_NULLABLE_KEYS = new Set([
+  "tableName",
+  "ftsTable",
+  "name",
+  "tbl",
+  "schema",
+  "database",
+  "db",
+  "alias",
+  "search",
+  "searchTerm",
+  "term",
+  "q",
+  "text",
+  "match",
+  "column",
+  "columnName",
+  "col",
+  "field",
+  "columns",
+  "cols",
+  "startSel",
+  "startMarker",
+  "openTag",
+  "startTag",
+  "stopSel",
+  "stopMarker",
+  "endSel",
+  "closeTag",
+  "stopTag",
+  "snippetWords",
+  "maxWords",
+  "maxTokens",
+  "words",
+  "tokens",
+  "snippetTokens",
+  "contextWords",
+  "limit",
+  "maxResults",
+  "maxRows",
+  "topK",
+  "offset",
+  "skip",
+  "includeRowData",
+  "includeRow",
+  "returnRowData",
+  "fullRow",
+]);
+
 const resolveTableAlias = (val: unknown): unknown => {
   if (isRecord(val)) {
     const normalized: Record<string, unknown> = {};
@@ -1174,6 +1223,9 @@ const resolveTableAlias = (val: unknown): unknown => {
       const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
         letter.toUpperCase(),
       );
+      if (value === null && FTS_HEADLINE_OPTIONAL_NULLABLE_KEYS.has(camelKey)) {
+        continue;
+      }
       if (normalized[camelKey] === undefined) {
         normalized[camelKey] = value;
       }
@@ -1263,10 +1315,17 @@ const resolveTableAlias = (val: unknown): unknown => {
       normalized["returnRowData"] ??
       normalized["fullRow"];
     const limit =
-      normalized["limit"] ?? normalized["maxResults"] ?? normalized["topK"];
+      normalized["limit"] ??
+      normalized["maxResults"] ??
+      normalized["maxRows"] ??
+      normalized["topK"];
     const offset = normalized["offset"] ?? normalized["skip"];
-    const schema =
-      normalized["schema"] ?? normalized["db"] ?? normalized["database"];
+    const schema = pickAliasValue(
+      normalized["schema"],
+      normalized["db"],
+      normalized["database"],
+      normalized["alias"],
+    );
 
     const res: Record<string, unknown> = { ...normalized };
     if (table !== undefined) res["table"] = table;

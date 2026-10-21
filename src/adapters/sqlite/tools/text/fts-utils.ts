@@ -59,6 +59,9 @@ export async function resolveFtsTableTarget(
   rawSchema?: string,
   allowSwappedPositional = false,
 ): Promise<{ schema: string; table: string; displayTable: string }> {
+  if (rawSchema?.trim() === "") {
+    validateIdentifierReference(rawSchema);
+  }
   if (rawSchema === undefined || rawSchema.trim() === "") {
     const resolved = await validateTableExists(adapter, rawTable);
     return { ...resolved, displayTable: rawTable };
@@ -257,6 +260,38 @@ export async function verifyFts5Table(
  * Supports quoted identifiers, case-insensitive matching, literal dotted column names,
  * and `table.column` / `schema.table.column` qualified references.
  */
+export function isFtsAllColumnsWildcard(
+  col: string,
+  tableCols: string[],
+  tableName: string,
+  tableSchema?: string,
+): boolean {
+  const trimmed = col.trim();
+  const unquoted = unquoteIdentifier(trimmed);
+  if (tableCols.includes("*")) {
+    return false;
+  }
+  if (trimmed === "*" || unquoted === "*") {
+    return true;
+  }
+  if (!trimmed.endsWith(".*")) {
+    return false;
+  }
+  try {
+    validateIdentifierReference(trimmed.slice(0, -2) + ".__dummy__");
+    const existingSet = new Set(["*"]);
+    const bare = resolveBareColumnName(
+      trimmed,
+      unquoteIdentifier(tableName.trim()),
+      existingSet,
+      tableSchema !== undefined && tableSchema !== "" ? tableSchema : "main",
+    );
+    return bare === "*";
+  } catch {
+    return false;
+  }
+}
+
 export function resolveFtsColumn(
   col: string,
   tableCols: string[],
@@ -331,11 +366,12 @@ export async function handleFtsQueryError(
       );
     }
     // Check if an external content table is missing a column referenced by FTS5 (SQLite aliases the content table as 'T')
-    const extColMatch = /(?:no such column:\s*|Column ')T\.([^'\s]+)/i.exec(
+    const extColMatch = /(?:no such column:\s*T\.([^\r\n]+?)(?:$|\r?\n|\s+-\s+)|Column 'T\.([^']+)'(?:\s+not found)?)/i.exec(
       err.message,
     );
-    if (extColMatch?.[1]) {
-      const missingCol = extColMatch[1];
+    const rawMissingCol = (extColMatch?.[1] ?? extColMatch?.[2] ?? "").trim();
+    if (rawMissingCol !== "") {
+      const missingCol = unquoteIdentifier(rawMissingCol);
       let sqlText = createSql ?? "";
       if (!sqlText) {
         const createSqlRes = await adapter.executeReadQuery(

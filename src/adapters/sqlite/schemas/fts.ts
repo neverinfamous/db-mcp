@@ -17,26 +17,40 @@ const coerceEnumValues =
   };
 
 const coerceNumber = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "number") {
-    return Number.isFinite(val) ? val : String(val);
+    if (!Number.isFinite(val)) return String(val);
+    return Object.is(val, -0) ? 0 : val;
+  }
+  if (typeof val === "bigint") {
+    if (
+      val <= BigInt(Number.MAX_SAFE_INTEGER) &&
+      val >= BigInt(Number.MIN_SAFE_INTEGER)
+    ) {
+      return Number(val);
+    }
+    return val;
   }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
     if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(trimmed)) return val;
     const num = Number(trimmed);
-    return Number.isFinite(num) ? num : val;
+    if (!Number.isFinite(num)) return val;
+    return Object.is(num, -0) ? 0 : num;
   }
   return val;
 };
 
 const coerceBoolean = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "number") {
     if (val === 1) return true;
     if (val === 0) return false;
   }
   if (typeof val === "string") {
     const lower = val.trim().toLowerCase();
+    if (lower === "") return undefined;
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
   }
@@ -44,11 +58,13 @@ const coerceBoolean = (val: unknown): unknown => {
 };
 
 const coerceColumnSize = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "boolean") {
     return val ? 1 : 0;
   }
   if (typeof val === "string") {
     const lower = val.trim().toLowerCase();
+    if (lower === "") return undefined;
     if (lower === "true") return 1;
     if (lower === "false") return 0;
   }
@@ -56,6 +72,7 @@ const coerceColumnSize = (val: unknown): unknown => {
 };
 
 const coerceNumberArray = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (Array.isArray(val)) {
     return (val as unknown[]).map((item) =>
       typeof item === "string" && item.trim() === "" ? item : coerceNumber(item),
@@ -443,6 +460,53 @@ export const FtsCreateSchema = z.preprocess(
 );
 export type FtsCreateInput = z.infer<typeof FtsCreateSchema>;
 
+const FTS_TABLE_OPTIONAL_NULLABLE_KEYS = new Set([
+  "tableName",
+  "ftsTable",
+  "name",
+  "tbl",
+  "schema",
+  "database",
+  "db",
+  "alias",
+  "search",
+  "searchTerm",
+  "term",
+  "q",
+  "text",
+  "match",
+  "columns",
+  "cols",
+  "columnNames",
+  "column",
+  "col",
+  "field",
+  "limit",
+  "maxResults",
+  "maxRows",
+  "topK",
+  "offset",
+  "skip",
+  "highlight",
+  "snippets",
+  "includeHighlight",
+  "includeRowData",
+  "includeRow",
+  "returnRowData",
+  "fullRow",
+  "cursor",
+  "includeFacets",
+  "facets",
+  "returnFacets",
+  "format",
+  "scoring",
+  "mode",
+  "rankFormat",
+  "bm25Weights",
+  "weights",
+  "columnWeights",
+]);
+
 const resolveTableAlias = (val: unknown): unknown => {
   if (isRecord(val)) {
     const normalized: Record<string, unknown> = {};
@@ -450,6 +514,9 @@ const resolveTableAlias = (val: unknown): unknown => {
       const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
         letter.toUpperCase(),
       );
+      if (value === null && FTS_TABLE_OPTIONAL_NULLABLE_KEYS.has(camelKey)) {
+        continue;
+      }
       if (normalized[camelKey] === undefined) {
         normalized[camelKey] = value;
       }
@@ -505,8 +572,12 @@ const resolveTableAlias = (val: unknown): unknown => {
         columns = [rawColumns];
       }
     }
-    const schema =
-      normalized["schema"] ?? normalized["database"] ?? normalized["db"];
+    const schema = pickFtsAlias(
+      normalized["schema"],
+      normalized["database"],
+      normalized["db"],
+      normalized["alias"],
+    );
     const highlight =
       normalized["highlight"] ??
       normalized["snippets"] ??
@@ -521,7 +592,10 @@ const resolveTableAlias = (val: unknown): unknown => {
       normalized["facets"] ??
       normalized["returnFacets"];
     const limit =
-      normalized["limit"] ?? normalized["maxResults"] ?? normalized["topK"];
+      normalized["limit"] ??
+      normalized["maxResults"] ??
+      normalized["maxRows"] ??
+      normalized["topK"];
     const offset = normalized["offset"] ?? normalized["skip"];
     const format =
       normalized["format"] ??

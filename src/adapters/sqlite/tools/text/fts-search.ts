@@ -18,6 +18,7 @@ import {
   throwFts5UnavailableError,
   resolveFtsTableTarget,
   verifyFts5Table,
+  isFtsAllColumnsWildcard,
   resolveFtsColumn,
   handleFtsQueryError,
 } from "./fts-utils.js";
@@ -102,27 +103,45 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
               ...(input.includeFacets ? { facets: {} } : {}),
             };
           }
-          canonicalColumns = input.columns.map(
-            (col) =>
-              resolveFtsColumn(
+          const effectiveTableSchema = resolved.schema || "main";
+          let hasWildcardAll = false;
+          const resolvedCols: string[] = [];
+          for (const col of input.columns) {
+            if (
+              isFtsAllColumnsWildcard(
                 col,
                 validColumnsSearch,
                 resolved.table,
-                resolved.schema || "main",
-              ).bareCol,
-          );
-          if (
-            input.query.trim() !== "*" &&
-            /\bdetail\s*=\s*['"]?none['"]?(?:\s*,|\s*\))/i.test(createSql)
-          ) {
-            throw new ValidationError(
-              `FTS5 column queries are not supported on table '${resolved.displayTable}' because it was created with detail=none`,
-              "VALIDATION_ERROR",
-              {
-                suggestion:
-                  "Omit the 'columns' filter or recreate the FTS5 table with detail='full' or detail='column'.",
-              },
-            );
+                effectiveTableSchema,
+              )
+            ) {
+              hasWildcardAll = true;
+            } else {
+              resolvedCols.push(
+                resolveFtsColumn(
+                  col,
+                  validColumnsSearch,
+                  resolved.table,
+                  effectiveTableSchema,
+                ).bareCol,
+              );
+            }
+          }
+          if (!hasWildcardAll) {
+            canonicalColumns = resolvedCols;
+            if (
+              input.query.trim() !== "*" &&
+              /\bdetail\s*=\s*['"]?none['"]?(?:\s*,|\s*\))/i.test(createSql)
+            ) {
+              throw new ValidationError(
+                `FTS5 column queries are not supported on table '${resolved.displayTable}' because it was created with detail=none`,
+                "VALIDATION_ERROR",
+                {
+                  suggestion:
+                    "Omit the 'columns' filter or recreate the FTS5 table with detail='full' or detail='column'.",
+                },
+              );
+            }
           }
         }
 
@@ -475,12 +494,17 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
         const colResultValidCols = await adapter.executeReadQuery(pragmaQueryValidCols, []);
         const validColumnsSearch = (colResultValidCols.rows ?? []).map((r) => String(r["name"]));
 
-        // Determine column index for highlight/snippet (default: 0, or '*' for all-columns default)
+        // Determine column index for highlight/snippet (default: 0, or '*' / 'table.*' for all-columns default)
         let columnIndex = 0;
         let snippetColumnIndex = -1;
         if (
           input.column &&
-          (input.column.trim() !== "*" || validColumnsSearch.includes("*"))
+          !isFtsAllColumnsWildcard(
+            input.column,
+            validColumnsSearch,
+            resolved.table,
+            resolved.schema || "main",
+          )
         ) {
           const resolvedCol = resolveFtsColumn(
             input.column,

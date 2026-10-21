@@ -744,6 +744,86 @@ describe("FTS Tools", () => {
       expect(String(extColRebuild["error"])).toContain(
         "external content table 'ext_col_src'",
       );
+
+      // Spaced column dropped on external content table preserves full column name
+      await adapter.executeWriteQuery(
+        `CREATE TABLE ext_spaced_src (id INTEGER PRIMARY KEY, "my col" TEXT, keep_col TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO ext_spaced_src VALUES (1, 'Alpha', 'Beta')`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE VIRTUAL TABLE ext_spaced_fts USING fts5("my col", keep_col, content='ext_spaced_src', content_rowid='id')`,
+      );
+      await tools.get("sqlite_fts_rebuild")?.({ table: "ext_spaced_fts" });
+      await adapter.executeWriteQuery(
+        `ALTER TABLE ext_spaced_src DROP COLUMN "my col"`,
+      );
+
+      const spacedSearchErr = (await tools.get("sqlite_fts_search")?.({
+        table: "ext_spaced_fts",
+        query: "Beta",
+      })) as Record<string, unknown>;
+      expect(spacedSearchErr["success"]).toBe(false);
+      expect(spacedSearchErr["code"]).toBe("COLUMN_NOT_FOUND");
+      expect(String(spacedSearchErr["error"])).toContain("Column 'my col'");
+
+      const spacedRebuildErr = (await tools.get("sqlite_fts_rebuild")?.({
+        table: "ext_spaced_fts",
+      })) as Record<string, unknown>;
+      expect(spacedRebuildErr["success"]).toBe(false);
+      expect(spacedRebuildErr["code"]).toBe("COLUMN_NOT_FOUND");
+      expect(String(spacedRebuildErr["error"])).toContain("Column 'my col'");
+
+      // Wildcard columns (* and table.* and schema.table.*), null optionals, BigInt, maxRows, and alias
+      const wildColSearch = (await tools.get("sqlite_fts_search")?.({
+        table: "big_fts",
+        alias: "main",
+        query: "bigpos_token",
+        columns: ["main.big_fts.*"],
+        maxRows: 1n,
+        offset: -0,
+        highlight: null,
+        includeRowData: null,
+        includeFacets: null,
+        cursor: null,
+      })) as Record<string, unknown>;
+      expect(wildColSearch["success"]).toBe(true);
+      expect(wildColSearch["rowCount"]).toBe(1);
+
+      const wildColHeadline = (await tools.get("sqlite_fts_headline")?.({
+        table: "big_fts",
+        alias: "main",
+        query: "bigpos_token",
+        column: "big_fts.*",
+        maxRows: 1,
+        startSel: null,
+        stopSel: null,
+      })) as Record<string, unknown>;
+      expect(wildColHeadline["success"]).toBe(true);
+      expect(wildColHeadline["rowCount"]).toBe(1);
+
+      const nullSchemaRebuild = (await tools.get("sqlite_fts_rebuild")?.({
+        table: "big_fts",
+        schema: null,
+      })) as Record<string, unknown>;
+      expect(nullSchemaRebuild["success"]).toBe(true);
+
+      // Explicit empty/whitespace schema should fail with INVALID_IDENTIFIER
+      const emptySchemaSearch = (await tools.get("sqlite_fts_search")?.({
+        table: "big_fts",
+        schema: "   ",
+        query: "bigpos_token",
+      })) as Record<string, unknown>;
+      expect(emptySchemaSearch["success"]).toBe(false);
+      expect(emptySchemaSearch["code"]).toBe("INVALID_IDENTIFIER");
+
+      const emptySchemaRebuild = (await tools.get("sqlite_fts_rebuild")?.({
+        table: "big_fts",
+        schema: "",
+      })) as Record<string, unknown>;
+      expect(emptySchemaRebuild["success"]).toBe(false);
+      expect(emptySchemaRebuild["code"]).toBe("INVALID_IDENTIFIER");
     });
   });
 });

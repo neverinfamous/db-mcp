@@ -2615,7 +2615,18 @@ function normalizeParams(
     scopedKey === "text.searchFts"
   ) {
     if (args.length >= 3) {
-      const dynamicMapping: string[] = ["table", "query"];
+      const firstStr = typeof args[0] === "string" ? args[0].trim() : "";
+      const secondStr = typeof args[1] === "string" ? args[1].trim() : "";
+      const thirdStr = typeof args[2] === "string" ? args[2].trim() : "";
+      const cleanFirst = firstStr.replace(/^["'`[]|["'`\]]$/g, "").toLowerCase();
+      const hasLeadingSchema =
+        ["main", "temp"].includes(cleanFirst) &&
+        secondStr.length > 0 &&
+        thirdStr.length > 0;
+      const dynamicMapping: string[] = hasLeadingSchema
+        ? ["schema", "table", "query"]
+        : ["table", "query"];
+      const startIndex = hasLeadingSchema ? 3 : 2;
       const boolKeys = ["highlight", "includeFacets", "includeRowData"];
       const restKeys = [
         "columns",
@@ -2626,7 +2637,7 @@ function normalizeParams(
         "includeRowData",
         "cursor",
       ];
-      for (let i = 2; i < args.length; i++) {
+      for (let i = startIndex; i < args.length; i++) {
         const arg = args[i];
         const trimmedStr = typeof arg === "string" ? arg.trim() : "";
         const isBoolStr =
@@ -2652,7 +2663,7 @@ function normalizeParams(
           }
         } else if (typeof arg === "string") {
           if (
-            i === 2 &&
+            i === startIndex &&
             !dynamicMapping.includes("columns") &&
             !/^eyJ[A-Za-z0-9+/=_-]+$/.test(trimmedStr)
           ) {
@@ -2679,7 +2690,19 @@ function normalizeParams(
     scopedKey === "text.ftsMatch"
   ) {
     if (args.length >= 3) {
-      const dynamicMapping: string[] = ["table", "query"];
+      const firstStr = typeof args[0] === "string" ? args[0].trim() : "";
+      const secondStr = typeof args[1] === "string" ? args[1].trim() : "";
+      const thirdStr = typeof args[2] === "string" ? args[2].trim() : "";
+      const cleanFirst = firstStr.replace(/^["'`[]|["'`\]]$/g, "").toLowerCase();
+      const hasLeadingSchema =
+        ["main", "temp"].includes(cleanFirst) &&
+        secondStr.length > 0 &&
+        thirdStr.length > 0 &&
+        !/^(?:summary|raw)$/i.test(thirdStr);
+      const dynamicMapping: string[] = hasLeadingSchema
+        ? ["schema", "table", "query"]
+        : ["table", "query"];
+      const startIndex = hasLeadingSchema ? 3 : 2;
       const restKeys = [
         "format",
         "bm25Weights",
@@ -2687,7 +2710,7 @@ function normalizeParams(
         "offset",
         "includeRowData",
       ];
-      for (let i = 2; i < args.length; i++) {
+      for (let i = startIndex; i < args.length; i++) {
         const arg = args[i];
         const trimmedStr = typeof arg === "string" ? arg.trim() : "";
         const isWeightLikeStr =
@@ -2742,7 +2765,18 @@ function normalizeParams(
     scopedKey === "text.highlight"
   ) {
     if (args.length >= 3) {
-      const dynamicMapping: string[] = ["table", "query"];
+      const firstStr = typeof args[0] === "string" ? args[0].trim() : "";
+      const secondStr = typeof args[1] === "string" ? args[1].trim() : "";
+      const thirdStr = typeof args[2] === "string" ? args[2].trim() : "";
+      const cleanFirst = firstStr.replace(/^["'`[]|["'`\]]$/g, "").toLowerCase();
+      const hasLeadingSchema =
+        ["main", "temp"].includes(cleanFirst) &&
+        secondStr.length > 0 &&
+        thirdStr.length > 0;
+      const dynamicMapping: string[] = hasLeadingSchema
+        ? ["schema", "table", "query"]
+        : ["table", "query"];
+      const startIndex = hasLeadingSchema ? 3 : 2;
       const restKeys = [
         "column",
         "startSel",
@@ -2752,7 +2786,7 @@ function normalizeParams(
         "offset",
         "includeRowData",
       ];
-      for (let i = 2; i < args.length; i++) {
+      for (let i = startIndex; i < args.length; i++) {
         const arg = args[i];
         const trimmedStr = typeof arg === "string" ? arg.trim() : "";
         const isBoolStr =
