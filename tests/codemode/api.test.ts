@@ -2729,6 +2729,27 @@ describe("codemode api", () => {
         { schema: "att_db", pattern: "dot.rtree" },
         expect.any(Object),
       );
+
+      // listVirtualTables("main", { pattern: "%fts%" }) -> { schema: "main", pattern: "%fts%" }
+      await adminApi["listVirtualTables"]?.("main", { pattern: "%fts%" });
+      expect(listVtTool.handler).toHaveBeenCalledWith(
+        { schema: "main", pattern: "%fts%" },
+        expect.any(Object),
+      );
+
+      // listVirtualTables("att_db", { filter: "%rtree%" }) -> { schema: "att_db", filter: "%rtree%" }
+      await adminApi["listVirtualTables"]?.("att_db", { filter: "%rtree%" });
+      expect(listVtTool.handler).toHaveBeenCalledWith(
+        { schema: "att_db", filter: "%rtree%" },
+        expect.any(Object),
+      );
+
+      // listVirtualTables("%fts%", { schema: "main" }) -> { pattern: "%fts%", schema: "main" }
+      await adminApi["listVirtualTables"]?.("%fts%", { schema: "main" });
+      expect(listVtTool.handler).toHaveBeenCalledWith(
+        { pattern: "%fts%", schema: "main" },
+        expect.any(Object),
+      );
     });
 
     it("should disambiguate positional arguments for admin.attachDatabase and admin.detachDatabase", async () => {

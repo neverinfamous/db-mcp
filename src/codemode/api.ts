@@ -10495,33 +10495,57 @@ function normalizeParams(
   if (
     isListVirtualTables &&
     args.length >= 2 &&
-    typeof args[0] === "string" &&
-    typeof args[1] === "string"
+    typeof args[0] === "string"
   ) {
     const firstLower = args[0]
       .trim()
       .replace(/^["'`[]|["'`\]]$/g, "")
       .trim()
       .toLowerCase();
-    const secondLower = args[1]
-      .trim()
-      .replace(/^["'`[]|["'`\]]$/g, "")
-      .trim()
-      .toLowerCase();
-    if (
-      ((firstLower === "main" || firstLower === "temp") &&
-        secondLower !== "main" &&
-        secondLower !== "temp") ||
-      (!args[0].includes("%") &&
-        !args[0].includes("*") &&
-        (args[1].includes("%") || args[1].includes("*"))) ||
-      (!args[0].includes("%") &&
-        !args[0].includes("_") &&
-        !args[0].includes("*") &&
-        args[1].includes("_")) ||
-      (!firstLower.includes(".") && secondLower.includes("."))
-    ) {
-      effectiveParamMapping = ["schema", "pattern"];
+    if (typeof args[1] === "string") {
+      const secondLower = args[1]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+      if (
+        ((firstLower === "main" || firstLower === "temp") &&
+          secondLower !== "main" &&
+          secondLower !== "temp") ||
+        (!args[0].includes("%") &&
+          !args[0].includes("*") &&
+          (args[1].includes("%") || args[1].includes("*"))) ||
+        (!args[0].includes("%") &&
+          !args[0].includes("_") &&
+          !args[0].includes("*") &&
+          args[1].includes("_")) ||
+        (!firstLower.includes(".") && secondLower.includes("."))
+      ) {
+        effectiveParamMapping = ["schema", "pattern"];
+      }
+    } else if (isRecord(args[1])) {
+      const hasSchemaKey =
+        "schema" in args[1] ||
+        "database" in args[1] ||
+        "db" in args[1] ||
+        "alias" in args[1];
+      const hasPatternKey =
+        "pattern" in args[1] ||
+        "filter" in args[1] ||
+        "like" in args[1] ||
+        "query" in args[1] ||
+        "search" in args[1] ||
+        "name" in args[1] ||
+        "tableName" in args[1] ||
+        "table" in args[1] ||
+        "where" in args[1] ||
+        "whereClause" in args[1];
+      if (
+        !hasSchemaKey &&
+        (firstLower === "main" || firstLower === "temp" || hasPatternKey)
+      ) {
+        effectiveParamMapping = ["schema", "pattern"];
+      }
     }
   }
 
