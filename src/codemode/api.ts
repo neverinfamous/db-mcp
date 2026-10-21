@@ -10555,24 +10555,48 @@ function normalizeParams(
       scopedKey === "admin.virtualTableInfo" ||
       scopedKey === "admin.vtableInfo") &&
     args.length >= 2 &&
-    typeof args[0] === "string" &&
-    typeof args[1] === "string"
+    typeof args[0] === "string"
   ) {
     const firstLower = args[0]
       .trim()
       .replace(/^["'`[]|["'`\]]$/g, "")
-      .toLowerCase();
-    const secondLower = args[1]
       .trim()
-      .replace(/^["'`[]|["'`\]]$/g, "")
       .toLowerCase();
-    if (
-      ((firstLower === "main" || firstLower === "temp") &&
-        secondLower !== "main" &&
-        secondLower !== "temp") ||
-      (!firstLower.includes(".") && secondLower.includes("."))
-    ) {
-      effectiveParamMapping = ["schema", "tableName"];
+    if (typeof args[1] === "string") {
+      const secondLower = args[1]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+      if (
+        ((firstLower === "main" || firstLower === "temp") &&
+          secondLower !== "main" &&
+          secondLower !== "temp") ||
+        (!firstLower.includes(".") && secondLower.includes("."))
+      ) {
+        effectiveParamMapping = ["schema", "tableName"];
+      }
+    } else if (isRecord(args[1])) {
+      const hasSchemaKey =
+        "schema" in args[1] ||
+        "database" in args[1] ||
+        "db" in args[1] ||
+        "alias" in args[1];
+      const hasTableKey =
+        "tableName" in args[1] ||
+        "table_name" in args[1] ||
+        "table" in args[1] ||
+        "name" in args[1] ||
+        "vtable" in args[1] ||
+        "virtualTable" in args[1] ||
+        "virtual_table" in args[1] ||
+        "target" in args[1];
+      if (
+        !hasSchemaKey &&
+        (firstLower === "main" || firstLower === "temp" || hasTableKey)
+      ) {
+        effectiveParamMapping = ["schema", "tableName"];
+      }
     }
   }
 
@@ -10593,57 +10617,113 @@ function normalizeParams(
         ? v
             .trim()
             .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
             .toLowerCase()
         : "";
     const isSchemaFirstPair = (s0: string, s1: string): boolean =>
       ((s0 === "main" || s0 === "temp") && s1 !== "main" && s1 !== "temp") ||
       (!s0.includes(".") && s1.includes("."));
 
-    if (args.length >= 3) {
+    const lastArg = args[args.length - 1];
+    const trailingOpts =
+      args.length >= 2 && isRecord(lastArg) ? lastArg : undefined;
+    const posArgs = trailingOpts !== undefined ? args.slice(0, -1) : args;
+    const hasSchemaKey =
+      trailingOpts !== undefined &&
+      ("schema" in trailingOpts ||
+        "database" in trailingOpts ||
+        "db" in trailingOpts ||
+        "alias" in trailingOpts);
+    const hasTableKey =
+      trailingOpts !== undefined &&
+      ("tableName" in trailingOpts ||
+        "table_name" in trailingOpts ||
+        "table" in trailingOpts ||
+        "name" in trailingOpts ||
+        "vtable" in trailingOpts ||
+        "virtualTable" in trailingOpts ||
+        "virtual_table" in trailingOpts ||
+        "target" in trailingOpts);
+    const hasIfExistsKey =
+      trailingOpts !== undefined &&
+      ("ifExists" in trailingOpts ||
+        "if_exists" in trailingOpts ||
+        "ignoreMissing" in trailingOpts ||
+        "ignore_missing" in trailingOpts);
+
+    if (posArgs.length >= 3) {
       if (
-        isBoolLikeArg(args[0]) &&
-        typeof args[1] === "string" &&
-        typeof args[2] === "string"
+        isBoolLikeArg(posArgs[0]) &&
+        typeof posArgs[1] === "string" &&
+        typeof posArgs[2] === "string"
       ) {
         effectiveParamMapping = isSchemaFirstPair(
-          cleanStr(args[1]),
-          cleanStr(args[2]),
+          cleanStr(posArgs[1]),
+          cleanStr(posArgs[2]),
         )
           ? ["ifExists", "schema", "tableName"]
           : ["ifExists", "tableName", "schema"];
       } else if (
-        typeof args[0] === "string" &&
-        isBoolLikeArg(args[1]) &&
-        typeof args[2] === "string"
+        typeof posArgs[0] === "string" &&
+        isBoolLikeArg(posArgs[1]) &&
+        typeof posArgs[2] === "string"
       ) {
         effectiveParamMapping = isSchemaFirstPair(
-          cleanStr(args[0]),
-          cleanStr(args[2]),
+          cleanStr(posArgs[0]),
+          cleanStr(posArgs[2]),
         )
           ? ["schema", "ifExists", "tableName"]
           : ["tableName", "ifExists", "schema"];
-      } else if (typeof args[0] === "string" && typeof args[1] === "string") {
+      } else if (
+        typeof posArgs[0] === "string" &&
+        typeof posArgs[1] === "string"
+      ) {
         effectiveParamMapping = isSchemaFirstPair(
-          cleanStr(args[0]),
-          cleanStr(args[1]),
+          cleanStr(posArgs[0]),
+          cleanStr(posArgs[1]),
         )
           ? ["schema", "tableName", "ifExists"]
           : ["tableName", "schema", "ifExists"];
       }
-    } else if (args.length === 2) {
-      if (isBoolLikeArg(args[0]) && typeof args[1] === "string") {
-        effectiveParamMapping = ["ifExists", "tableName", "schema"];
+    } else if (posArgs.length === 2) {
+      if (isBoolLikeArg(posArgs[0]) && typeof posArgs[1] === "string") {
+        const s1 = cleanStr(posArgs[1]);
+        effectiveParamMapping =
+          trailingOpts !== undefined &&
+          !hasSchemaKey &&
+          (s1 === "main" || s1 === "temp" || hasTableKey)
+            ? ["ifExists", "schema", "tableName"]
+            : ["ifExists", "tableName", "schema"];
+      } else if (typeof posArgs[0] === "string" && isBoolLikeArg(posArgs[1])) {
+        const s0 = cleanStr(posArgs[0]);
+        effectiveParamMapping =
+          trailingOpts !== undefined &&
+          !hasSchemaKey &&
+          (s0 === "main" || s0 === "temp" || hasTableKey)
+            ? ["schema", "ifExists", "tableName"]
+            : ["tableName", "ifExists", "schema"];
       } else if (
-        typeof args[0] === "string" &&
-        typeof args[1] === "string" &&
-        !isBoolLikeArg(args[1])
+        typeof posArgs[0] === "string" &&
+        typeof posArgs[1] === "string" &&
+        !isBoolLikeArg(posArgs[1])
       ) {
         effectiveParamMapping = isSchemaFirstPair(
-          cleanStr(args[0]),
-          cleanStr(args[1]),
+          cleanStr(posArgs[0]),
+          cleanStr(posArgs[1]),
         )
           ? ["schema", "tableName", "ifExists"]
           : ["tableName", "schema", "ifExists"];
+      }
+    } else if (posArgs.length === 1 && trailingOpts !== undefined) {
+      if (isBoolLikeArg(posArgs[0])) {
+        if (!hasIfExistsKey && hasTableKey) {
+          effectiveParamMapping = ["ifExists", "tableName", "schema"];
+        }
+      } else if (typeof posArgs[0] === "string") {
+        const s0 = cleanStr(posArgs[0]);
+        if (!hasSchemaKey && (s0 === "main" || s0 === "temp" || hasTableKey)) {
+          effectiveParamMapping = ["schema", "tableName", "ifExists"];
+        }
       }
     }
   }
