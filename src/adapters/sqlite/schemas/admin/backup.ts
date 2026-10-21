@@ -117,10 +117,20 @@ export const VerifyBackupSchema = z.preprocess(
     .strict(),
 );
 
-const attachPathFieldSchema = z
-  .string()
-  .trim()
-  .max(1024, "Path exceeds maximum allowed length of 1024 characters");
+const attachPathFieldSchema = z.preprocess(
+  (val) => {
+    if (typeof val === "string") {
+      const trimmed = val.trim();
+      if (trimmed.toLowerCase() === ":memory:") return ":memory:";
+      return trimmed;
+    }
+    return val;
+  },
+  z
+    .string()
+    .trim()
+    .max(1024, "Path exceeds maximum allowed length of 1024 characters"),
+);
 
 const attachedAliasFieldSchema = z.preprocess(
   (val) =>

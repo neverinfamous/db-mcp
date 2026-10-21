@@ -2223,9 +2223,14 @@ function normalizeParams(
     args.length >= 2 &&
     typeof args[0] === "string" &&
     typeof args[1] === "string" &&
-    /^[a-zA-Z_]\w*$/.test(args[0].trim()) &&
+    /^[a-zA-Z_]\w*$/.test(
+      args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim(),
+    ) &&
     (args[1].trim() === "" ||
-      args[1].trim() === ":memory:" ||
+      args[1].trim().toLowerCase() === ":memory:" ||
       args[1].includes("/") ||
       args[1].includes("\\") ||
       args[1].includes(".") ||
