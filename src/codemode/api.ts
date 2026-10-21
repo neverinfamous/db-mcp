@@ -476,8 +476,10 @@ function normalizeParams(
         if (methodName === "optimize" || scopedKey === "admin.optimize") {
           if (
             typeof arg === "boolean" ||
+            arg === 1 ||
+            arg === 0 ||
             (typeof arg === "string" &&
-              ["true", "false"].includes(arg.trim().toLowerCase()))
+              ["true", "false", "1", "0"].includes(arg.trim().toLowerCase()))
           ) {
             return { reindex: arg };
           }
@@ -2398,8 +2400,10 @@ function normalizeParams(
       s.trim().replace(/^["'`[]|["'`\]]$/g, "").trim();
     const isBoolLike = (val: unknown): boolean =>
       typeof val === "boolean" ||
+      val === 1 ||
+      val === 0 ||
       (typeof val === "string" &&
-        ["true", "false"].includes(val.trim().toLowerCase()));
+        ["true", "false", "1", "0"].includes(val.trim().toLowerCase()));
     const stringArgs = args.filter(
       (a): a is string => typeof a === "string" && !isBoolLike(a),
     );
