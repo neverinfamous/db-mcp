@@ -103,7 +103,7 @@ const coerceNumberArray = (val: unknown): unknown => {
       }
     }
   } else if (isNumericTypedArray(val)) {
-    return Array.from(val);
+    return Array.from(val, (n) => (Object.is(n, -0) ? 0 : n));
   } else if (isBinaryBufferOrView(val)) {
     try {
       const bytes = isRawArrayBuffer(val)
@@ -137,7 +137,7 @@ const coerceNumberArray = (val: unknown): unknown => {
           if (cleaned.length > 0) {
             const parts = cleaned.split(",").map((s) => s.trim());
             if (parts.length > 0 && parts.every(isDecimalNumberString)) {
-              return parts.map((p) => Number(p));
+              return parts.map(toNum);
             }
           }
         }
@@ -172,7 +172,7 @@ const coerceNumberArray = (val: unknown): unknown => {
           ) {
             return val;
           }
-          return Array.from(floatArray);
+          return Array.from(floatArray, (n) => (Object.is(n, -0) ? 0 : n));
         }
       } catch {
         // ignore

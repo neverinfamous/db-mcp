@@ -652,7 +652,7 @@ export async function validateDimensions(
   }
 
   if (ddlSql) {
-    if (expectedDims === undefined && rawVectorCol) {
+    if (rawVectorCol) {
       const escapedCol = rawVectorCol.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const typeMatch = new RegExp(
         `(?:"|'|\\[|\`)?${escapedCol}(?:"|'|\\]|\`)?\\s+(?:FLOAT32|FLOAT|NUMERIC|VECTOR)\\s*\\(\\s*(\\d+)\\s*\\)`,
@@ -741,7 +741,7 @@ export async function validateDimensions(
   if (expectedDims === undefined && hasDimsColumn) {
     try {
       const dimCheck = await adapter.executeReadQuery(
-        `SELECT DISTINCT dimensions FROM ${quotedTable} WHERE dimensions IS NOT NULL LIMIT 2`,
+        `SELECT DISTINCT dimensions AS _dims FROM ${quotedTable} WHERE dimensions IS NOT NULL LIMIT 2`,
       );
       if (dimCheck.rows && dimCheck.rows.length > 1) {
         return {
@@ -752,7 +752,7 @@ export async function validateDimensions(
           uniform: false,
         };
       }
-      const rowDimsVal = dimCheck.rows?.[0]?.["dimensions"];
+      const rowDimsVal = dimCheck.rows?.[0]?.["_dims"];
       if (rowDimsVal !== undefined && rowDimsVal !== null) {
         const parsedDim = Number(rowDimsVal);
         if (Number.isFinite(parsedDim) && parsedDim > 0) {

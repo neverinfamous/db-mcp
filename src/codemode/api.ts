@@ -10373,10 +10373,43 @@ function normalizeParams(
       scopedKey === "vector.vectorDimensions") &&
     args.length >= 3 &&
     typeof args[0] === "string" &&
-    typeof args[1] === "string" &&
-    (typeof args[2] === "string" || isRecord(args[2]))
+    typeof args[1] === "string"
   ) {
-    args = [`${args[0].trim()}.${args[1].trim()}`, ...args.slice(2)];
+    const hasVecColInObj = (v: unknown): boolean =>
+      isRecord(v) &&
+      ("vectorColumn" in v ||
+        "vector_column" in v ||
+        "vectorCol" in v ||
+        "embeddingColumn" in v ||
+        "embedding_column" in v ||
+        "vecColumn" in v ||
+        "vec_column" in v ||
+        "column" in v ||
+        "col" in v);
+    const hasSchemaInObj = (v: unknown): boolean =>
+      isRecord(v) &&
+      ("schema" in v || "database" in v || "db" in v || "alias" in v);
+    const firstClean = args[0]
+      .trim()
+      .replace(/^["'`[]|["'`\]]$/g, "")
+      .trim()
+      .toLowerCase();
+    const secondClean = args[1]
+      .trim()
+      .replace(/^["'`[]|["'`\]]$/g, "")
+      .trim()
+      .toLowerCase();
+    const isFirstSchema =
+      (firstClean === "main" || firstClean === "temp") &&
+      secondClean !== "main" &&
+      secondClean !== "temp";
+    if (
+      typeof args[2] === "string" ||
+      (isRecord(args[2]) &&
+        (hasVecColInObj(args[2]) || (isFirstSchema && !hasSchemaInObj(args[2]))))
+    ) {
+      args = [`${args[0].trim()}.${args[1].trim()}`, ...args.slice(2)];
+    }
   }
 
   if (
@@ -10385,7 +10418,14 @@ function normalizeParams(
       methodName === "vectorNormalize" ||
       scopedKey === "vector.vectorNormalize") &&
     args.length >= 2 &&
-    args.every((a) => typeof a === "number")
+    args.every(
+      (a) =>
+        typeof a === "number" ||
+        (typeof a === "string" &&
+          a.trim() !== "" &&
+          !/^0[xbo]/i.test(a.trim()) &&
+          Number.isFinite(Number(a.trim()))),
+    )
   ) {
     args = [args];
   }
