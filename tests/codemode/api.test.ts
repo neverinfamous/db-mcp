@@ -1942,6 +1942,24 @@ describe("codemode api", () => {
         },
         expect.any(Object),
       );
+
+      await histApi["migrationHistory"]?.(undefined, "prisma");
+      expect(historyTool.handler).toHaveBeenCalledWith(
+        { sourceSystem: "prisma" },
+        expect.any(Object),
+      );
+
+      await histApi["migrationHistory"]?.("25");
+      expect(historyTool.handler).toHaveBeenCalledWith(
+        { limit: "25" },
+        expect.any(Object),
+      );
+
+      await histApi["migrationHistory"]?.("true");
+      expect(historyTool.handler).toHaveBeenCalledWith(
+        { compact: "true" },
+        expect.any(Object),
+      );
     });
 
     it("should disambiguate schema.alterTable positional arguments by operation", async () => {

@@ -34,6 +34,12 @@ export function toMigrationRecord(row: Record<string, unknown>): {
   status: string;
   rolledBackAt: string | null;
 } {
+  const rawStatus = rowString(row, "status").trim().toLowerCase();
+  const normalizedStatus =
+    rawStatus === "rolledback" || rawStatus === "rolled-back"
+      ? "rolled_back"
+      : rawStatus;
+  const rawSource = rowStringOrNull(row, "source_system");
   return {
     id: rowNumber(row, "id", 0),
     version: rowString(row, "version"),
@@ -41,8 +47,8 @@ export function toMigrationRecord(row: Record<string, unknown>): {
     appliedAt: rowString(row, "applied_at"),
     appliedBy: rowStringOrNull(row, "applied_by"),
     migrationHash: rowString(row, "migration_hash"),
-    sourceSystem: rowStringOrNull(row, "source_system"),
-    status: rowString(row, "status"),
+    sourceSystem: rawSource !== null ? rawSource.trim() || null : null,
+    status: normalizedStatus,
     rolledBackAt: rowStringOrNull(row, "rolled_back_at"),
   };
 }

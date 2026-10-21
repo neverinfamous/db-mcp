@@ -662,11 +662,20 @@ function normalizeParams(
           scopedKey === "migration.history" ||
           scopedKey === "migration.log"
         ) {
-          if (typeof arg === "number") {
-            return { limit: arg };
-          }
-          if (typeof arg === "boolean") {
+          if (
+            typeof arg === "boolean" ||
+            (typeof arg === "string" &&
+              ["true", "false"].includes(arg.trim().toLowerCase()))
+          ) {
             return { compact: arg };
+          }
+          if (
+            typeof arg === "number" ||
+            (typeof arg === "string" &&
+              arg.trim() !== "" &&
+              /^-?\d+$/.test(arg.trim()))
+          ) {
+            return { limit: arg };
           }
           if (typeof arg === "string") {
             return { status: arg };
@@ -4064,21 +4073,41 @@ function normalizeParams(
     scopedKey === "migration.log"
   ) {
     const dynamicMapping: string[] = [];
+    const defaultRest = ["status", "sourceSystem", "limit", "offset", "compact"];
     for (const arg of args) {
-      if (typeof arg === "boolean" && !dynamicMapping.includes("compact")) {
+      const isBoolLike =
+        typeof arg === "boolean" ||
+        (typeof arg === "string" &&
+          ["true", "false"].includes(arg.trim().toLowerCase()));
+      const isNumLike =
+        typeof arg === "number" ||
+        (typeof arg === "string" &&
+          arg.trim() !== "" &&
+          !isBoolLike &&
+          /^-?\d+$/.test(arg.trim()));
+      if (isBoolLike && !dynamicMapping.includes("compact")) {
         dynamicMapping.push("compact");
-      } else if (typeof arg === "number") {
+      } else if (isNumLike) {
         if (!dynamicMapping.includes("limit")) {
           dynamicMapping.push("limit");
         } else if (!dynamicMapping.includes("offset")) {
           dynamicMapping.push("offset");
+        } else {
+          const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
         }
       } else if (typeof arg === "string") {
         if (!dynamicMapping.includes("status")) {
           dynamicMapping.push("status");
         } else if (!dynamicMapping.includes("sourceSystem")) {
           dynamicMapping.push("sourceSystem");
+        } else {
+          const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
         }
+      } else {
+        const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
       }
     }
     if (dynamicMapping.length > 0) {

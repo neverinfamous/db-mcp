@@ -49,11 +49,17 @@ export function createMigrationHistoryTool(
         const conditions: string[] = [];
 
         if (input.status !== undefined) {
-          conditions.push("status = ?");
-          queryParams.push(input.status);
+          if (input.status === "rolled_back") {
+            conditions.push(
+              "lower(trim(status)) IN ('rolled_back', 'rolledback', 'rolled-back')",
+            );
+          } else {
+            conditions.push("lower(trim(status)) = ?");
+            queryParams.push(input.status);
+          }
         }
         if (input.sourceSystem !== undefined) {
-          conditions.push("source_system = ?");
+          conditions.push("trim(source_system) = ?");
           queryParams.push(input.sourceSystem.trim());
         }
 

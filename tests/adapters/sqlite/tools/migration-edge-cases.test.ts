@@ -457,20 +457,39 @@ describe("Migration Tools Edge Cases", () => {
       // (ASCII ' ' < 'T', so naive string sort would rank 10:00:00Z above 12:00:00)
       await adapter.executeQuery(
         `INSERT INTO "main"."_mcp_migrations" (version, migration_sql, migration_hash, source_system, applied_at, status)
-         VALUES ('2.0.0-space-ts', 'CREATE TABLE src_t2 (id INT)', 'hash_space_ts', '', '2025-01-01 12:00:00', 'recorded')`,
+         VALUES ('2.0.0-space-ts', 'CREATE TABLE src_t2 (id INT)', 'hash_space_ts', '', '2025-01-01 12:00:00', '  RECORDED  ')`,
+      );
+      await adapter.executeQuery(
+        `INSERT INTO "main"."_mcp_migrations" (version, migration_sql, migration_hash, source_system, applied_at, status)
+         VALUES ('3.0.0-dirty-rb', 'CREATE TABLE src_t3 (id INT)', 'hash_dirty_rb', '  prisma  ', '2025-01-01 14:00:00', 'ROLLED-BACK')`,
       );
 
       const status = (await tools.get("sqlite_migration_status")?.({})) as {
         success: boolean;
         latestVersion: string;
         sourceSystems: string[];
-        counts: { total: number; recorded: number };
+        counts: { total: number; recorded: number; rolledBack: number };
       };
       expect(status.success).toBe(true);
       expect(status.latestVersion).toBe("2.0.0-space-ts");
-      expect(status.sourceSystems).toEqual(["manual"]);
-      expect(status.counts.total).toBe(2);
+      expect(status.sourceSystems).toEqual(["manual", "prisma"]);
+      expect(status.counts.total).toBe(3);
       expect(status.counts.recorded).toBe(2);
+      expect(status.counts.rolledBack).toBe(1);
+
+      const dirtyHist = (await tools.get("sqlite_migration_history")?.({
+        status: "rolled_back",
+        sourceSystem: "prisma",
+      })) as {
+        success: boolean;
+        total: number;
+        records: { version: string; status: string; sourceSystem: string }[];
+      };
+      expect(dirtyHist.success).toBe(true);
+      expect(dirtyHist.total).toBe(1);
+      expect(dirtyHist.records[0]?.version).toBe("3.0.0-dirty-rb");
+      expect(dirtyHist.records[0]?.status).toBe("rolled_back");
+      expect(dirtyHist.records[0]?.sourceSystem).toBe("prisma");
     });
   });
 });
