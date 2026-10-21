@@ -8353,6 +8353,7 @@ function normalizeParams(
       const arg = args[i];
       if (
         typeof arg === "number" ||
+        typeof arg === "bigint" ||
         (typeof arg === "string" && /^-?\d+$/.test(arg.trim()))
       ) {
         if (!dynamicMapping.includes("limit")) {
@@ -8478,12 +8479,44 @@ function normalizeParams(
     methodName === "push" ||
     scopedKey === "json.push"
   ) {
+    if (
+      args.length >= 4 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string"
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const rawCol = args[2].trim();
+      if (
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !rawTbl.startsWith("$") &&
+        !rawCol.startsWith("$") &&
+        !rawCol.startsWith("[") &&
+        !rawCol.startsWith("{")
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
     const isStringOrSinglePathArray =
       typeof args[2] === "string" ||
       args[2] === undefined ||
+      args[2] === null ||
       (Array.isArray(args[2]) &&
         args[2].length === 1 &&
-        typeof args[2][0] === "string");
+        typeof args[2][0] === "string" &&
+        args[2][0].trim().startsWith("$"));
     const isStructuredConditionsArray =
       Array.isArray(args[3]) &&
       args[3].length > 0 &&
@@ -8498,11 +8531,32 @@ function normalizeParams(
             "value" in item ||
             "val" in item),
       );
-    const isFourArgOmittedPathWithOptions =
-      args.length === 4 &&
+    const isSqlOrJsonWhereString =
+      typeof args[3] === "string" &&
+      !args[3].trim().startsWith("$") &&
+      (((args[3].trim().startsWith("{") && args[3].trim().endsWith("}")) ||
+        (args[3].trim().startsWith("[") &&
+          args[3].trim().endsWith("]") &&
+          args[3].includes("{"))) ||
+        /(?:[=<>!]|(?:\s+(?:IS|IN|LIKE|GLOB|BETWEEN|AND|OR)\s+))/i.test(
+          args[3],
+        ));
+    const hasValidFifthArgForOmittedPath =
+      args.length === 4 ||
+      (args.length === 5 &&
+        (typeof args[4] === "number" ||
+          typeof args[4] === "bigint" ||
+          (typeof args[4] === "string" &&
+            args[4].trim() !== "" &&
+            /^-?\d+$/.test(args[4].trim())) ||
+          isRecord(args[4])));
+    const isOmittedPathWithConditionsOrOptions =
+      hasValidFifthArgForOmittedPath &&
       typeof args[2] === "string" &&
       !args[2].trim().startsWith("$") &&
       (isStructuredConditionsArray ||
+        (!/invalid|bad|err|malformed/i.test(args[2]) &&
+          isSqlOrJsonWhereString) ||
         (isRecord(args[3]) &&
           (("conditions" in args[3] ||
             "condition" in args[3] ||
@@ -8547,7 +8601,7 @@ function normalizeParams(
     const omitsPath =
       args.length === 3 ||
       !isStringOrSinglePathArray ||
-      isFourArgOmittedPathWithOptions;
+      isOmittedPathWithConditionsOrOptions;
     const dynamicMapping: string[] = omitsPath
       ? ["table", "column", "value"]
       : ["table", "column", "path", "value"];
@@ -8557,6 +8611,7 @@ function normalizeParams(
       const arg = args[i];
       if (
         (typeof arg === "number" ||
+          typeof arg === "bigint" ||
           (typeof arg === "string" &&
             arg.trim() !== "" &&
             /^-?\d+$/.test(arg.trim()))) &&
