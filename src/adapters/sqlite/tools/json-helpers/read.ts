@@ -925,6 +925,7 @@ export function createAnalyzeJsonSchemaTool(
             resolveAliases(params, {
               tableName: "table",
               name: "table",
+              tbl: "table",
               collection: "table",
               collectionName: "table",
               columnName: "column",
@@ -935,6 +936,8 @@ export function createAnalyzeJsonSchemaTool(
               limit: "sampleSize",
               sample: "sampleSize",
               maxRows: "sampleSize",
+              maxResults: "sampleSize",
+              topK: "sampleSize",
               sample_size: "sampleSize",
             }),
           ),
@@ -958,7 +961,11 @@ export function createAnalyzeJsonSchemaTool(
           input.table,
         );
         const safeTable = resolvedTarget.safeTable;
-        quoteTableColumn(input.column, resolvedTarget.table);
+        quoteTableColumn(
+          input.column,
+          resolvedTarget.table,
+          resolvedTarget.schema,
+        );
         const resolvedMainCol = await validateColumnExists(
           adapter,
           input.table,

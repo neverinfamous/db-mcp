@@ -537,12 +537,60 @@ describe("JSON Schema Tools", () => {
       expect(brokenViewRes.success).toBe(false);
       expect(brokenViewRes.code).toBe("TABLE_EXISTS");
 
+      await adapter.executeWriteQuery(
+        `INSERT INTO documents (id, data) VALUES (1, '{"a": 1}'), (2, '{"a": 2}'), (3, '{"a": 3}')`,
+      );
       const analyzeAliasRes = (await tools.get("sqlite_json_analyze_schema")?.({
         collectionName: ["documents"],
         field: '["data"]',
+        sampleSize: 2n,
       })) as { success: boolean; schema: { sampleSize: number } };
       expect(analyzeAliasRes.success).toBe(true);
-      expect(analyzeAliasRes.schema.sampleSize).toBeGreaterThanOrEqual(0);
+      expect(analyzeAliasRes.schema.sampleSize).toBe(2);
+
+      // 6. Dotted table with 2-part and 3-part qualified dotted column names
+      const dottedQualRes = (await tools.get("sqlite_create_json_collection")?.({
+        tableName: '"dot.tbl2"',
+        idColumn: '"dot.tbl2"."id.col"',
+        dataColumn: '"main"."dot.tbl2"."data.col"',
+        timestamps: false,
+      })) as { success: boolean; sql: string[] };
+      expect(dottedQualRes.success).toBe(true);
+      expect(dottedQualRes.sql[0]).toContain('"id.col"');
+      expect(dottedQualRes.sql[0]).toContain('"data.col"');
+
+      // 7. Attached database Code Mode schema-first positional args for createJsonCollection and analyzeSchema
+      await adapter.executeScript("ATTACH DATABASE ':memory:' AS aux_mem;");
+      try {
+        const cmAuxColl = await createCollFn(
+          "aux_mem",
+          "coll_aux",
+          "id",
+          "payload",
+          false,
+          ["$.a"],
+        );
+        expect(cmAuxColl.success).toBe(true);
+        await adapter.executeWriteQuery(
+          `INSERT INTO aux_mem.coll_aux (id, payload) VALUES ('1', '{"a": "ok"}')`,
+        );
+        const analyzeFn = api.json["analyzeSchema"] as (
+          ...args: unknown[]
+        ) => Promise<{
+          success: boolean;
+          schema: { properties: Record<string, { type: string }> };
+        }>;
+        const cmAuxAnalyze = await analyzeFn(
+          "aux_mem",
+          "coll_aux",
+          "payload",
+          5,
+        );
+        expect(cmAuxAnalyze.success).toBe(true);
+        expect(cmAuxAnalyze.schema.properties["a"]?.type).toBe("string");
+      } finally {
+        await adapter.executeScript("DETACH DATABASE aux_mem;");
+      }
     });
   });
 });

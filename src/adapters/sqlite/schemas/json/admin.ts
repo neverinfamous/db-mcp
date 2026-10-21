@@ -6,6 +6,13 @@ import { isRecord } from "../../../../utils/type-guards.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (typeof val === "bigint") {
+    const num = Number(val);
+    return Number.isSafeInteger(num) ? num : val;
+  }
+  if (typeof val === "number") {
+    return Object.is(val, -0) ? 0 : val;
+  }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;

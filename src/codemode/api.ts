@@ -8959,7 +8959,8 @@ function normalizeParams(
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
       if (
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+          (args.length >= 4 && cleanArg0 !== "" && !cleanArg0.includes("."))) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase())
       ) {
@@ -8990,14 +8991,28 @@ function normalizeParams(
         .trim();
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
-      const isSecondArgOption =
-        cleanArg1.toLowerCase() === "true" ||
-        cleanArg1.toLowerCase() === "false" ||
-        rawTbl.startsWith("$") ||
-        rawTbl.startsWith("[") ||
-        rawTbl.startsWith("{");
+      const isOptionOrPathStr = (s: unknown): boolean => {
+        if (typeof s !== "string") return true;
+        const trimmed = s.trim();
+        const clean = trimmed.replace(/^["'`[]|["'`\]]$/g, "").trim().toLowerCase();
+        return (
+          clean === "true" ||
+          clean === "false" ||
+          trimmed.startsWith("$") ||
+          trimmed.startsWith("[") ||
+          trimmed.startsWith("{")
+        );
+      };
+      const isSecondArgOption = isOptionOrPathStr(args[1]);
+      const hasFourIdentifierStrings =
+        args.length >= 4 &&
+        !isOptionOrPathStr(args[2]) &&
+        !isOptionOrPathStr(args[3]);
       if (
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+          (hasFourIdentifierStrings &&
+            cleanArg0 !== "" &&
+            !cleanArg0.includes("."))) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !isSecondArgOption

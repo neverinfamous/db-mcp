@@ -1125,22 +1125,57 @@ export function createJsonCollectionTool(
           ? `${quoteSingleIdentifier(resolvedSchema)}.${quoteSingleIdentifier(actualTableName)}`
           : quoteSingleIdentifier(actualTableName);
 
+        const splitFirstUnquotedDot = (ref: string): string | undefined => {
+          let inQuote: string | null = null;
+          for (let i = 0; i < ref.length; i++) {
+            const ch = ref[i];
+            if (inQuote) {
+              if (ch === inQuote) {
+                if (i + 1 < ref.length && ref[i + 1] === inQuote) {
+                  i++;
+                } else {
+                  inQuote = null;
+                }
+              } else if (inQuote === "[" && ch === "]") {
+                inQuote = null;
+              }
+            } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+              inQuote = ch;
+            } else if (ch === ".") {
+              return ref.slice(i + 1).trim();
+            }
+          }
+          return undefined;
+        };
+
         const resolveCollectionCol = (rawColInput: string): string => {
           const trimmedCol = rawColInput.trim();
+          const rawUnquoted = unquoteIdentifier(trimmedCol);
+          const tablePrefix = `${actualTableName.toLowerCase()}.`;
           const colParsed = parseTableReference(trimmedCol);
           if (colParsed.schema !== undefined && colParsed.schema !== "") {
             if (colParsed.table.trim() === "") {
               quoteSingleIdentifier("");
             }
+            const rawRest = splitFirstUnquotedDot(trimmedCol) ?? colParsed.table;
             if (
               colParsed.schema.toLowerCase() === actualTableName.toLowerCase() &&
-              !colParsed.table.includes(".")
+              parseTableReference(rawRest).schema === undefined
             ) {
               return colParsed.table;
             }
+            if (
+              rawUnquoted.toLowerCase().startsWith(tablePrefix) &&
+              rawUnquoted.length > tablePrefix.length
+            ) {
+              const rem = rawUnquoted.slice(tablePrefix.length).trim();
+              if (rem !== "" && parseTableReference(rem).schema === undefined) {
+                return unquoteIdentifier(rem);
+              }
+            }
             const effectiveSchema = (resolvedSchema ?? "main").toLowerCase();
             if (colParsed.schema.toLowerCase() === effectiveSchema) {
-              const innerParsed = parseTableReference(colParsed.table);
+              const innerParsed = parseTableReference(rawRest);
               if (
                 innerParsed.schema !== undefined &&
                 innerParsed.schema !== "" &&
@@ -1150,13 +1185,26 @@ export function createJsonCollectionTool(
               ) {
                 return innerParsed.table;
               }
+              const innerUnquoted = unquoteIdentifier(rawRest);
+              if (
+                innerUnquoted.toLowerCase().startsWith(tablePrefix) &&
+                innerUnquoted.length > tablePrefix.length
+              ) {
+                const rem = innerUnquoted.slice(tablePrefix.length).trim();
+                if (
+                  rem !== "" &&
+                  parseTableReference(rem).schema === undefined
+                ) {
+                  return unquoteIdentifier(rem);
+                }
+              }
             }
             throw new ValidationError(
               `Column qualifier in '${rawColInput}' does not match table '${actualTableName}'`,
               "VALIDATION_ERROR",
             );
           }
-          return unquoteIdentifier(trimmedCol);
+          return rawUnquoted;
         };
 
         const idCol = resolveCollectionCol(input.idColumn ?? "id");
