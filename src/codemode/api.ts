@@ -7260,6 +7260,32 @@ function normalizeParams(
       ((v.trim().startsWith("{") && v.trim().endsWith("}")) ||
         (v.trim().startsWith("[") && v.trim().endsWith("]")) ||
         /[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string"
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      if (
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !isConditionString(args[1]) &&
+        isNaN(Number(args[1].trim()))
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
     const isRowIdScalarArg = (v: unknown): boolean =>
       typeof v === "number" ||
       typeof v === "bigint" ||
@@ -7401,7 +7427,16 @@ function normalizeParams(
           "expectedVersion",
         ];
       }
-    } else if (args.length === 3 && isExplicitCondArg(args[1])) {
+    } else if (
+      args.length === 3 &&
+      (isExplicitCondArg(args[1]) ||
+        (isRecord(args[1]) &&
+          isRecord(args[2]) &&
+          ("data" in args[2] ||
+            "values" in args[2] ||
+            "set" in args[2] ||
+            "updates" in args[2])))
+    ) {
       effectiveParamMapping = ["table", "conditions", "data"];
     } else if (args.length === 3 && isRowIdScalarArg(args[1])) {
       effectiveParamMapping = ["table", "rowId", "data"];
