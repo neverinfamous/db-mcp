@@ -516,6 +516,9 @@ const preprocessFilterParams = (
     if (target["conditions"] === null) delete target["conditions"];
     if (target["whereClause"] === null) delete target["whereClause"];
     if (target["schema"] === null) delete target["schema"];
+    if (target["tableName"] === null) delete target["tableName"];
+    if (target["idColumn"] === null) delete target["idColumn"];
+    if (target["rowId"] === null) delete target["rowId"];
     if (target["limit"] === null) delete target["limit"];
     if (target["selectColumns"] === null) delete target["selectColumns"];
     if (target["returnColumns"] === null) delete target["returnColumns"];

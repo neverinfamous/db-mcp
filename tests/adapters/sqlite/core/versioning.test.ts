@@ -1438,6 +1438,47 @@ describe("Core Tools - Versioning", () => {
       )) as { success: boolean; version?: number };
       expect(cmBigIntPos.success).toBe(true);
       expect(cmBigIntPos.version).toBe(2);
+
+      // Leading schema positional argument and operator-like string rowId in checkVersion
+      const cmLeadingSchema = (await api.core["checkVersion"]?.(
+        "main",
+        "schema_param_tbl",
+        1,
+      )) as { success: boolean; version?: number };
+      expect(cmLeadingSchema.success).toBe(true);
+      expect(cmLeadingSchema.version).toBe(7);
+
+      const cmTrailingSchemaOpt = (await api.core["checkVersion"]?.(
+        "schema_param_tbl",
+        { rowId: 1, schema: "main" },
+      )) as { success: boolean; version?: number };
+      expect(cmTrailingSchemaOpt.success).toBe(true);
+      expect(cmTrailingSchemaOpt.version).toBe(7);
+
+      await adapter.executeWriteQuery(
+        "CREATE TABLE op_str_pk (code TEXT PRIMARY KEY, val TEXT, _version INTEGER DEFAULT 3)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO op_str_pk VALUES ('a = b', 'eq_row', 3)",
+      );
+      const cmOpStrRowId = (await api.core["checkVersion"]?.(
+        "op_str_pk",
+        "code",
+        "a = b",
+      )) as { success: boolean; version?: number };
+      expect(cmOpStrRowId.success).toBe(true);
+      expect(cmOpStrRowId.version).toBe(3);
+
+      const nullOptCheck = (await tools.get("sqlite_check_version")?.({
+        table: "op_str_pk",
+        rowId: "a = b",
+        idColumn: null,
+        conditions: null,
+        whereClause: null,
+        schema: null,
+      })) as { success: boolean; version?: number };
+      expect(nullOptCheck.success).toBe(true);
+      expect(nullOptCheck.version).toBe(3);
     });
   });
 });

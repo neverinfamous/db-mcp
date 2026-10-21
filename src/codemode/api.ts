@@ -7200,6 +7200,32 @@ function normalizeParams(
         (v.trim().startsWith("[") && v.trim().endsWith("]")) ||
         /[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
     if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string"
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      if (
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !isConditionString(args[1]) &&
+        isNaN(Number(args[1].trim()))
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
+    if (
       args.length >= 2 &&
       (Array.isArray(args[1]) ||
         (typeof args[1] === "object" && args[1] !== null) ||
@@ -7214,9 +7240,9 @@ function normalizeParams(
       !isConditionString(args[1]) &&
       (typeof args[2] === "number" ||
         typeof args[2] === "bigint" ||
-        (typeof args[2] === "string" &&
-          args[2].trim() !== "" &&
-          !isConditionString(args[2])))
+        (typeof args[2] === "string" && args[2].trim() !== "") ||
+        (isRecord(args[2]) &&
+          ("rowId" in args[2] || "row_id" in args[2] || "id" in args[2])))
     ) {
       effectiveParamMapping = ["table", "idColumn", "rowId"];
     }
@@ -11809,6 +11835,22 @@ function normalizeParams(
                       "id_column",
                       "pk",
                       "primaryKey",
+                      "database",
+                      "db",
+                      "alias",
+                      ...(["schema"].filter((k) => {
+                        const v: unknown = arg[k as keyof typeof arg];
+                        return (
+                          argKeys.length > 1 ||
+                          (typeof v === "string" &&
+                            /^(?:main|temp)$/i.test(
+                              v
+                                .trim()
+                                .replace(/^["'`[]|["'`\]]$/g, "")
+                                .trim(),
+                            ))
+                        );
+                      })),
                       ...("rowId" in arg || "row_id" in arg || "id" in arg
                         ? ["column", "columnName"]
                         : []),
