@@ -460,6 +460,85 @@ describe("createJsonDiffTool", () => {
     const cmDiffs = cmQuotedCsv.diffs as Array<Record<string, unknown>>;
     expect(cmDiffs[0]?.path1Value).toBe(10);
     expect(cmDiffs[0]?.path2Value).toBe(20);
+
+    // 4. Code Mode schema-first 3-arg call with options object containing column
+    const cmSchema3Arg = await diffFn("main", "test_json", {
+      column: "data",
+      path1: '$."a,b"',
+      path2: '$."c,d"',
+      conditions: { id: "9007199254740993" },
+    });
+    expect(cmSchema3Arg.success).toBe(true);
+    const cmSchemaDiffs = cmSchema3Arg.diffs as Array<Record<string, unknown>>;
+    expect(cmSchemaDiffs[0]?.path1Value).toBe(10);
+    expect(cmSchemaDiffs[0]?.path2Value).toBe(20);
+  });
+
+  it("should preserve precision for >53-bit reals, fractional unsafe reals, and overflowing floats", async () => {
+    await adapter.executeWriteQuery(`
+      INSERT INTO test_json (id, data) VALUES
+      (101, '{"p1": 9007199254740992, "p2": 9007199254740993.0}'),
+      (102, '{"p1": 9007199254740992, "p2": 9007199254740992.0}'),
+      (103, '{"p1": 9007199254740992, "p2": 9007199254740992.5}'),
+      (104, '{"p1": 1e400, "p2": 1e309}'),
+      (105, '{"p1": 1e400, "p2": 1.0e+400}'),
+      (106, '{"p1": {"n": 9007199254740992}, "p2": {"n": 9007199254740993.0}}');
+    `);
+
+    const tool = createJsonDiffTool(adapter as unknown as SqliteAdapter);
+    const res = (await tool.handler(
+      {
+        table: "test_json",
+        column: "data",
+        path1: "$.p1",
+        path2: "$.p2",
+        whereClause: "id >= 101 AND id <= 106",
+      },
+      context,
+    )) as Record<string, unknown>;
+    expect(res.success).toBe(true);
+    const diffs = res.diffs as Array<Record<string, unknown>>;
+    expect(diffs).toHaveLength(6);
+
+    // 101: 9007199254740992 vs 9007199254740993.0 -> not identical
+    expect(diffs[0]?.identical).toBe(false);
+    expect(diffs[0]?.path1Value).toBe("9007199254740992");
+    expect(diffs[0]?.path2Value).toBe("9007199254740993.0");
+
+    // 102: 9007199254740992 vs 9007199254740992.0 -> identical
+    expect(diffs[1]?.identical).toBe(true);
+
+    // 103: 9007199254740992 vs 9007199254740992.5 -> not identical
+    expect(diffs[2]?.identical).toBe(false);
+    expect(diffs[2]?.path2Value).toBe("9007199254740992.5");
+
+    // 104: 1e400 vs 1e309 -> not identical
+    expect(diffs[3]?.identical).toBe(false);
+    expect(diffs[3]?.path1Value).toBe("1e400");
+    expect(diffs[3]?.path2Value).toBe("1e309");
+
+    // 105: 1e400 vs 1.0e+400 -> identical
+    expect(diffs[4]?.identical).toBe(true);
+
+    // 106: nested object {"n": 9007199254740992} vs {"n": 9007199254740993.0} -> not identical
+    expect(diffs[5]?.identical).toBe(false);
+
+    // Verify onlyDifferences: true includes rows 101, 103, 104, 106 and excludes 102, 105
+    const diffOnlyRes = (await tool.handler(
+      {
+        table: "test_json",
+        column: "data",
+        path1: "$.p1",
+        path2: "$.p2",
+        whereClause: "id >= 101 AND id <= 106",
+        onlyDifferences: true,
+      },
+      context,
+    )) as Record<string, unknown>;
+    expect(diffOnlyRes.success).toBe(true);
+    const diffOnlyRows = diffOnlyRes.diffs as Array<Record<string, unknown>>;
+    expect(diffOnlyRows.map((d) => d.rowid)).toEqual([101, 103, 104, 106]);
   });
 });
+
 

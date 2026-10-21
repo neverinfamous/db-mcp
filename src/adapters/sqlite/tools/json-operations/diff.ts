@@ -71,41 +71,97 @@ function validateJsonDiffPath(path: string, paramName: string): void {
   }
 }
 
+function parseNumericTokenForDiff(
+  rawSource: string,
+  numVal: unknown,
+): {
+  parsed: unknown;
+  compareVal: unknown;
+  isCustom: boolean;
+} {
+  const trimmed = rawSource.trim();
+  if (/^-?\d+$/.test(trimmed)) {
+    if (typeof numVal === "number" && Number.isSafeInteger(numVal)) {
+      const norm = Object.is(numVal, -0) ? 0 : numVal;
+      return { parsed: norm, compareVal: norm, isCustom: false };
+    }
+    try {
+      return {
+        parsed: trimmed,
+        compareVal: BigInt(trimmed),
+        isCustom: true,
+      };
+    } catch {
+      return { parsed: trimmed, compareVal: trimmed, isCustom: true };
+    }
+  }
+  if (/^-?\d+\.0+$/.test(trimmed)) {
+    if (typeof numVal === "number" && Number.isSafeInteger(numVal)) {
+      const norm = Object.is(numVal, -0) ? 0 : numVal;
+      return { parsed: norm, compareVal: norm, isCustom: false };
+    }
+    const intPart = trimmed.slice(0, trimmed.indexOf("."));
+    try {
+      return {
+        parsed: trimmed,
+        compareVal: BigInt(intPart),
+        isCustom: true,
+      };
+    } catch {
+      return { parsed: trimmed, compareVal: trimmed, isCustom: true };
+    }
+  }
+  if (typeof numVal !== "number" || !Number.isFinite(numVal)) {
+    const canonical = trimmed
+      .toLowerCase()
+      .replace(/\.0+e/, "e")
+      .replace(/(\.\d*?[1-9])0+e/, "$1e")
+      .replace(/e\+/, "e");
+    return {
+      parsed: trimmed,
+      compareVal: { __mcp_raw_num__: canonical },
+      isCustom: true,
+    };
+  }
+  if (
+    /^-?\d+\.\d*[1-9]\d*$/.test(trimmed) &&
+    !Number.isSafeInteger(Math.trunc(numVal))
+  ) {
+    const canonical = trimmed.replace(/0+$/, "");
+    return {
+      parsed: trimmed,
+      compareVal: { __mcp_raw_num__: canonical },
+      isCustom: true,
+    };
+  }
+  const norm = Object.is(numVal, -0) ? 0 : numVal;
+  return { parsed: norm, compareVal: norm, isCustom: false };
+}
+
 function parseJsonForDiff(str: string): {
   parsed: unknown;
   compareVal: unknown;
 } {
-  let hasUnsafeInt = false;
+  let hasCustomNum = false;
   const compareVal: unknown = JSON.parse(
     str,
     (_key: string, val: unknown, context?: { source?: string }) => {
-      if (
-        typeof val === "number" &&
-        context?.source !== undefined &&
-        /^-?\d+$/.test(context.source) &&
-        !Number.isSafeInteger(val)
-      ) {
-        hasUnsafeInt = true;
-        try {
-          return BigInt(context.source);
-        } catch {
-          return val;
+      if (typeof val === "number" && context?.source !== undefined) {
+        const token = parseNumericTokenForDiff(context.source, val);
+        if (token.isCustom) {
+          hasCustomNum = true;
         }
+        return token.compareVal;
       }
       return val;
     },
   );
-  const parsed: unknown = hasUnsafeInt
+  const parsed: unknown = hasCustomNum
     ? JSON.parse(
         str,
         (_key: string, val: unknown, context?: { source?: string }) => {
-          if (
-            typeof val === "number" &&
-            context?.source !== undefined &&
-            /^-?\d+$/.test(context.source) &&
-            !Number.isSafeInteger(val)
-          ) {
-            return context.source;
+          if (typeof val === "number" && context?.source !== undefined) {
+            return parseNumericTokenForDiff(context.source, val).parsed;
           }
           return val;
         },
@@ -293,8 +349,8 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
         const safeExtract2 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) THEN json_extract(${column}, ?) ELSE NULL END`;
         const safeType1 = `CASE WHEN ${column} IS NULL THEN NULL WHEN NOT (${isValidExpr}) THEN 'invalid' ELSE json_type(${column}, ?) END`;
         const safeType2 = `CASE WHEN ${column} IS NULL THEN NULL WHEN NOT (${isValidExpr}) THEN 'invalid' ELSE json_type(${column}, ?) END`;
-        const safeIntText1 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) AND json_type(${column}, ?) = 'integer' THEN (${column} -> ?) ELSE NULL END`;
-        const safeIntText2 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) AND json_type(${column}, ?) = 'integer' THEN (${column} -> ?) ELSE NULL END`;
+        const safeIntText1 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) AND json_type(${column}, ?) IN ('integer', 'real') THEN (${column} -> ?) ELSE NULL END`;
+        const safeIntText2 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) AND json_type(${column}, ?) IN ('integer', 'real') THEN (${column} -> ?) ELSE NULL END`;
 
         const pragmaQuery = resolvedTarget.schema
           ? `PRAGMA ${quoteSingleIdentifier(resolvedTarget.schema)}.table_xinfo(${quoteSingleIdentifier(resolvedTarget.table)})`
@@ -490,22 +546,19 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
               } else if (p1Type === "false") {
                 p1ValParsed = false;
                 p1Compare = false;
-              } else if (p1Type === "integer") {
+              } else if (p1Type === "integer" || p1Type === "real") {
                 const intText = row["__mcp_path1_int_text__"];
-                if (
-                  typeof p1Val === "number" &&
-                  !Number.isSafeInteger(p1Val) &&
-                  typeof intText === "string"
-                ) {
-                  p1ValParsed = intText;
-                  try {
-                    p1Compare = BigInt(intText);
-                  } catch {
-                    p1Compare = p1Val;
-                  }
+                if (typeof intText === "string") {
+                  const token = parseNumericTokenForDiff(intText, p1Val);
+                  p1ValParsed = token.parsed;
+                  p1Compare = token.compareVal;
                 } else {
-                  p1ValParsed = p1Val;
-                  p1Compare = p1Val;
+                  const norm =
+                    typeof p1Val === "number" && Object.is(p1Val, -0)
+                      ? 0
+                      : p1Val;
+                  p1ValParsed = norm;
+                  p1Compare = norm;
                 }
               } else if (p1Type === "object" || p1Type === "array") {
                 if (typeof p1Val === "string") {
@@ -536,22 +589,19 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
               } else if (p2Type === "false") {
                 p2ValParsed = false;
                 p2Compare = false;
-              } else if (p2Type === "integer") {
+              } else if (p2Type === "integer" || p2Type === "real") {
                 const intText = row["__mcp_path2_int_text__"];
-                if (
-                  typeof p2Val === "number" &&
-                  !Number.isSafeInteger(p2Val) &&
-                  typeof intText === "string"
-                ) {
-                  p2ValParsed = intText;
-                  try {
-                    p2Compare = BigInt(intText);
-                  } catch {
-                    p2Compare = p2Val;
-                  }
+                if (typeof intText === "string") {
+                  const token = parseNumericTokenForDiff(intText, p2Val);
+                  p2ValParsed = token.parsed;
+                  p2Compare = token.compareVal;
                 } else {
-                  p2ValParsed = p2Val;
-                  p2Compare = p2Val;
+                  const norm =
+                    typeof p2Val === "number" && Object.is(p2Val, -0)
+                      ? 0
+                      : p2Val;
+                  p2ValParsed = norm;
+                  p2Compare = norm;
                 }
               } else if (p2Type === "object" || p2Type === "array") {
                 if (typeof p2Val === "string") {

@@ -9254,6 +9254,39 @@ function normalizeParams(
         methodName === "jsonDiff"))
   ) {
     if (
+      args.length === 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      isRecord(args[2])
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const hasColKey = [
+        "column",
+        "col",
+        "columnName",
+        "jsonColumn",
+        "dataColumn",
+        "field",
+      ].some((k) => args[2] !== null && typeof args[2] === "object" && k in args[2]);
+      if (
+        hasColKey &&
+        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+        cleanArg1 !== "" &&
+        !rawTbl.startsWith("$")
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, args[2]];
+      }
+    } else if (
       args.length >= 4 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
@@ -9266,8 +9299,20 @@ function normalizeParams(
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
       const rawCol = args[2].trim();
+      const isAttachedSchemaWithPaths =
+        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+        ((args.length >= 5 &&
+          typeof args[3] === "string" &&
+          args[3].trim().startsWith("$") &&
+          typeof args[4] === "string" &&
+          args[4].trim().startsWith("$")) ||
+          Array.isArray(args[3]) ||
+          isRecord(args[3]) ||
+          (typeof args[3] === "string" &&
+            (args[3].trim().startsWith("[") || args[3].includes(","))));
       if (
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+          isAttachedSchemaWithPaths) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !rawTbl.startsWith("$") &&
