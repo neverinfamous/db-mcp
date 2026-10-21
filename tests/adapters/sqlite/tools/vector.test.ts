@@ -775,7 +775,8 @@ describe("Vector Tools", () => {
       const searchStarCols = (await tools.get("sqlite_vector_search")?.({
         table: "order_vec_tbl",
         queryVector: [0, 0, 1],
-        returnColumns: ["*"],
+        returnColumns: ["*", "rowid"],
+        conditions: [{ column: "label", value: "third" }],
         limit: 1,
       })) as {
         success: boolean;
@@ -783,8 +784,32 @@ describe("Vector Tools", () => {
       };
       expect(searchStarCols.success).toBe(true);
       expect(searchStarCols.rows[0]?.["id"]).toBe(1);
+      expect(searchStarCols.rows[0]?.["rowid"]).toBe(1);
       expect(searchStarCols.rows[0]?.["label"]).toBe("third");
       expect(searchStarCols.rows[0]?.["score"]).toBe(10);
+
+      // Search with single condition object omitting operator and 64-bit BigInt ID preservation
+      await tools.get("sqlite_vector_batch_store")?.({
+        table: "order_vec_tbl",
+        items: [
+          {
+            id: 9007199254740993n,
+            vector: [0, 1, 0],
+            metadata: { label: "bigint_search", score: 99 },
+          },
+        ],
+      });
+      const searchBigInt = (await tools.get("sqlite_vector_search")?.({
+        table: "order_vec_tbl",
+        queryVector: [0, 1, 0],
+        conditions: { column: "label", value: "bigint_search" },
+        limit: 1,
+      })) as {
+        success: boolean;
+        rows: Record<string, unknown>[];
+      };
+      expect(searchBigInt.success).toBe(true);
+      expect(searchBigInt.rows[0]?.["id"]).toBe("9007199254740993");
     });
   });
 

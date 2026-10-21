@@ -144,7 +144,7 @@ function applyConditionPolymorphism(target: Record<string, unknown>): void {
     const cond = target["conditions"];
     if (
       ("column" in cond || "field" in cond || "col" in cond) &&
-      ("operator" in cond || "op" in cond)
+      ("operator" in cond || "op" in cond || "value" in cond || "val" in cond)
     ) {
       target["conditions"] = [cond];
     } else {
@@ -9669,27 +9669,93 @@ function normalizeParams(
     methodName === "vectorBatchStore" ||
     scopedKey === "vector.vectorBatchStore"
   ) {
+    const isSqliteSchemaName = (v: unknown): boolean =>
+      typeof v === "string" &&
+      /^(?:main|temp)$/i.test(v.trim().replace(/^["'`[]|["'`\]]$/g, ""));
+    const resolveColParam = (colArg: string, optsArg: unknown): string => {
+      const colLower = colArg
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .toLowerCase();
+      if (isRecord(optsArg)) {
+        const hasVecColInOpts =
+          "vectorColumn" in optsArg ||
+          "vector_column" in optsArg ||
+          "vectorCol" in optsArg ||
+          "embeddingColumn" in optsArg ||
+          "vecColumn" in optsArg ||
+          "column" in optsArg ||
+          "col" in optsArg;
+        const hasIdColInOpts =
+          "idColumn" in optsArg ||
+          "id_column" in optsArg ||
+          "idCol" in optsArg ||
+          "pk" in optsArg ||
+          "primaryKey" in optsArg;
+        if (hasVecColInOpts) return "idColumn";
+        if (hasIdColInOpts) return "vectorColumn";
+      }
+      return colLower === "id" ||
+        colLower === "rowid" ||
+        colLower === "_rowid_" ||
+        colLower === "oid" ||
+        colLower.endsWith(".id") ||
+        colLower.endsWith("_id")
+        ? "idColumn"
+        : "vectorColumn";
+    };
+
     if (args.length >= 2 && args.length <= 3 && Array.isArray(args[1])) {
       effectiveParamMapping = ["table", "items"];
+    } else if (
+      args.length >= 3 &&
+      args.length <= 4 &&
+      isSqliteSchemaName(args[0]) &&
+      typeof args[1] === "string" &&
+      Array.isArray(args[2])
+    ) {
+      effectiveParamMapping = ["schema", "table", "items"];
+    } else if (
+      args.length >= 4 &&
+      args.length <= 5 &&
+      isSqliteSchemaName(args[0]) &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string" &&
+      Array.isArray(args[3])
+    ) {
+      effectiveParamMapping = [
+        "schema",
+        "table",
+        resolveColParam(args[2], args[4]),
+        "items",
+      ];
+    } else if (
+      args.length >= 5 &&
+      args.length <= 6 &&
+      isSqliteSchemaName(args[0]) &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string" &&
+      typeof args[3] === "string" &&
+      Array.isArray(args[4])
+    ) {
+      effectiveParamMapping = [
+        "schema",
+        "table",
+        "idColumn",
+        "vectorColumn",
+        "items",
+      ];
     } else if (
       args.length >= 3 &&
       args.length <= 4 &&
       typeof args[1] === "string" &&
       Array.isArray(args[2])
     ) {
-      const colLower = args[1]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .toLowerCase();
-      effectiveParamMapping =
-        colLower === "id" ||
-        colLower === "rowid" ||
-        colLower === "_rowid_" ||
-        colLower === "oid" ||
-        colLower.endsWith(".id") ||
-        colLower.endsWith("_id")
-          ? ["table", "idColumn", "items"]
-          : ["table", "vectorColumn", "items"];
+      effectiveParamMapping = [
+        "table",
+        resolveColParam(args[1], args[3]),
+        "items",
+      ];
     }
   }
 
@@ -9712,8 +9778,72 @@ function normalizeParams(
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
       (typeof v === "string" && /^[+-]?\d+$/.test(v.trim()));
+    const isSqliteSchemaName = (v: unknown): boolean =>
+      typeof v === "string" &&
+      /^(?:main|temp)$/i.test(v.trim().replace(/^["'`[]|["'`\]]$/g, ""));
 
-    if (args.length >= 2 && isVectorArg(args[1])) {
+    if (
+      args.length >= 3 &&
+      isSqliteSchemaName(args[0]) &&
+      typeof args[1] === "string" &&
+      isVectorArg(args[2])
+    ) {
+      if (args.length >= 4 && isNumericArg(args[3])) {
+        effectiveParamMapping =
+          typeof args[4] === "string"
+            ? [
+                "schema",
+                "table",
+                "queryVector",
+                "limit",
+                "metric",
+                "conditions",
+                "whereClause",
+                "minSimilarity",
+                "maxDistance",
+                "returnColumns",
+                "includeVector",
+              ]
+            : [
+                "schema",
+                "table",
+                "queryVector",
+                "limit",
+                "conditions",
+                "whereClause",
+                "minSimilarity",
+                "maxDistance",
+                "returnColumns",
+                "includeVector",
+              ];
+      } else if (args.length >= 4 && typeof args[3] === "string") {
+        effectiveParamMapping = [
+          "schema",
+          "table",
+          "queryVector",
+          "metric",
+          "limit",
+          "conditions",
+          "whereClause",
+          "minSimilarity",
+          "maxDistance",
+          "returnColumns",
+          "includeVector",
+        ];
+      } else {
+        effectiveParamMapping = [
+          "schema",
+          "table",
+          "queryVector",
+          "conditions",
+          "whereClause",
+          "minSimilarity",
+          "maxDistance",
+          "returnColumns",
+          "includeVector",
+        ];
+      }
+    } else if (args.length >= 2 && isVectorArg(args[1])) {
       if (args.length >= 3 && isNumericArg(args[2])) {
         effectiveParamMapping =
           typeof args[3] === "string"
@@ -11139,7 +11269,7 @@ function normalizeParams(
       if (key === "conditions") {
         const isWhereCond =
           ("column" in arg || "field" in arg || "col" in arg) &&
-          ("operator" in arg || "op" in arg);
+          ("operator" in arg || "op" in arg || "value" in arg || "val" in arg);
         if (!isWhereCond) {
           const argKeys = Object.keys(arg);
           const conditionOptionKeys =
@@ -13701,6 +13831,10 @@ function normalizeParams(
                     "filter",
                     "where",
                     "whereClause",
+                    "schema",
+                    "database",
+                    "db",
+                    "alias",
                     "column",
                     "columnName",
                     "column1",

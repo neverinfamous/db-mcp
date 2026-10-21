@@ -55,6 +55,19 @@ const normalizeConditionItem = (item: unknown): unknown => {
       record["value"] = record["val"];
       delete record["val"];
     }
+    if (
+      "column" in record &&
+      typeof record["column"] === "string" &&
+      "value" in record &&
+      (record["operator"] === undefined || record["operator"] === null)
+    ) {
+      record["operator"] =
+        record["value"] === null
+          ? "IS"
+          : Array.isArray(record["value"])
+            ? "IN"
+            : "=";
+    }
     if (record["value"] === null && typeof record["operator"] === "string") {
       const op = coerceOperator(record["operator"]);
       if (op === "=") record["operator"] = "IS";

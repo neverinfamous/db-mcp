@@ -814,12 +814,78 @@ describe("codemode api", () => {
         expect.any(Object),
       );
 
+      await api.vector.batchStore(
+        "my_vectors",
+        "doc_key",
+        [{ id: "dk1", vector: [0.1, 0.2] }],
+        { vectorColumn: "emb" },
+      );
+      expect(vecBatchStoreTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          table: "my_vectors",
+          idColumn: "doc_key",
+          vectorColumn: "emb",
+          items: [{ id: "dk1", vector: [0.1, 0.2] }],
+        }),
+        expect.any(Object),
+      );
+
+      await api.vector.batchStore("temp", "my_vectors", [
+        { id: 1, vector: [0.1, 0.2] },
+      ]);
+      expect(vecBatchStoreTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          schema: "temp",
+          table: "my_vectors",
+          items: [{ id: 1, vector: [0.1, 0.2] }],
+        }),
+        expect.any(Object),
+      );
+
       await api.vector.search("my_vectors", [1, 0, 0], 2);
       expect(vecSearchTool.handler).toHaveBeenCalledWith(
         expect.objectContaining({
           table: "my_vectors",
           queryVector: [1, 0, 0],
           limit: 2,
+        }),
+        expect.any(Object),
+      );
+
+      await api.vector.search("temp", "my_vectors", [1, 0, 0], { limit: 1 });
+      expect(vecSearchTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          schema: "temp",
+          table: "my_vectors",
+          queryVector: [1, 0, 0],
+          limit: 1,
+        }),
+        expect.any(Object),
+      );
+
+      await api.vector.search("my_vectors", [1, 0, 0], {
+        schema: "temp",
+        limit: 1,
+      });
+      expect(vecSearchTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          schema: "temp",
+          table: "my_vectors",
+          queryVector: [1, 0, 0],
+          limit: 1,
+        }),
+        expect.any(Object),
+      );
+
+      await api.vector.search("my_vectors", [1, 0, 0], {
+        column: "category",
+        value: "B",
+      });
+      expect(vecSearchTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          table: "my_vectors",
+          queryVector: [1, 0, 0],
+          conditions: [{ column: "category", value: "B" }],
         }),
         expect.any(Object),
       );

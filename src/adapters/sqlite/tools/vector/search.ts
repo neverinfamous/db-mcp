@@ -129,13 +129,15 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
         // Determine if vector column should be included in final results
         // Exclude by default to prevent massive payload bloat, unless explicitly requested
 
+        const hasWildcardReturnCol =
+          input.returnColumns?.some((c) => {
+            const trimmed = unquoteIdentifier(c).trim();
+            return trimmed === "*" || trimmed.endsWith(".*");
+          }) ?? false;
         const effectiveReturnColumns =
           input.returnColumns &&
           input.returnColumns.length > 0 &&
-          !input.returnColumns.some((c) => {
-            const trimmed = unquoteIdentifier(c).trim();
-            return trimmed === "*" || trimmed.endsWith(".*");
-          })
+          !hasWildcardReturnCol
             ? input.returnColumns
             : undefined;
 
@@ -159,11 +161,30 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
           selectCols = quotedCols.join(", ");
+        } else if (hasWildcardReturnCol && input.returnColumns) {
+          const extraRowidCols: string[] = [];
+          for (const c of input.returnColumns) {
+            const trimmed = unquoteIdentifier(c).trim();
+            if (trimmed === "*" || trimmed.endsWith(".*")) continue;
+            const quoted = await resolveVectorColumn(
+              adapter,
+              resolvedTable,
+              c,
+            );
+            const bare = unquoteIdentifier(quoted);
+            if (/^(rowid|_rowid_|oid)$/i.test(bare)) {
+              extraRowidCols.push(`${quoted} AS ${quoted}`);
+            }
+          }
+          if (extraRowidCols.length > 0) {
+            selectCols = `*, ${extraRowidCols.join(", ")}`;
+          }
         }
 
         const vectorAlias = `__mcp_vec_${Math.random().toString(36).slice(2)}`;
         // Always fetch vector column for similarity calculation, but may remove from results
         let sql = `SELECT ${selectCols}, ${getVectorSelectExpression(vectorColumn)} as ${vectorAlias} FROM ${table}`;
+        let whereClausePart = "";
         if (input.conditions || input.whereClause) {
           const normalizedConditions = input.conditions
             ? await resolveVectorConditions(
@@ -177,7 +198,8 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
             getWhereClause(input),
           );
           if (whereSql !== "") {
-            sql += ` WHERE ${whereSql}`;
+            whereClausePart = ` WHERE ${whereSql}`;
+            sql += whereClausePart;
             queryParams.push(...whereParams);
           }
         }
@@ -189,6 +211,7 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
         let skipped = 0;
         const scored: (Record<string, unknown> & { _similarity: number; _distance?: number })[] =
           [];
+        const scoredRowIndices = new WeakMap<Record<string, unknown>, number>();
         const rows = result.rows ?? [];
 
         // Validate metric and select scoring function before the loop
@@ -254,11 +277,13 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
               continue;
             }
 
-            scored.push({
+            const scoredItem = {
               ...row,
               _similarity: roundedSimilarity,
               _distance: roundedDistance,
-            });
+            };
+            scoredRowIndices.set(scoredItem, i);
+            scored.push(scoredItem);
           } catch {
             skipped++;
           }
@@ -271,6 +296,59 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Apply returnColumns and includeVector filtering
         const expectedVectorCol = rawVectorCol.toLowerCase();
+        const unsafeIntColSet = new Set<string>();
+        for (const row of limited) {
+          for (const [k, v] of Object.entries(row)) {
+            if (
+              k !== vectorAlias &&
+              k !== "_similarity" &&
+              k !== "_distance" &&
+              k.toLowerCase() !== expectedVectorCol &&
+              typeof v === "number" &&
+              Number.isInteger(v) &&
+              !Number.isSafeInteger(v)
+            ) {
+              unsafeIntColSet.add(k);
+            }
+          }
+        }
+        if (unsafeIntColSet.size > 0) {
+          try {
+            const unsafeIntCols = Array.from(unsafeIntColSet);
+            const selectTextCols = unsafeIntCols
+              .map(
+                (col, idx) =>
+                  `CAST(${quoteSingleIdentifier(col)} AS TEXT) AS __mcp_u_${String(idx)}`,
+              )
+              .join(", ");
+            const textRes = await adapter.executeReadQuery(
+              `SELECT ${selectTextCols} FROM ${table}${whereClausePart}`,
+              queryParams,
+            );
+            const textRows = textRes.rows ?? [];
+            for (const row of limited) {
+              const rowIdx = scoredRowIndices.get(row);
+              const textRow = rowIdx !== undefined ? textRows[rowIdx] : undefined;
+              if (textRow) {
+                for (let idx = 0; idx < unsafeIntCols.length; idx++) {
+                  const colName = unsafeIntCols[idx];
+                  const textVal = textRow[`__mcp_u_${String(idx)}`];
+                  if (
+                    colName !== undefined &&
+                    typeof row[colName] === "number" &&
+                    !Number.isSafeInteger(row[colName]) &&
+                    typeof textVal === "string"
+                  ) {
+                    row[colName] = textVal;
+                  }
+                }
+              }
+            }
+          } catch {
+            // Fall back to row values as-is
+          }
+        }
+
         const results = limited.map((row) => {
           const rowData = row;
 
