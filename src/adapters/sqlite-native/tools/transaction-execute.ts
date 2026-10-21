@@ -7,10 +7,15 @@ import { validateQuery } from "../../query-validation.js";
 import type { NativeSqliteAdapter } from "../native-sqlite-adapter.js";
 
 const coerceBoolean = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "string") {
     const lower = val.trim().toLowerCase();
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
+  }
+  if (typeof val === "number") {
+    if (val === 1) return true;
+    if (val === 0) return false;
   }
   return val;
 };
@@ -33,8 +38,10 @@ const ExecuteInTransactionSchema = z.preprocess(
         });
         if (nonEmptyAlias !== undefined) {
           obj["statements"] = obj[nonEmptyAlias];
-        } else if (obj["statements"] === undefined) {
-          const definedAlias = stmtAliases.find((k) => obj[k] !== undefined);
+        } else if (obj["statements"] === undefined || obj["statements"] === null) {
+          const definedAlias = stmtAliases.find(
+            (k) => obj[k] !== undefined && obj[k] !== null,
+          );
           if (definedAlias !== undefined) {
             obj["statements"] = obj[definedAlias];
           }
@@ -45,9 +52,11 @@ const ExecuteInTransactionSchema = z.preprocess(
       delete obj["query"];
       delete obj["statement"];
 
-      if (obj["rollbackOnError"] === undefined) {
+      if (obj["rollbackOnError"] === undefined || obj["rollbackOnError"] === null) {
         const rbAliases = ["rollback_on_error", "atomic", "allOrNothing", "all_or_nothing"];
-        const definedRb = rbAliases.find((k) => obj[k] !== undefined);
+        const definedRb = rbAliases.find(
+          (k) => obj[k] !== undefined && obj[k] !== null,
+        );
         if (definedRb !== undefined) {
           obj["rollbackOnError"] = obj[definedRb];
         }

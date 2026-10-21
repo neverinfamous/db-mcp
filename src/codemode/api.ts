@@ -971,32 +971,52 @@ function normalizeParams(
       (methodName === "exec" && groupName !== "core") ||
       scopedKey === "transactions.execute" ||
       scopedKey === "transactions.exec") &&
-    typeof args[0] === "string" &&
-    typeof args[1] === "string"
+    (typeof args[0] === "string" || Array.isArray(args[0])) &&
+    args.length >= 2
   ) {
-    const stmts: string[] = [];
-    const result: Record<string, unknown> = { statements: stmts };
-    for (let i = 0; i < args.length; i++) {
-      const a = args[i];
-      if (typeof a === "string") {
-        stmts.push(a);
-      } else if (
-        typeof a === "boolean" &&
-        result["rollbackOnError"] === undefined
-      ) {
-        result["rollbackOnError"] = a;
-      } else if (i === args.length - 1 && isRecord(a)) {
-        for (const [k, v] of Object.entries(a)) {
-          const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>
-            letter.toUpperCase(),
-          );
-          if (camelKey !== "statements") {
-            result[camelKey] = v;
+    const isTrailingBoolLiteral = (v: unknown): boolean =>
+      typeof v === "boolean" ||
+      (typeof v === "string" && /^(?:true|false)$/i.test(v.trim()));
+    const hasMultipleStatementArgs =
+      (typeof args[0] === "string" &&
+        typeof args[1] === "string" &&
+        !isTrailingBoolLiteral(args[1])) ||
+      (Array.isArray(args[0]) &&
+        (typeof args[1] === "string" || Array.isArray(args[1])) &&
+        !isTrailingBoolLiteral(args[1]));
+    if (hasMultipleStatementArgs) {
+      const stmts: unknown[] = [];
+      const result: Record<string, unknown> = { statements: stmts };
+      for (let i = 0; i < args.length; i++) {
+        const a = args[i];
+        if (
+          i === args.length - 1 &&
+          isTrailingBoolLiteral(a) &&
+          result["rollbackOnError"] === undefined
+        ) {
+          result["rollbackOnError"] = a;
+        } else if (typeof a === "string") {
+          stmts.push(a);
+        } else if (Array.isArray(a)) {
+          stmts.push(...(a as unknown[]));
+        } else if (
+          typeof a === "boolean" &&
+          result["rollbackOnError"] === undefined
+        ) {
+          result["rollbackOnError"] = a;
+        } else if (i === args.length - 1 && isRecord(a)) {
+          for (const [k, v] of Object.entries(a)) {
+            const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>
+              letter.toUpperCase(),
+            );
+            if (camelKey !== "statements") {
+              result[camelKey] = v;
+            }
           }
         }
       }
+      return result;
     }
-    return result;
   }
 
   // Array mapping — map positional args to named params
@@ -11618,7 +11638,19 @@ function normalizeParams(
                             ...(result["column"] === undefined
                               ? ["column", "columnName", "col", "field"]
                               : []),
-                            ...(result["mode"] === undefined
+                            ...(result["mode"] === undefined &&
+                            methodName !== "upper" &&
+                            scopedKey !== "text.upper" &&
+                            methodName !== "uppercase" &&
+                            scopedKey !== "text.uppercase" &&
+                            methodName !== "toUpperCase" &&
+                            scopedKey !== "text.toUpperCase" &&
+                            methodName !== "lower" &&
+                            scopedKey !== "text.lower" &&
+                            methodName !== "lowercase" &&
+                            scopedKey !== "text.lowercase" &&
+                            methodName !== "toLowerCase" &&
+                            scopedKey !== "text.toLowerCase"
                               ? [
                                   "mode",
                                   "caseMode",

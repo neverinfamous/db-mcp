@@ -391,6 +391,17 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
     ? (extractMainStatementAfterWith(rootStringsOnly) ?? "")
     : rootStringsOnly;
 
+  if (
+    parseError &&
+    !/^\s*CREATE\s+(?:TEMP(?:ORARY)?\s+)?TRIGGER\b/i.test(effectiveStmt) &&
+    /;\s*END\b/i.test(strippedAll)
+  ) {
+    throw new ValidationError(
+      "Multiple stacked statements are not allowed.",
+      "DB_DANGEROUS_PATTERN",
+    );
+  }
+
   if (isReadOnly) {
     const isSafeRead = SAFE_READ_PATTERN.test(effectiveStmt);
     const writeMatch = WRITE_MATCH_PATTERN.exec(effectiveStmt);
