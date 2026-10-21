@@ -3,18 +3,34 @@ import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 
 const coerceNumber = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "number") {
-    return Number.isFinite(val) ? val : String(val);
+    return Number.isFinite(val)
+      ? Object.is(val, -0)
+        ? 0
+        : val
+      : String(val);
+  }
+  if (typeof val === "bigint") {
+    if (
+      val >= BigInt(Number.MIN_SAFE_INTEGER) &&
+      val <= BigInt(Number.MAX_SAFE_INTEGER)
+    ) {
+      return Number(val);
+    }
+    return String(val);
   }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
     if (!/^-?\d+$/.test(trimmed)) return val;
     const num = Number(trimmed);
-    return Number.isFinite(num) ? num : val;
+    return Number.isSafeInteger(num) ? (Object.is(num, -0) ? 0 : num) : val;
   }
   return val;
 };
+const nullToUndefined = (val: unknown): unknown =>
+  val === null ? undefined : val;
 export const TextValidateOutputSchema = z
   .object({
     success: z.boolean(),
@@ -48,24 +64,38 @@ export const TextValidateSchema = z.object({
       message: "Column name cannot be empty",
     })
     .describe("Column to validate"),
-  tableName: z.string().optional().describe("Legacy alias for table"),
-  columnName: z.string().optional().describe("Legacy alias for column"),
+  tableName: z.preprocess(
+    nullToUndefined,
+    z.string().optional().describe("Legacy alias for table"),
+  ),
+  columnName: z.preprocess(
+    nullToUndefined,
+    z.string().optional().describe("Legacy alias for column"),
+  ),
   pattern: z
     .string()
     .describe(
       "Validation pattern: 'email', 'phone', 'url', 'uuid', 'ipv4', or 'custom'",
     ),
-  customPattern: z
-    .string()
-    .max(200)
-    .optional()
-    .describe("Custom regex (required if pattern=custom)"),
-  customFlags: z
-    .string()
-    .max(10)
-    .regex(/^[gimsuy]*$/, { message: "Invalid flags. Only g, i, m, s, u, y are allowed." })
-    .optional()
-    .describe("Regex flags for custom pattern (e.g., 'i')"),
+  customPattern: z.preprocess(
+    nullToUndefined,
+    z
+      .string()
+      .max(200)
+      .optional()
+      .describe("Custom regex (required if pattern=custom)"),
+  ),
+  customFlags: z.preprocess(
+    nullToUndefined,
+    z
+      .string()
+      .max(10)
+      .regex(/^[gimsuy]*$/, {
+        message: "Invalid flags. Only g, i, m, s, u, y are allowed.",
+      })
+      .optional()
+      .describe("Regex flags for custom pattern (e.g., 'i')"),
+  ),
   conditions: z
     .preprocess(
       normalizeConditions,
@@ -75,13 +105,16 @@ export const TextValidateSchema = z.object({
         .optional(),
     )
     .describe("Optional WHERE conditions"),
-  whereClause: z
-    .string()
-    .refine((w) => w.trim().length > 0, {
-      message: "WHERE clause cannot be empty",
-    })
-    .optional()
-    .describe("Deprecated: Use conditions instead"),
+  whereClause: z.preprocess(
+    nullToUndefined,
+    z
+      .string()
+      .refine((w) => w.trim().length > 0, {
+        message: "WHERE clause cannot be empty",
+      })
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
+  ),
   limit: z.preprocess(coerceNumber, z.number().int().positive().max(10000).optional().default(100)).describe("Maximum number of rows to return"),
   offset: z.preprocess(
     coerceNumber,

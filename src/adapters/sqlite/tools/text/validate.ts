@@ -100,6 +100,7 @@ export function createTextNormalizeTool(
           resolvedCol,
           tableCheck.table,
           existingColumns,
+          tableCheck.schema,
         );
         const column =
           !existingColumns.has(colName.toLowerCase()) &&
@@ -303,6 +304,7 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
           resolvedCol,
           tableCheck.table,
           existingColumns,
+          tableCheck.schema,
         );
         const column =
           !existingColumns.has(colName.toLowerCase()) &&
@@ -324,13 +326,7 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
           // Custom pattern is passed directly; user is expected to handle JSON escaping correctly
           const normalizedPattern = input.customPattern;
           flagsStr = input.customFlags ?? "";
-          try {
-            new RegExp(normalizedPattern, flagsStr);
-          } catch {
-            throw new ValidationError(
-              `Invalid regex pattern or flags: ${input.customPattern} (flags: ${flagsStr})`,
-            );
-          }
+          executeRegexSafely(normalizedPattern, [], "match", 0, 1, flagsStr);
           patternStr = normalizedPattern;
         } else {
           const foundPattern = VALIDATION_PATTERNS[inputPattern];

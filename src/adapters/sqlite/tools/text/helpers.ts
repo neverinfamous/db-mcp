@@ -183,11 +183,34 @@ function preprocessTextToolParams(
     ) {
       const source = String(Reflect.get(rawRegex, "source"));
       const rxFlags = String(Reflect.get(rawRegex, "flags"));
-      normalized[regexKey] = source;
-      const flagsKey = regexKey === "customPattern" ? "customFlags" : "flags";
-      if (normalized[flagsKey] === undefined || normalized[flagsKey] === null) {
-        if (rxFlags !== "") {
-          normalized[flagsKey] = rxFlags;
+      if (regexKey === "pattern" && aliasMap["flags"] === "customFlags") {
+        if (
+          normalized["customPattern"] === undefined ||
+          normalized["customPattern"] === null ||
+          (typeof normalized["customPattern"] === "string" &&
+            normalized["customPattern"].trim() === "")
+        ) {
+          normalized["customPattern"] = source;
+        }
+        normalized["pattern"] = "custom";
+        if (
+          normalized["customFlags"] === undefined ||
+          normalized["customFlags"] === null
+        ) {
+          if (rxFlags !== "") {
+            normalized["customFlags"] = rxFlags;
+          }
+        }
+      } else {
+        normalized[regexKey] = source;
+        const flagsKey = regexKey === "customPattern" ? "customFlags" : "flags";
+        if (
+          normalized[flagsKey] === undefined ||
+          normalized[flagsKey] === null
+        ) {
+          if (rxFlags !== "") {
+            normalized[flagsKey] = rxFlags;
+          }
         }
       }
     }

@@ -3651,17 +3651,34 @@ function normalizeParams(
         )
       );
     };
+    const cleanSchemaStr = (s: string): string =>
+      s
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
+      typeof v === "bigint" ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
         Number.isFinite(Number(v.trim())));
+    const hasLeadingSchema =
+      args.length >= 4 &&
+      typeof args[0] === "string" &&
+      ["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string" &&
+      typeof args[3] === "string";
+    const startIdx = hasLeadingSchema ? 4 : 3;
 
-    if (args.length >= 4) {
-      const dynamicMapping: string[] = ["table", "column", "mode"];
+    if (hasLeadingSchema || args.length >= 4) {
+      const dynamicMapping: string[] = hasLeadingSchema
+        ? ["schema", "table", "column", "mode"]
+        : ["table", "column", "mode"];
       const restKeys = ["conditions", "limit", "offset"];
-      for (let i = 3; i < args.length; i++) {
+      for (let i = startIdx; i < args.length; i++) {
         const arg = args[i];
         if (arg === undefined) {
           const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
@@ -3716,21 +3733,63 @@ function normalizeParams(
         )
       );
     };
+    const cleanSchemaStr = (s: string): string =>
+      s
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+    const isRegExpValue = (v: unknown): boolean =>
+      v instanceof RegExp ||
+      Object.prototype.toString.call(v) === "[object RegExp]" ||
+      (isRecord(v) &&
+        typeof v["source"] === "string" &&
+        typeof v["flags"] === "string");
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
+      typeof v === "bigint" ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
         Number.isFinite(Number(v.trim())));
+    const hasLeadingSchema =
+      args.length >= 4 &&
+      typeof args[0] === "string" &&
+      ["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string" &&
+      (typeof args[3] === "string" || isRegExpValue(args[3]));
+    const startIdx = hasLeadingSchema ? 4 : 3;
+    const patternArg = args[hasLeadingSchema ? 3 : 2];
+    const isPatternRegExp = isRegExpValue(patternArg);
     const isCustomPattern =
-      typeof args[2] === "string" && args[2].trim().toLowerCase() === "custom";
+      isPatternRegExp ||
+      (typeof patternArg === "string" &&
+        ["custom", "regex", "regexp"].includes(
+          patternArg
+            .trim()
+            .replace(/^["'`]|["'`]$/g, "")
+            .trim()
+            .toLowerCase(),
+        ));
 
-    if (args.length >= 4) {
-      const dynamicMapping: string[] = ["table", "column", "pattern"];
+    if (hasLeadingSchema || args.length >= 4) {
+      const dynamicMapping: string[] = hasLeadingSchema
+        ? ["schema", "table", "column", "pattern"]
+        : ["table", "column", "pattern"];
       const restKeys = isCustomPattern
-        ? ["customPattern", "customFlags", "conditions", "limit", "offset", "maxInvalid"]
+        ? isPatternRegExp
+          ? ["customFlags", "conditions", "limit", "offset", "maxInvalid"]
+          : [
+              "customPattern",
+              "customFlags",
+              "conditions",
+              "limit",
+              "offset",
+              "maxInvalid",
+            ]
         : ["conditions", "limit", "offset", "maxInvalid"];
-      for (let i = 3; i < args.length; i++) {
+      for (let i = startIdx; i < args.length; i++) {
         const arg = args[i];
         if (arg === undefined) {
           const hasLaterCondition =
@@ -3738,7 +3797,12 @@ function normalizeParams(
             !dynamicMapping.includes("conditions") &&
             args
               .slice(i + 1)
-              .some((a) => Array.isArray(a) || isRecord(a) || isWhereString(a));
+              .some(
+                (a) =>
+                  Array.isArray(a) ||
+                  (isRecord(a) && !isRegExpValue(a)) ||
+                  isWhereString(a),
+              );
           if (hasLaterCondition && !dynamicMapping.includes("customPattern")) {
             dynamicMapping.push("customPattern");
           } else if (hasLaterCondition && !dynamicMapping.includes("customFlags")) {
@@ -3749,7 +3813,8 @@ function normalizeParams(
           }
         } else if (
           isCustomPattern &&
-          typeof arg === "string" &&
+          !isPatternRegExp &&
+          (typeof arg === "string" || isRegExpValue(arg)) &&
           !dynamicMapping.includes("customPattern")
         ) {
           dynamicMapping.push("customPattern");
@@ -3765,14 +3830,16 @@ function normalizeParams(
             if (fallback !== undefined) dynamicMapping.push(fallback);
           }
         } else if (
-          (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+          (Array.isArray(arg) ||
+            (isRecord(arg) && !isRegExpValue(arg)) ||
+            isWhereString(arg)) &&
           !dynamicMapping.includes("conditions")
         ) {
           dynamicMapping.push("conditions");
         } else if (
           isCustomPattern &&
           typeof arg === "string" &&
-          dynamicMapping.includes("customPattern") &&
+          (isPatternRegExp || dynamicMapping.includes("customPattern")) &&
           !dynamicMapping.includes("customFlags")
         ) {
           dynamicMapping.push("customFlags");
@@ -11661,6 +11728,10 @@ function normalizeParams(
                                     "filter",
                                     "where",
                                     "whereClause",
+                                    "schema",
+                                    "database",
+                                    "db",
+                                    "alias",
                                     "limit",
                                     "maxResults",
                                     "maxRows",
@@ -11668,6 +11739,9 @@ function normalizeParams(
                                     "offset",
                                     "skip",
                                     "normalization",
+                                    ...(result["column"] === undefined
+                                      ? ["column", "columnName", "col", "field"]
+                                      : []),
                                     ...([
                                       "mode",
                                       "form",
@@ -11702,6 +11776,10 @@ function normalizeParams(
                                       "filter",
                                       "where",
                                       "whereClause",
+                                      "schema",
+                                      "database",
+                                      "db",
+                                      "alias",
                                       "limit",
                                       "maxResults",
                                       "maxRows",
@@ -11721,6 +11799,9 @@ function normalizeParams(
                                       "regexFlags",
                                       "validationType",
                                       "validator",
+                                      ...(result["column"] === undefined
+                                        ? ["column", "columnName", "col", "field"]
+                                        : []),
                                       ...(["flags"].filter((k) => {
                                         if (
                                           result["pattern"] === "custom" ||
