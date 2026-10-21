@@ -526,6 +526,16 @@ function normalizeParams(
           }
         }
         if (
+          (methodName === "pragmaOptimize" ||
+            scopedKey === "admin.pragmaOptimize") &&
+          typeof arg === "string" &&
+          arg.trim() !== "" &&
+          !/^-?\d+(?:\.\d+)?$/.test(arg.trim()) &&
+          !/^0[xbo]/i.test(arg.trim())
+        ) {
+          return { schema: arg };
+        }
+        if (
           (methodName === "schemaSnapshot" ||
             methodName === "snapshot" ||
             scopedKey === "introspection.schemaSnapshot" ||
@@ -2334,10 +2344,38 @@ function normalizeParams(
       scopedKey === "admin.pragmaOptimize") &&
     args.length >= 1 &&
     typeof args[0] === "string" &&
-    !/^-?\d+$/.test(args[0].trim()) &&
+    args[0].trim() !== "" &&
+    !/^-?\d+(?:\.\d+)?$/.test(args[0].trim()) &&
     !/^0[xbo]/i.test(args[0].trim())
   ) {
     effectiveParamMapping = ["schema", "mask"];
+  }
+  if (
+    (methodName === "pragmaSettings" ||
+      methodName === "pragma" ||
+      scopedKey === "admin.pragmaSettings" ||
+      scopedKey === "admin.pragma") &&
+    args.length >= 2 &&
+    typeof args[0] === "string"
+  ) {
+    const cleanArg0 = args[0]
+      .trim()
+      .replace(/^["'`[]|["'`\]]$/g, "")
+      .trim()
+      .toLowerCase();
+    const cleanArg1 =
+      typeof args[1] === "string"
+        ? args[1]
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+            .toLowerCase()
+        : "";
+    if (["main", "temp"].includes(cleanArg0)) {
+      effectiveParamMapping = ["schema", "pragma", "value"];
+    } else if (args.length === 2 && ["main", "temp"].includes(cleanArg1)) {
+      effectiveParamMapping = ["pragma", "schema"];
+    }
   }
   if (
     methodName === "integrityCheck" ||
