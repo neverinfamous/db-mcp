@@ -9472,7 +9472,11 @@ function normalizeParams(
     scopedKey === "schema.constraints" ||
     scopedKey === "core.constraints" ||
     (methodName === "constraints" &&
-      (groupName === "schema" || groupName === "core"))
+      (groupName === "schema" || groupName === "core")) ||
+    methodName === "enableVersioning" ||
+    methodName === "versioning" ||
+    scopedKey === "core.enableVersioning" ||
+    scopedKey === "core.versioning"
   ) {
     if (typeof args[0] === "string" && typeof args[1] === "string") {
       const firstLower = args[0]
@@ -9497,7 +9501,9 @@ function normalizeParams(
   if (
     methodName === "dropTable" ||
     scopedKey === "schema.dropTable" ||
-    scopedKey === "schema.drop"
+    scopedKey === "schema.drop" ||
+    methodName === "disableVersioning" ||
+    scopedKey === "core.disableVersioning"
   ) {
     if (
       typeof args[0] === "boolean" ||

@@ -997,6 +997,8 @@ export const EnableVersioningSchema = z.preprocess(
     });
     if (isRecord(resolved)) {
       const target: Record<string, unknown> = { ...resolved };
+      if (target["schema"] === null) delete target["schema"];
+      if (target["tableName"] === null) delete target["tableName"];
       applySchemaToTable(target);
       return target;
     }
@@ -1038,6 +1040,11 @@ export const DisableVersioningSchema = z.preprocess(
     });
     if (isRecord(resolved)) {
       const target: Record<string, unknown> = { ...resolved };
+      if (target["ifExists"] === null) delete target["ifExists"];
+      if (target["if_exists"] === null) delete target["if_exists"];
+      if (target["ignoreMissing"] === null) delete target["ignoreMissing"];
+      if (target["schema"] === null) delete target["schema"];
+      if (target["tableName"] === null) delete target["tableName"];
       applySchemaToTable(target);
       return target;
     }
