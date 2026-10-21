@@ -1734,8 +1734,16 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   "admin.detach": "alias",
   vacuumInto: ["outputPath", "schema"],
   "admin.vacuumInto": ["outputPath", "schema"],
+  compact: ["outputPath", "schema"],
+  "admin.compact": ["outputPath", "schema"],
   dump: "outputPath",
   "admin.dump": "outputPath",
+  sqlDump: "outputPath",
+  "admin.sqlDump": "outputPath",
+  exportSql: "outputPath",
+  "admin.exportSql": "outputPath",
+  exportDump: "outputPath",
+  "admin.exportDump": "outputPath",
 
   // Transactions
   begin: "mode",
