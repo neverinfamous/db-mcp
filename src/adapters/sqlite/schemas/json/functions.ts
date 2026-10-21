@@ -54,11 +54,24 @@ export const JsonKeysOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 const coerceDecimalInteger = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  if (typeof val === "bigint") {
+    const num = Number(val);
+    if (Number.isSafeInteger(num)) {
+      return Object.is(num, -0) ? 0 : num;
+    }
+  }
+  if (typeof val === "number") {
+    return Object.is(val, -0) ? 0 : val;
+  }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
     if (!/^-?\d+$/.test(trimmed)) return val;
     const num = Number(trimmed);
+    if (Number.isSafeInteger(num)) {
+      return Object.is(num, -0) ? 0 : num;
+    }
     return isNaN(num) ? val : num;
   }
   return val;
@@ -79,7 +92,7 @@ export const JsonExtractSchema = z.object({
       message: "Column name cannot be empty",
     })
     .describe("JSON column name"),
-  path: z.string().describe("JSON path to extract"),
+  path: z.string().nullable().optional().transform((v) => v ?? undefined).describe("JSON path to extract (defaults to $)"),
   conditions: z
     .preprocess(
       normalizeConditions,

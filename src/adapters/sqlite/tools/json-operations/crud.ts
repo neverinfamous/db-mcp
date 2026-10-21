@@ -261,7 +261,8 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       try {
-        validateJsonReadPath(input.path, "json_extract");
+        const extractPath = input.path ?? "$";
+        validateJsonReadPath(extractPath, "json_extract");
 
         const tableError = await validateConvenienceTableExists(
           adapter,
@@ -298,16 +299,16 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        let sql = `SELECT CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN NULL WHEN typeof(json_extract(${safeColumn}, ?)) = 'blob' THEN json(json_extract(${safeColumn}, ?)) WHEN json_type(${safeColumn}, ?) = 'integer' AND (json_extract(${safeColumn}, ?) > 9007199254740991 OR json_extract(${safeColumn}, ?) < -9007199254740991) THEN CAST(json_extract(${safeColumn}, ?) AS TEXT) ELSE json_extract(${safeColumn}, ?) END as value, CASE WHEN ${safeColumn} IS NULL THEN NULL WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN 'invalid' ELSE json_type(${safeColumn}, ?) END as type FROM ${safeTable}`;
+        let sql = `SELECT CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN NULL WHEN typeof(json_extract(${safeColumn}, ?)) = 'blob' THEN json(json_extract(${safeColumn}, ?)) WHEN json_type(${safeColumn}, ?) = 'integer' AND (json_extract(${safeColumn}, ?) > 9007199254740991 OR json_extract(${safeColumn}, ?) < -9007199254740991) THEN (${safeColumn} -> ?) ELSE json_extract(${safeColumn}, ?) END as value, CASE WHEN ${safeColumn} IS NULL THEN NULL WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN 'invalid' ELSE json_type(${safeColumn}, ?) END as type FROM ${safeTable}`;
         queryParams.push(
-          input.path,
-          input.path,
-          input.path,
-          input.path,
-          input.path,
-          input.path,
-          input.path,
-          input.path,
+          extractPath,
+          extractPath,
+          extractPath,
+          extractPath,
+          extractPath,
+          extractPath,
+          extractPath,
+          extractPath,
         );
         if (normalizedConditions || input.whereClause) {
           const { sql: whereSql, params: whereParams } = buildWhereClause(

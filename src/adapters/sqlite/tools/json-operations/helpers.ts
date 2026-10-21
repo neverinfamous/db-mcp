@@ -63,39 +63,44 @@ export function toBinaryOrStringInput(
   return undefined;
 }
 
-export function findInvalidJsonJsValue(
-  val: unknown,
-  seen = new WeakSet(),
-): string | null {
-  if (typeof val === "number" && !Number.isFinite(val)) {
-    return "Invalid JSON: NaN and Infinity are not valid JSON values";
-  }
-  if (typeof val === "function" || typeof val === "symbol") {
-    return `Invalid JSON: ${typeof val} is not a valid JSON value`;
-  }
-  if (isDateObject(val)) {
-    if (isNaN(val.getTime())) {
-      return "Invalid JSON: Invalid Date is not a valid JSON value";
+export function findInvalidJsonJsValue(val: unknown): string | null {
+  const seen = new WeakSet();
+  const stack: unknown[] = [val];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (typeof current === "number" && !Number.isFinite(current)) {
+      return "Invalid JSON: NaN and Infinity are not valid JSON values";
     }
-    return null;
-  }
-  if (val !== null && typeof val === "object") {
-    if (toBinaryOrStringInput(val) !== undefined) {
-      return null;
+    if (
+      typeof current === "function" ||
+      typeof current === "symbol" ||
+      typeof current === "bigint"
+    ) {
+      return `Invalid JSON: ${typeof current} is not a valid JSON value`;
     }
-    if (seen.has(val)) {
-      return null;
-    }
-    seen.add(val);
-    if (Array.isArray(val)) {
-      for (const item of val) {
-        const err = findInvalidJsonJsValue(item, seen);
-        if (err !== null) return err;
+    if (isDateObject(current)) {
+      if (isNaN(current.getTime())) {
+        return "Invalid JSON: Invalid Date is not a valid JSON value";
       }
-    } else if (isRecord(val)) {
-      for (const item of Object.values(val)) {
-        const err = findInvalidJsonJsValue(item, seen);
-        if (err !== null) return err;
+      continue;
+    }
+    if (current !== null && typeof current === "object") {
+      if (toBinaryOrStringInput(current) !== undefined) {
+        continue;
+      }
+      if (seen.has(current)) {
+        continue;
+      }
+      seen.add(current);
+      if (Array.isArray(current)) {
+        for (let i = current.length - 1; i >= 0; i--) {
+          stack.push(current[i]);
+        }
+      } else if (isRecord(current)) {
+        const values = Object.values(current);
+        for (let i = values.length - 1; i >= 0; i--) {
+          stack.push(values[i]);
+        }
       }
     }
   }

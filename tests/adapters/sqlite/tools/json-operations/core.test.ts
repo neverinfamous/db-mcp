@@ -194,6 +194,17 @@ describe("JSON Operations Tools - Core", () => {
       };
       expect(cmMultiKeyAlias.success).toBe(true);
       expect(cmMultiKeyAlias.valid).toBe(true);
+
+      const bigIntRes = (await api.json["valid"]?.({
+        nested: 9007199254740993n,
+      })) as {
+        success: boolean;
+        valid: boolean;
+        message: string;
+      };
+      expect(bigIntRes.success).toBe(true);
+      expect(bigIntRes.valid).toBe(false);
+      expect(bigIntRes.message).toContain("bigint");
     });
   });
 
@@ -363,7 +374,7 @@ describe("JSON Operations Tools - Core", () => {
 
     it("should preserve 64-bit integer precision and support field/jsonColumn/targetPath aliases", async () => {
       await adapter.executeWriteQuery(
-        `INSERT INTO json_docs (id, data) VALUES (99, '{"big": 9007199254740993, "negBig": -9007199254740993, "safe": 9007199254740991}')`,
+        `INSERT INTO json_docs (id, data) VALUES (99, '{"big": 9007199254740993, "negBig": -9007199254740993, "huge": 999999999999999999999, "safe": 9007199254740991}')`,
       );
 
       const scalarBig = (await tools.get("sqlite_json_extract")?.({
@@ -378,6 +389,21 @@ describe("JSON Operations Tools - Core", () => {
       };
       expect(scalarBig.success).toBe(true);
       expect(scalarBig.values).toEqual(["9007199254740993"]);
+
+      const scalarHuge = (await tools.get("sqlite_json_extract")?.({
+        table: "json_docs",
+        column: "data",
+        path: "$.huge",
+        conditions: { id: 99 },
+        limit: null,
+        offset: 0n,
+      })) as {
+        success: boolean;
+        rowCount: number;
+        values: unknown[];
+      };
+      expect(scalarHuge.success).toBe(true);
+      expect(scalarHuge.values).toEqual(["999999999999999999999"]);
 
       const scalarNegBig = (await tools.get("sqlite_json_extract")?.({
         table: "json_docs",
@@ -395,7 +421,6 @@ describe("JSON Operations Tools - Core", () => {
       const rootObj = (await tools.get("sqlite_json_extract")?.({
         table: "json_docs",
         column: "data",
-        arrayPath: "$",
         conditions: { id: 99 },
       })) as {
         success: boolean;
@@ -406,8 +431,34 @@ describe("JSON Operations Tools - Core", () => {
       expect(rootObj.values[0]).toEqual({
         big: "9007199254740993",
         negBig: "-9007199254740993",
+        huge: "999999999999999999999",
         safe: 9007199254740991,
       });
+
+      const api = new SqliteApi(adapter.getToolDefinitions());
+      const cmSchemaFirst = (await api.json["extract"]?.(
+        "main",
+        "json_docs",
+        "data",
+        "$.name",
+        { id: 1 },
+      )) as {
+        success: boolean;
+        values: unknown[];
+      };
+      expect(cmSchemaFirst.success).toBe(true);
+      expect(cmSchemaFirst.values).toEqual(["Alice"]);
+
+      const cmOmittedPath = (await api.json["extract"]?.(
+        "json_docs",
+        "data",
+        { id: 1 },
+      )) as {
+        success: boolean;
+        values: Record<string, unknown>[];
+      };
+      expect(cmOmittedPath.success).toBe(true);
+      expect(cmOmittedPath.values[0]?.["name"]).toBe("Alice");
     });
   });
 
