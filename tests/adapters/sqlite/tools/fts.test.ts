@@ -552,6 +552,23 @@ describe("FTS Tools", () => {
       })) as Record<string, unknown>;
       expect(coercedWeights["success"]).toBe(true);
 
+      const zeroWeights = (await tools.get("sqlite_fts_match_info")?.({
+        table: "dot.fts",
+        query: "database",
+        bm25Weights: [0, 0],
+      })) as Record<string, unknown>;
+      expect(zeroWeights["success"]).toBe(true);
+      const zeroWeightRows = zeroWeights["results"] as Record<string, unknown>[];
+      expect(Object.is(zeroWeightRows[0]?.["bm25"], -0)).toBe(false);
+      expect(zeroWeightRows[0]?.["bm25"]).toBe(0);
+
+      const unquotedDotColMatch = (await tools.get("sqlite_fts_match_info")?.({
+        table: "dot.fts",
+        query: "col.one:database",
+      })) as Record<string, unknown>;
+      expect(unquotedDotColMatch["success"]).toBe(true);
+      expect(unquotedDotColMatch["rowCount"]).toBe(1);
+
       // User column named bm25 should not shadow ORDER BY bm25(...) ranking
       await adapter.executeWriteQuery(
         `CREATE VIRTUAL TABLE bm25_shadow_fts USING fts5(title, bm25)`,

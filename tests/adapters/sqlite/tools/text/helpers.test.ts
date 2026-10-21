@@ -97,6 +97,35 @@ describe("Text Helpers", () => {
       expect(sanitizeFtsQuery("\0")).toBe("");
       expect(sanitizeFtsQuery('""')).toBe("");
     });
+
+    it("should quote valid hyphenated/dotted FTS columns and escape non-column colon tokens", () => {
+      expect(
+        sanitizeFtsQuery("my-col:database", ["my-col", "my.col"]),
+      ).toBe('"my-col":database');
+      expect(
+        sanitizeFtsQuery("my.col:sqlite", ["my-col", "my.col"]),
+      ).toBe('"my.col":sqlite');
+      expect(
+        sanitizeFtsQuery("my-col:(database OR sqlite)", ["my-col", "my.col"]),
+      ).toBe('"my-col":(database OR sqlite)');
+      expect(
+        sanitizeFtsQuery("bad-col:database", ["title", "body"]),
+      ).toBe('"bad-col:database"');
+      expect(
+        sanitizeFtsQuery("my-site.com:8080", ["title", "body"]),
+      ).toBe('"my-site.com:8080"');
+      expect(
+        sanitizeFtsQuery("127.0.0.1:8080", ["title", "body"]),
+      ).toBe('"127.0.0.1:8080"');
+      expect(
+        sanitizeFtsQuery("title:12:34:56", ["title", "body"]),
+      ).toBe('title:"12:34:56"');
+      expect(sanitizeFtsQuery("my-site.com:8080")).toBe('"my-site.com:8080"');
+      expect(sanitizeFtsQuery("bad-col:(a OR b)")).toBe(
+        '"bad-col" AND (a OR b)',
+      );
+      expect(sanitizeFtsQuery("title:12:34:56")).toBe('"title:12:34:56"');
+    });
   });
 
   describe("buildRegexSelectSql, text_case, and text_substring edge cases", () => {

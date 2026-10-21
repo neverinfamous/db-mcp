@@ -860,7 +860,9 @@ export function truncateSurrogateSafe(
 export function sanitizeCleanRow(cleanRow: Record<string, unknown>): void {
   for (const k of Object.keys(cleanRow)) {
     const val = cleanRow[k];
-    if (typeof val === "string" && val.length > 500000) {
+    if (typeof val === "number" && Object.is(val, -0)) {
+      cleanRow[k] = 0;
+    } else if (typeof val === "string" && val.length > 500000) {
       cleanRow[k] = truncateSurrogateSafe(val, 500000);
     } else if (
       val instanceof Uint8Array ||
@@ -1017,11 +1019,9 @@ export function sanitizeFtsQuery(query: string, validColumns?: string[]): string
 
   // 6. Prevent invalid column filters (e.g. http://... or badcol:(...))
   if (validColumns && validColumns.length > 0) {
-    const colGroupRegex = /(^|\s|AND |OR |NOT |\()([a-zA-Z0-9_]+):(?=\()/gi;
+    const colGroupRegex = /(^|\s|AND |OR |NOT |\()([^\s(),:]+):(?=\()/gi;
     clean = clean.replace(colGroupRegex, (_match: string, prefix: string, col: string) => {
-      const candidateCol = /^__FTS_QUOTE_\d+__$/.test(col)
-        ? restoreQuotes(col, true)
-        : col;
+      const candidateCol = restoreQuotes(col, true);
       const matchedCol = validColumns.find(
         (vc) => vc.toLowerCase() === candidateCol.toLowerCase(),
       );
@@ -1037,32 +1037,60 @@ export function sanitizeFtsQuery(query: string, validColumns?: string[]): string
       quotedLiterals.push(`"${matchedCol.replace(/"/g, '""')}"`);
       return `${prefix}__FTS_QUOTE_${String(qIdx)}__:`;
     });
-    const colFilterRegex = /(^|\s|AND |OR |NOT |\()([a-zA-Z0-9_]+):([^\s()][^\s()]*)/gi;
+    const colFilterRegex = /(^|\s|AND |OR |NOT |\()([^\s(),:]+):([^\s(),]+)/gi;
     clean = clean.replace(colFilterRegex, (_match: string, prefix: string, col: string, val: string) => {
-      const candidateCol = /^__FTS_QUOTE_\d+__$/.test(col)
-        ? restoreQuotes(col, true)
-        : col;
+      const candidateCol = restoreQuotes(col, true);
       const matchedCol = validColumns.find(
         (vc) => vc.toLowerCase() === candidateCol.toLowerCase(),
       );
       if (!matchedCol) {
         // Not a valid column, so it's not a column filter. Escape the colon by wrapping the whole thing in quotes
-        return `${prefix}"${candidateCol}:${restoreQuotes(val, true)}"`;
+        const qIdx = quotedLiterals.length;
+        const fullLiteral = `${candidateCol}:${restoreQuotes(val, true)}`;
+        quotedLiterals.push(`"${fullLiteral.replace(/"/g, '""')}"`);
+        return `${prefix}__FTS_QUOTE_${String(qIdx)}__`;
+      }
+      let safeVal = val;
+      if (val.includes(":")) {
+        const vIdx = quotedLiterals.length;
+        quotedLiterals.push(`"${restoreQuotes(val, true).replace(/"/g, '""')}"`);
+        safeVal = `__FTS_QUOTE_${String(vIdx)}__`;
       }
       if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(matchedCol)) {
-        return `${prefix}${matchedCol}:${val}`;
+        return `${prefix}${matchedCol}:${safeVal}`;
       }
       const qIdx = quotedLiterals.length;
       quotedLiterals.push(`"${matchedCol.replace(/"/g, '""')}"`);
-      return `${prefix}__FTS_QUOTE_${String(qIdx)}__:${val}`;
+      return `${prefix}__FTS_QUOTE_${String(qIdx)}__:${safeVal}`;
     });
   } else {
-    clean = clean.replace(/(__FTS_QUOTE_\d+__):(?=\()/g, (_m: string, qCol: string) => {
-      return `${qCol} AND `;
-    });
-    clean = clean.replace(/(__FTS_QUOTE_\d+__):([^\s()]+)/g, (_m: string, qCol: string, val: string) => {
-      return `"${restoreQuotes(qCol, true)}:${restoreQuotes(val, true)}"`;
-    });
+    clean = clean.replace(
+      /(^|\s|AND |OR |NOT |\()([^\s(),:]+):(?=\()/gi,
+      (match: string, prefix: string, col: string) => {
+        if (!/^__FTS_QUOTE_\d+__$/.test(col) && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(col)) {
+          return match;
+        }
+        const qIdx = quotedLiterals.length;
+        quotedLiterals.push(`"${restoreQuotes(col, true).replace(/"/g, '""')}"`);
+        return `${prefix}__FTS_QUOTE_${String(qIdx)}__ AND `;
+      },
+    );
+    clean = clean.replace(
+      /(^|\s|AND |OR |NOT |\()([^\s(),:]+):([^\s(),]+)/gi,
+      (match: string, prefix: string, col: string, val: string) => {
+        if (
+          !/^__FTS_QUOTE_\d+__$/.test(col) &&
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(col) &&
+          !val.includes(":")
+        ) {
+          return match;
+        }
+        const qIdx = quotedLiterals.length;
+        const fullLiteral = `${restoreQuotes(col, true)}:${restoreQuotes(val, true)}`;
+        quotedLiterals.push(`"${fullLiteral.replace(/"/g, '""')}"`);
+        return `${prefix}__FTS_QUOTE_${String(qIdx)}__`;
+      },
+    );
   }
 
   // 7. Prevent FTS5 syntax errors from bare commas.

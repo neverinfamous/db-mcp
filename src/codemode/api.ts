@@ -2698,7 +2698,7 @@ function normalizeParams(
         ["main", "temp"].includes(cleanFirst) &&
         secondStr.length > 0 &&
         thirdStr.length > 0 &&
-        !/^(?:summary|raw)$/i.test(thirdStr);
+        !/^(?:bm25|rank|summary|raw)$/i.test(thirdStr);
       const dynamicMapping: string[] = hasLeadingSchema
         ? ["schema", "table", "query"]
         : ["table", "query"];
