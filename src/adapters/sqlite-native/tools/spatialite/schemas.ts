@@ -78,6 +78,7 @@ const VALID_COLUMN_TYPES = [
   "FLOAT",
   "DOUBLE",
   "DECIMAL",
+  "NUMBER",
   "BLOB",
   "NUMERIC",
   "VARCHAR",
@@ -121,12 +122,53 @@ export const LoadSpatialiteSchema = z.object({
   ),
 });
 
-const COLUMN_ITEM_NAME_KEYS = ["name", "column", "col", "field", "columnName"] as const;
-const COLUMN_ITEM_TYPE_KEYS = ["type", "dataType", "colType", "columnType"] as const;
+const COLUMN_ITEM_NAME_KEYS = [
+  "name",
+  "column",
+  "col",
+  "field",
+  "columnName",
+  "column_name",
+  "colName",
+  "col_name",
+] as const;
+const COLUMN_ITEM_TYPE_KEYS = [
+  "type",
+  "dataType",
+  "data_type",
+  "colType",
+  "col_type",
+  "columnType",
+  "column_type",
+] as const;
 const COLUMN_ITEM_ALL_KEYS = new Set<string>([
   ...COLUMN_ITEM_NAME_KEYS,
   ...COLUMN_ITEM_TYPE_KEYS,
 ]);
+
+function splitColumnDefStrings(input: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let depth = 0;
+  for (const ch of input) {
+    if (ch === "(") {
+      depth++;
+      current += ch;
+    } else if (ch === ")" && depth > 0) {
+      depth--;
+      current += ch;
+    } else if (ch === "," && depth === 0) {
+      const trimmed = current.trim();
+      if (trimmed.length > 0) parts.push(trimmed);
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  const finalTrimmed = current.trim();
+  if (finalTrimmed.length > 0) parts.push(finalTrimmed);
+  return parts;
+}
 
 const AdditionalColumnItemSchema = z.preprocess(
   (raw: unknown) => {
@@ -177,6 +219,22 @@ const AdditionalColumnItemSchema = z.preprocess(
 
 const coerceAdditionalColumns = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed === "") return [];
+    if (
+      (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
+      (trimmed.startsWith("{") && trimmed.endsWith("}"))
+    ) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        return coerceAdditionalColumns(parsed);
+      } catch {
+        // Fall through to comma-split
+      }
+    }
+    return splitColumnDefStrings(trimmed);
+  }
   if (typeof val === "object" && !Array.isArray(val)) {
     const record = val as Record<string, unknown>;
     const keys = Object.keys(record);

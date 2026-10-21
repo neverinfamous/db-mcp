@@ -7818,16 +7818,31 @@ function normalizeParams(
       if (keys.length === 0 || keys.some((k) => toolOptKeys.has(k))) {
         return false;
       }
-      const hasColNameKey =
-        typeof v["name"] === "string" ||
-        typeof v["column"] === "string" ||
-        typeof v["col"] === "string" ||
+      const hasUnambiguousColNameKey =
         typeof v["field"] === "string" ||
         typeof v["columnName"] === "string" ||
-        typeof v["colName"] === "string";
+        typeof v["column_name"] === "string" ||
+        typeof v["colName"] === "string" ||
+        typeof v["col_name"] === "string";
+      const hasColNameKey =
+        hasUnambiguousColNameKey ||
+        typeof v["name"] === "string" ||
+        typeof v["column"] === "string" ||
+        typeof v["col"] === "string";
       const rawTypeVal =
-        v["type"] ?? v["colType"] ?? v["columnType"] ?? v["dataType"];
-      if (hasColNameKey && (typeof rawTypeVal === "string" || rawTypeVal === null)) {
+        v["type"] ??
+        v["colType"] ??
+        v["col_type"] ??
+        v["columnType"] ??
+        v["column_type"] ??
+        v["dataType"] ??
+        v["data_type"];
+      if (
+        hasColNameKey &&
+        (typeof rawTypeVal === "string" ||
+          rawTypeVal === null ||
+          (rawTypeVal === undefined && hasUnambiguousColNameKey))
+      ) {
         if (typeof rawTypeVal === "string") {
           const upperType = rawTypeVal.trim().toUpperCase();
           if (validGeomTypes.has(upperType) && !hasGeomType) {
@@ -7843,20 +7858,26 @@ function normalizeParams(
         "col",
         "field",
         "columnName",
+        "column_name",
         "colName",
+        "col_name",
         "type",
         "colType",
+        "col_type",
         "columnType",
+        "column_type",
         "dataType",
+        "data_type",
       ]);
       return (
         keys.every((k) => !allToolKeys.has(k)) &&
         Object.values(v).every(
           (val) =>
-            typeof val === "string" &&
-            /^(?:text|integer|int|real|blob|numeric|float|double(?:\s+precision)?|varchar|char|character(?:\s+varying)?|boolean|bool|date|datetime|timestamp|bigint|smallint|tinyint|decimal|number|clob|json|uuid)\b/i.test(
-              val.trim(),
-            ),
+            val === null ||
+            (typeof val === "string" &&
+              /^(?:text|integer|int|real|blob|numeric|float|double(?:\s+precision)?|nvarchar|varchar|char|character(?:\s+varying)?|boolean|bool|date|datetime|timestamp|bigint|smallint|tinyint|decimal|number|clob|jsonb|json|uuid|any)\b/i.test(
+                val.trim(),
+              )),
         )
       );
     };
@@ -11259,18 +11280,25 @@ function normalizeParams(
         const argKeys = Object.keys(arg);
         const hasToolOptKey =
           argKeys.length === 0 || argKeys.some((k) => toolOptKeys.has(k));
-        const hasColNameKey =
-          typeof Reflect.get(arg, "name") === "string" ||
-          typeof Reflect.get(arg, "column") === "string" ||
-          typeof Reflect.get(arg, "col") === "string" ||
+        const hasUnambiguousColNameKey =
           typeof Reflect.get(arg, "field") === "string" ||
           typeof Reflect.get(arg, "columnName") === "string" ||
-          typeof Reflect.get(arg, "colName") === "string";
+          typeof Reflect.get(arg, "column_name") === "string" ||
+          typeof Reflect.get(arg, "colName") === "string" ||
+          typeof Reflect.get(arg, "col_name") === "string";
+        const hasColNameKey =
+          hasUnambiguousColNameKey ||
+          typeof Reflect.get(arg, "name") === "string" ||
+          typeof Reflect.get(arg, "column") === "string" ||
+          typeof Reflect.get(arg, "col") === "string";
         const rawTypeVal: unknown =
           Reflect.get(arg, "type") ??
           Reflect.get(arg, "colType") ??
+          Reflect.get(arg, "col_type") ??
           Reflect.get(arg, "columnType") ??
-          Reflect.get(arg, "dataType");
+          Reflect.get(arg, "column_type") ??
+          Reflect.get(arg, "dataType") ??
+          Reflect.get(arg, "data_type");
         const isGeomTypeVal =
           typeof rawTypeVal === "string" &&
           /^(point|linestring|polygon|multipoint|multilinestring|multipolygon|geometry|geometrycollection)$/i.test(
@@ -11279,7 +11307,9 @@ function normalizeParams(
         const isSingleColObj =
           !hasToolOptKey &&
           hasColNameKey &&
-          (typeof rawTypeVal === "string" || rawTypeVal === null) &&
+          (typeof rawTypeVal === "string" ||
+            rawTypeVal === null ||
+            (rawTypeVal === undefined && hasUnambiguousColNameKey)) &&
           (!isGeomTypeVal || result["geometryType"] !== undefined);
         const allToolKeys = new Set([
           ...toolOptKeys,
@@ -11288,21 +11318,27 @@ function normalizeParams(
           "col",
           "field",
           "columnName",
+          "column_name",
           "colName",
+          "col_name",
           "type",
           "colType",
+          "col_type",
           "columnType",
+          "column_type",
           "dataType",
+          "data_type",
         ]);
         const isColMapObj =
           !hasToolOptKey &&
           argKeys.every((k) => !allToolKeys.has(k)) &&
           Object.values(arg).every(
             (val) =>
-              typeof val === "string" &&
-              /^(?:text|integer|int|real|blob|numeric|float|double(?:\s+precision)?|varchar|char|character(?:\s+varying)?|boolean|bool|date|datetime|timestamp|bigint|smallint|tinyint|decimal|number|clob|json|uuid)\b/i.test(
-                val.trim(),
-              ),
+              val === null ||
+              (typeof val === "string" &&
+                /^(?:text|integer|int|real|blob|numeric|float|double(?:\s+precision)?|nvarchar|varchar|char|character(?:\s+varying)?|boolean|bool|date|datetime|timestamp|bigint|smallint|tinyint|decimal|number|clob|jsonb|json|uuid|any)\b/i.test(
+                  val.trim(),
+                )),
           );
         if (!isSingleColObj && !isColMapObj) {
           break; // It contains tool options rather than a column definition or column map

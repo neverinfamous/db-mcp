@@ -107,6 +107,7 @@ export function createSpatialTableTool(
       try {
         const aliased = resolveAliases(params, {
           table: "tableName",
+          tbl: "tableName",
           name: "tableName",
           geomColumn: "geometryColumn",
           column: "geometryColumn",
@@ -118,8 +119,10 @@ export function createSpatialTableTool(
           epsg: "srid",
           crs: "srid",
           srs: "srid",
+          dim: "dimension",
           dims: "dimension",
           dimensions: "dimension",
+          coordDimension: "dimension",
           columns: "additionalColumns",
           extraColumns: "additionalColumns",
           fields: "additionalColumns",
