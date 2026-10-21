@@ -506,4 +506,71 @@ describe("createJsonNormalizeColumnTool", () => {
     expect(result.code).toBe("VALIDATION_ERROR");
     expect(result.error).toContain("all SQLite rowid aliases");
   });
+
+  it("should coerce outputFormat: null, expectedVersion: BigInt, and preserve BLOB affinity on STRICT BLOB columns", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list")) {
+        return Promise.resolve({
+          rows: [{ type: "table", schema: "main", wr: 0, strict: 1 }],
+        });
+      }
+      if (sql.includes("pragma_table_xinfo")) {
+        return Promise.resolve({
+          rows: [{ name: "data", type: "BLOB", hidden: 0, pk: 0 }],
+        });
+      }
+      if (sql.includes("pragma_table_info")) {
+        return Promise.resolve({
+          rows: [
+            { name: "id", pk: 1 },
+            { name: "data", pk: 0 },
+            { name: "_version", pk: 0 },
+          ],
+        });
+      }
+      return Promise.resolve({
+        rows: [
+          {
+            _id_0_: 1,
+            _id_bigint_0_: 0,
+            raw_data: Buffer.from('{"b":2,"a":1}', "utf8"),
+            raw_type: "blob",
+            json_data: '{"b":2,"a":1}',
+            is_valid: 1,
+            is_jsonb: 0,
+          },
+          {
+            _id_0_: 2,
+            _id_bigint_0_: 0,
+            raw_data: Buffer.from('{"a":1,"b":2}', "utf8"),
+            raw_type: "blob",
+            json_data: '{"a":1,"b":2}',
+            is_valid: 1,
+            is_jsonb: 0,
+          },
+        ],
+      });
+    });
+    adapter.executeWriteQuery.mockResolvedValue({ rowsAffected: 1 });
+
+    const tool = createJsonNormalizeColumnTool(adapter);
+    const result = (await tool.handler(
+      {
+        table: "strict_blob_tbl",
+        column: "data",
+        outputFormat: null,
+        expectedVersion: 1n,
+      },
+      ctx,
+    )) as Record<string, unknown>;
+    expect(result["success"]).toBe(true);
+    expect(result["outputFormat"]).toBe("preserve");
+    expect(result["normalized"]).toBe(1);
+    expect(result["unchanged"]).toBe(1);
+    expect(adapter.executeWriteQuery).toHaveBeenCalledWith(
+      expect.stringContaining("WHEN ? THEN CAST(? AS BLOB)"),
+      [1, '{"a":1,"b":2}', 1, 1],
+    );
+  });
 });

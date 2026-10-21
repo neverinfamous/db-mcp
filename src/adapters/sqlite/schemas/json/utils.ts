@@ -4,12 +4,19 @@ import { ErrorFieldsMixin } from "../error-mixin.js";
 
 const coerceDecimalInteger = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (typeof val === "bigint") {
+    const num = Number(val);
+    return Number.isSafeInteger(num) ? num : val;
+  }
+  if (typeof val === "number") {
+    return Object.is(val, -0) ? 0 : val;
+  }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
     if (!/^-?\d+$/.test(trimmed)) return val;
     const num = Number(trimmed);
-    return isNaN(num) ? val : num;
+    return isNaN(num) ? val : Object.is(num, -0) ? 0 : num;
   }
   return val;
 };
@@ -306,7 +313,12 @@ export const JsonNormalizeColumnSchema = z.object({
     .transform((v) => v ?? undefined)
     .describe("Deprecated: Use conditions instead"),
   outputFormat: z.preprocess(
-    (val) => (typeof val === "string" ? val.trim().toLowerCase() : val),
+    (val) =>
+      val === null
+        ? undefined
+        : typeof val === "string"
+          ? val.trim().toLowerCase()
+          : val,
     z
       .enum(["preserve", "text", "jsonb"])
       .optional()

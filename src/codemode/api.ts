@@ -8723,6 +8723,7 @@ function normalizeParams(
         dynamicMapping.push("deep");
       } else if (
         (typeof arg === "number" ||
+          typeof arg === "bigint" ||
           (typeof arg === "string" &&
             arg.trim() !== "" &&
             !isNaN(Number(arg)))) &&
@@ -8920,6 +8921,7 @@ function normalizeParams(
       const arg = args[i];
       if (
         (typeof arg === "number" ||
+          typeof arg === "bigint" ||
           (typeof arg === "string" &&
             (arg.trim() !== "" &&
               (!isNaN(Number(arg)) || !isConditionStr(arg))))) &&
@@ -8992,6 +8994,7 @@ function normalizeParams(
         dynamicMapping.push("outputFormat");
       } else if (
         (typeof arg === "number" ||
+          typeof arg === "bigint" ||
           (typeof arg === "string" &&
             arg.trim() !== "" &&
             !isNaN(Number(arg)))) &&
@@ -9065,6 +9068,7 @@ function normalizeParams(
       const arg = args[i];
       if (
         (typeof arg === "number" ||
+          typeof arg === "bigint" ||
           (typeof arg === "string" &&
             arg.trim() !== "" &&
             !isNaN(Number(arg)))) &&
@@ -13275,6 +13279,7 @@ function normalizeParams(
                             const v: unknown = arg[k as keyof typeof arg];
                             return (
                               typeof v === "number" ||
+                              typeof v === "bigint" ||
                               (typeof v === "string" &&
                                 /^\s*-?\d+(?:\.\d+)?\s*$/.test(v)) ||
                               argKeys.length > 1
@@ -13293,14 +13298,22 @@ function normalizeParams(
                             "where",
                             "whereClause",
                             "outputFormat",
-                            "format",
                             "targetFormat",
-                            "mode",
                             "expectedVersion",
                             "schema",
                             "database",
                             "db",
                             "alias",
+                            ...(["format", "mode"].filter((k) => {
+                              if (result["outputFormat"] === undefined) {
+                                return true;
+                              }
+                              const v: unknown = arg[k as keyof typeof arg];
+                              return (
+                                typeof v === "string" &&
+                                /^(?:preserve|text|jsonb)$/i.test(v.trim())
+                              );
+                            })),
                             ...(result["column"] === undefined
                               ? [
                                   "column",
@@ -13315,6 +13328,7 @@ function normalizeParams(
                               const v: unknown = arg[k as keyof typeof arg];
                               return (
                                 typeof v === "number" ||
+                                typeof v === "bigint" ||
                                 (typeof v === "string" &&
                                   /^\s*-?\d+(?:\.\d+)?\s*$/.test(v)) ||
                                 argKeys.length > 1

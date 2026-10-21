@@ -908,11 +908,23 @@ export function createJsonNormalizeColumnTool(
             "VALIDATION_ERROR",
           );
         }
-        if (isStrict && typeof colInfoRow?.["type"] === "string") {
-          const colDeclaredType = colInfoRow["type"].trim().toUpperCase();
+        const colDeclaredType =
+          isStrict && typeof colInfoRow?.["type"] === "string"
+            ? colInfoRow["type"].trim().toUpperCase()
+            : "";
+        if (isStrict && colDeclaredType !== "") {
+          if (
+            colDeclaredType === "INT" ||
+            colDeclaredType === "INTEGER" ||
+            colDeclaredType === "REAL"
+          ) {
+            throw new ValidationError(
+              `Cannot normalize '${unquoteIdentifier(column)}' (${colDeclaredType}) in STRICT table '${tableName}'. STRICT numeric columns cannot store TEXT or BLOB JSON values.`,
+              "VALIDATION_ERROR",
+            );
+          }
           if (
             input.outputFormat === "jsonb" &&
-            colDeclaredType !== "" &&
             colDeclaredType !== "BLOB" &&
             colDeclaredType !== "ANY"
           ) {
@@ -1138,11 +1150,12 @@ export function createJsonNormalizeColumnTool(
                 : typeof rawData === "string"
                   ? rawData
                   : undefined;
+            const isStrictBlob = isStrict && colDeclaredType === "BLOB";
             const isTextButMismatched =
               !wasJsonb &&
               ((rawTextStr !== undefined && rawTextStr !== normalized) ||
-                rawData instanceof Buffer ||
-                rawData instanceof Uint8Array);
+                (!isStrictBlob &&
+                  (rawData instanceof Buffer || rawData instanceof Uint8Array)));
 
             if (wasModified || needsFormatChange || isTextButMismatched) {
               const updateItem: RowUpdateItem = {
@@ -1172,10 +1185,16 @@ export function createJsonNormalizeColumnTool(
         const versionUpdate =
           input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
 
+        const isStrictBlob = isStrict && colDeclaredType === "BLOB";
         const executeBatch = async (
           batchUpdates: RowUpdateItem[],
           isJsonb: boolean,
         ): Promise<void> => {
+          const valExpr = isJsonb
+            ? "jsonb(?)"
+            : isStrictBlob
+              ? "CAST(? AS BLOB)"
+              : "?";
           const BATCH_SIZE = 50;
           for (let i = 0; i < batchUpdates.length; i += BATCH_SIZE) {
             const batch = batchUpdates.slice(i, i + BATCH_SIZE);
@@ -1191,7 +1210,7 @@ export function createJsonNormalizeColumnTool(
                 const idPlaceholder = u.idIsBigint[0]
                   ? "CAST(? AS INTEGER)"
                   : "?";
-                sql += `WHEN ${idPlaceholder} THEN ${isJsonb ? "jsonb(?)" : "?"} `;
+                sql += `WHEN ${idPlaceholder} THEN ${valExpr} `;
                 params.push(u.idValues[0], u.normalized);
               }
               sql += `ELSE ${column} END${versionUpdate} WHERE ${pkCol} IN (`;
@@ -1250,9 +1269,7 @@ export function createJsonNormalizeColumnTool(
                   whereBindParams.push(input.expectedVersion);
                 }
                 const whereClauseStr = whereParts.join(" AND ");
-                const updateSql = isJsonb
-                  ? `UPDATE ${table} SET ${column} = jsonb(?)${versionUpdate} WHERE ${whereClauseStr}`
-                  : `UPDATE ${table} SET ${column} = ?${versionUpdate} WHERE ${whereClauseStr}`;
+                const updateSql = `UPDATE ${table} SET ${column} = ${valExpr}${versionUpdate} WHERE ${whereClauseStr}`;
                 await adapter.executeWriteQuery(updateSql, [
                   u.normalized,
                   ...whereBindParams,
