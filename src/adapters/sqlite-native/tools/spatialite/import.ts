@@ -5,7 +5,10 @@ import {
   ResourceNotFoundError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
-import { unquoteIdentifier } from "../../../../utils/identifiers.js";
+import {
+  parseTableReference,
+  unquoteIdentifier,
+} from "../../../../utils/identifiers.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { SpatialiteImportOutputSchema } from "../../../sqlite/schemas/index.js";
 import { resolveAliases } from "../../../sqlite/types.js";
@@ -41,15 +44,23 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
       try {
         const aliased = resolveAliases(params, {
           table: "tableName",
+          tbl: "tableName",
           name: "tableName",
           type: "format",
+          sourceFormat: "format",
+          inputFormat: "format",
           geometry: "data",
           geom: "data",
           wkt: "data",
           geojson: "data",
+          value: "data",
+          input: "data",
           geomColumn: "geometryColumn",
+          geomCol: "geometryColumn",
           column: "geometryColumn",
           col: "geometryColumn",
+          columnName: "geometryColumn",
+          colName: "geometryColumn",
           epsg: "srid",
           crs: "srid",
           srs: "srid",
@@ -57,17 +68,31 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
           attributes: "additionalData",
           values: "additionalData",
           extra: "additionalData",
+          extraData: "additionalData",
+          additionalColumns: "additionalData",
+          otherColumns: "additionalData",
         });
         if (isRecord(aliased) && typeof aliased["tableName"] === "string") {
           const rawSchema =
             aliased["schema"] ?? aliased["database"] ?? aliased["db"];
-          if (
-            typeof rawSchema === "string" &&
-            rawSchema.trim() !== "" &&
-            !aliased["tableName"].includes(".")
-          ) {
-            aliased["tableName"] =
-              `${rawSchema.trim()}.${aliased["tableName"].trim()}`;
+          if (typeof rawSchema === "string" && rawSchema.trim() !== "") {
+            const schemaClean = unquoteIdentifier(rawSchema.trim()).trim();
+            const tblTrimmed = aliased["tableName"].trim();
+            const parsedRef = parseTableReference(tblTrimmed);
+            if (parsedRef.schema === undefined || parsedRef.schema === "") {
+              const tblUnquoted = unquoteIdentifier(tblTrimmed);
+              const quotedTbl =
+                tblUnquoted.includes(".") || tblUnquoted.startsWith(".")
+                  ? `"${tblUnquoted.replace(/"/g, '""')}"`
+                  : tblTrimmed;
+              aliased["tableName"] = `${schemaClean}.${quotedTbl}`;
+            } else if (
+              parsedRef.schema.toLowerCase() !== "main" &&
+              parsedRef.schema.toLowerCase() !== "temp"
+            ) {
+              aliased["tableName"] =
+                `${schemaClean}."${tblTrimmed.replace(/"/g, '""')}"`;
+            }
           }
         }
         const rawDataVal = isRecord(aliased) ? aliased["data"] : undefined;

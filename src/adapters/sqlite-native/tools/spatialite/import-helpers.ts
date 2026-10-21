@@ -122,14 +122,55 @@ export function sanitizeGeoJsonGeometry(
     if (!Array.isArray(geoms)) {
       throw new Error("Missing or invalid geometries array");
     }
+    const flattened: Record<string, unknown>[] = [];
+    for (const g of geoms) {
+      if (!isRecord(g)) {
+        throw new Error("Invalid geometry in GeometryCollection");
+      }
+      const child = sanitizeGeoJsonGeometry(g);
+      const childType = child["type"];
+      const coords = child["coordinates"];
+      if (
+        childType === "GeometryCollection" &&
+        Array.isArray(child["geometries"])
+      ) {
+        for (const sub of child["geometries"] as Record<string, unknown>[]) {
+          flattened.push(sub);
+        }
+      } else if (
+        childType === "MultiPoint" &&
+        Array.isArray(coords) &&
+        coords.length > 0 &&
+        coords.every((c) => Array.isArray(c))
+      ) {
+        for (const ptCoords of coords as unknown[]) {
+          flattened.push({ type: "Point", coordinates: ptCoords });
+        }
+      } else if (
+        childType === "MultiLineString" &&
+        Array.isArray(coords) &&
+        coords.length > 0 &&
+        coords.every((c) => Array.isArray(c))
+      ) {
+        for (const lineCoords of coords as unknown[]) {
+          flattened.push({ type: "LineString", coordinates: lineCoords });
+        }
+      } else if (
+        childType === "MultiPolygon" &&
+        Array.isArray(coords) &&
+        coords.length > 0 &&
+        coords.every((c) => Array.isArray(c))
+      ) {
+        for (const polyCoords of coords as unknown[]) {
+          flattened.push({ type: "Polygon", coordinates: polyCoords });
+        }
+      } else {
+        flattened.push(child);
+      }
+    }
     return {
       type: "GeometryCollection",
-      geometries: geoms.map((g) => {
-        if (!isRecord(g)) {
-          throw new Error("Invalid geometry in GeometryCollection");
-        }
-        return sanitizeGeoJsonGeometry(g);
-      }),
+      geometries: flattened,
     };
   }
   if (!Array.isArray(geom["coordinates"])) {

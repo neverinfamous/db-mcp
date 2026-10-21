@@ -8105,7 +8105,15 @@ function normalizeParams(
       !isSpatialDataString(args[1])
     ) {
       const schemaPrefix = args[0].trim().replace(/^["'`[]|["'`\]]$/g, "");
-      args = [`${schemaPrefix}.${args[1].trim()}`, ...args.slice(2)];
+      const rawTbl = args[1].trim();
+      const quotedTbl =
+        rawTbl.startsWith(".") ||
+        (rawTbl.includes(".") &&
+          !/^["'`[].*["'`\]]$/.test(rawTbl) &&
+          !/^(?:main|temp)\./i.test(rawTbl))
+          ? `"${rawTbl.replace(/"/g, '""')}"`
+          : rawTbl;
+      args = [`${schemaPrefix}.${quotedTbl}`, ...args.slice(2)];
     }
     const dynamicMapping: string[] = ["tableName"];
     if (args.length >= 2) {
@@ -11550,11 +11558,17 @@ function normalizeParams(
         if (
           !isGeoJsonObj &&
           ("data" in arg ||
+            "value" in arg ||
+            "input" in arg ||
             "wkt" in arg ||
             "geojson" in arg ||
             "geom" in arg ||
             "geometry" in arg ||
             "format" in arg ||
+            "sourceFormat" in arg ||
+            "source_format" in arg ||
+            "inputFormat" in arg ||
+            "input_format" in arg ||
             "srid" in arg ||
             "epsg" in arg ||
             "crs" in arg ||
@@ -11563,12 +11577,20 @@ function normalizeParams(
             "geometry_column" in arg ||
             "geomColumn" in arg ||
             "geom_column" in arg ||
+            "geomCol" in arg ||
+            "geom_col" in arg ||
             "additionalData" in arg ||
             "additional_data" in arg ||
+            "additionalColumns" in arg ||
+            "additional_columns" in arg ||
+            "otherColumns" in arg ||
+            "other_columns" in arg ||
             "properties" in arg ||
             "attributes" in arg ||
             "values" in arg ||
-            "extra" in arg)
+            "extra" in arg ||
+            "extraData" in arg ||
+            "extra_data" in arg)
         ) {
           break; // It contains tool options rather than a raw GeoJSON geometry object
         }
@@ -11790,13 +11812,22 @@ function normalizeParams(
             k === "geometryColumn" ||
             k === "geometry_column" ||
             k === "geomColumn" ||
-            k === "geom_column"
+            k === "geom_column" ||
+            k === "geomCol" ||
+            k === "geom_col"
           ) {
             return (
               result["geometryColumn"] === undefined && typeof val === "string"
             );
           }
-          if (k === "column" || k === "col") {
+          if (
+            k === "column" ||
+            k === "col" ||
+            k === "columnName" ||
+            k === "column_name" ||
+            k === "colName" ||
+            k === "col_name"
+          ) {
             return (
               result["geometryColumn"] === undefined &&
               typeof val === "string" &&
@@ -11805,7 +11836,13 @@ function normalizeParams(
                 "crs" in arg ||
                 "srs" in arg ||
                 "additionalData" in arg ||
-                "additional_data" in arg)
+                "additional_data" in arg ||
+                "additionalColumns" in arg ||
+                "additional_columns" in arg ||
+                "otherColumns" in arg ||
+                "other_columns" in arg ||
+                "extraData" in arg ||
+                "extra_data" in arg)
             );
           }
           if (k === "srid" || k === "epsg" || k === "crs" || k === "srs") {
@@ -11818,14 +11855,27 @@ function normalizeParams(
           if (
             k === "additionalData" ||
             k === "additional_data" ||
+            k === "additionalColumns" ||
+            k === "additional_columns" ||
+            k === "otherColumns" ||
+            k === "other_columns" ||
             k === "properties" ||
             k === "attributes" ||
             k === "values" ||
-            k === "extra"
+            k === "extra" ||
+            k === "extraData" ||
+            k === "extra_data"
           ) {
             return isRecord(val);
           }
-          if (k === "format" || k === "type") {
+          if (
+            k === "format" ||
+            k === "type" ||
+            k === "sourceFormat" ||
+            k === "source_format" ||
+            k === "inputFormat" ||
+            k === "input_format"
+          ) {
             return (
               result["format"] === undefined &&
               typeof val === "string" &&
