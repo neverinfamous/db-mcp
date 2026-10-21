@@ -7,12 +7,24 @@ const nullToUndefined = (val: unknown): unknown =>
 
 const coerceNumber = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (typeof val === "number") {
+    return Object.is(val, -0) ? 0 : val;
+  }
+  if (typeof val === "bigint") {
+    if (
+      val >= BigInt(Number.MIN_SAFE_INTEGER) &&
+      val <= BigInt(Number.MAX_SAFE_INTEGER)
+    ) {
+      return Number(val);
+    }
+    return val;
+  }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
     if (!/^[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/.test(trimmed)) return val;
     const num = Number(trimmed);
-    return Number.isFinite(num) ? num : val;
+    return Number.isFinite(num) ? (Object.is(num, -0) ? 0 : num) : val;
   }
   return val;
 };
@@ -21,6 +33,7 @@ const coerceBoolean = (val: unknown): unknown => {
   if (val === null) return undefined;
   if (typeof val === "string") {
     const lower = val.trim().toLowerCase();
+    if (lower === "") return undefined;
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
   }

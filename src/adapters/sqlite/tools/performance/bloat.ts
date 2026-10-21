@@ -67,12 +67,14 @@ export function createDetectBloatRiskTool(adapter: SqliteAdapter): ToolDefinitio
     annotations: readOnly("Detect Bloat Risk"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = DetectBloatSchema.parse(params);
+        const input = DetectBloatSchema.parse(params ?? undefined);
         const hasExplicitLimit =
           typeof params === "object" &&
           params !== null &&
           "limit" in params &&
-          params.limit !== undefined;
+          params.limit !== undefined &&
+          params.limit !== null &&
+          (typeof params.limit !== "string" || params.limit.trim() !== "");
         const limit = hasExplicitLimit
           ? input.limit
           : (input.maxTables ?? input.limit);
@@ -82,7 +84,10 @@ export function createDetectBloatRiskTool(adapter: SqliteAdapter): ToolDefinitio
           typeof params === "object" &&
           params !== null &&
           "includeZeroRisk" in params &&
-          params.includeZeroRisk !== undefined;
+          params.includeZeroRisk !== undefined &&
+          params.includeZeroRisk !== null &&
+          (typeof params.includeZeroRisk !== "string" ||
+            params.includeZeroRisk.trim() !== "");
         const includeZeroRisk = hasExplicitIncludeZeroRisk
           ? input.includeZeroRisk
           : (input.includeZero ?? input.includeZeroRisk);
@@ -179,20 +184,20 @@ async function gatherTableBloat(
 ): Promise<TableBloatEntry[]> {
   const tables: TableBloatEntry[] = [];
   const { virtualTables, shadowTables } =
-    await collectVirtualAndShadowTables(adapter);
+    await collectVirtualAndShadowTables(adapter, "main.");
 
   const buildDbstatQuery = (dbstatSource: string): string =>
     `WITH tree_sizes AS (
-       SELECT name, SUM(pgsize) as bytes, COUNT(pgsize) as pages FROM ${dbstatSource} GROUP BY name
+       SELECT name, SUM(pgsize) as bytes, COUNT(pgsize) as pages FROM ${dbstatSource} GROUP BY name COLLATE NOCASE
      )
      SELECT m.name, 
-            COALESCE(t.bytes, 0) + COALESCE(SUM(i_s.bytes), 0) as size_bytes,
-            COALESCE(t.pages, 0) + COALESCE(SUM(i_s.pages), 0) as page_count
-     FROM sqlite_master m
+            COALESCE(MAX(t.bytes), 0) + COALESCE(SUM(i_s.bytes), 0) as size_bytes,
+            COALESCE(MAX(t.pages), 0) + COALESCE(SUM(i_s.pages), 0) as page_count
+     FROM main.sqlite_master m
      LEFT JOIN tree_sizes t ON t.name = m.name COLLATE NOCASE
-     LEFT JOIN sqlite_master i ON i.type = 'index' AND i.tbl_name = m.name COLLATE NOCASE
+     LEFT JOIN main.sqlite_master i ON i.type = 'index' AND i.tbl_name = m.name COLLATE NOCASE
      LEFT JOIN tree_sizes i_s ON i_s.name = i.name COLLATE NOCASE
-     WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%' AND m.name NOT LIKE '_mcp_%'
+     WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND m.name NOT LIKE '\\_mcp\\_%' ESCAPE '\\'
      GROUP BY m.name ORDER BY size_bytes DESC`;
 
   try {
@@ -248,7 +253,7 @@ async function gatherTableBloat(
   } catch {
     // Fallback when dbstat is unavailable
     const result = await adapter.executeReadQuery(
-      `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%' ORDER BY name`,
+      `SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_mcp\\_%' ESCAPE '\\' ORDER BY name`,
     );
 
     const fallbackTables: string[] = [];
@@ -370,7 +375,7 @@ function scoreBloat(
 
   // Factor 4: Journal mode (15%)
   let jmScore = 0;
-  if (journalMode !== "wal" && sizeMB >= 10) jmScore = 50;
+  if (journalMode.toLowerCase() !== "wal" && sizeMB >= 10) jmScore = 50;
 
   const riskScore = Math.round(
     fragScore * 0.4 + sizeScore * 0.25 + avScore * 0.2 + jmScore * 0.15,
@@ -385,7 +390,7 @@ function scoreBloat(
     recommendations.push(
       "auto_vacuum is disabled. Enable with PRAGMA auto_vacuum = INCREMENTAL or run periodic VACUUM.",
     );
-  if (journalMode !== "wal" && sizeMB >= 10)
+  if (journalMode.toLowerCase() !== "wal" && sizeMB >= 10)
     recommendations.push(
       "Consider switching to WAL mode (PRAGMA journal_mode = WAL) for better concurrent performance.",
     );

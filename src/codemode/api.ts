@@ -604,6 +604,7 @@ function normalizeParams(
         if (
           (methodName === "detectSchemaRisks" ||
             methodName === "schemaRisks" ||
+            methodName === "risks" ||
             methodName === "detectBloatRisk" ||
             methodName === "bloatRisk" ||
             methodName === "bloat" ||
@@ -1938,6 +1939,7 @@ function normalizeParams(
           ["true", "false"].includes(arg.trim().toLowerCase()));
       const isNumLike =
         typeof arg === "number" ||
+        typeof arg === "bigint" ||
         (typeof arg === "string" &&
           arg.trim() !== "" &&
           !isBoolLike &&
@@ -1988,6 +1990,7 @@ function normalizeParams(
           ["true", "false"].includes(arg.trim().toLowerCase()));
       const isNumLike =
         typeof arg === "number" ||
+        typeof arg === "bigint" ||
         (typeof arg === "string" &&
           arg.trim() !== "" &&
           !isBoolLike &&
@@ -4081,6 +4084,7 @@ function normalizeParams(
           ["true", "false"].includes(arg.trim().toLowerCase()));
       const isNumLike =
         typeof arg === "number" ||
+        typeof arg === "bigint" ||
         (typeof arg === "string" &&
           arg.trim() !== "" &&
           !isBoolLike &&
