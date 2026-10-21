@@ -1574,6 +1574,42 @@ function normalizeParams(
     }
   }
   if (methodName === "groupObject" || scopedKey === "json.groupObject") {
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string"
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const rawSecondCol = args[2].trim();
+      const isWhereLikeSecondCol =
+        /[=<>!]|--|\/\*|;|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(
+          rawSecondCol,
+        );
+      if (
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !rawTbl.startsWith("$") &&
+        !rawSecondCol.startsWith("$") &&
+        !rawSecondCol.startsWith("[") &&
+        !rawSecondCol.startsWith("{") &&
+        !/^(?:true|false|-?\d+)$/i.test(rawSecondCol) &&
+        !isWhereLikeSecondCol
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
     const isAggStr = (val: unknown): boolean =>
       typeof val === "string" &&
       /^(count|sum|avg|min|max|group_concat|total)\s*\(/i.test(val.trim());
@@ -1655,6 +1691,7 @@ function normalizeParams(
         }
       } else if (
         typeof arg === "number" ||
+        typeof arg === "bigint" ||
         (typeof arg === "string" && /^-?\d+$/.test(arg.trim()))
       ) {
         if (!dynamicMapping.includes("limit")) {
@@ -1668,6 +1705,7 @@ function normalizeParams(
       } else if (
         (typeof arg === "string" ||
           arg === undefined ||
+          arg === null ||
           (Array.isArray(arg) &&
             arg.length === 1 &&
             typeof arg[0] === "string")) &&
@@ -8404,6 +8442,42 @@ function normalizeParams(
   }
 
   if (methodName === "groupArray" || scopedKey === "json.groupArray") {
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string"
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const rawValCol = args[2].trim();
+      const isWhereLikeValCol =
+        /[=<>!]|--|\/\*|;|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(
+          rawValCol,
+        );
+      if (
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !rawTbl.startsWith("$") &&
+        !rawValCol.startsWith("$") &&
+        !rawValCol.startsWith("[") &&
+        !rawValCol.startsWith("{") &&
+        !/^(?:true|false|-?\d+)$/i.test(rawValCol) &&
+        !isWhereLikeValCol
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
     const dynamicMapping: string[] = ["table", "valueColumn"];
     const restKeys = [
       "groupByColumn",
@@ -8433,6 +8507,7 @@ function normalizeParams(
         }
       } else if (
         typeof arg === "number" ||
+        typeof arg === "bigint" ||
         (typeof arg === "string" && /^-?\d+$/.test(arg.trim()))
       ) {
         if (!dynamicMapping.includes("limit")) {
@@ -8446,6 +8521,7 @@ function normalizeParams(
       } else if (
         (typeof arg === "string" ||
           arg === undefined ||
+          arg === null ||
           (Array.isArray(arg) &&
             arg.length === 1 &&
             typeof arg[0] === "string")) &&

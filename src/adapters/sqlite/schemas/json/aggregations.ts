@@ -3,17 +3,32 @@ import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 
 const coerceDecimalInteger = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  if (typeof val === "bigint") {
+    const num = Number(val);
+    if (Number.isSafeInteger(num)) {
+      return Object.is(num, -0) ? 0 : num;
+    }
+    return val;
+  }
+  if (typeof val === "number") {
+    return Object.is(val, -0) ? 0 : val;
+  }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
     if (!/^-?\d+$/.test(trimmed)) return val;
     const num = Number(trimmed);
+    if (Number.isSafeInteger(num)) {
+      return Object.is(num, -0) ? 0 : num;
+    }
     return isNaN(num) ? val : num;
   }
   return val;
 };
 
 const coerceBoolean = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "string") {
     const lower = val.trim().toLowerCase();
     if (lower === "true" || lower === "1") return true;
@@ -72,7 +87,12 @@ export const JsonEachSchema = z.object({
       message: "Column name cannot be empty",
     })
     .describe("JSON column name"),
-  path: z.string().optional().describe("Path to expand (defaults to $)"),
+  path: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined)
+    .describe("Path to expand (defaults to $)"),
   conditions: z
     .preprocess(
       normalizeConditions,
@@ -122,7 +142,9 @@ export const JsonGroupArraySchema = z.object({
     .refine((c) => c.trim().length > 0, {
       message: "groupByColumn cannot be empty",
     })
+    .nullable()
     .optional()
+    .transform((v) => v ?? undefined)
     .describe(
       "Column to group by. For JSON collection tables, use allowExpressions with json_extract(data, '$.field') instead.",
     ),
@@ -169,7 +191,9 @@ export const JsonGroupObjectSchema = z.object({
     .refine((c) => c.trim().length > 0, {
       message: "keyColumn cannot be empty",
     })
+    .nullable()
     .optional()
+    .transform((v) => v ?? undefined)
     .describe(
       "Column for object keys (or SQL expression if allowExpressions is true). Defaults to rowid.",
     ),
@@ -179,7 +203,9 @@ export const JsonGroupObjectSchema = z.object({
     .refine((c) => c.trim().length > 0, {
       message: "valueColumn cannot be empty",
     })
+    .nullable()
     .optional()
+    .transform((v) => v ?? undefined)
     .describe(
       "Column for object values (or SQL expression if allowExpressions is true). For aggregates like COUNT(*), use aggregateFunction instead.",
     ),
@@ -189,7 +215,9 @@ export const JsonGroupObjectSchema = z.object({
     .refine((c) => c.trim().length > 0, {
       message: "groupByColumn cannot be empty",
     })
+    .nullable()
     .optional()
+    .transform((v) => v ?? undefined)
     .describe(
       "Column to group by. For JSON collection tables, use allowExpressions with json_extract(data, '$.field') instead.",
     ),
@@ -215,7 +243,9 @@ export const JsonGroupObjectSchema = z.object({
     .refine((f) => f.trim().length > 0, {
       message: "aggregateFunction cannot be empty",
     })
+    .nullable()
     .optional()
+    .transform((v) => v ?? undefined)
     .describe(
       "Aggregate function to use for values (e.g., 'COUNT(*)', 'SUM(amount)', 'AVG(price)'). When provided, builds object from pre-aggregated subquery results.",
     ),
