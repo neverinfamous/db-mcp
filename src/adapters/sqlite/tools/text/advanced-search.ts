@@ -39,13 +39,10 @@ function computeFuzzySimilarity(
   const lenDiff = Math.abs(a.length - b.length);
   const lengthBoundSim = 1 - lenDiff / maxFullLen;
   if (lengthBoundSim < threshold) return 0;
-  const aComp = a.length > 255 ? truncateSurrogateSafe(a, 255) : a;
-  const bComp = b.length > 255 ? truncateSurrogateSafe(b, 255) : b;
-  const compMaxLen = Math.max(aComp.length, bComp.length);
-  const maxDist = Math.ceil(compMaxLen * (1 - threshold));
-  const distance = levenshtein(aComp, bComp, maxDist);
+  const maxDist = Math.ceil(maxFullLen * (1 - threshold));
+  const distance = levenshtein(a, b, maxDist);
   if (distance > maxDist) return 0;
-  return Math.min(lengthBoundSim, 1 - distance / compMaxLen);
+  return Math.max(0, Math.min(lengthBoundSim, 1 - distance / maxFullLen));
 }
 
 /**
@@ -359,4 +356,3 @@ export function createAdvancedSearchTool(
     },
   };
 }
-

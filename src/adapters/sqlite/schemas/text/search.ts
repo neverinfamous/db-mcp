@@ -75,6 +75,7 @@ const isBinaryBufferOrView = (
 };
 
 const coerceNumberArray = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (Array.isArray(val)) {
     return (val as unknown[]).map(coerceNumber);
   }
@@ -145,7 +146,14 @@ const coerceNumberArray = (val: unknown): unknown => {
   return val;
 };
 
+const stripSurroundingQuotes = (s: string): string =>
+  s
+    .trim()
+    .replace(/^["'`]+|["'`]+$/g, "")
+    .trim();
+
 const coerceTechniques = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return [];
@@ -154,7 +162,9 @@ const coerceTechniques = (val: unknown): unknown => {
         const parsed: unknown = JSON.parse(trimmed);
         if (Array.isArray(parsed)) {
           return (parsed as unknown[]).map((item) =>
-            typeof item === "string" ? item.trim().toLowerCase() : String(item),
+            typeof item === "string"
+              ? stripSurroundingQuotes(item).toLowerCase()
+              : String(item),
           );
         }
       } catch {
@@ -164,14 +174,16 @@ const coerceTechniques = (val: unknown): unknown => {
     if (trimmed.includes(",")) {
       return trimmed
         .split(",")
-        .map((s) => s.trim().toLowerCase())
+        .map((s) => stripSurroundingQuotes(s).toLowerCase())
         .filter(Boolean);
     }
-    return [trimmed.toLowerCase()];
+    return [stripSurroundingQuotes(trimmed).toLowerCase()];
   }
   if (Array.isArray(val)) {
     return (val as unknown[]).map((item) =>
-      typeof item === "string" ? item.trim().toLowerCase() : String(item),
+      typeof item === "string"
+        ? stripSurroundingQuotes(item).toLowerCase()
+        : String(item),
     );
   }
   return val;
@@ -315,11 +327,18 @@ const normalizeWherePolymorphism = (res: Record<string, unknown>): void => {
 
 const pickAliasValue = (...vals: unknown[]): unknown => {
   for (const v of vals) {
-    if (v !== undefined && !(typeof v === "string" && v.trim() === "")) {
+    if (
+      v !== undefined &&
+      v !== null &&
+      !(typeof v === "string" && v.trim() === "")
+    ) {
       return v;
     }
   }
-  return vals.find((v) => v !== undefined);
+  return (
+    vals.find((v) => v !== undefined && v !== null) ??
+    vals.find((v) => v !== undefined)
+  );
 };
 
 const resolveFuzzyMatchAliases = (val: unknown): unknown => {
@@ -592,12 +611,26 @@ const resolveAdvancedSearchAliases = (val: unknown): unknown => {
     for (const [k, v] of Object.entries(val)) {
       res[k.replace(/_([a-z])/g, (_, l: string) => l.toUpperCase())] = v;
     }
-    const table = pickAliasValue(
+    const rawSchema = pickAliasValue(
+      res["schema"],
+      res["database"],
+      res["db"],
+      res["alias"],
+    );
+    const rawTable = pickAliasValue(
       res["table"],
       res["tableName"],
       res["name"],
       res["tbl"],
     );
+    const table =
+      typeof rawSchema === "string" &&
+      rawSchema.trim() !== "" &&
+      typeof rawTable === "string" &&
+      rawTable.trim() !== "" &&
+      !rawTable.includes(".")
+        ? `${rawSchema.trim()}.${rawTable.trim()}`
+        : rawTable;
     const column = pickAliasValue(
       res["column"],
       res["columnName"],
@@ -654,7 +687,9 @@ export const AdvancedSearchSchema = z.preprocess(
         message: "Table name cannot be empty",
       })
       .describe("Table name"),
-    tableName: z.string().optional().describe("Alias for table"),
+    tableName: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for table"),
     column: z
       .string()
       .min(1, "Column name is required")
@@ -662,10 +697,16 @@ export const AdvancedSearchSchema = z.preprocess(
         message: "Column name cannot be empty",
       })
       .describe("Column to search"),
-    columnName: z.string().optional().describe("Alias for column"),
+    columnName: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for column"),
     searchTerm: z.string().max(1000, "Search term is too long").describe("Search term"),
-    query: z.string().optional().describe("Alias for searchTerm"),
-    search: z.string().optional().describe("Alias for searchTerm"),
+    query: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for searchTerm"),
+    search: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for searchTerm"),
     techniques: z
       .preprocess(
         coerceTechniques,
@@ -698,11 +739,15 @@ export const AdvancedSearchSchema = z.preprocess(
       )
       .describe("Optional WHERE conditions"),
     whereClause: z
-      .string()
-      .refine((w) => w.trim().length > 0, {
-        message: "WHERE clause cannot be empty",
-      })
-      .optional()
+      .preprocess(
+        nullToUndefined,
+        z
+          .string()
+          .refine((w) => w.trim().length > 0, {
+            message: "WHERE clause cannot be empty",
+          })
+          .optional(),
+      )
       .describe("Deprecated: Use conditions instead"),
     limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100)),
     offset: z.preprocess(
@@ -726,12 +771,26 @@ const resolveHybridSearchAliases = (val: unknown): unknown => {
     for (const [k, v] of Object.entries(val)) {
       res[k.replace(/_([a-z])/g, (_, l: string) => l.toUpperCase())] = v;
     }
-    const table = pickAliasValue(
+    const rawSchema = pickAliasValue(
+      res["schema"],
+      res["database"],
+      res["db"],
+      res["alias"],
+    );
+    const rawTable = pickAliasValue(
       res["table"],
       res["tableName"],
       res["name"],
       res["tbl"],
     );
+    const table =
+      typeof rawSchema === "string" &&
+      rawSchema.trim() !== "" &&
+      typeof rawTable === "string" &&
+      rawTable.trim() !== "" &&
+      !rawTable.includes(".")
+        ? `${rawSchema.trim()}.${rawTable.trim()}`
+        : rawTable;
     const query = pickAliasValue(
       res["query"],
       res["searchTerm"],
@@ -751,7 +810,7 @@ const resolveHybridSearchAliases = (val: unknown): unknown => {
       res["col"],
     );
     let queryVector = res["queryVector"] ?? res["embedding"] ?? res["vec"];
-    if (res["vector"] !== undefined) {
+    if (res["vector"] !== undefined && res["vector"] !== null) {
       if (
         typeof res["vector"] === "string" &&
         !res["vector"].trim().startsWith("[") &&
@@ -815,19 +874,36 @@ export const HybridSearchSchema = z.preprocess(
         message: "Table name cannot be empty",
       })
       .describe("Table name"),
-    tableName: z.string().optional().describe("Alias for table"),
-    query: z.string().max(1000, "Query is too long").optional().default("").describe("Text search query (FTS5)"),
-    searchTerm: z.string().optional().describe("Alias for query"),
+    tableName: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for table"),
+    query: z
+      .preprocess(
+        nullToUndefined,
+        z.string().max(1000, "Query is too long").optional().default(""),
+      )
+      .describe("Text search query (FTS5)"),
+    searchTerm: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for query"),
     vectorColumn: z
-      .string()
-      .min(1, "Vector column name is required")
-      .refine((c) => c.trim().length > 0, {
-        message: "Vector column name cannot be empty",
-      })
-      .optional()
+      .preprocess(
+        nullToUndefined,
+        z
+          .string()
+          .min(1, "Vector column name is required")
+          .refine((c) => c.trim().length > 0, {
+            message: "Vector column name cannot be empty",
+          })
+          .optional(),
+      )
       .describe("Vector column to search"),
-    vector_column: z.string().optional().describe("Alias for vectorColumn"),
-    embeddingColumn: z.string().optional().describe("Alias for vectorColumn"),
+    vector_column: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for vectorColumn"),
+    embeddingColumn: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for vectorColumn"),
     queryVector: z.preprocess(
       coerceNumberArray,
       z
@@ -849,8 +925,10 @@ export const HybridSearchSchema = z.preprocess(
     k: z.preprocess(coerceNumber, z.number().optional()).describe("Alias for rrfK"),
     metric: z.preprocess(
       (val) => {
+        if (val === null) return undefined;
         if (typeof val === "string") {
-          const lower = val.trim().toLowerCase();
+          const lower = stripSurroundingQuotes(val).toLowerCase();
+          if (lower === "") return undefined;
           if (lower === "l2" || lower === "euclidean_distance") return "euclidean";
           if (lower === "inner_product" || lower === "innerproduct" || lower === "ip" || lower === "dot_product") return "dot";
           return lower;
@@ -863,14 +941,20 @@ export const HybridSearchSchema = z.preprocess(
         .describe("Vector similarity metric"),
     ),
     ftsTable: z
-      .string()
-      .min(1, "FTS table name cannot be empty")
-      .refine((t) => t.trim().length > 0, {
-        message: "FTS table name cannot be empty",
-      })
-      .optional()
+      .preprocess(
+        nullToUndefined,
+        z
+          .string()
+          .min(1, "FTS table name cannot be empty")
+          .refine((t) => t.trim().length > 0, {
+            message: "FTS table name cannot be empty",
+          })
+          .optional(),
+      )
       .describe("Optional FTS virtual table name. If provided, text search runs against this table and vector search against 'table' (assuming they share rowids)."),
-    fts_table: z.string().optional().describe("Alias for ftsTable"),
+    fts_table: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for ftsTable"),
     ftsWeight: z.preprocess(
       coerceNumber,
       z.number().min(0).optional().default(1.0).describe("Weight for FTS score in RRF (default: 1.0)"),
@@ -891,11 +975,15 @@ export const HybridSearchSchema = z.preprocess(
       )
       .describe("Optional WHERE conditions"),
     whereClause: z
-      .string()
-      .refine((w) => w.trim().length > 0, {
-        message: "WHERE clause cannot be empty",
-      })
-      .optional()
+      .preprocess(
+        nullToUndefined,
+        z
+          .string()
+          .refine((w) => w.trim().length > 0, {
+            message: "WHERE clause cannot be empty",
+          })
+          .optional(),
+      )
       .describe("Deprecated: Use conditions instead"),
   }),
 );

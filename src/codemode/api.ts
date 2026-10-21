@@ -4457,6 +4457,7 @@ function normalizeParams(
     };
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
+      typeof v === "bigint" ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
@@ -4474,10 +4475,48 @@ function normalizeParams(
       ) {
         return true;
       }
-      return /^(exact|fuzzy|phonetic)(\s*,\s*(exact|fuzzy|phonetic))*$/i.test(
+      return /^(?:["'`]?(?:exact|fuzzy|phonetic)["'`]?)(\s*,\s*["'`]?(?:exact|fuzzy|phonetic)["'`]?)*$/i.test(
         trimmed,
       );
     };
+
+    if (
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string" &&
+      ((typeof args[3] === "string" &&
+        !isTechniquesString(args[3]) &&
+        !isWhereString(args[3]) &&
+        !isBooleanArg(args[3]) &&
+        !isNumericArg(args[3])) ||
+        (args.length === 4 &&
+          isRecord(args[3]) &&
+          ("searchTerm" in args[3] ||
+            "search_term" in args[3] ||
+            "query" in args[3] ||
+            "search" in args[3] ||
+            "term" in args[3] ||
+            "q" in args[3])))
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      if (
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase())
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
 
     const dynamicMapping: string[] = ["table", "column", "searchTerm"];
     let assignedTechniques = false;
@@ -4524,9 +4563,11 @@ function normalizeParams(
         const numVal =
           typeof arg === "number"
             ? arg
-            : typeof arg === "string"
-              ? Number(arg.trim())
-              : 0;
+            : typeof arg === "bigint"
+              ? Number(arg)
+              : typeof arg === "string"
+                ? Number(arg.trim())
+                : 0;
         const hasLaterNumeric = args
           .slice(i + 1)
           .some((later) => isNumericArg(later));
@@ -4572,7 +4613,11 @@ function normalizeParams(
     (methodName === "hybridSearch" ||
       scopedKey === "text.hybridSearch" ||
       methodName === "hybrid" ||
-      scopedKey === "text.hybrid") &&
+      scopedKey === "text.hybrid" ||
+      methodName === "rrfSearch" ||
+      scopedKey === "text.rrfSearch" ||
+      methodName === "rrf" ||
+      scopedKey === "text.rrf") &&
     args.length >= 2
   ) {
     const isVectorLikeArg = (v: unknown): boolean =>
@@ -4580,11 +4625,18 @@ function normalizeParams(
         (v.length === 0 || typeof v[0] !== "object" || v[0] === null)) ||
       ArrayBuffer.isView(v) ||
       v instanceof ArrayBuffer ||
-      (typeof v === "string" && /^\s*\[[\d\s,eE.+-]*\]\s*$/.test(v));
+      (typeof v === "string" &&
+        (/^\s*\[[\d\s,eE.+-]*\]\s*$/.test(v) ||
+          (v.includes(",") &&
+            /^\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?(?:\s*,\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)+\s*$/.test(
+              v,
+            ))));
 
     const isMetricLikeArg = (v: unknown): boolean =>
       typeof v === "string" &&
-      /^(cosine|l2|euclidean|dot|inner_product|ip|manhattan)$/i.test(v.trim());
+      /^(cosine|l2|euclidean|dot|inner_product|ip|manhattan)$/i.test(
+        v.trim().replace(/^["'`]+|["'`]+$/g, ""),
+      );
 
     const isSqlConditionLikeArg = (v: unknown): boolean => {
       if (typeof v !== "string") return false;
@@ -4605,6 +4657,35 @@ function normalizeParams(
       v.trim() !== "" &&
       !/^0[xbo]/i.test(v.trim()) &&
       Number.isFinite(Number(v.trim()));
+
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      !isVectorLikeArg(args[1]) &&
+      !isMetricLikeArg(args[1]) &&
+      !isSqlConditionLikeArg(args[1]) &&
+      !isNumericStringArg(args[1])
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      if (
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase())
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
 
     const hasAnyVectorArg = args.slice(1).some(isVectorLikeArg);
     const nonConditionStringArgCount = args
@@ -4677,14 +4758,17 @@ function normalizeParams(
         markHybridAssigned("conditions");
       } else if (
         typeof arg === "number" ||
+        typeof arg === "bigint" ||
         ((assignedQuery || assignedQueryVector) && isNumericStringArg(arg))
       ) {
         const numVal =
           typeof arg === "number"
             ? arg
-            : typeof arg === "string"
-              ? Number(arg.trim())
-              : 0;
+            : typeof arg === "bigint"
+              ? Number(arg)
+              : typeof arg === "string"
+                ? Number(arg.trim())
+                : 0;
         if (
           !assignedFtsWeight &&
           !Number.isInteger(numVal) &&

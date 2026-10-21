@@ -106,7 +106,30 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         if (rawVectorCol !== undefined) {
+          if (
+            hasVector &&
+            rawQuery.trim() === "" &&
+            !validColumns.has(
+              resolveBareColumnName(
+                rawVectorCol,
+                tableCheck.table,
+                validColumns,
+              ).toLowerCase(),
+            ) &&
+            (validColumns.has("embedding") || validColumns.has("vector"))
+          ) {
+            rawQuery = rawVectorCol.replaceAll("\x00", "");
+            rawVectorCol = validColumns.has("embedding")
+              ? "embedding"
+              : "vector";
+          }
           await validateColumnExists(adapter, input.table, rawVectorCol);
+        } else if (hasVector) {
+          if (validColumns.has("embedding")) {
+            rawVectorCol = "embedding";
+          } else if (validColumns.has("vector")) {
+            rawVectorCol = "vector";
+          }
         }
 
         const ftsWeight = input.ftsWeight ?? 1.0;

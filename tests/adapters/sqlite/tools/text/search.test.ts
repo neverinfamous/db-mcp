@@ -1446,5 +1446,93 @@ describe("Text Search Tools", () => {
       expect(result.success).toBe(false);
       expect(result.code).toBe("COLUMN_NOT_FOUND");
     });
+
+    it("should compute accurate fuzzy similarity for >255-char strings sharing a 255-char prefix", async () => {
+      await adapter.executeWriteQuery(`
+        CREATE TEMP TABLE temp_long_fuzzy (id INTEGER PRIMARY KEY, val TEXT);
+      `);
+      const prefix = "a".repeat(255);
+      await adapter.executeWriteQuery(
+        `INSERT INTO temp.temp_long_fuzzy (id, val) VALUES (1, '${prefix}${"x".repeat(45)}'), (2, '${prefix}${"y".repeat(45)}')`,
+      );
+      const result = (await tools.get("sqlite_advanced_search")?.({
+        table: "temp.temp_long_fuzzy",
+        column: "val",
+        searchTerm: `${prefix}${"x".repeat(45)}`,
+        techniques: ["fuzzy"],
+        fuzzyThreshold: 0.8,
+      })) as {
+        success: boolean;
+        matches: { rowid: number; bestScore: number }[];
+      };
+
+      expect(result.success).toBe(true);
+      expect(result.matches).toHaveLength(2);
+      const row1 = result.matches.find((m) => m.rowid === 1);
+      const row2 = result.matches.find((m) => m.rowid === 2);
+      expect(row1?.bestScore).toBe(1);
+      expect(row2?.bestScore).toBe(0.85);
+    });
+
+    it("should support multiSearch, rrfSearch, schema-first positional args, 3-arg hybridSearch, and null/quoted coercions", async () => {
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      await adapter.executeWriteQuery(
+        `CREATE TEMP TABLE texts (id INTEGER PRIMARY KEY, name TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO temp.texts VALUES (1, 'TempOnlyRow')`,
+      );
+      await adapter.executeWriteQuery(`
+        CREATE TABLE emb_items (
+          id INTEGER PRIMARY KEY,
+          title TEXT,
+          embedding TEXT
+        )
+      `);
+      await adapter.executeWriteQuery(`
+        INSERT INTO emb_items VALUES
+          (1, 'Machine learning guide', '[1.0, 0.0, 0.0]'),
+          (2, 'Database indexing guide', '[0.0, 1.0, 0.0]')
+      `);
+
+      const advObj = (await api.text["multiSearch"]?.({
+        schema: "main",
+        table: "texts",
+        column: "name",
+        searchTerm: "Alice",
+        techniques: '"exact"',
+        whereClause: null,
+        includeFacets: null,
+      })) as { success: boolean; matchCount: number };
+      expect(advObj.success).toBe(true);
+      expect(advObj.matchCount).toBe(1);
+
+      const advPos = (await api.text["advancedSearch"]?.(
+        "main",
+        "texts",
+        "name",
+        "Alice",
+        ["exact"],
+      )) as { success: boolean; matchCount: number };
+      expect(advPos.success).toBe(true);
+      expect(advPos.matchCount).toBe(1);
+
+      const hyb3Arg = (await api.text["rrfSearch"]?.("emb_items", "Machine", [
+        1.0, 0.0, 0.0,
+      ])) as { success: boolean; matchCount: number };
+      expect(hyb3Arg.success).toBe(true);
+      expect(hyb3Arg.matchCount).toBeGreaterThan(0);
+
+      const hybCsv = (await api.text["hybridSearch"]?.(
+        "main",
+        "emb_items",
+        "embedding",
+        "Machine",
+        "1.0, 0.0, 0.0",
+        '"euclidean"',
+      )) as { success: boolean; matchCount: number };
+      expect(hybCsv.success).toBe(true);
+      expect(hybCsv.matchCount).toBeGreaterThan(0);
+    });
   });
 });
