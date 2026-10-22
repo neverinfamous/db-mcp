@@ -188,6 +188,37 @@ describe("Core Tools - Triggers", () => {
       expect(litTempInMainRes.success).toBe(true);
       expect(litTempInMainRes.triggers.map((t) => t.name)).toEqual(["temp.lit_main_tr"]);
     });
+
+    it("should scope unqualified table filters to the resolved schema (plus temp) and not leak same-named attached tables", async () => {
+      await adapter.rawQuery("ATTACH DATABASE ':memory:' AS aux_scope");
+      await adapter.executeWriteQuery("CREATE TABLE aux_scope.test_table (id INTEGER)");
+      await adapter.executeWriteQuery(
+        "CREATE TRIGGER aux_scope.aux_only_tr AFTER INSERT ON test_table BEGIN SELECT 1; END;",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TRIGGER temp_scope_tr AFTER DELETE ON main.test_table BEGIN SELECT 1; END;",
+      );
+
+      const unqualified = (await tools.get("sqlite_list_triggers")?.({
+        table: "test_table",
+      })) as { success: boolean; triggers: Array<{ name: string }> };
+      expect(unqualified.success).toBe(true);
+      const names = unqualified.triggers.map((t) => t.name).sort();
+      expect(names).toEqual(["insert_val", "temp_scope_tr", "update_val"]);
+
+      const auxQualified = (await tools.get("sqlite_list_triggers")?.({
+        table: "aux_scope.test_table",
+      })) as { success: boolean; triggers: Array<{ name: string }> };
+      expect(auxQualified.success).toBe(true);
+      expect(auxQualified.triggers.map((t) => t.name)).toEqual(["aux_only_tr"]);
+
+      const unfiltered = (await tools.get("sqlite_list_triggers")?.({})) as {
+        success: boolean;
+        triggers: Array<{ name: string }>;
+      };
+      expect(unfiltered.triggers.map((t) => t.name)).toContain("aux_only_tr");
+      await adapter.rawQuery("DETACH DATABASE aux_scope");
+    });
   });
 
   describe("sqlite_create_trigger", () => {

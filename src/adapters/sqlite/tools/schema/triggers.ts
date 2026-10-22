@@ -131,6 +131,10 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
 
         let schemaPrefix: string | null = null;
         let actualTableName: string | undefined = input.table;
+        // Schema an unqualified table reference resolved to (temp → main → attached).
+        // Used to scope the cross-schema query so same-named tables in other
+        // attached databases don't leak their triggers into the result.
+        let resolvedTableSchema: string | null = null;
 
         if (input.schema !== undefined) {
           try {
@@ -226,6 +230,7 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
             try {
               const resolved = await validateTableExists(adapter, tableRefToValidate);
               actualTableName = resolved.table;
+              resolvedTableSchema = resolved.schema;
               if (
                 schemaPrefix !== null ||
                 (!entirelyQuoted &&
@@ -334,7 +339,18 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
           }
           sql += " ORDER BY tbl_name, name";
         } else {
-          const schemas = await getDatabaseSchemas(adapter);
+          const allSchemas = await getDatabaseSchemas(adapter);
+          // An unqualified table resolves to exactly one schema; only that schema's
+          // triggers (plus TEMP triggers, which may target non-temp tables) apply.
+          const scopeSchema = actualTableName !== undefined ? resolvedTableSchema : null;
+          const schemas =
+            scopeSchema !== null && scopeSchema !== ""
+              ? allSchemas.filter(
+                  (s) =>
+                    s.toLowerCase() === scopeSchema.toLowerCase() ||
+                    s.toLowerCase() === "temp",
+                )
+              : allSchemas;
           const queries = schemas.map((schema) => {
             if (schema.toLowerCase() === "temp") {
               return `SELECT name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'trigger'`;

@@ -25,7 +25,7 @@ export const ExecuteCodeSchema = z.object({
     .describe(
       "JavaScript code to execute. Access all SQLite tools via sqlite.* API. " +
         "Use sqlite.help() to discover groups, sqlite.<group>.help() for methods. " +
-        "Example: const tables = await sqlite.core.listTables(); return tables;",
+        "Example: const tables = await sqlite.schema.listTables(); return tables;",
     ),
   timeout: z.preprocess(
     coerceNumber,

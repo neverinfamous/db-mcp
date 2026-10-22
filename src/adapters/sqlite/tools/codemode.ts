@@ -73,7 +73,7 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
   return {
     name: "sqlite_execute_code",
     description:
-      "Execute JS in a sandbox using the sqlite.* API (e.g. sqlite.core.listTables()). " +
+      "Execute JS in a sandbox using the sqlite.* API (e.g. sqlite.schema.listTables()). " +
       "Use sqlite.help() for docs. WARNING: Code can modify the DB unless readonly: true is passed.",
     group: "codemode",
     inputSchema: ExecuteCodeSchema,
