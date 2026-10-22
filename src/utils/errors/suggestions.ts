@@ -71,8 +71,15 @@ const ERROR_SUGGESTIONS: {
   {
     pattern: /invalid table name/i,
     suggestion:
-      "Table names must start with a letter or underscore, followed by letters, numbers, or underscores only.",
+      "Table names must be non-empty, non-whitespace identifiers without null bytes (max 255 characters). Qualify with 'schema.table' and wrap names containing dots or special characters in double quotes (e.g., '\"my.table\"').",
     category: ErrorCategory.VALIDATION,
+  },
+  {
+    pattern: /table .+ may not be dropped/i,
+    suggestion:
+      "This is an internal shadow table owned by a virtual table (e.g., FTS5 '_data'/'_idx'/'_config'/'_docsize' or R-Tree '_node'/'_parent'/'_rowid'). Drop the parent virtual table instead.",
+    category: ErrorCategory.VALIDATION,
+    code: "SHADOW_TABLE_PROTECTED",
   },
   {
     pattern: /invalid column name/i,
@@ -795,7 +802,7 @@ function fuzzyMatch(input: string, candidates: string[]): string | null {
   const includes = candidates.find(c => c.toLowerCase().includes(target) || target.includes(c.toLowerCase()));
   if (includes) return includes;
   
-  // Levenshtein distance (simple approximation for small strings)
+  // Levenshtein edit distance (handles insertions/deletions, e.g. 'test_prodcts' -> 'test_products')
   let bestMatch = null;
   let minDistance = 3; // Max allowed distance
   
@@ -803,12 +810,7 @@ function fuzzyMatch(input: string, candidates: string[]): string | null {
     const c = candidate.toLowerCase();
     if (Math.abs(c.length - target.length) > 2) continue;
     
-    let distance = 0;
-    const len = Math.min(c.length, target.length);
-    for (let i = 0; i < len; i++) {
-      if (c[i] !== target[i]) distance++;
-    }
-    distance += Math.abs(c.length - target.length);
+    const distance = levenshteinDistance(target, c);
     
     if (distance < minDistance) {
       minDistance = distance;
@@ -817,4 +819,28 @@ function fuzzyMatch(input: string, candidates: string[]): string | null {
   }
   
   return bestMatch;
+}
+
+/**
+ * Classic two-row Levenshtein edit distance (insert/delete/substitute = 1).
+ */
+function levenshteinDistance(a: string, b: string): number {
+  if (a === b) return 0;
+  if (a.length === 0) return b.length;
+  if (b.length === 0) return a.length;
+
+  let prev: number[] = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const curr: number[] = [i];
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(
+        (prev[j] ?? 0) + 1,
+        (curr[j - 1] ?? 0) + 1,
+        (prev[j - 1] ?? 0) + cost,
+      );
+    }
+    prev = curr;
+  }
+  return prev[b.length] ?? 0;
 }

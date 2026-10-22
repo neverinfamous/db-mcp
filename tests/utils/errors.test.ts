@@ -26,6 +26,7 @@ import {
   formatHandlerError,
   wrapError,
   isDbMcpError,
+  suggestTableName,
 } from "../../src/utils/errors/index.js";
 
 // =============================================================================
@@ -207,7 +208,31 @@ describe("Pattern-based suggestions", () => {
       ErrorCategory.VALIDATION,
     );
 
-    expect(error.suggestion).toContain("Table names must start");
+    expect(error.suggestion).toContain("Table names must be non-empty");
+  });
+
+  it("should map virtual-table shadow drop failures to SHADOW_TABLE_PROTECTED", () => {
+    const error = new DbMcpError(
+      "Write query failed: table docs_fts_data may not be dropped",
+      "DB_QUERY_FAILED",
+      ErrorCategory.QUERY,
+    );
+
+    expect(error.code).toBe("SHADOW_TABLE_PROTECTED");
+    expect(error.suggestion).toContain("Drop the parent virtual table");
+  });
+
+  it("should suggest close table names for insertion/deletion typos (Levenshtein)", () => {
+    const tables = ["test_users", "test_orders", "test_products"];
+    expect(suggestTableName("test_prodcts", tables)).toContain(
+      "Did you mean 'test_products'?",
+    );
+    expect(suggestTableName("tset_users", tables)).toContain(
+      "Did you mean 'test_users'?",
+    );
+    expect(suggestTableName("completely_unrelated", tables)).toBe(
+      "Table not found. Run sqlite_list_tables to see available tables.",
+    );
   });
 
   it("should suggest fix for table not found", () => {
