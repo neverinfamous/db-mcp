@@ -333,6 +333,73 @@ describe("Core Tools - Triggers", () => {
       expect(res.code).toBe("COLUMN_NOT_FOUND");
     });
 
+    it("should reject NEW/OLD references to unknown columns in WHEN clause and body", async () => {
+      const whenRes = (await tools.get("sqlite_create_trigger")?.({
+        name: "test_trig_bad_when_ref",
+        table: "test_create",
+        event: "INSERT",
+        whenClause: "NEW.ghost = 1",
+        body: "SELECT 1;",
+      })) as { success: boolean; code: string; error: string };
+      expect(whenRes.success).toBe(false);
+      expect(whenRes.code).toBe("COLUMN_NOT_FOUND");
+      expect(whenRes.error).toContain("WHEN clause");
+
+      const bodyRes = (await tools.get("sqlite_create_trigger")?.({
+        name: "test_trig_bad_body_ref",
+        table: "test_create",
+        event: "UPDATE",
+        body: "SELECT NEW.\"ghost col\";",
+      })) as { success: boolean; code: string; error: string };
+      expect(bodyRes.success).toBe(false);
+      expect(bodyRes.code).toBe("COLUMN_NOT_FOUND");
+      expect(bodyRes.error).toContain("ghost col");
+    });
+
+    it("should reject OLD in INSERT and NEW in DELETE triggers", async () => {
+      const oldRes = (await tools.get("sqlite_create_trigger")?.({
+        name: "test_trig_old_ins",
+        table: "test_create",
+        event: "INSERT",
+        body: "SELECT OLD.id;",
+      })) as { success: boolean; code: string };
+      expect(oldRes.success).toBe(false);
+      expect(oldRes.code).toBe("INVALID_TRIGGER_REFERENCE");
+
+      const newRes = (await tools.get("sqlite_create_trigger")?.({
+        name: "test_trig_new_del",
+        table: "test_create",
+        event: "DELETE",
+        whenClause: "new.id > 0",
+        body: "SELECT 1;",
+      })) as { success: boolean; code: string };
+      expect(newRes.success).toBe(false);
+      expect(newRes.code).toBe("INVALID_TRIGGER_REFERENCE");
+    });
+
+    it("should ignore NEW/OLD text in string literals/comments and allow rowid aliases", async () => {
+      const res = (await tools.get("sqlite_create_trigger")?.({
+        name: "test_trig_ref_ok",
+        table: "test_create",
+        event: "UPDATE",
+        whenClause: "NEW.rowid > 0 AND OLD.ID IS NOT NULL",
+        body: "SELECT 'OLD.ghost', NEW.ts; -- NEW.nothing\n/* OLD.nope */",
+      })) as { success: boolean };
+      expect(res.success).toBe(true);
+    });
+
+    it("should de-duplicate UPDATE OF columns case-insensitively", async () => {
+      const res = (await tools.get("sqlite_create_trigger")?.({
+        name: "test_trig_dup_cols",
+        table: "test_create",
+        event: "UPDATE",
+        columns: ["ts", "TS"],
+        body: "SELECT 1;",
+      })) as { success: boolean; sql: string };
+      expect(res.success).toBe(true);
+      expect(res.sql).toContain('UPDATE OF "ts"\n');
+    });
+
     it("should preserve dotted column names in UPDATE OF and normalize INSTEAD_OF / single-string columns", async () => {
       await adapter.executeWriteQuery(
         'CREATE TABLE dotted_col_tbl (id INTEGER, "my.col" TEXT)',

@@ -27,6 +27,7 @@ import {
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
 import { validateColumnsExist, validateTableExists } from "../column-validation.js";
+import { validateTriggerPseudoRowReferences } from "./trigger-reference-validation.js";
 import {
   ListTriggersSchema,
   ListTriggersOutputSchema,
@@ -741,7 +742,15 @@ export function createCreateTriggerTool(
         }
 
         try {
-          resolvedColumns = await validateColumnsExist(adapter, tableRefToValidate, input.columns);
+          const validated = await validateColumnsExist(adapter, tableRefToValidate, input.columns);
+          // Deduplicate case-insensitively (UPDATE OF name, NAME → UPDATE OF name)
+          const seen = new Set<string>();
+          resolvedColumns = validated.filter((col) => {
+            const key = col.toLowerCase();
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+          });
         } catch (error: unknown) {
           return { ...formatHandlerError(error), sql: "" };
         }
@@ -893,6 +902,23 @@ export function createCreateTriggerTool(
           ...formatHandlerError(new ValidationError("Trigger body cannot be empty")),
           sql: "",
         };
+      }
+
+      // Reject NEW/OLD references SQLite would only fail on at fire time
+      // (unknown columns, OLD in INSERT triggers, NEW in DELETE triggers).
+      try {
+        await validateTriggerPseudoRowReferences(adapter, {
+          event: input.event,
+          table: actualTableName,
+          schema: resolvedTable.schema,
+          displayTable: input.table,
+          sources: [
+            { label: "WHEN clause", sql: normalizedWhenClause },
+            { label: "trigger body", sql: body },
+          ],
+        });
+      } catch (error: unknown) {
+        return { ...formatHandlerError(error), sql: "" };
       }
 
       // Check if trigger already exists (when using IF NOT EXISTS)
