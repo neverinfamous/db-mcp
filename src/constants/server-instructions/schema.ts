@@ -31,6 +31,7 @@ Tools for managing database schema and structure safely.
 4. **Views**: Use views to encapsulate complex queries rather than hardcoding them into application code.
    - **System Protection**: System views (prefixed with \`sqlite_\` or SpatiaLite system views/prefixes like \`views_geometry_columns\`, \`v_spatial_...\`) are protected and cannot be created or dropped.
    - **Idempotency**: \`sqlite_create_view\` with \`ifNotExists: true\` returns an idempotent \`(no changes made)\` message when the view already exists.
+   - **Eager Validation**: The view definition is resolved immediately after creation; references to missing tables/columns/functions return \`INVALID_VIEW_DEFINITION\` (with the SQLite detail) and nothing is persisted — a view being replaced is restored along with its triggers. (SQLite would otherwise accept the broken view and later fail unrelated DDL such as \`ALTER TABLE\`.)
 5. **Triggers**: Use triggers for audit logging (e.g., tracking \`updated_at\` or creating history tables) and complex validation.
    - **Timing & Targets**: \`INSTEAD OF\` triggers are only valid on views. \`BEFORE\` and \`AFTER\` triggers are only valid on tables.
    - **Event Columns**: The \`columns\` (or \`updateColumns\`) parameter can only be specified for \`UPDATE\` triggers (\`UPDATE OF ...\`). Duplicate columns are de-duplicated case-insensitively.

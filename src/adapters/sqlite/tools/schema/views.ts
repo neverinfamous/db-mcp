@@ -33,60 +33,13 @@ import {
   getMasterTableForSchema,
   resolveViewTarget,
 } from "./views-list-drop.js";
+import { checkViewResolves, stripSqlComments } from "./view-definition.js";
 
 export { createGenerateSeriesTool } from "./generate-series.js";
 export {
   createListViewsTool,
   createDropViewTool,
 } from "./views-list-drop.js";
-
-function stripSqlComments(sql: string): string {
-  let out = "";
-  let inStr = false;
-  let strClose = "";
-  for (let i = 0; i < sql.length; i++) {
-    const c = sql[i] ?? "";
-    const next = sql[i + 1] ?? "";
-    if (inStr) {
-      out += c;
-      if (c === strClose) {
-        if (strClose !== "]" && next === strClose) {
-          out += next;
-          i++;
-        } else {
-          inStr = false;
-        }
-      }
-      continue;
-    }
-    if (c === "'" || c === '"' || c === "`" || c === "[") {
-      inStr = true;
-      strClose = c === "[" ? "]" : c;
-      out += c;
-      continue;
-    }
-    if (c === "-" && next === "-") {
-      while (i < sql.length && sql[i] !== "\n") i++;
-      out += "\n";
-      continue;
-    }
-    if (c === "/" && next === "*") {
-      i += 2;
-      while (i < sql.length && !(sql[i] === "*" && sql[i + 1] === "/")) i++;
-      if (i >= sql.length) {
-        throw new ValidationError(
-          "Unclosed block comment in view definition",
-          "VALIDATION_ERROR",
-        );
-      }
-      i++;
-      out += " ";
-      continue;
-    }
-    out += c;
-  }
-  return out.trim();
-}
 
 /**
  * Create a view
@@ -309,6 +262,11 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
         let originalSql: string | null = null;
         let originalTriggers: string[] = [];
         let didDrop = false;
+        const qualifiedTarget = schemaPrefix
+          ? viewName
+          : input.temporary
+            ? `"temp".${viewName}`
+            : `"main".${viewName}`;
 
         // SQLite doesn't support CREATE OR REPLACE VIEW
         // Use DROP IF EXISTS + CREATE VIEW pattern instead
@@ -411,24 +369,33 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
               }
             }
 
-            const dropTarget = schemaPrefix
-              ? viewName
-              : input.temporary
-                ? `"temp".${viewName}`
-                : `"main".${viewName}`;
-            await adapter.executeQuery(`DROP VIEW IF EXISTS ${dropTarget}`);
+            await adapter.executeQuery(
+              `DROP VIEW IF EXISTS ${qualifiedTarget}`,
+            );
             didDrop = true;
           } else {
-            const dropTarget = schemaPrefix
-              ? viewName
-              : input.temporary
-                ? `"temp".${viewName}`
-                : `"main".${viewName}`;
-            await adapter.executeQuery(`DROP VIEW IF EXISTS ${dropTarget}`);
+            await adapter.executeQuery(
+              `DROP VIEW IF EXISTS ${qualifiedTarget}`,
+            );
           }
         }
         try {
           await adapter.executeQuery(sql);
+
+          // SQLite resolves view bodies lazily: force resolution now so a view
+          // referencing missing tables/columns is never persisted.
+          if (!viewExisted) {
+            const resolveError = await checkViewResolves(
+              adapter,
+              qualifiedTarget,
+            );
+            if (resolveError !== null) {
+              await adapter.executeQuery(
+                `DROP VIEW IF EXISTS ${qualifiedTarget}`,
+              );
+              throw resolveError;
+            }
+          }
 
           // Restore triggers if we dropped them
           if (didDrop && originalTriggers.length > 0) {
