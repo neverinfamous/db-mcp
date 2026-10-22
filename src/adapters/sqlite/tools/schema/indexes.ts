@@ -30,6 +30,7 @@ import {
 } from "./system-filters.js";
 import { isUniqueIndexSql, isPartialIndexSql } from "../introspection/diagnostics/helpers.js";
 import { rowString, rowStringOrNull } from "../../../../utils/row-accessors.js";
+import { assertDeterministicIndexExpression } from "./index-determinism.js";
 
 export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
   return {
@@ -414,9 +415,13 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
           formatIndexColumn(col, tableColumnsLower, actualTableName, targetSchema),
         );
         columns = formattedColumns.map((c) => c.sql).join(", ");
+        for (const col of formattedColumns) {
+          assertDeterministicIndexExpression(col.exprSql, "index expression");
+        }
         const trimmedCondition = input.condition !== undefined && input.condition !== null ? input.condition.trim() : "";
         if (trimmedCondition !== "") {
           validateSafeExpression(trimmedCondition, "where condition");
+          assertDeterministicIndexExpression(trimmedCondition, "partial index WHERE clause");
         }
         condition = trimmedCondition !== "" ? ` WHERE ${trimmedCondition}` : "";
       } catch (error: unknown) {
