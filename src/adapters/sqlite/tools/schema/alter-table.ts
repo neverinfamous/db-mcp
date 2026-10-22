@@ -42,6 +42,15 @@ import {
   resolveAlterTableTarget,
 } from "./alter-table-helpers.js";
 
+/**
+ * Matches SQLite schema re-validation errors raised during ALTER TABLE, e.g.
+ * `error in trigger trg after drop column: no such column: NEW.col` or
+ * `error in index "my idx" after drop column: no such column: "col"`.
+ * Groups: 1 = object type, 2 = object name, 3 = " after drop column" marker, 4 = reason.
+ */
+const DEPENDENT_OBJECT_ERROR_RE =
+  /error in (trigger|view|index) (.+?)( after drop column)?: (.*)/i;
+
 export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
   return {
     name: "sqlite_alter_table",
@@ -374,25 +383,32 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
 
             // Check new name doesn't exist as a table/view/index (including case-variant of current table)
             const newTableCheck = await adapter.executeReadQuery(
-              `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'view', 'index') AND name COLLATE NOCASE = ?`,
+              `SELECT name, type FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'view', 'index') AND name COLLATE NOCASE = ?`,
               [newTableNameStr],
             );
-            const foundNames =
-              newTableCheck.rows?.map((r) => rowString(r, "name")) ?? [];
-            if (
-              foundNames.some(
-                (n) => n.toLowerCase() === newTableNameStr.toLowerCase(),
-              )
-            ) {
+            const conflictRow = newTableCheck.rows?.find(
+              (r) =>
+                rowString(r, "name").toLowerCase() ===
+                newTableNameStr.toLowerCase(),
+            );
+            if (conflictRow !== undefined) {
+              const rawConflictType = rowString(conflictRow, "type");
+              const conflictType =
+                rawConflictType !== "" ? rawConflictType : "table";
+              const conflictLabel =
+                conflictType.charAt(0).toUpperCase() + conflictType.slice(1);
               throw new ConflictError(
-                `Table '${newTableNameStr}' already exists`,
+                `${conflictLabel} '${rowString(conflictRow, "name")}' already exists`,
                 "TABLE_EXISTS",
+                {
+                  suggestion: `Tables, views, and indexes share one namespace in SQLite. Choose a different newName or drop the existing ${conflictType} first.`,
+                },
               );
             }
 
             const newTable = quoteSingleIdentifier(newTableNameStr);
             sql = `ALTER TABLE ${quotedTable} RENAME TO ${newTable}`;
-            message = `Table or view '${input.table}' renamed to '${newTableNameStr}'`;
+            message = `Table '${input.table}' renamed to '${newTableNameStr}'`;
             break;
           }
         }
@@ -433,33 +449,19 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               formatted.suggestion = undefined;
             }
           } else if (
-            /error in (trigger|view) ([\w_]+)(?: after drop column)?: (.*)/i.test(
-              originalMsg,
-            ) ||
-            /error in (trigger|view) ([\w_]+)(?: after drop column)?: (.*)/i.test(
-              formatted.error,
-            )
+            DEPENDENT_OBJECT_ERROR_RE.test(originalMsg) ||
+            DEPENDENT_OBJECT_ERROR_RE.test(formatted.error)
           ) {
             const match =
-              /error in (trigger|view) ([\w_]+)(?: after drop column)?: (.*)/i.exec(
-                originalMsg,
-              ) ??
-              /error in (trigger|view) ([\w_]+)(?: after drop column)?: (.*)/i.exec(
-                formatted.error,
-              );
+              DEPENDENT_OBJECT_ERROR_RE.exec(originalMsg) ??
+              DEPENDENT_OBJECT_ERROR_RE.exec(formatted.error);
             if (match) {
               const type = match[1]?.toLowerCase();
               const name = match[2];
-              const reason = match[3] ?? "";
-              const isAfterDrop =
-                /error in (?:trigger|view) [\w_]+ after drop column:/i.test(
-                  originalMsg,
-                ) ||
-                /error in (?:trigger|view) [\w_]+ after drop column:/i.test(
-                  formatted.error,
-                );
+              const isAfterDrop = match[3] !== undefined;
+              const reason = match[4] ?? "";
               const missingColMatch =
-                /no such column:\s*(?:[\w_]+\.)?([\w_]+)/i.exec(reason);
+                /no such column:\s*["'`[]?(?:\w+\.)?["'`[]?(\w+)/i.exec(reason);
               const missingCol = missingColMatch?.[1];
               if (
                 isAfterDrop &&
@@ -469,7 +471,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
                 formatted.error = `Cannot drop column '${droppedColTarget}' because ${type} '${name}' depends on it. Drop or update the ${type} first.`;
                 formatted.code = "DROP_COLUMN_FAILED";
                 formatted.suggestion = `Drop or recreate the dependent ${type} '${name}' before dropping column '${droppedColTarget}'.`;
-              } else {
+              } else if (type !== "index") {
                 formatted.error = `ALTER TABLE failed due to broken database schema. SQLite requires all views and triggers to be valid before altering tables, but it found a broken ${type} '${name}'. Please drop or fix the broken ${type}.`;
                 formatted.code = "SCHEMA_CORRUPTION";
                 formatted.suggestion = undefined;

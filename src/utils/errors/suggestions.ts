@@ -473,7 +473,7 @@ const ERROR_SUGGESTIONS: {
   {
     pattern: /cannot drop (?:(PRIMARY KEY|UNIQUE|generated|STORED) )?column/i,
     suggestion:
-      "Cannot drop a column that is the only remaining column in the table, is a STORED generated column, or is part of a PRIMARY KEY, UNIQUE, or foreign key constraint.",
+      "Cannot drop a column that is the only remaining column in the table or is part of a PRIMARY KEY, UNIQUE, or foreign key constraint.",
     category: ErrorCategory.VALIDATION,
     code: "DROP_COLUMN_FAILED",
   },

@@ -250,6 +250,21 @@ describe("Core Tools - Alter Table", () => {
         const cols = colCheck.rows?.map((r: any) => r.name) || [];
         expect(cols).not.toContain("to_drop");
       });
+
+      it("should report the dependent index when dropping an indexed column", async () => {
+        await adapter.executeWriteQuery(
+          'CREATE INDEX "idx to drop" ON test_drop (to_drop)',
+        );
+        const res = (await tools.get("sqlite_alter_table")?.({
+          table: "test_drop",
+          operation: "drop_column",
+          column: "to_drop",
+        })) as { success: boolean; error: string; code: string };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("DROP_COLUMN_FAILED");
+        expect(res.error).toContain("idx to drop");
+        expect(res.error).toContain("depends on it");
+      });
     });
 
     describe("rename_table", () => {
@@ -288,6 +303,21 @@ describe("Core Tools - Alter Table", () => {
         })) as { success: boolean; error: string };
         expect(res.success).toBe(false);
         expect(res.error).toContain("already exists");
+      });
+
+      it("should name the conflicting object type when target is a view or index", async () => {
+        await adapter.executeWriteQuery(
+          "CREATE VIEW existing_view AS SELECT 1 AS x",
+        );
+        const res = (await tools.get("sqlite_alter_table")?.({
+          table: "test_rename_tbl",
+          operation: "rename_table",
+          newName: "existing_view",
+        })) as { success: boolean; error: string; code: string; suggestion: string };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("TABLE_EXISTS");
+        expect(res.error).toBe("View 'existing_view' already exists");
+        expect(res.suggestion).toContain("share one namespace");
       });
 
       it("should rename table successfully", async () => {
