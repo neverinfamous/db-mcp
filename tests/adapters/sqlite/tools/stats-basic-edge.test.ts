@@ -52,6 +52,32 @@ describe("Statistics Basic & Count Edge Cases", () => {
     await adapter.disconnect();
   });
 
+  it("treats null optional aliases/column/whereClause as omitted", async () => {
+    const countTool = tools.get("sqlite_stats_count");
+    const basicTool = tools.get("sqlite_stats_basic");
+    if (!countTool || !basicTool) throw new Error("tools missing");
+
+    const countRes = (await countTool({
+      table: "sales",
+      column: null,
+      columnName: null,
+      tableName: null,
+      whereClause: null,
+    })) as { success: boolean; count?: number };
+    expect(countRes.success).toBe(true);
+    expect(countRes.count).toBe(5);
+
+    const basicRes = (await basicTool({
+      table: "sales",
+      tableName: null,
+      column: "price",
+      columnName: null,
+      whereClause: null,
+    })) as { success: boolean; stats?: { count: number } };
+    expect(basicRes.success).toBe(true);
+    expect(basicRes.stats?.count).toBe(5);
+  });
+
   it("handles dotted and leading-dot tables and columns including conditions and temp tables", async () => {
     await adapter.executeWriteQuery(
       'CREATE TABLE "dot.stats" ("my.id" INTEGER PRIMARY KEY, "my.val" REAL, "my.cat" TEXT)',

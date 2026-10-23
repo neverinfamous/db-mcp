@@ -177,11 +177,13 @@ export const StatsSummaryOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
+const nullToUndefined = (v: unknown): unknown => (v === null ? undefined : v);
+
 export const BasicStatsSchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),
-  tableName: z.string().trim().min(1).optional().describe("Alias for table name"),
+  tableName: z.preprocess(nullToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
   column: z.string().trim().min(1).describe("Numeric column for statistics"),
-  columnName: z.string().trim().min(1).optional().describe("Alias for column name"),
+  columnName: z.preprocess(nullToUndefined, z.string().trim().min(1).optional()).describe("Alias for column name"),
   conditions: z
     .preprocess(
       normalizeConditions,
@@ -189,16 +191,15 @@ export const BasicStatsSchema = z.object({
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
-    .string()
-    .optional()
+    .preprocess(nullToUndefined, z.string().optional())
     .describe("Deprecated: Use conditions instead"),
 });
 
 export const StatsCountSchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),
-  tableName: z.string().trim().min(1).optional().describe("Alias for table name"),
-  column: z.string().trim().min(1).optional().describe("Column to count (default: *)"),
-  columnName: z.string().trim().min(1).optional().describe("Alias for column name"),
+  tableName: z.preprocess(nullToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
+  column: z.preprocess(nullToUndefined, z.string().trim().min(1).optional()).describe("Column to count (default: *)"),
+  columnName: z.preprocess(nullToUndefined, z.string().trim().min(1).optional()).describe("Alias for column name"),
   distinct: z.preprocess(coerceBoolean, z.boolean().optional().default(false).describe("Whether to count only distinct values")),
   conditions: z
     .preprocess(
@@ -207,8 +208,7 @@ export const StatsCountSchema = z.object({
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
-    .string()
-    .optional()
+    .preprocess(nullToUndefined, z.string().optional())
     .describe("Deprecated: Use conditions instead"),
 });
 
