@@ -21,6 +21,18 @@ export const ListViewsOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
+/**
+ * sqlite_drop_view output
+ */
+export const DropViewOutputSchema = z
+  .object({
+    success: z.boolean(),
+    message: z.string().optional(),
+    warning: z.string().optional(),
+    brokenDependents: z.array(z.string()).optional(),
+  })
+  .extend(ErrorFieldsMixin.shape);
+
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
     const lower = val.trim().toLowerCase();

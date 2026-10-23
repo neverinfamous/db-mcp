@@ -37,6 +37,35 @@ describe("sqlite_list_views and sqlite_drop_view hardening", () => {
     await adapter.disconnect();
   });
 
+  it("should warn with brokenDependents when dropping a view other views depend on", async () => {
+    await tools.get("sqlite_create_view")?.({
+      viewName: "v_base",
+      selectQuery: "SELECT id, label FROM base_items",
+    });
+    await tools.get("sqlite_create_view")?.({
+      viewName: "v_dep",
+      selectQuery: "SELECT id FROM v_base",
+    });
+    await tools.get("sqlite_create_view")?.({
+      viewName: "v_unrelated",
+      selectQuery: "SELECT label FROM base_items",
+    });
+
+    const dropBase = (await tools.get("sqlite_drop_view")?.({
+      viewName: "v_base",
+    })) as { success: boolean; warning?: string; brokenDependents?: string[] };
+    expect(dropBase.success).toBe(true);
+    expect(dropBase.brokenDependents).toEqual(["v_dep"]);
+    expect(dropBase.warning).toContain("v_dep");
+
+    const dropDep = (await tools.get("sqlite_drop_view")?.({
+      viewName: "v_dep",
+    })) as { success: boolean; warning?: string; brokenDependents?: string[] };
+    expect(dropDep.success).toBe(true);
+    expect(dropDep.warning).toBeUndefined();
+    expect(dropDep.brokenDependents).toBeUndefined();
+  });
+
   it("should support includeSystemTables, view, and viewName aliases in listViews", async () => {
     await tools.get("sqlite_create_view")?.({
       viewName: "v_user_1",

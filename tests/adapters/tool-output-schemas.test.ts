@@ -273,7 +273,7 @@ describe("Tool Output Schema Invariants (Native)", () => {
       // View tools
       ["sqlite_create_view", "CreateTableOutputSchema"], // Reusing schema
       ["sqlite_list_views", "ListViewsOutputSchema"],
-      ["sqlite_drop_view", "DropTableOutputSchema"], // Reusing schema
+      ["sqlite_drop_view", "DropViewOutputSchema"],
       ["sqlite_generate_series", "GenerateSeriesOutputSchema"],
       // Additional schema tools
       ["sqlite_alter_table", "AlterTableOutputSchema"],
