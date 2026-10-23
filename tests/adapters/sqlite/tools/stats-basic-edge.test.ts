@@ -487,6 +487,82 @@ describe("Statistics Basic & Count Edge Cases", () => {
     expect(countJsonCond.success).toBe(true);
     expect(countJsonCond.count).toBe(3);
   });
+
+  it("returns exact strings for integer min/max/sum/range beyond ±2^53", async () => {
+    await adapter.executeWriteQuery(
+      "CREATE TABLE int64_edges (grp TEXT, val INTEGER)",
+    );
+    await adapter.executeWriteQuery(
+      `INSERT INTO int64_edges VALUES
+        ('max', 9223372036854775807),
+        ('min', -9223372036854775808),
+        ('min', 5),
+        ('odd', 9007199254740993),
+        ('odd', 0),
+        ('small', 1),
+        ('small', 2)`,
+    );
+
+    type ExactStats = {
+      success: boolean;
+      stats: {
+        count: number;
+        sum: number | string | null;
+        min: number | string | null;
+        max: number | string | null;
+        range: number | string | null;
+      };
+    };
+    const basic = tools.get("sqlite_stats_basic");
+    if (!basic) throw new Error("tool missing");
+
+    const maxOnly = (await basic({
+      table: "int64_edges",
+      column: "val",
+      conditions: [{ column: "grp", operator: "=", value: "max" }],
+    })) as ExactStats;
+    expect(maxOnly.success).toBe(true);
+    expect(maxOnly.stats.min).toBe("9223372036854775807");
+    expect(maxOnly.stats.max).toBe("9223372036854775807");
+    expect(maxOnly.stats.sum).toBe("9223372036854775807");
+    expect(maxOnly.stats.range).toBe(0);
+
+    const minGroup = (await basic({
+      table: "int64_edges",
+      column: "val",
+      conditions: [{ column: "grp", operator: "=", value: "min" }],
+    })) as ExactStats;
+    expect(minGroup.success).toBe(true);
+    expect(minGroup.stats.min).toBe("-9223372036854775808");
+    expect(minGroup.stats.max).toBe(5);
+    expect(minGroup.stats.sum).toBe("-9223372036854775803");
+    expect(minGroup.stats.range).toBe("9223372036854775813");
+
+    const oddGroup = (await basic({
+      table: "int64_edges",
+      column: "val",
+      conditions: [{ column: "grp", operator: "=", value: "odd" }],
+    })) as ExactStats;
+    expect(oddGroup.stats.sum).toBe("9007199254740993");
+    expect(oddGroup.stats.max).toBe("9007199254740993");
+    expect(oddGroup.stats.min).toBe(0);
+
+    // Safe-range integers stay plain numbers
+    const small = (await basic({
+      table: "int64_edges",
+      column: "val",
+      conditions: [{ column: "grp", operator: "=", value: "small" }],
+    })) as ExactStats;
+    expect(small.stats).toMatchObject({ sum: 3, min: 1, max: 2, range: 1 });
+
+    // Full range spans the int64 domain; the exact sum stays within int64
+    const all = (await basic({ table: "int64_edges", column: "val" })) as ExactStats;
+    expect(all.success).toBe(true);
+    expect(all.stats.min).toBe("-9223372036854775808");
+    expect(all.stats.max).toBe("9223372036854775807");
+    expect(all.stats.range).toBe("18446744073709551615");
+    expect(all.stats.sum).toBe("9007199254741000");
+  });
 });
 
 

@@ -104,6 +104,12 @@ const coerceSelectColumns = (val: unknown): unknown => {
 
 const StatsRowRecordSchema = z.record(z.string(), z.unknown());
 
+/**
+ * Integer aggregates outside ±(2^53 - 1) are returned as exact decimal strings
+ * to avoid IEEE-754 precision loss; all other values are plain numbers.
+ */
+const ExactNumericSchema = z.union([z.number(), z.string()]);
+
 export const StatsBasicOutputSchema = z
   .object({
     success: z.boolean(),
@@ -111,11 +117,11 @@ export const StatsBasicOutputSchema = z
     stats: z
       .object({
         count: z.number(),
-        sum: z.number().nullable(),
+        sum: ExactNumericSchema.nullable(),
         avg: z.number().nullable(),
-        min: z.number().nullable(),
-        max: z.number().nullable(),
-        range: z.number().nullable(),
+        min: ExactNumericSchema.nullable(),
+        max: ExactNumericSchema.nullable(),
+        range: ExactNumericSchema.nullable(),
       })
       .optional(),
   })

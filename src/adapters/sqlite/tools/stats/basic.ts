@@ -39,6 +39,53 @@ import {
   GroupByStatsSchema,
 } from "../../schemas/stats.js";
 
+/** Largest magnitude integer that round-trips through a JS number (2^53 - 1). */
+const UNSAFE_INT_BOUND = "9007199254740991";
+const MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
+const INTEGER_TEXT_RE = /^-?\d+$/;
+
+/** Convert a BigInt to a number when safe, otherwise its exact decimal string. */
+function bigIntToExact(value: bigint): number | string {
+  if (value > MAX_SAFE_BIG || value < -MAX_SAFE_BIG) return value.toString();
+  const num = Number(value);
+  return num === 0 ? 0 : num;
+}
+
+/**
+ * Normalize an aggregate result to a finite number, or an exact decimal string
+ * for integers outside the JS safe-integer range. Non-finite values map to null.
+ */
+function toExactNumericOrNull(val: unknown): number | string | null {
+  if (val === null || val === undefined) return null;
+  if (typeof val === "bigint") return bigIntToExact(val);
+  if (typeof val === "string" && INTEGER_TEXT_RE.test(val.trim())) {
+    return bigIntToExact(BigInt(val.trim()));
+  }
+  const num = typeof val === "number" ? val : Number(val);
+  if (!Number.isFinite(num)) return null;
+  return num === 0 ? 0 : num;
+}
+
+/**
+ * Compute max - min. When every value is an integer the subtraction is exact
+ * (BigInt), returning a string if the result exceeds the safe-integer range.
+ */
+function computeRange(
+  min: number | string | null,
+  max: number | string | null,
+  allIntegers: boolean,
+): number | string | null {
+  if (min === null || max === null) return null;
+  const isIntLike = (v: number | string): boolean =>
+    typeof v === "string" || Number.isInteger(v);
+  if (allIntegers && isIntLike(min) && isIntLike(max)) {
+    return bigIntToExact(BigInt(max) - BigInt(min));
+  }
+  const raw = Number(max) - Number(min);
+  if (!Number.isFinite(raw)) return null;
+  return raw === 0 ? 0 : raw;
+}
+
 /**
  * Basic statistics (sum, avg, min, max, stdev)
  */
@@ -76,12 +123,18 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const table = formatStatTable(input.table, tableCheck);
         const column = quoteSingleIdentifier(resolvedCol);
 
+        const finiteExpr = `CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END`;
+        // Integers outside ±(2^53 - 1) are cast to TEXT so they survive the
+        // JS number boundary without precision loss (mirrors statsGroupBy).
+        const exactIntExpr = (expr: string): string =>
+          `CASE WHEN typeof(${expr}) = 'integer' AND (${expr} > ${UNSAFE_INT_BOUND} OR ${expr} < -${UNSAFE_INT_BOUND}) THEN CAST(${expr} AS TEXT) ELSE ${expr} END`;
         let sql = `SELECT
-                  COUNT(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as count,
+                  COUNT(${finiteExpr}) as count,
+                  COUNT(CASE WHEN typeof(${column}) = 'real' AND ${column} > -9e999 AND ${column} < 9e999 THEN 1 END) as real_count,
                   SUM(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN CAST(${column} AS REAL) END) as sum,
-                  AVG(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as avg,
-                  MIN(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as min,
-                  MAX(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as max
+                  AVG(${finiteExpr}) as avg,
+                  ${exactIntExpr(`MIN(${finiteExpr})`)} as min,
+                  ${exactIntExpr(`MAX(${finiteExpr})`)} as max
               FROM ${table}`;
 
         const { whereSql: whereClauseSql, whereParams: queryParams } =
@@ -110,9 +163,10 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
         };
 
         const countVal = Number(row?.["count"] ?? 0);
-        const minVal = toNumberOrNull(row?.["min"]);
-        const maxVal = toNumberOrNull(row?.["max"]);
-        let sumVal = toNumberOrNull(row?.["sum"]);
+        const realCount = Number(row?.["real_count"] ?? 0);
+        const minVal = toExactNumericOrNull(row?.["min"]);
+        const maxVal = toExactNumericOrNull(row?.["max"]);
+        let sumVal: number | string | null = toNumberOrNull(row?.["sum"]);
         let avgVal = toNumberOrNull(row?.["avg"]);
         if (
           countVal > 0 &&
@@ -131,13 +185,36 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
           sumVal ??= toNumberOrNull(fallbackRes.rows?.[0]?.["sum"]);
         }
 
-        const rangeValRaw = minVal !== null && maxVal !== null ? maxVal - minVal : null;
-        const rangeVal =
-          rangeValRaw !== null && Number.isFinite(rangeValRaw)
-            ? rangeValRaw === 0
-              ? 0
-              : rangeValRaw
-            : null;
+        // All-integer columns: attempt an exact 64-bit integer SUM so results
+        // beyond ±2^53 are returned as exact strings instead of lossy REALs.
+        // SQLite raises "integer overflow" when the true sum exceeds int64; in
+        // that case the REAL sum computed above is kept. Sums whose REAL
+        // approximation already exceeds int64 are skipped (guaranteed overflow).
+        if (
+          countVal > 0 &&
+          realCount === 0 &&
+          (typeof sumVal !== "number" || Math.abs(sumVal) <= 2 ** 63)
+        ) {
+          let exactSumSql = `SELECT ${exactIntExpr("_mcp_isum")} as isum FROM (SELECT SUM(CASE WHEN typeof(${column}) = 'integer' THEN ${column} END) as _mcp_isum FROM ${table}`;
+          if (whereClauseSql !== "") {
+            exactSumSql += ` WHERE ${whereClauseSql}`;
+          }
+          exactSumSql += ")";
+          try {
+            const exactRes = await adapter.executeReadQuery(
+              exactSumSql,
+              queryParams,
+            );
+            const exactSum = toExactNumericOrNull(exactRes.rows?.[0]?.["isum"]);
+            if (exactSum !== null) sumVal = exactSum;
+          } catch (sumError: unknown) {
+            const msg =
+              sumError instanceof Error ? sumError.message : String(sumError);
+            if (!/integer overflow/i.test(msg)) throw sumError;
+          }
+        }
+
+        const rangeVal = computeRange(minVal, maxVal, realCount === 0);
 
         return {
           success: true,
