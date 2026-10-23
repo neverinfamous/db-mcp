@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
-import { resolveAliases } from "../../types.js";
+import { resolveAliasesMoved } from "../../types.js";
 
 // List Constraints Schema
 // =============================================================================
@@ -18,7 +18,7 @@ const stripNullFields = (
 
 export const ListConstraintsSchema = z.preprocess(
   (val) => {
-    const resolved = resolveAliases(val, {
+    const resolved = resolveAliasesMoved(val, {
       tableName: "table",
       name: "table",
       tbl: "table",

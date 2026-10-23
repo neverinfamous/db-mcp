@@ -168,6 +168,41 @@ export function resolveAliases(
   return obj;
 }
 
+/**
+ * Like {@link resolveAliases}, but *moves* (rather than copies) each alias
+ * onto its canonical key: once the canonical field holds the alias value,
+ * the alias key is removed. This prevents Zod from reporting the same
+ * invalid value twice (e.g. `viewName: …; view: …` for `{ view: 42 }`).
+ *
+ * Alias keys whose value differs from the canonical field are kept so that
+ * explicitly conflicting/invalid alias input still surfaces in validation.
+ */
+export function resolveAliasesMoved(
+  params: unknown,
+  aliasMap: Record<string, string> = {},
+): unknown {
+  const resolved = resolveAliases(params, aliasMap);
+  if (
+    typeof resolved !== "object" ||
+    resolved === null ||
+    Array.isArray(resolved)
+  ) {
+    return resolved;
+  }
+  const obj: Record<string, unknown> = { ...resolved };
+  for (const [alias, canonical] of Object.entries(aliasMap)) {
+    if (
+      alias !== canonical &&
+      alias in obj &&
+      obj[alias] !== undefined &&
+      Object.is(obj[alias], obj[canonical])
+    ) {
+      Reflect.deleteProperty(obj, alias);
+    }
+  }
+  return obj;
+}
+
 // Core Tool Schemas
 
 // JSON Helper Schemas

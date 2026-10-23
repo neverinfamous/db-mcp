@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
-import { resolveAliases } from "../../types.js";
+import { resolveAliasesMoved } from "../../types.js";
 
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
@@ -32,7 +32,7 @@ const stripNullFields = (
 
 export const ListTriggersSchema = z.preprocess(
   (val) => {
-    const resolved = resolveAliases(val, {
+    const resolved = resolveAliasesMoved(val, {
       tableName: "table",
       name: "table",
       tbl: "table",
@@ -201,7 +201,7 @@ const coerceTriggerColumns = (val: unknown): unknown => {
 
 export const CreateTriggerSchema = z.preprocess(
   (val) => {
-    const resolved = resolveAliases(val, {
+    const resolved = resolveAliasesMoved(val, {
       triggerName: "name",
       trigger: "name",
       tableName: "table",
@@ -315,7 +315,7 @@ export const CreateTriggerOutputSchema = z
 
 export const DropTriggerSchema = z.preprocess(
   (val) => {
-    const resolved = resolveAliases(val, {
+    const resolved = resolveAliasesMoved(val, {
       triggerName: "name",
       trigger: "name",
       if_exists: "ifExists",

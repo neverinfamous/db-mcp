@@ -10,6 +10,7 @@ import {
   isSpatialiteSystemTable,
   resolveExplicitSchema,
   getDatabaseSchemas,
+  databaseNotFoundError,
 } from "./system-filters.js";
 import { suggestTableName } from "../../../../utils/errors/index.js";
 
@@ -193,6 +194,7 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
         } else if (parsed.schema !== undefined) {
+          const dottedPrefix = parsed.schema;
           let schemas = ["main", "temp"];
           try {
             schemas = await getDatabaseSchemas(adapter);
@@ -200,7 +202,7 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
             // Fallback to main and temp
           }
           const matchedSchema = schemas.find(
-            (s) => s.toLowerCase() === parsed.schema?.toLowerCase(),
+            (s) => s.toLowerCase() === dottedPrefix.toLowerCase(),
           );
           if (
             matchedSchema !== undefined &&
@@ -225,7 +227,11 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
               }
             }
             if (!tableExists && matchedSchema === undefined) {
-              parsed = { table: rawUnquotedTable };
+              // Unknown/unattached alias and no literal dotted table either:
+              // ifExists only suppresses a missing table, never a missing
+              // database, so report DATABASE_NOT_FOUND (matches drop_index /
+              // drop_trigger / drop_view).
+              return formatHandlerError(databaseNotFoundError(dottedPrefix));
             }
           }
         } else {

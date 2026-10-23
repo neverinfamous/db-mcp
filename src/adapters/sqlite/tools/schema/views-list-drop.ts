@@ -145,12 +145,9 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
           schemaPrefix &&
           !dbNamesLower.includes(schemaPrefix.toLowerCase())
         ) {
-          if (input.ifExists && normalizedExplicitSchema === undefined) {
-            return {
-              success: true,
-              message: `View '${effectiveViewInput}' did not exist (no action taken)`,
-            };
-          }
+          // ifExists only suppresses a missing view, never a missing
+          // database: an unknown/unattached alias is always DATABASE_NOT_FOUND
+          // (literal dotted names were already resolved by resolveViewTarget).
           return formatHandlerError(
             new ResourceNotFoundError(
               `unknown database "${schemaPrefix}"`,

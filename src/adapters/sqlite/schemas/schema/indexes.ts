@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
-import { resolveAliases } from "../../types.js";
+import { resolveAliasesMoved } from "../../types.js";
 
 /**
  * Index entry for get_indexes
@@ -165,7 +165,7 @@ const coerceColumns = (val: unknown): unknown => {
 
 export const CreateIndexSchema = z.preprocess(
   (val) => {
-    const resolved = resolveAliases(val, {
+    const resolved = resolveAliasesMoved(val, {
       tableName: "table",
       name: "indexName",
       index: "indexName",
@@ -218,7 +218,7 @@ export const CreateIndexSchema = z.preprocess(
 
 export const GetIndexesSchema = z.preprocess(
   (val) => {
-    const resolved = resolveAliases(val, {
+    const resolved = resolveAliasesMoved(val, {
       tableName: "table",
       name: "table",
       tbl: "table",
@@ -266,7 +266,7 @@ export const GetIndexesSchema = z.preprocess(
 
 export const DropIndexSchema = z.preprocess(
   (val) => {
-    const resolved = resolveAliases(val, {
+    const resolved = resolveAliasesMoved(val, {
       name: "indexName",
       index: "indexName",
       index_name: "indexName",

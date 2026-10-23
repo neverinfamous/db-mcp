@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
-import { resolveAliases } from "../../types.js";
+import { resolveAliasesMoved } from "../../types.js";
 
 /**
  * View entry for list_views
@@ -59,7 +59,7 @@ const stripNullFields = (
 
 export const CreateViewSchema = z.preprocess(
   (val) => {
-    const resolved = resolveAliases(val, {
+    const resolved = resolveAliasesMoved(val, {
       view: "viewName",
       view_name: "viewName",
       name: "viewName",
@@ -154,7 +154,7 @@ const coerceDecimalNumber = (val: unknown): unknown => {
 
 export const ListViewsSchema = z.preprocess(
   (val) => {
-    const resolved = resolveAliases(val, {
+    const resolved = resolveAliasesMoved(val, {
       filter: "pattern",
       like: "pattern",
       query: "pattern",
@@ -268,7 +268,7 @@ export const ListViewsSchema = z.preprocess(
 
 export const DropViewSchema = z.preprocess(
   (val) => {
-    const resolved = resolveAliases(val, {
+    const resolved = resolveAliasesMoved(val, {
       view: "viewName",
       view_name: "viewName",
       name: "viewName",

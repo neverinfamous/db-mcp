@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
-import { resolveAliases } from "../../types.js";
+import { resolveAliasesMoved } from "../../types.js";
 
 /**
  * sqlite_create_table output
@@ -97,7 +97,7 @@ const stripNullFields = (
 };
 
 const preprocessCreateColumn = (val: unknown): unknown => {
-  const resolved = resolveAliases(val, {
+  const resolved = resolveAliasesMoved(val, {
     col: "name",
     column: "name",
     columnName: "name",
@@ -156,7 +156,7 @@ const normalizeFkAction = (val: unknown): unknown => {
 
 export const CreateTableSchema = z.preprocess(
   (val) => {
-    const resolved = resolveAliases(val, {
+    const resolved = resolveAliasesMoved(val, {
       tableName: "table",
       name: "table",
       database: "schema",
@@ -274,7 +274,7 @@ export const CreateTableSchema = z.preprocess(
         .array(
           z.preprocess(
             (val) => {
-              const resolved = resolveAliases(val, {
+              const resolved = resolveAliasesMoved(val, {
                 referencesTable: "targetTable",
                 table: "targetTable",
                 referencesColumn: "targetColumn",
@@ -381,7 +381,7 @@ export const CreateTableSchema = z.preprocess(
 
 export const DescribeTableSchema = z.preprocess(
   (val) => {
-    const resolved = resolveAliases(val, {
+    const resolved = resolveAliasesMoved(val, {
       tableName: "table",
       name: "table",
       database: "schema",
@@ -409,7 +409,7 @@ export const DescribeTableSchema = z.preprocess(
 
 export const DropTableSchema = z.preprocess(
   (val) => {
-    const resolved = resolveAliases(val, {
+    const resolved = resolveAliasesMoved(val, {
       tableName: "table",
       name: "table",
       if_exists: "ifExists",
@@ -451,7 +451,7 @@ const coerceDecimalNumber = (val: unknown): unknown => {
 
 export const ListTablesSchema = z.preprocess(
   (val) => {
-    const resolved = resolveAliases(val, {
+    const resolved = resolveAliasesMoved(val, {
       pattern: "search",
       filter: "search",
       like: "search",

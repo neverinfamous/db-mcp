@@ -434,15 +434,30 @@ describe("Generate Series and View Tools Edge Cases", () => {
       expect(dropLiteral.success).toBe(true);
       expect(dropLiteral.message).toContain("dropped");
 
+      // ifExists only suppresses a missing view, never a missing database:
+      // an unknown dotted prefix is DATABASE_NOT_FOUND (aligned with
+      // drop_table / drop_index / drop_trigger).
       const dropUnknownDottedIfExists = (await tools.get("sqlite_drop_view")?.({
         viewName: "nonexistent_prefix.missing_view",
         ifExists: true,
       })) as {
         success: boolean;
+        code: string;
+      };
+      expect(dropUnknownDottedIfExists.success).toBe(false);
+      expect(dropUnknownDottedIfExists.code).toBe("DATABASE_NOT_FOUND");
+
+      // A fully quoted dotted name is a literal identifier in main, so
+      // ifExists still applies to it.
+      const dropQuotedLiteralIfExists = (await tools.get("sqlite_drop_view")?.({
+        viewName: '"nonexistent_prefix.missing_view"',
+        ifExists: true,
+      })) as {
+        success: boolean;
         message: string;
       };
-      expect(dropUnknownDottedIfExists.success).toBe(true);
-      expect(dropUnknownDottedIfExists.message).toContain("did not exist");
+      expect(dropQuotedLiteralIfExists.success).toBe(true);
+      expect(dropQuotedLiteralIfExists.message).toContain("did not exist");
     });
 
     it("should preserve filter alias and disambiguate positional arguments in Code Mode", async () => {
