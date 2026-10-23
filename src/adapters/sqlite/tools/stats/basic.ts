@@ -488,22 +488,6 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
             : "_mcp_agg_val";
         const groupSelectExpr = `CASE WHEN typeof(${groupByColumn}) = 'integer' AND (${groupByColumn} > 9007199254740991 OR ${groupByColumn} < -9007199254740991) THEN CAST(${groupByColumn} AS TEXT) ELSE ${groupByColumn} END`;
 
-        let sql = `SELECT ${groupSelectExpr} as _mcp_group_key, `;
-        if (statType === "avg") {
-          const finiteExpr = `CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN ${valueColumn} END`;
-          const scaledExpr = `CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN ${valueColumn} / 4294967296.0 END`;
-          sql += `CASE WHEN ABS(AVG(${finiteExpr})) < 9e999 THEN AVG(${finiteExpr}) ELSE AVG(${scaledExpr}) * 4294967296.0 END as ${aggSqlAlias}`;
-        } else if (statType === "sum") {
-          const finiteRealExpr = `CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN CAST(${valueColumn} AS REAL) END`;
-          const scaledExpr = `CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN ${valueColumn} / 4294967296.0 END`;
-          sql += `CASE WHEN ABS(SUM(${finiteRealExpr})) < 9e999 THEN SUM(${finiteRealExpr}) ELSE SUM(${scaledExpr}) * 4294967296.0 END as ${aggSqlAlias}`;
-        } else if (statType !== "count") {
-          sql += `${statFunc}(CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN ${valueColumn} END) as ${aggSqlAlias}`;
-        } else {
-          sql += `${statFunc}(${valueColumn}) as ${aggSqlAlias}`;
-        }
-        sql += `\n                  FROM ${table}`;
-
         const { whereSql: whereClauseSql, whereParams: queryParams } =
           await buildStatWhereClause(
             adapter,
@@ -511,18 +495,58 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
             tableCheck.table,
             input,
           );
-        if (whereClauseSql !== "") {
-          sql += ` WHERE ${whereClauseSql}`;
-        }
-
         const orderDirection = input.orderDirection === "asc" ? "ASC" : "DESC";
         const orderClause =
           input.orderBy === "value"
             ? `CASE WHEN ${aggSqlAlias} IS NULL THEN 1 ELSE 0 END, ${aggSqlAlias} ${orderDirection}`
             : `${groupByColumn} ${orderDirection}`;
-        sql += ` GROUP BY ${groupByColumn} ORDER BY ${orderClause} LIMIT ${input.limit}`;
 
-        const result = await adapter.executeReadQuery(sql, queryParams);
+        // exactIntSum: for groups whose finite values are all integers, use an
+        // exact int64 SUM (unsafe results surface as exact strings) instead of
+        // a lossy REAL sum. Falls back to REAL when SQLite reports overflow.
+        const buildSql = (exactIntSum: boolean): string => {
+          let sql = `SELECT ${groupSelectExpr} as _mcp_group_key, `;
+          if (statType === "avg") {
+            const finiteExpr = `CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN ${valueColumn} END`;
+            const scaledExpr = `CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN ${valueColumn} / 4294967296.0 END`;
+            sql += `CASE WHEN ABS(AVG(${finiteExpr})) < 9e999 THEN AVG(${finiteExpr}) ELSE AVG(${scaledExpr}) * 4294967296.0 END as ${aggSqlAlias}`;
+          } else if (statType === "sum") {
+            const finiteRealExpr = `CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN CAST(${valueColumn} AS REAL) END`;
+            const scaledExpr = `CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN ${valueColumn} / 4294967296.0 END`;
+            const realSumExpr = `CASE WHEN ABS(SUM(${finiteRealExpr})) < 9e999 THEN SUM(${finiteRealExpr}) ELSE SUM(${scaledExpr}) * 4294967296.0 END`;
+            if (exactIntSum) {
+              const realCountExpr = `COUNT(CASE WHEN typeof(${valueColumn}) = 'real' AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN 1 END)`;
+              sql += `CASE WHEN ${realCountExpr} = 0 THEN SUM(CASE WHEN typeof(${valueColumn}) = 'integer' THEN ${valueColumn} END) ELSE ${realSumExpr} END as ${aggSqlAlias}`;
+            } else {
+              sql += `${realSumExpr} as ${aggSqlAlias}`;
+            }
+          } else if (statType !== "count") {
+            sql += `${statFunc}(CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN ${valueColumn} END) as ${aggSqlAlias}`;
+          } else {
+            sql += `${statFunc}(${valueColumn}) as ${aggSqlAlias}`;
+          }
+          sql += `\n                  FROM ${table}`;
+          if (whereClauseSql !== "") {
+            sql += ` WHERE ${whereClauseSql}`;
+          }
+          sql += ` GROUP BY ${groupByColumn} ORDER BY ${orderClause} LIMIT ${input.limit}`;
+          return sql;
+        };
+
+        let result: Awaited<ReturnType<typeof adapter.executeReadQuery>>;
+        try {
+          result = await adapter.executeReadQuery(
+            buildSql(statType === "sum"),
+            queryParams,
+          );
+        } catch (queryError: unknown) {
+          const msg =
+            queryError instanceof Error ? queryError.message : String(queryError);
+          if (statType !== "sum" || !/integer overflow/i.test(msg)) {
+            throw queryError;
+          }
+          result = await adapter.executeReadQuery(buildSql(false), queryParams);
+        }
         const outputGroupKey =
           resolvedGroupByCol === "_mcp_stat_value"
             ? "_mcp_group_key"

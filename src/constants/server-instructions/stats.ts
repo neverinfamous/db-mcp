@@ -47,7 +47,7 @@ sqlite.stats.statsHypothesis({
 });
 \`\`\`
 
-⚠️ **64-bit integer precision**: \`statsBasic\` (\`sum\`/\`min\`/\`max\`/\`range\`) returns integers outside ±(2^53 − 1) as exact decimal **strings** (e.g. \`"9223372036854775807"\`); all other values are numbers. Integer sums that overflow int64 fall back to a REAL (approximate) number. \`avg\` is always a number.
+⚠️ **64-bit integer precision**: \`statsBasic\` (\`sum\`/\`min\`/\`max\`/\`range\`) and \`statsGroupBy\` (group keys and \`sum\`/\`min\`/\`max\` \`_mcp_stat_value\`) return integers outside ±(2^53 − 1) as exact decimal **strings** (e.g. \`"9223372036854775807"\`); all other values are numbers. Integer sums that overflow int64 fall back to a REAL (approximate) number. \`avg\` is always a number, and \`statsHistogram\` range/bucket boundaries are REAL approximations.
 
 ⚠️ \`sqlite_stats_top_n\` — always use \`selectColumns\` to avoid returning all columns (large payloads with text fields). Note that \`BLOB\`, \`CLOB\`, and long-content text columns (like \`body\`, \`description\`) are automatically excluded from the default \`*\` selection to prevent context window bloat. If all columns in a table are filtered out, it will return an error demanding explicit \`selectColumns\`:
 

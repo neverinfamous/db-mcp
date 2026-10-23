@@ -79,8 +79,8 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
           );
 
         let minMaxSql = `SELECT 
-          MIN(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as min_val, 
-          MAX(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as max_val, 
+          CAST(MIN(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) AS REAL) as min_val, 
+          CAST(MAX(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) AS REAL) as max_val, 
           COUNT(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as cnt 
         FROM ${table}`;
         if (whereClauseSql !== "") {

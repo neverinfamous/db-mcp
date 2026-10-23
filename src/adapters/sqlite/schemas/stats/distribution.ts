@@ -125,9 +125,9 @@ export const StatsHistogramOutputSchema = z
 
 export const HistogramSchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),
-  tableName: z.string().trim().min(1).optional().describe("Alias for table name"),
+  tableName: z.preprocess((v) => (v === null ? undefined : v), z.string().trim().min(1).optional()).describe("Alias for table name"),
   column: z.string().trim().min(1).describe("Numeric column"),
-  columnName: z.string().trim().min(1).optional().describe("Alias for column name"),
+  columnName: z.preprocess((v) => (v === null ? undefined : v), z.string().trim().min(1).optional()).describe("Alias for column name"),
   buckets: z.preprocess(
     coerceOptionalNumber,
     z.number().int().min(1).max(100).optional().default(10).describe("Number of buckets"),
@@ -139,8 +139,7 @@ export const HistogramSchema = z.object({
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
-    .string()
-    .optional()
+    .preprocess((v) => (v === null ? undefined : v), z.string().optional())
     .describe("Deprecated: Use conditions instead"),
 });
 

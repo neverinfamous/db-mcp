@@ -219,17 +219,16 @@ export const StatsCountSchema = z.object({
 });
 
 export const GroupByStatsSchema = z.object({
-  table: z.string().trim().min(1).optional().describe("Table name"),
-  tableName: z.string().trim().min(1).optional().describe("Alias for table name"),
-  valueColumn: z.string().trim().min(1).optional().describe("Column for statistical value"),
-  column: z.string().trim().min(1).optional().describe("Alias for valueColumn"),
-  groupByColumn: z.string().trim().min(1).optional().describe("Column to group by"),
-  groupBy: z.string().trim().min(1).optional().describe("Alias for groupByColumn"),
+  table: z.preprocess(nullToUndefined, z.string().trim().min(1).optional()).describe("Table name"),
+  tableName: z.preprocess(nullToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
+  valueColumn: z.preprocess(nullToUndefined, z.string().trim().min(1).optional()).describe("Column for statistical value"),
+  column: z.preprocess(nullToUndefined, z.string().trim().min(1).optional()).describe("Alias for valueColumn"),
+  groupByColumn: z.preprocess(nullToUndefined, z.string().trim().min(1).optional()).describe("Column to group by"),
+  groupBy: z.preprocess(nullToUndefined, z.string().trim().min(1).optional()).describe("Alias for groupByColumn"),
   stat: z
-    .string()
-    .optional()
+    .preprocess(nullToUndefined, z.string().optional())
     .describe("Statistic type: 'sum', 'avg', 'min', 'max', or 'count' (default: 'count')"),
-  statistic: z.string().optional().describe("Alias for stat"),
+  statistic: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for stat"),
   conditions: z
     .preprocess(
       normalizeConditions,
@@ -237,15 +236,14 @@ export const GroupByStatsSchema = z.object({
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
-    .string()
-    .optional()
+    .preprocess(nullToUndefined, z.string().optional())
     .describe("Deprecated: Use conditions instead"),
   orderBy: z.preprocess(
-    coerceEnumValues(["value", "group"]),
+    (v) => coerceEnumValues(["value", "group"])(nullToUndefined(v)),
     z.enum(["value", "group"]).optional().default("group").describe("Sort by 'group' name or statistical 'value'"),
   ),
   orderDirection: z.preprocess(
-    coerceEnumValues(["asc", "desc"]),
+    (v) => coerceEnumValues(["asc", "desc"])(nullToUndefined(v)),
     z.enum(["asc", "desc"]).optional().default("desc").describe("Order direction: 'asc' or 'desc'"),
   ),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100).describe("Maximum number of groups to return")),

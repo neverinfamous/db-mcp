@@ -563,6 +563,97 @@ describe("Statistics Basic & Count Edge Cases", () => {
     expect(all.stats.range).toBe("18446744073709551615");
     expect(all.stats.sum).toBe("9007199254741000");
   });
+
+  it("returns exact integer group sums beyond ±2^53 and buckets int64 histograms", async () => {
+    await adapter.executeWriteQuery(
+      "CREATE TABLE int64_groups (grp TEXT, val INTEGER)",
+    );
+    await adapter.executeWriteQuery(
+      `INSERT INTO int64_groups VALUES
+        ('min', -9223372036854775808), ('min', 5),
+        ('odd', 9007199254740993), ('odd', 0),
+        ('small', 1), ('small', 2)`,
+    );
+
+    type GroupRes = {
+      success: boolean;
+      results: { grp: string; _mcp_stat_value: unknown }[];
+    };
+    const groupBy = tools.get("sqlite_stats_group_by");
+    if (!groupBy) throw new Error("tool missing");
+    const sums = (await groupBy({
+      table: "int64_groups",
+      column: "val",
+      groupBy: "grp",
+      stat: "sum",
+      orderDirection: "asc",
+    })) as GroupRes;
+    expect(sums.success).toBe(true);
+    const byGrp = Object.fromEntries(
+      sums.results.map((r) => [r.grp, r._mcp_stat_value]),
+    );
+    expect(byGrp["min"]).toBe("-9223372036854775803");
+    expect(byGrp["odd"]).toBe("9007199254740993");
+    expect(byGrp["small"]).toBe(3);
+
+    // A single overflowing group falls back to REAL sums for all groups
+    await adapter.executeWriteQuery(
+      "INSERT INTO int64_groups VALUES ('max', 9223372036854775807), ('max', 9223372036854775807)",
+    );
+    const overflow = (await groupBy({
+      table: "int64_groups",
+      column: "val",
+      groupBy: "grp",
+      stat: "sum",
+    })) as GroupRes;
+    expect(overflow.success).toBe(true);
+    const maxRow = overflow.results.find((r) => r.grp === "max");
+    expect(maxRow?._mcp_stat_value).toBe(18446744073709552000);
+
+    type HistRes = {
+      success: boolean;
+      range: { min: number; max: number };
+      buckets: { count: number }[];
+    };
+    const hist = (await tools.get("sqlite_stats_histogram")?.({
+      table: "int64_groups",
+      column: "val",
+      buckets: 2,
+    })) as HistRes;
+    expect(hist.success).toBe(true);
+    expect(hist.range.min).toBe(-9223372036854775808);
+    expect(hist.range.max).toBe(9223372036854775807);
+    expect(hist.buckets.map((b) => b.count)).toEqual([1, 7]);
+  });
+
+  it("treats null optional fields as omitted in statsGroupBy and statsHistogram", async () => {
+    const gb = (await tools.get("sqlite_stats_group_by")?.({
+      table: "sales",
+      groupBy: "category",
+      tableName: null,
+      column: null,
+      stat: null,
+      statistic: null,
+      orderBy: null,
+      orderDirection: null,
+      limit: null,
+      whereClause: null,
+    })) as { success: boolean; statistic: string; rowCount: number };
+    expect(gb.success).toBe(true);
+    expect(gb.statistic).toBe("count");
+    expect(gb.rowCount).toBe(3);
+
+    const hist = (await tools.get("sqlite_stats_histogram")?.({
+      table: "sales",
+      column: "price",
+      tableName: null,
+      columnName: null,
+      buckets: null,
+      whereClause: null,
+    })) as { success: boolean; buckets: unknown[] };
+    expect(hist.success).toBe(true);
+    expect(hist.buckets).toHaveLength(10);
+  });
 });
 
 
