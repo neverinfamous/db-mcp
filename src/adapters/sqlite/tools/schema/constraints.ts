@@ -30,171 +30,12 @@ import {
   ListConstraintsSchema,
   ListConstraintsOutputSchema,
 } from "../../schemas/schema.js";
-import { SQLITE_PRAGMA_INDEX_UNIQUE } from "../../../../constants/sqlite-pragmas.js";
-import { rowNumber, rowString, rowStringOrNull } from "../../../../utils/row-accessors.js";
-
-/**
- * Parse CHECK constraints from a CREATE TABLE DDL string.
- * Extracts inline and table-level CHECK(...) clauses.
- */
-function parseCheckConstraints(ddl: string): string[] {
-  const checks: string[] = [];
-  let i = 0;
-  let inString = false;
-  let stringChar = "";
-  let inLineComment = false;
-  let inBlockComment = false;
-
-  while (i < ddl.length) {
-    const char = ddl[i] ?? "";
-    const nextChar = i + 1 < ddl.length ? (ddl[i + 1] ?? "") : "";
-
-    if (inLineComment) {
-      if (char === "\n") {
-        inLineComment = false;
-      }
-      i++;
-      continue;
-    }
-
-    if (inBlockComment) {
-      if (char === "*" && nextChar === "/") {
-        inBlockComment = false;
-        i += 2;
-        continue;
-      }
-      i++;
-      continue;
-    }
-
-    if (inString) {
-      if (char === stringChar) {
-        if (stringChar !== "]" && nextChar === stringChar) {
-          i += 2; // skip escaped quote
-          continue;
-        }
-        inString = false;
-      }
-      i++;
-      continue;
-    }
-
-    // Check for comment start
-    if (char === "-" && nextChar === "-") {
-      inLineComment = true;
-      i += 2;
-      continue;
-    }
-    if (char === "/" && nextChar === "*") {
-      inBlockComment = true;
-      i += 2;
-      continue;
-    }
-
-    // Check for string / identifier start
-    if (char === "'" || char === '"' || char === "`" || char === "[") {
-      inString = true;
-      stringChar = char === "[" ? "]" : char;
-      i++;
-      continue;
-    }
-
-    // Outside comments and strings: look for \bCHECK\b
-    const prevChar = i > 0 ? (ddl[i - 1] ?? "") : "";
-    const isWordCharBefore = prevChar !== "" && /[a-zA-Z0-9_]/.test(prevChar);
-    if (!isWordCharBefore && ddl.slice(i, i + 5).toUpperCase() === "CHECK") {
-      const charAfter = i + 5 < ddl.length ? (ddl[i + 5] ?? "") : "";
-      const isWordCharAfter = charAfter !== "" && /[a-zA-Z0-9_]/.test(charAfter);
-      if (!isWordCharAfter) {
-        // Found CHECK keyword. Find the opening parenthesis '('
-        let j = i + 5;
-        let cInLineComment = false;
-        let cInBlockComment = false;
-        while (j < ddl.length) {
-          const char = ddl[j] ?? "";
-          const nextChar = j + 1 < ddl.length ? (ddl[j + 1] ?? "") : "";
-          if (cInLineComment) {
-            if (char === "\n") cInLineComment = false;
-          } else if (cInBlockComment) {
-            if (char === "*" && nextChar === "/") {
-              cInBlockComment = false;
-              j++;
-            }
-          } else {
-            if (char === "-" && nextChar === "-") {
-              cInLineComment = true;
-              j++;
-            } else if (char === "/" && nextChar === "*") {
-              cInBlockComment = true;
-              j++;
-            } else if (!/\s/.test(char)) {
-              break;
-            }
-          }
-          j++;
-        }
-        if (j < ddl.length && ddl[j] === "(") {
-          let parenCount = 1;
-          let k = j + 1;
-          let pInString = false;
-          let pStringChar = "";
-          let pInLineComment = false;
-          let pInBlockComment = false;
-
-          while (k < ddl.length && parenCount > 0) {
-            const pChar = ddl[k] ?? "";
-            const pNextChar = k + 1 < ddl.length ? (ddl[k + 1] ?? "") : "";
-
-            if (pInLineComment) {
-              if (pChar === "\n") pInLineComment = false;
-            } else if (pInBlockComment) {
-              if (pChar === "*" && pNextChar === "/") {
-                pInBlockComment = false;
-                k++;
-              }
-            } else if (pInString) {
-              if (pChar === pStringChar) {
-                if (pStringChar !== "]" && pNextChar === pStringChar) {
-                  k += 2;
-                  continue;
-                }
-                pInString = false;
-              }
-              k++;
-              continue;
-            } else {
-              if (pChar === "-" && pNextChar === "-") {
-                pInLineComment = true;
-                k++;
-              } else if (pChar === "/" && pNextChar === "*") {
-                pInBlockComment = true;
-                k++;
-              } else if (pChar === "'" || pChar === '"' || pChar === "`" || pChar === "[") {
-                pInString = true;
-                pStringChar = pChar === "[" ? "]" : pChar;
-              } else if (pChar === "(") {
-                parenCount++;
-              } else if (pChar === ")") {
-                parenCount--;
-              }
-            }
-            k++;
-          }
-
-          if (parenCount === 0) {
-            checks.push(ddl.slice(j + 1, k - 1).trim());
-            i = k;
-            continue;
-          }
-        }
-      }
-    }
-
-    i++;
-  }
-
-  return checks;
-}
+import { rowNumber, rowString } from "../../../../utils/row-accessors.js";
+import {
+  collectUniqueIndexes,
+  groupForeignKeys,
+  parseCheckConstraints,
+} from "./constraints-helpers.js";
 
 export function createListConstraintsTool(
   adapter: SqliteAdapter,
@@ -288,7 +129,6 @@ export function createListConstraintsTool(
 
         let schemaPrefix = "";
         let tableStr = quoteSingleIdentifier(baseTable);
-        let quotedTableStr = `'${baseTable.replace(/'/g, "''")}'`;
         let resolvedSchema: string | undefined;
         let actualTableName = baseTable;
         let resourceType = "table";
@@ -317,7 +157,6 @@ export function createListConstraintsTool(
             actualTableName = rowString(row, "name");
             resourceType = rowString(row, "type");
             tableStr = quoteSingleIdentifier(actualTableName);
-            quotedTableStr = `'${actualTableName.replace(/'/g, "''")}'`;
             found = true;
           } else if (
             searchOrder.some(
@@ -359,7 +198,6 @@ export function createListConstraintsTool(
                 actualTableName = rowString(row, "name");
                 resourceType = rowString(row, "type");
                 tableStr = quoteSingleIdentifier(actualTableName);
-                quotedTableStr = `'${actualTableName.replace(/'/g, "''")}'`;
                 found = true;
                 break;
               }
@@ -387,7 +225,6 @@ export function createListConstraintsTool(
                     actualTableName = rowString(row, "name");
                     resourceType = rowString(row, "type");
                     tableStr = quoteSingleIdentifier(actualTableName);
-                    quotedTableStr = `'${actualTableName.replace(/'/g, "''")}'`;
                     found = true;
                     break;
                   }
@@ -420,7 +257,6 @@ export function createListConstraintsTool(
             primaryKey: [],
             foreignKeys: [],
             uniqueIndexes: [],
-            uniqueConstraints: [],
             checkConstraints: [],
           };
         }
@@ -444,80 +280,19 @@ export function createListConstraintsTool(
           primaryKey.push(rowString(r, "name"));
         }
 
-        // 2. Extract foreign keys from PRAGMA foreign_key_list
+        // 2. Extract foreign keys (composite FKs grouped by id)
         const fkResult = await adapter.executeReadQuery(
           `PRAGMA ${schemaPrefix}foreign_key_list(${tableStr})`,
         );
-        const foreignKeys = (fkResult.rows ?? []).map((row) => ({
-          id: rowNumber(row, "id"),
-          table: rowString(row, "table"),
-          from: rowString(row, "from"),
-          to: rowStringOrNull(row, "to"),
-          onUpdate: rowString(row, "on_update"),
-          onDelete: rowString(row, "on_delete"),
-        }));
+        const foreignKeys = groupForeignKeys(fkResult.rows ?? []);
 
-        // 3. Extract unique indexes via PRAGMA index_list + PRAGMA index_info
-        const uniqueIndexes: { name: string; columns: string[] }[] = [];
-
-        try {
-          const batchedIndexQuery = `
-            SELECT l.name as indexName, i.name as colName
-            FROM pragma_index_list(${quotedTableStr}) l
-            JOIN pragma_index_info(l.name) i
-            WHERE l."unique" = 1
-            ORDER BY l.name, i.seqno
-          `;
-          let batchedResult;
-          if (resolvedSchema !== undefined) {
-             batchedResult = await adapter.executeReadQuery(`
-               SELECT l.name as indexName, i.name as colName
-               FROM pragma_index_list(${quotedTableStr}, '${resolvedSchema.replace(/'/g, "''")}') l
-               JOIN pragma_index_info(l.name, '${resolvedSchema.replace(/'/g, "''")}') i
-               WHERE l."unique" = 1
-               ORDER BY l.name, i.seqno
-             `);
-          } else {
-             batchedResult = await adapter.executeReadQuery(batchedIndexQuery);
-          }
-          
-          const grouped = new Map<string, { name: string; columns: string[] }>();
-          for (const row of batchedResult.rows ?? []) {
-            const indexName = rowString(row, "indexName");
-            let currentIndex = grouped.get(indexName);
-            if (currentIndex === undefined) {
-              currentIndex = { name: indexName, columns: [] };
-              grouped.set(indexName, currentIndex);
-            }
-            if (typeof row["colName"] === "string") {
-              currentIndex.columns.push(row["colName"]);
-            } else {
-              currentIndex.columns.push("<expression>");
-            }
-          }
-          uniqueIndexes.push(...grouped.values());
-        } catch {
-          // Fallback if table-valued function isn't supported
-          const indexResult = await adapter.executeReadQuery(
-            `PRAGMA ${schemaPrefix}index_list(${tableStr})`,
-          );
-          
-          const indexRows = indexResult.rows ?? [];
-          for (const indexRow of indexRows) {
-            const isUnique = rowNumber(indexRow, "unique") === SQLITE_PRAGMA_INDEX_UNIQUE;
-            if (!isUnique) continue;
-
-            const indexName = rowString(indexRow, "name");
-            const infoResult = await adapter.executeReadQuery(
-              `PRAGMA ${schemaPrefix}index_info(${quoteSingleIdentifier(indexName)})`,
-            );
-            const columns = (infoResult.rows ?? [])
-              .sort((a, b) => rowNumber(a, "seqno") - rowNumber(b, "seqno"))
-              .map((row) => (typeof row["name"] === "string" ? row["name"] : "<expression>"));
-
-            uniqueIndexes.push({ name: indexName, columns });
-          }
-        }
+        // 3. Extract unique indexes with origin / partial metadata
+        const uniqueIndexes = await collectUniqueIndexes(
+          adapter,
+          actualTableName,
+          resolvedSchema,
+          schemaPrefix,
+        );
 
         // 4. Parse CHECK constraints from DDL
         const ddlResult = await adapter.executeReadQuery(
@@ -533,7 +308,6 @@ export function createListConstraintsTool(
           primaryKey,
           foreignKeys,
           uniqueIndexes,
-          uniqueConstraints: uniqueIndexes,
           checkConstraints,
         };
       } catch (error: unknown) {

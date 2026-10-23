@@ -73,11 +73,80 @@ describe("Core Tools - Constraints", () => {
       expect(res.foreignKeys).toHaveLength(1);
       expect(res.foreignKeys[0]).toMatchObject({
         table: "parent",
-        from: "parent_id",
-        to: "id",
+        columns: ["parent_id"],
+        referencedColumns: ["id"],
         onDelete: "CASCADE",
         onUpdate: "RESTRICT",
       });
+    });
+
+    it("should group composite foreign keys into a single entry", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE cparent (a INTEGER, b INTEGER, PRIMARY KEY (a, b))",
+      );
+      await adapter.executeWriteQuery(`
+        CREATE TABLE cchild (
+          id INTEGER PRIMARY KEY,
+          pa INTEGER,
+          pb INTEGER,
+          solo INTEGER REFERENCES cparent,
+          FOREIGN KEY (pa, pb) REFERENCES cparent(a, b) ON DELETE CASCADE
+        )
+      `);
+      const res = (await tools.get("sqlite_list_constraints")?.({
+        table: "cchild",
+      })) as {
+        success: boolean;
+        foreignKeys: {
+          columns: string[];
+          referencedColumns: (string | null)[];
+          onDelete: string;
+        }[];
+      };
+      expect(res.success).toBe(true);
+      expect(res.foreignKeys).toHaveLength(2);
+      const composite = res.foreignKeys.find((fk) => fk.columns.length === 2);
+      expect(composite).toMatchObject({
+        columns: ["pa", "pb"],
+        referencedColumns: ["a", "b"],
+        onDelete: "CASCADE",
+      });
+      const solo = res.foreignKeys.find((fk) => fk.columns[0] === "solo");
+      expect(solo?.referencedColumns).toEqual([null]);
+    });
+
+    it("should flag partial unique indexes and expose index origin without duplicate payloads", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE test_origin (id INTEGER PRIMARY KEY, code TEXT, email TEXT UNIQUE, active INTEGER)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE UNIQUE INDEX idx_code_active ON test_origin(code) WHERE active = 1",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TABLE test_text_pk (k TEXT PRIMARY KEY)",
+      );
+      const res = (await tools.get("sqlite_list_constraints")?.({
+        table: "test_origin",
+      })) as Record<string, unknown> & {
+        uniqueIndexes: {
+          name: string;
+          columns: string[];
+          origin: string;
+          partial: boolean;
+        }[];
+      };
+      expect(res["uniqueConstraints"]).toBeUndefined();
+      const partialIdx = res.uniqueIndexes.find((i) => i.name === "idx_code_active");
+      expect(partialIdx).toMatchObject({ origin: "c", partial: true, columns: ["code"] });
+      const emailIdx = res.uniqueIndexes.find((i) => i.columns[0] === "email");
+      expect(emailIdx).toMatchObject({ origin: "u", partial: false });
+
+      const pkRes = (await tools.get("sqlite_list_constraints")?.({
+        table: "test_text_pk",
+      })) as { uniqueIndexes: { origin: string; partial: boolean }[] };
+      expect(pkRes.uniqueIndexes).toEqual([
+        expect.objectContaining({ origin: "pk", partial: false }),
+      ]);
     });
 
     it("should list unique index constraints", async () => {

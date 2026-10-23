@@ -53,8 +53,8 @@ export const ListConstraintsSchema = z.preprocess(
 const ForeignKeyEntrySchema = z.object({
   id: z.number(),
   table: z.string(),
-  from: z.string(),
-  to: z.string().nullable(),
+  columns: z.array(z.string()),
+  referencedColumns: z.array(z.string().nullable()),
   onUpdate: z.string(),
   onDelete: z.string(),
 });
@@ -62,6 +62,8 @@ const ForeignKeyEntrySchema = z.object({
 const UniqueIndexEntrySchema = z.object({
   name: z.string(),
   columns: z.array(z.string()),
+  origin: z.enum(["c", "u", "pk"]),
+  partial: z.boolean(),
 });
 
 export const ListConstraintsOutputSchema = z
@@ -71,7 +73,6 @@ export const ListConstraintsOutputSchema = z
     primaryKey: z.array(z.string()).optional(),
     foreignKeys: z.array(ForeignKeyEntrySchema).optional(),
     uniqueIndexes: z.array(UniqueIndexEntrySchema).optional(),
-    uniqueConstraints: z.array(UniqueIndexEntrySchema).optional(),
     checkConstraints: z.array(z.string()).optional(),
   })
   .extend(ErrorFieldsMixin.shape);
