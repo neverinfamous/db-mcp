@@ -117,12 +117,12 @@ export async function resolveValidatedSchemaAndTable(
   );
   if (matchedDb === undefined) {
     throw new ResourceNotFoundError(
-      `Database schema '${rawSchema}' does not exist`,
-      "SCHEMA_NOT_FOUND",
+      `Database '${rawSchema}' not found`,
+      "DATABASE_NOT_FOUND",
       {
         suggestion:
           "Run sqlite_pragma_database_list to see attached databases.",
-        resourceType: "schema",
+        resourceType: "database",
         resourceName: rawSchema,
       },
     );

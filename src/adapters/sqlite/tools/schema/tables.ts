@@ -43,6 +43,8 @@ import {
   isSpatialiteSystemView,
   resolveExplicitSchema,
   getDatabaseSchemas,
+  databaseNotFoundError,
+  dottedNameSuggestion,
   isEntirelyQuotedIdentifier,
   stripRedundantColumnQualifier,
 } from "./system-filters.js";
@@ -323,28 +325,24 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
             // ignore
           }
           if (!resolvedToMainLiteral && parsed.schema) {
+            let knownSchemas: string[];
             try {
-              const dbsResult =
-                await adapter.executeReadQuery("PRAGMA database_list");
-              const dbNames = (dbsResult.rows ?? [])
-                .map((r) => (typeof r["name"] === "string" ? r["name"] : ""))
-                .filter(Boolean);
-              const knownSchemas =
-                dbNames.length > 0 ? dbNames : ["main", "temp"];
-              if (!knownSchemas.some((n) => n.toLowerCase() === "temp")) {
-                knownSchemas.push("temp");
-              }
-              const matchedDb = knownSchemas.find(
-                (n) => n.toLowerCase() === parsed.schema?.toLowerCase(),
-              );
-              if (matchedDb) {
-                parsed = { schema: matchedDb, table: parsed.table };
-              } else {
-                parsed = { table: rawUnquotedTable };
-              }
+              knownSchemas = await getDatabaseSchemas(adapter);
             } catch {
-              parsed = { table: rawUnquotedTable };
+              knownSchemas = ["main", "temp"];
             }
+            const matchedDb = knownSchemas.find(
+              (n) => n.toLowerCase() === parsed.schema?.toLowerCase(),
+            );
+            if (matchedDb === undefined) {
+              // Unquoted `prefix.name` with an unattached prefix: reject instead of
+              // silently creating a main table literally named "prefix.name".
+              throw databaseNotFoundError(
+                parsed.schema,
+                dottedNameSuggestion(parsed.schema, parsed.table),
+              );
+            }
+            parsed = { schema: matchedDb, table: parsed.table };
           }
         }
 

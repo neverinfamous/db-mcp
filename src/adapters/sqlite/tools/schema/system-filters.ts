@@ -531,18 +531,37 @@ export async function resolveExplicitSchema(
     (s) => s.toLowerCase() === rawSchema.toLowerCase(),
   );
   if (matched === undefined) {
-    throw new ResourceNotFoundError(
-      `Database '${rawSchema}' not found`,
-      "DATABASE_NOT_FOUND",
-      {
-        suggestion:
-          "Database alias not found. Check if the database was attached or if the alias is correct.",
-        resourceType: "database",
-        resourceName: rawSchema,
-      },
-    );
+    throw databaseNotFoundError(rawSchema);
   }
   return matched;
+}
+
+/**
+ * Canonical "unknown schema / database alias" error shared by all schema tools.
+ * Every tool reports an unattached schema as `DATABASE_NOT_FOUND`.
+ */
+export function databaseNotFoundError(
+  rawSchema: string,
+  suggestion = "Database alias not found. Check if the database was attached or if the alias is correct (run sqlite_pragma_database_list).",
+): ResourceNotFoundError {
+  return new ResourceNotFoundError(
+    `Database '${rawSchema}' not found`,
+    "DATABASE_NOT_FOUND",
+    {
+      suggestion,
+      resourceType: "database",
+      resourceName: rawSchema,
+    },
+  );
+}
+
+/**
+ * Suggestion used when an UNQUOTED `prefix.name` target names a schema that is
+ * not attached. Literal dotted identifiers must be quoted explicitly.
+ */
+export function dottedNameSuggestion(prefix: string, name: string): string {
+  const literal = `${prefix}.${name}`.replace(/"/g, '""');
+  return `'${prefix}' is not an attached database (see sqlite_pragma_database_list). To create a table whose name literally contains a dot, quote it: '"${literal}"'.`;
 }
 
 export async function validateExistingIndexTarget(

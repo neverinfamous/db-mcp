@@ -13,10 +13,10 @@ import type {
 } from "../../../../types/index.js";
 import { destructive } from "../../../../utils/annotations.js";
 import {
-  validateColumnType,
   parseTableReference,
   quoteSingleIdentifier,
 } from "../../../../utils/index.js";
+import { validateAddColumnDefinition } from "./column-definition-validation.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -25,6 +25,8 @@ import {
   suggestColumnName,
 } from "../../../../utils/errors/index.js";
 import {
+  databaseNotFoundError,
+  dottedNameSuggestion,
   isEntirelyQuotedIdentifier,
   isSpatialiteSystemTable,
   validateTargetIdentifier,
@@ -118,19 +120,10 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               );
             }
 
-            // SQLite restrictions: new columns cannot have PRIMARY KEY or UNIQUE
-            if (/\bPRIMARY\s+KEY\b/i.test(input.type)) {
-              throw new ValidationError(
-                "Cannot add a column with PRIMARY KEY constraint via ALTER TABLE. Create a new table instead.",
-                "SQLITE_LIMITATION",
-              );
-            }
-            if (/\bUNIQUE\b/i.test(input.type)) {
-              throw new ValidationError(
-                "Cannot add a column with UNIQUE constraint via ALTER TABLE. Add the column first, then create a unique index.",
-                "SQLITE_LIMITATION",
-              );
-            }
+            // Validates the type plus any inline column constraints SQLite allows in
+            // ADD COLUMN (NOT NULL, CHECK, COLLATE, REFERENCES, VIRTUAL generated).
+            // PRIMARY KEY / UNIQUE / STORED generated columns are SQLITE_LIMITATION errors.
+            const safeType = validateAddColumnDefinition(input.type);
 
             const hasInlineNotNull = /\bNOT\s+NULL\b/i.test(input.type);
             const isNotNull = !input.nullable || hasInlineNotNull;
@@ -145,15 +138,6 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               throw new ValidationError(
                 "Cannot add a NOT NULL column without a non-null default value. Provide a valid 'defaultValue' or set 'nullable' to true.",
                 "SQLITE_LIMITATION",
-              );
-            }
-
-            let safeType = "";
-            try {
-              safeType = validateColumnType(input.type);
-            } catch (error: unknown) {
-              throw new ValidationError(
-                `Invalid type '${input.type}' for column '${colStr}': ${error instanceof Error ? error.message : String(error)}`,
               );
             }
 
@@ -362,6 +346,13 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
                 throw new ValidationError(
                   `Cannot rename table across schemas ('${resolvedSchema ?? "main"}' to '${parsedNew.schema}') in SQLite.`,
                   "SQLITE_LIMITATION",
+                );
+              } else {
+                // Unquoted `prefix.name` where prefix is not attached: reject instead of
+                // silently creating a table literally named "prefix.name".
+                throw databaseNotFoundError(
+                  parsedNew.schema,
+                  dottedNameSuggestion(parsedNew.schema, parsedNew.table),
                 );
               }
             }

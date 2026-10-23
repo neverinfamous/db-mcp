@@ -33,7 +33,13 @@ import {
   getMasterTableForSchema,
   resolveViewTarget,
 } from "./views-list-drop.js";
-import { checkViewResolves, stripSqlComments } from "./view-definition.js";
+import {
+  checkViewResolves,
+  findStaleViewTriggerReference,
+  stripSqlComments,
+  toTriggerBackups,
+  type TriggerBackup,
+} from "./view-definition.js";
 
 export { createGenerateSeriesTool } from "./generate-series.js";
 export {
@@ -260,7 +266,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         let originalSql: string | null = null;
-        let originalTriggers: string[] = [];
+        let originalTriggers: TriggerBackup[] = [];
         let didDrop = false;
         const qualifiedTarget = schemaPrefix
           ? viewName
@@ -306,7 +312,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
             originalSql = sqlToRestore;
 
             // Backup triggers since DROP VIEW will cascade delete them
-            const triggerQuery = `SELECT sql FROM ${targetMaster} WHERE type='trigger' AND tbl_name=? COLLATE NOCASE`;
+            const triggerQuery = `SELECT name, sql FROM ${targetMaster} WHERE type='trigger' AND tbl_name=? COLLATE NOCASE`;
             const triggerParams = [actualViewName];
 
             const triggerRes = await adapter.executeQuery(
@@ -314,13 +320,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
               triggerParams,
             );
             if (triggerRes.rows) {
-              originalTriggers = triggerRes.rows
-                .map((r) => r["sql"])
-                .filter(
-                  (s): s is string =>
-                    typeof s === "string" && s.trim().length > 0,
-                )
-                .map((s) => {
+              originalTriggers = toTriggerBackups(triggerRes.rows).map((t) => {
                   if (dbNameLower !== "temp") {
                     const escapedDb = dbName.replace(
                       /[.*+?^${}()|[\]\\]/g,
@@ -330,12 +330,15 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
                       `CREATE\\s+TRIGGER\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(?:["'\`\\[]?${escapedDb}["'\`\\]]?\\.)?`,
                       "i",
                     );
-                    return s.replace(
-                      triggerPrefixPattern,
-                      () => `CREATE TRIGGER ${quoteSingleIdentifier(dbName)}.`,
-                    );
+                    return {
+                      name: t.name,
+                      sql: t.sql.replace(
+                        triggerPrefixPattern,
+                        () => `CREATE TRIGGER ${quoteSingleIdentifier(dbName)}.`,
+                      ),
+                    };
                   }
-                  return s;
+                  return t;
                 });
             }
 
@@ -347,23 +350,18 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
                 triggerParams,
               );
               if ((tempShadowCheck.rows?.length ?? 0) === 0) {
-                const tempTriggerQuery = `SELECT sql FROM sqlite_temp_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE`;
+                const tempTriggerQuery = `SELECT name, sql FROM sqlite_temp_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE`;
                 const tempTriggerRes = await adapter.executeQuery(
                   tempTriggerQuery,
                   triggerParams,
                 );
                 if (tempTriggerRes.rows) {
-                  const tempTriggers = tempTriggerRes.rows
-                    .map((r) => r["sql"])
-                    .filter(
-                      (s): s is string =>
-                        typeof s === "string" && s.trim().length > 0,
-                    )
-                    .map((s) =>
-                      !/CREATE\s+TEMP(?:ORARY)?\s+TRIGGER/i.test(s)
-                        ? s.replace(/CREATE\s+TRIGGER/i, "CREATE TEMP TRIGGER")
-                        : s,
-                    );
+                  const tempTriggers = toTriggerBackups(tempTriggerRes.rows).map(
+                    (t) =>
+                      !/CREATE\s+TEMP(?:ORARY)?\s+TRIGGER/i.test(t.sql)
+                        ? { name: t.name, sql: t.sql.replace(/CREATE\s+TRIGGER/i, "CREATE TEMP TRIGGER") }
+                        : t,
+                  );
                   originalTriggers.push(...tempTriggers);
                 }
               }
@@ -399,9 +397,24 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
 
           // Restore triggers if we dropped them
           if (didDrop && originalTriggers.length > 0) {
-            for (const triggerSql of originalTriggers) {
+            // INSTEAD OF triggers whose NEW/OLD references no longer exist on the
+            // replacement view would be restored silently and fail on every later
+            // write — reject the replacement and roll back instead.
+            const staleError = await findStaleViewTriggerReference(
+              adapter,
+              targetDb,
+              actualViewName,
+              originalTriggers,
+            );
+            if (staleError !== null) {
+              await adapter.executeQuery(
+                `DROP VIEW IF EXISTS ${qualifiedTarget}`,
+              );
+              throw staleError;
+            }
+            for (const trigger of originalTriggers) {
               try {
-                await adapter.executeQuery(triggerSql);
+                await adapter.executeQuery(trigger.sql);
               } catch {
                 // Ignore trigger restoration errors in case schema changed incompatibly
               }
@@ -411,9 +424,9 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
           if (didDrop && originalSql) {
             try {
               await adapter.executeQuery(originalSql);
-              for (const triggerSql of originalTriggers) {
+              for (const trigger of originalTriggers) {
                 try {
-                  await adapter.executeQuery(triggerSql);
+                  await adapter.executeQuery(trigger.sql);
                 } catch {
                   // Ignore individual trigger rollback failure
                 }

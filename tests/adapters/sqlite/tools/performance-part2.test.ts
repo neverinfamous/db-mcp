@@ -131,12 +131,12 @@ describe("Performance Part 2 Tools", () => {
       }
     });
 
-    it("should return SCHEMA_NOT_FOUND for nonexistent schema and INVALID_IDENTIFIER for unquoted dotted schema", async () => {
+    it("should return DATABASE_NOT_FOUND for nonexistent schema and INVALID_IDENTIFIER for unquoted dotted schema", async () => {
       const res = (await tools.get("sqlite_index_hit_rate")?.({
         schema: "ghost_db",
       })) as { success: boolean; code?: string };
       expect(res.success).toBe(false);
-      expect(res.code).toBe("SCHEMA_NOT_FOUND");
+      expect(res.code).toBe("DATABASE_NOT_FOUND");
 
       for (const badSchema of ["main.", ".main", "main.sub"]) {
         const badRes = (await tools.get("sqlite_index_hit_rate")?.({
@@ -262,7 +262,7 @@ describe("Performance Part 2 Tools", () => {
       expect(dupCols.totalAnomalies).toBe(1);
 
       const badSchema = (await tools.get("sqlite_detect_query_anomalies")?.({ table: "sales", schema: "ghost_db" })) as { success: boolean; code?: string };
-      expect(badSchema.code).toBe("SCHEMA_NOT_FOUND");
+      expect(badSchema.code).toBe("DATABASE_NOT_FOUND");
       const emptySchema = (await tools.get("sqlite_detect_query_anomalies")?.({ table: "sales", schema: "  " })) as { success: boolean; code?: string };
       expect(emptySchema.code).toBe("INVALID_IDENTIFIER");
     });

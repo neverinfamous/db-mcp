@@ -14,6 +14,7 @@ import { readOnly, write, destructive } from "../../../../utils/annotations.js";
 import { quoteIdentifier, quoteSingleIdentifier, parseTableReference, unquoteIdentifier } from "../../../../utils/index.js";
 import {
   isEntirelyQuotedIdentifier,
+  databaseNotFoundError,
   isSpatialiteSystemTable,
   isSpatialiteSystemTrigger,
   validateTargetIdentifier,
@@ -548,16 +549,7 @@ export function createCreateTriggerTool(
         }
         if (triggerSchema !== undefined) {
           return {
-            ...formatHandlerError(
-              new ResourceNotFoundError(
-                `Schema '${triggerSchema}' does not exist or is not attached`,
-                "SCHEMA_NOT_FOUND",
-                {
-                  resourceType: "schema",
-                  resourceName: triggerSchema,
-                },
-              ),
-            ),
+            ...formatHandlerError(databaseNotFoundError(triggerSchema)),
             sql: "",
           };
         }
@@ -627,6 +619,33 @@ export function createCreateTriggerTool(
       try {
         resolvedTable = await resolveScopedTableRef(adapter, input.table, explicitTargetSchema);
       } catch (error: unknown) {
+        // If the table only exists in another schema, report the schema mismatch
+        // instead of a misleading TABLE_NOT_FOUND.
+        if (
+          explicitTargetSchema !== undefined &&
+          error instanceof ResourceNotFoundError &&
+          error.code === "TABLE_NOT_FOUND"
+        ) {
+          try {
+            const elsewhere = await resolveScopedTableRef(adapter, input.table);
+            if (elsewhere.schema.toLowerCase() !== explicitTargetSchema.toLowerCase()) {
+              return {
+                ...formatHandlerError(
+                  new ValidationError(
+                    `Schema mismatch: trigger schema '${explicitTargetSchema}' does not match table schema '${elsewhere.schema}' (table '${input.table}' only exists in '${elsewhere.schema}')`,
+                    "VALIDATION_ERROR",
+                    {
+                      suggestion: `Qualify the trigger name with '${elsewhere.schema}.' or omit the schema prefix; a trigger must live in the same schema as its table.`,
+                    },
+                  ),
+                ),
+                sql: "",
+              };
+            }
+          } catch {
+            // Table genuinely missing everywhere — fall through to the original error
+          }
+        }
         return { ...formatHandlerError(error), sql: "" };
       }
       const tableRefToValidate = resolvedTable.tableRefToValidate;
@@ -1142,12 +1161,7 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
         if (!isKnownSchema(rawSchema)) {
-          return formatHandlerError(
-            new ResourceNotFoundError(`Schema '${rawSchema}' does not exist or is not attached`, "SCHEMA_NOT_FOUND", {
-              resourceType: "schema",
-              resourceName: rawSchema,
-            }),
-          );
+          return formatHandlerError(databaseNotFoundError(rawSchema));
         }
         if (schemaPrefix !== null && schemaPrefix.toLowerCase() !== rawSchema.toLowerCase()) {
           const literalInSchema = await adapter.executeReadQuery(buildSchemaQuery(rawSchema), [rawUnquotedTrigger]);
@@ -1171,12 +1185,7 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
           actualTriggerName = rawUnquotedTrigger;
           schemaPrefix = null;
         } else {
-          return formatHandlerError(
-            new ResourceNotFoundError(`Schema '${schemaPrefix}' does not exist or is not attached`, "SCHEMA_NOT_FOUND", {
-              resourceType: "schema",
-              resourceName: schemaPrefix,
-            }),
-          );
+          return formatHandlerError(databaseNotFoundError(schemaPrefix));
         }
       }
 
@@ -1200,12 +1209,7 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
         triggerCheck = await adapter.executeReadQuery(checkQuery, queryParams);
       } catch (error: unknown) {
         if (error instanceof Error && (error.message.includes(".sqlite_master' not found") || error.message.includes(".sqlite_master"))) {
-          return formatHandlerError(
-            new ResourceNotFoundError(`Schema '${schemaPrefix}' does not exist or is not attached`, "SCHEMA_NOT_FOUND", {
-              resourceType: "schema",
-              resourceName: String(schemaPrefix),
-            }),
-          );
+          return formatHandlerError(databaseNotFoundError(String(schemaPrefix)));
         }
         return formatHandlerError(error);
       }

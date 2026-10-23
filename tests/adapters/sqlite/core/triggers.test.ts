@@ -639,7 +639,7 @@ describe("Core Tools - Triggers", () => {
         body: "SELECT 1;",
       })) as { success: boolean; code: string };
       expect(noSchema.success).toBe(false);
-      expect(noSchema.code).toBe("SCHEMA_NOT_FOUND");
+      expect(noSchema.code).toBe("DATABASE_NOT_FOUND");
 
       const noExplicitSchema = (await tools.get("sqlite_create_trigger")?.({
         name: "trig_explicit_bad",
@@ -806,7 +806,7 @@ describe("Core Tools - Triggers", () => {
         name: '"bad\'schema".some_trig',
       })) as { success: boolean; code: string };
       expect(badSchema.success).toBe(false);
-      expect(badSchema.code).toBe("SCHEMA_NOT_FOUND");
+      expect(badSchema.code).toBe("DATABASE_NOT_FOUND");
 
       const explicitBadSchema = (await tools.get("sqlite_drop_trigger")?.({
         name: "to_drop",
@@ -814,7 +814,7 @@ describe("Core Tools - Triggers", () => {
         ifExists: true,
       })) as { success: boolean; code: string };
       expect(explicitBadSchema.success).toBe(false);
-      expect(explicitBadSchema.code).toBe("SCHEMA_NOT_FOUND");
+      expect(explicitBadSchema.code).toBe("DATABASE_NOT_FOUND");
 
       const mismatchDropSchema = (await tools.get("sqlite_drop_trigger")?.({
         name: "temp.to_drop",

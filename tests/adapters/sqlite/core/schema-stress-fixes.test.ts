@@ -1,0 +1,260 @@
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import {
+  createTestAdapter,
+  type TestAdapter,
+} from "../../../utils/test-adapter.js";
+
+type ToolResult = {
+  success: boolean;
+  code?: string;
+  error?: string;
+  suggestion?: string;
+  sql?: string;
+  details?: Record<string, unknown>;
+};
+
+describe("Schema stress-test fixes", () => {
+  let adapter: TestAdapter;
+  let tools: Map<string, (params: unknown) => Promise<ToolResult>>;
+
+  const call = async (name: string, params: unknown): Promise<ToolResult> => {
+    const tool = tools.get(name);
+    if (tool === undefined) throw new Error(`missing tool ${name}`);
+    return tool(params);
+  };
+
+  const tableNames = async (): Promise<string[]> => {
+    const res = await adapter.executeReadQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
+    );
+    return (res.rows ?? []).map((r) => String(r["name"]));
+  };
+
+  beforeEach(async () => {
+    adapter = createTestAdapter();
+    await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+    tools = new Map();
+    const context = { scopes: ["read", "write", "admin"] };
+    for (const tool of adapter.getToolDefinitions()) {
+      tools.set(
+        tool.name,
+        async (params) =>
+          (await tool.handler(params, context as never)) as ToolResult,
+      );
+    }
+  });
+
+  afterEach(async () => {
+    await adapter.disconnect();
+  });
+
+  describe("dotted names with an unattached schema prefix", () => {
+    it("createTable rejects unquoted prefix.name when prefix is not attached", async () => {
+      const res = await call("sqlite_create_table", {
+        table: "zz.t",
+        columns: [{ name: "id", type: "INTEGER" }],
+      });
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("DATABASE_NOT_FOUND");
+      expect(res.suggestion).toContain('"zz.t"');
+      expect(await tableNames()).not.toContain("zz.t");
+    });
+
+    it("createTable still accepts explicitly quoted literal dotted names", async () => {
+      const res = await call("sqlite_create_table", {
+        table: '"zz.t"',
+        columns: [{ name: "id", type: "INTEGER" }],
+      });
+      expect(res.success).toBe(true);
+      expect(await tableNames()).toContain("zz.t");
+    });
+
+    it("createTable still resolves attached schema prefixes", async () => {
+      await adapter.rawQuery("ATTACH DATABASE ':memory:' AS aux");
+      const res = await call("sqlite_create_table", {
+        table: "aux.t_attached",
+        columns: [{ name: "id", type: "INTEGER" }],
+      });
+      expect(res.success).toBe(true);
+      const auxRes = await adapter.executeReadQuery(
+        "SELECT name FROM aux.sqlite_master WHERE name = 't_attached'",
+      );
+      expect(auxRes.rows).toHaveLength(1);
+    });
+
+    it("alterTable rename_table rejects unquoted newName with an unattached prefix but allows quoted literals", async () => {
+      await adapter.executeWriteQuery("CREATE TABLE src_t (id INTEGER)");
+      const bad = await call("sqlite_alter_table", {
+        table: "src_t",
+        operation: "rename_table",
+        newName: "zz.t",
+      });
+      expect(bad.success).toBe(false);
+      expect(bad.code).toBe("DATABASE_NOT_FOUND");
+      expect(await tableNames()).toContain("src_t");
+
+      const quoted = await call("sqlite_alter_table", {
+        table: "src_t",
+        operation: "rename_table",
+        newName: '"zz.t"',
+      });
+      expect(quoted.success).toBe(true);
+      expect(await tableNames()).toContain("zz.t");
+    });
+
+    it("createTrigger reports a schema mismatch when the table only exists in another schema", async () => {
+      await adapter.rawQuery("ATTACH DATABASE ':memory:' AS aux");
+      await adapter.executeWriteQuery(
+        "CREATE TABLE aux.only_in_attached_tbl (id INTEGER)",
+      );
+      const res = await call("sqlite_create_trigger", {
+        name: "main.x",
+        table: "only_in_attached_tbl",
+        timing: "AFTER",
+        event: "INSERT",
+        body: "SELECT 1;",
+      });
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("VALIDATION_ERROR");
+      expect(res.error).toContain("Schema mismatch");
+      expect(res.error).toContain("aux");
+    });
+  });
+
+  describe("dropIndex unknown schema", () => {
+    it("returns DATABASE_NOT_FOUND", async () => {
+      const res = await call("sqlite_drop_index", {
+        indexName: "ghost_db.some_idx",
+      });
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("DATABASE_NOT_FOUND");
+
+      const explicit = await call("sqlite_drop_index", {
+        indexName: "some_idx",
+        schema: "ghost_db",
+      });
+      expect(explicit.success).toBe(false);
+      expect(explicit.code).toBe("DATABASE_NOT_FOUND");
+    });
+  });
+
+  describe("alterTable add_column constraint-bearing types", () => {
+    beforeEach(async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE parent_p (id INTEGER PRIMARY KEY)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TABLE ac (id INTEGER PRIMARY KEY, a INTEGER)",
+      );
+    });
+
+    const add = (column: string, type: string): Promise<ToolResult> =>
+      call("sqlite_alter_table", {
+        table: "ac",
+        operation: "add_column",
+        column,
+        type,
+      });
+
+    it.each([
+      ["fk_col", "INTEGER REFERENCES parent_p(id) ON DELETE SET NULL"],
+      ["chk_col", "INTEGER CHECK (chk_col >= 0)"],
+      ["coll_col", "TEXT COLLATE NOCASE"],
+      ["gen_col", "INTEGER GENERATED ALWAYS AS (a * 2) VIRTUAL"],
+      ["gen_short", "INTEGER AS (a + 1)"],
+      ["named_chk", "TEXT CONSTRAINT ck_len CHECK (length(named_chk) < 10)"],
+    ])("accepts %s %s", async (column, type) => {
+      const res = await add(column, type);
+      expect(res.success).toBe(true);
+      const cols = await adapter.executeReadQuery(
+        "SELECT name FROM pragma_table_xinfo('ac')",
+      );
+      expect((cols.rows ?? []).map((r) => r["name"])).toContain(column);
+    });
+
+    it("rejects STORED generated columns, PRIMARY KEY and UNIQUE with SQLITE_LIMITATION", async () => {
+      const stored = await add("s", "INTEGER GENERATED ALWAYS AS (a * 3) STORED");
+      expect(stored.code).toBe("SQLITE_LIMITATION");
+      expect(stored.error).toContain("STORED");
+      expect((await add("p", "INTEGER PRIMARY KEY")).code).toBe("SQLITE_LIMITATION");
+      expect((await add("u", "TEXT UNIQUE")).code).toBe("SQLITE_LIMITATION");
+    });
+
+    it("does not mistake keywords inside CHECK string literals for constraints", async () => {
+      const res = await add("lit", "TEXT CHECK (lit <> 'UNIQUE')");
+      expect(res.success).toBe(true);
+    });
+
+    it.each([
+      ["INTEGER; DROP TABLE ac"],
+      ["INTEGER -- comment"],
+      ["INTEGER CHECK (1); DROP TABLE ac"],
+      ["INTEGER CHECK ((SELECT 1))"],
+      ["INTEGER AS (load_extension('x'))"],
+      ["INTEGER DEFAULT 5"],
+      ["INTEGER CHECK (a > 0"],
+      ["TEXT(abc)"],
+    ])("rejects unsafe or malformed type %s with column-type wording", async (type) => {
+      const res = await add("bad", type);
+      expect(res.success).toBe(false);
+      expect(["INVALID_COLUMN_TYPE", "INVALID_EXPRESSION"]).toContain(res.code);
+      expect(res.error).not.toContain("Invalid identifier");
+      const tables = await tableNames();
+      expect(tables).toContain("ac");
+    });
+  });
+
+  describe("createView replace with stale INSTEAD OF triggers", () => {
+    beforeEach(async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE base_v (id INTEGER PRIMARY KEY, name TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE VIEW v_rep AS SELECT id, name FROM base_v",
+      );
+      await adapter.executeWriteQuery(`
+        CREATE TRIGGER trg_v_rep INSTEAD OF INSERT ON v_rep
+        BEGIN
+          INSERT INTO base_v (id, name) VALUES (NEW.id, NEW.name);
+        END
+      `);
+    });
+
+    it("rolls back and returns INVALID_TRIGGER_REFERENCE naming the trigger", async () => {
+      const res = await call("sqlite_create_view", {
+        viewName: "v_rep",
+        selectQuery: "SELECT name FROM base_v",
+        replace: true,
+      });
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("INVALID_TRIGGER_REFERENCE");
+      expect(res.error).toContain("trg_v_rep");
+      expect(res.error).toContain("NEW.id");
+
+      const viewSql = await adapter.executeReadQuery(
+        "SELECT sql FROM sqlite_master WHERE type = 'view' AND name = 'v_rep'",
+      );
+      expect(String(viewSql.rows?.[0]?.["sql"])).toContain("SELECT id, name");
+      const trig = await adapter.executeReadQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'trg_v_rep'",
+      );
+      expect(trig.rows).toHaveLength(1);
+      await adapter.executeWriteQuery(
+        "INSERT INTO v_rep (id, name) VALUES (1, 'ok')",
+      );
+    });
+
+    it("restores triggers when the replacement view keeps the referenced columns", async () => {
+      const res = await call("sqlite_create_view", {
+        viewName: "v_rep",
+        selectQuery: "SELECT id, name, upper(name) AS uname FROM base_v",
+        replace: true,
+      });
+      expect(res.success).toBe(true);
+      const trig = await adapter.executeReadQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'trg_v_rep'",
+      );
+      expect(trig.rows).toHaveLength(1);
+    });
+  });
+});

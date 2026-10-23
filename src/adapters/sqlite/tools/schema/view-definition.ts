@@ -6,6 +6,7 @@
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
+import { extractPseudoRowReferences } from "./trigger-reference-validation.js";
 
 /**
  * Strip `--` and `/* *\/` comments from a view definition while preserving
@@ -88,4 +89,79 @@ export async function checkViewResolves(
       },
     );
   }
+}
+
+/** A trigger captured before `DROP VIEW` so it can be restored on the replacement view. */
+export interface TriggerBackup {
+  name: string;
+  sql: string;
+}
+
+/** Map `SELECT name, sql FROM sqlite_master` rows to trigger backups, skipping empty SQL. */
+export function toTriggerBackups(
+  rows: readonly Record<string, unknown>[],
+): TriggerBackup[] {
+  const backups: TriggerBackup[] = [];
+  for (const row of rows) {
+    const sql = row["sql"];
+    if (typeof sql !== "string" || sql.trim() === "") continue;
+    const name = row["name"];
+    backups.push({ name: typeof name === "string" ? name : "", sql });
+  }
+  return backups;
+}
+
+/** Implicit rowid aliases are not checked (SQLite reports them on its own). */
+const ROWID_ALIASES = new Set(["rowid", "oid", "_rowid_"]);
+
+/**
+ * Validate the NEW/OLD column references of triggers that are about to be
+ * restored onto a replaced view. Returns an `INVALID_TRIGGER_REFERENCE`
+ * ValidationError naming the first trigger that references a column missing
+ * from the new view, or `null` when all references resolve. Fails open
+ * (returns `null`) if the view's columns cannot be read.
+ */
+export async function findStaleViewTriggerReference(
+  adapter: SqliteAdapter,
+  viewSchema: string,
+  viewName: string,
+  triggers: readonly TriggerBackup[],
+): Promise<ValidationError | null> {
+  let columns: Set<string>;
+  try {
+    const result = await adapter.executeReadQuery(
+      "SELECT name FROM pragma_table_xinfo(?, ?)",
+      [viewName, viewSchema],
+    );
+    columns = new Set(
+      (result.rows ?? [])
+        .map((r) => r["name"])
+        .filter((n): n is string => typeof n === "string")
+        .map((n) => n.toLowerCase()),
+    );
+  } catch {
+    return null;
+  }
+  if (columns.size === 0) return null;
+
+  for (const trigger of triggers) {
+    for (const ref of extractPseudoRowReferences(trigger.sql)) {
+      const lower = ref.column.toLowerCase();
+      if (columns.has(lower) || ROWID_ALIASES.has(lower)) continue;
+      const triggerLabel = trigger.name !== "" ? trigger.name : "<unnamed>";
+      return new ValidationError(
+        `Cannot replace view '${viewName}': trigger '${triggerLabel}' references ${ref.pseudo}.${ref.column}, which does not exist on the new view definition`,
+        "INVALID_TRIGGER_REFERENCE",
+        {
+          suggestion: `Include column '${ref.column}' in the new SELECT, or drop/recreate trigger '${triggerLabel}' (sqlite_drop_trigger) before replacing the view. The original view and its triggers were restored.`,
+          details: {
+            trigger: triggerLabel,
+            column: ref.column,
+            pseudoRow: ref.pseudo,
+          },
+        },
+      );
+    }
+  }
+  return null;
 }

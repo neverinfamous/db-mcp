@@ -18,6 +18,7 @@ import {
 } from "../../schemas/schema.js";
 import {
   isEntirelyQuotedIdentifier,
+  databaseNotFoundError,
   isSpatialiteSystemIndex,
   isSpatialiteSystemTable,
   validateTargetIdentifier,
@@ -585,12 +586,7 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
         if (!isKnownSchema(rawSchema)) {
-          return formatHandlerError(
-            new ResourceNotFoundError(`Schema '${rawSchema}' does not exist or is not attached`, "SCHEMA_NOT_FOUND", {
-              resourceType: "schema",
-              resourceName: rawSchema,
-            }),
-          );
+          return formatHandlerError(databaseNotFoundError(rawSchema));
         }
         if (schemaPrefix !== null && schemaPrefix.toLowerCase() !== rawSchema.toLowerCase()) {
           const literalInSchema = await adapter.executeReadQuery(buildSchemaQuery(rawSchema), [rawUnquotedIndex]);
@@ -614,12 +610,7 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
           actualIndexName = rawUnquotedIndex;
           schemaPrefix = null;
         } else {
-          return formatHandlerError(
-            new ResourceNotFoundError(`Schema '${schemaPrefix}' does not exist or is not attached`, "SCHEMA_NOT_FOUND", {
-              resourceType: "schema",
-              resourceName: schemaPrefix,
-            }),
-          );
+          return formatHandlerError(databaseNotFoundError(schemaPrefix));
         }
       }
 
@@ -643,12 +634,7 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
         checkResult = await adapter.executeReadQuery(checkQuery, queryParams);
       } catch (error: unknown) {
         if (error instanceof Error && error.message.includes(".sqlite_master")) {
-          return formatHandlerError(
-            new ResourceNotFoundError(`Schema '${schemaPrefix}' does not exist or is not attached`, "SCHEMA_NOT_FOUND", {
-              resourceType: "schema",
-              resourceName: String(schemaPrefix),
-            }),
-          );
+          return formatHandlerError(databaseNotFoundError(String(schemaPrefix)));
         }
         return formatHandlerError(error);
       }

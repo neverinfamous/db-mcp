@@ -244,8 +244,16 @@ describe("Core Tools - DDL", () => {
     });
 
     it("should handle dotted and leading-dot table and column names", async () => {
-      const res1 = (await tools.get("sqlite_create_table")?.({
+      // Unquoted prefix.name with an unattached prefix is rejected (no silent literal table)
+      const unquoted = (await tools.get("sqlite_create_table")?.({
         table: "my.dotted_table",
+        columns: [{ name: "id", type: "INTEGER" }],
+      })) as { success: boolean; code: string };
+      expect(unquoted.success).toBe(false);
+      expect(unquoted.code).toBe("DATABASE_NOT_FOUND");
+
+      const res1 = (await tools.get("sqlite_create_table")?.({
+        table: '"my.dotted_table"',
         columns: [
           { name: "user.id", type: "INTEGER" },
           { name: "user.name", type: "TEXT" },
@@ -256,7 +264,7 @@ describe("Core Tools - DDL", () => {
       expect(res1.sql).toContain('"my.dotted_table"');
       expect(res1.sql).toContain('"user.id"');
 
-      // Idempotent re-creation with ifNotExists: true
+      // Idempotent re-creation with ifNotExists: true (unquoted resolves to the existing literal table)
       const res1Repeat = (await tools.get("sqlite_create_table")?.({
         table: "my.dotted_table",
         columns: [{ name: "user.id", type: "INTEGER" }],
@@ -618,7 +626,7 @@ describe("Core Tools - DDL", () => {
         code: string;
       };
       expect(badSchema.success).toBe(false);
-      expect(badSchema.code).toBe("SCHEMA_NOT_FOUND");
+      expect(badSchema.code).toBe("DATABASE_NOT_FOUND");
 
       await adapter.executeWriteQuery('CREATE INDEX "temp.lit_in_main" ON idx_edge(id)');
       const dropTempPrefixInMain = (await tools.get("sqlite_drop_index")?.({
