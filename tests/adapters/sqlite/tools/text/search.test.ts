@@ -794,6 +794,82 @@ describe("Text Search Tools", () => {
       expect(posCondNorm.rowCount).toBe(1);
       expect(posCondNorm.rows[0]?.rowid).toBe(2);
       expect(posCondNorm.rows[0]?.normalized).toBe("café");
+
+      const posMainOpts4 = (await normalizeFn?.(
+        "main",
+        "norm_precision",
+        "txt",
+        { mode: "nfc", whereClause: "id = 2" },
+      )) as {
+        success: boolean;
+        rowCount: number;
+        rows: { rowid: number; normalized: string }[];
+      };
+      expect(posMainOpts4.success).toBe(true);
+      expect(posMainOpts4.rowCount).toBe(1);
+      expect(posMainOpts4.rows[0]?.normalized).toBe("café");
+
+      const posMainOpts3 = (await normalizeFn?.(
+        "main",
+        "norm_precision",
+        { column: "txt", mode: "nfc", whereClause: "id = 2" },
+      )) as {
+        success: boolean;
+        rowCount: number;
+        rows: { rowid: number; normalized: string }[];
+      };
+      expect(posMainOpts3.success).toBe(true);
+      expect(posMainOpts3.rowCount).toBe(1);
+      expect(posMainOpts3.rows[0]?.normalized).toBe("café");
+
+      await tools.get("sqlite_attach_database")?.({
+        path: ":memory:",
+        alias: "norm_att",
+      });
+      try {
+        await adapter.executeWriteQuery(
+          `CREATE TABLE norm_att.att_items (id INTEGER PRIMARY KEY, val TEXT)`,
+        );
+        await adapter.executeWriteQuery(
+          `INSERT INTO norm_att.att_items VALUES (1, 'Café')`,
+        );
+        const attPosNorm = (await normalizeFn?.(
+          "norm_att",
+          "att_items",
+          "val",
+          "strip_accents",
+        )) as {
+          success: boolean;
+          rows: { normalized: string }[];
+        };
+        expect(attPosNorm.success).toBe(true);
+        expect(attPosNorm.rows[0]?.normalized).toBe("Cafe");
+
+        const attPosOpts4 = (await normalizeFn?.(
+          "norm_att",
+          "att_items",
+          "val",
+          { mode: "strip_accents" },
+        )) as {
+          success: boolean;
+          rows: { normalized: string }[];
+        };
+        expect(attPosOpts4.success).toBe(true);
+        expect(attPosOpts4.rows[0]?.normalized).toBe("Cafe");
+
+        const attPosOpts3 = (await normalizeFn?.(
+          "norm_att",
+          "att_items",
+          { column: "val", mode: "strip_accents" },
+        )) as {
+          success: boolean;
+          rows: { normalized: string }[];
+        };
+        expect(attPosOpts3.success).toBe(true);
+        expect(attPosOpts3.rows[0]?.normalized).toBe("Cafe");
+      } finally {
+        await tools.get("sqlite_detach_database")?.({ alias: "norm_att" });
+      }
     });
   });
 
@@ -951,6 +1027,122 @@ describe("Text Search Tools", () => {
       expect(posCondVal.success).toBe(true);
       expect(posCondVal.totalRows).toBe(1);
       expect(posCondVal.validCount).toBe(1);
+
+      const posMainVal4 = (await validateFn?.(
+        "main",
+        "texts",
+        "email",
+        { pattern: "email", limit: 2 },
+      )) as { success: boolean; totalRows: number; validCount: number };
+      expect(posMainVal4.success).toBe(true);
+      expect(posMainVal4.totalRows).toBe(2);
+      expect(posMainVal4.validCount).toBe(2);
+
+      const posMainVal3 = (await validateFn?.(
+        "main",
+        "texts",
+        { column: "email", pattern: "email", limit: 2 },
+      )) as { success: boolean; totalRows: number; validCount: number };
+      expect(posMainVal3.success).toBe(true);
+      expect(posMainVal3.totalRows).toBe(2);
+      expect(posMainVal3.validCount).toBe(2);
+
+      const posUndefPatternVal = (await validateFn?.(
+        "texts",
+        "email",
+        undefined,
+        "^[A-Z]+@",
+        "i",
+      )) as { success: boolean; totalRows: number; validCount: number };
+      expect(posUndefPatternVal.success).toBe(true);
+      expect(posUndefPatternVal.validCount).toBe(posUndefPatternVal.totalRows);
+
+      const posNullPatternVal = (await validateFn?.(
+        "texts",
+        "email",
+        null,
+        "^[A-Z]+@",
+        "i",
+      )) as { success: boolean; totalRows: number; validCount: number };
+      expect(posNullPatternVal.success).toBe(true);
+      expect(posNullPatternVal.validCount).toBe(posNullPatternVal.totalRows);
+
+      const emptyAliasFallbackVal = (await tools.get("sqlite_text_validate")?.({
+        table: "val_precision",
+        column: "txt",
+        pattern: null,
+        customPattern: "^[A-Z]+@",
+        customFlags: "",
+        flags: "i",
+        maxInvalid: "",
+        maxErrors: 1,
+      })) as {
+        success: boolean;
+        validCount: number;
+        invalidCount: number;
+        invalidRows: { rowid: number }[];
+      };
+      expect(emptyAliasFallbackVal.success).toBe(true);
+      expect(emptyAliasFallbackVal.validCount).toBe(1);
+      expect(emptyAliasFallbackVal.invalidCount).toBe(1);
+      expect(emptyAliasFallbackVal.invalidRows.length).toBe(1);
+
+      const rxEmptyFlagsVal = (await tools.get("sqlite_text_validate")?.({
+        table: "val_precision",
+        column: "txt",
+        pattern: /^[A-Z]+@/i,
+        customFlags: "",
+      })) as {
+        success: boolean;
+        validCount: number;
+        invalidCount: number;
+      };
+      expect(rxEmptyFlagsVal.success).toBe(true);
+      expect(rxEmptyFlagsVal.validCount).toBe(1);
+      expect(rxEmptyFlagsVal.invalidCount).toBe(1);
+
+      await tools.get("sqlite_attach_database")?.({
+        path: ":memory:",
+        alias: "val_att",
+      });
+      try {
+        await adapter.executeWriteQuery(
+          `CREATE TABLE val_att.att_items (id INTEGER PRIMARY KEY, email TEXT)`,
+        );
+        await adapter.executeWriteQuery(
+          `INSERT INTO val_att.att_items VALUES (1, 'user@example.com'), (2, 'bad')`,
+        );
+        const attPosVal = (await validateFn?.(
+          "val_att",
+          "att_items",
+          "email",
+          "email",
+        )) as { success: boolean; validCount: number; invalidCount: number };
+        expect(attPosVal.success).toBe(true);
+        expect(attPosVal.validCount).toBe(1);
+        expect(attPosVal.invalidCount).toBe(1);
+
+        const attPosValOpts4 = (await validateFn?.(
+          "val_att",
+          "att_items",
+          "email",
+          { pattern: "email" },
+        )) as { success: boolean; validCount: number; invalidCount: number };
+        expect(attPosValOpts4.success).toBe(true);
+        expect(attPosValOpts4.validCount).toBe(1);
+        expect(attPosValOpts4.invalidCount).toBe(1);
+
+        const attPosValOpts3 = (await validateFn?.(
+          "val_att",
+          "att_items",
+          { column: "email", pattern: "email" },
+        )) as { success: boolean; validCount: number; invalidCount: number };
+        expect(attPosValOpts3.success).toBe(true);
+        expect(attPosValOpts3.validCount).toBe(1);
+        expect(attPosValOpts3.invalidCount).toBe(1);
+      } finally {
+        await tools.get("sqlite_detach_database")?.({ alias: "val_att" });
+      }
     });
   });
 

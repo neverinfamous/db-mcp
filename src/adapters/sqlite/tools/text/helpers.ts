@@ -167,7 +167,9 @@ function preprocessTextToolParams(
             canonical === "tokenize" ||
             canonical === "includeRowData" ||
             canonical === "limit" ||
-            canonical === "offset"))) &&
+            canonical === "offset" ||
+            canonical === "customFlags" ||
+            canonical === "maxInvalid"))) &&
       normalized[alias] !== undefined &&
       normalized[alias] !== null &&
       !(typeof normalized[alias] === "string" && normalized[alias].trim() === "")
@@ -202,7 +204,9 @@ function preprocessTextToolParams(
         normalized["pattern"] = "custom";
         if (
           normalized["customFlags"] === undefined ||
-          normalized["customFlags"] === null
+          normalized["customFlags"] === null ||
+          (typeof normalized["customFlags"] === "string" &&
+            normalized["customFlags"].trim() === "")
         ) {
           if (rxFlags !== "") {
             normalized["customFlags"] = rxFlags;
@@ -213,7 +217,9 @@ function preprocessTextToolParams(
         const flagsKey = regexKey === "customPattern" ? "customFlags" : "flags";
         if (
           normalized[flagsKey] === undefined ||
-          normalized[flagsKey] === null
+          normalized[flagsKey] === null ||
+          (typeof normalized[flagsKey] === "string" &&
+            normalized[flagsKey].trim() === "")
         ) {
           if (rxFlags !== "") {
             normalized[flagsKey] = rxFlags;
@@ -415,6 +421,7 @@ export function preprocessValidateParams(params: unknown): unknown {
   if (
     isRecord(result) &&
     (result["pattern"] === undefined ||
+      result["pattern"] === null ||
       (typeof result["pattern"] === "string" &&
         result["pattern"].trim() === "")) &&
     typeof result["customPattern"] === "string" &&

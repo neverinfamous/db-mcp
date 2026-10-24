@@ -3917,13 +3917,48 @@ function normalizeParams(
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
         Number.isFinite(Number(v.trim())));
+    const isSchemaIdentifier = (s: string): boolean => {
+      const cleaned = cleanSchemaStr(s);
+      return cleaned !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleaned);
+    };
+    const isNormalizeModeStr = (v: unknown): boolean =>
+      typeof v === "string" &&
+      /^(?:nfc|nfd|nfkc|nfkd|strip[_-\s]?accents|remove[_-\s]?accents|no[_-\s]?accents|deaccent|unaccent|accents)$/i.test(
+        v
+          .trim()
+          .replace(/^["'`]|["'`]$/g, "")
+          .trim(),
+      );
+    const hasNormalizeModeOpt = (v: unknown): boolean =>
+      isRecord(v) &&
+      ["mode", "form", "normalization", "type", "operation", "action", "format"].some(
+        (k) => k in v && isNormalizeModeStr(v[k]),
+      );
+    const hasColumnOpt = (v: unknown): boolean =>
+      isRecord(v) &&
+      ("column" in v ||
+        "columnName" in v ||
+        "column_name" in v ||
+        "col" in v ||
+        "field" in v);
     const hasLeadingSchema =
-      args.length >= 4 &&
+      args.length >= 3 &&
       typeof args[0] === "string" &&
-      ["main", "temp"].includes(cleanSchemaStr(args[0])) &&
       typeof args[1] === "string" &&
-      typeof args[2] === "string" &&
-      typeof args[3] === "string";
+      !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+      ((["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+        ((args.length === 3 && isRecord(args[2])) ||
+          (args.length >= 4 &&
+            typeof args[2] === "string" &&
+            (typeof args[3] === "string" || isRecord(args[3]))))) ||
+        (isSchemaIdentifier(args[0]) &&
+          ((args.length === 3 &&
+            hasColumnOpt(args[2]) &&
+            hasNormalizeModeOpt(args[2])) ||
+            (args.length >= 4 &&
+              typeof args[2] === "string" &&
+              !isNormalizeModeStr(args[2]) &&
+              (isNormalizeModeStr(args[3]) || hasNormalizeModeOpt(args[3]))))));
     const startIdx = hasLeadingSchema ? 4 : 3;
 
     if (hasLeadingSchema || args.length >= 4) {
@@ -4005,18 +4040,90 @@ function normalizeParams(
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
         Number.isFinite(Number(v.trim())));
+    const isSchemaIdentifier = (s: string): boolean => {
+      const cleaned = cleanSchemaStr(s);
+      return cleaned !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleaned);
+    };
+    const isValidatePatternVal = (v: unknown): boolean =>
+      isRegExpValue(v) ||
+      (typeof v === "string" &&
+        /^(?:email|e[_-\s]?mail|mail|phone|tel|telephone|phone[_-\s]?number|phonenumber|url|uri|uuid|guid|ipv4|ip|ip[_-\s]?address|ipv4[_-\s]?address|custom|regex|regexp)$/i.test(
+          v
+            .trim()
+            .replace(/^["'`]|["'`]$/g, "")
+            .trim(),
+        ));
+    const isCustomKeywordStr = (v: unknown): boolean =>
+      typeof v === "string" &&
+      /^(?:custom|regex|regexp)$/i.test(
+        v
+          .trim()
+          .replace(/^["'`]|["'`]$/g, "")
+          .trim(),
+      );
+    const hasValidatePatternOpt = (v: unknown): boolean =>
+      isRecord(v) &&
+      !isRegExpValue(v) &&
+      (["customPattern", "custom_pattern", "regex", "regexp", "customRegex", "custom_regex", "expr", "expression"].some(
+        (k) => k in v && (typeof v[k] === "string" || isRegExpValue(v[k])),
+      ) ||
+        ["pattern", "validationType", "validator", "type", "format", "mode", "rule"].some(
+          (k) => k in v && isValidatePatternVal(v[k]),
+        ));
+    const hasColumnOpt = (v: unknown): boolean =>
+      isRecord(v) &&
+      !isRegExpValue(v) &&
+      ("column" in v ||
+        "columnName" in v ||
+        "column_name" in v ||
+        "col" in v ||
+        "field" in v);
     const hasLeadingSchema =
-      args.length >= 4 &&
+      args.length >= 3 &&
       typeof args[0] === "string" &&
-      ["main", "temp"].includes(cleanSchemaStr(args[0])) &&
       typeof args[1] === "string" &&
-      typeof args[2] === "string" &&
-      (typeof args[3] === "string" || isRegExpValue(args[3]));
+      !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+      ((["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+        ((args.length === 3 && isRecord(args[2]) && !isRegExpValue(args[2])) ||
+          (args.length >= 4 &&
+            typeof args[2] === "string" &&
+            (typeof args[3] === "string" ||
+              isRegExpValue(args[3]) ||
+              isRecord(args[3]) ||
+              ((args[3] === undefined || args[3] === null) &&
+                args.length >= 5))))) ||
+        (isSchemaIdentifier(args[0]) &&
+          ((args.length === 3 &&
+            hasColumnOpt(args[2]) &&
+            hasValidatePatternOpt(args[2])) ||
+            (args.length >= 4 &&
+              typeof args[2] === "string" &&
+              !isCustomKeywordStr(args[2]) &&
+              (isValidatePatternVal(args[3]) ||
+                hasValidatePatternOpt(args[3]) ||
+                ((args[3] === undefined || args[3] === null) &&
+                  args.length >= 5 &&
+                  (isRegExpValue(args[4]) ||
+                    (typeof args[4] === "string" &&
+                      args[4].trim() !== "" &&
+                      !isNumericArg(args[4]) &&
+                      !isWhereString(args[4])))))))));
     const startIdx = hasLeadingSchema ? 4 : 3;
     const patternArg = args[hasLeadingSchema ? 3 : 2];
     const isPatternRegExp = isRegExpValue(patternArg);
+    const isEmptyPatternWithCustomArg =
+      (patternArg === undefined ||
+        patternArg === null ||
+        (typeof patternArg === "string" && patternArg.trim() === "")) &&
+      args.length > startIdx &&
+      (isRegExpValue(args[startIdx]) ||
+        (typeof args[startIdx] === "string" &&
+          args[startIdx].trim() !== "" &&
+          !isNumericArg(args[startIdx]) &&
+          !isWhereString(args[startIdx])));
     const isCustomPattern =
       isPatternRegExp ||
+      isEmptyPatternWithCustomArg ||
       (typeof patternArg === "string" &&
         ["custom", "regex", "regexp"].includes(
           patternArg
