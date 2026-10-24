@@ -306,6 +306,10 @@ export function sanitizeWhereClause(where: string): string {
     throw new UnsafeWhereClauseError("WHERE clause must be a non-empty string");
   }
 
+  if (where.includes("\x00")) {
+    throw new UnsafeWhereClauseError("contains null byte");
+  }
+
   // Length guard: reject extreme-length strings to prevent regex evaluation
   // overhead from adversarial inputs (CWE-1333: ReDoS prevention)
   const MAX_WHERE_LENGTH = 10240; // 10KB

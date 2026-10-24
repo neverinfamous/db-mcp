@@ -70,7 +70,7 @@ export function createTextSubstringTool(
         const valExpr = `CASE WHEN typeof(${column}) = 'blob' THEN CASE WHEN COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) ELSE CAST(${column} AS TEXT) END ELSE ${column} END`;
         let substrExpr = "";
         if (input.length !== undefined) {
-          if (input.length < 0) {
+          if (input.length < 0 || input.start <= 0) {
             substrExpr = `substr(substr(${valExpr}, ?, ?), 1, 10000) AS __mcp_substring__`;
             queryParams.push(input.start, input.length);
           } else {
