@@ -477,20 +477,20 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate and quote identifiers (supports literal dotted tables and quoted/qualified columns)
-        const resolvedTable = await resolveVectorTableTarget(adapter, input.table);
-        const table = resolvedTable.safeTable;
-        const idColumn = await resolveVectorColumn(
+        let resolvedTable = await resolveVectorTableTarget(adapter, input.table);
+        let table = resolvedTable.safeTable;
+        let idColumn = await resolveVectorColumn(
           adapter,
           resolvedTable,
           input.idColumn,
         );
-        const vectorColumn = await resolveVectorColumn(
+        let vectorColumn = await resolveVectorColumn(
           adapter,
           resolvedTable,
           input.vectorColumn,
         );
-        const rawIdCol = unquoteIdentifier(idColumn);
-        const rawVectorCol = unquoteIdentifier(vectorColumn);
+        let rawIdCol = unquoteIdentifier(idColumn);
+        let rawVectorCol = unquoteIdentifier(vectorColumn);
 
         if (rawIdCol.toLowerCase() === rawVectorCol.toLowerCase()) {
           throw new ValidationError(
@@ -500,7 +500,7 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const vectorAlias = `__mcp_vec_${Math.random().toString(36).slice(2)}`;
-        const sql = `SELECT *, ${getVectorSelectExpression(vectorColumn)} as ${vectorAlias} FROM ${table} WHERE ${idColumn} = ? LIMIT 1`;
+        let sql = `SELECT *, ${getVectorSelectExpression(vectorColumn)} as ${vectorAlias} FROM ${table} WHERE ${idColumn} = ? LIMIT 1`;
 
         const checkColumnsExist = async (): Promise<void> => {
           const schemaPrefix = resolvedTable.schema
@@ -521,7 +521,7 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
             if (!vecExists) {
               const availableCols = cols.join(", ");
               throw new ValidationError(
-                `Column '${input.vectorColumn}' not found or contains NULL. Available columns: ${availableCols}`,
+                `Column '${rawVectorCol}' not found or contains NULL. Available columns: ${availableCols}`,
               );
             }
             const idInCols = cols.some(
@@ -551,26 +551,29 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
           }
         };
 
-        let result;
         let matchedByCastInt = false;
         let matchedParam: string | number = input.id;
-        try {
-          result = await adapter.executeReadQuery(sql, [input.id]);
+        const runGetLookup = async (): Promise<
+          Awaited<ReturnType<typeof adapter.executeReadQuery>>
+        > => {
+          matchedByCastInt = false;
+          matchedParam = input.id;
+          let res = await adapter.executeReadQuery(sql, [input.id]);
           if (
-            (!result.rows || result.rows.length === 0) &&
+            (!res.rows || res.rows.length === 0) &&
             typeof input.id === "number"
           ) {
             matchedParam = String(input.id);
-            result = await adapter.executeReadQuery(sql, [matchedParam]);
+            res = await adapter.executeReadQuery(sql, [matchedParam]);
             if (
-              (!result.rows || result.rows.length === 0) &&
+              (!res.rows || res.rows.length === 0) &&
               Number.isInteger(input.id)
             ) {
               matchedParam = `${String(input.id)}.0`;
-              result = await adapter.executeReadQuery(sql, [matchedParam]);
+              res = await adapter.executeReadQuery(sql, [matchedParam]);
             }
           } else if (
-            (!result.rows || result.rows.length === 0) &&
+            (!res.rows || res.rows.length === 0) &&
             typeof input.id === "string"
           ) {
             const trimmedId = input.id.trim();
@@ -583,23 +586,23 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
               const numId = Number(trimmedId);
               if (!isIntegerLiteral || Number.isSafeInteger(numId)) {
                 matchedParam = numId;
-                result = await adapter.executeReadQuery(sql, [numId]);
+                res = await adapter.executeReadQuery(sql, [numId]);
                 const canonicalStr = String(numId);
                 if (
-                  (!result.rows || result.rows.length === 0) &&
+                  (!res.rows || res.rows.length === 0) &&
                   canonicalStr !== input.id
                 ) {
                   matchedParam = canonicalStr;
-                  result = await adapter.executeReadQuery(sql, [canonicalStr]);
+                  res = await adapter.executeReadQuery(sql, [canonicalStr]);
                 }
                 if (
-                  (!result.rows || result.rows.length === 0) &&
+                  (!res.rows || res.rows.length === 0) &&
                   Number.isInteger(numId)
                 ) {
                   const floatStr = `${canonicalStr}.0`;
                   if (floatStr !== input.id) {
                     matchedParam = floatStr;
-                    result = await adapter.executeReadQuery(sql, [floatStr]);
+                    res = await adapter.executeReadQuery(sql, [floatStr]);
                   }
                 }
               } else {
@@ -612,15 +615,15 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
                     const canonicalInt = bigVal.toString();
                     if (canonicalInt !== input.id) {
                       matchedParam = canonicalInt;
-                      result = await adapter.executeReadQuery(sql, [
+                      res = await adapter.executeReadQuery(sql, [
                         canonicalInt,
                       ]);
                     }
-                    if (!result.rows || result.rows.length === 0) {
+                    if (!res.rows || res.rows.length === 0) {
                       const castSql = `SELECT *, ${getVectorSelectExpression(vectorColumn)} as ${vectorAlias} FROM ${table} WHERE ${idColumn} = CAST(? AS INTEGER) LIMIT 1`;
                       matchedParam = canonicalInt;
                       matchedByCastInt = true;
-                      result = await adapter.executeReadQuery(castSql, [
+                      res = await adapter.executeReadQuery(castSql, [
                         matchedParam,
                       ]);
                     }
@@ -631,20 +634,64 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
               }
             }
           }
+          return res;
+        };
+
+        let result: Awaited<ReturnType<typeof adapter.executeReadQuery>>;
+        try {
+          result = await runGetLookup();
         } catch (error: unknown) {
-          // If vector column doesn't exist, check table schema to produce ValidationError with available columns
-          try {
-            await checkColumnsExist();
-          } catch (innerError: unknown) {
-            if (
-              innerError instanceof ValidationError ||
-              (innerError instanceof ResourceNotFoundError &&
-                innerError.code === "COLUMN_NOT_FOUND")
-            ) {
-              throw innerError;
+          const swapped = await tryResolveSwappedAttachedStoreTarget(
+            adapter,
+            resolvedTable,
+            rawIdCol,
+            rawVectorCol,
+          );
+          if (swapped) {
+            resolvedTable = swapped.resolvedTable;
+            table = resolvedTable.safeTable;
+            idColumn = swapped.idColumn;
+            vectorColumn = swapped.vectorColumn;
+            rawIdCol = swapped.rawIdCol;
+            rawVectorCol = swapped.rawVectorCol;
+            if (rawIdCol.toLowerCase() === rawVectorCol.toLowerCase()) {
+              throw new ValidationError(
+                "idColumn and vectorColumn cannot refer to the same column",
+                "INVALID_IDENTIFIER",
+              );
             }
+            sql = `SELECT *, ${getVectorSelectExpression(vectorColumn)} as ${vectorAlias} FROM ${table} WHERE ${idColumn} = ? LIMIT 1`;
+            try {
+              result = await runGetLookup();
+            } catch (retryError: unknown) {
+              try {
+                await checkColumnsExist();
+              } catch (innerError: unknown) {
+                if (
+                  innerError instanceof ValidationError ||
+                  (innerError instanceof ResourceNotFoundError &&
+                    innerError.code === "COLUMN_NOT_FOUND")
+                ) {
+                  throw innerError;
+                }
+              }
+              throw retryError;
+            }
+          } else {
+            // If vector column doesn't exist, check table schema to produce ValidationError with available columns
+            try {
+              await checkColumnsExist();
+            } catch (innerError: unknown) {
+              if (
+                innerError instanceof ValidationError ||
+                (innerError instanceof ResourceNotFoundError &&
+                  innerError.code === "COLUMN_NOT_FOUND")
+              ) {
+                throw innerError;
+              }
+            }
+            throw error;
           }
-          throw error;
         }
 
         if (!result.rows || result.rows.length === 0) {

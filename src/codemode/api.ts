@@ -181,7 +181,7 @@ function isBinaryOrDateValue(val: unknown): boolean {
     tag === "[object RegExp]" ||
     tag === "[object Set]" ||
     tag === "[object Map]" ||
-    /^\[object (?:Int|Uint|Float)(?:8|16|32|64)(?:Clamped)?Array\]$/.test(tag)
+    /^\[object (?:BigInt|BigUint|Int|Uint|Float)(?:8|16|32|64)(?:Clamped)?Array\]$/.test(tag)
   );
 }
 
@@ -10840,10 +10840,21 @@ function normalizeParams(
     const isSqliteSchemaName = (v: unknown): v is string =>
       typeof v === "string" &&
       /^(?:main|temp)$/i.test(v.trim().replace(/^["'`[]|["'`\]]$/g, ""));
+    const isPlainOptionsObj = (v: unknown): v is Record<string, unknown> =>
+      typeof v === "object" &&
+      v !== null &&
+      !Array.isArray(v) &&
+      !ArrayBuffer.isView(v) &&
+      !isBinaryOrDateValue(v);
+    const posArgsCount =
+      args.length > 0 && isPlainOptionsObj(args[args.length - 1])
+        ? args.length - 1
+        : args.length;
     if (
       args.length >= 3 &&
-      isSqliteSchemaName(args[0]) &&
-      typeof args[1] === "string"
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      (isSqliteSchemaName(args[0]) || posArgsCount >= 5)
     ) {
       args = [`${args[0].trim()}.${args[1].trim()}`, ...args.slice(2)];
     }
@@ -10863,12 +10874,8 @@ function normalizeParams(
         colLower.endsWith("_id")
       );
     };
-    const isPlainOptionsObj = (v: unknown): v is Record<string, unknown> =>
-      typeof v === "object" &&
-      v !== null &&
-      !Array.isArray(v) &&
-      !ArrayBuffer.isView(v) &&
-      !isBinaryOrDateValue(v);
+    const isNumericOrBigIntId = (v: unknown): boolean =>
+      typeof v === "number" || typeof v === "bigint";
 
     if (args.length === 2) {
       effectiveParamMapping = ["table", "id"];
@@ -10876,7 +10883,11 @@ function normalizeParams(
       if (isPlainOptionsObj(args[2])) {
         const opts = args[2];
         const hasIdInOpts =
-          "id" in opts || "rowId" in opts || "row_id" in opts;
+          "id" in opts ||
+          "rowId" in opts ||
+          "row_id" in opts ||
+          "vectorId" in opts ||
+          "vector_id" in opts;
         if (hasIdInOpts) {
           const hasVecColInOpts =
             "vectorColumn" in opts ||
@@ -10903,6 +10914,12 @@ function normalizeParams(
         } else {
           effectiveParamMapping = ["table", "id"];
         }
+      } else if (isNumericOrBigIntId(args[1]) && typeof args[2] === "string") {
+        effectiveParamMapping = [
+          "table",
+          "id",
+          isIdColName(args[2]) ? "idColumn" : "vectorColumn",
+        ];
       } else {
         effectiveParamMapping = [
           "table",
@@ -10926,14 +10943,43 @@ function normalizeParams(
         "idCol" in opts ||
         "pk" in opts ||
         "primaryKey" in opts;
-      const colParam = hasVecColInOpts
-        ? "idColumn"
-        : hasIdColInOpts
-          ? "vectorColumn"
-          : isIdColName(args[1])
-            ? "idColumn"
-            : "vectorColumn";
-      effectiveParamMapping = ["table", colParam, "id"];
+      if (isNumericOrBigIntId(args[1]) && typeof args[2] === "string") {
+        const colParam = hasVecColInOpts
+          ? "idColumn"
+          : hasIdColInOpts
+            ? "vectorColumn"
+            : isIdColName(args[2])
+              ? "idColumn"
+              : "vectorColumn";
+        effectiveParamMapping = ["table", "id", colParam];
+      } else {
+        const colParam = hasVecColInOpts
+          ? "idColumn"
+          : hasIdColInOpts
+            ? "vectorColumn"
+            : isIdColName(args[1])
+              ? "idColumn"
+              : "vectorColumn";
+        effectiveParamMapping = ["table", colParam, "id"];
+      }
+    } else if (args.length >= 4) {
+      if (
+        isNumericOrBigIntId(args[1]) &&
+        typeof args[2] === "string" &&
+        typeof args[3] === "string"
+      ) {
+        const swappedCols = !isIdColName(args[2]) && isIdColName(args[3]);
+        effectiveParamMapping = swappedCols
+          ? ["table", "id", "vectorColumn", "idColumn"]
+          : ["table", "id", "idColumn", "vectorColumn"];
+      } else if (
+        typeof args[1] === "string" &&
+        typeof args[2] === "string" &&
+        !isIdColName(args[1]) &&
+        isIdColName(args[2])
+      ) {
+        effectiveParamMapping = ["table", "vectorColumn", "idColumn", "id"];
+      }
     }
   }
 
@@ -10977,13 +11023,16 @@ function normalizeParams(
         colLower.endsWith("_id")
       );
     };
+    const isExplicitIdCollection = (v: unknown): boolean =>
+      Array.isArray(v) ||
+      v instanceof Set ||
+      Object.prototype.toString.call(v) === "[object Set]" ||
+      (ArrayBuffer.isView(v) && !(v instanceof DataView));
     const isNumericOrListIdArg = (v: unknown): boolean => {
       if (
         typeof v === "number" ||
         typeof v === "bigint" ||
-        Array.isArray(v) ||
-        v instanceof Set ||
-        (ArrayBuffer.isView(v) && !(v instanceof DataView))
+        isExplicitIdCollection(v)
       ) {
         return true;
       }
@@ -11001,6 +11050,21 @@ function normalizeParams(
       return false;
     };
 
+    if (
+      args.length >= 4 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string" &&
+      !isNumericOrListIdArg(args[1]) &&
+      !isNumericOrListIdArg(args[2]) &&
+      (isExplicitIdCollection(args[3]) ||
+        (isIdColName(args[2]) &&
+          !isIdColName(args[1]) &&
+          isNumericOrListIdArg(args[3])))
+    ) {
+      args = [`${args[0].trim()}.${args[1].trim()}`, ...args.slice(2)];
+    }
+
     if (args.length === 2) {
       effectiveParamMapping = ["table", "ids"];
     } else if (args.length === 3 && isPlainOptionsObj(args[2])) {
@@ -11012,11 +11076,22 @@ function normalizeParams(
         "row_id" in opts ||
         "rowIds" in opts ||
         "row_ids" in opts ||
+        "vectorId" in opts ||
+        "vector_id" in opts ||
+        "vectorIds" in opts ||
+        "vector_ids" in opts ||
         "values" in opts;
       effectiveParamMapping = [
         "table",
         hasIdsInOpts ? "idColumn" : "ids",
       ];
+    } else if (
+      (args.length === 3 || (args.length === 4 && isPlainOptionsObj(args[3]))) &&
+      isExplicitIdCollection(args[1]) &&
+      typeof args[2] === "string" &&
+      !isNumericOrListIdArg(args[2])
+    ) {
+      effectiveParamMapping = ["table", "ids", "idColumn"];
     } else if (args.length >= 3 && isNumericOrListIdArg(args[1])) {
       effectiveParamMapping = [
         "table",
@@ -11039,7 +11114,7 @@ function normalizeParams(
           ...Array.from({ length: args.length - 1 }, () => "ids"),
         ];
       } else if (
-        Array.isArray(args[2]) ||
+        isExplicitIdCollection(args[2]) ||
         (args.length === 4 && isPlainOptionsObj(args[3]))
       ) {
         effectiveParamMapping = ["table", "idColumn", "ids"];
@@ -15519,14 +15594,30 @@ function normalizeParams(
         key === "ids" &&
         effectiveParamMapping.filter((k) => k === "ids").length > 1
       ) {
-        if (Array.isArray(result["ids"])) {
-          if (Array.isArray(arg)) {
-            result["ids"].push(...(arg as unknown[]));
-          } else {
-            result["ids"].push(arg);
+        const expandIdsArg = (v: unknown): unknown[] => {
+          if (Array.isArray(v)) {
+            return (v as unknown[]).flatMap(expandIdsArg);
           }
+          if (
+            v instanceof Set ||
+            Object.prototype.toString.call(v) === "[object Set]"
+          ) {
+            return Array.from(v as Iterable<unknown>).flatMap(expandIdsArg);
+          }
+          if (
+            ArrayBuffer.isView(v) &&
+            !(v instanceof DataView) &&
+            !(typeof Buffer !== "undefined" && Buffer.isBuffer(v)) &&
+            !(v instanceof Uint8Array)
+          ) {
+            return Array.from(v as unknown as ArrayLike<unknown>);
+          }
+          return [v];
+        };
+        if (Array.isArray(result["ids"])) {
+          result["ids"].push(...expandIdsArg(arg));
         } else {
-          result["ids"] = Array.isArray(arg) ? [...(arg as unknown[])] : [arg];
+          result["ids"] = expandIdsArg(arg);
         }
       } else {
         result[key] = arg;

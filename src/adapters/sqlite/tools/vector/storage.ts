@@ -1643,14 +1643,29 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
         const input = VectorDeleteSchema.parse(params);
 
         // Validate and quote identifiers (supports literal dotted tables and quoted/qualified columns)
-        const resolvedTable = await resolveVectorTableTarget(adapter, input.table);
-        const table = resolvedTable.safeTable;
-        const idColumn = await resolveVectorColumn(
+        let resolvedTable = await resolveVectorTableTarget(adapter, input.table);
+        let table = resolvedTable.safeTable;
+        let idColumn = await resolveVectorColumn(
           adapter,
           resolvedTable,
           input.idColumn,
         );
-        const rawIdCol = unquoteIdentifier(idColumn);
+        let rawIdCol = unquoteIdentifier(idColumn);
+
+        const tryResolveAttachedSwap = async (): Promise<boolean> => {
+          const swapped = await tryResolveSwappedAttachedStoreTarget(
+            adapter,
+            resolvedTable,
+            rawIdCol,
+            "vector",
+          );
+          if (!swapped) return false;
+          resolvedTable = swapped.resolvedTable;
+          table = resolvedTable.safeTable;
+          idColumn = swapped.idColumn;
+          rawIdCol = swapped.rawIdCol;
+          return true;
+        };
 
         const verifyIdColumnExists = async (): Promise<void> => {
           const schemaPrefix = resolvedTable.schema
@@ -1690,8 +1705,17 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
         };
 
         if (input.ids.length === 0) {
-          const checkSql = `SELECT ${idColumn} FROM ${table} LIMIT 0`;
-          await adapter.executeReadQuery(checkSql, []);
+          try {
+            const checkSql = `SELECT ${idColumn} FROM ${table} LIMIT 0`;
+            await adapter.executeReadQuery(checkSql, []);
+          } catch (error: unknown) {
+            if (await tryResolveAttachedSwap()) {
+              const checkSql = `SELECT ${idColumn} FROM ${table} LIMIT 0`;
+              await adapter.executeReadQuery(checkSql, []);
+            } else {
+              throw error;
+            }
+          }
           await verifyIdColumnExists();
           return {
             success: true,
@@ -1784,18 +1808,8 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        if (
-          expandedIds.some(
-            (v) =>
-              typeof v === "string" &&
-              v.toLowerCase() === rawIdCol.toLowerCase(),
-          )
-        ) {
-          await verifyIdColumnExists();
-        }
-
         // Parameterized to prevent SQL injection, using json_each to bypass variables limit
-        const sql =
+        const buildDeleteSql = (): string =>
           unsafeIntStrings.length > 0
             ? `DELETE FROM ${table} WHERE ${idColumn} IN (SELECT value FROM json_each(?) UNION ALL SELECT CAST(value AS INTEGER) FROM json_each(?))`
             : `DELETE FROM ${table} WHERE ${idColumn} IN (SELECT value FROM json_each(?))`;
@@ -1803,7 +1817,34 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
           unsafeIntStrings.length > 0
             ? [JSON.stringify(expandedIds), JSON.stringify(unsafeIntStrings)]
             : [JSON.stringify(expandedIds)];
-        const result = await adapter.executeWriteQuery(sql, sqlParams);
+        let result;
+        try {
+          if (
+            expandedIds.some(
+              (v) =>
+                typeof v === "string" &&
+                v.toLowerCase() === rawIdCol.toLowerCase(),
+            )
+          ) {
+            await verifyIdColumnExists();
+          }
+          result = await adapter.executeWriteQuery(buildDeleteSql(), sqlParams);
+        } catch (error: unknown) {
+          if (await tryResolveAttachedSwap()) {
+            if (
+              expandedIds.some(
+                (v) =>
+                  typeof v === "string" &&
+                  v.toLowerCase() === rawIdCol.toLowerCase(),
+              )
+            ) {
+              await verifyIdColumnExists();
+            }
+            result = await adapter.executeWriteQuery(buildDeleteSql(), sqlParams);
+          } else {
+            throw error;
+          }
+        }
         if (result.rowsAffected === 0) {
           await verifyIdColumnExists();
         }

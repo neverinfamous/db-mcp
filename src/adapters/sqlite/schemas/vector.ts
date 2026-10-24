@@ -238,18 +238,60 @@ const toSafeIdNum = (v: unknown): unknown => {
   return Object.is(num, -0) ? 0 : num;
 };
 
+const isBigIntTypedArray = (val: unknown): val is ArrayLike<bigint> => {
+  if (val === null || typeof val !== "object") return false;
+  if (val instanceof BigInt64Array || val instanceof BigUint64Array) {
+    return true;
+  }
+  const tag = Object.prototype.toString.call(val);
+  return tag === "[object BigInt64Array]" || tag === "[object BigUint64Array]";
+};
+
+const flattenDeleteIdItem = (item: unknown, out: unknown[]): void => {
+  if (Array.isArray(item)) {
+    for (const sub of item as unknown[]) {
+      flattenDeleteIdItem(sub, out);
+    }
+    return;
+  }
+  if (
+    item instanceof Set ||
+    Object.prototype.toString.call(item) === "[object Set]"
+  ) {
+    for (const sub of item as Iterable<unknown>) {
+      flattenDeleteIdItem(sub, out);
+    }
+    return;
+  }
+  if (isNumericTypedArray(item) || isBigIntTypedArray(item)) {
+    for (const sub of Array.from(item as ArrayLike<unknown>)) {
+      out.push(coerceVectorId(sub));
+    }
+    return;
+  }
+  out.push(coerceVectorId(item));
+};
+
 const coerceDeleteIds = (val: unknown): unknown => {
   if (Array.isArray(val)) {
-    return (val as unknown[]).map(coerceVectorId);
+    const flattened: unknown[] = [];
+    for (const item of val as unknown[]) {
+      flattenDeleteIdItem(item, flattened);
+    }
+    return flattened;
   }
   if (
     val instanceof Set ||
     Object.prototype.toString.call(val) === "[object Set]"
   ) {
-    return Array.from(val as Iterable<unknown>).map(coerceVectorId);
+    const flattened: unknown[] = [];
+    for (const item of val as Iterable<unknown>) {
+      flattenDeleteIdItem(item, flattened);
+    }
+    return flattened;
   }
-  if (isNumericTypedArray(val)) {
-    return Array.from(val).map(coerceVectorId);
+  if (isNumericTypedArray(val) || isBigIntTypedArray(val)) {
+    return Array.from(val as ArrayLike<unknown>).map(coerceVectorId);
   }
   if (typeof val === "bigint") {
     const coerced = coerceVectorId(val);
@@ -260,7 +302,9 @@ const coerceDeleteIds = (val: unknown): unknown => {
     if (!hasUnsafeIntToken) {
       try {
         const parsed = JSON.parse(val) as unknown;
-        if (Array.isArray(parsed)) return parsed;
+        if (Array.isArray(parsed)) {
+          return (parsed as unknown[]).map(coerceVectorId);
+        }
       } catch {
         /* ignore */
       }
@@ -290,13 +334,21 @@ const coerceDeleteIds = (val: unknown): unknown => {
         .split(",")
         .map((s) => s.trim())
         .filter((s) => s.length > 0);
-      if (parts.length > 1 && parts.every((p) => isDecimalNumberString(p))) {
-        return parts.map((p) => toSafeIdNum(p));
+      const isQuotedPart = (p: string): boolean =>
+        (p.startsWith('"') && p.endsWith('"') && p.length >= 2) ||
+        (p.startsWith("'") && p.endsWith("'") && p.length >= 2);
+      if (
+        parts.length > 1 &&
+        parts.every((p) => isDecimalNumberString(p) || isQuotedPart(p))
+      ) {
+        return parts.map((p) =>
+          isQuotedPart(p) ? p.slice(1, -1) : toSafeIdNum(p),
+        );
       }
     }
     if (trimmed !== "") return [val];
   } else if (typeof val === "number" && !isNaN(val)) {
-    return [val];
+    return [coerceVectorId(val)];
   }
   return val;
 };
@@ -1315,6 +1367,10 @@ export const VectorDeleteSchema = z.preprocess(
         row_id: "ids",
         rowIds: "ids",
         row_ids: "ids",
+        vectorId: "ids",
+        vector_id: "ids",
+        vectorIds: "ids",
+        vector_ids: "ids",
         values: "ids",
       }),
     ),
@@ -1361,6 +1417,8 @@ export const VectorGetSchema = z.preprocess(
         col: "vectorColumn",
         rowId: "id",
         row_id: "id",
+        vectorId: "id",
+        vector_id: "id",
       }),
     ),
   z.object({
