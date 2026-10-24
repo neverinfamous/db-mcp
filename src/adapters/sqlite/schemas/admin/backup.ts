@@ -220,17 +220,33 @@ const attachedAliasFieldSchema = z.preprocess(
 
 export const AttachDatabaseSchema = z.preprocess(
   (val) =>
-    resolveAliases(val, {
-      filePath: "filepath",
-      path: "filepath",
-      targetPath: "filepath",
-      sourcePath: "filepath",
-      schema: "alias",
-      database: "alias",
-      db: "alias",
-      name: "alias",
-      target: "alias",
-    }),
+    stripNullAliasFields(
+      resolveAliasesMoved(val, {
+        filePath: "filepath",
+        file_path: "filepath",
+        path: "filepath",
+        targetPath: "filepath",
+        target_path: "filepath",
+        sourcePath: "filepath",
+        source_path: "filepath",
+        schema: "alias",
+        database: "alias",
+        db: "alias",
+        name: "alias",
+        target: "alias",
+      }),
+      [
+        "filePath",
+        "path",
+        "targetPath",
+        "sourcePath",
+        "schema",
+        "database",
+        "db",
+        "name",
+        "target",
+      ],
+    ),
   z
     .object({
       filepath: attachPathFieldSchema.describe(
@@ -264,13 +280,16 @@ export const AttachDatabaseSchema = z.preprocess(
 
 export const DetachDatabaseSchema = z.preprocess(
   (val) =>
-    resolveAliases(val, {
-      schema: "alias",
-      database: "alias",
-      db: "alias",
-      name: "alias",
-      target: "alias",
-    }),
+    stripNullAliasFields(
+      resolveAliasesMoved(val, {
+        schema: "alias",
+        database: "alias",
+        db: "alias",
+        name: "alias",
+        target: "alias",
+      }),
+      ["schema", "database", "db", "name", "target"],
+    ),
   z
     .object({
       alias: attachedAliasFieldSchema.describe(

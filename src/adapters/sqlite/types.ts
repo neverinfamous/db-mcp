@@ -159,7 +159,8 @@ export function resolveAliases(
         (obj[canonical] === null && obj[alias] !== null) ||
         (typeof obj[canonical] === "string" &&
           obj[canonical].trim() === "" &&
-          obj[alias] !== null)) &&
+          obj[alias] !== null &&
+          canonical !== "filepath")) &&
       obj[alias] !== undefined
     ) {
       obj[canonical] = obj[alias];
