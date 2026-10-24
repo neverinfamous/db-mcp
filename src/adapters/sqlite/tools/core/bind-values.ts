@@ -99,10 +99,13 @@ const MAX_SQLITE_INT64 = 9223372036854775807n;
 
 export function normalizeBindValue(v: unknown): unknown {
   if (v === null || v === undefined) return null;
-  if (typeof v === "number" && !Number.isFinite(v)) {
-    throw new ValidationError(
-      `Invalid numeric value (${String(v)}): must be a finite number`,
-    );
+  if (typeof v === "number") {
+    if (!Number.isFinite(v)) {
+      throw new ValidationError(
+        `Invalid numeric value (${String(v)}): must be a finite number`,
+      );
+    }
+    return Object.is(v, -0) ? 0 : v;
   }
   if (typeof v === "bigint") {
     if (v < MIN_SQLITE_INT64 || v > MAX_SQLITE_INT64) {

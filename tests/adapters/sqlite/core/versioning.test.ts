@@ -1479,6 +1479,101 @@ describe("Core Tools - Versioning", () => {
       })) as { success: boolean; version?: number };
       expect(nullOptCheck.success).toBe(true);
       expect(nullOptCheck.version).toBe(3);
+
+      // 6. Attached-DB Code Mode positional arguments & IS NULL / IS NOT NULL operator shorthand
+      await adapter.executeScript("ATTACH DATABASE ':memory:' AS aux_ver");
+      try {
+        await adapter.executeWriteQuery(
+          "CREATE TABLE aux_ver.items (id INTEGER PRIMARY KEY, name TEXT, tag TEXT)",
+        );
+        const enAuxPos = (await api.core["enableVersioning"]?.(
+          "aux_ver",
+          "items",
+        )) as { success: boolean; alreadyEnabled?: boolean };
+        expect(enAuxPos.success).toBe(true);
+        expect(enAuxPos.alreadyEnabled).toBe(false);
+
+        await adapter.executeWriteQuery(
+          "INSERT INTO aux_ver.items (id, name, tag) VALUES (1, 'Box', NULL)",
+        );
+
+        const chkAuxScalar = (await api.core["checkVersion"]?.(
+          "aux_ver",
+          "items",
+          1,
+        )) as { success: boolean; version?: number };
+        expect(chkAuxScalar.success).toBe(true);
+        expect(chkAuxScalar.version).toBe(1);
+
+        const chkAux4Arg = (await api.core["checkVersion"]?.(
+          "aux_ver",
+          "items",
+          "id",
+          1,
+        )) as { success: boolean; version?: number };
+        expect(chkAux4Arg.success).toBe(true);
+        expect(chkAux4Arg.version).toBe(1);
+
+        const chkAuxCondObj = (await api.core["checkVersion"]?.(
+          "aux_ver",
+          "items",
+          { id: 1 },
+        )) as { success: boolean; version?: number };
+        expect(chkAuxCondObj.success).toBe(true);
+        expect(chkAuxCondObj.version).toBe(1);
+
+        const chkAuxIsNullOp = (await api.core["checkVersion"]?.(
+          "aux_ver",
+          "items",
+          [{ column: "tag", operator: "IS NULL" }],
+        )) as { success: boolean; version?: number };
+        expect(chkAuxIsNullOp.success).toBe(true);
+        expect(chkAuxIsNullOp.version).toBe(1);
+
+        const chkAuxCondStr = (await api.core["checkVersion"]?.(
+          "aux_ver",
+          "items",
+          "id = 1",
+        )) as { success: boolean; version?: number };
+        expect(chkAuxCondStr.success).toBe(true);
+        expect(chkAuxCondStr.version).toBe(1);
+
+        const cuAux5Cond = (await api.core["conditionalUpdate"]?.(
+          "aux_ver",
+          "items",
+          { name: "Box2" },
+          { id: 1 },
+          1,
+        )) as { success: boolean; currentVersion?: number };
+        expect(cuAux5Cond.success).toBe(true);
+        expect(cuAux5Cond.currentVersion).toBe(2);
+
+        const cuAux5RowId = (await api.core["conditionalUpdate"]?.(
+          "aux_ver",
+          "items",
+          { name: "Box3" },
+          1,
+          2,
+        )) as { success: boolean; currentVersion?: number };
+        expect(cuAux5RowId.success).toBe(true);
+        expect(cuAux5RowId.currentVersion).toBe(3);
+
+        const disAuxPos = (await api.core["disableVersioning"]?.(
+          "aux_ver",
+          "items",
+        )) as { success: boolean; sql?: string };
+        expect(disAuxPos.success).toBe(true);
+        expect(disAuxPos.sql).toContain("DROP COLUMN _version");
+
+        const disAuxBigIntIfExists = (await api.core["disableVersioning"]?.(
+          "aux_ver",
+          "items",
+          1n,
+        )) as { success: boolean };
+        expect(disAuxBigIntIfExists.success).toBe(true);
+      } finally {
+        await adapter.executeScript("DETACH DATABASE aux_ver");
+      }
     });
   });
 });

@@ -55,6 +55,22 @@ const normalizeConditionItem = (item: unknown): unknown => {
       record["value"] = record["val"];
       delete record["val"];
     }
+    if (typeof record["operator"] === "string") {
+      const lowerOp = record["operator"].trim().toLowerCase().replace(/\s+/g, " ");
+      if (
+        (lowerOp === "is null" || lowerOp === "isnull") &&
+        (record["value"] === undefined || record["value"] === null)
+      ) {
+        record["operator"] = "IS";
+        record["value"] = null;
+      } else if (
+        (lowerOp === "is not null" || lowerOp === "notnull") &&
+        (record["value"] === undefined || record["value"] === null)
+      ) {
+        record["operator"] = "IS NOT";
+        record["value"] = null;
+      }
+    }
     if (
       "column" in record &&
       typeof record["column"] === "string" &&

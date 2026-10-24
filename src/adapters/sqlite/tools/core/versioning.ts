@@ -12,11 +12,17 @@ import {
   ResourceNotFoundError,
   ConfigurationError,
 } from "../../../../utils/errors/index.js";
-import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
+import {
+  parseTableReference,
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/identifiers.js";
 import {
   buildWhereClause,
   sanitizeWhereClause,
 } from "../../../../utils/where-clause.js";
+import { resolveAliases } from "../../types.js";
+import { getDatabaseSchemas } from "../schema/system-filters.js";
 import {
   preprocessTableParams,
   resolveConvenienceTableTarget,
@@ -39,6 +45,52 @@ import {
   ConditionalUpdateOutputSchema,
 } from "../../schemas/core.js";
 
+async function preprocessVersioningParams(
+  adapter: SqliteAdapter,
+  params: unknown,
+): Promise<unknown> {
+  let normalized = params;
+  if (typeof params === "object" && params !== null && !Array.isArray(params)) {
+    const rec = resolveAliases(params, {
+      tableName: "table",
+      table_name: "table",
+      name: "table",
+      tbl: "table",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
+    }) as Record<string, unknown>;
+    if (typeof rec["table"] === "string" && typeof rec["schema"] === "string") {
+      const rawSchema = unquoteIdentifier(rec["schema"].trim()).trim();
+      const rawTable = unquoteIdentifier(rec["table"].trim()).trim();
+      if (
+        rawSchema !== "" &&
+        rawTable !== "" &&
+        parseTableReference(rec["table"].trim()).schema === undefined
+      ) {
+        const schemas = await getDatabaseSchemas(adapter).catch(() => [
+          "main",
+          "temp",
+        ]);
+        const isSchemaValid = schemas.some(
+          (s) => s.toLowerCase() === rawSchema.toLowerCase(),
+        );
+        const tableAsSchema = !isSchemaValid
+          ? schemas.find((s) => s.toLowerCase() === rawTable.toLowerCase())
+          : undefined;
+        if (tableAsSchema !== undefined) {
+          normalized = {
+            ...rec,
+            table: rec["schema"],
+            schema: tableAsSchema,
+          };
+        }
+      }
+    }
+  }
+  return preprocessTableParams(normalized);
+}
+
 /**
  * Enable Optimistic Concurrency Control on a table.
  */
@@ -57,7 +109,9 @@ export function createEnableVersioningTool(
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = EnableVersioningSchema.parse(preprocessTableParams(params));
+        input = EnableVersioningSchema.parse(
+          await preprocessVersioningParams(adapter, params),
+        );
       } catch (error: unknown) {
         return { ...formatHandlerError(error), sql: "" };
       }
@@ -307,7 +361,9 @@ export function createDisableVersioningTool(
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = DisableVersioningSchema.parse(preprocessTableParams(params));
+        input = DisableVersioningSchema.parse(
+          await preprocessVersioningParams(adapter, params),
+        );
       } catch (error: unknown) {
         return { ...formatHandlerError(error), sql: "" };
       }
@@ -535,12 +591,73 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = CheckVersionSchema.parse(preprocessTableParams(params));
+        input = CheckVersionSchema.parse(
+          await preprocessVersioningParams(adapter, params),
+        );
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
-      const validationError = await validateConvenienceTableExists(adapter, input.table);
+      let validationError = await validateConvenienceTableExists(
+        adapter,
+        input.table,
+      );
+      if (
+        validationError?.code === "TABLE_NOT_FOUND" &&
+        input.idColumn !== undefined &&
+        parseTableReference(input.table.trim()).schema === undefined
+      ) {
+        const rawSchemaCandidate = unquoteIdentifier(input.table.trim()).trim();
+        const schemas = await getDatabaseSchemas(adapter).catch(() => [
+          "main",
+          "temp",
+        ]);
+        const matchedSchema = schemas.find(
+          (s) => s.toLowerCase() === rawSchemaCandidate.toLowerCase(),
+        );
+        if (matchedSchema !== undefined) {
+          const unquotedTbl = unquoteIdentifier(input.idColumn.trim()).trim();
+          const isSimple =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(matchedSchema) &&
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(unquotedTbl);
+          const combinedTable = isSimple
+            ? `${matchedSchema}.${unquotedTbl}`
+            : `"${matchedSchema.replace(/"/g, '""')}"."${unquotedTbl.replace(/"/g, '""')}"`;
+          const recheck = await validateConvenienceTableExists(
+            adapter,
+            combinedTable,
+          );
+          if (recheck === null) {
+            const restInput: typeof input = {
+              ...input,
+              table: combinedTable,
+            };
+            delete restInput.idColumn;
+            const rowIdStr =
+              typeof input.rowId === "string" ? input.rowId.trim() : "";
+            const isCondStr =
+              rowIdStr !== "" &&
+              ((rowIdStr.startsWith("{") && rowIdStr.endsWith("}")) ||
+                (rowIdStr.startsWith("[") && rowIdStr.endsWith("]")) ||
+                /[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(
+                  rowIdStr,
+                ));
+            if (isCondStr) {
+              try {
+                input = CheckVersionSchema.parse({
+                  table: combinedTable,
+                  conditions: rowIdStr,
+                });
+              } catch {
+                input = restInput;
+              }
+            } else {
+              input = restInput;
+            }
+            validationError = null;
+          }
+        }
+      }
       if (validationError) return validationError;
 
       let target: { safeTable: string; schema: string; table: string };
@@ -795,7 +912,9 @@ export function createConditionalUpdateTool(
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = ConditionalUpdateSchema.parse(preprocessTableParams(params));
+        input = ConditionalUpdateSchema.parse(
+          await preprocessVersioningParams(adapter, params),
+        );
       } catch (error: unknown) {
         return formatHandlerError(error);
       }

@@ -7739,8 +7739,24 @@ function normalizeParams(
         .trim();
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const isThirdArgConditions =
+        Array.isArray(args[2]) ||
+        (isRecord(args[2]) &&
+          !(
+            "rowId" in args[2] ||
+            "row_id" in args[2] ||
+            "idColumn" in args[2] ||
+            "id_column" in args[2] ||
+            "column" in args[2] ||
+            "columnName" in args[2] ||
+            "pk" in args[2] ||
+            "primaryKey" in args[2]
+          ));
       if (
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+          args.length >= 4 ||
+          (args.length === 3 && isThirdArgConditions)) &&
+        cleanArg0 !== "" &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !isConditionString(args[1]) &&
@@ -7777,44 +7793,50 @@ function normalizeParams(
     }
   }
 
-  if (
-    methodName === "conditionalUpdate" ||
-    scopedKey === "core.conditionalUpdate"
-  ) {
-    const isNumericVersionArg = (v: unknown): boolean =>
-      typeof v === "number" ||
-      (typeof v === "string" && v.trim() !== "" && !isNaN(Number(v)));
-    const isConditionString = (v: unknown): boolean =>
-      typeof v === "string" &&
-      ((v.trim().startsWith("{") && v.trim().endsWith("}")) ||
-        (v.trim().startsWith("[") && v.trim().endsWith("]")) ||
-        /[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
-    if (
-      args.length >= 3 &&
-      typeof args[0] === "string" &&
-      typeof args[1] === "string"
-    ) {
-      const cleanArg0 = args[0]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim();
-      const rawTbl = args[1].trim();
-      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
       if (
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
-        cleanArg1 !== "" &&
-        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
-        !isConditionString(args[1]) &&
-        isNaN(Number(args[1].trim()))
+        methodName === "conditionalUpdate" ||
+        scopedKey === "core.conditionalUpdate"
       ) {
-        const combinedTbl =
-          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
-          /^["'`[].*["'`\]]$/.test(rawTbl)
-            ? `${cleanArg0}.${rawTbl}`
-            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
-        args = [combinedTbl, ...args.slice(2)];
-      }
-    }
+        const isNumericVersionArg = (v: unknown): boolean =>
+          typeof v === "number" ||
+          (typeof v === "string" && v.trim() !== "" && !isNaN(Number(v)));
+        const isConditionString = (v: unknown): boolean =>
+          typeof v === "string" &&
+          ((v.trim().startsWith("{") && v.trim().endsWith("}")) ||
+            (v.trim().startsWith("[") && v.trim().endsWith("]")) ||
+            /[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+        if (
+          args.length >= 3 &&
+          typeof args[0] === "string" &&
+          typeof args[1] === "string"
+        ) {
+          const cleanArg0 = args[0]
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim();
+          const rawTbl = args[1].trim();
+          const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+          const isFiveArgSchemaCall =
+            args.length >= 5 &&
+            (typeof args[4] !== "string" ||
+              (isRecord(args[2]) && isRecord(args[3])));
+          if (
+            (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+              isFiveArgSchemaCall) &&
+            cleanArg0 !== "" &&
+            cleanArg1 !== "" &&
+            !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+            !isConditionString(args[1]) &&
+            isNaN(Number(args[1].trim()))
+          ) {
+            const combinedTbl =
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+              /^["'`[].*["'`\]]$/.test(rawTbl)
+                ? `${cleanArg0}.${rawTbl}`
+                : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+            args = [combinedTbl, ...args.slice(2)];
+          }
+        }
     const isRowIdScalarArg = (v: unknown): boolean =>
       typeof v === "number" ||
       typeof v === "bigint" ||
