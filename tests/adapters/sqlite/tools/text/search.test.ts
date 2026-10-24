@@ -1845,6 +1845,24 @@ describe("Text Search Tools", () => {
       )) as { success: boolean; matchCount: number };
       expect(hybCsv.success).toBe(true);
       expect(hybCsv.matchCount).toBeGreaterThan(0);
+
+      const hybCosineSimAlias = (await api.text["hybridSearch"]?.({
+        table_name: "emb_items",
+        vector_column: "embedding",
+        search_term: "Machine",
+        query_vector: [1.0, 0.0, 0.0],
+        distance_metric: "cosine_similarity",
+      })) as { success: boolean; matchCount: number };
+      expect(hybCosineSimAlias.success).toBe(true);
+      expect(hybCosineSimAlias.matchCount).toBeGreaterThan(0);
+
+      const hybBadVecCol = (await api.text["hybridSearch"]?.({
+        table: "emb_items",
+        vectorColumn: "no_such_vec_col",
+        queryVector: [1.0, 0.0, 0.0],
+      })) as { success: boolean; code?: string };
+      expect(hybBadVecCol.success).toBe(false);
+      expect(hybBadVecCol.code).toBe("COLUMN_NOT_FOUND");
     });
   });
 });

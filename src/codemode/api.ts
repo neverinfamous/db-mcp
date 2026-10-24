@@ -5055,7 +5055,7 @@ function normalizeParams(
 
     const isMetricLikeArg = (v: unknown): boolean =>
       typeof v === "string" &&
-      /^(cosine|l2|euclidean|dot|inner_product|ip|manhattan)$/i.test(
+      /^(cosine|cos|cosine_similarity|cosinesimilarity|cosine_distance|cosinedistance|l2|l2_distance|l2distance|euclidean|euclidean_distance|euclideandistance|dot|dot_product|dotproduct|inner_product|innerproduct|ip|manhattan)$/i.test(
         v.trim().replace(/^["'`]+|["'`]+$/g, ""),
       );
 
@@ -5256,6 +5256,13 @@ function normalizeParams(
           !assignedQueryVector ? "queryVector" : "conditions",
         );
       }
+    }
+    if (assignedVectorColumn) {
+      Object.defineProperty(result, "_positionalVectorColumn", {
+        value: true,
+        enumerable: false,
+        configurable: true,
+      });
     }
     effectiveParamMapping = dynamicMapping;
   }

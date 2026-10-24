@@ -57,6 +57,10 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Hybrid Search"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
+        const isPositionalVectorCol =
+          typeof params === "object" &&
+          params !== null &&
+          Reflect.get(params, "_positionalVectorColumn") === true;
         const input = HybridSearchSchema.parse(params);
         const tableCheck = await validateTableExists(adapter, input.table);
         const table = formatRegexTable(input.table, tableCheck);
@@ -68,7 +72,7 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
         let rawFtsTable = input.ftsTable;
         const hasVector =
           input.queryVector !== undefined && input.queryVector.length > 0;
-        if (rawVectorCol !== undefined) {
+        if (isPositionalVectorCol && rawVectorCol !== undefined) {
           const candidateCol = resolveBareColumnName(
             rawVectorCol,
             tableCheck.table,
@@ -107,6 +111,7 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (rawVectorCol !== undefined) {
           if (
+            isPositionalVectorCol &&
             hasVector &&
             rawQuery.trim() === "" &&
             !validColumns.has(

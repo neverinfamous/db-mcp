@@ -944,8 +944,33 @@ export const HybridSearchSchema = z.preprocess(
         if (typeof val === "string") {
           const lower = stripSurroundingQuotes(val).toLowerCase();
           if (lower === "") return undefined;
-          if (lower === "l2" || lower === "euclidean_distance") return "euclidean";
-          if (lower === "inner_product" || lower === "innerproduct" || lower === "ip" || lower === "dot_product") return "dot";
+          if (
+            lower === "cos" ||
+            lower === "cosine_similarity" ||
+            lower === "cosinesimilarity" ||
+            lower === "cosine_distance" ||
+            lower === "cosinedistance"
+          ) {
+            return "cosine";
+          }
+          if (
+            lower === "l2" ||
+            lower === "l2_distance" ||
+            lower === "l2distance" ||
+            lower === "euclidean_distance" ||
+            lower === "euclideandistance"
+          ) {
+            return "euclidean";
+          }
+          if (
+            lower === "inner_product" ||
+            lower === "innerproduct" ||
+            lower === "ip" ||
+            lower === "dot_product" ||
+            lower === "dotproduct"
+          ) {
+            return "dot";
+          }
           return lower;
         }
         return val;
