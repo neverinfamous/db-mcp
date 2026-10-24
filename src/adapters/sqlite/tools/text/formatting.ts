@@ -205,7 +205,34 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
         const input = TextTrimSchema.parse(preprocessTrimParams(params));
         const queryParams: unknown[] = [];
 
-        const normalizedMode = input.mode.trim().toLowerCase();
+        const rawMode = input.mode
+          ? input.mode
+              .trim()
+              .replace(/^["'`]|["'`]$/g, "")
+              .trim()
+              .toLowerCase()
+              .replace(/[\s-]+/g, "_")
+          : "both";
+        const normalizedMode =
+          rawMode === "ltrim" ||
+          rawMode === "start" ||
+          rawMode === "leading" ||
+          rawMode === "trim_start" ||
+          rawMode === "trimstart" ||
+          rawMode === "trim_left" ||
+          rawMode === "trimleft"
+            ? "left"
+            : rawMode === "rtrim" ||
+                rawMode === "end" ||
+                rawMode === "trailing" ||
+                rawMode === "trim_end" ||
+                rawMode === "trimend" ||
+                rawMode === "trim_right" ||
+                rawMode === "trimright"
+              ? "right"
+              : rawMode === "trim" || rawMode === "all" || rawMode === "sides"
+                ? "both"
+                : rawMode;
 
         // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
         if (

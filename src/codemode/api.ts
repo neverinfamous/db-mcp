@@ -3358,12 +3358,24 @@ function normalizeParams(
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
         Number.isFinite(Number(v.trim())));
-    const isWhereString = (v: unknown): boolean =>
-      typeof v === "string" &&
-      !/[;]|--|\/\*/.test(v) &&
-      /^\s*(?:"[^"]+"|[a-zA-Z_][a-zA-Z0-9_.]*)\s*(?:(?:[=<>!]+)\s*(?:'[^']*'|"[^"]*"|-?\d+(?:\.\d+)?\b)|\s+(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s+(?:'[^']*'|"[^"]*"|[a-zA-Z0-9_(+-]))/i.test(
-        v,
+    const isWhereString = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const trimmed = v.trim();
+      if (
+        (trimmed.startsWith("[") &&
+          trimmed.endsWith("]") &&
+          trimmed.includes("{")) ||
+        (trimmed.startsWith("{") && trimmed.endsWith("}"))
+      ) {
+        return true;
+      }
+      return (
+        !/[;]|--|\/\*/.test(v) &&
+        /^\s*(?:"[^"]+"|[a-zA-Z_][a-zA-Z0-9_.]*)\s*(?:(?:[=<>!]+)\s*(?:'[^']*'|"[^"]*"|-?\d+(?:\.\d+)?\b)|\s+(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s+(?:'[^']*'|"[^"]*"|[a-zA-Z0-9_(+-]))/i.test(
+          v,
+        )
       );
+    };
     if (hasLeadingSchema || args.length >= 3) {
       const dynamicMapping: string[] = hasLeadingSchema
         ? ["schema", "table", "column"]
@@ -12782,7 +12794,30 @@ function normalizeParams(
                             : []),
                           ...(result["mode"] !== undefined
                             ? []
-                            : ["mode", "side", "direction", "trimMode", "type"]),
+                            : [
+                                "mode",
+                                "side",
+                                "direction",
+                                "trimMode",
+                                "type",
+                              ].filter((k) => {
+                                const v: unknown =
+                                  arg[k as keyof typeof arg];
+                                if (typeof v !== "string") {
+                                  return argKeys.length > 1;
+                                }
+                                const cleaned = v
+                                  .trim()
+                                  .replace(/^["'`]|["'`]$/g, "")
+                                  .trim()
+                                  .toLowerCase()
+                                  .replace(/[\s-]+/g, "_");
+                                return (
+                                  /^(?:both|left|right|ltrim|rtrim|trim|start|end|leading|trailing|trim_start|trimstart|trim_end|trimend|trim_left|trimleft|trim_right|trimright|all|sides)$/.test(
+                                    cleaned,
+                                  ) || argKeys.length > 1
+                                );
+                              })),
                           ...(result["characters"] !== undefined
                             ? []
                             : ["characters", "chars", "char", "trimChars"]),
