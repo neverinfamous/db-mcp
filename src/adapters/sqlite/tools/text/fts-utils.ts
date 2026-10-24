@@ -63,8 +63,52 @@ export async function resolveFtsTableTarget(
     validateIdentifierReference(rawSchema);
   }
   if (rawSchema === undefined || rawSchema.trim() === "") {
-    const resolved = await validateTableExists(adapter, rawTable);
-    return { ...resolved, displayTable: rawTable };
+    try {
+      const resolved = await validateTableExists(adapter, rawTable);
+      return { ...resolved, displayTable: rawTable };
+    } catch (err: unknown) {
+      const trimmedRaw = rawTable.trim();
+      const parsedRaw = parseTableReference(trimmedRaw);
+      const rawUnquoted = unquoteIdentifier(trimmedRaw);
+      if (err instanceof ResourceNotFoundError && parsedRaw.schema === "") {
+        const innerParsed = parseTableReference(rawUnquoted);
+        if (
+          innerParsed.schema !== undefined &&
+          innerParsed.schema !== "" &&
+          innerParsed.table.trim() !== ""
+        ) {
+          const innerDbList = await adapter.executeReadQuery(
+            "PRAGMA database_list",
+          );
+          const innerSchemas = new Set<string>(["main", "temp"]);
+          for (const r of innerDbList.rows ?? []) {
+            if (typeof r["name"] === "string" && r["name"] !== "") {
+              innerSchemas.add(r["name"]);
+            }
+          }
+          let matchedInnerSchema: string | undefined;
+          for (const s of innerSchemas) {
+            if (s.toLowerCase() === innerParsed.schema.toLowerCase()) {
+              matchedInnerSchema = s;
+              break;
+            }
+          }
+          if (matchedInnerSchema !== undefined) {
+            const schemaQualifiedRef = `${quoteSingleIdentifier(matchedInnerSchema)}.${quoteSingleIdentifier(innerParsed.table)}`;
+            const resolved = await validateTableExists(
+              adapter,
+              schemaQualifiedRef,
+            );
+            if (
+              resolved.schema.toLowerCase() === matchedInnerSchema.toLowerCase()
+            ) {
+              return { ...resolved, displayTable: rawTable };
+            }
+          }
+        }
+      }
+      throw err;
+    }
   }
 
   const dbList = await adapter.executeReadQuery("PRAGMA database_list");
@@ -131,8 +175,14 @@ export async function resolveFtsTableTarget(
   }
 
   // If effectiveTable has a schema prefix (e.g. main.tbl or temp.tbl), verify it matches matchedSchema
-  if (parsed.schema !== undefined && parsed.schema !== "") {
-    if (parsed.schema.toLowerCase() !== matchedSchema.toLowerCase()) {
+  const effectiveParsed =
+    parsed.schema === "" ? parseTableReference(fullUnquoted) : parsed;
+  if (
+    effectiveParsed.schema !== undefined &&
+    effectiveParsed.schema !== "" &&
+    effectiveParsed.table.trim() !== ""
+  ) {
+    if (effectiveParsed.schema.toLowerCase() !== matchedSchema.toLowerCase()) {
       throw new ResourceNotFoundError(
         `Table '${effectiveTable}' does not exist in schema '${matchedSchema}'`,
         "TABLE_NOT_FOUND",
@@ -146,13 +196,13 @@ export async function resolveFtsTableTarget(
     }
     const qualifiedCheck = await adapter.executeReadQuery(
       "SELECT schema, name FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(schema) = LOWER(?) AND LOWER(name) = LOWER(?)",
-      [matchedSchema, parsed.table],
+      [matchedSchema, effectiveParsed.table],
     );
     if (qualifiedCheck.rows && qualifiedCheck.rows.length > 0) {
       const row = qualifiedCheck.rows[0];
       return {
         schema: typeof row?.["schema"] === "string" ? row["schema"] : matchedSchema,
-        table: typeof row?.["name"] === "string" ? row["name"] : parsed.table,
+        table: typeof row?.["name"] === "string" ? row["name"] : effectiveParsed.table,
         displayTable: effectiveTable,
       };
     }

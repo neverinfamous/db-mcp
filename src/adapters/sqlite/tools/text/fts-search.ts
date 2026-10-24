@@ -2,7 +2,11 @@ import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
-import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
+import {
+  formatHandlerError,
+  ResourceNotFoundError,
+  ValidationError,
+} from "../../../../utils/errors/index.js";
 import {
   FtsSearchSchema,
   FtsMatchInfoSchema,
@@ -68,11 +72,41 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate FTS table name and existence (with optional schema parameter)
-        const resolved = await resolveFtsTableTarget(
-          adapter,
-          input.table,
-          input.schema,
-        );
+        let resolved: { schema: string; table: string; displayTable: string };
+        try {
+          resolved = await resolveFtsTableTarget(
+            adapter,
+            input.table,
+            input.schema,
+          );
+        } catch (err: unknown) {
+          // Support attached-DB 3-arg positional call: ftsSearch("attached_db", "fts_tbl", "query")
+          // where Code Mode mapped (schema, table, query) -> (table, query, columns: [query])
+          if (
+            err instanceof ResourceNotFoundError &&
+            input.schema === undefined &&
+            input.columns?.length === 1 &&
+            typeof input.columns[0] === "string" &&
+            input.columns[0].trim() !== ""
+          ) {
+            try {
+              const shiftedResolved = await resolveFtsTableTarget(
+                adapter,
+                input.query,
+                input.table,
+              );
+              input.schema = input.table;
+              input.table = input.query;
+              input.query = input.columns[0];
+              input.columns = undefined;
+              resolved = shiftedResolved;
+            } catch {
+              throw err;
+            }
+          } else {
+            throw err;
+          }
+        }
         rawTableName = resolved.displayTable;
         createSql = await verifyFts5Table(
           adapter,

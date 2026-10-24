@@ -2742,8 +2742,19 @@ function normalizeParams(
       const secondStr = typeof args[1] === "string" ? args[1].trim() : "";
       const thirdStr = typeof args[2] === "string" ? args[2].trim() : "";
       const cleanFirst = firstStr.replace(/^["'`[]|["'`\]]$/g, "").toLowerCase();
+      const fourthArg = args[3];
+      const fourthStr = typeof fourthArg === "string" ? fourthArg.trim() : "";
+      const isFourthColumnsArg =
+        args.length >= 4 &&
+        (Array.isArray(fourthArg) ||
+          (typeof fourthArg === "string" &&
+            fourthStr.length > 0 &&
+            !/^(?:true|false)$/i.test(fourthStr) &&
+            !/^[+-]?\d+$/.test(fourthStr) &&
+            !/^eyJ[A-Za-z0-9+/=_-]+$/.test(fourthStr)));
       const hasLeadingSchema =
-        ["main", "temp"].includes(cleanFirst) &&
+        (["main", "temp"].includes(cleanFirst) || isFourthColumnsArg) &&
+        firstStr.length > 0 &&
         secondStr.length > 0 &&
         thirdStr.length > 0;
       const dynamicMapping: string[] = hasLeadingSchema
