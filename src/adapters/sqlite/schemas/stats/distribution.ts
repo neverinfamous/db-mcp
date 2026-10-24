@@ -2,13 +2,26 @@ import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 
+const MIN_SAFE_BIG = BigInt(Number.MIN_SAFE_INTEGER);
+const MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
+
 const coerceNumber = (val: unknown): unknown => {
+  if (typeof val === "number") {
+    return val === 0 ? 0 : val;
+  }
+  if (typeof val === "bigint") {
+    if (val >= MIN_SAFE_BIG && val <= MAX_SAFE_BIG) {
+      const num = Number(val);
+      return num === 0 ? 0 : num;
+    }
+    return val;
+  }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
     if (/^0[xbo]/i.test(trimmed)) return val;
     const num = Number(trimmed);
-    return Number.isFinite(num) ? num : val;
+    return Number.isFinite(num) ? (num === 0 ? 0 : num) : val;
   }
   return val;
 };
@@ -18,7 +31,11 @@ const coerceOptionalNumber = (val: unknown): unknown =>
 
 const coercePercentiles = (val: unknown): unknown => {
   if (typeof val === "number" && Number.isFinite(val)) {
-    return [val];
+    return [val === 0 ? 0 : val];
+  }
+  if (typeof val === "bigint" && val >= MIN_SAFE_BIG && val <= MAX_SAFE_BIG) {
+    const num = Number(val);
+    return [num === 0 ? 0 : num];
   }
   if (ArrayBuffer.isView(val) && !(val instanceof DataView)) {
     if (val instanceof Uint8Array) {
@@ -145,9 +162,9 @@ export const HistogramSchema = z.object({
 
 export const PercentileSchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),
-  tableName: z.string().trim().min(1).optional().describe("Alias for table name"),
+  tableName: z.preprocess((v) => (v === null ? undefined : v), z.string().trim().min(1).optional()).describe("Alias for table name"),
   column: z.string().trim().min(1).describe("Numeric column"),
-  columnName: z.string().trim().min(1).optional().describe("Alias for column name"),
+  columnName: z.preprocess((v) => (v === null ? undefined : v), z.string().trim().min(1).optional()).describe("Alias for column name"),
   percentiles: z
     .preprocess(
       coercePercentiles,
@@ -164,8 +181,7 @@ export const PercentileSchema = z.object({
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
-    .string()
-    .optional()
+    .preprocess((v) => (v === null ? undefined : v), z.string().optional())
     .describe("Deprecated: Use conditions instead"),
 });
 

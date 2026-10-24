@@ -409,4 +409,102 @@ describe("Statistics GroupBy & Histogram Edge Cases", () => {
     expect(gbBigIntGroup.results[0]?.["big_grp"]).toBe("9007199254740992");
     expect(gbBigIntGroup.results[1]?.["big_grp"]).toBe("9007199254740993");
   });
+
+  it("handles statsPercentile and statsCorrelation edge cases (null optionals, BigInt/-0, constant ULP, int64+scale, attached DB & option-key conditions)", async () => {
+    await tools.get("sqlite_attach_database")?.({
+      path: ":memory:",
+      alias: "aux_stats",
+    });
+    await adapter.executeWriteQuery(
+      "CREATE TABLE aux_stats.aux_sales (p INTEGER, q TEXT, x INTEGER, y REAL, c REAL)",
+    );
+    await adapter.executeWriteQuery(
+      `INSERT INTO aux_stats.aux_sales VALUES
+        (1, 'a', 9000000000000000001, 1e150, 0.1),
+        (1, 'a', 9000000000000000002, 2e150, 0.1),
+        (2, 'b', 9000000000000000003, 3e150, 0.1)`,
+    );
+
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      timestamp: new Date(),
+      requestId: "test-pct-corr",
+    });
+    const bindings = api.createSandboxBindings();
+    const statsApi = bindings["stats"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+
+    const pctNulls = (await statsApi["statsPercentile"]?.({
+      table: "sales",
+      column: "price",
+      tableName: null,
+      columnName: null,
+      whereClause: null,
+      percentiles: [-0, 25n, 50n, 75n],
+    })) as {
+      success: boolean;
+      percentiles: { percentile: number; value: number }[];
+    };
+    expect(pctNulls.success).toBe(true);
+    expect(Object.is(pctNulls.percentiles[0]?.percentile, -0)).toBe(false);
+    expect(pctNulls.percentiles.map((p) => p.percentile)).toEqual([
+      0, 25, 50, 75,
+    ]);
+
+    const pctAux = (await statsApi["statsPercentile"]?.(
+      "aux_stats",
+      "aux_sales",
+      "x",
+      [50],
+    )) as { success: boolean; count: number };
+    expect(pctAux.success).toBe(true);
+    expect(pctAux.count).toBe(3);
+
+    const pctVariadicCond = (await statsApi["statsPercentile"]?.(
+      "aux_stats.aux_sales",
+      "x",
+      25,
+      75,
+      { p: 1, q: "a" },
+    )) as { success: boolean; count: number };
+    expect(pctVariadicCond.success).toBe(true);
+    expect(pctVariadicCond.count).toBe(2);
+
+    const pctReorderedCond = (await statsApi["statsPercentile"]?.(
+      "aux_stats.aux_sales",
+      "x",
+      { p: 1, q: "a" },
+      [50],
+    )) as { success: boolean; count: number };
+    expect(pctReorderedCond.success).toBe(true);
+    expect(pctReorderedCond.count).toBe(2);
+
+    const corrConst = (await statsApi["statsCorrelation"]?.({
+      table: "aux_stats.aux_sales",
+      x: "c",
+      y: "y",
+      tableName: null,
+      whereClause: null,
+      columns: null,
+    })) as { success: boolean; correlation: number | null };
+    expect(corrConst.success).toBe(true);
+    expect(corrConst.correlation).toBeNull();
+
+    const corrIntScale = (await statsApi["statsCorrelation"]?.(
+      "aux_stats",
+      "aux_sales",
+      "x",
+      "y",
+    )) as { success: boolean; correlation: number | null };
+    expect(corrIntScale.success).toBe(true);
+    expect(corrIntScale.correlation).toBe(1);
+
+    const corrQuotedCsv = (await statsApi["statsCorrelation"]?.(
+      "sales",
+      '"price", "quantity"',
+    )) as { success: boolean; correlation: number | null };
+    expect(corrQuotedCsv.success).toBe(true);
+    expect(typeof corrQuotedCsv.correlation).toBe("number");
+  });
 });

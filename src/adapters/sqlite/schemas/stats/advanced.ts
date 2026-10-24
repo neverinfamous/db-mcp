@@ -139,7 +139,7 @@ export const StatsHypothesisOutputSchema = z
 
 export const CorrelationSchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),
-  tableName: z.string().trim().min(1).optional().describe("Alias for table name"),
+  tableName: z.preprocess((v) => (v === null ? undefined : v), z.string().trim().min(1).optional()).describe("Alias for table name"),
   column1: z.string().trim().min(1).describe("First numeric column"),
   column2: z.string().trim().min(1).describe("Second numeric column"),
   conditions: z
@@ -149,8 +149,7 @@ export const CorrelationSchema = z.object({
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
-    .string()
-    .optional()
+    .preprocess((v) => (v === null ? undefined : v), z.string().optional())
     .describe("Deprecated: Use conditions instead"),
 });
 

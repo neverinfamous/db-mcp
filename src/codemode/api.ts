@@ -5389,6 +5389,7 @@ function normalizeParams(
   ) {
     const isNumericPct = (v: unknown): boolean =>
       (typeof v === "number" && Number.isFinite(v)) ||
+      (typeof v === "bigint" && v >= 0n && v <= 100n) ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
@@ -5408,8 +5409,30 @@ function normalizeParams(
       "pts" in v ||
       "q" in v ||
       "quantiles" in v;
+    const hasWhereOptionKey = (v: Record<string, unknown>): boolean =>
+      "conditions" in v ||
+      "condition" in v ||
+      "filter" in v ||
+      "where" in v ||
+      "whereClause" in v ||
+      "schema" in v ||
+      "database" in v ||
+      "db" in v;
+    const isPctArg = (v: unknown): boolean =>
+      isNumericPct(v) ||
+      (Array.isArray(v) && !isWhereCondArray(v)) ||
+      ArrayBuffer.isView(v) ||
+      (typeof v === "string" &&
+        (v.trim().startsWith("[") ||
+          (v.includes(",") &&
+            v
+              .split(",")
+              .map((s) => s.trim())
+              .filter((s) => s !== "")
+              .every((s) => isNumericPct(s)))));
     const isCondArg = (v: unknown): boolean =>
-          (isRecord(v) && !hasPctOptionKey(v)) || isWhereCondArray(v) ||
+      (isRecord(v) && !hasPctOptionKey(v)) ||
+      isWhereCondArray(v) ||
       isWhereString(v);
 
     if (
@@ -5417,8 +5440,9 @@ function normalizeParams(
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
       typeof args[2] === "string" &&
-      !isNumericPct(args[2]) &&
-      !isWhereString(args[2])
+      !isPctArg(args[2]) &&
+      !isWhereString(args[2]) &&
+      (isPctArg(args[3]) || isCondArg(args[3]) || isRecord(args[3]))
     ) {
       const cleanArg0 = args[0]
         .trim()
@@ -5427,7 +5451,8 @@ function normalizeParams(
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
       if (
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg0 !== "" &&
+        !isWhereString(args[0]) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase())
       ) {
@@ -5460,7 +5485,7 @@ function normalizeParams(
       };
       if (idx < args.length) {
         const rem = args[idx];
-        if (isRecord(rem) && hasPctOptionKey(rem)) {
+        if (isRecord(rem) && hasWhereOptionKey(rem)) {
           Object.assign(result, rem);
         } else {
           result["conditions"] = rem;
@@ -5470,7 +5495,11 @@ function normalizeParams(
       return result;
     }
 
-    if (args.length >= 3 && isCondArg(args[2])) {
+    if (
+      args.length >= 3 &&
+      (isCondArg(args[2]) ||
+        (args.length >= 4 && isRecord(args[2]) && isPctArg(args[3])))
+    ) {
       if (args.length >= 5 && isNumericPct(args[3]) && isNumericPct(args[4])) {
         const pcts: unknown[] = [];
         for (let idx = 3; idx < args.length; idx++) {
@@ -5521,14 +5550,8 @@ function normalizeParams(
           return false;
         }
       }
-      if (
-        trimmed.includes(",") &&
-        !trimmed.startsWith('"') &&
-        !trimmed.startsWith("'") &&
-        !trimmed.startsWith("`")
-      ) {
-        const parts = trimmed
-          .split(",")
+      if (trimmed.includes(",")) {
+        const parts = splitTopLevelCommaPaths(trimmed)
           .map((s) => s.trim())
           .filter((s) => s !== "");
         return parts.length === 2;
@@ -5538,7 +5561,9 @@ function normalizeParams(
     if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
-      typeof args[1] === "string"
+      typeof args[1] === "string" &&
+      !isTwoColString(args[1]) &&
+      !isWhereString(args[1])
     ) {
       const cleanArg0 = args[0]
         .trim()
@@ -5557,9 +5582,12 @@ function normalizeParams(
         typeof args[2] === "string" &&
         !isWhereString(args[2]) &&
         typeof args[3] === "string" &&
-        !isWhereString(args[3]);
+        !isWhereString(args[3]) &&
+        !args[3].trim().startsWith("{") &&
+        !args[3].trim().startsWith("[");
       if (
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg0 !== "" &&
+        !isWhereString(args[0]) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         (isTupleAt2 || isTwoColsAt2And3)

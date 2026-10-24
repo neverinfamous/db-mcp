@@ -95,7 +95,7 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
             column: input.column,
             count: 0,
             percentiles: input.percentiles.map((p) => ({
-              percentile: p,
+              percentile: p === 0 ? 0 : p,
               value: null,
             })),
           };
@@ -137,7 +137,7 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
               }
             }
             percentiles.push({
-              percentile: p,
+              percentile: p === 0 ? 0 : p,
               value: finalVal,
             });
           }
