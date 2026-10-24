@@ -564,8 +564,10 @@ export function createWindowRunningTotalTool(adapter: SqliteAdapter): ToolDefini
         );
 
         const numericExpr = `(CASE WHEN typeof(${col}) IN ('integer', 'real') THEN ${col} WHEN typeof(${col}) = 'text' AND trim(${col}) != '' AND trim(${col}) NOT GLOB '*[^0-9.+-eE]*' AND CAST(${col} AS REAL) != 0.0 THEN CAST(${col} AS REAL) WHEN typeof(${col}) = 'text' AND trim(${col}) IN ('0', '0.0', '-0', '+0', '-0.0', '+0.0') THEN 0.0 ELSE NULL END)`;
-        const scaledRunningSum = `(SUM(${numericExpr} / 4294967296.0) ${overClause} * 4294967296.0)`;
-        const runningTotalExpr = `CASE WHEN ABS(SUM(${numericExpr}) ${overClause}) > 9e999 AND ABS(${scaledRunningSum}) <= 9e999 THEN ${scaledRunningSum} ELSE SUM(${numericExpr}) ${overClause} END`;
+        const finiteExpr = `(CASE WHEN ${numericExpr} > -9e999 AND ${numericExpr} < 9e999 THEN ${numericExpr} ELSE NULL END)`;
+        const scale = "9.332636185032189e-302";
+        const scaledRunningSum = `(SUM(${finiteExpr} * ${scale}) ${overClause} / ${scale})`;
+        const runningTotalExpr = `CASE WHEN ABS(SUM(${finiteExpr}) ${overClause}) > 9e999 AND ABS(${scaledRunningSum}) <= 9e999 THEN ${scaledRunningSum} ELSE SUM(${finiteExpr}) ${overClause} END`;
 
         const { whereSql, whereParams } = await buildStatWhereClause(
           adapter,
@@ -591,7 +593,7 @@ export function createWindowRunningTotalTool(adapter: SqliteAdapter): ToolDefini
         } catch (queryErr: unknown) {
           const msg = queryErr instanceof Error ? queryErr.message : String(queryErr);
           if (/integer overflow/i.test(msg)) {
-            const realCastExpr = `CAST(${numericExpr} AS REAL)`;
+            const realCastExpr = `CAST(${finiteExpr} AS REAL)`;
             const fallbackExpr = `CASE WHEN ABS(SUM(${realCastExpr}) ${overClause}) > 9e999 AND ABS(${scaledRunningSum}) <= 9e999 THEN ${scaledRunningSum} ELSE SUM(${realCastExpr}) ${overClause} END`;
             result = await adapter.executeReadQuery(buildSql(fallbackExpr), queryParams);
           } else {
@@ -653,9 +655,10 @@ export function createWindowMovingAvgTool(adapter: SqliteAdapter): ToolDefinitio
         );
 
         const numericExpr = `(CASE WHEN typeof(${col}) IN ('integer', 'real') THEN ${col} WHEN typeof(${col}) = 'text' AND trim(${col}) != '' AND trim(${col}) NOT GLOB '*[^0-9.+-eE]*' AND CAST(${col} AS REAL) != 0.0 THEN CAST(${col} AS REAL) WHEN typeof(${col}) = 'text' AND trim(${col}) IN ('0', '0.0', '-0', '+0', '-0.0', '+0.0') THEN 0.0 ELSE NULL END)`;
-        const finiteExpr = `(CASE WHEN ABS(${numericExpr}) <= 9e999 THEN ${numericExpr} ELSE NULL END)`;
-        const scaledExpr = `(${finiteExpr} / 4294967296.0)`;
-        const movingAvgExpr = `(CASE WHEN COUNT(${numericExpr}) ${overClause} > COUNT(${finiteExpr}) ${overClause} THEN AVG(${numericExpr}) ${overClause} WHEN COUNT(${finiteExpr}) ${overClause} > 0 THEN COALESCE(CASE WHEN ABS(AVG(${finiteExpr}) ${overClause}) <= 9e999 THEN AVG(${finiteExpr}) ${overClause} ELSE NULL END, (AVG(${scaledExpr}) ${overClause}) * 4294967296.0) ELSE NULL END)`;
+        const finiteExpr = `(CASE WHEN ${numericExpr} > -9e999 AND ${numericExpr} < 9e999 THEN ${numericExpr} ELSE NULL END)`;
+        const scale = "9.332636185032189e-302";
+        const scaledExpr = `(${finiteExpr} * ${scale})`;
+        const movingAvgExpr = `(CASE WHEN COUNT(${finiteExpr}) ${overClause} > 0 THEN COALESCE(CASE WHEN ABS(AVG(${finiteExpr}) ${overClause}) <= 9e999 THEN AVG(${finiteExpr}) ${overClause} ELSE NULL END, (AVG(${scaledExpr}) ${overClause}) / ${scale}) ELSE NULL END)`;
 
         let sql = `SELECT ${columnList}, ${movingAvgExpr} as moving_avg FROM ${table}`;
         const { whereSql, whereParams } = await buildStatWhereClause(

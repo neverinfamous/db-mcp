@@ -92,7 +92,8 @@ export function createMovingAverageTool(
           schema: tableCheck.schema ?? "",
           table: tableCheck.table,
         });
-        const finiteExpr = `CASE WHEN typeof(${safeCol}) IN ('integer', 'real') AND ${safeCol} > -9e999 AND ${safeCol} < 9e999 THEN ${safeCol} END`;
+        const numericExpr = `(CASE WHEN typeof(${safeCol}) IN ('integer', 'real') THEN ${safeCol} WHEN typeof(${safeCol}) = 'text' AND trim(${safeCol}) != '' AND trim(${safeCol}) NOT GLOB '*[^0-9.+-eE]*' AND CAST(${safeCol} AS REAL) != 0.0 THEN CAST(${safeCol} AS REAL) WHEN typeof(${safeCol}) = 'text' AND trim(${safeCol}) IN ('0', '0.0', '-0', '+0', '-0.0', '+0.0') THEN 0.0 ELSE NULL END)`;
+        const finiteExpr = `CASE WHEN ${numericExpr} > -9e999 AND ${numericExpr} < 9e999 THEN ${numericExpr} END`;
 
         let whereFragment = "";
         if (input.conditions || ("whereClause" in input && input.whereClause)) {
@@ -189,7 +190,7 @@ export function createMovingAverageTool(
 
         const response: Record<string, unknown> = {
           success: true,
-          valueColumn: input.column,
+          valueColumn: resolvedCol,
           windowSize: input.windowSize,
           ...(input.preceding !== undefined ? { preceding: input.preceding } : {}),
           ...(input.following !== undefined ? { following: input.following } : {}),
