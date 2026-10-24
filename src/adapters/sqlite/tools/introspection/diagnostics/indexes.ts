@@ -20,12 +20,14 @@ import {
   isPartialIndexSql,
   extractIndexColumnCollations,
   collectLocalSyntheticTables,
+  isSyntheticPlanTarget,
   extractExplainTargetAndIndex,
   resolveTableAliasFromSql,
   collectVirtualAndShadowTables,
   resolveIndexAuditTargetTable,
   isExcludedSystemOrShadowTable,
 } from "./helpers.js";
+import { resolveExplicitSchema } from "../../schema/system-filters.js";
 
 interface IndexEntry {
   name: string;
@@ -89,7 +91,9 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
           normalizedRaw = copy;
         }
         const mappedParams = mapStrictAliases(normalizedRaw, {
-          tableName: "table", table_name: "table", excludeSystem: "excludeSystemTables", exclude_system: "excludeSystemTables",
+          tableName: "table", table_name: "table", target: "table", name: "table", tbl: "table",
+          database: "schema", db: "schema", alias: "schema",
+          excludeSystem: "excludeSystemTables", exclude_system: "excludeSystemTables",
           exclude_system_tables: "excludeSystemTables", severity: "minSeverity", min_severity: "minSeverity",
           recommend_composite: "recommendComposite", queries: "queriesToAnalyze", queries_to_analyze: "queriesToAnalyze",
         });
@@ -101,8 +105,38 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
         let targetTable: string | undefined;
         let indexQuery = `SELECT name, tbl_name, sql FROM main.sqlite_master WHERE type = 'index'`;
 
+        if (input.schema !== undefined) {
+          let resolvedSchema: string;
+          try {
+            resolvedSchema = await resolveExplicitSchema(adapter, input.schema);
+          } catch (error: unknown) {
+            if (input.table !== undefined) {
+              try {
+                const swappedSchema = await resolveExplicitSchema(adapter, input.table);
+                resolvedSchema = swappedSchema;
+                input.table = input.schema;
+                input.schema = swappedSchema;
+              } catch {
+                return formatHandlerError(error);
+              }
+            } else {
+              return formatHandlerError(error);
+            }
+          }
+          schemaParam = resolvedSchema;
+          schemaPrefix =
+            resolvedSchema.toLowerCase() === "main"
+              ? "main."
+              : `${quoteSingleIdentifier(resolvedSchema)}.`;
+          indexQuery = `SELECT name, tbl_name, sql FROM ${schemaPrefix}sqlite_master WHERE type = 'index'`;
+        }
+
         if (input.table !== undefined) {
-          const resolved = await resolveIndexAuditTargetTable(adapter, input.table);
+          const tableCandidate =
+            input.schema !== undefined && !input.table.includes(".")
+              ? `${schemaPrefix}${input.table}`
+              : input.table;
+          const resolved = await resolveIndexAuditTargetTable(adapter, tableCandidate);
           if (!resolved.ok) {
             const rawTrimmed = input.table.trim();
             const rawLower = rawTrimmed.toLowerCase();
@@ -406,6 +440,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                 const planResult = await adapter.executeReadQuery(`EXPLAIN QUERY PLAN ${safeQuery}`, queryParams);
                 const planRows = planResult.rows ?? [];
                 const localSyntheticTables = collectLocalSyntheticTables(planRows);
+                const dynamicSyntheticTables = collectLocalSyntheticTables(planRows, false);
                 const seenInQuery = new Set<string>();
 
                 for (const row of planRows) {
@@ -414,7 +449,8 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                   const isScan = detailUpper.startsWith("SCAN TABLE") || detailUpper.startsWith("SCAN ");
                   const isSearch = detailUpper.startsWith("SEARCH TABLE") || detailUpper.startsWith("SEARCH ");
                   const hasCovering =
-                    detailUpper.includes("COVERING INDEX") || /\bUSING\s+INTEGER\s+PRIMARY\s+KEY\b/i.test(detail);
+                    /\bUSING\s+(?:AUTOMATIC\s+)?(?:PARTIAL\s+)?COVERING\s+INDEX\b/i.test(detail) ||
+                    /\bUSING\s+(?:INTEGER\s+)?PRIMARY\s+KEY\b/i.test(detail);
 
                   if ((isScan || isSearch) && !hasCovering) {
                     const { rawTable, isVirtualTableScan } = extractExplainTargetAndIndex(detail);
@@ -423,7 +459,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
 
                     if (
                       tableName !== "" && tableName !== "unknown" &&
-                      !localSyntheticTables.has(tableName.toUpperCase()) &&
+                      !isSyntheticPlanTarget(tableName, safeQuery, localSyntheticTables, dynamicSyntheticTables) &&
                       !tableName.toUpperCase().includes("VIRTUAL TABLE") &&
                       !virtualTables.has(tableName) &&
                       !isExcludedSystemOrShadowTable(tableName, excludeSystem, virtualTables, shadowTables) &&

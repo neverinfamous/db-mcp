@@ -641,6 +641,18 @@ function normalizeParams(
           if (Array.isArray(arg)) {
             return { recommendComposite: true, queriesToAnalyze: arg };
           }
+          if (
+            typeof arg === "string" &&
+            ["main", "temp"].includes(
+              arg
+                .trim()
+                .replace(/^["'`[]|["'`\]]$/g, "")
+                .trim()
+                .toLowerCase(),
+            )
+          ) {
+            return { schema: arg };
+          }
         }
         if (
           methodName === "migrationRollback" ||
@@ -2059,9 +2071,11 @@ function normalizeParams(
     scopedKey === "introspection.audit" ||
     scopedKey === "introspection.indexes"
   ) {
+    const stripQuotes = (s: string): string =>
+      s.trim().replace(/^["'`[]|["'`\]]$/g, "").trim();
     const dynamicMapping: string[] = [];
     const boolKeys = ["excludeSystemTables", "recommendComposite"];
-    const defaultRest = ["table", "minSeverity", "excludeSystemTables", "recommendComposite", "queriesToAnalyze"];
+    const defaultRest = ["table", "minSeverity", "excludeSystemTables", "recommendComposite", "queriesToAnalyze", "schema"];
     const isSeverityLike = (v: unknown): boolean =>
       typeof v === "string" && ["info", "warning", "error"].includes(v.trim().toLowerCase());
     const isSqlQueryLike = (v: unknown): boolean =>
@@ -2069,10 +2083,22 @@ function normalizeParams(
       /^\s*(?:EXPLAIN\b[\s\S]*?)?(?:SELECT|WITH|UPDATE|DELETE|INSERT|REPLACE|VALUES)\b/i.test(v);
     const isBoolString = (v: unknown): boolean =>
       typeof v === "string" && ["true", "false"].includes(v.trim().toLowerCase());
-    const hasOtherTableString =
-      args.filter(
-        (a) => typeof a === "string" && !isSeverityLike(a) && !isSqlQueryLike(a) && !isBoolString(a),
-      ).length > 0;
+    const isKnownSchemaStr = (v: unknown): boolean =>
+      typeof v === "string" && ["main", "temp"].includes(stripQuotes(v).toLowerCase());
+    const nonSpecialStrings = args.filter(
+      (a): a is string =>
+        typeof a === "string" && !isSeverityLike(a) && !isSqlQueryLike(a) && !isBoolString(a),
+    );
+    const hasOtherTableString = nonSpecialStrings.length > 0;
+    const str0IsSchema = nonSpecialStrings[0] !== undefined && isKnownSchemaStr(nonSpecialStrings[0]);
+    const str1IsSchema = nonSpecialStrings[1] !== undefined && isKnownSchemaStr(nonSpecialStrings[1]);
+    const singleStrIsSchema = nonSpecialStrings.length === 1 && str0IsSchema;
+    const firstStrIsSchema =
+      nonSpecialStrings.length >= 2 &&
+      ((str0IsSchema && !str1IsSchema) ||
+        (!str1IsSchema &&
+          !stripQuotes(nonSpecialStrings[0] ?? "").includes(".") &&
+          stripQuotes(nonSpecialStrings[1] ?? "").includes(".")));
 
     for (const arg of args) {
       if (
@@ -2100,8 +2126,22 @@ function normalizeParams(
           !dynamicMapping.includes("minSeverity")
         ) {
           dynamicMapping.push("minSeverity");
+        } else if (singleStrIsSchema && !dynamicMapping.includes("schema")) {
+          dynamicMapping.push("schema");
+        } else if (firstStrIsSchema) {
+          if (!dynamicMapping.includes("schema")) {
+            dynamicMapping.push("schema");
+          } else if (!dynamicMapping.includes("table")) {
+            dynamicMapping.push("table");
+          } else if (!dynamicMapping.includes("minSeverity")) {
+            dynamicMapping.push("minSeverity");
+          }
+        } else if (isKnownSchemaStr(arg) && dynamicMapping.includes("table") && !dynamicMapping.includes("schema")) {
+          dynamicMapping.push("schema");
         } else if (!dynamicMapping.includes("table")) {
           dynamicMapping.push("table");
+        } else if (!dynamicMapping.includes("schema") && !isSeverityLike(arg)) {
+          dynamicMapping.push("schema");
         } else if (!dynamicMapping.includes("minSeverity")) {
           dynamicMapping.push("minSeverity");
         } else if (!dynamicMapping.includes("queriesToAnalyze")) {

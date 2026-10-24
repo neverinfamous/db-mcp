@@ -132,11 +132,13 @@ export function extractIndexColumnCollations(sqlDef: string | null, columnCount:
   const result = new Array<string>(columnCount).fill("binary");
   if (sqlDef === null || sqlDef === "" || columnCount === 0) return result;
   const masked = maskSqlLiterals(sqlDef, false);
-  const openIdx = masked.indexOf("(");
+  const maskedFull = maskSqlLiterals(sqlDef, true);
+  const openIdx = maskedFull.indexOf("(");
   if (openIdx === -1) return result;
   const closeIdx = skipParensAt(masked, openIdx);
   const inner = masked.slice(openIdx + 1, Math.max(openIdx + 1, closeIdx - 1));
-  const parts: string[] = [];
+  const innerFull = maskedFull.slice(openIdx + 1, Math.max(openIdx + 1, closeIdx - 1));
+  const parts: { raw: string; masked: string }[] = [];
   let depth = 0;
   let start = 0;
   for (let i = 0; i < inner.length; i++) {
@@ -148,19 +150,44 @@ export function extractIndexColumnCollations(sqlDef: string | null, columnCount:
     if (inner[i] === "(") depth++;
     else if (inner[i] === ")" && depth > 0) depth--;
     else if (inner[i] === "," && depth === 0) {
-      parts.push(inner.slice(start, i));
+      parts.push({ raw: inner.slice(start, i), masked: innerFull.slice(start, i) });
       start = i + 1;
     }
   }
-  parts.push(inner.slice(start));
+  parts.push({ raw: inner.slice(start), masked: innerFull.slice(start) });
   for (let k = 0; k < Math.min(columnCount, parts.length); k++) {
-    const colExpr = parts[k] ?? "";
-    const collMatch = /\bCOLLATE\s+("[^"]+"|`[^`]+`|\[[^\]]+\]|[A-Za-z0-9_]+)/i.exec(colExpr);
-    if (collMatch?.[1] !== undefined) {
-      result[k] = unquoteIdentifier(collMatch[1].trim()).toLowerCase();
+    const part = parts[k];
+    if (part === undefined) continue;
+    const collKeywordMatch = /\bCOLLATE\s+/i.exec(part.masked);
+    if (collKeywordMatch !== null) {
+      const afterCollate = part.raw.slice(collKeywordMatch.index + collKeywordMatch[0].length);
+      const collIdent = readIdentAt(afterCollate, 0);
+      if (collIdent !== null && collIdent.value.trim() !== "") {
+        result[k] = collIdent.value.trim().toLowerCase();
+      }
     }
   }
   return result;
+}
+
+export function isSyntheticPlanTarget(
+  targetTable: string | undefined,
+  sql: string,
+  localSyntheticTables: Set<string>,
+  dynamicSyntheticTables: Set<string>,
+): boolean {
+  if (targetTable === undefined || targetTable === "") return false;
+  const targetUpper = targetTable.toUpperCase();
+  if (!localSyntheticTables.has(targetUpper)) return false;
+  if (dynamicSyntheticTables.has(targetUpper) || !SYNTHETIC_TABLES.has(targetUpper)) {
+    return true;
+  }
+  const escaped = targetTable.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const isExplicitInSql = new RegExp(
+    `\\b(?:FROM|JOIN|UPDATE|INTO)\\s+(?:["'\`[]?[A-Za-z0-9_]+["'\`\\]]?\\s*\\.\\s*)?["'\`[]?${escaped}["'\`\\]]?(?=[\\s,;)]|$)`,
+    "i",
+  ).test(sql);
+  return !isExplicitInSql;
 }
 
 export function collectLocalSyntheticTables(

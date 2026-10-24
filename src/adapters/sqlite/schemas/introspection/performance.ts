@@ -281,6 +281,12 @@ export const IndexAuditSchema = z
         z.string().optional(),
       )
       .describe("Optional table name to audit (default: all tables)"),
+    schema: z
+      .preprocess(
+        (val: unknown): unknown => (val === null ? undefined : val),
+        z.string().optional(),
+      )
+      .describe("Optional database schema name (default: 'main')"),
     excludeSystemTables: z.preprocess(
       coerceBoolean,
       z

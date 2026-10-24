@@ -21,6 +21,7 @@ import {
   stripLeadingExplainAndComments,
   isExplainableQuery,
   collectLocalSyntheticTables,
+  isSyntheticPlanTarget,
   extractExplainTargetAndIndex,
   resolveTableAliasFromSql,
 } from "./helpers.js";
@@ -106,6 +107,10 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
         const localSyntheticTables = collectLocalSyntheticTables(
           result.rows ?? [],
         );
+        const dynamicSyntheticTables = collectLocalSyntheticTables(
+          result.rows ?? [],
+          false,
+        );
 
         for (const row of result.rows ?? []) {
           const id = Number(row["id"] ?? row["selectid"] ?? 0);
@@ -148,21 +153,25 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
             const indexName =
               rawIndexName === rawTable ? table : rawIndexName;
 
-            if (detailUpper.includes("COVERING INDEX")) {
+            if (/\bUSING\s+(?:AUTOMATIC\s+)?(?:PARTIAL\s+)?COVERING\s+INDEX\b/i.test(detailTrimmed)) {
               scanType = "covering_index";
               if (
                 indexName !== undefined &&
                 indexName !== "" &&
-                !localSyntheticTables.has(indexName.toUpperCase())
+                !isSyntheticPlanTarget(indexName, safeQuery, localSyntheticTables, dynamicSyntheticTables)
               ) {
                 coveringIndexes.push(indexName);
               }
-            } else if (detailUpper.includes("USING INDEX")) {
+            } else if (
+              /\bUSING\s+(?:(?:INTEGER\s+)?PRIMARY\s+KEY\b|AUTOMATIC\s+(?:PARTIAL\s+)?INDEX\b|(?:PARTIAL\s+)?INDEX\s+\S+)/i.test(
+                detailTrimmed,
+              )
+            ) {
               scanType = "index_scan";
               if (
                 indexName !== undefined &&
                 indexName !== "" &&
-                !localSyntheticTables.has(indexName.toUpperCase())
+                !isSyntheticPlanTarget(indexName, safeQuery, localSyntheticTables, dynamicSyntheticTables)
               ) {
                 indexScans.push(indexName);
               }
@@ -171,7 +180,7 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
               if (
                 table !== undefined &&
                 table !== "" &&
-                !localSyntheticTables.has(table.toUpperCase()) &&
+                !isSyntheticPlanTarget(table, safeQuery, localSyntheticTables, dynamicSyntheticTables) &&
                 !isVirtualTableScan &&
                 !table.toUpperCase().includes("VIRTUAL TABLE")
               ) {
@@ -196,9 +205,9 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
             if (
               indexName !== undefined &&
               indexName !== "" &&
-              !localSyntheticTables.has(indexName.toUpperCase())
+              !isSyntheticPlanTarget(indexName, safeQuery, localSyntheticTables, dynamicSyntheticTables)
             ) {
-              if (detailUpper.includes("COVERING INDEX")) {
+              if (/\bUSING\s+(?:AUTOMATIC\s+)?(?:PARTIAL\s+)?COVERING\s+INDEX\b/i.test(detailTrimmed)) {
                 scanType = "covering_index";
                 coveringIndexes.push(indexName);
               } else {
