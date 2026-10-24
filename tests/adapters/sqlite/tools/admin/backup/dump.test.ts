@@ -266,5 +266,29 @@ describe("Admin Tools - Dump", () => {
       // Orphaned FTS5 table DDL is dumped without crashing the dump
       expect(dumpContent).toContain("CREATE VIRTUAL TABLE orphan_fts");
     });
+
+    it("should defer CREATE TRIGGER until after INSERT INTO statements and strip null alias fields", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, ref_id INTEGER UNIQUE)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TRIGGER trg_test_audit AFTER INSERT ON test_data BEGIN INSERT INTO audit_log (ref_id) VALUES (NEW.id); END",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO test_data (num, flag, str) VALUES (77, true, 'triggered')",
+      );
+
+      const res = (await tools.get("sqlite_dump")?.({
+        outputPath: dumpTarget,
+        targetPath: null,
+      })) as { success: boolean };
+      expect(res.success).toBe(true);
+
+      const dumpContent = fs.readFileSync(dumpTarget, "utf8");
+      const insertIdx = dumpContent.indexOf('INSERT INTO "test_data"');
+      const triggerIdx = dumpContent.indexOf("CREATE TRIGGER trg_test_audit");
+      expect(insertIdx).toBeGreaterThan(-1);
+      expect(triggerIdx).toBeGreaterThan(insertIdx);
+    });
   });
 });

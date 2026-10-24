@@ -1,28 +1,13 @@
 import fs from "node:fs";
-
+import nodePath from "node:path";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import { getNativeDatabase } from "../../../native-db.js";
-import type {
-  ToolDefinition,
-  RequestContext,
-} from "../../../../../types/index.js";
+import type { ToolDefinition, RequestContext } from "../../../../../types/index.js";
 import { adminFs } from "../../../../../utils/annotations.js";
-import {
-  formatHandlerError,
-  ValidationError,
-  PermissionError,
-} from "../../../../../utils/errors/index.js";
-import nodePath from "node:path";
-import {
-  validateSameDirPath,
-  assertSafeIoPath,
-  quoteSingleIdentifier,
-} from "../../../../../utils/index.js";
+import { formatHandlerError, ValidationError, PermissionError } from "../../../../../utils/errors/index.js";
+import { validateSameDirPath, assertSafeIoPath, quoteSingleIdentifier } from "../../../../../utils/index.js";
 import { SqlDumpSchema, SqlDumpOutputSchema } from "../../../schemas/admin.js";
-import {
-  sendProgress,
-  buildProgressContext,
-} from "../../../../../utils/progress-utils.js";
+import { sendProgress, buildProgressContext } from "../../../../../utils/progress-utils.js";
 import { isRecord } from "../../../../../utils/type-guards.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
 import {
@@ -223,6 +208,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
 
         const rows = schemaResult.rows ?? [];
         const n = rows.length;
+        const deferredTriggerDdl: string[] = [];
         for (let i = 0; i < n; i++) {
           const row = rows[i];
           if (row) {
@@ -232,6 +218,10 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
             const sqlStr = String(row["sql"]);
             const type = rowString(row, "type");
             const terminator = hasTrailingLineComment(sqlStr) ? "\n;\n" : ";\n";
+            if (type === "trigger") {
+              deferredTriggerDdl.push(`${sqlStr}${terminator}`);
+              continue;
+            }
             stream.write(`${sqlStr}${terminator}`);
             if (type === "table") {
               const cleanSql = stripSqlCommentsAndLiterals(sqlStr, false);
@@ -446,6 +436,10 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
               offset += limit;
             }
           }
+        }
+
+        for (const triggerDdl of deferredTriggerDdl) {
+          await writeToStream(stream, triggerDdl, getStreamError);
         }
 
         stream.write("COMMIT;\n");

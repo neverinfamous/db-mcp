@@ -165,11 +165,14 @@ const vacuumSchemaField = z
 
 export const VacuumSchema = z.preprocess(
   (val) =>
-    resolveAliases(val, {
-      database: "schema",
-      alias: "schema",
-      db: "schema",
-    }),
+    stripNullOptionalFields(
+      resolveAliasesMoved(val ?? {}, {
+        database: "schema",
+        alias: "schema",
+        db: "schema",
+      }),
+      ["schema", "database", "alias", "db", "analyze"],
+    ),
   z
     .object({
       schema: vacuumSchemaField
@@ -195,19 +198,39 @@ const vacuumPathField = z
 
 export const VacuumIntoCopySchema = z.preprocess(
   (val) =>
-    resolveAliases(val, {
-      targetPath: "outputPath",
-      backupPath: "outputPath",
-      filePath: "outputPath",
-      filepath: "outputPath",
-      path: "outputPath",
-      file: "outputPath",
-      destination: "outputPath",
-      dest: "outputPath",
-      database: "schema",
-      alias: "schema",
-      db: "schema",
-    }),
+    stripNullOptionalFields(
+      resolveAliasesMoved(val, {
+        output_path: "outputPath",
+        targetPath: "outputPath",
+        target_path: "outputPath",
+        backupPath: "outputPath",
+        backup_path: "outputPath",
+        filePath: "outputPath",
+        file_path: "outputPath",
+        filepath: "outputPath",
+        path: "outputPath",
+        file: "outputPath",
+        destination: "outputPath",
+        dest: "outputPath",
+        database: "schema",
+        alias: "schema",
+        db: "schema",
+      }),
+      [
+        "schema",
+        "database",
+        "alias",
+        "db",
+        "targetPath",
+        "backupPath",
+        "filePath",
+        "filepath",
+        "path",
+        "file",
+        "destination",
+        "dest",
+      ],
+    ),
   z
     .object({
       schema: vacuumSchemaField

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { isRecord } from "../../../../utils/type-guards.js";
-import { resolveAliases, resolveAliasesMoved } from "../../types.js";
+import { resolveAliasesMoved } from "../../types.js";
 
 const stripNullAliasFields = (
   val: unknown,
@@ -318,19 +318,41 @@ const dumpPathField = z
 
 export const SqlDumpSchema = z.preprocess(
   (val) =>
-    resolveAliases(val, {
-      targetPath: "outputPath",
-      backupPath: "outputPath",
-      dumpPath: "outputPath",
-      sqlPath: "outputPath",
-      exportPath: "outputPath",
-      filePath: "outputPath",
-      filepath: "outputPath",
-      path: "outputPath",
-      file: "outputPath",
-      destination: "outputPath",
-      dest: "outputPath",
-    }),
+    stripNullAliasFields(
+      resolveAliasesMoved(val, {
+        output_path: "outputPath",
+        targetPath: "outputPath",
+        target_path: "outputPath",
+        backupPath: "outputPath",
+        backup_path: "outputPath",
+        dumpPath: "outputPath",
+        dump_path: "outputPath",
+        sqlPath: "outputPath",
+        sql_path: "outputPath",
+        exportPath: "outputPath",
+        export_path: "outputPath",
+        filePath: "outputPath",
+        file_path: "outputPath",
+        filepath: "outputPath",
+        path: "outputPath",
+        file: "outputPath",
+        destination: "outputPath",
+        dest: "outputPath",
+      }),
+      [
+        "targetPath",
+        "backupPath",
+        "dumpPath",
+        "sqlPath",
+        "exportPath",
+        "filePath",
+        "filepath",
+        "path",
+        "file",
+        "destination",
+        "dest",
+      ],
+    ),
   z
     .object({
       outputPath: dumpPathField.describe(

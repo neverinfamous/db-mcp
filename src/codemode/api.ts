@@ -2329,19 +2329,48 @@ function normalizeParams(
     effectiveParamMapping = ["alias", "filepath"];
   }
   if (
-    (methodName === "vacuumInto" || scopedKey === "admin.vacuumInto") &&
+    (methodName === "vacuumInto" ||
+      scopedKey === "admin.vacuumInto" ||
+      methodName === "compact" ||
+      scopedKey === "admin.compact") &&
     args.length >= 2 &&
     typeof args[0] === "string" &&
-    typeof args[1] === "string" &&
     !args[0].includes("/") &&
     !args[0].includes("\\") &&
-    !/\.(db|sqlite|sqlite3)$/i.test(args[0].trim()) &&
-    (args[1].includes("/") ||
-      args[1].includes("\\") ||
-      /\.(db|sqlite|sqlite3)$/i.test(args[1].trim()) ||
-      (!args[0].includes(".") && args[1].includes(".")))
+    !/\.(db|sqlite|sqlite3)$/i.test(args[0].trim())
   ) {
-    effectiveParamMapping = ["schema", "outputPath"];
+    if (
+      typeof args[1] === "string" &&
+      (args[1].includes("/") ||
+        args[1].includes("\\") ||
+        /\.(db|sqlite|sqlite3)$/i.test(args[1].trim()) ||
+        (!args[0].includes(".") && args[1].includes(".")))
+    ) {
+      effectiveParamMapping = ["schema", "outputPath"];
+    } else if (isRecord(args[1])) {
+      const hasSchemaKey =
+        "schema" in args[1] ||
+        "database" in args[1] ||
+        "db" in args[1] ||
+        "alias" in args[1];
+      const hasOutputPathKey =
+        "outputPath" in args[1] ||
+        "output_path" in args[1] ||
+        "targetPath" in args[1] ||
+        "target_path" in args[1] ||
+        "backupPath" in args[1] ||
+        "backup_path" in args[1] ||
+        "filePath" in args[1] ||
+        "file_path" in args[1] ||
+        "filepath" in args[1] ||
+        "path" in args[1] ||
+        "file" in args[1] ||
+        "destination" in args[1] ||
+        "dest" in args[1];
+      if (!hasSchemaKey && hasOutputPathKey) {
+        effectiveParamMapping = ["schema", "outputPath"];
+      }
+    }
   }
   if (
     (methodName === "reindex" || scopedKey === "admin.reindex") &&
