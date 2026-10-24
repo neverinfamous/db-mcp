@@ -362,6 +362,8 @@ export function createWindowRankTool(
           input.table,
           input.selectColumns,
           tableCheck.table,
+          undefined,
+          tableCheck.schema,
         );
 
         let sql = `SELECT ${columnList}, ${rankFunc}() ${overClause} as ${input.rankType} FROM ${table}`;
@@ -434,6 +436,7 @@ export function createWindowLagLeadTool(
           input.selectColumns,
           tableCheck.table,
           resolvedCol,
+          tableCheck.schema,
         );
 
         const col = quoteSingleIdentifier(resolvedCol);
@@ -499,6 +502,8 @@ export function createWindowRowNumberTool(adapter: SqliteAdapter): ToolDefinitio
           input.table,
           input.selectColumns,
           tableCheck.table,
+          undefined,
+          tableCheck.schema,
         );
 
         let sql = `SELECT ${columnList}, ROW_NUMBER() ${overClause} as row_number FROM ${table}`;
@@ -555,6 +560,7 @@ export function createWindowRunningTotalTool(adapter: SqliteAdapter): ToolDefini
           input.selectColumns,
           tableCheck.table,
           resolvedCol,
+          tableCheck.schema,
         );
 
         const numericExpr = `(CASE WHEN typeof(${col}) IN ('integer', 'real') THEN ${col} WHEN typeof(${col}) = 'text' AND trim(${col}) != '' AND trim(${col}) NOT GLOB '*[^0-9.+-eE]*' AND CAST(${col} AS REAL) != 0.0 THEN CAST(${col} AS REAL) WHEN typeof(${col}) = 'text' AND trim(${col}) IN ('0', '0.0', '-0', '+0', '-0.0', '+0.0') THEN 0.0 ELSE NULL END)`;
@@ -643,6 +649,7 @@ export function createWindowMovingAvgTool(adapter: SqliteAdapter): ToolDefinitio
           input.selectColumns,
           tableCheck.table,
           resolvedCol,
+          tableCheck.schema,
         );
 
         const numericExpr = `(CASE WHEN typeof(${col}) IN ('integer', 'real') THEN ${col} WHEN typeof(${col}) = 'text' AND trim(${col}) != '' AND trim(${col}) NOT GLOB '*[^0-9.+-eE]*' AND CAST(${col} AS REAL) != 0.0 THEN CAST(${col} AS REAL) WHEN typeof(${col}) = 'text' AND trim(${col}) IN ('0', '0.0', '-0', '+0', '-0.0', '+0.0') THEN 0.0 ELSE NULL END)`;

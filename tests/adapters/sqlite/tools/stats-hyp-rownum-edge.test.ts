@@ -406,6 +406,36 @@ describe("Statistics Hypothesis & Window RowNumber Edge Cases", () => {
     expect(lagRes.rows[1]?.lag_value).toBe("9007199254740993");
     expect(lagRes.rows[2]?.big_pos).toBeNull();
     expect(lagRes.rows[2]?.lag_value).toBe("-9007199254740993");
+
+    // 3. Supports BigInt defaultValue in windowLagLead (both safe and 64-bit integer outside MAX_SAFE_INTEGER)
+    const lagSafeBigDefault = (await statsApi["windowLagLead"]?.(
+      "win_rank_lag",
+      "big_pos",
+      "id ASC",
+      "lag",
+      1,
+      42n,
+    )) as {
+      success: boolean;
+      rows: { id: number; lag_value: number | string | null }[];
+    };
+    expect(lagSafeBigDefault.success).toBe(true);
+    expect(lagSafeBigDefault.rows[0]?.lag_value).toBe(42);
+
+    const lagInt64BigDefault = (await statsApi["windowLagLead"]?.(
+      "win_rank_lag",
+      "big_pos",
+      "id ASC",
+      {
+        defaultValue: 9007199254740993n,
+        selectColumns: ["id"],
+      },
+    )) as {
+      success: boolean;
+      rows: { id: number; lag_value: number | string | null }[];
+    };
+    expect(lagInt64BigDefault.success).toBe(true);
+    expect(lagInt64BigDefault.rows[0]?.lag_value).toBe("9007199254740993");
   });
 });
 

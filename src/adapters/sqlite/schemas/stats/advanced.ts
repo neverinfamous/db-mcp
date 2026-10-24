@@ -32,6 +32,24 @@ const applySchemaQualification = (obj: Record<string, unknown>): void => {
 
 const MIN_SAFE_BIG = BigInt(Number.MIN_SAFE_INTEGER);
 const MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
+const MIN_INT64_BIG = -9223372036854775808n;
+const MAX_INT64_BIG = 9223372036854775807n;
+
+const coerceDefaultValue = (val: unknown): unknown => {
+  if (typeof val === "number") {
+    return Object.is(val, -0) ? 0 : val;
+  }
+  if (typeof val === "bigint") {
+    if (val >= MIN_SAFE_BIG && val <= MAX_SAFE_BIG) {
+      return Number(val);
+    }
+    if (val >= MIN_INT64_BIG && val <= MAX_INT64_BIG) {
+      return String(val);
+    }
+    return val;
+  }
+  return val;
+};
 
 const coerceNumber = (val: unknown): unknown => {
   if (val === null) return undefined;
@@ -964,7 +982,10 @@ export const WindowLagLeadSchema = z.preprocess(
       z.enum(["lag", "lead"]).optional().default("lag").describe("LAG (previous) or LEAD (next) row")
     ),
     offset: z.preprocess(coerceNumber, z.number().int().min(0).optional().default(1).describe("Number of rows to look back/ahead")),
-    defaultValue: z.union([z.string(), z.number(), z.boolean(), z.null()]).optional().describe("Default value if no row exists"),
+    defaultValue: z.preprocess(
+      coerceDefaultValue,
+      z.union([z.string(), z.number(), z.boolean(), z.null()]).optional().describe("Default value if no row exists"),
+    ),
     partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
     selectColumns: z.array(z.string().trim().min(1)).min(1).optional().describe("Columns to include in result"),
     conditions: z
