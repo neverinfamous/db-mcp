@@ -545,13 +545,133 @@ describe("Text Search Tools", () => {
         method: "'metaphone'",
         limit: "",
         offset: null,
-        includeRowData: null,
+        includeRowData: "",
+        includeRow: true,
       })) as {
         success: boolean;
         matchCount: number;
+        matches: { row?: Record<string, unknown> }[];
       };
       expect(aliasFallbackPhonetic.success).toBe(true);
       expect(aliasFallbackPhonetic.matchCount).toBe(2);
+      expect(aliasFallbackPhonetic.matches[0]?.row).toBeDefined();
+    });
+
+    it("should preserve VIRTUAL/STORED generated columns in includeRowData, unshadow generated rowid, and support attached-DB positional/trailing schema options", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE phonetic_gen_rowid (
+          id INTEGER PRIMARY KEY,
+          first_name TEXT,
+          full_name TEXT GENERATED ALWAYS AS (first_name || ' Smith') VIRTUAL,
+          rowid TEXT GENERATED ALWAYS AS ('shadow_' || id) VIRTUAL
+        )`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO phonetic_gen_rowid (id, first_name) VALUES (1, 'Stephen')`,
+      );
+
+      const fmGen = (await tools.get("sqlite_fuzzy_match")?.({
+        table: "phonetic_gen_rowid",
+        column: "first_name",
+        search: "Steven X",
+        maxDistance: "",
+        distance: 2,
+        tokenize: "",
+        splitWords: false,
+      })) as {
+        success: boolean;
+        tokenized: boolean;
+        matchCount: number;
+      };
+      expect(fmGen.success).toBe(true);
+      expect(fmGen.tokenized).toBe(false);
+      expect(fmGen.matchCount).toBe(0);
+
+      const fmGenHit = (await tools.get("sqlite_fuzzy_match")?.({
+        table: "phonetic_gen_rowid",
+        column: "first_name",
+        search: "Steven",
+        maxDistance: 2,
+      })) as {
+        success: boolean;
+        matches: { rowid: number }[];
+      };
+      expect(fmGenHit.success).toBe(true);
+      expect(fmGenHit.matches[0]?.rowid).toBe(1);
+
+      const pmGen = (await tools.get("sqlite_phonetic_match")?.({
+        table: "phonetic_gen_rowid",
+        column: "full_name",
+        search: "Steven",
+        algorithm: "metaphone",
+        includeRowData: true,
+      })) as {
+        success: boolean;
+        matchCount: number;
+        matches: { rowid: number; row?: Record<string, unknown> }[];
+      };
+      expect(pmGen.success).toBe(true);
+      expect(pmGen.matchCount).toBe(1);
+      expect(pmGen.matches[0]?.rowid).toBe(1);
+      expect(pmGen.matches[0]?.row?.["full_name"]).toBe("Stephen Smith");
+      expect(pmGen.matches[0]?.row?.["rowid"]).toBe("shadow_1");
+
+      await tools.get("sqlite_attach_database")?.({
+        path: ":memory:",
+        alias: "text_att",
+      });
+      try {
+        await adapter.executeWriteQuery(
+          `CREATE TABLE text_att.att_items (id INTEGER PRIMARY KEY, title TEXT)`,
+        );
+        await adapter.executeWriteQuery(
+          `INSERT INTO text_att.att_items VALUES (1, 'strawberry'), (2, 'Stephens')`,
+        );
+
+        const api = createSqliteApi(adapter.getToolDefinitions());
+        const fuzzyFn = api.text["fuzzyMatch"];
+        const phoneticFn = api.text["phoneticMatch"];
+
+        const fAttPos = (await fuzzyFn?.(
+          "text_att",
+          "att_items",
+          "title",
+          "strawbery",
+          2,
+        )) as { success: boolean; matchCount: number };
+        expect(fAttPos.success).toBe(true);
+        expect(fAttPos.matchCount).toBe(1);
+
+        const fAttTrailing = (await fuzzyFn?.(
+          "att_items",
+          "title",
+          "strawbery",
+          { schema: "text_att", maxDistance: 2 },
+        )) as { success: boolean; matchCount: number };
+        expect(fAttTrailing.success).toBe(true);
+        expect(fAttTrailing.matchCount).toBe(1);
+
+        const pAttPos = (await phoneticFn?.(
+          "text_att",
+          "att_items",
+          "title",
+          "Stevens",
+          "metaphone",
+        )) as { success: boolean; matchCount: number };
+        expect(pAttPos.success).toBe(true);
+        expect(pAttPos.matchCount).toBe(1);
+
+        const pAttTrailing = (await phoneticFn?.(
+          "att_items",
+          "title",
+          "Stevens",
+          { schema: "text_att", algorithm: "metaphone" },
+        )) as { success: boolean; matchCount: number };
+        expect(pAttTrailing.success).toBe(true);
+        expect(pAttTrailing.matchCount).toBe(1);
+      } finally {
+        await tools.get("sqlite_detach_database")?.({ alias: "text_att" });
+      }
     });
   });
 

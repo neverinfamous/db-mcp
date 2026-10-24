@@ -162,9 +162,15 @@ function preprocessTextToolParams(
             canonical === "mode" ||
             canonical === "algorithm" ||
             canonical === "customPattern" ||
-            canonical === "schema"))) &&
+            canonical === "schema" ||
+            canonical === "maxDistance" ||
+            canonical === "tokenize" ||
+            canonical === "includeRowData" ||
+            canonical === "limit" ||
+            canonical === "offset"))) &&
       normalized[alias] !== undefined &&
-      normalized[alias] !== null
+      normalized[alias] !== null &&
+      !(typeof normalized[alias] === "string" && normalized[alias].trim() === "")
     ) {
       normalized[canonical] = normalized[alias];
     }
@@ -666,13 +672,15 @@ export async function buildRegexSelectSql(
     lowerTable === "sqlite_temp_master" || lowerTable === "sqlite_temp_schema";
   const pragmaQuery =
     tableCheck.schema && !isTempSystemTable
-      ? `PRAGMA ${quoteSingleIdentifier(tableCheck.schema)}.table_info(${quoteSingleIdentifier(tableCheck.table)})`
-      : `PRAGMA table_info(${quoteSingleIdentifier(tableCheck.table)})`;
+      ? `PRAGMA ${quoteSingleIdentifier(tableCheck.schema)}.table_xinfo(${quoteSingleIdentifier(tableCheck.table)})`
+      : `PRAGMA table_xinfo(${quoteSingleIdentifier(tableCheck.table)})`;
 
   let tableRows: Record<string, unknown>[];
   try {
     const tableInfo = await adapter.executeReadQuery(pragmaQuery);
-    tableRows = tableInfo.rows ?? [];
+    tableRows = (tableInfo.rows ?? []).filter(
+      (r) => Number(r["hidden"] ?? 0) !== 1,
+    );
   } catch {
     tableRows = [];
   }

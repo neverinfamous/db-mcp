@@ -373,25 +373,34 @@ const resolveFuzzyMatchAliases = (val: unknown): unknown => {
       res["col"],
       res["field"],
     );
-    const search =
-      res["search"] ??
-      res["query"] ??
-      res["searchTerm"] ??
-      res["term"] ??
-      res["pattern"] ??
-      res["text"] ??
-      res["value"];
-    const maxDistance =
-      res["maxDistance"] ??
-      res["distance"] ??
-      res["maxDist"] ??
-      res["editDistance"] ??
-      res["threshold"];
-    const tokenize =
-      res["tokenize"] ?? res["tokenized"] ?? res["splitWords"];
-    const limit =
-      res["limit"] ?? res["maxResults"] ?? res["maxRows"] ?? res["topK"];
-    const offset = res["offset"] ?? res["skip"];
+    const search = pickAliasValue(
+      res["search"],
+      res["query"],
+      res["searchTerm"],
+      res["term"],
+      res["pattern"],
+      res["text"],
+      res["value"],
+    );
+    const maxDistance = pickAliasValue(
+      res["maxDistance"],
+      res["distance"],
+      res["maxDist"],
+      res["editDistance"],
+      res["threshold"],
+    );
+    const tokenize = pickAliasValue(
+      res["tokenize"],
+      res["tokenized"],
+      res["splitWords"],
+    );
+    const limit = pickAliasValue(
+      res["limit"],
+      res["maxResults"],
+      res["maxRows"],
+      res["topK"],
+    );
+    const offset = pickAliasValue(res["offset"], res["skip"]);
 
     if (table !== undefined) res["table"] = table;
     if (column !== undefined) res["column"] = column;
@@ -438,14 +447,15 @@ const resolvePhoneticMatchAliases = (val: unknown): unknown => {
       res["col"],
       res["field"],
     );
-    const search =
-      res["search"] ??
-      res["query"] ??
-      res["searchTerm"] ??
-      res["term"] ??
-      res["pattern"] ??
-      res["text"] ??
-      res["value"];
+    const search = pickAliasValue(
+      res["search"],
+      res["query"],
+      res["searchTerm"],
+      res["term"],
+      res["pattern"],
+      res["text"],
+      res["value"],
+    );
     const algorithm = pickAliasValue(
       res["algorithm"],
       res["algo"],
@@ -454,14 +464,19 @@ const resolvePhoneticMatchAliases = (val: unknown): unknown => {
       res["type"],
       res["mode"],
     );
-    const includeRowData =
-      res["includeRowData"] ??
-      res["includeRow"] ??
-      res["returnRowData"] ??
-      res["fullRow"];
-    const limit =
-      res["limit"] ?? res["maxResults"] ?? res["maxRows"] ?? res["topK"];
-    const offset = res["offset"] ?? res["skip"];
+    const includeRowData = pickAliasValue(
+      res["includeRowData"],
+      res["includeRow"],
+      res["returnRowData"],
+      res["fullRow"],
+    );
+    const limit = pickAliasValue(
+      res["limit"],
+      res["maxResults"],
+      res["maxRows"],
+      res["topK"],
+    );
+    const offset = pickAliasValue(res["offset"], res["skip"]);
 
     if (table !== undefined) res["table"] = table;
     if (column !== undefined) res["column"] = column;

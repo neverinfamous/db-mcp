@@ -3684,16 +3684,26 @@ function normalizeParams(
     const isBooleanArg = (v: unknown): boolean =>
       typeof v === "boolean" ||
       (typeof v === "string" && /^(true|false)$/i.test(v.trim()));
+    const isSchemaIdentifier = (s: string): boolean => {
+      const cleaned = cleanSchemaStr(s);
+      return cleaned !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleaned);
+    };
     const hasLeadingSchema =
       args.length >= 4 &&
       typeof args[0] === "string" &&
-      ["main", "temp"].includes(cleanSchemaStr(args[0])) &&
       typeof args[1] === "string" &&
       typeof args[2] === "string" &&
       typeof args[3] === "string" &&
-      !isWhereString(args[3]) &&
-      !isBooleanArg(args[3]) &&
-      !isNumericArg(args[3]);
+      ((["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+        (args.length >= 5 ||
+          (!isWhereString(args[3]) &&
+            !isBooleanArg(args[3]) &&
+            !isNumericArg(args[3])))) ||
+        (args.length >= 5 &&
+          isSchemaIdentifier(args[0]) &&
+          !isWhereString(args[3]) &&
+          !isBooleanArg(args[3]) &&
+          !isNumericArg(args[3])));
     const startIdx = hasLeadingSchema ? 4 : 3;
 
     if (hasLeadingSchema || args.length >= 4) {
@@ -3789,17 +3799,31 @@ function normalizeParams(
     const isBooleanArg = (v: unknown): boolean =>
       typeof v === "boolean" ||
       (typeof v === "string" && /^(true|false)$/i.test(v.trim()));
+    const isSchemaIdentifier = (s: string): boolean => {
+      const cleaned = cleanSchemaStr(s);
+      return cleaned !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleaned);
+    };
+    const isAlgorithmStr = (s: string): boolean =>
+      /^['"`]?\s*(?:soundex|metaphone)\s*['"`]?$/i.test(s.trim());
     const hasLeadingSchema =
       args.length >= 4 &&
       typeof args[0] === "string" &&
-      ["main", "temp"].includes(cleanSchemaStr(args[0])) &&
       typeof args[1] === "string" &&
       typeof args[2] === "string" &&
       typeof args[3] === "string" &&
-      !isWhereString(args[3]) &&
-      !isBooleanArg(args[3]) &&
-      !isNumericArg(args[3]) &&
-      (args.length >= 5 || !/^(soundex|metaphone)$/i.test(args[3].trim()));
+      ((["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+        (args.length >= 5 ||
+          (!isWhereString(args[3]) &&
+            !isBooleanArg(args[3]) &&
+            !isNumericArg(args[3]) &&
+            !isAlgorithmStr(args[3])))) ||
+        (args.length >= 5 &&
+          isSchemaIdentifier(args[0]) &&
+          !isWhereString(args[3]) &&
+          !isBooleanArg(args[3]) &&
+          !isNumericArg(args[3]) &&
+          (!isAlgorithmStr(args[3]) ||
+            (typeof args[4] === "string" && isAlgorithmStr(args[4])))));
     const startIdx = hasLeadingSchema ? 4 : 3;
 
     if (hasLeadingSchema || args.length >= 4) {
@@ -12951,6 +12975,10 @@ function normalizeParams(
                                 "filter",
                                 "where",
                                 "whereClause",
+                                "schema",
+                                "database",
+                                "db",
+                                "alias",
                                 "limit",
                                 "maxResults",
                                 "maxRows",
@@ -12980,6 +13008,10 @@ function normalizeParams(
                                   "filter",
                                   "where",
                                   "whereClause",
+                                  "schema",
+                                  "database",
+                                  "db",
+                                  "alias",
                                   "limit",
                                   "maxResults",
                                   "maxRows",
