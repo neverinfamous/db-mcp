@@ -27,6 +27,10 @@ import {
   handleFtsQueryError,
 } from "./fts-utils.js";
 
+function isPlainRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === "object" && val !== null && !Array.isArray(val);
+}
+
 function buildFtsSelectColumns(
   includeRowData: boolean,
   validColumns: string[],
@@ -365,7 +369,38 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
       let rawTableName = "";
       let createSql = "";
       try {
-        const input = FtsMatchInfoSchema.parse(params);
+        // Support attached-DB 3-arg positional call: ftsMatchInfo("attached_db", "fts_tbl", "query")
+        // where Code Mode mapped (schema, table, query) -> (table, query, format: query)
+        let effectiveParams: unknown = params;
+        if (
+          isPlainRecord(params) &&
+          params["schema"] === undefined &&
+          typeof params["table"] === "string" &&
+          typeof params["query"] === "string" &&
+          typeof params["format"] === "string" &&
+          params["format"].trim() !== "" &&
+          !/^(?:bm25|rank)$/i.test(params["format"].trim())
+        ) {
+          try {
+            await resolveFtsTableTarget(
+              adapter,
+              params["query"],
+              params["table"],
+            );
+            const shifted: Record<string, unknown> = {
+              ...params,
+              schema: params["table"],
+              table: params["query"],
+              query: params["format"],
+            };
+            Reflect.deleteProperty(shifted, "format");
+            effectiveParams = shifted;
+          } catch {
+            // Keep original params so normal validation error is reported
+          }
+        }
+
+        const input = FtsMatchInfoSchema.parse(effectiveParams);
         rawTableName = input.table;
         const queryParams: unknown[] = [];
 
@@ -375,11 +410,39 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate FTS table name
-        const resolved = await resolveFtsTableTarget(
-          adapter,
-          input.table,
-          input.schema,
-        );
+        let resolved: { schema: string; table: string; displayTable: string };
+        try {
+          resolved = await resolveFtsTableTarget(
+            adapter,
+            input.table,
+            input.schema,
+          );
+        } catch (err: unknown) {
+          if (
+            err instanceof ResourceNotFoundError &&
+            input.schema === undefined &&
+            isPlainRecord(effectiveParams) &&
+            typeof effectiveParams["format"] === "string" &&
+            effectiveParams["format"].trim() !== ""
+          ) {
+            try {
+              const shiftedResolved = await resolveFtsTableTarget(
+                adapter,
+                input.query,
+                input.table,
+              );
+              input.schema = input.table;
+              input.table = input.query;
+              input.query = effectiveParams["format"];
+              input.format = "bm25";
+              resolved = shiftedResolved;
+            } catch {
+              throw err;
+            }
+          } else {
+            throw err;
+          }
+        }
         rawTableName = resolved.displayTable;
         createSql = await verifyFts5Table(
           adapter,
@@ -508,11 +571,49 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate FTS table name and existence
-        const resolved = await resolveFtsTableTarget(
-          adapter,
-          input.table,
-          input.schema,
-        );
+        let resolved: { schema: string; table: string; displayTable: string };
+        try {
+          resolved = await resolveFtsTableTarget(
+            adapter,
+            input.table,
+            input.schema,
+          );
+        } catch (err: unknown) {
+          // Support attached-DB 3/4-arg positional call:
+          // ftsHeadline("attached_db", "fts_tbl", "query", ["col"])
+          if (
+            err instanceof ResourceNotFoundError &&
+            input.schema === undefined &&
+            typeof input.column === "string" &&
+            input.column.trim() !== ""
+          ) {
+            try {
+              const shiftedResolved = await resolveFtsTableTarget(
+                adapter,
+                input.query,
+                input.table,
+              );
+              input.schema = input.table;
+              input.table = input.query;
+              input.query = input.column;
+              if (
+                isPlainRecord(params) &&
+                typeof params["startSel"] === "string" &&
+                params["stopSel"] === undefined
+              ) {
+                input.column = params["startSel"];
+                input.startSel = "<b>";
+              } else {
+                input.column = undefined;
+              }
+              resolved = shiftedResolved;
+            } catch {
+              throw err;
+            }
+          } else {
+            throw err;
+          }
+        }
         rawTableName = resolved.displayTable;
         createSql = await verifyFts5Table(
           adapter,
