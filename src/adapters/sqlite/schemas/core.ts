@@ -377,6 +377,8 @@ export const UpsertSchema = z.preprocess(
     });
     if (isRecord(resolved)) {
       const target: Record<string, unknown> = { ...resolved };
+      if (target["tableName"] === null) delete target["tableName"];
+      if (target["values"] === null) delete target["values"];
       if (target["conflictColumns"] === null) delete target["conflictColumns"];
       if (target["conflictColumn"] === null) delete target["conflictColumn"];
       if (target["updateColumns"] === null) delete target["updateColumns"];
@@ -485,6 +487,7 @@ export const BatchInsertSchema = z.preprocess(
     });
     if (isRecord(resolved)) {
       const target: Record<string, unknown> = { ...resolved };
+      if (target["tableName"] === null) delete target["tableName"];
       if (target["onConflict"] === null) delete target["onConflict"];
       if (target["returning"] === null) delete target["returning"];
       if (target["schema"] === null) delete target["schema"];

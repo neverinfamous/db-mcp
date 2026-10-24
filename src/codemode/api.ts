@@ -12005,7 +12005,15 @@ function normalizeParams(
       typeof args[1] === "string" &&
       (Array.isArray(args[2]) || isRecord(args[2]));
     const thirdArg = hasLeadingSchema ? args[3] : args[2];
-    const prefix = hasLeadingSchema ? ["schema", "table"] : ["table"];
+    const isSwappedSchema =
+      hasLeadingSchema &&
+      ["main", "temp"].includes((args[1] as string).trim().toLowerCase()) &&
+      !["main", "temp"].includes((args[0] as string).trim().toLowerCase());
+    const prefix = hasLeadingSchema
+      ? isSwappedSchema
+        ? ["table", "schema"]
+        : ["schema", "table"]
+      : ["table"];
     if (
       typeof thirdArg === "string" &&
       /^(?:ABORT|FAIL|IGNORE|REPLACE|ROLLBACK)$/i.test(thirdArg.trim())
@@ -12013,8 +12021,7 @@ function normalizeParams(
       effectiveParamMapping = [...prefix, "rows", "onConflict", "returning"];
     } else if (hasLeadingSchema) {
       effectiveParamMapping = [
-        "schema",
-        "table",
+        ...prefix,
         "rows",
         "returning",
         "onConflict",
@@ -12025,12 +12032,22 @@ function normalizeParams(
       typeof v === "boolean" ||
       (typeof v === "string" &&
         ["true", "false"].includes(v.trim().toLowerCase()));
+    const isNumOrBigInt = (v: unknown): boolean =>
+      typeof v === "number" || typeof v === "bigint";
     const hasLeadingSchema =
       args.length >= 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
       isRecord(args[2]);
-    const prefix = hasLeadingSchema ? ["schema", "table"] : ["table"];
+    const isSwappedSchema =
+      hasLeadingSchema &&
+      ["main", "temp"].includes((args[1] as string).trim().toLowerCase()) &&
+      !["main", "temp"].includes((args[0] as string).trim().toLowerCase());
+    const prefix = hasLeadingSchema
+      ? isSwappedSchema
+        ? ["table", "schema"]
+        : ["schema", "table"]
+      : ["table"];
     const a2 = hasLeadingSchema ? args[3] : args[2];
     const a3 = hasLeadingSchema ? args[4] : args[3];
     const a4 = hasLeadingSchema ? args[5] : args[4];
@@ -12041,7 +12058,7 @@ function normalizeParams(
         "returning",
         "expectedVersion",
       ];
-    } else if (typeof a2 === "number") {
+    } else if (isNumOrBigInt(a2)) {
       effectiveParamMapping = [
         ...prefix,
         "data",
@@ -12056,7 +12073,7 @@ function normalizeParams(
         "returning",
         "expectedVersion",
       ];
-    } else if (typeof a3 === "number") {
+    } else if (isNumOrBigInt(a3)) {
       effectiveParamMapping = [
         ...prefix,
         "data",
@@ -12064,7 +12081,7 @@ function normalizeParams(
         "expectedVersion",
         "returning",
       ];
-    } else if (typeof a4 === "number") {
+    } else if (isNumOrBigInt(a4)) {
       effectiveParamMapping = [
         ...prefix,
         "data",
@@ -12075,8 +12092,7 @@ function normalizeParams(
       ];
     } else if (hasLeadingSchema) {
       effectiveParamMapping = [
-        "schema",
-        "table",
+        ...prefix,
         "data",
         "conflictColumns",
         "updateColumns",

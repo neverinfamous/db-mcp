@@ -19,8 +19,9 @@ import {
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "./convenience-schemas.js";
+import { getDatabaseSchemas } from "../schema/system-filters.js";
 
-import { unquoteIdentifier } from "../../../../utils/identifiers.js";
+import { parseTableReference, unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { normalizeBindValue as normalizeValue, getTableColumnMap, quoteWriteColumn, formatReturningColumn } from "./bind-values.js";
 
 let batchSavepointCounter = 0;
@@ -40,15 +41,35 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        const aliasedParams = resolveAliases(params, {
+        let aliasedParams = resolveAliases(params, {
           tableName: "table",
+          table_name: "table",
           name: "table",
+          tbl: "table",
+          database: "schema",
+          db: "schema",
+          alias: "schema",
           data: "rows",
           values: "rows",
           items: "rows",
           records: "rows",
           conflictAction: "onConflict",
         });
+        if (typeof aliasedParams === "object" && aliasedParams !== null && !Array.isArray(aliasedParams)) {
+          const rec = aliasedParams as Record<string, unknown>;
+          if (typeof rec["table"] === "string" && typeof rec["schema"] === "string") {
+            const rawSchema = unquoteIdentifier(rec["schema"].trim()).trim();
+            const rawTable = unquoteIdentifier(rec["table"].trim()).trim();
+            if (rawSchema !== "" && rawTable !== "" && parseTableReference(rec["table"].trim()).schema === undefined) {
+              const schemas = await getDatabaseSchemas(adapter).catch(() => ["main", "temp"]);
+              const isSchemaValid = schemas.some((s) => s.toLowerCase() === rawSchema.toLowerCase());
+              const tableAsSchema = !isSchemaValid ? schemas.find((s) => s.toLowerCase() === rawTable.toLowerCase()) : undefined;
+              if (tableAsSchema !== undefined) {
+                aliasedParams = { ...rec, table: rec["schema"], schema: tableAsSchema };
+              }
+            }
+          }
+        }
         const parsed = BatchInsertSchema.parse(aliasedParams);
         input = {
           ...parsed,

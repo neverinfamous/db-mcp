@@ -21,8 +21,9 @@ import {
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "./convenience-schemas.js";
+import { getDatabaseSchemas } from "../schema/system-filters.js";
 
-import { unquoteIdentifier } from "../../../../utils/identifiers.js";
+import { parseTableReference, unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { normalizeBindValue as normalizeValue, getTableColumnMap, quoteWriteColumn, formatReturningColumn } from "./bind-values.js";
 
 let upsertSavepointCounter = 0;
@@ -45,9 +46,14 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
       let input;
       let rawDataKeys: string[];
       try {
-        const aliasedParams = resolveAliases(params, {
+        let aliasedParams = resolveAliases(params, {
           tableName: "table",
+          table_name: "table",
           name: "table",
+          tbl: "table",
+          database: "schema",
+          db: "schema",
+          alias: "schema",
           values: "data",
           row: "data",
           record: "data",
@@ -57,6 +63,21 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
           updateColumn: "updateColumns",
           version: "expectedVersion",
         });
+        if (typeof aliasedParams === "object" && aliasedParams !== null && !Array.isArray(aliasedParams)) {
+          const rec = aliasedParams as Record<string, unknown>;
+          if (typeof rec["table"] === "string" && typeof rec["schema"] === "string") {
+            const rawSchema = unquoteIdentifier(rec["schema"].trim()).trim();
+            const rawTable = unquoteIdentifier(rec["table"].trim()).trim();
+            if (rawSchema !== "" && rawTable !== "" && parseTableReference(rec["table"].trim()).schema === undefined) {
+              const schemas = await getDatabaseSchemas(adapter).catch(() => ["main", "temp"]);
+              const isSchemaValid = schemas.some((s) => s.toLowerCase() === rawSchema.toLowerCase());
+              const tableAsSchema = !isSchemaValid ? schemas.find((s) => s.toLowerCase() === rawTable.toLowerCase()) : undefined;
+              if (tableAsSchema !== undefined) {
+                aliasedParams = { ...rec, table: rec["schema"], schema: tableAsSchema };
+              }
+            }
+          }
+        }
         const parsed = UpsertSchema.parse(aliasedParams);
         const rawData = parsed.data ?? parsed.values ?? {};
         rawDataKeys = Object.keys(rawData);
