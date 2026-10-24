@@ -452,7 +452,33 @@ export const LagLeadSchema = z.preprocess(
         .default(1)
         .describe("Number of rows to look back/ahead"),
     ),
-    defaultValue: z.union([z.string(), z.number(), z.boolean(), z.null()]).optional().describe("Default value if no row exists"),
+    defaultValue: z.preprocess(
+      (val) => {
+        if (typeof val === "bigint") {
+          if (
+            val >= BigInt(Number.MIN_SAFE_INTEGER) &&
+            val <= BigInt(Number.MAX_SAFE_INTEGER)
+          ) {
+            return Number(val);
+          }
+          if (
+            val >= -9223372036854775808n &&
+            val <= 9223372036854775807n
+          ) {
+            return val.toString();
+          }
+          return val;
+        }
+        if (typeof val === "number" && Object.is(val, -0)) {
+          return 0;
+        }
+        return val;
+      },
+      z
+        .union([z.string(), z.number(), z.boolean(), z.null()])
+        .optional()
+        .describe("Default value if no row exists"),
+    ),
     partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
     selectColumns: z
       .array(z.string().trim().min(1))

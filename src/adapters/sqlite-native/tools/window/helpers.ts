@@ -22,7 +22,6 @@ const VALID_ORDER_MODIFIERS =
  * Returns the original string for non-numeric strings so Zod validation fails.
  */
 export const coerceNumber = (val: unknown): unknown => {
-  if (val === null) return undefined;
   if (typeof val === "bigint") {
     if (
       val >= BigInt(Number.MIN_SAFE_INTEGER) &&

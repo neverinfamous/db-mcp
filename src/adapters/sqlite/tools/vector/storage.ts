@@ -823,6 +823,17 @@ export async function validateDimensions(
           ...(idColType !== undefined ? { idColType } : {}),
         };
       }
+      return {
+        ...(dimsDefaultDims !== undefined
+          ? { expectedDims: dimsDefaultDims }
+          : {}),
+        hasDimsColumn,
+        ...(isDimsGenerated ? { isDimsGenerated: true } : {}),
+        hasStandardVectorCol,
+        inferred: false,
+        tableExists,
+        ...(idColType !== undefined ? { idColType } : {}),
+      };
     }
   }
 

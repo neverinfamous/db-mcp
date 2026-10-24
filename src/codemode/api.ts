@@ -10704,7 +10704,7 @@ function normalizeParams(
       typeof v === "string" &&
       /^(?:main|temp)$/i.test(v.trim().replace(/^["'`[]|["'`\]]$/g, ""));
 
-    if (
+    const hasLeadingSchema =
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
       !isVectorArg(args[1]) &&
@@ -10712,14 +10712,12 @@ function normalizeParams(
         (args.length >= 4 &&
           typeof args[2] === "string" &&
           !isVectorArg(args[2]) &&
-          isVectorArg(args[3])))
-    ) {
-      args = [`${args[0].trim()}.${args[1].trim()}`, ...args.slice(2)];
-    }
-    if (args.length >= 2 && isVectorArg(args[1])) {
-      if (args.length >= 3 && isNumericArg(args[2])) {
+          isVectorArg(args[3])));
+    const searchArgs = hasLeadingSchema ? args.slice(1) : args;
+    if (searchArgs.length >= 2 && isVectorArg(searchArgs[1])) {
+      if (searchArgs.length >= 3 && isNumericArg(searchArgs[2])) {
         effectiveParamMapping =
-          typeof args[3] === "string"
+          typeof searchArgs[3] === "string"
             ? [
                 "table",
                 "queryVector",
@@ -10743,7 +10741,7 @@ function normalizeParams(
                 "returnColumns",
                 "includeVector",
               ];
-      } else if (args.length >= 3 && typeof args[2] === "string") {
+      } else if (searchArgs.length >= 3 && typeof searchArgs[2] === "string") {
         effectiveParamMapping = [
           "table",
           "queryVector",
@@ -10768,11 +10766,11 @@ function normalizeParams(
           "includeVector",
         ];
       }
-    } else if (args.length >= 3 && typeof args[1] === "string") {
+    } else if (searchArgs.length >= 3 && typeof searchArgs[1] === "string") {
       if (
-        args.length >= 4 &&
-        typeof args[3] === "string" &&
-        !isNumericArg(args[3])
+        searchArgs.length >= 4 &&
+        typeof searchArgs[3] === "string" &&
+        !isNumericArg(searchArgs[3])
       ) {
         effectiveParamMapping = [
           "table",
@@ -10787,9 +10785,9 @@ function normalizeParams(
           "returnColumns",
           "includeVector",
         ];
-      } else if (args.length >= 4 && isNumericArg(args[3])) {
+      } else if (searchArgs.length >= 4 && isNumericArg(searchArgs[3])) {
         effectiveParamMapping =
-          typeof args[4] === "string"
+          typeof searchArgs[4] === "string"
             ? [
                 "table",
                 "vectorColumn",
@@ -10828,6 +10826,9 @@ function normalizeParams(
           "includeVector",
         ];
       }
+    }
+    if (hasLeadingSchema && effectiveParamMapping.length > 0) {
+      effectiveParamMapping = ["schema", ...effectiveParamMapping];
     }
   }
 
