@@ -4313,6 +4313,7 @@ function normalizeParams(
       (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
+      typeof v === "bigint" ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
@@ -4508,6 +4509,7 @@ function normalizeParams(
       (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
+      typeof v === "bigint" ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
@@ -5941,6 +5943,7 @@ function normalizeParams(
       );
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
+      typeof v === "bigint" ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
@@ -6039,6 +6042,7 @@ function normalizeParams(
     };
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
+      typeof v === "bigint" ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
@@ -6164,6 +6168,7 @@ function normalizeParams(
       (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
+      typeof v === "bigint" ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
@@ -6378,6 +6383,7 @@ function normalizeParams(
       (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
+      typeof v === "bigint" ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
@@ -6531,6 +6537,7 @@ function normalizeParams(
       (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
+      typeof v === "bigint" ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
@@ -6681,6 +6688,7 @@ function normalizeParams(
       (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
+      typeof v === "bigint" ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
@@ -6857,6 +6865,7 @@ function normalizeParams(
       (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
+      typeof v === "bigint" ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
@@ -7074,6 +7083,7 @@ function normalizeParams(
       (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
+      typeof v === "bigint" ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
@@ -10803,6 +10813,7 @@ function normalizeParams(
   ) {
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
+      typeof v === "bigint" ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
@@ -10892,6 +10903,7 @@ function normalizeParams(
   ) {
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
+      typeof v === "bigint" ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&

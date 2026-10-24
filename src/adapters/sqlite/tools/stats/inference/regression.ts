@@ -159,6 +159,10 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           col2: "yColumn",
           columnName2: "yColumn",
           field2: "yColumn",
+          order: "degree",
+          polynomialDegree: "degree",
+          polyDegree: "degree",
+          type: "degree",
         });
         aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = RegressionSchema.parse(aliasedParams);

@@ -30,13 +30,26 @@ const applySchemaQualification = (obj: Record<string, unknown>): void => {
   }
 };
 
+const MIN_SAFE_BIG = BigInt(Number.MIN_SAFE_INTEGER);
+const MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
+
 const coerceNumber = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  if (typeof val === "number") {
+    return Object.is(val, -0) ? 0 : val;
+  }
+  if (typeof val === "bigint") {
+    if (val >= MIN_SAFE_BIG && val <= MAX_SAFE_BIG) {
+      return Number(val);
+    }
+    return val;
+  }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
     if (/^0[xbo]/i.test(trimmed)) return val;
     const num = Number(trimmed);
-    return Number.isFinite(num) ? num : val;
+    return Number.isFinite(num) ? (Object.is(num, -0) ? 0 : num) : val;
   }
   return val;
 };
@@ -56,9 +69,30 @@ const coerceOutlierMethod = (val: unknown): unknown => {
   if (val === null) return undefined;
   if (typeof val === "string") {
     const normalized = val.trim().toLowerCase();
+    if (normalized === "") return undefined;
     return OUTLIER_METHOD_MAP[normalized] ?? val;
   }
   return val;
+};
+
+const DEGREE_MAP: Record<string, number> = {
+  linear: 1,
+  quadratic: 2,
+  polynomial_2: 2,
+  poly2: 2,
+  cubic: 3,
+  polynomial_3: 3,
+  poly3: 3,
+};
+
+const coerceDegree = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const normalized = val.trim().toLowerCase().replace(/[\s-]+/g, "_");
+    if (normalized in DEGREE_MAP) {
+      return DEGREE_MAP[normalized];
+    }
+  }
+  return coerceOptionalNumber(val);
 };
 
 const StatsRowRecordSchema = z.record(z.string(), z.unknown());
@@ -199,7 +233,7 @@ export const RegressionSchema = z.object({
   xColumn: z.string().trim().min(1).describe("Independent variable column"),
   yColumn: z.string().trim().min(1).describe("Dependent variable column"),
   degree: z.preprocess(
-    coerceOptionalNumber,
+    coerceDegree,
     z.number().int().min(1).max(3).optional().default(1).describe("Polynomial degree (1=linear)"),
   ),
   conditions: z
