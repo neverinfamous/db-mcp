@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "./error-mixin.js";
 import { isRecord } from "../../../utils/type-guards.js";
-import { resolveAliases, resolveAliasesMoved } from "../types.js";
+import { resolveAliasesMoved } from "../types.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "bigint") {
@@ -774,23 +774,55 @@ const vtableColumnField = z
 
 export const CreateRtreeTableSchema = z.preprocess(
   (val) =>
-    resolveAliases(val, {
-      table: "tableName",
-      name: "tableName",
-      vtable: "tableName",
-      virtualTable: "tableName",
-      target: "tableName",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-      dims: "dimensions",
-      dimension: "dimensions",
-      id: "idColumn",
-      pk: "idColumn",
-      primaryKey: "idColumn",
-      column: "idColumn",
-      columnName: "idColumn",
-    }),
+    stripNullOptionalFields(
+      resolveAliasesMoved(val, {
+        table_name: "tableName",
+        table: "tableName",
+        name: "tableName",
+        vtable: "tableName",
+        virtualTable: "tableName",
+        virtual_table: "tableName",
+        target: "tableName",
+        database: "schema",
+        db: "schema",
+        alias: "schema",
+        dims: "dimensions",
+        dimension: "dimensions",
+        id_column: "idColumn",
+        id: "idColumn",
+        pk: "idColumn",
+        primaryKey: "idColumn",
+        primary_key: "idColumn",
+        column: "idColumn",
+        columnName: "idColumn",
+        column_name: "idColumn",
+      }),
+      [
+        "table_name",
+        "table",
+        "name",
+        "vtable",
+        "virtualTable",
+        "virtual_table",
+        "target",
+        "schema",
+        "database",
+        "db",
+        "alias",
+        "dimensions",
+        "dims",
+        "dimension",
+        "idColumn",
+        "id_column",
+        "id",
+        "pk",
+        "primaryKey",
+        "primary_key",
+        "column",
+        "columnName",
+        "column_name",
+      ],
+    ),
   z
     .object({
       tableName: vtableNameField.describe("Name for the R-Tree table"),
@@ -840,20 +872,43 @@ const seriesStepBase = z
 
 export const CreateSeriesTableSchema = z.preprocess(
   (val) =>
-    resolveAliases(val, {
-      table: "tableName",
-      name: "tableName",
-      target: "tableName",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-      from: "start",
-      to: "stop",
-      end: "stop",
-      increment: "step",
-      column: "columnName",
-      col: "columnName",
-    }),
+    stripNullOptionalFields(
+      resolveAliasesMoved(val, {
+        table_name: "tableName",
+        table: "tableName",
+        name: "tableName",
+        target: "tableName",
+        database: "schema",
+        db: "schema",
+        alias: "schema",
+        from: "start",
+        to: "stop",
+        end: "stop",
+        increment: "step",
+        column_name: "columnName",
+        column: "columnName",
+        col: "columnName",
+      }),
+      [
+        "table_name",
+        "table",
+        "name",
+        "target",
+        "schema",
+        "database",
+        "db",
+        "alias",
+        "from",
+        "to",
+        "end",
+        "step",
+        "increment",
+        "columnName",
+        "column_name",
+        "column",
+        "col",
+      ],
+    ),
   z
     .object({
       tableName: vtableNameField.describe("Name for the series table"),

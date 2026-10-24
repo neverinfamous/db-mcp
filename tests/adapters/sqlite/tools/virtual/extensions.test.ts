@@ -460,5 +460,30 @@ describe("createSeriesTableTool", () => {
     expect(rtRes.columns?.[0]).toBe("spatial_id");
     expect(rtRes.columns?.length).toBe(7);
     expect(rtRes.sql).toContain('"ext_db"."alias_rt"');
+
+    const rtNullRes = (await rtreeTool.handler(
+      {
+        table_name: "null_opt_rt",
+        dimensions: null,
+        idColumn: null,
+        schema: null,
+      },
+      ctx,
+    )) as { success: boolean; columns?: string[] };
+    expect(rtNullRes.success).toBe(true);
+    expect(rtNullRes.columns).toEqual(["id", "minX", "maxX", "minY", "maxY"]);
+
+    const serNullRes = (await seriesTool.handler(
+      {
+        table_name: "null_opt_ser",
+        start: 1,
+        stop: 5,
+        step: null,
+        columnName: null,
+        schema: null,
+      },
+      ctx,
+    )) as { success: boolean };
+    expect(serNullRes.success).toBe(true);
   });
 });
