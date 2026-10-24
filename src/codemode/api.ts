@@ -787,8 +787,10 @@ function normalizeParams(
       args.length >= 2 &&
       typeof args[0] === "string" &&
       (typeof args[1] === "boolean" ||
+        args[1] === 1 ||
+        args[1] === 0 ||
         (typeof args[1] === "string" &&
-          /^(?:true|false)$/i.test(args[1].trim()) &&
+          /^(?:true|false|1|0)$/i.test(args[1].trim()) &&
           (args.length === 2 || /\s/.test(args[0].trim()))))
     ) {
       const result: Record<string, unknown> = {

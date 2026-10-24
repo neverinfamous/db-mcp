@@ -511,6 +511,34 @@ describe("Text Sentiment Tool", () => {
 
       const posSearchStrCol = await textApi["ftsSearch"]?.("standalone_fts", "*", "title, body");
       expect(posSearchStrCol?.["success"]).toBe(true);
+
+      // Numeric/string 1/0 returnWords in positional standalone text sentiment
+      const numBoolSent = await textApi["sentiment"]?.("Great product!", 1);
+      expect(numBoolSent?.["success"]).toBe(true);
+      expect(numBoolSent?.["matchedPositive"]).toContain("great");
+
+      const strBoolSent = await textApi["sentiment"]?.("Great product!", "1");
+      expect(strBoolSent?.["success"]).toBe(true);
+      expect(strBoolSent?.["matchedPositive"]).toContain("great");
+
+      // Explicit schema + 2-part dotted column when shadowed by temp table
+      await adapter.executeWriteQuery(
+        `CREATE TEMP TABLE feedback (id INTEGER PRIMARY KEY, msg TEXT)`,
+        [],
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO temp.feedback VALUES (1, 'bad terrible awful')`,
+        [],
+      );
+      const mainDottedSent = (await sentimentTool({
+        schema: "main",
+        column: "feedback.msg",
+        limit: 1,
+      })) as Record<string, unknown>;
+      expect(mainDottedSent["success"]).toBe(true);
+      const mainDottedRows = mainDottedSent["results"] as Array<Record<string, unknown>>;
+      expect(mainDottedRows[0]?.["sentiment"]).toBe("positive");
+      await adapter.executeWriteQuery(`DROP TABLE temp.feedback`, []);
     });
   });
 });

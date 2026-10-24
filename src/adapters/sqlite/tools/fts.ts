@@ -234,8 +234,7 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
           return exists;
         };
 
-        let targetExistsAsFts5 =
-          await checkTargetExistsAsFts5(effectiveTSchema);
+        let targetExistsAsFts5 = false;
 
         let options = `tokenize="${input.tokenizer}"`;
         if (input.prefix) {
@@ -281,14 +280,10 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
 
           if (
             tSchema === null &&
-            !targetExistsAsFts5 &&
             effectiveCSchema.toLowerCase() !== "main"
           ) {
             tSchema = effectiveCSchema;
             effectiveTSchema = effectiveCSchema;
-            safeTargetTable = `${quoteSingleIdentifier(tSchema)}.${quoteSingleIdentifier(targetTableBaseName)}`;
-            targetExistsAsFts5 =
-              await checkTargetExistsAsFts5(effectiveTSchema);
           }
 
           if (effectiveCSchema.toLowerCase() !== effectiveTSchema.toLowerCase()) {
@@ -296,6 +291,10 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
               `FTS table '${targetTableName}' and content table '${effectiveContentTable}' must be in the same schema.`,
             );
           }
+
+          safeTargetTable = `${quoteSingleIdentifier(effectiveTSchema)}.${quoteSingleIdentifier(targetTableBaseName)}`;
+          targetExistsAsFts5 =
+            await checkTargetExistsAsFts5(effectiveTSchema);
 
           if (baseContentName.toLowerCase() === targetTableBaseName.toLowerCase()) {
             throw new ValidationError(
@@ -427,6 +426,9 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
         } else {
+          safeTargetTable = `${quoteSingleIdentifier(effectiveTSchema)}.${quoteSingleIdentifier(targetTableBaseName)}`;
+          targetExistsAsFts5 =
+            await checkTargetExistsAsFts5(effectiveTSchema);
           for (const col of trimmedInputColumns) {
             validateIdentifierReference(col);
           }
@@ -460,7 +462,7 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (targetExistsAsFts5) {
           // Clean up existing FTS table and its sync triggers before recreating
-          const dropSchemaStr = tSchema ? `${quoteSingleIdentifier(tSchema)}.` : "";
+          const dropSchemaStr = `${quoteSingleIdentifier(effectiveTSchema)}.`;
           const dropBaseName = targetTableBaseName;
           await adapter.executeQuery(
             `DROP TRIGGER IF EXISTS ${dropSchemaStr}${quoteSingleIdentifier(`${dropBaseName}_ai`)}`,

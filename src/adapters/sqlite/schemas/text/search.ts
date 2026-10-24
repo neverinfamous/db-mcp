@@ -1101,6 +1101,12 @@ const resolveSentimentAliases = (val: unknown): unknown => {
       }
       res[camelKey] = v;
     }
+    const rawSchema = pickAliasValue(
+      res["schema"],
+      res["database"],
+      res["db"],
+      res["alias"],
+    );
     let table = pickAliasValue(
       res["table"],
       res["tableName"],
@@ -1140,6 +1146,31 @@ const resolveSentimentAliases = (val: unknown): unknown => {
       ) {
         table = `${dotParts[0]}.${dotParts[1]}`;
         column = dotParts[2];
+      }
+    }
+    if (
+      typeof rawSchema === "string" &&
+      rawSchema.trim() !== "" &&
+      typeof table === "string" &&
+      table.trim() !== "" &&
+      splitUnquotedDots(table.trim()).length === 1
+    ) {
+      const sTrim = rawSchema.trim();
+      const tTrim = table.trim();
+      const isSimpleSchema = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(sTrim);
+      const isSimpleTable = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(tTrim);
+      if (isSimpleSchema && isSimpleTable) {
+        table = `${sTrim}.${tTrim}`;
+      } else {
+        const qSchema =
+          sTrim.startsWith('"') && sTrim.endsWith('"')
+            ? sTrim
+            : `"${sTrim.replace(/"/g, '""')}"`;
+        const qTable =
+          tTrim.startsWith('"') && tTrim.endsWith('"')
+            ? tTrim
+            : `"${tTrim.replace(/"/g, '""')}"`;
+        table = `${qSchema}.${qTable}`;
       }
     }
     const returnWords =

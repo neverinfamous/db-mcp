@@ -841,6 +841,32 @@ describe("FTS Tools", () => {
       })) as Record<string, unknown>;
       expect(emptySchemaRebuild["success"]).toBe(false);
       expect(emptySchemaRebuild["code"]).toBe("INVALID_IDENTIFIER");
+
+      // Main FTS creation and rebuild when shadowed by a temp FTS table of the same name
+      await adapter.executeWriteQuery(
+        `CREATE TABLE main_shadow_src (id INTEGER PRIMARY KEY, title TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO main_shadow_src (title) VALUES ('main_shadow_indexed_token')`,
+      );
+      await tools.get("sqlite_fts_create")?.({
+        schema: "temp",
+        tableName: "shadow_target_fts",
+        columns: ["other_col"],
+      });
+      const mainShadowFts = (await tools.get("sqlite_fts_create")?.({
+        tableName: "shadow_target_fts",
+        sourceTable: "main_shadow_src",
+        columns: ["title"],
+      })) as Record<string, unknown>;
+      expect(mainShadowFts["success"]).toBe(true);
+      const mainShadowSearch = (await tools.get("sqlite_fts_search")?.({
+        schema: "main",
+        table: "shadow_target_fts",
+        query: "main_shadow_indexed_token",
+      })) as Record<string, unknown>;
+      expect(mainShadowSearch["success"]).toBe(true);
+      expect(mainShadowSearch["rowCount"]).toBe(1);
     });
   });
 });
