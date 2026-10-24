@@ -533,16 +533,44 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
           return sql;
         };
 
+        // Pre-check whether any group has integer values and whether any
+        // group's integer sum exceeds the signed 64-bit range (±2^63). Skipping
+        // the exact int64 SUM query when overflow is guaranteed avoids a
+        // spurious DB_QUERY_FAILED error log from the query executor.
+        let tryExactIntSum = false;
+        if (statType === "sum") {
+          let preCheckSql = `SELECT MAX(ABS(_mcp_rsum)) as max_abs_sum, COUNT(_mcp_rsum) as int_groups FROM (SELECT SUM(CASE WHEN typeof(${valueColumn}) = 'integer' THEN CAST(${valueColumn} AS REAL) END) as _mcp_rsum FROM ${table}`;
+          if (whereClauseSql !== "") {
+            preCheckSql += ` WHERE ${whereClauseSql}`;
+          }
+          preCheckSql += ` GROUP BY ${groupByColumn})`;
+          const preCheckRes = await adapter.executeReadQuery(
+            preCheckSql,
+            queryParams,
+          );
+          const preRow = preCheckRes.rows?.[0];
+          const intGroups = Number(preRow?.["int_groups"] ?? 0);
+          const rawMaxAbs = preRow?.["max_abs_sum"];
+          const maxAbsSum =
+            rawMaxAbs === null || rawMaxAbs === undefined
+              ? 0
+              : Number(rawMaxAbs);
+          tryExactIntSum =
+            intGroups > 0 &&
+            Number.isFinite(maxAbsSum) &&
+            maxAbsSum <= 2 ** 63;
+        }
+
         let result: Awaited<ReturnType<typeof adapter.executeReadQuery>>;
         try {
           result = await adapter.executeReadQuery(
-            buildSql(statType === "sum"),
+            buildSql(tryExactIntSum),
             queryParams,
           );
         } catch (queryError: unknown) {
           const msg =
             queryError instanceof Error ? queryError.message : String(queryError);
-          if (statType !== "sum" || !/integer overflow/i.test(msg)) {
+          if (!tryExactIntSum || !/integer overflow/i.test(msg)) {
             throw queryError;
           }
           result = await adapter.executeReadQuery(buildSql(false), queryParams);

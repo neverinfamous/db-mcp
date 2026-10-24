@@ -2,7 +2,7 @@
  * Edge-Case & Code Mode Positional Tests for sqlite_stats_basic and sqlite_stats_count
  */
 
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   createTestAdapter,
   type TestAdapter,
@@ -596,19 +596,29 @@ describe("Statistics Basic & Count Edge Cases", () => {
     expect(byGrp["odd"]).toBe("9007199254740993");
     expect(byGrp["small"]).toBe(3);
 
-    // A single overflowing group falls back to REAL sums for all groups
+    // A single overflowing group falls back to REAL sums for all groups silently (no error log)
     await adapter.executeWriteQuery(
       "INSERT INTO int64_groups VALUES ('max', 9223372036854775807), ('max', 9223372036854775807)",
     );
-    const overflow = (await groupBy({
-      table: "int64_groups",
-      column: "val",
-      groupBy: "grp",
-      stat: "sum",
-    })) as GroupRes;
-    expect(overflow.success).toBe(true);
-    const maxRow = overflow.results.find((r) => r.grp === "max");
-    expect(maxRow?._mcp_stat_value).toBe(18446744073709552000);
+    const errSpy = vi.spyOn(console, "error");
+    try {
+      const overflow = (await groupBy({
+        table: "int64_groups",
+        column: "val",
+        groupBy: "grp",
+        stat: "sum",
+      })) as GroupRes;
+      expect(overflow.success).toBe(true);
+      const maxRow = overflow.results.find((r) => r.grp === "max");
+      expect(maxRow?._mcp_stat_value).toBe(18446744073709552000);
+      expect(
+        errSpy.mock.calls.some((args) =>
+          args.some((a) => typeof a === "string" && /integer overflow/i.test(a)),
+        ),
+      ).toBe(false);
+    } finally {
+      errSpy.mockRestore();
+    }
 
     type HistRes = {
       success: boolean;
