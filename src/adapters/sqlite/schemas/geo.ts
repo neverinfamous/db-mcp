@@ -79,6 +79,18 @@ export const GeoClusterOutputSchema = z
  * Coerce string-typed numbers to actual numbers, rejecting hex/binary/octal literals.
  */
 const coerceNumber = (val: unknown): unknown => {
+  if (typeof val === "number") {
+    return Object.is(val, -0) ? 0 : val;
+  }
+  if (typeof val === "bigint") {
+    if (
+      val >= BigInt(Number.MIN_SAFE_INTEGER) &&
+      val <= BigInt(Number.MAX_SAFE_INTEGER)
+    ) {
+      return Number(val);
+    }
+    return val;
+  }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
@@ -86,7 +98,7 @@ const coerceNumber = (val: unknown): unknown => {
       return val;
     }
     const num = Number(trimmed);
-    return Number.isFinite(num) ? num : val;
+    return Number.isFinite(num) ? (Object.is(num, -0) ? 0 : num) : val;
   }
   return val;
 };

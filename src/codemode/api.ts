@@ -8003,12 +8003,31 @@ function normalizeParams(
   ) {
     const extractPt = (pt: unknown): [unknown, unknown] | null => {
       if (Array.isArray(pt) && pt.length >= 2) return [pt[0], pt[1]];
+      if (
+        ArrayBuffer.isView(pt) &&
+        !(pt instanceof DataView) &&
+        !(pt instanceof Uint8Array) &&
+        !(typeof Buffer !== "undefined" && Buffer.isBuffer(pt))
+      ) {
+        const arr = Array.from(pt as unknown as ArrayLike<unknown>);
+        if (arr.length >= 2) return [arr[0], arr[1]];
+      }
       if (isRecord(pt)) {
         const lat = pt["lat"] ?? pt["latitude"];
         const lon = pt["lon"] ?? pt["lng"] ?? pt["longitude"];
         if (lat !== undefined || lon !== undefined) return [lat, lon];
       }
       return null;
+    };
+    const camelCopyRecord = (rec: Record<string, unknown>): Record<string, unknown> => {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(rec)) {
+        const camelKey = k.replace(/_([a-z0-9])/g, (_, letter: string) =>
+          letter.toUpperCase(),
+        );
+        out[camelKey] = v;
+      }
+      return out;
     };
     const pt1 = extractPt(args[0]);
     const pt2 = extractPt(args[1]);
@@ -8022,12 +8041,15 @@ function normalizeParams(
       if (typeof args[2] === "string") {
         out["unit"] = args[2];
       } else if (isRecord(args[2])) {
-        Object.assign(out, args[2]);
+        Object.assign(out, camelCopyRecord(args[2]));
       }
       return out;
     }
     if (args.length === 2 && isRecord(args[0]) && typeof args[1] === "string") {
-      return { ...args[0], unit: args[1] };
+      return { ...camelCopyRecord(args[0]), unit: args[1] };
+    }
+    if (args.length === 2 && isRecord(args[0]) && isRecord(args[1])) {
+      return { ...camelCopyRecord(args[0]), ...camelCopyRecord(args[1]) };
     }
   }
 
@@ -8041,11 +8063,52 @@ function normalizeParams(
     methodName === "withinRadius" ||
     scopedKey === "geo.withinRadius"
   ) {
+    const isNumericLikeStr = (s: string): boolean =>
+      /^\s*[-+]?(?:(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|0[xXbBoO][0-9a-fA-F]+|Infinity)\s*$/i.test(
+        s,
+      );
+    const isCoordTupleArg = (val: unknown): boolean =>
+      Array.isArray(val) &&
+      val.length === 2 &&
+      typeof val[0] === "string" &&
+      typeof val[1] === "string" &&
+      !isNumericLikeStr(val[0]) &&
+      !isNumericLikeStr(val[1]);
+    const isNonNumericColStr = (val: unknown): boolean =>
+      typeof val === "string" && val.trim() !== "" && !isNumericLikeStr(val);
+    const isCenterTuple = (val: unknown): boolean =>
+      (Array.isArray(val) && val.length >= 2) ||
+      (ArrayBuffer.isView(val) &&
+        !(val instanceof DataView) &&
+        !(val instanceof Uint8Array) &&
+        !(typeof Buffer !== "undefined" && Buffer.isBuffer(val)) &&
+        (val as unknown as ArrayLike<unknown>).length >= 2);
+    const isCenterTupleOrObj = (val: unknown): boolean =>
+      isCenterTuple(val) ||
+      (isRecord(val) &&
+        ("lat" in val ||
+          "latitude" in val ||
+          "lon" in val ||
+          "lng" in val ||
+          "longitude" in val));
+    const unquotedArg0 =
+      typeof args[0] === "string"
+        ? args[0]
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+        : "";
     const hasLeadingSchema =
       args.length >= 2 &&
       typeof args[0] === "string" &&
-      /^(?:main|temp)$/i.test(args[0].trim()) &&
-      typeof args[1] === "string";
+      typeof args[1] === "string" &&
+      ((/^(?:main|temp)$/i.test(unquotedArg0) &&
+        (Array.isArray(args[2]) || typeof args[3] === "string")) ||
+        isCoordTupleArg(args[2]) ||
+        (isNonNumericColStr(args[2]) &&
+          isNonNumericColStr(args[3]) &&
+          (args.length >= 7 ||
+            (args.length >= 5 && isCenterTupleOrObj(args[4])))));
     const coordIdx = hasLeadingSchema ? 2 : 1;
     const coordArg = args[coordIdx];
     const hasCoordTuple =
@@ -8054,16 +8117,9 @@ function normalizeParams(
       typeof coordArg[0] === "string" &&
       typeof coordArg[1] === "string";
     const centerIdx = coordIdx + (hasCoordTuple ? 1 : 2);
-    const isCenterTupleOrObj = (val: unknown): boolean =>
-      (Array.isArray(val) && val.length >= 2) ||
-      (isRecord(val) &&
-        ("lat" in val ||
-          "latitude" in val ||
-          "lon" in val ||
-          "lng" in val ||
-          "longitude" in val));
     const hasCompactCenter =
-      args.length >= centerIdx + 2 && isCenterTupleOrObj(args[centerIdx]);
+      (args.length >= centerIdx + 1 && isCenterTuple(args[centerIdx])) ||
+      (args.length >= centerIdx + 2 && isCenterTupleOrObj(args[centerIdx]));
     const prefixNearby = [
       ...(hasLeadingSchema ? ["schema", "table"] : ["table"]),
       ...(hasCoordTuple ? ["coordColumns"] : ["latColumn", "lonColumn"]),
@@ -8083,9 +8139,9 @@ function normalizeParams(
           /[=<>!()]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(t)
         );
       };
-      const isNumericLikeStr = (s: string): boolean =>
-        /^\s*[-+]?(?:(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|0[xXbBoO][0-9a-fA-F]+|Infinity)\s*$/i.test(
-          s,
+      const isUnitStr = (s: string): boolean =>
+        /^(?:km|kms|kilometer|kilometers|kilometre|kilometres|miles|mile|mi|meters|meter|metre|metres|m)$/i.test(
+          s.trim(),
         );
       const dynamicMapping = [...baseNearby];
       const restKeys = ["unit", "limit", "returnColumns", "conditions"];
@@ -8093,6 +8149,7 @@ function normalizeParams(
         const arg = args[i];
         if (
           (typeof arg === "number" ||
+            typeof arg === "bigint" ||
             (typeof arg === "string" && isNumericLikeStr(arg))) &&
           !dynamicMapping.includes("limit")
         ) {
@@ -8116,7 +8173,10 @@ function normalizeParams(
             !dynamicMapping.includes("returnColumns")
           ) {
             dynamicMapping.push("returnColumns");
-          } else if (!dynamicMapping.includes("unit")) {
+          } else if (
+            !dynamicMapping.includes("unit") &&
+            (!dynamicMapping.includes("limit") || isUnitStr(arg))
+          ) {
             dynamicMapping.push("unit");
           } else if (!dynamicMapping.includes("returnColumns")) {
             dynamicMapping.push("returnColumns");
@@ -8143,25 +8203,33 @@ function normalizeParams(
     methodName === "geoBoundingBox" ||
     scopedKey === "geo.geoBoundingBox"
   ) {
-    const hasLeadingSchema =
-      args.length >= 2 &&
-      typeof args[0] === "string" &&
-      /^(?:main|temp)$/i.test(args[0].trim()) &&
-      typeof args[1] === "string";
-    const coordIdx = hasLeadingSchema ? 2 : 1;
-    const coordArg = args[coordIdx];
-    const hasCoordTuple =
-      Array.isArray(coordArg) &&
-      coordArg.length === 2 &&
-      typeof coordArg[0] === "string" &&
-      typeof coordArg[1] === "string";
-    const boundsIdx = coordIdx + (hasCoordTuple ? 1 : 2);
+    const isNumericLikeStr = (s: string): boolean =>
+      /^\s*[-+]?(?:(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|0[xXbBoO][0-9a-fA-F]+|Infinity)\s*$/i.test(
+        s,
+      );
+    const isCoordTupleArg = (val: unknown): boolean =>
+      Array.isArray(val) &&
+      val.length === 2 &&
+      typeof val[0] === "string" &&
+      typeof val[1] === "string" &&
+      !isNumericLikeStr(val[0]) &&
+      !isNumericLikeStr(val[1]);
+    const isNonNumericColStr = (val: unknown): boolean =>
+      typeof val === "string" && val.trim() !== "" && !isNumericLikeStr(val);
     const isBoundsTupleOrObj = (val: unknown): boolean =>
       (Array.isArray(val) &&
         val.length === 4 &&
         val.every(
-          (item) => typeof item === "number" || typeof item === "string",
+          (item) =>
+            typeof item === "number" ||
+            typeof item === "bigint" ||
+            typeof item === "string",
         )) ||
+      (ArrayBuffer.isView(val) &&
+        !(val instanceof DataView) &&
+        !(val instanceof Uint8Array) &&
+        !(typeof Buffer !== "undefined" && Buffer.isBuffer(val)) &&
+        (val as unknown as ArrayLike<unknown>).length >= 4) ||
       (isRecord(val) &&
         ("minLat" in val ||
           "maxLat" in val ||
@@ -8177,6 +8245,32 @@ function normalizeParams(
           "north" in val ||
           "west" in val ||
           "east" in val));
+    const unquotedArg0 =
+      typeof args[0] === "string"
+        ? args[0]
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+        : "";
+    const hasLeadingSchema =
+      args.length >= 2 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      ((/^(?:main|temp)$/i.test(unquotedArg0) &&
+        (Array.isArray(args[2]) || typeof args[3] === "string")) ||
+        isCoordTupleArg(args[2]) ||
+        (isNonNumericColStr(args[2]) &&
+          isNonNumericColStr(args[3]) &&
+          (args.length >= 8 ||
+            (args.length >= 5 && isBoundsTupleOrObj(args[4])))));
+    const coordIdx = hasLeadingSchema ? 2 : 1;
+    const coordArg = args[coordIdx];
+    const hasCoordTuple =
+      Array.isArray(coordArg) &&
+      coordArg.length === 2 &&
+      typeof coordArg[0] === "string" &&
+      typeof coordArg[1] === "string";
+    const boundsIdx = coordIdx + (hasCoordTuple ? 1 : 2);
     const hasCompactBounds =
       args.length > boundsIdx && isBoundsTupleOrObj(args[boundsIdx]);
     const prefixBbox = [
@@ -8198,16 +8292,13 @@ function normalizeParams(
           /[=<>!()]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(t)
         );
       };
-      const isNumericLikeStr = (s: string): boolean =>
-        /^\s*[-+]?(?:(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|0[xXbBoO][0-9a-fA-F]+|Infinity)\s*$/i.test(
-          s,
-        );
       const dynamicMapping = [...baseBbox];
       const restKeys = ["limit", "returnColumns", "conditions"];
       for (let i = baseBbox.length; i < args.length; i++) {
         const arg = args[i];
         if (
           (typeof arg === "number" ||
+            typeof arg === "bigint" ||
             (typeof arg === "string" && isNumericLikeStr(arg))) &&
           !dynamicMapping.includes("limit")
         ) {
@@ -8249,11 +8340,34 @@ function normalizeParams(
     methodName === "geoCluster" ||
     scopedKey === "geo.geoCluster"
   ) {
+    const isNumericLikeStr = (s: string): boolean =>
+      /^\s*[-+]?(?:(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|0[xXbBoO][0-9a-fA-F]+|Infinity)\s*$/i.test(
+        s,
+      );
+    const isCoordTupleArg = (val: unknown): boolean =>
+      Array.isArray(val) &&
+      val.length === 2 &&
+      typeof val[0] === "string" &&
+      typeof val[1] === "string" &&
+      !isNumericLikeStr(val[0]) &&
+      !isNumericLikeStr(val[1]);
+    const isNonNumericColStr = (val: unknown): boolean =>
+      typeof val === "string" && val.trim() !== "" && !isNumericLikeStr(val);
+    const unquotedArg0 =
+      typeof args[0] === "string"
+        ? args[0]
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+        : "";
     const hasLeadingSchema =
       args.length >= 2 &&
       typeof args[0] === "string" &&
-      /^(?:main|temp)$/i.test(args[0].trim()) &&
-      typeof args[1] === "string";
+      typeof args[1] === "string" &&
+      ((/^(?:main|temp)$/i.test(unquotedArg0) &&
+        (Array.isArray(args[2]) || typeof args[3] === "string")) ||
+        isCoordTupleArg(args[2]) ||
+        (isNonNumericColStr(args[2]) && isNonNumericColStr(args[3])));
     const coordIdx = hasLeadingSchema ? 2 : 1;
     const coordArg = args[coordIdx];
     const hasCoordTuple =
@@ -8277,16 +8391,13 @@ function normalizeParams(
           /[=<>!()]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(t)
         );
       };
-      const isNumericLikeStr = (s: string): boolean =>
-        /^\s*[-+]?(?:(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|0[xXbBoO][0-9a-fA-F]+|Infinity)\s*$/i.test(
-          s,
-        );
       const dynamicMapping = [...baseCluster];
       const restKeys = ["gridSize", "limit", "conditions"];
       for (let i = baseCluster.length; i < args.length; i++) {
         const arg = args[i];
         if (
           typeof arg === "number" ||
+          typeof arg === "bigint" ||
           (typeof arg === "string" && isNumericLikeStr(arg))
         ) {
           if (!dynamicMapping.includes("gridSize")) {

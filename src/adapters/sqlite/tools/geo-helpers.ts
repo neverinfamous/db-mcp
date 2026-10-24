@@ -235,8 +235,12 @@ export async function resolveGeoTableAndColumns(
 
   const tablePrefix = `${resolvedTable.toLowerCase()}.`;
   const effectiveSchema = (schema !== "" ? schema : "main").toLowerCase();
+  const schemaTablePrefix = `${effectiveSchema}.${tablePrefix}`;
   const extractCandidate = (colRef: string): { candidate: string; validQualifier: boolean } => {
     const rawUnquoted = unquoteIdentifier(colRef);
+    if (rawUnquoted.toLowerCase().startsWith(schemaTablePrefix) && rawUnquoted.length > schemaTablePrefix.length) {
+      return { candidate: unquoteIdentifier(rawUnquoted.slice(schemaTablePrefix.length)), validQualifier: true };
+    }
     if (rawUnquoted.toLowerCase().startsWith(tablePrefix) && rawUnquoted.length > tablePrefix.length) {
       return { candidate: unquoteIdentifier(rawUnquoted.slice(tablePrefix.length)), validQualifier: true };
     }
@@ -418,13 +422,27 @@ export async function resolveGeoTableAndColumns(
  */
 export function resolveGeoDistanceAliases(params: unknown): unknown {
   const aliased = resolveAliases(params, {
+    lat_1: "lat1", lon_1: "lon1", lng_1: "lon1",
+    lat_2: "lat2", lon_2: "lon2", lng_2: "lon2",
     latitude1: "lat1", longitude1: "lon1", lng1: "lon1",
-    latitude2: "lat2", longitude2: "lon2", lng2: "lon2", units: "unit",
+    latitude_1: "lat1", longitude_1: "lon1",
+    latitude2: "lat2", longitude2: "lon2", lng2: "lon2",
+    latitude_2: "lat2", longitude_2: "lon2",
+    units: "unit", distanceUnit: "unit", distance_unit: "unit",
   });
   if (typeof aliased === "object" && aliased !== null && !Array.isArray(aliased)) {
     const rec = { ...(aliased as Record<string, unknown>) };
     const extractPt = (pt: unknown): [unknown, unknown] | null => {
       if (Array.isArray(pt) && pt.length >= 2) return [pt[0], pt[1]];
+      if (
+        ArrayBuffer.isView(pt) &&
+        !(pt instanceof DataView) &&
+        !(pt instanceof Uint8Array) &&
+        !(typeof Buffer !== "undefined" && Buffer.isBuffer(pt))
+      ) {
+        const arr = Array.from(pt as unknown as ArrayLike<unknown>);
+        if (arr.length >= 2) return [arr[0], arr[1]];
+      }
       if (typeof pt === "object" && pt !== null) {
         const p = pt as Record<string, unknown>;
         const lat = p["lat"] ?? p["latitude"];
@@ -433,9 +451,28 @@ export function resolveGeoDistanceAliases(params: unknown): unknown {
       }
       return null;
     };
-    const p1 = extractPt(rec["point1"] ?? rec["from"]);
+    const p1 = extractPt(
+      rec["point1"] ??
+        rec["point_1"] ??
+        rec["p1"] ??
+        rec["p_1"] ??
+        rec["from"] ??
+        rec["start"] ??
+        rec["origin"] ??
+        rec["source"],
+    );
     if (p1) { rec["lat1"] ??= p1[0]; rec["lon1"] ??= p1[1]; }
-    const p2 = extractPt(rec["point2"] ?? rec["to"]);
+    const p2 = extractPt(
+      rec["point2"] ??
+        rec["point_2"] ??
+        rec["p2"] ??
+        rec["p_2"] ??
+        rec["to"] ??
+        rec["end"] ??
+        rec["destination"] ??
+        rec["dest"] ??
+        rec["target"],
+    );
     if (p2) { rec["lat2"] ??= p2[0]; rec["lon2"] ??= p2[1]; }
     return rec;
   }
@@ -458,7 +495,8 @@ export function resolveGeoTableAliases(params: unknown): unknown {
     selectColumns: "returnColumns", columns: "returnColumns", select: "returnColumns",
     cols: "returnColumns", fields: "returnColumns", columnNames: "returnColumns",
     maxResults: "limit", maxRows: "limit", topK: "limit", max: "limit",
-    rad: "radius", maxDistance: "radius", units: "unit",
+    rad: "radius", maxDistance: "radius", distance: "radius",
+    units: "unit", distanceUnit: "unit", distance_unit: "unit",
   });
   aliased = resolveAliases(aliased, {
     condition: "conditions", filter: "conditions", where: "whereClause",
@@ -466,15 +504,28 @@ export function resolveGeoTableAliases(params: unknown): unknown {
 
   if (typeof aliased === "object" && aliased !== null && !Array.isArray(aliased)) {
     const rec = { ...(aliased as Record<string, unknown>) };
-    const schemaVal = rec["schema"] ?? rec["database"] ?? rec["db"];
+    const schemaVal = rec["schema"] ?? rec["database"] ?? rec["db"] ?? rec["alias"];
     if (
       typeof schemaVal === "string" &&
       schemaVal.trim() !== "" &&
       typeof rec["table"] === "string" &&
-      rec["table"].trim() !== "" &&
-      parseTableReference(rec["table"].trim()).schema === undefined
+      rec["table"].trim() !== ""
     ) {
-      rec["table"] = `${quoteSingleIdentifier(unquoteIdentifier(schemaVal.trim()))}.${quoteSingleIdentifier(unquoteIdentifier(rec["table"].trim()))}`;
+      const cleanSchema = unquoteIdentifier(schemaVal.trim()).trim();
+      const rawTable = rec["table"].trim();
+      const parsedTable = parseTableReference(rawTable);
+      if (
+        cleanSchema !== "" &&
+        (parsedTable.schema === undefined ||
+          parsedTable.schema === "" ||
+          parsedTable.schema.toLowerCase() !== cleanSchema.toLowerCase())
+      ) {
+        const innerTable =
+          parsedTable.schema?.toLowerCase() === cleanSchema.toLowerCase()
+            ? parsedTable.table
+            : unquoteIdentifier(rawTable);
+        rec["table"] = `${quoteSingleIdentifier(cleanSchema)}.${quoteSingleIdentifier(innerTable)}`;
+      }
     }
 
     const coordCols =
@@ -527,11 +578,25 @@ export function resolveGeoTableAliases(params: unknown): unknown {
       }
     }
 
+    const toNumericTuple = (v: unknown): unknown[] | null => {
+      if (Array.isArray(v)) return v as unknown[];
+      if (
+        ArrayBuffer.isView(v) &&
+        !(v instanceof DataView) &&
+        !(v instanceof Uint8Array) &&
+        !(typeof Buffer !== "undefined" && Buffer.isBuffer(v))
+      ) {
+        return Array.from(v as unknown as ArrayLike<unknown>);
+      }
+      return null;
+    };
+
     const centerPt = rec["center"] ?? rec["point"];
     if (centerPt !== undefined) {
-      if (Array.isArray(centerPt) && centerPt.length >= 2) {
-        rec["centerLat"] ??= centerPt[0];
-        rec["centerLon"] ??= centerPt[1];
+      const centerTuple = toNumericTuple(centerPt);
+      if (centerTuple !== null && centerTuple.length >= 2) {
+        rec["centerLat"] ??= centerTuple[0];
+        rec["centerLon"] ??= centerTuple[1];
       } else if (typeof centerPt === "object" && centerPt !== null) {
         const cp = centerPt as Record<string, unknown>;
         const cLat = cp["lat"] ?? cp["latitude"];
@@ -543,11 +608,12 @@ export function resolveGeoTableAliases(params: unknown): unknown {
 
     const boundsVal = rec["bounds"] ?? rec["bbox"] ?? rec["boundingBox"];
     if (boundsVal !== undefined) {
-      if (Array.isArray(boundsVal) && boundsVal.length >= 4) {
-        rec["minLat"] ??= boundsVal[0];
-        rec["maxLat"] ??= boundsVal[1];
-        rec["minLon"] ??= boundsVal[2];
-        rec["maxLon"] ??= boundsVal[3];
+      const boundsTuple = toNumericTuple(boundsVal);
+      if (boundsTuple !== null && boundsTuple.length >= 4) {
+        rec["minLat"] ??= boundsTuple[0];
+        rec["maxLat"] ??= boundsTuple[1];
+        rec["minLon"] ??= boundsTuple[2];
+        rec["maxLon"] ??= boundsTuple[3];
       } else if (typeof boundsVal === "object" && boundsVal !== null) {
         const bp = boundsVal as Record<string, unknown>;
         const bMinLat =

@@ -90,6 +90,29 @@ export async function validateTableExists(
   }
 
   if (!tableCheck.rows || tableCheck.rows.length === 0) {
+    // Fallback for outer-quoted schema-qualified references (e.g. '"main.test_locations"')
+    const innerParsed = parseTableReference(table);
+    if (
+      innerParsed.schema !== undefined &&
+      innerParsed.schema.trim() !== "" &&
+      innerParsed.table.trim() !== "" &&
+      !/^\.+$/.test(innerParsed.table.trim()) &&
+      (!schema || innerParsed.schema.toLowerCase() === schema.toLowerCase())
+    ) {
+      let innerMappedTable = innerParsed.table;
+      if (innerMappedTable.toLowerCase() === "sqlite_master") innerMappedTable = "sqlite_schema";
+      if (innerMappedTable.toLowerCase() === "sqlite_temp_master") innerMappedTable = "sqlite_temp_schema";
+      const innerCheck = await adapter.executeReadQuery(
+        "SELECT schema, name FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)",
+        [innerMappedTable, innerParsed.schema],
+      );
+      if (innerCheck.rows && innerCheck.rows.length > 0) {
+        tableCheck = innerCheck;
+      }
+    }
+  }
+
+  if (!tableCheck.rows || tableCheck.rows.length === 0) {
     throw new ResourceNotFoundError(
       `Table '${tableName}' does not exist`,
       "TABLE_NOT_FOUND",
