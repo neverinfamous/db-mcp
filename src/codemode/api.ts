@@ -11748,6 +11748,8 @@ function normalizeParams(
       typeof v === "boolean" ||
       v === 1 ||
       v === 0 ||
+      v === 1n ||
+      v === 0n ||
       (typeof v === "string" &&
         ["true", "false", "1", "0"].includes(v.trim().toLowerCase()));
     const cleanStr = (v: unknown): string =>

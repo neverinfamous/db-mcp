@@ -81,6 +81,27 @@ export async function lookupVirtualTable(
   quoteSingleIdentifier(rawUnquotedTable);
   quoteIdentifier(rawName);
 
+  const isTargetQuoted =
+    (rawName.startsWith('"') && rawName.endsWith('"')) ||
+    (rawName.startsWith("'") && rawName.endsWith("'")) ||
+    (rawName.startsWith("`") && rawName.endsWith("`")) ||
+    (rawName.startsWith("[") && rawName.endsWith("]"));
+  const parsedUnquotedRaw =
+    isTargetQuoted && rawUnquotedTable.includes(".")
+      ? parseTableReference(rawUnquotedTable)
+      : undefined;
+  const parsedUnquoted =
+    parsedUnquotedRaw?.schema !== undefined
+      ? {
+          schema: unquoteIdentifier(parsedUnquotedRaw.schema.trim()),
+          table: unquoteIdentifier(parsedUnquotedRaw.table.trim()),
+        }
+      : undefined;
+  const hasQuotedQualifiedFallback =
+    parsedUnquoted?.schema !== undefined &&
+    parsedUnquoted.schema !== "" &&
+    parsedUnquoted.table !== "";
+
   let explicitSchema: string | undefined;
   let isQuotedExplicitSchema = false;
   if (input.schema !== undefined) {
@@ -200,6 +221,21 @@ export async function lookupVirtualTable(
           foundSchema = matchedDbName;
           actualTableName = parsed.table;
         }
+      } else if (
+        hasQuotedQualifiedFallback &&
+        parsedUnquoted?.schema?.toLowerCase() === lowerSchema
+      ) {
+        quoteSingleIdentifier(parsedUnquoted.table);
+        quoteSingleIdentifier(parsedUnquoted.schema);
+        sqlResult = await adapter.executeReadQuery(
+          `SELECT name, sql, type FROM ${prefix}sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
+          [parsedUnquoted.table],
+        );
+        actualTableName = parsedUnquoted.table;
+        displayTable = `${matchedDbName}.${parsedUnquoted.table}`;
+        if (sqlResult.rows && sqlResult.rows.length > 0) {
+          foundSchema = matchedDbName;
+        }
       }
     }
   } else {
@@ -236,6 +272,35 @@ export async function lookupVirtualTable(
           foundSchema = schema;
           actualTableName = fallbackTableName;
           break;
+        }
+      }
+    }
+
+    // Fallback for outer-quoted schema-qualified names (e.g. '"main.test_articles_fts"')
+    if (
+      (!sqlResult.rows || sqlResult.rows.length === 0) &&
+      hasQuotedQualifiedFallback &&
+      parsedUnquoted?.schema !== undefined
+    ) {
+      const lowerUnquotedSchema = parsedUnquoted.schema.toLowerCase();
+      const matchedDbName =
+        dbNames.find((n) => n.toLowerCase() === lowerUnquotedSchema) ??
+        (lowerUnquotedSchema === "main" || lowerUnquotedSchema === "temp"
+          ? lowerUnquotedSchema
+          : undefined);
+      if (matchedDbName) {
+        quoteSingleIdentifier(parsedUnquoted.table);
+        quoteSingleIdentifier(parsedUnquoted.schema);
+        const prefix = quoteSingleIdentifier(matchedDbName) + ".";
+        sqlResult = await adapter.executeReadQuery(
+          `SELECT name, sql, type FROM ${prefix}sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
+          [parsedUnquoted.table],
+        );
+        schemaPart = matchedDbName;
+        actualTableName = parsedUnquoted.table;
+        displayTable = `${matchedDbName}.${parsedUnquoted.table}`;
+        if (sqlResult.rows && sqlResult.rows.length > 0) {
+          foundSchema = matchedDbName;
         }
       }
     }

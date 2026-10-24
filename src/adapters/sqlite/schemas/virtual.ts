@@ -380,20 +380,42 @@ const listVtableSchemaField = z
 
 export const ListVirtualTablesSchema = z.preprocess(
   (val) =>
-    resolveAliases(val, {
-      filter: "pattern",
-      like: "pattern",
-      query: "pattern",
-      search: "pattern",
-      name: "pattern",
-      tableName: "pattern",
-      table: "pattern",
-      where: "pattern",
-      whereClause: "pattern",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-    }),
+    stripNullOptionalFields(
+      resolveAliasesMoved(val, {
+        filter: "pattern",
+        like: "pattern",
+        query: "pattern",
+        search: "pattern",
+        name: "pattern",
+        tableName: "pattern",
+        table_name: "pattern",
+        table: "pattern",
+        where: "pattern",
+        whereClause: "pattern",
+        where_clause: "pattern",
+        database: "schema",
+        db: "schema",
+        alias: "schema",
+      }),
+      [
+        "pattern",
+        "filter",
+        "like",
+        "query",
+        "search",
+        "name",
+        "tableName",
+        "table_name",
+        "table",
+        "where",
+        "whereClause",
+        "where_clause",
+        "schema",
+        "database",
+        "db",
+        "alias",
+      ],
+    ),
   z
     .object({
       pattern: listVtablePatternField.describe(
@@ -426,16 +448,33 @@ const vtableNameField = z
 
 export const VirtualTableInfoSchema = z.preprocess(
   (val) =>
-    resolveAliases(val, {
-      table: "tableName",
-      name: "tableName",
-      vtable: "tableName",
-      virtualTable: "tableName",
-      target: "tableName",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-    }),
+    stripNullOptionalFields(
+      resolveAliasesMoved(val, {
+        table_name: "tableName",
+        table: "tableName",
+        name: "tableName",
+        vtable: "tableName",
+        virtualTable: "tableName",
+        virtual_table: "tableName",
+        target: "tableName",
+        database: "schema",
+        db: "schema",
+        alias: "schema",
+      }),
+      [
+        "table_name",
+        "table",
+        "name",
+        "vtable",
+        "virtualTable",
+        "virtual_table",
+        "target",
+        "schema",
+        "database",
+        "db",
+        "alias",
+      ],
+    ),
   z
     .object({
       tableName: vtableNameField.describe("Name of the virtual table"),
@@ -456,18 +495,40 @@ export const VirtualTableInfoSchema = z.preprocess(
 
 export const DropVirtualTableSchema = z.preprocess(
   (val) =>
-    resolveAliases(val, {
-      table: "tableName",
-      name: "tableName",
-      vtable: "tableName",
-      virtualTable: "tableName",
-      target: "tableName",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-      if_exists: "ifExists",
-      ignoreMissing: "ifExists",
-    }),
+    stripNullOptionalFields(
+      resolveAliasesMoved(val, {
+        table_name: "tableName",
+        table: "tableName",
+        name: "tableName",
+        vtable: "tableName",
+        virtualTable: "tableName",
+        virtual_table: "tableName",
+        target: "tableName",
+        database: "schema",
+        db: "schema",
+        alias: "schema",
+        if_exists: "ifExists",
+        ignoreMissing: "ifExists",
+        ignore_missing: "ifExists",
+      }),
+      [
+        "table_name",
+        "table",
+        "name",
+        "vtable",
+        "virtualTable",
+        "virtual_table",
+        "target",
+        "schema",
+        "database",
+        "db",
+        "alias",
+        "ifExists",
+        "if_exists",
+        "ignoreMissing",
+        "ignore_missing",
+      ],
+    ),
   z
     .object({
       tableName: vtableNameField.describe("Name of the virtual table to drop"),

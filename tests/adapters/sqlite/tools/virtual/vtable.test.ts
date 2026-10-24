@@ -527,6 +527,21 @@ describe("createVirtualTableInfoTool", () => {
     expect(swappedRes.name).toBe("ext_db.ext_vt");
     expect(swappedRes.module).toBe("rtree");
 
+    // Outer-quoted schema-qualified fallback (without and with explicit schema)
+    const quotedQualRes = (await tool.handler(
+      { tableName: '"ext_db.ext_vt"', schema: null, table: null },
+      ctx,
+    )) as { success: boolean; name?: string; module?: string };
+    expect(quotedQualRes.success).toBe(true);
+    expect(quotedQualRes.name).toBe("ext_db.ext_vt");
+
+    const quotedQualWithSchemaRes = (await tool.handler(
+      { tableName: '"ext_db.ext_vt"', schema: "ext_db" },
+      ctx,
+    )) as { success: boolean; name?: string; module?: string };
+    expect(quotedQualWithSchemaRes.success).toBe(true);
+    expect(quotedQualWithSchemaRes.name).toBe("ext_db.ext_vt");
+
     for (const invalidInput of [
       { tableName: '""."my_vt"' },
       { tableName: '"" .my_vt' },
@@ -689,6 +704,38 @@ describe("createDropVirtualTableTool", () => {
     )) as { success: boolean; message?: string };
     expect(ignoreMissingDrop.success).toBe(true);
     expect(ignoreMissingDrop.message).toContain("did not exist");
+
+    // Outer-quoted schema-qualified fallback + null optional/alias stripping
+    const quotedQualDrop = (await tool.handler(
+      {
+        tableName: '"main.vtbl"',
+        schema: null,
+        table: null,
+        ifExists: null,
+        ignoreMissing: null,
+      },
+      ctx,
+    )) as { success: boolean; message?: string };
+    expect(quotedQualDrop.success).toBe(true);
+    expect(quotedQualDrop.message).toBe("Dropped virtual table 'main.vtbl'");
+
+    const quotedQualExplicitSchemaDrop = (await tool.handler(
+      { tableName: '"main.vtbl"', schema: "main" },
+      ctx,
+    )) as { success: boolean; message?: string };
+    expect(quotedQualExplicitSchemaDrop.success).toBe(true);
+    expect(quotedQualExplicitSchemaDrop.message).toBe(
+      "Dropped virtual table 'main.vtbl'",
+    );
+
+    const quotedQualMissingIfExists = (await tool.handler(
+      { tableName: '"main.missing_vtbl"', ifExists: 1n },
+      ctx,
+    )) as { success: boolean; message?: string };
+    expect(quotedQualMissingIfExists.success).toBe(true);
+    expect(quotedQualMissingIfExists.message).toBe(
+      "Virtual table 'main.missing_vtbl' did not exist (no action taken)",
+    );
 
     for (const invalidInput of [
       { tableName: '""."vtbl"', ifExists: true },
