@@ -11552,11 +11552,18 @@ function normalizeParams(
   }
 
   if (
-    (methodName === "restore" || scopedKey === "admin.restore") &&
+    (methodName === "restore" ||
+      methodName === "load" ||
+      scopedKey === "admin.restore" ||
+      scopedKey === "admin.load") &&
     (typeof args[0] === "boolean" ||
+      args[0] === 1 ||
+      args[0] === 0 ||
+      args[0] === 1n ||
+      args[0] === 0n ||
       (typeof args[0] === "string" &&
-        ["true", "false"].includes(args[0].trim().toLowerCase()))) &&
-    typeof args[1] === "string"
+        ["true", "false", "1", "0"].includes(args[0].trim().toLowerCase()))) &&
+    (typeof args[1] === "string" || isRecord(args[1]))
   ) {
     effectiveParamMapping = ["allowTriggers", "sourcePath"];
   }

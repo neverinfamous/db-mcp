@@ -319,7 +319,8 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
             const xinfoResult = await adapter.executeQuery(
               `PRAGMA ${alias}.table_xinfo('${escapedTableName}')`,
             );
-            const rawColumnNames = (xinfoResult.rows ?? [])
+            const allXinfoRows = xinfoResult.rows ?? [];
+            const rawColumnNames = allXinfoRows
               .filter((col) => col["hidden"] === 0)
               .map((col) => rowString(col, "name"));
             const validColumns = rawColumnNames.map((name) =>
@@ -330,7 +331,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
             const hasWithoutRowid = /\bWITHOUT\s+ROWID\b/i.test(cleanSql);
 
             const lowerColNames = new Set(
-              rawColumnNames.map((c) => c.toLowerCase()),
+              allXinfoRows.map((col) => rowString(col, "name").toLowerCase()),
             );
             const rowidAlias = !lowerColNames.has("rowid")
               ? "rowid"
@@ -474,27 +475,19 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
       } catch (error: unknown) {
         return { ...formatHandlerError(error), sourcePath: input.sourcePath };
       } finally {
-        await adapter
-          .rawQuery("PRAGMA writable_schema = OFF", undefined)
-          .catch(() => {
-            /* ignore */
-          });
-        await adapter
-          .rawQuery("PRAGMA defensive = ON", undefined)
-          .catch(() => {
-            /* ignore */
-          });
+        for (const stmt of [
+          "PRAGMA writable_schema = OFF",
+          "PRAGMA defensive = ON",
+        ]) {
+          await adapter.rawQuery(stmt, undefined).catch(() => undefined);
+        }
         setNativeUnsafeMode(adapter, false);
-        await adapter
-          .rawQuery("PRAGMA foreign_keys = ON", undefined)
-          .catch(() => {
-            /* ignore */
-          });
-        await adapter
-          .rawQuery(`DETACH DATABASE ${alias}`, undefined)
-          .catch(() => {
-            /* ignore */
-          });
+        for (const stmt of [
+          "PRAGMA foreign_keys = ON",
+          `DETACH DATABASE ${alias}`,
+        ]) {
+          await adapter.rawQuery(stmt, undefined).catch(() => undefined);
+        }
       }
     },
   };

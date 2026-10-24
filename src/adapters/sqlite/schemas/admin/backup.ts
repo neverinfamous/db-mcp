@@ -64,6 +64,7 @@ export const BackupSchema = z.preprocess(
 );
 
 const coerceBoolean = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "string") {
     const lower = val.trim().toLowerCase();
     if (lower === "true" || lower === "1") return true;
@@ -72,6 +73,10 @@ const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "number") {
     if (val === 1) return true;
     if (val === 0) return false;
+  }
+  if (typeof val === "bigint") {
+    if (val === 1n) return true;
+    if (val === 0n) return false;
   }
   return val;
 };
@@ -84,14 +89,32 @@ const restorePathField = z
 
 export const RestoreSchema = z.preprocess(
   (val) =>
-    resolveAliases(val, {
-      backupPath: "sourcePath",
-      targetPath: "sourcePath",
-      outputPath: "sourcePath",
-      filePath: "sourcePath",
-      filepath: "sourcePath",
-      path: "sourcePath",
-    }),
+    stripNullAliasFields(
+      resolveAliasesMoved(val, {
+        backupPath: "sourcePath",
+        targetPath: "sourcePath",
+        outputPath: "sourcePath",
+        filePath: "sourcePath",
+        filepath: "sourcePath",
+        path: "sourcePath",
+        file: "sourcePath",
+        source: "sourcePath",
+        from: "sourcePath",
+        backup: "sourcePath",
+      }),
+      [
+        "backupPath",
+        "targetPath",
+        "outputPath",
+        "filePath",
+        "filepath",
+        "path",
+        "file",
+        "source",
+        "from",
+        "backup",
+      ],
+    ),
   z
     .object({
       sourcePath: restorePathField.describe("Path to backup file to restore from"),
@@ -101,6 +124,10 @@ export const RestoreSchema = z.preprocess(
       filePath: restorePathField.optional().describe("Alias for sourcePath"),
       filepath: restorePathField.optional().describe("Alias for sourcePath"),
       path: restorePathField.optional().describe("Alias for sourcePath"),
+      file: restorePathField.optional().describe("Alias for sourcePath"),
+      source: restorePathField.optional().describe("Alias for sourcePath"),
+      from: restorePathField.optional().describe("Alias for sourcePath"),
+      backup: restorePathField.optional().describe("Alias for sourcePath"),
       allowTriggers: z.preprocess(
         coerceBoolean,
         z
@@ -123,14 +150,30 @@ const verifyPathField = z
 
 export const VerifyBackupSchema = z.preprocess(
   (val) =>
-    resolveAliases(val, {
-      sourcePath: "backupPath",
-      targetPath: "backupPath",
-      outputPath: "backupPath",
-      filePath: "backupPath",
-      filepath: "backupPath",
-      path: "backupPath",
-    }),
+    stripNullAliasFields(
+      resolveAliasesMoved(val, {
+        sourcePath: "backupPath",
+        targetPath: "backupPath",
+        outputPath: "backupPath",
+        filePath: "backupPath",
+        filepath: "backupPath",
+        path: "backupPath",
+        file: "backupPath",
+        source: "backupPath",
+        backup: "backupPath",
+      }),
+      [
+        "sourcePath",
+        "targetPath",
+        "outputPath",
+        "filePath",
+        "filepath",
+        "path",
+        "file",
+        "source",
+        "backup",
+      ],
+    ),
   z
     .object({
       backupPath: verifyPathField.describe("Path to backup file to verify"),
@@ -140,6 +183,9 @@ export const VerifyBackupSchema = z.preprocess(
       filePath: verifyPathField.optional().describe("Alias for backupPath"),
       filepath: verifyPathField.optional().describe("Alias for backupPath"),
       path: verifyPathField.optional().describe("Alias for backupPath"),
+      file: verifyPathField.optional().describe("Alias for backupPath"),
+      source: verifyPathField.optional().describe("Alias for backupPath"),
+      backup: verifyPathField.optional().describe("Alias for backupPath"),
     })
     .strict(),
 );

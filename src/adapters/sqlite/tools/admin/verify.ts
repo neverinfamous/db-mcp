@@ -211,16 +211,21 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         try {
-          // Get page info
-          const pageCountResult = await adapter.executeQuery(
-            `PRAGMA ${alias}.page_count`,
-          );
-          const pageSizeResult = await adapter.executeQuery(
-            `PRAGMA ${alias}.page_size`,
-          );
-
-          const pageCount = rowNumber(pageCountResult.rows?.[0], "page_count");
-          const pageSize = rowNumber(pageSizeResult.rows?.[0], "page_size");
+          // Get page info (guard against corrupt page 1 throwing before integrity_check)
+          let pageCount = 0;
+          let pageSize = 0;
+          try {
+            const pageCountResult = await adapter.executeQuery(
+              `PRAGMA ${alias}.page_count`,
+            );
+            const pageSizeResult = await adapter.executeQuery(
+              `PRAGMA ${alias}.page_size`,
+            );
+            pageCount = rowNumber(pageCountResult.rows?.[0], "page_count");
+            pageSize = rowNumber(pageSizeResult.rows?.[0], "page_size");
+          } catch {
+            // Corrupt page 1 or unreadable header; integrity_check below will capture the error
+          }
 
           let isOk = false;
           let messages: string[] = [];
