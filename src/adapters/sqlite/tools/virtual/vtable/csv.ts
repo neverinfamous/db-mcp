@@ -111,10 +111,31 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
         quoteSingleIdentifier(rawUnquotedTable);
         quoteIdentifier(rawName);
 
+        const isTargetQuoted =
+          (rawName.startsWith('"') && rawName.endsWith('"')) ||
+          (rawName.startsWith("'") && rawName.endsWith("'")) ||
+          (rawName.startsWith("`") && rawName.endsWith("`")) ||
+          (rawName.startsWith("[") && rawName.endsWith("]"));
+        const hasQuotedQualifiedFallback =
+          isTargetQuoted &&
+          parsedRaw.schema === undefined &&
+          rawUnquotedTable.includes(".");
+        const parsedUnquotedRaw = hasQuotedQualifiedFallback
+          ? parseTableReference(rawUnquotedTable)
+          : undefined;
+        const parsedUnquoted =
+          parsedUnquotedRaw?.schema !== undefined
+            ? {
+                schema: unquoteIdentifier(parsedUnquotedRaw.schema.trim()),
+                table: unquoteIdentifier(parsedUnquotedRaw.table.trim()),
+              }
+            : undefined;
+
         let requestedSchema: string | undefined;
+        let isQuotedSchema = false;
         if (input.schema !== undefined) {
           const rawSchema = input.schema.trim();
-          const isQuotedSchema =
+          isQuotedSchema =
             (rawSchema.startsWith('"') && rawSchema.endsWith('"')) ||
             (rawSchema.startsWith("'") && rawSchema.endsWith("'")) ||
             (rawSchema.startsWith("`") && rawSchema.endsWith("`")) ||
@@ -218,29 +239,66 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
 
         let targetSchema: string | undefined;
         let actualTableName: string;
+        let displayTable = input.tableName;
 
         if (requestedSchema !== undefined) {
+          const currentSchema = requestedSchema;
           const matchedDb = dbNames.find(
-            (n) => n.toLowerCase() === requestedSchema.toLowerCase(),
+            (n) => n.toLowerCase() === currentSchema.toLowerCase(),
           );
           if (!matchedDb) {
-            throw new ResourceNotFoundError(
-              `Database schema '${requestedSchema}' not found`,
-              "DATABASE_NOT_FOUND",
-              {
-                resourceType: "database",
-                resourceName: requestedSchema,
-                suggestion:
-                  "Verify the attached database schema name via PRAGMA database_list, or use 'main' or 'temp'.",
-              },
-            );
+            const swappedDb =
+              parsed.schema === undefined
+                ? dbNames.find(
+                    (n) => n.toLowerCase() === rawUnquotedTable.toLowerCase(),
+                  )
+                : undefined;
+            if (swappedDb !== undefined) {
+              targetSchema = swappedDb;
+              const swappedParsed = parseTableReference(currentSchema);
+              actualTableName =
+                swappedParsed.schema?.toLowerCase() === swappedDb.toLowerCase()
+                  ? unquoteIdentifier(swappedParsed.table.trim())
+                  : currentSchema;
+              requestedSchema = swappedDb;
+              quoteSingleIdentifier(actualTableName);
+              displayTable = `${swappedDb}.${actualTableName}`;
+            } else {
+              if (!isQuotedSchema && currentSchema.includes(".")) {
+                throw new InvalidIdentifierError(
+                  input.schema ?? currentSchema,
+                  "Schema name cannot contain unquoted dots",
+                );
+              }
+              throw new ResourceNotFoundError(
+                `Database schema '${currentSchema}' not found`,
+                "DATABASE_NOT_FOUND",
+                {
+                  resourceType: "database",
+                  resourceName: currentSchema,
+                  suggestion:
+                    "Verify the attached database schema name via PRAGMA database_list, or use 'main' or 'temp'.",
+                },
+              );
+            }
+          } else {
+            targetSchema = matchedDb;
+            if (parsed.schema?.toLowerCase() === currentSchema.toLowerCase()) {
+              actualTableName = parsed.table;
+              displayTable = `${currentSchema}.${parsed.table}`;
+            } else if (
+              parsedUnquoted?.schema.toLowerCase() ===
+                currentSchema.toLowerCase() &&
+              parsedUnquoted.table.trim() !== ""
+            ) {
+              actualTableName = parsedUnquoted.table;
+              displayTable = `${currentSchema}.${parsedUnquoted.table}`;
+            } else {
+              actualTableName = rawUnquotedTable;
+              displayTable = `${currentSchema}.${input.tableName}`;
+            }
+            quoteSingleIdentifier(actualTableName);
           }
-          targetSchema = matchedDb;
-          actualTableName =
-            parsed.schema?.toLowerCase() === requestedSchema.toLowerCase()
-              ? parsed.table
-              : rawUnquotedTable;
-          quoteSingleIdentifier(actualTableName);
         } else if (parsed.schema !== undefined) {
           const matchedDb =
             parsed.schema !== ""
@@ -256,6 +314,24 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
             // Unquoted dotted table name whose prefix is not an attached schema (e.g., "dot.csv", ".leading_dot")
             targetSchema = undefined;
             actualTableName = rawUnquotedTable;
+            quoteSingleIdentifier(actualTableName);
+          }
+        } else if (
+          parsedUnquoted !== undefined &&
+          parsedUnquoted.schema !== "" &&
+          parsedUnquoted.table.trim() !== ""
+        ) {
+          const matchedDb = dbNames.find(
+            (n) => n.toLowerCase() === parsedUnquoted.schema.toLowerCase(),
+          );
+          if (matchedDb !== undefined) {
+            targetSchema = matchedDb;
+            actualTableName = parsedUnquoted.table;
+            displayTable = `${matchedDb}.${parsedUnquoted.table}`;
+            quoteSingleIdentifier(actualTableName);
+          } else {
+            targetSchema = undefined;
+            actualTableName = parsed.table;
             quoteSingleIdentifier(actualTableName);
           }
         } else {
@@ -347,15 +423,6 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
           }
           throw error;
         }
-
-        const displayTable =
-          requestedSchema !== undefined
-            ? parsed.schema !== undefined &&
-              parsed.schema !== "" &&
-              parsed.schema.toLowerCase() === requestedSchema.toLowerCase()
-              ? `${requestedSchema}.${parsed.table}`
-              : `${requestedSchema}.${input.tableName}`
-            : input.tableName;
 
         return {
           success: true,

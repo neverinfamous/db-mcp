@@ -2192,15 +2192,17 @@ function normalizeParams(
       if (
         (typeof arg === "boolean" ||
           (typeof arg === "string" &&
-            ["true", "false"].includes(arg.trim().toLowerCase()))) &&
+            ["true", "false", "0", "1"].includes(arg.trim().toLowerCase()))) &&
         !dynamicMapping.includes("header")
       ) {
         dynamicMapping.push("header");
       } else if (
         (typeof arg === "number" ||
+          typeof arg === "bigint" ||
           (typeof arg === "string" &&
             arg.trim() !== "" &&
-            !["0", "1"].includes(arg.trim()) &&
+            (!["0", "1"].includes(arg.trim()) ||
+              dynamicMapping.includes("header")) &&
             /^-?\d+$/.test(arg.trim()))) &&
         !dynamicMapping.includes("sampleRows")
       ) {

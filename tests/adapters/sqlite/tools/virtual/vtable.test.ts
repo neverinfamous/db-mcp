@@ -899,6 +899,50 @@ describe("createCsvTableTool", () => {
       'CREATE VIRTUAL TABLE "temp"."spaced_csv_tbl"',
     );
 
+    const outerQuotedQualRes = (await tool.handler(
+      {
+        table_name: '"temp.outer_qual_csv"',
+        file_path: "/absolute/path.csv",
+        has_header: 1n,
+        schema: null,
+        delimiter: null,
+      },
+      ctx,
+    )) as { success: boolean; sql?: string; message?: string };
+    expect(outerQuotedQualRes.success).toBe(true);
+    expect(outerQuotedQualRes.sql).toContain(
+      'CREATE VIRTUAL TABLE "temp"."outer_qual_csv"',
+    );
+    expect(outerQuotedQualRes.message).toContain("'temp.outer_qual_csv'");
+
+    const outerQuotedDupSchemaRes = (await tool.handler(
+      {
+        tableName: '"temp.outer_dup_csv"',
+        schema: "temp",
+        filePath: "/absolute/path.csv",
+      },
+      ctx,
+    )) as { success: boolean; sql?: string; message?: string };
+    expect(outerQuotedDupSchemaRes.success).toBe(true);
+    expect(outerQuotedDupSchemaRes.sql).toContain(
+      'CREATE VIRTUAL TABLE "temp"."outer_dup_csv"',
+    );
+    expect(outerQuotedDupSchemaRes.message).toContain("'temp.outer_dup_csv'");
+
+    const swappedArgsRes = (await tool.handler(
+      {
+        tableName: "temp",
+        schema: "swapped_csv_tbl",
+        filePath: "/absolute/path.csv",
+      },
+      ctx,
+    )) as { success: boolean; sql?: string; message?: string };
+    expect(swappedArgsRes.success).toBe(true);
+    expect(swappedArgsRes.sql).toContain(
+      'CREATE VIRTUAL TABLE "temp"."swapped_csv_tbl"',
+    );
+    expect(swappedArgsRes.message).toContain("'temp.swapped_csv_tbl'");
+
     for (const badInput of [
       { tableName: '""', filePath: "/absolute/path.csv" },
       { tableName: "main.", filePath: "/absolute/path.csv" },
@@ -911,6 +955,7 @@ describe("createCsvTableTool", () => {
       { tableName: "valid_tbl", schema: "main.", filePath: "/absolute/path.csv" },
       { tableName: "valid_tbl", schema: ".main", filePath: "/absolute/path.csv" },
       { tableName: "valid_tbl", schema: ".", filePath: "/absolute/path.csv" },
+      { tableName: "valid_tbl", schema: "a.b", filePath: "/absolute/path.csv" },
     ]) {
       const errRes = (await tool.handler(badInput, ctx)) as {
         success: boolean;
@@ -1057,6 +1102,19 @@ describe("createAnalyzeCsvSchemaTool", () => {
     expect(result.success).toBe(true);
     expect(result.columns).toHaveLength(2);
     expect(result.rowCount).toBe(100);
+
+    const aliasAndNullRes = (await tool.handler(
+      {
+        file_path: "/absolute/data.csv",
+        sample_rows: 5n,
+        has_header: null,
+        delimiter: null,
+      },
+      ctx,
+    )) as { success: boolean; rowCount?: number; columns?: unknown[] };
+    expect(aliasAndNullRes.success).toBe(true);
+    expect(aliasAndNullRes.rowCount).toBe(100);
+    expect(aliasAndNullRes.columns).toHaveLength(2);
   });
 
   it("should infer INTEGER type and reject >64-bit integers and Infinity/hex strings", async () => {
