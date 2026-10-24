@@ -454,6 +454,7 @@ function normalizeParams(
         ) {
           if (
             typeof arg === "number" ||
+            typeof arg === "bigint" ||
             (typeof arg === "string" &&
               arg.trim() !== "" &&
               /^-?\d+$/.test(arg.trim()))
@@ -478,6 +479,8 @@ function normalizeParams(
             typeof arg === "boolean" ||
             arg === 1 ||
             arg === 0 ||
+            arg === 1n ||
+            arg === 0n ||
             (typeof arg === "string" &&
               ["true", "false", "1", "0"].includes(arg.trim().toLowerCase()))
           ) {
@@ -2508,7 +2511,28 @@ function normalizeParams(
     const cleanStr1 = stringArgs[1] !== undefined ? stripQuotes(stringArgs[1]) : "";
     const str0IsSchema = ["main", "temp"].includes(cleanStr0.toLowerCase());
     const str1IsSchema = ["main", "temp"].includes(cleanStr1.toLowerCase());
-    const singleStrIsSchema = stringArgs.length === 1 && str0IsSchema;
+    const trailingOpts =
+      args.length >= 2 && isRecord(args[args.length - 1])
+        ? args[args.length - 1]
+        : undefined;
+    const optsHasSchema =
+      isRecord(trailingOpts) &&
+      ("schema" in trailingOpts ||
+        "database" in trailingOpts ||
+        "db" in trailingOpts ||
+        "alias" in trailingOpts);
+    const optsHasTarget =
+      isRecord(trailingOpts) &&
+      ("table" in trailingOpts ||
+        "tableName" in trailingOpts ||
+        "table_name" in trailingOpts ||
+        "target" in trailingOpts ||
+        "name" in trailingOpts ||
+        "tbl" in trailingOpts);
+    const singleStrIsSchema =
+      stringArgs.length === 1 &&
+      ((str0IsSchema && !(optsHasSchema && !optsHasTarget)) ||
+        (optsHasTarget && !optsHasSchema));
     const firstStrIsSchema =
       stringArgs.length >= 2 &&
       ((str0IsSchema && !str1IsSchema) ||
@@ -2519,6 +2543,7 @@ function normalizeParams(
     for (const arg of args) {
       if (
         (typeof arg === "number" ||
+          typeof arg === "bigint" ||
           (typeof arg === "string" && /^-?\d+$/.test(arg.trim()))) &&
         !dynamicMapping.includes("maxErrors")
       ) {
@@ -2555,6 +2580,8 @@ function normalizeParams(
       typeof val === "boolean" ||
       val === 1 ||
       val === 0 ||
+      val === 1n ||
+      val === 0n ||
       (typeof val === "string" &&
         ["true", "false", "1", "0"].includes(val.trim().toLowerCase()));
     const stringArgs = args.filter(
@@ -2564,7 +2591,31 @@ function normalizeParams(
     const cleanStr1 = stringArgs[1] !== undefined ? stripQuotes(stringArgs[1]) : "";
     const str0IsSchema = ["main", "temp"].includes(cleanStr0.toLowerCase());
     const str1IsSchema = ["main", "temp"].includes(cleanStr1.toLowerCase());
-    const singleStrIsSchema = stringArgs.length === 1 && str0IsSchema;
+    const trailingOpts =
+      args.length >= 2 && isRecord(args[args.length - 1])
+        ? args[args.length - 1]
+        : undefined;
+    const optsHasSchema =
+      isRecord(trailingOpts) &&
+      ("schema" in trailingOpts ||
+        "database" in trailingOpts ||
+        "db" in trailingOpts ||
+        "alias" in trailingOpts);
+    const optsHasTarget =
+      isRecord(trailingOpts) &&
+      ("table" in trailingOpts ||
+        "tableName" in trailingOpts ||
+        "table_name" in trailingOpts ||
+        "target" in trailingOpts ||
+        "index" in trailingOpts ||
+        "indexName" in trailingOpts ||
+        "index_name" in trailingOpts ||
+        "name" in trailingOpts ||
+        "tbl" in trailingOpts);
+    const singleStrIsSchema =
+      stringArgs.length === 1 &&
+      ((str0IsSchema && !(optsHasSchema && !optsHasTarget)) ||
+        (optsHasTarget && !optsHasSchema));
     const firstStrIsSchema =
       stringArgs.length >= 2 &&
       ((str0IsSchema && !str1IsSchema) ||

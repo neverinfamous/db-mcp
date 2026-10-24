@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
 import { isRecord } from "../../../../utils/type-guards.js";
-import { resolveAliases } from "../../types.js";
+import { resolveAliases, resolveAliasesMoved } from "../../types.js";
 
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
@@ -13,18 +13,44 @@ const coerceBoolean = (val: unknown): unknown => {
     if (val === 1) return true;
     if (val === 0) return false;
   }
+  if (typeof val === "bigint") {
+    if (val === 1n) return true;
+    if (val === 0n) return false;
+  }
   return val;
 };
 
 const coerceNumber = (val: unknown): unknown => {
+  if (typeof val === "bigint") {
+    const num = Number(val);
+    return Number.isSafeInteger(num) ? num : val;
+  }
+  if (typeof val === "number") {
+    return Object.is(val, -0) ? 0 : val;
+  }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
     if (/^0[xbo]/i.test(trimmed)) return val;
     const num = Number(trimmed);
-    return isNaN(num) ? val : num;
+    if (isNaN(num)) return val;
+    return Object.is(num, -0) ? 0 : num;
   }
   return val;
+};
+
+const stripNullOptionalFields = (
+  val: unknown,
+  keys: readonly string[],
+): unknown => {
+  if (!isRecord(val)) return val;
+  const copy: Record<string, unknown> = { ...val };
+  for (const k of keys) {
+    if (copy[k] === null) {
+      copy[k] = undefined;
+    }
+  }
+  return copy;
 };
 
 const IndexColumnSchema = z.object({
@@ -55,22 +81,48 @@ const integritySchemaField = z
 
 export const IntegrityCheckSchema = z.preprocess(
   (val) =>
-    resolveAliases(val, {
-      table: "tableName",
-      target: "tableName",
-      name: "tableName",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-      limit: "maxErrors",
-      max: "maxErrors",
-    }),
+    stripNullOptionalFields(
+      resolveAliasesMoved(val ?? {}, {
+        table: "tableName",
+        table_name: "tableName",
+        tbl: "tableName",
+        target: "tableName",
+        name: "tableName",
+        database: "schema",
+        db: "schema",
+        alias: "schema",
+        limit: "maxErrors",
+        max: "maxErrors",
+        max_errors: "maxErrors",
+        maxResults: "maxErrors",
+        max_results: "maxErrors",
+        maxRows: "maxErrors",
+        max_rows: "maxErrors",
+      }),
+      [
+        "tableName",
+        "table",
+        "tbl",
+        "target",
+        "name",
+        "schema",
+        "database",
+        "db",
+        "alias",
+        "maxErrors",
+        "limit",
+        "max",
+        "maxResults",
+        "maxRows",
+      ],
+    ),
   z
     .object({
       tableName: integrityTableField
         .optional()
         .describe("Specific table to check (default: all tables)"),
       table: integrityTableField.optional().describe("Alias for tableName"),
+      tbl: integrityTableField.optional().describe("Alias for tableName"),
       target: integrityTableField.optional().describe("Alias for tableName"),
       name: integrityTableField.optional().describe("Alias for tableName"),
       schema: integritySchemaField
@@ -97,6 +149,12 @@ export const IntegrityCheckSchema = z.preprocess(
         .preprocess(coerceNumber, z.number().int().min(1).max(2147483647).optional())
         .describe("Alias for maxErrors"),
       max: z
+        .preprocess(coerceNumber, z.number().int().min(1).max(2147483647).optional())
+        .describe("Alias for maxErrors"),
+      maxResults: z
+        .preprocess(coerceNumber, z.number().int().min(1).max(2147483647).optional())
+        .describe("Alias for maxErrors"),
+      maxRows: z
         .preprocess(coerceNumber, z.number().int().min(1).max(2147483647).optional())
         .describe("Alias for maxErrors"),
     })

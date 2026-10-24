@@ -10,6 +10,7 @@ import {
   createTestAdapter,
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
 
 describe("Admin Tools", () => {
   let adapter: TestAdapter;
@@ -208,6 +209,59 @@ describe("Admin Tools", () => {
       })) as { success: boolean; integrity?: string };
       expect(auxSwappedPositionalRes.success).toBe(true);
       expect(auxSwappedPositionalRes.integrity).toBe("ok");
+
+      const nullFieldsRes = (await tools.get("sqlite_integrity_check")?.({
+        tableName: null,
+        schema: null,
+        maxErrors: null,
+      })) as { success: boolean; integrity?: string };
+      expect(nullFieldsRes.success).toBe(true);
+      expect(nullFieldsRes.integrity).toBe("ok");
+
+      const undefRes = (await tools.get("sqlite_integrity_check")?.(
+        undefined,
+      )) as { success: boolean; integrity?: string };
+      expect(undefRes.success).toBe(true);
+      expect(undefRes.integrity).toBe("ok");
+
+      const tblBigIntRes = (await tools.get("sqlite_integrity_check")?.({
+        tbl: "aux_tbl",
+        schema: "aux_ic",
+        maxResults: 5n,
+      })) as { success: boolean; integrity?: string };
+      expect(tblBigIntRes.success).toBe(true);
+      expect(tblBigIntRes.integrity).toBe("ok");
+
+      const maxRowsSnakeRes = (await tools.get("sqlite_integrity_check")?.({
+        table_name: "aux_tbl",
+        schema: "aux_ic",
+        max_rows: 5,
+      })) as { success: boolean; integrity?: string };
+      expect(maxRowsSnakeRes.success).toBe(true);
+      expect(maxRowsSnakeRes.integrity).toBe("ok");
+
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        timestamp: new Date(),
+        requestId: "test",
+        scopes: ["read", "write", "admin"],
+      }).createSandboxBindings() as {
+        admin: {
+          integrityCheck: (...args: unknown[]) => Promise<{
+            success: boolean;
+            integrity?: string;
+          }>;
+        };
+      };
+      const cmBigIntRes = await api.admin.integrityCheck(10n);
+      expect(cmBigIntRes.success).toBe(true);
+      expect(cmBigIntRes.integrity).toBe("ok");
+
+      const cmTrailingOptsRes = await api.admin.integrityCheck("aux_ic", {
+        table: "aux_tbl",
+        maxErrors: 5,
+      });
+      expect(cmTrailingOptsRes.success).toBe(true);
+      expect(cmTrailingOptsRes.integrity).toBe("ok");
     });
   });
 
@@ -389,6 +443,71 @@ describe("Admin Tools", () => {
       })) as { success: boolean; code?: string };
       expect(dotBoundedSchemaRes.success).toBe(false);
       expect(dotBoundedSchemaRes.code).toBe("INVALID_IDENTIFIER");
+
+      const nullFieldsRes = (await tools.get("sqlite_optimize")?.({
+        table: null,
+        schema: null,
+        reindex: null,
+        analyze: null,
+      })) as { success: boolean; operations: string[] };
+      expect(nullFieldsRes.success).toBe(true);
+      expect(nullFieldsRes.operations).toContain("analyzed all");
+
+      const undefRes = (await tools.get("sqlite_optimize")?.(undefined)) as {
+        success: boolean;
+        operations: string[];
+      };
+      expect(undefRes.success).toBe(true);
+      expect(undefRes.operations).toContain("analyzed all");
+
+      await adapter.executeWriteQuery(
+        "CREATE INDEX aux_opt.idx_aux_tbl ON aux_tbl(val)",
+      );
+      const indexAliasBigIntRes = (await tools.get("sqlite_optimize")?.({
+        index: "idx_aux_tbl",
+        schema: "aux_opt",
+        reindex: 1n,
+        analyze: 0n,
+      })) as { success: boolean; operations: string[] };
+      expect(indexAliasBigIntRes.success).toBe(true);
+      expect(indexAliasBigIntRes.operations).toEqual([
+        "reindexed aux_opt.idx_aux_tbl",
+      ]);
+
+      const tblSnakeRes = (await tools.get("sqlite_optimize")?.({
+        tbl: "aux_tbl",
+        schema: "aux_opt",
+        reindex: true,
+        analyze: false,
+      })) as { success: boolean; operations: string[] };
+      expect(tblSnakeRes.success).toBe(true);
+      expect(tblSnakeRes.operations).toEqual(["reindexed aux_opt.aux_tbl"]);
+
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        timestamp: new Date(),
+        requestId: "test",
+        scopes: ["read", "write", "admin"],
+      }).createSandboxBindings() as {
+        admin: {
+          optimize: (...args: unknown[]) => Promise<{
+            success: boolean;
+            operations: string[];
+          }>;
+        };
+      };
+      const cmBigIntRes = await api.admin.optimize(1n);
+      expect(cmBigIntRes.success).toBe(true);
+      expect(cmBigIntRes.operations).toContain("reindexed all");
+
+      const cmTrailingOptsRes = await api.admin.optimize("aux_opt", {
+        table: "aux_tbl",
+        reindex: true,
+        analyze: false,
+      });
+      expect(cmTrailingOptsRes.success).toBe(true);
+      expect(cmTrailingOptsRes.operations).toEqual([
+        "reindexed aux_opt.aux_tbl",
+      ]);
     });
   });
 

@@ -12,6 +12,10 @@ const coerceBoolean = (val: unknown): unknown => {
     if (val === 1) return true;
     if (val === 0) return false;
   }
+  if (typeof val === "bigint") {
+    if (val === 1n) return true;
+    if (val === 0n) return false;
+  }
   return val;
 };
 
@@ -94,21 +98,46 @@ export const AnalyzeSchema = z.preprocess(
 
 export const OptimizeSchema = z.preprocess(
   (val) =>
-    resolveAliases(val, {
-      tableName: "table",
-      target: "table",
-      name: "table",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-    }),
+    stripNullOptionalFields(
+      resolveAliasesMoved(val ?? {}, {
+        tableName: "table",
+        table_name: "table",
+        tbl: "table",
+        target: "table",
+        index: "table",
+        indexName: "table",
+        index_name: "table",
+        name: "table",
+        database: "schema",
+        db: "schema",
+        alias: "schema",
+      }),
+      [
+        "table",
+        "tableName",
+        "tbl",
+        "target",
+        "index",
+        "indexName",
+        "name",
+        "schema",
+        "database",
+        "db",
+        "alias",
+        "reindex",
+        "analyze",
+      ],
+    ),
   z
     .object({
       table: analyzeTableField
         .optional()
-        .describe("Specific table to optimize"),
+        .describe("Specific table or index to optimize"),
       tableName: analyzeTableField.optional().describe("Alias for table"),
+      tbl: analyzeTableField.optional().describe("Alias for table"),
       target: analyzeTableField.optional().describe("Alias for table"),
+      index: analyzeTableField.optional().describe("Alias for table"),
+      indexName: analyzeTableField.optional().describe("Alias for table"),
       name: analyzeTableField.optional().describe("Alias for table"),
       schema: analyzeSchemaField
         .optional()
