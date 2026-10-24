@@ -24,23 +24,66 @@ import type { NativeSqliteAdapter } from "../native-sqlite-adapter.js";
 import { createExecuteInTransactionTool } from "./transaction-execute.js";
 
 // Schemas
-const BeginTransactionSchema = z.object({
-  mode: z
-    .preprocess(
-      (val) =>
-        val === null
-          ? undefined
-          : typeof val === "string"
-            ? val.trim().toLowerCase()
-            : val,
-      z.enum(["deferred", "immediate", "exclusive"])
-    )
-    .optional()
-    .default("deferred")
-    .describe(
-      "Transaction mode: deferred waits for first write, immediate acquires lock immediately, exclusive blocks all access",
-    ),
-}).strict();
+const BeginTransactionSchema = z.preprocess(
+  (val) => {
+    if (typeof val === "object" && val !== null && !Array.isArray(val)) {
+      const obj = { ...(val as Record<string, unknown>) };
+      const hasNonEmptyString = (v: unknown): boolean =>
+        typeof v === "string" && v.trim().length > 0;
+      if (obj["mode"] === undefined || !hasNonEmptyString(obj["mode"])) {
+        const aliasKeys = [
+          "type",
+          "transactionMode",
+          "transaction_mode",
+          "lockMode",
+          "lock_mode",
+          "isolation",
+          "isolationLevel",
+          "isolation_level",
+        ];
+        const nonEmptyAlias = aliasKeys.find((k) => hasNonEmptyString(obj[k]));
+        if (nonEmptyAlias !== undefined) {
+          obj["mode"] = obj[nonEmptyAlias];
+        } else if (obj["mode"] === undefined) {
+          const definedAlias = aliasKeys.find((k) => obj[k] !== undefined);
+          if (definedAlias !== undefined) {
+            obj["mode"] = obj[definedAlias];
+          }
+        }
+      }
+      delete obj["type"];
+      delete obj["transactionMode"];
+      delete obj["transaction_mode"];
+      delete obj["lockMode"];
+      delete obj["lock_mode"];
+      delete obj["isolation"];
+      delete obj["isolationLevel"];
+      delete obj["isolation_level"];
+      return obj;
+    }
+    return val;
+  },
+  z
+    .object({
+      mode: z
+        .preprocess(
+          (val) =>
+            val === null
+              ? undefined
+              : typeof val === "string"
+                ? unquoteIdentifier(val.trim()).trim().toLowerCase()
+                : val,
+          z
+            .enum(["deferred", "immediate", "exclusive"])
+            .optional()
+            .default("deferred"),
+        )
+        .describe(
+          "Transaction mode: deferred waits for first write, immediate acquires lock immediately, exclusive blocks all access",
+        ),
+    })
+    .strict(),
+);
 
 const SavepointSchema = z.preprocess(
   (val) => {

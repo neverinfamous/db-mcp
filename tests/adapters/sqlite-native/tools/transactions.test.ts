@@ -104,15 +104,21 @@ describe("Transaction Tools", () => {
       });
     });
 
-    it("should begin an exclusive transaction", async () => {
+    it("should begin an exclusive transaction and support mode aliases, null, and quotes", async () => {
       const result = await getTool().handler(
         { mode: "exclusive" },
         mockContext,
       );
-      expect(result).toMatchObject({
-        success: true,
-        mode: "exclusive",
-      });
+      expect(result).toMatchObject({ success: true, mode: "exclusive" });
+      adapter.rollbackTransaction();
+
+      const nullMode = await getTool().handler({ mode: null }, mockContext);
+      expect(nullMode).toMatchObject({ success: true, mode: "deferred" });
+      adapter.rollbackTransaction();
+
+      const aliasMode = await getTool().handler({ type: ' "IMMEDIATE" ' }, mockContext);
+      expect(aliasMode).toMatchObject({ success: true, mode: "immediate" });
+      adapter.rollbackTransaction();
     });
   });
 
