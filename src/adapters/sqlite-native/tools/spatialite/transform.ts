@@ -18,6 +18,7 @@ interface PreparedGeometryInput {
   parseExpr: string;
   textParam: string;
   sridParam: number;
+  hasEmbeddedSrid: boolean;
 }
 
 function prepareGeometryInput(
@@ -72,25 +73,31 @@ function prepareGeometryInput(
       parseExpr: "GeomFromGeoJSON(?)",
       textParam: geoJsonStr,
       sridParam: defaultSrid,
+      hasEmbeddedSrid: false,
     };
   }
 
   const ewktMatch = /^SRID\s*=\s*(-?\d+)\s*;\s*([\s\S]+)$/i.exec(trimmed);
   if (ewktMatch !== null) {
     const embeddedSrid = Number(ewktMatch[1]);
+    if (
+      !Number.isInteger(embeddedSrid) ||
+      embeddedSrid < -1 ||
+      embeddedSrid > 9999999
+    ) {
+      throw new ValidationError(
+        `Invalid EWKT SRID: '${ewktMatch[1]}'. SRID must be an integer between -1 and 9999999.`,
+        "VALIDATION_ERROR",
+      );
+    }
     const wktBody = normalizeWktImplicit3d((ewktMatch[2] ?? "").trim());
-    const effectiveSrid =
-      !sridWasExplicit &&
-      Number.isInteger(embeddedSrid) &&
-      embeddedSrid >= -1 &&
-      embeddedSrid <= 9999999
-        ? embeddedSrid
-        : defaultSrid;
+    const effectiveSrid = !sridWasExplicit ? embeddedSrid : defaultSrid;
     return {
       sqlExpr: "GeomFromText(?, CAST(? AS INTEGER))",
       parseExpr: "GeomFromText(?)",
       textParam: wktBody,
       sridParam: effectiveSrid,
+      hasEmbeddedSrid: true,
     };
   }
 
@@ -99,6 +106,7 @@ function prepareGeometryInput(
     parseExpr: "GeomFromText(?)",
     textParam: normalizeWktImplicit3d(rawGeom),
     sridParam: defaultSrid,
+    hasEmbeddedSrid: false,
   };
 }
 
@@ -211,6 +219,18 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
                 sridWasExplicit,
               )
             : undefined;
+
+        if (
+          !sridWasExplicit &&
+          binaryOps.includes(normalizedOp) &&
+          g2 !== undefined
+        ) {
+          if (g1.hasEmbeddedSrid && !g2.hasEmbeddedSrid) {
+            g2.sridParam = g1.sridParam;
+          } else if (g2.hasEmbeddedSrid && !g1.hasEmbeddedSrid) {
+            g1.sridParam = g2.sridParam;
+          }
+        }
 
         if (
           binaryOps.includes(normalizedOp) &&

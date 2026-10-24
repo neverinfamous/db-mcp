@@ -717,6 +717,56 @@ describe("createSpatialIndexTool", () => {
     )) as any;
     expect(tempPrefixRes.success).toBe(false);
     expect(tempPrefixRes.code).toBe("VALIDATION_ERROR");
+
+    const emptySchemaOptRes = (await aliasIdxTool.handler(
+      { tableName: "places", schema: "   ", action: "check" },
+      ctx,
+    )) as any;
+    expect(emptySchemaOptRes.success).toBe(false);
+    expect(emptySchemaOptRes.code).toBe("VALIDATION_ERROR");
+
+    // 6. Temp shadowing of idx_ virtual table on check & qualified main."idx_..." drop
+    const shadowVtAdapter = createMockAdapter();
+    shadowVtAdapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("geometry_columns")) {
+        return Promise.resolve({ rows: [{ spatial_index_enabled: 1 }] });
+      }
+      if (sql.includes("sqlite_master")) {
+        return Promise.resolve({ rows: [{ name: "places" }] });
+      }
+      if (sql.includes("CheckSpatialIndex")) {
+        return Promise.resolve({ rows: [{ CheckSpatialIndex: 0 }] });
+      }
+      if (sql.includes("sqlite_temp_master")) {
+        return Promise.resolve({ rows: [{ name: "idx_places_geom" }] });
+      }
+      if (sql.includes('FROM "main"."places"')) {
+        return Promise.resolve({ rows: [{ cnt: 3 }] });
+      }
+      if (sql.includes('FROM "main"."idx_places_geom"')) {
+        return Promise.resolve({ rows: [{ cnt: 3 }] });
+      }
+      if (sql.includes("DisableSpatialIndex")) {
+        return Promise.resolve({ rows: [{ res: 1 }] });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+    const shadowVtTool = createSpatialIndexTool(shadowVtAdapter);
+    const shadowVtCheckRes = (await shadowVtTool.handler(
+      { tableName: "places", geometryColumn: "geom", action: "check" },
+      ctx,
+    )) as any;
+    expect(shadowVtCheckRes.success).toBe(true);
+    expect(shadowVtCheckRes.valid).toBe(true);
+
+    const shadowVtDropRes = (await shadowVtTool.handler(
+      { tableName: "places", geometryColumn: "geom", action: "drop" },
+      ctx,
+    )) as any;
+    expect(shadowVtDropRes.success).toBe(true);
+    expect(shadowVtAdapter.executeWriteQuery).toHaveBeenCalledWith(
+      'DROP TABLE IF EXISTS "main"."idx_places_geom"',
+    );
   });
 });
 
@@ -1381,6 +1431,41 @@ describe("createGeometryTransformTool", () => {
     expect(sridMismatchRes.success).toBe(false);
     expect(sridMismatchRes.code).toBe("VALIDATION_ERROR");
     expect(String(sridMismatchRes.error)).toContain("SRID mismatch");
+
+    // Inherit embedded EWKT SRID when paired with plain WKT without explicit srid
+    adapter.executeReadQuery.mockResolvedValueOnce({
+      rows: [{ result: "POLYGON((0 0, 2 0, 2 2, 0 2, 0 0))" }],
+    });
+    const ewktInheritRes = (await tool.handler(
+      {
+        operation: "intersection",
+        geometry1: "SRID=3857;POLYGON((0 0, 0 4, 4 4, 4 0, 0 0))",
+        geometry2: "POLYGON((0 0, 0 2, 2 2, 2 0, 0 0))",
+      },
+      ctx,
+    )) as any;
+    expect(ewktInheritRes.success).toBe(true);
+    expect(adapter.executeReadQuery).toHaveBeenLastCalledWith(
+      expect.stringContaining("Intersection("),
+      [
+        "POLYGON((0 0, 0 4, 4 4, 4 0, 0 0))",
+        3857,
+        "POLYGON((0 0, 0 2, 2 2, 2 0, 0 0))",
+        3857,
+      ],
+    );
+
+    // Reject out-of-range EWKT SRID
+    const invalidEwktSridRes = (await tool.handler(
+      {
+        operation: "centroid",
+        geometry1: "SRID=-999;POINT(0 0)",
+      },
+      ctx,
+    )) as any;
+    expect(invalidEwktSridRes.success).toBe(false);
+    expect(invalidEwktSridRes.code).toBe("VALIDATION_ERROR");
+    expect(String(invalidEwktSridRes.error)).toContain("Invalid EWKT SRID");
   });
 });
 

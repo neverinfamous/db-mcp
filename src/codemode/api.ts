@@ -4520,6 +4520,24 @@ function normalizeParams(
     const normOp0 = normalizeTransformOp(args[0]);
     const normOp1 = normalizeTransformOp(args[1]);
     const normOp2 = normalizeTransformOp(args[2]);
+    const isNonIntegerDecimalArg = (v: unknown): boolean => {
+      if (typeof v === "number") {
+        return Number.isFinite(v) && !Number.isInteger(v);
+      }
+      if (typeof v === "string") {
+        const trimmed = v.trim();
+        if (!/^[-+]?(?:\d+\.\d*|\.\d+)(?:[eE][-+]?\d+)?$/.test(trimmed)) {
+          return false;
+        }
+        const num = Number(trimmed);
+        return Number.isFinite(num) && !Number.isInteger(num);
+      }
+      return false;
+    };
+    const fourthArgIsSimplifyTolerance =
+      args.length === 4 &&
+      (normOp0 === "buffer" || normOp1 === "buffer") &&
+      isNonIntegerDecimalArg(args[3]);
     if (
       !knownTransformOps.includes(normOp0) &&
       knownTransformOps.includes(normOp1)
@@ -4528,6 +4546,13 @@ function normalizeParams(
         effectiveParamMapping = ["geometry1", "operation", "geometry2", "srid"];
       } else if (["centroid", "envelope"].includes(normOp1)) {
         effectiveParamMapping = ["geometry1", "operation", "srid"];
+      } else if (fourthArgIsSimplifyTolerance) {
+        effectiveParamMapping = [
+          "geometry1",
+          "operation",
+          "distance",
+          "simplifyTolerance",
+        ];
       } else {
         effectiveParamMapping = [
           "geometry1",
@@ -4547,6 +4572,13 @@ function normalizeParams(
       effectiveParamMapping = ["operation", "geometry1", "geometry2", "srid"];
     } else if (["centroid", "envelope"].includes(normOp0)) {
       effectiveParamMapping = ["operation", "geometry1", "srid"];
+    } else if (fourthArgIsSimplifyTolerance) {
+      effectiveParamMapping = [
+        "operation",
+        "geometry1",
+        "distance",
+        "simplifyTolerance",
+      ];
     }
   }
 
@@ -4574,6 +4606,18 @@ function normalizeParams(
           .toLowerCase(),
       );
     if (
+      args.length >= 3 &&
+      isSchemaPrefix(args[0]) &&
+      isIndexAction(args[1]) &&
+      typeof args[2] === "string" &&
+      !isIndexAction(args[2])
+    ) {
+      args = [
+        args[1],
+        `${args[0].trim()}.${args[2].trim()}`,
+        ...args.slice(3),
+      ];
+    } else if (
       args.length >= 2 &&
       isSchemaPrefix(args[0]) &&
       typeof args[1] === "string" &&

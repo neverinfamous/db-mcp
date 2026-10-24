@@ -584,6 +584,8 @@ function wrapReadonlyGuards(
       const extractActionProp = (obj: object): unknown => {
         if ("action" in obj && obj.action !== undefined) return obj.action;
         if ("operation" in obj && obj.operation !== undefined) return obj.operation;
+        if ("op" in obj && obj.op !== undefined) return obj.op;
+        if ("act" in obj && obj.act !== undefined) return obj.act;
         if ("mode" in obj && obj.mode !== undefined) return obj.mode;
         if ("type" in obj && obj.type !== undefined) return obj.type;
         return undefined;
@@ -596,6 +598,12 @@ function wrapReadonlyGuards(
           .trim()
           .toLowerCase();
       };
+      const isRecognizedIndexAction = (val: unknown): boolean => {
+        const norm = normalizeActionStr(val);
+        return (
+          norm !== undefined && ["create", "drop", "check"].includes(norm)
+        );
+      };
       guard = (...args: unknown[]) => {
         let action: unknown = undefined;
         if (args.length > 0) {
@@ -607,30 +615,23 @@ function wrapReadonlyGuards(
             !Array.isArray(arg0)
           ) {
             action = extractActionProp(arg0);
-          } else if (args.length >= 3 && typeof args[2] === "string") {
-            action = args[2];
-          } else if (
-            args.length === 2 &&
-            typeof args[1] === "string" &&
-            ["create", "drop", "check"].includes(
-              normalizeActionStr(args[1]) ?? "",
-            )
-          ) {
-            action = args[1];
-          } else if (
-            args.length >= 2 &&
-            typeof lastArg === "object" &&
-            lastArg !== null &&
-            !Array.isArray(lastArg)
-          ) {
-            action = extractActionProp(lastArg);
+          } else {
+            if (
+              args.length >= 2 &&
+              typeof lastArg === "object" &&
+              lastArg !== null &&
+              !Array.isArray(lastArg)
+            ) {
+              action = extractActionProp(lastArg);
+            }
             if (action === undefined) {
-              const normArg1 = normalizeActionStr(args[1]);
-              if (
-                normArg1 !== undefined &&
-                ["create", "drop", "check"].includes(normArg1)
-              ) {
-                action = normArg1;
+              const matchedPosAction = args.find((a) =>
+                isRecognizedIndexAction(a),
+              );
+              if (matchedPosAction !== undefined) {
+                action = matchedPosAction;
+              } else if (args.length >= 3 && typeof args[2] === "string") {
+                action = args[2];
               }
             }
           }

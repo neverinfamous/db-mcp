@@ -4053,6 +4053,41 @@ describe("codemode api", () => {
         },
         expect.any(Object),
       );
+
+      // 5. Schema-first + action-second: spatialiteIndex("main", "check", "places", "geom")
+      await geoApi["spatialiteIndex"]?.("main", "check", "places", "geom");
+      expect(idxTool.handler).toHaveBeenLastCalledWith(
+        {
+          action: "check",
+          tableName: "main.places",
+          geometryColumn: "geom",
+        },
+        expect.any(Object),
+      );
+
+      // 6. 4-arg buffer with decimal simplifyTolerance in 4th slot: spatialiteTransform("buffer", geom1, distance, simplifyTolerance)
+      await geoApi["spatialiteTransform"]?.("buffer", "POINT(0 0)", 1, 0.1);
+      expect(transformTool.handler).toHaveBeenLastCalledWith(
+        {
+          operation: "buffer",
+          geometry1: "POINT(0 0)",
+          distance: 1,
+          simplifyTolerance: 0.1,
+        },
+        expect.any(Object),
+      );
+
+      // 7. 4-arg geometry-first buffer with decimal simplifyTolerance in 4th slot
+      await geoApi["transform"]?.("POINT(0 0)", "buffer", 1, 0.05);
+      expect(transformTool.handler).toHaveBeenLastCalledWith(
+        {
+          geometry1: "POINT(0 0)",
+          operation: "buffer",
+          distance: 1,
+          simplifyTolerance: 0.05,
+        },
+        expect.any(Object),
+      );
     });
 
     it("should handle statsTopN and statsDistinct multi-arg positional permutations and schema-first rewrites", async () => {

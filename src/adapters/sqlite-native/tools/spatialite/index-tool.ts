@@ -127,14 +127,30 @@ export function createSpatialIndexTool(
         });
         if (isRecord(aliased)) {
           const rawSchema =
-            aliased["schema"] ?? aliased["database"] ?? aliased["db"];
-          if (typeof rawSchema === "string" && rawSchema.trim() !== "") {
-            const normSchema = unquoteIdentifier(rawSchema.trim())
+            aliased["schema"] ??
+            aliased["database"] ??
+            aliased["db"] ??
+            aliased["alias"];
+          if (typeof rawSchema === "string") {
+            const trimmedSchema = rawSchema.trim();
+            if (trimmedSchema === "") {
+              throw new ValidationError(
+                `Invalid identifier: schema cannot be empty.`,
+                "VALIDATION_ERROR",
+              );
+            }
+            const normSchema = unquoteIdentifier(trimmedSchema)
               .trim()
               .toLowerCase();
+            if (normSchema === "") {
+              throw new ValidationError(
+                `Invalid identifier: schema cannot be empty.`,
+                "VALIDATION_ERROR",
+              );
+            }
             if (normSchema !== "main") {
               throw new ValidationError(
-                `Invalid identifier "${rawSchema.trim()}": SpatiaLite spatial indexes are only supported in the 'main' schema.`,
+                `Invalid identifier "${trimmedSchema}": SpatiaLite spatial indexes are only supported in the 'main' schema.`,
                 "VALIDATION_ERROR",
               );
             }
@@ -274,14 +290,18 @@ export function createSpatialIndexTool(
         switch (normalizedAction) {
           case "create": {
             // Guard against temp schema shadowing: SpatiaLite's CreateSpatialIndex issues
-            // unqualified SQL against tableName which SQLite resolves against temp before main.
+            // unqualified SQL against tableName and virtualTableName which SQLite resolves against temp before main.
             const tempCheck = await adapter.executeReadQuery(
-              `SELECT name, type FROM sqlite_temp_master WHERE type IN ('table', 'view') AND LOWER(name) = LOWER(?)`,
-              [tableName],
+              `SELECT name, type FROM sqlite_temp_master WHERE type IN ('table', 'view') AND LOWER(name) IN (LOWER(?), LOWER(?))`,
+              [tableName, virtualTableName],
             );
             if (tempCheck.rows !== undefined && tempCheck.rows.length > 0) {
+              const conflictName =
+                typeof tempCheck.rows[0]?.["name"] === "string"
+                  ? tempCheck.rows[0]["name"]
+                  : tableName;
               throw new ValidationError(
-                `Cannot create spatial index on table '${tableName}' because a temporary table or view with that name exists in the temp schema and would shadow SpatiaLite DDL operations.`,
+                `Cannot create spatial index on table '${tableName}' because a temporary table or view '${conflictName}' exists in the temp schema and would shadow SpatiaLite DDL operations.`,
                 "VALIDATION_ERROR",
               );
             }
@@ -327,7 +347,9 @@ export function createSpatialIndexTool(
           case "drop": {
             if (!(indexExists())) {
               try {
-                await adapter.executeWriteQuery(`DROP TABLE IF EXISTS "${virtualTableName}"`);
+                await adapter.executeWriteQuery(
+                  `DROP TABLE IF EXISTS "main"."${virtualTableName}"`,
+                );
               } catch {
                 // Silently ignore
               }
@@ -354,7 +376,9 @@ export function createSpatialIndexTool(
             // Also drop the underlying virtual table to reclaim space and fully remove the index
             try {
               // Ignore errors if table doesn't exist or is locked
-              await adapter.executeWriteQuery(`DROP TABLE IF EXISTS "${virtualTableName}"`);
+              await adapter.executeWriteQuery(
+                `DROP TABLE IF EXISTS "main"."${virtualTableName}"`,
+              );
             } catch {
               // Silently ignore
             }
@@ -385,8 +409,28 @@ export function createSpatialIndexTool(
               [tableName, geometryColumn]
             );
             const checkValue = checkResult.rows?.[0];
-            const rawResult =
+            let rawResult =
               checkValue != null ? Object.values(checkValue)[0] : null;
+
+            if (rawResult !== 1 && (await hasVirtualTable())) {
+              const tempShadow = await adapter.executeReadQuery(
+                `SELECT name FROM sqlite_temp_master WHERE type IN ('table', 'view') AND LOWER(name) IN (LOWER(?), LOWER(?))`,
+                [tableName, virtualTableName],
+              );
+              if (tempShadow.rows !== undefined && tempShadow.rows.length > 0) {
+                const mainCountRes = await adapter.executeReadQuery(
+                  `SELECT COUNT(*) as cnt FROM "main"."${tableName}" WHERE "${geometryColumn}" IS NOT NULL AND NOT ST_IsEmpty("${geometryColumn}")`,
+                );
+                const rtreeCountRes = await adapter.executeReadQuery(
+                  `SELECT COUNT(*) as cnt FROM "main"."${virtualTableName}"`,
+                );
+                const mainCnt = mainCountRes.rows?.[0]?.["cnt"];
+                const rtreeCnt = rtreeCountRes.rows?.[0]?.["cnt"];
+                if (typeof mainCnt === "number" && typeof rtreeCnt === "number") {
+                  rawResult = mainCnt === rtreeCnt ? 1 : 0;
+                }
+              }
+            }
 
             // CheckSpatialIndex returns: 1 = valid, 0 = invalid, null = inconclusive
             // null is common in SpatiaLite 5.x or when the underlying idx_ table was dropped
