@@ -1,16 +1,50 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
-import { resolveAliases } from "../../types.js";
+import { isRecord } from "../../../../utils/type-guards.js";
+import { resolveAliases, resolveAliasesMoved } from "../../types.js";
 
 const coerceNumber = (val: unknown): unknown => {
+  if (typeof val === "bigint") {
+    const num = Number(val);
+    return Number.isSafeInteger(num) ? num : val;
+  }
+  if (typeof val === "number") {
+    return Object.is(val, -0) ? 0 : val;
+  }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
     if (/^0[xbo]/i.test(trimmed)) return val;
     const num = Number(trimmed);
-    return isNaN(num) ? val : num;
+    if (isNaN(num)) return val;
+    return Object.is(num, -0) ? 0 : num;
   }
   return val;
+};
+
+const coercePragmaValue = (val: unknown): unknown => {
+  if (typeof val === "bigint") {
+    const num = Number(val);
+    return Number.isSafeInteger(num) ? num : val;
+  }
+  if (typeof val === "number") {
+    return Object.is(val, -0) ? 0 : val;
+  }
+  return val;
+};
+
+const stripNullOptionalFields = (
+  val: unknown,
+  keys: readonly string[],
+): unknown => {
+  if (!isRecord(val)) return val;
+  const copy: Record<string, unknown> = { ...val };
+  for (const k of keys) {
+    if (copy[k] === null) {
+      copy[k] = undefined;
+    }
+  }
+  return copy;
 };
 const DatabaseListEntrySchema = z.object({
   seq: z.number(),
@@ -45,17 +79,21 @@ const pragmaNameField = z
   .min(1, "PRAGMA name cannot be empty")
   .max(100, "PRAGMA name exceeds maximum allowed length of 100 characters");
 
-const pragmaValueField = z
-  .union([z.string(), z.number(), z.boolean()])
-  .optional();
+const pragmaValueField = z.preprocess(
+  coercePragmaValue,
+  z.union([z.string(), z.number(), z.boolean()]).optional(),
+);
 
 export const PragmaOptimizeSchema = z.preprocess(
   (val) =>
-    resolveAliases(val, {
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-    }),
+    stripNullOptionalFields(
+      resolveAliasesMoved(val ?? {}, {
+        database: "schema",
+        db: "schema",
+        alias: "schema",
+      }),
+      ["mask", "schema", "database", "db", "alias"],
+    ),
   z
     .object({
       mask: z.preprocess(
@@ -85,15 +123,19 @@ export const PragmaOptimizeSchema = z.preprocess(
 
 export const PragmaSettingsSchema = z.preprocess(
   (val) =>
-    resolveAliases(val, {
-      name: "pragma",
-      setting: "pragma",
-      newValue: "value",
-      val: "value",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-    }),
+    stripNullOptionalFields(
+      resolveAliasesMoved(val, {
+        name: "pragma",
+        setting: "pragma",
+        newValue: "value",
+        new_value: "value",
+        val: "value",
+        database: "schema",
+        db: "schema",
+        alias: "schema",
+      }),
+      ["value", "newValue", "val", "schema", "database", "db", "alias"],
+    ),
   z
     .object({
       pragma: pragmaNameField.describe(

@@ -866,6 +866,26 @@ describe("Admin Tools", () => {
       expect(missingRes.code).toBe("DATABASE_NOT_FOUND");
       expect(missingRes.category).toBe("resource");
       expect(missingRes.details?.resourceName).toBe("no_such_db");
+
+      const nullFieldsRes = (await tools.get("sqlite_pragma_optimize")?.({
+        mask: null,
+        schema: null,
+      })) as { success: boolean; message: string };
+      expect(nullFieldsRes.success).toBe(true);
+      expect(nullFieldsRes.message).toBe("Database optimized");
+
+      const undefRes = (await tools.get("sqlite_pragma_optimize")?.(
+        undefined,
+      )) as { success: boolean; message: string };
+      expect(undefRes.success).toBe(true);
+      expect(undefRes.message).toBe("Database optimized");
+
+      const bigIntRes = (await tools.get("sqlite_pragma_optimize")?.({
+        mask: 1n,
+        db: "main",
+      })) as { success: boolean; queries?: string[] };
+      expect(bigIntRes.success).toBe(true);
+      expect(Array.isArray(bigIntRes.queries)).toBe(true);
     });
   });
 
@@ -918,6 +938,66 @@ describe("Admin Tools", () => {
       expect(missingDbRes.success).toBe(false);
       expect(missingDbRes.code).toBe("DATABASE_NOT_FOUND");
       expect(missingDbRes.category).toBe("resource");
+
+      const nullOptRes = (await tools.get("sqlite_pragma_settings")?.({
+        pragma: "journal_mode",
+        value: null,
+        schema: null,
+      })) as { success: boolean; pragma: string };
+      expect(nullOptRes.success).toBe(true);
+      expect(nullOptRes.pragma).toBe("journal_mode");
+
+      await tools.get("sqlite_attach_database")?.({
+        path: ":memory:",
+        alias: "aux_ps",
+      });
+      try {
+        const api = createSqliteApi(adapter.getToolDefinitions(), {
+          timestamp: new Date(),
+          requestId: "test",
+          scopes: ["read", "write", "admin"],
+        }).createSandboxBindings() as {
+          admin: {
+            pragmaSettings: (...args: unknown[]) => Promise<{
+              success: boolean;
+              pragma?: string;
+              value?: unknown;
+              newValue?: unknown;
+            }>;
+          };
+        };
+
+        const trailingOptsRes = await api.admin.pragmaSettings("journal_mode", {
+          schema: "main",
+        });
+        expect(trailingOptsRes.success).toBe(true);
+        expect(trailingOptsRes.pragma).toBe("main.journal_mode");
+
+        const posAttached1 = await api.admin.pragmaSettings(
+          "page_count",
+          "aux_ps",
+        );
+        expect(posAttached1.success).toBe(true);
+        expect(posAttached1.pragma).toBe("aux_ps.page_count");
+
+        const posAttached2 = await api.admin.pragmaSettings(
+          "aux_ps",
+          "page_count",
+        );
+        expect(posAttached2.success).toBe(true);
+        expect(posAttached2.pragma).toBe("aux_ps.page_count");
+
+        const posAttachedWrite = await api.admin.pragmaSettings(
+          "aux_ps",
+          "cache_size",
+          -1000n,
+        );
+        expect(posAttachedWrite.success).toBe(true);
+        expect(posAttachedWrite.pragma).toBe("aux_ps.cache_size");
+        expect(posAttachedWrite.newValue).toBe(-1000);
+      } finally {
+        await tools.get("sqlite_detach_database")?.({ alias: "aux_ps" });
+      }
     });
 
     it("should reject invalid PRAGMA names", async () => {

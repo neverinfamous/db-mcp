@@ -237,7 +237,7 @@ export function createPragmaSettingsTool(
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
         const input = PragmaSettingsSchema.parse(_params);
-        const targetValue = input.value ?? input.newValue ?? input.val;
+        let targetValue = input.value ?? input.newValue ?? input.val;
 
         const rawParts = stripBalancedPragmaQuotes(input.pragma).split(".");
         if (rawParts.length > 2) {
@@ -286,12 +286,75 @@ export function createPragmaSettingsTool(
           );
         }
 
-        const targetSchema =
+        let targetSchema =
           explicitSchema ??
           (pragmaParts.length === 2 ? pragmaParts[0] : undefined);
-        const cleanPragmaName =
+        let cleanPragmaName =
           (pragmaParts.length === 2 ? pragmaParts[1] : pragmaParts[0]) ?? "";
-        const basePragmaName = cleanPragmaName.toLowerCase();
+        let basePragmaName = cleanPragmaName.toLowerCase();
+        if (pragmaParts.length === 1) {
+          if (
+            explicitSchema === undefined &&
+            typeof targetValue === "string"
+          ) {
+            let isValidWriteVal = false;
+            if (ALLOWED_WRITE_PRAGMAS.has(basePragmaName)) {
+              try {
+                validateAndFormatPragmaValue(
+                  cleanPragmaName,
+                  basePragmaName,
+                  targetValue,
+                );
+                isValidWriteVal = true;
+              } catch {
+                isValidWriteVal = false;
+              }
+            }
+            if (!isValidWriteVal) {
+              const strippedVal = stripBalancedPragmaQuotes(targetValue);
+              if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(strippedVal)) {
+                const dbNames = await getAttachedDatabaseNames(adapter);
+                if (
+                  dbNames.some(
+                    (n) => n.toLowerCase() === strippedVal.toLowerCase(),
+                  )
+                ) {
+                  targetSchema = strippedVal;
+                  targetValue = undefined;
+                } else if (
+                  basePragmaName !== "main" &&
+                  basePragmaName !== "temp" &&
+                  dbNames.some((n) => n.toLowerCase() === basePragmaName)
+                ) {
+                  targetSchema = cleanPragmaName;
+                  cleanPragmaName = strippedVal;
+                  basePragmaName = cleanPragmaName.toLowerCase();
+                  targetValue = undefined;
+                }
+              }
+            }
+          } else if (
+            targetSchema !== undefined &&
+            targetSchema.toLowerCase() !== "main" &&
+            targetSchema.toLowerCase() !== "temp" &&
+            basePragmaName !== "main" &&
+            basePragmaName !== "temp" &&
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(targetSchema)
+          ) {
+            const dbNames = await getAttachedDatabaseNames(adapter);
+            if (
+              !dbNames.some(
+                (n) => n.toLowerCase() === targetSchema?.toLowerCase(),
+              ) &&
+              dbNames.some((n) => n.toLowerCase() === basePragmaName)
+            ) {
+              const swappedSchema = cleanPragmaName;
+              cleanPragmaName = targetSchema;
+              basePragmaName = cleanPragmaName.toLowerCase();
+              targetSchema = swappedSchema;
+            }
+          }
+        }
         const canonicalPragma =
           targetSchema !== undefined
             ? `${targetSchema}.${cleanPragmaName}`

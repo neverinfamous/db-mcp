@@ -2489,10 +2489,39 @@ function normalizeParams(
             .trim()
             .toLowerCase()
         : "";
+    const writablePragmas = new Set([
+      "journal_mode",
+      "synchronous",
+      "temp_store",
+      "mmap_size",
+      "page_size",
+      "busy_timeout",
+      "cache_size",
+      "wal_autocheckpoint",
+      "foreign_keys",
+    ]);
     if (["main", "temp"].includes(cleanArg0)) {
       effectiveParamMapping = ["schema", "pragma", "value"];
     } else if (args.length === 2 && ["main", "temp"].includes(cleanArg1)) {
       effectiveParamMapping = ["pragma", "schema"];
+    } else if (
+      args.length >= 3 &&
+      typeof args[1] === "string" &&
+      cleanArg1 !== "" &&
+      (typeof args[2] === "number" ||
+        typeof args[2] === "boolean" ||
+        typeof args[2] === "bigint" ||
+        (typeof args[2] === "string" &&
+          writablePragmas.has(cleanArg1) &&
+          !writablePragmas.has(cleanArg0)) ||
+        (isRecord(args[2]) &&
+          !(
+            "pragma" in args[2] ||
+            "name" in args[2] ||
+            "setting" in args[2]
+          )))
+    ) {
+      effectiveParamMapping = ["schema", "pragma", "value"];
     }
   }
   if (
@@ -12544,6 +12573,33 @@ function normalizeParams(
         }
       }
       if (key === "value") {
+        if (
+          methodName === "pragmaSettings" ||
+          methodName === "pragma" ||
+          scopedKey === "admin.pragmaSettings" ||
+          scopedKey === "admin.pragma"
+        ) {
+          const pragmaOptionKeys = new Set([
+            "pragma",
+            "name",
+            "setting",
+            "value",
+            "newValue",
+            "new_value",
+            "val",
+            "schema",
+            "database",
+            "db",
+            "alias",
+          ]);
+          const argKeys = Object.keys(arg);
+          if (
+            argKeys.length === 0 ||
+            argKeys.every((k) => pragmaOptionKeys.has(k))
+          ) {
+            break;
+          }
+        }
         const hasPathAlready = result["path"] !== undefined;
         const allowedValueOptionKeys = new Set([
           "value",
