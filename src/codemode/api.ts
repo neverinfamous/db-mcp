@@ -2308,28 +2308,49 @@ function normalizeParams(
   if (
     (methodName === "reindex" || scopedKey === "admin.reindex") &&
     args.length >= 2 &&
-    typeof args[0] === "string" &&
-    typeof args[1] === "string"
+    typeof args[0] === "string"
   ) {
     const cleanArg0 = args[0]
-      .trim()
-      .replace(/^["'`[]|["'`\]]$/g, "")
-      .trim();
-    const cleanArg1 = args[1]
       .trim()
       .replace(/^["'`[]|["'`\]]$/g, "")
       .trim();
     const arg0IsKnownSchema = ["main", "temp"].includes(
       cleanArg0.toLowerCase(),
     );
-    const arg1IsKnownSchema = ["main", "temp"].includes(
-      cleanArg1.toLowerCase(),
-    );
-    if (
-      (arg0IsKnownSchema && !arg1IsKnownSchema) ||
-      (!arg1IsKnownSchema && !cleanArg0.includes(".") && cleanArg1.includes("."))
-    ) {
-      effectiveParamMapping = ["schema", "target"];
+    if (typeof args[1] === "string") {
+      const cleanArg1 = args[1]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const arg1IsKnownSchema = ["main", "temp"].includes(
+        cleanArg1.toLowerCase(),
+      );
+      if (
+        (arg0IsKnownSchema && !arg1IsKnownSchema) ||
+        (!arg1IsKnownSchema && !cleanArg0.includes(".") && cleanArg1.includes("."))
+      ) {
+        effectiveParamMapping = ["schema", "target"];
+      }
+    } else if (isRecord(args[1])) {
+      const hasSchemaKey =
+        "schema" in args[1] ||
+        "database" in args[1] ||
+        "db" in args[1] ||
+        "alias" in args[1];
+      const hasTargetKey =
+        "target" in args[1] ||
+        "table" in args[1] ||
+        "tableName" in args[1] ||
+        "table_name" in args[1] ||
+        "index" in args[1] ||
+        "indexName" in args[1] ||
+        "index_name" in args[1] ||
+        "name" in args[1] ||
+        "collation" in args[1] ||
+        "tbl" in args[1];
+      if (!hasSchemaKey && (arg0IsKnownSchema || hasTargetKey)) {
+        effectiveParamMapping = ["schema", "target"];
+      }
     }
   }
   if (
@@ -2338,28 +2359,48 @@ function normalizeParams(
       scopedKey !== "geo.analyze") ||
       scopedKey === "admin.analyze") &&
     args.length >= 2 &&
-    typeof args[0] === "string" &&
-    typeof args[1] === "string"
+    typeof args[0] === "string"
   ) {
     const cleanArg0 = args[0]
-      .trim()
-      .replace(/^["'`[]|["'`\]]$/g, "")
-      .trim();
-    const cleanArg1 = args[1]
       .trim()
       .replace(/^["'`[]|["'`\]]$/g, "")
       .trim();
     const arg0IsKnownSchema = ["main", "temp"].includes(
       cleanArg0.toLowerCase(),
     );
-    const arg1IsKnownSchema = ["main", "temp"].includes(
-      cleanArg1.toLowerCase(),
-    );
-    if (
-      (arg0IsKnownSchema && !arg1IsKnownSchema) ||
-      (!arg1IsKnownSchema && !cleanArg0.includes(".") && cleanArg1.includes("."))
-    ) {
-      effectiveParamMapping = ["schema", "table"];
+    if (typeof args[1] === "string") {
+      const cleanArg1 = args[1]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const arg1IsKnownSchema = ["main", "temp"].includes(
+        cleanArg1.toLowerCase(),
+      );
+      if (
+        (arg0IsKnownSchema && !arg1IsKnownSchema) ||
+        (!arg1IsKnownSchema && !cleanArg0.includes(".") && cleanArg1.includes("."))
+      ) {
+        effectiveParamMapping = ["schema", "table"];
+      }
+    } else if (isRecord(args[1])) {
+      const hasSchemaKey =
+        "schema" in args[1] ||
+        "database" in args[1] ||
+        "db" in args[1] ||
+        "alias" in args[1];
+      const hasTableKey =
+        "table" in args[1] ||
+        "tableName" in args[1] ||
+        "table_name" in args[1] ||
+        "target" in args[1] ||
+        "index" in args[1] ||
+        "indexName" in args[1] ||
+        "index_name" in args[1] ||
+        "name" in args[1] ||
+        "tbl" in args[1];
+      if (!hasSchemaKey && (arg0IsKnownSchema || hasTableKey)) {
+        effectiveParamMapping = ["schema", "table"];
+      }
     }
   }
   if (
@@ -2372,28 +2413,45 @@ function normalizeParams(
       scopedKey === "performance.indexHitRate" ||
       scopedKey === "performance.hitRate") &&
     args.length >= 2 &&
-    typeof args[0] === "string" &&
-    typeof args[1] === "string"
+    typeof args[0] === "string"
   ) {
     const cleanArg0 = args[0]
-      .trim()
-      .replace(/^["'`[]|["'`\]]$/g, "")
-      .trim();
-    const cleanArg1 = args[1]
       .trim()
       .replace(/^["'`[]|["'`\]]$/g, "")
       .trim();
     const arg0IsKnownSchema = ["main", "temp"].includes(
       cleanArg0.toLowerCase(),
     );
-    const arg1IsKnownSchema = ["main", "temp"].includes(
-      cleanArg1.toLowerCase(),
-    );
-    if (
-      (arg0IsKnownSchema && !arg1IsKnownSchema) ||
-      (!arg1IsKnownSchema && !cleanArg0.includes(".") && cleanArg1.includes("."))
-    ) {
-      effectiveParamMapping = ["schema", "table"];
+    if (typeof args[1] === "string") {
+      const cleanArg1 = args[1]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const arg1IsKnownSchema = ["main", "temp"].includes(
+        cleanArg1.toLowerCase(),
+      );
+      if (
+        (arg0IsKnownSchema && !arg1IsKnownSchema) ||
+        (!arg1IsKnownSchema && !cleanArg0.includes(".") && cleanArg1.includes("."))
+      ) {
+        effectiveParamMapping = ["schema", "table"];
+      }
+    } else if (isRecord(args[1])) {
+      const hasSchemaKey =
+        "schema" in args[1] ||
+        "database" in args[1] ||
+        "db" in args[1] ||
+        "alias" in args[1];
+      const hasTableKey =
+        "table" in args[1] ||
+        "tableName" in args[1] ||
+        "table_name" in args[1] ||
+        "target" in args[1] ||
+        "name" in args[1] ||
+        "tbl" in args[1];
+      if (!hasSchemaKey && (arg0IsKnownSchema || hasTableKey)) {
+        effectiveParamMapping = ["schema", "table"];
+      }
     }
   }
   if (

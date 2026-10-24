@@ -462,6 +462,15 @@ export async function resolveAdminTarget(
   const rawUnquotedTarget = unquoteIdentifier(targetInput);
   quoteSingleIdentifier(rawUnquotedTarget.trim());
   const parsed = parseTableReference(targetInput);
+  const parsedUnquoted =
+    isTargetQuoted && parsed.schema === undefined
+      ? parseTableReference(rawUnquotedTarget)
+      : undefined;
+  const hasQuotedQualifiedFallback =
+    parsedUnquoted?.schema !== undefined &&
+    parsedUnquoted.schema !== "" &&
+    parsedUnquoted.table.trim() !== "" &&
+    !/^\.+$/.test(parsedUnquoted.table.trim());
   if (parsed.schema !== undefined) {
     if (!isTargetQuoted && /^\.+$/.test(parsed.table.trim())) {
       quoteSingleIdentifier("");
@@ -479,6 +488,7 @@ export async function resolveAdminTarget(
   let targetSchema: string | undefined;
   let actualTarget: string;
   let displayTarget = targetInput;
+  let resolvedTargetInput = targetInput;
 
   if (schemaInput !== undefined) {
     const candidateSchemaClean = unquoteIdentifier(schemaInput).trim();
@@ -507,6 +517,25 @@ export async function resolveAdminTarget(
           rawUnquotedTarget,
         ));
       actualTarget = literalExists ? rawUnquotedTarget : parsed.table;
+    } else if (
+      hasQuotedQualifiedFallback &&
+      parsedUnquoted?.schema?.toLowerCase() === requestedSchema.toLowerCase()
+    ) {
+      quoteSingleIdentifier(parsedUnquoted.table.trim());
+      const literalExists =
+        matchedDb !== undefined &&
+        (await checkAdminObjectExistsInDb(
+          adapter,
+          matchedDb,
+          rawUnquotedTarget,
+        ));
+      actualTarget = literalExists ? rawUnquotedTarget : parsedUnquoted.table;
+      displayTarget = literalExists
+        ? `${requestedSchema}.${targetInput}`
+        : `${requestedSchema}.${parsedUnquoted.table}`;
+      if (!literalExists) {
+        resolvedTargetInput = parsedUnquoted.table;
+      }
     } else {
       actualTarget = rawUnquotedTarget;
       displayTarget = `${requestedSchema}.${targetInput}`;
@@ -592,6 +621,40 @@ export async function resolveAdminTarget(
         actualTarget = parsed.table;
       }
     }
+  } else if (hasQuotedQualifiedFallback && parsedUnquoted?.schema !== undefined) {
+    const searchOrder = buildAdminSchemaSearchOrder(dbNames);
+    let foundSchema: string | undefined;
+    for (const schemaName of searchOrder) {
+      if (
+        await checkAdminObjectExistsInDb(
+          adapter,
+          schemaName,
+          rawUnquotedTarget,
+        )
+      ) {
+        foundSchema = schemaName;
+        break;
+      }
+    }
+    if (foundSchema !== undefined) {
+      targetSchema =
+        foundSchema.toLowerCase() === "main" ? undefined : foundSchema;
+      actualTarget = rawUnquotedTarget;
+    } else {
+      const matchedDb = dbNames.find(
+        (n) => n.toLowerCase() === parsedUnquoted.schema?.toLowerCase(),
+      );
+      if (matchedDb !== undefined) {
+        quoteSingleIdentifier(parsedUnquoted.table.trim());
+        targetSchema = matchedDb;
+        actualTarget = parsedUnquoted.table;
+        displayTarget = rawUnquotedTarget;
+        resolvedTargetInput = parsedUnquoted.table;
+      } else {
+        targetSchema = undefined;
+        actualTarget = rawUnquotedTarget;
+      }
+    }
   } else {
     targetSchema = undefined;
     actualTarget =
@@ -604,7 +667,7 @@ export async function resolveAdminTarget(
     targetSchema,
     actualTarget,
     displayTarget,
-    resolvedTargetInput: targetInput,
+    resolvedTargetInput,
     dbNames,
   };
 }

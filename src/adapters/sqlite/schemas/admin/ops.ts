@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
 import { isRecord } from "../../../../utils/type-guards.js";
-import { resolveAliases } from "../../types.js";
+import { resolveAliases, resolveAliasesMoved } from "../../types.js";
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
     const lower = val.toLowerCase().trim();
@@ -13,6 +13,20 @@ const coerceBoolean = (val: unknown): unknown => {
     if (val === 0) return false;
   }
   return val;
+};
+
+const stripNullOptionalFields = (
+  val: unknown,
+  keys: readonly string[],
+): unknown => {
+  if (!isRecord(val)) return val;
+  const copy: Record<string, unknown> = { ...val };
+  for (const k of keys) {
+    if (copy[k] === null) {
+      copy[k] = undefined;
+    }
+  }
+  return copy;
 };
 
 const analyzeTableField = z
@@ -29,22 +43,39 @@ const analyzeSchemaField = z
 
 export const AnalyzeSchema = z.preprocess(
   (val) =>
-    resolveAliases(val, {
-      tableName: "table",
-      target: "table",
-      index: "table",
-      indexName: "table",
-      name: "table",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-    }),
+    stripNullOptionalFields(
+      resolveAliasesMoved(val ?? {}, {
+        tableName: "table",
+        tbl: "table",
+        target: "table",
+        index: "table",
+        indexName: "table",
+        name: "table",
+        database: "schema",
+        db: "schema",
+        alias: "schema",
+      }),
+      [
+        "table",
+        "tableName",
+        "tbl",
+        "target",
+        "index",
+        "indexName",
+        "name",
+        "schema",
+        "database",
+        "db",
+        "alias",
+      ],
+    ),
   z
     .object({
       table: analyzeTableField
         .optional()
         .describe("Specific table or index to analyze (default: all)"),
       tableName: analyzeTableField.optional().describe("Alias for table"),
+      tbl: analyzeTableField.optional().describe("Alias for table"),
       target: analyzeTableField.optional().describe("Alias for table"),
       index: analyzeTableField.optional().describe("Alias for table"),
       indexName: analyzeTableField.optional().describe("Alias for table"),

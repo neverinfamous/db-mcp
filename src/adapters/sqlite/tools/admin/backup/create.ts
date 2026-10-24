@@ -207,6 +207,26 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
           `Creating backup at ${nodePath.basename(resolvedPath)}...`,
         );
 
+        const unlinkBackupTargetWithSidecars = async (): Promise<void> => {
+          const fs = await import("node:fs/promises");
+          for (const candidate of [
+            resolvedPath,
+            `${resolvedPath}-wal`,
+            `${resolvedPath}-shm`,
+          ]) {
+            try {
+              await fs.unlink(candidate);
+            } catch (e: unknown) {
+              if (
+                e instanceof Error &&
+                (e as NodeJS.ErrnoException).code !== "ENOENT"
+              ) {
+                throw e;
+              }
+            }
+          }
+        };
+
         // Use better-sqlite3's native online backup if available
         if ("getDatabase" in adapter && typeof adapter.getDatabase === "function") {
           const db = adapter.getDatabase();
@@ -226,12 +246,7 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
 
           if (journalMode === "wal") {
             if (!isInTx) {
-              try {
-                const fs = await import("node:fs/promises");
-                await fs.unlink(resolvedPath);
-              } catch (e: unknown) {
-                if (e instanceof Error && (e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-              }
+              await unlinkBackupTargetWithSidecars();
             }
             const sql = `VACUUM INTO '${escapedPath}'`;
             await adapter.rawQuery(sql);
@@ -243,12 +258,7 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
               } catch (backupErr: unknown) {
                 if (backupErr instanceof Error && backupErr.message.includes("incompatible source and target databases")) {
                   if (!isInTx) {
-                    try {
-                      const fs = await import("node:fs/promises");
-                      await fs.unlink(resolvedPath);
-                    } catch (e: unknown) {
-                      if (e instanceof Error && (e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-                    }
+                    await unlinkBackupTargetWithSidecars();
                   }
                   const sql = `VACUUM INTO '${escapedPath}'`;
                   await adapter.rawQuery(sql);
@@ -258,24 +268,14 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
               }
             } else {
               if (!isInTx) {
-                try {
-                  const fs = await import("node:fs/promises");
-                  await fs.unlink(resolvedPath);
-                } catch (e: unknown) {
-                  if (e instanceof Error && (e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-                }
+                await unlinkBackupTargetWithSidecars();
               }
               const sql = `VACUUM INTO '${escapedPath}'`;
               await adapter.rawQuery(sql);
             }
           }
         } else {
-          try {
-            const fs = await import("node:fs/promises");
-            await fs.unlink(resolvedPath);
-          } catch (e: unknown) {
-            if (e instanceof Error && (e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-          }
+          await unlinkBackupTargetWithSidecars();
           const sql = `VACUUM INTO '${escapedPath}'`;
           await adapter.rawQuery(sql);
         }

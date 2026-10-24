@@ -1,7 +1,22 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
-import { resolveAliases } from "../../types.js";
+import { isRecord } from "../../../../utils/type-guards.js";
+import { resolveAliases, resolveAliasesMoved } from "../../types.js";
+
+const stripNullAliasFields = (
+  val: unknown,
+  keys: readonly string[],
+): unknown => {
+  if (!isRecord(val)) return val;
+  const copy: Record<string, unknown> = { ...val };
+  for (const k of keys) {
+    if (copy[k] === null) {
+      copy[k] = undefined;
+    }
+  }
+  return copy;
+};
 
 const backupPathField = z
   .string()
@@ -11,16 +26,28 @@ const backupPathField = z
 
 export const BackupSchema = z.preprocess(
   (val) =>
-    resolveAliases(val, {
-      backupPath: "targetPath",
-      outputPath: "targetPath",
-      filePath: "targetPath",
-      filepath: "targetPath",
-      path: "targetPath",
-      file: "targetPath",
-      destination: "targetPath",
-      dest: "targetPath",
-    }),
+    stripNullAliasFields(
+      resolveAliasesMoved(val, {
+        backupPath: "targetPath",
+        outputPath: "targetPath",
+        filePath: "targetPath",
+        filepath: "targetPath",
+        path: "targetPath",
+        file: "targetPath",
+        destination: "targetPath",
+        dest: "targetPath",
+      }),
+      [
+        "backupPath",
+        "outputPath",
+        "filePath",
+        "filepath",
+        "path",
+        "file",
+        "destination",
+        "dest",
+      ],
+    ),
   z
     .object({
       targetPath: backupPathField.describe("Path for backup file"),
