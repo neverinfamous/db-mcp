@@ -223,7 +223,7 @@ function appendFilterPathCondition(
         `CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) = 'array' AND json_array_length(${safeColumn}, ?) = 0 ELSE 0 END`,
       );
       queryParams.push(path, path);
-    } else if (value.length <= 20 && depth < 5) {
+    } else if (value.length <= 20 && depth < 10 && queryParams.length < 500) {
       seen.add(value);
       try {
         conditions.push(
@@ -279,7 +279,12 @@ function appendFilterPathCondition(
         );
       }
     }
-    if (entries.length > 0 && entries.length <= 20 && depth < 5) {
+    if (
+      entries.length > 0 &&
+      entries.length <= 20 &&
+      depth < 10 &&
+      queryParams.length < 500
+    ) {
       seen.add(value);
       try {
         const removePlaceholders = entries.map(() => "?").join(", ");

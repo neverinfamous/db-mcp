@@ -8992,8 +8992,7 @@ function normalizeParams(
     if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
-      typeof args[1] === "string" &&
-      typeof args[2] === "string"
+      typeof args[1] === "string"
     ) {
       const cleanArg0 = args[0]
         .trim()
@@ -9001,21 +9000,58 @@ function normalizeParams(
         .trim();
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
-      const rawCol = args[2].trim();
-      const isWhereLikeCol =
-        /[=<>!]|--|\/\*|;|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(
-          rawCol,
-        );
-      if (
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+      if (typeof args[2] === "string") {
+        const rawCol = args[2].trim();
+        const cleanCol = rawCol.replace(/^["'`[]|["'`\]]$/g, "").trim();
+        const isWhereLikeCol =
+          /[=<>!]|--|\/\*|;|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(
+            rawCol,
+          );
+        const isSchemaPrefix =
+          ["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+          (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+            /^[a-zA-Z_][a-zA-Z0-9_.]*$/.test(cleanCol));
+        if (
+          isSchemaPrefix &&
+          cleanArg1 !== "" &&
+          !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          !rawTbl.startsWith("$") &&
+          !rawCol.startsWith("$") &&
+          !rawCol.startsWith("[") &&
+          !rawCol.startsWith("{") &&
+          !/^(?:true|false|-?\d+)$/i.test(rawCol) &&
+          !isWhereLikeCol
+        ) {
+          const combinedTbl =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+            /^["'`[].*["'`\]]$/.test(rawTbl)
+              ? `${cleanArg0}.${rawTbl}`
+              : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+          args = [combinedTbl, ...args.slice(2)];
+        }
+      } else if (
+        args.length === 3 &&
+        isRecord(args[2]) &&
+        ("column" in args[2] ||
+          "columnName" in args[2] ||
+          "column_name" in args[2] ||
+          "col" in args[2] ||
+          "field" in args[2] ||
+          "jsonColumn" in args[2] ||
+          "json_column" in args[2] ||
+          "dataColumn" in args[2] ||
+          "data_column" in args[2]) &&
+        !(
+          "table" in args[2] ||
+          "tableName" in args[2] ||
+          "table_name" in args[2] ||
+          "name" in args[2] ||
+          "tbl" in args[2]
+        ) &&
+        (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
+          ["main", "temp"].includes(cleanArg0.toLowerCase())) &&
         cleanArg1 !== "" &&
-        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
-        !rawTbl.startsWith("$") &&
-        !rawCol.startsWith("$") &&
-        !rawCol.startsWith("[") &&
-        !rawCol.startsWith("{") &&
-        !/^(?:true|false|-?\d+)$/i.test(rawCol) &&
-        !isWhereLikeCol
+        !rawTbl.startsWith("$")
       ) {
         const combinedTbl =
           /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
@@ -9063,6 +9099,11 @@ function normalizeParams(
         return false;
       }
     };
+    const isWhereConditionObject = (v: unknown): boolean =>
+      isRecord(v) &&
+      ("column" in v || "field" in v || "col" in v) &&
+      ("operator" in v || "op" in v || "value" in v || "val" in v) &&
+      !Object.keys(v).some((k) => k.trim().startsWith("$"));
     for (let i = 2; i < args.length; i++) {
       const arg = args[i];
       if (arg === undefined || arg === null) {
@@ -9070,6 +9111,7 @@ function normalizeParams(
         if (fallback !== undefined) dynamicMapping.push(fallback);
       } else if (
         typeof arg === "number" ||
+        typeof arg === "bigint" ||
         (typeof arg === "string" && /^-?\d+$/.test(arg.trim()))
       ) {
         if (!dynamicMapping.includes("limit")) {
@@ -9085,13 +9127,19 @@ function normalizeParams(
         dynamicMapping.push(pathsKey);
       } else if (
         isPathsStringArg(arg) &&
-        !dynamicMapping.includes(pathsKey)
+        (!dynamicMapping.includes(pathsKey) ||
+          (typeof arg === "string" && arg.trim().startsWith("$")))
       ) {
         dynamicMapping.push(pathsKey);
       } else if (
         isQueryMethod &&
         (isRecord(arg) || isFilterPathsStringArg(arg)) &&
-        !dynamicMapping.includes("filterPaths")
+        !isWhereConditionObject(arg) &&
+        !dynamicMapping.includes("filterPaths") &&
+        (!dynamicMapping.includes("selectPaths") ||
+          (isRecord(arg) &&
+            Object.keys(arg).some((k) => k.trim().startsWith("$"))) ||
+          (typeof arg === "string" && /"\s*\$/u.test(arg)))
       ) {
         dynamicMapping.push("filterPaths");
       } else if (!dynamicMapping.includes("conditions")) {
@@ -12699,12 +12747,24 @@ function normalizeParams(
       if (key === "filterPaths") {
         const argKeys = Object.keys(arg);
         const jsonQueryOptionKeys = new Set([
+          "schema",
+          "database",
+          "db",
+          "alias",
           "table",
           "tableName",
+          "table_name",
           "name",
+          "tbl",
           "column",
           "columnName",
+          "column_name",
           "col",
+          "field",
+          "jsonColumn",
+          "json_column",
+          "dataColumn",
+          "data_column",
           "filterPaths",
           "filter_paths",
           "filters",
@@ -12714,13 +12774,28 @@ function normalizeParams(
           "select_path",
           "paths",
           "path",
+          "jsonPath",
+          "json_path",
+          "jsonPaths",
+          "json_paths",
+          "keys",
           "conditions",
           "condition",
+          "filter",
           "where",
           "whereClause",
           "where_clause",
           "limit",
+          "maxResults",
+          "max_results",
+          "maxRows",
+          "max_rows",
+          "topK",
+          "top_k",
           "offset",
+          "skip",
+          "pageOffset",
+          "page_offset",
         ]);
         if (
           argKeys.length > 0 &&
@@ -15882,14 +15957,20 @@ function normalizeParams(
                     "database",
                     "db",
                     "alias",
+                    "table",
+                    "tableName",
+                    "tbl",
                     "column",
                     "columnName",
+                    "jsonColumn",
+                    "dataColumn",
                     "column1",
                     "column2",
                     "amount",
                     "unit",
                     "distinct",
                     "limit",
+                    "topK",
                     "offset",
                     "paths",
                     "path",
@@ -16220,14 +16301,14 @@ function normalizeParams(
     
     if (key !== undefined) {
       if (
-        key === "paths" &&
+        (key === "paths" || key === "selectPaths") &&
         typeof arg === "string" &&
-        effectiveParamMapping.filter((k) => k === "paths").length > 1
+        effectiveParamMapping.filter((k) => k === key).length > 1
       ) {
-        if (Array.isArray(result["paths"])) {
-          result["paths"].push(arg);
+        if (Array.isArray(result[key])) {
+          (result[key] as unknown[]).push(arg);
         } else {
-          result["paths"] = [arg];
+          result[key] = [arg];
         }
       } else if (
         key === "ids" &&
