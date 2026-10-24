@@ -4054,6 +4054,141 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should handle statsTopN and statsDistinct multi-arg positional permutations and schema-first rewrites", async () => {
+      const topNTool: ToolDefinition = {
+        name: "sqlite_stats_top_n",
+        description: "Top N",
+        group: "stats",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const distinctTool: ToolDefinition = {
+        name: "sqlite_stats_distinct",
+        description: "Distinct values",
+        group: "stats",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([topNTool, distinctTool]);
+      const statsApi = api.stats as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      // 1. statsTopN(table, column, n, whereString, selectColumns)
+      await statsApi["statsTopN"]?.(
+        "test_products",
+        "price",
+        2,
+        "price > 50",
+        ["id", "price"],
+      );
+      expect(topNTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "test_products",
+          column: "price",
+          n: 2,
+          whereClause: "price > 50",
+          selectColumns: ["id", "price"],
+        },
+        expect.any(Object),
+      );
+
+      // 2. statsTopN(table, column, n, condObject, selectColumns, direction)
+      await statsApi["statsTopN"]?.(
+        "test_products",
+        "price",
+        2,
+        { category: "electronics" },
+        ["id", "price"],
+        "ascending",
+      );
+      expect(topNTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "test_products",
+          column: "price",
+          n: 2,
+          conditions: [
+            { column: "category", operator: "=", value: "electronics" },
+          ],
+          selectColumns: ["id", "price"],
+          orderDirection: "ascending",
+        },
+        expect.any(Object),
+      );
+
+      // 3. statsTopN(table, column, whereString, n, direction, selectColumns)
+      await statsApi["statsTopN"]?.(
+        "test_products",
+        "price",
+        "price > 50",
+        2,
+        "asc",
+        ["id", "price"],
+      );
+      expect(topNTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "test_products",
+          column: "price",
+          whereClause: "price > 50",
+          n: 2,
+          orderDirection: "asc",
+          selectColumns: ["id", "price"],
+        },
+        expect.any(Object),
+      );
+
+      // 4. statsTopN(table, column, "*", n)
+      await statsApi["statsTopN"]?.("test_products", "price", "*", 3);
+      expect(topNTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "test_products",
+          column: "price",
+          selectColumns: "*",
+          n: 3,
+        },
+        expect.any(Object),
+      );
+
+      // 5. statsTopN(schema, table, column, n) with main and attached DB
+      await statsApi["statsTopN"]?.("main", "test_products", "price", 3);
+      expect(topNTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "main.test_products",
+          column: "price",
+          n: 3,
+        },
+        expect.any(Object),
+      );
+
+      await statsApi["statsTopN"]?.(
+        "adv_aux",
+        "aux_items",
+        "score",
+        2,
+        "asc",
+      );
+      expect(topNTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "adv_aux.aux_items",
+          column: "score",
+          n: 2,
+          orderDirection: "asc",
+        },
+        expect.any(Object),
+      );
+
+      // 6. statsDistinct(schema, table, column, limit) with attached DB
+      await statsApi["statsDistinct"]?.("adv_aux", "aux_items", "tag", 2);
+      expect(distinctTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "adv_aux.aux_items",
+          column: "tag",
+          limit: 2,
+        },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {

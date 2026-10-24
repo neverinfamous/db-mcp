@@ -2,14 +2,26 @@ import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 
+const MIN_SAFE_BIG = BigInt(Number.MIN_SAFE_INTEGER);
+const MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
+
 const coerceNumber = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (typeof val === "number") {
+    return Object.is(val, -0) ? 0 : val;
+  }
+  if (typeof val === "bigint") {
+    if (val >= MIN_SAFE_BIG && val <= MAX_SAFE_BIG) {
+      return Number(val);
+    }
+    return val;
+  }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
     if (/^0[xbo]/i.test(trimmed)) return val;
     const num = Number(trimmed);
-    return Number.isFinite(num) ? num : val;
+    return Number.isFinite(num) ? (Object.is(num, -0) ? 0 : num) : val;
   }
   return val;
 };
@@ -27,8 +39,12 @@ const coerceBoolean = (val: unknown): unknown => {
 const coerceEnumValues =
   (allowed: readonly string[]) =>
   (val: unknown): unknown => {
+    if (val === null) return undefined;
     if (typeof val === "string") {
       const lower = val.trim().toLowerCase();
+      if (lower === "") return undefined;
+      if (lower === "ascending" && allowed.includes("asc")) return "asc";
+      if (lower === "descending" && allowed.includes("desc")) return "desc";
       return allowed.includes(lower) ? lower : val;
     }
     return val;
@@ -251,9 +267,9 @@ export const GroupByStatsSchema = z.object({
 
 export const TopNSchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),
-  tableName: z.string().trim().min(1).optional().describe("Alias for table name"),
+  tableName: z.preprocess(nullToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
   column: z.string().trim().min(1).describe("Column to rank"),
-  columnName: z.string().trim().min(1).optional().describe("Alias for column name"),
+  columnName: z.preprocess(nullToUndefined, z.string().trim().min(1).optional()).describe("Alias for column name"),
   n: z.preprocess(
     coerceNumber,
     z.number().int().min(1).max(1000).optional().default(10).describe("Number of top values"),
@@ -273,8 +289,7 @@ export const TopNSchema = z.object({
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
-    .string()
-    .optional()
+    .preprocess(nullToUndefined, z.string().optional())
     .describe("Deprecated: Use conditions instead"),
   selectColumns: z
     .preprocess(

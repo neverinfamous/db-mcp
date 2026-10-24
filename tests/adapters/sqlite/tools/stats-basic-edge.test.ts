@@ -663,6 +663,46 @@ describe("Statistics Basic & Count Edge Cases", () => {
     })) as { success: boolean; buckets: unknown[] };
     expect(hist.success).toBe(true);
     expect(hist.buckets).toHaveLength(10);
+
+    const topNNulls = (await tools.get("sqlite_stats_top_n")?.({
+      table: "sales",
+      column: "price",
+      tableName: null,
+      columnName: null,
+      n: null,
+      orderDirection: null,
+      direction: null,
+      whereClause: null,
+      selectColumns: null,
+    })) as { success: boolean; direction: string; count: number };
+    expect(topNNulls.success).toBe(true);
+    expect(topNNulls.direction).toBe("desc");
+    expect(topNNulls.count).toBe(5);
+
+    const topNAscending = (await tools.get("sqlite_stats_top_n")?.({
+      table: "sales",
+      column: "price",
+      n: 2n,
+      orderDirection: "ascending",
+    })) as {
+      success: boolean;
+      direction: string;
+      count: number;
+      rows: { price: number }[];
+    };
+    expect(topNAscending.success).toBe(true);
+    expect(topNAscending.direction).toBe("asc");
+    expect(topNAscending.count).toBe(2);
+    expect(topNAscending.rows[0]?.price).toBe(0.5);
+
+    const distinctBigInt = (await tools.get("sqlite_stats_distinct")?.({
+      table: "sales",
+      column: "category",
+      limit: 2n,
+    })) as { success: boolean; distinctCount: number; values: unknown[] };
+    expect(distinctBigInt.success).toBe(true);
+    expect(distinctBigInt.distinctCount).toBe(3);
+    expect(distinctBigInt.values).toHaveLength(2);
   });
 });
 

@@ -5625,9 +5625,13 @@ function normalizeParams(
     scopedKey === "stats.top"
   ) {
     const isDirectionString = (v: unknown): boolean =>
-      typeof v === "string" && ["asc", "desc"].includes(v.trim().toLowerCase());
+      typeof v === "string" &&
+      ["asc", "desc", "ascending", "descending"].includes(
+        v.trim().toLowerCase(),
+      );
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
+      typeof v === "bigint" ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
@@ -5656,6 +5660,9 @@ function normalizeParams(
         return false;
       }
       const trimmed = v.trim();
+      if (trimmed === "*" || /^[a-zA-Z_][a-zA-Z0-9_]*\.\*$/.test(trimmed)) {
+        return true;
+      }
       if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
         try {
           const parsed: unknown = JSON.parse(trimmed);
@@ -5671,97 +5678,81 @@ function normalizeParams(
     const isCondArg = (v: unknown): boolean =>
       (Array.isArray(v) && !isStringArray(v)) || isRecord(v) || isWhereString(v);
 
-    if (args.length >= 3) {
-      if (isNumericArg(args[2])) {
-        if (args.length >= 4) {
-          if (isDirectionString(args[3])) {
-            if (args.length >= 5 && isCondArg(args[4])) {
-              effectiveParamMapping = [
-                "table",
-                "column",
-                "n",
-                "orderDirection",
-                "conditions",
-              ];
-            }
-          } else if (isSelectColsArg(args[3])) {
-            if (args.length >= 5 && isDirectionString(args[4])) {
-              effectiveParamMapping = [
-                "table",
-                "column",
-                "n",
-                "selectColumns",
-                "orderDirection",
-                "conditions",
-              ];
-            } else {
-              effectiveParamMapping = [
-                "table",
-                "column",
-                "n",
-                "selectColumns",
-                "conditions",
-              ];
-            }
-          } else if (isCondArg(args[3])) {
-            effectiveParamMapping = ["table", "column", "n", "conditions"];
-          }
-        }
-      } else if (isDirectionString(args[2])) {
-        if (args.length >= 4 && isNumericArg(args[3])) {
-          effectiveParamMapping = [
-            "table",
-            "column",
-            "orderDirection",
-            "n",
-            "selectColumns",
-            "conditions",
-          ];
-        } else if (args.length >= 4 && isSelectColsArg(args[3])) {
-          effectiveParamMapping = [
-            "table",
-            "column",
-            "orderDirection",
-            "selectColumns",
-            "conditions",
-          ];
-        } else {
-          effectiveParamMapping = [
-            "table",
-            "column",
-            "orderDirection",
-            "conditions",
-          ];
-        }
-      } else if (isSelectColsArg(args[2])) {
-        if (args.length >= 4 && isNumericArg(args[3])) {
-          effectiveParamMapping = [
-            "table",
-            "column",
-            "selectColumns",
-            "n",
-            "orderDirection",
-            "conditions",
-          ];
-        } else if (args.length >= 4 && isDirectionString(args[3])) {
-          effectiveParamMapping = [
-            "table",
-            "column",
-            "selectColumns",
-            "orderDirection",
-            "conditions",
-          ];
-        } else {
-          effectiveParamMapping = [
-            "table",
-            "column",
-            "selectColumns",
-            "conditions",
-          ];
-        }
-      } else if (isCondArg(args[2])) {
-        effectiveParamMapping = ["table", "column", "conditions"];
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string" &&
+      !isDirectionString(args[2]) &&
+      !isNumericArg(args[2]) &&
+      !isSelectColsString(args[2]) &&
+      !isWhereString(args[2])
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const isKnownSchema = ["main", "temp"].includes(cleanArg0.toLowerCase());
+      const isCustomSchemaWith4thArg =
+        args.length >= 4 &&
+        cleanArg0 !== "" &&
+        !isWhereString(args[0]) &&
+        !isNumericArg(args[0]) &&
+        !isDirectionString(args[0]) &&
+        !isSelectColsString(args[0]) &&
+        (isNumericArg(args[3]) ||
+          isDirectionString(args[3]) ||
+          isSelectColsArg(args[3]) ||
+          isCondArg(args[3]) ||
+          isRecord(args[3]));
+      if (
+        (isKnownSchema || isCustomSchemaWith4thArg) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !isWhereString(args[1]) &&
+        !isNumericArg(args[1]) &&
+        !isDirectionString(args[1]) &&
+        !isSelectColsString(args[1])
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
       }
+    }
+
+    if (args.length >= 3) {
+      const dynamicMapping: string[] = ["table", "column"];
+      const restKeys = ["n", "orderDirection", "selectColumns", "conditions"];
+      for (let i = 2; i < args.length; i++) {
+        const arg = args[i];
+        if (isNumericArg(arg) && !dynamicMapping.includes("n")) {
+          dynamicMapping.push("n");
+        } else if (
+          isDirectionString(arg) &&
+          !dynamicMapping.includes("orderDirection")
+        ) {
+          dynamicMapping.push("orderDirection");
+        } else if (
+          isSelectColsArg(arg) &&
+          !dynamicMapping.includes("selectColumns")
+        ) {
+          dynamicMapping.push("selectColumns");
+        } else if (
+          isCondArg(arg) &&
+          !dynamicMapping.includes("conditions")
+        ) {
+          dynamicMapping.push("conditions");
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      }
+      effectiveParamMapping = dynamicMapping;
     }
   }
 
@@ -5809,8 +5800,14 @@ function normalizeParams(
         .trim();
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const isKnownSchema = ["main", "temp"].includes(cleanArg0.toLowerCase());
+      const isCustomSchemaWith4thArg =
+        args.length >= 4 &&
+        cleanArg0 !== "" &&
+        !isWhereString(args[0]) &&
+        isNaN(Number(cleanArg0));
       if (
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        (isKnownSchema || isCustomSchemaWith4thArg) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !isWhereString(args[1]) &&
