@@ -8091,6 +8091,20 @@ function normalizeParams(
           "lon" in val ||
           "lng" in val ||
           "longitude" in val));
+    const hasCoordColInRecord = (val: unknown): boolean =>
+      isRecord(val) &&
+      ("latColumn" in val ||
+        "lat_column" in val ||
+        "latCol" in val ||
+        "lat_col" in val ||
+        "latitudeColumn" in val ||
+        "latitude_column" in val ||
+        "coordColumns" in val ||
+        "coord_columns" in val ||
+        "coordinates" in val ||
+        "coords" in val ||
+        "lat" in val ||
+        "latitude" in val);
     const unquotedArg0 =
       typeof args[0] === "string"
         ? args[0]
@@ -8103,8 +8117,11 @@ function normalizeParams(
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
       ((/^(?:main|temp)$/i.test(unquotedArg0) &&
-        (Array.isArray(args[2]) || typeof args[3] === "string")) ||
+        (Array.isArray(args[2]) ||
+          typeof args[3] === "string" ||
+          isRecord(args[2]))) ||
         isCoordTupleArg(args[2]) ||
+        hasCoordColInRecord(args[2]) ||
         (isNonNumericColStr(args[2]) &&
           isNonNumericColStr(args[3]) &&
           (args.length >= 7 ||
@@ -8133,10 +8150,27 @@ function normalizeParams(
     if (args.length > baseNearby.length) {
       const isSqlCondStr = (s: string): boolean => {
         const t = s.trim();
-        return (
-          t.startsWith("{") ||
-          t.startsWith("[") ||
-          /[=<>!()]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(t)
+        if (t.startsWith("{") || /^\[\s*(?:\{|\])/.test(t)) {
+          return true;
+        }
+        if (t.startsWith("[") && t.endsWith("]")) {
+          try {
+            const parsed: unknown = JSON.parse(t);
+            if (Array.isArray(parsed)) {
+              return (
+                parsed.length === 0 || parsed.some((item) => isRecord(item))
+              );
+            }
+          } catch {
+            // Fall through to unquoted SQL operator check
+          }
+        }
+        const unquoted = t.replace(
+          /"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]/g,
+          " ",
+        );
+        return /[=<>!()]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(
+          unquoted,
         );
       };
       const isUnitStr = (s: string): boolean =>
@@ -8245,6 +8279,20 @@ function normalizeParams(
           "north" in val ||
           "west" in val ||
           "east" in val));
+    const hasCoordColInRecord = (val: unknown): boolean =>
+      isRecord(val) &&
+      ("latColumn" in val ||
+        "lat_column" in val ||
+        "latCol" in val ||
+        "lat_col" in val ||
+        "latitudeColumn" in val ||
+        "latitude_column" in val ||
+        "coordColumns" in val ||
+        "coord_columns" in val ||
+        "coordinates" in val ||
+        "coords" in val ||
+        "lat" in val ||
+        "latitude" in val);
     const unquotedArg0 =
       typeof args[0] === "string"
         ? args[0]
@@ -8257,8 +8305,11 @@ function normalizeParams(
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
       ((/^(?:main|temp)$/i.test(unquotedArg0) &&
-        (Array.isArray(args[2]) || typeof args[3] === "string")) ||
+        (Array.isArray(args[2]) ||
+          typeof args[3] === "string" ||
+          isRecord(args[2]))) ||
         isCoordTupleArg(args[2]) ||
+        hasCoordColInRecord(args[2]) ||
         (isNonNumericColStr(args[2]) &&
           isNonNumericColStr(args[3]) &&
           (args.length >= 8 ||
@@ -8286,10 +8337,27 @@ function normalizeParams(
     if (args.length > baseBbox.length) {
       const isSqlCondStr = (s: string): boolean => {
         const t = s.trim();
-        return (
-          t.startsWith("{") ||
-          t.startsWith("[") ||
-          /[=<>!()]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(t)
+        if (t.startsWith("{") || /^\[\s*(?:\{|\])/.test(t)) {
+          return true;
+        }
+        if (t.startsWith("[") && t.endsWith("]")) {
+          try {
+            const parsed: unknown = JSON.parse(t);
+            if (Array.isArray(parsed)) {
+              return (
+                parsed.length === 0 || parsed.some((item) => isRecord(item))
+              );
+            }
+          } catch {
+            // Fall through to unquoted SQL operator check
+          }
+        }
+        const unquoted = t.replace(
+          /"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]/g,
+          " ",
+        );
+        return /[=<>!()]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(
+          unquoted,
         );
       };
       const dynamicMapping = [...baseBbox];
@@ -8353,6 +8421,20 @@ function normalizeParams(
       !isNumericLikeStr(val[1]);
     const isNonNumericColStr = (val: unknown): boolean =>
       typeof val === "string" && val.trim() !== "" && !isNumericLikeStr(val);
+    const hasCoordColInRecord = (val: unknown): boolean =>
+      isRecord(val) &&
+      ("latColumn" in val ||
+        "lat_column" in val ||
+        "latCol" in val ||
+        "lat_col" in val ||
+        "latitudeColumn" in val ||
+        "latitude_column" in val ||
+        "coordColumns" in val ||
+        "coord_columns" in val ||
+        "coordinates" in val ||
+        "coords" in val ||
+        "lat" in val ||
+        "latitude" in val);
     const unquotedArg0 =
       typeof args[0] === "string"
         ? args[0]
@@ -8365,8 +8447,11 @@ function normalizeParams(
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
       ((/^(?:main|temp)$/i.test(unquotedArg0) &&
-        (Array.isArray(args[2]) || typeof args[3] === "string")) ||
+        (Array.isArray(args[2]) ||
+          typeof args[3] === "string" ||
+          isRecord(args[2]))) ||
         isCoordTupleArg(args[2]) ||
+        hasCoordColInRecord(args[2]) ||
         (isNonNumericColStr(args[2]) && isNonNumericColStr(args[3])));
     const coordIdx = hasLeadingSchema ? 2 : 1;
     const coordArg = args[coordIdx];
@@ -8385,10 +8470,27 @@ function normalizeParams(
     if (args.length > baseCluster.length) {
       const isSqlCondStr = (s: string): boolean => {
         const t = s.trim();
-        return (
-          t.startsWith("{") ||
-          t.startsWith("[") ||
-          /[=<>!()]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(t)
+        if (t.startsWith("{") || /^\[\s*(?:\{|\])/.test(t)) {
+          return true;
+        }
+        if (t.startsWith("[") && t.endsWith("]")) {
+          try {
+            const parsed: unknown = JSON.parse(t);
+            if (Array.isArray(parsed)) {
+              return (
+                parsed.length === 0 || parsed.some((item) => isRecord(item))
+              );
+            }
+          } catch {
+            // Fall through to unquoted SQL operator check
+          }
+        }
+        const unquoted = t.replace(
+          /"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]/g,
+          " ",
+        );
+        return /[=<>!()]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(
+          unquoted,
         );
       };
       const dynamicMapping = [...baseCluster];

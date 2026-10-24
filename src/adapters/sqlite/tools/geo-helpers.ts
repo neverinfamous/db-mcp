@@ -492,9 +492,10 @@ export function resolveGeoTableAliases(params: unknown): unknown {
     minLongitude: "minLon", minLng: "minLon", maxLongitude: "maxLon", maxLng: "maxLon",
     south: "minLat", north: "maxLat", west: "minLon", east: "maxLon",
     grid: "gridSize", cellSize: "gridSize", size: "gridSize", resolution: "gridSize",
+    step: "gridSize", degree: "gridSize", degrees: "gridSize",
     selectColumns: "returnColumns", columns: "returnColumns", select: "returnColumns",
     cols: "returnColumns", fields: "returnColumns", columnNames: "returnColumns",
-    maxResults: "limit", maxRows: "limit", topK: "limit", max: "limit",
+    maxResults: "limit", maxRows: "limit", topK: "limit", max: "limit", maxClusters: "limit",
     rad: "radius", maxDistance: "radius", distance: "radius",
     units: "unit", distanceUnit: "unit", distance_unit: "unit",
   });
@@ -507,18 +508,18 @@ export function resolveGeoTableAliases(params: unknown): unknown {
     const schemaVal = rec["schema"] ?? rec["database"] ?? rec["db"] ?? rec["alias"];
     if (
       typeof schemaVal === "string" &&
-      schemaVal.trim() !== "" &&
       typeof rec["table"] === "string" &&
       rec["table"].trim() !== ""
     ) {
       const cleanSchema = unquoteIdentifier(schemaVal.trim()).trim();
       const rawTable = rec["table"].trim();
       const parsedTable = parseTableReference(rawTable);
-      if (
-        cleanSchema !== "" &&
-        (parsedTable.schema === undefined ||
-          parsedTable.schema === "" ||
-          parsedTable.schema.toLowerCase() !== cleanSchema.toLowerCase())
+      if (cleanSchema === "") {
+        rec["table"] = `"".${rawTable}`;
+      } else if (
+        parsedTable.schema === undefined ||
+        parsedTable.schema === "" ||
+        parsedTable.schema.toLowerCase() !== cleanSchema.toLowerCase()
       ) {
         const innerTable =
           parsedTable.schema?.toLowerCase() === cleanSchema.toLowerCase()
@@ -528,11 +529,27 @@ export function resolveGeoTableAliases(params: unknown): unknown {
       }
     }
 
-    const coordCols =
+    let coordCols =
       rec["coordColumns"] ??
       rec["coordinates"] ??
       rec["coords"] ??
       (Array.isArray(rec["latColumn"]) ? rec["latColumn"] : undefined);
+    if (typeof coordCols === "string") {
+      const trimmedCoords = coordCols.trim();
+      if (trimmedCoords.startsWith("[") && trimmedCoords.endsWith("]")) {
+        try {
+          const parsed = JSON.parse(trimmedCoords) as unknown;
+          if (Array.isArray(parsed)) coordCols = parsed;
+        } catch {
+          // leave as-is
+        }
+      } else if (trimmedCoords.includes(",")) {
+        coordCols = trimmedCoords
+          .split(",")
+          .map((s) => s.trim())
+          .filter((s) => s !== "");
+      }
+    }
     if (
       Array.isArray(coordCols) &&
       coordCols.length >= 2 &&
