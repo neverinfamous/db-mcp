@@ -3027,13 +3027,29 @@ function normalizeParams(
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim()
         .toLowerCase();
+    const hasRegexOptionKey = (v: unknown): boolean =>
+      isRecord(v) &&
+      ("pattern" in v ||
+        "regex" in v ||
+        "regexp" in v ||
+        "expr" in v ||
+        "expression" in v ||
+        "column" in v ||
+        "columnName" in v ||
+        "column_name" in v ||
+        "col" in v ||
+        "field" in v);
     const hasLeadingSchema =
-      args.length >= 4 &&
       typeof args[0] === "string" &&
       ["main", "temp"].includes(cleanSchemaStr(args[0])) &&
       typeof args[1] === "string" &&
-      typeof args[2] === "string" &&
-      (typeof args[3] === "string" || isRegExpValue(args[3]));
+      cleanSchemaStr(args[1]) !== "" &&
+      ((args.length === 3 && hasRegexOptionKey(args[2])) ||
+        (args.length >= 4 &&
+          typeof args[2] === "string" &&
+          (typeof args[3] === "string" ||
+            isRegExpValue(args[3]) ||
+            (args.length === 4 && hasRegexOptionKey(args[3])))));
     const startIdx = hasLeadingSchema ? 4 : 3;
 
     if (hasLeadingSchema || args.length > 3) {
@@ -13279,8 +13295,10 @@ function normalizeParams(
                                               );
                                               return (
                                                 typeof v === "boolean" ||
+                                                v === 1 ||
+                                                v === 0 ||
                                                 (typeof v === "string" &&
-                                                  /^(?:true|false)$/i.test(
+                                                  /^(?:true|false|1|0)$/i.test(
                                                     v.trim(),
                                                   ))
                                               );
