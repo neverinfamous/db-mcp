@@ -103,6 +103,46 @@ export async function resolveVectorTableTarget(
       };
     }
   }
+  if (parsed.table.includes(".")) {
+    try {
+      const literalCheck = await adapter.executeReadQuery(
+        `SELECT schema FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?)`,
+        [parsed.table],
+      );
+      const literalRows = literalCheck.rows ?? [];
+      if (literalRows.length === 0) {
+        const innerParsed = parseTableReference(parsed.table);
+        if (
+          innerParsed.schema !== undefined &&
+          innerParsed.schema !== "" &&
+          innerParsed.table.trim() !== ""
+        ) {
+          const innerCheck = await adapter.executeReadQuery(
+            `SELECT 1 FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?) LIMIT 1`,
+            [innerParsed.table, innerParsed.schema],
+          );
+          if ((innerCheck.rows?.length ?? 0) > 0) {
+            quoteSingleIdentifier(innerParsed.schema);
+            quoteSingleIdentifier(innerParsed.table);
+            return {
+              safeTable: `${quoteSingleIdentifier(innerParsed.schema)}.${quoteSingleIdentifier(innerParsed.table)}`,
+              schema: innerParsed.schema,
+              table: innerParsed.table,
+            };
+          }
+        }
+      } else {
+        const resolved = await resolveConvenienceTableTarget(adapter, trimmedTable);
+        return {
+          safeTable: resolved.safeTable,
+          ...(resolved.schema !== undefined ? { schema: resolved.schema } : {}),
+          table: resolved.table,
+        };
+      }
+    } catch {
+      // Fall through to default single-identifier quoting
+    }
+  }
   return {
     safeTable: quoteSingleIdentifier(parsed.table),
     table: parsed.table,
@@ -347,6 +387,14 @@ export function createVectorCreateTableTool(
           sanitizeIdentifier(trimmedInputTable);
         }
 
+        const hasExplicitSchemaParam =
+          typeof params === "object" &&
+          params !== null &&
+          (["schema", "database", "db", "alias"] as const).some((k) => {
+            const v: unknown = Reflect.get(params, k);
+            return typeof v === "string" && v.trim() !== "";
+          });
+
         if (
           parsed.schema !== undefined &&
           parsed.schema.toLowerCase() !== "main" &&
@@ -362,11 +410,13 @@ export function createVectorCreateTableTool(
             );
             if (matchedDb) {
               parsed = { schema: matchedDb, table: parsed.table };
-            } else {
+            } else if (!hasExplicitSchemaParam) {
               parsed = { table: rawUnquotedTable };
             }
           } catch {
-            parsed = { table: rawUnquotedTable };
+            if (!hasExplicitSchemaParam) {
+              parsed = { table: rawUnquotedTable };
+            }
           }
         }
 
@@ -564,6 +614,7 @@ export async function validateDimensions(
   tableName: string,
   quotedTable: string,
   vectorColumn?: string,
+  idColumn?: string,
 ): Promise<{
   expectedDims?: number;
   hasDimsColumn: boolean;
@@ -571,16 +622,21 @@ export async function validateDimensions(
   hasStandardVectorCol?: boolean;
   inferred: boolean;
   uniform?: boolean;
+  tableExists?: boolean;
+  idColType?: string;
 }> {
   let expectedDims: number | undefined;
   let hasDimsColumn = false;
   let isDimsGenerated = false;
   let hasStandardVectorCol = false;
   let inferred = false;
+  let tableExists = false;
+  let idColType: string | undefined;
 
   const { schema, table } = parseTableReference(quotedTable || tableName);
   const schemaPrefix = schema ? `${quoteSingleIdentifier(schema)}.` : "";
   const rawVectorCol = vectorColumn ? unquoteIdentifier(vectorColumn) : undefined;
+  const rawIdCol = idColumn ? unquoteIdentifier(idColumn) : "id";
 
   // Safely check for dimensions column using PRAGMA table_xinfo (supports generated columns)
   const pragmaResult = await adapter.executeReadQuery(
@@ -588,6 +644,15 @@ export async function validateDimensions(
   );
   
   if (pragmaResult.rows) {
+    tableExists = pragmaResult.rows.length > 0;
+    const idColRow = pragmaResult.rows.find(
+      (r: Record<string, unknown>) =>
+        typeof r["name"] === "string" &&
+        r["name"].toLowerCase() === rawIdCol.toLowerCase(),
+    );
+    if (idColRow && typeof idColRow["type"] === "string") {
+      idColType = idColRow["type"].trim().toUpperCase();
+    }
     hasStandardVectorCol = pragmaResult.rows.some(
       (r: Record<string, unknown>) =>
         typeof r["name"] === "string" && r["name"].toLowerCase() === "vector",
@@ -713,6 +778,8 @@ export async function validateDimensions(
           hasStandardVectorCol,
           inferred: false,
           uniform: false,
+          tableExists,
+          ...(idColType !== undefined ? { idColType } : {}),
         };
       }
       if (inferredDim !== undefined) {
@@ -725,6 +792,8 @@ export async function validateDimensions(
           hasStandardVectorCol,
           inferred,
           uniform: true,
+          tableExists,
+          ...(idColType !== undefined ? { idColType } : {}),
         };
       }
       return {
@@ -733,6 +802,8 @@ export async function validateDimensions(
         hasStandardVectorCol,
         inferred,
         uniform,
+        tableExists,
+        ...(idColType !== undefined ? { idColType } : {}),
       };
     }
   }
@@ -750,6 +821,8 @@ export async function validateDimensions(
           hasStandardVectorCol,
           inferred: false,
           uniform: false,
+          tableExists,
+          ...(idColType !== undefined ? { idColType } : {}),
         };
       }
       const rowDimsVal = dimCheck.rows?.[0]?.["_dims"];
@@ -771,7 +844,111 @@ export async function validateDimensions(
     ...(isDimsGenerated ? { isDimsGenerated: true } : {}),
     hasStandardVectorCol,
     inferred,
+    tableExists,
+    ...(idColType !== undefined ? { idColType } : {}),
   };
+}
+
+async function tryResolveSwappedAttachedStoreTarget(
+  adapter: SqliteAdapter,
+  resolvedTable: { safeTable: string; schema?: string; table: string },
+  rawIdCol: string,
+  rawVectorCol: string,
+): Promise<{
+  resolvedTable: { safeTable: string; schema?: string; table: string };
+  idColumn: string;
+  vectorColumn: string;
+  rawIdCol: string;
+  rawVectorCol: string;
+} | null> {
+  if (
+    resolvedTable.schema !== undefined ||
+    (rawVectorCol.toLowerCase() === "vector" && rawIdCol.toLowerCase() === "id")
+  ) {
+    return null;
+  }
+  try {
+    const dbList = await adapter.executeReadQuery("PRAGMA database_list");
+    const dbNames = (dbList.rows ?? [])
+      .map((r) => (typeof r["name"] === "string" ? r["name"] : ""))
+      .filter(Boolean);
+    const matchedSchema = dbNames.find(
+      (n) => n.toLowerCase() === resolvedTable.table.toLowerCase(),
+    );
+    if (matchedSchema === undefined) {
+      return null;
+    }
+    const candidateTable =
+      rawIdCol.toLowerCase() === "id" ? rawVectorCol : rawIdCol;
+    const altPragma = await adapter.executeReadQuery(
+      `PRAGMA ${quoteSingleIdentifier(matchedSchema)}.table_xinfo(${quoteSingleIdentifier(candidateTable)})`,
+    );
+    if (!altPragma.rows || altPragma.rows.length === 0) {
+      return null;
+    }
+    const newResolvedTable = {
+      safeTable: `${quoteSingleIdentifier(matchedSchema)}.${quoteSingleIdentifier(candidateTable)}`,
+      schema: matchedSchema,
+      table: candidateTable,
+    };
+    const nextIdColName = "id";
+    const nextVecColName =
+      rawIdCol.toLowerCase() === "id" ? "vector" : rawVectorCol;
+    const newIdColumn = await resolveVectorColumn(
+      adapter,
+      newResolvedTable,
+      nextIdColName,
+    );
+    const newVectorColumn = await resolveVectorColumn(
+      adapter,
+      newResolvedTable,
+      nextVecColName,
+    );
+    return {
+      resolvedTable: newResolvedTable,
+      idColumn: newIdColumn,
+      vectorColumn: newVectorColumn,
+      rawIdCol: unquoteIdentifier(newIdColumn),
+      rawVectorCol: unquoteIdentifier(newVectorColumn),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function normalizeVectorStoreId(
+  rawId: string | number,
+  idColType: string | undefined,
+): { bindId: string | number; useIntCast: boolean } {
+  const upperType = (idColType ?? "").toUpperCase();
+  const isTextCol =
+    upperType.includes("TEXT") ||
+    upperType.includes("CHAR") ||
+    upperType.includes("CLOB");
+  const isIntCol = upperType === "INTEGER" || upperType === "INT";
+
+  if (isTextCol && typeof rawId === "number") {
+    return { bindId: String(rawId), useIntCast: false };
+  }
+  if (!isTextCol && typeof rawId === "string" && /^-?\d+$/.test(rawId)) {
+    try {
+      const b = BigInt(rawId);
+      if (b >= -9223372036854775808n && b <= 9223372036854775807n) {
+        if (
+          b < BigInt(Number.MIN_SAFE_INTEGER) ||
+          b > BigInt(Number.MAX_SAFE_INTEGER)
+        ) {
+          return { bindId: rawId, useIntCast: true };
+        }
+        if (isIntCol) {
+          return { bindId: Number(rawId), useIntCast: false };
+        }
+      }
+    } catch {
+      // Not a valid BigInt — bind as-is
+    }
+  }
+  return { bindId: rawId, useIntCast: false };
 }
 
 /**
@@ -803,20 +980,20 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate and quote identifiers (supports literal dotted tables and quoted/qualified columns)
-        const resolvedTable = await resolveVectorTableTarget(adapter, input.table);
-        const table = resolvedTable.safeTable;
-        const idColumn = await resolveVectorColumn(
+        let resolvedTable = await resolveVectorTableTarget(adapter, input.table);
+        let table = resolvedTable.safeTable;
+        let idColumn = await resolveVectorColumn(
           adapter,
           resolvedTable,
           input.idColumn,
         );
-        const vectorColumn = await resolveVectorColumn(
+        let vectorColumn = await resolveVectorColumn(
           adapter,
           resolvedTable,
           input.vectorColumn,
         );
-        const rawIdCol = unquoteIdentifier(idColumn);
-        const rawVectorCol = unquoteIdentifier(vectorColumn);
+        let rawIdCol = unquoteIdentifier(idColumn);
+        let rawVectorCol = unquoteIdentifier(vectorColumn);
 
         if (rawIdCol.toLowerCase() === rawVectorCol.toLowerCase()) {
           throw new ValidationError(
@@ -828,16 +1005,51 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate dimensions against table schema
         let hasDimsColumn = false;
         let expectedDims: number | undefined;
+        let idColType: string | undefined;
         try {
-          const dims = await validateDimensions(
+          let dims = await validateDimensions(
             adapter,
             input.table,
             table,
             rawVectorCol,
+            rawIdCol,
           );
+          if (!dims.tableExists) {
+            const swapped = await tryResolveSwappedAttachedStoreTarget(
+              adapter,
+              resolvedTable,
+              rawIdCol,
+              rawVectorCol,
+            );
+            if (swapped) {
+              resolvedTable = swapped.resolvedTable;
+              table = resolvedTable.safeTable;
+              idColumn = swapped.idColumn;
+              vectorColumn = swapped.vectorColumn;
+              rawIdCol = swapped.rawIdCol;
+              rawVectorCol = swapped.rawVectorCol;
+              if (rawIdCol.toLowerCase() === rawVectorCol.toLowerCase()) {
+                throw new ValidationError(
+                  "idColumn and vectorColumn cannot refer to the same column",
+                  "INVALID_IDENTIFIER",
+                );
+              }
+              dims = await validateDimensions(
+                adapter,
+                table,
+                table,
+                rawVectorCol,
+                rawIdCol,
+              );
+            }
+          }
           hasDimsColumn = dims.hasDimsColumn && !dims.isDimsGenerated;
           expectedDims = dims.expectedDims;
-        } catch {
+          idColType = dims.idColType;
+        } catch (err: unknown) {
+          if (err instanceof ValidationError) {
+            throw err;
+          }
           // Table lacks dimensions column — skip validation
         }
 
@@ -852,6 +1064,11 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const vectorJson = JSON.stringify(input.vector);
+        const { bindId, useIntCast } = normalizeVectorStoreId(
+          input.id,
+          idColType,
+        );
+        const idValExpr = useIntCast ? "CAST(? AS INTEGER)" : "?";
 
         let metadataCols = "";
         let metadataVals = "";
@@ -929,12 +1146,12 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Use UPSERT to atomically insert or update, preserving other columns and avoiding race conditions
         const sql = hasDimsColumn
-          ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions${metadataCols}) VALUES (?, ?, ?${metadataVals}) ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}, dimensions = excluded.dimensions${metadataUpdates}`
-          : `INSERT INTO ${table} (${idColumn}, ${vectorColumn}${metadataCols}) VALUES (?, ?${metadataVals}) ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}${metadataUpdates}`;
+          ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions${metadataCols}) VALUES (${idValExpr}, ?, ?${metadataVals}) ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}, dimensions = excluded.dimensions${metadataUpdates}`
+          : `INSERT INTO ${table} (${idColumn}, ${vectorColumn}${metadataCols}) VALUES (${idValExpr}, ?${metadataVals}) ON CONFLICT(${idColumn}) DO UPDATE SET ${vectorColumn} = excluded.${vectorColumn}${metadataUpdates}`;
           
         const sqlParams = hasDimsColumn
-          ? [input.id, vectorJson, input.vector.length, ...metadataParams]
-          : [input.id, vectorJson, ...metadataParams];
+          ? [bindId, vectorJson, input.vector.length, ...metadataParams]
+          : [bindId, vectorJson, ...metadataParams];
 
         try {
           await adapter.executeWriteQuery(sql, sqlParams);
@@ -954,19 +1171,19 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
                 ? ", " + quotedMetaCols.map((qCol) => `${qCol} = ?`).join(", ")
                 : "";
             const updateSql = hasDimsColumn
-              ? `UPDATE ${table} SET ${vectorColumn} = ?, dimensions = ?${fallbackMetaSet} WHERE ${idColumn} = ?`
-              : `UPDATE ${table} SET ${vectorColumn} = ?${fallbackMetaSet} WHERE ${idColumn} = ?`;
+              ? `UPDATE ${table} SET ${vectorColumn} = ?, dimensions = ?${fallbackMetaSet} WHERE ${idColumn} = ${idValExpr}`
+              : `UPDATE ${table} SET ${vectorColumn} = ?${fallbackMetaSet} WHERE ${idColumn} = ${idValExpr}`;
             const updateParams = hasDimsColumn
-              ? [vectorJson, input.vector.length, ...metadataParams, input.id]
-              : [vectorJson, ...metadataParams, input.id];
+              ? [vectorJson, input.vector.length, ...metadataParams, bindId]
+              : [vectorJson, ...metadataParams, bindId];
             const updateRes = await adapter.executeWriteQuery(
               updateSql,
               updateParams,
             );
             if ((updateRes.rowsAffected ?? 0) === 0) {
               const insertSql = hasDimsColumn
-                ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions${metadataCols}) VALUES (?, ?, ?${metadataVals})`
-                : `INSERT INTO ${table} (${idColumn}, ${vectorColumn}${metadataCols}) VALUES (?, ?${metadataVals})`;
+                ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions${metadataCols}) VALUES (${idValExpr}, ?, ?${metadataVals})`
+                : `INSERT INTO ${table} (${idColumn}, ${vectorColumn}${metadataCols}) VALUES (${idValExpr}, ?${metadataVals})`;
               await adapter.executeWriteQuery(insertSql, sqlParams);
             }
           } else {
@@ -1005,20 +1222,20 @@ export function createVectorBatchStoreTool(
         const input = VectorBatchStoreSchema.parse(params);
 
         // Validate and quote identifiers (supports literal dotted tables and quoted/qualified columns)
-        const resolvedTable = await resolveVectorTableTarget(adapter, input.table);
-        const table = resolvedTable.safeTable;
-        const idColumn = await resolveVectorColumn(
+        let resolvedTable = await resolveVectorTableTarget(adapter, input.table);
+        let table = resolvedTable.safeTable;
+        let idColumn = await resolveVectorColumn(
           adapter,
           resolvedTable,
           input.idColumn,
         );
-        const vectorColumn = await resolveVectorColumn(
+        let vectorColumn = await resolveVectorColumn(
           adapter,
           resolvedTable,
           input.vectorColumn,
         );
-        const rawIdCol = unquoteIdentifier(idColumn);
-        const rawVectorCol = unquoteIdentifier(vectorColumn);
+        let rawIdCol = unquoteIdentifier(idColumn);
+        let rawVectorCol = unquoteIdentifier(vectorColumn);
 
         if (rawIdCol.toLowerCase() === rawVectorCol.toLowerCase()) {
           throw new ValidationError(
@@ -1033,11 +1250,19 @@ export function createVectorBatchStoreTool(
           try {
             await adapter.executeReadQuery(checkSql, []);
           } catch {
-            throw new ResourceNotFoundError(
-              `Table '${input.table}' does not exist`,
-              "TABLE_NOT_FOUND",
-              { resourceType: "table", resourceName: input.table },
+            const swapped = await tryResolveSwappedAttachedStoreTarget(
+              adapter,
+              resolvedTable,
+              rawIdCol,
+              rawVectorCol,
             );
+            if (!swapped) {
+              throw new ResourceNotFoundError(
+                `Table '${input.table}' does not exist`,
+                "TABLE_NOT_FOUND",
+                { resourceType: "table", resourceName: input.table },
+              );
+            }
           }
           return {
             success: true,
@@ -1049,16 +1274,51 @@ export function createVectorBatchStoreTool(
         // Validate dimensions against table schema
         let hasDimsColumn = false;
         let expectedDims: number | undefined;
+        let idColType: string | undefined;
         try {
-          const dims = await validateDimensions(
+          let dims = await validateDimensions(
             adapter,
             input.table,
             table,
             rawVectorCol,
+            rawIdCol,
           );
+          if (!dims.tableExists) {
+            const swapped = await tryResolveSwappedAttachedStoreTarget(
+              adapter,
+              resolvedTable,
+              rawIdCol,
+              rawVectorCol,
+            );
+            if (swapped) {
+              resolvedTable = swapped.resolvedTable;
+              table = resolvedTable.safeTable;
+              idColumn = swapped.idColumn;
+              vectorColumn = swapped.vectorColumn;
+              rawIdCol = swapped.rawIdCol;
+              rawVectorCol = swapped.rawVectorCol;
+              if (rawIdCol.toLowerCase() === rawVectorCol.toLowerCase()) {
+                throw new ValidationError(
+                  "idColumn and vectorColumn cannot refer to the same column",
+                  "INVALID_IDENTIFIER",
+                );
+              }
+              dims = await validateDimensions(
+                adapter,
+                table,
+                table,
+                rawVectorCol,
+                rawIdCol,
+              );
+            }
+          }
           hasDimsColumn = dims.hasDimsColumn && !dims.isDimsGenerated;
           expectedDims = dims.expectedDims;
-        } catch {
+          idColType = dims.idColType;
+        } catch (err: unknown) {
+          if (err instanceof ValidationError) {
+            throw err;
+          }
           // Table lacks dimensions column — skip validation
         }
 
@@ -1096,6 +1356,7 @@ export function createVectorBatchStoreTool(
           quotedCols: string[];
           rows: {
             id: string | number;
+            useIntCast: boolean;
             vectorJson: string;
             dims: number;
             metaVals: unknown[];
@@ -1180,7 +1441,11 @@ export function createVectorBatchStoreTool(
 
           parsedMeta.sort((a, b) => a.lowerKey.localeCompare(b.lowerKey));
           const groupKey = JSON.stringify(parsedMeta.map((m) => m.lowerKey));
-          const idKey = String(item.id);
+          const { bindId, useIntCast } = normalizeVectorStoreId(
+            item.id,
+            idColType,
+          );
+          const idKey = String(bindId);
           const minGroupIdx = lastGroupIndexById.get(idKey) ?? 0;
           const existingIdx = groupIndexByKey.get(groupKey);
           let targetIdx: number;
@@ -1198,7 +1463,8 @@ export function createVectorBatchStoreTool(
           const group = groups[targetIdx];
           if (group) {
             group.rows.push({
-              id: item.id,
+              id: bindId,
+              useIntCast,
               vectorJson: JSON.stringify(item.vector),
               dims: item.vector.length,
               metaVals: parsedMeta.map((m) => m.bindVal),
@@ -1232,11 +1498,19 @@ export function createVectorBatchStoreTool(
 
             const colsPerRow = (hasDimsColumn ? 3 : 2) + quotedCols.length;
             const maxRowsPerChunk = Math.max(1, Math.floor(900 / colsPerRow));
-            const rowPlaceholder = `(${Array.from({ length: colsPerRow }, () => "?").join(", ")})`;
+            const restPlaceholders = Array.from(
+              { length: colsPerRow - 1 },
+              () => "?",
+            ).join(", ");
 
             for (let offset = 0; offset < rows.length; offset += maxRowsPerChunk) {
               const chunk = rows.slice(offset, offset + maxRowsPerChunk);
-              const placeholders = chunk.map(() => rowPlaceholder).join(", ");
+              const placeholders = chunk
+                .map(
+                  (r) =>
+                    `(${r.useIntCast ? "CAST(? AS INTEGER)" : "?"}, ${restPlaceholders})`,
+                )
+                .join(", ");
               const chunkParams: unknown[] = [];
 
               for (const row of chunk) {
@@ -1272,14 +1546,15 @@ export function createVectorBatchStoreTool(
                     quotedCols.length > 0
                       ? ", " + quotedCols.map(() => "?").join(", ")
                       : "";
-                  const updateSql = hasDimsColumn
-                    ? `UPDATE ${table} SET ${vectorColumn} = ?, dimensions = ?${fallbackMetaSet} WHERE ${idColumn} = ?`
-                    : `UPDATE ${table} SET ${vectorColumn} = ?${fallbackMetaSet} WHERE ${idColumn} = ?`;
-                  const insertSql = hasDimsColumn
-                    ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions${metadataCols}) VALUES (?, ?, ?${fallbackMetaVals})`
-                    : `INSERT INTO ${table} (${idColumn}, ${vectorColumn}${metadataCols}) VALUES (?, ?${fallbackMetaVals})`;
 
                   for (const row of chunk) {
+                    const idExpr = row.useIntCast ? "CAST(? AS INTEGER)" : "?";
+                    const updateSql = hasDimsColumn
+                      ? `UPDATE ${table} SET ${vectorColumn} = ?, dimensions = ?${fallbackMetaSet} WHERE ${idColumn} = ${idExpr}`
+                      : `UPDATE ${table} SET ${vectorColumn} = ?${fallbackMetaSet} WHERE ${idColumn} = ${idExpr}`;
+                    const insertSql = hasDimsColumn
+                      ? `INSERT INTO ${table} (${idColumn}, ${vectorColumn}, dimensions${metadataCols}) VALUES (${idExpr}, ?, ?${fallbackMetaVals})`
+                      : `INSERT INTO ${table} (${idColumn}, ${vectorColumn}${metadataCols}) VALUES (${idExpr}, ?${fallbackMetaVals})`;
                     const updateParams = hasDimsColumn
                       ? [row.vectorJson, row.dims, ...row.metaVals, row.id]
                       : [row.vectorJson, ...row.metaVals, row.id];

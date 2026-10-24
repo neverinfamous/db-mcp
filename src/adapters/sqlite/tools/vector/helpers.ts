@@ -136,6 +136,13 @@ export function normalizeVector(v: number[]): number[] {
 
 const strictNum = (n: unknown): number => {
   if (typeof n === "number") return n;
+  if (
+    typeof n === "bigint" &&
+    n >= BigInt(Number.MIN_SAFE_INTEGER) &&
+    n <= BigInt(Number.MAX_SAFE_INTEGER)
+  ) {
+    return Number(n);
+  }
   if (typeof n === "string") {
     const trimmed = n.trim();
     if (trimmed !== "" && !/^0[xbo]/i.test(trimmed)) return Number(trimmed);

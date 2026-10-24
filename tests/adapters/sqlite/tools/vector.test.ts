@@ -2111,6 +2111,112 @@ describe("Vector Tools", () => {
       expect(delDqsBadCol.success).toBe(false);
       expect(delDqsBadCol.code).toBe("COLUMN_NOT_FOUND");
     });
+
+    it("handles vector.createTable and vector.store advanced edge cases (BigInt dims/elements, CSV/JSON/map additionalColumns, explicit schema validation, schema-first positional args, outer-quoted refs, and TEXT/64-bit integer ID binding)", async () => {
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      } as never);
+
+      // 1. Safe BigInt dimensions, single-col object without type, CSV string additionalColumns, and column-map with 'type' key
+      const ctBigInt = (await api.vector["createTable"]?.(
+        "vec_adv_p1_bi",
+        3n,
+        { name: "meta_col" },
+      )) as { success: boolean; sql: string };
+      expect(ctBigInt.success).toBe(true);
+      expect(ctBigInt.sql).toContain('"meta_col"');
+
+      const ctCsv = (await api.vector["createTable"]?.(
+        "vec_adv_p1_csv",
+        3,
+        "title TEXT, score REAL",
+        "TEXT",
+      )) as { success: boolean; sql: string };
+      expect(ctCsv.success).toBe(true);
+      expect(ctCsv.sql).toContain('"title" TEXT');
+      expect(ctCsv.sql).toContain('"score" REAL');
+
+      const ctMapWithTypeKey = (await api.vector["createTable"]?.(
+        "vec_adv_p1_map",
+        3,
+        { title: "TEXT", type: "TEXT" },
+      )) as { success: boolean; sql: string };
+      expect(ctMapWithTypeKey.success).toBe(true);
+      expect(ctMapWithTypeKey.sql).toContain('"title" TEXT');
+      expect(ctMapWithTypeKey.sql).toContain('"type" TEXT');
+
+      // 2. Explicit nonexistent schema in createTable is rejected (not silently treated as literal dotted table in main)
+      const ctBadSchema = (await api.vector["createTable"]?.({
+        schema: "nonexistent_schema",
+        tableName: "vec_adv_p1_bad",
+        dimensions: 3,
+      })) as { success: boolean; error?: string };
+      expect(ctBadSchema.success).toBe(false);
+
+      // 3. Schema-first positional store ("main", table, id, vector), BigInt vector elements, and outer-quoted "main.table"
+      const storeSchemaFirst = (await api.vector["store"]?.(
+        "main",
+        "vec_adv_p1_bi",
+        1n,
+        [1n, 2n, 3n],
+        { meta_col: "from_schema_first" },
+      )) as { success: boolean; dimensions: number };
+      expect(storeSchemaFirst.success).toBe(true);
+      expect(storeSchemaFirst.dimensions).toBe(3);
+
+      const storeOuterQuoted = (await api.vector["store"]?.(
+        '"main.vec_adv_p1_bi"',
+        1,
+        [4, 5, 6],
+        { meta_col: "updated_via_outer_quoted" },
+      )) as { success: boolean };
+      expect(storeOuterQuoted.success).toBe(true);
+
+      const countBi = (await api.vector["count"]?.("vec_adv_p1_bi")) as {
+        success: boolean;
+        count: number;
+      };
+      expect(countBi.count).toBe(1);
+
+      // 4. Cross-type numeric ID on TEXT PK upserts "200" instead of inserting "200.0"
+      await api.vector["store"]?.(
+        "vec_adv_p1_csv",
+        "200",
+        [0.1, 0.2, 0.3],
+        { title: "str200", score: 1.5 },
+      );
+      await api.vector["store"]?.(
+        "vec_adv_p1_csv",
+        200,
+        [0.4, 0.5, 0.6],
+        { title: "num200", score: 2.5 },
+      );
+      const countCsv = (await api.vector["count"]?.("vec_adv_p1_csv")) as {
+        success: boolean;
+        count: number;
+      };
+      expect(countCsv.count).toBe(1);
+      const getCsv = (await api.vector["get"]?.("vec_adv_p1_csv", "200")) as {
+        success: boolean;
+        vector: number[];
+        metadata: Record<string, unknown>;
+      };
+      expect(getCsv.success).toBe(true);
+      expect(getCsv.vector).toEqual([0.4, 0.5, 0.6]);
+      expect(getCsv.metadata["title"]).toBe("num200");
+
+      // 5. 64-bit BigInt ID (> MAX_SAFE_INTEGER) on STRICT INTEGER PK and ANY PK
+      await adapter.executeWriteQuery(
+        "CREATE TABLE vec_adv_p1_strict_int (id INTEGER PRIMARY KEY, vector TEXT, dimensions INTEGER DEFAULT 3) STRICT",
+      );
+      const storeBigIntStrict = (await api.vector["store"]?.(
+        "vec_adv_p1_strict_int",
+        9007199254740995n,
+        [1, 0, 0],
+      )) as { success: boolean; id: unknown };
+      expect(storeBigIntStrict.success).toBe(true);
+      expect(storeBigIntStrict.id).toBe("9007199254740995");
+    });
   });
 });
 

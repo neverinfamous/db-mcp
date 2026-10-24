@@ -10296,6 +10296,7 @@ function normalizeParams(
     methodName === "vectorCreateTable" ||
     scopedKey === "vector.vectorCreateTable"
   ) {
+    const isColSpecString = (s: string): boolean => /[\s,[\]{}:]/.test(s.trim());
     if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
@@ -10308,6 +10309,7 @@ function normalizeParams(
         typeof args[2] === "string" &&
         /^(?:integer|int|text|any)$/i.test(args[2].trim()) &&
         (typeof args[3] === "number" ||
+          typeof args[3] === "bigint" ||
           (typeof args[3] === "string" && /^\d+$/.test(args[3].trim())))
       ) {
         effectiveParamMapping = [
@@ -10317,7 +10319,11 @@ function normalizeParams(
           "dimensions",
           "additionalColumns",
         ];
-      } else if (args.length >= 4 && typeof args[3] === "string") {
+      } else if (
+        args.length >= 4 &&
+        typeof args[3] === "string" &&
+        !isColSpecString(args[3])
+      ) {
         effectiveParamMapping = [
           "schema",
           "tableName",
@@ -10328,7 +10334,8 @@ function normalizeParams(
       } else if (
         args.length >= 5 &&
         (Array.isArray(args[3]) ||
-          (typeof args[3] === "object" && args[3] !== null)) &&
+          (typeof args[3] === "object" && args[3] !== null) ||
+          (typeof args[3] === "string" && isColSpecString(args[3]))) &&
         typeof args[4] === "string"
       ) {
         effectiveParamMapping = [
@@ -10352,6 +10359,7 @@ function normalizeParams(
       typeof args[1] === "string" &&
       /^(?:integer|int|text|any)$/i.test(args[1].trim()) &&
       (typeof args[2] === "number" ||
+        typeof args[2] === "bigint" ||
         (typeof args[2] === "string" && /^\d+$/.test(args[2].trim())))
     ) {
       effectiveParamMapping = [
@@ -10360,7 +10368,11 @@ function normalizeParams(
         "dimensions",
         "additionalColumns",
       ];
-    } else if (args.length >= 3 && typeof args[2] === "string") {
+    } else if (
+      args.length >= 3 &&
+      typeof args[2] === "string" &&
+      !isColSpecString(args[2])
+    ) {
       effectiveParamMapping = [
         "tableName",
         "dimensions",
@@ -10370,7 +10382,8 @@ function normalizeParams(
     } else if (
       args.length >= 4 &&
       (Array.isArray(args[2]) ||
-        (typeof args[2] === "object" && args[2] !== null)) &&
+        (typeof args[2] === "object" && args[2] !== null) ||
+        (typeof args[2] === "string" && isColSpecString(args[2]))) &&
       typeof args[3] === "string"
     ) {
       effectiveParamMapping = [
@@ -10396,7 +10409,97 @@ function normalizeParams(
       (typeof v === "string" &&
         (/^\[[\s\d.,eE+-]*\]$/.test(v.trim()) ||
           (v.includes(",") && /^[\s\d.,eE+-]+$/.test(v))));
+    const firstArgNorm =
+      typeof args[0] === "string"
+        ? args[0]
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+            .toLowerCase()
+        : "";
+    const secondArgNorm =
+      typeof args[1] === "string"
+        ? args[1]
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+            .toLowerCase()
+        : "";
+    const hasLeadingBuiltinSchema =
+      (firstArgNorm === "main" || firstArgNorm === "temp") &&
+      typeof args[1] === "string" &&
+      secondArgNorm !== "" &&
+      !isVectorLikeArg(args[1]);
     if (
+      hasLeadingBuiltinSchema &&
+      args.length >= 4 &&
+      args.length <= 5 &&
+      (typeof args[2] === "number" ||
+        typeof args[2] === "bigint" ||
+        isVectorLikeArg(args[3]) ||
+        args.length === 4)
+    ) {
+      effectiveParamMapping = ["schema", "table", "id", "vector", "metadata"];
+    } else if (
+      args.length >= 6 &&
+      args.length <= 7 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      isVectorLikeArg(args[3]) &&
+      typeof args[4] === "string" &&
+      typeof args[5] === "string"
+    ) {
+      effectiveParamMapping = [
+        "schema",
+        "table",
+        "id",
+        "vector",
+        "idColumn",
+        "vectorColumn",
+        "metadata",
+      ];
+    } else if (
+      args.length >= 6 &&
+      args.length <= 7 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string" &&
+      typeof args[3] === "string" &&
+      !isVectorLikeArg(args[3]) &&
+      !isVectorLikeArg(args[4]) &&
+      isVectorLikeArg(args[5])
+    ) {
+      effectiveParamMapping = [
+        "schema",
+        "table",
+        "idColumn",
+        "vectorColumn",
+        "id",
+        "vector",
+        "metadata",
+      ];
+    } else if (
+      hasLeadingBuiltinSchema &&
+      args.length >= 5 &&
+      args.length <= 6 &&
+      typeof args[2] === "string" &&
+      !isVectorLikeArg(args[3]) &&
+      isVectorLikeArg(args[4])
+    ) {
+      const colLower = args[2]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .toLowerCase();
+      effectiveParamMapping =
+        colLower === "id" ||
+        colLower === "rowid" ||
+        colLower === "_rowid_" ||
+        colLower === "oid" ||
+        colLower.endsWith(".id") ||
+        colLower.endsWith("_id")
+          ? ["schema", "table", "idColumn", "id", "vector", "metadata"]
+          : ["schema", "table", "vectorColumn", "id", "vector", "metadata"];
+    } else if (
       args.length >= 3 &&
       args.length <= 4 &&
       (typeof args[1] === "number" ||
@@ -11864,29 +11967,16 @@ function normalizeParams(
           hasColNameKey &&
           (typeof rawTypeVal === "string" ||
             rawTypeVal === null ||
-            (rawTypeVal === undefined && hasUnambiguousColNameKey)) &&
+            (rawTypeVal === undefined &&
+              (hasUnambiguousColNameKey ||
+                (argKeys.length === 1 &&
+                  (result["tableName"] !== undefined ||
+                    result["table"] !== undefined))))) &&
           (!isGeomTypeVal || result["geometryType"] !== undefined);
-        const allToolKeys = new Set([
-          ...toolOptKeys,
-          "name",
-          "column",
-          "col",
-          "field",
-          "columnName",
-          "column_name",
-          "colName",
-          "col_name",
-          "type",
-          "colType",
-          "col_type",
-          "columnType",
-          "column_type",
-          "dataType",
-          "data_type",
-        ]);
         const isColMapObj =
           !hasToolOptKey &&
-          argKeys.every((k) => !allToolKeys.has(k)) &&
+          !isSingleColObj &&
+          argKeys.length > 0 &&
           Object.values(arg).every(
             (val) =>
               val === null ||

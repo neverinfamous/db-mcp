@@ -18,6 +18,13 @@ const isDecimalNumberString = (s: string): boolean => {
 };
 
 const toNum = (v: unknown): unknown => {
+  if (
+    typeof v === "bigint" &&
+    v >= BigInt(Number.MIN_SAFE_INTEGER) &&
+    v <= BigInt(Number.MAX_SAFE_INTEGER)
+  ) {
+    return Number(v);
+  }
   const res =
     typeof v === "string" && isDecimalNumberString(v) ? Number(v.trim()) : v;
   return typeof res === "number" && Object.is(res, -0) ? 0 : res;
@@ -320,10 +327,23 @@ const coerceReturnColumns = (val: unknown): unknown => {
 
 const coerceNumber = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (typeof val === "bigint") {
+    if (
+      val >= BigInt(Number.MIN_SAFE_INTEGER) &&
+      val <= BigInt(Number.MAX_SAFE_INTEGER)
+    ) {
+      return Number(val);
+    }
+    return val;
+  }
+  if (typeof val === "number") {
+    return Object.is(val, -0) ? 0 : val;
+  }
   if (typeof val === "string") {
     if (val.trim() === "") return undefined;
     if (!isDecimalNumberString(val)) return val;
-    return Number(val.trim());
+    const n = Number(val.trim());
+    return Object.is(n, -0) ? 0 : n;
   }
   return val;
 };
@@ -818,18 +838,47 @@ const VECTOR_COLUMN_ITEM_NAME_KEYS = [
   "col",
   "field",
   "columnName",
+  "column_name",
   "colName",
+  "col_name",
 ] as const;
 const VECTOR_COLUMN_ITEM_TYPE_KEYS = [
   "type",
   "dataType",
+  "data_type",
   "colType",
+  "col_type",
   "columnType",
+  "column_type",
 ] as const;
 const VECTOR_COLUMN_ITEM_ALL_KEYS = new Set<string>([
   ...VECTOR_COLUMN_ITEM_NAME_KEYS,
   ...VECTOR_COLUMN_ITEM_TYPE_KEYS,
 ]);
+
+function splitVectorColumnDefStrings(input: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let depth = 0;
+  for (const ch of input) {
+    if (ch === "(") {
+      depth++;
+      current += ch;
+    } else if (ch === ")" && depth > 0) {
+      depth--;
+      current += ch;
+    } else if (ch === "," && depth === 0) {
+      const trimmed = current.trim();
+      if (trimmed.length > 0) parts.push(trimmed);
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  const finalTrimmed = current.trim();
+  if (finalTrimmed.length > 0) parts.push(finalTrimmed);
+  return parts;
+}
 
 const VectorAdditionalColumnItemSchema = z.preprocess(
   (raw: unknown) => {
@@ -880,6 +929,22 @@ const VectorAdditionalColumnItemSchema = z.preprocess(
 
 const coerceVectorAdditionalColumns = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed === "") return [];
+    if (
+      (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
+      (trimmed.startsWith("{") && trimmed.endsWith("}"))
+    ) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        return coerceVectorAdditionalColumns(parsed);
+      } catch {
+        // Fall through to comma-split
+      }
+    }
+    return splitVectorColumnDefStrings(trimmed);
+  }
   if (typeof val === "object" && !Array.isArray(val)) {
     const record = val as Record<string, unknown>;
     const keys = Object.keys(record);
