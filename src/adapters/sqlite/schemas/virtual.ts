@@ -1,14 +1,22 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "./error-mixin.js";
 import { isRecord } from "../../../utils/type-guards.js";
-import { resolveAliases } from "../types.js";
+import { resolveAliases, resolveAliasesMoved } from "../types.js";
 
 const coerceNumber = (val: unknown): unknown => {
+  if (typeof val === "bigint") {
+    const num = Number(val);
+    return Number.isSafeInteger(num) ? num : val;
+  }
+  if (typeof val === "number") {
+    return Object.is(val, -0) ? 0 : val;
+  }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "" || /^0[xXbBoO]/i.test(trimmed)) return val;
     const num = Number(trimmed);
-    return isNaN(num) ? val : num;
+    if (isNaN(num)) return val;
+    return Object.is(num, -0) ? 0 : num;
   }
   return val;
 };
@@ -23,7 +31,25 @@ const coerceBoolean = (val: unknown): unknown => {
     if (val === 1) return true;
     if (val === 0) return false;
   }
+  if (typeof val === "bigint") {
+    if (val === 1n) return true;
+    if (val === 0n) return false;
+  }
   return val;
+};
+
+const stripNullOptionalFields = (
+  val: unknown,
+  keys: readonly string[],
+): unknown => {
+  if (!isRecord(val)) return val;
+  const copy: Record<string, unknown> = { ...val };
+  for (const k of keys) {
+    if (copy[k] === null) {
+      copy[k] = undefined;
+    }
+  }
+  return copy;
 };
 
 
@@ -144,46 +170,86 @@ export const CreateSeriesTableOutputSchema = z
 
 
 
+const dbStatOptionalKeys = [
+  "table",
+  "tableName",
+  "table_name",
+  "tbl",
+  "target",
+  "name",
+  "schema",
+  "database",
+  "db",
+  "alias",
+  "summarize",
+  "summary",
+  "aggregate",
+  "group",
+  "limit",
+  "maxRows",
+  "max_rows",
+  "max",
+  "maxResults",
+  "max_results",
+  "excludeSystemTables",
+  "exclude_system_tables",
+  "excludeSystem",
+  "exclude_system",
+  "includeSystemTables",
+  "include_system_tables",
+  "includeSystem",
+  "include_system",
+] as const;
+
 export const DbStatSchema = z.preprocess(
   (val) => {
-    const resolved = resolveAliases(val, {
+    const stripped = stripNullOptionalFields(val ?? {}, dbStatOptionalKeys);
+    const resolved = resolveAliasesMoved(stripped, {
       tableName: "table",
+      table_name: "table",
+      tbl: "table",
       target: "table",
       name: "table",
       database: "schema",
       db: "schema",
       alias: "schema",
       excludeSystem: "excludeSystemTables",
+      exclude_system_tables: "excludeSystemTables",
+      exclude_system: "excludeSystemTables",
+      summary: "summarize",
+      aggregate: "summarize",
+      group: "summarize",
+      maxRows: "limit",
+      max_rows: "limit",
+      max: "limit",
+      maxResults: "limit",
+      max_results: "limit",
     });
     if (isRecord(resolved)) {
       if (resolved["excludeSystemTables"] === undefined) {
         const inc =
-          resolved["includeSystemTables"] ?? resolved["includeSystem"];
+          resolved["includeSystemTables"] ??
+          resolved["include_system_tables"] ??
+          resolved["includeSystem"] ??
+          resolved["include_system"];
         if (inc !== undefined) {
           const coerced = coerceBoolean(inc);
           resolved["excludeSystemTables"] =
             typeof coerced === "boolean" ? !coerced : inc;
         }
       }
-      if (resolved["summarize"] === undefined) {
-        const sumAlias =
-          resolved["summary"] ?? resolved["aggregate"] ?? resolved["group"];
-        if (sumAlias !== undefined) {
-          resolved["summarize"] = sumAlias;
-        }
-      }
-      if (
-        resolved["limit"] === undefined &&
-        resolved["maxRows"] !== undefined
-      ) {
-        resolved["limit"] = resolved["maxRows"];
-      }
       delete resolved["includeSystemTables"];
+      delete resolved["include_system_tables"];
       delete resolved["includeSystem"];
+      delete resolved["include_system"];
       delete resolved["summary"];
       delete resolved["aggregate"];
       delete resolved["group"];
       delete resolved["maxRows"];
+      delete resolved["max_rows"];
+      delete resolved["max"];
+      delete resolved["maxResults"];
+      delete resolved["max_results"];
     }
     return resolved;
   },
@@ -197,6 +263,13 @@ export const DbStatSchema = z.preprocess(
         .optional()
         .describe("Optional table name to filter"),
       tableName: z
+        .string()
+        .trim()
+        .min(1, "Table name cannot be empty")
+        .max(100, "Table name exceeds maximum allowed length of 100 characters")
+        .optional()
+        .describe("Alias for table"),
+      tbl: z
         .string()
         .trim()
         .min(1, "Table name cannot be empty")

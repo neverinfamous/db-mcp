@@ -509,6 +509,7 @@ function normalizeParams(
           }
           if (
             typeof arg === "number" ||
+            typeof arg === "bigint" ||
             (typeof arg === "string" &&
               arg.trim() !== "" &&
               /^-?\d+$/.test(arg.trim()))
@@ -1741,6 +1742,13 @@ function normalizeParams(
   if (methodName === "dbstat" || scopedKey === "admin.dbstat") {
     const dynamicMapping: string[] = [];
     const boolKeys = ["summarize", "excludeSystemTables"];
+    const defaultRest = [
+      "table",
+      "summarize",
+      "limit",
+      "excludeSystemTables",
+      "schema",
+    ];
     const isBoolStr = (s: string): boolean =>
       ["true", "false"].includes(s.trim().toLowerCase());
     const isNumStr = (s: string): boolean =>
@@ -1760,11 +1768,32 @@ function normalizeParams(
       stringArgs[1] !== undefined ? cleanSchemaStr(stringArgs[1]) : "";
     const str0IsSchema = ["main", "temp"].includes(cleanStr0.toLowerCase());
     const str1IsSchema = ["main", "temp"].includes(cleanStr1.toLowerCase());
+    const trailingOpts =
+      args.length >= 2 && isRecord(args[args.length - 1])
+        ? args[args.length - 1]
+        : undefined;
+    const optsHasSchema =
+      isRecord(trailingOpts) &&
+      ("schema" in trailingOpts ||
+        "database" in trailingOpts ||
+        "db" in trailingOpts ||
+        "alias" in trailingOpts);
+    const optsHasTarget =
+      isRecord(trailingOpts) &&
+      ("table" in trailingOpts ||
+        "tableName" in trailingOpts ||
+        "table_name" in trailingOpts ||
+        "target" in trailingOpts ||
+        "name" in trailingOpts ||
+        "tbl" in trailingOpts);
     const firstStrIsSchema =
       stringArgs.length >= 2 &&
       ((str0IsSchema && !str1IsSchema) ||
         (!str1IsSchema && !cleanStr0.includes(".") && cleanStr1.includes(".")));
-    const singleStrIsSchema = stringArgs.length === 1 && str0IsSchema;
+    const singleStrIsSchema =
+      stringArgs.length === 1 &&
+      ((str0IsSchema && !(optsHasSchema && !optsHasTarget)) ||
+        (optsHasTarget && !optsHasSchema));
     for (const arg of args) {
       if (
         typeof arg === "boolean" ||
@@ -1776,6 +1805,7 @@ function normalizeParams(
         }
       } else if (
         (typeof arg === "number" ||
+          typeof arg === "bigint" ||
           (typeof arg === "string" && isNumStr(arg))) &&
         !dynamicMapping.includes("limit")
       ) {
@@ -1796,6 +1826,9 @@ function normalizeParams(
             dynamicMapping.push("schema");
           }
         }
+      } else {
+        const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
       }
     }
     if (dynamicMapping.length > 0) {

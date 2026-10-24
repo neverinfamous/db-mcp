@@ -1187,6 +1187,18 @@ describe("Admin Tools", () => {
       } finally {
         await tools.get("sqlite_detach_database")?.({ alias: "aux_ti" });
       }
+
+      const tblAliasNullSchemaRes = (await tools.get(
+        "sqlite_pragma_table_info",
+      )?.({
+        tbl: ".lead_ti",
+        schema: null,
+      })) as { success: boolean; columns: { name: string }[] };
+      expect(tblAliasNullSchemaRes.success).toBe(true);
+      expect(tblAliasNullSchemaRes.columns.map((c) => c.name)).toEqual([
+        "id",
+        "label",
+      ]);
     });
   });
 

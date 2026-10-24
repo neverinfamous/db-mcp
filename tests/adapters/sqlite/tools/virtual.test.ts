@@ -460,6 +460,21 @@ describe("Virtual Table Tools", () => {
       } finally {
         await tools.get("sqlite_detach_database")?.({ alias: "aux_stat_db" });
       }
+
+      const nullAndBigIntRes = (await tools.get("sqlite_dbstat")?.({
+        tbl: ".lead_temp_stat",
+        schema: null,
+        summarize: 1n,
+        limit: 5n,
+        excludeSystemTables: null,
+      })) as {
+        success: boolean;
+        summarized?: boolean;
+        objects?: { name: string }[];
+      };
+      expect(nullAndBigIntRes.success).toBe(true);
+      expect(nullAndBigIntRes.summarized).toBe(true);
+      expect(nullAndBigIntRes.objects?.[0]?.name).toBe(".lead_temp_stat");
     });
   });
 

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
 import { isRecord } from "../../../../utils/type-guards.js";
-import { resolveAliases, resolveAliasesMoved } from "../../types.js";
+import { resolveAliasesMoved } from "../../types.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "bigint") {
@@ -160,20 +160,35 @@ export const PragmaSettingsSchema = z.preprocess(
 
 export const PragmaTableInfoSchema = z.preprocess(
   (val) =>
-    resolveAliases(val, {
-      tableName: "table",
-      target: "table",
-      name: "table",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-    }),
+    stripNullOptionalFields(
+      resolveAliasesMoved(val, {
+        tableName: "table",
+        table_name: "table",
+        tbl: "table",
+        target: "table",
+        name: "table",
+        database: "schema",
+        db: "schema",
+        alias: "schema",
+      }),
+      [
+        "tableName",
+        "tbl",
+        "target",
+        "name",
+        "schema",
+        "database",
+        "db",
+        "alias",
+      ],
+    ),
   z
     .object({
       table: pragmaTableField.describe(
         "Table name to get column information for",
       ),
       tableName: pragmaTableField.optional().describe("Alias for table"),
+      tbl: pragmaTableField.optional().describe("Alias for table"),
       target: pragmaTableField.optional().describe("Alias for table"),
       name: pragmaTableField.optional().describe("Alias for table"),
       schema: pragmaSchemaField
