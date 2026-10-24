@@ -849,7 +849,7 @@ export async function validateDimensions(
   };
 }
 
-async function tryResolveSwappedAttachedStoreTarget(
+export async function tryResolveSwappedAttachedStoreTarget(
   adapter: SqliteAdapter,
   resolvedTable: { safeTable: string; schema?: string; table: string },
   rawIdCol: string,
@@ -891,9 +891,32 @@ async function tryResolveSwappedAttachedStoreTarget(
       schema: matchedSchema,
       table: candidateTable,
     };
-    const nextIdColName = "id";
-    const nextVecColName =
+    let nextIdColName = "id";
+    let nextVecColName =
       rawIdCol.toLowerCase() === "id" ? "vector" : rawVectorCol;
+    if (rawIdCol.toLowerCase() !== "id") {
+      const colLower = rawVectorCol.toLowerCase();
+      const matchedRow = altPragma.rows.find(
+        (r) =>
+          typeof r["name"] === "string" && r["name"].toLowerCase() === colLower,
+      );
+      const hasVectorCol = altPragma.rows.some(
+        (r) =>
+          typeof r["name"] === "string" && r["name"].toLowerCase() === "vector",
+      );
+      const isPkOrId =
+        (matchedRow !== undefined && Number(matchedRow["pk"]) > 0) ||
+        colLower === "id" ||
+        colLower === "rowid" ||
+        colLower === "_rowid_" ||
+        colLower === "oid" ||
+        colLower.endsWith(".id") ||
+        colLower.endsWith("_id");
+      if (isPkOrId && hasVectorCol && colLower !== "vector") {
+        nextIdColName = rawVectorCol;
+        nextVecColName = "vector";
+      }
+    }
     const newIdColumn = await resolveVectorColumn(
       adapter,
       newResolvedTable,

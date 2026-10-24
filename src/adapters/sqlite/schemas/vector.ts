@@ -302,6 +302,7 @@ const coerceDeleteIds = (val: unknown): unknown => {
 };
 
 const coerceReturnColumns = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (Array.isArray(val)) return val;
   if (typeof val === "string") {
     if (val.trim() === "") return undefined;
@@ -321,6 +322,29 @@ const coerceReturnColumns = (val: unknown): unknown => {
     return [val];
   } else if (typeof val === "number" && !isNaN(val)) {
     return [String(val)];
+  }
+  return val;
+};
+
+const coerceVectorMetadata = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed === "") return undefined;
+    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (
+          typeof parsed === "object" &&
+          parsed !== null &&
+          !Array.isArray(parsed)
+        ) {
+          return parsed;
+        }
+      } catch {
+        /* fall through to let Zod report expected record */
+      }
+    }
   }
   return val;
 };
@@ -600,7 +624,7 @@ export const VectorStoreSchema = z.preprocess(
       z.array(z.number()).min(1).describe("Vector data as array of numbers"),
     ),
     metadata: z.preprocess(
-      (val: unknown) => (val === null ? undefined : val),
+      coerceVectorMetadata,
       z.record(z.string(), z.unknown()).optional().describe("Additional columns to store"),
     ),
   }),
@@ -647,6 +671,7 @@ const normalizeVectorWhereFields = (val: unknown): unknown => {
 };
 
 const normalizeVectorMetric = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "string") {
     const lower = val.trim().toLowerCase();
     if (
@@ -770,29 +795,69 @@ export const VectorSearchSchema = z.preprocess(
         db: "schema",
         alias: "schema",
         vectorCol: "vectorColumn",
+        vector_column: "vectorColumn",
         embeddingColumn: "vectorColumn",
+        embedding_column: "vectorColumn",
         vecColumn: "vectorColumn",
+        vec_column: "vectorColumn",
+        column: "vectorColumn",
+        col: "vectorColumn",
         vector: "queryVector",
         vec: "queryVector",
         embedding: "queryVector",
+        query_vector: "queryVector",
+        query: "queryVector",
         distanceMetric: "metric",
         similarityMetric: "metric",
         distance_metric: "metric",
         similarity_metric: "metric",
+        topK: "limit",
+        top_k: "limit",
+        k: "limit",
+        top: "limit",
+        maxResults: "limit",
+        max_results: "limit",
+        maxRows: "limit",
+        max_rows: "limit",
         selectColumns: "returnColumns",
+        select_columns: "returnColumns",
+        return_columns: "returnColumns",
         columns: "returnColumns",
+        cols: "returnColumns",
+        fields: "returnColumns",
+        columnNames: "returnColumns",
+        column_names: "returnColumns",
+        select: "returnColumns",
         condition: "conditions",
         filter: "conditions",
         where: "whereClause",
+        where_clause: "whereClause",
+        min_similarity: "minSimilarity",
+        similarityThreshold: "minSimilarity",
+        similarity_threshold: "minSimilarity",
+        threshold: "minSimilarity",
+        max_distance: "maxDistance",
+        distanceThreshold: "maxDistance",
+        distance_threshold: "maxDistance",
+        maxDist: "maxDistance",
+        max_dist: "maxDistance",
+        include_vector: "includeVector",
+        returnVector: "includeVector",
+        return_vector: "includeVector",
+        withVector: "includeVector",
+        with_vector: "includeVector",
       }),
     ),
   z.object({
     table: z.string().describe("Table name"),
-    vectorColumn: z
-      .string()
-      .optional()
-      .default("vector")
-      .describe("Vector column name (default: 'vector')"),
+    vectorColumn: z.preprocess(
+      (val: unknown) => (val === null ? undefined : val),
+      z
+        .string()
+        .optional()
+        .default("vector")
+        .describe("Vector column name (default: 'vector')"),
+    ),
     queryVector: z.preprocess(
       coerceNumberArray,
       z.array(z.number()).min(1).describe("Query vector"),
@@ -826,7 +891,7 @@ export const VectorSearchSchema = z.preprocess(
         .describe("Columns to return (default: all)"),
     ),
     includeVector: z.preprocess(
-      coerceBoolean,
+      (val: unknown) => (val === null ? undefined : coerceBoolean(val)),
       z.boolean().optional().default(false).describe("Include vector in returned rows"),
     ),
   }),
@@ -1187,9 +1252,19 @@ export const VectorBatchStoreSchema = z.preprocess(
           (item) =>
             resolveAliases(item, {
               rowId: "id",
+              row_id: "id",
+              pk: "id",
+              primaryKey: "id",
+              primary_key: "id",
               vec: "vector",
+              v: "vector",
               embedding: "vector",
+              values: "vector",
               meta: "metadata",
+              data: "metadata",
+              extra: "metadata",
+              attributes: "metadata",
+              properties: "metadata",
             }),
           z.object({
             id: z.preprocess(
@@ -1206,7 +1281,7 @@ export const VectorBatchStoreSchema = z.preprocess(
               )
               .describe("Vector data"),
             metadata: z.preprocess(
-              (val: unknown) => (val === null ? undefined : val),
+              coerceVectorMetadata,
               z
                 .record(z.string(), z.unknown())
                 .optional()

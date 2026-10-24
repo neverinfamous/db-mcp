@@ -11,6 +11,7 @@ import {
   resolveVectorTableTarget,
   resolveVectorColumn,
   resolveVectorConditions,
+  tryResolveSwappedAttachedStoreTarget,
 } from "./storage.js";
 /**
  * Vector Search Tool Implementations
@@ -76,24 +77,44 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate and quote identifiers (supports literal dotted tables and quoted/qualified columns)
-        const resolvedTable = await resolveVectorTableTarget(adapter, input.table);
-        const table = resolvedTable.safeTable;
-        const vectorColumn = await resolveVectorColumn(
+        let resolvedTable = await resolveVectorTableTarget(adapter, input.table);
+        let table = resolvedTable.safeTable;
+        let vectorColumn = await resolveVectorColumn(
           adapter,
           resolvedTable,
           input.vectorColumn,
         );
-        const rawVectorCol = unquoteIdentifier(vectorColumn);
+        let rawVectorCol = unquoteIdentifier(vectorColumn);
 
         // Validate dimensions against table schema
         let expectedDims: number | undefined;
         try {
-          const dims = await validateDimensions(
+          let dims = await validateDimensions(
             adapter,
             input.table,
             table,
             rawVectorCol,
           );
+          if (!dims.tableExists) {
+            const swapped = await tryResolveSwappedAttachedStoreTarget(
+              adapter,
+              resolvedTable,
+              "id",
+              rawVectorCol,
+            );
+            if (swapped) {
+              resolvedTable = swapped.resolvedTable;
+              table = resolvedTable.safeTable;
+              vectorColumn = swapped.vectorColumn;
+              rawVectorCol = swapped.rawVectorCol;
+              dims = await validateDimensions(
+                adapter,
+                table,
+                table,
+                rawVectorCol,
+              );
+            }
+          }
           expectedDims = dims.expectedDims;
         } catch {
           // Table lacks dimensions column — skip validation
@@ -289,9 +310,13 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        // Sort by similarity (descending) and limit
+        // Sort by similarity (descending), with distance (ascending) as tie-breaker, and limit
         // Note: For euclidean, similarity = 1 / (1 + distance), so descending similarity orders by lowest distance first.
-        scored.sort((a, b) => b._similarity - a._similarity);
+        scored.sort(
+          (a, b) =>
+            b._similarity - a._similarity ||
+            (a._distance ?? 0) - (b._distance ?? 0),
+        );
         const limited = scored.slice(0, input.limit);
 
         // Apply returnColumns and includeVector filtering

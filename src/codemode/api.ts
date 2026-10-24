@@ -10574,11 +10574,21 @@ function normalizeParams(
     const isSqliteSchemaName = (v: unknown): boolean =>
       typeof v === "string" &&
       /^(?:main|temp)$/i.test(v.trim().replace(/^["'`[]|["'`\]]$/g, ""));
-    const resolveColParam = (colArg: string, optsArg: unknown): string => {
+    const isIdCol = (colArg: string): boolean => {
       const colLower = colArg
         .trim()
         .replace(/^["'`[]|["'`\]]$/g, "")
         .toLowerCase();
+      return (
+        colLower === "id" ||
+        colLower === "rowid" ||
+        colLower === "_rowid_" ||
+        colLower === "oid" ||
+        colLower.endsWith(".id") ||
+        colLower.endsWith("_id")
+      );
+    };
+    const resolveColParam = (colArg: string, optsArg: unknown): string => {
       if (isRecord(optsArg)) {
         const hasVecColInOpts =
           "vectorColumn" in optsArg ||
@@ -10597,14 +10607,7 @@ function normalizeParams(
         if (hasVecColInOpts) return "idColumn";
         if (hasIdColInOpts) return "vectorColumn";
       }
-      return colLower === "id" ||
-        colLower === "rowid" ||
-        colLower === "_rowid_" ||
-        colLower === "oid" ||
-        colLower.endsWith(".id") ||
-        colLower.endsWith("_id")
-        ? "idColumn"
-        : "vectorColumn";
+      return isIdCol(colArg) ? "idColumn" : "vectorColumn";
     };
 
     if (args.length >= 2 && args.length <= 3 && Array.isArray(args[1])) {
@@ -10634,17 +10637,31 @@ function normalizeParams(
     } else if (
       args.length >= 5 &&
       args.length <= 6 &&
-      isSqliteSchemaName(args[0]) &&
       typeof args[1] === "string" &&
       typeof args[2] === "string" &&
       typeof args[3] === "string" &&
       Array.isArray(args[4])
     ) {
+      const swappedCols = !isIdCol(args[2]) && isIdCol(args[3]);
       effectiveParamMapping = [
         "schema",
         "table",
-        "idColumn",
-        "vectorColumn",
+        swappedCols ? "vectorColumn" : "idColumn",
+        swappedCols ? "idColumn" : "vectorColumn",
+        "items",
+      ];
+    } else if (
+      args.length >= 4 &&
+      args.length <= 5 &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string" &&
+      Array.isArray(args[3])
+    ) {
+      const swappedCols = !isIdCol(args[1]) && isIdCol(args[2]);
+      effectiveParamMapping = [
+        "table",
+        swappedCols ? "vectorColumn" : "idColumn",
+        swappedCols ? "idColumn" : "vectorColumn",
         "items",
       ];
     } else if (
@@ -10663,8 +10680,11 @@ function normalizeParams(
 
   if (
     (groupName === "vector" &&
-      (methodName === "search" || methodName === "query")) ||
+      (methodName === "search" ||
+        methodName === "find" ||
+        methodName === "query")) ||
     scopedKey === "vector.search" ||
+    scopedKey === "vector.find" ||
     scopedKey === "vector.query" ||
     methodName === "vectorSearch" ||
     scopedKey === "vector.vectorSearch"
@@ -10680,72 +10700,23 @@ function normalizeParams(
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
       (typeof v === "string" && /^[+-]?\d+$/.test(v.trim()));
-    const isSqliteSchemaName = (v: unknown): boolean =>
+    const isSqliteSchemaName = (v: unknown): v is string =>
       typeof v === "string" &&
       /^(?:main|temp)$/i.test(v.trim().replace(/^["'`[]|["'`\]]$/g, ""));
 
     if (
-      args.length >= 3 &&
-      isSqliteSchemaName(args[0]) &&
+      typeof args[0] === "string" &&
       typeof args[1] === "string" &&
-      isVectorArg(args[2])
+      !isVectorArg(args[1]) &&
+      ((args.length >= 3 && isSqliteSchemaName(args[0])) ||
+        (args.length >= 4 &&
+          typeof args[2] === "string" &&
+          !isVectorArg(args[2]) &&
+          isVectorArg(args[3])))
     ) {
-      if (args.length >= 4 && isNumericArg(args[3])) {
-        effectiveParamMapping =
-          typeof args[4] === "string"
-            ? [
-                "schema",
-                "table",
-                "queryVector",
-                "limit",
-                "metric",
-                "conditions",
-                "whereClause",
-                "minSimilarity",
-                "maxDistance",
-                "returnColumns",
-                "includeVector",
-              ]
-            : [
-                "schema",
-                "table",
-                "queryVector",
-                "limit",
-                "conditions",
-                "whereClause",
-                "minSimilarity",
-                "maxDistance",
-                "returnColumns",
-                "includeVector",
-              ];
-      } else if (args.length >= 4 && typeof args[3] === "string") {
-        effectiveParamMapping = [
-          "schema",
-          "table",
-          "queryVector",
-          "metric",
-          "limit",
-          "conditions",
-          "whereClause",
-          "minSimilarity",
-          "maxDistance",
-          "returnColumns",
-          "includeVector",
-        ];
-      } else {
-        effectiveParamMapping = [
-          "schema",
-          "table",
-          "queryVector",
-          "conditions",
-          "whereClause",
-          "minSimilarity",
-          "maxDistance",
-          "returnColumns",
-          "includeVector",
-        ];
-      }
-    } else if (args.length >= 2 && isVectorArg(args[1])) {
+      args = [`${args[0].trim()}.${args[1].trim()}`, ...args.slice(2)];
+    }
+    if (args.length >= 2 && isVectorArg(args[1])) {
       if (args.length >= 3 && isNumericArg(args[2])) {
         effectiveParamMapping =
           typeof args[3] === "string"
@@ -12574,6 +12545,82 @@ function normalizeParams(
                         "vecColumn",
                         "column",
                         "col",
+                      ])
+                    : (groupName === "vector" &&
+                        (methodName === "search" ||
+                          methodName === "find" ||
+                          methodName === "query")) ||
+                      scopedKey === "vector.search" ||
+                      scopedKey === "vector.find" ||
+                      scopedKey === "vector.query" ||
+                      methodName === "vectorSearch" ||
+                      scopedKey === "vector.vectorSearch"
+                    ? new Set([
+                        "conditions",
+                        "condition",
+                        "filter",
+                        "where",
+                        "whereClause",
+                        "schema",
+                        "database",
+                        "db",
+                        "alias",
+                        "minSimilarity",
+                        "similarityThreshold",
+                        "maxDistance",
+                        "distanceThreshold",
+                        "maxDist",
+                        "returnColumns",
+                        "selectColumns",
+                        "columns",
+                        "select",
+                        "cols",
+                        "fields",
+                        "columnNames",
+                        "includeVector",
+                        "returnVector",
+                        "withVector",
+                        ...(result["vectorColumn"] === undefined
+                          ? [
+                              "vectorColumn",
+                              "vectorCol",
+                              "embeddingColumn",
+                              "vecColumn",
+                              "column",
+                              "col",
+                            ]
+                          : []),
+                        ...(result["queryVector"] === undefined
+                          ? [
+                              "queryVector",
+                              "vector",
+                              "vec",
+                              "embedding",
+                              "query",
+                            ]
+                          : []),
+                        ...(result["metric"] === undefined
+                          ? ["metric", "distanceMetric", "similarityMetric"]
+                          : []),
+                        ...(result["limit"] === undefined
+                          ? [
+                              "limit",
+                              "maxResults",
+                              "maxRows",
+                              "topK",
+                              "top",
+                              "k",
+                            ]
+                          : []),
+                        ...(["threshold"].filter((k) => {
+                          const v: unknown = Reflect.get(arg, k);
+                          return (
+                            typeof v === "number" ||
+                            (typeof v === "string" &&
+                              v.trim() !== "" &&
+                              Number.isFinite(Number(v.trim())))
+                          );
+                        })),
                       ])
                     : methodName === "checkVersion" ||
                     scopedKey === "core.checkVersion" ||
