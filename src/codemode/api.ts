@@ -11313,14 +11313,18 @@ function normalizeParams(
   }
 
   if (
-    ((groupName === "vector" && methodName === "dimensions") ||
-      scopedKey === "vector.dimensions" ||
-      methodName === "vectorDimensions" ||
-      scopedKey === "vector.vectorDimensions") &&
-    args.length >= 3 &&
-    typeof args[0] === "string" &&
-    typeof args[1] === "string"
+    (groupName === "vector" && methodName === "dimensions") ||
+    scopedKey === "vector.dimensions" ||
+    methodName === "vectorDimensions" ||
+    scopedKey === "vector.vectorDimensions"
   ) {
+    const hasTableInObj = (v: unknown): boolean =>
+      isRecord(v) &&
+      ("table" in v ||
+        "tableName" in v ||
+        "table_name" in v ||
+        "name" in v ||
+        "tbl" in v);
     const hasVecColInObj = (v: unknown): boolean =>
       isRecord(v) &&
       ("vectorColumn" in v ||
@@ -11335,26 +11339,68 @@ function normalizeParams(
     const hasSchemaInObj = (v: unknown): boolean =>
       isRecord(v) &&
       ("schema" in v || "database" in v || "db" in v || "alias" in v);
-    const firstClean = args[0]
-      .trim()
-      .replace(/^["'`[]|["'`\]]$/g, "")
-      .trim()
-      .toLowerCase();
-    const secondClean = args[1]
-      .trim()
-      .replace(/^["'`[]|["'`\]]$/g, "")
-      .trim()
-      .toLowerCase();
-    const isFirstSchema =
-      (firstClean === "main" || firstClean === "temp") &&
-      secondClean !== "main" &&
-      secondClean !== "temp";
+
     if (
-      typeof args[2] === "string" ||
-      (isRecord(args[2]) &&
-        (hasVecColInObj(args[2]) || (isFirstSchema && !hasSchemaInObj(args[2]))))
+      args.length === 2 &&
+      typeof args[0] === "string" &&
+      isRecord(args[1]) &&
+      hasTableInObj(args[1])
     ) {
-      args = [`${args[0].trim()}.${args[1].trim()}`, ...args.slice(2)];
+      effectiveParamMapping = !hasSchemaInObj(args[1])
+        ? ["schema", "vectorColumn"]
+        : ["vectorColumn"];
+    } else if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string"
+    ) {
+      const cleanSchemaToken = (s: string): string =>
+        s
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim()
+          .toLowerCase();
+      const firstClean = cleanSchemaToken(args[0]);
+      const secondClean = cleanSchemaToken(args[1]);
+      const isFirstSchema =
+        (firstClean === "main" || firstClean === "temp") &&
+        secondClean !== "main" &&
+        secondClean !== "temp";
+      const isSecondSchema =
+        (secondClean === "main" || secondClean === "temp") &&
+        firstClean !== "main" &&
+        firstClean !== "temp";
+      if (typeof args[2] === "string") {
+        const thirdClean = cleanSchemaToken(args[2]);
+        const isThirdSchema =
+          (thirdClean === "main" || thirdClean === "temp") &&
+          firstClean !== "main" &&
+          firstClean !== "temp";
+        if (isThirdSchema) {
+          args = [
+            `${args[2].trim()}.${args[0].trim()}`,
+            args[1],
+            ...args.slice(3),
+          ];
+        } else if (isSecondSchema) {
+          args = [
+            `${args[1].trim()}.${args[0].trim()}`,
+            args[2],
+            ...args.slice(3),
+          ];
+        } else {
+          args = [`${args[0].trim()}.${args[1].trim()}`, ...args.slice(2)];
+        }
+      } else if (isRecord(args[2])) {
+        if (isSecondSchema && !hasSchemaInObj(args[2])) {
+          args = [`${args[1].trim()}.${args[0].trim()}`, ...args.slice(2)];
+        } else if (
+          hasVecColInObj(args[2]) ||
+          (isFirstSchema && !hasSchemaInObj(args[2]))
+        ) {
+          args = [`${args[0].trim()}.${args[1].trim()}`, ...args.slice(2)];
+        }
+      }
     }
   }
 
@@ -11363,17 +11409,26 @@ function normalizeParams(
       scopedKey === "vector.normalize" ||
       methodName === "vectorNormalize" ||
       scopedKey === "vector.vectorNormalize") &&
-    args.length >= 2 &&
-    args.every(
-      (a) =>
-        typeof a === "number" ||
-        (typeof a === "string" &&
-          a.trim() !== "" &&
-          !/^0[xbo]/i.test(a.trim()) &&
-          Number.isFinite(Number(a.trim()))),
-    )
+    args.length >= 2
   ) {
-    args = [args];
+    const isSpreadNormalizeElem = (a: unknown): boolean =>
+      typeof a === "number" ||
+      (typeof a === "bigint" &&
+        a >= BigInt(Number.MIN_SAFE_INTEGER) &&
+        a <= BigInt(Number.MAX_SAFE_INTEGER)) ||
+      (typeof a === "string" &&
+        a.trim() !== "" &&
+        !/^0[xbo]/i.test(a.trim()) &&
+        Number.isFinite(Number(a.trim())));
+    if (args.every(isSpreadNormalizeElem)) {
+      args = [args];
+    } else if (
+      args.length >= 3 &&
+      isRecord(args[args.length - 1]) &&
+      args.slice(0, -1).every(isSpreadNormalizeElem)
+    ) {
+      args = [args.slice(0, -1), args[args.length - 1]];
+    }
   }
 
   if (

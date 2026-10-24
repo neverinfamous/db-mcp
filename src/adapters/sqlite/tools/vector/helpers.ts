@@ -183,6 +183,15 @@ const isNumericTypedArray = (val: unknown): val is ArrayLike<number> => {
   return NUMERIC_TYPED_ARRAY_TAGS.has(Object.prototype.toString.call(val));
 };
 
+const isBigIntTypedArray = (val: unknown): val is ArrayLike<bigint> => {
+  if (val === null || typeof val !== "object") return false;
+  if (val instanceof BigInt64Array || val instanceof BigUint64Array) {
+    return true;
+  }
+  const tag = Object.prototype.toString.call(val);
+  return tag === "[object BigInt64Array]" || tag === "[object BigUint64Array]";
+};
+
 const isBinaryBufferOrView = (
   val: unknown,
 ): val is ArrayBuffer | ArrayBufferView => {
@@ -232,6 +241,8 @@ export function parseVector(value: unknown): number[] {
     }
   } else if (isNumericTypedArray(value)) {
     result = Array.from(value);
+  } else if (isBigIntTypedArray(value)) {
+    result = Array.from(value, strictNum);
   } else if (isBinaryBufferOrView(value)) {
     const bytes = isRawArrayBuffer(value)
       ? new Uint8Array(value)

@@ -63,6 +63,15 @@ const isNumericTypedArray = (val: unknown): val is ArrayLike<number> => {
   return NUMERIC_TYPED_ARRAY_TAGS.has(Object.prototype.toString.call(val));
 };
 
+const isBigIntTypedArray = (val: unknown): val is ArrayLike<bigint> => {
+  if (val === null || typeof val !== "object") return false;
+  if (val instanceof BigInt64Array || val instanceof BigUint64Array) {
+    return true;
+  }
+  const tag = Object.prototype.toString.call(val);
+  return tag === "[object BigInt64Array]" || tag === "[object BigUint64Array]";
+};
+
 const isBinaryBufferOrView = (
   val: unknown,
 ): val is ArrayBuffer | ArrayBufferView => {
@@ -111,6 +120,8 @@ const coerceNumberArray = (val: unknown): unknown => {
     }
   } else if (isNumericTypedArray(val)) {
     return Array.from(val, (n) => (Object.is(n, -0) ? 0 : n));
+  } else if (isBigIntTypedArray(val)) {
+    return Array.from(val, (n) => toNum(n));
   } else if (isBinaryBufferOrView(val)) {
     try {
       const bytes = isRawArrayBuffer(val)
@@ -236,15 +247,6 @@ const toSafeIdNum = (v: unknown): unknown => {
     return trimmed;
   }
   return Object.is(num, -0) ? 0 : num;
-};
-
-const isBigIntTypedArray = (val: unknown): val is ArrayLike<bigint> => {
-  if (val === null || typeof val !== "object") return false;
-  if (val instanceof BigInt64Array || val instanceof BigUint64Array) {
-    return true;
-  }
-  const tag = Object.prototype.toString.call(val);
-  return tag === "[object BigInt64Array]" || tag === "[object BigUint64Array]";
 };
 
 const flattenDeleteIdItem = (item: unknown, out: unknown[]): void => {
@@ -773,6 +775,7 @@ const normalizeVectorMetric = (val: unknown): unknown => {
 const isVectorLikeValue = (v: unknown): boolean =>
   Array.isArray(v) ||
   isNumericTypedArray(v) ||
+  isBigIntTypedArray(v) ||
   isBinaryBufferOrView(v) ||
   (typeof v === "string" && (v.trim().startsWith("[") || v.includes(",")));
 
