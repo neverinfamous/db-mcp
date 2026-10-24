@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import {
   createTestAdapter,
   type TestAdapter,
@@ -79,21 +80,57 @@ describe("Admin Tools - Reindex", () => {
       expect(res.details?.resourceName).toBe("nonexistent");
     });
 
-    it("should support table, tableName, index, indexName, and name aliases", async () => {
-      for (const key of ["table", "tableName", "name"]) {
+    it("should support table, tableName, tbl, table_name, index, indexName, index_name, and name aliases", async () => {
+      for (const key of ["table", "tableName", "tbl", "table_name", "name"]) {
         const res = (await tools.get("sqlite_reindex")?.({
           [key]: "test_table",
         })) as { success: boolean; sql: string };
         expect(res.success).toBe(true);
         expect(res.sql).toBe('REINDEX "test_table"');
       }
-      for (const key of ["index", "indexName"]) {
+      for (const key of ["index", "indexName", "index_name"]) {
         const res = (await tools.get("sqlite_reindex")?.({
           [key]: "test_idx",
         })) as { success: boolean; sql: string };
         expect(res.success).toBe(true);
         expect(res.sql).toBe('REINDEX "test_idx"');
       }
+    });
+
+    it("should strip null optional fields and support Code Mode schema + options object", async () => {
+      const nullTarget = (await tools.get("sqlite_reindex")?.({
+        target: null,
+        schema: null,
+      })) as { success: boolean; sql: string };
+      expect(nullTarget.success).toBe(true);
+      expect(nullTarget.sql).toBe("REINDEX");
+
+      const nullSchema = (await tools.get("sqlite_reindex")?.({
+        target: "test_table",
+        schema: null,
+      })) as { success: boolean; sql: string };
+      expect(nullSchema.success).toBe(true);
+      expect(nullSchema.sql).toBe('REINDEX "test_table"');
+
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const adminGroup = api.createSandboxBindings()["admin"] as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+      const reindexFn = adminGroup["reindex"];
+
+      const cmNull = (await reindexFn?.(null)) as {
+        success: boolean;
+        sql: string;
+      };
+      expect(cmNull.success).toBe(true);
+      expect(cmNull.sql).toBe("REINDEX");
+
+      const cmTrailingOpts = (await reindexFn?.("main", {
+        table: "test_table",
+      })) as { success: boolean; sql: string };
+      expect(cmTrailingOpts.success).toBe(true);
+      expect(cmTrailingOpts.sql).toBe('REINDEX "main"."test_table"');
     });
 
     it("should support unquoted dotted table and index names in main and temp schemas", async () => {

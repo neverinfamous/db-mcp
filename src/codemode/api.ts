@@ -12394,7 +12394,12 @@ function normalizeParams(
       }
       if (
         key === "target" &&
-        ("target" in arg || "baseline" in arg || "to" in arg || "from" in arg)
+        (methodName === "reindex" ||
+          scopedKey === "admin.reindex" ||
+          "target" in arg ||
+          "baseline" in arg ||
+          "to" in arg ||
+          "from" in arg)
       ) {
         break; // It contains tool options rather than an inline target snapshot
       }

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
 import { isRecord } from "../../../../utils/type-guards.js";
-import { resolveAliases, resolveAliasesMoved } from "../../types.js";
+import { resolveAliasesMoved } from "../../types.js";
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
     const lower = val.toLowerCase().trim();
@@ -314,24 +314,37 @@ const reindexSchemaField = z
   .max(100, "Schema name exceeds maximum allowed length of 100 characters");
 
 export const ReindexSchema = z.preprocess(
-  (val) => {
-    const resolved = resolveAliases(val, {
-      table: "target",
-      tableName: "target",
-      index: "target",
-      indexName: "target",
-      name: "target",
-      collation: "target",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-    });
-    if (isRecord(resolved)) {
-      delete resolved["table_name"];
-      delete resolved["index_name"];
-    }
-    return resolved;
-  },
+  (val) =>
+    stripNullOptionalFields(
+      resolveAliasesMoved(val ?? {}, {
+        table: "target",
+        tableName: "target",
+        table_name: "target",
+        tbl: "target",
+        index: "target",
+        indexName: "target",
+        index_name: "target",
+        name: "target",
+        collation: "target",
+        database: "schema",
+        db: "schema",
+        alias: "schema",
+      }),
+      [
+        "target",
+        "table",
+        "tableName",
+        "tbl",
+        "index",
+        "indexName",
+        "name",
+        "collation",
+        "schema",
+        "database",
+        "db",
+        "alias",
+      ],
+    ),
   z
     .object({
       target: reindexTargetField
@@ -341,6 +354,7 @@ export const ReindexSchema = z.preprocess(
         ),
       table: reindexTargetField.optional().describe("Alias for target"),
       tableName: reindexTargetField.optional().describe("Alias for target"),
+      tbl: reindexTargetField.optional().describe("Alias for target"),
       index: reindexTargetField.optional().describe("Alias for target"),
       indexName: reindexTargetField.optional().describe("Alias for target"),
       name: reindexTargetField.optional().describe("Alias for target"),
@@ -386,19 +400,26 @@ const walActionField = z.preprocess(
 );
 
 export const WalSchema = z.preprocess(
-  (val) => {
-    const resolved = resolveAliases(val, {
-      database: "schema",
-      alias: "schema",
-      db: "schema",
-      mode: "checkpointMode",
-      operation: "action",
-    });
-    if (isRecord(resolved)) {
-      delete resolved["checkpoint_mode"];
-    }
-    return resolved;
-  },
+  (val) =>
+    stripNullOptionalFields(
+      resolveAliasesMoved(val, {
+        database: "schema",
+        alias: "schema",
+        db: "schema",
+        mode: "checkpointMode",
+        checkpoint_mode: "checkpointMode",
+        operation: "action",
+      }),
+      [
+        "schema",
+        "database",
+        "alias",
+        "db",
+        "operation",
+        "checkpointMode",
+        "mode",
+      ],
+    ),
   z
     .object({
       schema: walSchemaField

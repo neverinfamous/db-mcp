@@ -246,6 +246,14 @@ describe("Admin Tools - WAL Management", () => {
       expect(resSnake.success).toBe(true);
       expect(resSnake.journalMode.toLowerCase()).toBe("wal");
 
+      const resNullOptionals = (await tools.get("sqlite_wal")?.({
+        action: "checkpoint",
+        checkpointMode: null,
+        schema: null,
+      })) as { success: boolean; journalMode: string };
+      expect(resNullOptionals.success).toBe(true);
+      expect(resNullOptionals.journalMode.toLowerCase()).toBe("wal");
+
       const spy = vi
         .spyOn(adapter, "executeQuery")
         .mockRejectedValueOnce(
