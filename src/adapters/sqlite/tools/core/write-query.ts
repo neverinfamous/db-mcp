@@ -37,7 +37,10 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
             parameters: "params",
             values: "params",
             args: "params",
+            queryParams: "params",
+            query_params: "params",
             version: "expectedVersion",
+            expected_version: "expectedVersion",
           }),
         );
       } catch (error: unknown) {

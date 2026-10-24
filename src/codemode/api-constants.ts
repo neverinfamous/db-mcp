@@ -419,7 +419,7 @@ export const GROUP_EXAMPLES: Record<string, string[]> = {
  */
 export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
   // Core & Schema
-  readQuery: ["query", "params", "limit"],
+  readQuery: ["query", "params", "limit", "cursor"],
   writeQuery: ["query", "params", "expectedVersion"],
   listTables: ["search", "limit", "offset", "excludeSystemTables"],
   tables: ["search", "limit", "offset", "excludeSystemTables"],

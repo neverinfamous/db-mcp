@@ -119,14 +119,33 @@ const coerceBoolean = (val: unknown): unknown => {
 };
 
 export const ReadQuerySchema = z.preprocess(
-  (val) =>
-    resolveAliases(val, {
+  (val) => {
+    const resolved = resolveAliases(val, {
       sql: "query",
       statement: "query",
       parameters: "params",
       values: "params",
       args: "params",
-    }),
+      queryParams: "params",
+      query_params: "params",
+      maxRows: "limit",
+      max_rows: "limit",
+      maxResults: "limit",
+      max_results: "limit",
+      chunk_size: "chunkSize",
+    });
+    if (isRecord(resolved)) {
+      const target: Record<string, unknown> = { ...resolved };
+      if (target["sql"] === null) delete target["sql"];
+      if (target["params"] === null) delete target["params"];
+      if (target["cursor"] === null) delete target["cursor"];
+      if (target["stream"] === null) delete target["stream"];
+      if (target["chunkSize"] === null) delete target["chunkSize"];
+      if (target["limit"] === null) delete target["limit"];
+      return target;
+    }
+    return resolved;
+  },
   z.object({
     query: z.string().default("").describe("SELECT query to execute"), sql: z.string().optional().describe("Alias for query"),
   params: z
@@ -162,15 +181,27 @@ export const ReadQuerySchema = z.preprocess(
 }));
 
 export const WriteQuerySchema = z.preprocess(
-  (val) =>
-    resolveAliases(val, {
+  (val) => {
+    const resolved = resolveAliases(val, {
       sql: "query",
       statement: "query",
       parameters: "params",
       values: "params",
       args: "params",
+      queryParams: "params",
+      query_params: "params",
       version: "expectedVersion",
-    }),
+      expected_version: "expectedVersion",
+    });
+    if (isRecord(resolved)) {
+      const target: Record<string, unknown> = { ...resolved };
+      if (target["sql"] === null) delete target["sql"];
+      if (target["params"] === null) delete target["params"];
+      if (target["expectedVersion"] === null) delete target["expectedVersion"];
+      return target;
+    }
+    return resolved;
+  },
   z.object({
     query: z.string().default("").describe("INSERT/UPDATE/DELETE query to execute"), sql: z.string().optional().describe("Alias for query"),
   params: z

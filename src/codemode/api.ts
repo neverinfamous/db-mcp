@@ -5493,15 +5493,17 @@ function normalizeParams(
       typeof args[1] === "bigint" ||
       (typeof args[1] === "string" && /^\s*[-+]?\d+\s*$/.test(args[1])))
   ) {
-    effectiveParamMapping = ["query", "limit", "params"];
+    effectiveParamMapping = ["query", "limit", "params", "cursor"];
   }
 
   if (
     (methodName === "writeQuery" || scopedKey === "core.writeQuery") &&
-    args.length === 2 &&
-    typeof args[1] === "number"
+    args.length >= 2 &&
+    (typeof args[1] === "number" ||
+      typeof args[1] === "bigint" ||
+      (typeof args[1] === "string" && /^\s*[-+]?\d+\s*$/.test(args[1])))
   ) {
-    effectiveParamMapping = ["query", "expectedVersion"];
+    effectiveParamMapping = ["query", "expectedVersion", "params"];
   }
 
   if (
@@ -15834,12 +15836,15 @@ function normalizeParams(
           "limit",
           "maxRows",
           "max_rows",
+          "maxResults",
+          "max_results",
           "cursor",
           "stream",
           "chunkSize",
           "chunk_size",
           "expectedVersion",
           "expected_version",
+          "version",
           "params",
           "parameters",
           "queryParams",

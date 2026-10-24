@@ -45,6 +45,13 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
             parameters: "params",
             values: "params",
             args: "params",
+            queryParams: "params",
+            query_params: "params",
+            maxRows: "limit",
+            max_rows: "limit",
+            maxResults: "limit",
+            max_results: "limit",
+            chunk_size: "chunkSize",
           }),
         );
       } catch (error: unknown) {
