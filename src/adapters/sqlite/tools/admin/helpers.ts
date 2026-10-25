@@ -721,16 +721,30 @@ export function enrichAdminResourceError(
               : undefined
       : undefined;
 
-  if (response.code === "DATABASE_NOT_FOUND") {
+  if (
+    response.code === "DATABASE_NOT_FOUND" ||
+    response.code === "DATABASE_ALREADY_ATTACHED" ||
+    response.code === "TOO_MANY_ATTACHED_DATABASES" ||
+    response.code === "DATABASE_OPEN_FAILED" ||
+    response.code === "DB_LOCKED"
+  ) {
     const dbResource =
       schemaParam !== undefined
         ? unquoteIdentifier(schemaParam).trim()
         : target !== undefined
-          ? parseTableReference(target).schema
+          ? parseTableReference(target).schema ||
+            unquoteIdentifier(target).trim()
           : undefined;
-    if (dbResource !== undefined && dbResource !== "") {
+    if (
+      dbResource !== undefined &&
+      dbResource !== "" &&
+      (response.code === "DATABASE_NOT_FOUND" ||
+        response.details?.["resourceName"] === undefined ||
+        response.details?.["resourceName"] === "unknown")
+    ) {
       response.details = {
         ...response.details,
+        resourceType: "database",
         resourceName: dbResource,
       };
     }

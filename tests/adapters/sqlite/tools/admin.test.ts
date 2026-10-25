@@ -1320,6 +1320,20 @@ describe("Admin Tools", () => {
       })) as { success: boolean; alias?: string };
       expect(quotedDetachRes.success).toBe(true);
       expect(quotedDetachRes.alias).toBe("quoted_mem");
+
+      const fileAliasAttachRes = (await tools.get("sqlite_attach_database")?.({
+        file: ":memory:",
+        name: "file_alias_mem",
+        file_path: null,
+      })) as { success: boolean; alias?: string };
+      expect(fileAliasAttachRes.success).toBe(true);
+      expect(fileAliasAttachRes.alias).toBe("file_alias_mem");
+
+      const fileAliasDetachRes = (await tools.get("sqlite_detach_database")?.({
+        name: "file_alias_mem",
+      })) as { success: boolean; alias?: string };
+      expect(fileAliasDetachRes.success).toBe(true);
+      expect(fileAliasDetachRes.alias).toBe("file_alias_mem");
     });
 
     it("should reject non-database file extensions (.sql, .csv) and non-existent database files", async () => {

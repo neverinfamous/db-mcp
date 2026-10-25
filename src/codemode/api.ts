@@ -2516,21 +2516,45 @@ function normalizeParams(
       scopedKey === "admin.attach") &&
     args.length >= 2 &&
     typeof args[0] === "string" &&
-    typeof args[1] === "string" &&
     /^[a-zA-Z_]\w*$/.test(
       args[0]
         .trim()
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim(),
-    ) &&
-    (args[1].trim() === "" ||
-      args[1].trim().toLowerCase() === ":memory:" ||
-      args[1].includes("/") ||
-      args[1].includes("\\") ||
-      args[1].includes(".") ||
-      args[1].includes(":"))
+    )
   ) {
-    effectiveParamMapping = ["alias", "filepath"];
+    if (
+      typeof args[1] === "string" &&
+      (args[1].trim() === "" ||
+        args[1].trim().toLowerCase() === ":memory:" ||
+        args[1].includes("/") ||
+        args[1].includes("\\") ||
+        args[1].includes(".") ||
+        args[1].includes(":"))
+    ) {
+      effectiveParamMapping = ["alias", "filepath"];
+    } else if (isRecord(args[1])) {
+      const hasAliasKey =
+        "alias" in args[1] ||
+        "schema" in args[1] ||
+        "database" in args[1] ||
+        "db" in args[1] ||
+        "name" in args[1] ||
+        "target" in args[1];
+      const hasFilepathKey =
+        "filepath" in args[1] ||
+        "filePath" in args[1] ||
+        "file_path" in args[1] ||
+        "path" in args[1] ||
+        "file" in args[1] ||
+        "targetPath" in args[1] ||
+        "target_path" in args[1] ||
+        "sourcePath" in args[1] ||
+        "source_path" in args[1];
+      if (!hasAliasKey && hasFilepathKey) {
+        effectiveParamMapping = ["alias", "filepath"];
+      }
+    }
   }
   if (
     (methodName === "vacuumInto" ||
@@ -18362,7 +18386,11 @@ function normalizeParams(
         const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
           letter.toUpperCase(),
         );
-        if (!mappedKeys.includes(camelKey)) {
+        if (
+          !mappedKeys.includes(camelKey) ||
+          ((result[camelKey] === undefined || result[camelKey] === null) &&
+            value !== undefined)
+        ) {
           restOptions[camelKey] = value;
         }
       }

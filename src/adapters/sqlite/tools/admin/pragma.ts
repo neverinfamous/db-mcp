@@ -130,7 +130,9 @@ export function createPragmaDatabaseListTool(
             : undefined,
         };
       } catch (error: unknown) {
-        return formatHandlerError(error);
+        const response = formatHandlerError(error);
+        enrichAdminResourceError(response, _params);
+        return response;
       }
     },
   };
@@ -612,7 +614,9 @@ export function createPragmaTableInfoTool(
           columns,
         };
       } catch (error: unknown) {
-        return formatHandlerError(error);
+        const response = formatHandlerError(error);
+        enrichAdminResourceError(response, _params);
+        return response;
       }
     },
   };
@@ -745,7 +749,9 @@ export function createAttachDatabaseTool(
           filepath: finalResolvedPath,
         };
       } catch (error: unknown) {
-        return formatHandlerError(error);
+        const response = formatHandlerError(error);
+        enrichAdminResourceError(response, _params);
+        return response;
       }
     },
   };
@@ -790,7 +796,9 @@ export function createDetachDatabaseTool(
           alias: input.alias,
         };
       } catch (error: unknown) {
-        return formatHandlerError(error);
+        const response = formatHandlerError(error);
+        enrichAdminResourceError(response, _params);
+        return response;
       }
     },
   };

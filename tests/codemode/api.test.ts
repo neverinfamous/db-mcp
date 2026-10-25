@@ -4687,6 +4687,50 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should disambiguate attachDatabase reversed (alias, optionsObj) and allow trailing options to override null/undefined positional placeholders", async () => {
+      const attachTool: ToolDefinition = {
+        name: "sqlite_attach_database",
+        description: "Attach database",
+        group: "admin",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const api = createSqliteApi([attachTool]);
+      const adminApi = api.admin as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      await adminApi["attachDatabase"]?.("analytics", {
+        filepath: ":memory:",
+      });
+      expect(attachTool.handler).toHaveBeenLastCalledWith(
+        { alias: "analytics", filepath: ":memory:" },
+        expect.any(Object),
+      );
+
+      await adminApi["attach"]?.("analytics", { file: ":memory:" });
+      expect(attachTool.handler).toHaveBeenLastCalledWith(
+        { alias: "analytics", file: ":memory:" },
+        expect.any(Object),
+      );
+
+      await adminApi["attachDatabase"]?.(":memory:", null, {
+        alias: "analytics",
+      });
+      expect(attachTool.handler).toHaveBeenLastCalledWith(
+        { filepath: ":memory:", alias: "analytics" },
+        expect.any(Object),
+      );
+
+      await adminApi["attachDatabase"]?.(undefined, "analytics", {
+        filepath: ":memory:",
+      });
+      expect(attachTool.handler).toHaveBeenLastCalledWith(
+        { filepath: ":memory:", alias: "analytics" },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {

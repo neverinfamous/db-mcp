@@ -83,7 +83,12 @@ export function translateSqliteError(
     else if (match.code?.startsWith("VIEW_")) resourceType = "view";
     else if (match.code?.startsWith("INDEX_")) resourceType = "index";
     else if (match.code?.startsWith("TRIGGER_")) resourceType = "trigger";
-    else if (match.code?.startsWith("DATABASE_")) resourceType = "database";
+    else if (
+      match.code?.startsWith("DATABASE_") ||
+      match.code === "TOO_MANY_ATTACHED_DATABASES" ||
+      match.code === "DB_LOCKED"
+    )
+      resourceType = "database";
 
     throw new ResourceNotFoundError(
       improvedMessage,

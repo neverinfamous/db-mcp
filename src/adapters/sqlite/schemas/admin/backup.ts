@@ -9,10 +9,10 @@ const stripNullAliasFields = (
   keys: readonly string[],
 ): unknown => {
   if (!isRecord(val)) return val;
-  const copy: Record<string, unknown> = { ...val };
-  for (const k of keys) {
-    if (copy[k] === null) {
-      copy[k] = undefined;
+  const copy: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(val)) {
+    if (!(keys.includes(k) && v === null)) {
+      copy[k] = v;
     }
   }
   return copy;
@@ -225,6 +225,7 @@ export const AttachDatabaseSchema = z.preprocess(
         filePath: "filepath",
         file_path: "filepath",
         path: "filepath",
+        file: "filepath",
         targetPath: "filepath",
         target_path: "filepath",
         sourcePath: "filepath",
@@ -237,9 +238,13 @@ export const AttachDatabaseSchema = z.preprocess(
       }),
       [
         "filePath",
+        "file_path",
         "path",
+        "file",
         "targetPath",
+        "target_path",
         "sourcePath",
+        "source_path",
         "schema",
         "database",
         "db",
@@ -254,6 +259,7 @@ export const AttachDatabaseSchema = z.preprocess(
       ),
       filePath: attachPathFieldSchema.optional().describe("Alias for filepath"),
       path: attachPathFieldSchema.optional().describe("Alias for filepath"),
+      file: attachPathFieldSchema.optional().describe("Alias for filepath"),
       targetPath: attachPathFieldSchema
         .optional()
         .describe("Alias for filepath"),
