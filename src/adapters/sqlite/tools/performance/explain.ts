@@ -2,7 +2,7 @@ import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
-import { resolveAliases } from "../../types.js";
+import { resolveAliasesMoved } from "../../types.js";
 import {
   PerformanceExplainQueryOutputSchema,
   PerformanceQueryCostOutputSchema,
@@ -34,7 +34,7 @@ function normalizeExplainParams(params: unknown): unknown {
     queryParams: "parameters",
     query_params: "parameters",
   });
-  return resolveAliases(mapped, {
+  return resolveAliasesMoved(mapped, {
     sql: "query",
     statement: "query",
     params: "parameters",
@@ -152,7 +152,9 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
               /\b(\d+)(?:-row\s+values\s+clause|\s+constant\s+rows?)\b/.exec(
                 detail,
               );
-            const { rawTable } = extractExplainTargetAndIndex(rawDetail);
+            const { rawTable, usingClause, isVirtualTableScan } =
+              extractExplainTargetAndIndex(rawDetail, cleanSql);
+            const usingLower = usingClause?.toLowerCase() ?? "";
             const resolvedTable =
               rawTable !== undefined
                 ? resolveTableAliasFromSql(
@@ -185,7 +187,10 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
               !hasConstantRowTableInSql
             ) {
               cost += 1;
-            } else if (detail.includes("virtual table index")) {
+            } else if (
+              isVirtualTableScan ||
+              detail.includes("virtual table index")
+            ) {
               cost += 20; // Virtual table index scans (e.g. FTS) are relatively fast
             } else if (
               isSyntheticTarget &&
@@ -195,28 +200,41 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
               )
             ) {
               cost += 25; // Scanning materialized CTE, co-routine, or subquery
-            } else if (/\busing\s+(?:partial\s+)?covering\s+index\s+\S+/.test(detail)) {
+            } else if (
+              /\busing\s+(?:partial\s+)?covering\s+index\s+\S+/.test(usingLower)
+            ) {
               cost += 100;
-            } else if (/\busing\s+(?:partial\s+)?index\s+\S+/.test(detail)) {
+            } else if (
+              /\busing\s+(?:partial\s+)?index\s+\S+/.test(usingLower)
+            ) {
               cost += 250;
             } else {
               cost += 1000;
             }
           } else if (/^search\b/.test(detail)) {
+            const { usingClause } = extractExplainTargetAndIndex(
+              rawDetail,
+              cleanSql,
+            );
+            const usingLower = usingClause?.toLowerCase() ?? "";
             if (
-              /\busing\s+(?:integer\s+)?primary\s+key\b/.test(detail) ||
+              /\busing\s+(?:integer\s+)?primary\s+key\b/.test(usingLower) ||
               detail.includes("rowid search")
             ) {
               cost += 1;
             } else if (
-              detail.includes("using automatic covering index") ||
-              detail.includes("using automatic partial covering index") ||
-              detail.includes("using automatic index")
+              usingLower.includes("using automatic covering index") ||
+              usingLower.includes("using automatic partial covering index") ||
+              usingLower.includes("using automatic index")
             ) {
               cost += 300; // Transient index built on the fly
-            } else if (/\busing\s+(?:partial\s+)?covering\s+index\s+\S+/.test(detail)) {
+            } else if (
+              /\busing\s+(?:partial\s+)?covering\s+index\s+\S+/.test(usingLower)
+            ) {
               cost += 5;
-            } else if (/\busing\s+(?:partial\s+)?index\s+\S+/.test(detail)) {
+            } else if (
+              /\busing\s+(?:partial\s+)?index\s+\S+/.test(usingLower)
+            ) {
               cost += 10;
             } else {
               cost += 50;

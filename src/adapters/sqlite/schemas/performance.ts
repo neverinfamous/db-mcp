@@ -5,6 +5,25 @@ import { WhereConditionSchema, normalizeConditions } from "./where.js";
 const nullToUndefined = (val: unknown): unknown =>
   val === null ? undefined : val;
 
+const coerceBindParams = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    return Array.from(val as Iterable<unknown>);
+  }
+  if (
+    ArrayBuffer.isView(val) &&
+    !(val instanceof DataView) &&
+    !(typeof Buffer !== "undefined" && Buffer.isBuffer(val)) &&
+    !(val instanceof Uint8Array)
+  ) {
+    return Array.from(val as unknown as ArrayLike<unknown>);
+  }
+  return val;
+};
+
 const coerceNumber = (val: unknown): unknown => {
   if (val === null) return undefined;
   if (typeof val === "number") {
@@ -51,15 +70,27 @@ const coerceBoolean = (val: unknown): unknown => {
 export const ExplainQuerySchema = z
   .object({
     query: z.string().describe("The SQL query to explain"),
-    sql: z.string().optional().describe("Alias for query"),
-    statement: z.string().optional().describe("Alias for query"),
+    sql: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for query"),
+    statement: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for query"),
     parameters: z
-      .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
-      .optional()
+      .preprocess(
+        coerceBindParams,
+        z
+          .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
+          .optional(),
+      )
       .describe("Optional parameters for the query"),
     params: z
-      .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
-      .optional()
+      .preprocess(
+        coerceBindParams,
+        z
+          .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
+          .optional(),
+      )
       .describe("Alias for parameters"),
   })
   .strict();
@@ -68,15 +99,27 @@ export type ExplainQueryInput = z.infer<typeof ExplainQuerySchema>;
 export const QueryCostSchema = z
   .object({
     query: z.string().describe("The SQL query to estimate cost for"),
-    sql: z.string().optional().describe("Alias for query"),
-    statement: z.string().optional().describe("Alias for query"),
+    sql: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for query"),
+    statement: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for query"),
     parameters: z
-      .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
-      .optional()
+      .preprocess(
+        coerceBindParams,
+        z
+          .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
+          .optional(),
+      )
       .describe("Optional parameters for the query"),
     params: z
-      .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
-      .optional()
+      .preprocess(
+        coerceBindParams,
+        z
+          .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
+          .optional(),
+      )
       .describe("Alias for parameters"),
   })
   .strict();

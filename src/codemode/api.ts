@@ -16698,19 +16698,23 @@ function normalizeParams(
           "statement",
         ]);
         const sqlStr = typeof args[0] === "string" ? args[0] : "";
-        const hasWrappedParams =
-          ("params" in arg &&
-            (Array.isArray(arg.params) || isRecord(arg.params))) ||
-          ("parameters" in arg &&
-            (Array.isArray(arg.parameters) || isRecord(arg.parameters))) ||
-          ("queryParams" in arg &&
-            (Array.isArray(arg.queryParams) || isRecord(arg.queryParams))) ||
-          ("query_params" in arg &&
-            (Array.isArray(arg.query_params) || isRecord(arg.query_params))) ||
-          ("values" in arg &&
-            (Array.isArray(arg.values) || isRecord(arg.values))) ||
-          ("args" in arg &&
-            (Array.isArray(arg.args) || isRecord(arg.args)));
+        const wrappedParamKeys = [
+          "params",
+          "parameters",
+          "queryParams",
+          "query_params",
+          "values",
+          "args",
+        ] as const;
+        const hasWrappedParams = wrappedParamKeys.some((wk) => {
+          if (!(wk in arg)) return false;
+          const val: unknown = Reflect.get(arg, wk);
+          if (!Array.isArray(val) && !isRecord(val)) return false;
+          if (new RegExp(`[:$@]${wk}\\b`).test(sqlStr)) {
+            return isRecord(val) && wk in val;
+          }
+          return true;
+        });
         if (
           argKeys.length > 0 &&
           argKeys.every((k) => queryOptionKeys.has(k)) &&

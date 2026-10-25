@@ -171,6 +171,32 @@ describe("Performance Tools", () => {
       })) as { success: boolean };
       expect(r2.success).toBe(true);
     });
+
+    it("should tolerate null optional/alias fields, leading semicolons, and TypedArray/Set parameters", async () => {
+      const r1 = (await tools.get("sqlite_explain_query")?.({
+        query: "; SELECT * FROM items WHERE id = ?",
+        sql: null,
+        statement: null,
+        parameters: null,
+        values: new Int32Array([1]),
+      })) as { success: boolean; plan: unknown[] };
+      expect(r1.success).toBe(true);
+      expect(r1.plan.length).toBeGreaterThan(0);
+
+      const r2 = (await tools.get("sqlite_explain_query")?.({
+        query: "EXPLAIN QUERY PLAN ; SELECT * FROM items WHERE id = ?",
+        params: new Set([1]),
+      })) as { success: boolean; plan: unknown[] };
+      expect(r2.success).toBe(true);
+
+      const r3 = (await tools.get("sqlite_explain_query")?.({
+        query: "SELECT 1",
+        parameters: null,
+        params: null,
+        values: null,
+      })) as { success: boolean };
+      expect(r3.success).toBe(true);
+    });
   });
 
   describe("sqlite_query_cost", () => {
@@ -289,10 +315,13 @@ describe("Performance Tools", () => {
       expect(cteValues.success).toBe(true);
       expect(cteValues.cost).toBe(4);
 
-      // 5. Real tables named "constant row" and "tbl using covering index" -> full scan cost >= 1000
+      // 5. Real tables/aliases named "constant row", "tbl using covering index", "tbl using covering index x", and "using index foo" -> full scan cost >= 1000
       await adapter.executeWriteQuery('CREATE TABLE "constant row" (a TEXT)');
       await adapter.executeWriteQuery(
         'CREATE TABLE "tbl using covering index" (a TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "tbl using covering index x" (a TEXT)',
       );
       const constTableRes = (await tools.get("sqlite_query_cost")?.({
         query: 'SELECT * FROM "constant row"',
@@ -300,10 +329,32 @@ describe("Performance Tools", () => {
       const usingIdxTableRes = (await tools.get("sqlite_query_cost")?.({
         query: 'SELECT * FROM "tbl using covering index"',
       })) as { success: boolean; cost: number };
+      const usingIdxWithSuffixRes = (await tools.get("sqlite_query_cost")?.({
+        query: 'SELECT * FROM "tbl using covering index x"',
+      })) as { success: boolean; cost: number };
+      const usingIdxAliasRes = (await tools.get("sqlite_query_cost")?.({
+        query: 'SELECT * FROM items AS "using index foo"',
+      })) as { success: boolean; cost: number };
+      const queryPlanAliasRes = (await tools.get("sqlite_query_plan")?.({
+        sql: 'SELECT * FROM items AS "using index foo"',
+      })) as {
+        success: boolean;
+        analysis: { fullScans: string[]; indexScans: string[] };
+        plan: { scanType?: string; table?: string }[];
+      };
       expect(constTableRes.success).toBe(true);
       expect(constTableRes.cost).toBeGreaterThanOrEqual(1000);
       expect(usingIdxTableRes.success).toBe(true);
       expect(usingIdxTableRes.cost).toBeGreaterThanOrEqual(1000);
+      expect(usingIdxWithSuffixRes.success).toBe(true);
+      expect(usingIdxWithSuffixRes.cost).toBe(1000);
+      expect(usingIdxAliasRes.success).toBe(true);
+      expect(usingIdxAliasRes.cost).toBe(1000);
+      expect(queryPlanAliasRes.success).toBe(true);
+      expect(queryPlanAliasRes.analysis.fullScans).toEqual(["items"]);
+      expect(queryPlanAliasRes.analysis.indexScans).toEqual([]);
+      expect(queryPlanAliasRes.plan[0]?.scanType).toBe("full_scan");
+      expect(queryPlanAliasRes.plan[0]?.table).toBe("items");
 
       // 6. Out-of-range 64-bit BigInt parameter -> VALIDATION_ERROR
       const bigIntErr = (await tools.get("sqlite_explain_query")?.({

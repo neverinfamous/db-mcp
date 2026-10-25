@@ -39,7 +39,10 @@ function stripLeadingComments(sql: string): string {
   let s = sql.trim();
   while (true) {
     const prev = s;
-    s = s.replace(/^\/\*[\s\S]*?\*\/\s*/, "").replace(/^--[^\r\n]*(?:\r?\n|$)\s*/, "");
+    s = s
+      .replace(/^[;\s]+/, "")
+      .replace(/^\/\*[\s\S]*?\*\/\s*/, "")
+      .replace(/^--[^\r\n]*(?:\r?\n|$)\s*/, "");
     if (s === prev) break;
   }
   return s.trim();
@@ -219,23 +222,116 @@ export function collectLocalSyntheticTables(
   return localSyntheticTables;
 }
 
-export function extractExplainTargetAndIndex(detail: string): {
+function hasQuotedIdentifierInSql(
+  candidate: string,
+  sql: string | undefined,
+): boolean {
+  if (sql === undefined || sql === "" || candidate === "") return false;
+  const targetLower = candidate.trim().toLowerCase();
+  const withoutComments = stripSqlComments(sql);
+  let i = 0;
+  while (i < withoutComments.length) {
+    const ch = withoutComments[i] ?? "";
+    if (ch === "'") {
+      i++;
+      while (i < withoutComments.length) {
+        if (withoutComments[i] === "'") {
+          if (withoutComments[i + 1] === "'") {
+            i += 2;
+            continue;
+          }
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "`" || ch === "[") {
+      const m = IDENT_RE.exec(withoutComments.slice(i));
+      if (m !== null) {
+        const val =
+          m[1] !== undefined
+            ? m[1].replace(/""/g, '"')
+            : m[2] !== undefined
+              ? m[2].replace(/``/g, "`")
+              : (m[3] ?? "");
+        if (val.trim().toLowerCase() === targetLower) {
+          return true;
+        }
+        i += m[0].length;
+        continue;
+      }
+    }
+    i++;
+  }
+  return false;
+}
+
+export function extractExplainTargetAndIndex(
+  detail: string,
+  sql?: string,
+): {
   rawTable: string | undefined;
   indexName: string | undefined;
+  usingClause: string | undefined;
   isVirtualTableScan: boolean;
 } {
   const trimmed = detail.trim();
-  const isVirtualTableScan = /\bVIRTUAL\s+TABLE\s+INDEX\b/i.test(trimmed);
-  const match =
-    /^(?:SCAN|SEARCH)\s+(?:TABLE\s+)?(?:ON\s+TABLE\s+)?(.*?)(?:\s+USING\s+(?:(?:INTEGER\s+)?PRIMARY\s+KEY\b|AUTOMATIC\s+(?:PARTIAL\s+)?(?:COVERING\s+)?INDEX\b|(?:PARTIAL\s+)?(?:COVERING\s+)?INDEX\s+\S+)|\s+VIRTUAL\s+TABLE\s+INDEX\b|$)/i.exec(
-      trimmed,
-    );
+  const prefixMatch =
+    /^(?:SCAN|SEARCH)\s+(?:TABLE\s+)?(?:ON\s+TABLE\s+)?/i.exec(trimmed);
+  if (prefixMatch === null) {
+    return {
+      rawTable: undefined,
+      indexName: undefined,
+      usingClause: undefined,
+      isVirtualTableScan: false,
+    };
+  }
 
-  let rawTable = match?.[1]?.trim();
+  const body = trimmed.slice(prefixMatch[0].length).trim();
+  const bodyWithoutJoin = body
+    .replace(/\s+(?:LEFT-JOIN|RIGHT-JOIN|FULL-JOIN|EXISTS)$/i, "")
+    .trim();
+
+  const asInBody = /^(.+?)\s+AS\s+(.+)$/i.exec(bodyWithoutJoin);
+  const isWholeQuotedTarget =
+    hasQuotedIdentifierInSql(bodyWithoutJoin, sql) ||
+    (asInBody?.[2] !== undefined &&
+      hasQuotedIdentifierInSql(asInBody[2].trim(), sql));
+
+  let rawTable: string | undefined;
+  let usingClause: string | undefined;
+  let isVirtualTableScan = false;
+
+  if (isWholeQuotedTarget) {
+    rawTable = bodyWithoutJoin;
+  } else {
+    const usingSplit =
+      /^(.+?)\s+(USING\s+(?:(?:INTEGER\s+)?PRIMARY\s+KEY\b|AUTOMATIC\s+(?:PARTIAL\s+)?(?:COVERING\s+)?INDEX(?:\s+\S+)?|(?:PARTIAL\s+)?(?:COVERING\s+)?INDEX\s+\S+)(?:\s*\([^)]*\))?(?:\s+(?:LEFT-JOIN|RIGHT-JOIN|FULL-JOIN|EXISTS))?|VIRTUAL\s+TABLE\s+INDEX\b[\s\S]*)$/i.exec(
+        body,
+      );
+    if (usingSplit !== null) {
+      rawTable = usingSplit[1]?.trim();
+      const suffix = usingSplit[2]?.trim() ?? "";
+      if (/^VIRTUAL\s+TABLE\s+INDEX\b/i.test(suffix)) {
+        isVirtualTableScan = true;
+      } else {
+        usingClause = suffix;
+      }
+    } else {
+      rawTable = bodyWithoutJoin;
+    }
+  }
+
   if (rawTable !== undefined && rawTable !== "") {
-    rawTable = rawTable.replace(/\s+(?:LEFT-JOIN|RIGHT-JOIN|FULL-JOIN|EXISTS)$/i, "").trim();
+    rawTable = rawTable
+      .replace(/\s+(?:LEFT-JOIN|RIGHT-JOIN|FULL-JOIN|EXISTS)$/i, "")
+      .trim();
     const asSplit = /^(.+?)\s+AS\s+(.+)$/i.exec(rawTable);
-    if (asSplit?.[1] !== undefined && asSplit[1].trim() !== "") rawTable = asSplit[1].trim();
+    if (asSplit?.[1] !== undefined && asSplit[1].trim() !== "") {
+      rawTable = asSplit[1].trim();
+    }
     if (
       (rawTable.startsWith('"') && rawTable.endsWith('"')) ||
       (rawTable.startsWith("`") && rawTable.endsWith("`")) ||
@@ -246,10 +342,15 @@ export function extractExplainTargetAndIndex(detail: string): {
   }
 
   const indexMatch =
-    /USING\s+(?:AUTOMATIC\s+)?(?:PARTIAL\s+)?(?:COVERING\s+)?INDEX\s+(.*?)(?:\s*\(|\s+(?:LEFT-JOIN|RIGHT-JOIN|FULL-JOIN|EXISTS)$|$)/i.exec(trimmed);
+    usingClause !== undefined
+      ? /^USING\s+(?:AUTOMATIC\s+)?(?:PARTIAL\s+)?(?:COVERING\s+)?INDEX\s+(.*?)(?:\s*\(|\s+(?:LEFT-JOIN|RIGHT-JOIN|FULL-JOIN|EXISTS)$|$)/i.exec(
+          usingClause,
+        )
+      : null;
   const rawIndex = indexMatch?.[1]?.trim();
-  const indexName = rawIndex !== undefined && rawIndex !== "" ? rawIndex : rawTable;
-  return { rawTable, indexName, isVirtualTableScan };
+  const indexName =
+    rawIndex !== undefined && rawIndex !== "" ? rawIndex : rawTable;
+  return { rawTable, indexName, usingClause, isVirtualTableScan };
 }
 
 function skipWsAt(s: string, pos: number): number {

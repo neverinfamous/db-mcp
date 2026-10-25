@@ -140,8 +140,9 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
             const {
               rawTable,
               indexName: rawIndexName,
+              usingClause,
               isVirtualTableScan,
-            } = extractExplainTargetAndIndex(detailTrimmed);
+            } = extractExplainTargetAndIndex(detailTrimmed, safeQuery);
             table =
               rawTable !== undefined
                 ? resolveTableAliasFromSql(
@@ -153,7 +154,12 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
             const indexName =
               rawIndexName === rawTable ? table : rawIndexName;
 
-            if (/\bUSING\s+(?:AUTOMATIC\s+)?(?:PARTIAL\s+)?COVERING\s+INDEX\b/i.test(detailTrimmed)) {
+            if (
+              usingClause !== undefined &&
+              /\bUSING\s+(?:AUTOMATIC\s+)?(?:PARTIAL\s+)?COVERING\s+INDEX\b/i.test(
+                usingClause,
+              )
+            ) {
               scanType = "covering_index";
               if (
                 indexName !== undefined &&
@@ -163,8 +169,9 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
                 coveringIndexes.push(indexName);
               }
             } else if (
+              usingClause !== undefined &&
               /\bUSING\s+(?:(?:INTEGER\s+)?PRIMARY\s+KEY\b|AUTOMATIC\s+(?:PARTIAL\s+)?INDEX\b|(?:PARTIAL\s+)?INDEX\s+\S+)/i.test(
-                detailTrimmed,
+                usingClause,
               )
             ) {
               scanType = "index_scan";
@@ -189,8 +196,8 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
             }
           } else if (/^SEARCH\b/i.test(detailTrimmed)) {
             scanType = "search";
-            const { rawTable, indexName: rawIndexName } =
-              extractExplainTargetAndIndex(detailTrimmed);
+            const { rawTable, indexName: rawIndexName, usingClause } =
+              extractExplainTargetAndIndex(detailTrimmed, safeQuery);
             table =
               rawTable !== undefined
                 ? resolveTableAliasFromSql(
@@ -207,7 +214,12 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
               indexName !== "" &&
               !isSyntheticPlanTarget(indexName, safeQuery, localSyntheticTables, dynamicSyntheticTables)
             ) {
-              if (/\bUSING\s+(?:AUTOMATIC\s+)?(?:PARTIAL\s+)?COVERING\s+INDEX\b/i.test(detailTrimmed)) {
+              if (
+                usingClause !== undefined &&
+                /\bUSING\s+(?:AUTOMATIC\s+)?(?:PARTIAL\s+)?COVERING\s+INDEX\b/i.test(
+                  usingClause,
+                )
+              ) {
                 scanType = "covering_index";
                 coveringIndexes.push(indexName);
               } else {

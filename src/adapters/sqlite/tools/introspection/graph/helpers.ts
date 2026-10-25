@@ -370,7 +370,15 @@ export function mapStrictAliases(
   const obj: Record<string, unknown> = { ...params };
   for (const [alias, canonical] of Object.entries(aliasMap)) {
     if (alias in obj) {
-      if (obj[canonical] === undefined || obj[canonical] === "") obj[canonical] = obj[alias];
+      if (
+        (obj[canonical] === undefined ||
+          obj[canonical] === null ||
+          obj[canonical] === "") &&
+        obj[alias] !== null &&
+        obj[alias] !== undefined
+      ) {
+        obj[canonical] = obj[alias];
+      }
       Reflect.deleteProperty(obj, alias);
     }
   }
