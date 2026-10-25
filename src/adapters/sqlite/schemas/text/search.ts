@@ -1326,50 +1326,46 @@ const resolveTableAlias = (val: unknown): unknown => {
       normalized["q"] ??
       normalized["text"] ??
       normalized["match"];
-    const rawColsVal = normalized["columns"] ?? normalized["cols"];
-    const rawCols =
-      rawColsVal instanceof Set ||
-      Object.prototype.toString.call(rawColsVal) === "[object Set]"
-        ? Array.from(rawColsVal as Iterable<unknown>)
-        : rawColsVal;
-    let resolvedFromCols: unknown;
-    if (typeof rawCols === "string") {
-      const trimmed = rawCols.trim();
-      if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-        try {
-          const parsed: unknown = JSON.parse(trimmed);
-          if (Array.isArray(parsed)) {
-            resolvedFromCols =
-              parsed.length === 1 && typeof parsed[0] === "string"
+    const unwrapSingleColumnValue = (rawVal: unknown): unknown => {
+      const unwrapped =
+        rawVal instanceof Set ||
+        Object.prototype.toString.call(rawVal) === "[object Set]"
+          ? Array.from(rawVal as Iterable<unknown>)
+          : rawVal;
+      if (typeof unwrapped === "string") {
+        const trimmed = unwrapped.trim();
+        if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+          try {
+            const parsed: unknown = JSON.parse(trimmed);
+            if (Array.isArray(parsed)) {
+              return parsed.length === 1 && typeof parsed[0] === "string"
                 ? parsed[0]
                 : parsed.length === 0
                   ? ""
                   : parsed;
-          } else {
-            resolvedFromCols = rawCols;
+            }
+          } catch {
+            return unwrapped;
           }
-        } catch {
-          resolvedFromCols = rawCols;
         }
-      } else {
-        resolvedFromCols = rawCols;
+        return unwrapped;
       }
-    } else if (Array.isArray(rawCols)) {
-      resolvedFromCols =
-        rawCols.length === 1 && typeof rawCols[0] === "string"
-          ? rawCols[0]
-          : rawCols.length === 0
+      if (Array.isArray(unwrapped)) {
+        return unwrapped.length === 1 && typeof unwrapped[0] === "string"
+          ? unwrapped[0]
+          : unwrapped.length === 0
             ? ""
-            : rawCols;
-    } else if (rawCols !== undefined) {
-      resolvedFromCols = rawCols;
-    }
+            : unwrapped;
+      }
+      return unwrapped;
+    };
     const column = pickAliasValue(
-      normalized["column"],
-      normalized["columnName"],
-      normalized["col"],
-      normalized["field"],
-      resolvedFromCols,
+      unwrapSingleColumnValue(normalized["column"]),
+      unwrapSingleColumnValue(normalized["columnName"]),
+      unwrapSingleColumnValue(normalized["col"]),
+      unwrapSingleColumnValue(normalized["field"]),
+      unwrapSingleColumnValue(normalized["columns"]),
+      unwrapSingleColumnValue(normalized["cols"]),
     );
     const startSel =
       normalized["startSel"] ??

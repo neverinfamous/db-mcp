@@ -959,6 +959,45 @@ describe("FTS Tools", () => {
       expect(headline3ArgOpt?.["success"]).toBe(true);
       expect(headline3ArgOpt?.["rowCount"]).toBe(1);
 
+      // Single-element Array, Set, and JSON-array string on `column` / `field` in ftsHeadline
+      const headlineColArray = await textApi["ftsHeadline"]?.({
+        table: "opt_2arg_fts",
+        query: "schema_first_search_token",
+        column: ["title"],
+      });
+      expect(headlineColArray?.["success"]).toBe(true);
+      expect(headlineColArray?.["rowCount"]).toBe(1);
+
+      const headlineColSet = await textApi["ftsHeadline"]?.({
+        table: "opt_2arg_fts",
+        query: "schema_first_search_token",
+        column: new Set(["title"]),
+      });
+      expect(headlineColSet?.["success"]).toBe(true);
+      expect(headlineColSet?.["rowCount"]).toBe(1);
+
+      const headlineColJsonStr = await textApi["ftsHeadline"]?.({
+        table: "opt_2arg_fts",
+        query: "schema_first_search_token",
+        column: '["title"]',
+      });
+      expect(headlineColJsonStr?.["success"]).toBe(true);
+      expect(headlineColJsonStr?.["rowCount"]).toBe(1);
+
+      // Contentless columnsize=0 table full-scan query ("*") should return FTS_UNSUPPORTED_QUERY
+      await adapter.executeWriteQuery(
+        `CREATE VIRTUAL TABLE cless_cs0_fts USING fts5(title, content='', columnsize=0)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO cless_cs0_fts(rowid, title) VALUES (1, 'cs0_token')`,
+      );
+      const cs0ScanRes = await textApi["ftsMatchInfo"]?.({
+        table: "cless_cs0_fts",
+        query: "*",
+      });
+      expect(cs0ScanRes?.["success"]).toBe(false);
+      expect(cs0ScanRes?.["code"]).toBe("FTS_UNSUPPORTED_QUERY");
+
       await adapter.executeScript(`ATTACH DATABASE ':memory:' AS aux_fts_db`);
       await adapter.executeWriteQuery(
         `CREATE TABLE aux_fts_db.aux_src (id INTEGER PRIMARY KEY, title TEXT)`,
@@ -980,6 +1019,84 @@ describe("FTS Tools", () => {
       );
       expect(auxStandaloneFts?.["success"]).toBe(true);
       expect(auxStandaloneFts?.["tableName"]).toBe("aux_standalone_fts");
+
+      // Attached-DB 4+ arg positional and trailing options calls for ftsMatchInfo and ftsHeadline
+      const auxMatch4Arg = await textApi["ftsMatchInfo"]?.(
+        "aux_fts_db",
+        "aux_ext_fts",
+        "attached_fts_token",
+        "rank",
+      );
+      expect(auxMatch4Arg?.["success"]).toBe(true);
+      expect(auxMatch4Arg?.["rowCount"]).toBe(1);
+
+      const auxMatchTrailingOpt = await textApi["ftsMatchInfo"]?.(
+        "aux_fts_db",
+        "aux_ext_fts",
+        "attached_fts_token",
+        { format: "rank" },
+      );
+      expect(auxMatchTrailingOpt?.["success"]).toBe(true);
+      expect(
+        (auxMatchTrailingOpt?.["results"] as Record<string, unknown>[])?.[0]?.[
+          "rank"
+        ],
+      ).toBeDefined();
+
+      const auxMatchFullPos = await textApi["ftsMatchInfo"]?.(
+        "aux_fts_db",
+        "aux_ext_fts",
+        "attached_fts_token",
+        "bm25",
+        new Set([10]),
+        5,
+        0,
+        false,
+      );
+      expect(auxMatchFullPos?.["success"]).toBe(true);
+      expect(auxMatchFullPos?.["rowCount"]).toBe(1);
+
+      const auxHeadlineColArr = await textApi["ftsHeadline"]?.(
+        "aux_fts_db",
+        "aux_ext_fts",
+        "attached_fts_token",
+        ["title"],
+      );
+      expect(auxHeadlineColArr?.["success"]).toBe(true);
+      expect(auxHeadlineColArr?.["rowCount"]).toBe(1);
+
+      const auxHeadlineTrailingOpt = await textApi["ftsHeadline"]?.(
+        "aux_fts_db",
+        "aux_ext_fts",
+        "attached_fts_token",
+        { column: "title", startSel: "<em>", stopSel: "</em>" },
+      );
+      expect(auxHeadlineTrailingOpt?.["success"]).toBe(true);
+      expect(
+        (
+          auxHeadlineTrailingOpt?.["results"] as Record<string, unknown>[]
+        )?.[0]?.["headline"],
+      ).toContain("<em>attached_fts_token</em>");
+
+      const auxHeadlineFullPos = await textApi["ftsHeadline"]?.(
+        "aux_fts_db",
+        "aux_ext_fts",
+        "attached_fts_token",
+        "title",
+        "<mark>",
+        "</mark>",
+        10,
+        5,
+        0,
+        true,
+      );
+      expect(auxHeadlineFullPos?.["success"]).toBe(true);
+      expect(
+        (auxHeadlineFullPos?.["results"] as Record<string, unknown>[])?.[0]?.[
+          "headline"
+        ],
+      ).toContain("<mark>attached_fts_token</mark>");
+
       await adapter.executeScript(`DETACH DATABASE aux_fts_db`);
     });
   });

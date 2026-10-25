@@ -3399,8 +3399,25 @@ function normalizeParams(
       if (firstStr.length > 0 && secondStr.length > 0 && thirdIsQueryOptionsObj) {
         effectiveParamMapping = ["schema", "table"];
       } else {
+        const isThirdWeightOrBoolOrNum =
+          thirdStr.startsWith("[") ||
+          (thirdStr.includes(",") && /^[+-]?\d/.test(thirdStr)) ||
+          /^(?:true|false)$/i.test(thirdStr) ||
+          /^[+-]?\d+$/.test(thirdStr);
+        const fourthArg = args[3];
+        const isAttachedFourPlusArgs =
+          args.length >= 4 &&
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanFirst) &&
+          !isThirdWeightOrBoolOrNum &&
+          (!(args.length === 4 && isRecord(fourthArg)) ||
+            !(
+              "schema" in fourthArg ||
+              "database" in fourthArg ||
+              "db" in fourthArg ||
+              "alias" in fourthArg
+            ));
         const hasLeadingSchema =
-          ["main", "temp"].includes(cleanFirst) &&
+          (["main", "temp"].includes(cleanFirst) || isAttachedFourPlusArgs) &&
           secondStr.length > 0 &&
           thirdStr.length > 0 &&
           !/^(?:bm25|rank|summary|raw)$/i.test(thirdStr);
@@ -3434,6 +3451,8 @@ function normalizeParams(
             (Array.isArray(arg) ||
               arg instanceof Float32Array ||
               arg instanceof Float64Array ||
+              arg instanceof Set ||
+              Object.prototype.toString.call(arg) === "[object Set]" ||
               isWeightLikeStr) &&
             !dynamicMapping.includes("bm25Weights")
           ) {
@@ -3505,8 +3524,64 @@ function normalizeParams(
       if (firstStr.length > 0 && secondStr.length > 0 && thirdIsQueryOptionsObj) {
         effectiveParamMapping = ["schema", "table"];
       } else {
+        const fourthArg = args[3];
+        const fourthStr = typeof fourthArg === "string" ? fourthArg.trim() : "";
+        const fifthArg = args[4];
+        const fifthStr = typeof fifthArg === "string" ? fifthArg.trim() : "";
+        const sixthArg = args[5];
+        const sixthStr = typeof sixthArg === "string" ? sixthArg.trim() : "";
+        const isHeadlineMarker = (s: string, nextS?: string): boolean =>
+          /^<[^>]+>$|^[*_~`>|<={}[\]()]+$/.test(s) ||
+          (/^\[[^\]]+\]$/.test(s) &&
+            nextS !== undefined &&
+            /^\[\/?[^\]]*\]$/.test(nextS));
+        const isFourthColumnsArg =
+          args.length >= 4 &&
+          (Array.isArray(fourthArg) ||
+            fourthArg instanceof Set ||
+            Object.prototype.toString.call(fourthArg) === "[object Set]" ||
+            (typeof fourthArg === "string" &&
+              fourthStr.startsWith("[") &&
+              fourthStr.endsWith("]")));
+        const isFourthOptionsWithCol =
+          args.length === 4 &&
+          isRecord(fourthArg) &&
+          !(
+            "schema" in fourthArg ||
+            "database" in fourthArg ||
+            "db" in fourthArg ||
+            "alias" in fourthArg
+          ) &&
+          ("column" in fourthArg ||
+            "columns" in fourthArg ||
+            "col" in fourthArg ||
+            "cols" in fourthArg ||
+            "field" in fourthArg ||
+            "columnName" in fourthArg ||
+            "column_name" in fourthArg);
+        const hasFourTrailingStrings =
+          args.length >= 6 &&
+          typeof fourthArg === "string" &&
+          typeof fifthArg === "string" &&
+          typeof sixthArg === "string" &&
+          !/^(?:true|false)$/i.test(sixthStr) &&
+          !/^[+-]?\d+$/.test(sixthStr);
+        const hasShiftedMarkers =
+          args.length >= 5 &&
+          typeof fourthArg === "string" &&
+          typeof fifthArg === "string" &&
+          !isHeadlineMarker(fourthStr, fifthStr) &&
+          isHeadlineMarker(
+            fifthStr,
+            typeof sixthArg === "string" ? sixthStr : undefined,
+          );
         const hasLeadingSchema =
-          ["main", "temp"].includes(cleanFirst) &&
+          (["main", "temp"].includes(cleanFirst) ||
+            (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanFirst) &&
+              (isFourthColumnsArg ||
+                isFourthOptionsWithCol ||
+                hasFourTrailingStrings ||
+                hasShiftedMarkers))) &&
           secondStr.length > 0 &&
           thirdStr.length > 0;
         const dynamicMapping: string[] = hasLeadingSchema

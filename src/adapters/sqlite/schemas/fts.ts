@@ -9,6 +9,7 @@ import { isRecord } from "../../../utils/type-guards.js";
 const coerceEnumValues =
   (allowed: readonly string[]) =>
   (val: unknown): unknown => {
+    if (val === null) return undefined;
     if (typeof val === "string") {
       const lower = val.trim().toLowerCase();
       return allowed.includes(lower) ? lower : val;
@@ -73,13 +74,17 @@ const coerceColumnSize = (val: unknown): unknown => {
 
 const coerceNumberArray = (val: unknown): unknown => {
   if (val === null) return undefined;
-  if (Array.isArray(val)) {
-    return (val as unknown[]).map((item) =>
+  const rawVal =
+    val instanceof Set || Object.prototype.toString.call(val) === "[object Set]"
+      ? Array.from(val as Iterable<unknown>)
+      : val;
+  if (Array.isArray(rawVal)) {
+    return (rawVal as unknown[]).map((item) =>
       typeof item === "string" && item.trim() === "" ? item : coerceNumber(item),
     );
   }
-  if (typeof val === "string") {
-    const trimmed = val.trim();
+  if (typeof rawVal === "string") {
+    const trimmed = rawVal.trim();
     if (trimmed === "") return [];
     try {
       const parsed: unknown = JSON.parse(trimmed);
@@ -96,7 +101,7 @@ const coerceNumberArray = (val: unknown): unknown => {
     if (trimmed.includes(",")) {
       const hasOpen = trimmed.startsWith("[");
       const hasClose = trimmed.endsWith("]");
-      if (hasOpen !== hasClose) return val;
+      if (hasOpen !== hasClose) return rawVal;
       const cleaned = hasOpen && hasClose ? trimmed.slice(1, -1) : trimmed;
       const parts = cleaned
         .split(",")
@@ -107,16 +112,16 @@ const coerceNumberArray = (val: unknown): unknown => {
       }
     }
   } else if (
-    val instanceof Float32Array ||
-    val instanceof Float64Array ||
-    (val !== null &&
-      typeof val === "object" &&
-      (Object.prototype.toString.call(val) === "[object Float32Array]" ||
-        Object.prototype.toString.call(val) === "[object Float64Array]"))
+    rawVal instanceof Float32Array ||
+    rawVal instanceof Float64Array ||
+    (rawVal !== null &&
+      typeof rawVal === "object" &&
+      (Object.prototype.toString.call(rawVal) === "[object Float32Array]" ||
+        Object.prototype.toString.call(rawVal) === "[object Float64Array]"))
   ) {
-    return Array.from(val as ArrayLike<number>).map(coerceNumber);
+    return Array.from(rawVal as ArrayLike<number>).map(coerceNumber);
   }
-  return val;
+  return rawVal;
 };
 
 export const FtsCreateOutputSchema = z
