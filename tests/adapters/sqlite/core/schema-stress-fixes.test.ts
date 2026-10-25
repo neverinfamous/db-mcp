@@ -136,6 +136,50 @@ describe("Schema stress-test fixes", () => {
       expect(explicit.success).toBe(false);
       expect(explicit.code).toBe("DATABASE_NOT_FOUND");
     });
+
+    it("coerces BigInt boolean flags and strips null alias fields on dropIndex and listTriggers", async () => {
+      await adapter.executeWriteQuery("CREATE TABLE bi_tbl (id INTEGER, val TEXT)");
+      await adapter.executeWriteQuery("CREATE INDEX idx_bi_tbl ON bi_tbl (val)");
+      await adapter.executeWriteQuery(
+        "CREATE TRIGGER tr_bi_tbl AFTER INSERT ON bi_tbl BEGIN SELECT 1; END;",
+      );
+
+      const listRes = (await call("sqlite_list_triggers", {
+        table: "bi_tbl",
+        tableName: null,
+        tbl: null,
+        name: null,
+        database: null,
+        db: null,
+        excludeSystemTriggers: 0n,
+      })) as ToolResult & { triggers?: Array<{ name: string }> };
+      expect(listRes.success).toBe(true);
+      expect(listRes.triggers?.map((t) => t.name)).toContain("tr_bi_tbl");
+
+      const dropExisting = await call("sqlite_drop_index", {
+        indexName: "idx_bi_tbl",
+        name: null,
+        index: null,
+        index_name: null,
+        database: null,
+        db: null,
+        ifExists: 1n,
+      });
+      expect(dropExisting.success).toBe(true);
+
+      const dropMissing = await call("sqlite_drop_index", {
+        indexName: "idx_bi_tbl",
+        ifExists: 1n,
+      });
+      expect(dropMissing.success).toBe(true);
+
+      const dropMissingFail = await call("sqlite_drop_index", {
+        indexName: "idx_bi_tbl",
+        ifExists: 0n,
+      });
+      expect(dropMissingFail.success).toBe(false);
+      expect(dropMissingFail.code).toBe("INDEX_NOT_FOUND");
+    });
   });
 
   describe("alterTable add_column constraint-bearing types", () => {

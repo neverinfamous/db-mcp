@@ -4242,6 +4242,92 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should handle dropIndex, dropTrigger, listTriggers, and getIndexes numeric/BigInt boolean and trailing-option positional permutations", async () => {
+      const dropIndexTool: ToolDefinition = {
+        name: "sqlite_drop_index",
+        description: "Drop index",
+        group: "schema",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const dropTriggerTool: ToolDefinition = {
+        name: "sqlite_drop_trigger",
+        description: "Drop trigger",
+        group: "schema",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const listTriggersTool: ToolDefinition = {
+        name: "sqlite_list_triggers",
+        description: "List triggers",
+        group: "schema",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const getIndexesTool: ToolDefinition = {
+        name: "sqlite_get_indexes",
+        description: "Get indexes",
+        group: "schema",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([
+        dropIndexTool,
+        dropTriggerTool,
+        listTriggersTool,
+        getIndexesTool,
+      ]);
+      const schemaApi = api.schema as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      await schemaApi["dropIndex"]?.(1n, "idx_test");
+      expect(dropIndexTool.handler).toHaveBeenLastCalledWith(
+        { ifExists: 1n, indexName: "idx_test" },
+        expect.any(Object),
+      );
+
+      await schemaApi["dropIndex"]?.("1", "idx_test");
+      expect(dropIndexTool.handler).toHaveBeenLastCalledWith(
+        { ifExists: "1", indexName: "idx_test" },
+        expect.any(Object),
+      );
+
+      await schemaApi["dropIndex"]?.("main", { indexName: "idx_test" });
+      expect(dropIndexTool.handler).toHaveBeenLastCalledWith(
+        { schema: "main", indexName: "idx_test" },
+        expect.any(Object),
+      );
+
+      await schemaApi["dropTrigger"]?.(1, "tr_test");
+      expect(dropTriggerTool.handler).toHaveBeenLastCalledWith(
+        { ifExists: 1, name: "tr_test" },
+        expect.any(Object),
+      );
+
+      await schemaApi["listTriggers"]?.(0n);
+      expect(listTriggersTool.handler).toHaveBeenLastCalledWith(
+        { excludeSystemTriggers: 0n },
+        expect.any(Object),
+      );
+
+      await schemaApi["listTriggers"]?.(0, "my_tbl");
+      expect(listTriggersTool.handler).toHaveBeenLastCalledWith(
+        { excludeSystemTriggers: 0, table: "my_tbl" },
+        expect.any(Object),
+      );
+
+      await schemaApi["listTriggers"]?.("aux_db", { table: "my_tbl" });
+      expect(listTriggersTool.handler).toHaveBeenLastCalledWith(
+        { schema: "aux_db", table: "my_tbl" },
+        expect.any(Object),
+      );
+
+      await schemaApi["getIndexes"]?.("aux_db", { table: "my_tbl" });
+      expect(getIndexesTool.handler).toHaveBeenLastCalledWith(
+        { schema: "aux_db", table: "my_tbl" },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {

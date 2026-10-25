@@ -196,7 +196,10 @@ export function resolveAliasesMoved(
       alias !== canonical &&
       alias in obj &&
       obj[alias] !== undefined &&
-      Object.is(obj[alias], obj[canonical])
+      (Object.is(obj[alias], obj[canonical]) ||
+        (obj[alias] === null &&
+          obj[canonical] !== undefined &&
+          obj[canonical] !== null))
     ) {
       Reflect.deleteProperty(obj, alias);
     }

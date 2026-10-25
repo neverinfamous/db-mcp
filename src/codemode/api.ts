@@ -388,8 +388,12 @@ function normalizeParams(
         ) {
           if (
             typeof arg === "boolean" ||
+            arg === 1 ||
+            arg === 0 ||
+            arg === 1n ||
+            arg === 0n ||
             (typeof arg === "string" &&
-              ["true", "false"].includes(arg.trim().toLowerCase()))
+              ["true", "false", "1", "0"].includes(arg.trim().toLowerCase()))
           ) {
             return { excludeSystemTriggers: arg };
           }
@@ -422,15 +426,22 @@ function normalizeParams(
           scopedKey === "core.indexes" ||
           scopedKey === "core.listIndexes"
         ) {
-          if (typeof arg === "boolean") {
+          if (
+            typeof arg === "boolean" ||
+            arg === 1 ||
+            arg === 0 ||
+            arg === 1n ||
+            arg === 0n
+          ) {
             return { excludeSystemIndexes: arg };
           }
           if (
             typeof arg === "string" &&
-            ["true", "false"].includes(arg.trim().toLowerCase())
+            ["true", "false", "1", "0"].includes(arg.trim().toLowerCase())
           ) {
+            const lower = arg.trim().toLowerCase();
             return {
-              excludeSystemIndexes: arg.trim().toLowerCase() === "true",
+              excludeSystemIndexes: lower === "true" || lower === "1",
             };
           }
           if (
@@ -1167,9 +1178,13 @@ function normalizeParams(
       s.trim().replace(/^["'`[]|["'`\]]$/g, "").trim();
     const isBoolLike = (val: unknown): boolean =>
       typeof val === "boolean" ||
+      val === 1 ||
+      val === 0 ||
+      val === 1n ||
+      val === 0n ||
       (typeof val === "string" &&
-        ["true", "false"].includes(val.trim().toLowerCase()));
-    if (args.length === 1 && typeof args[0] === "boolean") {
+        ["true", "false", "1", "0"].includes(val.trim().toLowerCase()));
+    if (args.length === 1 && isBoolLike(args[0])) {
       effectiveParamMapping = ["excludeSystemIndexes", "table", "schema"];
     } else if (args.length >= 2) {
       const stringArgs = args.filter(
@@ -1179,7 +1194,24 @@ function normalizeParams(
       const cleanStr1 = stringArgs[1] !== undefined ? stripQuotes(stringArgs[1]) : "";
       const str0IsSchema = ["main", "temp"].includes(cleanStr0.toLowerCase());
       const str1IsSchema = ["main", "temp"].includes(cleanStr1.toLowerCase());
-      const singleStrIsSchema = stringArgs.length === 1 && str0IsSchema;
+      const objArg = args.find((a) => isRecord(a));
+      const objHasTableOnly =
+        objArg !== undefined &&
+        isRecord(objArg) &&
+        !(
+          "schema" in objArg ||
+          "database" in objArg ||
+          "db" in objArg ||
+          "alias" in objArg
+        ) &&
+        ("table" in objArg ||
+          "tableName" in objArg ||
+          "table_name" in objArg ||
+          "target" in objArg ||
+          "name" in objArg ||
+          "tbl" in objArg);
+      const singleStrIsSchema =
+        stringArgs.length === 1 && (str0IsSchema || objHasTableOnly);
       const firstStrIsSchema =
         stringArgs.length >= 2 &&
         ((str0IsSchema && !str1IsSchema) ||
@@ -1188,7 +1220,13 @@ function normalizeParams(
       const dynamicMapping: string[] = [];
       const defaultRest = ["table", "excludeSystemIndexes", "schema"];
       for (const arg of args) {
-        if (isBoolLike(arg) && !dynamicMapping.includes("excludeSystemIndexes")) {
+        if (arg === undefined || arg === null) {
+          const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        } else if (
+          isBoolLike(arg) &&
+          !dynamicMapping.includes("excludeSystemIndexes")
+        ) {
           dynamicMapping.push("excludeSystemIndexes");
         } else if (typeof arg === "string") {
           if (singleStrIsSchema && !dynamicMapping.includes("schema")) {
@@ -1228,9 +1266,13 @@ function normalizeParams(
       s.trim().replace(/^["'`[]|["'`\]]$/g, "").trim();
     const isBoolLike = (val: unknown): boolean =>
       typeof val === "boolean" ||
+      val === 1 ||
+      val === 0 ||
+      val === 1n ||
+      val === 0n ||
       (typeof val === "string" &&
-        ["true", "false"].includes(val.trim().toLowerCase()));
-    if (args.length === 1 && typeof args[0] === "boolean") {
+        ["true", "false", "1", "0"].includes(val.trim().toLowerCase()));
+    if (args.length === 1 && isBoolLike(args[0])) {
       effectiveParamMapping = ["excludeSystemTriggers", "table", "schema"];
     } else if (args.length >= 2) {
       const stringArgs = args.filter(
@@ -1240,7 +1282,24 @@ function normalizeParams(
       const cleanStr1 = stringArgs[1] !== undefined ? stripQuotes(stringArgs[1]) : "";
       const str0IsSchema = ["main", "temp"].includes(cleanStr0.toLowerCase());
       const str1IsSchema = ["main", "temp"].includes(cleanStr1.toLowerCase());
-      const singleStrIsSchema = stringArgs.length === 1 && str0IsSchema;
+      const objArg = args.find((a) => isRecord(a));
+      const objHasTableOnly =
+        objArg !== undefined &&
+        isRecord(objArg) &&
+        !(
+          "schema" in objArg ||
+          "database" in objArg ||
+          "db" in objArg ||
+          "alias" in objArg
+        ) &&
+        ("table" in objArg ||
+          "tableName" in objArg ||
+          "table_name" in objArg ||
+          "target" in objArg ||
+          "name" in objArg ||
+          "tbl" in objArg);
+      const singleStrIsSchema =
+        stringArgs.length === 1 && (str0IsSchema || objHasTableOnly);
       const firstStrIsSchema =
         stringArgs.length >= 2 &&
         ((str0IsSchema && !str1IsSchema) ||
@@ -1249,7 +1308,13 @@ function normalizeParams(
       const dynamicMapping: string[] = [];
       const defaultRest = ["table", "excludeSystemTriggers", "schema"];
       for (const arg of args) {
-        if (isBoolLike(arg) && !dynamicMapping.includes("excludeSystemTriggers")) {
+        if (arg === undefined || arg === null) {
+          const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        } else if (
+          isBoolLike(arg) &&
+          !dynamicMapping.includes("excludeSystemTriggers")
+        ) {
           dynamicMapping.push("excludeSystemTriggers");
         } else if (typeof arg === "string") {
           if (singleStrIsSchema && !dynamicMapping.includes("schema")) {
@@ -10930,149 +10995,243 @@ function normalizeParams(
   }
 
   if (methodName === "dropIndex" || scopedKey === "schema.dropIndex") {
-    if (
-      typeof args[0] === "boolean" ||
-      (typeof args[0] === "string" &&
-        ["true", "false"].includes(args[0].trim().toLowerCase()) &&
-        typeof args[1] === "string")
-    ) {
-      if (typeof args[1] === "string" && typeof args[2] === "string") {
-        const secondLower = args[1]
-          .trim()
-          .replace(/^["'`[]|["'`\]]$/g, "")
-          .trim()
-          .toLowerCase();
-        const thirdLower = args[2]
-          .trim()
-          .replace(/^["'`[]|["'`\]]$/g, "")
-          .trim()
-          .toLowerCase();
-        if (
-          (secondLower === "main" || secondLower === "temp") &&
-          !["main", "temp"].includes(thirdLower)
-        ) {
-          effectiveParamMapping = ["ifExists", "schema", "indexName"];
-        } else {
+    const isBoolLikeArg = (v: unknown): boolean =>
+      typeof v === "boolean" ||
+      v === 1 ||
+      v === 0 ||
+      v === 1n ||
+      v === 0n ||
+      (typeof v === "string" &&
+        ["true", "false", "1", "0"].includes(v.trim().toLowerCase()));
+    const cleanStr = (v: unknown): string =>
+      typeof v === "string"
+        ? v
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+            .toLowerCase()
+        : "";
+    const isSchemaFirstPair = (s0: string, s1: string): boolean =>
+      ((s0 === "main" || s0 === "temp") && s1 !== "main" && s1 !== "temp") ||
+      (!s0.includes(".") && s1.includes("."));
+
+    const lastArg = args[args.length - 1];
+    const trailingOpts =
+      args.length >= 2 && isRecord(lastArg) ? lastArg : undefined;
+    const posArgs = trailingOpts !== undefined ? args.slice(0, -1) : args;
+    const hasSchemaKey =
+      trailingOpts !== undefined &&
+      ("schema" in trailingOpts ||
+        "database" in trailingOpts ||
+        "db" in trailingOpts ||
+        "alias" in trailingOpts);
+    const hasIndexKey =
+      trailingOpts !== undefined &&
+      ("indexName" in trailingOpts ||
+        "index_name" in trailingOpts ||
+        "index" in trailingOpts ||
+        "name" in trailingOpts);
+    const hasIfExistsKey =
+      trailingOpts !== undefined &&
+      ("ifExists" in trailingOpts ||
+        "if_exists" in trailingOpts ||
+        "ignoreMissing" in trailingOpts ||
+        "ignore_missing" in trailingOpts);
+
+    if (posArgs.length >= 3) {
+      if (
+        isBoolLikeArg(posArgs[0]) &&
+        typeof posArgs[1] === "string" &&
+        typeof posArgs[2] === "string"
+      ) {
+        effectiveParamMapping = isSchemaFirstPair(
+          cleanStr(posArgs[1]),
+          cleanStr(posArgs[2]),
+        )
+          ? ["ifExists", "schema", "indexName"]
+          : ["ifExists", "indexName", "schema"];
+      } else if (
+        typeof posArgs[0] === "string" &&
+        isBoolLikeArg(posArgs[1]) &&
+        typeof posArgs[2] === "string"
+      ) {
+        effectiveParamMapping = isSchemaFirstPair(
+          cleanStr(posArgs[0]),
+          cleanStr(posArgs[2]),
+        )
+          ? ["schema", "ifExists", "indexName"]
+          : ["indexName", "ifExists", "schema"];
+      } else if (
+        typeof posArgs[0] === "string" &&
+        typeof posArgs[1] === "string"
+      ) {
+        effectiveParamMapping = isSchemaFirstPair(
+          cleanStr(posArgs[0]),
+          cleanStr(posArgs[1]),
+        )
+          ? ["schema", "indexName", "ifExists"]
+          : ["indexName", "schema", "ifExists"];
+      }
+    } else if (posArgs.length === 2) {
+      if (isBoolLikeArg(posArgs[0]) && typeof posArgs[1] === "string") {
+        const s1 = cleanStr(posArgs[1]);
+        effectiveParamMapping =
+          trailingOpts !== undefined &&
+          !hasSchemaKey &&
+          (s1 === "main" || s1 === "temp" || hasIndexKey)
+            ? ["ifExists", "schema", "indexName"]
+            : ["ifExists", "indexName", "schema"];
+      } else if (typeof posArgs[0] === "string" && isBoolLikeArg(posArgs[1])) {
+        const s0 = cleanStr(posArgs[0]);
+        effectiveParamMapping =
+          trailingOpts !== undefined &&
+          !hasSchemaKey &&
+          (s0 === "main" || s0 === "temp" || hasIndexKey)
+            ? ["schema", "ifExists", "indexName"]
+            : ["indexName", "ifExists", "schema"];
+      } else if (
+        typeof posArgs[0] === "string" &&
+        typeof posArgs[1] === "string" &&
+        !isBoolLikeArg(posArgs[1])
+      ) {
+        effectiveParamMapping = isSchemaFirstPair(
+          cleanStr(posArgs[0]),
+          cleanStr(posArgs[1]),
+        )
+          ? ["schema", "indexName", "ifExists"]
+          : ["indexName", "schema", "ifExists"];
+      }
+    } else if (posArgs.length === 1 && trailingOpts !== undefined) {
+      if (isBoolLikeArg(posArgs[0])) {
+        if (!hasIfExistsKey && hasIndexKey) {
           effectiveParamMapping = ["ifExists", "indexName", "schema"];
         }
-      } else {
-        effectiveParamMapping = ["ifExists", "indexName", "schema"];
-      }
-    } else if (
-      typeof args[0] === "string" &&
-      (typeof args[1] === "boolean" ||
-        (typeof args[1] === "string" &&
-          ["true", "false", "1", "0"].includes(args[1].trim().toLowerCase()))) &&
-      typeof args[2] === "string"
-    ) {
-      const firstLower = args[0]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim()
-        .toLowerCase();
-      const thirdLower = args[2]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim()
-        .toLowerCase();
-      if (
-        (firstLower === "main" || firstLower === "temp") &&
-        !["main", "temp"].includes(thirdLower)
-      ) {
-        effectiveParamMapping = ["schema", "ifExists", "indexName"];
-      }
-    } else if (typeof args[0] === "string" && typeof args[1] === "string") {
-      const firstLower = args[0]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim()
-        .toLowerCase();
-      const secondLower = args[1]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim()
-        .toLowerCase();
-      if (
-        (firstLower === "main" || firstLower === "temp") &&
-        !["true", "false", "1", "0", "main", "temp"].includes(secondLower)
-      ) {
-        effectiveParamMapping = ["schema", "indexName", "ifExists"];
-      } else if (!["true", "false", "1", "0"].includes(secondLower)) {
-        effectiveParamMapping = ["indexName", "schema", "ifExists"];
+      } else if (typeof posArgs[0] === "string") {
+        const s0 = cleanStr(posArgs[0]);
+        if (!hasSchemaKey && (s0 === "main" || s0 === "temp" || hasIndexKey)) {
+          effectiveParamMapping = ["schema", "indexName", "ifExists"];
+        }
       }
     }
   }
 
   if (methodName === "dropTrigger" || scopedKey === "schema.dropTrigger") {
-    if (
-      typeof args[0] === "boolean" ||
-      (typeof args[0] === "string" &&
-        ["true", "false"].includes(args[0].trim().toLowerCase()) &&
-        typeof args[1] === "string")
-    ) {
-      if (typeof args[1] === "string" && typeof args[2] === "string") {
-        const secondLower = args[1]
-          .trim()
-          .replace(/^["'`[]|["'`\]]$/g, "")
-          .trim()
-          .toLowerCase();
-        const thirdLower = args[2]
-          .trim()
-          .replace(/^["'`[]|["'`\]]$/g, "")
-          .trim()
-          .toLowerCase();
-        if (
-          (secondLower === "main" || secondLower === "temp") &&
-          !["main", "temp"].includes(thirdLower)
-        ) {
-          effectiveParamMapping = ["ifExists", "schema", "name"];
-        } else {
+    const isBoolLikeArg = (v: unknown): boolean =>
+      typeof v === "boolean" ||
+      v === 1 ||
+      v === 0 ||
+      v === 1n ||
+      v === 0n ||
+      (typeof v === "string" &&
+        ["true", "false", "1", "0"].includes(v.trim().toLowerCase()));
+    const cleanStr = (v: unknown): string =>
+      typeof v === "string"
+        ? v
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+            .toLowerCase()
+        : "";
+    const isSchemaFirstPair = (s0: string, s1: string): boolean =>
+      ((s0 === "main" || s0 === "temp") && s1 !== "main" && s1 !== "temp") ||
+      (!s0.includes(".") && s1.includes("."));
+
+    const lastArg = args[args.length - 1];
+    const trailingOpts =
+      args.length >= 2 && isRecord(lastArg) ? lastArg : undefined;
+    const posArgs = trailingOpts !== undefined ? args.slice(0, -1) : args;
+    const hasSchemaKey =
+      trailingOpts !== undefined &&
+      ("schema" in trailingOpts ||
+        "database" in trailingOpts ||
+        "db" in trailingOpts ||
+        "alias" in trailingOpts);
+    const hasTriggerKey =
+      trailingOpts !== undefined &&
+      ("name" in trailingOpts ||
+        "triggerName" in trailingOpts ||
+        "trigger_name" in trailingOpts ||
+        "trigger" in trailingOpts);
+    const hasIfExistsKey =
+      trailingOpts !== undefined &&
+      ("ifExists" in trailingOpts ||
+        "if_exists" in trailingOpts ||
+        "ignoreMissing" in trailingOpts ||
+        "ignore_missing" in trailingOpts);
+
+    if (posArgs.length >= 3) {
+      if (
+        isBoolLikeArg(posArgs[0]) &&
+        typeof posArgs[1] === "string" &&
+        typeof posArgs[2] === "string"
+      ) {
+        effectiveParamMapping = isSchemaFirstPair(
+          cleanStr(posArgs[1]),
+          cleanStr(posArgs[2]),
+        )
+          ? ["ifExists", "schema", "name"]
+          : ["ifExists", "name", "schema"];
+      } else if (
+        typeof posArgs[0] === "string" &&
+        isBoolLikeArg(posArgs[1]) &&
+        typeof posArgs[2] === "string"
+      ) {
+        effectiveParamMapping = isSchemaFirstPair(
+          cleanStr(posArgs[0]),
+          cleanStr(posArgs[2]),
+        )
+          ? ["schema", "ifExists", "name"]
+          : ["name", "ifExists", "schema"];
+      } else if (
+        typeof posArgs[0] === "string" &&
+        typeof posArgs[1] === "string"
+      ) {
+        effectiveParamMapping = isSchemaFirstPair(
+          cleanStr(posArgs[0]),
+          cleanStr(posArgs[1]),
+        )
+          ? ["schema", "name", "ifExists"]
+          : ["name", "schema", "ifExists"];
+      }
+    } else if (posArgs.length === 2) {
+      if (isBoolLikeArg(posArgs[0]) && typeof posArgs[1] === "string") {
+        const s1 = cleanStr(posArgs[1]);
+        effectiveParamMapping =
+          trailingOpts !== undefined &&
+          !hasSchemaKey &&
+          (s1 === "main" || s1 === "temp" || hasTriggerKey)
+            ? ["ifExists", "schema", "name"]
+            : ["ifExists", "name", "schema"];
+      } else if (typeof posArgs[0] === "string" && isBoolLikeArg(posArgs[1])) {
+        const s0 = cleanStr(posArgs[0]);
+        effectiveParamMapping =
+          trailingOpts !== undefined &&
+          !hasSchemaKey &&
+          (s0 === "main" || s0 === "temp" || hasTriggerKey)
+            ? ["schema", "ifExists", "name"]
+            : ["name", "ifExists", "schema"];
+      } else if (
+        typeof posArgs[0] === "string" &&
+        typeof posArgs[1] === "string" &&
+        !isBoolLikeArg(posArgs[1])
+      ) {
+        effectiveParamMapping = isSchemaFirstPair(
+          cleanStr(posArgs[0]),
+          cleanStr(posArgs[1]),
+        )
+          ? ["schema", "name", "ifExists"]
+          : ["name", "schema", "ifExists"];
+      }
+    } else if (posArgs.length === 1 && trailingOpts !== undefined) {
+      if (isBoolLikeArg(posArgs[0])) {
+        if (!hasIfExistsKey && hasTriggerKey) {
           effectiveParamMapping = ["ifExists", "name", "schema"];
         }
-      } else {
-        effectiveParamMapping = ["ifExists", "name", "schema"];
-      }
-    } else if (
-      typeof args[0] === "string" &&
-      (typeof args[1] === "boolean" ||
-        (typeof args[1] === "string" &&
-          ["true", "false", "1", "0"].includes(args[1].trim().toLowerCase()))) &&
-      typeof args[2] === "string"
-    ) {
-      const firstLower = args[0]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim()
-        .toLowerCase();
-      const thirdLower = args[2]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim()
-        .toLowerCase();
-      if (
-        (firstLower === "main" || firstLower === "temp") &&
-        !["main", "temp"].includes(thirdLower)
-      ) {
-        effectiveParamMapping = ["schema", "ifExists", "name"];
-      }
-    } else if (typeof args[0] === "string" && typeof args[1] === "string") {
-      const firstLower = args[0]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim()
-        .toLowerCase();
-      const secondLower = args[1]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim()
-        .toLowerCase();
-      if (
-        (firstLower === "main" || firstLower === "temp") &&
-        !["true", "false", "1", "0", "main", "temp"].includes(secondLower)
-      ) {
-        effectiveParamMapping = ["schema", "name", "ifExists"];
-      } else if (!["true", "false", "1", "0"].includes(secondLower)) {
-        effectiveParamMapping = ["name", "schema", "ifExists"];
+      } else if (typeof posArgs[0] === "string") {
+        const s0 = cleanStr(posArgs[0]);
+        if (!hasSchemaKey && (s0 === "main" || s0 === "temp" || hasTriggerKey)) {
+          effectiveParamMapping = ["schema", "name", "ifExists"];
+        }
       }
     }
   }
