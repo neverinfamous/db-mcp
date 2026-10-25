@@ -196,6 +196,19 @@ function stripTablePrefix(
 ): string {
   const unquoted = unquoteIdentifier(colRef);
   const tablePrefix = `${resolvedTableName.toLowerCase()}.`;
+  const schemaTablePrefix =
+    resolvedSchema !== undefined &&
+    resolvedSchema !== null &&
+    resolvedSchema !== ""
+      ? `${resolvedSchema.toLowerCase()}.${tablePrefix}`
+      : "";
+  if (
+    schemaTablePrefix !== "" &&
+    unquoted.toLowerCase().startsWith(schemaTablePrefix) &&
+    unquoted.length > schemaTablePrefix.length
+  ) {
+    return unquoteIdentifier(unquoted.slice(schemaTablePrefix.length));
+  }
   if (unquoted.toLowerCase().startsWith(tablePrefix)) {
     return unquoteIdentifier(unquoted.slice(tablePrefix.length));
   }
@@ -423,8 +436,9 @@ export async function resolveAndValidateGroupColumn(
   resolvedTableName: string,
   colInput: string,
   safeTable?: string,
+  resolvedSchema?: string | null,
 ): Promise<string> {
-  const stripped = stripTablePrefix(colInput, resolvedTableName);
+  const stripped = stripTablePrefix(colInput, resolvedTableName, resolvedSchema);
   const colPart = unquoteIdentifier(stripped);
 
   if (
@@ -434,13 +448,21 @@ export async function resolveAndValidateGroupColumn(
   ) {
     validateIdentifier(colPart);
   }
-  const rawSafeCol = quoteTableColumn(colInput, resolvedTableName);
+  const rawSafeCol = quoteTableColumn(
+    colInput,
+    resolvedTableName,
+    resolvedSchema,
+  );
   let resolvedCol: string;
   try {
     resolvedCol = await validateColumnExists(adapter, rawTable, colInput);
   } catch (err: unknown) {
-    if (isRowidAlias(stripped, resolvedTableName)) {
-      const safeRowidCol = quoteTableColumn(stripped, resolvedTableName);
+    if (isRowidAlias(colInput, resolvedTableName, resolvedSchema)) {
+      const safeRowidCol = quoteTableColumn(
+        stripped,
+        resolvedTableName,
+        resolvedSchema,
+      );
       if (safeTable !== undefined) {
         try {
           await adapter.executeReadQuery(
@@ -471,6 +493,7 @@ export async function resolveAndValidateAggregateExpression(
   resolvedTableName: string,
   aggExpr: string,
   safeTable?: string,
+  resolvedSchema?: string | null,
 ): Promise<string> {
   const match = /^(\w+)\s*\(\s*(DISTINCT\s+)?(.+?)\s*\)$/i.exec(
     aggExpr.trim(),
@@ -498,6 +521,7 @@ export async function resolveAndValidateAggregateExpression(
       resolvedTableName,
       jsonExtractMatch[1].trim(),
       safeTable,
+      resolvedSchema,
     );
     if (jsonExtractMatch[3] !== undefined) {
       return `${funcName}(${distinctPart}json_extract(${resolvedCol}, '${jsonExtractMatch[2]}'), ${jsonExtractMatch[3]})`;
@@ -519,6 +543,7 @@ export async function resolveAndValidateAggregateExpression(
     resolvedTableName,
     colArg,
     safeTable,
+    resolvedSchema,
   );
   if (sepArg !== undefined) {
     return `${funcName}(${distinctPart}${resolvedCol}, ${sepArg})`;

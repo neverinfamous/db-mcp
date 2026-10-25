@@ -29,6 +29,8 @@ const coerceDecimalInteger = (val: unknown): unknown => {
 
 const coerceBoolean = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (val === 1 || val === 1n) return true;
+  if (val === 0 || val === 0n) return false;
   if (typeof val === "string") {
     const lower = val.trim().toLowerCase();
     if (lower === "true" || lower === "1") return true;
@@ -62,7 +64,7 @@ export const JsonEachOutputSchema = z
     elements: z
       .array(
         z.object({
-          row_id: z.number().optional(),
+          row_id: z.union([z.number(), z.string()]).optional(),
           key: z.union([z.string(), z.number()]).nullable(),
           value: z.unknown(),
           type: z.string(),

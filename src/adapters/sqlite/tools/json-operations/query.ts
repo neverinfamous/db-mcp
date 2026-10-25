@@ -270,7 +270,9 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
             ? ` LIMIT ${input.limit} OFFSET ${input.offset}`
             : ` LIMIT ${input.limit}`;
 
-        const safeEachValueExpr = `CASE WHEN je.type = 'integer' AND (je.value > 9007199254740991 OR je.value < -9007199254740991) THEN CAST(je.value AS TEXT) ELSE je.value END as value`;
+        const safeEachValueExpr = `CASE WHEN je.type = 'integer' AND (je.value > 9007199254740991 OR je.value < -9007199254740991) THEN COALESCE(t.${safeColumn} -> je.fullkey, CAST(je.value AS TEXT)) ELSE je.value END as value`;
+        const innerRowidSelectExpr = `CASE WHEN typeof(rowid) = 'integer' THEN rowid WHEN typeof(_rowid_) = 'integer' THEN _rowid_ WHEN typeof(oid) = 'integer' THEN oid ELSE null END as __mcp_rowid__`;
+        const outerRowidSelectExpr = `CASE WHEN typeof(t.__mcp_rowid__) = 'integer' AND (t.__mcp_rowid__ > 9007199254740991 OR t.__mcp_rowid__ < -9007199254740991) THEN CAST(t.__mcp_rowid__ AS TEXT) ELSE t.__mcp_rowid__ END as row_id`;
 
         // Use table alias and CROSS JOIN to avoid ambiguity with json_each() output columns
         // json_each() returns: key, value, type, atom, id, parent, fullkey, path
@@ -284,14 +286,14 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
           if (whereSql !== "") {
             // Apply the WHERE clause in a subquery on the base table to completely avoid
             // column ambiguity when joining against json_each
-            sql = `SELECT t.rowid as row_id, je.key, ${safeEachValueExpr}, je.type FROM (SELECT rowid, * FROM ${safeTable} WHERE (${whereSql}) AND ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) AS je`;
+            sql = `SELECT ${outerRowidSelectExpr}, je.key, ${safeEachValueExpr}, je.type FROM (SELECT ${innerRowidSelectExpr}, * FROM ${safeTable} WHERE (${whereSql}) AND ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) AS je`;
             queryParams.push(...whereParams, path);
           } else {
-            sql = `SELECT t.rowid as row_id, je.key, ${safeEachValueExpr}, je.type FROM (SELECT rowid, * FROM ${safeTable} WHERE ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) AS je`;
+            sql = `SELECT ${outerRowidSelectExpr}, je.key, ${safeEachValueExpr}, je.type FROM (SELECT ${innerRowidSelectExpr}, * FROM ${safeTable} WHERE ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) AS je`;
             queryParams.push(path);
           }
         } else {
-          sql = `SELECT t.rowid as row_id, je.key, ${safeEachValueExpr}, je.type FROM (SELECT rowid, * FROM ${safeTable} WHERE ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) AS je`;
+          sql = `SELECT ${outerRowidSelectExpr}, je.key, ${safeEachValueExpr}, je.type FROM (SELECT ${innerRowidSelectExpr}, * FROM ${safeTable} WHERE ${jsonValidCond} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) AS je`;
           queryParams.push(path);
         }
         sql += limitClause;
@@ -307,7 +309,7 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
             error.code === "COLUMN_NOT_FOUND" &&
             "message" in error &&
             typeof error.message === "string" &&
-            error.message.includes("rowid")
+            /\b(rowid|_rowid_|oid)\b/i.test(error.message)
           ) {
             // Fallback for views or WITHOUT ROWID tables
             let fallbackSql: string;
@@ -349,7 +351,10 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
               ...row,
               value: val,
             };
-            if (typeof parsedRow["row_id"] !== "number") {
+            if (
+              typeof parsedRow["row_id"] !== "number" &&
+              typeof parsedRow["row_id"] !== "string"
+            ) {
               delete parsedRow["row_id"];
             }
             return parsedRow;

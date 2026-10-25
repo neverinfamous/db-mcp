@@ -9305,8 +9305,7 @@ function normalizeParams(
     if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
-      typeof args[1] === "string" &&
-      typeof args[2] === "string"
+      typeof args[1] === "string"
     ) {
       const cleanArg0 = args[0]
         .trim()
@@ -9314,21 +9313,53 @@ function normalizeParams(
         .trim();
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
-      const rawValCol = args[2].trim();
-      const isWhereLikeValCol =
-        /[=<>!]|--|\/\*|;|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(
-          rawValCol,
-        );
-      if (
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+      if (typeof args[2] === "string") {
+        const rawValCol = args[2].trim();
+        const isWhereLikeValCol =
+          /[=<>!]|--|\/\*|;|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(
+            rawValCol,
+          );
+        if (
+          ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+          cleanArg1 !== "" &&
+          !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          !rawTbl.startsWith("$") &&
+          !rawValCol.startsWith("$") &&
+          !rawValCol.startsWith("[") &&
+          !rawValCol.startsWith("{") &&
+          !/^(?:true|false|-?\d+)$/i.test(rawValCol) &&
+          !isWhereLikeValCol
+        ) {
+          const combinedTbl =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+            /^["'`[].*["'`\]]$/.test(rawTbl)
+              ? `${cleanArg0}.${rawTbl}`
+              : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+          args = [combinedTbl, ...args.slice(2)];
+        }
+      } else if (
+        args.length === 3 &&
+        isRecord(args[2]) &&
+        ("valueColumn" in args[2] ||
+          "valColumn" in args[2] ||
+          "valueCol" in args[2] ||
+          "valueColumnName" in args[2] ||
+          "column" in args[2] ||
+          "columnName" in args[2] ||
+          "col" in args[2] ||
+          "value" in args[2]) &&
+        !(
+          "table" in args[2] ||
+          "tableName" in args[2] ||
+          "table_name" in args[2] ||
+          "name" in args[2] ||
+          "tbl" in args[2]
+        ) &&
+        (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
+          ["main", "temp"].includes(cleanArg0.toLowerCase())) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
-        !rawTbl.startsWith("$") &&
-        !rawValCol.startsWith("$") &&
-        !rawValCol.startsWith("[") &&
-        !rawValCol.startsWith("{") &&
-        !/^(?:true|false|-?\d+)$/i.test(rawValCol) &&
-        !isWhereLikeValCol
+        !rawTbl.startsWith("$")
       ) {
         const combinedTbl =
           /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||

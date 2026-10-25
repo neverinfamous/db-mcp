@@ -49,6 +49,42 @@ import {
   resolveAndValidateAggregateExpression,
 } from "./helpers.js";
 
+function normalizeExpressionTableReferences(
+  expr: string,
+  resolvedTableName: string,
+  resolvedSchema?: string | null,
+): string {
+  if (
+    resolvedSchema === undefined ||
+    resolvedSchema === null ||
+    resolvedSchema === ""
+  ) {
+    return expr;
+  }
+  const parts = expr.split(/('(?:[^']|'')*')/g);
+  const threePartRegex =
+    /((?:[a-zA-Z_]\w*|"(?:[^"]|"")+"|`(?:[^`]|``)+`|\[[^\]]+\]))\.((?:[a-zA-Z_]\w*|"(?:[^"]|"")+"|`(?:[^`]|``)+`|\[[^\]]+\]))\.((?:[a-zA-Z_]\w*|"(?:[^"]|"")+"|`(?:[^`]|``)+`|\[[^\]]+\]))/g;
+  return parts
+    .map((part, idx) => {
+      if (idx % 2 === 1) return part;
+      return part.replace(
+        threePartRegex,
+        (full, schemaTok: string, tableTok: string, colTok: string) => {
+          if (
+            unquoteIdentifier(schemaTok).toLowerCase() ===
+              resolvedSchema.toLowerCase() &&
+            unquoteIdentifier(tableTok).toLowerCase() ===
+              resolvedTableName.toLowerCase()
+          ) {
+            return `${quoteSingleIdentifier(resolvedTableName)}.${colTok}`;
+          }
+          return full;
+        },
+      );
+    })
+    .join("");
+}
+
 async function resolveColumnOrExpression(
   adapter: SqliteAdapter,
   rawTable: string,
@@ -57,6 +93,7 @@ async function resolveColumnOrExpression(
   safeTable: string,
   allowExpressions: boolean,
   paramName: string,
+  resolvedSchema?: string | null,
 ): Promise<string> {
   if (!allowExpressions) {
     return resolveAndValidateGroupColumn(
@@ -65,6 +102,7 @@ async function resolveColumnOrExpression(
       resolvedTableName,
       colInput,
       safeTable,
+      resolvedSchema,
     );
   }
   try {
@@ -74,13 +112,18 @@ async function resolveColumnOrExpression(
       resolvedTableName,
       colInput,
       safeTable,
+      resolvedSchema,
     );
   } catch (err: unknown) {
-    if (isRowidAlias(colInput, resolvedTableName)) {
+    if (isRowidAlias(colInput, resolvedTableName, resolvedSchema)) {
       throw err;
     }
     validateSafeExpression(colInput, paramName);
-    return colInput;
+    return normalizeExpressionTableReferences(
+      colInput,
+      resolvedTableName,
+      resolvedSchema,
+    );
   }
 }
 
@@ -188,6 +231,7 @@ export function createJsonGroupArrayTool(
           safeTable,
           input.allowExpressions,
           "valueColumn",
+          resolvedTarget.schema,
         );
 
         let groupByCol: string | undefined;
@@ -201,6 +245,7 @@ export function createJsonGroupArrayTool(
             safeTable,
             input.allowExpressions,
             "groupByColumn",
+            resolvedTarget.schema,
           );
           groupAlias =
             input.allowExpressions ||
@@ -263,9 +308,17 @@ export function createJsonGroupArrayTool(
             "message" in error &&
             typeof error.message === "string" &&
             /\b(rowid|_rowid_|oid)\b/i.test(error.message) &&
-            !isRowidAlias(input.valueColumn, resolvedTarget.table) &&
+            !isRowidAlias(
+              input.valueColumn,
+              resolvedTarget.table,
+              resolvedTarget.schema,
+            ) &&
             (input.groupByColumn === undefined ||
-              !isRowidAlias(input.groupByColumn, resolvedTarget.table))
+              !isRowidAlias(
+                input.groupByColumn,
+                resolvedTarget.table,
+                resolvedTarget.schema,
+              ))
           ) {
             let fallbackInnerSql = `SELECT * FROM ${safeTable}`;
             if (normalizedConditions || input.whereClause) {
@@ -457,6 +510,7 @@ export function createJsonGroupObjectTool(
             safeTable,
             input.allowExpressions,
             "groupByColumn",
+            resolvedTarget.schema,
           );
           groupAlias =
             input.allowExpressions ||
@@ -475,6 +529,7 @@ export function createJsonGroupObjectTool(
             resolvedTarget.table,
             input.aggregateFunction,
             safeTable,
+            resolvedTarget.schema,
           );
 
           let keyCol: string;
@@ -487,6 +542,7 @@ export function createJsonGroupObjectTool(
               safeTable,
               input.allowExpressions,
               "keyColumn",
+              resolvedTarget.schema,
             );
           } else {
             keyCol = "rowid";
@@ -612,6 +668,7 @@ export function createJsonGroupObjectTool(
             safeTable,
             input.allowExpressions,
             "keyColumn",
+            resolvedTarget.schema,
           );
         } else {
           keyColumn = "rowid";
@@ -625,6 +682,7 @@ export function createJsonGroupObjectTool(
           safeTable,
           input.allowExpressions,
           "valueColumn",
+          resolvedTarget.schema,
         );
 
         const rowidCols = collectRowidCols(input.allowExpressions, [
@@ -683,10 +741,22 @@ export function createJsonGroupObjectTool(
               );
             }
             if (
-              isRowidAlias(input.keyColumn, resolvedTarget.table) ||
-              isRowidAlias(rawValueCol, resolvedTarget.table) ||
+              isRowidAlias(
+                input.keyColumn,
+                resolvedTarget.table,
+                resolvedTarget.schema,
+              ) ||
+              isRowidAlias(
+                rawValueCol,
+                resolvedTarget.table,
+                resolvedTarget.schema,
+              ) ||
               (input.groupByColumn !== undefined &&
-                isRowidAlias(input.groupByColumn, resolvedTarget.table))
+                isRowidAlias(
+                  input.groupByColumn,
+                  resolvedTarget.table,
+                  resolvedTarget.schema,
+                ))
             ) {
               throw error;
             }
