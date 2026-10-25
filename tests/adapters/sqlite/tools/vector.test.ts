@@ -2283,6 +2283,73 @@ describe("Vector Tools", () => {
         )) as { success: boolean; deleted: number };
         expect(delRes.success).toBe(true);
         expect(delRes.deleted).toBe(2);
+
+        // Additional custom idColumn + vectorColumn + swapped (table, schema) positional permutations
+        await api.schema["createTable"]?.({
+          schema: "aux_vec_db",
+          table: "aux_custom_vecs",
+          columns: [
+            { name: "id", type: "INTEGER", primaryKey: true },
+            { name: "doc_id", type: "INTEGER" },
+            { name: "vector", type: "TEXT" },
+            { name: "emb", type: "TEXT" },
+          ],
+        });
+        await api.core["writeQuery"]?.(
+          "INSERT INTO aux_vec_db.aux_custom_vecs (id, doc_id, vector, emb) VALUES (1, 101, '[1, 0]', '[0, 1]'), (997, 997, '[1, 1]', '[1, 1]'), (998, 998, '[1, 1]', '[1, 1]'), (999, 999, '[1, 1]', '[1, 1]')",
+        );
+
+        const getByDocId = (await api.vector["get"]?.(
+          "aux_vec_db",
+          "aux_custom_vecs",
+          "doc_id",
+          101,
+        )) as { success: boolean; vector: number[] };
+        expect(getByDocId.success).toBe(true);
+        expect(getByDocId.vector).toEqual([1, 0]);
+
+        const getByIdAndEmb = (await api.vector["get"]?.(
+          "aux_vec_db",
+          "aux_custom_vecs",
+          1,
+          "emb",
+        )) as { success: boolean; vector: number[] };
+        expect(getByIdAndEmb.success).toBe(true);
+        expect(getByIdAndEmb.vector).toEqual([0, 1]);
+
+        const getSwappedTableSchema = (await api.vector["get"]?.(
+          "aux_custom_vecs",
+          "aux_vec_db",
+          1,
+        )) as { success: boolean; vector: number[] };
+        expect(getSwappedTableSchema.success).toBe(true);
+        expect(getSwappedTableSchema.vector).toEqual([1, 0]);
+
+        const delSwappedTableSchema = (await api.vector["delete"]?.(
+          "aux_custom_vecs",
+          "aux_vec_db",
+          [999],
+        )) as { success: boolean; deleted: number };
+        expect(delSwappedTableSchema.success).toBe(true);
+        expect(delSwappedTableSchema.deleted).toBe(1);
+
+        const delVariadicNum = (await api.vector["delete"]?.(
+          "aux_vec_db",
+          "aux_custom_vecs",
+          997,
+          998,
+        )) as { success: boolean; deleted: number };
+        expect(delVariadicNum.success).toBe(true);
+        expect(delVariadicNum.deleted).toBe(2);
+
+        const delArrThenIdCol = (await api.vector["delete"]?.(
+          "aux_vec_db",
+          "aux_custom_vecs",
+          [101],
+          "doc_id",
+        )) as { success: boolean; deleted: number };
+        expect(delArrThenIdCol.success).toBe(true);
+        expect(delArrThenIdCol.deleted).toBe(1);
       } finally {
         await api.admin["detach"]?.("aux_vec_db");
       }

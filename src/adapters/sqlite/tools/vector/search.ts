@@ -637,30 +637,52 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
           return res;
         };
 
-        let result: Awaited<ReturnType<typeof adapter.executeReadQuery>>;
-        try {
-          result = await runGetLookup();
-        } catch (error: unknown) {
+        const tryApplySwappedTarget = async (): Promise<boolean> => {
           const swapped = await tryResolveSwappedAttachedStoreTarget(
             adapter,
             resolvedTable,
             rawIdCol,
             rawVectorCol,
           );
-          if (swapped) {
-            resolvedTable = swapped.resolvedTable;
-            table = resolvedTable.safeTable;
-            idColumn = swapped.idColumn;
-            vectorColumn = swapped.vectorColumn;
-            rawIdCol = swapped.rawIdCol;
-            rawVectorCol = swapped.rawVectorCol;
-            if (rawIdCol.toLowerCase() === rawVectorCol.toLowerCase()) {
-              throw new ValidationError(
-                "idColumn and vectorColumn cannot refer to the same column",
-                "INVALID_IDENTIFIER",
-              );
+          if (!swapped) return false;
+          resolvedTable = swapped.resolvedTable;
+          table = resolvedTable.safeTable;
+          idColumn = swapped.idColumn;
+          vectorColumn = swapped.vectorColumn;
+          rawIdCol = swapped.rawIdCol;
+          rawVectorCol = swapped.rawVectorCol;
+          if (rawIdCol.toLowerCase() === rawVectorCol.toLowerCase()) {
+            throw new ValidationError(
+              "idColumn and vectorColumn cannot refer to the same column",
+              "INVALID_IDENTIFIER",
+            );
+          }
+          sql = `SELECT *, ${getVectorSelectExpression(vectorColumn)} as ${vectorAlias} FROM ${table} WHERE ${idColumn} = ? LIMIT 1`;
+          return true;
+        };
+
+        let result: Awaited<ReturnType<typeof adapter.executeReadQuery>>;
+        try {
+          result = await runGetLookup();
+          const firstRow = result.rows?.[0];
+          const missingExpectedCols =
+            firstRow === undefined ||
+            !Object.keys(firstRow).some(
+              (k) =>
+                k !== vectorAlias &&
+                k.toLowerCase() === rawVectorCol.toLowerCase(),
+            ) ||
+            !Object.keys(firstRow).some(
+              (k) =>
+                k !== vectorAlias && k.toLowerCase() === rawIdCol.toLowerCase(),
+            );
+          if (resolvedTable.schema === undefined && missingExpectedCols) {
+            if (await tryApplySwappedTarget()) {
+              result = await runGetLookup();
             }
-            sql = `SELECT *, ${getVectorSelectExpression(vectorColumn)} as ${vectorAlias} FROM ${table} WHERE ${idColumn} = ? LIMIT 1`;
+          }
+        } catch (error: unknown) {
+          if (await tryApplySwappedTarget()) {
             try {
               result = await runGetLookup();
             } catch (retryError: unknown) {

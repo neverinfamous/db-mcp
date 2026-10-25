@@ -909,18 +909,61 @@ export async function tryResolveSwappedAttachedStoreTarget(
     const dbNames = (dbList.rows ?? [])
       .map((r) => (typeof r["name"] === "string" ? r["name"] : ""))
       .filter(Boolean);
-    const matchedSchema = dbNames.find(
+    let matchedSchema = dbNames.find(
       (n) => n.toLowerCase() === resolvedTable.table.toLowerCase(),
     );
-    if (matchedSchema === undefined) {
-      return null;
+    let candidateTable = "";
+    let remainingCol = "";
+    let altPragma:
+      | Awaited<ReturnType<typeof adapter.executeReadQuery>>
+      | undefined;
+
+    if (matchedSchema !== undefined) {
+      candidateTable =
+        rawIdCol.toLowerCase() === "id" ? rawVectorCol : rawIdCol;
+      altPragma = await adapter.executeReadQuery(
+        `PRAGMA ${quoteSingleIdentifier(matchedSchema)}.table_xinfo(${quoteSingleIdentifier(candidateTable)})`,
+      );
+      if (altPragma.rows && altPragma.rows.length > 0) {
+        remainingCol =
+          rawIdCol.toLowerCase() === "id" ? "vector" : rawVectorCol;
+      } else if (rawVectorCol.toLowerCase() !== candidateTable.toLowerCase()) {
+        altPragma = await adapter.executeReadQuery(
+          `PRAGMA ${quoteSingleIdentifier(matchedSchema)}.table_xinfo(${quoteSingleIdentifier(rawVectorCol)})`,
+        );
+        if (altPragma.rows && altPragma.rows.length > 0) {
+          candidateTable = rawVectorCol;
+          remainingCol = rawIdCol;
+        }
+      }
+    } else {
+      const schemaFromId =
+        rawIdCol.toLowerCase() !== "id"
+          ? dbNames.find((n) => n.toLowerCase() === rawIdCol.toLowerCase())
+          : undefined;
+      const schemaFromVec =
+        rawVectorCol.toLowerCase() !== "vector"
+          ? dbNames.find((n) => n.toLowerCase() === rawVectorCol.toLowerCase())
+          : undefined;
+      const candidateSchema = schemaFromId ?? schemaFromVec;
+      if (candidateSchema !== undefined) {
+        const checkPragma = await adapter.executeReadQuery(
+          `PRAGMA ${quoteSingleIdentifier(candidateSchema)}.table_xinfo(${quoteSingleIdentifier(resolvedTable.table)})`,
+        );
+        if (checkPragma.rows && checkPragma.rows.length > 0) {
+          matchedSchema = candidateSchema;
+          candidateTable = resolvedTable.table;
+          altPragma = checkPragma;
+          remainingCol = schemaFromId !== undefined ? rawVectorCol : rawIdCol;
+        }
+      }
     }
-    const candidateTable =
-      rawIdCol.toLowerCase() === "id" ? rawVectorCol : rawIdCol;
-    const altPragma = await adapter.executeReadQuery(
-      `PRAGMA ${quoteSingleIdentifier(matchedSchema)}.table_xinfo(${quoteSingleIdentifier(candidateTable)})`,
-    );
-    if (!altPragma.rows || altPragma.rows.length === 0) {
+
+    if (
+      matchedSchema === undefined ||
+      !altPragma?.rows ||
+      altPragma.rows.length === 0
+    ) {
       return null;
     }
     const newResolvedTable = {
@@ -930,9 +973,12 @@ export async function tryResolveSwappedAttachedStoreTarget(
     };
     let nextIdColName = "id";
     let nextVecColName =
-      rawIdCol.toLowerCase() === "id" ? "vector" : rawVectorCol;
-    if (rawIdCol.toLowerCase() !== "id") {
-      const colLower = rawVectorCol.toLowerCase();
+      remainingCol.toLowerCase() === "id" ? "vector" : remainingCol;
+    if (
+      remainingCol.toLowerCase() !== "id" &&
+      remainingCol.toLowerCase() !== "vector"
+    ) {
+      const colLower = remainingCol.toLowerCase();
       const matchedRow = altPragma.rows.find(
         (r) =>
           typeof r["name"] === "string" && r["name"].toLowerCase() === colLower,
@@ -940,6 +986,10 @@ export async function tryResolveSwappedAttachedStoreTarget(
       const hasVectorCol = altPragma.rows.some(
         (r) =>
           typeof r["name"] === "string" && r["name"].toLowerCase() === "vector",
+      );
+      const hasIdCol = altPragma.rows.some(
+        (r) =>
+          typeof r["name"] === "string" && r["name"].toLowerCase() === "id",
       );
       const isPkOrId =
         (matchedRow !== undefined && Number(matchedRow["pk"]) > 0) ||
@@ -949,8 +999,8 @@ export async function tryResolveSwappedAttachedStoreTarget(
         colLower === "oid" ||
         colLower.endsWith(".id") ||
         colLower.endsWith("_id");
-      if (isPkOrId && hasVectorCol && colLower !== "vector") {
-        nextIdColName = rawVectorCol;
+      if (isPkOrId && (hasVectorCol || !hasIdCol) && colLower !== "vector") {
+        nextIdColName = remainingCol;
         nextVecColName = "vector";
       }
     }
@@ -1745,15 +1795,16 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
           try {
             const checkSql = `SELECT ${idColumn} FROM ${table} LIMIT 0`;
             await adapter.executeReadQuery(checkSql, []);
+            await verifyIdColumnExists();
           } catch (error: unknown) {
             if (await tryResolveAttachedSwap()) {
               const checkSql = `SELECT ${idColumn} FROM ${table} LIMIT 0`;
               await adapter.executeReadQuery(checkSql, []);
+              await verifyIdColumnExists();
             } else {
               throw error;
             }
           }
-          await verifyIdColumnExists();
           return {
             success: true,
             deleted: 0,
@@ -1883,7 +1934,22 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
         if (result.rowsAffected === 0) {
-          await verifyIdColumnExists();
+          try {
+            await verifyIdColumnExists();
+          } catch (error: unknown) {
+            if (await tryResolveAttachedSwap()) {
+              await verifyIdColumnExists();
+              result = await adapter.executeWriteQuery(
+                buildDeleteSql(),
+                sqlParams,
+              );
+              if (result.rowsAffected === 0) {
+                await verifyIdColumnExists();
+              }
+            } else {
+              throw error;
+            }
+          }
         }
 
         return {

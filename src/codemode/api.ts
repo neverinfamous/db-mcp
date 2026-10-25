@@ -13049,6 +13049,29 @@ function normalizeParams(
         colLower.endsWith("_id")
       );
     };
+    const isVecColName = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const colLower = v
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .toLowerCase();
+      return (
+        colLower === "vector" ||
+        colLower === "vectors" ||
+        colLower === "embedding" ||
+        colLower === "embeddings" ||
+        colLower === "emb" ||
+        colLower === "vec" ||
+        colLower.endsWith(".vector") ||
+        colLower.endsWith(".embedding") ||
+        colLower.endsWith(".emb") ||
+        colLower.endsWith(".vec") ||
+        colLower.endsWith("_vector") ||
+        colLower.endsWith("_embedding") ||
+        colLower.endsWith("_emb") ||
+        colLower.endsWith("_vec")
+      );
+    };
     const isNumericOrBigIntId = (v: unknown): boolean =>
       typeof v === "number" || typeof v === "bigint";
 
@@ -13095,6 +13118,14 @@ function normalizeParams(
           "id",
           isIdColName(args[2]) ? "idColumn" : "vectorColumn",
         ];
+      } else if (
+        typeof args[1] === "string" &&
+        typeof args[2] === "string" &&
+        !isIdColName(args[1]) &&
+        !isVecColName(args[1]) &&
+        isVecColName(args[2])
+      ) {
+        effectiveParamMapping = ["table", "id", "vectorColumn"];
       } else {
         effectiveParamMapping = [
           "table",
@@ -13104,6 +13135,12 @@ function normalizeParams(
       }
     } else if (args.length === 4 && isPlainOptionsObj(args[3])) {
       const opts = args[3];
+      const hasIdInOpts =
+        "id" in opts ||
+        "rowId" in opts ||
+        "row_id" in opts ||
+        "vectorId" in opts ||
+        "vector_id" in opts;
       const hasVecColInOpts =
         "vectorColumn" in opts ||
         "vector_column" in opts ||
@@ -13118,7 +13155,16 @@ function normalizeParams(
         "idCol" in opts ||
         "pk" in opts ||
         "primaryKey" in opts;
-      if (isNumericOrBigIntId(args[1]) && typeof args[2] === "string") {
+      if (
+        hasIdInOpts &&
+        typeof args[1] === "string" &&
+        typeof args[2] === "string"
+      ) {
+        const swappedCols = !isIdColName(args[1]) && isIdColName(args[2]);
+        effectiveParamMapping = swappedCols
+          ? ["table", "vectorColumn", "idColumn"]
+          : ["table", "idColumn", "vectorColumn"];
+      } else if (isNumericOrBigIntId(args[1]) && typeof args[2] === "string") {
         const colParam = hasVecColInOpts
           ? "idColumn"
           : hasIdColInOpts
@@ -13147,6 +13193,15 @@ function normalizeParams(
         effectiveParamMapping = swappedCols
           ? ["table", "id", "vectorColumn", "idColumn"]
           : ["table", "id", "idColumn", "vectorColumn"];
+      } else if (
+        typeof args[1] === "string" &&
+        isNumericOrBigIntId(args[2]) &&
+        typeof args[3] === "string"
+      ) {
+        const swappedCols = !isIdColName(args[1]) && isIdColName(args[3]);
+        effectiveParamMapping = swappedCols
+          ? ["table", "vectorColumn", "id", "idColumn"]
+          : ["table", "idColumn", "id", "vectorColumn"];
       } else if (
         typeof args[1] === "string" &&
         typeof args[2] === "string" &&
@@ -13229,13 +13284,13 @@ function normalizeParams(
       args.length >= 4 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
-      typeof args[2] === "string" &&
       !isNumericOrListIdArg(args[1]) &&
-      !isNumericOrListIdArg(args[2]) &&
-      (isExplicitIdCollection(args[3]) ||
-        (isIdColName(args[2]) &&
-          !isIdColName(args[1]) &&
-          isNumericOrListIdArg(args[3])))
+      ((typeof args[2] === "string" &&
+        !isNumericOrListIdArg(args[2]) &&
+        (isExplicitIdCollection(args[3]) || isNumericOrListIdArg(args[3]))) ||
+        (isExplicitIdCollection(args[2]) &&
+          typeof args[3] === "string" &&
+          !isNumericOrListIdArg(args[3])))
     ) {
       args = [`${args[0].trim()}.${args[1].trim()}`, ...args.slice(2)];
     }
@@ -13283,6 +13338,7 @@ function normalizeParams(
           "pk" in lastOpts ||
           "primaryKey" in lastOpts ||
           "primary_key" in lastOpts);
+      const idArgsSlice = args.slice(2, lastOpts !== undefined ? -1 : undefined);
       if (hasIdColInOpts) {
         effectiveParamMapping = [
           "table",
@@ -13293,7 +13349,12 @@ function normalizeParams(
         (args.length === 4 && isPlainOptionsObj(args[3]))
       ) {
         effectiveParamMapping = ["table", "idColumn", "ids"];
-      } else if (isIdColName(args[1])) {
+      } else if (
+        isIdColName(args[1]) ||
+        (!isNumericOrListIdArg(args[1]) &&
+          idArgsSlice.length > 0 &&
+          idArgsSlice.every(isNumericOrListIdArg))
+      ) {
         effectiveParamMapping = [
           "table",
           "idColumn",
