@@ -3,6 +3,8 @@ import {
   toolNameToMethodName,
   createSqliteApi,
 } from "../../src/codemode/api.js";
+import { StatsSampleSchema } from "../../src/adapters/sqlite/schemas/stats/advanced.js";
+import { NtileSchema } from "../../src/adapters/sqlite-native/tools/window/schemas.js";
 import type { ToolDefinition } from "../../src/types/index.js";
 
 describe("codemode api", () => {
@@ -3618,6 +3620,68 @@ describe("codemode api", () => {
         },
         expect.any(Object),
       );
+
+      // statsSample (table, method, strataColumn, seed) positional signature + trailing sampleSize
+      await statsApi["statsSample"]?.(
+        "test_products",
+        "stratified",
+        "category",
+        42,
+        { sampleSize: 6 },
+      );
+      expect(statsSampleTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "test_products",
+          method: "stratified",
+          strataColumn: "category",
+          seed: 42,
+          sampleSize: 6,
+        },
+        expect.any(Object),
+      );
+
+      // statsSample custom schema-first and Set selectColumns
+      const colSet = new Set(["id", "price"]);
+      await statsApi["statsSample"]?.("adv_aux", "aux_products", 5, colSet);
+      expect(statsSampleTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "adv_aux.aux_products",
+          sampleSize: 5,
+          selectColumns: colSet,
+        },
+        expect.any(Object),
+      );
+
+      // windowNtile Set selectColumns and custom schema-first
+      await statsApi["windowNtile"]?.("test_products", 4, "price", colSet);
+      expect(windowNtileTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "test_products",
+          buckets: 4,
+          orderBy: "price",
+          selectColumns: colSet,
+        },
+        expect.any(Object),
+      );
+
+      // Verify StatsSampleSchema and NtileSchema Set coercion
+      expect(
+        StatsSampleSchema.parse({
+          table: "test_products",
+          selectColumns: colSet,
+        }).selectColumns,
+      ).toEqual(["id", "price"]);
+
+      const parsedNtile = NtileSchema.parse({
+        table: "test_products",
+        buckets: 4,
+        orderBy: new Set(["price", "id"]),
+        partitionBy: new Set(["category"]),
+        selectColumns: colSet,
+      });
+      expect(parsedNtile.orderBy).toBe("price, id");
+      expect(parsedNtile.partitionBy).toBe("category");
+      expect(parsedNtile.selectColumns).toEqual(["id", "price"]);
     });
 
     it("should normalize single-argument boolean strings for admin.indexStats", async () => {

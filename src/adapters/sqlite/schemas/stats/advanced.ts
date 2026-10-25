@@ -570,6 +570,12 @@ const resolveSampleAliases = (raw: unknown): unknown => {
       delete obj["conditions"];
     }
   }
+  if (
+    obj["selectColumns"] instanceof Set ||
+    Object.prototype.toString.call(obj["selectColumns"]) === "[object Set]"
+  ) {
+    obj["selectColumns"] = Array.from(obj["selectColumns"] as Iterable<unknown>);
+  }
   if (typeof obj["selectColumns"] === "string") {
     obj["selectColumns"] = parseSelectColumnsString(obj["selectColumns"]);
   }
@@ -773,6 +779,12 @@ const resolveWindowRowNumberAliases = (raw: unknown): unknown => {
       delete obj["conditions"];
     }
   }
+  if (
+    obj["orderBy"] instanceof Set ||
+    Object.prototype.toString.call(obj["orderBy"]) === "[object Set]"
+  ) {
+    obj["orderBy"] = Array.from(obj["orderBy"] as Iterable<unknown>);
+  }
   if (Array.isArray(obj["orderBy"]) && obj["orderBy"].every((v) => typeof v === "string")) {
     obj["orderBy"] = obj["orderBy"].join(", ");
   }
@@ -790,8 +802,20 @@ const resolveWindowRowNumberAliases = (raw: unknown): unknown => {
       ? trimmedOrder.replace(/\s+\b(nulls\s+(?:first|last))\s*$/i, ` ${upperDir} $1`)
       : `${trimmedOrder} ${upperDir}`;
   }
+  if (
+    obj["partitionBy"] instanceof Set ||
+    Object.prototype.toString.call(obj["partitionBy"]) === "[object Set]"
+  ) {
+    obj["partitionBy"] = Array.from(obj["partitionBy"] as Iterable<unknown>);
+  }
   if (Array.isArray(obj["partitionBy"]) && obj["partitionBy"].every((v) => typeof v === "string")) {
     obj["partitionBy"] = obj["partitionBy"].join(", ");
+  }
+  if (
+    obj["selectColumns"] instanceof Set ||
+    Object.prototype.toString.call(obj["selectColumns"]) === "[object Set]"
+  ) {
+    obj["selectColumns"] = Array.from(obj["selectColumns"] as Iterable<unknown>);
   }
   if (typeof obj["selectColumns"] === "string") {
     obj["selectColumns"] = parseSelectColumnsString(obj["selectColumns"]);
@@ -913,6 +937,12 @@ const resolveWindowLagLeadAliases = (raw: unknown): unknown => {
       delete obj["conditions"];
     }
   }
+  if (
+    obj["orderBy"] instanceof Set ||
+    Object.prototype.toString.call(obj["orderBy"]) === "[object Set]"
+  ) {
+    obj["orderBy"] = Array.from(obj["orderBy"] as Iterable<unknown>);
+  }
   if (Array.isArray(obj["orderBy"]) && obj["orderBy"].every((v) => typeof v === "string")) {
     obj["orderBy"] = obj["orderBy"].join(", ");
   }
@@ -935,8 +965,20 @@ const resolveWindowLagLeadAliases = (raw: unknown): unknown => {
       ? trimmedOrder.replace(/\s+\b(nulls\s+(?:first|last))\s*$/i, ` ${upperDir} $1`)
       : `${trimmedOrder} ${upperDir}`;
   }
+  if (
+    obj["partitionBy"] instanceof Set ||
+    Object.prototype.toString.call(obj["partitionBy"]) === "[object Set]"
+  ) {
+    obj["partitionBy"] = Array.from(obj["partitionBy"] as Iterable<unknown>);
+  }
   if (Array.isArray(obj["partitionBy"]) && obj["partitionBy"].every((v) => typeof v === "string")) {
     obj["partitionBy"] = obj["partitionBy"].join(", ");
+  }
+  if (
+    obj["selectColumns"] instanceof Set ||
+    Object.prototype.toString.call(obj["selectColumns"]) === "[object Set]"
+  ) {
+    obj["selectColumns"] = Array.from(obj["selectColumns"] as Iterable<unknown>);
   }
   if (typeof obj["selectColumns"] === "string") {
     obj["selectColumns"] = parseSelectColumnsString(obj["selectColumns"]);
@@ -1166,6 +1208,12 @@ const resolveWindowRunningTotalAliases = (raw: unknown): unknown => {
   }
   if (Array.isArray(obj["partitionBy"]) && obj["partitionBy"].every((v) => typeof v === "string")) {
     obj["partitionBy"] = obj["partitionBy"].join(", ");
+  }
+  if (
+    obj["selectColumns"] instanceof Set ||
+    Object.prototype.toString.call(obj["selectColumns"]) === "[object Set]"
+  ) {
+    obj["selectColumns"] = Array.from(obj["selectColumns"] as Iterable<unknown>);
   }
   if (typeof obj["selectColumns"] === "string") {
     obj["selectColumns"] = parseSelectColumnsString(obj["selectColumns"]);

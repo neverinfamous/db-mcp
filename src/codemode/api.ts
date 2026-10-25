@@ -5042,7 +5042,9 @@ function normalizeParams(
       ) {
         dynamicMapping.push("selectColumns");
       } else if (
-        (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+        (Array.isArray(arg) ||
+          (isRecord(arg) && !isBinaryOrDateValue(arg)) ||
+          isWhereString(arg)) &&
         !dynamicMapping.includes("conditions")
       ) {
         dynamicMapping.push("conditions");
@@ -5206,7 +5208,9 @@ function normalizeParams(
       ) {
         dynamicMapping.push("selectColumns");
       } else if (
-        (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+        (Array.isArray(arg) ||
+          (isRecord(arg) && !isBinaryOrDateValue(arg)) ||
+          isWhereString(arg)) &&
         !dynamicMapping.includes("conditions")
       ) {
         dynamicMapping.push("conditions");
@@ -7094,7 +7098,9 @@ function normalizeParams(
       ) {
         dynamicMapping.push("degree");
       } else if (
-        (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+        (Array.isArray(arg) ||
+          (isRecord(arg) && !isBinaryOrDateValue(arg)) ||
+          isWhereString(arg)) &&
         !dynamicMapping.includes("conditions")
       ) {
         dynamicMapping.push("conditions");
@@ -7302,7 +7308,9 @@ function normalizeParams(
       } else if (isNumericArg(arg) && !dynamicMapping.includes("expectedMean")) {
         dynamicMapping.push("expectedMean");
       } else if (
-        (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+        (Array.isArray(arg) ||
+          (isRecord(arg) && !isBinaryOrDateValue(arg)) ||
+          isWhereString(arg)) &&
         !dynamicMapping.includes("conditions")
       ) {
         dynamicMapping.push("conditions");
@@ -7451,7 +7459,9 @@ function normalizeParams(
       ) {
         dynamicMapping.push("selectColumns");
       } else if (
-        (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+        (Array.isArray(arg) ||
+          (isRecord(arg) && !isBinaryOrDateValue(arg)) ||
+          isWhereString(arg)) &&
         !dynamicMapping.includes("conditions")
       ) {
         dynamicMapping.push("conditions");
@@ -7600,7 +7610,9 @@ function normalizeParams(
       ) {
         dynamicMapping.push("selectColumns");
       } else if (
-        (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+        (Array.isArray(arg) ||
+          (isRecord(arg) && !isBinaryOrDateValue(arg)) ||
+          isWhereString(arg)) &&
         !dynamicMapping.includes("conditions")
       ) {
         dynamicMapping.push("conditions");
@@ -7785,7 +7797,9 @@ function normalizeParams(
       ) {
         dynamicMapping.push("selectColumns");
       } else if (
-        (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+        (Array.isArray(arg) ||
+          (isRecord(arg) && !isBinaryOrDateValue(arg)) ||
+          isWhereString(arg)) &&
         !dynamicMapping.includes("conditions")
       ) {
         dynamicMapping.push("conditions");
@@ -7826,10 +7840,14 @@ function normalizeParams(
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
         Number.isFinite(Number(v.trim())));
-    const isStringArray = (v: unknown): v is string[] =>
-      Array.isArray(v) &&
-      v.length > 0 &&
-      v.every((item) => typeof item === "string");
+    const isStringArray = (v: unknown): boolean =>
+      (Array.isArray(v) &&
+        v.length > 0 &&
+        v.every((item) => typeof item === "string")) ||
+      ((v instanceof Set ||
+        Object.prototype.toString.call(v) === "[object Set]") &&
+        (v as Set<unknown>).size > 0 &&
+        Array.from(v as Set<unknown>).every((item) => typeof item === "string"));
 
     if (
       args.length >= 3 &&
@@ -7847,8 +7865,43 @@ function normalizeParams(
         isNumericArg(args[2]) ||
         isStringArray(args[2]) ||
         isRecord(args[2]);
+      const isKnownSchema = ["main", "temp"].includes(cleanArg0.toLowerCase());
+      const isCustomSchemaWithFullNtile =
+        cleanArg0 !== "" &&
+        !isWhereString(args[0]) &&
+        !isNumericArg(args[0]) &&
+        !/\b(asc|desc|nulls)\b/i.test(args[0]) &&
+        ((args.length === 3 &&
+          isRecord(args[2]) &&
+          ("orderBy" in args[2] ||
+            "order_by" in args[2] ||
+            "order" in args[2] ||
+            "sort" in args[2] ||
+            "sortBy" in args[2] ||
+            "sort_by" in args[2] ||
+            "orderColumn" in args[2] ||
+            "order_column" in args[2] ||
+            "sortColumn" in args[2] ||
+            "sort_column" in args[2]) &&
+          ("buckets" in args[2] ||
+            "numBuckets" in args[2] ||
+            "num_buckets" in args[2] ||
+            "tiles" in args[2] ||
+            "bucketCount" in args[2] ||
+            "bucket_count" in args[2] ||
+            "ntiles" in args[2] ||
+            "quantiles" in args[2] ||
+            "groups" in args[2] ||
+            "n" in args[2])) ||
+          (args.length >= 5 &&
+            isNumericArg(args[2]) &&
+            typeof args[3] === "string" &&
+            !isNumericArg(args[3]) &&
+            typeof args[4] === "string" &&
+            !isNumericArg(args[4]) &&
+            !isWhereString(args[4])));
       if (
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        (isKnownSchema || isCustomSchemaWithFullNtile) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !/\b(asc|desc|nulls)\b/i.test(args[1]) &&
@@ -8003,7 +8056,9 @@ function normalizeParams(
       ) {
         dynamicMapping.push("selectColumns");
       } else if (
-        (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+        (Array.isArray(arg) ||
+          (isRecord(arg) && !isBinaryOrDateValue(arg)) ||
+          isWhereString(arg)) &&
         !dynamicMapping.includes("conditions")
       ) {
         dynamicMapping.push("conditions");
@@ -8044,10 +8099,14 @@ function normalizeParams(
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
         Number.isFinite(Number(v.trim())));
-    const isStringArray = (v: unknown): v is string[] =>
-      Array.isArray(v) &&
-      v.length > 0 &&
-      v.every((item) => typeof item === "string");
+    const isStringArray = (v: unknown): boolean =>
+      (Array.isArray(v) &&
+        v.length > 0 &&
+        v.every((item) => typeof item === "string")) ||
+      ((v instanceof Set ||
+        Object.prototype.toString.call(v) === "[object Set]") &&
+        (v as Set<unknown>).size > 0 &&
+        Array.from(v as Set<unknown>).every((item) => typeof item === "string"));
     const isSamplingMethod = (v: unknown): boolean =>
       typeof v === "string" &&
       /^(random|systematic|stratified|bernoulli|reservoir)(?:[_-\s]*sampling)?$/i.test(
@@ -8064,8 +8123,27 @@ function normalizeParams(
         .trim();
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const isKnownSchema = ["main", "temp"].includes(cleanArg0.toLowerCase());
+      const isSwappedStrataMethod3Arg =
+        args.length === 3 &&
+        typeof args[2] === "string" &&
+        /^stratified(?:[_-\s]*sampling)?$/i.test(args[2].trim());
+      const isCustomSchemaSample =
+        args.length >= 3 &&
+        cleanArg0 !== "" &&
+        !isSamplingMethod(args[0]) &&
+        !isWhereString(args[0]) &&
+        !isNumericArg(args[0]) &&
+        !/[,[\]*]/.test(args[0]) &&
+        !isSwappedStrataMethod3Arg &&
+        (isNumericArg(args[2]) ||
+          isSamplingMethod(args[2]) ||
+          isStringArray(args[2]) ||
+          isWhereString(args[2]) ||
+          (typeof args[2] === "string" && /[,[\]*]/.test(args[2])) ||
+          (isRecord(args[2]) && !isBinaryOrDateValue(args[2])));
       if (
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        (isKnownSchema || isCustomSchemaSample) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !isSamplingMethod(args[1]) &&
@@ -8081,6 +8159,42 @@ function normalizeParams(
         args = [combinedTbl, ...args.slice(2)];
       }
     }
+    const lastSampleArg = args[args.length - 1];
+    const trailingSampleOpts =
+      args.length >= 2 &&
+      isRecord(lastSampleArg) &&
+      !isBinaryOrDateValue(lastSampleArg)
+        ? lastSampleArg
+        : undefined;
+    const hasSizeOrFractionInTrailingOpts =
+      trailingSampleOpts !== undefined &&
+      [
+        "sampleSize",
+        "sample_size",
+        "size",
+        "n",
+        "count",
+        "limit",
+        "sample",
+        "maxRows",
+        "max_rows",
+        "maxResults",
+        "max_results",
+        "fraction",
+        "percentage",
+        "percent",
+        "pct",
+        "ratio",
+        "rate",
+        "probability",
+        "prob",
+        "proportion",
+      ].some((k) => k in trailingSampleOpts && trailingSampleOpts[k] !== undefined);
+    const hasSeedInTrailingOpts =
+      trailingSampleOpts !== undefined &&
+      ["seed", "randomSeed", "random_seed", "rngSeed", "rng_seed"].some(
+        (k) => k in trailingSampleOpts && trailingSampleOpts[k] !== undefined,
+      );
     const hasStratifiedMethod = args.slice(1).some((a) => {
       if (typeof a === "string") {
         return /^stratified(?:[_-\s]*sampling)?$/i.test(a.trim());
@@ -8120,13 +8234,27 @@ function normalizeParams(
         dynamicMapping.push("method");
       } else if (isNumericArg(arg)) {
         const num = Number(typeof arg === "string" ? arg.trim() : arg);
+        const hasLaterNumericArg = args
+          .slice(i + 1)
+          .some((later) => isNumericArg(later));
+        const isPostStrataSeedSlot =
+          dynamicMapping.includes("method") &&
+          dynamicMapping.includes("strataColumn") &&
+          !hasLaterNumericArg &&
+          !hasSeedInTrailingOpts;
         if (
           num > 0 &&
           num < 1 &&
           !Number.isInteger(num) &&
-          !dynamicMapping.includes("fraction")
+          !dynamicMapping.includes("fraction") &&
+          !hasSizeOrFractionInTrailingOpts
         ) {
           dynamicMapping.push("fraction");
+        } else if (
+          (hasSizeOrFractionInTrailingOpts || isPostStrataSeedSlot) &&
+          !dynamicMapping.includes("seed")
+        ) {
+          dynamicMapping.push("seed");
         } else if (
           !dynamicMapping.includes("sampleSize") &&
           !dynamicMapping.includes("fraction")
@@ -8141,7 +8269,9 @@ function normalizeParams(
       ) {
         dynamicMapping.push("selectColumns");
       } else if (
-        (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+        (Array.isArray(arg) ||
+          (isRecord(arg) && !isBinaryOrDateValue(arg)) ||
+          isWhereString(arg)) &&
         !dynamicMapping.includes("conditions")
       ) {
         dynamicMapping.push("conditions");
