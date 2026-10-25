@@ -6036,36 +6036,120 @@ function normalizeParams(
         "group_by_column" in v ||
         "groupColumn" in v ||
         "group_column" in v ||
-        "by" in v);
+        "by" in v ||
+        "group" in v);
     const isStatWord = (v: unknown): boolean =>
       typeof v === "string" &&
       /^(?:sum|avg|mean|average|min|minimum|max|maximum|count|cnt|total)$/i.test(
-        v.trim(),
+        v.trim().replace(/^["'`]+|["'`]+$/g, "").trim(),
       );
     const isOrderByWord = (v: unknown): boolean =>
-      typeof v === "string" && /^(?:value|group)$/i.test(v.trim());
+      typeof v === "string" &&
+      /^(?:value|group)$/i.test(
+        v.trim().replace(/^["'`]+|["'`]+$/g, "").trim(),
+      );
     const isOrderDirWord = (v: unknown): boolean =>
-      typeof v === "string" && /^(?:asc|desc)$/i.test(v.trim());
+      typeof v === "string" &&
+      /^(?:asc|desc|ascending|descending)$/i.test(
+        v.trim().replace(/^["'`]+|["'`]+$/g, "").trim(),
+      );
+    const isNumericLimit = (v: unknown): boolean =>
+      (typeof v === "number" && Number.isFinite(v)) ||
+      typeof v === "bigint" ||
+      (typeof v === "string" && /^\s*-?\d+\s*$/.test(v));
     const isCondArg = (v: unknown): boolean =>
       Array.isArray(v) ||
       isWhereString(v) ||
       (isRecord(v) && !hasGroupOption(v));
 
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string"
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const isMainOrTemp = ["main", "temp"].includes(cleanArg0.toLowerCase());
+      const isAttachedSchemaPattern =
+        args.length >= 4 &&
+        typeof args[2] === "string" &&
+        typeof args[3] === "string" &&
+        !isWhereString(args[2]) &&
+        !isOrderByWord(args[2]) &&
+        !isOrderDirWord(args[2]) &&
+        !isNumericLimit(args[2]) &&
+        ((args.length >= 5 && isStatWord(args[4])) ||
+          (isStatWord(args[3]) &&
+            /^(?:count|cnt)$/i.test(
+              args[3].trim().replace(/^["'`]+|["'`]+$/g, "").trim(),
+            )));
+      if (
+        cleanArg0 !== "" &&
+        !isWhereString(args[0]) &&
+        !isStatWord(args[0]) &&
+        cleanArg1 !== "" &&
+        cleanArg1 !== "*" &&
+        cleanArg1 !== "1" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !isWhereString(args[1]) &&
+        !isStatWord(args[1]) &&
+        !isOrderByWord(args[1]) &&
+        !isOrderDirWord(args[1]) &&
+        (isMainOrTemp || isAttachedSchemaPattern)
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
+
     if (args.length === 2 && typeof args[1] === "string") {
       effectiveParamMapping = ["table", "groupByColumn"];
     } else if (args.length >= 3 && typeof args[1] === "string") {
-      const thirdIsOption =
-        (typeof args[2] === "string" &&
-          /^(?:count|cnt)$/i.test(args[2].trim())) ||
-        isOrderByWord(args[2]) ||
-        isOrderDirWord(args[2]) ||
-        typeof args[2] === "number" ||
-        isCondArg(args[2]);
+      const isPlainColArg = (v: unknown): boolean =>
+        typeof v === "string" &&
+        v.trim() !== "" &&
+        !isWhereString(v) &&
+        !isStatWord(v) &&
+        !isOrderByWord(v) &&
+        !isOrderDirWord(v) &&
+        !isNumericLimit(v);
+      const isStatAt2GroupAt3 =
+        args.length >= 4 && isStatWord(args[2]) && isPlainColArg(args[3]);
+      const isStatAt1ColsAt2And3 =
+        args.length >= 4 &&
+        isStatWord(args[1]) &&
+        (isPlainColArg(args[2]) || args[2] === "*" || args[2] === "1") &&
+        isPlainColArg(args[3]);
 
-      const mapping: string[] = thirdIsOption
-        ? ["table", "groupByColumn"]
-        : ["table", "valueColumn", "groupByColumn"];
-      const startIdx = thirdIsOption ? 2 : 3;
+      const thirdIsOption =
+        !isStatAt2GroupAt3 &&
+        !isStatAt1ColsAt2And3 &&
+        ((typeof args[2] === "string" &&
+          /^(?:count|cnt)$/i.test(
+            args[2].trim().replace(/^["'`]+|["'`]+$/g, "").trim(),
+          )) ||
+          isOrderByWord(args[2]) ||
+          isOrderDirWord(args[2]) ||
+          isNumericLimit(args[2]) ||
+          isCondArg(args[2]));
+
+      const mapping: string[] = isStatAt2GroupAt3
+        ? ["table", "valueColumn", "stat", "groupByColumn"]
+        : isStatAt1ColsAt2And3
+          ? ["table", "stat", "valueColumn", "groupByColumn"]
+          : thirdIsOption
+            ? ["table", "groupByColumn"]
+            : ["table", "valueColumn", "groupByColumn"];
+      const startIdx =
+        isStatAt2GroupAt3 || isStatAt1ColsAt2And3 ? 4 : thirdIsOption ? 2 : 3;
       const fallbackOrder = [
         "stat",
         "conditions",
@@ -6079,7 +6163,7 @@ function normalizeParams(
         if (isRecord(arg) && hasGroupOption(arg)) {
           break;
         }
-        if (typeof arg === "number" && !mapping.includes("limit")) {
+        if (isNumericLimit(arg) && !mapping.includes("limit")) {
           mapping.push("limit");
         } else if (isCondArg(arg) && !mapping.includes("conditions")) {
           mapping.push("conditions");
@@ -6112,6 +6196,50 @@ function normalizeParams(
       (/[=<>!]|\s+(?:is|in|like|glob|between|and|or|not)\s+|\s+null\b/i.test(v) ||
         (v.trim().startsWith("{") && v.trim().endsWith("}")) ||
         (v.trim().startsWith("[") && v.trim().endsWith("]")));
+    const isBucketNum = (v: unknown): boolean =>
+      (typeof v === "number" && Number.isFinite(v)) ||
+      typeof v === "bigint" ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        !/^0[xbo]/i.test(v.trim()) &&
+        Number.isFinite(Number(v.trim())));
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string"
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const thirdIsCol =
+        typeof args[2] === "string" &&
+        args[2].trim() !== "" &&
+        !isWhereString(args[2]) &&
+        !isBucketNum(args[2]);
+      const isMainOrTempWithRecord =
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        isRecord(args[2]);
+      if (
+        cleanArg0 !== "" &&
+        !isWhereString(args[0]) &&
+        !isBucketNum(args[0]) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !isWhereString(args[1]) &&
+        !isBucketNum(args[1]) &&
+        (thirdIsCol || isMainOrTempWithRecord)
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
     if (
       args.length >= 3 &&
       (Array.isArray(args[2]) || isRecord(args[2]) || isWhereString(args[2]))
@@ -15644,12 +15772,17 @@ function normalizeParams(
                         "groupByColumn",
                         "groupColumn",
                         "valueColumn",
+                        "targetColumn",
+                        "schema",
+                        "database",
+                        "db",
+                        "alias",
                         ...(result["valueColumn"] === undefined &&
                         result["column"] === undefined
                           ? ["column", "columnName", "col", "field"]
                           : []),
                         ...(result["groupByColumn"] === undefined
-                          ? ["by"]
+                          ? ["by", "group"]
                           : []),
                         ...(result["stat"] === undefined
                           ? [
@@ -15663,7 +15796,7 @@ function normalizeParams(
                                 return (
                                   typeof v === "string" &&
                                   /^(?:sum|avg|mean|average|min|minimum|max|maximum|count|cnt|total)$/i.test(
-                                    v.trim(),
+                                    v.trim().replace(/^["'`]+|["'`]+$/g, "").trim(),
                                   )
                                 );
                               })),
@@ -15675,7 +15808,9 @@ function normalizeParams(
                               const v: unknown = Reflect.get(arg, k);
                               return (
                                 typeof v === "string" &&
-                                /^(?:value|group|asc|desc)$/i.test(v.trim())
+                                /^(?:value|group|asc|desc|ascending|descending)$/i.test(
+                                  v.trim().replace(/^["'`]+|["'`]+$/g, "").trim(),
+                                )
                               );
                             }))
                           : []),
@@ -15693,6 +15828,10 @@ function normalizeParams(
                         "filter",
                         "where",
                         "whereClause",
+                        "schema",
+                        "database",
+                        "db",
+                        "alias",
                         ...(result["buckets"] === undefined
                           ? [
                               "buckets",
@@ -15706,6 +15845,7 @@ function normalizeParams(
                                 const v: unknown = Reflect.get(arg, k);
                                 return (
                                   typeof v === "number" ||
+                                  typeof v === "bigint" ||
                                   (typeof v === "string" &&
                                     /^\s*-?\d+\s*$/.test(v))
                                 );
@@ -15713,7 +15853,14 @@ function normalizeParams(
                             ]
                           : []),
                         ...(result["column"] === undefined
-                          ? ["column", "columnName", "col", "field", "valueColumn"]
+                          ? [
+                              "column",
+                              "columnName",
+                              "col",
+                              "field",
+                              "valueColumn",
+                              "targetColumn",
+                            ]
                           : []),
                       ])
                     : methodName === "statsPercentile" ||

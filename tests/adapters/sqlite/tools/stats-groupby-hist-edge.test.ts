@@ -506,5 +506,142 @@ describe("Statistics GroupBy & Histogram Edge Cases", () => {
     )) as { success: boolean; correlation: number | null };
     expect(corrQuotedCsv.success).toBe(true);
     expect(typeof corrQuotedCsv.correlation).toBe("number");
+
+    // Schema-first, swapped stat, BigInt/string limit, and trailing schema/targetColumn/group options
+    const gbMain5 = (await statsApi["statsGroupBy"]?.(
+      "main",
+      "sales",
+      "price",
+      "category",
+      "sum",
+    )) as { success: boolean; rowCount: number };
+    expect(gbMain5.success).toBe(true);
+    expect(gbMain5.rowCount).toBe(3);
+
+    const gbMain3 = (await statsApi["statsGroupBy"]?.(
+      "main",
+      "sales",
+      "category",
+    )) as { success: boolean; statistic: string; rowCount: number };
+    expect(gbMain3.success).toBe(true);
+    expect(gbMain3.statistic).toBe("count");
+    expect(gbMain3.rowCount).toBe(3);
+
+    const gbAux5 = (await statsApi["statsGroupBy"]?.(
+      "aux_stats",
+      "aux_sales",
+      "x",
+      "q",
+      "min",
+    )) as { success: boolean; results: Record<string, unknown>[] };
+    expect(gbAux5.success).toBe(true);
+    expect(
+      gbAux5.results.find((r) => r["q"] === "a")?.["_mcp_stat_value"],
+    ).toBe("9000000000000000001");
+
+    const gbSwappedStat = (await statsApi["statsGroupBy"]?.(
+      "sales",
+      "price",
+      "sum",
+      "category",
+      "value",
+      "ascending",
+      2n,
+    )) as { success: boolean; rowCount: number; results: Record<string, unknown>[] };
+    expect(gbSwappedStat.success).toBe(true);
+    expect(gbSwappedStat.rowCount).toBe(2);
+    expect(gbSwappedStat.results[0]?.["category"]).toBe("Vegetable");
+
+    const gbStatFirst = (await statsApi["statsGroupBy"]?.(
+      "sales",
+      "'avg'",
+      "price",
+      "category",
+      "2",
+    )) as { success: boolean; statistic: string; rowCount: number };
+    expect(gbStatFirst.success).toBe(true);
+    expect(gbStatFirst.statistic).toBe("avg");
+    expect(gbStatFirst.rowCount).toBe(2);
+
+    const gbTrailingSchemaGroup = (await statsApi["statsGroupBy"]?.(
+      "sales",
+      "price",
+      { group: "category", stat: "sum", alias: "main", column: 1 },
+    )) as { success: boolean; rowCount: number };
+    expect(gbTrailingSchemaGroup.success).toBe(true);
+    expect(gbTrailingSchemaGroup.rowCount).toBe(3);
+
+    const gbNumericOne = (await statsApi["statsGroupBy"]?.({
+      table: "sales",
+      column: 1,
+      groupBy: "category",
+    })) as { success: boolean; rowCount: number };
+    expect(gbNumericOne.success).toBe(true);
+    expect(gbNumericOne.rowCount).toBe(3);
+
+    const histMain4 = (await statsApi["statsHistogram"]?.(
+      "main",
+      "sales",
+      "price",
+      2,
+    )) as { success: boolean; buckets: { count: number }[] };
+    expect(histMain4.success).toBe(true);
+    expect(histMain4.buckets.reduce((s, b) => s + b.count, 0)).toBe(5);
+
+    const histAux4 = (await statsApi["statsHistogram"]?.(
+      "aux_stats",
+      "aux_sales",
+      "p",
+      2,
+    )) as { success: boolean; buckets: { count: number }[] };
+    expect(histAux4.success).toBe(true);
+    expect(histAux4.buckets.reduce((s, b) => s + b.count, 0)).toBe(3);
+
+    const histTrailingOpts = (await statsApi["statsHistogram"]?.("sales", {
+      targetColumn: "price",
+      count: 2n,
+      schema: "main",
+    })) as { success: boolean; buckets: { count: number }[] };
+    expect(histTrailingOpts.success).toBe(true);
+    expect(histTrailingOpts.buckets.length).toBe(2);
+  });
+
+  it("handles _mcp_group_key alias collision and NULLS LAST sorting for overflowed aggregates in statsGroupBy", async () => {
+    await adapter.executeWriteQuery(
+      'CREATE TABLE alias_collision ("_mcp_group_key" INTEGER, "_mcp_agg_val" REAL)',
+    );
+    await adapter.executeWriteQuery(
+      'INSERT INTO alias_collision VALUES (10000000000000000, 1e308), (10000000000000000, 1e308), (9007199254740993, 50.0)',
+    );
+
+    const gbByGroupAsc = (await tools.get("sqlite_stats_group_by")?.({
+      table: "alias_collision",
+      targetColumn: "_mcp_agg_val",
+      groupByColumn: "_mcp_group_key",
+      stat: "count",
+      orderBy: "group",
+      orderDirection: "asc",
+    })) as { success: boolean; results: Record<string, unknown>[] };
+    expect(gbByGroupAsc.success).toBe(true);
+    // Numeric sort order (9007199254740993 < 10000000000000000), not lexicographical TEXT alias order
+    expect(gbByGroupAsc.results[0]?.["_mcp_group_key"]).toBe(
+      "9007199254740993",
+    );
+    expect(gbByGroupAsc.results[1]?.["_mcp_group_key"]).toBe(
+      "10000000000000000",
+    );
+
+    const gbOverflowOrderDesc = (await tools.get("sqlite_stats_group_by")?.({
+      table: "alias_collision",
+      valueColumn: "_mcp_agg_val",
+      groupByColumn: "_mcp_group_key",
+      stat: "sum",
+      orderBy: "value",
+      orderDirection: "desc",
+    })) as { success: boolean; results: Record<string, unknown>[] };
+    expect(gbOverflowOrderDesc.success).toBe(true);
+    // Finite group (50) sorts before overflowed NULL group even on DESC
+    expect(gbOverflowOrderDesc.results[0]?.["_mcp_stat_value"]).toBe(50);
+    expect(gbOverflowOrderDesc.results[1]?.["_mcp_stat_value"]).toBeNull();
   });
 });

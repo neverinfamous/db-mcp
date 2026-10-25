@@ -137,7 +137,8 @@ export function resolveStatWhereAliases(raw: unknown): unknown {
   if (rawWhereObj !== undefined) {
     obj["conditions"] = rawWhereObj;
   }
-  const schemaCandidate = obj["schema"] ?? obj["database"] ?? obj["db"];
+  const schemaCandidate =
+    obj["schema"] ?? obj["database"] ?? obj["db"] ?? obj["alias"];
   if (
     typeof schemaCandidate === "string" &&
     schemaCandidate.trim() !== "" &&

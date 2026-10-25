@@ -43,7 +43,11 @@ const coerceEnumValues =
   (val: unknown): unknown => {
     if (val === null) return undefined;
     if (typeof val === "string") {
-      const lower = val.trim().toLowerCase();
+      const lower = val
+        .trim()
+        .replace(/^["'`]+|["'`]+$/g, "")
+        .trim()
+        .toLowerCase();
       if (lower === "") return undefined;
       if (lower === "ascending" && allowed.includes("asc")) return "asc";
       if (lower === "descending" && allowed.includes("desc")) return "desc";
@@ -244,8 +248,18 @@ export const StatsCountSchema = z.object({
 export const GroupByStatsSchema = z.object({
   table: z.preprocess(nullToUndefined, z.string().trim().min(1).optional()).describe("Table name"),
   tableName: z.preprocess(nullToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
-  valueColumn: z.preprocess(nullToUndefined, z.string().trim().min(1).optional()).describe("Column for statistical value"),
-  column: z.preprocess(nullToUndefined, z.string().trim().min(1).optional()).describe("Alias for valueColumn"),
+  valueColumn: z
+    .preprocess(
+      (val) => (val === null ? undefined : val === 1 || val === 1n ? "1" : val),
+      z.string().trim().min(1).optional(),
+    )
+    .describe("Column for statistical value"),
+  column: z
+    .preprocess(
+      (val) => (val === null ? undefined : val === 1 || val === 1n ? "1" : val),
+      z.string().trim().min(1).optional(),
+    )
+    .describe("Alias for valueColumn"),
   groupByColumn: z.preprocess(nullToUndefined, z.string().trim().min(1).optional()).describe("Column to group by"),
   groupBy: z.preprocess(nullToUndefined, z.string().trim().min(1).optional()).describe("Alias for groupByColumn"),
   stat: z

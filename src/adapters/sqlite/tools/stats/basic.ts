@@ -44,6 +44,13 @@ const UNSAFE_INT_BOUND = "9007199254740991";
 const MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
 const INTEGER_TEXT_RE = /^-?\d+$/;
 
+/**
+ * Integers outside ±(2^53 - 1) are cast to TEXT so they survive the
+ * JS number boundary without precision loss across both native and WASM SQLite.
+ */
+const exactIntExpr = (expr: string): string =>
+  `CASE WHEN typeof(${expr}) = 'integer' AND (${expr} > ${UNSAFE_INT_BOUND} OR ${expr} < -${UNSAFE_INT_BOUND}) THEN CAST(${expr} AS TEXT) ELSE ${expr} END`;
+
 /** Convert a BigInt to a number when safe, otherwise its exact decimal string. */
 function bigIntToExact(value: bigint): number | string {
   if (value > MAX_SAFE_BIG || value < -MAX_SAFE_BIG) return value.toString();
@@ -126,10 +133,6 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const column = quoteSingleIdentifier(resolvedCol);
 
         const finiteExpr = `CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END`;
-        // Integers outside ±(2^53 - 1) are cast to TEXT so they survive the
-        // JS number boundary without precision loss (mirrors statsGroupBy).
-        const exactIntExpr = (expr: string): string =>
-          `CASE WHEN typeof(${expr}) = 'integer' AND (${expr} > ${UNSAFE_INT_BOUND} OR ${expr} < -${UNSAFE_INT_BOUND}) THEN CAST(${expr} AS TEXT) ELSE ${expr} END`;
         let sql = `SELECT
                   COUNT(${finiteExpr}) as count,
                   COUNT(CASE WHEN typeof(${column}) = 'real' AND ${column} > -9e999 AND ${column} < 9e999 THEN 1 END) as real_count,
@@ -368,6 +371,7 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
           columnName: "column",
           col: "column",
           field: "column",
+          targetColumn: "column",
           groupByColumn: "groupBy",
           groupColumn: "groupBy",
           by: "groupBy",
@@ -398,7 +402,11 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const rawValueCol = input.valueColumn ?? input.column;
         const groupByCol = input.groupByColumn ?? input.groupBy;
         const rawStat = input.stat ?? input.statistic ?? "count";
-        const rawStatTrimmed = rawStat.trim().toLowerCase();
+        const rawStatTrimmed = rawStat
+          .trim()
+          .replace(/^["'`]+|["'`]+$/g, "")
+          .trim()
+          .toLowerCase();
         const statSynonyms: Record<string, (typeof VALID_STAT_TYPES)[number]> = {
           mean: "avg",
           average: "avg",
@@ -486,11 +494,21 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const groupByColumn = quoteSingleIdentifier(resolvedGroupByCol);
 
         const statFunc = statType.toUpperCase();
-        const aggSqlAlias =
-          resolvedGroupByCol.toLowerCase() === "_mcp_agg_val"
+        const usedColsLower = new Set([
+          resolvedGroupByCol.toLowerCase(),
+          resolvedValueCol.toLowerCase(),
+        ]);
+        const aggSqlAlias = !usedColsLower.has("_mcp_agg_val")
+          ? "_mcp_agg_val"
+          : !usedColsLower.has("_mcp_agg_val_2")
             ? "_mcp_agg_val_2"
-            : "_mcp_agg_val";
-        const groupSelectExpr = `CASE WHEN typeof(${groupByColumn}) = 'integer' AND (${groupByColumn} > 9007199254740991 OR ${groupByColumn} < -9007199254740991) THEN CAST(${groupByColumn} AS TEXT) ELSE ${groupByColumn} END`;
+            : "_mcp_agg_val_3";
+        const groupSqlAlias = !usedColsLower.has("_mcp_group_key")
+          ? "_mcp_group_key"
+          : !usedColsLower.has("_mcp_group_key_2")
+            ? "_mcp_group_key_2"
+            : "_mcp_group_key_3";
+        const groupSelectExpr = exactIntExpr(groupByColumn);
 
         const { whereSql: whereClauseSql, whereParams: queryParams } =
           await buildStatWhereClause(
@@ -509,15 +527,15 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
         // exact int64 SUM (unsafe results surface as exact strings) instead of
         // a lossy REAL sum. Falls back to REAL when SQLite reports overflow.
         const buildSql = (exactIntSum: boolean): string => {
-          let sql = `SELECT ${groupSelectExpr} as _mcp_group_key, `;
+          let sql = `SELECT ${groupSelectExpr} as ${groupSqlAlias}, `;
           if (statType === "avg") {
             const finiteExpr = `CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN ${valueColumn} END`;
             const scaledExpr = `CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN ${valueColumn} / 4294967296.0 END`;
-            sql += `CASE WHEN ABS(AVG(${finiteExpr})) < 9e999 THEN AVG(${finiteExpr}) ELSE AVG(${scaledExpr}) * 4294967296.0 END as ${aggSqlAlias}`;
+            sql += `CASE WHEN ABS(AVG(${finiteExpr})) < 9e999 THEN AVG(${finiteExpr}) WHEN ABS(AVG(${scaledExpr}) * 4294967296.0) < 9e999 THEN AVG(${scaledExpr}) * 4294967296.0 ELSE NULL END as ${aggSqlAlias}`;
           } else if (statType === "sum") {
             const finiteRealExpr = `CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN CAST(${valueColumn} AS REAL) END`;
             const scaledExpr = `CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN ${valueColumn} / 4294967296.0 END`;
-            const realSumExpr = `CASE WHEN ABS(SUM(${finiteRealExpr})) < 9e999 THEN SUM(${finiteRealExpr}) ELSE SUM(${scaledExpr}) * 4294967296.0 END`;
+            const realSumExpr = `CASE WHEN ABS(SUM(${finiteRealExpr})) < 9e999 THEN SUM(${finiteRealExpr}) WHEN ABS(SUM(${scaledExpr}) * 4294967296.0) < 9e999 THEN SUM(${scaledExpr}) * 4294967296.0 ELSE NULL END`;
             if (exactIntSum) {
               const realCountExpr = `COUNT(CASE WHEN typeof(${valueColumn}) = 'real' AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN 1 END)`;
               sql += `CASE WHEN ${realCountExpr} = 0 THEN SUM(CASE WHEN typeof(${valueColumn}) = 'integer' THEN ${valueColumn} END) ELSE ${realSumExpr} END as ${aggSqlAlias}`;
@@ -534,6 +552,13 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
             sql += ` WHERE ${whereClauseSql}`;
           }
           sql += ` GROUP BY ${groupByColumn} ORDER BY ${orderClause} LIMIT ${input.limit}`;
+          if (
+            (statType === "sum" && exactIntSum) ||
+            statType === "min" ||
+            statType === "max"
+          ) {
+            return `SELECT ${groupSqlAlias}, ${exactIntExpr(aggSqlAlias)} as ${aggSqlAlias} FROM (${sql})`;
+          }
           return sql;
         };
 
@@ -588,7 +613,7 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
           result.rows?.map((row) => {
             const val = row[aggSqlAlias];
             return {
-              [outputGroupKey]: formatCellValue(row["_mcp_group_key"]),
+              [outputGroupKey]: formatCellValue(row[groupSqlAlias]),
               _mcp_stat_value:
                 typeof val === "number" && !Number.isFinite(val)
                   ? null

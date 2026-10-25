@@ -47,6 +47,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
           col: "column",
           field: "column",
           valueColumn: "column",
+          targetColumn: "column",
           numBuckets: "buckets",
           bins: "buckets",
           nbins: "buckets",
