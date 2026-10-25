@@ -28,6 +28,8 @@ const coerceNumber = (val: unknown): unknown => {
 
 const coerceBoolean = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (val === 1 || val === 1n) return true;
+  if (val === 0 || val === 0n) return false;
   if (typeof val === "string") {
     const lower = val.toLowerCase().trim();
     if (lower === "true" || lower === "1" || lower === "yes" || lower === "on") return true;
@@ -220,7 +222,12 @@ export const BasicStatsSchema = z.object({
 export const StatsCountSchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),
   tableName: z.preprocess(nullToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
-  column: z.preprocess(nullToUndefined, z.string().trim().min(1).optional()).describe("Column to count (default: *)"),
+  column: z
+    .preprocess(
+      (val) => (val === null ? undefined : val === 1 || val === 1n ? "1" : val),
+      z.string().trim().min(1).optional(),
+    )
+    .describe("Column to count (default: *)"),
   columnName: z.preprocess(nullToUndefined, z.string().trim().min(1).optional()).describe("Alias for column name"),
   distinct: z.preprocess(coerceBoolean, z.boolean().optional().default(false).describe("Whether to count only distinct values")),
   conditions: z

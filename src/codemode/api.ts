@@ -5749,6 +5749,110 @@ function normalizeParams(
   }
 
   if (
+    methodName === "statsBasic" ||
+    scopedKey === "stats.statsBasic" ||
+    methodName === "basic" ||
+    scopedKey === "stats.basic" ||
+    methodName === "average" ||
+    scopedKey === "stats.average"
+  ) {
+    const isWhereString = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const trimmed = v.trim();
+      if (
+        (trimmed.startsWith("[") &&
+          trimmed.endsWith("]") &&
+          (trimmed.includes("{") || trimmed === "[]")) ||
+        (trimmed.startsWith("{") && trimmed.endsWith("}"))
+      ) {
+        return true;
+      }
+      return (
+        !/^["'`[].*["'`\]]$/.test(trimmed) &&
+        (/[=<>!;]|--|\/\*|\b(?:is|not|in|like|glob|between|and|or|null)\b/i.test(
+          trimmed,
+        ))
+      );
+    };
+    const isColOptionObj = (v: unknown): boolean =>
+      isRecord(v) &&
+      ("column" in v ||
+        "columnName" in v ||
+        "column_name" in v ||
+        "col" in v ||
+        "field" in v ||
+        "valueColumn" in v ||
+        "value_column" in v ||
+        "targetColumn" in v ||
+        "target_column" in v);
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string"
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawArg0 = args[0].trim();
+      const rawArg1 = args[1].trim();
+      const cleanArg1 = rawArg1.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const combineSchemaTable = (schemaStr: string, tblRaw: string): string =>
+        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(tblRaw) ||
+        /^["'`[].*["'`\]]$/.test(tblRaw)
+          ? `${schemaStr}.${tblRaw}`
+          : `"${schemaStr}"."${tblRaw.replace(/"/g, '""')}"`;
+
+      if (
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !isWhereString(args[1]) &&
+        ((typeof args[2] === "string" && !isWhereString(args[2])) ||
+          (args.length === 3 && isColOptionObj(args[2])))
+      ) {
+        args = [combineSchemaTable(cleanArg0, rawArg1), ...args.slice(2)];
+      } else if (
+        ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        cleanArg0 !== "" &&
+        !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        !cleanArg0.includes(".") &&
+        !isWhereString(args[0]) &&
+        ((typeof args[2] === "string" && !isWhereString(args[2])) ||
+          (args.length === 3 && isColOptionObj(args[2])))
+      ) {
+        args = [combineSchemaTable(cleanArg1, rawArg0), ...args.slice(2)];
+      } else if (
+        args.length === 3 &&
+        typeof args[2] === "string" &&
+        ["main", "temp"].includes(
+          args[2].trim().replace(/^["'`[]|["'`\]]$/g, "").trim().toLowerCase(),
+        ) &&
+        cleanArg0 !== "" &&
+        !cleanArg0.includes(".") &&
+        !isWhereString(args[0]) &&
+        !isWhereString(args[1])
+      ) {
+        const cleanArg2 = args[2]
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim();
+        args = [combineSchemaTable(cleanArg2, rawArg0), args[1]];
+      }
+    }
+    if (
+      args.length >= 3 &&
+      (Array.isArray(args[1]) ||
+        (isRecord(args[1]) && !isColOptionObj(args[1])) ||
+        isWhereString(args[1])) &&
+      typeof args[2] === "string" &&
+      !isWhereString(args[2])
+    ) {
+      effectiveParamMapping = ["table", "conditions", "column"];
+    }
+  }
+
+  if (
     ((methodName === "count" || scopedKey === "core.count") &&
       groupName !== "vector") ||
     methodName === "statsCount" ||
@@ -5762,6 +5866,10 @@ function normalizeParams(
       (groupName === "stats" && methodName === "count");
     const isBoolLike = (v: unknown): boolean =>
       typeof v === "boolean" ||
+      v === 1 ||
+      v === 0 ||
+      v === 1n ||
+      v === 0n ||
       (typeof v === "string" && /^(?:true|false)$/i.test(v.trim()));
     const isWhereString = (v: unknown): boolean => {
       if (typeof v !== "string") return false;
@@ -5776,13 +5884,13 @@ function normalizeParams(
       }
       return (
         !/[;]|--|\/\*/.test(v) &&
-        /(?:[=<>!]+|\s+(?:is|not|in|like|glob|between|and|or)\s+)/i.test(v)
+        /(?:[=<>!]+|\b(?:is|not|in|like|glob|between|and|or)\b)/i.test(v)
       );
     };
     const isUnsafeWhereString = (v: unknown): boolean =>
       typeof v === "string" &&
       (/[;]|--|\/\*/.test(v) ||
-        /(?:[=<>!]+|\s+(?:is|not|in|like|glob|between|and|or)\s+)/i.test(v));
+        /(?:[=<>!]+|\b(?:is|not|in|like|glob|between|and|or)\b)/i.test(v));
     const isColumnLike = (v: unknown): boolean => {
       if (typeof v !== "string") return false;
       const trimmed = v.trim();
@@ -5826,6 +5934,21 @@ function normalizeParams(
         !isBoolLike(args[1]) &&
         !isWhereString(args[1]) &&
         !isUnsafeWhereString(args[1]);
+      const isSwappedSchema =
+        !isLeadingSchema &&
+        isStatsCount &&
+        typeof args[0] === "string" &&
+        typeof args[1] === "string" &&
+        ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        cleanArg0 !== "" &&
+        !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        !cleanArg0.includes(".") &&
+        !isWhereString(args[0]) &&
+        !isUnsafeWhereString(args[0]) &&
+        (args.length === 2 ||
+          isColumnLike(args[2]) ||
+          isBoolLike(args[2]) ||
+          isWhereCond(args[2]));
       if (isLeadingSchema && isStatsCount) {
         const rawTbl = (args[1] as string).trim();
         const combinedTbl =
@@ -5834,16 +5957,39 @@ function normalizeParams(
             ? `${cleanArg0}.${rawTbl}`
             : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
+      } else if (isSwappedSchema) {
+        const rawTbl = (args[0] as string).trim();
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg1}.${rawTbl}`
+            : `"${cleanArg1}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
       }
       const useSchemaSlot = isLeadingSchema && !isStatsCount;
       const dynamicMapping: string[] = useSchemaSlot
         ? ["schema", "table"]
         : ["table"];
+      const hasOtherColumnArg = (excludeIdx: number): boolean =>
+        dynamicMapping.includes("column") ||
+        args.some(
+          (a, idx) =>
+            idx > excludeIdx && isColumnLike(a),
+        );
       for (let i = useSchemaSlot ? 2 : 1; i < args.length; i++) {
         const arg = args[i];
-        if (isBoolLike(arg) && !dynamicMapping.includes("distinct")) {
+        const isOneWithoutColumn =
+          (arg === 1 || arg === 1n) && !hasOtherColumnArg(i);
+        if (
+          isBoolLike(arg) &&
+          !isOneWithoutColumn &&
+          !dynamicMapping.includes("distinct")
+        ) {
           dynamicMapping.push("distinct");
-        } else if (isColumnLike(arg) && !dynamicMapping.includes("column")) {
+        } else if (
+          (isColumnLike(arg) || isOneWithoutColumn) &&
+          !dynamicMapping.includes("column")
+        ) {
           dynamicMapping.push("column");
         } else if (
           (isWhereCond(arg) || isUnsafeWhereString(arg)) &&
@@ -13832,6 +13978,10 @@ function normalizeParams(
                     "filter",
                     "where",
                     "whereClause",
+                    "schema",
+                    "database",
+                    "db",
+                    "alias",
                     ...(result["column"] === undefined
                       ? [
                           "column",
@@ -13841,6 +13991,8 @@ function normalizeParams(
                           "field",
                           "valueColumn",
                           "value_column",
+                          "targetColumn",
+                          "target_column",
                         ]
                       : []),
                     ...(result["distinct"] === undefined ? ["distinct"] : []),
@@ -13857,8 +14009,22 @@ function normalizeParams(
                       "filter",
                       "where",
                       "whereClause",
+                      "schema",
+                      "database",
+                      "db",
+                      "alias",
                       ...(result["column"] === undefined
-                        ? ["column", "columnName", "col", "field", "valueColumn"]
+                        ? [
+                            "column",
+                            "columnName",
+                            "column_name",
+                            "col",
+                            "field",
+                            "valueColumn",
+                            "value_column",
+                            "targetColumn",
+                            "target_column",
+                          ]
                         : []),
                     ])
                   : (groupName === "vector" && methodName === "count") ||

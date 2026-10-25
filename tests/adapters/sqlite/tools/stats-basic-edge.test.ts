@@ -704,6 +704,116 @@ describe("Statistics Basic & Count Edge Cases", () => {
     expect(distinctBigInt.distinctCount).toBe(3);
     expect(distinctBigInt.values).toHaveLength(2);
   });
+
+  it("supports tbl/targetColumn aliases, numeric distinct/column coercion, and schema-first Code Mode positional calls", async () => {
+    const basicAlias = (await tools.get("sqlite_stats_basic")?.({
+      tbl: "sales",
+      targetColumn: "price",
+    })) as { success: boolean; stats: { count: number; sum: number } };
+    expect(basicAlias.success).toBe(true);
+    expect(basicAlias.stats.count).toBe(5);
+    expect(basicAlias.stats.sum).toBe(6.5);
+
+    const countAlias = (await tools.get("sqlite_stats_count")?.({
+      tbl: "sales",
+      targetColumn: "category",
+      distinct: 1,
+    })) as { success: boolean; count: number; distinct: boolean };
+    expect(countAlias.success).toBe(true);
+    expect(countAlias.distinct).toBe(true);
+    expect(countAlias.count).toBe(3);
+
+    const countNumCol = (await tools.get("sqlite_stats_count")?.({
+      table: "sales",
+      column: 1,
+      distinct: 0n,
+    })) as { success: boolean; count: number; distinct: boolean };
+    expect(countNumCol.success).toBe(true);
+    expect(countNumCol.distinct).toBe(false);
+    expect(countNumCol.count).toBe(5);
+
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      timestamp: new Date(),
+      requestId: "test-req-schema-pos",
+    });
+    const bindings = api.createSandboxBindings();
+    const statsApi = bindings["stats"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+
+    const basicSchemaFirst = (await statsApi["statsBasic"]?.(
+      "main",
+      "sales",
+      "price",
+      "price >= 1.25",
+    )) as { success: boolean; stats: { count: number; sum: number } };
+    expect(basicSchemaFirst.success).toBe(true);
+    expect(basicSchemaFirst.stats.count).toBe(3);
+    expect(basicSchemaFirst.stats.sum).toBe(5.25);
+
+    const basicSchemaObj = (await statsApi["statsBasic"]?.("main", "sales", {
+      column: "price",
+    })) as { success: boolean; stats: { count: number } };
+    expect(basicSchemaObj.success).toBe(true);
+    expect(basicSchemaObj.stats.count).toBe(5);
+
+    const basicSwappedSchema = (await statsApi["statsBasic"]?.(
+      "sales",
+      "main",
+      "price",
+    )) as { success: boolean; stats: { count: number } };
+    expect(basicSwappedSchema.success).toBe(true);
+    expect(basicSwappedSchema.stats.count).toBe(5);
+
+    const basicTrailingSchema = (await statsApi["statsBasic"]?.(
+      "sales",
+      "price",
+      "main",
+    )) as { success: boolean; stats: { count: number } };
+    expect(basicTrailingSchema.success).toBe(true);
+    expect(basicTrailingSchema.stats.count).toBe(5);
+
+    const basicSwappedCond = (await statsApi["statsBasic"]?.(
+      "sales",
+      "price >= 1.25",
+      "price",
+    )) as { success: boolean; stats: { count: number } };
+    expect(basicSwappedCond.success).toBe(true);
+    expect(basicSwappedCond.stats.count).toBe(3);
+
+    const basicTrailingSchemaOpt = (await statsApi["statsBasic"]?.(
+      "sales",
+      "price",
+      { schema: "main", whereClause: "price >= 1.25" },
+    )) as { success: boolean; stats: { count: number } };
+    expect(basicTrailingSchemaOpt.success).toBe(true);
+    expect(basicTrailingSchemaOpt.stats.count).toBe(3);
+
+    const countSwappedSchema = (await statsApi["statsCount"]?.(
+      "sales",
+      "main",
+      "category",
+      1,
+    )) as { success: boolean; count: number; distinct: boolean };
+    expect(countSwappedSchema.success).toBe(true);
+    expect(countSwappedSchema.distinct).toBe(true);
+    expect(countSwappedSchema.count).toBe(3);
+
+    const countTrailingSchemaOpt = (await statsApi["statsCount"]?.("sales", {
+      schema: "main",
+      whereClause: "price >= 1.25",
+    })) as { success: boolean; count: number };
+    expect(countTrailingSchemaOpt.success).toBe(true);
+    expect(countTrailingSchemaOpt.count).toBe(3);
+
+    const countPosOneCol = (await statsApi["statsCount"]?.("sales", 1)) as {
+      success: boolean;
+      count: number;
+    };
+    expect(countPosOneCol.success).toBe(true);
+    expect(countPosOneCol.count).toBe(5);
+  });
 });
 
 

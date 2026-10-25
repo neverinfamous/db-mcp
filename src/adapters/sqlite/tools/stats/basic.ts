@@ -104,10 +104,12 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
         let aliasedParams = resolveAliases(params, {
           tableName: "table",
           name: "table",
+          tbl: "table",
           columnName: "column",
           col: "column",
           field: "column",
           valueColumn: "column",
+          targetColumn: "column",
         });
         aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = BasicStatsSchema.parse(aliasedParams);
@@ -252,10 +254,12 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
         let aliasedParams = resolveAliases(params, {
           tableName: "table",
           name: "table",
+          tbl: "table",
           columnName: "column",
           col: "column",
           field: "column",
           valueColumn: "column",
+          targetColumn: "column",
         });
         aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = StatsCountSchema.parse(aliasedParams);
