@@ -115,6 +115,21 @@ export function createDetectQueryAnomaliesTool(
           );
 
         if (columnsToAnalyze.length === 0) {
+          if (
+            (normalizedConditions && normalizedConditions.length > 0) ||
+            input.whereClause !== undefined
+          ) {
+            const { sql, params: wParams } = buildWhereClause(
+              normalizedConditions,
+              input.whereClause,
+            );
+            if (sql !== "") {
+              await adapter.executeReadQuery(
+                `SELECT 1 FROM ${resolvedTarget.safeTable} WHERE ${sql} LIMIT 0`,
+                wParams,
+              );
+            }
+          }
           return {
             success: true,
             anomalies: [],

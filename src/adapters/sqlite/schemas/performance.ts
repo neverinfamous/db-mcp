@@ -141,6 +141,12 @@ export const IndexHitRateSchema = z
     excludeSystem: z
       .preprocess(coerceBoolean, z.boolean().optional())
       .describe("Alias for excludeSystemIndexes"),
+    includeSystemIndexes: z
+      .preprocess(coerceBoolean, z.boolean().optional())
+      .describe("Inverted alias for excludeSystemIndexes"),
+    includeSystem: z
+      .preprocess(coerceBoolean, z.boolean().optional())
+      .describe("Inverted alias for excludeSystemIndexes"),
   })
   .default(() => ({}));
 export type IndexHitRateInput = z.infer<typeof IndexHitRateSchema>;

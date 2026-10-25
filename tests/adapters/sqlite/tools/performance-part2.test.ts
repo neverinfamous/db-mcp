@@ -205,6 +205,17 @@ describe("Performance Part 2 Tools", () => {
       const exclSys = (await api.performance["indexHitRate"]?.(true)) as { success: boolean; hitRates: { index: string | null }[] };
       expect(exclSys.success).toBe(true);
       expect(exclSys.hitRates.every((h) => h.index !== null && !h.index.startsWith("sqlite_autoindex_"))).toBe(true);
+
+      const cmTblBool = (await api.performance["indexHitRate"]?.("sales", true)) as { success: boolean; hitRates: { table: string }[] };
+      expect(cmTblBool.success && cmTblBool.hitRates[0]?.table === "sales").toBe(true);
+      const cmBoolTbl = (await api.performance["indexHitRate"]?.(true, "sales")) as { success: boolean; hitRates: { table: string }[] };
+      expect(cmBoolTbl.success && cmBoolTbl.hitRates[0]?.table === "sales").toBe(true);
+      const cmThreeArg = (await api.performance["indexHitRate"]?.("main", "sales", true)) as { success: boolean; hitRates: { table: string }[] };
+      expect(cmThreeArg.success && cmThreeArg.hitRates[0]?.table === "sales").toBe(true);
+      const cmAuxObj = (await api.performance["indexHitRate"]?.("aux_p2", { table: "aux_sales", includeSystemIndexes: false })) as { success: boolean; hitRates: { index: string }[] };
+      expect(cmAuxObj.success && cmAuxObj.hitRates[0]?.index === "idx_aux_price").toBe(true);
+      const emptyFallback = (await tools.get("sqlite_index_hit_rate")?.({ table: "", tableName: "sales", includeSystem: false })) as { success: boolean; hitRates: { table: string }[] };
+      expect(emptyFallback.success && emptyFallback.hitRates[0]?.table === "sales").toBe(true);
     });
   });
 
@@ -257,9 +268,16 @@ describe("Performance Part 2 Tools", () => {
         table: "sales",
         columns: ["price", "PRICE", '"price"', "sales.price"],
       })) as { success: boolean; totalColumnsAnalyzed: number; totalAnomalies: number };
-      expect(dupCols.success).toBe(true);
-      expect(dupCols.totalColumnsAnalyzed).toBe(1);
-      expect(dupCols.totalAnomalies).toBe(1);
+      expect(dupCols.success && dupCols.totalColumnsAnalyzed === 1 && dupCols.totalAnomalies === 1).toBe(true);
+
+      const starCol = (await tools.get("sqlite_detect_query_anomalies")?.({ table: "sales", column: "*" })) as { success: boolean; totalColumnsAnalyzed: number };
+      expect(starCol.success && starCol.totalColumnsAnalyzed === 3).toBe(true);
+      const qualStar = (await tools.get("sqlite_detect_query_anomalies")?.({ table: "sales", column: "main.sales.*" })) as { success: boolean; totalColumnsAnalyzed: number };
+      expect(qualStar.success && qualStar.totalColumnsAnalyzed === 3).toBe(true);
+      const badStar = (await tools.get("sqlite_detect_query_anomalies")?.({ table: "sales", column: "other_tbl.*" })) as { success: boolean; code?: string };
+      expect(badStar.code).toBe("COLUMN_NOT_FOUND");
+      const aliasFallback = (await tools.get("sqlite_detect_query_anomalies")?.({ table: "", tableName: "sales", column: "", col: "price" })) as { success: boolean; totalColumnsAnalyzed: number };
+      expect(aliasFallback.success && aliasFallback.totalColumnsAnalyzed === 1).toBe(true);
 
       const badSchema = (await tools.get("sqlite_detect_query_anomalies")?.({ table: "sales", schema: "ghost_db" })) as { success: boolean; code?: string };
       expect(badSchema.code).toBe("DATABASE_NOT_FOUND");
@@ -280,65 +298,31 @@ describe("Performance Part 2 Tools", () => {
     });
 
     it("should validate nonexistent columns and reject implicit rowid on WITHOUT ROWID tables and views in conditions", async () => {
-      const res = (await tools.get("sqlite_detect_query_anomalies")?.({
-        table: "sales",
-        conditions: [{ column: "ghost_col", operator: "=", value: 1 }],
-      })) as { success: boolean; code?: string };
-      expect(res.success).toBe(false);
+      const res = (await tools.get("sqlite_detect_query_anomalies")?.({ table: "sales", conditions: [{ column: "ghost_col", operator: "=", value: 1 }] })) as { success: boolean; code?: string };
       expect(res.code).toBe("COLUMN_NOT_FOUND");
-
-      await adapter.executeWriteQuery(
-        "CREATE TABLE wor_cond_t (k TEXT PRIMARY KEY, val REAL) WITHOUT ROWID",
-      );
-      await adapter.executeWriteQuery(
-        "CREATE VIEW view_cond_t AS SELECT id, price FROM sales",
-      );
-
-      const worRowidCond = (await tools.get("sqlite_detect_query_anomalies")?.({
-        table: "wor_cond_t",
-        conditions: [{ column: "rowid", operator: ">", value: 0 }],
-      })) as { success: boolean; code?: string };
-      expect(worRowidCond.success).toBe(false);
+      await adapter.executeWriteQuery("CREATE TABLE wor_cond_t (k TEXT PRIMARY KEY, val REAL) WITHOUT ROWID");
+      await adapter.executeWriteQuery("CREATE VIEW view_cond_t AS SELECT id, price FROM sales");
+      const worRowidCond = (await tools.get("sqlite_detect_query_anomalies")?.({ table: "wor_cond_t", conditions: [{ column: "rowid", operator: ">", value: 0 }] })) as { success: boolean; code?: string };
       expect(worRowidCond.code).toBe("COLUMN_NOT_FOUND");
-
-      const viewRowidCond = (await tools.get("sqlite_detect_query_anomalies")?.({
-        table: "view_cond_t",
-        conditions: [{ column: "rowid", operator: ">", value: 0 }],
-      })) as { success: boolean; code?: string };
-      expect(viewRowidCond.success).toBe(false);
+      const viewRowidCond = (await tools.get("sqlite_detect_query_anomalies")?.({ table: "view_cond_t", conditions: [{ column: "rowid", operator: ">", value: 0 }] })) as { success: boolean; code?: string };
       expect(viewRowidCond.code).toBe("COLUMN_NOT_FOUND");
+      await adapter.executeWriteQuery("CREATE TABLE wor_text_only (k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID");
+      const worUnsafe = (await tools.get("sqlite_detect_query_anomalies")?.({ table: "wor_text_only", whereClause: "1=1; DROP TABLE sales" })) as { success: boolean; code?: string };
+      expect(worUnsafe.code).toBe("UNSAFE_WHERE_CLAUSE");
+      const worRowidWhere = (await tools.get("sqlite_detect_query_anomalies")?.({ table: "wor_text_only", whereClause: "rowid = 1" })) as { success: boolean; code?: string };
+      expect(worRowidWhere.code).toBe("COLUMN_NOT_FOUND");
     });
 
     it("should avoid shadowed rowid columns on normal and WITHOUT ROWID tables", async () => {
-      await adapter.executeWriteQuery(
-        "CREATE TABLE shadow_norm (id INTEGER PRIMARY KEY, rowid TEXT, val REAL)",
-      );
-      await adapter.executeWriteQuery(
-        "CREATE TABLE shadow_wor (id INTEGER PRIMARY KEY, rowid TEXT, val REAL) WITHOUT ROWID",
-      );
+      await adapter.executeWriteQuery("CREATE TABLE shadow_norm (id INTEGER PRIMARY KEY, rowid TEXT, val REAL)");
+      await adapter.executeWriteQuery("CREATE TABLE shadow_wor (id INTEGER PRIMARY KEY, rowid TEXT, val REAL) WITHOUT ROWID");
       for (let i = 1; i <= 10; i++) {
-        await adapter.executeWriteQuery(
-          `INSERT INTO shadow_norm VALUES (${String(i)}, 'shadow_${String(i)}', 10.0)`,
-        );
-        await adapter.executeWriteQuery(
-          `INSERT INTO shadow_wor VALUES (${String(i)}, 'shadow_${String(i)}', 10.0)`,
-        );
+        await adapter.executeWriteQuery(`INSERT INTO shadow_norm VALUES (${String(i)}, 'shadow_${String(i)}', 10.0)`);
+        await adapter.executeWriteQuery(`INSERT INTO shadow_wor VALUES (${String(i)}, 'shadow_${String(i)}', 10.0)`);
       }
-      await adapter.executeWriteQuery(
-        "INSERT INTO shadow_norm VALUES (11, 'shadow_11', 500.0)",
-      );
-      await adapter.executeWriteQuery(
-        "INSERT INTO shadow_wor VALUES (11, 'shadow_11', 500.0)",
-      );
-
-      const normRes = (await tools.get("sqlite_detect_query_anomalies")?.({
-        table: "shadow_norm",
-        column: "val",
-      })) as {
-        success: boolean;
-        anomalies: { topDeviations: { rowid: number | string }[] }[];
-      };
-      expect(normRes.success).toBe(true);
+      await adapter.executeWriteQuery("INSERT INTO shadow_norm VALUES (11, 'shadow_11', 500.0)");
+      await adapter.executeWriteQuery("INSERT INTO shadow_wor VALUES (11, 'shadow_11', 500.0)");
+      const normRes = (await tools.get("sqlite_detect_query_anomalies")?.({ table: "shadow_norm", column: "val" })) as { success: boolean; anomalies: { topDeviations: { rowid: number | string }[] }[] };
       expect(normRes.anomalies[0]?.topDeviations[0]?.rowid).toBe(11);
 
       const worRes = (await tools.get("sqlite_detect_query_anomalies")?.({
@@ -477,13 +461,20 @@ describe("Performance Part 2 Tools", () => {
       expect(resValCond.success).toBe(true);
       expect(resValCond.totalAnomalies).toBe(0);
 
-      const resSchemaPos = (await api.performance["detectQueryAnomalies"]?.(
-        "main",
-        "sales",
-        1.5,
-      )) as { success: boolean; totalAnomalies: number };
-      expect(resSchemaPos.success).toBe(true);
-      expect(resSchemaPos.totalAnomalies).toBeGreaterThan(0);
+      const resSchemaPos = (await api.performance["detectQueryAnomalies"]?.("main", "sales", 1.5)) as { success: boolean; totalAnomalies: number };
+      expect(resSchemaPos.success && resSchemaPos.totalAnomalies > 0).toBe(true);
+      const resUndefPos = (await api.performance["detectQueryAnomalies"]?.("sales", undefined, 1.5)) as { success: boolean; totalAnomalies: number };
+      expect(resUndefPos.success && resUndefPos.totalAnomalies > 0).toBe(true);
+
+      await tools.get("sqlite_attach_database")?.({ path: ":memory:", alias: "aux_anom" });
+      await adapter.executeWriteQuery("CREATE TABLE aux_anom.aux_items (id INTEGER PRIMARY KEY, price REAL, qty INTEGER)");
+      await adapter.executeWriteQuery("INSERT INTO aux_anom.aux_items VALUES (1,10,5),(2,10,5),(3,10,5),(4,10,5),(5,10,5),(6,10,5),(7,10,5),(8,10,5),(9,10,5),(10,500,100)");
+      const auxColStr = (await api.performance["detectQueryAnomalies"]?.("aux_anom", "aux_items", "price")) as { success: boolean; totalColumnsAnalyzed: number; totalAnomalies: number };
+      expect(auxColStr.success && auxColStr.totalColumnsAnalyzed === 1 && auxColStr.totalAnomalies === 1).toBe(true);
+      const auxColArr = (await api.performance["detectQueryAnomalies"]?.("aux_anom", "aux_items", ["price"])) as { success: boolean; totalColumnsAnalyzed: number };
+      expect(auxColArr.success && auxColArr.totalColumnsAnalyzed === 1).toBe(true);
+      const auxColObj = (await api.performance["detectQueryAnomalies"]?.("aux_anom", "aux_items", { column: "price", threshold: 1.5 })) as { success: boolean; totalColumnsAnalyzed: number };
+      expect(auxColObj.success && auxColObj.totalColumnsAnalyzed === 1).toBe(true);
     });
   });
 });

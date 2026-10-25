@@ -15,6 +15,7 @@ import {
 import { isRecord } from "../../../../utils/type-guards.js";
 import type { WhereCondition } from "../../schemas/where.js";
 import {
+  extractBareColumnName,
   validateColumnExists,
   isNumericType,
   validateNumericColumn,
@@ -232,20 +233,34 @@ export function preprocessDetectAnomaliesInput(params: unknown): unknown {
     if (val === null && key !== "table") continue;
     normalized[key] = val;
   }
-  if (normalized["table"] === undefined || normalized["table"] === null) {
-    const tblAlias =
-      normalized["tableName"] ?? normalized["tbl"] ?? normalized["name"];
-    if (tblAlias !== undefined) normalized["table"] = tblAlias;
-  }
-  normalized["schema"] ??=
-    normalized["database"] ?? normalized["db"] ?? normalized["alias"];
-  normalized["column"] ??=
-    normalized["columnName"] ?? normalized["col"] ?? normalized["field"];
-  normalized["columns"] ??=
-    normalized["cols"] ??
-    normalized["columnNames"] ??
-    normalized["fields"] ??
-    normalized["selectColumns"];
+  const pickAlias = (primaryKey: string, aliasKeys: string[]): void => {
+    const cur = normalized[primaryKey];
+    const isEmptyStr = typeof cur === "string" && cur.trim() === "";
+    if (cur === undefined || cur === null || isEmptyStr) {
+      const nonEmpty = aliasKeys
+        .map((k) => normalized[k])
+        .find(
+          (v) =>
+            v !== undefined &&
+            v !== null &&
+            !(typeof v === "string" && v.trim() === ""),
+        );
+      if (nonEmpty !== undefined) {
+        normalized[primaryKey] = nonEmpty;
+        return;
+      }
+      if (cur === undefined || cur === null) {
+        const anyDefined = aliasKeys
+          .map((k) => normalized[k])
+          .find((v) => v !== undefined);
+        if (anyDefined !== undefined) normalized[primaryKey] = anyDefined;
+      }
+    }
+  };
+  pickAlias("table", ["tableName", "tbl", "name"]);
+  pickAlias("schema", ["database", "db", "alias"]);
+  pickAlias("column", ["columnName", "col", "field"]);
+  pickAlias("columns", ["cols", "columnNames", "fields", "selectColumns"]);
   normalized["threshold"] ??=
     normalized["zScore"] ??
     normalized["zscore"] ??
@@ -354,8 +369,40 @@ export async function resolveAnomalyTargets(
   columnsToAnalyze: string[];
   normalizedConditions: WhereCondition[] | undefined;
 }> {
-  const resolveCanonicalColumn = async (colRef: string): Promise<string> => {
+  const hasLiteralStarCol = (tableInfo.columns ?? []).some(
+    (c) => c.name === "*",
+  );
+  const isWildcardCol = (colRef: string): boolean => {
+    if (hasLiteralStarCol) return false;
+    const trimmed = colRef.trim();
+    if (trimmed === "*") return true;
+    if (/["'`\]]\s*$/.test(trimmed)) return false;
+    return (
+      extractBareColumnName(
+        trimmed,
+        resolvedTableName,
+        resolvedSchema ?? undefined,
+      ) === "*"
+    );
+  };
+  const appendTargetColumn = async (
+    colRef: string,
+    targetList: string[],
+    seenLower: Set<string>,
+  ): Promise<void> => {
     quoteTableColumn(colRef, resolvedTableName, resolvedSchema);
+    if (isWildcardCol(colRef)) {
+      for (const c of tableInfo.columns ?? []) {
+        if (isNumericType((c.type ?? "").toLowerCase())) {
+          const lower = c.name.toLowerCase();
+          if (!seenLower.has(lower)) {
+            seenLower.add(lower);
+            targetList.push(c.name);
+          }
+        }
+      }
+      return;
+    }
     const resolvedCol = await validateColumnExists(
       adapter,
       rawTableInput,
@@ -365,7 +412,12 @@ export async function resolveAnomalyTargets(
     const matched = (tableInfo.columns ?? []).find(
       (c) => c.name.toLowerCase() === resolvedCol.toLowerCase(),
     );
-    return matched ? matched.name : resolvedCol;
+    const canonical = matched ? matched.name : resolvedCol;
+    const lower = canonical.toLowerCase();
+    if (!seenLower.has(lower)) {
+      seenLower.add(lower);
+      targetList.push(canonical);
+    }
   };
 
   let columnsToAnalyze: string[];
@@ -376,24 +428,19 @@ export async function resolveAnomalyTargets(
         c.name.toLowerCase() === rawUnquotedCol.toLowerCase() ||
         c.name.toLowerCase() === columnInput.trim().toLowerCase(),
     );
+    const seenLower = new Set<string>();
+    columnsToAnalyze = [];
     if (!exactMatch && columnInput.includes(",")) {
       const parts = splitTopLevelCsv(columnInput);
       if (parts.length > 1) {
-        const seenLower = new Set<string>();
-        columnsToAnalyze = [];
         for (const col of parts) {
-          const canonical = await resolveCanonicalColumn(col);
-          const lower = canonical.toLowerCase();
-          if (!seenLower.has(lower)) {
-            seenLower.add(lower);
-            columnsToAnalyze.push(canonical);
-          }
+          await appendTargetColumn(col, columnsToAnalyze, seenLower);
         }
       } else {
-        columnsToAnalyze = [await resolveCanonicalColumn(columnInput)];
+        await appendTargetColumn(columnInput, columnsToAnalyze, seenLower);
       }
     } else {
-      columnsToAnalyze = [await resolveCanonicalColumn(columnInput)];
+      await appendTargetColumn(columnInput, columnsToAnalyze, seenLower);
     }
   } else if (columnsInput !== undefined) {
     if (columnsInput.length === 0) {
@@ -405,12 +452,7 @@ export async function resolveAnomalyTargets(
     const seenLower = new Set<string>();
     columnsToAnalyze = [];
     for (const col of columnsInput) {
-      const canonical = await resolveCanonicalColumn(col);
-      const lower = canonical.toLowerCase();
-      if (!seenLower.has(lower)) {
-        seenLower.add(lower);
-        columnsToAnalyze.push(canonical);
-      }
+      await appendTargetColumn(col, columnsToAnalyze, seenLower);
     }
   } else {
     columnsToAnalyze = [];

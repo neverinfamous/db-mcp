@@ -1277,7 +1277,14 @@ function normalizeParams(
       }
     }
   }
-  if (methodName === "indexStats" || scopedKey === "admin.indexStats") {
+  if (
+    methodName === "indexStats" ||
+    scopedKey === "admin.indexStats" ||
+    methodName === "indexHitRate" ||
+    methodName === "hitRate" ||
+    scopedKey === "performance.indexHitRate" ||
+    scopedKey === "performance.hitRate"
+  ) {
     const stripQuotes = (s: string): string =>
       s.trim().replace(/^["'`[]|["'`\]]$/g, "").trim();
     const isBoolLike = (val: unknown): boolean =>
@@ -1291,7 +1298,19 @@ function normalizeParams(
     const cleanStr1 = stringArgs[1] !== undefined ? stripQuotes(stringArgs[1]) : "";
     const str0IsSchema = ["main", "temp"].includes(cleanStr0.toLowerCase());
     const str1IsSchema = ["main", "temp"].includes(cleanStr1.toLowerCase());
-    const singleStrIsSchema = stringArgs.length === 1 && str0IsSchema;
+    const objArg = args.find((a) => isRecord(a));
+    const objHasTableOnly =
+      objArg !== undefined &&
+      isRecord(objArg) &&
+      !("schema" in objArg || "database" in objArg || "db" in objArg || "alias" in objArg) &&
+      ("table" in objArg ||
+        "tableName" in objArg ||
+        "table_name" in objArg ||
+        "target" in objArg ||
+        "name" in objArg ||
+        "tbl" in objArg);
+    const singleStrIsSchema =
+      stringArgs.length === 1 && (str0IsSchema || objHasTableOnly);
     const firstStrIsSchema =
       stringArgs.length >= 2 &&
       ((str0IsSchema && !str1IsSchema) ||
@@ -1300,7 +1319,13 @@ function normalizeParams(
     const dynamicMapping: string[] = [];
     const defaultRest = ["table", "excludeSystemIndexes", "schema"];
     for (const arg of args) {
-      if (isBoolLike(arg) && !dynamicMapping.includes("excludeSystemIndexes")) {
+      if (arg === undefined || arg === null) {
+        const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      } else if (
+        isBoolLike(arg) &&
+        !dynamicMapping.includes("excludeSystemIndexes")
+      ) {
         dynamicMapping.push("excludeSystemIndexes");
       } else if (typeof arg === "string") {
         if (singleStrIsSchema && !dynamicMapping.includes("schema")) {
@@ -2521,11 +2546,7 @@ function normalizeParams(
     (methodName === "pragmaTableInfo" ||
       methodName === "tableInfo" ||
       scopedKey === "admin.pragmaTableInfo" ||
-      scopedKey === "admin.tableInfo" ||
-      methodName === "indexHitRate" ||
-      methodName === "hitRate" ||
-      scopedKey === "performance.indexHitRate" ||
-      scopedKey === "performance.hitRate") &&
+      scopedKey === "admin.tableInfo") &&
     args.length >= 2 &&
     typeof args[0] === "string"
   ) {
@@ -10584,24 +10605,49 @@ function normalizeParams(
     scopedKey === "stats.statsDetectAnomalies" ||
     scopedKey === "stats.detectAnomalies"
   ) {
+    const cleanStrArg = (val: unknown): string =>
+      typeof val === "string"
+        ? val.trim().replace(/^["'`[]|["'`\]]$/g, "").trim()
+        : "";
+    const isConditionStr = (val: string): boolean =>
+      /[=<>!]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(val);
+    const isNumStr = (val: string): boolean =>
+      val.trim() !== "" && Number.isFinite(Number(val.trim()));
+    const clean0 = cleanStrArg(args[0]);
+    const clean1 = cleanStrArg(args[1]);
+    const arg2 = args[2];
+    const arg2IndicatesColumnAfterSchemaTable =
+      args.length >= 3 &&
+      !clean0.includes(".") &&
+      !clean0.includes(",") &&
+      !clean1.includes(",") &&
+      !isNumStr(clean0) &&
+      !isNumStr(clean1) &&
+      !isConditionStr(clean0) &&
+      !isConditionStr(clean1) &&
+      ((typeof arg2 === "string" &&
+        arg2.trim() !== "" &&
+        !isNumStr(arg2) &&
+        !isConditionStr(arg2)) ||
+        (Array.isArray(arg2) && arg2.every((item) => typeof item === "string")) ||
+        (isRecord(arg2) &&
+          !("schema" in arg2 || "database" in arg2 || "db" in arg2 || "alias" in arg2) &&
+          ("column" in arg2 ||
+            "columnName" in arg2 ||
+            "col" in arg2 ||
+            "field" in arg2 ||
+            "columns" in arg2 ||
+            "cols" in arg2 ||
+            "columnNames" in arg2 ||
+            "fields" in arg2 ||
+            "selectColumns" in arg2)));
     const isLeadingSchemaArg =
       args.length >= 2 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
-      ["main", "temp"].includes(
-        args[0]
-          .trim()
-          .replace(/^["'`[]|["'`\]]$/g, "")
-          .trim()
-          .toLowerCase(),
-      ) &&
-      !["main", "temp"].includes(
-        args[1]
-          .trim()
-          .replace(/^["'`[]|["'`\]]$/g, "")
-          .trim()
-          .toLowerCase(),
-      );
+      !["main", "temp"].includes(clean1.toLowerCase()) &&
+      (["main", "temp"].includes(clean0.toLowerCase()) ||
+        arg2IndicatesColumnAfterSchemaTable);
     const dynamicMapping: string[] = isLeadingSchemaArg
       ? ["schema", "table"]
       : ["table"];
@@ -10609,6 +10655,11 @@ function normalizeParams(
     const restKeys = ["column", "threshold", "limit", "conditions"];
     for (let i = startIdx; i < args.length; i++) {
       const arg = args[i];
+      if (arg === undefined || arg === null) {
+        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+        continue;
+      }
       const isNumericStr =
         typeof arg === "string" &&
         arg.trim() !== "" &&

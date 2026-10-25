@@ -206,12 +206,35 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const input = IndexHitRateSchema.parse(params ?? {});
 
-        let targetTable =
-          input.table ?? input.tableName ?? input.tbl ?? input.name;
-        const targetSchema =
-          input.schema ?? input.database ?? input.db ?? input.alias;
+        const pickStrWithAlias = (
+          primary: string | undefined,
+          ...aliases: (string | undefined)[]
+        ): string | undefined => {
+          if (primary !== undefined && primary.trim() !== "") return primary;
+          const nonEmptyAlias = aliases.find(
+            (a) => a !== undefined && a.trim() !== "",
+          );
+          if (nonEmptyAlias !== undefined) return nonEmptyAlias;
+          return primary ?? aliases.find((a) => a !== undefined);
+        };
+
+        let targetTable = pickStrWithAlias(
+          input.table,
+          input.tableName,
+          input.tbl,
+          input.name,
+        );
+        const targetSchema = pickStrWithAlias(
+          input.schema,
+          input.database,
+          input.db,
+          input.alias,
+        );
+        const rawIncludeSys = input.includeSystemIndexes ?? input.includeSystem;
         const excludeSystem =
-          input.excludeSystemIndexes ?? input.excludeSystem ?? false;
+          input.excludeSystemIndexes ??
+          input.excludeSystem ??
+          (rawIncludeSys !== undefined ? !rawIncludeSys : false);
 
         let validatedSchema: string | undefined;
         let extraWhere = "";
