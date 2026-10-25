@@ -13616,13 +13616,47 @@ function normalizeParams(
     methodName === "vectorDimensions" ||
     scopedKey === "vector.vectorDimensions"
   ) {
-    const hasTableInObj = (v: unknown): boolean =>
-      isRecord(v) &&
-      ("table" in v ||
-        "tableName" in v ||
-        "table_name" in v ||
-        "name" in v ||
-        "tbl" in v);
+    if (args.length >= 2 && typeof args[0] === "string") {
+      args = [
+        args[0],
+        ...args.slice(1).filter((a) => a !== undefined && a !== null),
+      ];
+    }
+    const cleanSchemaToken = (s: string): string =>
+      s
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+    const getRawTableInObj = (v: unknown): string | undefined => {
+      if (!isRecord(v)) return undefined;
+      const raw =
+        v["table"] ??
+        v["tableName"] ??
+        v["table_name"] ??
+        v["tbl"] ??
+        v["name"];
+      return typeof raw === "string" && raw.trim() !== "" ? raw : undefined;
+    };
+    const getRawVecColInObj = (v: unknown): string | undefined => {
+      if (!isRecord(v)) return undefined;
+      const raw =
+        v["vectorColumn"] ??
+        v["vector_column"] ??
+        v["vectorCol"] ??
+        v["embeddingColumn"] ??
+        v["embedding_column"] ??
+        v["vecColumn"] ??
+        v["vec_column"] ??
+        v["column"] ??
+        v["col"];
+      return typeof raw === "string" && raw.trim() !== "" ? raw : undefined;
+    };
+    const getRawSchemaInObj = (v: unknown): string | undefined => {
+      if (!isRecord(v)) return undefined;
+      const raw = v["schema"] ?? v["database"] ?? v["db"] ?? v["alias"];
+      return typeof raw === "string" && raw.trim() !== "" ? raw : undefined;
+    };
     const hasVecColInObj = (v: unknown): boolean =>
       isRecord(v) &&
       ("vectorColumn" in v ||
@@ -13637,27 +13671,45 @@ function normalizeParams(
     const hasSchemaInObj = (v: unknown): boolean =>
       isRecord(v) &&
       ("schema" in v || "database" in v || "db" in v || "alias" in v);
+    const hasDistinctTableInObj = (firstStr: string, v: unknown): boolean => {
+      if (!isRecord(v)) return false;
+      const rawTbl = getRawTableInObj(v);
+      if (rawTbl === undefined) return false;
+      const firstClean = cleanSchemaToken(firstStr);
+      const tblClean = cleanSchemaToken(rawTbl);
+      if (firstClean === tblClean) return false;
+      return (
+        "table" in v ||
+        "tableName" in v ||
+        "table_name" in v ||
+        "tbl" in v ||
+        hasVecColInObj(v) ||
+        firstClean === "main" ||
+        firstClean === "temp"
+      );
+    };
 
     if (
       args.length === 2 &&
       typeof args[0] === "string" &&
       isRecord(args[1]) &&
-      hasTableInObj(args[1])
+      hasDistinctTableInObj(args[0], args[1])
     ) {
-      effectiveParamMapping = !hasSchemaInObj(args[1])
-        ? ["schema", "vectorColumn"]
-        : ["vectorColumn"];
+      const rawSchema = getRawSchemaInObj(args[1]);
+      if (
+        !hasSchemaInObj(args[1]) ||
+        (rawSchema !== undefined &&
+          cleanSchemaToken(args[0]) === cleanSchemaToken(rawSchema))
+      ) {
+        effectiveParamMapping = ["schema", "vectorColumn"];
+      } else if (!hasVecColInObj(args[1])) {
+        effectiveParamMapping = ["vectorColumn"];
+      }
     } else if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string"
     ) {
-      const cleanSchemaToken = (s: string): string =>
-        s
-          .trim()
-          .replace(/^["'`[]|["'`\]]$/g, "")
-          .trim()
-          .toLowerCase();
       const firstClean = cleanSchemaToken(args[0]);
       const secondClean = cleanSchemaToken(args[1]);
       const isFirstSchema =
@@ -13690,11 +13742,29 @@ function normalizeParams(
           args = [`${args[0].trim()}.${args[1].trim()}`, ...args.slice(2)];
         }
       } else if (isRecord(args[2])) {
-        if (isSecondSchema && !hasSchemaInObj(args[2])) {
+        const rawTbl2 = getRawTableInObj(args[2]);
+        const rawVecCol2 = getRawVecColInObj(args[2]);
+        const rawSchema2 = getRawSchemaInObj(args[2]);
+        const firstMatchesTable =
+          rawTbl2 !== undefined && firstClean === cleanSchemaToken(rawTbl2);
+        const secondMatchesVecCol =
+          rawVecCol2 !== undefined &&
+          secondClean === cleanSchemaToken(rawVecCol2);
+        const schemaMatchesSecond =
+          !hasSchemaInObj(args[2]) ||
+          (rawSchema2 !== undefined &&
+            secondClean === cleanSchemaToken(rawSchema2));
+        const schemaMatchesFirst =
+          !hasSchemaInObj(args[2]) ||
+          (rawSchema2 !== undefined &&
+            firstClean === cleanSchemaToken(rawSchema2));
+        if (isSecondSchema && schemaMatchesSecond && !secondMatchesVecCol) {
           args = [`${args[1].trim()}.${args[0].trim()}`, ...args.slice(2)];
         } else if (
-          hasVecColInObj(args[2]) ||
-          (isFirstSchema && !hasSchemaInObj(args[2]))
+          !firstMatchesTable &&
+          !secondMatchesVecCol &&
+          schemaMatchesFirst &&
+          (hasVecColInObj(args[2]) || isFirstSchema)
         ) {
           args = [`${args[0].trim()}.${args[1].trim()}`, ...args.slice(2)];
         }

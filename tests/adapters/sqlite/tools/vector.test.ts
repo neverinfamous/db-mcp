@@ -1942,7 +1942,7 @@ describe("Vector Tools", () => {
       expect(dimSchemaSecond.success).toBe(true);
       expect(dimSchemaSecond.dimensions).toBe(3);
 
-      // 2. 3-arg ("main", "vec_adv_p5", { vectorColumn: "emb" }) resolution
+      // 2. 3-arg ("main", "vec_adv_p5", { vectorColumn: "emb" }) and redundant positional+options resolution
       const dim3ArgOpts = (await api.vector["dimensions"]?.(
         "main",
         "vec_adv_p5",
@@ -1950,6 +1950,60 @@ describe("Vector Tools", () => {
       )) as { success: boolean; dimensions: number | null };
       expect(dim3ArgOpts.success).toBe(true);
       expect(dim3ArgOpts.dimensions).toBe(4);
+
+      const dimSameTable2Arg = (await api.vector["dimensions"]?.(
+        "vec_adv_p5",
+        { table: "vec_adv_p5", vectorColumn: "emb" },
+      )) as { success: boolean; dimensions: number | null };
+      expect(dimSameTable2Arg.success).toBe(true);
+      expect(dimSameTable2Arg.dimensions).toBe(4);
+
+      const dimSameTableSchema2Arg = (await api.vector["dimensions"]?.(
+        "vec_adv_p5",
+        { table: "vec_adv_p5", schema: "main", vectorColumn: "emb" },
+      )) as { success: boolean; dimensions: number | null };
+      expect(dimSameTableSchema2Arg.success).toBe(true);
+      expect(dimSameTableSchema2Arg.dimensions).toBe(4);
+
+      const dimSameSchema2Arg = (await api.vector["dimensions"]?.("main", {
+        table: "vec_adv_p5",
+        schema: "main",
+        vectorColumn: "emb",
+      })) as { success: boolean; dimensions: number | null };
+      expect(dimSameSchema2Arg.success).toBe(true);
+      expect(dimSameSchema2Arg.dimensions).toBe(4);
+
+      const dimRedundantVecCol3Arg = (await api.vector["dimensions"]?.(
+        "vec_adv_p5",
+        "emb",
+        { vectorColumn: "emb" },
+      )) as { success: boolean; dimensions: number | null };
+      expect(dimRedundantVecCol3Arg.success).toBe(true);
+      expect(dimRedundantVecCol3Arg.dimensions).toBe(4);
+
+      const dimRedundantTableVecCol3Arg = (await api.vector["dimensions"]?.(
+        "vec_adv_p5",
+        "emb",
+        { table: "vec_adv_p5", vectorColumn: "emb" },
+      )) as { success: boolean; dimensions: number | null };
+      expect(dimRedundantTableVecCol3Arg.success).toBe(true);
+      expect(dimRedundantTableVecCol3Arg.dimensions).toBe(4);
+
+      const dimPosUndef = (await api.vector["dimensions"]?.(
+        "vec_adv_p5",
+        undefined,
+        "emb",
+      )) as { success: boolean; dimensions: number | null };
+      expect(dimPosUndef.success).toBe(true);
+      expect(dimPosUndef.dimensions).toBe(4);
+
+      const dimPosNull = (await api.vector["dimensions"]?.(
+        "vec_adv_p5",
+        null,
+        "emb",
+      )) as { success: boolean; dimensions: number | null };
+      expect(dimPosNull.success).toBe(true);
+      expect(dimPosNull.dimensions).toBe(4);
 
       // 3. 3-part schema.table.column with wrong schema is rejected even when table is unprefixed
       const wrongSchemaCol = (await api.vector["dimensions"]?.({
