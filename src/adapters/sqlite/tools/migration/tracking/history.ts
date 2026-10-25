@@ -51,7 +51,7 @@ export function createMigrationHistoryTool(
         if (input.status !== undefined) {
           if (input.status === "rolled_back") {
             conditions.push(
-              "lower(trim(status)) IN ('rolled_back', 'rolledback', 'rolled-back')",
+              "lower(trim(status)) IN ('rolled_back', 'rolledback', 'rolled-back', 'rolled back')",
             );
           } else {
             conditions.push("lower(trim(status)) = ?");

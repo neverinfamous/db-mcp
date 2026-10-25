@@ -26,7 +26,7 @@ export function createMigrationInitTool(
     handler: async (params: unknown, _context: RequestContext) => {
       const releaseLock = await migrationMutex.acquire();
       try {
-        MigrationInitSchema.parse(params);
+        MigrationInitSchema.parse(params ?? {});
         const exists = await isMigrationTableInitialized(adapter);
 
         if (!exists) {

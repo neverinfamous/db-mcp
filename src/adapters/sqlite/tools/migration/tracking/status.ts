@@ -26,7 +26,7 @@ export function createMigrationStatusTool(
     annotations: readOnly("Migration Status"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        MigrationStatusSchema.parse(params);
+        MigrationStatusSchema.parse(params ?? {});
         const initialized = await isMigrationTableInitialized(adapter);
 
         if (!initialized) {
@@ -62,16 +62,15 @@ export function createMigrationStatusTool(
           failed: 0,
         };
         for (const row of countsResult.rows ?? []) {
-          const status = rowString(row, "status").trim().toLowerCase();
+          const status = rowString(row, "status")
+            .trim()
+            .toLowerCase()
+            .replace(/[\s-]+/g, "_");
           const cnt = Number(row["cnt"]);
           counts.total += cnt;
           if (status === "applied") counts.applied += cnt;
           else if (status === "recorded") counts.recorded += cnt;
-          else if (
-            status === "rolled_back" ||
-            status === "rolledback" ||
-            status === "rolled-back"
-          ) {
+          else if (status === "rolled_back" || status === "rolledback") {
             counts.rolledBack += cnt;
           } else if (status === "failed") counts.failed += cnt;
         }

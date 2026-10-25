@@ -4,11 +4,18 @@ import { ErrorFieldsMixin } from "./error-mixin.js";
 const coerceEnumValues =
   (allowed: readonly string[]) =>
   (val: unknown): unknown => {
+    if (val === null) return undefined;
     if (typeof val !== "string") return val;
-    const normalized = val.trim().toLowerCase();
-    if (allowed.includes(normalized)) return normalized;
+    const unquoted = val
+      .trim()
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .trim()
+      .toLowerCase();
+    if (allowed.includes(unquoted)) return unquoted;
+    const underscored = unquoted.replace(/[\s-]+/g, "_");
+    if (allowed.includes(underscored)) return underscored;
     if (
-      (normalized === "rolledback" || normalized === "rolled-back") &&
+      (unquoted === "rolledback" || underscored === "rolled_back") &&
       allowed.includes("rolled_back")
     ) {
       return "rolled_back";
@@ -17,19 +24,37 @@ const coerceEnumValues =
   };
 
 const coerceNumber = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  if (typeof val === "number") {
+    return Object.is(val, -0) ? 0 : val;
+  }
+  if (typeof val === "bigint") {
+    if (
+      val >= BigInt(Number.MIN_SAFE_INTEGER) &&
+      val <= BigInt(Number.MAX_SAFE_INTEGER)
+    ) {
+      return Number(val);
+    }
+    return val;
+  }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
     if (/^[-+]?(?:0[xXbBoO]|Infinity)/i.test(trimmed)) return val;
     const num = Number(trimmed);
-    return Number.isFinite(num) ? num : val;
+    return Number.isFinite(num) ? (num === 0 ? 0 : num) : val;
   }
   return val;
 };
 
 const coerceBoolean = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "string") {
-    const trimmed = val.trim().toLowerCase();
+    const trimmed = val
+      .trim()
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .trim()
+      .toLowerCase();
     if (trimmed === "true") return true;
     if (trimmed === "false") return false;
   }
@@ -372,20 +397,47 @@ export const MigrationRollbackValidationSchema = z.preprocess(
 );
 
 function normalizeMigrationHistoryInput(val: unknown): unknown {
-  if (val === null || typeof val !== "object" || Array.isArray(val)) return val;
+  if (val === null || val === undefined) return {};
+  if (typeof val !== "object" || Array.isArray(val)) return val;
   const aliasMap: Record<string, string> = {
     source_system: "sourceSystem",
     source: "sourceSystem",
+    origin: "sourceSystem",
+    system: "sourceSystem",
+    maxResults: "limit",
+    max_results: "limit",
+    maxRows: "limit",
+    max_rows: "limit",
+    topK: "limit",
+    top_k: "limit",
+    pageSize: "limit",
+    page_size: "limit",
+    pageOffset: "offset",
+    page_offset: "offset",
+    skip: "offset",
   };
+  const optionalKnownKeys = new Set([
+    "status",
+    "sourceSystem",
+    "limit",
+    "offset",
+    "compact",
+  ]);
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(val)) {
     if (!(k in aliasMap)) {
+      if (optionalKnownKeys.has(k) && v === null) {
+        continue;
+      }
       out[k] = v;
     }
   }
   for (const [k, v] of Object.entries(val)) {
     const canonical = aliasMap[k];
     if (canonical !== undefined && out[canonical] === undefined) {
+      if (v === null) {
+        continue;
+      }
       out[canonical] = v;
     }
   }

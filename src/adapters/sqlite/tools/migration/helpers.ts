@@ -34,11 +34,12 @@ export function toMigrationRecord(row: Record<string, unknown>): {
   status: string;
   rolledBackAt: string | null;
 } {
-  const rawStatus = rowString(row, "status").trim().toLowerCase();
+  const rawStatus = rowString(row, "status")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, "_");
   const normalizedStatus =
-    rawStatus === "rolledback" || rawStatus === "rolled-back"
-      ? "rolled_back"
-      : rawStatus;
+    rawStatus === "rolledback" ? "rolled_back" : rawStatus;
   const rawSource = rowStringOrNull(row, "source_system");
   return {
     id: rowNumber(row, "id", 0),

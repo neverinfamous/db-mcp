@@ -1960,6 +1960,24 @@ describe("codemode api", () => {
         { compact: "true" },
         expect.any(Object),
       );
+
+      await histApi["migrationHistory"]?.(10n);
+      expect(historyTool.handler).toHaveBeenCalledWith(
+        { limit: 10n },
+        expect.any(Object),
+      );
+
+      await histApi["migrationHistory"]?.("agent", "applied", 5n);
+      expect(historyTool.handler).toHaveBeenCalledWith(
+        { sourceSystem: "agent", status: "applied", limit: 5n },
+        expect.any(Object),
+      );
+
+      await migrationApi["migrationRollback"]?.(1n, true);
+      expect(rollbackTool.handler).toHaveBeenCalledWith(
+        { id: 1n, dryRun: true },
+        expect.any(Object),
+      );
     });
 
     it("should disambiguate schema.alterTable positional arguments by operation", async () => {

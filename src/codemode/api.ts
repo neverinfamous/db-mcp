@@ -664,7 +664,7 @@ function normalizeParams(
           if (typeof arg === "string") {
             return { version: arg };
           }
-          if (typeof arg === "number") {
+          if (typeof arg === "number" || typeof arg === "bigint") {
             return { id: arg };
           }
           if (typeof arg === "boolean") {
@@ -682,15 +682,22 @@ function normalizeParams(
           if (
             typeof arg === "boolean" ||
             (typeof arg === "string" &&
-              ["true", "false"].includes(arg.trim().toLowerCase()))
+              ["true", "false"].includes(
+                arg
+                  .trim()
+                  .replace(/^["'`]+|["'`]+$/g, "")
+                  .trim()
+                  .toLowerCase(),
+              ))
           ) {
             return { compact: arg };
           }
           if (
             typeof arg === "number" ||
+            typeof arg === "bigint" ||
             (typeof arg === "string" &&
               arg.trim() !== "" &&
-              /^-?\d+$/.test(arg.trim()))
+              /^[+-]?\d+(?:\.\d+)?$/.test(arg.trim()))
           ) {
             return { limit: arg };
           }
@@ -4477,7 +4484,10 @@ function normalizeParams(
   ) {
     if (typeof args[0] === "string") {
       effectiveParamMapping = ["version", "dryRun"];
-    } else if (typeof args[0] === "number" && typeof args[1] === "boolean") {
+    } else if (
+      (typeof args[0] === "number" || typeof args[0] === "bigint") &&
+      typeof args[1] === "boolean"
+    ) {
       effectiveParamMapping = ["id", "dryRun"];
     }
   }
@@ -4489,20 +4499,43 @@ function normalizeParams(
     scopedKey === "migration.history" ||
     scopedKey === "migration.log"
   ) {
+    const isStatusLikeStr = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const clean = v
+        .trim()
+        .replace(/^["'`]+|["'`]+$/g, "")
+        .trim()
+        .toLowerCase()
+        .replace(/[\s-]+/g, "_");
+      return (
+        clean === "applied" ||
+        clean === "recorded" ||
+        clean === "rolled_back" ||
+        clean === "rolledback" ||
+        clean === "failed"
+      );
+    };
     const dynamicMapping: string[] = [];
     const defaultRest = ["status", "sourceSystem", "limit", "offset", "compact"];
-    for (const arg of args) {
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i];
       const isBoolLike =
         typeof arg === "boolean" ||
         (typeof arg === "string" &&
-          ["true", "false"].includes(arg.trim().toLowerCase()));
+          ["true", "false"].includes(
+            arg
+              .trim()
+              .replace(/^["'`]+|["'`]+$/g, "")
+              .trim()
+              .toLowerCase(),
+          ));
       const isNumLike =
         typeof arg === "number" ||
         typeof arg === "bigint" ||
         (typeof arg === "string" &&
           arg.trim() !== "" &&
           !isBoolLike &&
-          /^-?\d+$/.test(arg.trim()));
+          /^[+-]?\d+(?:\.\d+)?$/.test(arg.trim()));
       if (isBoolLike && !dynamicMapping.includes("compact")) {
         dynamicMapping.push("compact");
       } else if (isNumLike) {
@@ -4515,7 +4548,14 @@ function normalizeParams(
           if (fallback !== undefined) dynamicMapping.push(fallback);
         }
       } else if (typeof arg === "string") {
-        if (!dynamicMapping.includes("status")) {
+        const laterHasStatus = args.slice(i + 1).some(isStatusLikeStr);
+        if (
+          !isStatusLikeStr(arg) &&
+          laterHasStatus &&
+          !dynamicMapping.includes("sourceSystem")
+        ) {
+          dynamicMapping.push("sourceSystem");
+        } else if (!dynamicMapping.includes("status")) {
           dynamicMapping.push("status");
         } else if (!dynamicMapping.includes("sourceSystem")) {
           dynamicMapping.push("sourceSystem");

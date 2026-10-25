@@ -491,6 +491,57 @@ describe("Migration Tools Edge Cases", () => {
       expect(dirtyHist.records[0]?.status).toBe("rolled_back");
       expect(dirtyHist.records[0]?.sourceSystem).toBe("prisma");
     });
+
+    it("should handle -0, BigInt, null optional fields, pagination aliases, and space-separated 'rolled back' status", async () => {
+      await adapter.executeQuery(
+        `INSERT INTO "main"."_mcp_migrations" (version, migration_sql, migration_hash, source_system, applied_at, status)
+         VALUES ('1.0.0-space-rb', 'CREATE TABLE sp_rb (id INT)', 'hash_sp_rb', 'cli', '2026-01-01 00:00:00', 'rolled back')`,
+      );
+
+      const statusRes = (await tools.get("sqlite_migration_status")?.(
+        undefined,
+      )) as {
+        success: boolean;
+        counts: { total: number; rolledBack: number };
+      };
+      expect(statusRes.success).toBe(true);
+      expect(statusRes.counts.total).toBe(1);
+      expect(statusRes.counts.rolledBack).toBe(1);
+
+      const histRes = (await tools.get("sqlite_migration_history")?.({
+        status: '"rolled back"',
+        origin: "cli",
+        maxResults: 5n,
+        skip: -0,
+        compact: null,
+      })) as {
+        success: boolean;
+        total: number;
+        limit: number;
+        offset: number;
+        records: { version: string; status: string }[];
+      };
+      expect(histRes.success).toBe(true);
+      expect(histRes.total).toBe(1);
+      expect(histRes.limit).toBe(5);
+      expect(Object.is(histRes.offset, 0)).toBe(true);
+      expect(histRes.records[0]?.status).toBe("rolled_back");
+
+      const nullOptsRes = (await tools.get("sqlite_migration_history")?.({
+        status: null,
+        sourceSystem: null,
+        limit: null,
+        offset: "-0",
+        compact: '"true"',
+      })) as {
+        success: boolean;
+        offset: number;
+        records: Record<string, unknown>[];
+      };
+      expect(nullOptsRes.success).toBe(true);
+      expect(Object.is(nullOptsRes.offset, 0)).toBe(true);
+      expect(nullOptsRes.records[0]).not.toHaveProperty("migrationHash");
+    });
   });
 });
 
