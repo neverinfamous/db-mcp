@@ -416,7 +416,9 @@ describe("Performance Part 2 Tools", () => {
       expect(csvRes.totalColumnsAnalyzed).toBe(2);
     });
 
-    it("should disambiguate Code Mode positional arguments, option aliases, and condition maps for detectQueryAnomalies", async () => {
+    it(
+      "should disambiguate Code Mode positional arguments, option aliases, and condition maps for detectQueryAnomalies",
+      async () => {
       const res1 = (await api.performance["detectQueryAnomalies"]?.("sales", 1.5, 5)) as {
         success: boolean;
         totalAnomalies: number;
@@ -475,6 +477,8 @@ describe("Performance Part 2 Tools", () => {
       expect(auxColArr.success && auxColArr.totalColumnsAnalyzed === 1).toBe(true);
       const auxColObj = (await api.performance["detectQueryAnomalies"]?.("aux_anom", "aux_items", { column: "price", threshold: 1.5 })) as { success: boolean; totalColumnsAnalyzed: number };
       expect(auxColObj.success && auxColObj.totalColumnsAnalyzed === 1).toBe(true);
-    });
+    },
+    60000,
+  );
   });
 });

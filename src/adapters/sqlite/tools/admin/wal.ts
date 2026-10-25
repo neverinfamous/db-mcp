@@ -233,7 +233,14 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
                 );
               }
             } else {
-              currentMode = "mixed"; // Since we're targeting all databases, we can't be sure
+              const modeResult = await adapter.executeQuery(
+                "PRAGMA journal_mode",
+              );
+              currentMode = rowString(
+                modeResult.rows?.[0],
+                "journal_mode",
+                "mixed",
+              );
             }
 
             // Run checkpoint with specified mode

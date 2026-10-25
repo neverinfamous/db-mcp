@@ -9681,6 +9681,30 @@ function normalizeParams(
         "coords" in val ||
         "lat" in val ||
         "latitude" in val);
+    const isLatColHint = (val: unknown): boolean =>
+      typeof val === "string" &&
+      /^(?:lat|latitude|lat_col|lat_column|latitude_col|latitude_column|y)$/i.test(
+        val
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim(),
+      );
+    const isLonColHint = (val: unknown): boolean =>
+      typeof val === "string" &&
+      /^(?:lon|lng|long|longitude|lon_col|lon_column|longitude_col|longitude_column|x)$/i.test(
+        val
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim(),
+      );
+    const isSqlCondHint = (val: unknown): boolean =>
+      typeof val === "string" &&
+      /[=<>!()]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(
+        val.replace(
+          /"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]/g,
+          " ",
+        ),
+      );
     const unquotedArg0 =
       typeof args[0] === "string"
         ? args[0]
@@ -9698,7 +9722,10 @@ function normalizeParams(
           isRecord(args[2]))) ||
         isCoordTupleArg(args[2]) ||
         hasCoordColInRecord(args[2]) ||
-        (isNonNumericColStr(args[2]) && isNonNumericColStr(args[3])));
+        (isNonNumericColStr(args[2]) &&
+          isNonNumericColStr(args[3]) &&
+          !isSqlCondHint(args[3]) &&
+          !(args.length === 4 && isLatColHint(args[1]) && isLonColHint(args[2]))));
     const coordIdx = hasLeadingSchema ? 2 : 1;
     const coordArg = args[coordIdx];
     const hasCoordTuple =
