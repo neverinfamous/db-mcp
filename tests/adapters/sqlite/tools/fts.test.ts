@@ -857,7 +857,7 @@ describe("FTS Tools", () => {
       const mainShadowFts = (await tools.get("sqlite_fts_create")?.({
         tableName: "shadow_target_fts",
         sourceTable: "main_shadow_src",
-        columns: ["title"],
+        columns: ['"main.main_shadow_src.title"'],
       })) as Record<string, unknown>;
       expect(mainShadowFts["success"]).toBe(true);
       const mainShadowSearch = (await tools.get("sqlite_fts_search")?.({
@@ -867,6 +867,47 @@ describe("FTS Tools", () => {
       })) as Record<string, unknown>;
       expect(mainShadowSearch["success"]).toBe(true);
       expect(mainShadowSearch["rowCount"]).toBe(1);
+
+      // Schema-first Code Mode positional signatures (2-arg options, 3-arg attached standalone, 4-arg attached external content)
+      const { createSqliteApi } = await import(
+        "../../../../src/codemode/api.js"
+      );
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      } as never);
+      const textApi = api.createSandboxBindings()["text"] as Record<
+        string,
+        (...args: unknown[]) => Promise<Record<string, unknown>>
+      >;
+      const opt2ArgFts = await textApi["ftsCreate"]?.("main", {
+        tableName: "opt_2arg_fts",
+        columns: ["title"],
+      });
+      expect(opt2ArgFts?.["success"]).toBe(true);
+      expect(opt2ArgFts?.["tableName"]).toBe("opt_2arg_fts");
+
+      await adapter.executeScript(`ATTACH DATABASE ':memory:' AS aux_fts_db`);
+      await adapter.executeWriteQuery(
+        `CREATE TABLE aux_fts_db.aux_src (id INTEGER PRIMARY KEY, title TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO aux_fts_db.aux_src VALUES (1, 'attached_fts_token')`,
+      );
+      const auxExtFts = await textApi["ftsCreate"]?.(
+        "aux_fts_db",
+        "aux_ext_fts",
+        "aux_src",
+        ["title"],
+      );
+      expect(auxExtFts?.["success"]).toBe(true);
+      const auxStandaloneFts = await textApi["ftsCreate"]?.(
+        "aux_fts_db",
+        "aux_standalone_fts",
+        ["title"],
+      );
+      expect(auxStandaloneFts?.["success"]).toBe(true);
+      expect(auxStandaloneFts?.["tableName"]).toBe("aux_standalone_fts");
+      await adapter.executeScript(`DETACH DATABASE aux_fts_db`);
     });
   });
 });

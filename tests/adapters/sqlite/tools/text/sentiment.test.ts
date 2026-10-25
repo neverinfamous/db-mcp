@@ -539,6 +539,55 @@ describe("Text Sentiment Tool", () => {
       const mainDottedRows = mainDottedSent["results"] as Array<Record<string, unknown>>;
       expect(mainDottedRows[0]?.["sentiment"]).toBe("positive");
       await adapter.executeWriteQuery(`DROP TABLE temp.feedback`, []);
+
+      // Outer-quoted 3-part column reference and empty schema with 2-part column
+      const outerQuoted3Part = (await sentimentTool({
+        table: "feedback",
+        column: '"main.feedback.msg"',
+      })) as Record<string, unknown>;
+      expect(outerQuoted3Part["success"]).toBe(true);
+      expect(outerQuoted3Part["rowCount"]).toBe(3);
+
+      const emptySchema2Part = (await sentimentTool({
+        column: "feedback.msg",
+        schema: "",
+      })) as Record<string, unknown>;
+      expect(emptySchema2Part["success"]).toBe(false);
+
+      // Schema-first Code Mode positional signatures (including attached DB)
+      const schemaOpt2Arg = await textApi["sentiment"]?.("main", {
+        table: "feedback",
+        column: "msg",
+      });
+      expect(schemaOpt2Arg?.["success"]).toBe(true);
+      expect(schemaOpt2Arg?.["rowCount"]).toBe(3);
+
+      const schemaTblOpt3Arg = await textApi["sentiment"]?.("main", "feedback", {
+        column: "msg",
+        limit: 2,
+      });
+      expect(schemaTblOpt3Arg?.["success"]).toBe(true);
+      expect(schemaTblOpt3Arg?.["rowCount"]).toBe(2);
+
+      await adapter.executeScript(`ATTACH DATABASE ':memory:' AS aux_sent`);
+      await adapter.executeWriteQuery(
+        `CREATE TABLE aux_sent.aux_fb (id INTEGER PRIMARY KEY, msg TEXT)`,
+        [],
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO aux_sent.aux_fb VALUES (1, 'amazing wonderful')`,
+        [],
+      );
+      const auxPosSent = await textApi["sentiment"]?.("aux_sent", "aux_fb", "msg", true);
+      expect(auxPosSent?.["success"]).toBe(true);
+      expect(auxPosSent?.["rowCount"]).toBe(1);
+
+      const auxOptSent = await textApi["sentiment"]?.("aux_sent", "aux_fb", {
+        column: "msg",
+      });
+      expect(auxOptSent?.["success"]).toBe(true);
+      expect(auxOptSent?.["rowCount"]).toBe(1);
+      await adapter.executeScript(`DETACH DATABASE aux_sent`);
     });
   });
 });

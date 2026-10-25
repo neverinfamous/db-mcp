@@ -379,14 +379,13 @@ const qualifyWithSchema = (
 ): unknown => {
   if (
     typeof rawSchema === "string" &&
-    rawSchema.trim() !== "" &&
     typeof rawIdentifier === "string" &&
     rawIdentifier.trim() !== "" &&
     splitUnquotedDots(rawIdentifier.trim()).length === 1
   ) {
     const sTrim = stripSurroundingQuotes(rawSchema.trim()).trim();
     const tTrim = rawIdentifier.trim();
-    if (sTrim === "") return rawIdentifier;
+    if (sTrim === "") return `"".${tTrim}`;
     const isSimpleSchema = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(sTrim);
     const isSimpleTable = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(tTrim);
     const isQuotedTable =

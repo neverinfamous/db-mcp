@@ -847,26 +847,55 @@ function normalizeParams(
       args.length === 2 &&
       typeof args[0] === "string" &&
       isRecord(args[1]) &&
-      !("text" in args[1]) &&
-      ("column" in args[1] ||
+      !("text" in args[1])
+    ) {
+      const hasTableOpt =
+        "table" in args[1] ||
+        "tableName" in args[1] ||
+        "table_name" in args[1] ||
+        "name" in args[1] ||
+        "tbl" in args[1];
+      const hasSchemaOpt =
+        "schema" in args[1] ||
+        "database" in args[1] ||
+        "db" in args[1] ||
+        "alias" in args[1];
+      const hasColumnOpt =
+        "column" in args[1] ||
         "columnName" in args[1] ||
         "column_name" in args[1] ||
         "col" in args[1] ||
-        "field" in args[1])
-    ) {
-      const result: Record<string, unknown> = {
-        table: args[0],
-      };
-      for (const [k, v] of Object.entries(args[1])) {
-        const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>
-          letter.toUpperCase(),
-        );
-        if (camelKey !== "table") {
-          result[camelKey] = v;
+        "field" in args[1];
+      if (hasTableOpt && !hasSchemaOpt) {
+        const result: Record<string, unknown> = {
+          schema: args[0],
+        };
+        for (const [k, v] of Object.entries(args[1])) {
+          const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>
+            letter.toUpperCase(),
+          );
+          if (camelKey !== "schema") {
+            result[camelKey] = v;
+          }
         }
+        applyConditionPolymorphism(result);
+        return result;
       }
-      applyConditionPolymorphism(result);
-      return result;
+      if (hasColumnOpt) {
+        const result: Record<string, unknown> = {
+          table: args[0],
+        };
+        for (const [k, v] of Object.entries(args[1])) {
+          const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>
+            letter.toUpperCase(),
+          );
+          if (camelKey !== "table") {
+            result[camelKey] = v;
+          }
+        }
+        applyConditionPolymorphism(result);
+        return result;
+      }
     }
     if (
       args.length >= 2 &&
@@ -879,6 +908,14 @@ function normalizeParams(
           .replace(/^["'`[]|["'`\]]$/g, "")
           .trim()
           .toLowerCase();
+      const isSchemaIdentifier = (s: string): boolean => {
+        const cleaned = cleanSchemaStr(s);
+        return (
+          cleaned !== "" &&
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleaned) &&
+          !/^(?:true|false)$/i.test(cleaned)
+        );
+      };
       const isWhereStr = (v: unknown): boolean =>
         typeof v === "string" &&
         !/[;]|--|\/\*/.test(v) &&
@@ -887,20 +924,36 @@ function normalizeParams(
           /[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
       const hasLeadingSchema =
         args.length >= 3 &&
-        ["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+        isSchemaIdentifier(args[0]) &&
         typeof args[2] === "string" &&
         !/^(?:true|false|-?\d+)$/i.test(args[2].trim()) &&
         !isWhereStr(args[2]);
+      const hasSchemaTableOptionsOnly =
+        !hasLeadingSchema &&
+        args.length === 3 &&
+        isSchemaIdentifier(args[0]) &&
+        isRecord(args[2]) &&
+        !("text" in args[2]) &&
+        ("column" in args[2] ||
+          "columnName" in args[2] ||
+          "column_name" in args[2] ||
+          "col" in args[2] ||
+          "field" in args[2]);
       const result: Record<string, unknown> = hasLeadingSchema
         ? {
             schema: args[0],
             table: args[1],
             column: args[2],
           }
-        : {
-            table: args[0],
-            column: args[1],
-          };
+        : hasSchemaTableOptionsOnly
+          ? {
+              schema: args[0],
+              table: args[1],
+            }
+          : {
+              table: args[0],
+              column: args[1],
+            };
       const startIdx = hasLeadingSchema ? 3 : 2;
       const sentimentOptionKeys = new Set([
         "returnWords",
@@ -922,6 +975,9 @@ function normalizeParams(
         "database",
         "db",
         "alias",
+        ...(hasSchemaTableOptionsOnly
+          ? ["column", "columnName", "col", "field"]
+          : []),
       ]);
       for (let i = startIdx; i < args.length; i++) {
         const arg = args[i];
@@ -971,7 +1027,9 @@ function normalizeParams(
             }
             applyConditionPolymorphism(options);
             delete options["table"];
-            delete options["column"];
+            if (!hasSchemaTableOptionsOnly) {
+              delete options["column"];
+            }
             Object.assign(result, options);
           } else if (result["conditions"] === undefined) {
             result["conditions"] = arg;
@@ -2948,17 +3006,75 @@ function normalizeParams(
     methodName === "fts" ||
     scopedKey === "text.fts"
   ) {
+    if (
+      args.length === 2 &&
+      typeof args[0] === "string" &&
+      isRecord(args[1]) &&
+      ("tableName" in args[1] ||
+        "table_name" in args[1] ||
+        "ftsTable" in args[1] ||
+        "fts_table" in args[1] ||
+        "table" in args[1] ||
+        "name" in args[1] ||
+        "tbl" in args[1]) &&
+      !(
+        "schema" in args[1] ||
+        "database" in args[1] ||
+        "db" in args[1] ||
+        "alias" in args[1]
+      )
+    ) {
+      const result: Record<string, unknown> = {
+        schema: args[0],
+      };
+      for (const [k, v] of Object.entries(args[1])) {
+        const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>
+          letter.toUpperCase(),
+        );
+        result[camelKey] = v;
+      }
+      return result;
+    }
     const cleanSchemaStr = (s: string): string =>
       s
         .trim()
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim()
         .toLowerCase();
+    const isSchemaIdentifier = (s: string): boolean => {
+      const cleaned = cleanSchemaStr(s);
+      return cleaned !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleaned);
+    };
+    const isFtsOptionKeyword = (v: unknown): boolean =>
+      typeof v === "string" &&
+      /^(?:unicode61|ascii|porter|trigram|full|column|none|true|false|\d+(?:[\s,]+\d+)*)$/i.test(
+        v.trim(),
+      );
     const hasLeadingSchema =
       args.length >= 3 &&
       typeof args[0] === "string" &&
-      ["main", "temp"].includes(cleanSchemaStr(args[0])) &&
-      typeof args[1] === "string";
+      typeof args[1] === "string" &&
+      (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
+        (args.length >= 4 &&
+          isSchemaIdentifier(args[0]) &&
+          typeof args[2] === "string" &&
+          !isFtsOptionKeyword(args[2]) &&
+          !args[2].includes(",") &&
+          !/^\s*\[/.test(args[2]) &&
+          ((Array.isArray(args[3]) &&
+            args[3].some(
+              (item) =>
+                typeof item === "string" && !/^\d+$/.test(item.trim()),
+            )) ||
+            (typeof args[3] === "string" && !isFtsOptionKeyword(args[3])) ||
+            (isRecord(args[3]) &&
+              ("columns" in args[3] ||
+                "cols" in args[3] ||
+                "columnNames" in args[3] ||
+                "column_names" in args[3] ||
+                "column" in args[3] ||
+                "col" in args[3] ||
+                "field" in args[3])))));
     const schemaOffset = hasLeadingSchema ? 1 : 0;
     const secondArg = args[1 + schemaOffset];
     const thirdArg = args[2 + schemaOffset];

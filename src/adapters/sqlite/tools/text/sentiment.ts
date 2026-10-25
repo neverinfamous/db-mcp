@@ -206,16 +206,25 @@ export function createTextSentimentTool(
 
         // Table mode
         const tableCheck = await validateTableExists(adapter, rawTable);
-        await validateColumnExists(adapter, rawTable, rawColumn);
+        const resolvedCol = await validateColumnExists(adapter, rawTable, rawColumn);
 
         const table = formatRegexTable(rawTable, tableCheck);
         const existingColumns = await getTableColumnSet(adapter, tableCheck);
         const colName = resolveBareColumnName(
-          rawColumn,
+          resolvedCol,
           tableCheck.table,
           existingColumns,
+          tableCheck.schema,
         );
-        const column = quoteSingleIdentifier(colName);
+        const lowerColName = colName.toLowerCase();
+        const isImplicitRowidCol =
+          (lowerColName === "rowid" ||
+            lowerColName === "_rowid_" ||
+            lowerColName === "oid") &&
+          !existingColumns.has(lowerColName);
+        const column = isImplicitRowidCol
+          ? lowerColName
+          : quoteSingleIdentifier(colName);
 
         const valExpr = `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) ELSE ${column} END AS __mcp_sent_value__`;
         let sql = await buildRegexSelectSql(

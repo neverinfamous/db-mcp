@@ -76,7 +76,7 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const rawTargetTableName = input.tableName || input.ftsTable;
-        const targetTableName = rawTargetTableName?.trim();
+        let targetTableName = rawTargetTableName?.trim();
         if (!targetTableName || targetTableName.length === 0) {
           throw new ValidationError("Must provide either tableName or ftsTable");
         }
@@ -100,7 +100,7 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Use contentTable if specified, otherwise use sourceTable
         const rawContentTable = input.contentTable ?? input.sourceTable;
-        const effectiveContentTable = rawContentTable?.trim();
+        let effectiveContentTable = rawContentTable?.trim();
         const trimmedInputColumns = input.columns.map((c) => c.trim());
 
         if (effectiveContentTable?.toLowerCase() === targetTableName.toLowerCase()) {
@@ -138,6 +138,36 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
           explicitSchema = matchedSchema;
+        } else if (
+          effectiveContentTable &&
+          parseTableReference(targetTableName).schema === undefined
+        ) {
+          const cleanCandidateSchema = unquoteIdentifier(targetTableName);
+          const dbList = await adapter.executeReadQuery("PRAGMA database_list");
+          let matchedAttachedSchema: string | undefined;
+          for (const r of dbList.rows ?? []) {
+            if (
+              typeof r["name"] === "string" &&
+              r["name"] !== "" &&
+              r["name"].toLowerCase() === cleanCandidateSchema.toLowerCase()
+            ) {
+              matchedAttachedSchema = r["name"];
+              break;
+            }
+          }
+          if (matchedAttachedSchema !== undefined) {
+            const candidateContentBase = unquoteIdentifier(effectiveContentTable);
+            const mainSourceCheck = await adapter.executeReadQuery(
+              "SELECT type FROM pragma_table_list WHERE LOWER(schema) = 'main' AND LOWER(name) = LOWER(?) AND type != 'virtual'",
+              [candidateContentBase],
+            );
+            if (!mainSourceCheck.rows || mainSourceCheck.rows.length === 0) {
+              explicitSchema = matchedAttachedSchema;
+              targetTableName = effectiveContentTable;
+              effectiveContentTable = undefined;
+              validateIdentifierReference(targetTableName);
+            }
+          }
         }
 
         const targetParsed = parseTableReference(targetTableName);
@@ -255,17 +285,18 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (effectiveContentTable) {
           let contentTableRefToValidate = effectiveContentTable;
+          const preferredSchema = explicitSchema ?? tSchema;
           if (
-            explicitSchema !== null &&
+            preferredSchema !== null &&
             parseTableReference(effectiveContentTable).schema === undefined
           ) {
             const candidateBase = unquoteIdentifier(effectiveContentTable);
             const explicitCheck = await adapter.executeReadQuery(
               "SELECT name FROM pragma_table_list WHERE LOWER(schema) = LOWER(?) AND LOWER(name) = LOWER(?)",
-              [explicitSchema, candidateBase],
+              [preferredSchema, candidateBase],
             );
             if (explicitCheck.rows && explicitCheck.rows.length > 0) {
-              contentTableRefToValidate = `${quoteSingleIdentifier(explicitSchema)}.${quoteSingleIdentifier(candidateBase)}`;
+              contentTableRefToValidate = `${quoteSingleIdentifier(preferredSchema)}.${quoteSingleIdentifier(candidateBase)}`;
             }
           }
           const resolvedContent = await validateTableExists(
@@ -333,14 +364,23 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
           }
 
           // Pre-validate that the content table and columns exist before mutating
-          await validateColumnsExist(adapter, resolvedContentTable, trimmedInputColumns);
+          const validatedColumns = await validateColumnsExist(
+            adapter,
+            resolvedContentTable,
+            trimmedInputColumns,
+          );
 
           const existingColumns = await getTableColumnSet(
             adapter,
             resolvedContent,
           );
-          cleanColumns = trimmedInputColumns.map((c) =>
-            resolveBareColumnName(c, baseContentName, existingColumns),
+          cleanColumns = validatedColumns.map((c) =>
+            resolveBareColumnName(
+              c,
+              baseContentName,
+              existingColumns,
+              resolvedContent.schema,
+            ),
           );
 
           // FTS5 external content tables must be in the same schema as the FTS table, and the content= argument takes just the table name without schema prefix.

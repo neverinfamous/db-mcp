@@ -520,13 +520,20 @@ export function resolveBareColumnName(
   ) {
     return unquoteIdentifier(rawUnquoted.slice(prefix.length));
   }
+  const effectiveSchema =
+    resolvedSchema && resolvedSchema !== "" ? resolvedSchema : "main";
+  const schemaTablePrefix = `${effectiveSchema.toLowerCase()}.${resolvedTableName.toLowerCase()}.`;
+  if (
+    rawUnquoted.toLowerCase().startsWith(schemaTablePrefix) &&
+    rawUnquoted.length > schemaTablePrefix.length
+  ) {
+    return unquoteIdentifier(rawUnquoted.slice(schemaTablePrefix.length));
+  }
   const colParsed = parseTableReference(colRef);
   if (colParsed.schema !== undefined && colParsed.schema !== "") {
     if (colParsed.schema.toLowerCase() === resolvedTableName.toLowerCase()) {
       return colParsed.table;
     }
-    const effectiveSchema =
-      resolvedSchema && resolvedSchema !== "" ? resolvedSchema : "main";
     if (
       resolvedSchema === undefined ||
       colParsed.schema.toLowerCase() === effectiveSchema.toLowerCase()
