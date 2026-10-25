@@ -6534,6 +6534,16 @@ function normalizeParams(
         Number.isFinite(Number(v.trim())));
     const isStringArray = (v: unknown): boolean =>
       Array.isArray(v) && v.length > 0 && v.every((item) => typeof item === "string");
+    const isStringSet = (v: unknown): boolean => {
+      if (
+        v instanceof Set ||
+        Object.prototype.toString.call(v) === "[object Set]"
+      ) {
+        const arr = Array.from(v as Iterable<unknown>);
+        return arr.length > 0 && arr.every((item) => typeof item === "string");
+      }
+      return false;
+    };
     const isWhereString = (v: unknown): boolean => {
       if (typeof v !== "string") return false;
       const trimmed = v.trim();
@@ -6570,9 +6580,11 @@ function normalizeParams(
       return trimmed.includes(",") && !/[;]|--|\/\*/.test(trimmed);
     };
     const isSelectColsArg = (v: unknown): boolean =>
-      isStringArray(v) || isSelectColsString(v);
+      isStringArray(v) || isStringSet(v) || isSelectColsString(v);
     const isCondArg = (v: unknown): boolean =>
-      (Array.isArray(v) && !isStringArray(v)) || isRecord(v) || isWhereString(v);
+      (Array.isArray(v) && !isStringArray(v)) ||
+      (isRecord(v) && !isStringSet(v)) ||
+      isWhereString(v);
 
     if (
       args.length >= 3 &&

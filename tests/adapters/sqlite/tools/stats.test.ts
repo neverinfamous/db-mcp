@@ -775,10 +775,10 @@ describe("Statistics Tools", () => {
       ]);
 
       const starRes = (await tools.get("sqlite_stats_top_n")?.({
-        table: "sales",
-        column: "price",
+        table: '"main.sales"',
+        column: '"main.sales.rowid"',
         n: 1,
-        selectColumns: ["sales.*"],
+        selectColumns: new Set(["sales.*"]),
       })) as {
         success: boolean;
         rows: Record<string, unknown>[];

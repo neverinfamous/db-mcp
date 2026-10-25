@@ -47,6 +47,10 @@ export function extractBareColumnName(
 ): string {
   const rawUnquoted = unquoteIdentifier(columnName);
   const tablePrefix = `${resolvedTable.toLowerCase()}.`;
+  const schemaTablePrefix = resolvedSchema ? `${resolvedSchema.toLowerCase()}.${tablePrefix}` : "";
+  if (schemaTablePrefix !== "" && rawUnquoted.toLowerCase().startsWith(schemaTablePrefix) && rawUnquoted.length > schemaTablePrefix.length) {
+    return unquoteIdentifier(rawUnquoted.slice(schemaTablePrefix.length));
+  }
   if (
     rawUnquoted.toLowerCase().startsWith(tablePrefix) &&
     rawUnquoted.length > tablePrefix.length
@@ -264,10 +268,11 @@ export function formatStatTable(
   tableCheck: { schema: string; table: string },
 ): string {
   const parsedInput = parseTableReference(rawTableInput);
+  const effSchema = parsedInput.schema ?? parseTableReference(parsedInput.table).schema;
   const hasExplicitSchema =
-    parsedInput.schema !== undefined &&
-    parsedInput.schema !== "" &&
-    parsedInput.schema.toLowerCase() === tableCheck.schema.toLowerCase();
+    effSchema !== undefined &&
+    effSchema !== "" &&
+    effSchema.toLowerCase() === tableCheck.schema.toLowerCase();
   const lowerTable = tableCheck.table.toLowerCase();
   const isTempSystemTable =
     lowerTable === "sqlite_temp_master" || lowerTable === "sqlite_temp_schema";

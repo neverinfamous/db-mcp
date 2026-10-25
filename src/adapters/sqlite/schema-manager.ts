@@ -524,6 +524,23 @@ export class SchemaManager {
           result = { rows: [], columns: [] };
         }
       }
+    } else if (!result.rows || result.rows.length === 0) {
+      const innerParsed = parseTableReference(parsed.table);
+      if (
+        innerParsed.schema !== undefined &&
+        innerParsed.schema.trim() !== "" &&
+        innerParsed.table.trim() !== ""
+      ) {
+        try {
+          const innerRes = await queryPragma(innerParsed);
+          if (innerRes.rows && innerRes.rows.length > 0) {
+            parsed = innerParsed;
+            result = innerRes;
+          }
+        } catch {
+          // ignore
+        }
+      }
     }
 
     const safeTable = quoteSingleIdentifier(parsed.table);
