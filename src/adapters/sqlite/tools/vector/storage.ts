@@ -268,20 +268,25 @@ export async function verifyVectorColumnsExist(
   adapter: SqliteAdapter,
   resolvedTable: { safeTable: string; schema?: string; table: string },
   columns: { rawCol: string; allowRowid?: boolean }[],
+  existingPragmaRows?: Record<string, unknown>[],
 ): Promise<void> {
   if (columns.length === 0) return;
-  const schemaPrefix = resolvedTable.schema
-    ? `${quoteSingleIdentifier(resolvedTable.schema)}.`
-    : "";
-  const pragma = await adapter.executeReadQuery(
-    `PRAGMA ${schemaPrefix}table_xinfo(${quoteSingleIdentifier(resolvedTable.table)})`,
-  );
+  let pragmaRows = existingPragmaRows;
+  if (pragmaRows === undefined) {
+    const schemaPrefix = resolvedTable.schema
+      ? `${quoteSingleIdentifier(resolvedTable.schema)}.`
+      : "";
+    const pragma = await adapter.executeReadQuery(
+      `PRAGMA ${schemaPrefix}table_xinfo(${quoteSingleIdentifier(resolvedTable.table)})`,
+    );
+    pragmaRows = pragma.rows;
+  }
   if (
-    pragma.rows &&
-    pragma.rows.length > 0 &&
-    pragma.rows[0]?.["name"] !== undefined
+    pragmaRows &&
+    pragmaRows.length > 0 &&
+    pragmaRows[0]?.["name"] !== undefined
   ) {
-    const cols = pragma.rows.map((r) => String(r["name"]));
+    const cols = pragmaRows.map((r) => String(r["name"]));
     for (const { rawCol, allowRowid } of columns) {
       if (!cols.some((c) => c.toLowerCase() === rawCol.toLowerCase())) {
         if (

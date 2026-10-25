@@ -2350,6 +2350,68 @@ describe("Vector Tools", () => {
         )) as { success: boolean; deleted: number };
         expect(delArrThenIdCol.success).toBe(true);
         expect(delArrThenIdCol.deleted).toBe(1);
+
+        // Schema-first options object (schema, { table, ... }) for count and stats
+        const countSchemaFirstOpts = (await api.vector["count"]?.(
+          "aux_vec_db",
+          {
+            table: "aux_vecs",
+            dimensions: 3,
+          },
+        )) as { success: boolean; count: number };
+        expect(countSchemaFirstOpts.success).toBe(true);
+        expect(countSchemaFirstOpts.count).toBe(1);
+
+        const statsSchemaFirstOpts = (await api.vector["stats"]?.(
+          "aux_vec_db",
+          {
+            table: "aux_vecs",
+            sampleSize: 1,
+          },
+        )) as { success: boolean; sampleSize: number; dimensions: number };
+        expect(statsSchemaFirstOpts.success).toBe(true);
+        expect(statsSchemaFirstOpts.sampleSize).toBe(1);
+        expect(statsSchemaFirstOpts.dimensions).toBe(3);
+
+        // Nonexistent schema returns TABLE_NOT_FOUND consistently across count, stats, and dimensions
+        const countMissingSchema = (await api.vector["count"]?.({
+          schema: "nonexistent_schema_xyz",
+          table: "aux_vecs",
+          vectorColumn: "vector",
+        })) as { success: boolean; code: string };
+        expect(countMissingSchema.success).toBe(false);
+        expect(countMissingSchema.code).toBe("TABLE_NOT_FOUND");
+
+        const statsMissingSchema = (await api.vector["stats"]?.({
+          schema: "nonexistent_schema_xyz",
+          table: "aux_vecs",
+        })) as { success: boolean; code: string };
+        expect(statsMissingSchema.success).toBe(false);
+        expect(statsMissingSchema.code).toBe("TABLE_NOT_FOUND");
+
+        const dimsMissingSchema = (await api.vector["dimensions"]?.({
+          schema: "nonexistent_schema_xyz",
+          table: "aux_vecs",
+        })) as { success: boolean; code: string };
+        expect(dimsMissingSchema.success).toBe(false);
+        expect(dimsMissingSchema.code).toBe("TABLE_NOT_FOUND");
+
+        // Nonexistent JSON-array-like column name on SQLITE_DQS still returns COLUMN_NOT_FOUND
+        const countJsonColLiteral = (await api.vector["count"]?.({
+          schema: "aux_vec_db",
+          table: "aux_vecs",
+          vectorColumn: "[1, 2, 3]",
+        })) as { success: boolean; code: string };
+        expect(countJsonColLiteral.success).toBe(false);
+        expect(countJsonColLiteral.code).toBe("COLUMN_NOT_FOUND");
+
+        const statsJsonColLiteral = (await api.vector["stats"]?.({
+          schema: "aux_vec_db",
+          table: "aux_vecs",
+          vectorColumn: "[1, 2, 3]",
+        })) as { success: boolean; code: string };
+        expect(statsJsonColLiteral.success).toBe(false);
+        expect(statsJsonColLiteral.code).toBe("COLUMN_NOT_FOUND");
       } finally {
         await api.admin["detach"]?.("aux_vec_db");
       }

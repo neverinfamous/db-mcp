@@ -93,7 +93,7 @@ async function resolveVectorMetadataTarget(
     pragmaResult = await adapter.executeReadQuery(
       `PRAGMA ${schemaPrefix}table_xinfo(${quoteSingleIdentifier(resolvedTable.table)})`,
     );
-  } catch (pragmaError: unknown) {
+  } catch {
     if (resolvedTable.schema !== undefined) {
       const originalSchema = resolvedTable.schema;
       const originalTable = resolvedTable.table;
@@ -153,18 +153,13 @@ async function resolveVectorMetadataTarget(
           }
         }
       } catch {
-        // Fall through to rethrow original pragmaError
+        // Fall through to let downstream query report TABLE_NOT_FOUND
       }
-      if (pragmaResult === undefined) {
-        throw pragmaError;
-      }
-    } else {
-      throw pragmaError;
     }
   }
 
   if (
-    (!pragmaResult.rows || pragmaResult.rows.length === 0) &&
+    (!pragmaResult?.rows || pragmaResult.rows.length === 0) &&
     resolvedTable.schema === undefined &&
     rawVectorCol.toLowerCase() !== "vector"
   ) {
@@ -199,7 +194,7 @@ async function resolveVectorMetadataTarget(
       // Fall through to standard TABLE_NOT_FOUND
     }
   } else if (
-    pragmaResult.rows &&
+    pragmaResult?.rows &&
     pragmaResult.rows.length > 0 &&
     resolvedTable.schema === undefined
   ) {
@@ -260,7 +255,7 @@ async function resolveVectorMetadataTarget(
     resolvedTable,
     vectorColumn: vc,
     rawVectorCol,
-    pragmaRows: pragmaResult.rows,
+    pragmaRows: pragmaResult?.rows,
   };
 }
 
@@ -286,6 +281,7 @@ export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
           resolvedTable,
           vectorColumn: initialVc,
           rawVectorCol,
+          pragmaRows,
         } = await resolveVectorMetadataTarget(
           adapter,
           input.table,
@@ -371,7 +367,7 @@ export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
         const blobCount = Number(result.rows?.[0]?.["_blob_count"] ?? 0);
 
         if (
-          (count === 0 && rawVectorCol !== undefined) ||
+          rawVectorCol !== undefined ||
           (normalizedConditions !== undefined &&
             normalizedConditions.length > 0)
         ) {
@@ -389,7 +385,12 @@ export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
               }
             }
           }
-          await verifyVectorColumnsExist(adapter, resolvedTable, colsToVerify);
+          await verifyVectorColumnsExist(
+            adapter,
+            resolvedTable,
+            colsToVerify,
+            pragmaRows,
+          );
         }
 
         if (vc !== undefined && blobCond !== undefined && blobCount > 0) {
@@ -447,6 +448,7 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
           resolvedTable,
           vectorColumn: resolvedVecCol,
           rawVectorCol: resolvedRawCol,
+          pragmaRows,
         } = await resolveVectorMetadataTarget(
           adapter,
           input.table,
@@ -513,26 +515,25 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
         const rows = result.rows ?? [];
 
-        if (
-          rows.length === 0 ||
-          (normalizedConditions !== undefined &&
-            normalizedConditions.length > 0)
-        ) {
-          const colsToVerify: { rawCol: string; allowRowid?: boolean }[] = [
-            { rawCol: rawVectorCol },
-          ];
-          if (normalizedConditions !== undefined) {
-            for (const cond of normalizedConditions) {
-              if (!cond.isExpression) {
-                colsToVerify.push({
-                  rawCol: unquoteIdentifier(cond.column),
-                  allowRowid: true,
-                });
-              }
+        const colsToVerify: { rawCol: string; allowRowid?: boolean }[] = [
+          { rawCol: rawVectorCol },
+        ];
+        if (normalizedConditions !== undefined) {
+          for (const cond of normalizedConditions) {
+            if (!cond.isExpression) {
+              colsToVerify.push({
+                rawCol: unquoteIdentifier(cond.column),
+                allowRowid: true,
+              });
             }
           }
-          await verifyVectorColumnsExist(adapter, resolvedTable, colsToVerify);
         }
+        await verifyVectorColumnsExist(
+          adapter,
+          resolvedTable,
+          colsToVerify,
+          pragmaRows,
+        );
 
         for (let i = 0; i < rows.length && validCount < input.sampleSize; i++) {
           if (i > 0 && i % 500 === 0) {

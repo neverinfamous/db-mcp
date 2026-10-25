@@ -13416,6 +13416,32 @@ function normalizeParams(
         "vec_column" in v ||
         "column" in v ||
         "col" in v);
+    const cleanVecToken = (s: string): string =>
+      s
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+    const hasSchemaInObj = (v: unknown): boolean =>
+      isRecord(v) &&
+      ("schema" in v || "database" in v || "db" in v || "alias" in v);
+    const hasDistinctTableInObj = (firstStr: string, v: unknown): boolean => {
+      if (!isRecord(v)) return false;
+      const rawTbl =
+        v["table"] ?? v["tableName"] ?? v["table_name"] ?? v["tbl"];
+      if (typeof rawTbl !== "string" || rawTbl.trim() === "") return false;
+      const firstClean = cleanVecToken(firstStr);
+      const tblClean = cleanVecToken(rawTbl);
+      if (firstClean === tblClean) return false;
+      return (
+        "tableName" in v ||
+        "table_name" in v ||
+        "tbl" in v ||
+        Object.keys(v).length > 1 ||
+        firstClean === "main" ||
+        firstClean === "temp"
+      );
+    };
     if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
@@ -13427,8 +13453,13 @@ function normalizeParams(
     }
     if (args.length >= 2) {
       const slotForIndex = new Array<string | undefined>(args.length);
-      slotForIndex[0] = "table";
-      const usedSlots = new Set<string>(["table"]);
+      const isSchemaFirstWithTableObj =
+        args.length === 2 &&
+        typeof args[0] === "string" &&
+        !hasSchemaInObj(args[1]) &&
+        hasDistinctTableInObj(args[0], args[1]);
+      slotForIndex[0] = isSchemaFirstWithTableObj ? "schema" : "table";
+      const usedSlots = new Set<string>([slotForIndex[0]]);
       for (let i = 1; i < args.length; i++) {
         const arg = args[i];
         if (arg === undefined || arg === null) continue;
@@ -13506,6 +13537,32 @@ function normalizeParams(
         "vec_column" in v ||
         "column" in v ||
         "col" in v);
+    const cleanVecToken = (s: string): string =>
+      s
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+    const hasSchemaInObj = (v: unknown): boolean =>
+      isRecord(v) &&
+      ("schema" in v || "database" in v || "db" in v || "alias" in v);
+    const hasDistinctTableInObj = (firstStr: string, v: unknown): boolean => {
+      if (!isRecord(v)) return false;
+      const rawTbl =
+        v["table"] ?? v["tableName"] ?? v["table_name"] ?? v["tbl"];
+      if (typeof rawTbl !== "string" || rawTbl.trim() === "") return false;
+      const firstClean = cleanVecToken(firstStr);
+      const tblClean = cleanVecToken(rawTbl);
+      if (firstClean === tblClean) return false;
+      return (
+        "tableName" in v ||
+        "table_name" in v ||
+        "tbl" in v ||
+        Object.keys(v).length > 1 ||
+        firstClean === "main" ||
+        firstClean === "temp"
+      );
+    };
     if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
@@ -13517,8 +13574,13 @@ function normalizeParams(
     }
     if (args.length >= 2) {
       const slotForIndex = new Array<string | undefined>(args.length);
-      slotForIndex[0] = "table";
-      const usedSlots = new Set<string>(["table"]);
+      const isSchemaFirstWithTableObj =
+        args.length === 2 &&
+        typeof args[0] === "string" &&
+        !hasSchemaInObj(args[1]) &&
+        hasDistinctTableInObj(args[0], args[1]);
+      slotForIndex[0] = isSchemaFirstWithTableObj ? "schema" : "table";
+      const usedSlots = new Set<string>([slotForIndex[0]]);
       for (let i = 1; i < args.length; i++) {
         const arg = args[i];
         if (arg === undefined || arg === null) continue;
@@ -14983,6 +15045,14 @@ function normalizeParams(
                     methodName === "vectorCount" ||
                     scopedKey === "vector.vectorCount"
                   ? new Set([
+                      "tableName",
+                      "tbl",
+                      ...(["table"].filter(
+                        () =>
+                          result["table"] === undefined ||
+                          argKeys.length > 1 ||
+                          Reflect.get(arg, "table") === result["table"],
+                      )),
                       "conditions",
                       "condition",
                       "filter",
@@ -15008,6 +15078,14 @@ function normalizeParams(
                       scopedKey === "vector.vectorStats" ||
                       (groupName !== "monitoring" && methodName === "stats")
                     ? new Set([
+                        "tableName",
+                        "tbl",
+                        ...(["table"].filter(
+                          () =>
+                            result["table"] === undefined ||
+                            argKeys.length > 1 ||
+                            Reflect.get(arg, "table") === result["table"],
+                        )),
                         "conditions",
                         "condition",
                         "filter",
