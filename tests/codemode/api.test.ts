@@ -1317,6 +1317,35 @@ describe("codemode api", () => {
         }),
         expect.any(Object),
       );
+
+      // Attached-DB schema-first positional arguments for replace & trim
+      await (api2.text as any).replace("aux_db", "test_users", "bio", "old", "new", { id: 1 }, 2);
+      expect(replaceTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          schema: "aux_db",
+          table: "test_users",
+          column: "bio",
+          search: "old",
+          replacement: "new",
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+          expectedVersion: 2,
+        }),
+        expect.any(Object),
+      );
+
+      await (api2.text as any).trim("aux_db", "test_users", "name", "left", " _", 10, 2);
+      expect(trimTool.handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          schema: "aux_db",
+          table: "test_users",
+          column: "name",
+          mode: "left",
+          characters: " _",
+          limit: 10,
+          offset: 2,
+        }),
+        expect.any(Object),
+      );
     });
 
     it("should handle transactions.execute and exec positional arguments", async () => {

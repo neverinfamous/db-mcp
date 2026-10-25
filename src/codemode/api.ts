@@ -3645,13 +3645,10 @@ function normalizeParams(
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim()
         .toLowerCase();
-    const hasLeadingSchema =
-      args.length >= 2 &&
-      typeof args[0] === "string" &&
-      ["main", "temp"].includes(cleanSchemaStr(args[0])) &&
-      typeof args[1] === "string" &&
-      (args.length >= 5 || isRecord(args[args.length - 1]));
-    const startIdx = hasLeadingSchema ? 5 : 4;
+    const isSchemaIdentifier = (s: string): boolean => {
+      const cleaned = cleanSchemaStr(s);
+      return cleaned !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleaned);
+    };
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
       typeof v === "bigint" ||
@@ -3659,6 +3656,19 @@ function normalizeParams(
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
         Number.isFinite(Number(v.trim())));
+    const hasLeadingSchema =
+      args.length >= 2 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      ((["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+        (args.length >= 5 || isRecord(args[args.length - 1]))) ||
+        (args.length >= 5 &&
+          isSchemaIdentifier(args[0]) &&
+          typeof args[2] === "string" &&
+          typeof args[3] === "string" &&
+          typeof args[4] === "string" &&
+          !isNumericArg(args[4])));
+    const startIdx = hasLeadingSchema ? 5 : 4;
     if (hasLeadingSchema || args.length > 4) {
       const dynamicMapping: string[] = hasLeadingSchema
         ? ["schema", "table", "column", "search", "replacement"]
@@ -3690,14 +3700,31 @@ function normalizeParams(
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim()
         .toLowerCase();
+    const isSchemaIdentifier = (s: string): boolean => {
+      const cleaned = cleanSchemaStr(s);
+      return cleaned !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleaned);
+    };
+    const isTrimModeStr = (v: unknown): boolean =>
+      typeof v === "string" &&
+      /^(?:both|left|right|ltrim|rtrim|trim|start|end|leading|trailing|trim_start|trimstart|trim_end|trimend|trim_left|trimleft|trim_right|trimright|all|sides)$/.test(
+        v
+          .trim()
+          .replace(/^["'`]|["'`]$/g, "")
+          .trim()
+          .toLowerCase()
+          .replace(/[\s-]+/g, "_"),
+      );
     const hasLeadingSchema =
       args.length >= 3 &&
       typeof args[0] === "string" &&
-      ["main", "temp"].includes(cleanSchemaStr(args[0])) &&
       typeof args[1] === "string" &&
       typeof args[2] === "string" &&
-      (args.length >= 4 ||
-        !["both", "left", "right"].includes(args[2].trim().toLowerCase()));
+      ((["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+        (args.length >= 4 || !isTrimModeStr(args[2]))) ||
+        (args.length >= 4 &&
+          isSchemaIdentifier(args[0]) &&
+          !isTrimModeStr(args[2]) &&
+          isTrimModeStr(args[3])));
     const startIdx = hasLeadingSchema ? 3 : 2;
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
