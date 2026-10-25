@@ -4328,6 +4328,67 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should normalize TypedArray and Set percentiles and correlation Set/semicolon whereClause args", async () => {
+      const pctTool: ToolDefinition = {
+        name: "sqlite_stats_percentile",
+        description: "Percentile",
+        group: "stats",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const corrTool: ToolDefinition = {
+        name: "sqlite_stats_correlation",
+        description: "Correlation",
+        group: "stats",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const api = createSqliteApi([pctTool, corrTool]);
+      const statsApi = api.stats as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      const f64 = new Float64Array([25, 50, 75]);
+      await statsApi["statsPercentile"]?.("sales", "price", f64);
+      expect(pctTool.handler).toHaveBeenLastCalledWith(
+        { table: "sales", column: "price", percentiles: f64 },
+        expect.any(Object),
+      );
+
+      const pctSet = new Set([25, 50, 75]);
+      await statsApi["statsPercentile"]?.("sales", "price", pctSet);
+      expect(pctTool.handler).toHaveBeenLastCalledWith(
+        { table: "sales", column: "price", percentiles: pctSet },
+        expect.any(Object),
+      );
+
+      await statsApi["statsCorrelation"]?.(
+        "sales",
+        "price",
+        "quantity",
+        "1=1; DROP TABLE sales",
+      );
+      expect(corrTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "sales",
+          column1: "price",
+          column2: "quantity",
+          whereClause: "1=1; DROP TABLE sales",
+        },
+        expect.any(Object),
+      );
+
+      const colSet = new Set(["price", "quantity"]);
+      await statsApi["statsCorrelation"]?.("sales", colSet, "price > 0");
+      expect(corrTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "sales",
+          columns: colSet,
+          whereClause: "price > 0",
+        },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {

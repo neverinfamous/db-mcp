@@ -6265,8 +6265,10 @@ function normalizeParams(
         Number.isFinite(Number(v.trim())));
     const isWhereString = (v: unknown): boolean =>
       typeof v === "string" &&
-      !/[;]|--|\/\*/.test(v) &&
-      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+      !/^["'`[].*["'`\]]$/.test(v.trim()) &&
+      (/[=<>!;]|--|\/\*|\s+(?:is|in|like|glob|between|and|or|not)\s+|\bnull\b/i.test(
+        v,
+      ));
     const isWhereCondArray = (v: unknown): boolean =>
       Array.isArray(v) && v.length > 0 && v.every((item) => isRecord(item));
     const hasPctOptionKey = (v: Record<string, unknown>): boolean =>
@@ -6291,6 +6293,11 @@ function normalizeParams(
       isNumericPct(v) ||
       (Array.isArray(v) && !isWhereCondArray(v)) ||
       ArrayBuffer.isView(v) ||
+      v instanceof Set ||
+      Object.prototype.toString.call(v) === "[object Set]" ||
+      /^\[object (?:BigInt|BigUint|Int|Uint|Float)(?:8|16|32|64)(?:Clamped)?Array\]$/.test(
+        Object.prototype.toString.call(v),
+      ) ||
       (typeof v === "string" &&
         (v.trim().startsWith("[") ||
           (v.includes(",") &&
@@ -6300,7 +6307,10 @@ function normalizeParams(
               .filter((s) => s !== "")
               .every((s) => isNumericPct(s)))));
     const isCondArg = (v: unknown): boolean =>
-      (isRecord(v) && !hasPctOptionKey(v)) ||
+      (isRecord(v) &&
+        !hasPctOptionKey(v) &&
+        !isPctArg(v) &&
+        !isBinaryOrDateValue(v)) ||
       isWhereCondArray(v) ||
       isWhereString(v);
 
@@ -6367,7 +6377,11 @@ function normalizeParams(
     if (
       args.length >= 3 &&
       (isCondArg(args[2]) ||
-        (args.length >= 4 && isRecord(args[2]) && isPctArg(args[3])))
+        (args.length >= 4 &&
+          isRecord(args[2]) &&
+          !isPctArg(args[2]) &&
+          !isBinaryOrDateValue(args[2]) &&
+          isPctArg(args[3])))
     ) {
       if (args.length >= 5 && isNumericPct(args[3]) && isNumericPct(args[4])) {
         const pcts: unknown[] = [];
@@ -6401,8 +6415,29 @@ function normalizeParams(
   ) {
     const isWhereString = (v: unknown): boolean =>
       typeof v === "string" &&
-      !/[;]|--|\/\*/.test(v) &&
-      (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+      !/^["'`[].*["'`\]]$/.test(v.trim()) &&
+      (/[=<>!;]|--|\/\*|\s+(?:is|in|like|glob|between|and|or|not)\s+|\bnull\b/i.test(
+        v,
+      ));
+    const isTwoColArrayOrSet = (v: unknown): boolean => {
+      if (
+        v instanceof Set ||
+        Object.prototype.toString.call(v) === "[object Set]"
+      ) {
+        const arr = Array.from(v as Iterable<unknown>);
+        return (
+          arr.length === 2 &&
+          typeof arr[0] === "string" &&
+          typeof arr[1] === "string"
+        );
+      }
+      return (
+        Array.isArray(v) &&
+        v.length === 2 &&
+        typeof v[0] === "string" &&
+        typeof v[1] === "string"
+      );
+    };
     const isTwoColString = (v: unknown): boolean => {
       if (typeof v !== "string") return false;
       const trimmed = v.trim();
@@ -6440,12 +6475,7 @@ function normalizeParams(
         .trim();
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
-      const isTupleAt2 =
-        (Array.isArray(args[2]) &&
-          args[2].length === 2 &&
-          typeof args[2][0] === "string" &&
-          typeof args[2][1] === "string") ||
-        isTwoColString(args[2]);
+      const isTupleAt2 = isTwoColArrayOrSet(args[2]) || isTwoColString(args[2]);
       const isTwoColsAt2And3 =
         args.length >= 4 &&
         typeof args[2] === "string" &&
@@ -6471,10 +6501,7 @@ function normalizeParams(
     }
     if (
       args.length >= 2 &&
-      ((Array.isArray(args[1]) &&
-        args[1].length === 2 &&
-        typeof args[1][0] === "string" &&
-        typeof args[1][1] === "string") ||
+      (isTwoColArrayOrSet(args[1]) ||
         (isTwoColString(args[1]) &&
           (args.length === 2 ||
             isRecord(args[2]) ||

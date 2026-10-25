@@ -74,6 +74,13 @@ function splitCommaColumns(trimmed: string): string[] | null {
 }
 
 function parseCorrelationColumns(rawCols: unknown): string[] | null {
+  if (
+    rawCols instanceof Set ||
+    Object.prototype.toString.call(rawCols) === "[object Set]"
+  ) {
+    const arr = Array.from(rawCols as Iterable<unknown>);
+    return arr.every((c): c is string => typeof c === "string") ? arr : null;
+  }
   if (Array.isArray(rawCols)) {
     return rawCols.every((c): c is string => typeof c === "string")
       ? rawCols
@@ -201,17 +208,17 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
         );
         const bareCol1 =
           resolvedCol1 ?? extractBareColumnName(input.column1, tableCheck.table);
-        await validateNumericColumn(adapter, input.table, bareCol1);
+        await validateNumericColumn(adapter, input.table, input.column1);
         const bareCol2 =
           resolvedCol2 ?? extractBareColumnName(input.column2, tableCheck.table);
-        await validateNumericColumn(adapter, input.table, bareCol2);
+        await validateNumericColumn(adapter, input.table, input.column2);
 
         const table = formatStatTable(input.table, tableCheck);
         const col1 = quoteSingleIdentifier(
-          resolvedCol1 ?? extractBareColumnName(input.column1, tableCheck.table),
+          bareCol1,
         );
         const col2 = quoteSingleIdentifier(
-          resolvedCol2 ?? extractBareColumnName(input.column2, tableCheck.table),
+          bareCol2,
         );
 
         let baseWhere = `WHERE ${col1} IS NOT NULL AND typeof(${col1}) IN ('integer', 'real') AND ${col1} > -9e999 AND ${col1} < 9e999 

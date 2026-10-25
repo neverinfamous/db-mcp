@@ -65,7 +65,7 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
           input.table,
           input.column,
         );
-        await validateNumericColumn(adapter, input.table, resolvedCol);
+        await validateNumericColumn(adapter, input.table, input.column);
 
         const table = formatStatTable(input.table, tableCheck);
         const column = quoteSingleIdentifier(resolvedCol);

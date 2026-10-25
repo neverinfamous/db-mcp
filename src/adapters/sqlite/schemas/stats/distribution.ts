@@ -37,7 +37,20 @@ const coercePercentiles = (val: unknown): unknown => {
     const num = Number(val);
     return [num === 0 ? 0 : num];
   }
-  if (ArrayBuffer.isView(val) && !(val instanceof DataView)) {
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    return Array.from(val as Iterable<unknown>);
+  }
+  if (
+    (ArrayBuffer.isView(val) &&
+      !(val instanceof DataView) &&
+      Object.prototype.toString.call(val) !== "[object DataView]") ||
+    /^\[object (?:BigInt|BigUint|Int|Uint|Float)(?:8|16|32|64)(?:Clamped)?Array\]$/.test(
+      Object.prototype.toString.call(val),
+    )
+  ) {
     if (val instanceof Uint8Array) {
       const text = new TextDecoder().decode(val).trim();
       if (text.startsWith("[") && text.endsWith("]")) {
@@ -49,7 +62,7 @@ const coercePercentiles = (val: unknown): unknown => {
         }
       }
     }
-    return Array.from(val as unknown as ArrayLike<unknown>);
+    return Array.from(val as ArrayLike<unknown>);
   }
   if (typeof val === "string") {
     const trimmed = val.trim();

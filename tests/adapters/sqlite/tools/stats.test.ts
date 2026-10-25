@@ -463,10 +463,10 @@ describe("Statistics Tools", () => {
 
     it("should resolve dotted table and column names, table-qualified dotted columns, literal table-prefixed columns, and string percentiles", async () => {
       await adapter.executeWriteQuery(
-        'CREATE TABLE "dot.perc" ("my.val" REAL, "dot.perc.literal" REAL, "tag.col" TEXT)',
+        'CREATE TABLE "dot.perc" ("my.val" REAL, "dot.perc.literal" REAL, "tag.col" TEXT, "dot.perc.tag.col" REAL)',
       );
       await adapter.executeWriteQuery(
-        `INSERT INTO "dot.perc" VALUES (10, 100, 'a'), (20, 200, 'a'), (30, 300, 'b')`,
+        `INSERT INTO "dot.perc" VALUES (10, 100, 'a', 15), (20, 200, 'a', 25), (30, 300, 'b', 35)`,
       );
 
       const result = (await tools.get("sqlite_stats_percentile")?.({
@@ -499,6 +499,20 @@ describe("Statistics Tools", () => {
       expect(litRes.success).toBe(true);
       expect(litRes.count).toBe(3);
       expect(litRes.percentiles).toEqual([{ percentile: 50, value: 200 }]);
+
+      // Outer-quoted literal column name when bare suffix is TEXT ("tag.col" is TEXT, "dot.perc.tag.col" is REAL)
+      const quotedShadowRes = (await tools.get("sqlite_stats_percentile")?.({
+        table: "dot.perc",
+        column: '"dot.perc.tag.col"',
+        percentiles: new Set([50]),
+      })) as {
+        success: boolean;
+        count: number;
+        percentiles: { percentile: number; value: number }[];
+      };
+      expect(quotedShadowRes.success).toBe(true);
+      expect(quotedShadowRes.count).toBe(3);
+      expect(quotedShadowRes.percentiles).toEqual([{ percentile: 50, value: 25 }]);
     });
 
     it("should reject empty percentiles array and hex strings", async () => {
@@ -548,10 +562,10 @@ describe("Statistics Tools", () => {
 
     it("should resolve dotted identifiers, table-qualified dotted columns, literal table-prefixed columns, parameter aliases, and columns tuple", async () => {
       await adapter.executeWriteQuery(
-        'CREATE TABLE "dot.corr" ("my.x" REAL, "my.y" REAL, "dot.corr.lit_x" REAL, "dot.corr.lit_y" REAL, "tag.col" TEXT)',
+        'CREATE TABLE "dot.corr" ("my.x" REAL, "my.y" REAL, "dot.corr.lit_x" REAL, "dot.corr.lit_y" REAL, "tag.col" TEXT, "dot.corr.tag.col" REAL)',
       );
       await adapter.executeWriteQuery(
-        `INSERT INTO "dot.corr" VALUES (10, 20, 1, 2, 'a'), (20, 40, 2, 4, 'a'), (30, 60, 3, 6, 'b')`,
+        `INSERT INTO "dot.corr" VALUES (10, 20, 1, 2, 'a', 5), (20, 40, 2, 4, 'a', 10), (30, 60, 3, 6, 'b', 15)`,
       );
 
       const res1 = (await tools.get("sqlite_stats_correlation")?.({
@@ -571,6 +585,14 @@ describe("Statistics Tools", () => {
       expect(res2.success).toBe(true);
       expect(res2.n).toBe(3);
       expect(res2.correlation).toBe(1);
+
+      const resQuotedShadow = (await tools.get("sqlite_stats_correlation")?.({
+        table: "dot.corr",
+        columns: new Set(['"dot.corr.tag.col"', '"my.y"']),
+      })) as { success: boolean; n: number; correlation: number };
+      expect(resQuotedShadow.success).toBe(true);
+      expect(resQuotedShadow.n).toBe(3);
+      expect(resQuotedShadow.correlation).toBe(1);
     });
 
     it("should reject quoted and table-qualified non-numeric columns", async () => {
