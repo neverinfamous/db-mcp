@@ -373,6 +373,7 @@ function normalizeParams(
           (methodName === "vacuum" || scopedKey === "admin.vacuum") &&
           (typeof arg === "boolean" ||
             typeof arg === "number" ||
+            typeof arg === "bigint" ||
             (typeof arg === "string" &&
               ["true", "false", "1", "0"].includes(arg.trim().toLowerCase())))
         ) {
@@ -13834,6 +13835,7 @@ function normalizeParams(
     (methodName === "vacuum" || scopedKey === "admin.vacuum") &&
     (typeof args[0] === "boolean" ||
       typeof args[0] === "number" ||
+      typeof args[0] === "bigint" ||
       (typeof args[0] === "string" &&
         ["true", "false", "1", "0"].includes(args[0].trim().toLowerCase())))
   ) {

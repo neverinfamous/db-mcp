@@ -161,10 +161,16 @@ export function createListVirtualTablesTool(
           dbsToSearch: string[],
           patternFilter: string | undefined,
         ): Promise<void> => {
-          const parsedPattern =
+          const parsedPatternRaw =
             patternFilter !== undefined
               ? parseTableReference(patternFilter)
               : undefined;
+          const parsedPattern =
+            parsedPatternRaw?.schema !== undefined
+              ? parsedPatternRaw
+              : patternFilter !== undefined
+                ? parseTableReference(unquoteIdentifier(patternFilter.trim()))
+                : undefined;
 
           for (const dbName of dbsToSearch) {
             let sql = `SELECT name, sql FROM "${dbName.replace(/"/g, '""')}".sqlite_master WHERE type = 'table' AND sql LIKE '%VIRTUAL%'`;
