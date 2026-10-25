@@ -306,7 +306,11 @@ const resolveFtsCreateAliases = (val: unknown): unknown => {
       normalized["col"],
       normalized["field"],
     );
-    let columns: unknown = rawColumns;
+    let columns: unknown =
+      rawColumns instanceof Set ||
+      Object.prototype.toString.call(rawColumns) === "[object Set]"
+        ? Array.from(rawColumns as Iterable<unknown>)
+        : rawColumns;
     if (typeof rawColumns === "string") {
       const trimmed = rawColumns.trim();
       if (trimmed === "") {
@@ -545,7 +549,11 @@ const resolveTableAlias = (val: unknown): unknown => {
       normalized["col"],
       normalized["field"],
     );
-    let columns: unknown = rawColumns;
+    let columns: unknown =
+      rawColumns instanceof Set ||
+      Object.prototype.toString.call(rawColumns) === "[object Set]"
+        ? Array.from(rawColumns as Iterable<unknown>)
+        : rawColumns;
     if (typeof rawColumns === "string") {
       const trimmed = rawColumns.trim();
       if (trimmed === "") {

@@ -881,10 +881,83 @@ describe("FTS Tools", () => {
       >;
       const opt2ArgFts = await textApi["ftsCreate"]?.("main", {
         tableName: "opt_2arg_fts",
-        columns: ["title"],
+        columns: new Set(["title"]),
       });
       expect(opt2ArgFts?.["success"]).toBe(true);
       expect(opt2ArgFts?.["tableName"]).toBe("opt_2arg_fts");
+      await adapter.executeWriteQuery(
+        `INSERT INTO opt_2arg_fts VALUES ('schema_first_search_token')`,
+      );
+
+      // Outer-quoted schema.table resolution in search and rebuild
+      const outerQuotedRebuild = await textApi["ftsRebuild"]?.(
+        '"main.opt_2arg_fts"',
+      );
+      expect(outerQuotedRebuild?.["success"]).toBe(true);
+
+      const outerQuotedSearch = await textApi["ftsSearch"]?.({
+        table: '"main.opt_2arg_fts"',
+        query: "schema_first_search_token",
+        columns: new Set(["title"]),
+      });
+      expect(outerQuotedSearch?.["success"]).toBe(true);
+      expect(outerQuotedSearch?.["rowCount"]).toBe(1);
+
+      // 2-arg (schema, optionsObj), 3-arg (schema, table, optionsObj), BigInt limit/offset, and Set columns in Code Mode
+      const rebuild2ArgOpt = await textApi["ftsRebuild"]?.("main", {
+        table: "opt_2arg_fts",
+      });
+      expect(rebuild2ArgOpt?.["success"]).toBe(true);
+
+      const search2ArgOpt = await textApi["ftsSearch"]?.("main", {
+        table: "opt_2arg_fts",
+        query: "schema_first_search_token",
+        limit: 1,
+      });
+      expect(search2ArgOpt?.["success"]).toBe(true);
+      expect(search2ArgOpt?.["rowCount"]).toBe(1);
+
+      const search3ArgOpt = await textApi["ftsSearch"]?.(
+        "main",
+        "opt_2arg_fts",
+        {
+          query: "schema_first_search_token",
+          limit: 1,
+        },
+      );
+      expect(search3ArgOpt?.["success"]).toBe(true);
+      expect(search3ArgOpt?.["rowCount"]).toBe(1);
+
+      const searchBigIntSetPos = await textApi["ftsSearch"]?.(
+        "opt_2arg_fts",
+        "schema_first_search_token",
+        new Set(["title"]),
+        1n,
+        0n,
+      );
+      expect(searchBigIntSetPos?.["success"]).toBe(true);
+      expect(searchBigIntSetPos?.["rowCount"]).toBe(1);
+
+      const match3ArgOpt = await textApi["ftsMatchInfo"]?.(
+        "main",
+        "opt_2arg_fts",
+        {
+          query: "schema_first_search_token",
+        },
+      );
+      expect(match3ArgOpt?.["success"]).toBe(true);
+      expect(match3ArgOpt?.["rowCount"]).toBe(1);
+
+      const headline3ArgOpt = await textApi["ftsHeadline"]?.(
+        "main",
+        "opt_2arg_fts",
+        {
+          query: "schema_first_search_token",
+          columns: new Set(["title"]),
+        },
+      );
+      expect(headline3ArgOpt?.["success"]).toBe(true);
+      expect(headline3ArgOpt?.["rowCount"]).toBe(1);
 
       await adapter.executeScript(`ATTACH DATABASE ':memory:' AS aux_fts_db`);
       await adapter.executeWriteQuery(

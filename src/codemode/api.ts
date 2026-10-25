@@ -3050,6 +3050,10 @@ function normalizeParams(
       /^(?:unicode61|ascii|porter|trigram|full|column|none|true|false|\d+(?:[\s,]+\d+)*)$/i.test(
         v.trim(),
       );
+    const isSetOrArray = (v: unknown): boolean =>
+      Array.isArray(v) ||
+      v instanceof Set ||
+      Object.prototype.toString.call(v) === "[object Set]";
     const hasLeadingSchema =
       args.length >= 3 &&
       typeof args[0] === "string" &&
@@ -3061,8 +3065,8 @@ function normalizeParams(
           !isFtsOptionKeyword(args[2]) &&
           !args[2].includes(",") &&
           !/^\s*\[/.test(args[2]) &&
-          ((Array.isArray(args[3]) &&
-            args[3].some(
+          ((isSetOrArray(args[3]) &&
+            Array.from(args[3] as Iterable<unknown>).some(
               (item) =>
                 typeof item === "string" && !/^\d+$/.test(item.trim()),
             )) ||
@@ -3091,13 +3095,14 @@ function normalizeParams(
         )) ||
       typeof thirdArg === "boolean" ||
       typeof thirdArg === "number" ||
+      typeof thirdArg === "bigint" ||
       (typeof thirdArg === "string" &&
         /^(?:unicode61|ascii|porter|trigram|full|column|none|true|false|\d+(?:[\s,]+\d+)*)$/i.test(
           thirdArg.trim(),
         ));
     const isStandalonePositional =
       args.length >= 2 + schemaOffset &&
-      (Array.isArray(secondArg) ||
+      (isSetOrArray(secondArg) ||
         (typeof secondArg === "string" &&
           (args.length === 2 + schemaOffset ||
             secondArg.includes(",") ||
@@ -3120,6 +3125,9 @@ function normalizeParams(
     ];
     for (let i = startIdx; i < args.length; i++) {
       const arg = args[i];
+      if (i === args.length - 1 && isRecord(arg)) {
+        break;
+      }
       const trimmedStr = typeof arg === "string" ? arg.trim().toLowerCase() : "";
       if (
         (typeof arg === "boolean" ||
@@ -3157,9 +3165,11 @@ function normalizeParams(
           const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
           if (fallback !== undefined) dynamicMapping.push(fallback);
         }
-      } else if (typeof arg === "number") {
+      } else if (typeof arg === "number" || typeof arg === "bigint") {
         if (
-          (arg === 0 || (arg === 1 && dynamicMapping.includes("prefix"))) &&
+          (arg === 0 ||
+            arg === 0n ||
+            ((arg === 1 || arg === 1n) && dynamicMapping.includes("prefix"))) &&
           !dynamicMapping.includes("columnsize")
         ) {
           dynamicMapping.push("columnsize");
@@ -3171,7 +3181,7 @@ function normalizeParams(
           const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
           if (fallback !== undefined) dynamicMapping.push(fallback);
         }
-      } else if (Array.isArray(arg) && !dynamicMapping.includes("prefix")) {
+      } else if (isSetOrArray(arg) && !dynamicMapping.includes("prefix")) {
         dynamicMapping.push("prefix");
       } else if (typeof arg === "string" && !dynamicMapping.includes("tokenizer")) {
         dynamicMapping.push("tokenizer");
@@ -3181,6 +3191,62 @@ function normalizeParams(
       }
     }
     effectiveParamMapping = dynamicMapping;
+  }
+  if (
+    methodName === "ftsRebuild" ||
+    scopedKey === "text.ftsRebuild" ||
+    methodName === "rebuildFts" ||
+    scopedKey === "text.rebuildFts" ||
+    (groupName === "text" && methodName === "rebuild") ||
+    scopedKey === "text.rebuild" ||
+    methodName === "ftsSearch" ||
+    scopedKey === "text.ftsSearch" ||
+    methodName === "searchFts" ||
+    scopedKey === "text.searchFts" ||
+    methodName === "ftsMatchInfo" ||
+    scopedKey === "text.ftsMatchInfo" ||
+    methodName === "matchInfo" ||
+    scopedKey === "text.matchInfo" ||
+    methodName === "ftsMatch" ||
+    scopedKey === "text.ftsMatch" ||
+    methodName === "ftsHeadline" ||
+    scopedKey === "text.ftsHeadline" ||
+    methodName === "headline" ||
+    scopedKey === "text.headline" ||
+    methodName === "ftsHighlight" ||
+    scopedKey === "text.ftsHighlight" ||
+    (groupName === "text" && methodName === "highlight") ||
+    scopedKey === "text.highlight"
+  ) {
+    if (
+      args.length === 2 &&
+      typeof args[0] === "string" &&
+      isRecord(args[1]) &&
+      ("table" in args[1] ||
+        "tableName" in args[1] ||
+        "table_name" in args[1] ||
+        "ftsTable" in args[1] ||
+        "fts_table" in args[1] ||
+        "name" in args[1] ||
+        "tbl" in args[1]) &&
+      !(
+        "schema" in args[1] ||
+        "database" in args[1] ||
+        "db" in args[1] ||
+        "alias" in args[1]
+      )
+    ) {
+      const result: Record<string, unknown> = {
+        schema: args[0],
+      };
+      for (const [k, v] of Object.entries(args[1])) {
+        const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>
+          letter.toUpperCase(),
+        );
+        result[camelKey] = v;
+      }
+      return result;
+    }
   }
   if (
     methodName === "ftsSearch" ||
@@ -3193,77 +3259,111 @@ function normalizeParams(
       const secondStr = typeof args[1] === "string" ? args[1].trim() : "";
       const thirdStr = typeof args[2] === "string" ? args[2].trim() : "";
       const cleanFirst = firstStr.replace(/^["'`[]|["'`\]]$/g, "").toLowerCase();
-      const fourthArg = args[3];
-      const fourthStr = typeof fourthArg === "string" ? fourthArg.trim() : "";
-      const isFourthColumnsArg =
-        args.length >= 4 &&
-        (Array.isArray(fourthArg) ||
-          (typeof fourthArg === "string" &&
-            fourthStr.length > 0 &&
-            !/^(?:true|false)$/i.test(fourthStr) &&
-            !/^[+-]?\d+$/.test(fourthStr) &&
-            !/^eyJ[A-Za-z0-9+/=_-]+$/.test(fourthStr)));
-      const hasLeadingSchema =
-        (["main", "temp"].includes(cleanFirst) || isFourthColumnsArg) &&
-        firstStr.length > 0 &&
-        secondStr.length > 0 &&
-        thirdStr.length > 0;
-      const dynamicMapping: string[] = hasLeadingSchema
-        ? ["schema", "table", "query"]
-        : ["table", "query"];
-      const startIndex = hasLeadingSchema ? 3 : 2;
-      const boolKeys = ["highlight", "includeFacets", "includeRowData"];
-      const restKeys = [
-        "columns",
-        "limit",
-        "offset",
-        "highlight",
-        "includeFacets",
-        "includeRowData",
-        "cursor",
-      ];
-      for (let i = startIndex; i < args.length; i++) {
-        const arg = args[i];
-        const trimmedStr = typeof arg === "string" ? arg.trim() : "";
-        const isBoolStr =
-          typeof arg === "string" && /^(?:true|false)$/i.test(trimmedStr);
-        const isNumericStr =
-          typeof arg === "string" && /^[+-]?\d+$/.test(trimmedStr);
+      const thirdIsQueryOptionsObj =
+        args.length === 3 &&
+        isRecord(args[2]) &&
+        ("query" in args[2] ||
+          "search" in args[2] ||
+          "searchTerm" in args[2] ||
+          "search_term" in args[2] ||
+          "term" in args[2] ||
+          "q" in args[2] ||
+          "text" in args[2] ||
+          "match" in args[2]) &&
+        !(
+          "schema" in args[2] ||
+          "database" in args[2] ||
+          "db" in args[2] ||
+          "alias" in args[2]
+        );
+      if (firstStr.length > 0 && secondStr.length > 0 && thirdIsQueryOptionsObj) {
+        effectiveParamMapping = ["schema", "table"];
+      } else {
+        const fourthArg = args[3];
+        const fourthStr = typeof fourthArg === "string" ? fourthArg.trim() : "";
+        const isFourthColumnsArg =
+          args.length >= 4 &&
+          (Array.isArray(fourthArg) ||
+            fourthArg instanceof Set ||
+            Object.prototype.toString.call(fourthArg) === "[object Set]" ||
+            (typeof fourthArg === "string" &&
+              fourthStr.length > 0 &&
+              !/^(?:true|false)$/i.test(fourthStr) &&
+              !/^[+-]?\d+$/.test(fourthStr) &&
+              !/^eyJ[A-Za-z0-9+/=_-]+$/.test(fourthStr)));
+        const hasLeadingSchema =
+          (["main", "temp"].includes(cleanFirst) || isFourthColumnsArg) &&
+          firstStr.length > 0 &&
+          secondStr.length > 0 &&
+          thirdStr.length > 0;
+        const dynamicMapping: string[] = hasLeadingSchema
+          ? ["schema", "table", "query"]
+          : ["table", "query"];
+        const startIndex = hasLeadingSchema ? 3 : 2;
+        const boolKeys = ["highlight", "includeFacets", "includeRowData"];
+        const restKeys = [
+          "columns",
+          "limit",
+          "offset",
+          "highlight",
+          "includeFacets",
+          "includeRowData",
+          "cursor",
+        ];
+        for (let i = startIndex; i < args.length; i++) {
+          const arg = args[i];
+          if (i === args.length - 1 && isRecord(arg)) {
+            break;
+          }
+          const trimmedStr = typeof arg === "string" ? arg.trim() : "";
+          const isBoolStr =
+            typeof arg === "string" && /^(?:true|false)$/i.test(trimmedStr);
+          const isNumericStr =
+            typeof arg === "string" && /^[+-]?\d+$/.test(trimmedStr);
+          const isSetOrArrayArg =
+            Array.isArray(arg) ||
+            arg instanceof Set ||
+            Object.prototype.toString.call(arg) === "[object Set]";
 
-        if (Array.isArray(arg) && !dynamicMapping.includes("columns")) {
-          dynamicMapping.push("columns");
-        } else if (typeof arg === "number" || isNumericStr) {
-          if (!dynamicMapping.includes("limit")) {
-            dynamicMapping.push("limit");
-          } else if (!dynamicMapping.includes("offset")) {
-            dynamicMapping.push("offset");
+          if (isSetOrArrayArg && !dynamicMapping.includes("columns")) {
+            dynamicMapping.push("columns");
+          } else if (
+            typeof arg === "number" ||
+            typeof arg === "bigint" ||
+            isNumericStr
+          ) {
+            if (!dynamicMapping.includes("limit")) {
+              dynamicMapping.push("limit");
+            } else if (!dynamicMapping.includes("offset")) {
+              dynamicMapping.push("offset");
+            } else {
+              const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+              if (fallback !== undefined) dynamicMapping.push(fallback);
+            }
+          } else if (typeof arg === "boolean" || isBoolStr) {
+            const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
+            if (nextBool !== undefined) {
+              dynamicMapping.push(nextBool);
+            }
+          } else if (typeof arg === "string") {
+            if (
+              i === startIndex &&
+              !dynamicMapping.includes("columns") &&
+              !/^eyJ[A-Za-z0-9+/=_-]+$/.test(trimmedStr)
+            ) {
+              dynamicMapping.push("columns");
+            } else if (!dynamicMapping.includes("cursor")) {
+              dynamicMapping.push("cursor");
+            } else if (!dynamicMapping.includes("columns")) {
+              dynamicMapping.push("columns");
+            }
           } else {
             const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
             if (fallback !== undefined) dynamicMapping.push(fallback);
           }
-        } else if (typeof arg === "boolean" || isBoolStr) {
-          const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
-          if (nextBool !== undefined) {
-            dynamicMapping.push(nextBool);
-          }
-        } else if (typeof arg === "string") {
-          if (
-            i === startIndex &&
-            !dynamicMapping.includes("columns") &&
-            !/^eyJ[A-Za-z0-9+/=_-]+$/.test(trimmedStr)
-          ) {
-            dynamicMapping.push("columns");
-          } else if (!dynamicMapping.includes("cursor")) {
-            dynamicMapping.push("cursor");
-          } else if (!dynamicMapping.includes("columns")) {
-            dynamicMapping.push("columns");
-          }
-        } else {
-          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
-          if (fallback !== undefined) dynamicMapping.push(fallback);
         }
+        effectiveParamMapping = dynamicMapping;
       }
-      effectiveParamMapping = dynamicMapping;
     }
   }
   if (
@@ -3279,64 +3379,95 @@ function normalizeParams(
       const secondStr = typeof args[1] === "string" ? args[1].trim() : "";
       const thirdStr = typeof args[2] === "string" ? args[2].trim() : "";
       const cleanFirst = firstStr.replace(/^["'`[]|["'`\]]$/g, "").toLowerCase();
-      const hasLeadingSchema =
-        ["main", "temp"].includes(cleanFirst) &&
-        secondStr.length > 0 &&
-        thirdStr.length > 0 &&
-        !/^(?:bm25|rank|summary|raw)$/i.test(thirdStr);
-      const dynamicMapping: string[] = hasLeadingSchema
-        ? ["schema", "table", "query"]
-        : ["table", "query"];
-      const startIndex = hasLeadingSchema ? 3 : 2;
-      const restKeys = [
-        "format",
-        "bm25Weights",
-        "limit",
-        "offset",
-        "includeRowData",
-      ];
-      for (let i = startIndex; i < args.length; i++) {
-        const arg = args[i];
-        const trimmedStr = typeof arg === "string" ? arg.trim() : "";
-        const isWeightLikeStr =
-          typeof arg === "string" &&
-          (trimmedStr.startsWith("[") ||
-            (trimmedStr.includes(",") && /^[+-]?\d/.test(trimmedStr)));
-        const isBoolStr =
-          typeof arg === "string" && /^(?:true|false)$/i.test(trimmedStr);
-        const isNumericStr =
-          typeof arg === "string" && /^[+-]?\d+$/.test(trimmedStr);
+      const thirdIsQueryOptionsObj =
+        args.length === 3 &&
+        isRecord(args[2]) &&
+        ("query" in args[2] ||
+          "search" in args[2] ||
+          "searchTerm" in args[2] ||
+          "search_term" in args[2] ||
+          "term" in args[2] ||
+          "q" in args[2] ||
+          "text" in args[2] ||
+          "match" in args[2]) &&
+        !(
+          "schema" in args[2] ||
+          "database" in args[2] ||
+          "db" in args[2] ||
+          "alias" in args[2]
+        );
+      if (firstStr.length > 0 && secondStr.length > 0 && thirdIsQueryOptionsObj) {
+        effectiveParamMapping = ["schema", "table"];
+      } else {
+        const hasLeadingSchema =
+          ["main", "temp"].includes(cleanFirst) &&
+          secondStr.length > 0 &&
+          thirdStr.length > 0 &&
+          !/^(?:bm25|rank|summary|raw)$/i.test(thirdStr);
+        const dynamicMapping: string[] = hasLeadingSchema
+          ? ["schema", "table", "query"]
+          : ["table", "query"];
+        const startIndex = hasLeadingSchema ? 3 : 2;
+        const restKeys = [
+          "format",
+          "bm25Weights",
+          "limit",
+          "offset",
+          "includeRowData",
+        ];
+        for (let i = startIndex; i < args.length; i++) {
+          const arg = args[i];
+          if (i === args.length - 1 && isRecord(arg)) {
+            break;
+          }
+          const trimmedStr = typeof arg === "string" ? arg.trim() : "";
+          const isWeightLikeStr =
+            typeof arg === "string" &&
+            (trimmedStr.startsWith("[") ||
+              (trimmedStr.includes(",") && /^[+-]?\d/.test(trimmedStr)));
+          const isBoolStr =
+            typeof arg === "string" && /^(?:true|false)$/i.test(trimmedStr);
+          const isNumericStr =
+            typeof arg === "string" && /^[+-]?\d+$/.test(trimmedStr);
 
-        if (
-          (Array.isArray(arg) ||
-            arg instanceof Float32Array ||
-            arg instanceof Float64Array ||
-            isWeightLikeStr) &&
-          !dynamicMapping.includes("bm25Weights")
-        ) {
-          dynamicMapping.push("bm25Weights");
-        } else if (
-          (typeof arg === "boolean" || isBoolStr) &&
-          !dynamicMapping.includes("includeRowData")
-        ) {
-          dynamicMapping.push("includeRowData");
-        } else if (typeof arg === "number" || isNumericStr) {
-          if (!dynamicMapping.includes("limit")) {
-            dynamicMapping.push("limit");
-          } else if (!dynamicMapping.includes("offset")) {
-            dynamicMapping.push("offset");
+          if (
+            (Array.isArray(arg) ||
+              arg instanceof Float32Array ||
+              arg instanceof Float64Array ||
+              isWeightLikeStr) &&
+            !dynamicMapping.includes("bm25Weights")
+          ) {
+            dynamicMapping.push("bm25Weights");
+          } else if (
+            (typeof arg === "boolean" || isBoolStr) &&
+            !dynamicMapping.includes("includeRowData")
+          ) {
+            dynamicMapping.push("includeRowData");
+          } else if (
+            typeof arg === "number" ||
+            typeof arg === "bigint" ||
+            isNumericStr
+          ) {
+            if (!dynamicMapping.includes("limit")) {
+              dynamicMapping.push("limit");
+            } else if (!dynamicMapping.includes("offset")) {
+              dynamicMapping.push("offset");
+            } else {
+              const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+              if (fallback !== undefined) dynamicMapping.push(fallback);
+            }
+          } else if (
+            typeof arg === "string" &&
+            !dynamicMapping.includes("format")
+          ) {
+            dynamicMapping.push("format");
           } else {
             const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
             if (fallback !== undefined) dynamicMapping.push(fallback);
           }
-        } else if (typeof arg === "string" && !dynamicMapping.includes("format")) {
-          dynamicMapping.push("format");
-        } else {
-          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
-          if (fallback !== undefined) dynamicMapping.push(fallback);
         }
+        effectiveParamMapping = dynamicMapping;
       }
-      effectiveParamMapping = dynamicMapping;
     }
   }
   if (
@@ -3354,91 +3485,123 @@ function normalizeParams(
       const secondStr = typeof args[1] === "string" ? args[1].trim() : "";
       const thirdStr = typeof args[2] === "string" ? args[2].trim() : "";
       const cleanFirst = firstStr.replace(/^["'`[]|["'`\]]$/g, "").toLowerCase();
-      const hasLeadingSchema =
-        ["main", "temp"].includes(cleanFirst) &&
-        secondStr.length > 0 &&
-        thirdStr.length > 0;
-      const dynamicMapping: string[] = hasLeadingSchema
-        ? ["schema", "table", "query"]
-        : ["table", "query"];
-      const startIndex = hasLeadingSchema ? 3 : 2;
-      const restKeys = [
-        "column",
-        "startSel",
-        "stopSel",
-        "snippetWords",
-        "limit",
-        "offset",
-        "includeRowData",
-      ];
-      for (let i = startIndex; i < args.length; i++) {
-        const arg = args[i];
-        const trimmedStr = typeof arg === "string" ? arg.trim() : "";
-        const isBoolStr =
-          typeof arg === "string" && /^(?:true|false)$/i.test(trimmedStr);
-        const isNumericStr =
-          typeof arg === "string" && /^[+-]?\d+$/.test(trimmedStr);
+      const thirdIsQueryOptionsObj =
+        args.length === 3 &&
+        isRecord(args[2]) &&
+        ("query" in args[2] ||
+          "search" in args[2] ||
+          "searchTerm" in args[2] ||
+          "search_term" in args[2] ||
+          "term" in args[2] ||
+          "q" in args[2] ||
+          "text" in args[2] ||
+          "match" in args[2]) &&
+        !(
+          "schema" in args[2] ||
+          "database" in args[2] ||
+          "db" in args[2] ||
+          "alias" in args[2]
+        );
+      if (firstStr.length > 0 && secondStr.length > 0 && thirdIsQueryOptionsObj) {
+        effectiveParamMapping = ["schema", "table"];
+      } else {
+        const hasLeadingSchema =
+          ["main", "temp"].includes(cleanFirst) &&
+          secondStr.length > 0 &&
+          thirdStr.length > 0;
+        const dynamicMapping: string[] = hasLeadingSchema
+          ? ["schema", "table", "query"]
+          : ["table", "query"];
+        const startIndex = hasLeadingSchema ? 3 : 2;
+        const restKeys = [
+          "column",
+          "startSel",
+          "stopSel",
+          "snippetWords",
+          "limit",
+          "offset",
+          "includeRowData",
+        ];
+        for (let i = startIndex; i < args.length; i++) {
+          const arg = args[i];
+          if (i === args.length - 1 && isRecord(arg)) {
+            break;
+          }
+          const trimmedStr = typeof arg === "string" ? arg.trim() : "";
+          const isBoolStr =
+            typeof arg === "string" && /^(?:true|false)$/i.test(trimmedStr);
+          const isNumericStr =
+            typeof arg === "string" && /^[+-]?\d+$/.test(trimmedStr);
+          const isSetOrArrayArg =
+            Array.isArray(arg) ||
+            arg instanceof Set ||
+            Object.prototype.toString.call(arg) === "[object Set]";
 
-        if (
-          (typeof arg === "boolean" || isBoolStr) &&
-          !dynamicMapping.includes("includeRowData")
-        ) {
-          dynamicMapping.push("includeRowData");
-        } else if (
-          Array.isArray(arg) &&
-          !dynamicMapping.includes("column") &&
-          !dynamicMapping.includes("columns")
-        ) {
-          dynamicMapping.push("columns");
-        } else if (typeof arg === "number" || isNumericStr) {
           if (
-            dynamicMapping.includes("stopSel") &&
-            !dynamicMapping.includes("snippetWords")
+            (typeof arg === "boolean" || isBoolStr) &&
+            !dynamicMapping.includes("includeRowData")
           ) {
-            dynamicMapping.push("snippetWords");
-          } else if (!dynamicMapping.includes("limit")) {
-            dynamicMapping.push("limit");
-          } else if (!dynamicMapping.includes("offset")) {
-            dynamicMapping.push("offset");
-          } else if (!dynamicMapping.includes("snippetWords")) {
-            dynamicMapping.push("snippetWords");
-          } else {
-            const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
-            if (fallback !== undefined) dynamicMapping.push(fallback);
-          }
-        } else if (typeof arg === "string") {
-          const nextArg = args[i + 1];
-          const nextTrimmed =
-            typeof nextArg === "string" ? nextArg.trim() : undefined;
-          const isBracketTagPair =
-            /^\[[^\]]+\]$/.test(trimmedStr) &&
-            nextTrimmed !== undefined &&
-            /^\[\/?[^\]]*\]$/.test(nextTrimmed);
-          const isMarkerLike =
-            (!(trimmedStr === "*" && typeof nextArg !== "string") &&
-              /^<[^>]+>$|^[*_~`>|<={}[\]()]+$/.test(trimmedStr)) ||
-            isBracketTagPair;
-          if (
+            dynamicMapping.push("includeRowData");
+          } else if (
+            isSetOrArrayArg &&
             !dynamicMapping.includes("column") &&
-            !dynamicMapping.includes("columns") &&
-            !dynamicMapping.includes("startSel") &&
-            !isMarkerLike
+            !dynamicMapping.includes("columns")
           ) {
-            dynamicMapping.push("column");
-          } else if (!dynamicMapping.includes("startSel")) {
-            dynamicMapping.push("startSel");
-          } else if (!dynamicMapping.includes("stopSel")) {
-            dynamicMapping.push("stopSel");
+            dynamicMapping.push("columns");
+          } else if (
+            typeof arg === "number" ||
+            typeof arg === "bigint" ||
+            isNumericStr
+          ) {
+            if (
+              dynamicMapping.includes("stopSel") &&
+              !dynamicMapping.includes("snippetWords")
+            ) {
+              dynamicMapping.push("snippetWords");
+            } else if (!dynamicMapping.includes("limit")) {
+              dynamicMapping.push("limit");
+            } else if (!dynamicMapping.includes("offset")) {
+              dynamicMapping.push("offset");
+            } else if (!dynamicMapping.includes("snippetWords")) {
+              dynamicMapping.push("snippetWords");
+            } else {
+              const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+              if (fallback !== undefined) dynamicMapping.push(fallback);
+            }
+          } else if (typeof arg === "string") {
+            const nextArg = args[i + 1];
+            const nextTrimmed =
+              typeof nextArg === "string" ? nextArg.trim() : undefined;
+            const isBracketTagPair =
+              /^\[[^\]]+\]$/.test(trimmedStr) &&
+              nextTrimmed !== undefined &&
+              /^\[\/?[^\]]*\]$/.test(nextTrimmed);
+            const isMarkerLike =
+              (!(trimmedStr === "*" && typeof nextArg !== "string") &&
+                /^<[^>]+>$|^[*_~`>|<={}[\]()]+$/.test(trimmedStr)) ||
+              isBracketTagPair;
+            if (
+              !dynamicMapping.includes("column") &&
+              !dynamicMapping.includes("columns") &&
+              !dynamicMapping.includes("startSel") &&
+              !isMarkerLike
+            ) {
+              dynamicMapping.push("column");
+            } else if (!dynamicMapping.includes("startSel")) {
+              dynamicMapping.push("startSel");
+            } else if (!dynamicMapping.includes("stopSel")) {
+              dynamicMapping.push("stopSel");
+            } else {
+              const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+              if (fallback !== undefined) dynamicMapping.push(fallback);
+            }
           } else {
             const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
             if (fallback !== undefined) dynamicMapping.push(fallback);
           }
-        } else {
-          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
-          if (fallback !== undefined) dynamicMapping.push(fallback);
         }
+        effectiveParamMapping = dynamicMapping;
       }
-      effectiveParamMapping = dynamicMapping;
     }
   }
   if (

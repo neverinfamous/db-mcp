@@ -1326,7 +1326,12 @@ const resolveTableAlias = (val: unknown): unknown => {
       normalized["q"] ??
       normalized["text"] ??
       normalized["match"];
-    const rawCols = normalized["columns"] ?? normalized["cols"];
+    const rawColsVal = normalized["columns"] ?? normalized["cols"];
+    const rawCols =
+      rawColsVal instanceof Set ||
+      Object.prototype.toString.call(rawColsVal) === "[object Set]"
+        ? Array.from(rawColsVal as Iterable<unknown>)
+        : rawColsVal;
     let resolvedFromCols: unknown;
     if (typeof rawCols === "string") {
       const trimmed = rawCols.trim();

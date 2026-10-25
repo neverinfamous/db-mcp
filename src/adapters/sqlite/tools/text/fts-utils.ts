@@ -70,7 +70,10 @@ export async function resolveFtsTableTarget(
       const trimmedRaw = rawTable.trim();
       const parsedRaw = parseTableReference(trimmedRaw);
       const rawUnquoted = unquoteIdentifier(trimmedRaw);
-      if (err instanceof ResourceNotFoundError && parsedRaw.schema === "") {
+      if (
+        err instanceof ResourceNotFoundError &&
+        (parsedRaw.schema === undefined || parsedRaw.schema === "")
+      ) {
         const innerParsed = parseTableReference(rawUnquoted);
         if (
           innerParsed.schema !== undefined &&
@@ -176,7 +179,9 @@ export async function resolveFtsTableTarget(
 
   // If effectiveTable has a schema prefix (e.g. main.tbl or temp.tbl), verify it matches matchedSchema
   const effectiveParsed =
-    parsed.schema === "" ? parseTableReference(fullUnquoted) : parsed;
+    parsed.schema === undefined || parsed.schema === ""
+      ? parseTableReference(fullUnquoted)
+      : parsed;
   if (
     effectiveParsed.schema !== undefined &&
     effectiveParsed.schema !== "" &&
@@ -264,7 +269,10 @@ export async function verifyFts5Table(
         tableBaseName = unquoteIdentifier(tableName);
       }
     } else {
-      tableBaseName = parsed.schema === "" ? unquoteIdentifier(tableName) : parsed.table;
+      tableBaseName =
+        parsed.schema === undefined || parsed.schema === ""
+          ? unquoteIdentifier(tableName)
+          : parsed.table;
     }
   }
 
