@@ -9374,10 +9374,9 @@ function normalizeParams(
     scopedKey === "json.push"
   ) {
     if (
-      args.length >= 4 &&
+      args.length >= 3 &&
       typeof args[0] === "string" &&
-      typeof args[1] === "string" &&
-      typeof args[2] === "string"
+      typeof args[1] === "string"
     ) {
       const cleanArg0 = args[0]
         .trim()
@@ -9385,15 +9384,47 @@ function normalizeParams(
         .trim();
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
-      const rawCol = args[2].trim();
-      if (
+      if (args.length >= 4 && typeof args[2] === "string") {
+        const rawCol = args[2].trim();
+        if (
+          ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+          cleanArg1 !== "" &&
+          !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          !rawTbl.startsWith("$") &&
+          !rawCol.startsWith("$") &&
+          !rawCol.startsWith("[") &&
+          !rawCol.startsWith("{")
+        ) {
+          const combinedTbl =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+            /^["'`[].*["'`\]]$/.test(rawTbl)
+              ? `${cleanArg0}.${rawTbl}`
+              : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+          args = [combinedTbl, ...args.slice(2)];
+        }
+      } else if (
+        args.length === 3 &&
+        isRecord(args[2]) &&
+        ("column" in args[2] ||
+          "columnName" in args[2] ||
+          "column_name" in args[2] ||
+          "col" in args[2] ||
+          "field" in args[2] ||
+          "jsonColumn" in args[2] ||
+          "json_column" in args[2] ||
+          "dataColumn" in args[2] ||
+          "data_column" in args[2]) &&
+        !(
+          "table" in args[2] ||
+          "tableName" in args[2] ||
+          "table_name" in args[2] ||
+          "name" in args[2] ||
+          "tbl" in args[2]
+        ) &&
         ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
-        !rawTbl.startsWith("$") &&
-        !rawCol.startsWith("$") &&
-        !rawCol.startsWith("[") &&
-        !rawCol.startsWith("{")
+        !rawTbl.startsWith("$")
       ) {
         const combinedTbl =
           /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
@@ -9566,6 +9597,67 @@ function normalizeParams(
     (groupName === "json" && methodName === "update") ||
     scopedKey === "json.update"
   ) {
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string"
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      if (args.length >= 4 && typeof args[2] === "string") {
+        const rawCol = args[2].trim();
+        if (
+          ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+          cleanArg1 !== "" &&
+          !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          !rawTbl.startsWith("$") &&
+          !rawCol.startsWith("$") &&
+          !rawCol.startsWith("[") &&
+          !rawCol.startsWith("{")
+        ) {
+          const combinedTbl =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+            /^["'`[].*["'`\]]$/.test(rawTbl)
+              ? `${cleanArg0}.${rawTbl}`
+              : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+          args = [combinedTbl, ...args.slice(2)];
+        }
+      } else if (
+        args.length === 3 &&
+        isRecord(args[2]) &&
+        ("column" in args[2] ||
+          "columnName" in args[2] ||
+          "column_name" in args[2] ||
+          "col" in args[2] ||
+          "field" in args[2] ||
+          "jsonColumn" in args[2] ||
+          "json_column" in args[2] ||
+          "dataColumn" in args[2] ||
+          "data_column" in args[2]) &&
+        !(
+          "table" in args[2] ||
+          "tableName" in args[2] ||
+          "table_name" in args[2] ||
+          "name" in args[2] ||
+          "tbl" in args[2]
+        ) &&
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !rawTbl.startsWith("$")
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
     const isSetMethod =
       methodName === "set" ||
       methodName === "put" ||
@@ -9613,15 +9705,49 @@ function normalizeParams(
             )) ||
             (Object.keys(candidateSetsArg).length > 0 &&
               Object.keys(candidateSetsArg).every((k) => k.startsWith("$"))))));
-    const dynamicMapping: string[] = isSetsArg
-      ? ["table", "column", "sets"]
-      : ["table", "column", "path", "value"];
-    const startIdx = isSetsArg ? 3 : 4;
+    const isTwoArgColumnOpts =
+      args.length === 2 &&
+      isRecord(args[1]) &&
+      ("column" in args[1] ||
+        "columnName" in args[1] ||
+        "column_name" in args[1] ||
+        "col" in args[1] ||
+        "field" in args[1] ||
+        "jsonColumn" in args[1] ||
+        "json_column" in args[1] ||
+        "dataColumn" in args[1] ||
+        "data_column" in args[1]);
+    const isThreeArgPathOpts =
+      args.length === 3 &&
+      !isSetsArg &&
+      isRecord(args[2]) &&
+      ("path" in args[2] ||
+        "jsonPath" in args[2] ||
+        "targetPath" in args[2] ||
+        "objectPath" in args[2] ||
+        "arrayPath" in args[2] ||
+        "sets" in args[2] ||
+        "set" in args[2] ||
+        "updates" in args[2] ||
+        "entries" in args[2]);
+    const dynamicMapping: string[] = isTwoArgColumnOpts
+      ? ["table", "conditions"]
+      : isThreeArgPathOpts
+        ? ["table", "column", "conditions"]
+        : isSetsArg
+          ? ["table", "column", "sets"]
+          : ["table", "column", "path", "value"];
+    const startIdx = isTwoArgColumnOpts
+      ? 2
+      : isThreeArgPathOpts || isSetsArg
+        ? 3
+        : 4;
     const restKeys = ["conditions", "expectedVersion"];
     for (let i = startIdx; i < args.length; i++) {
       const arg = args[i];
       if (
         (typeof arg === "number" ||
+          typeof arg === "bigint" ||
           (typeof arg === "string" &&
             arg.trim() !== "" &&
             /^-?\d+$/.test(arg.trim()))) &&
@@ -9644,20 +9770,105 @@ function normalizeParams(
     (groupName === "json" && methodName === "delete") ||
     scopedKey === "json.delete"
   ) {
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string"
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      if (args.length >= 4 && typeof args[2] === "string") {
+        const rawCol = args[2].trim();
+        if (
+          ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+          cleanArg1 !== "" &&
+          !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          !rawTbl.startsWith("$") &&
+          !rawCol.startsWith("$") &&
+          !rawCol.startsWith("[") &&
+          !rawCol.startsWith("{")
+        ) {
+          const combinedTbl =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+            /^["'`[].*["'`\]]$/.test(rawTbl)
+              ? `${cleanArg0}.${rawTbl}`
+              : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+          args = [combinedTbl, ...args.slice(2)];
+        }
+      } else if (
+        args.length === 3 &&
+        isRecord(args[2]) &&
+        ("column" in args[2] ||
+          "columnName" in args[2] ||
+          "column_name" in args[2] ||
+          "col" in args[2] ||
+          "field" in args[2] ||
+          "jsonColumn" in args[2] ||
+          "json_column" in args[2] ||
+          "dataColumn" in args[2] ||
+          "data_column" in args[2]) &&
+        !(
+          "table" in args[2] ||
+          "tableName" in args[2] ||
+          "table_name" in args[2] ||
+          "name" in args[2] ||
+          "tbl" in args[2]
+        ) &&
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !rawTbl.startsWith("$")
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
     const isMultiPositionalPaths =
       typeof args[2] === "string" &&
       args[2].trim().startsWith("$") &&
       typeof args[3] === "string" &&
       args[3].trim().startsWith("$");
     const isPathsArray = Array.isArray(args[2]) || isMultiPositionalPaths;
-    const dynamicMapping: string[] = [
-      "table",
-      "column",
-      isPathsArray ? "paths" : "path",
-    ];
+    const isTwoArgRemoveColumnOpts =
+      args.length === 2 &&
+      isRecord(args[1]) &&
+      ("column" in args[1] ||
+        "columnName" in args[1] ||
+        "column_name" in args[1] ||
+        "col" in args[1] ||
+        "field" in args[1] ||
+        "jsonColumn" in args[1] ||
+        "json_column" in args[1] ||
+        "dataColumn" in args[1] ||
+        "data_column" in args[1]);
+    const isThreeArgRemovePathOpts =
+      args.length === 3 &&
+      isRecord(args[2]) &&
+      ("path" in args[2] ||
+        "jsonPath" in args[2] ||
+        "targetPath" in args[2] ||
+        "objectPath" in args[2] ||
+        "arrayPath" in args[2] ||
+        "paths" in args[2] ||
+        "jsonPaths" in args[2] ||
+        "keys" in args[2]);
+    const dynamicMapping: string[] = isTwoArgRemoveColumnOpts
+      ? ["table", "conditions"]
+      : isThreeArgRemovePathOpts
+        ? ["table", "column", "conditions"]
+        : ["table", "column", isPathsArray ? "paths" : "path"];
     const restKeys = ["conditions", "expectedVersion"];
     let acceptingMorePaths = isMultiPositionalPaths;
-    for (let i = 3; i < args.length; i++) {
+    const removeStartIdx = isTwoArgRemoveColumnOpts ? 2 : 3;
+    for (let i = removeStartIdx; i < args.length; i++) {
       const arg = args[i];
       if (
         acceptingMorePaths &&
@@ -9669,6 +9880,7 @@ function normalizeParams(
         acceptingMorePaths = false;
         if (
           (typeof arg === "number" ||
+            typeof arg === "bigint" ||
             (typeof arg === "string" &&
               arg.trim() !== "" &&
               /^-?\d+$/.test(arg.trim()))) &&
@@ -13561,12 +13773,29 @@ function normalizeParams(
                           const v: unknown = arg[k as keyof typeof arg];
                           return (
                             typeof v === "number" ||
+                            typeof v === "bigint" ||
                             (typeof v === "string" &&
                               /^\s*-?\d+(?:\.\d+)?\s*$/.test(v)) ||
                             argKeys.length > 1
                           );
                         })),
-                        ...((methodName === "jsonbConvert" ||
+                        ...((methodName === "set" ||
+                          methodName === "put" ||
+                          scopedKey === "json.set" ||
+                          scopedKey === "json.put" ||
+                          methodName === "remove" ||
+                          scopedKey === "json.remove" ||
+                          (groupName === "json" && methodName === "delete") ||
+                          scopedKey === "json.delete" ||
+                          (groupName === "json" && methodName === "update") ||
+                          scopedKey === "json.update" ||
+                          methodName === "arrayAppend" ||
+                          methodName === "append" ||
+                          methodName === "push" ||
+                          scopedKey === "json.arrayAppend" ||
+                          scopedKey === "json.append" ||
+                          scopedKey === "json.push" ||
+                          methodName === "jsonbConvert" ||
                           scopedKey === "json.jsonbConvert" ||
                           methodName === "convert" ||
                           scopedKey === "json.convert" ||
@@ -13584,6 +13813,46 @@ function normalizeParams(
                               "field",
                               "jsonColumn",
                               "dataColumn",
+                            ]
+                          : []),
+                        ...((methodName === "set" ||
+                          methodName === "put" ||
+                          scopedKey === "json.set" ||
+                          scopedKey === "json.put" ||
+                          (groupName === "json" && methodName === "update") ||
+                          scopedKey === "json.update") &&
+                        result["path"] === undefined &&
+                        result["sets"] === undefined
+                          ? [
+                              "path",
+                              "jsonPath",
+                              "arrayPath",
+                              "targetPath",
+                              "objectPath",
+                              "sets",
+                              "set",
+                              "updates",
+                              "entries",
+                              "value",
+                              "newValue",
+                              "data",
+                            ]
+                          : []),
+                        ...((methodName === "remove" ||
+                          scopedKey === "json.remove" ||
+                          (groupName === "json" && methodName === "delete") ||
+                          scopedKey === "json.delete") &&
+                        result["path"] === undefined &&
+                        result["paths"] === undefined
+                          ? [
+                              "path",
+                              "jsonPath",
+                              "arrayPath",
+                              "targetPath",
+                              "objectPath",
+                              "paths",
+                              "jsonPaths",
+                              "keys",
                             ]
                           : []),
                         ...((methodName === "replace" ||

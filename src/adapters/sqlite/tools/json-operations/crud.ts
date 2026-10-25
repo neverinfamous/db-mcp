@@ -590,6 +590,49 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
+        let isStrictBlobColumn = false;
+        const tableTypeInfo = await adapter.executeReadQuery(
+          "SELECT type, strict FROM pragma_table_list WHERE LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)",
+          [resolvedTarget.table, resolvedTarget.schema],
+        );
+        const resolvedTableRow = tableTypeInfo.rows?.[0];
+        const isStrict = Number(resolvedTableRow?.["strict"] ?? 0) === 1;
+        const colXInfo = await adapter.executeReadQuery(
+          "SELECT type, hidden FROM pragma_table_xinfo(?, ?) WHERE LOWER(name) = LOWER(?)",
+          [
+            resolvedTarget.table,
+            resolvedTarget.schema,
+            unquoteIdentifier(safeColumn),
+          ],
+        );
+        const colInfoRow = colXInfo.rows?.[0];
+        const colHidden = Number(colInfoRow?.["hidden"] ?? 0);
+        if (colHidden === 2 || colHidden === 3) {
+          throw new ValidationError(
+            `Cannot update generated column '${unquoteIdentifier(safeColumn)}'`,
+            "VALIDATION_ERROR",
+          );
+        }
+        const colDeclaredType =
+          isStrict && typeof colInfoRow?.["type"] === "string"
+            ? colInfoRow["type"].trim().toUpperCase()
+            : "";
+        if (isStrict && colDeclaredType !== "") {
+          if (
+            colDeclaredType === "INT" ||
+            colDeclaredType === "INTEGER" ||
+            colDeclaredType === "REAL"
+          ) {
+            throw new ValidationError(
+              `Cannot modify JSON in '${unquoteIdentifier(safeColumn)}' (${colDeclaredType}) in STRICT table '${resolvedTarget.table}'. STRICT numeric columns cannot store TEXT or BLOB JSON values.`,
+              "VALIDATION_ERROR",
+            );
+          }
+          if (colDeclaredType === "BLOB") {
+            isStrictBlobColumn = true;
+          }
+        }
+
         const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(
           normalizedConditions,
           getWhereClause(input),
@@ -673,9 +716,15 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         if (isJsonbSupported()) {
-          sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} WHEN typeof(${safeColumn}) = 'blob' AND length(${safeColumn}) > 0 THEN ${setExprBlob} ELSE ${setExpr} END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
+          sql = isStrictBlobColumn
+            ? `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} ELSE ${setExprBlob} END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`
+            : `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} WHEN typeof(${safeColumn}) = 'blob' AND length(${safeColumn}) > 0 THEN ${setExprBlob} ELSE ${setExpr} END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
 
-          queryParams.push(...setParams, ...setParams, ...whereParams);
+          queryParams.push(
+            ...setParams,
+            ...(isStrictBlobColumn ? [] : setParams),
+            ...whereParams,
+          );
         } else {
           sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} ELSE ${setExpr} END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
           queryParams.push(...setParams, ...whereParams);
@@ -859,6 +908,49 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
+        let isStrictBlobColumn = false;
+        const tableTypeInfo = await adapter.executeReadQuery(
+          "SELECT type, strict FROM pragma_table_list WHERE LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)",
+          [resolvedTarget.table, resolvedTarget.schema],
+        );
+        const resolvedTableRow = tableTypeInfo.rows?.[0];
+        const isStrict = Number(resolvedTableRow?.["strict"] ?? 0) === 1;
+        const colXInfo = await adapter.executeReadQuery(
+          "SELECT type, hidden FROM pragma_table_xinfo(?, ?) WHERE LOWER(name) = LOWER(?)",
+          [
+            resolvedTarget.table,
+            resolvedTarget.schema,
+            unquoteIdentifier(safeColumn),
+          ],
+        );
+        const colInfoRow = colXInfo.rows?.[0];
+        const colHidden = Number(colInfoRow?.["hidden"] ?? 0);
+        if (colHidden === 2 || colHidden === 3) {
+          throw new ValidationError(
+            `Cannot update generated column '${unquoteIdentifier(safeColumn)}'`,
+            "VALIDATION_ERROR",
+          );
+        }
+        const colDeclaredType =
+          isStrict && typeof colInfoRow?.["type"] === "string"
+            ? colInfoRow["type"].trim().toUpperCase()
+            : "";
+        if (isStrict && colDeclaredType !== "") {
+          if (
+            colDeclaredType === "INT" ||
+            colDeclaredType === "INTEGER" ||
+            colDeclaredType === "REAL"
+          ) {
+            throw new ValidationError(
+              `Cannot modify JSON in '${unquoteIdentifier(safeColumn)}' (${colDeclaredType}) in STRICT table '${resolvedTarget.table}'. STRICT numeric columns cannot store TEXT or BLOB JSON values.`,
+              "VALIDATION_ERROR",
+            );
+          }
+          if (colDeclaredType === "BLOB") {
+            isStrictBlobColumn = true;
+          }
+        }
+
         const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(
           normalizedConditions,
           getWhereClause(input),
@@ -935,8 +1027,14 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         if (isJsonbSupported()) {
-          sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} WHEN typeof(${safeColumn}) = 'blob' THEN ${removeExprBlob} ELSE ${removeExpr} END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
-          queryParams.push(...removeParams, ...removeParams, ...whereParams);
+          sql = isStrictBlobColumn
+            ? `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} ELSE ${removeExprBlob} END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`
+            : `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} WHEN typeof(${safeColumn}) = 'blob' THEN ${removeExprBlob} ELSE ${removeExpr} END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
+          queryParams.push(
+            ...removeParams,
+            ...(isStrictBlobColumn ? [] : removeParams),
+            ...whereParams,
+          );
         } else {
           sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} ELSE ${removeExpr} END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
           queryParams.push(...removeParams, ...whereParams);
@@ -1402,6 +1500,49 @@ export function createJsonArrayAppendTool(
           );
         }
 
+        let isStrictBlobColumn = false;
+        const tableTypeInfo = await adapter.executeReadQuery(
+          "SELECT type, strict FROM pragma_table_list WHERE LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)",
+          [resolvedTarget.table, resolvedTarget.schema],
+        );
+        const resolvedTableRow = tableTypeInfo.rows?.[0];
+        const isStrict = Number(resolvedTableRow?.["strict"] ?? 0) === 1;
+        const colXInfo = await adapter.executeReadQuery(
+          "SELECT type, hidden FROM pragma_table_xinfo(?, ?) WHERE LOWER(name) = LOWER(?)",
+          [
+            resolvedTarget.table,
+            resolvedTarget.schema,
+            unquoteIdentifier(safeColumn),
+          ],
+        );
+        const colInfoRow = colXInfo.rows?.[0];
+        const colHidden = Number(colInfoRow?.["hidden"] ?? 0);
+        if (colHidden === 2 || colHidden === 3) {
+          throw new ValidationError(
+            `Cannot update generated column '${unquoteIdentifier(safeColumn)}'`,
+            "VALIDATION_ERROR",
+          );
+        }
+        const colDeclaredType =
+          isStrict && typeof colInfoRow?.["type"] === "string"
+            ? colInfoRow["type"].trim().toUpperCase()
+            : "";
+        if (isStrict && colDeclaredType !== "") {
+          if (
+            colDeclaredType === "INT" ||
+            colDeclaredType === "INTEGER" ||
+            colDeclaredType === "REAL"
+          ) {
+            throw new ValidationError(
+              `Cannot modify JSON in '${unquoteIdentifier(safeColumn)}' (${colDeclaredType}) in STRICT table '${resolvedTarget.table}'. STRICT numeric columns cannot store TEXT or BLOB JSON values.`,
+              "VALIDATION_ERROR",
+            );
+          }
+          if (colDeclaredType === "BLOB") {
+            isStrictBlobColumn = true;
+          }
+        }
+
         const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(
           normalizedConditions,
           getWhereClause(input),
@@ -1492,12 +1633,13 @@ export function createJsonArrayAppendTool(
 
         let sql: string;
         if (isJsonbSupported()) {
-          sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} WHEN typeof(${safeColumn}) = 'blob' AND length(${safeColumn}) > 0 THEN jsonb_insert(${safeCol}, ?, json(?)) ELSE json_insert(${safeCol}, ?, json(?)) END${versionUpdate}${finalWhere}`;
+          sql = isStrictBlobColumn
+            ? `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} ELSE jsonb_insert(${safeCol}, ?, json(?)) END${versionUpdate}${finalWhere}`
+            : `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} WHEN typeof(${safeColumn}) = 'blob' AND length(${safeColumn}) > 0 THEN jsonb_insert(${safeCol}, ?, json(?)) ELSE json_insert(${safeCol}, ?, json(?)) END${versionUpdate}${finalWhere}`;
           queryParams.push(
             arrayPath,
             valueJson,
-            arrayPath,
-            valueJson,
+            ...(isStrictBlobColumn ? [] : [arrayPath, valueJson]),
             ...whereParams,
           );
         } else {

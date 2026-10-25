@@ -64,6 +64,7 @@ const coerceDecimalInteger = (val: unknown): unknown => {
   if (typeof val === "number") {
     return Object.is(val, -0) ? 0 : val;
   }
+  if (val === null) return undefined;
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
@@ -120,6 +121,7 @@ export const JsonExtractSchema = z.object({
 });
 
 const coercePathsArray = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
@@ -165,6 +167,7 @@ const normalizeSetEntry = (item: unknown): unknown => {
 };
 
 const coerceSetsArray = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (
@@ -223,7 +226,9 @@ export const JsonSetSchema = z
         message: "Column name cannot be empty",
       })
       .describe("JSON column name"),
-    path: z.string().optional().describe("JSON path (use 'sets' for multiple)"),
+    path: z
+      .preprocess((v) => (v === null ? undefined : v), z.string().optional())
+      .describe("JSON path (use 'sets' for multiple)"),
     value: z.unknown().optional().describe("Value to set"),
     sets: z
       .preprocess(
@@ -260,6 +265,9 @@ export const JsonSetSchema = z
         message: "WHERE clause cannot be empty",
       })
       .optional()
+      .nullable()
+      .optional()
+      .transform((v) => v ?? undefined)
       .describe("Deprecated: Use conditions instead"),
     expectedVersion: z.preprocess(
       coerceDecimalInteger,
@@ -310,6 +318,9 @@ export const JsonRemoveSchema = z
     path: z
       .string()
       .optional()
+      .nullable()
+      .optional()
+      .transform((v) => v ?? undefined)
       .describe("JSON path to remove (use 'paths' for multiple)"),
     paths: z
       .preprocess(
@@ -336,6 +347,9 @@ export const JsonRemoveSchema = z
         message: "WHERE clause cannot be empty",
       })
       .optional()
+      .nullable()
+      .optional()
+      .transform((v) => v ?? undefined)
       .describe("Deprecated: Use conditions instead"),
     expectedVersion: z.preprocess(
       coerceDecimalInteger,
