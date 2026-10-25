@@ -1863,6 +1863,76 @@ describe("Text Search Tools", () => {
       })) as { success: boolean; code?: string };
       expect(hybBadVecCol.success).toBe(false);
       expect(hybBadVecCol.code).toBe("COLUMN_NOT_FOUND");
+
+      // Trailing { schema } options object in advancedSearch / multiSearch / hybridSearch / rrfSearch
+      const advTrailingSchema = (await api.text["advancedSearch"]?.(
+        "texts",
+        "name",
+        "Alice",
+        { schema: "main", includeFacets: true },
+      )) as {
+        success: boolean;
+        matchCount: number;
+        facets?: Record<string, number>;
+      };
+      expect(advTrailingSchema.success).toBe(true);
+      expect(advTrailingSchema.matchCount).toBe(2);
+      expect(advTrailingSchema.facets).toBeDefined();
+
+      const adv3ArgSchemaOpts = (await api.text["multiSearch"]?.(
+        "main",
+        "texts",
+        {
+          column: "name",
+          searchTerm: "Alice",
+          fuzzyThreshold: "",
+          threshold: 0.5,
+          limit: "",
+          maxResults: 5,
+        },
+      )) as { success: boolean; matchCount: number };
+      expect(adv3ArgSchemaOpts.success).toBe(true);
+      expect(adv3ArgSchemaOpts.matchCount).toBe(2);
+
+      const hybTrailingSchema = (await api.text["hybridSearch"]?.(
+        "emb_items",
+        "Machine",
+        [1.0, 0.0, 0.0],
+        { schema: "main", limit: 1 },
+      )) as { success: boolean; matchCount: number; results: unknown[] };
+      expect(hybTrailingSchema.success).toBe(true);
+      expect(hybTrailingSchema.matchCount).toBe(2);
+      expect(hybTrailingSchema.results).toHaveLength(1);
+
+      const rrfTrailingSchema = (await api.text["rrfSearch"]?.(
+        "emb_items",
+        "Machine",
+        {
+          schema: "main",
+          queryVector: [1.0, 0.0, 0.0],
+          limit: "",
+          maxResults: 1,
+        },
+      )) as { success: boolean; matchCount: number; results: unknown[] };
+      expect(rrfTrailingSchema.success).toBe(true);
+      expect(rrfTrailingSchema.matchCount).toBe(2);
+      expect(rrfTrailingSchema.results).toHaveLength(1);
+
+      // Schema qualification with dotted/spaced table names
+      await adapter.executeWriteQuery(
+        `CREATE TABLE "dot.table" (id INTEGER PRIMARY KEY, name TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.table" VALUES (1, 'DottedAlice')`,
+      );
+      const advDottedSchema = (await api.text["advancedSearch"]?.({
+        schema: "main",
+        table: '"dot.table"',
+        column: "name",
+        searchTerm: "DottedAlice",
+      })) as { success: boolean; matchCount: number };
+      expect(advDottedSchema.success).toBe(true);
+      expect(advDottedSchema.matchCount).toBe(1);
     });
   });
 });

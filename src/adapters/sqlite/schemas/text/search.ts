@@ -341,6 +341,69 @@ const pickAliasValue = (...vals: unknown[]): unknown => {
   );
 };
 
+const splitUnquotedDots = (ref: string): string[] => {
+  const parts: string[] = [];
+  let current = "";
+  let inQuote: string | null = null;
+  for (let i = 0; i < ref.length; i++) {
+    const ch = ref[i] ?? "";
+    if (inQuote !== null) {
+      current += ch;
+      if (inQuote === "[") {
+        if (ch === "]") inQuote = null;
+      } else if (ch === inQuote) {
+        if (ref[i + 1] === inQuote) {
+          current += ref[i + 1] ?? "";
+          i++;
+        } else {
+          inQuote = null;
+        }
+      }
+    } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+      inQuote = ch;
+      current += ch;
+    } else if (ch === ".") {
+      parts.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  parts.push(current.trim());
+  return parts;
+};
+
+const qualifyWithSchema = (
+  rawSchema: unknown,
+  rawIdentifier: unknown,
+): unknown => {
+  if (
+    typeof rawSchema === "string" &&
+    rawSchema.trim() !== "" &&
+    typeof rawIdentifier === "string" &&
+    rawIdentifier.trim() !== "" &&
+    splitUnquotedDots(rawIdentifier.trim()).length === 1
+  ) {
+    const sTrim = stripSurroundingQuotes(rawSchema.trim()).trim();
+    const tTrim = rawIdentifier.trim();
+    if (sTrim === "") return rawIdentifier;
+    const isSimpleSchema = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(sTrim);
+    const isSimpleTable = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(tTrim);
+    const isQuotedTable =
+      (tTrim.startsWith('"') && tTrim.endsWith('"')) ||
+      (tTrim.startsWith("`") && tTrim.endsWith("`")) ||
+      (tTrim.startsWith("'") && tTrim.endsWith("'")) ||
+      (tTrim.startsWith("[") && tTrim.endsWith("]"));
+    if (isSimpleSchema && (isSimpleTable || isQuotedTable)) {
+      return `${sTrim}.${tTrim}`;
+    }
+    const qSchema = `"${sTrim.replace(/"/g, '""')}"`;
+    const qTable = isQuotedTable ? tTrim : `"${tTrim.replace(/"/g, '""')}"`;
+    return `${qSchema}.${qTable}`;
+  }
+  return rawIdentifier;
+};
+
 const resolveFuzzyMatchAliases = (val: unknown): unknown => {
   if (isRecord(val)) {
     const res: Record<string, unknown> = {};
@@ -359,14 +422,7 @@ const resolveFuzzyMatchAliases = (val: unknown): unknown => {
       res["name"],
       res["tbl"],
     );
-    const table =
-      typeof rawSchema === "string" &&
-      rawSchema.trim() !== "" &&
-      typeof rawTable === "string" &&
-      rawTable.trim() !== "" &&
-      !rawTable.includes(".")
-        ? `${rawSchema.trim()}.${rawTable.trim()}`
-        : rawTable;
+    const table = qualifyWithSchema(rawSchema, rawTable);
     const column = pickAliasValue(
       res["column"],
       res["columnName"],
@@ -433,14 +489,7 @@ const resolvePhoneticMatchAliases = (val: unknown): unknown => {
       res["name"],
       res["tbl"],
     );
-    const table =
-      typeof rawSchema === "string" &&
-      rawSchema.trim() !== "" &&
-      typeof rawTable === "string" &&
-      rawTable.trim() !== "" &&
-      !rawTable.includes(".")
-        ? `${rawSchema.trim()}.${rawTable.trim()}`
-        : rawTable;
+    const table = qualifyWithSchema(rawSchema, rawTable);
     const column = pickAliasValue(
       res["column"],
       res["columnName"],
@@ -638,14 +687,7 @@ const resolveAdvancedSearchAliases = (val: unknown): unknown => {
       res["name"],
       res["tbl"],
     );
-    const table =
-      typeof rawSchema === "string" &&
-      rawSchema.trim() !== "" &&
-      typeof rawTable === "string" &&
-      rawTable.trim() !== "" &&
-      !rawTable.includes(".")
-        ? `${rawSchema.trim()}.${rawTable.trim()}`
-        : rawTable;
+    const table = qualifyWithSchema(rawSchema, rawTable);
     const column = pickAliasValue(
       res["column"],
       res["columnName"],
@@ -667,16 +709,24 @@ const resolveAdvancedSearchAliases = (val: unknown): unknown => {
       res["methods"],
       res["method"],
     );
-    const fuzzyThreshold =
-      res["fuzzyThreshold"] ??
-      res["threshold"] ??
-      res["minSimilarity"] ??
-      res["similarityThreshold"];
-    const includeFacets =
-      res["includeFacets"] ?? res["facets"] ?? res["returnFacets"];
-    const limit =
-      res["limit"] ?? res["maxResults"] ?? res["maxRows"] ?? res["topK"];
-    const offset = res["offset"] ?? res["skip"];
+    const fuzzyThreshold = pickAliasValue(
+      res["fuzzyThreshold"],
+      res["threshold"],
+      res["minSimilarity"],
+      res["similarityThreshold"],
+    );
+    const includeFacets = pickAliasValue(
+      res["includeFacets"],
+      res["facets"],
+      res["returnFacets"],
+    );
+    const limit = pickAliasValue(
+      res["limit"],
+      res["maxResults"],
+      res["maxRows"],
+      res["topK"],
+    );
+    const offset = pickAliasValue(res["offset"], res["skip"]);
 
     if (table !== undefined) res["table"] = table;
     if (column !== undefined) res["column"] = column;
@@ -798,14 +848,7 @@ const resolveHybridSearchAliases = (val: unknown): unknown => {
       res["name"],
       res["tbl"],
     );
-    const table =
-      typeof rawSchema === "string" &&
-      rawSchema.trim() !== "" &&
-      typeof rawTable === "string" &&
-      rawTable.trim() !== "" &&
-      !rawTable.includes(".")
-        ? `${rawSchema.trim()}.${rawTable.trim()}`
-        : rawTable;
+    const table = qualifyWithSchema(rawSchema, rawTable);
     const query = pickAliasValue(
       res["query"],
       res["searchTerm"],
@@ -824,7 +867,11 @@ const resolveHybridSearchAliases = (val: unknown): unknown => {
       res["columnName"],
       res["col"],
     );
-    let queryVector = res["queryVector"] ?? res["embedding"] ?? res["vec"];
+    let queryVector = pickAliasValue(
+      res["queryVector"],
+      res["embedding"],
+      res["vec"],
+    );
     if (res["vector"] !== undefined && res["vector"] !== null) {
       if (
         typeof res["vector"] === "string" &&
@@ -844,23 +891,38 @@ const resolveHybridSearchAliases = (val: unknown): unknown => {
         queryVector = res["vector"];
       }
     }
-    const ftsTable = pickAliasValue(
+    const rawFtsTable = pickAliasValue(
       res["ftsTable"],
       res["fts"],
       res["ftsIndex"],
     );
-    const rrfK = res["rrfK"] ?? res["k"];
-    const ftsWeight = res["ftsWeight"] ?? res["textWeight"];
-    const vectorWeight =
-      res["vectorWeight"] ?? res["vecWeight"] ?? res["embeddingWeight"];
+    const effectiveFtsSchema =
+      typeof rawSchema === "string" && rawSchema.trim() !== ""
+        ? rawSchema
+        : typeof table === "string" &&
+            splitUnquotedDots(table.trim()).length === 2
+          ? splitUnquotedDots(table.trim())[0]
+          : undefined;
+    const ftsTable = qualifyWithSchema(effectiveFtsSchema, rawFtsTable);
+    const rrfK = pickAliasValue(res["rrfK"], res["k"]);
+    const ftsWeight = pickAliasValue(res["ftsWeight"], res["textWeight"]);
+    const vectorWeight = pickAliasValue(
+      res["vectorWeight"],
+      res["vecWeight"],
+      res["embeddingWeight"],
+    );
     const metric = pickAliasValue(
       res["metric"],
       res["distanceMetric"],
       res["similarityMetric"],
     );
-    const limit =
-      res["limit"] ?? res["maxResults"] ?? res["maxRows"] ?? res["topK"];
-    const offset = res["offset"] ?? res["skip"];
+    const limit = pickAliasValue(
+      res["limit"],
+      res["maxResults"],
+      res["maxRows"],
+      res["topK"],
+    );
+    const offset = pickAliasValue(res["offset"], res["skip"]);
 
     if (table !== undefined) res["table"] = table;
     if (query !== undefined) res["query"] = query;
@@ -1028,38 +1090,6 @@ export const HybridSearchSchema = z.preprocess(
   }),
 );
 
-const splitUnquotedDots = (ref: string): string[] => {
-  const parts: string[] = [];
-  let current = "";
-  let inQuote: string | null = null;
-  for (let i = 0; i < ref.length; i++) {
-    const ch = ref[i] ?? "";
-    if (inQuote !== null) {
-      current += ch;
-      if (inQuote === "[") {
-        if (ch === "]") inQuote = null;
-      } else if (ch === inQuote) {
-        if (ref[i + 1] === inQuote) {
-          current += ref[i + 1] ?? "";
-          i++;
-        } else {
-          inQuote = null;
-        }
-      }
-    } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
-      inQuote = ch;
-      current += ch;
-    } else if (ch === ".") {
-      parts.push(current.trim());
-      current = "";
-    } else {
-      current += ch;
-    }
-  }
-  parts.push(current.trim());
-  return parts;
-};
-
 const SENTIMENT_OPTIONAL_NULLABLE_KEYS = new Set([
   "text",
   "table",
@@ -1148,31 +1178,7 @@ const resolveSentimentAliases = (val: unknown): unknown => {
         column = dotParts[2];
       }
     }
-    if (
-      typeof rawSchema === "string" &&
-      rawSchema.trim() !== "" &&
-      typeof table === "string" &&
-      table.trim() !== "" &&
-      splitUnquotedDots(table.trim()).length === 1
-    ) {
-      const sTrim = rawSchema.trim();
-      const tTrim = table.trim();
-      const isSimpleSchema = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(sTrim);
-      const isSimpleTable = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(tTrim);
-      if (isSimpleSchema && isSimpleTable) {
-        table = `${sTrim}.${tTrim}`;
-      } else {
-        const qSchema =
-          sTrim.startsWith('"') && sTrim.endsWith('"')
-            ? sTrim
-            : `"${sTrim.replace(/"/g, '""')}"`;
-        const qTable =
-          tTrim.startsWith('"') && tTrim.endsWith('"')
-            ? tTrim
-            : `"${tTrim.replace(/"/g, '""')}"`;
-        table = `${qSchema}.${qTable}`;
-      }
-    }
+    table = qualifyWithSchema(rawSchema, table);
     const returnWords =
       res["returnWords"] ?? res["words"] ?? res["includeWords"] ?? res["matchedWords"];
     const limit = res["limit"] ?? res["maxResults"] ?? res["maxRows"] ?? res["topK"];

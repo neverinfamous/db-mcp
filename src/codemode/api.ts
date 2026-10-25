@@ -5405,7 +5405,7 @@ function normalizeParams(
       scopedKey === "text.search" ||
       methodName === "multiSearch" ||
       scopedKey === "text.multiSearch") &&
-    args.length >= 4
+    args.length >= 3
   ) {
     const isWhereString = (v: unknown): boolean => {
       if (typeof v !== "string") return false;
@@ -5447,36 +5447,59 @@ function normalizeParams(
         trimmed,
       );
     };
+    const hasColumnOpt = (v: unknown): boolean =>
+      isRecord(v) &&
+      ("column" in v ||
+        "columnName" in v ||
+        "column_name" in v ||
+        "col" in v ||
+        "field" in v);
+    const hasSearchTermOpt = (v: unknown): boolean =>
+      isRecord(v) &&
+      ("searchTerm" in v ||
+        "search_term" in v ||
+        "query" in v ||
+        "search" in v ||
+        "term" in v ||
+        "q" in v ||
+        "text" in v ||
+        "value" in v);
 
-    if (
-      typeof args[0] === "string" &&
-      typeof args[1] === "string" &&
-      typeof args[2] === "string" &&
-      ((typeof args[3] === "string" &&
-        !isTechniquesString(args[3]) &&
-        !isWhereString(args[3]) &&
-        !isBooleanArg(args[3]) &&
-        !isNumericArg(args[3])) ||
-        (args.length === 4 &&
-          isRecord(args[3]) &&
-          ("searchTerm" in args[3] ||
-            "search_term" in args[3] ||
-            "query" in args[3] ||
-            "search" in args[3] ||
-            "term" in args[3] ||
-            "q" in args[3])))
-    ) {
+    if (typeof args[0] === "string" && typeof args[1] === "string") {
       const cleanArg0 = args[0]
         .trim()
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim();
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
-      if (
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+      const isMainOrTemp = ["main", "temp"].includes(cleanArg0.toLowerCase());
+      const isSchemaId =
+        cleanArg0 !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0);
+      const isSchemaFirstCall =
         cleanArg1 !== "" &&
-        !["main", "temp"].includes(cleanArg1.toLowerCase())
-      ) {
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        ((args.length === 3 &&
+          isRecord(args[2]) &&
+          ((isMainOrTemp &&
+            (hasColumnOpt(args[2]) || hasSearchTermOpt(args[2]))) ||
+            (isSchemaId &&
+              hasColumnOpt(args[2]) &&
+              hasSearchTermOpt(args[2])))) ||
+          (args.length === 4 &&
+            typeof args[2] === "string" &&
+            isRecord(args[3]) &&
+            hasSearchTermOpt(args[3]) &&
+            (isMainOrTemp || isSchemaId)) ||
+          (args.length >= 4 &&
+            typeof args[2] === "string" &&
+            typeof args[3] === "string" &&
+            !isTechniquesString(args[3]) &&
+            !isWhereString(args[3]) &&
+            !isBooleanArg(args[3]) &&
+            !isNumericArg(args[3]) &&
+            (isMainOrTemp || (args.length >= 5 && isSchemaId))));
+
+      if (isSchemaFirstCall) {
         const combinedTbl =
           /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
           /^["'`[].*["'`\]]$/.test(rawTbl)
@@ -5486,95 +5509,97 @@ function normalizeParams(
       }
     }
 
-    const dynamicMapping: string[] = ["table", "column", "searchTerm"];
-    let assignedTechniques = false;
-    let assignedFuzzyThreshold = false;
-    let assignedLimit = false;
-    let assignedOffset = false;
-    let assignedIncludeFacets = false;
-    let assignedConditions = false;
+    if (args.length >= 4) {
+      const dynamicMapping: string[] = ["table", "column", "searchTerm"];
+      let assignedTechniques = false;
+      let assignedFuzzyThreshold = false;
+      let assignedLimit = false;
+      let assignedOffset = false;
+      let assignedIncludeFacets = false;
+      let assignedConditions = false;
 
-    const markAssigned = (slot: string): void => {
-      dynamicMapping.push(slot);
-      if (slot === "techniques") assignedTechniques = true;
-      else if (slot === "fuzzyThreshold") assignedFuzzyThreshold = true;
-      else if (slot === "conditions") assignedConditions = true;
-      else if (slot === "limit") assignedLimit = true;
-      else if (slot === "offset") assignedOffset = true;
-      else if (slot === "includeFacets") assignedIncludeFacets = true;
-    };
-    const restKeys = [
-      "techniques",
-      "fuzzyThreshold",
-      "conditions",
-      "limit",
-      "offset",
-      "includeFacets",
-    ];
+      const markAssigned = (slot: string): void => {
+        dynamicMapping.push(slot);
+        if (slot === "techniques") assignedTechniques = true;
+        else if (slot === "fuzzyThreshold") assignedFuzzyThreshold = true;
+        else if (slot === "conditions") assignedConditions = true;
+        else if (slot === "limit") assignedLimit = true;
+        else if (slot === "offset") assignedOffset = true;
+        else if (slot === "includeFacets") assignedIncludeFacets = true;
+      };
+      const restKeys = [
+        "techniques",
+        "fuzzyThreshold",
+        "conditions",
+        "limit",
+        "offset",
+        "includeFacets",
+      ];
 
-    for (let i = 3; i < args.length; i++) {
-      const arg = args[i];
-      if (arg === undefined) {
-        const nextSlot = restKeys.find((k) => !dynamicMapping.includes(k));
-        if (nextSlot !== undefined) {
-          markAssigned(nextSlot);
-        }
-      } else if (Array.isArray(arg)) {
-        if (arg.length > 0 && isRecord(arg[0]) && !assignedConditions) {
-          markAssigned("conditions");
-        } else {
-          markAssigned("techniques");
-        }
-      } else if (isBooleanArg(arg) && !assignedIncludeFacets) {
-        markAssigned("includeFacets");
-      } else if (isNumericArg(arg)) {
-        const numVal =
-          typeof arg === "number"
-            ? arg
-            : typeof arg === "bigint"
-              ? Number(arg)
-              : typeof arg === "string"
-                ? Number(arg.trim())
-                : 0;
-        const hasLaterNumeric = args
-          .slice(i + 1)
-          .some((later) => isNumericArg(later));
-        if (
-          !assignedFuzzyThreshold &&
-          (numVal < 1 ||
-            !Number.isInteger(numVal) ||
-            (assignedTechniques &&
-              !assignedLimit &&
-              numVal <= 1 &&
-              (!assignedConditions || hasLaterNumeric)))
-        ) {
-          markAssigned("fuzzyThreshold");
-        } else if (!assignedLimit) {
-          markAssigned("limit");
-        } else if (!assignedOffset) {
-          markAssigned("offset");
-        } else {
-          markAssigned("fuzzyThreshold");
-        }
-      } else if (typeof arg === "string") {
-        if (isTechniquesString(arg)) {
-          markAssigned("techniques");
-        } else if (isWhereString(arg) && !assignedConditions) {
+      for (let i = 3; i < args.length; i++) {
+        const arg = args[i];
+        if (arg === undefined) {
+          const nextSlot = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (nextSlot !== undefined) {
+            markAssigned(nextSlot);
+          }
+        } else if (Array.isArray(arg)) {
+          if (arg.length > 0 && isRecord(arg[0]) && !assignedConditions) {
+            markAssigned("conditions");
+          } else {
+            markAssigned("techniques");
+          }
+        } else if (isBooleanArg(arg) && !assignedIncludeFacets) {
+          markAssigned("includeFacets");
+        } else if (isNumericArg(arg)) {
+          const numVal =
+            typeof arg === "number"
+              ? arg
+              : typeof arg === "bigint"
+                ? Number(arg)
+                : typeof arg === "string"
+                  ? Number(arg.trim())
+                  : 0;
+          const hasLaterNumeric = args
+            .slice(i + 1)
+            .some((later) => isNumericArg(later));
+          if (
+            !assignedFuzzyThreshold &&
+            (numVal < 1 ||
+              !Number.isInteger(numVal) ||
+              (assignedTechniques &&
+                !assignedLimit &&
+                numVal <= 1 &&
+                (!assignedConditions || hasLaterNumeric)))
+          ) {
+            markAssigned("fuzzyThreshold");
+          } else if (!assignedLimit) {
+            markAssigned("limit");
+          } else if (!assignedOffset) {
+            markAssigned("offset");
+          } else {
+            markAssigned("fuzzyThreshold");
+          }
+        } else if (typeof arg === "string") {
+          if (isTechniquesString(arg)) {
+            markAssigned("techniques");
+          } else if (isWhereString(arg) && !assignedConditions) {
+            markAssigned("conditions");
+          } else if (!assignedTechniques) {
+            markAssigned("techniques");
+          } else {
+            markAssigned("conditions");
+          }
+        } else if (isRecord(arg)) {
           markAssigned("conditions");
         } else if (!assignedTechniques) {
           markAssigned("techniques");
         } else {
-          markAssigned("conditions");
+          markAssigned(!assignedIncludeFacets ? "includeFacets" : "conditions");
         }
-      } else if (isRecord(arg)) {
-        markAssigned("conditions");
-      } else if (!assignedTechniques) {
-        markAssigned("techniques");
-      } else {
-        markAssigned(!assignedIncludeFacets ? "includeFacets" : "conditions");
       }
+      effectiveParamMapping = dynamicMapping;
     }
-    effectiveParamMapping = dynamicMapping;
   }
 
   if (
@@ -5641,10 +5666,52 @@ function normalizeParams(
         .trim();
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const isMainOrTemp = ["main", "temp"].includes(cleanArg0.toLowerCase());
+      const isSchemaId =
+        cleanArg0 !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0);
+      const hasHybridQueryOrVecOpt = (v: unknown): boolean =>
+        isRecord(v) &&
+        ("query" in v ||
+          "searchTerm" in v ||
+          "search_term" in v ||
+          "search" in v ||
+          "text" in v ||
+          "term" in v ||
+          "q" in v ||
+          "queryVector" in v ||
+          "query_vector" in v ||
+          "embedding" in v ||
+          "vec" in v);
+      const hasHybridColOrFtsOpt = (v: unknown): boolean =>
+        isRecord(v) &&
+        ("vectorColumn" in v ||
+          "vector_column" in v ||
+          "vectorCol" in v ||
+          "vecCol" in v ||
+          "embeddingColumn" in v ||
+          "vecColumn" in v ||
+          "column" in v ||
+          "columnName" in v ||
+          "col" in v ||
+          "ftsTable" in v ||
+          "fts_table" in v ||
+          "fts" in v ||
+          "ftsIndex" in v);
       if (
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
         cleanArg1 !== "" &&
-        !["main", "temp"].includes(cleanArg1.toLowerCase())
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        (isMainOrTemp ||
+          (isSchemaId &&
+            ((args.length === 3 &&
+              hasHybridColOrFtsOpt(args[2]) &&
+              hasHybridQueryOrVecOpt(args[2])) ||
+              (args.length === 4 &&
+                typeof args[2] === "string" &&
+                hasHybridQueryOrVecOpt(args[3])) ||
+              (args.length >= 5 &&
+                typeof args[2] === "string" &&
+                typeof args[3] === "string" &&
+                isVectorLikeArg(args[4])))))
       ) {
         const combinedTbl =
           /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
@@ -15364,12 +15431,30 @@ function normalizeParams(
                                     "filter",
                                     "where",
                                     "whereClause",
+                                    "schema",
+                                    "database",
+                                    "db",
+                                    "alias",
                                     "limit",
                                     "maxResults",
                                     "maxRows",
                                     "topK",
                                     "offset",
                                     "skip",
+                                    ...(result["column"] === undefined
+                                      ? ["column", "columnName", "col", "field"]
+                                      : []),
+                                    ...(result["searchTerm"] === undefined
+                                      ? [
+                                          "searchTerm",
+                                          "query",
+                                          "search",
+                                          "term",
+                                          "q",
+                                          "text",
+                                          "value",
+                                        ]
+                                      : []),
                                     ...(result["techniques"] === undefined
                                       ? [
                                           "techniques",
@@ -15410,13 +15495,21 @@ function normalizeParams(
                                 : methodName === "hybridSearch" ||
                                     scopedKey === "text.hybridSearch" ||
                                     methodName === "hybrid" ||
-                                    scopedKey === "text.hybrid"
+                                    scopedKey === "text.hybrid" ||
+                                    methodName === "rrfSearch" ||
+                                    scopedKey === "text.rrfSearch" ||
+                                    methodName === "rrf" ||
+                                    scopedKey === "text.rrf"
                                   ? new Set([
                                       "conditions",
                                       "condition",
                                       "filter",
                                       "where",
                                       "whereClause",
+                                      "schema",
+                                      "database",
+                                      "db",
+                                      "alias",
                                       "limit",
                                       "maxResults",
                                       "maxRows",
