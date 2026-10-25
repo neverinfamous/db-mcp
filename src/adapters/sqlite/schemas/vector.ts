@@ -580,53 +580,49 @@ export const VectorDistanceOutputSchema = z
 // Input Schemas
 // =============================================================================
 
+const scopeVectorTableName = (
+  rawTableValue: string,
+  rawSchemaTrimmed: string,
+): string => {
+  const rawTableTrimmed = rawTableValue.trim();
+  if (rawSchemaTrimmed === "") {
+    return `"".${rawTableTrimmed}`;
+  }
+  const rawSchema = unquoteIdentifier(rawSchemaTrimmed);
+  const rawTable = unquoteIdentifier(rawTableTrimmed);
+  if (rawSchema.trim() === "") {
+    return `"".${rawTableTrimmed}`;
+  }
+  const parsed = parseTableReference(rawTableTrimmed);
+  if (parsed.schema === undefined) {
+    const isSimple =
+      /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawSchema) &&
+      /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTable);
+    return isSimple
+      ? `${rawSchema}.${rawTable}`
+      : `"${rawSchema.replace(/"/g, '""')}"."${rawTable.replace(/"/g, '""')}"`;
+  }
+  if (
+    parsed.schema === "" ||
+    parsed.schema.toLowerCase() !== rawSchema.toLowerCase()
+  ) {
+    return `"${rawSchema.replace(/"/g, '""')}"."${rawTable.replace(/"/g, '""')}"`;
+  }
+  return rawTableValue;
+};
+
 const applyVectorTableScope = (val: unknown): unknown => {
   if (typeof val !== "object" || val === null || Array.isArray(val)) {
     return val;
   }
   const record = { ...(val as Record<string, unknown>) };
-  const targetKey =
-    typeof record["table"] === "string"
-      ? "table"
-      : typeof record["tableName"] === "string"
-        ? "tableName"
-        : undefined;
-  if (
-    typeof record["schema"] === "string" &&
-    targetKey !== undefined &&
-    typeof record[targetKey] === "string" &&
-    record[targetKey].trim() !== ""
-  ) {
+  if (typeof record["schema"] === "string") {
     const rawSchemaTrimmed = record["schema"].trim();
-    const rawTableTrimmed = record[targetKey].trim();
-    if (rawSchemaTrimmed === "") {
-      return { ...record, [targetKey]: `"".${rawTableTrimmed}` };
-    }
-    const rawSchema = unquoteIdentifier(rawSchemaTrimmed);
-    const rawTable = unquoteIdentifier(rawTableTrimmed);
-    if (rawSchema.trim() === "") {
-      return { ...record, [targetKey]: `"".${rawTableTrimmed}` };
-    }
-    const parsed = parseTableReference(rawTableTrimmed);
-    if (parsed.schema === undefined) {
-      const isSimple =
-        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawSchema) &&
-        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTable);
-      return {
-        ...record,
-        [targetKey]: isSimple
-          ? `${rawSchema}.${rawTable}`
-          : `"${rawSchema.replace(/"/g, '""')}"."${rawTable.replace(/"/g, '""')}"`,
-      };
-    }
-    if (
-      parsed.schema === "" ||
-      parsed.schema.toLowerCase() !== rawSchema.toLowerCase()
-    ) {
-      return {
-        ...record,
-        [targetKey]: `"${rawSchema.replace(/"/g, '""')}"."${rawTable.replace(/"/g, '""')}"`,
-      };
+    for (const targetKey of ["table", "tableName"] as const) {
+      const currentVal = record[targetKey];
+      if (typeof currentVal === "string" && currentVal.trim() !== "") {
+        record[targetKey] = scopeVectorTableName(currentVal, rawSchemaTrimmed);
+      }
     }
   }
   return record;

@@ -111,6 +111,15 @@ describe("Vector Schemas Coercion", () => {
     });
     expect(createResult.tableName).toBe("alias_table");
 
+    // VectorCreateTableSchema: schema + table alias -> scoped tableName
+    const createScopedAlias = VectorCreateTableSchema.parse({
+      schema: "temp",
+      table: "alias_table",
+      dims: 6n,
+    });
+    expect(createScopedAlias.tableName).toBe("temp.alias_table");
+    expect(createScopedAlias.dimensions).toBe(6);
+
     // VectorStoreSchema: tableName -> table
     const storeResult = VectorStoreSchema.parse({
       tableName: "alias_store",
