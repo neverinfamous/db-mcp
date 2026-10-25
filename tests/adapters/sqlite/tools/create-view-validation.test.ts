@@ -101,6 +101,30 @@ describe("sqlite_create_view definition validation", () => {
     expect(trg.rows?.length).toBe(1);
   });
 
+  it("rejects view replacement that drops an explicit rowid column referenced by an INSTEAD OF trigger", async () => {
+    await adapter.executeWriteQuery("CREATE TABLE log (v INTEGER)");
+    expect(
+      (
+        await createView({
+          viewName: "v_rowid",
+          selectQuery: "SELECT rowid, id FROM items",
+        })
+      ).success,
+    ).toBe(true);
+    await adapter.executeWriteQuery(
+      "CREATE TRIGGER v_rowid_ins INSTEAD OF INSERT ON v_rowid BEGIN INSERT INTO log VALUES (NEW.rowid); END",
+    );
+
+    const res = await createView({
+      viewName: "v_rowid",
+      selectQuery: "SELECT id FROM items",
+      replace: true,
+    });
+    expect(res.success).toBe(false);
+    expect(res.code).toBe("INVALID_TRIGGER_REFERENCE");
+    expect(await viewSql("v_rowid")).toContain("SELECT rowid, id FROM items");
+  });
+
   it("still succeeds for valid views and keeps ifNotExists idempotent", async () => {
     const ok = await createView({
       viewName: "v_valid",

@@ -111,9 +111,6 @@ export function toTriggerBackups(
   return backups;
 }
 
-/** Implicit rowid aliases are not checked (SQLite reports them on its own). */
-const ROWID_ALIASES = new Set(["rowid", "oid", "_rowid_"]);
-
 /**
  * Validate the NEW/OLD column references of triggers that are about to be
  * restored onto a replaced view. Returns an `INVALID_TRIGGER_REFERENCE`
@@ -147,7 +144,7 @@ export async function findStaleViewTriggerReference(
   for (const trigger of triggers) {
     for (const ref of extractPseudoRowReferences(trigger.sql)) {
       const lower = ref.column.toLowerCase();
-      if (columns.has(lower) || ROWID_ALIASES.has(lower)) continue;
+      if (columns.has(lower)) continue;
       const triggerLabel = trigger.name !== "" ? trigger.name : "<unnamed>";
       return new ValidationError(
         `Cannot replace view '${viewName}': trigger '${triggerLabel}' references ${ref.pseudo}.${ref.column}, which does not exist on the new view definition`,

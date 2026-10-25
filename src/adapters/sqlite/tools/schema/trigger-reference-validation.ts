@@ -105,9 +105,14 @@ function maskLiteralsAndComments(sql: string): string {
 const PSEUDO_REF_REGEX =
   /(?<![\p{L}\p{N}_$."'`\]])(NEW|OLD)\s*\.\s*("(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[\p{L}_][\p{L}\p{N}_$]*)/giu;
 
-/** Table aliases named NEW/OLD (e.g. `FROM t AS new`) shadow the pseudo-row. */
+/**
+ * Table/CTE aliases named NEW/OLD (e.g. `FROM t AS new`, `JOIN t old`,
+ * `FROM (SELECT 1) AS new`, or `WITH new AS (...)`) shadow the pseudo-row.
+ * Plain `AS new` is NOT matched on its own so column aliases (`SELECT x AS new`)
+ * and `CAST(x AS new)` cannot disable pseudo-row validation.
+ */
 const PSEUDO_ALIAS_REGEX =
-  /\b(?:AS\s+|(?:FROM|JOIN)\s+[^\s,()]+\s+)(NEW|OLD)\b/giu;
+  /(?:\b(?:FROM|JOIN)\s+(?:"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[^\s,()]+)\s+(?:AS\s+)?|\)\s*(?:AS\s+)?)(NEW|OLD)\b|\b(NEW|OLD)\s+AS\s*\(/giu;
 
 /**
  * Extract `NEW.<col>` / `OLD.<col>` references from trigger SQL, ignoring
@@ -117,7 +122,7 @@ export function extractPseudoRowReferences(sql: string): PseudoRowReference[] {
   const masked = maskLiteralsAndComments(sql);
   const shadowed = new Set<string>();
   for (const m of masked.matchAll(PSEUDO_ALIAS_REGEX)) {
-    const alias = m[1];
+    const alias = m[1] ?? m[2];
     if (alias !== undefined) shadowed.add(alias.toUpperCase());
   }
   const refs: PseudoRowReference[] = [];
@@ -145,6 +150,7 @@ export async function validateTriggerPseudoRowReferences(
     table: string;
     schema: string;
     displayTable: string;
+    allowImplicitRowid?: boolean;
     sources: { label: string; sql: string | undefined }[];
   },
 ): Promise<void> {
@@ -193,9 +199,10 @@ export async function validateTriggerPseudoRowReferences(
   }
   if (columns.size === 0) return;
 
+  const allowImplicitRowid = options.allowImplicitRowid ?? true;
   for (const { label, ref } of collected) {
     const lower = ref.column.toLowerCase();
-    if (columns.has(lower) || ROWID_ALIASES.has(lower)) continue;
+    if (columns.has(lower) || (allowImplicitRowid && ROWID_ALIASES.has(lower))) continue;
     throw new ResourceNotFoundError(
       `Invalid ${label}: column '${ref.column}' (referenced as ${ref.pseudo}.${ref.column}) does not exist on table '${options.displayTable}'`,
       "COLUMN_NOT_FOUND",

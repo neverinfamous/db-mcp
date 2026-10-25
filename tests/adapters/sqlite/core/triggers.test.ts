@@ -738,6 +738,77 @@ describe("Core Tools - Triggers", () => {
       expect(auxTablePrefixTrig.success).toBe(true);
       expect(auxTablePrefixTrig.sql).toContain('"aux"."trig_in_aux"');
     });
+
+    it("should reject implicit rowid aliases on WITHOUT ROWID tables and views unless explicitly projected", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE wr_tbl (k TEXT PRIMARY KEY, val TEXT) WITHOUT ROWID",
+      );
+      const wrRowidRes = (await tools.get("sqlite_create_trigger")?.({
+        name: "wr_rowid_trig",
+        table: "wr_tbl",
+        event: "INSERT",
+        timing: "AFTER",
+        body: "SELECT NEW.rowid;",
+      })) as { success: boolean; code: string };
+      expect(wrRowidRes.success).toBe(false);
+      expect(wrRowidRes.code).toBe("COLUMN_NOT_FOUND");
+
+      const viewRowidRes = (await tools.get("sqlite_create_trigger")?.({
+        name: "view_rowid_trig",
+        table: "test_view",
+        event: "INSERT",
+        timing: "INSTEAD OF",
+        body: "SELECT NEW._rowid_;",
+      })) as { success: boolean; code: string };
+      expect(viewRowidRes.success).toBe(false);
+      expect(viewRowidRes.code).toBe("COLUMN_NOT_FOUND");
+
+      await adapter.executeWriteQuery(
+        "CREATE VIEW view_with_rowid AS SELECT rowid, id FROM test_create",
+      );
+      const explicitViewRowidRes = (await tools.get("sqlite_create_trigger")?.({
+        name: "view_explicit_rowid_trig",
+        table: "view_with_rowid",
+        event: "INSERT",
+        timing: "INSTEAD OF",
+        body: "SELECT NEW.rowid;",
+      })) as { success: boolean };
+      expect(explicitViewRowidRes.success).toBe(true);
+    });
+
+    it("should not allow column aliases AS new/old to bypass pseudo-row validation, and should strip WHEN(...) without space", async () => {
+      const colAliasBypass = (await tools.get("sqlite_create_trigger")?.({
+        name: "col_alias_new_del",
+        table: "test_create",
+        event: "DELETE",
+        timing: "AFTER",
+        body: "SELECT OLD.id AS new, NEW.id;",
+      })) as { success: boolean; code: string };
+      expect(colAliasBypass.success).toBe(false);
+      expect(colAliasBypass.code).toBe("INVALID_TRIGGER_REFERENCE");
+
+      const colAliasBadCol = (await tools.get("sqlite_create_trigger")?.({
+        name: "col_alias_bad_col",
+        table: "test_create",
+        event: "INSERT",
+        timing: "AFTER",
+        body: "SELECT 1 AS new, NEW.missing_col;",
+      })) as { success: boolean; code: string };
+      expect(colAliasBadCol.success).toBe(false);
+      expect(colAliasBadCol.code).toBe("COLUMN_NOT_FOUND");
+
+      const tableAliasOk = (await tools.get("sqlite_create_trigger")?.({
+        name: "tbl_alias_new_ok",
+        table: "test_create",
+        event: "DELETE",
+        timing: "AFTER",
+        whenClause: "WHEN(OLD.id > 0)",
+        body: "SELECT new.id FROM test_create AS new WHERE new.id = OLD.id;",
+      })) as { success: boolean; sql: string };
+      expect(tableAliasOk.success).toBe(true);
+      expect(tableAliasOk.sql).toContain("WHEN (OLD.id > 0)");
+      expect(tableAliasOk.sql).not.toContain("WHEN WHEN");
+    });
   });
 
   describe("sqlite_drop_trigger", () => {

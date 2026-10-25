@@ -692,7 +692,7 @@ export function createCreateTriggerTool(
         quotedTable = quoteSingleIdentifier(actualTableName);
       }
 
-      let pragmaQuery = "SELECT schema, type FROM pragma_table_list(?) WHERE type IN ('table', 'view', 'virtual', 'shadow')";
+      let pragmaQuery = "SELECT schema, type, wr FROM pragma_table_list(?) WHERE type IN ('table', 'view', 'virtual', 'shadow')";
       const pragmaParams: string[] = [actualTableName];
       const targetSchemaForType = resolvedTable.schema || schemaPrefix;
       if (targetSchemaForType) {
@@ -701,16 +701,19 @@ export function createCreateTriggerTool(
       }
 
       const typeCheck = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
-      let targetType: string;
+      let selectedTargetRow: Record<string, unknown> | undefined;
       if (targetSchemaForType) {
-        targetType = typeCheck.rows?.[0] ? rowString(typeCheck.rows[0], "type") : "";
+        selectedTargetRow = typeCheck.rows?.[0];
       } else {
         const rows = typeCheck.rows ?? [];
         const tempRow = rows.find((r) => typeof r["schema"] === "string" && r["schema"].toLowerCase() === "temp");
         const mainRow = rows.find((r) => typeof r["schema"] === "string" && r["schema"].toLowerCase() === "main");
-        const selectedRow = tempRow ?? mainRow ?? rows[0];
-        targetType = selectedRow ? rowString(selectedRow, "type") : "";
+        selectedTargetRow = tempRow ?? mainRow ?? rows[0];
       }
+      const targetType = selectedTargetRow ? rowString(selectedTargetRow, "type") : "";
+      const isWithoutRowid =
+        selectedTargetRow !== undefined &&
+        (selectedTargetRow["wr"] === 1 || selectedTargetRow["wr"] === "1");
       if (input.timing === "INSTEAD OF" && targetType !== "view") {
         return {
           ...formatHandlerError(
@@ -784,7 +787,7 @@ export function createCreateTriggerTool(
             sql: "",
           };
         }
-        normalizedWhenClause = input.whenClause.trim().replace(/^WHEN(?:\s+|$)/i, "").trim();
+        normalizedWhenClause = input.whenClause.trim().replace(/^WHEN(?:\s+|(?=\()|$)/i, "").trim();
         if (normalizedWhenClause === "") {
           return {
             ...formatHandlerError(new ValidationError("WHEN clause cannot be empty")),
@@ -931,6 +934,7 @@ export function createCreateTriggerTool(
           table: actualTableName,
           schema: resolvedTable.schema,
           displayTable: input.table,
+          allowImplicitRowid: targetType === "table" && !isWithoutRowid,
           sources: [
             { label: "WHEN clause", sql: normalizedWhenClause },
             { label: "trigger body", sql: body },
