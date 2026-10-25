@@ -6766,6 +6766,16 @@ function normalizeParams(
     };
     const isStringArray = (v: unknown): boolean =>
       Array.isArray(v) && v.every((item) => typeof item === "string");
+    const isStringSet = (v: unknown): boolean => {
+      if (
+        v instanceof Set ||
+        Object.prototype.toString.call(v) === "[object Set]"
+      ) {
+        const arr = Array.from(v as Iterable<unknown>);
+        return arr.every((item) => typeof item === "string");
+      }
+      return false;
+    };
     if (
       args.length >= 2 &&
       typeof args[0] === "string" &&
@@ -6777,8 +6787,17 @@ function normalizeParams(
         .trim();
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const isKnownSchema = ["main", "temp"].includes(cleanArg0.toLowerCase());
+      const isCustomSchemaWithCols =
+        args.length >= 3 &&
+        cleanArg0 !== "" &&
+        !isWhereString(args[0]) &&
+        (isStringArray(args[2]) ||
+          isStringSet(args[2]) ||
+          (args.length >= 4 &&
+            (isStringArray(args[3]) || isStringSet(args[3]))));
       if (
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        (isKnownSchema || isCustomSchemaWithCols) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !isWhereString(args[1])
@@ -6794,7 +6813,7 @@ function normalizeParams(
     if (
       args.length >= 2 &&
       ((Array.isArray(args[1]) && !isStringArray(args[1])) ||
-        isRecord(args[1]) ||
+        (isRecord(args[1]) && !isStringSet(args[1])) ||
         isWhereString(args[1]))
     ) {
       effectiveParamMapping = ["table", "conditions", "columns"];
@@ -15996,6 +16015,7 @@ function normalizeParams(
                         "schema",
                         "database",
                         "db",
+                        "alias",
                         ...(result["column"] === undefined
                           ? [
                               "column",
@@ -16039,6 +16059,7 @@ function normalizeParams(
                         "schema",
                         "database",
                         "db",
+                        "alias",
                         ...(result["column"] === undefined
                           ? [
                               "column",
@@ -16068,6 +16089,7 @@ function normalizeParams(
                         "schema",
                         "database",
                         "db",
+                        "alias",
                         ...(result["columns"] === undefined
                           ? [
                               "columns",

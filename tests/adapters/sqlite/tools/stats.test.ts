@@ -1003,6 +1003,28 @@ describe("Statistics Tools", () => {
       })) as { success: boolean; code: string };
       expect(hexLimit.success).toBe(false);
       expect(hexLimit.code).toBe("VALIDATION_ERROR");
+
+      await adapter.executeWriteQuery(
+        "CREATE TABLE bigint_freq (val INTEGER)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO bigint_freq VALUES (9007199254740992), (9007199254740993), (9007199254740993)",
+      );
+      const bigFreq = (await tools.get("sqlite_stats_frequency")?.({
+        table: "bigint_freq",
+        alias: "main",
+        column: '"main.bigint_freq.val"',
+      })) as {
+        success: boolean;
+        distinctValues: number;
+        distribution: { value: unknown; frequency: number }[];
+      };
+      expect(bigFreq.success).toBe(true);
+      expect(bigFreq.distinctValues).toBe(2);
+      expect(bigFreq.distribution).toEqual([
+        { value: "9007199254740993", frequency: 2 },
+        { value: "9007199254740992", frequency: 1 },
+      ]);
     });
   });
 

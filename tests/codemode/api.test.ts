@@ -4389,6 +4389,76 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should normalize statsSummary Set columns, custom schema-first args, and alias options for statsSummary and statsFrequency", async () => {
+      const summaryTool: ToolDefinition = {
+        name: "sqlite_stats_summary",
+        description: "Summary",
+        group: "stats",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const freqTool: ToolDefinition = {
+        name: "sqlite_stats_frequency",
+        description: "Frequency",
+        group: "stats",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const api = createSqliteApi([summaryTool, freqTool]);
+      const statsApi = api.stats as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      const colSet = new Set(["price", "quantity"]);
+      await statsApi["statsSummary"]?.("sales", colSet, "price > 10");
+      expect(summaryTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "sales",
+          columns: colSet,
+          whereClause: "price > 10",
+        },
+        expect.any(Object),
+      );
+
+      await statsApi["statsSummary"]?.("adv_aux", "aux_sales", [
+        "price",
+        "quantity",
+      ]);
+      expect(summaryTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "adv_aux.aux_sales",
+          columns: ["price", "quantity"],
+        },
+        expect.any(Object),
+      );
+
+      await statsApi["statsSummary"]?.("sales", {
+        alias: "main",
+        columns: ["price"],
+      });
+      expect(summaryTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "sales",
+          alias: "main",
+          columns: ["price"],
+        },
+        expect.any(Object),
+      );
+
+      await statsApi["statsFrequency"]?.("sales", "category", {
+        alias: "main",
+        limit: 5,
+      });
+      expect(freqTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "sales",
+          column: "category",
+          alias: "main",
+          limit: 5,
+        },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {
