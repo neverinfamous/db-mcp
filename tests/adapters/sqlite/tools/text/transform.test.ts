@@ -826,6 +826,24 @@ describe("Text Transform Tools", () => {
       };
       expect(jbSub.success).toBe(true);
       expect(jbSub.results[0]?.substring).toBe('"k":"');
+
+      // Unsafe integer rejection on start and length
+      const unsafeStart = (await tools.get("sqlite_text_substring")?.({
+        table: "sub.tbl",
+        column: "sub.tbl.val",
+        start: Number.MAX_SAFE_INTEGER + 1,
+      })) as { success: boolean; code?: string };
+      expect(unsafeStart.success).toBe(false);
+      expect(unsafeStart.code).toBe("VALIDATION_ERROR");
+
+      const unsafeLen = (await tools.get("sqlite_text_substring")?.({
+        table: "sub.tbl",
+        column: "sub.tbl.val",
+        start: 1,
+        length: Number.MIN_SAFE_INTEGER - 1,
+      })) as { success: boolean; code?: string };
+      expect(unsafeLen.success).toBe(false);
+      expect(unsafeLen.code).toBe("VALIDATION_ERROR");
     });
   });
 

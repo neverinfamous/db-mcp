@@ -3857,24 +3857,71 @@ function normalizeParams(
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
         Number.isFinite(Number(v.trim())));
-    const hasLeadingSchema =
-      args.length >= 3 &&
+    const isSchemaIdentifier = (s: string): boolean => {
+      const cleaned = cleanSchemaStr(s);
+      return cleaned !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleaned);
+    };
+    const isCaseModeStr = (v: unknown): boolean =>
+      typeof v === "string" &&
+      /^(?:upper|uppercase|touppercase|to_upper|lower|lowercase|tolowercase|to_lower)$/i.test(
+        v
+          .trim()
+          .replace(/^["'`]|["'`]$/g, "")
+          .trim(),
+      );
+    const hasCaseModeOpt = (v: unknown): boolean =>
+      isRecord(v) &&
+      [
+        "mode",
+        "caseMode",
+        "case_mode",
+        "case",
+        "type",
+        "operation",
+        "action",
+        "format",
+        "to",
+        "direction",
+      ].some((k) => k in v && isCaseModeStr(v[k]));
+    const hasColumnOpt = (v: unknown): boolean =>
+      isRecord(v) &&
+      ("column" in v ||
+        "columnName" in v ||
+        "column_name" in v ||
+        "col" in v ||
+        "field" in v);
+    const hasSchemaTableOptionsOnly =
+      args.length === 3 &&
       typeof args[0] === "string" &&
-      ["main", "temp"].includes(cleanSchemaStr(args[0])) &&
       typeof args[1] === "string" &&
-      typeof args[2] === "string" &&
-      (isFixedModeMethod ||
-        args.length >= 4 ||
-        !/^(upper|uppercase|touppercase|to_upper|lower|lowercase|tolowercase|to_lower)$/i.test(
-          args[2].trim(),
-        )) &&
-      !isWhereString(args[2]);
-    const startIdx = hasLeadingSchema ? 3 : 2;
+      !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+      hasColumnOpt(args[2]) &&
+      (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
+        (isSchemaIdentifier(args[0]) &&
+          (isFixedModeMethod || hasCaseModeOpt(args[2]))));
+    const hasLeadingSchema =
+      hasSchemaTableOptionsOnly ||
+      (args.length >= 3 &&
+        typeof args[0] === "string" &&
+        typeof args[1] === "string" &&
+        !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+        typeof args[2] === "string" &&
+        !isWhereString(args[2]) &&
+        ((["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+          (isFixedModeMethod || args.length >= 4 || !isCaseModeStr(args[2]))) ||
+          (isSchemaIdentifier(args[0]) &&
+            !isCaseModeStr(args[2]) &&
+            (isFixedModeMethod ||
+              (args.length >= 4 &&
+                (isCaseModeStr(args[3]) || hasCaseModeOpt(args[3])))))));
+    const startIdx = hasSchemaTableOptionsOnly ? 2 : hasLeadingSchema ? 3 : 2;
 
     if (hasLeadingSchema || args.length >= 3) {
-      const dynamicMapping: string[] = hasLeadingSchema
-        ? ["schema", "table", "column"]
-        : ["table", "column"];
+      const dynamicMapping: string[] = hasSchemaTableOptionsOnly
+        ? ["schema", "table"]
+        : hasLeadingSchema
+          ? ["schema", "table", "column"]
+          : ["table", "column"];
       const restKeys = isFixedModeMethod
         ? ["conditions", "limit", "offset", "mode"]
         : ["mode", "conditions", "limit", "offset"];
@@ -3963,23 +4010,67 @@ function normalizeParams(
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
         Number.isFinite(Number(v.trim())));
-    const hasLeadingSchema =
-      args.length >= 4 &&
+    const isSchemaIdentifier = (s: string): boolean => {
+      const cleaned = cleanSchemaStr(s);
+      return cleaned !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleaned);
+    };
+    const hasColumnOpt = (v: unknown): boolean =>
+      isRecord(v) &&
+      ("column" in v ||
+        "columnName" in v ||
+        "column_name" in v ||
+        "col" in v ||
+        "field" in v);
+    const hasStartOpt = (v: unknown): boolean =>
+      isRecord(v) &&
+      ("start" in v ||
+        "startIndex" in v ||
+        "start_index" in v ||
+        "startPos" in v ||
+        "start_pos" in v ||
+        "from" in v ||
+        "index" in v ||
+        "position" in v ||
+        "pos" in v);
+    const hasSchemaTableOptionsOnly =
+      args.length === 3 &&
       typeof args[0] === "string" &&
-      ["main", "temp"].includes(cleanSchemaStr(args[0])) &&
       typeof args[1] === "string" &&
-      typeof args[2] === "string" &&
-      !isNumericArg(args[2]) &&
-      (isNumericArg(args[3]) || isRecord(args[3]));
-    const hasPositionalStart = !hasLeadingSchema || isNumericArg(args[3]);
-    const startIdx = hasLeadingSchema ? (hasPositionalStart ? 4 : 3) : 3;
+      !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+      hasColumnOpt(args[2]) &&
+      (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
+        (isSchemaIdentifier(args[0]) && hasStartOpt(args[2])));
+    const hasLeadingSchema =
+      hasSchemaTableOptionsOnly ||
+      (args.length >= 4 &&
+        typeof args[0] === "string" &&
+        typeof args[1] === "string" &&
+        !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+        typeof args[2] === "string" &&
+        !isNumericArg(args[2]) &&
+        !isWhereString(args[2]) &&
+        ((["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+          (isNumericArg(args[3]) || isRecord(args[3]))) ||
+          (isSchemaIdentifier(args[0]) &&
+            (isNumericArg(args[3]) || hasStartOpt(args[3])))));
+    const hasPositionalStart =
+      !hasSchemaTableOptionsOnly && (!hasLeadingSchema || isNumericArg(args[3]));
+    const startIdx = hasSchemaTableOptionsOnly
+      ? 2
+      : hasLeadingSchema
+        ? hasPositionalStart
+          ? 4
+          : 3
+        : 3;
 
     if (hasLeadingSchema || args.length >= 4) {
-      const dynamicMapping: string[] = hasLeadingSchema
-        ? hasPositionalStart
-          ? ["schema", "table", "column", "start"]
-          : ["schema", "table", "column"]
-        : ["table", "column", "start"];
+      const dynamicMapping: string[] = hasSchemaTableOptionsOnly
+        ? ["schema", "table"]
+        : hasLeadingSchema
+          ? hasPositionalStart
+            ? ["schema", "table", "column", "start"]
+            : ["schema", "table", "column"]
+          : ["table", "column", "start"];
       const restKeys = ["length", "conditions", "limit", "offset"];
       for (let i = startIdx; i < args.length; i++) {
         const arg = args[i];

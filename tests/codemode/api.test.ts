@@ -3963,6 +3963,109 @@ describe("codemode api", () => {
         },
         expect.any(Object),
       );
+
+      // Schema-first (attached DB & main) positional and trailing-options permutations for case/upper/substring
+      await textApi["case"]?.("aux_db", "aux_items", "label", "upper", {
+        limit: 3,
+      });
+      expect(caseTool.handler).toHaveBeenLastCalledWith(
+        {
+          schema: "aux_db",
+          table: "aux_items",
+          column: "label",
+          mode: "upper",
+          limit: 3,
+        },
+        expect.any(Object),
+      );
+
+      await textApi["upper"]?.("aux_db", "aux_items", "label", 2);
+      expect(caseTool.handler).toHaveBeenLastCalledWith(
+        {
+          schema: "aux_db",
+          table: "aux_items",
+          column: "label",
+          mode: "upper",
+          limit: 2,
+        },
+        expect.any(Object),
+      );
+
+      await textApi["case"]?.("main", "users", {
+        column: "username",
+        mode: "lower",
+      });
+      expect(caseTool.handler).toHaveBeenLastCalledWith(
+        {
+          schema: "main",
+          table: "users",
+          column: "username",
+          mode: "lower",
+        },
+        expect.any(Object),
+      );
+
+      await textApi["upper"]?.("aux_db", "aux_items", {
+        column: "label",
+        limit: 1,
+      });
+      expect(caseTool.handler).toHaveBeenLastCalledWith(
+        {
+          schema: "aux_db",
+          table: "aux_items",
+          column: "label",
+          mode: "upper",
+          limit: 1,
+        },
+        expect.any(Object),
+      );
+
+      await textApi["substring"]?.("aux_db", "aux_items", "label", 1, 5, {
+        limit: 2,
+      });
+      expect(substringTool.handler).toHaveBeenLastCalledWith(
+        {
+          schema: "aux_db",
+          table: "aux_items",
+          column: "label",
+          start: 1,
+          length: 5,
+          limit: 2,
+        },
+        expect.any(Object),
+      );
+
+      await textApi["substring"]?.("main", "users", {
+        column: "username",
+        start: 1,
+        length: 3,
+      });
+      expect(substringTool.handler).toHaveBeenLastCalledWith(
+        {
+          schema: "main",
+          table: "users",
+          column: "username",
+          start: 1,
+          length: 3,
+        },
+        expect.any(Object),
+      );
+
+      await textApi["substr"]?.("aux_db", "aux_items", {
+        col: "label",
+        startPos: 2,
+        numChars: 4,
+      });
+      expect(substringTool.handler).toHaveBeenLastCalledWith(
+        {
+          schema: "aux_db",
+          table: "aux_items",
+          col: "label",
+          startPos: 2,
+          numChars: 4,
+        },
+        expect.any(Object),
+      );
     });
 
     it("should disambiguate json.merge 3-arg mergeData documents vs tool option wrappers and 4-arg condition maps", async () => {

@@ -447,11 +447,22 @@ export const TextSubstringSchema = z.object({
   columnName: z.preprocess(nullToUndefined, z.string().optional().describe("Legacy alias for column")),
   start: z.preprocess(
     coerceNumber,
-    z.number().int().describe("Start position (1-indexed)"),
+    z
+      .number()
+      .int()
+      .min(Number.MIN_SAFE_INTEGER)
+      .max(Number.MAX_SAFE_INTEGER)
+      .describe("Start position (1-indexed)"),
   ),
   length: z.preprocess(
     coerceNumber,
-    z.number().int().optional().describe("Number of characters"),
+    z
+      .number()
+      .int()
+      .min(Number.MIN_SAFE_INTEGER)
+      .max(Number.MAX_SAFE_INTEGER)
+      .optional()
+      .describe("Number of characters"),
   ),
   conditions: z
     .preprocess(
