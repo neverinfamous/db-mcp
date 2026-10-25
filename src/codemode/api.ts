@@ -1416,8 +1416,12 @@ function normalizeParams(
       s.trim().replace(/^["'`[]|["'`\]]$/g, "").trim();
     const isBoolLike = (val: unknown): boolean =>
       typeof val === "boolean" ||
+      val === 1 ||
+      val === 0 ||
+      val === 1n ||
+      val === 0n ||
       (typeof val === "string" &&
-        ["true", "false"].includes(val.trim().toLowerCase()));
+        ["true", "false", "1", "0"].includes(val.trim().toLowerCase()));
     const stringArgs = args.filter(
       (a): a is string => typeof a === "string" && !isBoolLike(a),
     );

@@ -283,7 +283,11 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const queryParams: unknown[] = [];
         const input = IndexStatsSchema.parse(params);
         const targetTable =
-          input.table ?? input.tableName ?? input.target ?? input.name;
+          input.table ??
+          input.tableName ??
+          input.tbl ??
+          input.target ??
+          input.name;
         const targetSchema =
           input.schema ?? input.database ?? input.db ?? input.alias;
 

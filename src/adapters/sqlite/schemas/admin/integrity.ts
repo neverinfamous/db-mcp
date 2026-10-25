@@ -163,18 +163,45 @@ export const IntegrityCheckSchema = z.preprocess(
 
 export const IndexStatsSchema = z.preprocess(
   (val) => {
-    const resolved = resolveAliases(val, {
-      tableName: "table",
-      target: "table",
-      name: "table",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-      excludeSystem: "excludeSystemIndexes",
-    });
+    const resolved = stripNullOptionalFields(
+      resolveAliases(val ?? {}, {
+        tableName: "table",
+        table_name: "table",
+        tbl: "table",
+        target: "table",
+        name: "table",
+        database: "schema",
+        db: "schema",
+        alias: "schema",
+        excludeSystem: "excludeSystemIndexes",
+        exclude_system: "excludeSystemIndexes",
+        exclude_system_indexes: "excludeSystemIndexes",
+      }),
+      [
+        "table",
+        "tableName",
+        "tbl",
+        "target",
+        "name",
+        "schema",
+        "database",
+        "db",
+        "alias",
+        "excludeSystemIndexes",
+        "excludeSystem",
+        "includeSystemIndexes",
+        "includeSystem",
+        "include_system_indexes",
+        "include_system",
+      ],
+    );
     if (isRecord(resolved)) {
       if (resolved["excludeSystemIndexes"] === undefined) {
-        const inc = resolved["includeSystemIndexes"] ?? resolved["includeSystem"];
+        const inc =
+          resolved["includeSystemIndexes"] ??
+          resolved["include_system_indexes"] ??
+          resolved["includeSystem"] ??
+          resolved["include_system"];
         if (inc !== undefined) {
           const coerced = coerceBoolean(inc);
           resolved["excludeSystemIndexes"] =
@@ -182,7 +209,9 @@ export const IndexStatsSchema = z.preprocess(
         }
       }
       delete resolved["includeSystemIndexes"];
+      delete resolved["include_system_indexes"];
       delete resolved["includeSystem"];
+      delete resolved["include_system"];
     }
     return resolved;
   },
@@ -192,6 +221,7 @@ export const IndexStatsSchema = z.preprocess(
         .optional()
         .describe("Filter indexes by table name (default: all tables)"),
       tableName: integrityTableField.optional().describe("Alias for table"),
+      tbl: integrityTableField.optional().describe("Alias for table"),
       target: integrityTableField.optional().describe("Alias for table"),
       name: integrityTableField.optional().describe("Alias for table"),
       schema: integritySchemaField

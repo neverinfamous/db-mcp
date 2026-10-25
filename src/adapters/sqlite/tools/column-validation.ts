@@ -22,6 +22,14 @@ import {
  */
 export function validateIdentifierReference(ref: string): void {
   const trimmed = ref.trim();
+  const isQuoted =
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+    (trimmed.startsWith("`") && trimmed.endsWith("`")) ||
+    (trimmed.startsWith("[") && trimmed.endsWith("]"));
+  if (!isQuoted && /^\.+$/.test(trimmed)) {
+    quoteSingleIdentifier("");
+  }
   const rawUnquoted = unquoteIdentifier(trimmed);
   if (rawUnquoted.trim() === "") {
     quoteSingleIdentifier("");
@@ -29,7 +37,10 @@ export function validateIdentifierReference(ref: string): void {
   quoteSingleIdentifier(rawUnquoted);
   const parsed = parseTableReference(trimmed);
   if (parsed.schema !== undefined) {
-    if (parsed.table.trim() === "") {
+    if (
+      parsed.table.trim() === "" ||
+      (!isQuoted && /^\.+$/.test(parsed.table.trim()))
+    ) {
       quoteSingleIdentifier("");
     }
     quoteSingleIdentifier(parsed.table);
@@ -37,7 +48,10 @@ export function validateIdentifierReference(ref: string): void {
       quoteSingleIdentifier("");
     }
     if (parsed.schema !== "") {
-      if (parsed.schema.trim() === "") {
+      if (
+        parsed.schema.trim() === "" ||
+        (!isQuoted && /^\.+$/.test(parsed.schema.trim()))
+      ) {
         quoteSingleIdentifier("");
       }
       quoteSingleIdentifier(parsed.schema);
