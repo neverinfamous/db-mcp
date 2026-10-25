@@ -29,7 +29,7 @@ const BeginTransactionSchema = z.preprocess(
     if (typeof val === "object" && val !== null && !Array.isArray(val)) {
       const obj = { ...(val as Record<string, unknown>) };
       const hasNonEmptyString = (v: unknown): boolean =>
-        typeof v === "string" && v.trim().length > 0;
+        typeof v === "string" && unquoteIdentifier(v.trim()).trim().length > 0;
       if (obj["mode"] === undefined || !hasNonEmptyString(obj["mode"])) {
         const aliasKeys = [
           "type",
@@ -44,8 +44,10 @@ const BeginTransactionSchema = z.preprocess(
         const nonEmptyAlias = aliasKeys.find((k) => hasNonEmptyString(obj[k]));
         if (nonEmptyAlias !== undefined) {
           obj["mode"] = obj[nonEmptyAlias];
-        } else if (obj["mode"] === undefined) {
-          const definedAlias = aliasKeys.find((k) => obj[k] !== undefined);
+        } else if (obj["mode"] === undefined || obj["mode"] === null) {
+          const definedAlias = aliasKeys.find(
+            (k) => obj[k] !== undefined && obj[k] !== null,
+          );
           if (definedAlias !== undefined) {
             obj["mode"] = obj[definedAlias];
           }
@@ -90,14 +92,16 @@ const SavepointSchema = z.preprocess(
     if (typeof val === "object" && val !== null && !Array.isArray(val)) {
       const obj = { ...(val as Record<string, unknown>) };
       const hasNonEmptyString = (v: unknown): boolean =>
-        typeof v === "string" && v.trim().length > 0;
+        typeof v === "string" && unquoteIdentifier(v.trim()).trim().length > 0;
       if (obj["name"] === undefined || !hasNonEmptyString(obj["name"])) {
         const aliasKeys = ["savepoint", "savepointName", "savepoint_name", "target", "to"];
         const nonEmptyAlias = aliasKeys.find((k) => hasNonEmptyString(obj[k]));
         if (nonEmptyAlias !== undefined) {
           obj["name"] = obj[nonEmptyAlias];
-        } else if (obj["name"] === undefined) {
-          const definedAlias = aliasKeys.find((k) => obj[k] !== undefined);
+        } else if (obj["name"] === undefined || obj["name"] === null) {
+          const definedAlias = aliasKeys.find(
+            (k) => obj[k] !== undefined && obj[k] !== null,
+          );
           if (definedAlias !== undefined) {
             obj["name"] = obj[definedAlias];
           }

@@ -119,6 +119,73 @@ describe("Transaction Tools", () => {
       const aliasMode = await getTool().handler({ type: ' "IMMEDIATE" ' }, mockContext);
       expect(aliasMode).toMatchObject({ success: true, mode: "immediate" });
       adapter.rollbackTransaction();
+
+      const emptyQuotedWithAlias = await getTool().handler(
+        { mode: '""', type: "exclusive" },
+        mockContext,
+      );
+      expect(emptyQuotedWithAlias).toMatchObject({
+        success: true,
+        mode: "exclusive",
+      });
+      adapter.rollbackTransaction();
+
+      const nullModeBadAlias = await getTool().handler(
+        { mode: null, type: 123 },
+        mockContext,
+      );
+      expect(nullModeBadAlias).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+      });
+    });
+  });
+
+  describe("sqlite_transaction_status", () => {
+    const getBeginTool = () =>
+      tools.find((t) => t.name === "sqlite_transaction_begin")!;
+    const getStatusTool = () =>
+      tools.find((t) => t.name === "sqlite_transaction_status")!;
+    const getRollbackTool = () =>
+      tools.find((t) => t.name === "sqlite_transaction_rollback")!;
+
+    it("should report status none when inactive and active when inside a transaction", async () => {
+      const s0 = await getStatusTool().handler(undefined, mockContext);
+      expect(s0).toMatchObject({
+        success: true,
+        status: "none",
+        active: false,
+      });
+
+      await getBeginTool().handler({ mode: "immediate" }, mockContext);
+      const s1 = await getStatusTool().handler({}, mockContext);
+      expect(s1).toMatchObject({
+        success: true,
+        status: "active",
+        active: true,
+      });
+
+      await getRollbackTool().handler({}, mockContext);
+    });
+
+    it("should reject null or unexpected keys", async () => {
+      const nullRes = await getStatusTool().handler(null, mockContext);
+      expect(nullRes).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+      });
+
+      const extraRes = await getStatusTool().handler(
+        { active: true },
+        mockContext,
+      );
+      expect(extraRes).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+      });
     });
   });
 
@@ -487,6 +554,13 @@ describe("Transaction Tools", () => {
       )) as { success: boolean; savepoint: string };
       expect(res3.success).toBe(true);
       expect(res3.savepoint).toBe("sp_target");
+
+      const res4 = (await getRollbackToTool().handler(
+        { name: '""', savepoint: "sp_target" },
+        mockContext,
+      )) as { success: boolean; savepoint: string };
+      expect(res4.success).toBe(true);
+      expect(res4.savepoint).toBe("sp_target");
 
       adapter.rollbackTransaction();
     });

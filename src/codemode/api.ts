@@ -1076,7 +1076,11 @@ function normalizeParams(
           const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
             letter.toUpperCase(),
           );
-          if (camelKey !== paramMapping) {
+          if (
+            camelKey !== paramMapping ||
+            result[paramMapping] === undefined ||
+            result[paramMapping] === null
+          ) {
             restOptions[camelKey] = value;
           }
         }

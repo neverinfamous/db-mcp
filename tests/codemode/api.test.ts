@@ -4655,6 +4655,38 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should allow trailing options object to override undefined or null first positional arg for single-string paramMapping", async () => {
+      const beginTool: ToolDefinition = {
+        name: "sqlite_transaction_begin",
+        description: "Begin transaction",
+        group: "transactions",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const api = createSqliteApi([beginTool]);
+      const txApi = api.transactions as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      await txApi["begin"]?.(undefined, { mode: "exclusive" });
+      expect(beginTool.handler).toHaveBeenLastCalledWith(
+        { mode: "exclusive" },
+        expect.any(Object),
+      );
+
+      await txApi["begin"]?.(null, { mode: "immediate" });
+      expect(beginTool.handler).toHaveBeenLastCalledWith(
+        { mode: "immediate" },
+        expect.any(Object),
+      );
+
+      await txApi["begin"]?.("immediate", { mode: "exclusive" });
+      expect(beginTool.handler).toHaveBeenLastCalledWith(
+        { mode: "immediate" },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {
