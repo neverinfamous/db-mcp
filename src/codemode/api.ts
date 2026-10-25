@@ -9170,8 +9170,7 @@ function normalizeParams(
     if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
-      typeof args[1] === "string" &&
-      typeof args[2] === "string"
+      typeof args[1] === "string"
     ) {
       const cleanArg0 = args[0]
         .trim()
@@ -9179,21 +9178,64 @@ function normalizeParams(
         .trim();
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
-      const rawCol = args[2].trim();
-      const isWhereLikeCol =
-        /[=<>!]|--|\/\*|;|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(
-          rawCol,
-        );
-      if (
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+      if (typeof args[2] === "string") {
+        const rawCol = args[2].trim();
+        const isWhereLikeCol =
+          /[=<>!]|--|\/\*|;|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(
+            rawCol,
+          );
+        const hasPathFourthArg =
+          args.length >= 4 &&
+          ((typeof args[3] === "string" && args[3].trim().startsWith("$")) ||
+            (Array.isArray(args[3]) &&
+              args[3].length > 0 &&
+              typeof args[3][0] === "string" &&
+              args[3][0].trim().startsWith("$")));
+        const isSchemaPrefix =
+          ["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+          (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) && hasPathFourthArg);
+        if (
+          isSchemaPrefix &&
+          cleanArg1 !== "" &&
+          !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          !rawTbl.startsWith("$") &&
+          !rawCol.startsWith("$") &&
+          !rawCol.startsWith("[") &&
+          !rawCol.startsWith("{") &&
+          !/^(?:true|false|-?\d+)$/i.test(rawCol) &&
+          !isWhereLikeCol
+        ) {
+          const combinedTbl =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+            /^["'`[].*["'`\]]$/.test(rawTbl)
+              ? `${cleanArg0}.${rawTbl}`
+              : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+          args = [combinedTbl, ...args.slice(2)];
+        }
+      } else if (
+        args.length === 3 &&
+        isRecord(args[2]) &&
+        ("column" in args[2] ||
+          "columnName" in args[2] ||
+          "column_name" in args[2] ||
+          "col" in args[2] ||
+          "field" in args[2] ||
+          "jsonColumn" in args[2] ||
+          "json_column" in args[2] ||
+          "dataColumn" in args[2] ||
+          "data_column" in args[2]) &&
+        !(
+          "table" in args[2] ||
+          "tableName" in args[2] ||
+          "table_name" in args[2] ||
+          "name" in args[2] ||
+          "tbl" in args[2]
+        ) &&
+        (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
+          ["main", "temp"].includes(cleanArg0.toLowerCase())) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
-        !rawTbl.startsWith("$") &&
-        !rawCol.startsWith("$") &&
-        !rawCol.startsWith("[") &&
-        !rawCol.startsWith("{") &&
-        !/^(?:true|false|-?\d+)$/i.test(rawCol) &&
-        !isWhereLikeCol
+        !rawTbl.startsWith("$")
       ) {
         const combinedTbl =
           /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
@@ -9386,8 +9428,18 @@ function normalizeParams(
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
       if (args.length >= 4 && typeof args[2] === "string") {
         const rawCol = args[2].trim();
+        const hasPathFourthArg =
+          args.length >= 5 &&
+          ((typeof args[3] === "string" && args[3].trim().startsWith("$")) ||
+            (Array.isArray(args[3]) &&
+              args[3].length === 1 &&
+              typeof args[3][0] === "string" &&
+              args[3][0].trim().startsWith("$")));
+        const isSchemaPrefix =
+          ["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+          (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) && hasPathFourthArg);
         if (
-          ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+          isSchemaPrefix &&
           cleanArg1 !== "" &&
           !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
           !rawTbl.startsWith("$") &&
@@ -9421,7 +9473,8 @@ function normalizeParams(
           "name" in args[2] ||
           "tbl" in args[2]
         ) &&
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
+          ["main", "temp"].includes(cleanArg0.toLowerCase())) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !rawTbl.startsWith("$")
@@ -9610,8 +9663,18 @@ function normalizeParams(
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
       if (args.length >= 4 && typeof args[2] === "string") {
         const rawCol = args[2].trim();
+        const hasPathFourthArg =
+          args.length >= 5 &&
+          ((typeof args[3] === "string" && args[3].trim().startsWith("$")) ||
+            (Array.isArray(args[3]) &&
+              args[3].length === 1 &&
+              typeof args[3][0] === "string" &&
+              args[3][0].trim().startsWith("$")));
+        const isSchemaPrefix =
+          ["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+          (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) && hasPathFourthArg);
         if (
-          ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+          isSchemaPrefix &&
           cleanArg1 !== "" &&
           !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
           !rawTbl.startsWith("$") &&
@@ -9645,7 +9708,8 @@ function normalizeParams(
           "name" in args[2] ||
           "tbl" in args[2]
         ) &&
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
+          ["main", "temp"].includes(cleanArg0.toLowerCase())) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !rawTbl.startsWith("$")
@@ -9783,8 +9847,17 @@ function normalizeParams(
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
       if (args.length >= 4 && typeof args[2] === "string") {
         const rawCol = args[2].trim();
+        const hasPathFourthArg =
+          (typeof args[3] === "string" && args[3].trim().startsWith("$")) ||
+          (Array.isArray(args[3]) &&
+            args[3].length > 0 &&
+            typeof args[3][0] === "string" &&
+            args[3][0].trim().startsWith("$"));
+        const isSchemaPrefix =
+          ["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+          (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) && hasPathFourthArg);
         if (
-          ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+          isSchemaPrefix &&
           cleanArg1 !== "" &&
           !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
           !rawTbl.startsWith("$") &&
@@ -9818,7 +9891,8 @@ function normalizeParams(
           "name" in args[2] ||
           "tbl" in args[2]
         ) &&
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
+          ["main", "temp"].includes(cleanArg0.toLowerCase())) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !rawTbl.startsWith("$")
@@ -13312,6 +13386,10 @@ function normalizeParams(
           "expectedVersion",
           "expected_version",
           "version",
+          "schema",
+          "database",
+          "db",
+          "alias",
           ...(hasPathAlready
             ? []
             : [
@@ -13322,6 +13400,8 @@ function normalizeParams(
                 "jsonPath",
                 "arrayPath",
                 "targetPath",
+                "objectPath",
+                "paths",
               ]),
         ]);
         const argKeys = Object.keys(arg);
@@ -13346,11 +13426,17 @@ function normalizeParams(
                 "expectedVersion" in arg ||
                 "expected_version" in arg ||
                 "version" in arg ||
+                "schema" in arg ||
+                "database" in arg ||
+                "db" in arg ||
+                "alias" in arg ||
                 (!hasPathAlready &&
                   ("path" in arg ||
                     "jsonPath" in arg ||
                     "arrayPath" in arg ||
-                    "targetPath" in arg)))))
+                    "targetPath" in arg ||
+                    "objectPath" in arg ||
+                    "paths" in arg)))))
         ) {
           break; // It contains tool options rather than the JSON value itself
         }
