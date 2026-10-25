@@ -773,67 +773,71 @@ export async function validateDimensions(
 
   // Fallback: infer from existing vector data in the vector column
   if (expectedDims === undefined && rawVectorCol) {
-    const quotedVecCol = quoteSingleIdentifier(rawVectorCol);
-    const vecCheck = await adapter.executeReadQuery(
-      `SELECT ${getVectorSelectExpression(quotedVecCol)} as _vec FROM ${quotedTable} WHERE ${quotedVecCol} IS NOT NULL ORDER BY CASE WHEN ${getJsonArrayValidCondition(quotedVecCol)} THEN 0 WHEN ${getBlobVectorValidCondition(quotedVecCol)} THEN 0 ELSE 1 END LIMIT 50`,
-    );
-    if (vecCheck.rows && vecCheck.rows.length > 0) {
-      let inferredDim: number | undefined;
-      let uniform = true;
-      for (const row of vecCheck.rows) {
-        const rawVec = row["_vec"];
-        if (rawVec !== undefined && rawVec !== null) {
-          try {
-            const parsed = parseVector(rawVec);
-            if (parsed.length > 0) {
-              if (inferredDim === undefined) {
-                inferredDim = parsed.length;
-              } else if (inferredDim !== parsed.length) {
-                uniform = false;
-                break;
+    try {
+      const quotedVecCol = quoteSingleIdentifier(rawVectorCol);
+      const vecCheck = await adapter.executeReadQuery(
+        `SELECT ${getVectorSelectExpression(quotedVecCol)} as _vec FROM ${quotedTable} WHERE ${quotedVecCol} IS NOT NULL ORDER BY CASE WHEN ${getJsonArrayValidCondition(quotedVecCol)} THEN 0 WHEN ${getBlobVectorValidCondition(quotedVecCol)} THEN 0 ELSE 1 END LIMIT 50`,
+      );
+      if (vecCheck.rows && vecCheck.rows.length > 0) {
+        let inferredDim: number | undefined;
+        let uniform = true;
+        for (const row of vecCheck.rows) {
+          const rawVec = row["_vec"];
+          if (rawVec !== undefined && rawVec !== null) {
+            try {
+              const parsed = parseVector(rawVec);
+              if (parsed.length > 0) {
+                if (inferredDim === undefined) {
+                  inferredDim = parsed.length;
+                } else if (inferredDim !== parsed.length) {
+                  uniform = false;
+                  break;
+                }
               }
+            } catch {
+              // Not valid format — skip inference, try next row
             }
-          } catch {
-            // Not valid format — skip inference, try next row
           }
         }
-      }
-      if (!uniform) {
+        if (!uniform) {
+          return {
+            hasDimsColumn,
+            ...(isDimsGenerated ? { isDimsGenerated: true } : {}),
+            hasStandardVectorCol,
+            inferred: false,
+            uniform: false,
+            tableExists,
+            ...(idColType !== undefined ? { idColType } : {}),
+          };
+        }
+        if (inferredDim !== undefined) {
+          expectedDims = inferredDim;
+          inferred = true;
+          return {
+            expectedDims,
+            hasDimsColumn,
+            ...(isDimsGenerated ? { isDimsGenerated: true } : {}),
+            hasStandardVectorCol,
+            inferred,
+            uniform: true,
+            tableExists,
+            ...(idColType !== undefined ? { idColType } : {}),
+          };
+        }
         return {
+          ...(dimsDefaultDims !== undefined
+            ? { expectedDims: dimsDefaultDims }
+            : {}),
           hasDimsColumn,
           ...(isDimsGenerated ? { isDimsGenerated: true } : {}),
           hasStandardVectorCol,
           inferred: false,
-          uniform: false,
           tableExists,
           ...(idColType !== undefined ? { idColType } : {}),
         };
       }
-      if (inferredDim !== undefined) {
-        expectedDims = inferredDim;
-        inferred = true;
-        return {
-          expectedDims,
-          hasDimsColumn,
-          ...(isDimsGenerated ? { isDimsGenerated: true } : {}),
-          hasStandardVectorCol,
-          inferred,
-          uniform: true,
-          tableExists,
-          ...(idColType !== undefined ? { idColType } : {}),
-        };
-      }
-      return {
-        ...(dimsDefaultDims !== undefined
-          ? { expectedDims: dimsDefaultDims }
-          : {}),
-        hasDimsColumn,
-        ...(isDimsGenerated ? { isDimsGenerated: true } : {}),
-        hasStandardVectorCol,
-        inferred: false,
-        tableExists,
-        ...(idColType !== undefined ? { idColType } : {}),
-      };
+    } catch {
+      // Table or column does not exist — fall through
     }
   }
 

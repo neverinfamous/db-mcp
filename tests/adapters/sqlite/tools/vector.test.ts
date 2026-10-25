@@ -2217,6 +2217,76 @@ describe("Vector Tools", () => {
       expect(storeBigIntStrict.success).toBe(true);
       expect(storeBigIntStrict.id).toBe("9007199254740995");
     });
+
+    it("should resolve attached database positional calls for store, batchStore, search, get, and delete", async () => {
+      const { createSqliteApi } = await import("../../../../src/codemode/api.js");
+      const api = createSqliteApi(adapter.getToolDefinitions());
+
+      await api.admin["attach"]?.(":memory:", "aux_vec_db");
+      try {
+        await api.vector["createTable"]?.("aux_vec_db.aux_vecs", 3, [
+          { name: "label", type: "TEXT" },
+        ]);
+
+        const storeRes = (await api.vector["store"]?.(
+          "aux_vec_db",
+          "aux_vecs",
+          1,
+          [1, 0, 0],
+          { label: "first" },
+        )) as { success: boolean; id: unknown };
+        expect(storeRes.success).toBe(true);
+        expect(storeRes.id).toBe(1);
+
+        const batchRes = (await api.vector["batchStore"]?.(
+          "aux_vec_db",
+          "aux_vecs",
+          [
+            { id: 2, vector: [0, 1, 0], metadata: { label: "second" } },
+            { id: 3, vector: [0, 0, 1], metadata: { label: "third" } },
+          ],
+        )) as { success: boolean; stored: number };
+        expect(batchRes.success).toBe(true);
+        expect(batchRes.stored).toBe(2);
+
+        const searchRes = (await api.vector["search"]?.(
+          "aux_vec_db",
+          "aux_vecs",
+          [0, 0, 1],
+          2,
+        )) as {
+          success: boolean;
+          count: number;
+          rows: Record<string, unknown>[];
+        };
+        expect(searchRes.success).toBe(true);
+        expect(searchRes.count).toBe(2);
+        expect(searchRes.rows[0]?.["id"]).toBe(3);
+
+        const getRes = (await api.vector["get"]?.(
+          "aux_vec_db",
+          "aux_vecs",
+          2,
+        )) as {
+          success: boolean;
+          vector: number[];
+          metadata: Record<string, unknown>;
+        };
+        expect(getRes.success).toBe(true);
+        expect(getRes.vector).toEqual([0, 1, 0]);
+        expect(getRes.metadata["label"]).toBe("second");
+
+        const delRes = (await api.vector["delete"]?.(
+          "aux_vec_db",
+          "aux_vecs",
+          [1, 2],
+        )) as { success: boolean; deleted: number };
+        expect(delRes.success).toBe(true);
+        expect(delRes.deleted).toBe(2);
+      } finally {
+        await api.admin["detach"]?.("aux_vec_db");
+      }
+    });
   });
 });
 
