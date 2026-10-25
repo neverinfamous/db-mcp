@@ -6885,8 +6885,17 @@ function normalizeParams(
         .trim();
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const is4ArgSchema =
+        args.length >= 4 &&
+        cleanArg0 !== "" &&
+        !isWhereString(args[0]) &&
+        (isMethodString(args[3]) ||
+          isNumericArg(args[3]) ||
+          isWhereString(args[3]) ||
+          isRecord(args[3]) ||
+          Array.isArray(args[3]));
       if (
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        (["main", "temp"].includes(cleanArg0.toLowerCase()) || is4ArgSchema) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !isWhereString(args[1]) &&
@@ -6972,6 +6981,30 @@ function normalizeParams(
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
         Number.isFinite(Number(v.trim())));
+    const isDegreeString = (v: unknown): boolean =>
+      typeof v === "string" &&
+      /^(?:linear|quadratic|cubic|poly(?:nomial)?[_-\s]*[23])$/i.test(
+        v.trim(),
+      );
+    const isTwoColArrayOrSet = (v: unknown): boolean => {
+      if (
+        v instanceof Set ||
+        Object.prototype.toString.call(v) === "[object Set]"
+      ) {
+        const arr = Array.from(v as Iterable<unknown>);
+        return (
+          arr.length === 2 &&
+          typeof arr[0] === "string" &&
+          typeof arr[1] === "string"
+        );
+      }
+      return (
+        Array.isArray(v) &&
+        v.length === 2 &&
+        typeof v[0] === "string" &&
+        typeof v[1] === "string"
+      );
+    };
     const isTwoColString = (v: unknown): boolean => {
       if (typeof v !== "string") return false;
       const trimmed = v.trim();
@@ -6988,14 +7021,8 @@ function normalizeParams(
           return false;
         }
       }
-      if (
-        trimmed.includes(",") &&
-        !trimmed.startsWith('"') &&
-        !trimmed.startsWith("'") &&
-        !trimmed.startsWith("`")
-      ) {
-        const parts = trimmed
-          .split(",")
+      if (trimmed.includes(",")) {
+        const parts = splitTopLevelCommaPaths(trimmed)
           .map((s) => s.trim())
           .filter((s) => s !== "");
         return parts.length === 2;
@@ -7005,7 +7032,9 @@ function normalizeParams(
     if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
-      typeof args[1] === "string"
+      typeof args[1] === "string" &&
+      !isTwoColString(args[1]) &&
+      !isWhereString(args[1])
     ) {
       const cleanArg0 = args[0]
         .trim()
@@ -7014,21 +7043,22 @@ function normalizeParams(
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
       const isTupleAt2 =
-        (Array.isArray(args[2]) &&
-          args[2].length === 2 &&
-          typeof args[2][0] === "string" &&
-          typeof args[2][1] === "string") ||
-        isTwoColString(args[2]);
+        isTwoColArrayOrSet(args[2]) || isTwoColString(args[2]);
       const isTwoColsAt2And3 =
         args.length >= 4 &&
         typeof args[2] === "string" &&
         !isWhereString(args[2]) &&
         !isNumericArg(args[2]) &&
+        !isDegreeString(args[2]) &&
         typeof args[3] === "string" &&
         !isWhereString(args[3]) &&
-        !isNumericArg(args[3]);
+        !isNumericArg(args[3]) &&
+        !isDegreeString(args[3]) &&
+        !args[3].trim().startsWith("{") &&
+        !args[3].trim().startsWith("[");
       if (
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg0 !== "" &&
+        !isWhereString(args[0]) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         (isTupleAt2 || isTwoColsAt2And3)
@@ -7043,13 +7073,11 @@ function normalizeParams(
     }
     const isColsTuple =
       args.length >= 2 &&
-      ((Array.isArray(args[1]) &&
-        args[1].length === 2 &&
-        typeof args[1][0] === "string" &&
-        typeof args[1][1] === "string") ||
+      (isTwoColArrayOrSet(args[1]) ||
         (isTwoColString(args[1]) &&
           (args.length === 2 ||
             isNumericArg(args[2]) ||
+            isDegreeString(args[2]) ||
             isRecord(args[2]) ||
             Array.isArray(args[2]) ||
             isWhereString(args[2]))));
@@ -7060,7 +7088,10 @@ function normalizeParams(
     const restKeys = ["degree", "conditions"];
     for (let i = startIdx; i < args.length; i++) {
       const arg = args[i];
-      if (isNumericArg(arg) && !dynamicMapping.includes("degree")) {
+      if (
+        (isNumericArg(arg) || isDegreeString(arg)) &&
+        !dynamicMapping.includes("degree")
+      ) {
         dynamicMapping.push("degree");
       } else if (
         (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
@@ -16122,6 +16153,8 @@ function normalizeParams(
                         "schema",
                         "database",
                         "db",
+                        "alias",
+                        "limit",
                         "maxOutliers",
                         "maxResults",
                         "maxRows",
@@ -16141,7 +16174,7 @@ function normalizeParams(
                           : []),
                         ...(result["maxOutliers"] === undefined &&
                         result["limit"] === undefined
-                          ? ["limit", "max", "n", "top", "count"]
+                          ? ["max", "n", "top", "count"]
                           : []),
                       ])
                     : methodName === "detectQueryAnomalies" ||
@@ -16209,7 +16242,17 @@ function normalizeParams(
                         "filter",
                         "where",
                         "whereClause",
-                        ...(result["degree"] === undefined ? ["degree"] : []),
+                        ...(result["degree"] === undefined
+                          ? [
+                              "degree",
+                              "order",
+                              "polynomialDegree",
+                              "polynomial_degree",
+                              "polyDegree",
+                              "poly_degree",
+                              "type",
+                            ]
+                          : []),
                         ...((result["xColumn"] === undefined ||
                           result["yColumn"] === undefined) &&
                         result["columns"] === undefined
@@ -16235,6 +16278,7 @@ function normalizeParams(
                         "schema",
                         "database",
                         "db",
+                        "alias",
                       ])
                     : methodName === "windowRank" ||
                       scopedKey === "stats.windowRank" ||

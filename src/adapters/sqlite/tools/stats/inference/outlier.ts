@@ -83,7 +83,7 @@ async function fetchOutliersWithRowid(
   upperBound: number,
   queryLimit: number,
   tableCheck: { schema: string; table: string },
-): Promise<{ value: number; rowid?: number }[]> {
+): Promise<{ value: number; rowid?: number | string }[]> {
   let outlierRows: Record<string, unknown>[];
   const rowidExpr = await resolveUnshadowedRowidExpr(adapter, tableCheck);
   if (rowidExpr !== null) {
@@ -120,8 +120,11 @@ async function fetchOutliersWithRowid(
   return outlierRows.map((row) => {
     const rowid = row["__mcp_rowid__"];
     return {
-      value: Number(row["value"]),
-      ...(typeof rowid === "number" && Number.isFinite(rowid) ? { rowid } : {}),
+      value: Number(row["value"]) === 0 ? 0 : Number(row["value"]),
+      ...((typeof rowid === "number" && Number.isFinite(rowid)) ||
+      (typeof rowid === "string" && /^-?\d+$/.test(rowid))
+        ? { rowid }
+        : {}),
     };
   });
 }
@@ -168,6 +171,40 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
         const hasExplicitMaxOutliers =
           rawObj["maxOutliers"] !== undefined && rawObj["maxOutliers"] !== null && !(typeof rawObj["maxOutliers"] === "string" && rawObj["maxOutliers"].trim() === "");
 
+        if (
+          typeof rawObj["table"] === "string" &&
+          typeof rawObj["column"] === "string" &&
+          typeof rawObj["method"] === "string" &&
+          !["iqr", "zscore", "z-score", "z_score", "interquartile", ""].includes(
+            rawObj["method"].trim().toLowerCase(),
+          )
+        ) {
+          const cleanSchema = rawObj["table"]
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim();
+          const rawTbl = rawObj["column"].trim();
+          const combinedTbl =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+            /^["'`[].*["'`\]]$/.test(rawTbl)
+              ? `${cleanSchema}.${rawTbl}`
+              : `"${cleanSchema}"."${rawTbl.replace(/"/g, '""')}"`;
+          try {
+            await validateTableExists(adapter, rawObj["table"]);
+          } catch {
+            try {
+              await validateTableExists(adapter, combinedTbl);
+              aliasedParams = {
+                ...rawObj,
+                table: combinedTbl,
+                column: rawObj["method"],
+                method: undefined,
+              };
+            } catch {
+              // Keep original params if combined table does not exist
+            }
+          }
+        }
         const input = OutlierSchema.parse(aliasedParams);
 
         // Validate maxOutliers bounds (was previously .min(1).max(500) in schema, moved here to avoid refinement leak)

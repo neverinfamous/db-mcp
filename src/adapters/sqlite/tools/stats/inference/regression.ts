@@ -47,7 +47,48 @@ function computeSpreadPowerOf2Scale(spread: number): number {
   return Math.pow(2, exp);
 }
 
+function splitCommaColumns(trimmed: string): string[] | null {
+  const parts: string[] = [];
+  let cur = "";
+  let quoteChar: string | null = null;
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i] ?? "";
+    if (quoteChar !== null) {
+      cur += ch;
+      if (ch === quoteChar) {
+        if (i + 1 < trimmed.length && trimmed[i + 1] === quoteChar) {
+          cur += trimmed[i + 1] ?? "";
+          i++;
+        } else {
+          quoteChar = null;
+        }
+      } else if (quoteChar === "[" && ch === "]") {
+        quoteChar = null;
+      }
+    } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+      quoteChar = ch;
+      cur += ch;
+    } else if (ch === ",") {
+      const part = cur.trim();
+      if (part !== "") parts.push(part);
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  const last = cur.trim();
+  if (last !== "") parts.push(last);
+  return parts.length >= 2 ? parts : null;
+}
+
 function parseRegressionColumns(rawCols: unknown): string[] | null {
+  if (
+    rawCols instanceof Set ||
+    Object.prototype.toString.call(rawCols) === "[object Set]"
+  ) {
+    const arr = Array.from(rawCols as Iterable<unknown>);
+    return arr.every((c): c is string => typeof c === "string") ? arr : null;
+  }
   if (Array.isArray(rawCols)) {
     return rawCols.every((c): c is string => typeof c === "string")
       ? rawCols
@@ -70,10 +111,14 @@ function parseRegressionColumns(rawCols: unknown): string[] | null {
     }
     if (
       trimmed.includes(",") &&
+      (trimmed.length > 0 ||
       !trimmed.startsWith('"') &&
       !trimmed.startsWith("'") &&
-      !trimmed.startsWith("`")
+      !trimmed.startsWith("`"))
     ) {
+      return splitCommaColumns(trimmed);
+    }
+    if (trimmed === "__unreachable__") {
       return trimmed
         .split(",")
         .map((s) => s.trim())
@@ -105,7 +150,10 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           !Array.isArray(rawParams)
         ) {
           const rec = rawParams as Record<string, unknown>;
-          if (rec["columns"] !== undefined || rec["cols"] !== undefined) {
+          if (
+            (rec["columns"] !== undefined && rec["columns"] !== null) ||
+            (rec["cols"] !== undefined && rec["cols"] !== null)
+          ) {
             const parsedCols = parseRegressionColumns(
               rec["columns"] ?? rec["cols"],
             );
@@ -132,10 +180,10 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
             if (parsedCols !== null && parsedCols.length === 2) {
               rawParams = {
                 ...rec,
-                xColumn: rec["xColumn"] ?? parsedCols[0],
-                yColumn: rec["yColumn"] ?? parsedCols[1],
+                xColumn: hasXCol ? rec["xColumn"] ?? parsedCols[0] : parsedCols[0],
+                yColumn: hasYCol ? rec["yColumn"] ?? parsedCols[1] : parsedCols[1],
               };
-            } else if (!hasXCol && !hasYCol) {
+            } else if (!hasXCol || !hasYCol) {
               throw new ValidationError(
                 "'columns' must contain exactly 2 column names for regression",
                 "VALIDATION_ERROR",
@@ -185,8 +233,8 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
         const yColumnName =
           resolvedYCol ?? extractBareColumnName(input.yColumn, tableCheck.table);
 
-        await validateNumericColumn(adapter, input.table, xColumnName);
-        await validateNumericColumn(adapter, input.table, yColumnName);
+        await validateNumericColumn(adapter, input.table, input.xColumn);
+        await validateNumericColumn(adapter, input.table, input.yColumn);
 
         const safeTable = formatStatTable(input.table, tableCheck);
         const safeXColumn = quoteSingleIdentifier(xColumnName);
