@@ -383,10 +383,10 @@ describe("Core Tools - Alter Table", () => {
           details?: { resourceName?: string };
         };
         expect(missingSchema.success).toBe(false);
-        expect(missingSchema.code).toBe("TABLE_NOT_FOUND");
+        expect(missingSchema.code).toBe("DATABASE_NOT_FOUND");
         expect(missingSchema.sql).toBe("");
         expect(missingSchema.details?.resourceName).toBe(
-          "nonexistent_schema.edge_tbl",
+          "nonexistent_schema",
         );
 
         for (const badCol of ["   ", '""']) {

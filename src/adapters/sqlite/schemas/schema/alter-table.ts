@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
-import { resolveAliases } from "../../types.js";
+import { resolveAliasesMoved } from "../../types.js";
 
 // ALTER TABLE Schema
 // =============================================================================
@@ -14,6 +14,10 @@ const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "number") {
     if (val === 1) return true;
     if (val === 0) return false;
+  }
+  if (typeof val === "bigint") {
+    if (val === 1n) return true;
+    if (val === 0n) return false;
   }
   return val;
 };
@@ -51,7 +55,7 @@ const stripNullFields = (
 
 export const AlterTableSchema = z.preprocess(
   (val) => {
-    const resolved = resolveAliases(val, {
+    const resolved = resolveAliasesMoved(val, {
       tableName: "table",
       name: "table",
       tbl: "table",

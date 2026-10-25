@@ -22,6 +22,8 @@ import {
   unquoteIdentifier,
 } from "../../../../utils/index.js";
 import {
+  databaseNotFoundError,
+  dottedNameSuggestion,
   isEntirelyQuotedIdentifier,
   resolveExplicitSchema,
   validateTargetIdentifier,
@@ -237,7 +239,50 @@ export function createListConstraintsTool(
           }
         }
 
+        if (!found && entirelyQuoted) {
+          const parsedUnquoted = parseTableReference(rawUnquotedTable);
+          if (
+            parsedUnquoted.schema !== undefined &&
+            parsedUnquoted.schema !== "" &&
+            parsedUnquoted.table.trim() !== ""
+          ) {
+            const matchedQuotedDb = searchOrder.find(
+              (d) => d.toLowerCase() === parsedUnquoted.schema?.toLowerCase(),
+            );
+            if (matchedQuotedDb !== undefined) {
+              if (
+                resolvedInputSchema !== undefined &&
+                matchedQuotedDb.toLowerCase() !==
+                  resolvedInputSchema.toLowerCase()
+              ) {
+                throw new ValidationError(
+                  `Conflicting schema definitions: '${input.schema}' vs '${parsedUnquoted.schema}'`,
+                );
+              }
+              const res = await adapter.executeReadQuery(
+                `SELECT name, type FROM ${quoteSingleIdentifier(matchedQuotedDb)}.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
+                [parsedUnquoted.table],
+              );
+              if (res.rows && res.rows.length > 0 && res.rows[0]) {
+                const row = res.rows[0];
+                resolvedSchema = matchedQuotedDb;
+                schemaPrefix = `${quoteSingleIdentifier(matchedQuotedDb)}.`;
+                actualTableName = rowString(row, "name");
+                resourceType = rowString(row, "type");
+                tableStr = quoteSingleIdentifier(actualTableName);
+                found = true;
+              }
+            }
+          }
+        }
+
         if (!found) {
+          if (parsedSchema !== undefined && matchedDb === undefined) {
+            throw databaseNotFoundError(
+              parsedSchema,
+              dottedNameSuggestion(parsedSchema, baseTable),
+            );
+          }
           throw new ResourceNotFoundError(
             `Table '${input.table}' does not exist`,
             "TABLE_NOT_FOUND",

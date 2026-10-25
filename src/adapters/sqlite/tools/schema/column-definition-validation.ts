@@ -64,7 +64,14 @@ function tokenize(type: string): Token[] {
       let j = i + 1;
       while (j < type.length && /[A-Za-z0-9_]/.test(type[j] ?? "")) j++;
       const value = type.slice(i, j);
-      tokens.push({ kind: "word", value, upper: value.toUpperCase() });
+      const upper = value.toUpperCase();
+      if (upper === "DEFAULT") {
+        throw typeError(
+          type,
+          "DEFAULT is not allowed inside 'type'; use the 'defaultValue' parameter instead",
+        );
+      }
+      tokens.push({ kind: "word", value, upper });
       i = j;
       continue;
     }

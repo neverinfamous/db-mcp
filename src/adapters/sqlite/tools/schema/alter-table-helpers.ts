@@ -16,6 +16,8 @@ import {
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
 import {
+  databaseNotFoundError,
+  dottedNameSuggestion,
   isEntirelyQuotedIdentifier,
   isSpatialiteSystemTable,
   resolveExplicitSchema,
@@ -360,7 +362,49 @@ export async function resolveAlterTableTarget(
     }
   }
 
+  if (!found && entirelyQuoted) {
+    const parsedUnquoted = parseTableReference(rawUnquotedTable);
+    if (
+      parsedUnquoted.schema !== undefined &&
+      parsedUnquoted.schema !== "" &&
+      parsedUnquoted.table.trim() !== ""
+    ) {
+      const matchedQuotedDb = searchOrder.find(
+        (d) => d.toLowerCase() === parsedUnquoted.schema?.toLowerCase(),
+      );
+      if (matchedQuotedDb !== undefined) {
+        if (
+          resolvedInputSchema !== undefined &&
+          matchedQuotedDb.toLowerCase() !== resolvedInputSchema.toLowerCase()
+        ) {
+          throw new ValidationError(
+            `Conflicting schema definitions: '${rawSchemaInput}' vs '${parsedUnquoted.schema}'`,
+          );
+        }
+        const res = await adapter.executeReadQuery(
+          `SELECT name, type, sql FROM ${quoteSingleIdentifier(matchedQuotedDb)}.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
+          [parsedUnquoted.table],
+        );
+        if (res.rows && res.rows.length > 0 && res.rows[0]) {
+          const row = res.rows[0];
+          resolvedSchema = matchedQuotedDb;
+          schemaPrefix = `${quoteSingleIdentifier(matchedQuotedDb)}.`;
+          actualTableName = rowString(row, "name");
+          resourceType = rowString(row, "type");
+          tableSql = rowString(row, "sql");
+          found = true;
+        }
+      }
+    }
+  }
+
   if (!found) {
+    if (parsedSchema !== undefined && matchedDb === undefined) {
+      throw databaseNotFoundError(
+        parsedSchema,
+        dottedNameSuggestion(parsedSchema, baseTableName),
+      );
+    }
     throw new ResourceNotFoundError(
       `Table or view '${rawTableInput}' does not exist`,
       "TABLE_NOT_FOUND",

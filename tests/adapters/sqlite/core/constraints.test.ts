@@ -238,9 +238,9 @@ describe("Core Tools - Constraints", () => {
         details?: { resourceName?: string };
       };
       expect(missingSchema.success).toBe(false);
-      expect(missingSchema.code).toBe("TABLE_NOT_FOUND");
+      expect(missingSchema.code).toBe("DATABASE_NOT_FOUND");
       expect(missingSchema.details?.resourceName).toBe(
-        "nonexistent_schema.some_table",
+        "nonexistent_schema",
       );
     });
 

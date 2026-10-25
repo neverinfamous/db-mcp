@@ -236,6 +236,7 @@ describe("Schema stress-test fixes", () => {
       ["INTEGER CHECK ((SELECT 1))"],
       ["INTEGER AS (load_extension('x'))"],
       ["INTEGER DEFAULT 5"],
+      ["TEXT DEFAULT 'abc'"],
       ["INTEGER CHECK (a > 0"],
       ["TEXT(abc)"],
     ])("rejects unsafe or malformed type %s with column-type wording", async (type) => {
@@ -243,8 +244,30 @@ describe("Schema stress-test fixes", () => {
       expect(res.success).toBe(false);
       expect(["INVALID_COLUMN_TYPE", "INVALID_EXPRESSION"]).toContain(res.code);
       expect(res.error).not.toContain("Invalid identifier");
+      if (type.includes("DEFAULT")) {
+        expect(res.error).toContain("use the 'defaultValue' parameter instead");
+      }
       const tables = await tableNames();
       expect(tables).toContain("ac");
+    });
+
+    it("resolves outer-quoted schema.table in listConstraints and alterTable and coerces BigInt nullable/notNull", async () => {
+      const addQuoted = await call("sqlite_alter_table", {
+        table: '"main.ac"',
+        operation: "add_column",
+        column: "bi_nn",
+        type: "INTEGER",
+        notNull: 1n,
+        defaultValue: 42,
+      });
+      expect(addQuoted.success).toBe(true);
+      expect(addQuoted.sql).toContain("NOT NULL");
+
+      const listQuoted = (await call("sqlite_list_constraints", {
+        table: '"main.ac"',
+      })) as ToolResult & { primaryKey?: string[] };
+      expect(listQuoted.success).toBe(true);
+      expect(listQuoted.primaryKey).toEqual(["id"]);
     });
   });
 
