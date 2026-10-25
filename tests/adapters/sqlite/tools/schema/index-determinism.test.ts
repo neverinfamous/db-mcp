@@ -11,6 +11,7 @@ import {
   findTimeDependentUsage,
   assertDeterministicIndexExpression,
 } from "../../../../../src/adapters/sqlite/tools/schema/index-determinism.js";
+import { formatIndexColumn } from "../../../../../src/adapters/sqlite/tools/schema/system-filters.js";
 
 describe("findTimeDependentUsage", () => {
   it.each([
@@ -54,6 +55,24 @@ describe("assertDeterministicIndexExpression", () => {
   it("does not throw for deterministic expressions", () => {
     expect(() =>
       assertDeterministicIndexExpression("lower(a)", "index expression"),
+    ).not.toThrow();
+  });
+
+  it("rejects bare CURRENT_TIMESTAMP/CURRENT_DATE/CURRENT_TIME in formatIndexColumn when not a table column", () => {
+    const tableCols = new Set(["id", "name"]);
+    for (const rawCol of ["CURRENT_TIMESTAMP", "CURRENT_DATE DESC", "CURRENT_TIME"]) {
+      const formatted = formatIndexColumn(rawCol, tableCols, "users", "main");
+      expect(formatted.columnName).toBeUndefined();
+      expect(() =>
+        assertDeterministicIndexExpression(formatted.exprSql, "index expression"),
+      ).toThrowError(expect.objectContaining({ code: "NON_DETERMINISTIC_FUNCTION" }));
+    }
+
+    const colsWithCurrentTs = new Set(["id", "current_timestamp"]);
+    const colFormatted = formatIndexColumn("CURRENT_TIMESTAMP", colsWithCurrentTs, "users", "main");
+    expect(colFormatted.columnName).toBe("CURRENT_TIMESTAMP");
+    expect(() =>
+      assertDeterministicIndexExpression(colFormatted.exprSql, "index expression"),
     ).not.toThrow();
   });
 });

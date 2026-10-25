@@ -301,7 +301,8 @@ export function formatIndexColumn(
     tableColumnsLower.has(working.toLowerCase()) ||
     (/^[A-Za-z_\u0080-\uffff][A-Za-z0-9_.\u0080-\uffff]*$/.test(working) &&
       !working.endsWith(".") &&
-      !working.includes(".."))
+      !working.includes("..") &&
+      !/^current_(?:timestamp|date|time)$/i.test(working))
   ) {
     const quoted = quoteSingleIdentifier(working);
     return {
