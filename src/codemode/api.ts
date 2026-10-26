@@ -708,6 +708,7 @@ function normalizeParams(
         }
         if (
           methodName === "migrationRollback" ||
+          (methodName === "rollback" && groupName !== "transactions") ||
           methodName === "undo" ||
           scopedKey === "migration.migrationRollback" ||
           scopedKey === "migration.rollback" ||
@@ -5152,16 +5153,37 @@ function normalizeParams(
   }
   if (
     methodName === "migrationRollback" ||
+    (methodName === "rollback" && groupName !== "transactions") ||
     methodName === "undo" ||
     scopedKey === "migration.migrationRollback" ||
     scopedKey === "migration.rollback" ||
     scopedKey === "migration.undo"
   ) {
-    if (typeof args[0] === "string") {
-      effectiveParamMapping = ["version", "dryRun"];
+    const isBoolLike = (v: unknown): boolean =>
+      typeof v === "boolean" ||
+      (typeof v === "string" &&
+        ["true", "false"].includes(
+          v
+            .trim()
+            .replace(/^["'`]+|["'`]+$/g, "")
+            .trim()
+            .toLowerCase(),
+        ));
+    if (isBoolLike(args[0]) && !isBoolLike(args[1])) {
+      if (typeof args[1] === "number" || typeof args[1] === "bigint") {
+        effectiveParamMapping = ["dryRun", "id", "version"];
+      } else if (typeof args[1] === "string") {
+        effectiveParamMapping = ["dryRun", "version", "id"];
+      }
+    } else if (typeof args[0] === "string") {
+      if (typeof args[1] === "number" || typeof args[1] === "bigint") {
+        effectiveParamMapping = ["version", "id", "dryRun"];
+      } else {
+        effectiveParamMapping = ["version", "dryRun"];
+      }
     } else if (
       (typeof args[0] === "number" || typeof args[0] === "bigint") &&
-      typeof args[1] === "boolean"
+      isBoolLike(args[1])
     ) {
       effectiveParamMapping = ["id", "dryRun"];
     }

@@ -12,7 +12,10 @@ import {
   getCodeModeTools,
   cleanupCodeMode,
 } from "../../../../src/adapters/sqlite/tools/codemode.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
 import type { ToolDefinition } from "../../../../src/types/index.js";
+
+let lastCapturedBindings: any;
 
 vi.mock("../../../../src/codemode/sandbox.js", () => {
   return {
@@ -22,6 +25,7 @@ vi.mock("../../../../src/codemode/sandbox.js", () => {
     SandboxPool: class MockSandboxPool {
       initialize() {}
       execute(code: string, bindings: any, timeoutMs: number) {
+        lastCapturedBindings = bindings;
         if (code.includes("42")) {
           return Promise.resolve({ success: true, result: 42, metrics: {} });
         } else if (code.includes("Worker Error")) {
@@ -299,6 +303,79 @@ describe("sqlite_execute_code handler - readonly guards", () => {
     )) as Record<string, unknown>;
 
     expect(result.success).toBe(true);
+  });
+
+  it("should allow migrationRollback in readonly mode when dryRun is boolean-like string and normalize positional args", async () => {
+    const rollbackHandler = vi.fn().mockResolvedValue({
+      success: true,
+      dryRun: true,
+      rollbackSql: "DROP TABLE t;",
+    });
+    const rollbackTool: ToolDefinition = {
+      name: "sqlite_migration_rollback",
+      description: "Rollback migration",
+      group: "migration",
+      annotations: { readOnlyHint: false },
+      handler: rollbackHandler,
+    };
+
+    const api = createSqliteApi([rollbackTool]);
+    const migrationGroup = api.migration as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+
+    // Positional (id, boolean-like string)
+    await migrationGroup["rollback"]?.(1, "true");
+    expect(rollbackHandler).toHaveBeenLastCalledWith(
+      { id: 1, dryRun: "true" },
+      expect.any(Object),
+    );
+
+    // Positional (version, id, dryRun)
+    await migrationGroup["rollback"]?.("v1.0.0", 1, true);
+    expect(rollbackHandler).toHaveBeenLastCalledWith(
+      { version: "v1.0.0", id: 1, dryRun: true },
+      expect.any(Object),
+    );
+
+    // Positional (dryRun, id)
+    await migrationGroup["rollback"]?.(true, 1);
+    expect(rollbackHandler).toHaveBeenLastCalledWith(
+      { dryRun: true, id: 1 },
+      expect.any(Object),
+    );
+
+    // Readonly guard check with string/quoted dryRun
+    const adapter = {
+      getToolDefinitions: vi.fn().mockReturnValue([rollbackTool]),
+    };
+    const tool = getCodeModeTools(adapter as any)[0]!;
+    await tool.handler(
+      { code: "return 1;", readonly: true },
+      { timestamp: new Date(), requestId: "test" },
+    );
+
+    const roMigration = lastCapturedBindings?.migration as Record<
+      string,
+      (...args: unknown[]) => Promise<Record<string, unknown>>
+    >;
+    expect(roMigration).toBeDefined();
+
+    // Blocked when dryRun is false or omitted
+    const blockedRes = await roMigration["rollback"]!("v1.0.0", "false");
+    expect(blockedRes.success).toBe(false);
+    expect(blockedRes.code).toBe("CODEMODE_READONLY_VIOLATION");
+
+    // Allowed when dryRun is "'true'" (quoted boolean string) or positional "true"
+    const allowedObjRes = await roMigration["migrationRollback"]!({
+      version: "v1.0.0",
+      dryRun: "'true'",
+    });
+    expect(allowedObjRes.success).toBe(true);
+
+    const allowedPosRes = await roMigration["rollback"]!(1, "true");
+    expect(allowedPosRes.success).toBe(true);
   });
 });
 

@@ -657,7 +657,12 @@ function wrapReadonlyGuards(
       const originalMethod = groupApi[methodName];
       const isTruthyDryRun = (val: unknown): boolean =>
         val === true ||
-        (typeof val === "string" && val.trim().toLowerCase() === "true");
+        (typeof val === "string" &&
+          val
+            .trim()
+            .replace(/^["'`]+|["'`]+$/g, "")
+            .trim()
+            .toLowerCase() === "true");
       const extractDryRunProp = (obj: object): unknown => {
         if ("dryRun" in obj && obj.dryRun !== undefined) return obj.dryRun;
         if ("dry_run" in obj && obj.dry_run !== undefined) return obj.dry_run;
@@ -674,12 +679,8 @@ function wrapReadonlyGuards(
             !Array.isArray(arg0)
           ) {
             dryRun = extractDryRunProp(arg0);
-          } else if (args.length === 1 && typeof arg0 === "boolean") {
+          } else if (args.length === 1 && isTruthyDryRun(arg0)) {
             dryRun = arg0;
-          } else if (args.length === 2 && typeof args[1] === "boolean") {
-            dryRun = args[1];
-          } else if (args.length >= 3 && typeof args[2] === "boolean") {
-            dryRun = args[2];
           } else if (
             args.length >= 2 &&
             typeof lastArg === "object" &&
@@ -687,6 +688,27 @@ function wrapReadonlyGuards(
             !Array.isArray(lastArg)
           ) {
             dryRun = extractDryRunProp(lastArg);
+            if (dryRun === undefined) {
+              dryRun = isTruthyDryRun(args[1])
+                ? args[1]
+                : isTruthyDryRun(arg0)
+                  ? arg0
+                  : undefined;
+            }
+          } else if (args.length === 2) {
+            dryRun = isTruthyDryRun(args[1])
+              ? args[1]
+              : isTruthyDryRun(arg0)
+                ? arg0
+                : undefined;
+          } else if (args.length >= 3) {
+            dryRun = isTruthyDryRun(args[2])
+              ? args[2]
+              : isTruthyDryRun(args[1])
+                ? args[1]
+                : isTruthyDryRun(arg0)
+                  ? arg0
+                  : undefined;
           }
         }
         if (!isTruthyDryRun(dryRun)) {
