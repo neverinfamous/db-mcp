@@ -79,6 +79,10 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
             type: "testType",
           }),
         );
+        const rawExpectedMeanInput =
+          typeof aliasedParams === "object" && aliasedParams !== null
+            ? (aliasedParams as Record<string, unknown>)["expectedMean"]
+            : undefined;
         const input = HypothesisSchema.parse(aliasedParams);
 
         const tableCheck = await validateTableExists(adapter, input.table);
@@ -263,7 +267,30 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
               );
             }
             let shiftedExpected = expectedMean - intBase;
-            if (Number.isInteger(expectedMean)) {
+            if (typeof rawExpectedMeanInput === "bigint") {
+              try {
+                shiftedExpected = Number(rawExpectedMeanInput - BigInt(intMin));
+              } catch {
+                /* fallback */
+              }
+            } else if (
+              typeof rawExpectedMeanInput === "string" &&
+              /^[+-]?\d+(?:\.\d+)?$/.test(rawExpectedMeanInput.trim())
+            ) {
+              try {
+                const trimmedExp = rawExpectedMeanInput.trim();
+                const dotIdx = trimmedExp.indexOf(".");
+                const intPart =
+                  dotIdx === -1 ? trimmedExp : trimmedExp.slice(0, dotIdx);
+                const fracPart =
+                  dotIdx === -1 ? 0 : Number(`0.${trimmedExp.slice(dotIdx + 1)}`);
+                const signedFrac = intPart.startsWith("-") ? -fracPart : fracPart;
+                shiftedExpected =
+                  Number(BigInt(intPart) - BigInt(intMin)) + signedFrac;
+              } catch {
+                /* fallback */
+              }
+            } else if (Number.isInteger(expectedMean)) {
               try {
                 shiftedExpected = Number(BigInt(expectedMean) - BigInt(intMin));
               } catch {

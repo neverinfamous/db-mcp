@@ -8102,42 +8102,18 @@ function normalizeParams(
       return undefined;
     };
 
-    if (
-      args.length >= 3 &&
-      typeof args[0] === "string" &&
-      typeof args[1] === "string"
-    ) {
-      const cleanArg0 = args[0]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim();
-      const rawTbl = args[1].trim();
-      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
-      const isSecondArgTestType = classifyHypothesisTest(args[1]) !== undefined;
-      const hasTestOrColAfter =
-        classifyHypothesisTest(args[2]) !== undefined ||
-        (args.length >= 4 && typeof args[2] === "string") ||
-        (isRecord(args[2]) &&
-          ("testType" in args[2] ||
-            "test" in args[2] ||
-            "type" in args[2] ||
-            "column" in args[2] ||
-            "col" in args[2]));
-      if (
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
-        cleanArg1 !== "" &&
-        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
-        !isSecondArgTestType &&
-        hasTestOrColAfter
-      ) {
-        const combinedTbl =
-          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
-          /^["'`[].*["'`\]]$/.test(rawTbl)
-            ? `${cleanArg0}.${rawTbl}`
-            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
-        args = [combinedTbl, ...args.slice(2)];
-      }
-    }
+    const isTwoColArrayOrSet = (v: unknown): boolean => {
+      const arr =
+        v instanceof Set || Object.prototype.toString.call(v) === "[object Set]"
+          ? Array.from(v as Iterable<unknown>)
+          : v;
+      return (
+        Array.isArray(arr) &&
+        arr.length === 2 &&
+        typeof arr[0] === "string" &&
+        typeof arr[1] === "string"
+      );
+    };
 
     const isTwoColString = (v: unknown): boolean => {
       if (typeof v !== "string") return false;
@@ -8169,6 +8145,49 @@ function normalizeParams(
       }
       return false;
     };
+
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string"
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const isSecondArgTestType = classifyHypothesisTest(args[1]) !== undefined;
+      const hasTestOrColAfter =
+        classifyHypothesisTest(args[2]) !== undefined ||
+        isTwoColArrayOrSet(args[2]) ||
+        isTwoColString(args[2]) ||
+        (args.length >= 4 && typeof args[2] === "string") ||
+        (isRecord(args[2]) &&
+          ("testType" in args[2] ||
+            "test" in args[2] ||
+            "type" in args[2] ||
+            "column" in args[2] ||
+            "col" in args[2] ||
+            "columns" in args[2] ||
+            "cols" in args[2] ||
+            "column1" in args[2] ||
+            "col1" in args[2]));
+      if (
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !isSecondArgTestType &&
+        hasTestOrColAfter
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
 
     const detectedTest = args
       .slice(1)
@@ -8204,11 +8223,7 @@ function normalizeParams(
       ) {
         dynamicMapping.push("testType");
       } else if (
-        ((Array.isArray(arg) &&
-          arg.length === 2 &&
-          typeof arg[0] === "string" &&
-          typeof arg[1] === "string") ||
-          isTwoColString(arg)) &&
+        (isTwoColArrayOrSet(arg) || isTwoColString(arg)) &&
         !dynamicMapping.includes("columns") &&
         !dynamicMapping.includes("column")
       ) {
@@ -8260,10 +8275,26 @@ function normalizeParams(
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
         Number.isFinite(Number(v.trim())));
-    const isStringArray = (v: unknown): v is string[] =>
-      Array.isArray(v) &&
-      v.length > 0 &&
-      v.every((item) => typeof item === "string");
+    const isStringArray = (v: unknown): boolean =>
+      (Array.isArray(v) &&
+        v.length > 0 &&
+        v.every((item) => typeof item === "string")) ||
+      ((v instanceof Set ||
+        Object.prototype.toString.call(v) === "[object Set]") &&
+        (v as Set<unknown>).size > 0 &&
+        Array.from(v as Set<unknown>).every((item) => typeof item === "string"));
+    const isDirectionOnly = (v: unknown): boolean =>
+      typeof v === "string" && /^(?:asc|desc)$/i.test(v.trim());
+    const hasOrderModifier = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const masked = v
+        .trim()
+        .replace(
+          /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+          "col",
+        );
+      return /\S+\s+(?:asc|desc|nulls)\b/i.test(masked);
+    };
 
     if (
       args.length >= 3 &&
@@ -8292,7 +8323,8 @@ function normalizeParams(
         ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
-        !/\b(asc|desc|nulls)\b/i.test(args[1]) &&
+        !hasOrderModifier(args[1]) &&
+        !isDirectionOnly(args[1]) &&
         !isWhereString(args[1]) &&
         !isNumericArg(args[1]) &&
         hasOrderAt2
@@ -8331,14 +8363,15 @@ function normalizeParams(
     const isSwappedPartitionOrder =
       args.length >= 3 &&
       typeof args[1] === "string" &&
-      !/\b(asc|desc|nulls)\b/i.test(args[1]) &&
-      ((typeof args[2] === "string" && /\b(asc|desc|nulls)\b/i.test(args[2])) ||
-        (args.length === 3 && hasOrderByOption));
+      !hasOrderModifier(args[1]) &&
+      !isDirectionOnly(args[1]) &&
+      (hasOrderModifier(args[2]) || (args.length === 3 && hasOrderByOption));
 
     const dynamicMapping: string[] = isSwappedPartitionOrder
       ? ["table", "partitionBy", "orderBy"]
       : ["table", "orderBy"];
     const startIdx = isSwappedPartitionOrder ? 3 : 2;
+    const orderArg = args[isSwappedPartitionOrder ? 2 : 1];
     const restKeys = [
       "partitionBy",
       "selectColumns",
@@ -8373,6 +8406,12 @@ function normalizeParams(
         !dynamicMapping.includes("conditions")
       ) {
         dynamicMapping.push("conditions");
+      } else if (
+        isDirectionOnly(arg) &&
+        !hasOrderModifier(orderArg) &&
+        !dynamicMapping.includes("direction")
+      ) {
+        dynamicMapping.push("direction");
       } else if (
         typeof arg === "string" &&
         !dynamicMapping.includes("partitionBy")
@@ -19000,6 +19039,7 @@ function normalizeParams(
                         "field1",
                         "columnName1",
                         "columns",
+                        "cols",
                         "column2",
                         "col2",
                         "field2",

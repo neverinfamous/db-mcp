@@ -492,12 +492,14 @@ export function createWindowRowNumberTool(adapter: SqliteAdapter): ToolDefinitio
         const tableCheck = await validateTableExists(adapter, input.table);
 
         const table = formatStatTable(input.table, tableCheck);
-        const partitionSql = input.partitionBy
-          ? `PARTITION BY ${await sanitizePartitionBy(input.partitionBy, tableCheck.table, adapter, input.table)}`
+        const partitionExpr = input.partitionBy
+          ? await sanitizePartitionBy(input.partitionBy, tableCheck.table, adapter, input.table)
           : "";
-        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${await sanitizeOrderByExpr(input.orderBy, tableCheck.table, adapter, input.table)})`;
+        const partitionSql = partitionExpr ? `PARTITION BY ${partitionExpr}` : "";
+        const orderByExpr = await sanitizeOrderByExpr(input.orderBy, tableCheck.table, adapter, input.table);
+        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${orderByExpr})`;
 
-        const { columnList, hint } = await getWindowColumnList(
+        const { columnList, hint, projectedColumns } = await getWindowColumnList(
           adapter,
           input.table,
           input.selectColumns,
@@ -506,7 +508,7 @@ export function createWindowRowNumberTool(adapter: SqliteAdapter): ToolDefinitio
           tableCheck.schema,
         );
 
-        let sql = `SELECT ${columnList}, ROW_NUMBER() ${overClause} as row_number FROM ${table}`;
+        let sql = `SELECT ${columnList}, ROW_NUMBER() ${overClause} as _mcp_row_number_ FROM ${table}`;
         const { whereSql, whereParams } = await buildStatWhereClause(
           adapter,
           input.table,
@@ -517,10 +519,32 @@ export function createWindowRowNumberTool(adapter: SqliteAdapter): ToolDefinitio
           sql += ` WHERE ${whereSql}`;
           queryParams.push(...whereParams);
         }
+        const outerOrderBy = partitionExpr
+          ? `ORDER BY ${partitionExpr}, ${orderByExpr}`
+          : `ORDER BY ${orderByExpr}`;
+        sql += ` ${outerOrderBy}`;
         if (input.limit) sql += ` LIMIT ${input.limit}`;
         if (input.offset !== undefined && input.offset > 0) sql += ` OFFSET ${input.offset}`;
 
-        const result = await adapter.executeReadQuery(sql, queryParams);
+        const uniqueProjectedCols = [
+          ...new Set(
+            (projectedColumns ?? []).filter(
+              (col) => col.toLowerCase() !== "row_number",
+            ),
+          ),
+        ];
+        const finalSql =
+          (projectedColumns ?? []).length > 0
+            ? `SELECT ${uniqueProjectedCols
+                .map((col) => {
+                  const qc = quoteSingleIdentifier(col);
+                  return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
+                })
+                .concat(['"_mcp_row_number_" AS "row_number"'])
+                .join(", ")} FROM (${sql})`
+            : sql.replace("as _mcp_row_number_", "as row_number");
+
+        const result = await adapter.executeReadQuery(finalSql, queryParams);
         return { success: true, rowCount: result.rows?.length ?? 0, rows: result.rows?.map(row => { const formatted: Record<string, unknown> = {}; for (const k in row) { formatted[k] = formatCellValue(row[k]); } return formatted; }) ?? [], ...(hint ? { hint } : {}) };
       } catch (error: unknown) {
         return formatHandlerError(error);

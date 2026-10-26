@@ -437,6 +437,105 @@ describe("Statistics Hypothesis & Window RowNumber Edge Cases", () => {
     expect(lagInt64BigDefault.success).toBe(true);
     expect(lagInt64BigDefault.rows[0]?.lag_value).toBe("9007199254740993");
   });
+
+  it("handles Set columns, schema-first 2-col arrays, 64-bit BigInt/string expectedMean in statsHypothesis, and 'desc' column + standalone direction + Set selectColumns in windowRowNumber", async () => {
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      timestamp: new Date(),
+      requestId: "test-req-p7-edge",
+    });
+    const bindings = api.createSandboxBindings();
+    const statsApi = bindings["stats"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+
+    await adapter.executeWriteQuery(
+      `CREATE TABLE p7_edge (id INTEGER PRIMARY KEY, "desc" INTEGER, "asc" INTEGER)`,
+    );
+    await adapter.executeWriteQuery(`
+      INSERT INTO p7_edge VALUES
+        (1, 9223372036854775797, 10),
+        (2, 9223372036854775799, 20),
+        (3, 9223372036854775803, 30),
+        (4, 9223372036854775807, 40)
+    `);
+
+    // 1. windowRowNumber on column named "desc" with direction: "DESC"
+    const descColRn = (await statsApi["windowRowNumber"]?.({
+      table: "p7_edge",
+      orderBy: "desc",
+      direction: "DESC",
+      selectColumns: ["id", "desc"],
+    })) as {
+      success: boolean;
+      rows: { id: number; desc: string; row_number: number }[];
+    };
+    expect(descColRn.success).toBe(true);
+    expect(descColRn.rows[0]?.id).toBe(4);
+    expect(descColRn.rows[0]?.desc).toBe("9223372036854775807");
+    expect(descColRn.rows[3]?.id).toBe(1);
+
+    // 2. windowRowNumber positional standalone direction ("sales", "price", "DESC") and Set selectColumns
+    const posDirRn = (await statsApi["windowRowNumber"]?.(
+      "sales",
+      "price",
+      "DESC",
+      new Set(["id", "product", "price"]),
+    )) as {
+      success: boolean;
+      rows: { id: number; product: string; price: number; row_number: number }[];
+    };
+    expect(posDirRn.success).toBe(true);
+    expect(posDirRn.rows[0]?.price).toBe(30.0);
+    expect(posDirRn.rows[0]?.row_number).toBe(1);
+
+    // 3. statsHypothesis with Set for columns (object & positional) and schema-first 2-col array
+    const hypSetObj = (await statsApi["statsHypothesis"]?.({
+      table: "sales",
+      columns: new Set(["price", "quantity"]),
+      testType: "ttest_two",
+    })) as { success: boolean; testType: string; statistic: number };
+    expect(hypSetObj.success).toBe(true);
+    expect(hypSetObj.testType).toBe("ttest_two");
+
+    const hypSetPos = (await statsApi["statsHypothesis"]?.(
+      "sales",
+      new Set(["price", "quantity"]),
+      "ttest_two",
+    )) as { success: boolean; testType: string; statistic: number };
+    expect(hypSetPos.success).toBe(true);
+    expect(hypSetPos.statistic).toBeCloseTo(hypSetObj.statistic, 10);
+
+    const hypSchemaTwoCol = (await statsApi["statsHypothesis"]?.(
+      "main",
+      "sales",
+      ["price", "quantity"],
+      "ttest_two",
+    )) as { success: boolean; testType: string; statistic: number };
+    expect(hypSchemaTwoCol.success).toBe(true);
+    expect(hypSchemaTwoCol.statistic).toBeCloseTo(hypSetObj.statistic, 10);
+
+    // 4. statsHypothesis ttest_one with 64-bit BigInt and exact decimal string expectedMean near MAX_INT64
+    const hypBigIntMean = (await statsApi["statsHypothesis"]?.({
+      table: "p7_edge",
+      column: "desc",
+      testType: "ttest_one",
+      expectedMean: 9223372036854775800n,
+    })) as { success: boolean; statistic: number; pValue: number };
+    expect(hypBigIntMean.success).toBe(true);
+    expect(hypBigIntMean.statistic).toBeGreaterThan(0);
+
+    const hypExactDecimalMean = (await statsApi["statsHypothesis"]?.({
+      table: "p7_edge",
+      column: "desc",
+      testType: "ttest_one",
+      expectedMean: "9223372036854775801.5",
+    })) as { success: boolean; statistic: number; pValue: number };
+    expect(hypExactDecimalMean.success).toBe(true);
+    expect(Math.abs(hypExactDecimalMean.statistic)).toBeLessThan(1e-12);
+    expect(hypExactDecimalMean.pValue).toBeCloseTo(1, 10);
+  });
 });
+
 
 
