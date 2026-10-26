@@ -156,28 +156,34 @@ function findMatchingClosingParen(text: string, openIdx: number): number {
 function unwrapOuterConstraintKeyword(
   expr: string,
   kind: "check" | "generated",
-): string {
+): { expr: string; inferredGeneratedType?: "STORED" | "VIRTUAL" } {
   const trimmed = expr.trim();
   const prefixMatch =
     kind === "check"
       ? /^CHECK\s*\(/i.exec(trimmed)
-      : /^(?:GENERATED\s+ALWAYS\s+)?AS\s*\(/i.exec(trimmed);
+      : /^(?:(?:GENERATED\s+ALWAYS\s+)?AS\s*)?\(/i.exec(trimmed);
   if (!prefixMatch) {
-    return expr;
+    return { expr };
   }
+  const hasKeywordPrefix = prefixMatch[0].length > 1;
   const openIdx = prefixMatch[0].length - 1;
   const closeIdx = findMatchingClosingParen(trimmed, openIdx);
   if (closeIdx === -1) {
-    return expr;
+    return { expr };
   }
   const afterClose = trimmed.slice(closeIdx + 1).trim();
-  if (
-    afterClose === "" ||
-    (kind === "generated" && /^(?:STORED|VIRTUAL)$/i.test(afterClose))
-  ) {
-    return trimmed.slice(openIdx + 1, closeIdx).trim();
+  if (afterClose === "" && hasKeywordPrefix) {
+    return { expr: trimmed.slice(openIdx + 1, closeIdx).trim() };
   }
-  return expr;
+  if (kind === "generated" && /^(?:STORED|VIRTUAL)$/i.test(afterClose)) {
+    const inferredGeneratedType =
+      afterClose.toUpperCase() === "STORED" ? "STORED" : "VIRTUAL";
+    return {
+      expr: trimmed.slice(openIdx + 1, closeIdx).trim(),
+      inferredGeneratedType,
+    };
+  }
+  return { expr };
 }
 
 // =============================================================================
@@ -501,15 +507,25 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
           }
           
           if (col.generatedAs) {
-            const cleanedGeneratedAs = unwrapOuterConstraintKeyword(
-              col.generatedAs,
-              "generated",
-            );
+            const { expr: cleanedGeneratedAs, inferredGeneratedType } =
+              unwrapOuterConstraintKeyword(col.generatedAs, "generated");
+            if (
+              col.generatedType !== undefined &&
+              inferredGeneratedType !== undefined &&
+              col.generatedType !== inferredGeneratedType
+            ) {
+              throw new ValidationError(
+                `Conflicting generatedType for column '${col.name}': '${col.generatedType}' conflicts with '${inferredGeneratedType}' in generatedAs`,
+              );
+            }
             validateParenthesizedDdlExpression(
               cleanedGeneratedAs,
               `generatedAs expression for column '${col.name}'`,
             );
-            const type = col.generatedType === "STORED" ? "STORED" : "VIRTUAL";
+            const type =
+              (col.generatedType ?? inferredGeneratedType) === "STORED"
+                ? "STORED"
+                : "VIRTUAL";
             parts.push(`GENERATED ALWAYS AS (${cleanedGeneratedAs}) ${type}`);
           } else if (col.defaultValue !== undefined) {
             let defaultVal: string;
@@ -611,7 +627,7 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
             parts.push(`DEFAULT ${defaultVal}`);
           }
           if (col.check !== undefined) {
-            const cleanedColCheck = unwrapOuterConstraintKeyword(
+            const { expr: cleanedColCheck } = unwrapOuterConstraintKeyword(
               col.check,
               "check",
             );
@@ -765,7 +781,10 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (input.checkConstraints && input.checkConstraints.length > 0) {
           for (const chk of input.checkConstraints) {
-            const cleanedChk = unwrapOuterConstraintKeyword(chk, "check");
+            const { expr: cleanedChk } = unwrapOuterConstraintKeyword(
+              chk,
+              "check",
+            );
             validateParenthesizedDdlExpression(cleanedChk, "table CHECK constraint");
             tableConstraints.push(`CHECK (${cleanedChk})`);
           }
@@ -1058,6 +1077,27 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
         });
       }
       
+      if (
+        explicitSchema !== undefined &&
+        effectiveSearch !== undefined &&
+        !isEntirelyQuotedIdentifier(effectiveSearch.trim())
+      ) {
+        const parsedSearch = parseTableReference(effectiveSearch.trim());
+        const searchSchemaLower = unquoteIdentifier(parsedSearch.schema ?? "")
+          .trim()
+          .toLowerCase();
+        if (
+          searchSchemaLower !== "" &&
+          parsedSearch.table.trim() !== "" &&
+          searchSchemaLower === explicitSchema.toLowerCase() &&
+          !tables.some((t) =>
+            t.name.toLowerCase().startsWith(`${searchSchemaLower}.`),
+          )
+        ) {
+          effectiveSearch = parsedSearch.table;
+        }
+      }
+
       if (effectiveSearch) {
         const term = effectiveSearch.toLowerCase();
         const rawUnquoted = unquoteIdentifier(effectiveSearch);

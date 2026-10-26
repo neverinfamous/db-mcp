@@ -101,7 +101,11 @@ describe("Schema Tables Hardening", () => {
             name: "calc",
             type: "INTEGER",
             generatedAs: "GENERATED ALWAYS AS (id * 2) STORED",
-            generatedType: "STORED",
+          },
+          {
+            name: "calc_paren",
+            type: "INTEGER",
+            generatedAs: "(id * 3) STORED",
           },
           {
             name: "expr_def",
@@ -118,7 +122,23 @@ describe("Schema Tables Hardening", () => {
       expect(wrappedRes.sql).toContain("CHECK (id > 0)");
       expect(wrappedRes.sql).not.toContain("CHECK (CHECK");
       expect(wrappedRes.sql).toContain("GENERATED ALWAYS AS (id * 2) STORED");
+      expect(wrappedRes.sql).toContain("GENERATED ALWAYS AS (id * 3) STORED");
       expect(wrappedRes.sql).toContain("DEFAULT ((1) + (2))");
+
+      const conflictingGenType = (await tools.get("sqlite_create_table")?.({
+        table: "bad_gen_conflict",
+        columns: [
+          { name: "id", type: "INTEGER" },
+          {
+            name: "calc",
+            type: "INTEGER",
+            generatedAs: "GENERATED ALWAYS AS (id * 2) STORED",
+            generatedType: "VIRTUAL",
+          },
+        ],
+      })) as { success: boolean; code?: string };
+      expect(conflictingGenType.success).toBe(false);
+      expect(conflictingGenType.code).toBe("VALIDATION_ERROR");
 
       const subqueryDefault = (await tools.get("sqlite_create_table")?.({
         table: "bad_subquery_def",
@@ -480,6 +500,18 @@ describe("Schema Tables Hardening", () => {
       };
       expect(swappedSearchSchema.success).toBe(true);
       expect(swappedSearchSchema.tables.map((t) => t.name)).toEqual([
+        "temp_only_tbl",
+      ]);
+
+      const redundantQualifiedSearch = (await api.schema.listTables({
+        schema: "temp",
+        search: "temp.temp_only_%",
+      })) as {
+        success: boolean;
+        tables: { name: string }[];
+      };
+      expect(redundantQualifiedSearch.success).toBe(true);
+      expect(redundantQualifiedSearch.tables.map((t) => t.name)).toEqual([
         "temp_only_tbl",
       ]);
 
