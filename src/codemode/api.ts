@@ -5420,17 +5420,6 @@ function normalizeParams(
   }
 
   if (
-    (methodName === "windowRunningTotal" || scopedKey === "stats.windowRunningTotal") &&
-    args.length >= 4 &&
-    typeof args[3] === "string" &&
-    /\b(asc|desc)\b/i.test(args[3]) &&
-    typeof args[2] === "string" &&
-    !/\b(asc|desc)\b/i.test(args[2])
-  ) {
-    effectiveParamMapping = ["table", "column", "partitionBy", "orderBy"];
-  }
-
-  if (
     [
       "windowRowNumber",
       "rowNumber",
@@ -8549,10 +8538,35 @@ function normalizeParams(
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
         Number.isFinite(Number(v.trim())));
-    const isStringArray = (v: unknown): v is string[] =>
-      Array.isArray(v) &&
-      v.length > 0 &&
-      v.every((item) => typeof item === "string");
+    const isStringArray = (v: unknown): boolean =>
+      (Array.isArray(v) &&
+        v.length > 0 &&
+        v.every((item) => typeof item === "string")) ||
+      ((v instanceof Set ||
+        Object.prototype.toString.call(v) === "[object Set]") &&
+        (v as Set<unknown>).size > 0 &&
+        Array.from(v as Set<unknown>).every((item) => typeof item === "string"));
+    const isDirectionOnly = (v: unknown): boolean =>
+      typeof v === "string" && /^(?:asc|desc)$/i.test(v.trim());
+    const hasOrderModifier = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const masked = v
+        .trim()
+        .replace(
+          /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+          "col",
+        );
+      return /\S+\s+(?:asc|desc|nulls)\b/i.test(masked);
+    };
+    const isSingleColArg = (v: unknown): boolean =>
+      typeof v === "string" &&
+      v.trim() !== "" &&
+      !isDirectionOnly(v) &&
+      !hasOrderModifier(v) &&
+      !isNumericArg(v) &&
+      !isWhereString(v) &&
+      !v.includes(",") &&
+      !v.trim().startsWith("[");
 
     if (
       args.length >= 3 &&
@@ -8565,13 +8579,41 @@ function normalizeParams(
         .trim();
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const isMainOrTemp = ["main", "temp"].includes(cleanArg0.toLowerCase());
+      const isSchemaId =
+        cleanArg0 !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0);
+      const hasColInOptsAt2 =
+        args.length === 3 &&
+        isRecord(args[2]) &&
+        ("column" in args[2] ||
+          "valueColumn" in args[2] ||
+          "value_column" in args[2] ||
+          "targetColumn" in args[2] ||
+          "target_column" in args[2] ||
+          "col" in args[2] ||
+          "columnName" in args[2] ||
+          "column_name" in args[2] ||
+          "field" in args[2] ||
+          "sumColumn" in args[2] ||
+          "totalColumn" in args[2] ||
+          "avgColumn" in args[2] ||
+          "averageColumn" in args[2]);
+      const isCustomSchemaWithOrderAndPartition =
+        isSchemaId &&
+        args.length >= 5 &&
+        typeof args[2] === "string" &&
+        ((hasOrderModifier(args[3]) && isSingleColArg(args[4])) ||
+          (isSingleColArg(args[3]) && hasOrderModifier(args[4])));
       const hasColOrOptsAt2 =
         (args.length >= 4 && typeof args[2] === "string") || isRecord(args[2]);
       if (
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        (isMainOrTemp ||
+          (isSchemaId && hasColInOptsAt2) ||
+          isCustomSchemaWithOrderAndPartition) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
-        !/\b(asc|desc|nulls)\b/i.test(args[1]) &&
+        !hasOrderModifier(args[1]) &&
+        !isDirectionOnly(args[1]) &&
         !isWhereString(args[1]) &&
         !isNumericArg(args[1]) &&
         hasColOrOptsAt2
@@ -8594,7 +8636,9 @@ function normalizeParams(
         "sortBy" in args[3] ||
         "sort_by" in args[3] ||
         "orderColumn" in args[3] ||
-        "order_column" in args[3]) &&
+        "order_column" in args[3] ||
+        "sortColumn" in args[3] ||
+        "sort_column" in args[3]) &&
       !(
         "partitionBy" in args[3] ||
         "partition_by" in args[3] ||
@@ -8612,17 +8656,19 @@ function normalizeParams(
       typeof args[2] === "string" &&
       !isNumericArg(args[2]) &&
       !isWhereString(args[2]) &&
-      !/\b(asc|desc|nulls)\b/i.test(args[2]) &&
+      !hasOrderModifier(args[2]) &&
+      !isDirectionOnly(args[2]) &&
       ((typeof args[3] === "string" &&
         !isNumericArg(args[3]) &&
         !isWhereString(args[3]) &&
-        /\b(asc|desc|nulls)\b/i.test(args[3])) ||
+        hasOrderModifier(args[3])) ||
         (args.length === 4 && hasOrderByOption));
 
     const dynamicMapping: string[] = isSwappedPartitionOrder
       ? ["table", "column", "partitionBy", "orderBy"]
       : ["table", "column", "orderBy"];
     const startIdx = isSwappedPartitionOrder ? 4 : 3;
+    const orderArg = args[isSwappedPartitionOrder ? 3 : 2];
     const restKeys = [
       "partitionBy",
       "selectColumns",
@@ -8657,6 +8703,12 @@ function normalizeParams(
         !dynamicMapping.includes("conditions")
       ) {
         dynamicMapping.push("conditions");
+      } else if (
+        isDirectionOnly(arg) &&
+        !hasOrderModifier(orderArg) &&
+        !dynamicMapping.includes("direction")
+      ) {
+        dynamicMapping.push("direction");
       } else if (
         typeof arg === "string" &&
         !dynamicMapping.includes("partitionBy")
@@ -8702,10 +8754,35 @@ function normalizeParams(
         v.trim() !== "" &&
         !/^0[xbo]/i.test(v.trim()) &&
         Number.isFinite(Number(v.trim())));
-    const isStringArray = (v: unknown): v is string[] =>
-      Array.isArray(v) &&
-      v.length > 0 &&
-      v.every((item) => typeof item === "string");
+    const isStringArray = (v: unknown): boolean =>
+      (Array.isArray(v) &&
+        v.length > 0 &&
+        v.every((item) => typeof item === "string")) ||
+      ((v instanceof Set ||
+        Object.prototype.toString.call(v) === "[object Set]") &&
+        (v as Set<unknown>).size > 0 &&
+        Array.from(v as Set<unknown>).every((item) => typeof item === "string"));
+    const isDirectionOnly = (v: unknown): boolean =>
+      typeof v === "string" && /^(?:asc|desc)$/i.test(v.trim());
+    const hasOrderModifier = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const masked = v
+        .trim()
+        .replace(
+          /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+          "col",
+        );
+      return /\S+\s+(?:asc|desc|nulls)\b/i.test(masked);
+    };
+    const isSingleColArg = (v: unknown): boolean =>
+      typeof v === "string" &&
+      v.trim() !== "" &&
+      !isDirectionOnly(v) &&
+      !hasOrderModifier(v) &&
+      !isNumericArg(v) &&
+      !isWhereString(v) &&
+      !v.includes(",") &&
+      !v.trim().startsWith("[");
 
     if (
       args.length >= 3 &&
@@ -8718,13 +8795,45 @@ function normalizeParams(
         .trim();
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const isMainOrTemp = ["main", "temp"].includes(cleanArg0.toLowerCase());
+      const isSchemaId =
+        cleanArg0 !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0);
+      const hasColInOptsAt2 =
+        args.length === 3 &&
+        isRecord(args[2]) &&
+        ("column" in args[2] ||
+          "valueColumn" in args[2] ||
+          "value_column" in args[2] ||
+          "targetColumn" in args[2] ||
+          "target_column" in args[2] ||
+          "col" in args[2] ||
+          "columnName" in args[2] ||
+          "column_name" in args[2] ||
+          "field" in args[2] ||
+          "sumColumn" in args[2] ||
+          "totalColumn" in args[2] ||
+          "avgColumn" in args[2] ||
+          "averageColumn" in args[2]);
+      const isCustomSchemaWithOrderAndPartition =
+        isSchemaId &&
+        args.length >= 5 &&
+        typeof args[2] === "string" &&
+        ((hasOrderModifier(args[3]) && isSingleColArg(args[4])) ||
+          (isSingleColArg(args[3]) && hasOrderModifier(args[4])) ||
+          (args.length >= 6 &&
+            [args[3], args[4], args[5]].some((x) => isNumericArg(x)) &&
+            [args[3], args[4], args[5]].some((x) => hasOrderModifier(x)) &&
+            [args[3], args[4], args[5]].some((x) => isSingleColArg(x))));
       const hasColOrOptsAt2 =
         (args.length >= 4 && typeof args[2] === "string") || isRecord(args[2]);
       if (
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        (isMainOrTemp ||
+          (isSchemaId && hasColInOptsAt2) ||
+          isCustomSchemaWithOrderAndPartition) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
-        !/\b(asc|desc|nulls)\b/i.test(args[1]) &&
+        !hasOrderModifier(args[1]) &&
+        !isDirectionOnly(args[1]) &&
         !isWhereString(args[1]) &&
         !isNumericArg(args[1]) &&
         hasColOrOptsAt2
@@ -8747,7 +8856,9 @@ function normalizeParams(
         "sortBy" in args[idx] ||
         "sort_by" in args[idx] ||
         "orderColumn" in args[idx] ||
-        "order_column" in args[idx]) &&
+        "order_column" in args[idx] ||
+        "sortColumn" in args[idx] ||
+        "sort_column" in args[idx]) &&
       !(
         "partitionBy" in args[idx] ||
         "partition_by" in args[idx] ||
@@ -8767,11 +8878,12 @@ function normalizeParams(
         typeof args[3] === "string" &&
         !isNumericArg(args[3]) &&
         !isWhereString(args[3]) &&
-        !/\b(asc|desc|nulls)\b/i.test(args[3]) &&
+        !hasOrderModifier(args[3]) &&
+        !isDirectionOnly(args[3]) &&
         ((typeof args[4] === "string" &&
           !isNumericArg(args[4]) &&
           !isWhereString(args[4]) &&
-          /\b(asc|desc|nulls)\b/i.test(args[4])) ||
+          hasOrderModifier(args[4])) ||
           (args.length === 5 && hasOrderByOptionAt(4)));
       dynamicMapping = isSwappedAfterWindowSize
         ? ["table", "column", "windowSize", "partitionBy", "orderBy"]
@@ -8782,23 +8894,25 @@ function normalizeParams(
         typeof args[2] === "string" &&
         !isNumericArg(args[2]) &&
         !isWhereString(args[2]) &&
-        !/\b(asc|desc|nulls)\b/i.test(args[2]) &&
+        !hasOrderModifier(args[2]) &&
+        !isDirectionOnly(args[2]) &&
         ((typeof args[3] === "string" &&
           !isNumericArg(args[3]) &&
           !isWhereString(args[3]) &&
-          /\b(asc|desc|nulls)\b/i.test(args[3])) ||
+          hasOrderModifier(args[3])) ||
           (args.length === 4 && hasOrderByOptionAt(3)));
       const isPartitionWindowSizeOrder =
         args.length >= 5 &&
         typeof args[2] === "string" &&
         !isNumericArg(args[2]) &&
         !isWhereString(args[2]) &&
-        !/\b(asc|desc|nulls)\b/i.test(args[2]) &&
+        !hasOrderModifier(args[2]) &&
+        !isDirectionOnly(args[2]) &&
         isNumericArg(args[3]) &&
         ((typeof args[4] === "string" &&
           !isNumericArg(args[4]) &&
           !isWhereString(args[4]) &&
-          /\b(asc|desc|nulls)\b/i.test(args[4])) ||
+          hasOrderModifier(args[4])) ||
           (args.length === 5 && hasOrderByOptionAt(4)));
       dynamicMapping = isPartitionWindowSizeOrder
         ? ["table", "column", "partitionBy", "windowSize", "orderBy"]
@@ -8807,6 +8921,8 @@ function normalizeParams(
           : ["table", "column", "orderBy"];
     }
     const startIdx = dynamicMapping.length;
+    const orderIdx = dynamicMapping.indexOf("orderBy");
+    const orderArg = orderIdx >= 0 ? args[orderIdx] : undefined;
     const restKeys = [
       "windowSize",
       "partitionBy",
@@ -8844,6 +8960,12 @@ function normalizeParams(
         !dynamicMapping.includes("conditions")
       ) {
         dynamicMapping.push("conditions");
+      } else if (
+        isDirectionOnly(arg) &&
+        !hasOrderModifier(orderArg) &&
+        !dynamicMapping.includes("direction")
+      ) {
+        dynamicMapping.push("direction");
       } else if (
         typeof arg === "string" &&
         !dynamicMapping.includes("partitionBy")
@@ -19070,6 +19192,7 @@ function normalizeParams(
                               const v: unknown = Reflect.get(arg, k);
                               return (
                                 typeof v === "number" ||
+                                typeof v === "bigint" ||
                                 (typeof v === "string" &&
                                   /^\s*[-+]?\d+\s*$/.test(v))
                               );
@@ -19080,6 +19203,7 @@ function normalizeParams(
                               const v: unknown = Reflect.get(arg, k);
                               return (
                                 typeof v === "number" ||
+                                typeof v === "bigint" ||
                                 (typeof v === "string" &&
                                   /^\s*[-+]?\d+\s*$/.test(v))
                               );
@@ -19090,6 +19214,7 @@ function normalizeParams(
                               const v: unknown = Reflect.get(arg, k);
                               return (
                                 typeof v === "number" ||
+                                typeof v === "bigint" ||
                                 (typeof v === "string" &&
                                   /^\s*[-+]?\d+\s*$/.test(v))
                               );

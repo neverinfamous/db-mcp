@@ -10,7 +10,10 @@ import {
 } from "../../../../utils/where-clause.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier } from "../../../../utils/index.js";
+import {
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
 import { resolveAliases } from "../../../sqlite/types.js";
 import { WindowMovingAvgOutputSchema } from "../../../sqlite/schemas/index.js";
 import { MovingAverageSchema } from "./schemas.js";
@@ -53,7 +56,48 @@ export function createMovingAverageTool(
           }),
         );
 
-        const tableCheck = await validateWindowTableExists(adapter, input.table);
+        let tableCheck: { schema?: string; table: string };
+        try {
+          tableCheck = await validateWindowTableExists(adapter, input.table);
+        } catch (err: unknown) {
+          const cleanSchemaCandidate = unquoteIdentifier(input.table.trim());
+          if (
+            !input.table.includes(".") &&
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
+            input.partitionBy !== undefined &&
+            input.partitionBy.trim() !== ""
+          ) {
+            const candidateTable = `${cleanSchemaCandidate}.${input.column.trim()}`;
+            try {
+              tableCheck = await validateWindowTableExists(
+                adapter,
+                candidateTable,
+              );
+              const maskedOrder = input.orderBy
+                .trim()
+                .replace(
+                  /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+                  "col",
+                );
+              const orderHasModifier = /\S+\s+(?:asc|desc|nulls)\b/i.test(
+                maskedOrder,
+              );
+              input.table = candidateTable;
+              if (orderHasModifier) {
+                input.column = input.partitionBy;
+                input.partitionBy = undefined;
+              } else {
+                input.column = input.orderBy;
+                input.orderBy = input.partitionBy;
+                input.partitionBy = undefined;
+              }
+            } catch {
+              throw err;
+            }
+          } else {
+            throw err;
+          }
+        }
         const resolvedCol = await validateColumnInTable(adapter, input.table, input.column);
         await validateNumericColumn(adapter, input.table, input.column);
         const orderByExpr = await validateOrderByColumns(adapter, input.table, input.orderBy);
