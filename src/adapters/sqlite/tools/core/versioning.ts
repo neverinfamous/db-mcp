@@ -783,12 +783,38 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
         } else {
           let idCol: string;
           if (input.idColumn) {
-            const resolvedIdCol = await resolveConvenienceColumn(
-              adapter,
-              input.table,
-              target,
-              input.idColumn,
-            );
+            let resolvedIdCol: {
+              sqlExpr: string;
+              resolvedCol?: string;
+              isImplicitRowid: boolean;
+            };
+            try {
+              resolvedIdCol = await resolveConvenienceColumn(
+                adapter,
+                input.table,
+                target,
+                input.idColumn,
+              );
+            } catch (err: unknown) {
+              if (
+                typeof input.rowId === "string" &&
+                input.rowId.trim() !== ""
+              ) {
+                try {
+                  resolvedIdCol = await resolveConvenienceColumn(
+                    adapter,
+                    input.table,
+                    target,
+                    input.rowId,
+                  );
+                  input.rowId = input.idColumn;
+                } catch {
+                  throw err;
+                }
+              } else {
+                throw err;
+              }
+            }
             idCol = resolvedIdCol.sqlExpr;
           } else {
             const existingColsLower = new Set(
@@ -1132,12 +1158,38 @@ export function createConditionalUpdateTool(
         } else {
           let idCol: string;
           if (input.idColumn) {
-            const resolvedIdCol = await resolveConvenienceColumn(
-              adapter,
-              input.table,
-              target,
-              input.idColumn,
-            );
+            let resolvedIdCol: {
+              sqlExpr: string;
+              resolvedCol?: string;
+              isImplicitRowid: boolean;
+            };
+            try {
+              resolvedIdCol = await resolveConvenienceColumn(
+                adapter,
+                input.table,
+                target,
+                input.idColumn,
+              );
+            } catch (err: unknown) {
+              if (
+                typeof input.rowId === "string" &&
+                input.rowId.trim() !== ""
+              ) {
+                try {
+                  resolvedIdCol = await resolveConvenienceColumn(
+                    adapter,
+                    input.table,
+                    target,
+                    input.rowId,
+                  );
+                  input.rowId = input.idColumn;
+                } catch {
+                  throw err;
+                }
+              } else {
+                throw err;
+              }
+            }
             idCol = resolvedIdCol.sqlExpr;
           } else {
             const existingColsLower = new Set(

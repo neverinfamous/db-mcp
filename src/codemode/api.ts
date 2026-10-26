@@ -9100,6 +9100,18 @@ function normalizeParams(
       }
     }
     if (
+      args.length === 2 &&
+      typeof args[0] === "string" &&
+      isRecord(args[1]) &&
+      !Array.isArray(args[1]) &&
+      ("table" in args[1] ||
+        "tableName" in args[1] ||
+        "table_name" in args[1] ||
+        "name" in args[1] ||
+        "tbl" in args[1])
+    ) {
+      effectiveParamMapping = ["schema"];
+    } else if (
       args.length >= 2 &&
       (Array.isArray(args[1]) ||
         (typeof args[1] === "object" && args[1] !== null) ||
@@ -12437,9 +12449,25 @@ function normalizeParams(
     scopedKey === "core.disableVersioning"
   ) {
     if (
+      args.length === 2 &&
+      typeof args[0] === "string" &&
+      isRecord(args[1]) &&
+      !Array.isArray(args[1]) &&
+      ("table" in args[1] ||
+        "tableName" in args[1] ||
+        "table_name" in args[1] ||
+        "name" in args[1] ||
+        "tbl" in args[1])
+    ) {
+      effectiveParamMapping = ["schema"];
+    } else if (
       typeof args[0] === "boolean" ||
+      args[0] === 1 ||
+      args[0] === 0 ||
+      args[0] === 1n ||
+      args[0] === 0n ||
       (typeof args[0] === "string" &&
-        ["true", "false"].includes(args[0].trim().toLowerCase()) &&
+        ["true", "false", "1", "0"].includes(args[0].trim().toLowerCase()) &&
         typeof args[1] === "string")
     ) {
       if (typeof args[1] === "string" && typeof args[2] === "string") {
