@@ -814,6 +814,137 @@ describe("Statistics Basic & Count Edge Cases", () => {
     expect(countPosOneCol.success).toBe(true);
     expect(countPosOneCol.count).toBe(5);
   });
+
+  it("ignores blank optional aliases when canonical fields are provided and supports attached-DB Code Mode positional calls", async () => {
+    const basicBlankAliases = (await tools.get("sqlite_stats_basic")?.({
+      table: "sales",
+      tableName: "   ",
+      column: "price",
+      columnName: "",
+    })) as { success: boolean; stats: { count: number; sum: number } };
+    expect(basicBlankAliases.success).toBe(true);
+    expect(basicBlankAliases.stats.count).toBe(5);
+    expect(basicBlankAliases.stats.sum).toBe(6.5);
+
+    const countBlankAliases = (await tools.get("sqlite_stats_count")?.({
+      table: "sales",
+      tableName: "",
+      column: "category",
+      columnName: "   ",
+      distinct: true,
+    })) as { success: boolean; count: number; distinct: boolean };
+    expect(countBlankAliases.success).toBe(true);
+    expect(countBlankAliases.count).toBe(3);
+
+    const badAliasTypes = (await tools.get("sqlite_stats_basic")?.({
+      tableName: 123,
+      columnName: 456,
+    })) as { success: boolean; error: string; code: string };
+    expect(badAliasTypes.success).toBe(false);
+    expect(badAliasTypes.code).toBe("VALIDATION_ERROR");
+    expect(badAliasTypes.error).not.toContain("tableName:");
+    expect(badAliasTypes.error).not.toContain("columnName:");
+
+    await tools.get("sqlite_attach_database")?.({
+      filePath: ":memory:",
+      alias: "aux_stats",
+    });
+    await adapter.executeWriteQuery(
+      "CREATE TABLE aux_stats.aux_items (id INTEGER PRIMARY KEY, status TEXT, price REAL)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO aux_stats.aux_items (status, price) VALUES ('active', 25.0), ('active', 75.0), ('pending', 100.0)",
+    );
+
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      timestamp: new Date(),
+      requestId: "test-req-aux-pos",
+    });
+    const bindings = api.createSandboxBindings();
+    const statsApi = bindings["stats"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+
+    const auxBasic3 = (await statsApi["statsBasic"]?.(
+      "aux_stats",
+      "aux_items",
+      "price",
+    )) as { success: boolean; stats: { count: number; sum: number } };
+    expect(auxBasic3.success).toBe(true);
+    expect(auxBasic3.stats.count).toBe(3);
+    expect(auxBasic3.stats.sum).toBe(200);
+
+    const auxBasic4 = (await statsApi["statsBasic"]?.(
+      "aux_stats",
+      "aux_items",
+      "price",
+      "price > 50",
+    )) as { success: boolean; stats: { count: number; sum: number } };
+    expect(auxBasic4.success).toBe(true);
+    expect(auxBasic4.stats.count).toBe(2);
+    expect(auxBasic4.stats.sum).toBe(175);
+
+    const auxBasicTrailingOpts = (await statsApi["statsBasic"]?.("aux_stats", {
+      table: "aux_items",
+      column: "price",
+    })) as { success: boolean; stats: { count: number; sum: number } };
+    expect(auxBasicTrailingOpts.success).toBe(true);
+    expect(auxBasicTrailingOpts.stats.count).toBe(3);
+
+    const auxBasicSwapped = (await statsApi["statsBasic"]?.(
+      "aux_items",
+      "aux_stats",
+      "price",
+    )) as { success: boolean; stats: { count: number; sum: number } };
+    expect(auxBasicSwapped.success).toBe(true);
+    expect(auxBasicSwapped.stats.count).toBe(3);
+
+    const auxCount2 = (await statsApi["statsCount"]?.(
+      "aux_stats",
+      "aux_items",
+    )) as { success: boolean; count: number };
+    expect(auxCount2.success).toBe(true);
+    expect(auxCount2.count).toBe(3);
+
+    const auxCount3 = (await statsApi["statsCount"]?.(
+      "aux_stats",
+      "aux_items",
+      "status",
+    )) as { success: boolean; count: number; distinct: boolean };
+    expect(auxCount3.success).toBe(true);
+    expect(auxCount3.count).toBe(3);
+    expect(auxCount3.distinct).toBe(false);
+
+    const auxCount4 = (await statsApi["statsCount"]?.(
+      "aux_stats",
+      "aux_items",
+      "status",
+      true,
+    )) as { success: boolean; count: number; distinct: boolean };
+    expect(auxCount4.success).toBe(true);
+    expect(auxCount4.count).toBe(2);
+    expect(auxCount4.distinct).toBe(true);
+
+    const auxCountTrailingOpts = (await statsApi["statsCount"]?.("aux_stats", {
+      table: "aux_items",
+      column: "status",
+      distinct: true,
+    })) as { success: boolean; count: number; distinct: boolean };
+    expect(auxCountTrailingOpts.success).toBe(true);
+    expect(auxCountTrailingOpts.count).toBe(2);
+    expect(auxCountTrailingOpts.distinct).toBe(true);
+
+    const auxCountSwapped = (await statsApi["statsCount"]?.(
+      "aux_items",
+      "aux_stats",
+      "status",
+      true,
+    )) as { success: boolean; count: number; distinct: boolean };
+    expect(auxCountSwapped.success).toBe(true);
+    expect(auxCountSwapped.count).toBe(2);
+    expect(auxCountSwapped.distinct).toBe(true);
+  });
 });
 
 

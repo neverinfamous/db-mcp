@@ -6466,6 +6466,13 @@ function normalizeParams(
     };
     const isColOptionObj = (v: unknown): boolean =>
       isRecord(v) &&
+      !(
+        "operator" in v ||
+        "op" in v ||
+        "value" in v ||
+        "val" in v ||
+        "values" in v
+      ) &&
       ("column" in v ||
         "columnName" in v ||
         "column_name" in v ||
@@ -6494,11 +6501,18 @@ function normalizeParams(
           : `"${schemaStr}"."${tblRaw.replace(/"/g, '""')}"`;
 
       if (
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+          (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+            !isWhereString(args[0]))) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !isWhereString(args[1]) &&
-        ((typeof args[2] === "string" && !isWhereString(args[2])) ||
+        ((typeof args[2] === "string" &&
+          args[2].trim() !== "" &&
+          !isWhereString(args[2]) &&
+          (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+            /^["'`[].*["'`\]]$/.test(args[2].trim()) ||
+            !/\s/.test(args[2].trim()))) ||
           (args.length === 3 && isColOptionObj(args[2])))
       ) {
         args = [combineSchemaTable(cleanArg0, rawArg1), ...args.slice(2)];
@@ -6616,14 +6630,35 @@ function normalizeParams(
       const isLeadingSchema =
         typeof args[0] === "string" &&
         typeof args[1] === "string" &&
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
         cleanArg1 !== "" &&
         cleanArg1 !== "*" &&
         cleanArg1 !== "1" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !isBoolLike(args[1]) &&
         !isWhereString(args[1]) &&
-        !isUnsafeWhereString(args[1]);
+        !isUnsafeWhereString(args[1]) &&
+        (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+          (args.length >= 3 &&
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+            !isBoolLike(args[0]) &&
+            !isWhereString(args[0]) &&
+            !isUnsafeWhereString(args[0]) &&
+            (isColumnLike(args[2]) ||
+              (isRecord(args[2]) &&
+                !(
+                  "operator" in args[2] ||
+                  "op" in args[2] ||
+                  "value" in args[2] ||
+                  "val" in args[2] ||
+                  "values" in args[2]
+                ) &&
+                ("column" in args[2] ||
+                  "columnName" in args[2] ||
+                  "column_name" in args[2] ||
+                  "col" in args[2] ||
+                  "field" in args[2] ||
+                  "valueColumn" in args[2] ||
+                  "targetColumn" in args[2])))));
       const isSwappedSchema =
         !isLeadingSchema &&
         typeof args[0] === "string" &&
@@ -16201,6 +16236,11 @@ function normalizeParams(
                     "database",
                     "db",
                     "alias",
+                    "table",
+                    "tableName",
+                    "table_name",
+                    "tbl",
+                    ...(argKeys.length > 1 ? ["name"] : []),
                     ...(result["column"] === undefined
                       ? [
                           "column",
@@ -16232,6 +16272,11 @@ function normalizeParams(
                       "database",
                       "db",
                       "alias",
+                      "table",
+                      "tableName",
+                      "table_name",
+                      "tbl",
+                      ...(argKeys.length > 1 ? ["name"] : []),
                       ...(result["column"] === undefined
                         ? [
                             "column",
@@ -19467,6 +19512,41 @@ function normalizeParams(
       const options: Record<string, unknown> = { ...lastArg };
       const restOptions: Record<string, unknown> = {};
       const mappedKeys = effectiveParamMapping.slice(0, posCount);
+      if (
+        posCount === 1 &&
+        mappedKeys[0] === "table" &&
+        typeof result["table"] === "string" &&
+        result["schema"] === undefined &&
+        options["schema"] === undefined &&
+        options["database"] === undefined &&
+        options["db"] === undefined &&
+        options["alias"] === undefined
+      ) {
+        const optTableVal =
+          options["table"] ??
+          options["tableName"] ??
+          options["table_name"] ??
+          options["tbl"] ??
+          (Object.keys(options).length > 1 ? options["name"] : undefined);
+        if (typeof optTableVal === "string" && optTableVal.trim() !== "") {
+          const cleanPosTbl = result["table"]
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim();
+          const cleanOptTbl = optTableVal
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim();
+          if (
+            cleanPosTbl !== "" &&
+            cleanOptTbl !== "" &&
+            cleanPosTbl.toLowerCase() !== cleanOptTbl.toLowerCase()
+          ) {
+            result["schema"] = result["table"];
+            result["table"] = optTableVal;
+          }
+        }
+      }
       for (const [key, value] of Object.entries(options)) {
         const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
           letter.toUpperCase(),

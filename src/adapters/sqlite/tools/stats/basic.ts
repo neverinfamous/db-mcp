@@ -21,7 +21,7 @@ import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../types/index.js";
-import { resolveAliases } from "../../types.js";
+import { resolveAliases, resolveAliasesMoved } from "../../types.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
@@ -108,7 +108,7 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Basic Statistics"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        let aliasedParams = resolveAliases(params, {
+        let aliasedParams = resolveAliasesMoved(params, {
           tableName: "table",
           name: "table",
           tbl: "table",
@@ -121,15 +121,49 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
         aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = BasicStatsSchema.parse(aliasedParams);
 
-        const tableCheck = await validateTableExists(adapter, input.table);
+        let effectiveTable = input.table;
+        let effectiveColumn = input.column;
+        let tableCheck: { schema: string; table: string };
+        try {
+          tableCheck = await validateTableExists(adapter, effectiveTable);
+        } catch (tableErr: unknown) {
+          let recovered: { schema: string; table: string } | undefined;
+          if (effectiveTable.includes(".")) {
+            const dotIdx = effectiveTable.indexOf(".");
+            const partA = effectiveTable.slice(0, dotIdx);
+            const partB = effectiveTable.slice(dotIdx + 1);
+            try {
+              recovered = await validateTableExists(
+                adapter,
+                `${partB}.${partA}`,
+              );
+              effectiveTable = `${partB}.${partA}`;
+            } catch {
+              if (!effectiveColumn.includes(".")) {
+                try {
+                  recovered = await validateTableExists(
+                    adapter,
+                    `${effectiveColumn}.${partA}`,
+                  );
+                  effectiveTable = `${effectiveColumn}.${partA}`;
+                  effectiveColumn = partB;
+                } catch {
+                  // ignore
+                }
+              }
+            }
+          }
+          if (!recovered) throw tableErr;
+          tableCheck = recovered;
+        }
         const resolvedCol = await validateColumnExists(
           adapter,
-          input.table,
-          input.column,
+          effectiveTable,
+          effectiveColumn,
         );
-        await validateNumericColumn(adapter, input.table, input.column);
+        await validateNumericColumn(adapter, effectiveTable, effectiveColumn);
 
-        const table = formatStatTable(input.table, tableCheck);
+        const table = formatStatTable(effectiveTable, tableCheck);
         const column = quoteSingleIdentifier(resolvedCol);
 
         const finiteExpr = `CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END`;
@@ -145,7 +179,7 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const { whereSql: whereClauseSql, whereParams: queryParams } =
           await buildStatWhereClause(
             adapter,
-            input.table,
+            effectiveTable,
             tableCheck.table,
             input,
           );
@@ -223,7 +257,7 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
         return {
           success: true,
-          column: input.column,
+          column: effectiveColumn,
           stats: {
             count: countVal,
             sum: sumVal,
@@ -254,7 +288,7 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Count Rows"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        let aliasedParams = resolveAliases(params, {
+        let aliasedParams = resolveAliasesMoved(params, {
           tableName: "table",
           name: "table",
           tbl: "table",
@@ -267,8 +301,45 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
         aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = StatsCountSchema.parse(aliasedParams);
 
-        const tableCheck = await validateTableExists(adapter, input.table);
+        let effectiveTable = input.table;
         let normalizedInputCol = input.column;
+        let tableCheck: { schema: string; table: string };
+        try {
+          tableCheck = await validateTableExists(adapter, effectiveTable);
+        } catch (tableErr: unknown) {
+          let recovered: { schema: string; table: string } | undefined;
+          if (
+            normalizedInputCol !== undefined &&
+            normalizedInputCol !== "*" &&
+            normalizedInputCol !== "1" &&
+            !effectiveTable.includes(".")
+          ) {
+            for (const candidate of [
+              `${effectiveTable}.${normalizedInputCol}`,
+              `${normalizedInputCol}.${effectiveTable}`,
+            ]) {
+              try {
+                recovered = await validateTableExists(adapter, candidate);
+                effectiveTable = candidate;
+                normalizedInputCol = undefined;
+                break;
+              } catch {
+                // try next candidate
+              }
+            }
+          } else if (effectiveTable.includes(".")) {
+            const dotIdx = effectiveTable.indexOf(".");
+            const swapped = `${effectiveTable.slice(dotIdx + 1)}.${effectiveTable.slice(0, dotIdx)}`;
+            try {
+              recovered = await validateTableExists(adapter, swapped);
+              effectiveTable = swapped;
+            } catch {
+              // ignore
+            }
+          }
+          if (!recovered) throw tableErr;
+          tableCheck = recovered;
+        }
         if (
           normalizedInputCol &&
           normalizedInputCol !== "*" &&
@@ -290,12 +361,12 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
         ) {
           resolvedCol = await validateColumnExists(
             adapter,
-            input.table,
+            effectiveTable,
             normalizedInputCol,
           );
         }
 
-        const table = formatStatTable(input.table, tableCheck);
+        const table = formatStatTable(effectiveTable, tableCheck);
 
         if (
           input.distinct &&
@@ -317,7 +388,7 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
           countExpr = input.distinct
             ? `COUNT(DISTINCT ${colIdentifier})`
             : `COUNT(${colIdentifier})`;
-        } else if (input.column === "1") {
+        } else if (normalizedInputCol === "1") {
           countExpr = "COUNT(1)";
         } else {
           countExpr = "COUNT(*)";
@@ -327,7 +398,7 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
         const { whereSql: whereClauseSql, whereParams: queryParams } =
           await buildStatWhereClause(
             adapter,
-            input.table,
+            effectiveTable,
             tableCheck.table,
             input,
           );
