@@ -307,22 +307,34 @@ const parseColumnListString = (raw: string): string[] | undefined => {
   return undefined;
 };
 
-const coerceColumnList = (val: unknown): unknown => {
-  if (typeof val === "string") {
-    return parseColumnListString(val) ?? val;
+const coerceSetToArray = (val: unknown): unknown => {
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    return Array.from(val as Iterable<unknown>);
   }
   return val;
 };
 
+const coerceColumnList = (val: unknown): unknown => {
+  const unpacked = coerceSetToArray(val);
+  if (typeof unpacked === "string") {
+    return parseColumnListString(unpacked) ?? unpacked;
+  }
+  return unpacked;
+};
+
 const coerceReturning = (val: unknown): unknown => {
-  if (typeof val === "string") {
-    const trimmed = val.trim();
+  const unpacked = coerceSetToArray(val);
+  if (typeof unpacked === "string") {
+    const trimmed = unpacked.trim();
     const lower = trimmed.toLowerCase();
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
-    if (trimmed !== "") return parseColumnListString(val) ?? [val];
+    if (trimmed !== "") return parseColumnListString(unpacked) ?? [unpacked];
   }
-  return coerceBoolean(val);
+  return coerceBoolean(unpacked);
 };
 
 const applySchemaToTable = (target: Record<string, unknown>): void => {
@@ -341,6 +353,21 @@ const applySchemaToTable = (target: Record<string, unknown>): void => {
     const rawTable = unquoteIdentifier(rawTableTrimmed);
     if (rawSchema.trim() === "") {
       target["table"] = `"".${rawTableTrimmed}`;
+      return;
+    }
+    if (
+      /^(?:main|temp)$/i.test(rawTable.trim()) &&
+      !/^(?:main|temp)$/i.test(rawSchema.trim()) &&
+      parseTableReference(rawSchemaTrimmed).schema === undefined
+    ) {
+      const swappedSchema = rawTable.trim();
+      const swappedTable = rawSchema.trim();
+      const isSimple =
+        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(swappedSchema) &&
+        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(swappedTable);
+      target["table"] = isSimple
+        ? `${swappedSchema}.${swappedTable}`
+        : `"${swappedSchema.replace(/"/g, '""')}"."${swappedTable.replace(/"/g, '""')}"`;
       return;
     }
     const parsed = parseTableReference(rawTableTrimmed);
@@ -762,8 +789,9 @@ const coerceDateUnit = (val: unknown): unknown => {
 };
 
 const coerceSelectColumns = (val: unknown): unknown => {
-  if (typeof val === "string") {
-    const trimmed = val.trim();
+  const unpacked = coerceSetToArray(val);
+  if (typeof unpacked === "string") {
+    const trimmed = unpacked.trim();
     if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
       try {
         const parsed: unknown = JSON.parse(trimmed);
@@ -816,9 +844,9 @@ const coerceSelectColumns = (val: unknown): unknown => {
         return parts;
       }
     }
-    return [val];
+    return [unpacked];
   }
-  return val;
+  return unpacked;
 };
 
 export const DateAddSchema = z.preprocess(
@@ -835,6 +863,9 @@ export const DateAddSchema = z.preprocess(
     });
     if (!isRecord(resolved)) return resolved;
     const copy = { ...resolved };
+    if (copy["columns"] !== undefined) {
+      copy["columns"] = coerceSetToArray(copy["columns"]);
+    }
     let consumedColumnsAsOperand = false;
     if (
       copy["column"] === undefined &&
@@ -935,6 +966,9 @@ export const DateDiffSchema = z.preprocess(
     });
     if (!isRecord(resolved)) return resolved;
     const copy = { ...resolved };
+    if (copy["columns"] !== undefined) {
+      copy["columns"] = coerceSetToArray(copy["columns"]);
+    }
     let consumedColumnsAsOperands = false;
     if (
       copy["column1"] === undefined &&

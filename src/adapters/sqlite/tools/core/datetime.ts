@@ -16,7 +16,10 @@ import { DateMathOutputSchema } from "../../schemas/core.js";
 import {
   validateColumnsExist,
 } from "../column-validation.js";
+import { resolveAliases } from "../../types.js";
+import { getDatabaseSchemas } from "../schema/system-filters.js";
 import {
+  preprocessTableParams,
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "./convenience-schemas.js";
@@ -25,9 +28,98 @@ import {
   quoteTableColumn,
 } from "./convenience.js";
 import {
+  parseTableReference,
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/identifiers.js";
+
+async function preprocessDateMathParams(
+  adapter: SqliteAdapter,
+  params: unknown,
+): Promise<unknown> {
+  if (typeof params === "object" && params !== null && !Array.isArray(params)) {
+    const rec = resolveAliases(params, {
+      tableName: "table",
+      table_name: "table",
+      name: "table",
+      tbl: "table",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
+    }) as Record<string, unknown>;
+    if (
+      rec["schema"] === undefined &&
+      Array.isArray(rec["conditions"]) &&
+      rec["conditions"].length === 1
+    ) {
+      const cond0: unknown = rec["conditions"][0];
+      if (
+        typeof cond0 === "object" &&
+        cond0 !== null &&
+        (cond0 as Record<string, unknown>)["column"] === "schema" &&
+        ((cond0 as Record<string, unknown>)["operator"] === "=" ||
+          (cond0 as Record<string, unknown>)["operator"] === undefined) &&
+        typeof (cond0 as Record<string, unknown>)["value"] === "string"
+      ) {
+        const candSchema = unquoteIdentifier(
+          ((cond0 as Record<string, unknown>)["value"] as string).trim(),
+        ).trim();
+        const schemas = await getDatabaseSchemas(adapter).catch(() => [
+          "main",
+          "temp",
+        ]);
+        const matchedSchema = schemas.find(
+          (s) => s.toLowerCase() === candSchema.toLowerCase(),
+        );
+        if (matchedSchema !== undefined && typeof rec["table"] === "string") {
+          const rawTbl = unquoteIdentifier(rec["table"].trim()).trim();
+          const colCheck = await adapter
+            .executeReadQuery(
+              `SELECT 1 FROM pragma_table_xinfo(?, ?) WHERE LOWER(name) = 'schema' LIMIT 1`,
+              [rawTbl, matchedSchema],
+            )
+            .catch(() => ({ rows: [] }));
+          if ((colCheck.rows?.length ?? 0) === 0) {
+            const nextRec: Record<string, unknown> = {
+              ...rec,
+              schema: matchedSchema,
+            };
+            delete nextRec["conditions"];
+            return preprocessTableParams(nextRec);
+          }
+        }
+      }
+    }
+    if (typeof rec["table"] === "string" && typeof rec["schema"] === "string") {
+      const rawSchema = unquoteIdentifier(rec["schema"].trim()).trim();
+      const rawTable = unquoteIdentifier(rec["table"].trim()).trim();
+      if (
+        rawSchema !== "" &&
+        rawTable !== "" &&
+        parseTableReference(rec["table"].trim()).schema === undefined
+      ) {
+        const schemas = await getDatabaseSchemas(adapter).catch(() => [
+          "main",
+          "temp",
+        ]);
+        const isSchemaValid = schemas.some(
+          (s) => s.toLowerCase() === rawSchema.toLowerCase(),
+        );
+        const tableAsSchema = !isSchemaValid
+          ? schemas.find((s) => s.toLowerCase() === rawTable.toLowerCase())
+          : undefined;
+        if (tableAsSchema !== undefined) {
+          return preprocessTableParams({
+            ...rec,
+            table: rec["schema"],
+            schema: tableAsSchema,
+          });
+        }
+      }
+    }
+  }
+  return params;
+}
 
 const ISO_DATE_LITERAL_REGEX =
   /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
@@ -149,12 +241,22 @@ async function validateImplicitRowidSupported(
   safeTable: string,
   rawTableInput: string,
   rawCol: string,
+  bareCol = "rowid",
 ): Promise<void> {
+  const safeRowidKeyword = /^(rowid|_rowid_|oid)$/i.test(bareCol)
+    ? bareCol
+    : "rowid";
   try {
-    await adapter.executeReadQuery(`SELECT rowid FROM ${safeTable} LIMIT 0`);
+    await adapter.executeReadQuery(
+      `SELECT ${safeRowidKeyword} FROM ${safeTable} LIMIT 0`,
+    );
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
-    if (/no such column/i.test(msg)) {
+    const causeMsg =
+      err instanceof Error && err.cause instanceof Error
+        ? err.cause.message
+        : "";
+    if (/no such column|column .* not found/i.test(`${msg} ${causeMsg}`)) {
       throw new ResourceNotFoundError(
         `Column '${rawCol}' not found in table '${rawTableInput}'`,
         "COLUMN_NOT_FOUND",
@@ -280,6 +382,7 @@ async function prepareDateMathContext(
         target.safeTable,
         table,
         cand.raw,
+        cand.bare,
       );
     }
   }
@@ -351,7 +454,9 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = DateAddSchema.parse(params);
+        input = DateAddSchema.parse(
+          await preprocessDateMathParams(adapter, params),
+        );
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -449,7 +554,9 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = DateDiffSchema.parse(params);
+        input = DateDiffSchema.parse(
+          await preprocessDateMathParams(adapter, params),
+        );
       } catch (error: unknown) {
         return formatHandlerError(error);
       }

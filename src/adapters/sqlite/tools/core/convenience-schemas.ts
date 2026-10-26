@@ -56,11 +56,55 @@ export async function resolveConvenienceTableTarget(
   adapter: SqliteAdapter,
   tableName: string,
 ): Promise<{ safeTable: string; schema: string; table: string }> {
+  const trimmed = tableName.trim();
+  const isQuoted =
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+    (trimmed.startsWith("`") && trimmed.endsWith("`")) ||
+    (trimmed.startsWith("[") && trimmed.endsWith("]"));
   const parsed = parseTableReference(tableName);
   if (parsed.schema === "") {
     const literalName = unquoteIdentifier(tableName);
-    const foundSchema =
-      (await findLiteralDottedTableSchema(adapter, tableName)) ?? "main";
+    const foundLiteralSchema = await findLiteralDottedTableSchema(
+      adapter,
+      tableName,
+    );
+    if (foundLiteralSchema === null && isQuoted) {
+      const innerParsed = parseTableReference(literalName);
+      if (
+        innerParsed.schema !== undefined &&
+        innerParsed.schema.trim() !== "" &&
+        innerParsed.table.trim() !== "" &&
+        !/^\.+$/.test(innerParsed.table.trim())
+      ) {
+        let innerMappedTable = innerParsed.table;
+        if (innerMappedTable.toLowerCase() === "sqlite_master")
+          innerMappedTable = "sqlite_schema";
+        if (innerMappedTable.toLowerCase() === "sqlite_temp_master")
+          innerMappedTable = "sqlite_temp_schema";
+        const innerCheck = await adapter.executeReadQuery(
+          `SELECT schema, name FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?) LIMIT 1`,
+          [innerMappedTable, innerParsed.schema],
+        );
+        if (innerCheck.rows && innerCheck.rows.length > 0) {
+          const rowSchema =
+            typeof innerCheck.rows[0]?.["schema"] === "string"
+              ? innerCheck.rows[0]["schema"]
+              : innerParsed.schema;
+          const rowName =
+            typeof innerCheck.rows[0]?.["name"] === "string" &&
+            !/^sqlite_(?:temp_)?master$/i.test(innerParsed.table)
+              ? innerCheck.rows[0]["name"]
+              : innerParsed.table;
+          return {
+            safeTable: `${quoteSingleIdentifier(rowSchema)}.${quoteSingleIdentifier(rowName)}`,
+            schema: rowSchema,
+            table: rowName,
+          };
+        }
+      }
+    }
+    const foundSchema = foundLiteralSchema ?? "main";
     const safeTable =
       foundSchema === "main" || foundSchema === "temp"
         ? quoteSingleIdentifier(literalName)
@@ -93,8 +137,46 @@ export async function resolveConvenienceTableTarget(
     };
   }
   const literalName = unquoteIdentifier(tableName);
-  const foundSchema =
-    (await findLiteralDottedTableSchema(adapter, tableName)) ?? "main";
+  const foundLiteralSchema = await findLiteralDottedTableSchema(
+    adapter,
+    tableName,
+  );
+  if (foundLiteralSchema === null && isQuoted) {
+    const innerParsed = parseTableReference(literalName);
+    if (
+      innerParsed.schema !== undefined &&
+      innerParsed.schema.trim() !== "" &&
+      innerParsed.table.trim() !== "" &&
+      !/^\.+$/.test(innerParsed.table.trim())
+    ) {
+      let innerMappedTable = innerParsed.table;
+      if (innerMappedTable.toLowerCase() === "sqlite_master")
+        innerMappedTable = "sqlite_schema";
+      if (innerMappedTable.toLowerCase() === "sqlite_temp_master")
+        innerMappedTable = "sqlite_temp_schema";
+      const innerCheck = await adapter.executeReadQuery(
+        `SELECT schema, name FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?) LIMIT 1`,
+        [innerMappedTable, innerParsed.schema],
+      );
+      if (innerCheck.rows && innerCheck.rows.length > 0) {
+        const rowSchema =
+          typeof innerCheck.rows[0]?.["schema"] === "string"
+            ? innerCheck.rows[0]["schema"]
+            : innerParsed.schema;
+        const rowName =
+          typeof innerCheck.rows[0]?.["name"] === "string" &&
+          !/^sqlite_(?:temp_)?master$/i.test(innerParsed.table)
+            ? innerCheck.rows[0]["name"]
+            : innerParsed.table;
+        return {
+          safeTable: `${quoteSingleIdentifier(rowSchema)}.${quoteSingleIdentifier(rowName)}`,
+          schema: rowSchema,
+          table: rowName,
+        };
+      }
+    }
+  }
+  const foundSchema = foundLiteralSchema ?? "main";
   const safeTable =
     foundSchema === "main" || foundSchema === "temp"
       ? quoteSingleIdentifier(literalName)
@@ -125,9 +207,18 @@ export async function validateConvenienceTableExists(
   adapter: SqliteAdapter,
   tableName: string,
 ): Promise<ErrorResponse | null> {
+  const trimmed = tableName.trim();
+  const isQuoted =
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+    (trimmed.startsWith("`") && trimmed.endsWith("`")) ||
+    (trimmed.startsWith("[") && trimmed.endsWith("]"));
   let rawUnquoted: string;
   let parsed: { schema?: string; table: string };
   try {
+    if (!isQuoted && /^\.+$/.test(trimmed)) {
+      quoteSingleIdentifier("");
+    }
     rawUnquoted = unquoteIdentifier(tableName);
     if (rawUnquoted.trim() === "") {
       quoteSingleIdentifier("");
@@ -135,12 +226,18 @@ export async function validateConvenienceTableExists(
     quoteSingleIdentifier(rawUnquoted);
     parsed = parseTableReference(tableName);
     if (parsed.schema !== undefined) {
-      if (parsed.table.trim() === "") {
+      if (
+        parsed.table.trim() === "" ||
+        (!isQuoted && /^\.+$/.test(parsed.table.trim()))
+      ) {
         quoteSingleIdentifier("");
       }
       quoteSingleIdentifier(parsed.table);
-      if (parsed.schema !== "" || /^(""|''|``|\[\])\./.test(tableName.trim())) {
-        if (parsed.schema.trim() === "") {
+      if (parsed.schema !== "" || /^(""|''|``|\[\])\./.test(trimmed)) {
+        if (
+          parsed.schema.trim() === "" ||
+          (!isQuoted && /^\.+$/.test(parsed.schema.trim()))
+        ) {
           quoteSingleIdentifier("");
         }
         quoteSingleIdentifier(parsed.schema);
@@ -173,6 +270,28 @@ export async function validateConvenienceTableExists(
   if (!result.rows || result.rows.length === 0) {
     if (schema && (await findLiteralDottedTableSchema(adapter, tableName)) !== null) {
       return null;
+    }
+    if (isQuoted && !schema) {
+      const innerParsed = parseTableReference(rawUnquoted);
+      if (
+        innerParsed.schema !== undefined &&
+        innerParsed.schema.trim() !== "" &&
+        innerParsed.table.trim() !== "" &&
+        !/^\.+$/.test(innerParsed.table.trim())
+      ) {
+        let innerMappedTable = innerParsed.table;
+        if (innerMappedTable.toLowerCase() === "sqlite_master")
+          innerMappedTable = "sqlite_schema";
+        if (innerMappedTable.toLowerCase() === "sqlite_temp_master")
+          innerMappedTable = "sqlite_temp_schema";
+        const innerResult = await adapter.executeReadQuery(
+          `SELECT 1 FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?) LIMIT 1`,
+          [innerMappedTable, innerParsed.schema],
+        );
+        if (innerResult.rows && innerResult.rows.length > 0) {
+          return null;
+        }
+      }
     }
     return {
       success: false,

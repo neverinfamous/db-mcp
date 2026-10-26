@@ -673,6 +673,74 @@ describe("Core Tools - Datetime", () => {
       })) as { success: boolean; code?: string };
       expect(noRowidRes.success).toBe(false);
       expect(noRowidRes.code).toBe("COLUMN_NOT_FOUND");
+
+      // Outer-quoted schema.table, Set columns/selectColumns, swapped table/schema, and Code Mode schema+tuple
+      const outerQuotedRes = (await api.core["dateDiff"]?.({
+        table: '"main.dt_edge"',
+        columns: new Set(["end_dt", "start_dt"]),
+        unit: "hours",
+        selectColumns: new Set(["id"]),
+        conditions: { id: 1 },
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(outerQuotedRes.success).toBe(true);
+      expect(outerQuotedRes.rows?.[0]?.["id"]).toBe(1);
+      expect(outerQuotedRes.rows?.[0]?.["date_diff_result"]).toBe(43);
+
+      const swappedSchemaRes = (await api.core["dateDiff"]?.({
+        table: "main",
+        schema: "dt_edge",
+        column1: "end_dt",
+        column2: "start_dt",
+        unit: "hours",
+        conditions: { id: 1 },
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(swappedSchemaRes.success).toBe(true);
+      expect(swappedSchemaRes.rows?.[0]?.["date_diff_result"]).toBe(43);
+
+      const schemaTupleRes = (await api.core["dateDiff"]?.(
+        "main",
+        "dt_edge",
+        new Set(["end_dt", "start_dt"]),
+        "hours",
+        { id: 1 },
+        new Set(["id"]),
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(schemaTupleRes.success).toBe(true);
+      expect(schemaTupleRes.rows?.[0]?.["id"]).toBe(1);
+      expect(schemaTupleRes.rows?.[0]?.["date_diff_result"]).toBe(43);
+
+      const schemaTwoArgRes = (await api.core["dateDiff"]?.("main", {
+        table: "dt_edge",
+        column1: "end_dt",
+        column2: "start_dt",
+        unit: "hours",
+        conditions: { id: 1 },
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(schemaTwoArgRes.success).toBe(true);
+      expect(schemaTwoArgRes.rows?.[0]?.["date_diff_result"]).toBe(43);
+
+      const schemaThreeArgRes = (await api.core["dateDiff"]?.(
+        "main",
+        "dt_edge",
+        {
+          column1: "end_dt",
+          column2: "start_dt",
+          unit: "hours",
+          conditions: { id: 1 },
+        },
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(schemaThreeArgRes.success).toBe(true);
+      expect(schemaThreeArgRes.rows?.[0]?.["date_diff_result"]).toBe(43);
+
+      // Dot-only unquoted table identifier must return INVALID_IDENTIFIER
+      const dotOnlyRes = (await api.core["dateDiff"]?.({
+        table: "...",
+        column1: "end_dt",
+        column2: "start_dt",
+        unit: "days",
+      })) as { success: boolean; code?: string };
+      expect(dotOnlyRes.success).toBe(false);
+      expect(dotOnlyRes.code).toBe("INVALID_IDENTIFIER");
     });
   });
 });

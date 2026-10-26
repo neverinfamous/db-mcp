@@ -8895,99 +8895,147 @@ function normalizeParams(
     methodName === "diffDate" ||
     scopedKey === "core.diffDate"
   ) {
-    const isDateAdd =
-      methodName === "dateAdd" ||
-      scopedKey === "core.dateAdd" ||
-      methodName === "addDate" ||
-      scopedKey === "core.addDate";
-    const isNumericAmountArg = (v: unknown): boolean =>
-      typeof v === "number" ||
-      typeof v === "bigint" ||
-      (typeof v === "string" &&
-        v.trim() !== "" &&
-        /^-?\d+(?:\.\d+)?$/.test(v.trim()));
-    const hasLeadingSchema =
-      args.length >= 5 &&
+    if (
+      args.length === 2 &&
+      typeof args[0] === "string" &&
+      isRecord(args[1]) &&
+      !Array.isArray(args[1]) &&
+      ("table" in args[1] ||
+        "tableName" in args[1] ||
+        "table_name" in args[1] ||
+        "name" in args[1] ||
+        "tbl" in args[1])
+    ) {
+      effectiveParamMapping = ["schema"];
+    } else if (
+      args.length === 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
-      (isDateAdd
-        ? (typeof args[2] === "string" ||
-            (Array.isArray(args[2]) &&
-              args[2].length === 1 &&
-              typeof args[2][0] === "string")) &&
-          isNumericAmountArg(args[3]) &&
-          typeof args[4] === "string"
-        : (Array.isArray(args[2]) &&
-            args[2].length === 2 &&
-            args[2].every((item) => typeof item === "string") &&
-            typeof args[3] === "string") ||
-          (typeof args[2] === "string" &&
-            typeof args[3] === "string" &&
-            typeof args[4] === "string" &&
-            /^(?:days?|d|hours?|hrs?|h|minutes?|mins?|seconds?|secs?|s)$/i.test(
-              args[4].trim(),
-            )));
-    const colStartIdx = hasLeadingSchema ? 2 : 1;
-    const hasTupleColumns =
-      !isDateAdd &&
-      Array.isArray(args[colStartIdx]) &&
-      args[colStartIdx].length === 2 &&
-      args[colStartIdx].every((item) => typeof item === "string");
-    const hasSingleTupleColumn =
-      isDateAdd &&
-      Array.isArray(args[colStartIdx]) &&
-      args[colStartIdx].length === 1 &&
-      typeof args[colStartIdx][0] === "string";
-    const rawBaseKeys = isDateAdd
-      ? hasSingleTupleColumn
-        ? ["table", "columns", "amount", "unit"]
-        : ["table", "column", "amount", "unit"]
-      : hasTupleColumns
-        ? ["table", "columns", "unit"]
-        : ["table", "column1", "column2", "unit"];
-    const baseKeys = hasLeadingSchema ? ["schema", ...rawBaseKeys] : rawBaseKeys;
+      isRecord(args[2]) &&
+      !Array.isArray(args[2]) &&
+      ("column" in args[2] ||
+        "col" in args[2] ||
+        "columnName" in args[2] ||
+        "column_name" in args[2] ||
+        "field" in args[2] ||
+        "column1" in args[2] ||
+        "col1" in args[2] ||
+        "columnName1" in args[2] ||
+        "endColumn" in args[2] ||
+        "startColumn" in args[2] ||
+        "columns" in args[2])
+    ) {
+      effectiveParamMapping = ["schema", "table"];
+    } else {
+      const isDateAdd =
+        methodName === "dateAdd" ||
+        scopedKey === "core.dateAdd" ||
+        methodName === "addDate" ||
+        scopedKey === "core.addDate";
+      const isNumericAmountArg = (v: unknown): boolean =>
+        typeof v === "number" ||
+        typeof v === "bigint" ||
+        (typeof v === "string" &&
+          v.trim() !== "" &&
+          /^-?\d+(?:\.\d+)?$/.test(v.trim()));
+      const toStringListArg = (v: unknown): string[] | undefined => {
+        if (Array.isArray(v) && v.every((item) => typeof item === "string")) {
+          return v;
+        }
+        if (v instanceof Set) {
+          const items = Array.from(v);
+          if (items.every((item) => typeof item === "string")) {
+            return items;
+          }
+        }
+        return undefined;
+      };
+      const arg2StringList = toStringListArg(args[2]);
+      const hasLeadingSchema =
+        typeof args[0] === "string" &&
+        typeof args[1] === "string" &&
+        (isDateAdd
+          ? args.length >= 5 &&
+            (typeof args[2] === "string" || arg2StringList?.length === 1) &&
+            isNumericAmountArg(args[3]) &&
+            typeof args[4] === "string"
+          : (args.length >= 4 &&
+              arg2StringList?.length === 2 &&
+              typeof args[3] === "string") ||
+            (args.length >= 5 &&
+              typeof args[2] === "string" &&
+              typeof args[3] === "string" &&
+              typeof args[4] === "string" &&
+              /^(?:days?|d|hours?|hrs?|h|minutes?|mins?|seconds?|secs?|s)$/i.test(
+                args[4].trim(),
+              )));
+      const colStartIdx = hasLeadingSchema ? 2 : 1;
+      const colStartList = toStringListArg(args[colStartIdx]);
+      if (colStartList !== undefined && args[colStartIdx] instanceof Set) {
+        args[colStartIdx] = colStartList;
+      }
+      const hasTupleColumns = !isDateAdd && colStartList?.length === 2;
+      const hasSingleTupleColumn = isDateAdd && colStartList?.length === 1;
+      const rawBaseKeys = isDateAdd
+        ? hasSingleTupleColumn
+          ? ["table", "columns", "amount", "unit"]
+          : ["table", "column", "amount", "unit"]
+        : hasTupleColumns
+          ? ["table", "columns", "unit"]
+          : ["table", "column1", "column2", "unit"];
+      const baseKeys = hasLeadingSchema
+        ? ["schema", ...rawBaseKeys]
+        : rawBaseKeys;
 
-    const dynamicMapping: string[] = [...baseKeys];
-    const optionalKeys = ["conditions", "limit", "selectColumns"];
-    for (let i = baseKeys.length; i < args.length; i++) {
-      const arg = args[i];
-      if (
-        (typeof arg === "number" ||
-          typeof arg === "bigint" ||
-          (typeof arg === "string" &&
-            arg.trim() !== "" &&
-            /^-?\d+(?:\.\d+)?$/.test(arg.trim()))) &&
-        !dynamicMapping.includes("limit")
-      ) {
-        dynamicMapping.push("limit");
-      } else if (
-        Array.isArray(arg) &&
-        arg.length > 0 &&
-        arg.every((item) => typeof item === "string") &&
-        !dynamicMapping.includes("selectColumns")
-      ) {
-        dynamicMapping.push("selectColumns");
-      } else if (
-        (isRecord(arg) ||
-          (Array.isArray(arg) &&
-            (arg.length === 0 || arg.some((item) => isRecord(item)))) ||
-          typeof arg === "string") &&
-        !dynamicMapping.includes("conditions")
-      ) {
-        dynamicMapping.push("conditions");
-      } else {
-        const fallback = optionalKeys.find((k) => !dynamicMapping.includes(k));
-        if (fallback !== undefined) {
-          dynamicMapping.push(fallback);
+      const dynamicMapping: string[] = [...baseKeys];
+      const optionalKeys = ["conditions", "limit", "selectColumns"];
+      for (let i = baseKeys.length; i < args.length; i++) {
+        let arg = args[i];
+        const argList = toStringListArg(arg);
+        if (argList !== undefined && arg instanceof Set) {
+          args[i] = argList;
+          arg = argList;
+        }
+        if (
+          (typeof arg === "number" ||
+            typeof arg === "bigint" ||
+            (typeof arg === "string" &&
+              arg.trim() !== "" &&
+              /^-?\d+(?:\.\d+)?$/.test(arg.trim()))) &&
+          !dynamicMapping.includes("limit")
+        ) {
+          dynamicMapping.push("limit");
+        } else if (
+          Array.isArray(arg) &&
+          arg.length > 0 &&
+          arg.every((item) => typeof item === "string") &&
+          !dynamicMapping.includes("selectColumns")
+        ) {
+          dynamicMapping.push("selectColumns");
+        } else if (
+          (isRecord(arg) ||
+            (Array.isArray(arg) &&
+              (arg.length === 0 || arg.some((item) => isRecord(item)))) ||
+            typeof arg === "string") &&
+          !dynamicMapping.includes("conditions")
+        ) {
+          dynamicMapping.push("conditions");
+        } else {
+          const fallback = optionalKeys.find(
+            (k) => !dynamicMapping.includes(k),
+          );
+          if (fallback !== undefined) {
+            dynamicMapping.push(fallback);
+          }
         }
       }
-    }
-    for (const key of optionalKeys) {
-      if (!dynamicMapping.includes(key)) {
-        dynamicMapping.push(key);
+      for (const key of optionalKeys) {
+        if (!dynamicMapping.includes(key)) {
+          dynamicMapping.push(key);
+        }
       }
+      effectiveParamMapping = dynamicMapping;
     }
-    effectiveParamMapping = dynamicMapping;
   }
 
   if (
@@ -12349,7 +12397,19 @@ function normalizeParams(
     scopedKey === "core.enableVersioning" ||
     scopedKey === "core.versioning"
   ) {
-    if (typeof args[0] === "string" && typeof args[1] === "string") {
+    if (
+      args.length === 2 &&
+      typeof args[0] === "string" &&
+      isRecord(args[1]) &&
+      !Array.isArray(args[1]) &&
+      ("table" in args[1] ||
+        "tableName" in args[1] ||
+        "table_name" in args[1] ||
+        "name" in args[1] ||
+        "tbl" in args[1])
+    ) {
+      effectiveParamMapping = ["schema"];
+    } else if (typeof args[0] === "string" && typeof args[1] === "string") {
       const firstLower = args[0]
         .trim()
         .replace(/^["'`[]|["'`\]]$/g, "")

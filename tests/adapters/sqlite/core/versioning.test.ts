@@ -1571,6 +1571,25 @@ describe("Core Tools - Versioning", () => {
           1n,
         )) as { success: boolean };
         expect(disAuxBigIntIfExists.success).toBe(true);
+
+        const enAuxTwoArgSchemaObj = (await api.core["enableVersioning"]?.(
+          "aux_ver",
+          { table: "items" },
+        )) as { success: boolean; alreadyEnabled?: boolean };
+        expect(enAuxTwoArgSchemaObj.success).toBe(true);
+        expect(enAuxTwoArgSchemaObj.alreadyEnabled).toBe(false);
+
+        const enAuxOuterQuoted = (await api.core["enableVersioning"]?.(
+          '"aux_ver.items"',
+        )) as { success: boolean; alreadyEnabled?: boolean };
+        expect(enAuxOuterQuoted.success).toBe(true);
+        expect(enAuxOuterQuoted.alreadyEnabled).toBe(true);
+
+        const enDotOnlyErr = (await api.core["enableVersioning"]?.(
+          "...",
+        )) as { success: boolean; code?: string };
+        expect(enDotOnlyErr.success).toBe(false);
+        expect(enDotOnlyErr.code).toBe("INVALID_IDENTIFIER");
       } finally {
         await adapter.executeScript("DETACH DATABASE aux_ver");
       }
