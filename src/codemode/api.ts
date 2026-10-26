@@ -140,6 +140,15 @@ function applyConditionPolymorphism(target: Record<string, unknown>): void {
     }
   }
 
+  if (
+    target["conditions"] instanceof Set ||
+    Object.prototype.toString.call(target["conditions"]) === "[object Set]"
+  ) {
+    target["conditions"] = Array.from(
+      target["conditions"] as Iterable<unknown>,
+    );
+  }
+
   if (isRecord(target["conditions"])) {
     const cond = target["conditions"];
     if (
@@ -148,11 +157,23 @@ function applyConditionPolymorphism(target: Record<string, unknown>): void {
     ) {
       target["conditions"] = [cond];
     } else {
-      target["conditions"] = Object.entries(cond).map(([column, value]) => ({
-        column,
-        operator: value === null ? "IS" : Array.isArray(value) ? "IN" : "=",
-        value,
-      }));
+      target["conditions"] = Object.entries(cond).map(([column, value]) => {
+        const normalizedVal =
+          value instanceof Set ||
+          Object.prototype.toString.call(value) === "[object Set]"
+            ? Array.from(value as Iterable<unknown>)
+            : value;
+        return {
+          column,
+          operator:
+            normalizedVal === null
+              ? "IS"
+              : Array.isArray(normalizedVal)
+                ? "IN"
+                : "=",
+          value: normalizedVal,
+        };
+      });
     }
   }
 }
@@ -9451,13 +9472,21 @@ function normalizeParams(
       /^\s*[-+]?(?:(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|0[xXbBoO][0-9a-fA-F]+|Infinity)\s*$/i.test(
         s,
       );
-    const isCoordTupleArg = (val: unknown): boolean =>
-      Array.isArray(val) &&
-      val.length === 2 &&
-      typeof val[0] === "string" &&
-      typeof val[1] === "string" &&
-      !isNumericLikeStr(val[0]) &&
-      !isNumericLikeStr(val[1]);
+    const isSetLike = (val: unknown): val is Iterable<unknown> =>
+      val instanceof Set || Object.prototype.toString.call(val) === "[object Set]";
+    const toCoordPairArr = (val: unknown): unknown[] | null =>
+      Array.isArray(val) ? val : isSetLike(val) ? Array.from(val) : null;
+    const isCoordTupleArg = (val: unknown): boolean => {
+      const arr = toCoordPairArr(val);
+      return (
+        arr !== null &&
+        arr.length === 2 &&
+        typeof arr[0] === "string" &&
+        typeof arr[1] === "string" &&
+        !isNumericLikeStr(arr[0]) &&
+        !isNumericLikeStr(arr[1])
+      );
+    };
     const isNonNumericColStr = (val: unknown): boolean =>
       typeof val === "string" && val.trim() !== "" && !isNumericLikeStr(val);
     const isCenterTuple = (val: unknown): boolean =>
@@ -9512,11 +9541,12 @@ function normalizeParams(
             (args.length >= 5 && isCenterTupleOrObj(args[4])))));
     const coordIdx = hasLeadingSchema ? 2 : 1;
     const coordArg = args[coordIdx];
+    const coordArr = toCoordPairArr(coordArg);
     const hasCoordTuple =
-      Array.isArray(coordArg) &&
-      coordArg.length === 2 &&
-      typeof coordArg[0] === "string" &&
-      typeof coordArg[1] === "string";
+      coordArr !== null &&
+      coordArr.length === 2 &&
+      typeof coordArr[0] === "string" &&
+      typeof coordArr[1] === "string";
     const centerIdx = coordIdx + (hasCoordTuple ? 1 : 2);
     const hasCompactCenter =
       (args.length >= centerIdx + 1 && isCenterTuple(args[centerIdx])) ||
@@ -9573,8 +9603,10 @@ function normalizeParams(
         ) {
           dynamicMapping.push("limit");
         } else if (
-          Array.isArray(arg) &&
-          arg.every((item) => typeof item === "string") &&
+          (Array.isArray(arg) || isSetLike(arg)) &&
+          Array.from(arg as Iterable<unknown>).every(
+            (item) => typeof item === "string",
+          ) &&
           !dynamicMapping.includes("returnColumns")
         ) {
           dynamicMapping.push("returnColumns");
@@ -9587,7 +9619,10 @@ function normalizeParams(
           if (isSqlCondStr(arg) && !dynamicMapping.includes("conditions")) {
             dynamicMapping.push("conditions");
           } else if (
-            arg.includes(",") &&
+            (arg.includes(",") ||
+              arg.trim() === "*" ||
+              arg.trim().endsWith(".*") ||
+              (arg.trim().startsWith("[") && arg.trim().endsWith("]"))) &&
             !dynamicMapping.includes("returnColumns")
           ) {
             dynamicMapping.push("returnColumns");
@@ -9625,13 +9660,21 @@ function normalizeParams(
       /^\s*[-+]?(?:(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|0[xXbBoO][0-9a-fA-F]+|Infinity)\s*$/i.test(
         s,
       );
-    const isCoordTupleArg = (val: unknown): boolean =>
-      Array.isArray(val) &&
-      val.length === 2 &&
-      typeof val[0] === "string" &&
-      typeof val[1] === "string" &&
-      !isNumericLikeStr(val[0]) &&
-      !isNumericLikeStr(val[1]);
+    const isSetLike = (val: unknown): val is Iterable<unknown> =>
+      val instanceof Set || Object.prototype.toString.call(val) === "[object Set]";
+    const toCoordPairArr = (val: unknown): unknown[] | null =>
+      Array.isArray(val) ? val : isSetLike(val) ? Array.from(val) : null;
+    const isCoordTupleArg = (val: unknown): boolean => {
+      const arr = toCoordPairArr(val);
+      return (
+        arr !== null &&
+        arr.length === 2 &&
+        typeof arr[0] === "string" &&
+        typeof arr[1] === "string" &&
+        !isNumericLikeStr(arr[0]) &&
+        !isNumericLikeStr(arr[1])
+      );
+    };
     const isNonNumericColStr = (val: unknown): boolean =>
       typeof val === "string" && val.trim() !== "" && !isNumericLikeStr(val);
     const isBoundsTupleOrObj = (val: unknown): boolean =>
@@ -9700,11 +9743,12 @@ function normalizeParams(
             (args.length >= 5 && isBoundsTupleOrObj(args[4])))));
     const coordIdx = hasLeadingSchema ? 2 : 1;
     const coordArg = args[coordIdx];
+    const coordArr = toCoordPairArr(coordArg);
     const hasCoordTuple =
-      Array.isArray(coordArg) &&
-      coordArg.length === 2 &&
-      typeof coordArg[0] === "string" &&
-      typeof coordArg[1] === "string";
+      coordArr !== null &&
+      coordArr.length === 2 &&
+      typeof coordArr[0] === "string" &&
+      typeof coordArr[1] === "string";
     const boundsIdx = coordIdx + (hasCoordTuple ? 1 : 2);
     const hasCompactBounds =
       args.length > boundsIdx && isBoundsTupleOrObj(args[boundsIdx]);
@@ -9756,8 +9800,12 @@ function normalizeParams(
         ) {
           dynamicMapping.push("limit");
         } else if (
-          Array.isArray(arg) &&
-          arg.every((item) => typeof item === "string") &&
+          (Array.isArray(arg) ||
+            arg instanceof Set ||
+            Object.prototype.toString.call(arg) === "[object Set]") &&
+          Array.from(arg as Iterable<unknown>).every(
+            (item) => typeof item === "string",
+          ) &&
           !dynamicMapping.includes("returnColumns")
         ) {
           dynamicMapping.push("returnColumns");
@@ -9796,13 +9844,21 @@ function normalizeParams(
       /^\s*[-+]?(?:(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|0[xXbBoO][0-9a-fA-F]+|Infinity)\s*$/i.test(
         s,
       );
-    const isCoordTupleArg = (val: unknown): boolean =>
-      Array.isArray(val) &&
-      val.length === 2 &&
-      typeof val[0] === "string" &&
-      typeof val[1] === "string" &&
-      !isNumericLikeStr(val[0]) &&
-      !isNumericLikeStr(val[1]);
+    const isSetLike = (val: unknown): val is Iterable<unknown> =>
+      val instanceof Set || Object.prototype.toString.call(val) === "[object Set]";
+    const toCoordPairArr = (val: unknown): unknown[] | null =>
+      Array.isArray(val) ? val : isSetLike(val) ? Array.from(val) : null;
+    const isCoordTupleArg = (val: unknown): boolean => {
+      const arr = toCoordPairArr(val);
+      return (
+        arr !== null &&
+        arr.length === 2 &&
+        typeof arr[0] === "string" &&
+        typeof arr[1] === "string" &&
+        !isNumericLikeStr(arr[0]) &&
+        !isNumericLikeStr(arr[1])
+      );
+    };
     const isNonNumericColStr = (val: unknown): boolean =>
       typeof val === "string" && val.trim() !== "" && !isNumericLikeStr(val);
     const hasCoordColInRecord = (val: unknown): boolean =>
@@ -9866,11 +9922,12 @@ function normalizeParams(
           !(args.length === 4 && isLatColHint(args[1]) && isLonColHint(args[2]))));
     const coordIdx = hasLeadingSchema ? 2 : 1;
     const coordArg = args[coordIdx];
+    const coordArr = toCoordPairArr(coordArg);
     const hasCoordTuple =
-      Array.isArray(coordArg) &&
-      coordArg.length === 2 &&
-      typeof coordArg[0] === "string" &&
-      typeof coordArg[1] === "string";
+      coordArr !== null &&
+      coordArr.length === 2 &&
+      typeof coordArr[0] === "string" &&
+      typeof coordArr[1] === "string";
     const baseCluster = [
       ...(hasLeadingSchema ? ["schema", "table"] : ["table"]),
       ...(hasCoordTuple ? ["coordColumns"] : ["latColumn", "lonColumn"]),

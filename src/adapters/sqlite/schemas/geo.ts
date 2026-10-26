@@ -189,6 +189,12 @@ function splitQuotedCommaColumns(input: string): string[] {
  */
 const coerceReturnColumns = (val: unknown): unknown => {
   if (val === null || val === undefined) return undefined;
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    return Array.from(val as Iterable<unknown>);
+  }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return [];

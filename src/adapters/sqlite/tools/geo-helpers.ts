@@ -529,11 +529,19 @@ export function resolveGeoTableAliases(params: unknown): unknown {
       }
     }
 
+    const isSetLike = (v: unknown): v is Iterable<unknown> =>
+      v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
+    if (isSetLike(rec["latColumn"])) {
+      rec["latColumn"] = Array.from(rec["latColumn"]);
+    }
     let coordCols =
       rec["coordColumns"] ??
       rec["coordinates"] ??
       rec["coords"] ??
       (Array.isArray(rec["latColumn"]) ? rec["latColumn"] : undefined);
+    if (isSetLike(coordCols)) {
+      coordCols = Array.from(coordCols);
+    }
     if (typeof coordCols === "string") {
       const trimmedCoords = coordCols.trim();
       if (trimmedCoords.startsWith("[") && trimmedCoords.endsWith("]")) {

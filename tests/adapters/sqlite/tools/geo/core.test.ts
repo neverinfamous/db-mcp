@@ -7,6 +7,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { getGeoTools } from "../../../../../src/adapters/sqlite/tools/geo.js";
 import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { SqliteApi } from "../../../../../src/codemode/api.js";
 import type {
   RequestContext,
   ToolDefinition,
@@ -157,6 +158,97 @@ describe("Geo Tools - Core", () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toContain("bad_lat");
+    });
+  });
+
+  describe("Set coercion and Code Mode positional returnColumns", () => {
+    it("should coerce Set instances for returnColumns, coordColumns, and conditions", async () => {
+      const api = new SqliteApi(tools, mockContext);
+
+      const objRes = (await api.geo.nearby({
+        table: "locations",
+        coordColumns: new Set(["latitude", "longitude"]),
+        centerLat: 40.758,
+        centerLon: -73.985,
+        radius: 10,
+        returnColumns: new Set(["name"]),
+        conditions: { name: new Set(["Times Square", "Central Park"]) },
+      })) as {
+        success: boolean;
+        rowCount: number;
+        results: Record<string, unknown>[];
+      };
+
+      expect(objRes.success).toBe(true);
+      expect(objRes.rowCount).toBe(2);
+      expect(Object.keys(objRes.results[0] ?? {}).sort()).toEqual([
+        "distance",
+        "name",
+      ]);
+
+      const posSetRes = (await api.geo.nearby(
+        "locations",
+        new Set(["latitude", "longitude"]),
+        [40.758, -73.985],
+        10,
+        "km",
+        5,
+        new Set(["name"]),
+        new Set([{ column: "name", operator: "=", value: "Times Square" }]),
+      )) as {
+        success: boolean;
+        rowCount: number;
+        results: Record<string, unknown>[];
+      };
+
+      expect(posSetRes.success).toBe(true);
+      expect(posSetRes.rowCount).toBe(1);
+      expect(posSetRes.results[0]).toEqual({
+        name: "Times Square",
+        distance: 0,
+      });
+    });
+
+    it("should map single-element JSON array string and wildcard to returnColumns when unit is omitted in nearby", async () => {
+      const api = new SqliteApi(tools, mockContext);
+
+      const jsonColRes = (await api.geo.nearby(
+        "locations",
+        "latitude",
+        "longitude",
+        40.758,
+        -73.985,
+        5,
+        '["name"]',
+      )) as {
+        success: boolean;
+        rowCount: number;
+        results: Record<string, unknown>[];
+      };
+
+      expect(jsonColRes.success).toBe(true);
+      expect(Object.keys(jsonColRes.results[0] ?? {}).sort()).toEqual([
+        "distance",
+        "name",
+      ]);
+
+      const wildcardRes = (await api.geo.nearby(
+        "locations",
+        "latitude",
+        "longitude",
+        40.758,
+        -73.985,
+        1,
+        "*",
+      )) as {
+        success: boolean;
+        rowCount: number;
+        results: Record<string, unknown>[];
+      };
+
+      expect(wildcardRes.success).toBe(true);
+      expect(wildcardRes.results[0]).toHaveProperty("id");
+      expect(wildcardRes.results[0]).toHaveProperty("name", "Times Square");
     });
   });
 });

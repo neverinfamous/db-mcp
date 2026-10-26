@@ -55,6 +55,12 @@ const normalizeConditionItem = (item: unknown): unknown => {
       record["value"] = record["val"];
       delete record["val"];
     }
+    if (
+      record["value"] instanceof Set ||
+      Object.prototype.toString.call(record["value"]) === "[object Set]"
+    ) {
+      record["value"] = Array.from(record["value"] as Iterable<unknown>);
+    }
     if (typeof record["operator"] === "string") {
       const lowerOp = record["operator"].trim().toLowerCase().replace(/\s+/g, " ");
       if (
@@ -150,6 +156,12 @@ export const normalizeConditions = (val: unknown): unknown => {
       return val;
     }
   }
+  if (
+    parsed instanceof Set ||
+    Object.prototype.toString.call(parsed) === "[object Set]"
+  ) {
+    parsed = Array.from(parsed as Iterable<unknown>);
+  }
   if (Array.isArray(parsed)) {
     return parsed.map(normalizeConditionItem);
   }
@@ -158,11 +170,23 @@ export const normalizeConditions = (val: unknown): unknown => {
     if ("column" in normalized && "operator" in normalized) {
       return [normalized];
     }
-    return Object.entries(normalized).map(([column, value]) => ({
-      column,
-      operator: value === null ? "IS" : Array.isArray(value) ? "IN" : "=",
-      value,
-    }));
+    return Object.entries(normalized).map(([column, value]) => {
+      const normalizedVal =
+        value instanceof Set ||
+        Object.prototype.toString.call(value) === "[object Set]"
+          ? Array.from(value as Iterable<unknown>)
+          : value;
+      return {
+        column,
+        operator:
+          normalizedVal === null
+            ? "IS"
+            : Array.isArray(normalizedVal)
+              ? "IN"
+              : "=",
+        value: normalizedVal,
+      };
+    });
   }
   return parsed;
 };
