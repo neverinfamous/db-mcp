@@ -10672,13 +10672,19 @@ function normalizeParams(
           /[=<>!]|--|\/\*|;|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(
             rawCol,
           );
+        const arg3Array =
+          Array.isArray(args[3]) ||
+          args[3] instanceof Set ||
+          Object.prototype.toString.call(args[3]) === "[object Set]"
+            ? Array.from(args[3] as Iterable<unknown>)
+            : undefined;
         const hasPathFourthArg =
           args.length >= 4 &&
           ((typeof args[3] === "string" && args[3].trim().startsWith("$")) ||
-            (Array.isArray(args[3]) &&
-              args[3].length > 0 &&
-              typeof args[3][0] === "string" &&
-              args[3][0].trim().startsWith("$")));
+            (arg3Array !== undefined &&
+              arg3Array.length > 0 &&
+              typeof arg3Array[0] === "string" &&
+              arg3Array[0].trim().startsWith("$")));
         const isSchemaPrefix =
           ["main", "temp"].includes(cleanArg0.toLowerCase()) ||
           (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) && hasPathFourthArg);
@@ -10737,6 +10743,12 @@ function normalizeParams(
     const restKeys = ["path", "conditions", "limit", "offset"];
     for (let i = 2; i < args.length; i++) {
       const arg = args[i];
+      const argStrArray =
+        Array.isArray(arg) ||
+        arg instanceof Set ||
+        Object.prototype.toString.call(arg) === "[object Set]"
+          ? Array.from(arg as Iterable<unknown>)
+          : undefined;
       if (
         typeof arg === "number" ||
         typeof arg === "bigint" ||
@@ -10767,16 +10779,16 @@ function normalizeParams(
         (typeof arg === "string" ||
           arg === undefined ||
           arg === null ||
-          (Array.isArray(arg) &&
-            arg.length > 0 &&
-            arg.every((item) => typeof item === "string"))) &&
+          (argStrArray !== undefined &&
+            argStrArray.length > 0 &&
+            argStrArray.every((item) => typeof item === "string"))) &&
         !dynamicMapping.includes("path") &&
         (!dynamicMapping.includes("conditions") ||
           (typeof arg === "string" && arg.trim().startsWith("$")) ||
-          (Array.isArray(arg) &&
-            arg.length > 0 &&
-            typeof arg[0] === "string" &&
-            arg[0].trim().startsWith("$")))
+          (argStrArray !== undefined &&
+            argStrArray.length > 0 &&
+            typeof argStrArray[0] === "string" &&
+            argStrArray[0].trim().startsWith("$")))
       ) {
         dynamicMapping.push("path");
       } else if (!dynamicMapping.includes("conditions")) {
@@ -10787,6 +10799,24 @@ function normalizeParams(
       }
     }
     effectiveParamMapping = dynamicMapping;
+    if (
+      args.length === 2 &&
+      typeof args[0] === "string" &&
+      isRecord(args[1]) &&
+      ("table" in args[1] ||
+        "tableName" in args[1] ||
+        "table_name" in args[1] ||
+        "name" in args[1] ||
+        "tbl" in args[1]) &&
+      !(
+        "schema" in args[1] ||
+        "database" in args[1] ||
+        "db" in args[1] ||
+        "alias" in args[1]
+      )
+    ) {
+      effectiveParamMapping = ["schema"];
+    }
   }
 
   if (methodName === "groupArray" || scopedKey === "json.groupArray") {
@@ -10947,13 +10977,18 @@ function normalizeParams(
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
       if (args.length >= 4 && typeof args[2] === "string") {
         const rawCol = args[2].trim();
+        const arg3Array =
+          Array.isArray(args[3]) ||
+          args[3] instanceof Set ||
+          Object.prototype.toString.call(args[3]) === "[object Set]"
+            ? Array.from(args[3] as Iterable<unknown>)
+            : undefined;
         const hasPathFourthArg =
           args.length >= 5 &&
           ((typeof args[3] === "string" && args[3].trim().startsWith("$")) ||
-            (Array.isArray(args[3]) &&
-              args[3].length === 1 &&
-              typeof args[3][0] === "string" &&
-              args[3][0].trim().startsWith("$")));
+            (arg3Array?.length === 1 &&
+              typeof arg3Array[0] === "string" &&
+              arg3Array[0].trim().startsWith("$")));
         const isSchemaPrefix =
           ["main", "temp"].includes(cleanArg0.toLowerCase()) ||
           (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) && hasPathFourthArg);
@@ -11006,14 +11041,19 @@ function normalizeParams(
         args = [combinedTbl, ...args.slice(2)];
       }
     }
+    const arg2Array =
+      Array.isArray(args[2]) ||
+      args[2] instanceof Set ||
+      Object.prototype.toString.call(args[2]) === "[object Set]"
+        ? Array.from(args[2] as Iterable<unknown>)
+        : undefined;
     const isStringOrSinglePathArray =
       typeof args[2] === "string" ||
       args[2] === undefined ||
       args[2] === null ||
-      (Array.isArray(args[2]) &&
-        args[2].length === 1 &&
-        typeof args[2][0] === "string" &&
-        args[2][0].trim().startsWith("$"));
+      (arg2Array?.length === 1 &&
+        typeof arg2Array[0] === "string" &&
+        arg2Array[0].trim().startsWith("$"));
     const isStructuredConditionsArray =
       Array.isArray(args[3]) &&
       args[3].length > 0 &&
@@ -11047,13 +11087,15 @@ function normalizeParams(
             args[4].trim() !== "" &&
             /^-?\d+$/.test(args[4].trim())) ||
           isRecord(args[4])));
+    const isInvalidPathLikeArg2 =
+      typeof args[2] === "string" &&
+      /invalid|bad|err|malformed/i.test(args[2]);
     const isOmittedPathWithConditionsOrOptions =
       hasValidFifthArgForOmittedPath &&
-      typeof args[2] === "string" &&
-      !args[2].trim().startsWith("$") &&
+      ((typeof args[2] === "string" && !args[2].trim().startsWith("$")) ||
+        args[2] === null) &&
       (isStructuredConditionsArray ||
-        (!/invalid|bad|err|malformed/i.test(args[2]) &&
-          isSqlOrJsonWhereString) ||
+        (!isInvalidPathLikeArg2 && isSqlOrJsonWhereString) ||
         (isRecord(args[3]) &&
           (("conditions" in args[3] ||
             "condition" in args[3] ||
@@ -11078,7 +11120,7 @@ function normalizeParams(
                 "op" in args[3] ||
                 "value" in args[3] ||
                 "val" in args[3])) ||
-            (!/invalid|bad|err|malformed/i.test(args[2]) &&
+            (!isInvalidPathLikeArg2 &&
               Object.keys(args[3]).length > 0 &&
               Object.values(args[3]).every(
                 (v) =>
@@ -11123,6 +11165,24 @@ function normalizeParams(
       }
     }
     effectiveParamMapping = dynamicMapping;
+    if (
+      args.length === 2 &&
+      typeof args[0] === "string" &&
+      isRecord(args[1]) &&
+      ("table" in args[1] ||
+        "tableName" in args[1] ||
+        "table_name" in args[1] ||
+        "name" in args[1] ||
+        "tbl" in args[1]) &&
+      !(
+        "schema" in args[1] ||
+        "database" in args[1] ||
+        "db" in args[1] ||
+        "alias" in args[1]
+      )
+    ) {
+      effectiveParamMapping = ["schema"];
+    }
   }
 
   if (
@@ -16420,6 +16480,7 @@ function normalizeParams(
                           "schema",
                           "database",
                           "db",
+                          "alias",
                           ...(result["path"] !== undefined
                             ? []
                             : [

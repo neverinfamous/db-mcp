@@ -180,6 +180,37 @@ describe("createJsonKeysTool", () => {
       expect(badRes.code).toBe("VALIDATION_ERROR");
     }
   });
+
+  it("should trim whitespace-padded paths and unwrap single-element Set paths/columns", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (
+        sql.includes("pragma_table_list") ||
+        sql.includes("pragma_table_info") ||
+        sql.includes("pragma_table_xinfo")
+      ) {
+        return Promise.resolve({ rows: [{ 1: 1 }] });
+      }
+      return Promise.resolve({ rows: [{ key: "k" }] });
+    });
+    const tool = createJsonKeysTool(adapter);
+    const res = (await tool.handler(
+      {
+        table: "users",
+        column: new Set(["data"]),
+        path: new Set(["  $.meta  "]),
+        whereClause: null,
+        conditions: [{ column: "id", operator: "=", value: 1 }],
+      },
+      ctx,
+    )) as any;
+    expect(res.success).toBe(true);
+    expect(res.keys).toEqual(["k"]);
+    expect(adapter.executeReadQuery).toHaveBeenCalledWith(
+      expect.any(String),
+      [1, "$.meta", 100, 0],
+    );
+  });
 });
 
 // =============================================================================

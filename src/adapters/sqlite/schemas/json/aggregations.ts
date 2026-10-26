@@ -93,7 +93,13 @@ export const JsonEachSchema = z.object({
     .string()
     .nullable()
     .optional()
-    .transform((v) => v ?? undefined)
+    .transform((v) =>
+      v === null || v === undefined
+        ? undefined
+        : v.trim().startsWith("$")
+          ? v.trim()
+          : v,
+    )
     .describe("Path to expand (defaults to $)"),
   conditions: z
     .preprocess(
@@ -110,6 +116,9 @@ export const JsonEachSchema = z.object({
       message: "WHERE clause cannot be empty",
     })
     .optional()
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined)
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(
     coerceDecimalInteger,

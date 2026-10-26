@@ -93,7 +93,18 @@ export const JsonExtractSchema = z.object({
       message: "Column name cannot be empty",
     })
     .describe("JSON column name"),
-  path: z.string().nullable().optional().transform((v) => v ?? undefined).describe("JSON path to extract (defaults to $)"),
+  path: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((v) =>
+      v === null || v === undefined
+        ? undefined
+        : v.trim().startsWith("$")
+          ? v.trim()
+          : v,
+    )
+    .describe("JSON path to extract (defaults to $)"),
   conditions: z
     .preprocess(
       normalizeConditions,
@@ -455,7 +466,13 @@ export const JsonTypeSchema = z.object({
     .string()
     .nullable()
     .optional()
-    .transform((v) => v ?? undefined)
+    .transform((v) =>
+      v === null || v === undefined
+        ? undefined
+        : v.trim().startsWith("$")
+          ? v.trim()
+          : v,
+    )
     .describe("JSON path (defaults to $)"),
   conditions: z
     .preprocess(
@@ -502,7 +519,13 @@ export const JsonArrayLengthSchema = z.object({
     .string()
     .nullable()
     .optional()
-    .transform((v) => v ?? undefined)
+    .transform((v) =>
+      v === null || v === undefined
+        ? undefined
+        : v.trim().startsWith("$")
+          ? v.trim()
+          : v,
+    )
     .describe("Path to array (defaults to $)"),
   conditions: z
     .preprocess(
@@ -549,7 +572,13 @@ export const JsonArrayAppendSchema = z.object({
     .string()
     .nullable()
     .optional()
-    .transform((v) => v ?? undefined)
+    .transform((v) =>
+      v === null || v === undefined
+        ? undefined
+        : v.trim().startsWith("$")
+          ? v.trim()
+          : v,
+    )
     .describe("Path to array (defaults to $)"),
   value: z.unknown().describe("Value to append"),
   conditions: z
@@ -602,7 +631,13 @@ export const JsonKeysSchema = z.object({
     .string()
     .nullable()
     .optional()
-    .transform((v) => v ?? undefined)
+    .transform((v) =>
+      v === null || v === undefined
+        ? undefined
+        : v.trim().startsWith("$")
+          ? v.trim()
+          : v,
+    )
     .describe("Path to object (defaults to $)"),
   conditions: z
     .preprocess(

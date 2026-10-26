@@ -815,6 +815,22 @@ describe("JSON Mutation Tools", () => {
       })) as { success: boolean; code: string };
       expect(genColRes.success).toBe(false);
       expect(genColRes.code).toBe("GENERATED_COLUMN_MODIFICATION");
+
+      // arrayAppend should trim whitespace-padded paths and unwrap single-element Set paths/columns
+      await adapter.executeWriteQuery(
+        `INSERT INTO documents (id, data) VALUES (99, '{"items":["a"]}')`,
+      );
+      const appendRes = (await tools.get("sqlite_json_array_append")?.({
+        table: "documents",
+        column: new Set(["data"]),
+        path: new Set(["  $.items  "]),
+        value: "b",
+        whereClause: null,
+        conditions: { id: 99 },
+      })) as { success: boolean; rowsAffected: number; message: string };
+      expect(appendRes.success).toBe(true);
+      expect(appendRes.rowsAffected).toBe(1);
+      expect(appendRes.message).toContain("$.items");
     });
   });
 });

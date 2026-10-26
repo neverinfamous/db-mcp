@@ -4904,6 +4904,103 @@ describe("codemode api", () => {
         },
         expect.any(Object),
       );
+
+      const arrayAppendTool: ToolDefinition = {
+        name: "sqlite_json_array_append",
+        description: "JSON array append",
+        group: "json",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const keysTool: ToolDefinition = {
+        name: "sqlite_json_keys",
+        description: "JSON keys",
+        group: "json",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const api2 = createSqliteApi([arrayAppendTool, keysTool]);
+      const jsonApi2 = api2.json as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      // 2-arg schema-first (schema, optionsObj) for arrayAppend and keys
+      await jsonApi2["arrayAppend"]?.("main", {
+        table: "docs",
+        column: "tags",
+        path: "$.items",
+        value: "v1",
+        conditions: { id: 1 },
+      });
+      expect(arrayAppendTool.handler).toHaveBeenLastCalledWith(
+        {
+          schema: "main",
+          table: "docs",
+          column: "tags",
+          path: "$.items",
+          value: "v1",
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi2["keys"]?.("main", {
+        table: "docs",
+        column: "data",
+        path: "$.meta",
+        conditions: { id: 1 },
+      });
+      expect(keysTool.handler).toHaveBeenLastCalledWith(
+        {
+          schema: "main",
+          table: "docs",
+          column: "data",
+          path: "$.meta",
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+        },
+        expect.any(Object),
+      );
+
+      // Appending null with omitted path and 4th-arg conditions
+      await jsonApi2["arrayAppend"]?.("docs", "tags", null, { id: 1 });
+      expect(arrayAppendTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "docs",
+          column: "tags",
+          value: null,
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+        },
+        expect.any(Object),
+      );
+
+      // Set path in arrayAppend and keys
+      await jsonApi2["push"]?.(
+        "docs",
+        "tags",
+        new Set(["$.items"]),
+        "v2",
+        { id: 1 },
+      );
+      expect(arrayAppendTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "docs",
+          column: "tags",
+          path: new Set(["$.items"]),
+          value: "v2",
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi2["keys"]?.("docs", "data", new Set(["$.meta"]), { id: 1 });
+      expect(keysTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "docs",
+          column: "data",
+          path: new Set(["$.meta"]),
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+        },
+        expect.any(Object),
+      );
     });
   });
 

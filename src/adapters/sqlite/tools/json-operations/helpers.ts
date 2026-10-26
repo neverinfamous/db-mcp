@@ -257,7 +257,11 @@ export function isRowidAlias(
 
 export function unwrapSinglePathParam(params: unknown): unknown {
   if (!isRecord(params)) return params;
-  const rawPath = params["path"];
+  const rawPath =
+    params["path"] instanceof Set ||
+    Object.prototype.toString.call(params["path"]) === "[object Set]"
+      ? Array.from(params["path"] as Iterable<unknown>)
+      : params["path"];
   if (
     Array.isArray(rawPath) &&
     rawPath.length === 1 &&
@@ -299,7 +303,11 @@ export function unwrapSingleStringFields(
   if (!isRecord(params)) return params;
   let updated: Record<string, unknown> | undefined;
   for (const key of keys) {
-    const rawVal = params[key];
+    const rawVal =
+      params[key] instanceof Set ||
+      Object.prototype.toString.call(params[key]) === "[object Set]"
+        ? Array.from(params[key] as Iterable<unknown>)
+        : params[key];
     if (
       Array.isArray(rawVal) &&
       rawVal.length === 1 &&
