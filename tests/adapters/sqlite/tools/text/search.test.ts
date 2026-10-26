@@ -929,6 +929,39 @@ describe("Text Search Tools", () => {
         };
         expect(attPosOpts3.success).toBe(true);
         expect(attPosOpts3.rows[0]?.normalized).toBe("Cafe");
+
+        const attPos3Arg = (await normalizeFn?.(
+          "norm_att",
+          "att_items.val",
+          "strip_accents",
+        )) as {
+          success: boolean;
+          rows: { normalized: string }[];
+        };
+        expect(attPos3Arg.success).toBe(true);
+        expect(attPos3Arg.rows[0]?.normalized).toBe("Cafe");
+
+        const attQualified2Arg = (await normalizeFn?.(
+          "norm_att.att_items.val",
+          "strip_accents",
+          "'1'",
+        )) as {
+          success: boolean;
+          rows: { normalized: string }[];
+        };
+        expect(attQualified2Arg.success).toBe(true);
+        expect(attQualified2Arg.rows[0]?.normalized).toBe("Cafe");
+
+        const normSetCols = (await tools.get("sqlite_text_normalize")?.({
+          columns: new Set(["norm_att.att_items.val"]),
+          mode: "strip_accents",
+          limit: '"5"',
+        })) as {
+          success: boolean;
+          rows: { normalized: string }[];
+        };
+        expect(normSetCols.success).toBe(true);
+        expect(normSetCols.rows[0]?.normalized).toBe("Cafe");
       } finally {
         await tools.get("sqlite_detach_database")?.({ alias: "norm_att" });
       }
@@ -1202,6 +1235,49 @@ describe("Text Search Tools", () => {
         expect(attPosValOpts3.success).toBe(true);
         expect(attPosValOpts3.validCount).toBe(1);
         expect(attPosValOpts3.invalidCount).toBe(1);
+
+        const attPosVal3Arg = (await validateFn?.(
+          "val_att",
+          "att_items.email",
+          "email",
+        )) as { success: boolean; validCount: number; invalidCount: number };
+        expect(attPosVal3Arg.success).toBe(true);
+        expect(attPosVal3Arg.validCount).toBe(1);
+        expect(attPosVal3Arg.invalidCount).toBe(1);
+
+        const attQualifiedVal2Arg = (await validateFn?.(
+          "val_att.att_items.email",
+          "email",
+          { maxInvalid: "'1'" },
+        )) as { success: boolean; validCount: number; invalidCount: number };
+        expect(attQualifiedVal2Arg.success).toBe(true);
+        expect(attQualifiedVal2Arg.validCount).toBe(1);
+        expect(attQualifiedVal2Arg.invalidCount).toBe(1);
+
+        const valQualifiedRx = (await validateFn?.(
+          "texts.email",
+          /^[a-z]+@/i,
+        )) as { success: boolean; validCount: number };
+        expect(valQualifiedRx.success).toBe(true);
+        expect(valQualifiedRx.validCount).toBeGreaterThan(0);
+
+        const valTrailingRx = (await validateFn?.(
+          "texts",
+          "email",
+          "email",
+          { pattern: /^[a-z]+@/i },
+        )) as { success: boolean; validCount: number };
+        expect(valTrailingRx.success).toBe(true);
+        expect(valTrailingRx.validCount).toBeGreaterThan(0);
+
+        const valSetCols = (await tools.get("sqlite_text_validate")?.({
+          cols: ["val_att.att_items.email"],
+          pattern: "email",
+          maxInvalid: '"2"',
+        })) as { success: boolean; validCount: number; invalidCount: number };
+        expect(valSetCols.success).toBe(true);
+        expect(valSetCols.validCount).toBe(1);
+        expect(valSetCols.invalidCount).toBe(1);
       } finally {
         await tools.get("sqlite_detach_database")?.({ alias: "val_att" });
       }

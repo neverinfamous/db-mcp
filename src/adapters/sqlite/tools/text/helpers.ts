@@ -591,7 +591,34 @@ export function preprocessPhoneticParams(params: unknown): unknown {
  * Preprocess parameters for sqlite_text_normalize.
  */
 export function preprocessNormalizeParams(params: unknown): unknown {
-  return preprocessTextToolParams(params, NORMALIZE_PARAM_ALIASES);
+  const result = preprocessTextToolParams(params, NORMALIZE_PARAM_ALIASES);
+  if (
+    isRecord(result) &&
+    (result["mode"] === undefined ||
+      result["mode"] === null ||
+      (typeof result["mode"] === "string" && result["mode"].trim() === "")) &&
+    typeof result["table"] === "string" &&
+    typeof result["column"] === "string"
+  ) {
+    const dotParts = splitUnquotedDots(result["table"].trim()).filter(
+      (p) => p !== "",
+    );
+    if (dotParts.length === 2 && dotParts[0] && dotParts[1]) {
+      result["mode"] = result["column"];
+      result["table"] = dotParts[0];
+      result["column"] = dotParts[1];
+    } else if (
+      dotParts.length === 3 &&
+      dotParts[0] &&
+      dotParts[1] &&
+      dotParts[2]
+    ) {
+      result["mode"] = result["column"];
+      result["table"] = `${dotParts[0]}.${dotParts[1]}`;
+      result["column"] = dotParts[2];
+    }
+  }
+  return result;
 }
 
 /**
@@ -599,6 +626,64 @@ export function preprocessNormalizeParams(params: unknown): unknown {
  */
 export function preprocessValidateParams(params: unknown): unknown {
   const result = preprocessTextToolParams(params, VALIDATE_PARAM_ALIASES);
+  if (
+    isRecord(result) &&
+    (result["pattern"] === undefined ||
+      result["pattern"] === null ||
+      (typeof result["pattern"] === "string" &&
+        result["pattern"].trim() === "")) &&
+    (result["customPattern"] === undefined ||
+      result["customPattern"] === null ||
+      (typeof result["customPattern"] === "string" &&
+        result["customPattern"].trim() === "")) &&
+    typeof result["table"] === "string" &&
+    result["column"] !== undefined &&
+    result["column"] !== null
+  ) {
+    const dotParts = splitUnquotedDots(result["table"].trim()).filter(
+      (p) => p !== "",
+    );
+    if (
+      (dotParts.length === 2 || dotParts.length === 3) &&
+      dotParts[0] &&
+      dotParts[1]
+    ) {
+      const shiftedPattern = result["column"];
+      result["table"] =
+        dotParts.length === 2
+          ? dotParts[0]
+          : `${dotParts[0]}.${dotParts[1]}`;
+      result["column"] =
+        dotParts.length === 2 ? dotParts[1] : (dotParts[2] ?? "");
+      if (
+        typeof shiftedPattern === "object" &&
+        (shiftedPattern instanceof RegExp ||
+          Object.prototype.toString.call(shiftedPattern) ===
+            "[object RegExp]" ||
+          ("source" in shiftedPattern &&
+            typeof shiftedPattern.source === "string" &&
+            "flags" in shiftedPattern &&
+            typeof shiftedPattern.flags === "string"))
+      ) {
+        result["pattern"] = "custom";
+        result["customPattern"] = String(
+          Reflect.get(shiftedPattern, "source"),
+        );
+        const rxFlags = String(Reflect.get(shiftedPattern, "flags"));
+        if (
+          rxFlags !== "" &&
+          (result["customFlags"] === undefined ||
+            result["customFlags"] === null ||
+            (typeof result["customFlags"] === "string" &&
+              result["customFlags"].trim() === ""))
+        ) {
+          result["customFlags"] = rxFlags;
+        }
+      } else {
+        result["pattern"] = shiftedPattern;
+      }
+    }
+  }
   if (
     isRecord(result) &&
     (result["pattern"] === undefined ||
@@ -1459,4 +1544,38 @@ export async function resolvePhoneticAlgorithm(
     }
   }
   return algorithm;
+}
+
+export async function resolveTextValidateTableExists(
+  adapter: SqliteAdapter,
+  input: {
+    table: string;
+    column: string;
+  },
+): Promise<{ schema: string; table: string }> {
+  try {
+    return await validateTableExists(adapter, input.table);
+  } catch (err: unknown) {
+    if (
+      parseTableReference(input.table).schema === undefined &&
+      input.column.includes(".")
+    ) {
+      try {
+        const parsedCol = parseTableReference(input.column);
+        if (parsedCol.schema !== undefined && parsedCol.table !== "") {
+          const candidateTable = buildAttachedCandidateTable(
+            input.table,
+            parsedCol.schema,
+          );
+          const tableCheck = await validateTableExists(adapter, candidateTable);
+          input.table = candidateTable;
+          input.column = parsedCol.table;
+          return tableCheck;
+        }
+      } catch {
+        // Fall through
+      }
+    }
+    throw err;
+  }
 }

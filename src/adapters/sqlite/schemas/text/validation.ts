@@ -21,9 +21,12 @@ const coerceNumber = (val: unknown): unknown => {
     return String(val);
   }
   if (typeof val === "string") {
-    const trimmed = val.trim();
+    const trimmed = val
+      .trim()
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .trim();
     if (trimmed === "") return undefined;
-    if (!/^-?\d+$/.test(trimmed)) return val;
+    if (!/^[+-]?\d+$/.test(trimmed)) return val;
     const num = Number(trimmed);
     return Number.isSafeInteger(num) ? (Object.is(num, -0) ? 0 : num) : val;
   }

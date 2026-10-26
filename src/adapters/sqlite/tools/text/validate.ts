@@ -1,7 +1,7 @@
 import {
   VALID_NORMALIZE_MODES,
   VALID_VALIDATE_PATTERNS,
-  validateTableExists,
+  resolveTextValidateTableExists,
   validateColumnExists,
   preprocessNormalizeParams,
   preprocessValidateParams,
@@ -87,7 +87,10 @@ export function createTextNormalizeTool(
           inputMode === "accents" ? "strip_accents" : inputMode;
 
         // Validate and quote identifiers, then verify column exists
-        const tableCheck = await validateTableExists(adapter, input.table);
+        const tableCheck = await resolveTextValidateTableExists(
+          adapter,
+          input,
+        );
         const resolvedCol = await validateColumnExists(
           adapter,
           input.table,
@@ -291,7 +294,10 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate and quote identifiers, then verify column exists
-        const tableCheck = await validateTableExists(adapter, input.table);
+        const tableCheck = await resolveTextValidateTableExists(
+          adapter,
+          input,
+        );
         const resolvedCol = await validateColumnExists(
           adapter,
           input.table,

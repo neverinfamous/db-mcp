@@ -5654,6 +5654,37 @@ function normalizeParams(
     scopedKey !== "vector.normalize" &&
     scopedKey !== "json.normalize"
   ) {
+    const splitUnquotedDotsLocal = (ref: string): string[] => {
+      const parts: string[] = [];
+      let current = "";
+      let inQuote: string | null = null;
+      for (let idx = 0; idx < ref.length; idx++) {
+        const ch = ref[idx] ?? "";
+        if (inQuote !== null) {
+          current += ch;
+          if (inQuote === "[") {
+            if (ch === "]") inQuote = null;
+          } else if (ch === inQuote) {
+            if (ref[idx + 1] === inQuote) {
+              current += ref[idx + 1] ?? "";
+              idx++;
+            } else {
+              inQuote = null;
+            }
+          }
+        } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+          inQuote = ch;
+          current += ch;
+        } else if (ch === ".") {
+          parts.push(current.trim());
+          current = "";
+        } else {
+          current += ch;
+        }
+      }
+      parts.push(current.trim());
+      return parts;
+    };
     const isWhereString = (v: unknown): boolean => {
       if (typeof v !== "string") return false;
       const trimmed = v.trim();
@@ -5678,13 +5709,12 @@ function normalizeParams(
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim()
         .toLowerCase();
-    const isNumericArg = (v: unknown): boolean =>
-      typeof v === "number" ||
-      typeof v === "bigint" ||
-      (typeof v === "string" &&
-        v.trim() !== "" &&
-        !/^0[xbo]/i.test(v.trim()) &&
-        Number.isFinite(Number(v.trim())));
+    const isNumericArg = (v: unknown): boolean => {
+      if (typeof v === "number" || typeof v === "bigint") return true;
+      if (typeof v !== "string") return false;
+      const s = v.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+      return s !== "" && !/^0[xbo]/i.test(s) && Number.isFinite(Number(s));
+    };
     const isSchemaIdentifier = (s: string): boolean => {
       const cleaned = cleanSchemaStr(s);
       return cleaned !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleaned);
@@ -5708,31 +5738,96 @@ function normalizeParams(
         "columnName" in v ||
         "column_name" in v ||
         "col" in v ||
-        "field" in v);
-    const hasLeadingSchema =
-      args.length >= 3 &&
+        "field" in v ||
+        "columns" in v ||
+        "columnNames" in v ||
+        "column_names" in v ||
+        "cols" in v ||
+        "fields" in v);
+    const hasSchemaTableOptionsOnly =
+      args.length === 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
       !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
-      ((["main", "temp"].includes(cleanSchemaStr(args[0])) &&
-        ((args.length === 3 && isRecord(args[2])) ||
-          (args.length >= 4 &&
-            typeof args[2] === "string" &&
-            (typeof args[3] === "string" || isRecord(args[3]))))) ||
+      isRecord(args[2]) &&
+      (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
         (isSchemaIdentifier(args[0]) &&
-          ((args.length === 3 &&
-            hasColumnOpt(args[2]) &&
-            hasNormalizeModeOpt(args[2])) ||
-            (args.length >= 4 &&
-              typeof args[2] === "string" &&
-              !isNormalizeModeStr(args[2]) &&
-              (isNormalizeModeStr(args[3]) || hasNormalizeModeOpt(args[3]))))));
-    const startIdx = hasLeadingSchema ? 4 : 3;
+          hasColumnOpt(args[2]) &&
+          hasNormalizeModeOpt(args[2])));
+    const hasSchemaTableColOptionsOnly =
+      args.length === 4 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+      typeof args[2] === "string" &&
+      isRecord(args[3]) &&
+      !hasColumnOpt(args[3]) &&
+      (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
+        (isSchemaIdentifier(args[0]) &&
+          !isNormalizeModeStr(args[2]) &&
+          hasNormalizeModeOpt(args[3])));
+    const hasLeadingSchema =
+      hasSchemaTableOptionsOnly ||
+      hasSchemaTableColOptionsOnly ||
+      (args.length >= 4 &&
+        typeof args[0] === "string" &&
+        typeof args[1] === "string" &&
+        !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+        typeof args[2] === "string" &&
+        (["main", "temp"].includes(cleanSchemaStr(args[0]))
+          ? typeof args[3] === "string"
+          : isSchemaIdentifier(args[0]) &&
+            !isNormalizeModeStr(args[2]) &&
+            isNormalizeModeStr(args[3])));
+    const firstArgDotParts =
+      typeof args[0] === "string"
+        ? splitUnquotedDotsLocal(args[0].trim()).filter((p) => p !== "")
+        : [];
+    const hasOneArgQualifiedCol =
+      !hasLeadingSchema &&
+      args.length >= 2 &&
+      firstArgDotParts.length >= 2 &&
+      ((args.length === 2 &&
+        (isNormalizeModeStr(args[1]) ||
+          (isRecord(args[1]) &&
+            !hasColumnOpt(args[1]) &&
+            hasNormalizeModeOpt(args[1])))) ||
+        (args.length >= 3 &&
+          isNormalizeModeStr(args[1]) &&
+          (firstArgDotParts.length >= 3 ||
+            isNumericArg(args[2]) ||
+            isWhereString(args[2]) ||
+            Array.isArray(args[2]) ||
+            isRecord(args[2]) ||
+            args[2] === undefined ||
+            args[2] === null)));
+    const hasPositionalMode = hasOneArgQualifiedCol
+      ? isNormalizeModeStr(args[1])
+      : !hasSchemaTableOptionsOnly && !hasSchemaTableColOptionsOnly;
+    const startIdx = hasSchemaTableOptionsOnly
+      ? 2
+      : hasSchemaTableColOptionsOnly
+        ? 3
+        : hasLeadingSchema
+          ? 4
+          : hasOneArgQualifiedCol
+            ? hasPositionalMode
+              ? 2
+              : 1
+            : 3;
 
-    if (hasLeadingSchema || args.length >= 4) {
-      const dynamicMapping: string[] = hasLeadingSchema
-        ? ["schema", "table", "column", "mode"]
-        : ["table", "column", "mode"];
+    if (hasLeadingSchema || hasOneArgQualifiedCol || args.length >= 4) {
+      const dynamicMapping: string[] = hasSchemaTableOptionsOnly
+        ? ["schema", "table"]
+        : hasSchemaTableColOptionsOnly
+          ? ["schema", "table", "column"]
+          : hasLeadingSchema
+            ? ["schema", "table", "column", "mode"]
+            : hasOneArgQualifiedCol
+              ? hasPositionalMode
+                ? ["column", "mode"]
+                : ["column"]
+              : ["table", "column", "mode"];
       const restKeys = ["conditions", "limit", "offset"];
       for (let i = startIdx; i < args.length; i++) {
         const arg = args[i];
@@ -5771,6 +5866,37 @@ function normalizeParams(
     groupName !== "json" &&
     scopedKey !== "json.validate"
   ) {
+    const splitUnquotedDotsLocal = (ref: string): string[] => {
+      const parts: string[] = [];
+      let current = "";
+      let inQuote: string | null = null;
+      for (let idx = 0; idx < ref.length; idx++) {
+        const ch = ref[idx] ?? "";
+        if (inQuote !== null) {
+          current += ch;
+          if (inQuote === "[") {
+            if (ch === "]") inQuote = null;
+          } else if (ch === inQuote) {
+            if (ref[idx + 1] === inQuote) {
+              current += ref[idx + 1] ?? "";
+              idx++;
+            } else {
+              inQuote = null;
+            }
+          }
+        } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+          inQuote = ch;
+          current += ch;
+        } else if (ch === ".") {
+          parts.push(current.trim());
+          current = "";
+        } else {
+          current += ch;
+        }
+      }
+      parts.push(current.trim());
+      return parts;
+    };
     const isWhereString = (v: unknown): boolean => {
       if (typeof v !== "string") return false;
       const trimmed = v.trim();
@@ -5801,13 +5927,12 @@ function normalizeParams(
       (isRecord(v) &&
         typeof v["source"] === "string" &&
         typeof v["flags"] === "string");
-    const isNumericArg = (v: unknown): boolean =>
-      typeof v === "number" ||
-      typeof v === "bigint" ||
-      (typeof v === "string" &&
-        v.trim() !== "" &&
-        !/^0[xbo]/i.test(v.trim()) &&
-        Number.isFinite(Number(v.trim())));
+    const isNumericArg = (v: unknown): boolean => {
+      if (typeof v === "number" || typeof v === "bigint") return true;
+      if (typeof v !== "string") return false;
+      const s = v.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+      return s !== "" && !/^0[xbo]/i.test(s) && Number.isFinite(Number(s));
+    };
     const isSchemaIdentifier = (s: string): boolean => {
       const cleaned = cleanSchemaStr(s);
       return cleaned !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleaned);
@@ -5845,41 +5970,108 @@ function normalizeParams(
         "columnName" in v ||
         "column_name" in v ||
         "col" in v ||
-        "field" in v);
-    const hasLeadingSchema =
-      args.length >= 3 &&
+        "field" in v ||
+        "columns" in v ||
+        "columnNames" in v ||
+        "column_names" in v ||
+        "cols" in v ||
+        "fields" in v);
+    const hasSchemaTableOptionsOnly =
+      args.length === 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
       !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
-      ((["main", "temp"].includes(cleanSchemaStr(args[0])) &&
-        ((args.length === 3 && isRecord(args[2]) && !isRegExpValue(args[2])) ||
-          (args.length >= 4 &&
-            typeof args[2] === "string" &&
-            (typeof args[3] === "string" ||
-              isRegExpValue(args[3]) ||
-              isRecord(args[3]) ||
-              ((args[3] === undefined || args[3] === null) &&
-                args.length >= 5))))) ||
+      isRecord(args[2]) &&
+      !isRegExpValue(args[2]) &&
+      (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
         (isSchemaIdentifier(args[0]) &&
-          ((args.length === 3 &&
-            hasColumnOpt(args[2]) &&
-            hasValidatePatternOpt(args[2])) ||
-            (args.length >= 4 &&
-              typeof args[2] === "string" &&
-              !isCustomKeywordStr(args[2]) &&
-              (isValidatePatternVal(args[3]) ||
-                hasValidatePatternOpt(args[3]) ||
-                ((args[3] === undefined || args[3] === null) &&
-                  args.length >= 5 &&
-                  (isRegExpValue(args[4]) ||
-                    (typeof args[4] === "string" &&
-                      args[4].trim() !== "" &&
-                      !isNumericArg(args[4]) &&
-                      !isWhereString(args[4])))))))));
-    const startIdx = hasLeadingSchema ? 4 : 3;
-    const patternArg = args[hasLeadingSchema ? 3 : 2];
+          hasColumnOpt(args[2]) &&
+          hasValidatePatternOpt(args[2])));
+    const hasSchemaTableColOptionsOnly =
+      args.length === 4 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+      typeof args[2] === "string" &&
+      isRecord(args[3]) &&
+      !isRegExpValue(args[3]) &&
+      !hasColumnOpt(args[3]) &&
+      (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
+        (isSchemaIdentifier(args[0]) &&
+          cleanSchemaStr(args[1]) !== cleanSchemaStr(args[2]) &&
+          !isCustomKeywordStr(args[2]) &&
+          hasValidatePatternOpt(args[3])));
+    const hasLeadingSchema =
+      hasSchemaTableOptionsOnly ||
+      hasSchemaTableColOptionsOnly ||
+      (args.length >= 4 &&
+        typeof args[0] === "string" &&
+        typeof args[1] === "string" &&
+        !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+        typeof args[2] === "string" &&
+        (["main", "temp"].includes(cleanSchemaStr(args[0]))
+          ? typeof args[3] === "string" ||
+            isRegExpValue(args[3]) ||
+            ((args[3] === undefined || args[3] === null) && args.length >= 5)
+          : isSchemaIdentifier(args[0]) &&
+            !isCustomKeywordStr(args[2]) &&
+            (isValidatePatternVal(args[3]) ||
+              ((args[3] === undefined || args[3] === null) &&
+                args.length >= 5 &&
+                (isRegExpValue(args[4]) ||
+                  (typeof args[4] === "string" &&
+                    args[4].trim() !== "" &&
+                    !isNumericArg(args[4]) &&
+                    !isWhereString(args[4])))))));
+    const firstArgDotParts =
+      typeof args[0] === "string"
+        ? splitUnquotedDotsLocal(args[0].trim()).filter((p) => p !== "")
+        : [];
+    const hasOneArgQualifiedCol =
+      !hasLeadingSchema &&
+      args.length >= 2 &&
+      firstArgDotParts.length >= 2 &&
+      ((args.length === 2 &&
+        (isValidatePatternVal(args[1]) ||
+          (isRecord(args[1]) &&
+            !isRegExpValue(args[1]) &&
+            !hasColumnOpt(args[1]) &&
+            hasValidatePatternOpt(args[1])))) ||
+        (args.length >= 3 &&
+          (isValidatePatternVal(args[1]) ||
+            ((args[1] === undefined ||
+              args[1] === null ||
+              (typeof args[1] === "string" && args[1].trim() === "")) &&
+              (isRegExpValue(args[2]) ||
+                (typeof args[2] === "string" &&
+                  args[2].trim() !== "" &&
+                  !isNumericArg(args[2]) &&
+                  !isWhereString(args[2])))))));
+    const hasPositionalPattern = hasOneArgQualifiedCol
+      ? !(
+          args.length === 2 &&
+          isRecord(args[1]) &&
+          !isRegExpValue(args[1]) &&
+          !hasColumnOpt(args[1])
+        )
+      : !hasSchemaTableOptionsOnly && !hasSchemaTableColOptionsOnly;
+    const startIdx = hasSchemaTableOptionsOnly
+      ? 2
+      : hasSchemaTableColOptionsOnly
+        ? 3
+        : hasLeadingSchema
+          ? 4
+          : hasOneArgQualifiedCol
+            ? hasPositionalPattern
+              ? 2
+              : 1
+            : 3;
+    const patternArg = hasPositionalPattern
+      ? args[hasLeadingSchema ? 3 : hasOneArgQualifiedCol ? 1 : 2]
+      : undefined;
     const isPatternRegExp = isRegExpValue(patternArg);
     const isEmptyPatternWithCustomArg =
+      hasPositionalPattern &&
       (patternArg === undefined ||
         patternArg === null ||
         (typeof patternArg === "string" && patternArg.trim() === "")) &&
@@ -5901,10 +6093,18 @@ function normalizeParams(
             .toLowerCase(),
         ));
 
-    if (hasLeadingSchema || args.length >= 4) {
-      const dynamicMapping: string[] = hasLeadingSchema
-        ? ["schema", "table", "column", "pattern"]
-        : ["table", "column", "pattern"];
+    if (hasLeadingSchema || hasOneArgQualifiedCol || args.length >= 4) {
+      const dynamicMapping: string[] = hasSchemaTableOptionsOnly
+        ? ["schema", "table"]
+        : hasSchemaTableColOptionsOnly
+          ? ["schema", "table", "column"]
+          : hasLeadingSchema
+            ? ["schema", "table", "column", "pattern"]
+            : hasOneArgQualifiedCol
+              ? hasPositionalPattern
+                ? ["column", "pattern"]
+                : ["column"]
+              : ["table", "column", "pattern"];
       const restKeys = isCustomPattern
         ? isPatternRegExp
           ? ["customFlags", "conditions", "limit", "offset", "maxInvalid"]
@@ -18741,6 +18941,12 @@ function normalizeParams(
                                     scopedKey !== "vector.normalize" &&
                                     scopedKey !== "json.normalize"
                                 ? new Set([
+                                    ...(["tableName", "tbl"].filter(
+                                      () =>
+                                        argKeys.length > 1 ||
+                                        Reflect.get(arg, "table") ===
+                                          result["table"],
+                                    )),
                                     "conditions",
                                     "condition",
                                     "filter",
@@ -18758,7 +18964,16 @@ function normalizeParams(
                                     "skip",
                                     "normalization",
                                     ...(result["column"] === undefined
-                                      ? ["column", "columnName", "col", "field"]
+                                      ? [
+                                          "column",
+                                          "columnName",
+                                          "col",
+                                          "field",
+                                          "columns",
+                                          "columnNames",
+                                          "cols",
+                                          "fields",
+                                        ]
                                       : []),
                                     ...([
                                       "mode",
@@ -18789,6 +19004,12 @@ function normalizeParams(
                                     groupName !== "json" &&
                                     scopedKey !== "json.validate"
                                   ? new Set([
+                                      ...(["tableName", "tbl"].filter(
+                                        () =>
+                                          argKeys.length > 1 ||
+                                          Reflect.get(arg, "table") ===
+                                            result["table"],
+                                      )),
                                       "conditions",
                                       "condition",
                                       "filter",
@@ -18818,7 +19039,16 @@ function normalizeParams(
                                       "validationType",
                                       "validator",
                                       ...(result["column"] === undefined
-                                        ? ["column", "columnName", "col", "field"]
+                                        ? [
+                                            "column",
+                                            "columnName",
+                                            "col",
+                                            "field",
+                                            "columns",
+                                            "columnNames",
+                                            "cols",
+                                            "fields",
+                                          ]
                                         : []),
                                       ...(["flags"].filter((k) => {
                                         if (
@@ -18851,13 +19081,16 @@ function normalizeParams(
                                         }
                                         const v: unknown = Reflect.get(arg, k);
                                         return (
-                                          typeof v === "string" &&
-                                          /^(?:email|e[_-\s]?mail|mail|phone|tel|telephone|phone[_-\s]?number|phonenumber|url|uri|uuid|guid|ipv4|ip|ip[_-\s]?address|ipv4[_-\s]?address|custom|regex|regexp)$/i.test(
-                                            v
-                                              .trim()
-                                              .replace(/^["'`]|["'`]$/g, "")
-                                              .trim(),
-                                          )
+                                          v instanceof RegExp ||
+                                          Object.prototype.toString.call(v) ===
+                                            "[object RegExp]" ||
+                                          (typeof v === "string" &&
+                                            /^(?:email|e[_-\s]?mail|mail|phone|tel|telephone|phone[_-\s]?number|phonenumber|url|uri|uuid|guid|ipv4|ip|ip[_-\s]?address|ipv4[_-\s]?address|custom|regex|regexp)$/i.test(
+                                              v
+                                                .trim()
+                                                .replace(/^["'`]|["'`]$/g, "")
+                                                .trim(),
+                                            ))
                                         );
                                       })),
                                     ])
@@ -21029,7 +21262,10 @@ function normalizeParams(
         if (
           !mappedKeys.includes(camelKey) ||
           ((result[camelKey] === undefined || result[camelKey] === null) &&
-            value !== undefined)
+            value !== undefined) ||
+          (camelKey === "pattern" &&
+            (value instanceof RegExp ||
+              Object.prototype.toString.call(value) === "[object RegExp]"))
         ) {
           restOptions[camelKey] = value;
         }
