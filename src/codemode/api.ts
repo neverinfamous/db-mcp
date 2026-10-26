@@ -12521,6 +12521,8 @@ function normalizeParams(
           typeof args[4] === "string" &&
           args[4].trim().startsWith("$")) ||
           Array.isArray(args[3]) ||
+          args[3] instanceof Set ||
+          Object.prototype.toString.call(args[3]) === "[object Set]" ||
           isRecord(args[3]) ||
           (typeof args[3] === "string" &&
             (args[3].trim().startsWith("[") || args[3].includes(","))));
@@ -12541,11 +12543,16 @@ function normalizeParams(
         args = [combinedTbl, ...args.slice(2)];
       }
     }
+    const arg2PathsCandidate =
+      args[2] instanceof Set ||
+      Object.prototype.toString.call(args[2]) === "[object Set]"
+        ? Array.from(args[2] as Iterable<unknown>)
+        : args[2];
     let isPathsTuple =
-      Array.isArray(args[2]) &&
-      args[2].length === 2 &&
-      typeof args[2][0] === "string" &&
-      typeof args[2][1] === "string";
+      Array.isArray(arg2PathsCandidate) &&
+      arg2PathsCandidate.length === 2 &&
+      typeof arg2PathsCandidate[0] === "string" &&
+      typeof arg2PathsCandidate[1] === "string";
     if (
       !isPathsTuple &&
       typeof args[2] === "string" &&
@@ -12585,9 +12592,13 @@ function normalizeParams(
       const arg = args[i];
       const isBoolLike =
         typeof arg === "boolean" ||
-        (typeof arg === "string" && /^(?:true|false)$/i.test(arg.trim()));
+        (typeof arg === "string" &&
+          /^(?:true|false)$/i.test(
+            arg.trim().replace(/^["'`]|["'`]$/g, "").trim(),
+          ));
       const isNumLike =
         typeof arg === "number" ||
+        typeof arg === "bigint" ||
         (typeof arg === "string" && /^-?\d+$/.test(arg.trim()));
       if (isBoolLike && !dynamicMapping.includes("onlyDifferences")) {
         dynamicMapping.push("onlyDifferences");
@@ -12608,6 +12619,24 @@ function normalizeParams(
       }
     }
     effectiveParamMapping = dynamicMapping;
+    if (
+      args.length === 2 &&
+      typeof args[0] === "string" &&
+      isRecord(args[1]) &&
+      ("table" in args[1] ||
+        "tableName" in args[1] ||
+        "table_name" in args[1] ||
+        "name" in args[1] ||
+        "tbl" in args[1]) &&
+      !(
+        "schema" in args[1] ||
+        "database" in args[1] ||
+        "db" in args[1] ||
+        "alias" in args[1]
+      )
+    ) {
+      effectiveParamMapping = ["schema"];
+    }
   }
 
   if (
@@ -16730,6 +16759,8 @@ function normalizeParams(
                                 "p1",
                                 "p2",
                                 "paths",
+                                "jsonPaths",
+                                "comparePaths",
                               ].filter((k) => {
                                 const v: unknown =
                                   arg[k as keyof typeof arg];
@@ -16737,6 +16768,9 @@ function normalizeParams(
                                   (typeof v === "string" &&
                                     v.trim().startsWith("$")) ||
                                   Array.isArray(v) ||
+                                  v instanceof Set ||
+                                  Object.prototype.toString.call(v) ===
+                                    "[object Set]" ||
                                   argKeys.length > 1
                                 );
                               })),
@@ -19351,7 +19385,14 @@ function normalizeParams(
         methodName === "compare" ||
         methodName === "jsonDiff"))
   ) {
-    let pathsArr: unknown = result["paths"];
+    let pathsArr: unknown =
+      result["paths"] ?? result["jsonPaths"] ?? result["comparePaths"];
+    if (
+      pathsArr instanceof Set ||
+      Object.prototype.toString.call(pathsArr) === "[object Set]"
+    ) {
+      pathsArr = Array.from(pathsArr as Iterable<unknown>);
+    }
     if (typeof pathsArr === "string") {
       const trimmedPaths = pathsArr.trim();
       if (trimmedPaths.startsWith("[")) {
@@ -19378,6 +19419,8 @@ function normalizeParams(
       result["path1"] ??= pathsArr[0];
       result["path2"] ??= pathsArr[1];
       delete result["paths"];
+      delete result["jsonPaths"];
+      delete result["comparePaths"];
     }
   }
 

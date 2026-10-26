@@ -23,8 +23,20 @@ const coerceDecimalInteger = (val: unknown): unknown => {
 
 const coerceBoolean = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (typeof val === "number") {
+    if (val === 1) return true;
+    if (val === 0) return false;
+  }
+  if (typeof val === "bigint") {
+    if (val === 1n) return true;
+    if (val === 0n) return false;
+  }
   if (typeof val === "string") {
-    const lower = val.trim().toLowerCase();
+    const lower = val
+      .trim()
+      .replace(/^["'`]|["'`]$/g, "")
+      .trim()
+      .toLowerCase();
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
     if (lower === "") return undefined;
@@ -163,8 +175,14 @@ export const JsonDiffSchema = z.object({
       message: "Column name cannot be empty",
     })
     .describe("JSON column name"),
-  path1: z.string().describe("First JSON path to compare (e.g., $.before)"),
-  path2: z.string().describe("Second JSON path to compare (e.g., $.after)"),
+  path1: z
+    .string()
+    .transform((v) => (v.trim().startsWith("$") ? v.trim() : v))
+    .describe("First JSON path to compare (e.g., $.before)"),
+  path2: z
+    .string()
+    .transform((v) => (v.trim().startsWith("$") ? v.trim() : v))
+    .describe("Second JSON path to compare (e.g., $.after)"),
   conditions: z
     .preprocess(
       normalizeConditions,

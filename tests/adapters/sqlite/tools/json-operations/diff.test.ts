@@ -539,6 +539,71 @@ describe("createJsonDiffTool", () => {
     const diffOnlyRows = diffOnlyRes.diffs as Array<Record<string, unknown>>;
     expect(diffOnlyRows.map((d) => d.rowid)).toEqual([101, 103, 104, 106]);
   });
+
+  it("should support scientific notation integers/decimals >= 2^53, Set paths, 2-arg schema-first calls, BigInt limit/offset, and numeric/BigInt onlyDifferences", async () => {
+    const { createSqliteApi } = await import(
+      "../../../../../src/codemode/api.js"
+    );
+    await adapter.executeWriteQuery(`
+      INSERT INTO test_json (id, data) VALUES
+      (201, '{"p1": 9.007199254740993e15, "p2": 9007199254740992}'),
+      (202, '{"p1": 9.007199254740993e15, "p2": 9007199254740993}'),
+      (203, '{"p1": 0.1234567890123456789, "p2": 0.1234567890123456788}'),
+      (204, '{"p1": 0.1234567890123456789, "p2": 1.234567890123456789e-1}');
+    `);
+
+    const tool = createJsonDiffTool(adapter as unknown as SqliteAdapter);
+    const sciRes = (await tool.handler(
+      {
+        table: '"main.test_json"',
+        column: "data",
+        paths: new Set(["  $.p1  ", "  $.p2  "]),
+        whereClause: "id >= 201 AND id <= 204",
+        onlyDifferences: 0,
+      },
+      context,
+    )) as Record<string, unknown>;
+    expect(sciRes.success).toBe(true);
+    const sciDiffs = sciRes.diffs as Array<Record<string, unknown>>;
+    expect(sciDiffs).toHaveLength(4);
+    expect(sciDiffs[0]?.identical).toBe(false);
+    expect(sciDiffs[1]?.identical).toBe(true);
+    expect(sciDiffs[2]?.identical).toBe(false);
+    expect(sciDiffs[3]?.identical).toBe(true);
+
+    const api = createSqliteApi([tool], context);
+    const jsonApi = api.createSandboxBindings()["json"] as Record<
+      string,
+      (...args: unknown[]) => Promise<Record<string, unknown>>
+    >;
+    const diffFn = jsonApi["diff"];
+    expect(diffFn).toBeDefined();
+    if (!diffFn) return;
+
+    // Code Mode Set paths + BigInt limit/offset + 1n onlyDifferences
+    const cmSetRes = await diffFn(
+      "test_json",
+      "data",
+      new Set(["$.a", "$.b"]),
+      2n,
+      true,
+      1n,
+    );
+    expect(cmSetRes.success).toBe(true);
+    expect(cmSetRes.rowCount).toBe(2);
+
+    // Code Mode 2-arg schema-first call with numeric/BigInt onlyDifferences
+    const cmSchema2Arg = await diffFn("main", {
+      table: "test_json",
+      column: "data",
+      paths: new Set(["$.p1", "$.p2"]),
+      whereClause: "id >= 201 AND id <= 204",
+      onlyDifferences: 1n,
+    });
+    expect(cmSchema2Arg.success).toBe(true);
+    const cmSchema2Diffs = cmSchema2Arg.diffs as Array<Record<string, unknown>>;
+    expect(cmSchema2Diffs.map((d) => d.rowid)).toEqual([201, 203]);
+  });
 });
 
 
