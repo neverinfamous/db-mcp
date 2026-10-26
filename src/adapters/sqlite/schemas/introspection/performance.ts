@@ -194,6 +194,25 @@ export const StorageAnalysisSchema = z
 
 export type StorageAnalysisInput = z.infer<typeof StorageAnalysisSchema>;
 
+const coerceBindParams = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    return Array.from(val as Iterable<unknown>);
+  }
+  if (
+    ArrayBuffer.isView(val) &&
+    !(val instanceof DataView) &&
+    !(typeof Buffer !== "undefined" && Buffer.isBuffer(val)) &&
+    !(val instanceof Uint8Array)
+  ) {
+    return Array.from(val as unknown as ArrayLike<unknown>);
+  }
+  return val;
+};
+
 export const QueryPlanSchema = z
   .object({
     sql: z
@@ -212,7 +231,7 @@ export const QueryPlanSchema = z
       .describe("Legacy alias for sql"),
     parameters: z
       .preprocess(
-        (val: unknown): unknown => (val === null ? undefined : val),
+        coerceBindParams,
         z.union([z.array(z.unknown()), z.record(z.string(), z.unknown())]).optional(),
       )
       .describe("Optional parameters to bind to the query"),
@@ -263,6 +282,12 @@ const coerceQueriesToAnalyze = (val: unknown): unknown => {
   if (val === null) return undefined;
   if (typeof val === "string") {
     return [val];
+  }
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    return Array.from(val as Iterable<unknown>).map(coerceQueryItem);
   }
   if (typeof val === "object" && !Array.isArray(val)) {
     return [coerceQueryItem(val)];
@@ -325,7 +350,7 @@ export const IndexAuditSchema = z
                 sql: z.string().describe("The SQL query string to analyze"),
                 parameters: z
                   .preprocess(
-                    (val: unknown): unknown => (val === null ? undefined : val),
+                    coerceBindParams,
                     z
                       .union([
                         z.array(z.unknown()),

@@ -74,15 +74,7 @@ describe("Introspection Query Tools", () => {
     it("should return database-level metrics", async () => {
       const result = (await tools.get("sqlite_storage_analysis")?.({})) as {
         success: boolean;
-        database: {
-          totalSizeBytes: number;
-          pageSize: number;
-          totalPages: number;
-          freePages: number;
-          fragmentationPct: number;
-          journalMode: string;
-          autoVacuum: string;
-        };
+        database: { totalSizeBytes: number; pageSize: number; totalPages: number; freePages: number; fragmentationPct: number; journalMode: string; autoVacuum: string };
         recommendations: { type: string; severity: string; message: string }[];
       };
 
@@ -90,9 +82,7 @@ describe("Introspection Query Tools", () => {
       expect(result.database).toBeDefined();
       expect(result.database.pageSize).toBeGreaterThan(0);
       expect(result.database.totalPages).toBeGreaterThan(0);
-      expect(result.database.totalSizeBytes).toBe(
-        result.database.pageSize * result.database.totalPages,
-      );
+      expect(result.database.totalSizeBytes).toBe(result.database.pageSize * result.database.totalPages);
       expect(result.database.journalMode).toBeDefined();
       expect(result.database.autoVacuum).toBeDefined();
     });
@@ -100,27 +90,19 @@ describe("Introspection Query Tools", () => {
     it("should include per-table breakdown by default", async () => {
       const result = (await tools.get("sqlite_storage_analysis")?.({})) as {
         success: boolean;
-        tables: {
-          name: string;
-          sizeBytes: number;
-          rowCount: number;
-          pctOfTotal: number;
-        }[];
+        tables: { name: string; sizeBytes: number; rowCount: number; pctOfTotal: number }[];
       };
 
       expect(result.success).toBe(true);
       expect(result.tables).toBeDefined();
       expect(result.tables.length).toBeGreaterThanOrEqual(3);
-      // departments, employees, projects should all be present
       const names = result.tables.map((t) => t.name);
       expect(names).toContain("departments");
       expect(names).toContain("employees");
     });
 
     it("should omit tables when includeTableDetails is false", async () => {
-      const result = (await tools.get("sqlite_storage_analysis")?.({
-        includeTableDetails: false,
-      })) as {
+      const result = (await tools.get("sqlite_storage_analysis")?.({ includeTableDetails: false })) as {
         success: boolean;
         tables?: unknown[];
       };
@@ -335,6 +317,15 @@ describe("Introspection Query Tools", () => {
 
       const sevFallback = (await tools.get("sqlite_index_audit")?.({ table: "warning" })) as { success: boolean };
       expect(sevFallback.success).toBe(true);
+
+      await adapter.executeWriteQuery(`CREATE TABLE "table using index" (id INTEGER PRIMARY KEY, val TEXT)`);
+      const quotedKeywordsAudit = (await tools.get("sqlite_index_audit")?.({
+        table: '"table using index"',
+        recommendComposite: true,
+        queriesToAnalyze: new Set([`SELECT * FROM main."table using index" WHERE val = 'x'`]),
+      })) as { success: boolean; summary: { missingComposite: number } };
+      expect(quotedKeywordsAudit.success).toBe(true);
+      expect(quotedKeywordsAudit.summary.missingComposite).toBe(1);
     });
   });
 
@@ -480,6 +471,14 @@ describe("Introspection Query Tools", () => {
       expect(pkPlan.analysis.fullScans).toEqual([]);
       expect(pkPlan.analysis.indexScans).toContain("scan_logs");
       expect(pkPlan.analysis.estimatedEfficiency).toBe("good");
+
+      await adapter.executeWriteQuery(`CREATE TABLE "table using index" (id INTEGER PRIMARY KEY, val TEXT)`);
+      const weirdPlan = (await tools.get("sqlite_query_plan")?.({
+        sql: `SELECT * FROM main."table using index" WHERE val = ?`,
+        parameters: new Set(["x"]),
+      })) as { success: boolean; analysis: { fullScans: string[] } };
+      expect(weirdPlan.success).toBe(true);
+      expect(weirdPlan.analysis.fullScans).toContain("table using index");
     });
   });
 });

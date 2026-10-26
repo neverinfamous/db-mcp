@@ -448,13 +448,13 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                   const detailUpper = detail.toUpperCase();
                   const isScan = detailUpper.startsWith("SCAN TABLE") || detailUpper.startsWith("SCAN ");
                   const isSearch = detailUpper.startsWith("SEARCH TABLE") || detailUpper.startsWith("SEARCH ");
-                  const hasCovering =
-                    /\bUSING\s+(?:AUTOMATIC\s+)?(?:PARTIAL\s+)?COVERING\s+INDEX\b/i.test(detail) ||
-                    /\bUSING\s+(?:INTEGER\s+)?PRIMARY\s+KEY\b/i.test(detail);
-
-                  if ((isScan || isSearch) && !hasCovering) {
-                    const { rawTable, isVirtualTableScan } = extractExplainTargetAndIndex(detail);
-                    if (isVirtualTableScan || rawTable === undefined || rawTable === "") continue;
+                  if (isScan || isSearch) {
+                    const { rawTable, usingClause, isVirtualTableScan } = extractExplainTargetAndIndex(detail, safeQuery);
+                    const hasCovering =
+                      usingClause !== undefined &&
+                      (/\bUSING\s+(?:AUTOMATIC\s+)?(?:PARTIAL\s+)?COVERING\s+INDEX\b/i.test(usingClause) ||
+                        /\bUSING\s+(?:INTEGER\s+)?PRIMARY\s+KEY\b/i.test(usingClause));
+                    if (hasCovering || isVirtualTableScan || rawTable === undefined || rawTable === "") continue;
                     const tableName = resolveTableAliasFromSql(rawTable, safeQuery, localSyntheticTables);
 
                     if (

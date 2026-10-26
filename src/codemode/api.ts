@@ -325,6 +325,18 @@ function normalizeParams(
     const arg = args[0];
 
     if (arg === null || isBinaryOrDateValue(arg)) {
+      if (
+        (methodName === "indexAudit" ||
+          methodName === "audit" ||
+          scopedKey === "introspection.indexAudit" ||
+          scopedKey === "introspection.audit" ||
+          scopedKey === "introspection.indexes") &&
+        arg !== null &&
+        (arg instanceof Set ||
+          Object.prototype.toString.call(arg) === "[object Set]")
+      ) {
+        return { recommendComposite: true, queriesToAnalyze: arg };
+      }
       if (typeof paramMapping === "string") {
         return { [paramMapping]: arg };
       }
@@ -2307,6 +2319,8 @@ function normalizeParams(
     for (const arg of args) {
       if (
         (Array.isArray(arg) ||
+          arg instanceof Set ||
+          Object.prototype.toString.call(arg) === "[object Set]" ||
           (typeof arg === "object" &&
             arg !== null &&
             ("sql" in arg || "query" in arg || "statement" in arg))) &&

@@ -278,9 +278,8 @@ export function extractExplainTargetAndIndex(
   isVirtualTableScan: boolean;
 } {
   const trimmed = detail.trim();
-  const prefixMatch =
-    /^(?:SCAN|SEARCH)\s+(?:TABLE\s+)?(?:ON\s+TABLE\s+)?/i.exec(trimmed);
-  if (prefixMatch === null) {
+  const verbMatch = /^(?:SCAN|SEARCH)\s+/i.exec(trimmed);
+  if (verbMatch === null) {
     return {
       rawTable: undefined,
       indexName: undefined,
@@ -289,7 +288,23 @@ export function extractExplainTargetAndIndex(
     };
   }
 
-  const body = trimmed.slice(prefixMatch[0].length).trim();
+  let body = trimmed.slice(verbMatch[0].length).trim();
+  const tablePrefixMatch = /^(?:ON\s+TABLE|TABLE)\s+/i.exec(body);
+  if (tablePrefixMatch !== null) {
+    const bodyWithoutJoinCheck = body
+      .replace(/\s+(?:LEFT-JOIN|RIGHT-JOIN|FULL-JOIN|EXISTS)$/i, "")
+      .trim();
+    const asInCheck = /^(.+?)\s+AS\s+(.+)$/i.exec(bodyWithoutJoinCheck);
+    const keepTableWord =
+      hasQuotedIdentifierInSql(bodyWithoutJoinCheck, sql) ||
+      (asInCheck?.[1] !== undefined &&
+        hasQuotedIdentifierInSql(asInCheck[1].trim(), sql)) ||
+      !/^(?:ON\s+TABLE|TABLE)\s+/.test(body);
+    if (!keepTableWord) {
+      body = body.slice(tablePrefixMatch[0].length).trim();
+    }
+  }
+
   const bodyWithoutJoin = body
     .replace(/\s+(?:LEFT-JOIN|RIGHT-JOIN|FULL-JOIN|EXISTS)$/i, "")
     .trim();
@@ -297,6 +312,8 @@ export function extractExplainTargetAndIndex(
   const asInBody = /^(.+?)\s+AS\s+(.+)$/i.exec(bodyWithoutJoin);
   const isWholeQuotedTarget =
     hasQuotedIdentifierInSql(bodyWithoutJoin, sql) ||
+    (asInBody?.[1] !== undefined &&
+      hasQuotedIdentifierInSql(asInBody[1].trim(), sql)) ||
     (asInBody?.[2] !== undefined &&
       hasQuotedIdentifierInSql(asInBody[2].trim(), sql));
 
@@ -437,11 +454,16 @@ export function resolveTableAliasFromSql(
       const firstIdent = readIdentAt(cleaned, cursor);
       if (firstIdent === null || (!firstIdent.quoted && CLAUSE_STOP_KEYWORDS.has(firstIdent.value.toUpperCase()))) break;
       let tableName = firstIdent.value;
+      let schemaQualifiedName: string | undefined;
       cursor = firstIdent.end;
       const dotCheck = skipWsAt(cleaned, cursor);
       if (cleaned[dotCheck] === ".") {
         const secondIdent = readIdentAt(cleaned, dotCheck + 1);
-        if (secondIdent !== null) { tableName = secondIdent.value; cursor = secondIdent.end; }
+        if (secondIdent !== null) {
+          schemaQualifiedName = `${firstIdent.value}.${secondIdent.value}`;
+          tableName = secondIdent.value;
+          cursor = secondIdent.end;
+        }
       }
 
       const indexedSuffixRe = /^\s+(?:INDEXED\s+BY\s+(?:"[^"]+"|`[^`]+`|\[[^\]]+\]|[A-Za-z0-9_]+)|NOT\s+INDEXED)\b/i;
@@ -464,6 +486,12 @@ export function resolveTableAliasFromSql(
       const indexedMatchAfter = indexedSuffixRe.exec(cleaned.slice(cursor));
       if (indexedMatchAfter !== null) cursor += indexedMatchAfter[0].length;
       if (aliasToken !== null && aliasToken.value.toLowerCase() === tableOrAlias.toLowerCase()) return tableName;
+      if (
+        aliasToken === null &&
+        schemaQualifiedName?.toLowerCase() === tableOrAlias.toLowerCase()
+      ) {
+        return tableName;
+      }
       cursor = skipWsAt(cleaned, cursor);
       if (kw === "FROM" && cleaned[cursor] === ",") { cursor++; continue; }
       break;
