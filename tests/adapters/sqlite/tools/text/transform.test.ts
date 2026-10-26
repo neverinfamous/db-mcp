@@ -731,6 +731,29 @@ describe("Text Transform Tools", () => {
       expect(wrCase.success).toBe(true);
       expect(wrCase.results[0]?.rowid).toBe("X'CAFE'");
       expect(wrCase.results[0]?.transformed).toBe("hello");
+
+      // Attached schema fallback when table is schema and column is table.col
+      await tools.get("sqlite_attach_database")?.({
+        path: ":memory:",
+        alias: "aux_case",
+      });
+      await adapter.executeWriteQuery(
+        "CREATE TABLE aux_case.items (id INTEGER PRIMARY KEY, label TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO aux_case.items VALUES (1, 'AuX_CaSe')",
+      );
+      const auxCaseFallback = (await tools.get("sqlite_text_case")?.({
+        table: "aux_case",
+        column: "items.label",
+        mode: "upper",
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; transformed: string }[];
+      };
+      expect(auxCaseFallback.success).toBe(true);
+      expect(auxCaseFallback.results[0]?.transformed).toBe("AUX_CASE");
+      await tools.get("sqlite_detach_database")?.({ alias: "aux_case" });
     });
   });
 
@@ -844,6 +867,30 @@ describe("Text Transform Tools", () => {
       })) as { success: boolean; code?: string };
       expect(unsafeLen.success).toBe(false);
       expect(unsafeLen.code).toBe("VALIDATION_ERROR");
+
+      // Attached schema fallback when table is schema and column is table.col
+      await tools.get("sqlite_attach_database")?.({
+        path: ":memory:",
+        alias: "aux_sub",
+      });
+      await adapter.executeWriteQuery(
+        "CREATE TABLE aux_sub.items (id INTEGER PRIMARY KEY, label TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO aux_sub.items VALUES (1, 'AuX_SuB')",
+      );
+      const auxSubFallback = (await tools.get("sqlite_text_substring")?.({
+        table: "aux_sub",
+        column: "items.label",
+        start: 5,
+        length: 3,
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; substring: string }[];
+      };
+      expect(auxSubFallback.success).toBe(true);
+      expect(auxSubFallback.results[0]?.substring).toBe("SuB");
+      await tools.get("sqlite_detach_database")?.({ alias: "aux_sub" });
     });
   });
 

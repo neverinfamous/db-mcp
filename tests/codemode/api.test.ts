@@ -2777,6 +2777,59 @@ describe("codemode api", () => {
         },
         expect.any(Object),
       );
+
+      // Qualified column positional calls & numeric string limit in fixed-mode methods
+      await textApi["case"]?.("users.name", "upper", 5);
+      expect(caseTool.handler).toHaveBeenCalledWith(
+        {
+          column: "users.name",
+          mode: "upper",
+          limit: 5,
+        },
+        expect.any(Object),
+      );
+
+      await textApi["upper"]?.("users.name", 5);
+      expect(caseTool.handler).toHaveBeenCalledWith(
+        {
+          column: "users.name",
+          mode: "upper",
+          limit: 5,
+        },
+        expect.any(Object),
+      );
+
+      await textApi["upper"]?.("users", "name", "10");
+      expect(caseTool.handler).toHaveBeenCalledWith(
+        {
+          table: "users",
+          column: "name",
+          mode: "upper",
+          limit: "10",
+        },
+        expect.any(Object),
+      );
+
+      await textApi["substring"]?.("users.email", 1, 4, { limit: 2 });
+      expect(substringTool.handler).toHaveBeenCalledWith(
+        {
+          column: "users.email",
+          start: 1,
+          length: 4,
+          limit: 2,
+        },
+        expect.any(Object),
+      );
+
+      await textApi["substring"]?.("users.email", { start: 1, length: 4 });
+      expect(substringTool.handler).toHaveBeenCalledWith(
+        {
+          column: "users.email",
+          start: 1,
+          length: 4,
+        },
+        expect.any(Object),
+      );
     });
 
     it("should disambiguate positional arguments for vector.count and vector.stats", async () => {

@@ -542,14 +542,46 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate and quote identifiers, then verify column exists
-        const tableCheck = await validateTableExists(adapter, input.table);
+        let effectiveTable = input.table;
+        let effectiveColumn = input.column;
+        let tableCheck: { schema: string; table: string } | undefined;
+        try {
+          tableCheck = await validateTableExists(adapter, effectiveTable);
+        } catch (err: unknown) {
+          if (parseTableReference(effectiveTable).schema === undefined) {
+            if (effectiveColumn.includes(".")) {
+              try {
+                const parsedCol = parseTableReference(effectiveColumn);
+                if (parsedCol.schema !== undefined && parsedCol.table !== "") {
+                  const candidateTable = buildAttachedCandidateTable(
+                    effectiveTable,
+                    parsedCol.schema,
+                  );
+                  tableCheck = await validateTableExists(
+                    adapter,
+                    candidateTable,
+                  );
+                  effectiveTable = candidateTable;
+                  effectiveColumn = parsedCol.table;
+                }
+              } catch {
+                // Fall through to rethrow original error
+              }
+            }
+            if (tableCheck === undefined) {
+              throw err;
+            }
+          } else {
+            throw err;
+          }
+        }
         const resolvedCol = await validateColumnExists(
           adapter,
-          input.table,
-          input.column,
+          effectiveTable,
+          effectiveColumn,
         );
 
-        const table = formatRegexTable(input.table, tableCheck);
+        const table = formatRegexTable(effectiveTable, tableCheck);
         const existingColumns = await getTableColumnSet(adapter, tableCheck);
         const colName = resolveBareColumnName(
           resolvedCol,
@@ -575,7 +607,7 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.conditions || input.whereClause) {
           const { whereSql, whereParams } = await buildRegexWhereClause(
             adapter,
-            input.table,
+            effectiveTable,
             table,
             tableCheck.table,
             input,

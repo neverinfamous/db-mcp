@@ -17,7 +17,10 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
+import {
+  parseTableReference,
+  quoteSingleIdentifier,
+} from "../../../../utils/identifiers.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import {
   TextSubstringOutputSchema,
@@ -46,14 +49,54 @@ export function createTextSubstringTool(
         const queryParams: unknown[] = [];
 
         // Validate and quote identifiers, then verify column exists
-        const tableCheck = await validateTableExists(adapter, input.table);
+        let effectiveTable = input.table;
+        let effectiveColumn = input.column;
+        let tableCheck: { schema: string; table: string } | undefined;
+        try {
+          tableCheck = await validateTableExists(adapter, effectiveTable);
+        } catch (err: unknown) {
+          if (parseTableReference(effectiveTable).schema === undefined) {
+            if (effectiveColumn.includes(".")) {
+              try {
+                const parsedCol = parseTableReference(effectiveColumn);
+                if (parsedCol.schema !== undefined && parsedCol.table !== "") {
+                  const sTrimmed = effectiveTable.trim();
+                  const tTrimmed = parsedCol.schema.trim();
+                  const isSimpleSchema = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
+                    sTrimmed,
+                  );
+                  const isSimpleTbl = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
+                    tTrimmed,
+                  );
+                  const candidateTable =
+                    isSimpleSchema && isSimpleTbl
+                      ? `${sTrimmed}.${tTrimmed}`
+                      : `${quoteSingleIdentifier(sTrimmed)}.${quoteSingleIdentifier(tTrimmed)}`;
+                  tableCheck = await validateTableExists(
+                    adapter,
+                    candidateTable,
+                  );
+                  effectiveTable = candidateTable;
+                  effectiveColumn = parsedCol.table;
+                }
+              } catch {
+                // Fall through to rethrow original error
+              }
+            }
+            if (tableCheck === undefined) {
+              throw err;
+            }
+          } else {
+            throw err;
+          }
+        }
         const resolvedCol = await validateColumnExists(
           adapter,
-          input.table,
-          input.column,
+          effectiveTable,
+          effectiveColumn,
         );
 
-        const table = formatRegexTable(input.table, tableCheck);
+        const table = formatRegexTable(effectiveTable, tableCheck);
         const existingColumns = await getTableColumnSet(adapter, tableCheck);
         const colName = resolveBareColumnName(
           resolvedCol,
@@ -92,7 +135,7 @@ export function createTextSubstringTool(
         if (input.conditions || input.whereClause) {
           const { whereSql, whereParams } = await buildRegexWhereClause(
             adapter,
-            input.table,
+            effectiveTable,
             table,
             tableCheck.table,
             input,
