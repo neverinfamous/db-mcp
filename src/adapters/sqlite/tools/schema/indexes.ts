@@ -658,6 +658,19 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
           isKnownSchema(parsedUnquoted.schema) &&
           (input.schema === undefined || parsedUnquoted.schema.toLowerCase() === schemaPrefix?.toLowerCase())
         ) {
+          if (isSpatialiteSystemIndex(parsedUnquoted.table)) {
+            return formatHandlerError(
+              new ValidationError(`Cannot drop system index '${input.indexName}'`, "SYSTEM_INDEX_PROTECTED"),
+            );
+          }
+          if (parsedUnquoted.table.toLowerCase().startsWith("sqlite_")) {
+            return formatHandlerError(
+              new ValidationError(
+                "Names starting with 'sqlite_' are reserved for internal SQLite use and cannot be dropped.",
+                "RESERVED_NAME",
+              ),
+            );
+          }
           const schemaRes = await adapter.executeReadQuery(buildSchemaQuery(parsedUnquoted.schema), [parsedUnquoted.table]);
           if ((schemaRes.rows?.length ?? 0) > 0) {
             checkResult = schemaRes;

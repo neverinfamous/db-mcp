@@ -180,6 +180,17 @@ describe("Schema stress-test fixes", () => {
       expect(dropMissingFail.success).toBe(false);
       expect(dropMissingFail.code).toBe("INDEX_NOT_FOUND");
     });
+
+    it("rejects outer-quoted schema-qualified sqlite_ reserved autoindexes with RESERVED_NAME", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE uniq_tbl (id INTEGER PRIMARY KEY, email TEXT UNIQUE)",
+      );
+      const res = await call("sqlite_drop_index", {
+        indexName: '"main.sqlite_autoindex_uniq_tbl_1"',
+      });
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("RESERVED_NAME");
+    });
   });
 
   describe("alterTable add_column constraint-bearing types", () => {
