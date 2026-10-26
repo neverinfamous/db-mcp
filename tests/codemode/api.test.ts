@@ -5001,6 +5001,133 @@ describe("codemode api", () => {
         },
         expect.any(Object),
       );
+
+      const storageInfoTool: ToolDefinition = {
+        name: "sqlite_json_storage_info",
+        description: "JSON storage info",
+        group: "json",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const jsonbConvertTool: ToolDefinition = {
+        name: "sqlite_jsonb_convert",
+        description: "JSONB convert",
+        group: "json",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const normalizeColTool: ToolDefinition = {
+        name: "sqlite_json_normalize_column",
+        description: "JSON normalize column",
+        group: "json",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const api3 = createSqliteApi([
+        storageInfoTool,
+        jsonbConvertTool,
+        normalizeColTool,
+      ]);
+      const jsonApi3 = api3.json as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      // Attached-DB 3+-arg positional calls
+      await jsonApi3["storageInfo"]?.("att_db", "docs", "data", 5, { id: 1 });
+      expect(storageInfoTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "att_db.docs",
+          column: "data",
+          sampleSize: 5,
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi3["jsonbConvert"]?.("att_db", "docs", "data", { id: 1 }, 2);
+      expect(jsonbConvertTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "att_db.docs",
+          column: "data",
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+          expectedVersion: 2,
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi3["normalizeColumn"]?.(
+        "att_db",
+        "docs",
+        "data",
+        "jsonb",
+        { id: 1 },
+        3,
+      );
+      expect(normalizeColTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "att_db.docs",
+          column: "data",
+          outputFormat: "jsonb",
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+          expectedVersion: 3,
+        },
+        expect.any(Object),
+      );
+
+      // 2-arg (schema, optionsObj) and 3-arg (schema, table, optionsObj)
+      await jsonApi3["storage"]?.("att_db", {
+        table: "docs",
+        column: "data",
+        sampleSize: 10,
+      });
+      expect(storageInfoTool.handler).toHaveBeenLastCalledWith(
+        {
+          schema: "att_db",
+          table: "docs",
+          column: "data",
+          sampleSize: 10,
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi3["storageInfo"]?.("att_db", "docs", {
+        column: "data",
+        sampleSize: 10,
+      });
+      expect(storageInfoTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "att_db.docs",
+          column: "data",
+          sampleSize: 10,
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi3["convert"]?.("att_db", {
+        table: "docs",
+        column: "data",
+        expectedVersion: 1,
+      });
+      expect(jsonbConvertTool.handler).toHaveBeenLastCalledWith(
+        {
+          schema: "att_db",
+          table: "docs",
+          column: "data",
+          expectedVersion: 1,
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi3["toJsonb"]?.("att_db", "docs", {
+        column: "data",
+        expectedVersion: 1,
+      });
+      expect(jsonbConvertTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "att_db.docs",
+          column: "data",
+          expectedVersion: 1,
+        },
+        expect.any(Object),
+      );
     });
   });
 

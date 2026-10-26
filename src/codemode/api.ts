@@ -11821,54 +11821,113 @@ function normalizeParams(
       );
     };
     if (
-      args.length >= 3 &&
+      args.length === 2 &&
       typeof args[0] === "string" &&
-      typeof args[1] === "string" &&
-      typeof args[2] === "string" &&
-      args[2].trim() !== "" &&
-      isNaN(Number(args[2].trim())) &&
-      !isConditionStr(args[2])
+      isRecord(args[1]) &&
+      ("table" in args[1] ||
+        "tableName" in args[1] ||
+        "table_name" in args[1] ||
+        "name" in args[1] ||
+        "tbl" in args[1] ||
+        "collection" in args[1] ||
+        "collectionName" in args[1] ||
+        "collection_name" in args[1]) &&
+      !(
+        "schema" in args[1] ||
+        "database" in args[1] ||
+        "db" in args[1] ||
+        "alias" in args[1]
+      )
     ) {
-      const cleanArg0 = args[0]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim();
-      const rawTbl = args[1].trim();
-      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      effectiveParamMapping = ["schema"];
+    } else {
       if (
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
-        cleanArg1 !== "" &&
-        !["main", "temp"].includes(cleanArg1.toLowerCase())
+        args.length >= 3 &&
+        typeof args[0] === "string" &&
+        typeof args[1] === "string"
       ) {
-        const combinedTbl =
-          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
-          /^["'`[].*["'`\]]$/.test(rawTbl)
-            ? `${cleanArg0}.${rawTbl}`
-            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
-        args = [combinedTbl, ...args.slice(2)];
+        const cleanArg0 = args[0]
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim();
+        const rawTbl = args[1].trim();
+        const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+        if (
+          typeof args[2] === "string" &&
+          args[2].trim() !== "" &&
+          isNaN(Number(args[2].trim())) &&
+          !isConditionStr(args[2])
+        ) {
+          if (
+            (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0)) &&
+            cleanArg1 !== "" &&
+            !["main", "temp"].includes(cleanArg1.toLowerCase())
+          ) {
+            const combinedTbl =
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+              /^["'`[].*["'`\]]$/.test(rawTbl)
+                ? `${cleanArg0}.${rawTbl}`
+                : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+            args = [combinedTbl, ...args.slice(2)];
+          }
+        } else if (
+          args.length === 3 &&
+          isRecord(args[2]) &&
+          ("column" in args[2] ||
+            "columnName" in args[2] ||
+            "column_name" in args[2] ||
+            "col" in args[2] ||
+            "field" in args[2] ||
+            "jsonColumn" in args[2] ||
+            "json_column" in args[2] ||
+            "dataColumn" in args[2] ||
+            "data_column" in args[2]) &&
+          !(
+            "table" in args[2] ||
+            "tableName" in args[2] ||
+            "table_name" in args[2] ||
+            "name" in args[2] ||
+            "tbl" in args[2] ||
+            "collection" in args[2] ||
+            "collectionName" in args[2] ||
+            "collection_name" in args[2]
+          ) &&
+          (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
+            ["main", "temp"].includes(cleanArg0.toLowerCase())) &&
+          cleanArg1 !== "" &&
+          !["main", "temp"].includes(cleanArg1.toLowerCase())
+        ) {
+          const combinedTbl =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+            /^["'`[].*["'`\]]$/.test(rawTbl)
+              ? `${cleanArg0}.${rawTbl}`
+              : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+          args = [combinedTbl, ...args.slice(2)];
+        }
       }
-    }
-    const dynamicMapping: string[] = ["table", "column"];
-    const restKeys = ["sampleSize", "conditions"];
-    for (let i = 2; i < args.length; i++) {
-      const arg = args[i];
-      if (
-        (typeof arg === "number" ||
-          typeof arg === "bigint" ||
-          (typeof arg === "string" &&
-            (arg.trim() !== "" &&
-              (!isNaN(Number(arg)) || !isConditionStr(arg))))) &&
-        !dynamicMapping.includes("sampleSize")
-      ) {
-        dynamicMapping.push("sampleSize");
-      } else if (!dynamicMapping.includes("conditions")) {
-        dynamicMapping.push("conditions");
-      } else {
-        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
-        if (fallback !== undefined) dynamicMapping.push(fallback);
+      const dynamicMapping: string[] = ["table", "column"];
+      const restKeys = ["sampleSize", "conditions"];
+      for (let i = 2; i < args.length; i++) {
+        const arg = args[i];
+        if (
+          (typeof arg === "number" ||
+            typeof arg === "bigint" ||
+            (typeof arg === "string" &&
+              (arg.trim() !== "" &&
+                (!isNaN(Number(arg)) || !isConditionStr(arg))))) &&
+          !dynamicMapping.includes("sampleSize")
+        ) {
+          dynamicMapping.push("sampleSize");
+        } else if (!dynamicMapping.includes("conditions")) {
+          dynamicMapping.push("conditions");
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
       }
+      effectiveParamMapping = dynamicMapping;
     }
-    effectiveParamMapping = dynamicMapping;
   }
 
   if (
@@ -11887,67 +11946,126 @@ function normalizeParams(
       );
     };
     if (
-      args.length >= 3 &&
+      args.length === 2 &&
       typeof args[0] === "string" &&
-      typeof args[1] === "string" &&
-      typeof args[2] === "string" &&
-      args[2].trim() !== "" &&
-      isNaN(Number(args[2].trim())) &&
-      !["text", "jsonb", "preserve"].includes(args[2].trim().toLowerCase()) &&
-      !isConditionStr(args[2])
+      isRecord(args[1]) &&
+      ("table" in args[1] ||
+        "tableName" in args[1] ||
+        "table_name" in args[1] ||
+        "name" in args[1] ||
+        "tbl" in args[1] ||
+        "collection" in args[1] ||
+        "collectionName" in args[1] ||
+        "collection_name" in args[1]) &&
+      !(
+        "schema" in args[1] ||
+        "database" in args[1] ||
+        "db" in args[1] ||
+        "alias" in args[1]
+      )
     ) {
-      const cleanArg0 = args[0]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim();
-      const rawTbl = args[1].trim();
-      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      effectiveParamMapping = ["schema"];
+    } else {
       if (
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
-        cleanArg1 !== "" &&
-        !["main", "temp"].includes(cleanArg1.toLowerCase())
+        args.length >= 3 &&
+        typeof args[0] === "string" &&
+        typeof args[1] === "string"
       ) {
-        const combinedTbl =
-          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
-          /^["'`[].*["'`\]]$/.test(rawTbl)
-            ? `${cleanArg0}.${rawTbl}`
-            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
-        args = [combinedTbl, ...args.slice(2)];
+        const cleanArg0 = args[0]
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim();
+        const rawTbl = args[1].trim();
+        const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+        if (
+          typeof args[2] === "string" &&
+          args[2].trim() !== "" &&
+          isNaN(Number(args[2].trim())) &&
+          !["text", "jsonb", "preserve"].includes(args[2].trim().toLowerCase()) &&
+          !isConditionStr(args[2])
+        ) {
+          if (
+            (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0)) &&
+            cleanArg1 !== "" &&
+            !["main", "temp"].includes(cleanArg1.toLowerCase())
+          ) {
+            const combinedTbl =
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+              /^["'`[].*["'`\]]$/.test(rawTbl)
+                ? `${cleanArg0}.${rawTbl}`
+                : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+            args = [combinedTbl, ...args.slice(2)];
+          }
+        } else if (
+          args.length === 3 &&
+          isRecord(args[2]) &&
+          ("column" in args[2] ||
+            "columnName" in args[2] ||
+            "column_name" in args[2] ||
+            "col" in args[2] ||
+            "field" in args[2] ||
+            "jsonColumn" in args[2] ||
+            "json_column" in args[2] ||
+            "dataColumn" in args[2] ||
+            "data_column" in args[2]) &&
+          !(
+            "table" in args[2] ||
+            "tableName" in args[2] ||
+            "table_name" in args[2] ||
+            "name" in args[2] ||
+            "tbl" in args[2] ||
+            "collection" in args[2] ||
+            "collectionName" in args[2] ||
+            "collection_name" in args[2]
+          ) &&
+          (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
+            ["main", "temp"].includes(cleanArg0.toLowerCase())) &&
+          cleanArg1 !== "" &&
+          !["main", "temp"].includes(cleanArg1.toLowerCase())
+        ) {
+          const combinedTbl =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+            /^["'`[].*["'`\]]$/.test(rawTbl)
+              ? `${cleanArg0}.${rawTbl}`
+              : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+          args = [combinedTbl, ...args.slice(2)];
+        }
       }
-    }
-    const dynamicMapping: string[] = ["table", "column"];
-    const restKeys = ["outputFormat", "conditions", "expectedVersion"];
-    for (let i = 2; i < args.length; i++) {
-      const arg = args[i];
-      if (
-        typeof arg === "string" &&
-        ["text", "jsonb", "preserve"].includes(arg.trim().toLowerCase()) &&
-        !dynamicMapping.includes("outputFormat")
-      ) {
-        dynamicMapping.push("outputFormat");
-      } else if (
-        (typeof arg === "number" ||
-          typeof arg === "bigint" ||
-          (typeof arg === "string" &&
-            arg.trim() !== "" &&
-            !isNaN(Number(arg)))) &&
-        !dynamicMapping.includes("expectedVersion")
-      ) {
-        dynamicMapping.push("expectedVersion");
-      } else if (
-        typeof arg === "string" &&
-        !isConditionStr(arg) &&
-        !dynamicMapping.includes("outputFormat")
-      ) {
-        dynamicMapping.push("outputFormat");
-      } else if (!dynamicMapping.includes("conditions")) {
-        dynamicMapping.push("conditions");
-      } else {
-        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
-        if (fallback !== undefined) dynamicMapping.push(fallback);
+      const dynamicMapping: string[] = ["table", "column"];
+      const restKeys = ["outputFormat", "conditions", "expectedVersion"];
+      for (let i = 2; i < args.length; i++) {
+        const arg = args[i];
+        if (
+          typeof arg === "string" &&
+          ["text", "jsonb", "preserve"].includes(arg.trim().toLowerCase()) &&
+          !dynamicMapping.includes("outputFormat")
+        ) {
+          dynamicMapping.push("outputFormat");
+        } else if (
+          (typeof arg === "number" ||
+            typeof arg === "bigint" ||
+            (typeof arg === "string" &&
+              arg.trim() !== "" &&
+              !isNaN(Number(arg)))) &&
+          !dynamicMapping.includes("expectedVersion")
+        ) {
+          dynamicMapping.push("expectedVersion");
+        } else if (
+          typeof arg === "string" &&
+          !isConditionStr(arg) &&
+          !dynamicMapping.includes("outputFormat")
+        ) {
+          dynamicMapping.push("outputFormat");
+        } else if (!dynamicMapping.includes("conditions")) {
+          dynamicMapping.push("conditions");
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
       }
+      effectiveParamMapping = dynamicMapping;
     }
-    effectiveParamMapping = dynamicMapping;
   }
 
   if (
@@ -11968,54 +12086,113 @@ function normalizeParams(
       );
     };
     if (
-      args.length >= 3 &&
+      args.length === 2 &&
       typeof args[0] === "string" &&
-      typeof args[1] === "string" &&
-      typeof args[2] === "string" &&
-      args[2].trim() !== "" &&
-      isNaN(Number(args[2].trim())) &&
-      !isConditionStr(args[2])
+      isRecord(args[1]) &&
+      ("table" in args[1] ||
+        "tableName" in args[1] ||
+        "table_name" in args[1] ||
+        "name" in args[1] ||
+        "tbl" in args[1] ||
+        "collection" in args[1] ||
+        "collectionName" in args[1] ||
+        "collection_name" in args[1]) &&
+      !(
+        "schema" in args[1] ||
+        "database" in args[1] ||
+        "db" in args[1] ||
+        "alias" in args[1]
+      )
     ) {
-      const cleanArg0 = args[0]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim();
-      const rawTbl = args[1].trim();
-      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      effectiveParamMapping = ["schema"];
+    } else {
       if (
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
-        cleanArg1 !== "" &&
-        !["main", "temp"].includes(cleanArg1.toLowerCase())
+        args.length >= 3 &&
+        typeof args[0] === "string" &&
+        typeof args[1] === "string"
       ) {
-        const combinedTbl =
-          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
-          /^["'`[].*["'`\]]$/.test(rawTbl)
-            ? `${cleanArg0}.${rawTbl}`
-            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
-        args = [combinedTbl, ...args.slice(2)];
+        const cleanArg0 = args[0]
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim();
+        const rawTbl = args[1].trim();
+        const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+        if (
+          typeof args[2] === "string" &&
+          args[2].trim() !== "" &&
+          isNaN(Number(args[2].trim())) &&
+          !isConditionStr(args[2])
+        ) {
+          if (
+            (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0)) &&
+            cleanArg1 !== "" &&
+            !["main", "temp"].includes(cleanArg1.toLowerCase())
+          ) {
+            const combinedTbl =
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+              /^["'`[].*["'`\]]$/.test(rawTbl)
+                ? `${cleanArg0}.${rawTbl}`
+                : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+            args = [combinedTbl, ...args.slice(2)];
+          }
+        } else if (
+          args.length === 3 &&
+          isRecord(args[2]) &&
+          ("column" in args[2] ||
+            "columnName" in args[2] ||
+            "column_name" in args[2] ||
+            "col" in args[2] ||
+            "field" in args[2] ||
+            "jsonColumn" in args[2] ||
+            "json_column" in args[2] ||
+            "dataColumn" in args[2] ||
+            "data_column" in args[2]) &&
+          !(
+            "table" in args[2] ||
+            "tableName" in args[2] ||
+            "table_name" in args[2] ||
+            "name" in args[2] ||
+            "tbl" in args[2] ||
+            "collection" in args[2] ||
+            "collectionName" in args[2] ||
+            "collection_name" in args[2]
+          ) &&
+          (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
+            ["main", "temp"].includes(cleanArg0.toLowerCase())) &&
+          cleanArg1 !== "" &&
+          !["main", "temp"].includes(cleanArg1.toLowerCase())
+        ) {
+          const combinedTbl =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+            /^["'`[].*["'`\]]$/.test(rawTbl)
+              ? `${cleanArg0}.${rawTbl}`
+              : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+          args = [combinedTbl, ...args.slice(2)];
+        }
       }
-    }
-    const dynamicMapping: string[] = ["table", "column"];
-    const restKeys = ["conditions", "expectedVersion"];
-    for (let i = 2; i < args.length; i++) {
-      const arg = args[i];
-      if (
-        (typeof arg === "number" ||
-          typeof arg === "bigint" ||
-          (typeof arg === "string" &&
-            arg.trim() !== "" &&
-            !isNaN(Number(arg)))) &&
-        !dynamicMapping.includes("expectedVersion")
-      ) {
-        dynamicMapping.push("expectedVersion");
-      } else if (!dynamicMapping.includes("conditions")) {
-        dynamicMapping.push("conditions");
-      } else {
-        const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
-        if (fallback !== undefined) dynamicMapping.push(fallback);
+      const dynamicMapping: string[] = ["table", "column"];
+      const restKeys = ["conditions", "expectedVersion"];
+      for (let i = 2; i < args.length; i++) {
+        const arg = args[i];
+        if (
+          (typeof arg === "number" ||
+            typeof arg === "bigint" ||
+            (typeof arg === "string" &&
+              arg.trim() !== "" &&
+              !isNaN(Number(arg)))) &&
+          !dynamicMapping.includes("expectedVersion")
+        ) {
+          dynamicMapping.push("expectedVersion");
+        } else if (!dynamicMapping.includes("conditions")) {
+          dynamicMapping.push("conditions");
+        } else {
+          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
       }
+      effectiveParamMapping = dynamicMapping;
     }
-    effectiveParamMapping = dynamicMapping;
   }
 
   if (
