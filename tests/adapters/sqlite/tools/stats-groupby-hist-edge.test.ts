@@ -643,5 +643,175 @@ describe("Statistics GroupBy & Histogram Edge Cases", () => {
     // Finite group (50) sorts before overflowed NULL group even on DESC
     expect(gbOverflowOrderDesc.results[0]?.["_mcp_stat_value"]).toBe(50);
     expect(gbOverflowOrderDesc.results[1]?.["_mcp_stat_value"]).toBeNull();
+
+    // Unreferenced _mcp_agg_val column must not shadow SELECT alias in ORDER BY ... NULLS LAST
+    await adapter.executeWriteQuery(
+      'CREATE TABLE unref_agg_col (grp TEXT, val REAL, "_mcp_agg_val" TEXT)',
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO unref_agg_col VALUES ('A', NULL, 'not_null'), ('B', 100.0, NULL)",
+    );
+    const gbUnrefDesc = (await tools.get("sqlite_stats_group_by")?.({
+      table: "unref_agg_col",
+      column: "val",
+      groupBy: "grp",
+      stat: "sum",
+      orderBy: "value",
+      orderDirection: "desc",
+    })) as { success: boolean; results: Record<string, unknown>[] };
+    expect(gbUnrefDesc.success).toBe(true);
+    expect(gbUnrefDesc.results[0]?.["grp"]).toBe("B");
+    expect(gbUnrefDesc.results[0]?.["_mcp_stat_value"]).toBe(100);
+    expect(gbUnrefDesc.results[1]?.["grp"]).toBe("A");
+    expect(gbUnrefDesc.results[1]?.["_mcp_stat_value"]).toBeNull();
+  });
+
+  it("handles blank alias strings, non-string alias error deduplication, swapped schema/table, and 3-arg attached-DB positional calls", async () => {
+    await tools.get("sqlite_attach_database")?.({
+      path: ":memory:",
+      alias: "aux_p2",
+    });
+    await adapter.executeWriteQuery(
+      "CREATE TABLE aux_p2.aux_items (cat TEXT, score REAL)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO aux_p2.aux_items VALUES ('X', 10), ('X', 20), ('Y', 30)",
+    );
+
+    // 1. Blank alias strings paired with valid canonical fields
+    const gbBlankAliases = (await tools.get("sqlite_stats_group_by")?.({
+      table: "sales",
+      tableName: "   ",
+      column: "price",
+      valueColumn: "",
+      groupBy: "category",
+      groupByColumn: "  ",
+      stat: "sum",
+      statistic: "",
+    })) as { success: boolean; rowCount: number };
+    expect(gbBlankAliases.success).toBe(true);
+    expect(gbBlankAliases.rowCount).toBe(3);
+
+    const histBlankAliases = (await tools.get("sqlite_stats_histogram")?.({
+      table: "sales",
+      tableName: "",
+      column: "price",
+      columnName: "   ",
+      buckets: 2,
+    })) as { success: boolean; buckets: { count: number }[] };
+    expect(histBlankAliases.success).toBe(true);
+    expect(histBlankAliases.buckets.length).toBe(2);
+
+    // 2. Non-string alias error deduplication (resolveAliasesMoved)
+    const gbBadType = (await tools.get("sqlite_stats_group_by")?.({
+      tableName: 123,
+      groupByColumn: 456,
+    })) as { success: boolean; error: string };
+    expect(gbBadType.success).toBe(false);
+    // Should not repeat identical error message for both table and tableName
+    expect(gbBadType.error.split("expected string, received number").length - 1).toBe(2);
+
+    const histBadType = (await tools.get("sqlite_stats_histogram")?.({
+      tableName: 123,
+      columnName: 456,
+    })) as { success: boolean; error: string };
+    expect(histBadType.success).toBe(false);
+    expect(histBadType.error.split("expected string, received number").length - 1).toBe(2);
+
+    // 3. Swapped (table, schema) in direct object calls
+    const gbSwappedObj = (await tools.get("sqlite_stats_group_by")?.({
+      table: "main",
+      schema: "sales",
+      groupBy: "category",
+      stat: "count",
+    })) as { success: boolean; rowCount: number };
+    expect(gbSwappedObj.success).toBe(true);
+    expect(gbSwappedObj.rowCount).toBe(3);
+
+    const histSwappedObj = (await tools.get("sqlite_stats_histogram")?.({
+      table: "main",
+      schema: "sales",
+      column: "price",
+      buckets: 2,
+    })) as { success: boolean; buckets: { count: number }[] };
+    expect(histSwappedObj.success).toBe(true);
+    expect(histSwappedObj.buckets.reduce((s, b) => s + b.count, 0)).toBe(5);
+
+    // 4. Code Mode swapped (table, schema) and 3-arg attached-DB positional calls
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      timestamp: new Date(),
+      requestId: "test-req-p2",
+    });
+    const bindings = api.createSandboxBindings();
+    const statsApi = bindings["stats"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+
+    const gbSwappedPosMain = (await statsApi["statsGroupBy"]?.(
+      "sales",
+      "main",
+      "category",
+    )) as { success: boolean; rowCount: number };
+    expect(gbSwappedPosMain.success).toBe(true);
+    expect(gbSwappedPosMain.rowCount).toBe(3);
+
+    const gbAux3Count = (await statsApi["statsGroupBy"]?.(
+      "aux_p2",
+      "aux_items",
+      "cat",
+    )) as { success: boolean; rowCount: number };
+    expect(gbAux3Count.success).toBe(true);
+    expect(gbAux3Count.rowCount).toBe(2);
+
+    const gbAux3SwappedCount = (await statsApi["statsGroupBy"]?.(
+      "aux_items",
+      "aux_p2",
+      "cat",
+    )) as { success: boolean; rowCount: number };
+    expect(gbAux3SwappedCount.success).toBe(true);
+    expect(gbAux3SwappedCount.rowCount).toBe(2);
+
+    const gbAux3Opts = (await statsApi["statsGroupBy"]?.(
+      "aux_p2",
+      "aux_items",
+      { groupBy: "cat", column: "score", stat: "sum" },
+    )) as { success: boolean; rowCount: number };
+    expect(gbAux3Opts.success).toBe(true);
+    expect(gbAux3Opts.rowCount).toBe(2);
+
+    const histSwappedPosMain = (await statsApi["statsHistogram"]?.(
+      "sales",
+      "main",
+      "price",
+      2,
+    )) as { success: boolean; buckets: { count: number }[] };
+    expect(histSwappedPosMain.success).toBe(true);
+    expect(histSwappedPosMain.buckets.reduce((s, b) => s + b.count, 0)).toBe(5);
+
+    const histAuxSwapped4 = (await statsApi["statsHistogram"]?.(
+      "aux_items",
+      "aux_p2",
+      "score",
+      2,
+    )) as { success: boolean; buckets: { count: number }[] };
+    expect(histAuxSwapped4.success).toBe(true);
+    expect(histAuxSwapped4.buckets.reduce((s, b) => s + b.count, 0)).toBe(3);
+
+    const histAux3Opts = (await statsApi["statsHistogram"]?.(
+      "aux_p2",
+      "aux_items",
+      { column: "score", buckets: 2 },
+    )) as { success: boolean; buckets: { count: number }[] };
+    expect(histAux3Opts.success).toBe(true);
+    expect(histAux3Opts.buckets.reduce((s, b) => s + b.count, 0)).toBe(3);
+
+    const histAux2Opts = (await statsApi["statsHistogram"]?.("aux_p2", {
+      table: "aux_items",
+      column: "score",
+      buckets: 2,
+    })) as { success: boolean; buckets: { count: number }[] };
+    expect(histAux2Opts.success).toBe(true);
+    expect(histAux2Opts.buckets.reduce((s, b) => s + b.count, 0)).toBe(3);
   });
 });

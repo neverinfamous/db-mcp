@@ -18,7 +18,7 @@ import {
   formatHandlerError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
-import { resolveAliases } from "../../types.js";
+import { resolveAliasesMoved } from "../../types.js";
 import {
   StatsHistogramOutputSchema,
   HistogramSchema,
@@ -39,7 +39,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Histogram"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        let aliasedParams = resolveAliases(params, {
+        let aliasedParams = resolveAliasesMoved(params, {
           tableName: "table",
           name: "table",
           tbl: "table",
@@ -60,21 +60,56 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
         });
         aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = HistogramSchema.parse(aliasedParams);
-        const tableCheck = await validateTableExists(adapter, input.table);
+
+        let effectiveTable = input.table;
+        let effectiveColumn = input.column;
+        let tableCheck: { schema: string; table: string };
+        try {
+          tableCheck = await validateTableExists(adapter, effectiveTable);
+        } catch (tableErr: unknown) {
+          let recovered: { schema: string; table: string } | undefined;
+          if (effectiveTable.includes(".")) {
+            const dotIdx = effectiveTable.indexOf(".");
+            const partA = effectiveTable.slice(0, dotIdx);
+            const partB = effectiveTable.slice(dotIdx + 1);
+            try {
+              recovered = await validateTableExists(
+                adapter,
+                `${partB}.${partA}`,
+              );
+              effectiveTable = `${partB}.${partA}`;
+            } catch {
+              if (!effectiveColumn.includes(".")) {
+                try {
+                  recovered = await validateTableExists(
+                    adapter,
+                    `${effectiveColumn}.${partA}`,
+                  );
+                  effectiveTable = `${effectiveColumn}.${partA}`;
+                  effectiveColumn = partB;
+                } catch {
+                  // ignore
+                }
+              }
+            }
+          }
+          if (!recovered) throw tableErr;
+          tableCheck = recovered;
+        }
         const resolvedCol = await validateColumnExists(
           adapter,
-          input.table,
-          input.column,
+          effectiveTable,
+          effectiveColumn,
         );
-        await validateNumericColumn(adapter, input.table, input.column);
+        await validateNumericColumn(adapter, effectiveTable, effectiveColumn);
 
-        const table = formatStatTable(input.table, tableCheck);
+        const table = formatStatTable(effectiveTable, tableCheck);
         const column = quoteSingleIdentifier(resolvedCol);
 
         const { whereSql: whereClauseSql, whereParams } =
           await buildStatWhereClause(
             adapter,
-            input.table,
+            effectiveTable,
             tableCheck.table,
             input,
           );
@@ -99,7 +134,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
         if (rowCount === 0 || rawMin === null || rawMin === undefined) {
           return {
             success: true,
-            column: input.column,
+            column: effectiveColumn,
             range: { min: 0, max: 0 },
             bucketSize: 0,
             buckets: [],
@@ -117,13 +152,13 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (!Number.isFinite(bucketSize)) {
           throw new ValidationError(
-            `Data range is too large to calculate buckets for column '${input.column}' in table '${input.table}'`,
+            `Data range is too large to calculate buckets for column '${effectiveColumn}' in table '${effectiveTable}'`,
             "VALIDATION_ERROR",
             {
               details: {
                 resourceType: "column",
-                resourceName: input.column,
-                tableName: input.table,
+                resourceName: effectiveColumn,
+                tableName: effectiveTable,
               },
             },
           );
@@ -133,7 +168,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
           // Uniform data: all values are the same — single bucket with actual count
           return {
             success: true,
-            column: input.column,
+            column: effectiveColumn,
             range: { min: minVal, max: maxVal },
             bucketSize: 0,
             buckets: [
@@ -191,7 +226,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
 
         return {
           success: true,
-          column: input.column,
+          column: effectiveColumn,
           range: { min: minVal, max: maxVal },
           bucketSize,
           buckets,

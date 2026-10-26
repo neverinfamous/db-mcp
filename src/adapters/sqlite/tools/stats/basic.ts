@@ -21,7 +21,7 @@ import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../types/index.js";
-import { resolveAliases, resolveAliasesMoved } from "../../types.js";
+import { resolveAliasesMoved } from "../../types.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
@@ -434,15 +434,15 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Group By Stats"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        let aliasedParams = resolveAliases(params, {
+        let aliasedParams = resolveAliasesMoved(params, {
           tableName: "table",
           name: "table",
           tbl: "table",
-          valueColumn: "column",
           columnName: "column",
           col: "column",
           field: "column",
           targetColumn: "column",
+          valueColumn: "column",
           groupByColumn: "groupBy",
           groupColumn: "groupBy",
           by: "groupBy",
@@ -499,20 +499,69 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        const initialValueCol =
-          (rawValueCol === undefined || rawValueCol === null) &&
-          statType === "count"
-            ? "*"
-            : rawValueCol;
-
         if (tableName === undefined || tableName === null)
           throw new ValidationError("table (or tableName) is required");
-        if (initialValueCol === undefined || initialValueCol === null)
+        if (
+          (rawValueCol === undefined || rawValueCol === null) &&
+          statType !== "count"
+        )
           throw new ValidationError("valueColumn (or column) is required");
         if (groupByCol === undefined || groupByCol === null)
           throw new ValidationError("groupByColumn (or groupBy) is required");
 
-        const tableCheck = await validateTableExists(adapter, tableName);
+        let effectiveTable = tableName;
+        let effectiveRawValueCol = rawValueCol;
+        let tableCheck: { schema: string; table: string };
+        try {
+          tableCheck = await validateTableExists(adapter, effectiveTable);
+        } catch (tableErr: unknown) {
+          let recovered: { schema: string; table: string } | undefined;
+          if (effectiveTable.includes(".")) {
+            const dotIdx = effectiveTable.indexOf(".");
+            const swapped = `${effectiveTable.slice(dotIdx + 1)}.${effectiveTable.slice(0, dotIdx)}`;
+            try {
+              recovered = await validateTableExists(adapter, swapped);
+              effectiveTable = swapped;
+            } catch {
+              // ignore
+            }
+          } else if (
+            effectiveRawValueCol !== undefined &&
+            effectiveRawValueCol !== "*" &&
+            effectiveRawValueCol !== "1" &&
+            !effectiveRawValueCol.includes(".")
+          ) {
+            for (const candidate of [
+              `${effectiveTable}.${effectiveRawValueCol}`,
+              `${effectiveRawValueCol}.${effectiveTable}`,
+            ]) {
+              try {
+                recovered = await validateTableExists(adapter, candidate);
+                effectiveTable = candidate;
+                effectiveRawValueCol =
+                  input.column !== undefined &&
+                  input.column !== effectiveRawValueCol
+                    ? input.column
+                    : undefined;
+                break;
+              } catch {
+                // try next candidate
+              }
+            }
+          }
+          if (!recovered) throw tableErr;
+          tableCheck = recovered;
+        }
+
+        const initialValueCol =
+          (effectiveRawValueCol === undefined ||
+            effectiveRawValueCol === null) &&
+          statType === "count"
+            ? "*"
+            : effectiveRawValueCol;
+        if (initialValueCol === undefined || initialValueCol === null)
+          throw new ValidationError("valueColumn (or column) is required");
+
         let valueCol = initialValueCol;
         if (
           valueCol !== "*" &&
@@ -527,15 +576,62 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
           valueCol = "*";
         }
 
-        const colsToValidate = [groupByCol];
+        let colsToValidate = [groupByCol];
         if (valueCol !== "*" && valueCol !== "1") {
           colsToValidate.push(valueCol);
         }
-        const resolvedCols = await validateColumnsExist(
-          adapter,
-          tableName,
-          colsToValidate,
-        );
+        let resolvedCols: string[];
+        try {
+          resolvedCols = await validateColumnsExist(
+            adapter,
+            effectiveTable,
+            colsToValidate,
+          );
+        } catch (colErr: unknown) {
+          let recoveredCols: string[] | undefined;
+          if (
+            !effectiveTable.includes(".") &&
+            valueCol !== "*" &&
+            valueCol !== "1" &&
+            !valueCol.includes(".") &&
+            statType === "count"
+          ) {
+            for (const candidate of [
+              `${valueCol}.${effectiveTable}`,
+              `${effectiveTable}.${valueCol}`,
+            ]) {
+              try {
+                const recoveredTable = await validateTableExists(
+                  adapter,
+                  candidate,
+                );
+                const nextValueCol =
+                  input.column !== undefined &&
+                  input.column !== effectiveRawValueCol
+                    ? input.column
+                    : "*";
+                const nextCols = [groupByCol];
+                if (nextValueCol !== "*" && nextValueCol !== "1") {
+                  nextCols.push(nextValueCol);
+                }
+                recoveredCols = await validateColumnsExist(
+                  adapter,
+                  candidate,
+                  nextCols,
+                );
+                effectiveTable = candidate;
+                tableCheck = recoveredTable;
+                valueCol = nextValueCol;
+                colsToValidate = nextCols;
+                break;
+              } catch {
+                // try next candidate
+              }
+            }
+          }
+          if (!recoveredCols) throw colErr;
+          resolvedCols = recoveredCols;
+        }
 
         if (statType !== "count") {
           if (valueCol === "*" || valueCol === "1") {
@@ -548,10 +644,10 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
               },
             );
           }
-          await validateNumericColumn(adapter, tableName, valueCol);
+          await validateNumericColumn(adapter, effectiveTable, valueCol);
         }
 
-        const table = formatStatTable(tableName, tableCheck);
+        const table = formatStatTable(effectiveTable, tableCheck);
         const resolvedGroupByCol = resolvedCols[0] ?? groupByCol;
         const resolvedValueCol =
           valueCol !== "*" && valueCol !== "1"
@@ -584,14 +680,14 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const { whereSql: whereClauseSql, whereParams: queryParams } =
           await buildStatWhereClause(
             adapter,
-            tableName,
+            effectiveTable,
             tableCheck.table,
             input,
           );
         const orderDirection = input.orderDirection === "asc" ? "ASC" : "DESC";
         const orderClause =
           input.orderBy === "value"
-            ? `CASE WHEN ${aggSqlAlias} IS NULL THEN 1 ELSE 0 END, ${aggSqlAlias} ${orderDirection}`
+            ? `${aggSqlAlias} ${orderDirection} NULLS LAST`
             : `${groupByColumn} ${orderDirection}`;
 
         // exactIntSum: for groups whose finite values are all integers, use an

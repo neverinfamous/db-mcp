@@ -6791,13 +6791,17 @@ function normalizeParams(
       typeof args[0] === "string" &&
       typeof args[1] === "string"
     ) {
-      const cleanArg0 = args[0]
-        .trim()
+      const rawArg0 = args[0].trim();
+      const cleanArg0 = rawArg0
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim();
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
       const isMainOrTemp = ["main", "temp"].includes(cleanArg0.toLowerCase());
+      const isSwappedMainOrTemp =
+        !isMainOrTemp &&
+        ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !cleanArg0.includes(".");
       const isAttachedSchemaPattern =
         args.length >= 4 &&
         typeof args[2] === "string" &&
@@ -6830,6 +6834,22 @@ function normalizeParams(
           /^["'`[].*["'`\]]$/.test(rawTbl)
             ? `${cleanArg0}.${rawTbl}`
             : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      } else if (
+        isSwappedMainOrTemp &&
+        cleanArg0 !== "" &&
+        cleanArg0 !== "*" &&
+        cleanArg0 !== "1" &&
+        !isWhereString(args[0]) &&
+        !isStatWord(args[0]) &&
+        !isOrderByWord(args[0]) &&
+        !isOrderDirWord(args[0])
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+          /^["'`[].*["'`\]]$/.test(rawArg0)
+            ? `${cleanArg1}.${rawArg0}`
+            : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
       }
     }
@@ -6932,8 +6952,8 @@ function normalizeParams(
       typeof args[0] === "string" &&
       typeof args[1] === "string"
     ) {
-      const cleanArg0 = args[0]
-        .trim()
+      const rawArg0 = args[0].trim();
+      const cleanArg0 = rawArg0
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim();
       const rawTbl = args[1].trim();
@@ -6943,9 +6963,28 @@ function normalizeParams(
         args[2].trim() !== "" &&
         !isWhereString(args[2]) &&
         !isBucketNum(args[2]);
-      const isMainOrTempWithRecord =
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
-        isRecord(args[2]);
+      const isSchemaWithRecord =
+        isRecord(args[2]) &&
+        (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+          ["main", "temp"].includes(cleanArg1.toLowerCase()) ||
+          (!("operator" in args[2]) &&
+            !("op" in args[2]) &&
+            !("value" in args[2]) &&
+            !("val" in args[2]) &&
+            !("values" in args[2]) &&
+            ("column" in args[2] ||
+              "columnName" in args[2] ||
+              "column_name" in args[2] ||
+              "col" in args[2] ||
+              "field" in args[2] ||
+              "valueColumn" in args[2] ||
+              "value_column" in args[2] ||
+              "targetColumn" in args[2] ||
+              "target_column" in args[2])));
+      const isSwappedMainOrTemp =
+        !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !cleanArg0.includes(".");
       if (
         cleanArg0 !== "" &&
         !isWhereString(args[0]) &&
@@ -6954,13 +6993,26 @@ function normalizeParams(
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !isWhereString(args[1]) &&
         !isBucketNum(args[1]) &&
-        (thirdIsCol || isMainOrTempWithRecord)
+        (thirdIsCol || isSchemaWithRecord)
       ) {
         const combinedTbl =
           /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
           /^["'`[].*["'`\]]$/.test(rawTbl)
             ? `${cleanArg0}.${rawTbl}`
             : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      } else if (
+        isSwappedMainOrTemp &&
+        cleanArg0 !== "" &&
+        !isWhereString(args[0]) &&
+        !isBucketNum(args[0]) &&
+        (thirdIsCol || isSchemaWithRecord)
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+          /^["'`[].*["'`\]]$/.test(rawArg0)
+            ? `${cleanArg1}.${rawArg0}`
+            : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
       }
     }

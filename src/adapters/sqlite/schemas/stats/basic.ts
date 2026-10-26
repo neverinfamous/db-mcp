@@ -255,25 +255,35 @@ export const StatsCountSchema = z.object({
 
 export const GroupByStatsSchema = z.object({
   table: z.preprocess(nullToUndefined, z.string().trim().min(1).optional()).describe("Table name"),
-  tableName: z.preprocess(nullToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
+  tableName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
   valueColumn: z
     .preprocess(
-      (val) => (val === null ? undefined : val === 1 || val === 1n ? "1" : val),
+      (val) =>
+        val === null || (typeof val === "string" && val.trim() === "")
+          ? undefined
+          : val === 1 || val === 1n
+            ? "1"
+            : val,
       z.string().trim().min(1).optional(),
     )
     .describe("Column for statistical value"),
   column: z
     .preprocess(
-      (val) => (val === null ? undefined : val === 1 || val === 1n ? "1" : val),
+      (val) =>
+        val === null || (typeof val === "string" && val.trim() === "")
+          ? undefined
+          : val === 1 || val === 1n
+            ? "1"
+            : val,
       z.string().trim().min(1).optional(),
     )
     .describe("Alias for valueColumn"),
-  groupByColumn: z.preprocess(nullToUndefined, z.string().trim().min(1).optional()).describe("Column to group by"),
-  groupBy: z.preprocess(nullToUndefined, z.string().trim().min(1).optional()).describe("Alias for groupByColumn"),
+  groupByColumn: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Column to group by"),
+  groupBy: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for groupByColumn"),
   stat: z
-    .preprocess(nullToUndefined, z.string().optional())
+    .preprocess(nullOrBlankToUndefined, z.string().optional())
     .describe("Statistic type: 'sum', 'avg', 'min', 'max', or 'count' (default: 'count')"),
-  statistic: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for stat"),
+  statistic: z.preprocess(nullOrBlankToUndefined, z.string().optional()).describe("Alias for stat"),
   conditions: z
     .preprocess(
       normalizeConditions,
