@@ -133,6 +133,70 @@ const SENTIMENT_PARAM_ALIASES: Record<string, string> = {
   condition: "conditions", filter: "conditions", where: "whereClause",
 };
 
+function splitUnquotedDots(ref: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let inQuote: string | null = null;
+  for (let i = 0; i < ref.length; i++) {
+    const ch = ref[i] ?? "";
+    if (inQuote !== null) {
+      current += ch;
+      if (inQuote === "[") {
+        if (ch === "]") inQuote = null;
+      } else if (ch === inQuote) {
+        if (ref[i + 1] === inQuote) {
+          current += ref[i + 1] ?? "";
+          i++;
+        } else {
+          inQuote = null;
+        }
+      }
+    } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+      inQuote = ch;
+      current += ch;
+    } else if (ch === ".") {
+      parts.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  parts.push(current.trim());
+  return parts;
+}
+
+function splitUnquotedCommas(input: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let inQuote: string | null = null;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i] ?? "";
+    if (inQuote !== null) {
+      current += ch;
+      if (inQuote === "[") {
+        if (ch === "]") inQuote = null;
+      } else if (ch === inQuote) {
+        if (input[i + 1] === inQuote) {
+          current += input[i + 1] ?? "";
+          i++;
+        } else {
+          inQuote = null;
+        }
+      }
+    } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+      inQuote = ch;
+      current += ch;
+    } else if (ch === ",") {
+      parts.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  parts.push(current.trim());
+  return parts;
+}
+
 function preprocessTextToolParams(
   params: unknown,
   aliasMap: Record<string, string>,
@@ -153,10 +217,12 @@ function preprocessTextToolParams(
     if (
       (cur === undefined ||
         (cur === null && normalized[alias] !== null) ||
+        (Array.isArray(cur) && cur.length === 0 && canonical === "columns") ||
         (typeof cur === "string" &&
           cur.trim() === "" &&
           (canonical === "table" ||
             canonical === "column" ||
+            canonical === "columns" ||
             canonical === "search" ||
             canonical === "pattern" ||
             canonical === "mode" ||
@@ -164,6 +230,7 @@ function preprocessTextToolParams(
             canonical === "customPattern" ||
             canonical === "schema" ||
             canonical === "maxDistance" ||
+            canonical === "maxSplits" ||
             canonical === "tokenize" ||
             canonical === "includeRowData" ||
             canonical === "limit" ||
@@ -225,6 +292,72 @@ function preprocessTextToolParams(
             normalized[flagsKey] = rxFlags;
           }
         }
+      }
+    }
+  }
+
+  if (
+    (normalized["table"] === undefined || normalized["table"] === null) &&
+    aliasMap !== SENTIMENT_PARAM_ALIASES
+  ) {
+    let candidateColRef: string | undefined;
+    if (
+      typeof normalized["column"] === "string" &&
+      normalized["column"].trim() !== ""
+    ) {
+      candidateColRef = normalized["column"].trim();
+    } else if (normalized["columns"] !== undefined) {
+      const rawCols = normalized["columns"];
+      if (Array.isArray(rawCols) && typeof rawCols[0] === "string") {
+        candidateColRef = rawCols[0].trim();
+      } else if (
+        rawCols instanceof Set ||
+        Object.prototype.toString.call(rawCols) === "[object Set]"
+      ) {
+        const arr = Array.from(rawCols as Iterable<unknown>);
+        if (typeof arr[0] === "string") {
+          candidateColRef = arr[0].trim();
+        }
+      } else if (typeof rawCols === "string" && rawCols.trim() !== "") {
+        const trimmedCols = rawCols.trim();
+        if (trimmedCols.startsWith("[") && trimmedCols.endsWith("]")) {
+          try {
+            const parsedCols = JSON.parse(trimmedCols) as unknown;
+            if (Array.isArray(parsedCols) && typeof parsedCols[0] === "string") {
+              candidateColRef = parsedCols[0].trim();
+            }
+          } catch {
+            /* ignore */
+          }
+        }
+        if (candidateColRef === undefined) {
+          const commaParts = splitUnquotedCommas(trimmedCols);
+          if (commaParts[0] !== undefined && commaParts[0] !== "") {
+            candidateColRef = commaParts[0];
+          }
+        }
+      }
+    }
+    if (candidateColRef?.includes(".")) {
+      const dotParts = splitUnquotedDots(candidateColRef);
+      if (
+        dotParts.length === 2 &&
+        dotParts[0] !== undefined &&
+        dotParts[0] !== "" &&
+        dotParts[1] !== undefined &&
+        dotParts[1] !== ""
+      ) {
+        normalized["table"] = dotParts[0];
+      } else if (
+        dotParts.length === 3 &&
+        dotParts[0] !== undefined &&
+        dotParts[0] !== "" &&
+        dotParts[1] !== undefined &&
+        dotParts[1] !== "" &&
+        dotParts[2] !== undefined &&
+        dotParts[2] !== ""
+      ) {
+        normalized["table"] = `${dotParts[0]}.${dotParts[1]}`;
       }
     }
   }
@@ -307,19 +440,40 @@ function preprocessTextToolParams(
     }
   }
 
+  if (
+    normalized["conditions"] instanceof Set ||
+    Object.prototype.toString.call(normalized["conditions"]) === "[object Set]"
+  ) {
+    normalized["conditions"] = Array.from(
+      normalized["conditions"] as Iterable<unknown>,
+    );
+  }
+
   if (isRecord(normalized["conditions"])) {
     const cond = normalized["conditions"];
     if (
       ("column" in cond || "field" in cond || "col" in cond) &&
-      ("operator" in cond || "op" in cond)
+      ("operator" in cond || "op" in cond || "value" in cond || "val" in cond)
     ) {
       normalized["conditions"] = [cond];
     } else {
-      normalized["conditions"] = Object.entries(cond).map(([column, value]) => ({
-        column,
-        operator: value === null ? "IS" : Array.isArray(value) ? "IN" : "=",
-        value,
-      }));
+      normalized["conditions"] = Object.entries(cond).map(([column, value]) => {
+        const normalizedVal =
+          value instanceof Set ||
+          Object.prototype.toString.call(value) === "[object Set]"
+            ? Array.from(value as Iterable<unknown>)
+            : value;
+        return {
+          column,
+          operator:
+            normalizedVal === null
+              ? "IS"
+              : Array.isArray(normalizedVal)
+                ? "IN"
+                : "=",
+          value: normalizedVal,
+        };
+      });
     }
   }
 

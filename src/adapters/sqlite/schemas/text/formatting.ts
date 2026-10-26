@@ -36,8 +36,16 @@ const coerceBoolean = (val: unknown): unknown => {
     if (val === 1) return true;
     if (val === 0) return false;
   }
+  if (typeof val === "bigint") {
+    if (val === 1n) return true;
+    if (val === 0n) return false;
+  }
   if (typeof val === "string") {
-    const lower = val.trim().toLowerCase();
+    const lower = val
+      .trim()
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .trim()
+      .toLowerCase();
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
     if (lower === "") return undefined;
@@ -79,6 +87,12 @@ const splitTopLevelCommaList = (input: string): string[] => {
 };
 
 const coerceConcatColumns = (val: unknown): unknown => {
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    return Array.from(val as Iterable<unknown>);
+  }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return [val];

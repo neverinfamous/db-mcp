@@ -468,6 +468,42 @@ describe("Text Helpers", () => {
       };
       expect(threePartConcat.success).toBe(true);
       expect(threePartConcat.rows[0]?.value).toBe("u2@example.com - user");
+
+      // 5. Derive table from 2-part and 3-part column/columns when table is omitted, Set columns, BigInt/quoted boolean trim, and single-condition JSON without operator
+      const derivedTableSplit = (await tools.get("sqlite_text_split")?.({
+        column: "three_part.email",
+        delimiter: "@",
+        trim: 1n,
+        conditions: '{"column":"id","value":1}',
+      })) as {
+        success: boolean;
+        rows: { rowid: number | string; parts: string[] }[];
+      };
+      expect(derivedTableSplit.success).toBe(true);
+      expect(derivedTableSplit.rows[0]?.parts).toEqual(["u1", "example.com"]);
+
+      const derivedTableConcat = (await tools.get("sqlite_text_concat")?.({
+        columns: new Set(["main.three_part.email", "main.three_part.tag"]),
+        separator: "::",
+        conditions: new Set([{ column: "id", value: 2 }]),
+      })) as {
+        success: boolean;
+        rows: { rowid: number | string; value: string }[];
+      };
+      expect(derivedTableConcat.success).toBe(true);
+      expect(derivedTableConcat.rows[0]?.value).toBe("u2@example.com::user");
+
+      const variadicMainConcat = (await tools.get("sqlite_text_concat")?.({
+        table: "main",
+        columns: ["three_part", "email", "tag"],
+        separator: "|",
+        conditions: { id: 1 },
+      })) as {
+        success: boolean;
+        rows: { rowid: number | string; value: string }[];
+      };
+      expect(variadicMainConcat.success).toBe(true);
+      expect(variadicMainConcat.rows[0]?.value).toBe("u1@example.com|admin");
     });
   });
 });

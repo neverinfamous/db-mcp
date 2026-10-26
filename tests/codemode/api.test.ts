@@ -2437,6 +2437,66 @@ describe("codemode api", () => {
         },
         expect.any(Object),
       );
+
+      // Schema-first & trailing options & 2-part column-only & Set disambiguation
+      await textApi["split"]?.("main", "users", { column: "email", delimiter: "@" });
+      expect(splitTool.handler).toHaveBeenCalledWith(
+        {
+          schema: "main",
+          table: "users",
+          column: "email",
+          delimiter: "@",
+        },
+        expect.any(Object),
+      );
+
+      await textApi["split"]?.("aux_db", "items", "a", ",", { id: 1 }, 5, 0, 2, true);
+      expect(splitTool.handler).toHaveBeenCalledWith(
+        {
+          schema: "aux_db",
+          table: "items",
+          column: "a",
+          delimiter: ",",
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+          limit: 5,
+          offset: 0,
+          maxSplits: 2,
+          trim: true,
+        },
+        expect.any(Object),
+      );
+
+      await textApi["split"]?.("users.email", "@");
+      expect(splitTool.handler).toHaveBeenCalledWith(
+        {
+          column: "users.email",
+          delimiter: "@",
+        },
+        expect.any(Object),
+      );
+
+      await textApi["concat"]?.("aux_db", "items", new Set(["a", "b"]), "|", { id: 1 }, 5, 0);
+      expect(concatTool.handler).toHaveBeenCalledWith(
+        {
+          schema: "aux_db",
+          table: "items",
+          columns: ["a", "b"],
+          separator: "|",
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+          limit: 5,
+          offset: 0,
+        },
+        expect.any(Object),
+      );
+
+      await textApi["concat"]?.(["users.first", "users.last"], ":");
+      expect(concatTool.handler).toHaveBeenCalledWith(
+        {
+          columns: ["users.first", "users.last"],
+          separator: ":",
+        },
+        expect.any(Object),
+      );
     });
 
     it("should disambiguate positional arguments for text.case, text.upper, text.lower, and text.substring", async () => {

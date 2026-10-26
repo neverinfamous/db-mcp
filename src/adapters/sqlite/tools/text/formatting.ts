@@ -27,7 +27,10 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
+import {
+  parseTableReference,
+  quoteSingleIdentifier,
+} from "../../../../utils/identifiers.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -58,17 +61,50 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
         const input = TextConcatSchema.parse(preprocessConcatParams(params));
 
         // Validate and quote identifiers, then verify columns exist
-        const tableCheck = await validateTableExists(adapter, input.table);
+        let effectiveTable = input.table;
+        let effectiveColumns = input.columns;
+        let tableCheck: { schema: string; table: string };
+        try {
+          tableCheck = await validateTableExists(adapter, effectiveTable);
+        } catch (err: unknown) {
+          const parsedTbl = parseTableReference(effectiveTable);
+          const firstCol = effectiveColumns[0];
+          if (
+            parsedTbl.schema === undefined &&
+            firstCol !== undefined &&
+            effectiveColumns.length >= 2
+          ) {
+            const isSimpleSchema = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
+              effectiveTable.trim(),
+            );
+            const isSimpleTbl = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
+              firstCol.trim(),
+            );
+            const candidateTable =
+              isSimpleSchema && isSimpleTbl
+                ? `${effectiveTable.trim()}.${firstCol.trim()}`
+                : `${quoteSingleIdentifier(effectiveTable.trim())}.${quoteSingleIdentifier(firstCol.trim())}`;
+            try {
+              tableCheck = await validateTableExists(adapter, candidateTable);
+              effectiveTable = candidateTable;
+              effectiveColumns = effectiveColumns.slice(1);
+            } catch {
+              throw err;
+            }
+          } else {
+            throw err;
+          }
+        }
         const resolvedCols = await validateColumnsExist(
           adapter,
-          input.table,
-          input.columns,
+          effectiveTable,
+          effectiveColumns,
         );
 
-        const table = formatRegexTable(input.table, tableCheck);
+        const table = formatRegexTable(effectiveTable, tableCheck);
         const existingColumns = await getTableColumnSet(adapter, tableCheck);
 
-        const colInfo = input.columns.map((col, idx) => {
+        const colInfo = effectiveColumns.map((col, idx) => {
           const resolvedCol = resolvedCols[idx] ?? col;
           const colName = resolveBareColumnName(
             resolvedCol,
@@ -102,7 +138,7 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.conditions || input.whereClause) {
           const { whereSql, whereParams } = await buildRegexWhereClause(
             adapter,
-            input.table,
+            effectiveTable,
             table,
             tableCheck.table,
             input,
