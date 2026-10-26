@@ -1437,6 +1437,108 @@ describe("Stats Tools", () => {
         { column: "upper_freq", error: "Not numeric" },
         { column: "doubled", count: 0, avg: null, min: null, max: null },
       ]);
+
+      // 6. Positional schema, swapped (table, schema), (schema, optionsObj), and attached DB calls
+      const sumSwappedMain = await sqlite.stats.statsSummary(
+        "freq_edge",
+        "main",
+      );
+      expect(sumSwappedMain.success).toBe(true);
+      expect(sumSwappedMain.summaries.length).toBeGreaterThanOrEqual(2);
+
+      const sumSwappedMainCols = await sqlite.stats.statsSummary(
+        "freq_edge",
+        "main",
+        ["big64"],
+      );
+      expect(sumSwappedMainCols.success).toBe(true);
+      expect(sumSwappedMainCols.summaries[0]?.column).toBe("big64");
+
+      const sumSchemaOpts = await sqlite.stats.statsSummary("main", {
+        table: "freq_edge",
+        columns: ["big64"],
+      });
+      expect(sumSchemaOpts.success).toBe(true);
+      expect(sumSchemaOpts.summaries[0]?.column).toBe("big64");
+
+      const sum3ArgOpts = await sqlite.stats.statsSummary(
+        "main",
+        "freq_edge",
+        { columns: ["big64"] },
+      );
+      expect(sum3ArgOpts.success).toBe(true);
+      expect(sum3ArgOpts.summaries[0]?.column).toBe("big64");
+
+      const sumBlankAlias = await sqlite.stats.statsSummary({
+        table: "",
+        tableName: "freq_edge",
+        column: "",
+        columns: ["big64"],
+      });
+      expect(sumBlankAlias.success).toBe(true);
+      expect(sumBlankAlias.summaries[0]?.column).toBe("big64");
+
+      await sqlite.admin.attachDatabase({
+        filePath: ":memory:",
+        alias: "aux_stat5",
+      });
+      await adapter.executeWriteQuery(
+        "CREATE TABLE aux_stat5.aux_items (id INTEGER PRIMARY KEY, category TEXT, price REAL)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO aux_stat5.aux_items (category, price) VALUES ('a', 10.5), ('a', 20.5), ('b', 30.0)",
+      );
+
+      for (const [idx, call] of [
+        () => sqlite.stats.statsSummary("aux_stat5", "aux_items"),
+        () => sqlite.stats.statsSummary("aux_items", "aux_stat5"),
+        () => sqlite.stats.statsSummary("aux_stat5", "aux_items", ["price"]),
+        () => sqlite.stats.statsSummary("aux_items", "aux_stat5", ["price"]),
+        () => sqlite.stats.statsSummary("aux_stat5", "aux_items", "price"),
+        () =>
+          sqlite.stats.statsSummary("aux_stat5", "aux_items", "id", "price"),
+        () =>
+          sqlite.stats.statsSummary("aux_stat5", {
+            table: "aux_items",
+            columns: ["price"],
+          }),
+        () =>
+          sqlite.stats.statsSummary("aux_stat5", "aux_items", {
+            columns: ["price"],
+          }),
+        () => sqlite.stats.statsSummary({ table: "aux_items.aux_stat5" }),
+      ].entries()) {
+        const res = await call();
+        expect(res, JSON.stringify({ idx, res })).toMatchObject({
+          success: true,
+        });
+        const priceStat = res.summaries.find(
+          (s: { column: string }) => s.column === "price",
+        );
+        expect(priceStat).toMatchObject({
+          column: "price",
+          count: 3,
+          min: 10.5,
+          max: 30,
+        });
+      }
+
+      for (const call of [
+        () =>
+          sqlite.stats.statsFrequency("aux_stat5", "aux_items", "category"),
+        () =>
+          sqlite.stats.statsFrequency("aux_items", "aux_stat5", "category"),
+        () =>
+          sqlite.stats.statsFrequency("aux_stat5", "category", {
+            table: "aux_items",
+            limit: 5,
+          }),
+      ]) {
+        const res = await call();
+        expect(res.success).toBe(true);
+        expect(res.distinctValues).toBe(2);
+        expect(res.distribution[0]).toEqual({ value: "a", frequency: 2 });
+      }
     });
   });
 });

@@ -14,7 +14,7 @@ import {
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
-import { resolveAliases } from "../../types.js";
+import { resolveAliasesMoved } from "../../types.js";
 import type {
   ToolDefinition,
   RequestContext,
@@ -44,7 +44,7 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Summary Stats"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        let aliasedParams = resolveAliases(params, {
+        let aliasedParams = resolveAliasesMoved(params, {
           tableName: "table",
           name: "table",
           tbl: "table",
@@ -63,11 +63,63 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
         aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = SummaryStatsSchema.parse(aliasedParams);
 
-        const tableName = input.table ?? input.tableName;
+        let tableName = input.table ?? input.tableName;
         if (tableName === undefined || tableName === null)
           throw new ValidationError("table is required");
 
-        const tableCheck = await validateTableExists(adapter, tableName);
+        let effectiveColumns = input.columns;
+        let tableCheck: { schema: string; table: string };
+        try {
+          tableCheck = await validateTableExists(adapter, tableName);
+        } catch (tableErr: unknown) {
+          let recovered: { schema: string; table: string } | undefined;
+          if (tableName.includes(".")) {
+            const dotIdx = tableName.indexOf(".");
+            const partA = tableName.slice(0, dotIdx);
+            const partB = tableName.slice(dotIdx + 1);
+            try {
+              recovered = await validateTableExists(
+                adapter,
+                `${partB}.${partA}`,
+              );
+              tableName = `${partB}.${partA}`;
+            } catch {
+              // ignore
+            }
+          } else if (
+            effectiveColumns !== undefined &&
+            effectiveColumns.length >= 1
+          ) {
+            const firstCol = effectiveColumns[0];
+            const restCols =
+              effectiveColumns.length > 1
+                ? effectiveColumns.slice(1)
+                : undefined;
+            if (firstCol !== undefined && !firstCol.includes(".")) {
+              try {
+                recovered = await validateTableExists(
+                  adapter,
+                  `${tableName}.${firstCol}`,
+                );
+                tableName = `${tableName}.${firstCol}`;
+                effectiveColumns = restCols;
+              } catch {
+                try {
+                  recovered = await validateTableExists(
+                    adapter,
+                    `${firstCol}.${tableName}`,
+                  );
+                  tableName = `${firstCol}.${tableName}`;
+                  effectiveColumns = restCols;
+                } catch {
+                  // ignore
+                }
+              }
+            }
+          }
+          if (!recovered) throw tableErr;
+          tableCheck = recovered;
+        }
         const table = formatStatTable(tableName, tableCheck);
 
         const pragmaQuery = tableCheck.schema
@@ -122,6 +174,26 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
           ]),
         );
 
+        if (
+          !tableName.includes(".") &&
+          effectiveColumns !== undefined &&
+          effectiveColumns.length >= 1
+        ) {
+          const firstCol = effectiveColumns[0];
+          if (
+            firstCol !== undefined &&
+            !firstCol.includes(".") &&
+            !columnTypeMap.has(firstCol.toLowerCase()) &&
+            tableCheck.schema.toLowerCase() === firstCol.toLowerCase()
+          ) {
+            tableName = `${tableCheck.schema}.${tableCheck.table}`;
+            effectiveColumns =
+              effectiveColumns.length > 1
+                ? effectiveColumns.slice(1)
+                : undefined;
+          }
+        }
+
         const isWildcardColumn = (col: string): boolean =>
           !columnTypeMap.has("*") &&
           (col === "*" ||
@@ -139,8 +211,8 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
           hidden: number;
           isExplicit: boolean;
         }[];
-        if (input.columns !== undefined) {
-          const explicitColsToValidate = input.columns.filter(
+        if (effectiveColumns !== undefined) {
+          const explicitColsToValidate = effectiveColumns.filter(
             (c) => !isWildcardColumn(c),
           );
           const validatedCols =
@@ -156,7 +228,7 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
           );
           let validatedIdx = 0;
           resolvedCols = [];
-          for (const rawInputCol of input.columns) {
+          for (const rawInputCol of effectiveColumns) {
             if (isWildcardColumn(rawInputCol)) {
               for (const c of tableColumns) {
                 if (c.hidden !== 1 && isNumericType(c.type)) {

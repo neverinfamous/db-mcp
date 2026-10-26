@@ -7535,6 +7535,8 @@ function normalizeParams(
         typeof args[2] === "string" &&
         args[2].trim() !== "" &&
         !isWhereString(args[2]) &&
+        !/^(?:nan|[+-]?infinity)$/i.test(args[2].trim()) &&
+        !/^0[xbo]/i.test(args[2].trim()) &&
         isNaN(Number(args[2].trim()));
       const thirdIsColRecord =
         isRecord(args[2]) &&
@@ -7559,13 +7561,13 @@ function normalizeParams(
         !isKnownSchema &&
         ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !cleanArg0.includes(".");
-      const isCustomSchemaWith4thArg =
-        args.length >= 4 &&
+      const isCustomSchemaWithCol =
+        args.length >= 3 &&
         cleanArg0 !== "" &&
         !isWhereString(args[0]) &&
         isNaN(Number(cleanArg0));
       if (
-        (isKnownSchema || isCustomSchemaWith4thArg || thirdIsColRecord) &&
+        (isKnownSchema || isCustomSchemaWithCol || thirdIsColRecord) &&
         cleanArg0 !== "" &&
         !isWhereString(args[0]) &&
         isNaN(Number(cleanArg0)) &&
@@ -7647,19 +7649,52 @@ function normalizeParams(
       typeof args[0] === "string" &&
       typeof args[1] === "string"
     ) {
-      const cleanArg0 = args[0]
-        .trim()
+      const rawArg0 = args[0].trim();
+      const cleanArg0 = rawArg0
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim();
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
       const isKnownSchema = ["main", "temp"].includes(cleanArg0.toLowerCase());
+      const isSwappedMainOrTemp =
+        !isKnownSchema &&
+        ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !cleanArg0.includes(".");
+      const thirdIsColsRecord =
+        args.length >= 3 &&
+        isRecord(args[2]) &&
+        !isStringSet(args[2]) &&
+        !(
+          "operator" in args[2] ||
+          "op" in args[2] ||
+          "value" in args[2] ||
+          "val" in args[2] ||
+          "values" in args[2]
+        ) &&
+        ("columns" in args[2] ||
+          "column" in args[2] ||
+          "columnName" in args[2] ||
+          "column_name" in args[2] ||
+          "col" in args[2] ||
+          "cols" in args[2] ||
+          "columnNames" in args[2] ||
+          "column_names" in args[2] ||
+          "fields" in args[2] ||
+          "field" in args[2] ||
+          "selectColumns" in args[2] ||
+          "select_columns" in args[2] ||
+          "selectColumn" in args[2] ||
+          "select_column" in args[2] ||
+          "returnColumns" in args[2] ||
+          "return_columns" in args[2] ||
+          "select" in args[2]);
       const isCustomSchemaWithCols =
         args.length >= 3 &&
         cleanArg0 !== "" &&
         !isWhereString(args[0]) &&
         (isStringArray(args[2]) ||
           isStringSet(args[2]) ||
+          thirdIsColsRecord ||
           (args.length >= 4 &&
             (isStringArray(args[3]) || isStringSet(args[3]))));
       if (
@@ -7673,6 +7708,17 @@ function normalizeParams(
           /^["'`[].*["'`\]]$/.test(rawTbl)
             ? `${cleanArg0}.${rawTbl}`
             : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      } else if (
+        isSwappedMainOrTemp &&
+        cleanArg0 !== "" &&
+        !isWhereString(args[0])
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+          /^["'`[].*["'`\]]$/.test(rawArg0)
+            ? `${cleanArg1}.${rawArg0}`
+            : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
       }
     }
@@ -18346,6 +18392,11 @@ function normalizeParams(
                         "database",
                         "db",
                         "alias",
+                        "table",
+                        "tableName",
+                        "table_name",
+                        "tbl",
+                        ...(argKeys.length > 1 ? ["name"] : []),
                         ...(result["column"] === undefined
                           ? [
                               "column",
@@ -18376,6 +18427,11 @@ function normalizeParams(
                         "database",
                         "db",
                         "alias",
+                        "table",
+                        "tableName",
+                        "table_name",
+                        "tbl",
+                        ...(argKeys.length > 1 ? ["name"] : []),
                         ...(result["columns"] === undefined
                           ? [
                               "columns",
@@ -19673,7 +19729,7 @@ function normalizeParams(
       const restOptions: Record<string, unknown> = {};
       const mappedKeys = effectiveParamMapping.slice(0, posCount);
       if (
-        posCount === 1 &&
+        posCount >= 1 &&
         mappedKeys[0] === "table" &&
         typeof result["table"] === "string" &&
         result["schema"] === undefined &&
