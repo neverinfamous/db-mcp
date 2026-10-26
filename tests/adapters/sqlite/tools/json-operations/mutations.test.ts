@@ -313,6 +313,111 @@ describe("JSON Operations Tools - Mutations", () => {
       expect(emptyWhere.success).toBe(false);
       expect(emptyWhere.code).toBe("VALIDATION_ERROR");
     });
+
+    it("should support Set/Map sets, whitespace-padded paths, and attached-DB schema-first positional calls", async () => {
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        timestamp: new Date(),
+        requestId: "codemode-p6-test",
+        scopes: ["read", "write", "admin"],
+      });
+      const sqlite = api.createSandboxBindings() as {
+        admin: {
+          attach: (path: string, alias: string) => Promise<unknown>;
+          detach: (alias: string) => Promise<unknown>;
+        };
+        json: {
+          set: (...args: unknown[]) => Promise<{ rowsAffected: number }>;
+          remove: (...args: unknown[]) => Promise<{ rowsAffected: number }>;
+        };
+      };
+
+      // Set & Map in options and positional for json.set, plus whitespace-padded paths
+      const setOpt = await sqlite.json.set({
+        table: "json_docs",
+        column: "data",
+        sets: new Set([{ path: "  $.fromSet  ", value: 111 }]),
+        conditions: { id: 1 },
+      });
+      expect(setOpt.rowsAffected).toBe(1);
+
+      const mapPos = await sqlite.json.set(
+        "json_docs",
+        "data",
+        new Map([["  $.fromMap  ", 222]]),
+        { id: 1 },
+      );
+      expect(mapPos.rowsAffected).toBe(1);
+
+      // Set in options and positional for json.remove, plus whitespace-padded paths
+      const remSetOpt = await sqlite.json.remove({
+        table: "json_docs",
+        column: "data",
+        paths: new Set(["  $.fromSet  "]),
+        conditions: { id: 1 },
+      });
+      expect(remSetOpt.rowsAffected).toBe(1);
+
+      const remSetPos = await sqlite.json.remove(
+        "json_docs",
+        "data",
+        new Set(["  $.fromMap  "]),
+        { id: 1 },
+      );
+      expect(remSetPos.rowsAffected).toBe(1);
+
+      // Attached DB schema-first positional calls with sets and Set paths
+      await sqlite.admin.attach(":memory:", "aux_p6");
+      try {
+        await adapter.executeWriteQuery(
+          "CREATE TABLE aux_p6.aux_docs (id INTEGER PRIMARY KEY, doc TEXT)",
+        );
+        await adapter.executeWriteQuery(
+          `INSERT INTO aux_p6.aux_docs (id, doc) VALUES (1, '{"a": 1}')`,
+        );
+
+        const rAuxMap = await sqlite.json.set(
+          "aux_p6",
+          "aux_docs",
+          "doc",
+          { "$.b": 2 },
+          { id: 1 },
+        );
+        expect(rAuxMap.rowsAffected).toBe(1);
+
+        const rAuxArr = await sqlite.json.set(
+          "aux_p6",
+          "aux_docs",
+          "doc",
+          [{ path: "$.c", value: 3 }],
+          { id: 1 },
+        );
+        expect(rAuxArr.rowsAffected).toBe(1);
+
+        const rAux4Arg = await sqlite.json.set("aux_p6", "aux_docs", "doc", {
+          "$.d": 4,
+        });
+        expect(rAux4Arg.rowsAffected).toBe(1);
+
+        const rAuxRemSet = await sqlite.json.remove(
+          "aux_p6",
+          "aux_docs",
+          "doc",
+          new Set(["$.b", "$.c"]),
+          { id: 1 },
+        );
+        expect(rAuxRemSet.rowsAffected).toBe(1);
+
+        const checkAux = await adapter.executeReadQuery(
+          "SELECT doc FROM aux_p6.aux_docs WHERE id = 1",
+        );
+        expect(JSON.parse(String(checkAux.rows?.[0]?.doc))).toEqual({
+          a: 1,
+          d: 4,
+        });
+      } finally {
+        await sqlite.admin.detach("aux_p6");
+      }
+    });
   });
 
   describe("sqlite_json_remove", () => {

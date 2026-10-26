@@ -462,6 +462,29 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
           ),
           ["table", "column"],
         );
+        if (isRecord(aliasedParams)) {
+          if (
+            aliasedParams["path"] instanceof Set ||
+            Object.prototype.toString.call(aliasedParams["path"]) ===
+              "[object Set]"
+          ) {
+            aliasedParams = {
+              ...aliasedParams,
+              path: Array.from(aliasedParams["path"] as Iterable<unknown>),
+            };
+          } else if (
+            aliasedParams["path"] instanceof Map ||
+            Object.prototype.toString.call(aliasedParams["path"]) ===
+              "[object Map]"
+          ) {
+            aliasedParams = {
+              ...aliasedParams,
+              path: Object.fromEntries(
+                aliasedParams["path"] as Iterable<[string, unknown]>,
+              ),
+            };
+          }
+        }
         if (isRecord(aliasedParams) && Array.isArray(aliasedParams["path"])) {
           const pathArr = aliasedParams["path"];
           if (pathArr.length === 1 && typeof pathArr[0] === "string") {
@@ -806,6 +829,17 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
           ),
           ["table", "column"],
         );
+        if (
+          isRecord(aliasedParams) &&
+          (aliasedParams["path"] instanceof Set ||
+            Object.prototype.toString.call(aliasedParams["path"]) ===
+              "[object Set]")
+        ) {
+          aliasedParams = {
+            ...aliasedParams,
+            path: Array.from(aliasedParams["path"] as Iterable<unknown>),
+          };
+        }
         if (isRecord(aliasedParams) && Array.isArray(aliasedParams["path"])) {
           const pathArr = aliasedParams["path"];
           if (pathArr.length === 1 && typeof pathArr[0] === "string") {

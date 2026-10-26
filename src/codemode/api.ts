@@ -11374,6 +11374,67 @@ function normalizeParams(
     (groupName === "json" && methodName === "update") ||
     scopedKey === "json.update"
   ) {
+    const isSetMethod =
+      methodName === "set" ||
+      methodName === "put" ||
+      scopedKey === "json.set" ||
+      scopedKey === "json.put";
+    const allowedSingleSetKeys = new Set([
+      "path",
+      "jsonPath",
+      "value",
+      "newValue",
+      "data",
+    ]);
+    const isSetsPayload = (rawCandidate: unknown): boolean => {
+      if (!isSetMethod) return false;
+      let candidate: unknown = rawCandidate;
+      if (
+        candidate instanceof Set ||
+        Object.prototype.toString.call(candidate) === "[object Set]"
+      ) {
+        candidate = Array.from(candidate as Iterable<unknown>);
+      } else if (
+        candidate instanceof Map ||
+        Object.prototype.toString.call(candidate) === "[object Map]"
+      ) {
+        candidate = Object.fromEntries(
+          candidate as Iterable<[string, unknown]>,
+        );
+      } else if (typeof candidate === "string") {
+        const trimmedCandidate = candidate.trim();
+        if (
+          (trimmedCandidate.startsWith("[") &&
+            trimmedCandidate.endsWith("]")) ||
+          (trimmedCandidate.startsWith("{") && trimmedCandidate.endsWith("}"))
+        ) {
+          try {
+            candidate = JSON.parse(trimmedCandidate);
+          } catch {
+            // Leave as raw string
+          }
+        }
+      }
+      return (
+        (Array.isArray(candidate) &&
+          candidate.length > 0 &&
+          candidate.every(
+            (item) =>
+              isRecord(item) &&
+              (typeof item["path"] === "string" ||
+                typeof item["jsonPath"] === "string"),
+          )) ||
+        (isRecord(candidate) &&
+          (((typeof candidate["path"] === "string" ||
+            typeof candidate["jsonPath"] === "string") &&
+            ("value" in candidate ||
+              "newValue" in candidate ||
+              "data" in candidate) &&
+            Object.keys(candidate).every((k) => allowedSingleSetKeys.has(k))) ||
+            (Object.keys(candidate).length > 0 &&
+              Object.keys(candidate).every((k) => k.trim().startsWith("$")))))
+      );
+    };
     if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
@@ -11388,12 +11449,13 @@ function normalizeParams(
       if (args.length >= 4 && typeof args[2] === "string") {
         const rawCol = args[2].trim();
         const hasPathFourthArg =
-          args.length >= 5 &&
-          ((typeof args[3] === "string" && args[3].trim().startsWith("$")) ||
-            (Array.isArray(args[3]) &&
-              args[3].length === 1 &&
-              typeof args[3][0] === "string" &&
-              args[3][0].trim().startsWith("$")));
+          (args.length >= 5 &&
+            ((typeof args[3] === "string" && args[3].trim().startsWith("$")) ||
+              (Array.isArray(args[3]) &&
+                args[3].length === 1 &&
+                typeof args[3][0] === "string" &&
+                args[3][0].trim().startsWith("$")))) ||
+          isSetsPayload(args[3]);
         const isSchemaPrefix =
           ["main", "temp"].includes(cleanArg0.toLowerCase()) ||
           (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) && hasPathFourthArg);
@@ -11446,53 +11508,7 @@ function normalizeParams(
         args = [combinedTbl, ...args.slice(2)];
       }
     }
-    const isSetMethod =
-      methodName === "set" ||
-      methodName === "put" ||
-      scopedKey === "json.set" ||
-      scopedKey === "json.put";
-    const allowedSingleSetKeys = new Set([
-      "path",
-      "jsonPath",
-      "value",
-      "newValue",
-      "data",
-    ]);
-    let candidateSetsArg: unknown = args[2];
-    if (typeof candidateSetsArg === "string") {
-      const trimmedCandidate = candidateSetsArg.trim();
-      if (
-        (trimmedCandidate.startsWith("[") && trimmedCandidate.endsWith("]")) ||
-        (trimmedCandidate.startsWith("{") && trimmedCandidate.endsWith("}"))
-      ) {
-        try {
-          candidateSetsArg = JSON.parse(trimmedCandidate);
-        } catch {
-          // Leave as raw string
-        }
-      }
-    }
-    const isSetsArg =
-      isSetMethod &&
-      ((Array.isArray(candidateSetsArg) &&
-        candidateSetsArg.length > 0 &&
-        candidateSetsArg.every(
-          (item) =>
-            isRecord(item) &&
-            (typeof item["path"] === "string" ||
-              typeof item["jsonPath"] === "string"),
-        )) ||
-        (isRecord(candidateSetsArg) &&
-          (((typeof candidateSetsArg["path"] === "string" ||
-            typeof candidateSetsArg["jsonPath"] === "string") &&
-            ("value" in candidateSetsArg ||
-              "newValue" in candidateSetsArg ||
-              "data" in candidateSetsArg) &&
-            Object.keys(candidateSetsArg).every((k) =>
-              allowedSingleSetKeys.has(k),
-            )) ||
-            (Object.keys(candidateSetsArg).length > 0 &&
-              Object.keys(candidateSetsArg).every((k) => k.startsWith("$"))))));
+    const isSetsArg = isSetsPayload(args[2]);
     const isTwoArgSchemaTableOpts =
       args.length === 2 &&
       typeof args[0] === "string" &&
@@ -11590,12 +11606,18 @@ function normalizeParams(
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
       if (args.length >= 4 && typeof args[2] === "string") {
         const rawCol = args[2].trim();
+        const fourthArgList =
+          args[3] instanceof Set ||
+          Object.prototype.toString.call(args[3]) === "[object Set]"
+            ? Array.from(args[3] as Iterable<unknown>)
+            : args[3];
         const hasPathFourthArg =
-          (typeof args[3] === "string" && args[3].trim().startsWith("$")) ||
-          (Array.isArray(args[3]) &&
-            args[3].length > 0 &&
-            typeof args[3][0] === "string" &&
-            args[3][0].trim().startsWith("$"));
+          (typeof fourthArgList === "string" &&
+            fourthArgList.trim().startsWith("$")) ||
+          (Array.isArray(fourthArgList) &&
+            fourthArgList.length > 0 &&
+            typeof fourthArgList[0] === "string" &&
+            fourthArgList[0].trim().startsWith("$"));
         const isSchemaPrefix =
           ["main", "temp"].includes(cleanArg0.toLowerCase()) ||
           (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) && hasPathFourthArg);
@@ -11653,7 +11675,11 @@ function normalizeParams(
       args[2].trim().startsWith("$") &&
       typeof args[3] === "string" &&
       args[3].trim().startsWith("$");
-    const isPathsArray = Array.isArray(args[2]) || isMultiPositionalPaths;
+    const isPathsArray =
+      Array.isArray(args[2]) ||
+      args[2] instanceof Set ||
+      Object.prototype.toString.call(args[2]) === "[object Set]" ||
+      isMultiPositionalPaths;
     const isTwoArgRemoveColumnOpts =
       args.length === 2 &&
       isRecord(args[1]) &&

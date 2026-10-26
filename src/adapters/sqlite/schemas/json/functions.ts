@@ -122,13 +122,30 @@ export const JsonExtractSchema = z.object({
 
 const coercePathsArray = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    val = Array.from(val as Iterable<unknown>);
+  }
+  if (Array.isArray(val)) {
+    return val.map((item: unknown): unknown =>
+      typeof item === "string" && item.trim().startsWith("$")
+        ? item.trim()
+        : item,
+    );
+  }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
       try {
         const parsed: unknown = JSON.parse(trimmed);
         if (Array.isArray(parsed)) {
-          return parsed;
+          return parsed.map((item: unknown): unknown =>
+            typeof item === "string" && item.trim().startsWith("$")
+              ? item.trim()
+              : item,
+          );
         }
       } catch {
         // Fall through to single path string
@@ -144,7 +161,7 @@ const coercePathsArray = (val: unknown): unknown => {
         return parts;
       }
     }
-    return [val];
+    return [trimmed.startsWith("$") ? trimmed : val];
   }
   return val;
 };
@@ -161,13 +178,28 @@ const normalizeSetEntry = (item: unknown): unknown => {
         ? item["newValue"]
         : item["data"];
   if (typeof pathVal === "string" && hasValue) {
-    return { path: pathVal, value: valueVal };
+    const trimmedPath = pathVal.trim();
+    return {
+      path: trimmedPath.startsWith("$") ? trimmedPath : pathVal,
+      value: valueVal,
+    };
   }
   return item;
 };
 
 const coerceSetsArray = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    val = Array.from(val as Iterable<unknown>);
+  } else if (
+    val instanceof Map ||
+    Object.prototype.toString.call(val) === "[object Map]"
+  ) {
+    val = Object.fromEntries(val as Iterable<[string, unknown]>);
+  }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (
@@ -203,8 +235,14 @@ const coerceSetsArray = (val: unknown): unknown => {
       return [normalizeSetEntry(val)];
     }
     const entries = Object.entries(val);
-    if (entries.length > 0 && entries.every(([k]) => k.startsWith("$"))) {
-      return entries.map(([path, value]) => ({ path, value }));
+    if (
+      entries.length > 0 &&
+      entries.every(([k]) => k.trim().startsWith("$"))
+    ) {
+      return entries.map(([path, value]) => ({
+        path: path.trim().startsWith("$") ? path.trim() : path,
+        value,
+      }));
     }
   }
   return val;
@@ -227,7 +265,15 @@ export const JsonSetSchema = z
       })
       .describe("JSON column name"),
     path: z
-      .preprocess((v) => (v === null ? undefined : v), z.string().optional())
+      .preprocess(
+        (v) =>
+          v === null
+            ? undefined
+            : typeof v === "string" && v.trim().startsWith("$")
+              ? v.trim()
+              : v,
+        z.string().optional(),
+      )
       .describe("JSON path (use 'sets' for multiple)"),
     value: z.unknown().optional().describe("Value to set"),
     sets: z
@@ -320,7 +366,13 @@ export const JsonRemoveSchema = z
       .optional()
       .nullable()
       .optional()
-      .transform((v) => v ?? undefined)
+      .transform((v) =>
+        v === null || v === undefined
+          ? undefined
+          : v.trim().startsWith("$")
+            ? v.trim()
+            : v,
+      )
       .describe("JSON path to remove (use 'paths' for multiple)"),
     paths: z
       .preprocess(
