@@ -1020,6 +1020,62 @@ describe("FTS Tools", () => {
       expect(auxStandaloneFts?.["success"]).toBe(true);
       expect(auxStandaloneFts?.["tableName"]).toBe("aux_standalone_fts");
 
+      // Swapped (tableName, schema, columns) & (tableName, schema, sourceTable, columns)
+      const auxSwappedStandalone = await textApi["ftsCreate"]?.(
+        "aux_swapped_standalone_fts",
+        "aux_fts_db",
+        ["title"],
+      );
+      expect(auxSwappedStandalone?.["success"]).toBe(true);
+
+      const auxSwappedExt = await textApi["ftsCreate"]?.(
+        "aux_swapped_ext_fts",
+        "aux_fts_db",
+        "aux_src",
+        ["title"],
+      );
+      expect(auxSwappedExt?.["success"]).toBe(true);
+
+      // Outer-quoted schema-qualified FTS table name + Set prefix + quoted enum/boolean/BigInt options
+      const auxOuterQuotedFts = await textApi["ftsCreate"]?.({
+        tableName: '"aux_fts_db.aux_oq_fts"',
+        sourceTable: '"aux_fts_db.aux_src"',
+        columns: new Set(['"aux_fts_db.aux_src.title"']),
+        prefix: new Set([2, 3]),
+        tokenizer: "'porter'",
+        detail: "'column'",
+        columnsize: 0n,
+        createTriggers: 1n,
+      });
+      expect(auxOuterQuotedFts?.["success"]).toBe(true);
+      expect(auxOuterQuotedFts?.["triggersCreated"]).toEqual([
+        "aux_fts_db.aux_oq_fts_ai",
+        "aux_fts_db.aux_oq_fts_ad",
+        "aux_fts_db.aux_oq_fts_au",
+      ]);
+
+      // Source table with generated column named 'rowid' (VIRTUAL) should fall back to _rowid_
+      await adapter.executeWriteQuery(
+        `CREATE TABLE aux_fts_db.aux_gen_rowid (id INT, title TEXT, rowid TEXT GENERATED ALWAYS AS ('r_' || COALESCE(title, '')) VIRTUAL)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO aux_fts_db.aux_gen_rowid (id, title) VALUES (1, 'gen_rowid_token')`,
+      );
+      const auxGenRowidFts = await textApi["ftsCreate"]?.({
+        schema: "aux_fts_db",
+        tableName: "aux_gen_rowid_fts",
+        sourceTable: "aux_gen_rowid",
+        columns: ["title"],
+      });
+      expect(auxGenRowidFts?.["success"]).toBe(true);
+      const auxGenRowidSearch = await textApi["ftsSearch"]?.(
+        "aux_fts_db",
+        "aux_gen_rowid_fts",
+        "gen_rowid_token",
+      );
+      expect(auxGenRowidSearch?.["success"]).toBe(true);
+      expect(auxGenRowidSearch?.["rowCount"]).toBe(1);
+
       // Attached-DB 4+ arg positional and trailing options calls for ftsMatchInfo and ftsHeadline
       const auxMatch4Arg = await textApi["ftsMatchInfo"]?.(
         "aux_fts_db",

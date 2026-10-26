@@ -1241,6 +1241,10 @@ const SENTIMENT_OPTIONAL_NULLABLE_KEYS = new Set([
   "columnName",
   "col",
   "field",
+  "columns",
+  "columnNames",
+  "cols",
+  "fields",
   "returnWords",
   "words",
   "includeWords",
@@ -1284,11 +1288,17 @@ const resolveSentimentAliases = (val: unknown): unknown => {
       res["name"],
       res["tbl"],
     );
-    let column = pickAliasValue(
-      res["column"],
-      res["columnName"],
-      res["col"],
-      res["field"],
+    let column = unwrapSingleColumnValue(
+      pickAliasValue(
+        res["column"],
+        res["columnName"],
+        res["col"],
+        res["field"],
+        res["columns"],
+        res["columnNames"],
+        res["cols"],
+        res["fields"],
+      ),
     );
     if (
       (table === undefined || (typeof table === "string" && table.trim() === "")) &&

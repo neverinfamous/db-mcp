@@ -866,6 +866,8 @@ function normalizeParams(
       (typeof args[1] === "boolean" ||
         args[1] === 1 ||
         args[1] === 0 ||
+        args[1] === 1n ||
+        args[1] === 0n ||
         (typeof args[1] === "string" &&
           /^(?:true|false|1|0)$/i.test(args[1].trim()) &&
           (args.length === 2 || /\s/.test(args[0].trim()))))
@@ -1026,12 +1028,15 @@ function normalizeParams(
         const arg = args[i];
         if (
           (typeof arg === "boolean" ||
+            arg === 1n ||
+            arg === 0n ||
             (typeof arg === "string" && /^(?:true|false)$/i.test(arg.trim()))) &&
           result["returnWords"] === undefined
         ) {
           result["returnWords"] = arg;
         } else if (
           typeof arg === "number" ||
+          typeof arg === "bigint" ||
           (typeof arg === "string" && /^-?\d+$/.test(arg.trim()))
         ) {
           if (result["limit"] === undefined) {

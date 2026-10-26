@@ -127,6 +127,20 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
               break;
             }
           }
+          if (
+            matchedSchema === undefined &&
+            parseTableReference(targetTableName).schema === undefined
+          ) {
+            const cleanTargetCandidate = unquoteIdentifier(targetTableName);
+            for (const s of knownSchemas) {
+              if (s.toLowerCase() === cleanTargetCandidate.toLowerCase()) {
+                matchedSchema = s;
+                targetTableName = input.schema.trim();
+                validateIdentifierReference(targetTableName);
+                break;
+              }
+            }
+          }
           if (matchedSchema === undefined) {
             throw new ValidationError(
               `Database schema '${cleanSchema}' does not exist`,
@@ -143,16 +157,18 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
           parseTableReference(targetTableName).schema === undefined
         ) {
           const cleanCandidateSchema = unquoteIdentifier(targetTableName);
+          const cleanContentCandidate = unquoteIdentifier(effectiveContentTable);
           const dbList = await adapter.executeReadQuery("PRAGMA database_list");
           let matchedAttachedSchema: string | undefined;
+          let matchedContentAsSchema: string | undefined;
           for (const r of dbList.rows ?? []) {
-            if (
-              typeof r["name"] === "string" &&
-              r["name"] !== "" &&
-              r["name"].toLowerCase() === cleanCandidateSchema.toLowerCase()
-            ) {
-              matchedAttachedSchema = r["name"];
-              break;
+            if (typeof r["name"] === "string" && r["name"] !== "") {
+              if (r["name"].toLowerCase() === cleanCandidateSchema.toLowerCase()) {
+                matchedAttachedSchema = r["name"];
+              }
+              if (r["name"].toLowerCase() === cleanContentCandidate.toLowerCase()) {
+                matchedContentAsSchema = r["name"];
+              }
             }
           }
           if (matchedAttachedSchema !== undefined) {
@@ -166,6 +182,15 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
               targetTableName = effectiveContentTable;
               effectiveContentTable = undefined;
               validateIdentifierReference(targetTableName);
+            }
+          } else if (matchedContentAsSchema !== undefined) {
+            const mainSourceCheck = await adapter.executeReadQuery(
+              "SELECT type FROM pragma_table_list WHERE LOWER(schema) = 'main' AND LOWER(name) = LOWER(?) AND type != 'virtual'",
+              [cleanContentCandidate],
+            );
+            if (!mainSourceCheck.rows || mainSourceCheck.rows.length === 0) {
+              explicitSchema = matchedContentAsSchema;
+              effectiveContentTable = undefined;
             }
           }
         }
@@ -212,11 +237,49 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
               safeTargetTable = quoteSingleIdentifier(targetTableBaseName);
             }
           }
-        } else if (explicitSchema !== null) {
-          tSchema = explicitSchema;
-          safeTargetTable = `${quoteSingleIdentifier(tSchema)}.${quoteSingleIdentifier(targetTableBaseName)}`;
         } else {
-          safeTargetTable = quoteSingleIdentifier(targetTableBaseName);
+          const innerTargetParsed = parseTableReference(
+            unquoteIdentifier(targetTableName),
+          );
+          if (
+            innerTargetParsed.schema !== undefined &&
+            innerTargetParsed.schema !== "" &&
+            innerTargetParsed.table.trim() !== ""
+          ) {
+            const dbList = await adapter.executeReadQuery(
+              "PRAGMA database_list",
+            );
+            const matchedInnerSchema = (dbList.rows ?? []).find(
+              (r) =>
+                typeof r["name"] === "string" &&
+                r["name"].toLowerCase() ===
+                  innerTargetParsed.schema?.toLowerCase(),
+            );
+            if (
+              matchedInnerSchema !== undefined &&
+              typeof matchedInnerSchema["name"] === "string"
+            ) {
+              tSchema = matchedInnerSchema["name"];
+              if (
+                explicitSchema !== null &&
+                tSchema.toLowerCase() !== explicitSchema.toLowerCase()
+              ) {
+                throw new ValidationError(
+                  `FTS table '${targetTableName}' and schema '${explicitSchema}' must be in the same schema.`,
+                );
+              }
+              targetTableBaseName = innerTargetParsed.table;
+              safeTargetTable = `${quoteSingleIdentifier(tSchema)}.${quoteSingleIdentifier(targetTableBaseName)}`;
+            }
+          }
+          if (safeTargetTable === "") {
+            if (explicitSchema !== null) {
+              tSchema = explicitSchema;
+              safeTargetTable = `${quoteSingleIdentifier(tSchema)}.${quoteSingleIdentifier(targetTableBaseName)}`;
+            } else {
+              safeTargetTable = quoteSingleIdentifier(targetTableBaseName);
+            }
+          }
         }
 
         if (targetTableBaseName.toLowerCase().startsWith("sqlite_")) {
@@ -417,12 +480,14 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
 
-          // Check if the content table has a user-defined 'rowid' column that shadows the native rowid
+          // Check if the content table has a user-defined 'rowid' column that shadows the native rowid (including VIRTUAL/STORED generated columns)
           const colInfoQuery = await adapter.executeReadQuery(
-            `SELECT name, type, pk FROM ${quoteSingleIdentifier(effectiveCSchema)}.pragma_table_info(?)`,
+            `SELECT name, type, pk, hidden FROM ${quoteSingleIdentifier(effectiveCSchema)}.pragma_table_xinfo(?)`,
             [baseContentName],
           );
-          const colInfos = colInfoQuery.rows ?? [];
+          const colInfos = (colInfoQuery.rows ?? []).filter(
+            (r) => Number(r["hidden"] ?? 0) !== 1,
+          );
           const pkCols = colInfos.filter((r) => Number(r["pk"]) > 0);
           const isSinglePk = pkCols.length === 1;
           const rowidColInfo = colInfos.find(
@@ -436,6 +501,7 @@ function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
             const isRowidIpk =
               isSinglePk &&
               Number(rowidColInfo["pk"]) === 1 &&
+              Number(rowidColInfo["hidden"] ?? 0) === 0 &&
               /^integer$/i.test(rowidTypeStr);
             if (!isRowidIpk) {
               const ipkCol = isSinglePk

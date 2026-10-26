@@ -6,12 +6,18 @@ import { isRecord } from "../../../utils/type-guards.js";
  * sqlite_fts_create output
  */
 
+const stripSurroundingQuotes = (s: string): string =>
+  s
+    .trim()
+    .replace(/^["'`]+|["'`]+$/g, "")
+    .trim();
+
 const coerceEnumValues =
   (allowed: readonly string[]) =>
   (val: unknown): unknown => {
     if (val === null) return undefined;
     if (typeof val === "string") {
-      const lower = val.trim().toLowerCase();
+      const lower = stripSurroundingQuotes(val).toLowerCase();
       return allowed.includes(lower) ? lower : val;
     }
     return val;
@@ -33,7 +39,7 @@ const coerceNumber = (val: unknown): unknown => {
     return val;
   }
   if (typeof val === "string") {
-    const trimmed = val.trim();
+    const trimmed = stripSurroundingQuotes(val);
     if (trimmed === "") return undefined;
     if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(trimmed)) return val;
     const num = Number(trimmed);
@@ -49,8 +55,12 @@ const coerceBoolean = (val: unknown): unknown => {
     if (val === 1) return true;
     if (val === 0) return false;
   }
+  if (typeof val === "bigint") {
+    if (val === 1n) return true;
+    if (val === 0n) return false;
+  }
   if (typeof val === "string") {
-    const lower = val.trim().toLowerCase();
+    const lower = stripSurroundingQuotes(val).toLowerCase();
     if (lower === "") return undefined;
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
@@ -64,7 +74,7 @@ const coerceColumnSize = (val: unknown): unknown => {
     return val ? 1 : 0;
   }
   if (typeof val === "string") {
-    const lower = val.trim().toLowerCase();
+    const lower = stripSurroundingQuotes(val).toLowerCase();
     if (lower === "") return undefined;
     if (lower === "true") return 1;
     if (lower === "false") return 0;
@@ -427,9 +437,20 @@ export const FtsCreateSchema = z.preprocess(
       ),
       tokenize: z.string().optional().describe("Alias for tokenizer"),
       prefix: z.preprocess((val) => {
-        if (typeof val === "number") return String(val);
+        if (val === null) return undefined;
+        if (typeof val === "number" || typeof val === "bigint") {
+          return String(val);
+        }
+        if (
+          val instanceof Set ||
+          Object.prototype.toString.call(val) === "[object Set]"
+        ) {
+          return Array.from(val as Iterable<unknown>).join(" ");
+        }
         if (Array.isArray(val)) return val.join(" ");
-        if (typeof val === "string") return val.replace(/,/g, " ").trim();
+        if (typeof val === "string") {
+          return stripSurroundingQuotes(val).replace(/,/g, " ").trim();
+        }
         return val;
       }, z.string().optional().describe("Prefix indexing parameter (e.g. '2 3' or [2, 3])")),
       detail: z.preprocess(

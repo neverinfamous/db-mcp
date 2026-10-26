@@ -587,6 +587,36 @@ describe("Text Sentiment Tool", () => {
       });
       expect(auxOptSent?.["success"]).toBe(true);
       expect(auxOptSent?.["rowCount"]).toBe(1);
+
+      // Swapped (table, schema, column) positional arguments on attached DB
+      const auxSwappedSent = await textApi["sentiment"]?.(
+        "aux_fb",
+        "aux_sent",
+        "msg",
+        1n,
+        1n,
+        0n,
+      );
+      expect(auxSwappedSent?.["success"]).toBe(true);
+      expect(auxSwappedSent?.["rowCount"]).toBe(1);
+
+      // Single-element Set / Array column & columns aliases + BigInt returnWords
+      const setColSent = await textApi["sentiment"]?.({
+        schema: "aux_sent",
+        table: "aux_fb",
+        columns: new Set(["msg"]),
+        returnWords: 1n,
+      });
+      expect(setColSent?.["success"]).toBe(true);
+      expect(setColSent?.["rowCount"]).toBe(1);
+
+      const bigIntBoolStandalone = await textApi["sentiment"]?.(
+        "amazing wonderful",
+        1n,
+      );
+      expect(bigIntBoolStandalone?.["success"]).toBe(true);
+      expect(bigIntBoolStandalone?.["matchedPositive"]).toContain("amazing");
+
       await adapter.executeScript(`DETACH DATABASE aux_sent`);
     });
   });
