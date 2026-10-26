@@ -710,16 +710,58 @@ describe("Introspection Schema Tools", () => {
 
       const aliasedCascade = (await tools.get("sqlite_cascade_simulator")?.({
         source_table: "departments",
-        estimated_rows: false,
-        exclude_system_tables: true,
+        op: '"DROP"',
+        compact: 1n,
+        estimated_rows: 0n,
+        exclude_system_tables: '"true"',
+        schema: "main",
       })) as {
         success: boolean;
         sourceTable: string;
-        affectedTables: { estimatedRows?: number }[];
+        operation: string;
+        affectedTables: { estimatedRows?: number; path?: string[] }[];
       };
       expect(aliasedCascade.success).toBe(true);
       expect(aliasedCascade.sourceTable).toBe("departments");
+      expect(aliasedCascade.operation).toBe("DROP");
       expect(aliasedCascade.affectedTables[0]?.estimatedRows).toBeUndefined();
+      expect(aliasedCascade.affectedTables[0]?.path).toBeUndefined();
+
+      const setAndNullSnap = (await tools.get("sqlite_schema_snapshot")?.({
+        sections: new Set(["tables", "views"]),
+        compact: 1n,
+        schema: "main",
+      })) as {
+        success: boolean;
+        snapshot: {
+          tables: { columns?: unknown[] }[];
+          views: unknown[];
+          indexes?: unknown[];
+        };
+      };
+      expect(setAndNullSnap.success).toBe(true);
+      expect(setAndNullSnap.snapshot.tables[0]?.columns).toBeUndefined();
+      expect(setAndNullSnap.snapshot.views).toBeDefined();
+      expect(setAndNullSnap.snapshot.indexes).toBeUndefined();
+
+      const nullSectionsSnap = (await tools.get("sqlite_schema_snapshot")?.({
+        sections: null,
+        compact: null,
+        excludeSystemTables: null,
+      })) as {
+        success: boolean;
+        snapshot: {
+          tables: unknown[];
+          views: unknown[];
+          indexes: unknown[];
+          triggers: unknown[];
+        };
+      };
+      expect(nullSectionsSnap.success).toBe(true);
+      expect(nullSectionsSnap.snapshot.tables).toBeDefined();
+      expect(nullSectionsSnap.snapshot.views).toBeDefined();
+      expect(nullSectionsSnap.snapshot.indexes).toBeDefined();
+      expect(nullSectionsSnap.snapshot.triggers).toBeDefined();
     });
   });
 

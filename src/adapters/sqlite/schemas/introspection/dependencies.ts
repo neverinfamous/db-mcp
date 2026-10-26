@@ -4,13 +4,21 @@ import { ErrorFieldsMixin } from "../error-mixin.js";
 const coerceBoolean = (val: unknown): unknown => {
   if (val === null) return undefined;
   if (typeof val === "string") {
-    const lower = val.toLowerCase().trim();
+    const lower = val
+      .trim()
+      .replace(/^["'`]|["'`]$/g, "")
+      .trim()
+      .toLowerCase();
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
   }
   if (typeof val === "number") {
     if (val === 1) return true;
     if (val === 0) return false;
+  }
+  if (typeof val === "bigint") {
+    if (val === 1n) return true;
+    if (val === 0n) return false;
   }
   return val;
 };
@@ -139,7 +147,11 @@ export const TopologicalSortSchema = z
           val === null
             ? undefined
             : typeof val === "string"
-              ? val.trim().toLowerCase()
+              ? val
+                  .trim()
+                  .replace(/^["'`]|["'`]$/g, "")
+                  .trim()
+                  .toLowerCase()
               : val,
         z.enum(["create", "drop"]).optional(),
       )
@@ -175,7 +187,11 @@ export const CascadeSimulatorSchema = z
           val === null
             ? undefined
             : typeof val === "string"
-              ? val.trim().toUpperCase()
+              ? val
+                  .trim()
+                  .replace(/^["'`]|["'`]$/g, "")
+                  .trim()
+                  .toUpperCase()
               : val,
         z.enum(["DELETE", "DROP", "TRUNCATE", "UPDATE"]).optional(),
       )

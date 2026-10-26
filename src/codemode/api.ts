@@ -579,8 +579,15 @@ function normalizeParams(
             scopedKey === "introspection.snapshot") &&
           (typeof arg === "boolean" ||
             typeof arg === "number" ||
+            typeof arg === "bigint" ||
             (typeof arg === "string" &&
-              ["true", "false", "1", "0"].includes(arg.trim().toLowerCase())))
+              ["true", "false", "1", "0"].includes(
+                arg
+                  .trim()
+                  .replace(/^["'`]|["'`]$/g, "")
+                  .trim()
+                  .toLowerCase(),
+              )))
         ) {
           return { compact: arg };
         }
@@ -2044,8 +2051,15 @@ function normalizeParams(
     const isBoolLike = (val: unknown): boolean =>
       typeof val === "boolean" ||
       typeof val === "number" ||
+      typeof val === "bigint" ||
       (typeof val === "string" &&
-        ["true", "false", "1", "0"].includes(val.trim().toLowerCase()));
+        ["true", "false", "1", "0"].includes(
+          val
+            .trim()
+            .replace(/^["'`]|["'`]$/g, "")
+            .trim()
+            .toLowerCase(),
+        ));
     for (let i = 0; i < args.length; i++) {
       const a = args[i];
       if (isBoolLike(a)) {
@@ -2055,7 +2069,12 @@ function normalizeParams(
         }
       } else if (typeof a === "string") {
         sectionStrings.push(a);
-      } else if (Array.isArray(a) && snapshotResult["sections"] === undefined) {
+      } else if (
+        (Array.isArray(a) ||
+          a instanceof Set ||
+          Object.prototype.toString.call(a) === "[object Set]") &&
+        snapshotResult["sections"] === undefined
+      ) {
         snapshotResult["sections"] = a;
       } else if (i === args.length - 1 && isRecord(a)) {
         for (const [k, v] of Object.entries(a)) {
@@ -2349,12 +2368,42 @@ function normalizeParams(
   ) {
     const isOpLike = (v: unknown): boolean =>
       typeof v === "string" &&
-      ["delete", "drop", "truncate", "update"].includes(v.trim().toLowerCase());
+      ["delete", "drop", "truncate", "update"].includes(
+        v
+          .trim()
+          .replace(/^["'`]|["'`]$/g, "")
+          .trim()
+          .toLowerCase(),
+      );
     const isBoolLike = (v: unknown): boolean =>
       typeof v === "boolean" ||
       typeof v === "number" ||
+      typeof v === "bigint" ||
       (typeof v === "string" &&
-        ["true", "false", "1", "0"].includes(v.trim().toLowerCase()));
+        ["true", "false", "1", "0"].includes(
+          v
+            .trim()
+            .replace(/^["'`]|["'`]$/g, "")
+            .trim()
+            .toLowerCase(),
+        ));
+    const stripSchemaQuotes = (s: string): string =>
+      s.trim().replace(/^["'`[]|["'`\]]$/g, "").trim();
+    if (
+      args.length >= 2 &&
+      typeof args[0] === "string" &&
+      ["main", "temp"].includes(stripSchemaQuotes(args[0]).toLowerCase()) &&
+      typeof args[1] === "string" &&
+      !isOpLike(args[1]) &&
+      !isBoolLike(args[1])
+    ) {
+      const cleanSchema = stripSchemaQuotes(args[0]);
+      const combinedTable =
+        cleanSchema.toLowerCase() === "main"
+          ? args[1]
+          : `${cleanSchema}.${args[1]}`;
+      args = [combinedTable, ...args.slice(2)];
+    }
     const isSwappedOpTable =
       args.length >= 2 &&
       isOpLike(args[0]) &&

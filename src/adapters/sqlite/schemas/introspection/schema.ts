@@ -4,13 +4,21 @@ import { ErrorFieldsMixin } from "../error-mixin.js";
 const coerceBoolean = (val: unknown): unknown => {
   if (val === null) return undefined;
   if (typeof val === "string") {
-    const lower = val.toLowerCase().trim();
+    const lower = val
+      .trim()
+      .replace(/^["'`]|["'`]$/g, "")
+      .trim()
+      .toLowerCase();
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
   }
   if (typeof val === "number") {
     if (val === 1) return true;
     if (val === 0) return false;
+  }
+  if (typeof val === "bigint") {
+    if (val === 1n) return true;
+    if (val === 0n) return false;
   }
   return val;
 };
@@ -138,6 +146,12 @@ const unquoteSectionItem = (s: string): string =>
 
 const normalizeSections = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    return normalizeSections(Array.from(val as Iterable<unknown>));
+  }
   if (typeof val === "string") {
     const rawTrimmed = val.trim();
     if (rawTrimmed.startsWith("[") && rawTrimmed.endsWith("]")) {
@@ -196,7 +210,7 @@ export const SchemaSnapshotSchema = z
     sections: z
       .preprocess(
         normalizeSections,
-        z.array(z.enum(["tables", "views", "indexes", "triggers"]))
+        z.array(z.enum(["tables", "views", "indexes", "triggers"])).optional(),
       )
       .optional()
       .describe("Specific sections to include (default: all)"),
@@ -236,14 +250,16 @@ export const ConstraintAnalysisSchema = z
     checks: z
       .preprocess(
         normalizeSections,
-        z.array(
-          z.enum([
-            "missing_pk",
-            "missing_not_null",
-            "unindexed_fk",
-            "missing_fk",
-          ]),
-        )
+        z
+          .array(
+            z.enum([
+              "missing_pk",
+              "missing_not_null",
+              "unindexed_fk",
+              "missing_fk",
+            ]),
+          )
+          .optional(),
       )
       .optional()
       .describe("Specific checks to run (default: all)"),
@@ -357,7 +373,7 @@ export const SchemaDiffSchema = z
     sections: z
       .preprocess(
         normalizeSections,
-        z.array(z.enum(["tables", "views", "indexes", "triggers"]))
+        z.array(z.enum(["tables", "views", "indexes", "triggers"])).optional(),
       )
       .optional()
       .describe("Sections to compare (default: all)"),

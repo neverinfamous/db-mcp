@@ -404,13 +404,42 @@ export function mapStrictAliases(
       obj["excludeSystemTables"] = !rawInclude;
     } else if (typeof rawInclude === "number" && (rawInclude === 1 || rawInclude === 0)) {
       obj["excludeSystemTables"] = rawInclude === 0;
+    } else if (typeof rawInclude === "bigint" && (rawInclude === 1n || rawInclude === 0n)) {
+      obj["excludeSystemTables"] = rawInclude === 0n;
     } else if (typeof rawInclude === "string") {
-      const lower = rawInclude.trim().toLowerCase();
+      const lower = rawInclude
+        .trim()
+        .replace(/^["'`]|["'`]$/g, "")
+        .trim()
+        .toLowerCase();
       if (lower === "true" || lower === "1") obj["excludeSystemTables"] = false;
       else if (lower === "false" || lower === "0") obj["excludeSystemTables"] = true;
       else obj["excludeSystemTables"] = rawInclude;
     } else {
       obj["excludeSystemTables"] = rawInclude;
+    }
+  }
+  const schemaKeys = ["schema", "database", "db"];
+  let rawSchema: unknown;
+  for (const k of schemaKeys) {
+    if (k in obj) {
+      if (rawSchema === undefined) rawSchema = obj[k];
+      Reflect.deleteProperty(obj, k);
+    }
+  }
+  if (typeof rawSchema === "string") {
+    const cleanSchema = rawSchema
+      .trim()
+      .replace(/^["'`[]|["'`\]]$/g, "")
+      .trim();
+    if (cleanSchema !== "" && cleanSchema.toLowerCase() !== "main") {
+      if (
+        typeof obj["table"] === "string" &&
+        obj["table"].trim() !== "" &&
+        !obj["table"].includes(".")
+      ) {
+        obj["table"] = `${cleanSchema}.${obj["table"].trim()}`;
+      }
     }
   }
   return obj;

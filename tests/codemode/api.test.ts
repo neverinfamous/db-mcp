@@ -330,9 +330,21 @@ describe("codemode api", () => {
         expect.any(Object),
       );
 
+      await api.introspection.cascadeSimulator("main", "test_products", "DROP", 1n);
+      expect(cascadeTool.handler).toHaveBeenCalledWith(
+        { table: "test_products", operation: "DROP", compact: 1n },
+        expect.any(Object),
+      );
+
       await api.introspection.schemaSnapshot(["tables", "indexes"]);
       expect(snapshotTool.handler).toHaveBeenCalledWith(
         { sections: ["tables", "indexes"] },
+        expect.any(Object),
+      );
+
+      await api.introspection.schemaSnapshot(new Set(["tables"]), 1n);
+      expect(snapshotTool.handler).toHaveBeenCalledWith(
+        { sections: new Set(["tables"]), compact: 1n },
         expect.any(Object),
       );
 
