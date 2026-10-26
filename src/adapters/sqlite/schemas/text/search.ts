@@ -63,6 +63,43 @@ const isRawArrayBuffer = (val: unknown): val is ArrayBuffer =>
   Object.prototype.toString.call(val) === "[object ArrayBuffer]" ||
   Object.prototype.toString.call(val) === "[object SharedArrayBuffer]";
 
+const NUMERIC_TYPED_ARRAY_TAGS = new Set([
+  "[object Float32Array]",
+  "[object Float64Array]",
+  "[object Int8Array]",
+  "[object Uint8ClampedArray]",
+  "[object Int16Array]",
+  "[object Uint16Array]",
+  "[object Int32Array]",
+  "[object Uint32Array]",
+]);
+
+const isNumericTypedArray = (val: unknown): val is ArrayLike<number> => {
+  if (val === null || typeof val !== "object") return false;
+  if (
+    val instanceof Float32Array ||
+    val instanceof Float64Array ||
+    val instanceof Int8Array ||
+    val instanceof Uint8ClampedArray ||
+    val instanceof Int16Array ||
+    val instanceof Uint16Array ||
+    val instanceof Int32Array ||
+    val instanceof Uint32Array
+  ) {
+    return true;
+  }
+  return NUMERIC_TYPED_ARRAY_TAGS.has(Object.prototype.toString.call(val));
+};
+
+const isBigIntTypedArray = (val: unknown): val is ArrayLike<bigint> => {
+  if (val === null || typeof val !== "object") return false;
+  if (val instanceof BigInt64Array || val instanceof BigUint64Array) {
+    return true;
+  }
+  const tag = Object.prototype.toString.call(val);
+  return tag === "[object BigInt64Array]" || tag === "[object BigUint64Array]";
+};
+
 const isBinaryBufferOrView = (
   val: unknown,
 ): val is ArrayBuffer | ArrayBufferView => {
@@ -71,7 +108,7 @@ const isBinaryBufferOrView = (
     (typeof Buffer !== "undefined" && Buffer.isBuffer(val)) ||
     val instanceof Uint8Array ||
     val instanceof ArrayBuffer ||
-    ArrayBuffer.isView(val)
+    val instanceof DataView
   ) {
     return true;
   }
@@ -80,8 +117,7 @@ const isBinaryBufferOrView = (
     tag === "[object Uint8Array]" ||
     tag === "[object ArrayBuffer]" ||
     tag === "[object SharedArrayBuffer]" ||
-    tag === "[object DataView]" ||
-    /^\[object (?:Int|Uint|Float)(?:8|16|32|64)(?:Clamped)?Array\]$/.test(tag)
+    tag === "[object DataView]"
   );
 };
 
@@ -89,6 +125,12 @@ const coerceNumberArray = (val: unknown): unknown => {
   if (val === null) return undefined;
   if (Array.isArray(val)) {
     return (val as unknown[]).map(coerceNumber);
+  }
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    return Array.from(val as Iterable<unknown>).map(coerceNumber);
   }
   if (typeof val === "string") {
     const trimmed = val.trim();
@@ -105,24 +147,19 @@ const coerceNumberArray = (val: unknown): unknown => {
       const hasOpen = trimmed.startsWith("[");
       const hasClose = trimmed.endsWith("]");
       if (hasOpen !== hasClose) return val;
-      const cleaned = hasOpen && hasClose ? trimmed.slice(1, -1) : trimmed;
-      const parts = cleaned
-        .split(",")
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0);
-      if (parts.length > 0) {
+      const cleaned = (hasOpen && hasClose ? trimmed.slice(1, -1) : trimmed)
+        .trim()
+        .replace(/,\s*$/, "");
+      if (cleaned.length > 0) {
+        const parts = cleaned.split(",").map((s) => s.trim());
+        if (parts.some((s) => s.length === 0)) return val;
         return parts.map(coerceNumber);
       }
     }
-  } else if (
-    val instanceof Float32Array ||
-    val instanceof Float64Array ||
-    (val !== null &&
-      typeof val === "object" &&
-      (Object.prototype.toString.call(val) === "[object Float32Array]" ||
-        Object.prototype.toString.call(val) === "[object Float64Array]"))
-  ) {
-    return Array.from(val as ArrayLike<number>).map(coerceNumber);
+  } else if (isNumericTypedArray(val)) {
+    return Array.from(val).map(coerceNumber);
+  } else if (isBigIntTypedArray(val)) {
+    return Array.from(val).map(coerceNumber);
   } else if (isBinaryBufferOrView(val)) {
     try {
       const bytes = isRawArrayBuffer(val)
@@ -190,8 +227,12 @@ const coerceTechniques = (val: unknown): unknown => {
     }
     return [stripSurroundingQuotes(trimmed).toLowerCase()];
   }
-  if (Array.isArray(val)) {
-    return (val as unknown[]).map((item) =>
+  if (
+    Array.isArray(val) ||
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    return Array.from(val as Iterable<unknown>).map((item) =>
       typeof item === "string"
         ? stripSurroundingQuotes(item).toLowerCase()
         : String(item),
@@ -766,13 +807,21 @@ const resolveAdvancedSearchAliases = (val: unknown): unknown => {
       res["name"],
       res["tbl"],
     );
-    const table = qualifyWithSchema(rawSchema, rawTable);
-    const column = pickAliasValue(
-      res["column"],
-      res["columnName"],
-      res["col"],
-      res["field"],
+    const rawColumn = unwrapSingleColumnValue(
+      pickAliasValue(
+        res["column"],
+        res["columnName"],
+        res["col"],
+        res["field"],
+        res["columns"],
+        res["columnNames"],
+        res["cols"],
+        res["fields"],
+      ),
     );
+    const derived = deriveTableFromQualifiedColumn(rawTable, rawColumn);
+    const table = qualifyWithSchema(rawSchema, derived.table);
+    const column = derived.column;
     const searchTerm = pickAliasValue(
       res["searchTerm"],
       res["query"],
@@ -927,7 +976,6 @@ const resolveHybridSearchAliases = (val: unknown): unknown => {
       res["name"],
       res["tbl"],
     );
-    const table = qualifyWithSchema(rawSchema, rawTable);
     const query = pickAliasValue(
       res["query"],
       res["searchTerm"],
@@ -936,15 +984,22 @@ const resolveHybridSearchAliases = (val: unknown): unknown => {
       res["term"],
       res["q"],
     );
-    let vectorColumn = pickAliasValue(
-      res["vectorColumn"],
-      res["vectorCol"],
-      res["vecCol"],
-      res["embeddingColumn"],
-      res["vecColumn"],
-      res["column"],
-      res["columnName"],
-      res["col"],
+    let vectorColumn = unwrapSingleColumnValue(
+      pickAliasValue(
+        res["vectorColumn"],
+        res["vectorCol"],
+        res["vecCol"],
+        res["embeddingColumn"],
+        res["vecColumn"],
+        res["column"],
+        res["columnName"],
+        res["col"],
+        res["field"],
+        res["columns"],
+        res["columnNames"],
+        res["cols"],
+        res["fields"],
+      ),
     );
     let queryVector = pickAliasValue(
       res["queryVector"],
@@ -961,6 +1016,10 @@ const resolveHybridSearchAliases = (val: unknown): unknown => {
         vectorColumn = res["vector"];
       } else if (
         (Array.isArray(res["vector"]) ||
+          res["vector"] instanceof Set ||
+          Object.prototype.toString.call(res["vector"]) === "[object Set]" ||
+          isNumericTypedArray(res["vector"]) ||
+          isBigIntTypedArray(res["vector"]) ||
           isBinaryBufferOrView(res["vector"]) ||
           (typeof res["vector"] === "string" &&
             (res["vector"].trim().startsWith("[") ||
@@ -970,6 +1029,9 @@ const resolveHybridSearchAliases = (val: unknown): unknown => {
         queryVector = res["vector"];
       }
     }
+    const derived = deriveTableFromQualifiedColumn(rawTable, vectorColumn);
+    const table = qualifyWithSchema(rawSchema, derived.table);
+    vectorColumn = derived.column;
     const rawFtsTable = pickAliasValue(
       res["ftsTable"],
       res["fts"],
@@ -1116,7 +1178,7 @@ export const HybridSearchSchema = z.preprocess(
         }
         return val;
       },
-      z.enum(["cosine", "euclidean", "dot"])
+      z.string()
         .optional()
         .default("cosine")
         .describe("Vector similarity metric"),

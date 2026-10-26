@@ -711,13 +711,28 @@ export function levenshtein(
   // Cap at 255 characters (similar to phonetic matching) for reasonable performance
   const origLenA = aLower.length;
   const origLenB = bLower.length;
-  const tailPenalty =
-    origLenA > 255 && origLenB > 255
-      ? levenshtein(aLower.slice(255, 510), bLower.slice(255, 510)) +
-        Math.abs(Math.max(0, origLenA - 510) - Math.max(0, origLenB - 510))
-      : origLenA > 255 || origLenB > 255
-        ? Math.abs(Math.max(0, origLenA - 255) - Math.max(0, origLenB - 255))
-        : 0;
+  let tailPenalty = 0;
+  if (origLenA > 255 || origLenB > 255) {
+    const maxChunkedLen = 4096;
+    const chunkBound = Math.min(Math.max(origLenA, origLenB), maxChunkedLen);
+    for (let offset = 255; offset < chunkBound; offset += 255) {
+      const chunkA = aLower.slice(offset, offset + 255);
+      const chunkB = bLower.slice(offset, offset + 255);
+      if (chunkA.length > 0 && chunkB.length > 0) {
+        tailPenalty += levenshtein(chunkA, chunkB);
+      } else {
+        tailPenalty += Math.abs(chunkA.length - chunkB.length);
+      }
+    }
+    if (origLenA > maxChunkedLen || origLenB > maxChunkedLen) {
+      const remA = aLower.slice(maxChunkedLen);
+      const remB = bLower.slice(maxChunkedLen);
+      tailPenalty +=
+        remA === remB
+          ? 0
+          : Math.max(1, Math.abs(remA.length - remB.length));
+    }
+  }
 
   if (aLower.length > 255) aLower = aLower.substring(0, 255);
   if (bLower.length > 255) bLower = bLower.substring(0, 255);

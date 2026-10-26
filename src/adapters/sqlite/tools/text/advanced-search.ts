@@ -1,4 +1,5 @@
 import {
+  buildAttachedCandidateTable,
   buildRegexSelectSql,
   buildRegexWhereClause,
   extractRowId,
@@ -17,7 +18,10 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier } from "../../../../utils/index.js";
+import {
+  parseTableReference,
+  quoteSingleIdentifier,
+} from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -62,7 +66,38 @@ export function createAdvancedSearchTool(
     annotations: readOnly("Advanced Search"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
+        const rawTechniquesParam: unknown =
+          typeof params === "object" && params !== null
+            ? Reflect.get(params, "techniques")
+            : undefined;
         const input = AdvancedSearchSchema.parse(params);
+
+        if (
+          input.techniques.some(
+            (t) =>
+              !VALID_SEARCH_TECHNIQUES.includes(
+                t as (typeof VALID_SEARCH_TECHNIQUES)[number],
+              ),
+          ) &&
+          typeof rawTechniquesParam === "string" &&
+          parseTableReference(input.table).schema === undefined
+        ) {
+          for (const candidateTable of [
+            buildAttachedCandidateTable(input.table, input.column),
+            buildAttachedCandidateTable(input.column, input.table),
+          ]) {
+            try {
+              await validateTableExists(adapter, candidateTable);
+              input.table = candidateTable;
+              input.column = input.searchTerm;
+              input.searchTerm = rawTechniquesParam;
+              input.techniques = ["exact", "fuzzy", "phonetic"];
+              break;
+            } catch {
+              // Try next candidate
+            }
+          }
+        }
 
         // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
         for (const technique of input.techniques) {
@@ -76,18 +111,85 @@ export function createAdvancedSearchTool(
             );
           }
         }
-        const techniques = Array.from(new Set(input.techniques));
+        let techniques = Array.from(new Set(input.techniques));
 
         // Validate table and column, then safely quote identifiers
-        const tableCheck = await validateTableExists(adapter, input.table);
-        await validateColumnExists(adapter, input.table, input.column);
+        let tableCheck: { schema: string; table: string };
+        try {
+          tableCheck = await validateTableExists(adapter, input.table);
+        } catch (err: unknown) {
+          const parsedTbl = parseTableReference(input.table);
+          if (parsedTbl.schema !== undefined && parsedTbl.schema !== "") {
+            const dbList = await adapter.executeReadQuery(
+              "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
+              [parsedTbl.table],
+            );
+            if ((dbList.rows ?? []).length > 0) {
+              const swappedTable = buildAttachedCandidateTable(
+                parsedTbl.table,
+                parsedTbl.schema,
+              );
+              tableCheck = await validateTableExists(adapter, swappedTable);
+              input.table = swappedTable;
+            } else {
+              throw err;
+            }
+          } else if (input.column.includes(".")) {
+            const parsedCol = parseTableReference(input.column);
+            if (parsedCol.schema !== undefined && parsedCol.table !== "") {
+              const candidateTable = buildAttachedCandidateTable(
+                input.table,
+                parsedCol.schema,
+              );
+              tableCheck = await validateTableExists(adapter, candidateTable);
+              input.table = candidateTable;
+              input.column = parsedCol.table;
+            } else {
+              throw err;
+            }
+          } else if (typeof rawTechniquesParam === "string") {
+            let resolvedCheck: { schema: string; table: string } | undefined;
+            for (const candidateTable of [
+              buildAttachedCandidateTable(input.table, input.column),
+              buildAttachedCandidateTable(input.column, input.table),
+            ]) {
+              try {
+                resolvedCheck = await validateTableExists(
+                  adapter,
+                  candidateTable,
+                );
+                input.table = candidateTable;
+                input.column = input.searchTerm;
+                input.searchTerm = rawTechniquesParam;
+                input.techniques = ["exact", "fuzzy", "phonetic"];
+                techniques = ["exact", "fuzzy", "phonetic"];
+                break;
+              } catch {
+                // Try next candidate
+              }
+            }
+            if (resolvedCheck !== undefined) {
+              tableCheck = resolvedCheck;
+            } else {
+              throw err;
+            }
+          } else {
+            throw err;
+          }
+        }
+        const resolvedCol = await validateColumnExists(
+          adapter,
+          input.table,
+          input.column,
+        );
 
         const table = formatRegexTable(input.table, tableCheck);
         const validColumns = await getTableColumnSet(adapter, tableCheck);
         const bareCol = resolveBareColumnName(
-          input.column,
+          resolvedCol,
           tableCheck.table,
           validColumns,
+          tableCheck.schema,
         );
         const column =
           !validColumns.has(bareCol.toLowerCase()) &&
@@ -239,15 +341,30 @@ export function createAdvancedSearchTool(
                 if (bestSim === 1) break;
               }
               if (bestSim < 1) {
-                const cleanSingle = cleanSearchTokens[0] ?? singleTerm;
-                for (const token of cleanTokens) {
-                  const similarity = computeFuzzySimilarity(
-                    cleanSingle,
-                    token,
-                    input.fuzzyThreshold,
-                  );
-                  if (similarity > bestSim) bestSim = similarity;
-                  if (bestSim === 1) break;
+                const cn = cleanSearchTokens.length;
+                if (cn === 1) {
+                  const cleanSingle = cleanSearchTokens[0] ?? singleTerm;
+                  for (const token of cleanTokens) {
+                    const similarity = computeFuzzySimilarity(
+                      cleanSingle,
+                      token,
+                      input.fuzzyThreshold,
+                    );
+                    if (similarity > bestSim) bestSim = similarity;
+                    if (bestSim === 1) break;
+                  }
+                } else if (cn > 1 && cleanTokens.length >= cn) {
+                  const cleanSearchPhrase = cleanSearchTokens.join(" ");
+                  for (let i = 0; i <= cleanTokens.length - cn; i++) {
+                    const phrase = cleanTokens.slice(i, i + cn).join(" ");
+                    const similarity = computeFuzzySimilarity(
+                      cleanSearchPhrase,
+                      phrase,
+                      input.fuzzyThreshold,
+                    );
+                    if (similarity > bestSim) bestSim = similarity;
+                    if (bestSim === 1) break;
+                  }
                 }
               }
             } else if (n > 1) {

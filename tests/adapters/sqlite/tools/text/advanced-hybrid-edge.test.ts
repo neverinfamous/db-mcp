@@ -1,0 +1,359 @@
+/**
+ * Advanced & Hybrid Search Edge Cases Tests
+ *
+ * Covers:
+ * - >510-char Levenshtein tail edit-distance calculation across chunks
+ * - Unquoted 2-part table.column vs quoted "table.column" disambiguation when both columns exist
+ * - Outer-quoted 3-part "schema.table.column" resolution in attached DBs
+ * - 2-part/3-part column/vectorColumn table derivation when table is omitted
+ * - Single-element Set/Array column/columns & Set techniques coercion
+ * - Set, Int32Array/TypedArray, and sparse CSV handling in HybridSearchSchema & Code Mode
+ * - Attached-DB and swapped (table, schema) positional calls in advancedSearch and hybridSearch
+ * - Unqualified ftsTable fallback to table's schema in hybridSearch
+ */
+
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import {
+  createTestAdapter,
+  type TestAdapter,
+} from "../../../../utils/test-adapter.js";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
+
+describe("Advanced & Hybrid Search Edge Cases", () => {
+  let adapter: TestAdapter;
+  let tools: Map<string, (params: unknown) => Promise<unknown>>;
+
+  beforeEach(async () => {
+    adapter = createTestAdapter();
+    await adapter.connect({
+      type: "sqlite",
+      connectionString: ":memory:",
+    });
+
+    tools = new Map();
+    const toolDefs = adapter.getToolDefinitions();
+    const context = { scopes: ["read", "write", "admin"] };
+
+    for (const tool of toolDefs) {
+      tools.set(tool.name, (params) => tool.handler(params, context as never));
+    }
+  });
+
+  afterEach(async () => {
+    await adapter.disconnect();
+  });
+
+  it("should compute accurate fuzzy similarity for >510-char strings differing only beyond char 510", async () => {
+    await adapter.executeWriteQuery(
+      `CREATE TABLE long_tokens (id INTEGER PRIMARY KEY, val TEXT)`,
+    );
+    const prefix520 = "x".repeat(520);
+    await adapter.executeWriteQuery(
+      `INSERT INTO long_tokens VALUES (1, ?), (2, ?)`,
+      [`${prefix520}_laptop`, `${prefix520}_desktop`],
+    );
+
+    const res = (await tools.get("sqlite_advanced_search")?.({
+      table: "long_tokens",
+      column: "val",
+      searchTerm: `${prefix520}_laptop`,
+      techniques: ["fuzzy"],
+      fuzzyThreshold: 0.99,
+    })) as {
+      success: boolean;
+      matches: { rowid: number; bestScore: number }[];
+    };
+
+    expect(res.success).toBe(true);
+    const row1 = res.matches.find((m) => m.rowid === 1);
+    const row2 = res.matches.find((m) => m.rowid === 2);
+    expect(row1?.bestScore).toBe(1);
+    expect(row2?.bestScore).toBeLessThan(1);
+  });
+
+  it("should disambiguate unquoted table.column vs quoted \"table.column\" when both columns exist", async () => {
+    await adapter.executeWriteQuery(
+      `CREATE TABLE col_ambig (id INTEGER PRIMARY KEY, title TEXT, "col_ambig.title" TEXT, vec TEXT, "col_ambig.vec" TEXT)`,
+    );
+    await adapter.executeWriteQuery(
+      `INSERT INTO col_ambig VALUES
+        (1, 'BareHit', 'PrefixedMiss', '[1.0, 0.0, 0.0]', '[0.0, 1.0, 0.0]'),
+        (2, 'BareMiss', 'PrefixedHit', '[0.0, 1.0, 0.0]', '[1.0, 0.0, 0.0]')`,
+    );
+
+    // Unquoted 2-part col_ambig.title -> bare column "title"
+    const advUnquoted = (await tools.get("sqlite_advanced_search")?.({
+      table: "col_ambig",
+      column: "col_ambig.title",
+      searchTerm: "BareHit",
+      techniques: ["exact"],
+      conditions: [{ column: "col_ambig.title", operator: "eq", value: "BareHit" }],
+    })) as {
+      success: boolean;
+      matchCount: number;
+      matches: { rowid: number }[];
+    };
+    expect(advUnquoted.success).toBe(true);
+    expect(advUnquoted.matchCount).toBe(1);
+    expect(advUnquoted.matches[0]?.rowid).toBe(1);
+
+    // Quoted '"col_ambig.title"' -> literal column "col_ambig.title"
+    const advQuoted = (await tools.get("sqlite_advanced_search")?.({
+      table: "col_ambig",
+      column: '"col_ambig.title"',
+      searchTerm: "PrefixedHit",
+      techniques: ["exact"],
+      conditions: [
+        { column: '"col_ambig.title"', operator: "eq", value: "PrefixedHit" },
+      ],
+    })) as {
+      success: boolean;
+      matchCount: number;
+      matches: { rowid: number }[];
+    };
+    expect(advQuoted.success).toBe(true);
+    expect(advQuoted.matchCount).toBe(1);
+    expect(advQuoted.matches[0]?.rowid).toBe(2);
+
+    // Hybrid search unquoted col_ambig.vec vs quoted '"col_ambig.vec"'
+    const hybUnquoted = (await tools.get("sqlite_hybrid_search")?.({
+      table: "col_ambig",
+      vectorColumn: "col_ambig.vec",
+      queryVector: [1.0, 0.0, 0.0],
+    })) as {
+      success: boolean;
+      results: { rowid: number; vectorSimilarity: number }[];
+    };
+    expect(hybUnquoted.success).toBe(true);
+    expect(hybUnquoted.results[0]?.rowid).toBe(1);
+    expect(hybUnquoted.results[0]?.vectorSimilarity).toBeCloseTo(1.0);
+
+    const hybQuoted = (await tools.get("sqlite_hybrid_search")?.({
+      table: "col_ambig",
+      vectorColumn: '"col_ambig.vec"',
+      queryVector: [1.0, 0.0, 0.0],
+    })) as {
+      success: boolean;
+      results: { rowid: number; vectorSimilarity: number }[];
+    };
+    expect(hybQuoted.success).toBe(true);
+    expect(hybQuoted.results[0]?.rowid).toBe(2);
+    expect(hybQuoted.results[0]?.vectorSimilarity).toBeCloseTo(1.0);
+  });
+
+  it("should support 2-part/3-part column table derivation, Set techniques/columns, and 2-arg positional calls", async () => {
+    await adapter.executeWriteQuery(
+      `CREATE TABLE prod_items (id INTEGER PRIMARY KEY, name TEXT, embedding TEXT)`,
+    );
+    await adapter.executeWriteQuery(
+      `INSERT INTO prod_items VALUES (1, 'Laptop Pro', '[1.0, 0.0, 0.0]'), (2, 'Desktop Mini', '[0.0, 1.0, 0.0]')`,
+    );
+
+    // Omitted table with 2-part column, Set techniques, and single-element Set columns
+    const advDerived = (await tools.get("sqlite_advanced_search")?.({
+      columns: new Set(["prod_items.name"]),
+      searchTerm: "Laptop",
+      techniques: new Set(["exact"]),
+    })) as {
+      success: boolean;
+      matchCount: number;
+      matches: { rowid: number }[];
+    };
+    expect(advDerived.success).toBe(true);
+    expect(advDerived.matchCount).toBe(1);
+    expect(advDerived.matches[0]?.rowid).toBe(1);
+
+    // Omitted table with 3-part vectorColumn, Set queryVector, and Int32Array queryVector
+    const hybDerivedSet = (await tools.get("sqlite_hybrid_search")?.({
+      vectorColumn: new Set(["main.prod_items.embedding"]),
+      queryVector: new Set([1, 0, -1]),
+    })) as {
+      success: boolean;
+      results: { rowid: number; vectorSimilarity: number }[];
+    };
+    expect(hybDerivedSet.success).toBe(true);
+    expect(hybDerivedSet.results[0]?.rowid).toBe(1);
+    expect(hybDerivedSet.results[0]?.vectorSimilarity).toBeGreaterThan(0.5);
+
+    const hybInt32 = (await tools.get("sqlite_hybrid_search")?.({
+      table: "prod_items",
+      vectorColumn: "embedding",
+      queryVector: new Int32Array([0, 1, 0]),
+    })) as {
+      success: boolean;
+      results: { rowid: number; vectorSimilarity: number }[];
+    };
+    expect(hybInt32.success).toBe(true);
+    expect(hybInt32.results[0]?.rowid).toBe(2);
+    expect(hybInt32.results[0]?.vectorSimilarity).toBeCloseTo(1.0);
+
+    // Code Mode 2-arg ("prod_items.name", "Laptop") and 3-arg ("prod_items.name", "Laptop", new Set(["exact"]))
+    const api = createSqliteApi(adapter.getToolDefinitions());
+    const adv2Arg = (await api.text["advancedSearch"]?.(
+      "prod_items.name",
+      "Laptop",
+    )) as { success: boolean; matchCount: number };
+    expect(adv2Arg.success).toBe(true);
+    expect(adv2Arg.matchCount).toBe(1);
+
+    const adv3ArgSet = (await api.text["advancedSearch"]?.(
+      "prod_items.name",
+      "Laptop",
+      new Set(["exact"]),
+    )) as { success: boolean; matchCount: number };
+    expect(adv3ArgSet.success).toBe(true);
+    expect(adv3ArgSet.matchCount).toBe(1);
+
+    const hybQualifiedFirstArg = (await api.text["hybridSearch"]?.(
+      "prod_items.embedding",
+      [1.0, 0.0, 0.0],
+    )) as { success: boolean; results: { rowid: number }[] };
+    expect(hybQualifiedFirstArg.success).toBe(true);
+    expect(hybQualifiedFirstArg.results[0]?.rowid).toBe(1);
+  });
+
+  it("should reject sparse CSV queryVector and invalid metric with structured VALIDATION_ERROR", async () => {
+    await adapter.executeWriteQuery(
+      `CREATE TABLE sparse_test (id INTEGER PRIMARY KEY, title TEXT, embedding TEXT)`,
+    );
+    await adapter.executeWriteQuery(
+      `INSERT INTO sparse_test VALUES (1, 'Database Guide', '[1.0, 0.0, 0.0]')`,
+    );
+
+    const sparseDirect = (await tools.get("sqlite_hybrid_search")?.({
+      table: "sparse_test",
+      vectorColumn: "embedding",
+      queryVector: "1.0, , 0.0",
+    })) as { success: boolean; code?: string };
+    expect(sparseDirect.success).toBe(false);
+    expect(sparseDirect.code).toBe("VALIDATION_ERROR");
+
+    const badMetricDirect = (await tools.get("sqlite_hybrid_search")?.({
+      table: "sparse_test",
+      vectorColumn: "embedding",
+      queryVector: [1.0, 0.0, 0.0],
+      metric: "manhattan",
+    })) as { success: boolean; code?: string };
+    expect(badMetricDirect.success).toBe(false);
+    expect(badMetricDirect.code).toBe("VALIDATION_ERROR");
+
+    const api = createSqliteApi(adapter.getToolDefinitions());
+    const sparsePositional = (await api.text["hybridSearch"]?.(
+      "sparse_test",
+      "Database",
+      "1.0, , 0.0",
+    )) as { success: boolean; code?: string };
+    expect(sparsePositional.success).toBe(false);
+    expect(sparsePositional.code).toBe("VALIDATION_ERROR");
+  });
+
+  it("should support attached-DB positional, swapped (table, schema), outer-quoted 3-part columns, and unqualified ftsTable", async () => {
+    await tools.get("sqlite_attach_database")?.({
+      path: ":memory:",
+      alias: "adv7_att",
+    });
+    try {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE adv7_att.att_docs (id INTEGER PRIMARY KEY, title TEXT, vec TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO adv7_att.att_docs VALUES
+          (1, 'Laptop Pro Guide', '[1.0, 0.0, 0.0]'),
+          (2, 'Server Handbook', '[0.0, 1.0, 0.0]')`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE VIRTUAL TABLE adv7_att.att_docs_fts USING fts5(title, content='att_docs', content_rowid='id')`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO adv7_att.att_docs_fts(rowid, title) SELECT id, title FROM adv7_att.att_docs`,
+      );
+
+      // Outer-quoted 3-part column in attached DB
+      const advOuter3Part = (await tools.get("sqlite_advanced_search")?.({
+        table: "adv7_att.att_docs",
+        column: '"adv7_att.att_docs.title"',
+        searchTerm: "Laptop",
+      })) as { success: boolean; matchCount: number };
+      expect(advOuter3Part.success).toBe(true);
+      expect(advOuter3Part.matchCount).toBe(1);
+
+      const hybOuter3Part = (await tools.get("sqlite_hybrid_search")?.({
+        table: "adv7_att.att_docs",
+        vectorColumn: '"adv7_att.att_docs.vec"',
+        query: "Laptop",
+        queryVector: [1.0, 0.0, 0.0],
+        ftsTable: "att_docs_fts",
+      })) as { success: boolean; matchCount: number };
+      expect(hybOuter3Part.success).toBe(true);
+      expect(hybOuter3Part.matchCount).toBe(2);
+
+      const api = createSqliteApi(adapter.getToolDefinitions());
+
+      // 4-arg attached-DB positional (schema, table, column, searchTerm) & swapped (table, schema, column, searchTerm)
+      const advAtt4 = (await api.text["advancedSearch"]?.(
+        "adv7_att",
+        "att_docs",
+        "title",
+        "Laptop",
+      )) as { success: boolean; matchCount: number };
+      expect(advAtt4.success).toBe(true);
+      expect(advAtt4.matchCount).toBe(1);
+
+      const advAttSwapped = (await api.text["advancedSearch"]?.(
+        "att_docs",
+        "adv7_att",
+        "title",
+        "Laptop",
+      )) as { success: boolean; matchCount: number };
+      expect(advAttSwapped.success).toBe(true);
+      expect(advAttSwapped.matchCount).toBe(1);
+
+      // Hybrid search attached-DB positional: 3-arg, 4-arg, 5-arg, and swapped (table, schema)
+      const hybAtt3Query = (await api.text["hybridSearch"]?.(
+        "adv7_att",
+        "att_docs",
+        "Laptop",
+      )) as { success: boolean; matchCount: number };
+      expect(hybAtt3Query.success).toBe(true);
+      expect(hybAtt3Query.matchCount).toBe(1);
+
+      const hybAtt3Vec = (await api.text["hybridSearch"]?.(
+        "adv7_att",
+        "att_docs",
+        [1.0, 0.0, 0.0],
+      )) as { success: boolean; matchCount: number };
+      expect(hybAtt3Vec.success).toBe(true);
+      expect(hybAtt3Vec.matchCount).toBe(2);
+
+      const hybAtt4 = (await api.text["hybridSearch"]?.(
+        "adv7_att",
+        "att_docs",
+        "Laptop",
+        [1.0, 0.0, 0.0],
+      )) as { success: boolean; matchCount: number };
+      expect(hybAtt4.success).toBe(true);
+      expect(hybAtt4.matchCount).toBe(2);
+
+      const hybAttSwapped4 = (await api.text["hybridSearch"]?.(
+        "att_docs",
+        "adv7_att",
+        "Laptop",
+        [1.0, 0.0, 0.0],
+      )) as { success: boolean; matchCount: number };
+      expect(hybAttSwapped4.success).toBe(true);
+      expect(hybAttSwapped4.matchCount).toBe(2);
+
+      const hybAttSwapped5 = (await api.text["hybridSearch"]?.(
+        "att_docs",
+        "adv7_att",
+        "vec",
+        "Laptop",
+        [1.0, 0.0, 0.0],
+      )) as { success: boolean; matchCount: number };
+      expect(hybAttSwapped5.success).toBe(true);
+      expect(hybAttSwapped5.matchCount).toBe(2);
+    } finally {
+      await tools.get("sqlite_detach_database")?.({ alias: "adv7_att" });
+    }
+  });
+});

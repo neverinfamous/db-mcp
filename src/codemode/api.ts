@@ -7011,8 +7011,39 @@ function normalizeParams(
       scopedKey === "text.search" ||
       methodName === "multiSearch" ||
       scopedKey === "text.multiSearch") &&
-    args.length >= 3
+    args.length >= 2
   ) {
+    const splitUnquotedDotsAdv = (ref: string): string[] => {
+      const parts: string[] = [];
+      let current = "";
+      let inQuote: string | null = null;
+      for (let idx = 0; idx < ref.length; idx++) {
+        const ch = ref[idx] ?? "";
+        if (inQuote !== null) {
+          current += ch;
+          if (inQuote === "[") {
+            if (ch === "]") inQuote = null;
+          } else if (ch === inQuote) {
+            if (ref[idx + 1] === inQuote) {
+              current += ref[idx + 1] ?? "";
+              idx++;
+            } else {
+              inQuote = null;
+            }
+          }
+        } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+          inQuote = ch;
+          current += ch;
+        } else if (ch === ".") {
+          parts.push(current.trim());
+          current = "";
+        } else {
+          current += ch;
+        }
+      }
+      parts.push(current.trim());
+      return parts;
+    };
     const isWhereString = (v: unknown): boolean => {
       if (typeof v !== "string") return false;
       const trimmed = v.trim();
@@ -7059,7 +7090,12 @@ function normalizeParams(
         "columnName" in v ||
         "column_name" in v ||
         "col" in v ||
-        "field" in v);
+        "field" in v ||
+        "columns" in v ||
+        "columnNames" in v ||
+        "column_names" in v ||
+        "cols" in v ||
+        "fields" in v);
     const hasSearchTermOpt = (v: unknown): boolean =>
       isRecord(v) &&
       ("searchTerm" in v ||
@@ -7071,14 +7107,23 @@ function normalizeParams(
         "text" in v ||
         "value" in v);
 
-    if (typeof args[0] === "string" && typeof args[1] === "string") {
-      const cleanArg0 = args[0]
-        .trim()
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string"
+    ) {
+      const rawArg0 = args[0].trim();
+      const cleanArg0 = rawArg0
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim();
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
       const isMainOrTemp = ["main", "temp"].includes(cleanArg0.toLowerCase());
+      const isSwappedMainOrTemp =
+        !isMainOrTemp &&
+        ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        cleanArg0 !== "" &&
+        !cleanArg0.includes(".");
       const isSchemaId =
         cleanArg0 !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0);
       const isSchemaFirstCall =
@@ -7112,11 +7157,71 @@ function normalizeParams(
             ? `${cleanArg0}.${rawTbl}`
             : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
+      } else if (
+        isSwappedMainOrTemp &&
+        ((args.length === 3 &&
+          isRecord(args[2]) &&
+          (hasColumnOpt(args[2]) || hasSearchTermOpt(args[2]))) ||
+          (args.length === 4 &&
+            typeof args[2] === "string" &&
+            isRecord(args[3]) &&
+            hasSearchTermOpt(args[3])) ||
+          (args.length >= 4 &&
+            typeof args[2] === "string" &&
+            typeof args[3] === "string" &&
+            !isTechniquesString(args[3]) &&
+            !isWhereString(args[3]) &&
+            !isBooleanArg(args[3]) &&
+            !isNumericArg(args[3])))
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+          /^["'`[].*["'`\]]$/.test(rawArg0)
+            ? `${cleanArg1}.${rawArg0}`
+            : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
       }
     }
 
-    if (args.length >= 4) {
-      const dynamicMapping: string[] = ["table", "column", "searchTerm"];
+    const firstArgDotParts =
+      typeof args[0] === "string"
+        ? splitUnquotedDotsAdv(args[0].trim()).filter((p) => p !== "")
+        : [];
+    const hasOneArgQualifiedCol =
+      args.length >= 2 &&
+      firstArgDotParts.length >= 2 &&
+      ((args.length === 2 &&
+        (typeof args[1] === "string" ||
+          (isRecord(args[1]) &&
+            !hasColumnOpt(args[1]) &&
+            hasSearchTermOpt(args[1])))) ||
+        (args.length >= 3 &&
+          (firstArgDotParts.length >= 3 ||
+            (typeof args[1] === "string" &&
+              (isTechniquesString(args[2]) ||
+                isNumericArg(args[2]) ||
+                isBooleanArg(args[2]) ||
+                isWhereString(args[2]) ||
+                Array.isArray(args[2]) ||
+                args[2] instanceof Set ||
+                Object.prototype.toString.call(args[2]) === "[object Set]" ||
+                isRecord(args[2]) ||
+                args[2] === undefined ||
+                args[2] === null)))));
+    const hasPositionalSearchTerm =
+      !hasOneArgQualifiedCol || typeof args[1] === "string";
+
+    if (hasOneArgQualifiedCol || args.length >= 4) {
+      const dynamicMapping: string[] = hasOneArgQualifiedCol
+        ? hasPositionalSearchTerm
+          ? ["column", "searchTerm"]
+          : ["column"]
+        : ["table", "column", "searchTerm"];
+      const startIdx = hasOneArgQualifiedCol
+        ? hasPositionalSearchTerm
+          ? 2
+          : 1
+        : 3;
       let assignedTechniques = false;
       let assignedFuzzyThreshold = false;
       let assignedLimit = false;
@@ -7142,15 +7247,24 @@ function normalizeParams(
         "includeFacets",
       ];
 
-      for (let i = 3; i < args.length; i++) {
+      for (let i = startIdx; i < args.length; i++) {
         const arg = args[i];
         if (arg === undefined) {
           const nextSlot = restKeys.find((k) => !dynamicMapping.includes(k));
           if (nextSlot !== undefined) {
             markAssigned(nextSlot);
           }
-        } else if (Array.isArray(arg)) {
-          if (arg.length > 0 && isRecord(arg[0]) && !assignedConditions) {
+        } else if (
+          Array.isArray(arg) ||
+          arg instanceof Set ||
+          Object.prototype.toString.call(arg) === "[object Set]"
+        ) {
+          if (
+            Array.isArray(arg) &&
+            arg.length > 0 &&
+            isRecord(arg[0]) &&
+            !assignedConditions
+          ) {
             markAssigned("conditions");
           } else {
             markAssigned("techniques");
@@ -7222,12 +7336,14 @@ function normalizeParams(
     const isVectorLikeArg = (v: unknown): boolean =>
       (Array.isArray(v) &&
         (v.length === 0 || typeof v[0] !== "object" || v[0] === null)) ||
+      v instanceof Set ||
+      Object.prototype.toString.call(v) === "[object Set]" ||
       ArrayBuffer.isView(v) ||
       v instanceof ArrayBuffer ||
       (typeof v === "string" &&
         (/^\s*\[[\d\s,eE.+-]*\]\s*$/.test(v) ||
           (v.includes(",") &&
-            /^\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?(?:\s*,\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)+\s*$/.test(
+            /^\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?(?:\s*,\s*(?:[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)?)+\s*$/.test(
               v,
             ))));
 
@@ -7324,6 +7440,19 @@ function normalizeParams(
           /^["'`[].*["'`\]]$/.test(rawTbl)
             ? `${cleanArg0}.${rawTbl}`
             : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      } else if (
+        !isMainOrTemp &&
+        ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        cleanArg0 !== "" &&
+        !cleanArg0.includes(".")
+      ) {
+        const rawArg0 = args[0].trim();
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+          /^["'`[].*["'`\]]$/.test(rawArg0)
+            ? `${cleanArg1}.${rawArg0}`
+            : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
       }
     }

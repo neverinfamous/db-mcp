@@ -15,6 +15,7 @@ export const VALID_VALIDATE_PATTERNS = ["email", "phone", "url", "uuid", "ipv4",
 export const VALID_PHONETIC_ALGORITHMS = ["soundex", "metaphone"] as const;
 export const VALID_TRIM_MODES = ["both", "left", "right"] as const;
 export const VALID_SEARCH_TECHNIQUES = ["exact", "fuzzy", "phonetic"] as const;
+export const VALID_HYBRID_METRICS = ["cosine", "euclidean", "dot"] as const;
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import { parseTableReference, quoteSingleIdentifier, unquoteIdentifier } from "../../../../utils/identifiers.js";
@@ -779,16 +780,17 @@ export function resolveBareColumnName(
   if (existingColumns?.has(rawUnquoted.toLowerCase()) === true) {
     return rawUnquoted;
   }
+  const effectiveSchema =
+    resolvedSchema && resolvedSchema !== "" ? resolvedSchema : "main";
   const prefix = `${resolvedTableName.toLowerCase()}.`;
+  const schemaTablePrefix = `${effectiveSchema.toLowerCase()}.${resolvedTableName.toLowerCase()}.`;
+
   if (
     rawUnquoted.toLowerCase().startsWith(prefix) &&
     rawUnquoted.length > prefix.length
   ) {
     return unquoteIdentifier(rawUnquoted.slice(prefix.length));
   }
-  const effectiveSchema =
-    resolvedSchema && resolvedSchema !== "" ? resolvedSchema : "main";
-  const schemaTablePrefix = `${effectiveSchema.toLowerCase()}.${resolvedTableName.toLowerCase()}.`;
   if (
     rawUnquoted.toLowerCase().startsWith(schemaTablePrefix) &&
     rawUnquoted.length > schemaTablePrefix.length
@@ -1092,6 +1094,16 @@ export async function buildRegexWhereClause(
 
     const preResolvedConditions = input.conditions.map((cond) => {
       if (cond.isExpression !== undefined && cond.isExpression) return cond;
+      const resolvedCol = resolvedColMap.get(cond.column);
+      if (
+        resolvedCol !== undefined &&
+        existingColumns?.has(resolvedCol.toLowerCase()) === true
+      ) {
+        return {
+          ...cond,
+          column: quoteSingleIdentifier(resolvedCol),
+        };
+      }
       const rawUnquoted = unquoteIdentifier(cond.column);
       if (existingColumns?.has(rawUnquoted.toLowerCase()) === true) {
         return {
@@ -1418,7 +1430,7 @@ export function sanitizeFtsQuery(query: string, validColumns?: string[]): string
   return clean.replace(/\s+/g, " ").trim();
 }
 
-function buildAttachedCandidateTable(
+export function buildAttachedCandidateTable(
   schemaCandidate: string,
   tableCandidate: string,
 ): string {

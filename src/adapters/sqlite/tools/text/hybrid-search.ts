@@ -1,4 +1,5 @@
 import {
+  buildAttachedCandidateTable,
   buildRegexSelectSql,
   buildRegexWhereClause,
   extractRowId,
@@ -7,6 +8,7 @@ import {
   resolveBareColumnName,
   sanitizeFtsQuery,
   truncateSurrogateSafe,
+  VALID_HYBRID_METRICS,
   validateColumnExists,
   validateTableExists,
 } from "./helpers.js";
@@ -17,7 +19,11 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier } from "../../../../utils/index.js";
+import {
+  parseTableReference,
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
 import {
   formatHandlerError,
   getErrorCode,
@@ -62,9 +68,15 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
           params !== null &&
           Reflect.get(params, "_positionalVectorColumn") === true;
         const input = HybridSearchSchema.parse(params);
-        const tableCheck = await validateTableExists(adapter, input.table);
-        const table = formatRegexTable(input.table, tableCheck);
-        const validColumns = await getTableColumnSet(adapter, tableCheck);
+        if (
+          !VALID_HYBRID_METRICS.includes(
+            input.metric as (typeof VALID_HYBRID_METRICS)[number],
+          )
+        ) {
+          throw new ValidationError(
+            `Invalid metric '${input.metric}'. Must be one of: ${VALID_HYBRID_METRICS.join(", ")}`,
+          );
+        }
 
         // Support both (table, vectorColumn, query, queryVector) and (table, query, vectorColumn, queryVector)
         let rawVectorCol = input.vectorColumn;
@@ -72,11 +84,185 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
         let rawFtsTable = input.ftsTable;
         const hasVector =
           input.queryVector !== undefined && input.queryVector.length > 0;
+
+        let tableCheck: { schema: string; table: string };
+        let mergedSchemaTableFromVecCol = false;
+        try {
+          tableCheck = await validateTableExists(adapter, input.table);
+        } catch (err: unknown) {
+          const parsedTbl = parseTableReference(input.table);
+          if (parsedTbl.schema !== undefined && parsedTbl.schema !== "") {
+            const dbList = await adapter.executeReadQuery(
+              "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
+              [parsedTbl.table],
+            );
+            if ((dbList.rows ?? []).length > 0) {
+              const swappedTable = buildAttachedCandidateTable(
+                parsedTbl.table,
+                parsedTbl.schema,
+              );
+              tableCheck = await validateTableExists(adapter, swappedTable);
+              input.table = swappedTable;
+            } else {
+              try {
+                const candidateTblCheck = await validateTableExists(
+                  adapter,
+                  parsedTbl.schema,
+                );
+                const candidateCols = await getTableColumnSet(
+                  adapter,
+                  candidateTblCheck,
+                );
+                if (candidateCols.has(parsedTbl.table.toLowerCase())) {
+                  tableCheck = candidateTblCheck;
+                  input.table = parsedTbl.schema;
+                  if (rawVectorCol !== undefined && rawQuery.trim() === "") {
+                    rawQuery = rawVectorCol.replaceAll("\x00", "");
+                  }
+                  rawVectorCol = parsedTbl.table;
+                } else {
+                  throw err;
+                }
+              } catch {
+                throw err;
+              }
+            }
+          } else if (rawVectorCol !== undefined) {
+            if (rawVectorCol.includes(".")) {
+              const parsedCol = parseTableReference(rawVectorCol);
+              if (parsedCol.schema !== undefined && parsedCol.table !== "") {
+                const candidateTable = buildAttachedCandidateTable(
+                  input.table,
+                  parsedCol.schema,
+                );
+                tableCheck = await validateTableExists(adapter, candidateTable);
+                input.table = candidateTable;
+                rawVectorCol = parsedCol.table;
+              } else {
+                throw err;
+              }
+            } else {
+              let resolvedCheck: { schema: string; table: string } | undefined;
+              for (const candidateTable of [
+                buildAttachedCandidateTable(input.table, rawVectorCol),
+                buildAttachedCandidateTable(rawVectorCol, input.table),
+              ]) {
+                try {
+                  resolvedCheck = await validateTableExists(
+                    adapter,
+                    candidateTable,
+                  );
+                  input.table = candidateTable;
+                  mergedSchemaTableFromVecCol = true;
+                  break;
+                } catch {
+                  // Try next candidate
+                }
+              }
+              if (resolvedCheck !== undefined) {
+                tableCheck = resolvedCheck;
+              } else {
+                throw err;
+              }
+            }
+          } else if (rawQuery !== "") {
+            let resolvedCheck: { schema: string; table: string } | undefined;
+            for (const candidateTable of [
+              buildAttachedCandidateTable(input.table, rawQuery),
+              buildAttachedCandidateTable(rawQuery, input.table),
+            ]) {
+              try {
+                resolvedCheck = await validateTableExists(
+                  adapter,
+                  candidateTable,
+                );
+                input.table = candidateTable;
+                rawQuery = "";
+                break;
+              } catch {
+                // Try next candidate
+              }
+            }
+            if (resolvedCheck !== undefined) {
+              tableCheck = resolvedCheck;
+            } else {
+              throw err;
+            }
+          } else {
+            throw err;
+          }
+        }
+
+        let table = formatRegexTable(input.table, tableCheck);
+        const validColumns = await getTableColumnSet(adapter, tableCheck);
+
+        if (
+          !mergedSchemaTableFromVecCol &&
+          rawVectorCol !== undefined &&
+          parseTableReference(input.table).schema === undefined &&
+          unquoteIdentifier(rawVectorCol).toLowerCase() ===
+            tableCheck.schema.toLowerCase() &&
+          !validColumns.has(
+            resolveBareColumnName(
+              rawVectorCol,
+              tableCheck.table,
+              validColumns,
+              tableCheck.schema,
+            ).toLowerCase(),
+          )
+        ) {
+          input.table = buildAttachedCandidateTable(
+            tableCheck.schema,
+            tableCheck.table,
+          );
+          table = formatRegexTable(input.table, tableCheck);
+          mergedSchemaTableFromVecCol = true;
+        }
+
+        if (mergedSchemaTableFromVecCol) {
+          if (rawFtsTable !== undefined) {
+            if (
+              rawQuery.trim() !== "" &&
+              validColumns.has(
+                resolveBareColumnName(
+                  rawQuery,
+                  tableCheck.table,
+                  validColumns,
+                  tableCheck.schema,
+                ).toLowerCase(),
+              )
+            ) {
+              rawVectorCol = rawQuery;
+              rawQuery = rawFtsTable.replaceAll("\x00", "");
+              rawFtsTable = undefined;
+            } else {
+              rawVectorCol = undefined;
+            }
+          } else if (
+            hasVector &&
+            rawQuery.trim() !== "" &&
+            validColumns.has(
+              resolveBareColumnName(
+                rawQuery,
+                tableCheck.table,
+                validColumns,
+                tableCheck.schema,
+              ).toLowerCase(),
+            )
+          ) {
+            rawVectorCol = rawQuery;
+            rawQuery = "";
+          } else {
+            rawVectorCol = undefined;
+          }
+        }
+
         if (isPositionalVectorCol && rawVectorCol !== undefined) {
           const candidateCol = resolveBareColumnName(
             rawVectorCol,
             tableCheck.table,
             validColumns,
+            tableCheck.schema,
           );
           if (
             !validColumns.has(candidateCol.toLowerCase()) &&
@@ -86,6 +272,7 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
               rawQuery,
               tableCheck.table,
               validColumns,
+              tableCheck.schema,
             );
             if (validColumns.has(swapCandidate.toLowerCase())) {
               const prevVectorCol = rawVectorCol;
@@ -109,6 +296,7 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
+        let resolvedVecCol: string | undefined;
         if (rawVectorCol !== undefined) {
           if (
             isPositionalVectorCol &&
@@ -119,21 +307,35 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
                 rawVectorCol,
                 tableCheck.table,
                 validColumns,
+                tableCheck.schema,
               ).toLowerCase(),
             ) &&
-            (validColumns.has("embedding") || validColumns.has("vector"))
+            (validColumns.has("embedding") ||
+              validColumns.has("vector") ||
+              validColumns.has("vec"))
           ) {
             rawQuery = rawVectorCol.replaceAll("\x00", "");
             rawVectorCol = validColumns.has("embedding")
               ? "embedding"
-              : "vector";
+              : validColumns.has("vector")
+                ? "vector"
+                : "vec";
           }
-          await validateColumnExists(adapter, input.table, rawVectorCol);
+          resolvedVecCol = await validateColumnExists(
+            adapter,
+            input.table,
+            rawVectorCol,
+          );
         } else if (hasVector) {
           if (validColumns.has("embedding")) {
             rawVectorCol = "embedding";
+            resolvedVecCol = "embedding";
           } else if (validColumns.has("vector")) {
             rawVectorCol = "vector";
+            resolvedVecCol = "vector";
+          } else if (validColumns.has("vec")) {
+            rawVectorCol = "vec";
+            resolvedVecCol = "vec";
           }
         }
 
@@ -178,11 +380,13 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
         );
 
         let vectorColumn: string | undefined;
+        let bareVecCol: string | undefined;
         if (rawVectorCol !== undefined) {
-          const bareVecCol = resolveBareColumnName(
-            rawVectorCol,
+          bareVecCol = resolveBareColumnName(
+            resolvedVecCol ?? rawVectorCol,
             tableCheck.table,
             validColumns,
+            tableCheck.schema,
           );
           vectorColumn = quoteSingleIdentifier(bareVecCol);
         }
@@ -197,14 +401,14 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
 
-          if (rawVectorCol !== undefined) {
+          if (bareVecCol !== undefined) {
             let expectedDims: number | undefined;
             try {
               const dims = await validateDimensions(
                 adapter,
                 input.table,
                 table,
-                rawVectorCol,
+                bareVecCol,
               );
               expectedDims = dims.expectedDims;
             } catch {
@@ -230,10 +434,27 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
           let ftsCreateSql: string | undefined;
 
           if (rawFtsTable !== undefined) {
-            const ftsTableCheck = await validateTableExists(
-              adapter,
-              rawFtsTable,
-            );
+            let ftsTableCheck: { schema: string; table: string };
+            try {
+              ftsTableCheck = await validateTableExists(adapter, rawFtsTable);
+            } catch (err: unknown) {
+              if (
+                tableCheck.schema !== "" &&
+                parseTableReference(rawFtsTable).schema === undefined
+              ) {
+                const qualifiedFts = buildAttachedCandidateTable(
+                  tableCheck.schema,
+                  unquoteIdentifier(rawFtsTable),
+                );
+                ftsTableCheck = await validateTableExists(
+                  adapter,
+                  qualifiedFts,
+                );
+                rawFtsTable = qualifiedFts;
+              } else {
+                throw err;
+              }
+            }
             ftsCreateSql = await verifyFts5Table(
               adapter,
               rawFtsTable,
