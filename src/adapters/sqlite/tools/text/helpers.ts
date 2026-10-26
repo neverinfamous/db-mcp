@@ -210,6 +210,14 @@ function preprocessTextToolParams(
     database: "schema",
     db: "schema",
     alias: "schema",
+    ...(aliasMap !== CONCAT_PARAM_ALIASES
+      ? {
+          columns: "column",
+          columnNames: "column",
+          cols: "column",
+          fields: "column",
+        }
+      : {}),
     ...aliasMap,
   };
   for (const [alias, canonical] of Object.entries(effectiveAliases)) {
@@ -242,6 +250,25 @@ function preprocessTextToolParams(
       !(typeof normalized[alias] === "string" && normalized[alias].trim() === "")
     ) {
       normalized[canonical] = normalized[alias];
+    }
+  }
+
+  if (aliasMap !== CONCAT_PARAM_ALIASES && normalized["column"] !== undefined) {
+    const rawCol = normalized["column"];
+    if (
+      rawCol instanceof Set ||
+      Object.prototype.toString.call(rawCol) === "[object Set]"
+    ) {
+      const arr = Array.from(rawCol as Iterable<unknown>);
+      if (arr.length === 1 && typeof arr[0] === "string") {
+        normalized["column"] = arr[0];
+      }
+    } else if (
+      Array.isArray(rawCol) &&
+      rawCol.length === 1 &&
+      typeof rawCol[0] === "string"
+    ) {
+      normalized["column"] = rawCol[0];
     }
   }
 

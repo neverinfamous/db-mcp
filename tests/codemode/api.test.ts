@@ -1358,6 +1358,118 @@ describe("codemode api", () => {
         }),
         expect.any(Object),
       );
+
+      // 5-arg replace with SQL WHERE string should NOT treat 1st arg as schema
+      await (api2.text as any).replace("test_users", "bio", "old", "new", "id = 1");
+      expect(replaceTool.handler).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          table: "test_users",
+          column: "bio",
+          search: "old",
+          replacement: "new",
+          whereClause: "id = 1",
+        }),
+        expect.any(Object),
+      );
+
+      // 5-arg replace on attached DB with numeric replacement string
+      await (api2.text as any).replace("aux_db", "test_users", "bio", "old", "999");
+      expect(replaceTool.handler).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          schema: "aux_db",
+          table: "test_users",
+          column: "bio",
+          search: "old",
+          replacement: "999",
+        }),
+        expect.any(Object),
+      );
+
+      // 2-arg and 3-arg schema + options object for replace and trim, plus "table.column" shorthand
+      await (api2.text as any).replace("aux_db", {
+        table: "test_users",
+        column: "bio",
+        search: "old",
+        replacement: "new",
+      });
+      expect(replaceTool.handler).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          schema: "aux_db",
+          table: "test_users",
+          column: "bio",
+          search: "old",
+          replacement: "new",
+        }),
+        expect.any(Object),
+      );
+
+      await (api2.text as any).replace("aux_db", "test_users", {
+        column: "bio",
+        search: "old",
+        replacement: "new",
+        whereClause: "id = 1",
+      });
+      expect(replaceTool.handler).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          schema: "aux_db",
+          table: "test_users",
+          column: "bio",
+          search: "old",
+          replacement: "new",
+          whereClause: "id = 1",
+        }),
+        expect.any(Object),
+      );
+
+      await (api2.text as any).replace("test_users.bio", "old", "new", "id = 1");
+      expect(replaceTool.handler).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          column: "test_users.bio",
+          search: "old",
+          replacement: "new",
+          whereClause: "id = 1",
+        }),
+        expect.any(Object),
+      );
+
+      await (api2.text as any).trim("main", "test_users", {
+        column: "name",
+        limit: 1,
+      });
+      expect(trimTool.handler).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          schema: "main",
+          table: "test_users",
+          column: "name",
+          limit: 1,
+        }),
+        expect.any(Object),
+      );
+
+      await (api2.text as any).trim("aux_db", {
+        table: "test_users",
+        column: "name",
+        mode: "left",
+      });
+      expect(trimTool.handler).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          schema: "aux_db",
+          table: "test_users",
+          column: "name",
+          mode: "left",
+        }),
+        expect.any(Object),
+      );
+
+      await (api2.text as any).trim("test_users.name", "both", "*#");
+      expect(trimTool.handler).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          column: "test_users.name",
+          mode: "both",
+          characters: "*#",
+        }),
+        expect.any(Object),
+      );
     });
 
     it("should handle transactions.execute and exec positional arguments", async () => {

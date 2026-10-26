@@ -224,6 +224,49 @@ export { createTextReplaceTool } from "./replace.js";
 const DEFAULT_TRIM_WHITESPACE =
   " \t\n\r\x0b\x0c\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
 
+function normalizeTrimModeString(modeStr: string | undefined): string {
+  const rawMode = modeStr
+    ? modeStr
+        .trim()
+        .replace(/^["'`]|["'`]$/g, "")
+        .trim()
+        .toLowerCase()
+        .replace(/[\s-]+/g, "_")
+    : "both";
+  return rawMode === "ltrim" ||
+    rawMode === "start" ||
+    rawMode === "leading" ||
+    rawMode === "trim_start" ||
+    rawMode === "trimstart" ||
+    rawMode === "trim_left" ||
+    rawMode === "trimleft"
+    ? "left"
+    : rawMode === "rtrim" ||
+        rawMode === "end" ||
+        rawMode === "trailing" ||
+        rawMode === "trim_end" ||
+        rawMode === "trimend" ||
+        rawMode === "trim_right" ||
+        rawMode === "trimright"
+      ? "right"
+      : rawMode === "trim" || rawMode === "all" || rawMode === "sides"
+        ? "both"
+        : rawMode;
+}
+
+function buildAttachedCandidateTable(
+  schemaCandidate: string,
+  tableCandidate: string,
+): string {
+  const sTrimmed = schemaCandidate.trim();
+  const tTrimmed = tableCandidate.trim();
+  const isSimpleSchema = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(sTrimmed);
+  const isSimpleTbl = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(tTrimmed);
+  return isSimpleSchema && isSimpleTbl
+    ? `${sTrimmed}.${tTrimmed}`
+    : `${quoteSingleIdentifier(sTrimmed)}.${quoteSingleIdentifier(tTrimmed)}`;
+}
+
 /**
  * Trim whitespace
  */
@@ -241,34 +284,49 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
         const input = TextTrimSchema.parse(preprocessTrimParams(params));
         const queryParams: unknown[] = [];
 
-        const rawMode = input.mode
-          ? input.mode
-              .trim()
-              .replace(/^["'`]|["'`]$/g, "")
-              .trim()
-              .toLowerCase()
-              .replace(/[\s-]+/g, "_")
-          : "both";
-        const normalizedMode =
-          rawMode === "ltrim" ||
-          rawMode === "start" ||
-          rawMode === "leading" ||
-          rawMode === "trim_start" ||
-          rawMode === "trimstart" ||
-          rawMode === "trim_left" ||
-          rawMode === "trimleft"
-            ? "left"
-            : rawMode === "rtrim" ||
-                rawMode === "end" ||
-                rawMode === "trailing" ||
-                rawMode === "trim_end" ||
-                rawMode === "trimend" ||
-                rawMode === "trim_right" ||
-                rawMode === "trimright"
-              ? "right"
-              : rawMode === "trim" || rawMode === "all" || rawMode === "sides"
-                ? "both"
-                : rawMode;
+        let effectiveTable = input.table;
+        let effectiveColumn = input.column;
+        let effectiveCharacters = input.characters;
+        let normalizedMode = normalizeTrimModeString(input.mode);
+        let preValidatedTableCheck: { schema: string; table: string } | undefined;
+
+        if (
+          !VALID_TRIM_MODES.includes(
+            normalizedMode as (typeof VALID_TRIM_MODES)[number],
+          ) &&
+          input.mode !== undefined &&
+          parseTableReference(effectiveTable).schema === undefined
+        ) {
+          const candidateTable = buildAttachedCandidateTable(
+            effectiveTable,
+            effectiveColumn,
+          );
+          try {
+            preValidatedTableCheck = await validateTableExists(
+              adapter,
+              candidateTable,
+            );
+            effectiveTable = candidateTable;
+            effectiveColumn = input.mode;
+            if (effectiveCharacters !== undefined) {
+              const candidateMode = normalizeTrimModeString(effectiveCharacters);
+              if (
+                VALID_TRIM_MODES.includes(
+                  candidateMode as (typeof VALID_TRIM_MODES)[number],
+                )
+              ) {
+                normalizedMode = candidateMode;
+                effectiveCharacters = undefined;
+              } else {
+                normalizedMode = "both";
+              }
+            } else {
+              normalizedMode = "both";
+            }
+          } catch {
+            // Keep original normalizedMode so ValidationError is thrown below
+          }
+        }
 
         // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
         if (
@@ -282,14 +340,56 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate and quote identifiers, then verify column exists
-        const tableCheck = await validateTableExists(adapter, input.table);
+        let tableCheck: { schema: string; table: string };
+        if (preValidatedTableCheck !== undefined) {
+          tableCheck = preValidatedTableCheck;
+        } else {
+          try {
+            tableCheck = await validateTableExists(adapter, effectiveTable);
+          } catch (err: unknown) {
+            if (
+              parseTableReference(effectiveTable).schema === undefined &&
+              input.mode !== undefined
+            ) {
+              const candidateTable = buildAttachedCandidateTable(
+                effectiveTable,
+                effectiveColumn,
+              );
+              try {
+                tableCheck = await validateTableExists(adapter, candidateTable);
+                effectiveTable = candidateTable;
+                effectiveColumn = input.mode;
+                if (effectiveCharacters !== undefined) {
+                  const candidateMode =
+                    normalizeTrimModeString(effectiveCharacters);
+                  if (
+                    VALID_TRIM_MODES.includes(
+                      candidateMode as (typeof VALID_TRIM_MODES)[number],
+                    )
+                  ) {
+                    normalizedMode = candidateMode;
+                    effectiveCharacters = undefined;
+                  } else {
+                    normalizedMode = "both";
+                  }
+                } else {
+                  normalizedMode = "both";
+                }
+              } catch {
+                throw err;
+              }
+            } else {
+              throw err;
+            }
+          }
+        }
         const resolvedCol = await validateColumnExists(
           adapter,
-          input.table,
-          input.column,
+          effectiveTable,
+          effectiveColumn,
         );
 
-        const table = formatRegexTable(input.table, tableCheck);
+        const table = formatRegexTable(effectiveTable, tableCheck);
         const existingColumns = await getTableColumnSet(adapter, tableCheck);
         const colName = resolveBareColumnName(
           resolvedCol,
@@ -316,7 +416,7 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const valExpr = `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) ELSE ${column} END`;
-        const effectiveChars = input.characters ?? DEFAULT_TRIM_WHITESPACE;
+        const effectiveChars = effectiveCharacters ?? DEFAULT_TRIM_WHITESPACE;
         const trimExpr = `${trimFunc}(${valExpr}, ?) AS __mcp_trimmed__`;
         queryParams.push(effectiveChars);
 
@@ -330,7 +430,7 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.conditions || input.whereClause) {
           const { whereSql, whereParams } = await buildRegexWhereClause(
             adapter,
-            input.table,
+            effectiveTable,
             table,
             tableCheck.table,
             input,
@@ -365,7 +465,7 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
             }
             if (typeof trimmed === "string") {
               let trimmedStr = trimmed;
-              if (input.characters === undefined) {
+              if (effectiveCharacters === undefined) {
                 trimmedStr =
                   normalizedMode === "left"
                     ? trimmedStr.trimStart()

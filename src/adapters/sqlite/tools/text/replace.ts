@@ -14,7 +14,10 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { write } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
+import {
+  quoteSingleIdentifier,
+  parseTableReference,
+} from "../../../../utils/identifiers.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -42,13 +45,47 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
         const input = TextReplaceSchema.parse(preprocessReplaceParams(params));
         const queryParams: unknown[] = [];
 
-        const tableStr = input.table;
-        const columnStr = input.column;
-        const searchStr = input.search;
-        const replaceStr = input.replacement;
+        let tableStr = input.table;
+        let columnStr = input.column;
+        let searchStr = input.search;
+        let replaceStr = input.replacement;
+        let expectedVersion = input.expectedVersion;
 
         // Validate and quote identifiers, then verify target column exists in table schema
-        const tableCheck = await validateTableExists(adapter, tableStr);
+        let tableCheck: Awaited<ReturnType<typeof validateTableExists>>;
+        try {
+          tableCheck = await validateTableExists(adapter, tableStr);
+        } catch (err: unknown) {
+          let parsedTbl: ReturnType<typeof parseTableReference> | undefined;
+          try {
+            parsedTbl = parseTableReference(tableStr);
+          } catch {
+            // Ignore parse error and rethrow original validation error
+          }
+          if (
+            parsedTbl?.schema !== undefined &&
+            expectedVersion === undefined &&
+            /^-?\d+$/.test(replaceStr.trim()) &&
+            Number.isSafeInteger(Number(replaceStr.trim()))
+          ) {
+            try {
+              const fallbackCheck = await validateTableExists(
+                adapter,
+                parsedTbl.schema,
+              );
+              expectedVersion = Number(replaceStr.trim());
+              replaceStr = searchStr;
+              searchStr = columnStr;
+              columnStr = parsedTbl.table;
+              tableStr = parsedTbl.schema;
+              tableCheck = fallbackCheck;
+            } catch {
+              throw err;
+            }
+          } else {
+            throw err;
+          }
+        }
         const resolvedCol = await validateColumnExists(
           adapter,
           tableStr,
@@ -75,7 +112,7 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const hasVersionCol = existingColumns.has("_version");
-        if (hasVersionCol && input.expectedVersion === undefined) {
+        if (hasVersionCol && expectedVersion === undefined) {
           throw new ConflictError(
             `expectedVersion is required when updating versioned table '${tableStr}'`,
             "CONFLICT_ERROR",
@@ -86,7 +123,7 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
             },
           );
         }
-        if (!hasVersionCol && input.expectedVersion !== undefined) {
+        if (!hasVersionCol && expectedVersion !== undefined) {
           throw new ValidationError(
             `expectedVersion was provided, but table '${tableStr}' is not versioned (missing _version column)`,
           );
@@ -106,7 +143,7 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
         const valExpr = `CASE WHEN ${isJsonbBlobExpr} THEN json(${column}) ELSE ${column} END`;
         const setExpr = `CASE WHEN ${isJsonbBlobExpr} THEN CASE WHEN COALESCE(json_valid(replace(json(${column}), ?, ?), 1), 0) = 1 THEN jsonb(replace(json(${column}), ?, ?)) ELSE replace(json(${column}), ?, ?) END ELSE replace(${column}, ?, ?) END`;
         const versionUpdate =
-          input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
+          expectedVersion !== undefined ? ", _version = _version + 1" : "";
 
         let sql = `UPDATE ${table} SET ${column} = ${setExpr}${versionUpdate}`;
         queryParams.push(
@@ -125,9 +162,9 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
           whereParts.push(`(${whereSql})`);
           queryParams.push(...whereParams);
         }
-        if (input.expectedVersion !== undefined) {
+        if (expectedVersion !== undefined) {
           whereParts.push(`typeof(_version) = 'integer' AND _version = ?`);
-          queryParams.push(input.expectedVersion);
+          queryParams.push(expectedVersion);
           const notExistsWhere =
             whereSql !== ""
               ? `(${whereSql}) AND (_version IS NULL OR typeof(_version) != 'integer' OR _version != ?)`
@@ -138,7 +175,7 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
           if (whereSql !== "") {
             queryParams.push(...whereParams);
           }
-          queryParams.push(input.expectedVersion);
+          queryParams.push(expectedVersion);
         }
         whereParts.push(`instr(${valExpr}, ?) > 0`);
         queryParams.push(searchStr);
@@ -147,7 +184,7 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
 
         const result = await adapter.executeWriteQuery(sql, queryParams);
 
-        if (result.rowsAffected === 0 && input.expectedVersion !== undefined) {
+        if (result.rowsAffected === 0 && expectedVersion !== undefined) {
           const checkSql =
             whereSql !== ""
               ? `SELECT _version, typeof(_version) AS vtype FROM ${table} WHERE ${whereSql}`
@@ -162,11 +199,11 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
             matchedRows.some(
               (r) =>
                 r["vtype"] !== "integer" ||
-                Number(r["_version"]) !== input.expectedVersion,
+                Number(r["_version"]) !== expectedVersion,
             );
           if (hasConflictOrNotFound) {
             throw new ConflictError(
-              `Version conflict or row not found. expectedVersion ${String(input.expectedVersion)} was provided but no matching row with that version exists.`,
+              `Version conflict or row not found. expectedVersion ${String(expectedVersion)} was provided but no matching row with that version exists.`,
               "CONFLICT_ERROR",
               {
                 conflictType: "version_mismatch_or_not_found",

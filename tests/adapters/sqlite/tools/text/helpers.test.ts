@@ -505,6 +505,110 @@ describe("Text Helpers", () => {
       expect(variadicMainConcat.success).toBe(true);
       expect(variadicMainConcat.rows[0]?.value).toBe("u1@example.com|admin");
     });
+
+    it("should handle derived table refs, single-element Set/Array columns, attached-DB trim fallbacks, and 5-arg string expectedVersion recovery in text_replace and text_trim", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE rep_trim_edge (id INTEGER PRIMARY KEY, txt TEXT, _version INTEGER NOT NULL DEFAULT 1)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO rep_trim_edge (id, txt, _version) VALUES (1, '  hello_old  ', 1)",
+      );
+
+      // Derived table from 2-part column + Set column in text_trim
+      const derivedTrim = (await tools.get("sqlite_text_trim")?.({
+        columns: new Set(["rep_trim_edge.txt"]),
+        mode: "both",
+        conditions: { id: 1 },
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; trimmed: string }[];
+      };
+      expect(derivedTrim.success).toBe(true);
+      expect(derivedTrim.results[0]?.trimmed).toBe("hello_old");
+
+      // Derived table from 3-part column + single-element Array column in text_replace
+      const derivedReplace = (await tools.get("sqlite_text_replace")?.({
+        cols: ["main.rep_trim_edge.txt"],
+        search: "old",
+        replacement: "new",
+        expectedVersion: 1n,
+        conditions: { id: 1 },
+      })) as {
+        success: boolean;
+        rowsAffected: number;
+      };
+      expect(derivedReplace.success).toBe(true);
+      expect(derivedReplace.rowsAffected).toBe(1);
+
+      // 5-arg positional string expectedVersion recovery when mis-mapped as (schema="rep_trim_edge", table="txt", column="new", search="final", replacement="2")
+      const stringVerRecovery = (await tools.get("sqlite_text_replace")?.({
+        table: "rep_trim_edge.txt",
+        column: "new",
+        search: "final",
+        replacement: "2",
+      })) as {
+        success: boolean;
+        rowsAffected: number;
+      };
+      expect(stringVerRecovery.success).toBe(true);
+      expect(stringVerRecovery.rowsAffected).toBe(1);
+
+      // Attached-DB / schema-first 3-arg and 4-arg positional fallback in sqlite_text_trim
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TABLE t_aux (id INTEGER PRIMARY KEY, txt TEXT, left TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO temp.t_aux VALUES (1, '  **padded**  ', '  **col_named_left**  ')",
+      );
+
+      const aux3ArgTrim = (await tools.get("sqlite_text_trim")?.({
+        table: "temp",
+        column: "t_aux",
+        mode: "txt",
+      })) as {
+        success: boolean;
+        results: { trimmed: string }[];
+      };
+      expect(aux3ArgTrim.success).toBe(true);
+      expect(aux3ArgTrim.results[0]?.trimmed).toBe("**padded**");
+
+      const aux4ArgModeTrim = (await tools.get("sqlite_text_trim")?.({
+        table: "temp",
+        column: "t_aux",
+        mode: "txt",
+        characters: "left",
+      })) as {
+        success: boolean;
+        results: { trimmed: string }[];
+      };
+      expect(aux4ArgModeTrim.success).toBe(true);
+      expect(aux4ArgModeTrim.results[0]?.trimmed).toBe("**padded**  ");
+
+      const aux4ArgCharsTrim = (await tools.get("sqlite_text_trim")?.({
+        table: "temp",
+        column: "t_aux",
+        mode: "txt",
+        characters: " *",
+      })) as {
+        success: boolean;
+        results: { trimmed: string }[];
+      };
+      expect(aux4ArgCharsTrim.success).toBe(true);
+      expect(aux4ArgCharsTrim.results[0]?.trimmed).toBe("padded");
+
+      // Also when column is named after a valid trim mode ("left") on schema-first 3-arg call
+      const auxColNamedLeftTrim = (await tools.get("sqlite_text_trim")?.({
+        table: "temp",
+        column: "t_aux",
+        mode: "left",
+        characters: " *",
+      })) as {
+        success: boolean;
+        results: { trimmed: string }[];
+      };
+      expect(auxColNamedLeftTrim.success).toBe(true);
+      expect(auxColNamedLeftTrim.results[0]?.trimmed).toBe("col_named_left");
+    });
   });
 });
 
