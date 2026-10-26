@@ -522,6 +522,14 @@ describe("createJsonSecurityScanTool", () => {
     expect(nanSampleRes.success).toBe(false);
     expect(nanSampleRes.code).toBe("VALIDATION_ERROR");
 
+    const simpleTblInvalidSampleRes = (await api.json["securityScan"]?.(
+      "users",
+      "my_doc",
+      "abc",
+    )) as any;
+    expect(simpleTblInvalidSampleRes.success).toBe(false);
+    expect(simpleTblInvalidSampleRes.code).toBe("VALIDATION_ERROR");
+
     const literalPrefixedRes = (await tool.handler(
       {
         table: ["dot.scan_tbl"],

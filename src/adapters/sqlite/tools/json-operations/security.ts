@@ -25,6 +25,7 @@ import { resolveAliases } from "../../types.js";
 import {
   resolveConditionsPolymorphism,
   unwrapSingleStringFields,
+  resolveAttachedSchemaPositionalShift,
   resolveValidatedColumnAndConditions,
 } from "./helpers.js";
 import {
@@ -101,30 +102,34 @@ export function createJsonSecurityScanTool(
       let input;
 
       try {
-        const aliasedParams = unwrapSingleStringFields(
-          preprocessTableParams(
-            resolveConditionsPolymorphism(
-              resolveAliases(params, {
-                tableName: "table",
-                name: "table",
-                tbl: "table",
-                columnName: "column",
-                col: "column",
-                jsonColumn: "column",
-                field: "column",
-                dataColumn: "column",
-                sample: "sampleSize",
-                limit: "sampleSize",
-                maxRows: "sampleSize",
-                maxResults: "sampleSize",
-                topK: "sampleSize",
-                condition: "conditions",
-                filter: "conditions",
-                where: "whereClause",
-              }),
+        const aliasedParams = await resolveAttachedSchemaPositionalShift(
+          adapter,
+          unwrapSingleStringFields(
+            preprocessTableParams(
+              resolveConditionsPolymorphism(
+                resolveAliases(params, {
+                  tableName: "table",
+                  name: "table",
+                  tbl: "table",
+                  columnName: "column",
+                  col: "column",
+                  jsonColumn: "column",
+                  field: "column",
+                  dataColumn: "column",
+                  sample: "sampleSize",
+                  limit: "sampleSize",
+                  maxRows: "sampleSize",
+                  maxResults: "sampleSize",
+                  topK: "sampleSize",
+                  condition: "conditions",
+                  filter: "conditions",
+                  where: "whereClause",
+                }),
+              ),
             ),
+            ["table", "column"],
           ),
-          ["table", "column"],
+          "sampleSize",
         );
         input = JsonSecurityScanSchema.parse(aliasedParams);
       } catch (error: unknown) {

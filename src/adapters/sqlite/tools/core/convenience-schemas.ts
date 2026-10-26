@@ -330,7 +330,19 @@ export function preprocessTableParams(input: unknown): unknown {
     resolved !== null &&
     !Array.isArray(resolved)
   ) {
-    const record = resolved as Record<string, unknown>;
+    const rawRecord = resolved as Record<string, unknown>;
+    let record = rawRecord;
+    for (const k of ["schema", "table"] as const) {
+      const val =
+        record[k] instanceof Set ||
+        Object.prototype.toString.call(record[k]) === "[object Set]"
+          ? Array.from(record[k] as Iterable<unknown>)
+          : record[k];
+      if (Array.isArray(val) && val.length === 1 && typeof val[0] === "string") {
+        if (record === rawRecord) record = { ...rawRecord };
+        record[k] = val[0];
+      }
+    }
     if (
       typeof record["schema"] === "string" &&
       typeof record["table"] === "string" &&

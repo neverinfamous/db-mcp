@@ -11860,7 +11860,8 @@ function normalizeParams(
         ) {
           if (
             (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
-              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0)) &&
+              (args.length >= 4 &&
+                /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0))) &&
             cleanArg1 !== "" &&
             !["main", "temp"].includes(cleanArg1.toLowerCase())
           ) {
@@ -11986,7 +11987,8 @@ function normalizeParams(
         ) {
           if (
             (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
-              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0)) &&
+              (args.length >= 4 &&
+                /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0))) &&
             cleanArg1 !== "" &&
             !["main", "temp"].includes(cleanArg1.toLowerCase())
           ) {
@@ -12125,7 +12127,8 @@ function normalizeParams(
         ) {
           if (
             (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
-              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0)) &&
+              (args.length >= 4 &&
+                /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0))) &&
             cleanArg1 !== "" &&
             !["main", "temp"].includes(cleanArg1.toLowerCase())
           ) {

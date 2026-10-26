@@ -338,6 +338,83 @@ export function unwrapSingleStringFields(
   return updated ?? params;
 }
 
+export async function resolveAttachedSchemaPositionalShift(
+  adapter: SqliteAdapter,
+  params: unknown,
+  thirdKey: "outputFormat" | "sampleSize" | "whereClause",
+): Promise<unknown> {
+  if (!isRecord(params)) return params;
+  const rawTable = params["table"];
+  const rawCol = params["column"];
+  const rawThird = params[thirdKey];
+  if (
+    typeof rawTable !== "string" ||
+    typeof rawCol !== "string" ||
+    typeof rawThird !== "string"
+  ) {
+    return params;
+  }
+  const cleanSchema = unquoteIdentifier(rawTable.trim()).trim();
+  const cleanTbl = unquoteIdentifier(rawCol.trim()).trim();
+  const cleanThird = rawThird.trim();
+  if (
+    cleanSchema === "" ||
+    cleanTbl === "" ||
+    cleanThird === "" ||
+    rawTable.includes(".") ||
+    ["main", "temp"].includes(cleanSchema.toLowerCase())
+  ) {
+    return params;
+  }
+  if (
+    thirdKey === "outputFormat" &&
+    ["preserve", "text", "jsonb"].includes(cleanThird.toLowerCase())
+  ) {
+    return params;
+  }
+  if (thirdKey === "sampleSize" && !isNaN(Number(cleanThird))) {
+    return params;
+  }
+  if (
+    thirdKey === "whereClause" &&
+    (/[=<>!()]|\b(?:is|in|like|glob|between|and|or|not|null)\b/i.test(
+      cleanThird,
+    ) ||
+      cleanThird.startsWith("{") ||
+      cleanThird.startsWith("["))
+  ) {
+    return params;
+  }
+  try {
+    const dbRes = await adapter.executeReadQuery(
+      `SELECT name FROM pragma_database_list WHERE LOWER(name) = LOWER(?) AND LOWER(name) NOT IN ('main', 'temp') LIMIT 1`,
+      [cleanSchema],
+    );
+    const hasAttachedSchema =
+      dbRes.rows?.some(
+        (r) =>
+          typeof r["name"] === "string" &&
+          r["name"].toLowerCase() === cleanSchema.toLowerCase(),
+      ) ?? false;
+    if (hasAttachedSchema) {
+      const next: Record<string, unknown> = Object.fromEntries(
+        Object.entries(params).filter(([k]) => k !== thirdKey),
+      );
+      const isSimple =
+        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchema) &&
+        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanTbl);
+      next["table"] = isSimple
+        ? `${cleanSchema}.${cleanTbl}`
+        : `"${cleanSchema.replace(/"/g, '""')}"."${cleanTbl.replace(/"/g, '""')}"`;
+      next["column"] = rawThird;
+      return next;
+    }
+  } catch {
+    // Ignore pragma errors and let normal validation proceed
+  }
+  return params;
+}
+
 export async function resolveNormalizedConditions<
   T extends { column: string; isExpression?: boolean | undefined },
 >(

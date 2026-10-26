@@ -1119,7 +1119,7 @@ describe("JSON Operations Tools - Utility", () => {
         { "my.doc": '{"c":2,"d":1}' },
       ]);
 
-      // Invalid positional outputFormat string in Code Mode should fail with VALIDATION_ERROR, not COLUMN_NOT_FOUND
+      // Invalid positional outputFormat string in Code Mode should fail with VALIDATION_ERROR, not COLUMN_NOT_FOUND or TABLE_NOT_FOUND
       const cmInvalidFmt = (await api.json["normalizeColumn"]?.(
         "dot.norm_tbl",
         "my.doc",
@@ -1130,6 +1130,54 @@ describe("JSON Operations Tools - Utility", () => {
       };
       expect(cmInvalidFmt.success).toBe(false);
       expect(cmInvalidFmt.code).toBe("VALIDATION_ERROR");
+
+      const cmInvalidFmtSimpleTbl = (await api.json["normalizeColumn"]?.(
+        "json_docs",
+        "data",
+        "xml",
+      )) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(cmInvalidFmtSimpleTbl.success).toBe(false);
+      expect(cmInvalidFmtSimpleTbl.code).toBe("VALIDATION_ERROR");
+
+      // 3-arg attached-DB positional call and Set/Array schema+table+column+outputFormat unwrapping
+      const rawDb = (
+        adapter as unknown as { db: { exec: (sql: string) => void } }
+      ).db;
+      rawDb.exec(`ATTACH DATABASE ':memory:' AS aux_norm`);
+      await adapter.executeWriteQuery(
+        `CREATE TABLE aux_norm.aux_tbl (id INTEGER PRIMARY KEY, doc BLOB)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO aux_norm.aux_tbl VALUES (1, '{"b": 1, "a": 2}')`,
+      );
+      const cmAuxNorm = (await api.json["normalizeColumn"]?.(
+        "aux_norm",
+        "aux_tbl",
+        "doc",
+      )) as {
+        success: boolean;
+        normalized: number;
+      };
+      expect(cmAuxNorm.success).toBe(true);
+      expect(cmAuxNorm.normalized).toBe(1);
+
+      const cmSetNorm = (await api.json["normalizeColumn"]?.({
+        schema: new Set(["aux_norm"]),
+        tableName: ["aux_tbl"],
+        columnName: new Set(["doc"]),
+        targetFormat: new Set(["jsonb"]),
+      })) as {
+        success: boolean;
+        normalized: number;
+        outputFormat: string;
+      };
+      expect(cmSetNorm.success).toBe(true);
+      expect(cmSetNorm.normalized).toBe(1);
+      expect(cmSetNorm.outputFormat).toBe("jsonb");
+      rawDb.exec(`DETACH DATABASE aux_norm`);
 
       // Keyless table with shadowed _rowid_ column should use unshadowed rowid alias without overwriting duplicate rows
       await adapter.executeWriteQuery(`

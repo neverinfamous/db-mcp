@@ -50,6 +50,7 @@ import {
   findInvalidJsonJsValue,
   resolveConditionsPolymorphism,
   unwrapSingleStringFields,
+  resolveAttachedSchemaPositionalShift,
   resolveValidatedColumnAndConditions,
 } from "./helpers.js";
 import {
@@ -300,26 +301,30 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        const aliasedParams = unwrapSingleStringFields(
-          preprocessTableParams(
-            resolveConditionsPolymorphism(
-              resolveAliases(params, {
-                tableName: "table",
-                name: "table",
-                tbl: "table",
-                columnName: "column",
-                col: "column",
-                jsonColumn: "column",
-                field: "column",
-                dataColumn: "column",
-                condition: "conditions",
-                filter: "conditions",
-                where: "whereClause",
-                version: "expectedVersion",
-              }),
+        const aliasedParams = await resolveAttachedSchemaPositionalShift(
+          adapter,
+          unwrapSingleStringFields(
+            preprocessTableParams(
+              resolveConditionsPolymorphism(
+                resolveAliases(params, {
+                  tableName: "table",
+                  name: "table",
+                  tbl: "table",
+                  columnName: "column",
+                  col: "column",
+                  jsonColumn: "column",
+                  field: "column",
+                  dataColumn: "column",
+                  condition: "conditions",
+                  filter: "conditions",
+                  where: "whereClause",
+                  version: "expectedVersion",
+                }),
+              ),
             ),
+            ["table", "column"],
           ),
-          ["table", "column"],
+          "whereClause",
         );
         input = JsonbConvertSchema.parse(aliasedParams);
       } catch (error: unknown) {
@@ -595,30 +600,34 @@ export function createJsonStorageInfoTool(
       const queryParams: unknown[] = [];
       let input;
       try {
-        const aliasedParams = unwrapSingleStringFields(
-          preprocessTableParams(
-            resolveConditionsPolymorphism(
-              resolveAliases(params, {
-                tableName: "table",
-                name: "table",
-                tbl: "table",
-                columnName: "column",
-                col: "column",
-                jsonColumn: "column",
-                field: "column",
-                dataColumn: "column",
-                sample: "sampleSize",
-                limit: "sampleSize",
-                maxRows: "sampleSize",
-                maxResults: "sampleSize",
-                topK: "sampleSize",
-                condition: "conditions",
-                filter: "conditions",
-                where: "whereClause",
-              }),
+        const aliasedParams = await resolveAttachedSchemaPositionalShift(
+          adapter,
+          unwrapSingleStringFields(
+            preprocessTableParams(
+              resolveConditionsPolymorphism(
+                resolveAliases(params, {
+                  tableName: "table",
+                  name: "table",
+                  tbl: "table",
+                  columnName: "column",
+                  col: "column",
+                  jsonColumn: "column",
+                  field: "column",
+                  dataColumn: "column",
+                  sample: "sampleSize",
+                  limit: "sampleSize",
+                  maxRows: "sampleSize",
+                  maxResults: "sampleSize",
+                  topK: "sampleSize",
+                  condition: "conditions",
+                  filter: "conditions",
+                  where: "whereClause",
+                }),
+              ),
             ),
+            ["table", "column"],
           ),
-          ["table", "column"],
+          "sampleSize",
         );
         input = JsonStorageInfoSchema.parse(aliasedParams);
       } catch (error: unknown) {
@@ -795,29 +804,33 @@ export function createJsonNormalizeColumnTool(
       const queryParams: unknown[] = [];
       let input;
       try {
-        const aliasedParams = unwrapSingleStringFields(
-          preprocessTableParams(
-            resolveConditionsPolymorphism(
-              resolveAliases(params, {
-                tableName: "table",
-                name: "table",
-                tbl: "table",
-                columnName: "column",
-                col: "column",
-                jsonColumn: "column",
-                field: "column",
-                dataColumn: "column",
-                format: "outputFormat",
-                targetFormat: "outputFormat",
-                mode: "outputFormat",
-                condition: "conditions",
-                filter: "conditions",
-                where: "whereClause",
-                version: "expectedVersion",
-              }),
+        const aliasedParams = await resolveAttachedSchemaPositionalShift(
+          adapter,
+          unwrapSingleStringFields(
+            preprocessTableParams(
+              resolveConditionsPolymorphism(
+                resolveAliases(params, {
+                  tableName: "table",
+                  name: "table",
+                  tbl: "table",
+                  columnName: "column",
+                  col: "column",
+                  jsonColumn: "column",
+                  field: "column",
+                  dataColumn: "column",
+                  format: "outputFormat",
+                  targetFormat: "outputFormat",
+                  mode: "outputFormat",
+                  condition: "conditions",
+                  filter: "conditions",
+                  where: "whereClause",
+                  version: "expectedVersion",
+                }),
+              ),
             ),
+            ["table", "column", "outputFormat"],
           ),
-          ["table", "column"],
+          "outputFormat",
         );
         input = JsonNormalizeColumnSchema.parse(aliasedParams);
       } catch (error: unknown) {
