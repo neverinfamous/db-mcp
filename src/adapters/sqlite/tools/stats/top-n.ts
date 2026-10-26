@@ -14,7 +14,7 @@ import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../types/index.js";
-import { resolveAliases } from "../../types.js";
+import { resolveAliasesMoved } from "../../types.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
@@ -40,7 +40,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Top N Values"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        let aliasedParams = resolveAliases(params, {
+        let aliasedParams = resolveAliasesMoved(params, {
           tableName: "table",
           name: "table",
           tbl: "table",
@@ -70,13 +70,45 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
         aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = TopNSchema.parse(aliasedParams);
 
-        const tableName = input.table ?? input.tableName;
-        const columnName = input.column ?? input.columnName;
+        let tableName = input.table;
+        let columnName = input.column;
 
         if (tableName === undefined || tableName === null) throw new ValidationError("table is required");
         if (columnName === undefined || columnName === null) throw new ValidationError("column is required");
 
-        const tableCheck = await validateTableExists(adapter, tableName);
+        let tableCheck: { schema: string; table: string };
+        try {
+          tableCheck = await validateTableExists(adapter, tableName);
+        } catch (tableErr: unknown) {
+          let recovered: { schema: string; table: string } | undefined;
+          if (tableName.includes(".")) {
+            const dotIdx = tableName.indexOf(".");
+            const partA = tableName.slice(0, dotIdx);
+            const partB = tableName.slice(dotIdx + 1);
+            try {
+              recovered = await validateTableExists(
+                adapter,
+                `${partB}.${partA}`,
+              );
+              tableName = `${partB}.${partA}`;
+            } catch {
+              if (!columnName.includes(".")) {
+                try {
+                  recovered = await validateTableExists(
+                    adapter,
+                    `${columnName}.${partA}`,
+                  );
+                  tableName = `${columnName}.${partA}`;
+                  columnName = partB;
+                } catch {
+                  // ignore
+                }
+              }
+            }
+          }
+          if (!recovered) throw tableErr;
+          tableCheck = recovered;
+        }
         const rawRankColName = await validateColumnExists(
           adapter,
           tableName,

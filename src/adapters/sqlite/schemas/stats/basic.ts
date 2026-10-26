@@ -306,9 +306,9 @@ export const GroupByStatsSchema = z.object({
 
 export const TopNSchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),
-  tableName: z.preprocess(nullToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
+  tableName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
   column: z.string().trim().min(1).describe("Column to rank"),
-  columnName: z.preprocess(nullToUndefined, z.string().trim().min(1).optional()).describe("Alias for column name"),
+  columnName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for column name"),
   n: z.preprocess(
     coerceNumber,
     z.number().int().min(1).max(1000).optional().default(10).describe("Number of top values"),
@@ -328,7 +328,7 @@ export const TopNSchema = z.object({
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
-    .preprocess(nullToUndefined, z.string().optional())
+    .preprocess(nullOrBlankToUndefined, z.string().optional())
     .describe("Deprecated: Use conditions instead"),
   selectColumns: z
     .preprocess(
@@ -340,9 +340,9 @@ export const TopNSchema = z.object({
 
 export const DistinctValuesSchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),
-  tableName: z.preprocess((v) => (v === null ? undefined : v), z.string().trim().min(1).optional()).describe("Alias for table name"),
+  tableName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
   column: z.string().trim().min(1).describe("Column to get distinct values"),
-  columnName: z.preprocess((v) => (v === null ? undefined : v), z.string().trim().min(1).optional()).describe("Alias for column name"),
+  columnName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for column name"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100).describe("Maximum number of distinct values to return")),
   conditions: z
     .preprocess(
@@ -351,13 +351,13 @@ export const DistinctValuesSchema = z.object({
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
-    .preprocess((v) => (v === null ? undefined : v), z.string().optional())
+    .preprocess(nullOrBlankToUndefined, z.string().optional())
     .describe("Deprecated: Use conditions instead"),
 });
 
 export const SummaryStatsSchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),
-  tableName: z.preprocess((v) => (v === null ? undefined : v), z.string().trim().min(1).optional()).describe("Alias for table name"),
+  tableName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
   columns: z
     .preprocess(
       coerceSelectColumns,
@@ -371,7 +371,7 @@ export const SummaryStatsSchema = z.object({
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
-    .preprocess((v) => (v === null ? undefined : v), z.string().optional())
+    .preprocess(nullOrBlankToUndefined, z.string().optional())
     .describe("Deprecated: Use conditions instead"),
 });
 

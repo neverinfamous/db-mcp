@@ -7367,20 +7367,45 @@ function normalizeParams(
     if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
-      typeof args[1] === "string" &&
-      typeof args[2] === "string" &&
-      !isDirectionString(args[2]) &&
-      !isNumericArg(args[2]) &&
-      !isSelectColsString(args[2]) &&
-      !isWhereString(args[2])
+      typeof args[1] === "string"
     ) {
-      const cleanArg0 = args[0]
-        .trim()
+      const rawArg0 = args[0].trim();
+      const cleanArg0 = rawArg0
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim();
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const thirdIsCol =
+        typeof args[2] === "string" &&
+        args[2].trim() !== "" &&
+        !isDirectionString(args[2]) &&
+        !isNumericArg(args[2]) &&
+        !isSelectColsString(args[2]) &&
+        !isWhereString(args[2]);
+      const thirdIsColRecord =
+        isRecord(args[2]) &&
+        !isStringSet(args[2]) &&
+        !(
+          "operator" in args[2] ||
+          "op" in args[2] ||
+          "value" in args[2] ||
+          "val" in args[2] ||
+          "values" in args[2]
+        ) &&
+        ("column" in args[2] ||
+          "columnName" in args[2] ||
+          "column_name" in args[2] ||
+          "col" in args[2] ||
+          "field" in args[2] ||
+          "valueColumn" in args[2] ||
+          "value_column" in args[2] ||
+          "targetColumn" in args[2] ||
+          "target_column" in args[2]);
       const isKnownSchema = ["main", "temp"].includes(cleanArg0.toLowerCase());
+      const isSwappedMainOrTemp =
+        !isKnownSchema &&
+        ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !cleanArg0.includes(".");
       const isCustomSchemaWith4thArg =
         args.length >= 4 &&
         cleanArg0 !== "" &&
@@ -7394,19 +7419,40 @@ function normalizeParams(
           isCondArg(args[3]) ||
           isRecord(args[3]));
       if (
-        (isKnownSchema || isCustomSchemaWith4thArg) &&
+        (isKnownSchema || isCustomSchemaWith4thArg || thirdIsColRecord) &&
+        cleanArg0 !== "" &&
+        !isWhereString(args[0]) &&
+        !isNumericArg(args[0]) &&
+        !isDirectionString(args[0]) &&
+        !isSelectColsString(args[0]) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !isWhereString(args[1]) &&
         !isNumericArg(args[1]) &&
         !isDirectionString(args[1]) &&
-        !isSelectColsString(args[1])
+        !isSelectColsString(args[1]) &&
+        (thirdIsCol || thirdIsColRecord)
       ) {
         const combinedTbl =
           /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
           /^["'`[].*["'`\]]$/.test(rawTbl)
             ? `${cleanArg0}.${rawTbl}`
             : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      } else if (
+        isSwappedMainOrTemp &&
+        cleanArg0 !== "" &&
+        !isWhereString(args[0]) &&
+        !isNumericArg(args[0]) &&
+        !isDirectionString(args[0]) &&
+        !isSelectColsString(args[0]) &&
+        (thirdIsCol || thirdIsColRecord)
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+          /^["'`[].*["'`\]]$/.test(rawArg0)
+            ? `${cleanArg1}.${rawArg0}`
+            : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
       }
     }
@@ -7477,34 +7523,76 @@ function normalizeParams(
     if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
-      typeof args[1] === "string" &&
-      typeof args[2] === "string"
+      typeof args[1] === "string"
     ) {
-      const cleanArg0 = args[0]
-        .trim()
+      const rawArg0 = args[0].trim();
+      const cleanArg0 = rawArg0
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim();
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const thirdIsCol =
+        typeof args[2] === "string" &&
+        args[2].trim() !== "" &&
+        !isWhereString(args[2]) &&
+        isNaN(Number(args[2].trim()));
+      const thirdIsColRecord =
+        isRecord(args[2]) &&
+        !(
+          "operator" in args[2] ||
+          "op" in args[2] ||
+          "value" in args[2] ||
+          "val" in args[2] ||
+          "values" in args[2]
+        ) &&
+        ("column" in args[2] ||
+          "columnName" in args[2] ||
+          "column_name" in args[2] ||
+          "col" in args[2] ||
+          "field" in args[2] ||
+          "valueColumn" in args[2] ||
+          "value_column" in args[2] ||
+          "targetColumn" in args[2] ||
+          "target_column" in args[2]);
       const isKnownSchema = ["main", "temp"].includes(cleanArg0.toLowerCase());
+      const isSwappedMainOrTemp =
+        !isKnownSchema &&
+        ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !cleanArg0.includes(".");
       const isCustomSchemaWith4thArg =
         args.length >= 4 &&
         cleanArg0 !== "" &&
         !isWhereString(args[0]) &&
         isNaN(Number(cleanArg0));
       if (
-        (isKnownSchema || isCustomSchemaWith4thArg) &&
+        (isKnownSchema || isCustomSchemaWith4thArg || thirdIsColRecord) &&
+        cleanArg0 !== "" &&
+        !isWhereString(args[0]) &&
+        isNaN(Number(cleanArg0)) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !isWhereString(args[1]) &&
-        !isWhereString(args[2]) &&
-        isNaN(Number(args[2].trim()))
+        isNaN(Number(cleanArg1)) &&
+        (thirdIsCol || thirdIsColRecord)
       ) {
         const combinedTbl =
           /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
           /^["'`[].*["'`\]]$/.test(rawTbl)
             ? `${cleanArg0}.${rawTbl}`
             : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      } else if (
+        isSwappedMainOrTemp &&
+        cleanArg0 !== "" &&
+        !isWhereString(args[0]) &&
+        isNaN(Number(cleanArg0)) &&
+        (thirdIsCol || thirdIsColRecord)
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+          /^["'`[].*["'`\]]$/.test(rawArg0)
+            ? `${cleanArg1}.${rawArg0}`
+            : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
       }
     }

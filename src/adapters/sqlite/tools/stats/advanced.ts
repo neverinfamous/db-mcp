@@ -13,7 +13,7 @@ import {
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
-import { resolveAliases } from "../../types.js";
+import { resolveAliasesMoved } from "../../types.js";
 import type {
   ToolDefinition,
   RequestContext,
@@ -53,7 +53,7 @@ export function createDistinctValuesTool(
     annotations: readOnly("Distinct Values"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        let aliasedParams = resolveAliases(params, {
+        let aliasedParams = resolveAliasesMoved(params, {
           tableName: "table",
           name: "table",
           tbl: "table",
@@ -72,13 +72,45 @@ export function createDistinctValuesTool(
         aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = DistinctValuesSchema.parse(aliasedParams);
 
-        const tableName = input.table ?? input.tableName;
-        const columnName = input.column ?? input.columnName;
+        let tableName = input.table;
+        let columnName = input.column;
 
         if (tableName === undefined || tableName === null) throw new ValidationError("table is required");
         if (columnName === undefined || columnName === null) throw new ValidationError("column is required");
 
-        const tableCheck = await validateTableExists(adapter, tableName);
+        let tableCheck: { schema: string; table: string };
+        try {
+          tableCheck = await validateTableExists(adapter, tableName);
+        } catch (tableErr: unknown) {
+          let recovered: { schema: string; table: string } | undefined;
+          if (tableName.includes(".")) {
+            const dotIdx = tableName.indexOf(".");
+            const partA = tableName.slice(0, dotIdx);
+            const partB = tableName.slice(dotIdx + 1);
+            try {
+              recovered = await validateTableExists(
+                adapter,
+                `${partB}.${partA}`,
+              );
+              tableName = `${partB}.${partA}`;
+            } catch {
+              if (!columnName.includes(".")) {
+                try {
+                  recovered = await validateTableExists(
+                    adapter,
+                    `${columnName}.${partA}`,
+                  );
+                  tableName = `${columnName}.${partA}`;
+                  columnName = partB;
+                } catch {
+                  // ignore
+                }
+              }
+            }
+          }
+          if (!recovered) throw tableErr;
+          tableCheck = recovered;
+        }
         const rawColName = await validateColumnExists(
           adapter,
           tableName,
@@ -135,7 +167,7 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Frequency"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        let aliasedParams = resolveAliases(params, {
+        let aliasedParams = resolveAliasesMoved(params, {
           tableName: "table",
           name: "table",
           tbl: "table",
@@ -154,15 +186,47 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
         aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = FrequencySchema.parse(aliasedParams);
 
-        const tableName = input.table ?? input.tableName;
-        const columnName = input.column ?? input.columnName;
+        let tableName = input.table;
+        let columnName = input.column;
 
         if (tableName === undefined || tableName === null)
           throw new ValidationError("table is required");
         if (columnName === undefined || columnName === null)
           throw new ValidationError("column is required");
 
-        const tableCheck = await validateTableExists(adapter, tableName);
+        let tableCheck: { schema: string; table: string };
+        try {
+          tableCheck = await validateTableExists(adapter, tableName);
+        } catch (tableErr: unknown) {
+          let recovered: { schema: string; table: string } | undefined;
+          if (tableName.includes(".")) {
+            const dotIdx = tableName.indexOf(".");
+            const partA = tableName.slice(0, dotIdx);
+            const partB = tableName.slice(dotIdx + 1);
+            try {
+              recovered = await validateTableExists(
+                adapter,
+                `${partB}.${partA}`,
+              );
+              tableName = `${partB}.${partA}`;
+            } catch {
+              if (!columnName.includes(".")) {
+                try {
+                  recovered = await validateTableExists(
+                    adapter,
+                    `${columnName}.${partA}`,
+                  );
+                  tableName = `${columnName}.${partA}`;
+                  columnName = partB;
+                } catch {
+                  // ignore
+                }
+              }
+            }
+          }
+          if (!recovered) throw tableErr;
+          tableCheck = recovered;
+        }
         const rawColName = await validateColumnExists(
           adapter,
           tableName,

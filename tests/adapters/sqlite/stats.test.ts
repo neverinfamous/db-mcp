@@ -354,6 +354,42 @@ describe("Stats Tools", () => {
       );
       expect(shortCondRes.success).toBe(true);
       expect(shortCondRes.count).toBe(2);
+
+      // Schema-first 2-arg, 3-arg options, swapped (table, schema), and blank aliases
+      const schema2Arg = await sqlite.stats.statsTopN("main", {
+        table: "sales",
+        column: "amount",
+        n: 2,
+      });
+      expect(schema2Arg.success).toBe(true);
+      expect(schema2Arg.count).toBe(2);
+
+      const schema3Arg = await sqlite.stats.statsTopN("main", "sales", {
+        column: "amount",
+        n: 2,
+      });
+      expect(schema3Arg.success).toBe(true);
+      expect(schema3Arg.count).toBe(2);
+
+      const swappedPos = await sqlite.stats.statsTopN(
+        "sales",
+        "main",
+        "amount",
+        2,
+        ["id", "amount"],
+      );
+      expect(swappedPos.success).toBe(true);
+      expect(swappedPos.count).toBe(2);
+
+      const swappedDotBlank = await sqlite.stats.statsTopN({
+        table: "sales.main",
+        tableName: "",
+        column: "amount",
+        columnName: "",
+        n: 2,
+      });
+      expect(swappedDotBlank.success).toBe(true);
+      expect(swappedDotBlank.count).toBe(2);
     });
   });
 
@@ -477,6 +513,41 @@ describe("Stats Tools", () => {
       expect(condNoLimit.success).toBe(true);
       expect(condNoLimit.distinctCount).toBe(2);
       expect(condNoLimit.values).toEqual([100, 300]);
+
+      // Schema-first 2-arg, 3-arg options, swapped (table, schema), and blank aliases
+      const schema2Arg = await sqlite.stats.statsDistinct("main", {
+        table: "sales",
+        column: "category",
+        limit: 2,
+      });
+      expect(schema2Arg.success).toBe(true);
+      expect(schema2Arg.distinctCount).toBe(2);
+
+      const schema3Arg = await sqlite.stats.statsDistinct("main", "sales", {
+        column: "category",
+        limit: 2,
+      });
+      expect(schema3Arg.success).toBe(true);
+      expect(schema3Arg.distinctCount).toBe(2);
+
+      const swappedPos = await sqlite.stats.statsDistinct(
+        "sales",
+        "main",
+        "category",
+        2,
+      );
+      expect(swappedPos.success).toBe(true);
+      expect(swappedPos.distinctCount).toBe(2);
+
+      const swappedDotBlank = await sqlite.stats.statsDistinct({
+        table: "sales.main",
+        tableName: "",
+        column: "category",
+        columnName: "",
+        limit: 2,
+      });
+      expect(swappedDotBlank.success).toBe(true);
+      expect(swappedDotBlank.distinctCount).toBe(2);
     });
   });
 
