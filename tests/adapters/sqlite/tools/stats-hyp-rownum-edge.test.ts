@@ -535,6 +535,186 @@ describe("Statistics Hypothesis & Window RowNumber Edge Cases", () => {
     expect(Math.abs(hypExactDecimalMean.statistic)).toBeLessThan(1e-12);
     expect(hypExactDecimalMean.pValue).toBeCloseTo(1, 10);
   });
+
+  it("handles Set selectColumns, 'desc' column, standalone direction, outer-quoted 3-part refs, and attached DB positional calls in windowRank and windowLagLead", async () => {
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      timestamp: new Date(),
+      requestId: "test-req-p8-edge",
+    });
+    const bindings = api.createSandboxBindings();
+    const statsApi = bindings["stats"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+
+    await adapter.executeWriteQuery(
+      `CREATE TABLE p8_edge (id INTEGER PRIMARY KEY, "desc" TEXT, val INTEGER)`,
+    );
+    await adapter.executeWriteQuery(`
+      INSERT INTO p8_edge VALUES
+        (1, 'g1', 100),
+        (2, 'g1', 200),
+        (3, 'g2', 150),
+        (4, 'g2', 300)
+    `);
+
+    // 1. Quoted column named "desc" as partitionBy does not falsely swap with orderBy, and Set selectColumns works
+    const rankDescPart = (await statsApi["windowRank"]?.(
+      "p8_edge",
+      "val",
+      '"desc"',
+      "DESC",
+      new Set(["id", "desc", "val"]),
+    )) as {
+      success: boolean;
+      rows: { id: number; desc: string; val: number; rank: number }[];
+    };
+    expect(rankDescPart.success).toBe(true);
+    expect(rankDescPart.rows[0]).toEqual({
+      id: 2,
+      desc: "g1",
+      val: 200,
+      rank: 1,
+    });
+    expect(rankDescPart.rows[2]).toEqual({
+      id: 4,
+      desc: "g2",
+      val: 300,
+      rank: 1,
+    });
+
+    const lagDescPart = (await statsApi["windowLagLead"]?.(
+      "p8_edge",
+      "val",
+      "id",
+      "DESC",
+      "lead",
+      1,
+      -1,
+      '"desc"',
+      new Set(["id", "desc", "val"]),
+    )) as {
+      success: boolean;
+      rows: { id: number; desc: string; val: number; lead_value: number }[];
+    };
+    expect(lagDescPart.success).toBe(true);
+    expect(lagDescPart.rows[0]).toEqual({
+      id: 2,
+      desc: "g1",
+      val: 200,
+      lead_value: 100,
+    });
+    expect(lagDescPart.rows[1]).toEqual({
+      id: 1,
+      desc: "g1",
+      val: 100,
+      lead_value: -1,
+    });
+
+    // 2. Outer-quoted schema.table and outer-quoted 3-part schema.table.column
+    const outerQuotedRank = (await statsApi["windowRank"]?.({
+      table: '"main.p8_edge"',
+      orderBy: '"main.p8_edge.val" DESC',
+      partitionBy: '"main.p8_edge.desc"',
+      selectColumns: ['"main.p8_edge.id"', '"main.p8_edge.val"'],
+    })) as {
+      success: boolean;
+      rows: { id: number; val: number; rank: number }[];
+    };
+    expect(outerQuotedRank.success).toBe(true);
+    expect(outerQuotedRank.rows[0]?.id).toBe(2);
+
+    const outerQuotedLag = (await statsApi["windowLagLead"]?.({
+      table: '"main.p8_edge"',
+      column: '"main.p8_edge.val"',
+      orderBy: '"main.p8_edge.id" ASC',
+      partitionBy: '"main.p8_edge.desc"',
+      selectColumns: ['"main.p8_edge.id"', '"main.p8_edge.val"'],
+    })) as {
+      success: boolean;
+      rows: { id: number; val: number; lag_value: number | null }[];
+    };
+    expect(outerQuotedLag.success).toBe(true);
+    expect(outerQuotedLag.rows[1]?.lag_value).toBe(100);
+
+    // 3. Attached database positional schema-first calls and trailing { alias } option
+    adapter.getDatabase().exec("ATTACH DATABASE ':memory:' AS att_s8");
+    try {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE att_s8.sales_s8 (id INTEGER PRIMARY KEY, region TEXT, revenue INTEGER)`,
+      );
+      await adapter.executeWriteQuery(`
+        INSERT INTO att_s8.sales_s8 VALUES
+          (1, 'East', 500),
+          (2, 'East', 300),
+          (3, 'West', 700)
+      `);
+
+      const attRankAlias = (await statsApi["windowRank"]?.(
+        "sales_s8",
+        "revenue DESC",
+        { alias: "att_s8" },
+      )) as { success: boolean; rows: { id: number; rank: number }[] };
+      expect(attRankAlias.success).toBe(true);
+      expect(attRankAlias.rows[0]?.id).toBe(3);
+
+      const attRankPos3 = (await statsApi["windowRank"]?.(
+        "att_s8",
+        "sales_s8",
+        "revenue DESC",
+      )) as { success: boolean; rows: { id: number; rank: number }[] };
+      expect(attRankPos3.success).toBe(true);
+      expect(attRankPos3.rows[0]?.id).toBe(3);
+
+      const attRankPos4 = (await statsApi["windowRank"]?.(
+        "att_s8",
+        "sales_s8",
+        "revenue DESC",
+        "region",
+      )) as { success: boolean; rows: { id: number; rank: number }[] };
+      expect(attRankPos4.success).toBe(true);
+      expect(attRankPos4.rows[0]?.id).toBe(1);
+
+      const attLagAlias = (await statsApi["windowLagLead"]?.(
+        "sales_s8",
+        "revenue",
+        "id ASC",
+        { alias: "att_s8" },
+      )) as {
+        success: boolean;
+        rows: { id: number; lag_value: number | null }[];
+      };
+      expect(attLagAlias.success).toBe(true);
+      expect(attLagAlias.rows[1]?.lag_value).toBe(500);
+
+      const attLagPos4 = (await statsApi["windowLagLead"]?.(
+        "att_s8",
+        "sales_s8",
+        "revenue",
+        "id ASC",
+      )) as {
+        success: boolean;
+        rows: { id: number; lag_value: number | null }[];
+      };
+      expect(attLagPos4.success).toBe(true);
+      expect(attLagPos4.rows[1]?.lag_value).toBe(500);
+
+      const attLagPos5 = (await statsApi["windowLagLead"]?.(
+        "att_s8",
+        "sales_s8",
+        "revenue",
+        "id ASC",
+        "lead",
+      )) as {
+        success: boolean;
+        rows: { id: number; lead_value: number | null }[];
+      };
+      expect(attLagPos5.success).toBe(true);
+      expect(attLagPos5.rows[0]?.lead_value).toBe(300);
+    } finally {
+      adapter.getDatabase().exec("DETACH DATABASE att_s8");
+    }
+  });
 });
 
 

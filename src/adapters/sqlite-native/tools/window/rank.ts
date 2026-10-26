@@ -10,7 +10,10 @@ import {
 } from "../../../../utils/where-clause.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier } from "../../../../utils/index.js";
+import {
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
 import { resolveAliases } from "../../../sqlite/types.js";
 import { WindowRankOutputSchema } from "../../../sqlite/schemas/index.js";
 import { RankSchema } from "./schemas.js";
@@ -44,7 +47,44 @@ export function createRankTool(adapter: NativeSqliteAdapter): ToolDefinition {
       try {
         const input = RankSchema.parse(resolveAliases(params, { tableName: "table" }));
 
-        const tableCheck = await validateWindowTableExists(adapter, input.table);
+        let tableCheck: { schema?: string; table: string };
+        try {
+          tableCheck = await validateWindowTableExists(adapter, input.table);
+        } catch (err: unknown) {
+          const cleanSchemaCandidate = unquoteIdentifier(input.table.trim());
+          if (
+            !input.table.includes(".") &&
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
+            input.partitionBy !== undefined &&
+            input.partitionBy.trim() !== ""
+          ) {
+            const rawPartition = input.partitionBy;
+            const candidateFromPartition = `${cleanSchemaCandidate}.${rawPartition.trim()}`;
+            try {
+              tableCheck = await validateWindowTableExists(
+                adapter,
+                candidateFromPartition,
+              );
+              input.table = candidateFromPartition;
+              input.partitionBy = undefined;
+            } catch {
+              const candidateFromOrder = `${cleanSchemaCandidate}.${input.orderBy.trim()}`;
+              try {
+                tableCheck = await validateWindowTableExists(
+                  adapter,
+                  candidateFromOrder,
+                );
+                input.table = candidateFromOrder;
+                input.orderBy = rawPartition;
+                input.partitionBy = undefined;
+              } catch {
+                throw err;
+              }
+            }
+          } else {
+            throw err;
+          }
+        }
         const orderByExpr = await validateOrderByColumns(
           adapter,
           input.table,

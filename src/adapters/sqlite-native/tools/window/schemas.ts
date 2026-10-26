@@ -101,7 +101,8 @@ const parseSelectColumnsString = (raw: string): unknown => {
 };
 
 const applySchemaQualification = (obj: Record<string, unknown>): void => {
-  const schemaCandidate = obj["schema"] ?? obj["database"] ?? obj["db"];
+  const schemaCandidate =
+    obj["schema"] ?? obj["database"] ?? obj["db"] ?? obj["alias"];
   if (
     typeof schemaCandidate === "string" &&
     schemaCandidate.trim() !== "" &&

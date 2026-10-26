@@ -95,6 +95,32 @@ export async function validateWindowTableExists(
       );
     }
 
+    if (!listCheck.rows || listCheck.rows.length === 0) {
+      // Fallback for outer-quoted schema-qualified references (e.g. '"main.test_products"')
+      const innerParsed = parseTableReference(candidateTable);
+      if (
+        innerParsed.schema !== undefined &&
+        innerParsed.schema.trim() !== "" &&
+        innerParsed.table.trim() !== "" &&
+        !/^\.+$/.test(innerParsed.table.trim()) &&
+        (!explicitSchema ||
+          innerParsed.schema.toLowerCase() === explicitSchema.toLowerCase())
+      ) {
+        let innerMappedTable = innerParsed.table;
+        if (innerMappedTable.toLowerCase() === "sqlite_master")
+          innerMappedTable = "sqlite_schema";
+        if (innerMappedTable.toLowerCase() === "sqlite_temp_master")
+          innerMappedTable = "sqlite_temp_schema";
+        const innerCheck = await adapter.executeReadQuery(
+          `SELECT schema, name FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)`,
+          [innerMappedTable, innerParsed.schema],
+        );
+        if (innerCheck.rows && innerCheck.rows.length > 0) {
+          listCheck = innerCheck;
+        }
+      }
+    }
+
     if (listCheck.rows !== undefined && listCheck.rows.length > 0) {
       let resolvedRow = listCheck.rows[0];
       if (listCheck.rows.length > 1) {
@@ -193,13 +219,24 @@ export async function validateColumnInTable(
     quoteSingleIdentifier("");
   }
   const prefix = `${resolvedTable.toLowerCase()}.`;
+  const schemaTablePrefix = resolvedSchema
+    ? `${resolvedSchema.toLowerCase()}.${prefix}`
+    : "";
+  const hasSchemaTablePrefix =
+    schemaTablePrefix !== "" &&
+    unquotedCol.toLowerCase().startsWith(schemaTablePrefix) &&
+    unquotedCol.length > schemaTablePrefix.length;
   const hasTablePrefix =
+    !hasSchemaTablePrefix &&
     unquotedCol.toLowerCase().startsWith(prefix) &&
     unquotedCol.length > prefix.length;
 
-  let isThreePartSchemaTableQualified = false;
-  let threePartBareCol = "";
+  let isThreePartSchemaTableQualified = hasSchemaTablePrefix;
+  let threePartBareCol = hasSchemaTablePrefix
+    ? unquoteIdentifier(unquotedCol.slice(schemaTablePrefix.length))
+    : "";
   if (
+    !isThreePartSchemaTableQualified &&
     colParsed.schema !== undefined &&
     colParsed.schema !== "" &&
     (!resolvedSchema ||

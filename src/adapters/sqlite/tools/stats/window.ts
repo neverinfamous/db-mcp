@@ -345,28 +345,79 @@ export function createWindowRankTool(
         const input = WindowRankSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
 
-        const tableCheck = await validateTableExists(adapter, input.table);
+        let tableCheck: { schema: string; table: string };
+        try {
+          tableCheck = await validateTableExists(adapter, input.table);
+        } catch (err: unknown) {
+          const cleanSchemaCandidate = unquoteIdentifier(input.table.trim());
+          if (
+            !input.table.includes(".") &&
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
+            input.partitionBy !== undefined &&
+            input.partitionBy.trim() !== ""
+          ) {
+            const rawPartition = input.partitionBy;
+            const candidateFromPartition = `${cleanSchemaCandidate}.${rawPartition.trim()}`;
+            try {
+              tableCheck = await validateTableExists(
+                adapter,
+                candidateFromPartition,
+              );
+              input.table = candidateFromPartition;
+              input.partitionBy = undefined;
+            } catch {
+              const candidateFromOrder = `${cleanSchemaCandidate}.${input.orderBy.trim()}`;
+              try {
+                tableCheck = await validateTableExists(
+                  adapter,
+                  candidateFromOrder,
+                );
+                input.table = candidateFromOrder;
+                input.orderBy = rawPartition;
+                input.partitionBy = undefined;
+              } catch {
+                throw err;
+              }
+            }
+          } else {
+            throw err;
+          }
+        }
 
         const table = formatStatTable(input.table, tableCheck);
         const rankFunc = input.rankType.toUpperCase();
 
-        let partitionSql = "";
-        if (input.partitionBy) {
-          partitionSql = `PARTITION BY ${await sanitizePartitionBy(input.partitionBy, tableCheck.table, adapter, input.table)}`;
-        }
-
-        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${await sanitizeOrderByExpr(input.orderBy, tableCheck.table, adapter, input.table)})`;
-
-        const { columnList, hint } = await getWindowColumnList(
+        const partitionExpr = input.partitionBy
+          ? await sanitizePartitionBy(
+              input.partitionBy,
+              tableCheck.table,
+              adapter,
+              input.table,
+            )
+          : "";
+        const partitionSql = partitionExpr
+          ? `PARTITION BY ${partitionExpr}`
+          : "";
+        const orderByExpr = await sanitizeOrderByExpr(
+          input.orderBy,
+          tableCheck.table,
           adapter,
           input.table,
-          input.selectColumns,
-          tableCheck.table,
-          undefined,
-          tableCheck.schema,
         );
+        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${orderByExpr})`;
 
-        let sql = `SELECT ${columnList}, ${rankFunc}() ${overClause} as ${input.rankType} FROM ${table}`;
+        const { columnList, hint, projectedColumns } =
+          await getWindowColumnList(
+            adapter,
+            input.table,
+            input.selectColumns,
+            tableCheck.table,
+            undefined,
+            tableCheck.schema,
+          );
+
+        const internalAlias = `_mcp_${input.rankType}_`;
+        let sql = `SELECT ${columnList}, ${rankFunc}() ${overClause} as ${internalAlias} FROM ${table}`;
 
         const { whereSql, whereParams } = await buildStatWhereClause(
           adapter,
@@ -379,6 +430,10 @@ export function createWindowRankTool(
           queryParams.push(...whereParams);
         }
 
+        const outerOrderBy = partitionExpr
+          ? `ORDER BY ${partitionExpr}, ${orderByExpr}`
+          : `ORDER BY ${orderByExpr}`;
+        sql += ` ${outerOrderBy}`;
         if (input.limit) {
           sql += ` LIMIT ${input.limit}`;
         }
@@ -386,7 +441,27 @@ export function createWindowRankTool(
           sql += ` OFFSET ${input.offset}`;
         }
 
-        const result = await adapter.executeReadQuery(sql, queryParams);
+        const uniqueProjectedCols = [
+          ...new Set(
+            (projectedColumns ?? []).filter(
+              (col) => col.toLowerCase() !== input.rankType.toLowerCase(),
+            ),
+          ),
+        ];
+        const finalSql =
+          (projectedColumns ?? []).length > 0
+            ? `SELECT ${uniqueProjectedCols
+                .map((col) => {
+                  const qc = quoteSingleIdentifier(col);
+                  return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
+                })
+                .concat([
+                  `${quoteSingleIdentifier(internalAlias)} AS ${quoteSingleIdentifier(input.rankType)}`,
+                ])
+                .join(", ")} FROM (${sql})`
+            : sql.replace(`as ${internalAlias}`, `as ${input.rankType}`);
+
+        const result = await adapter.executeReadQuery(finalSql, queryParams);
         return { success: true, rankType: input.rankType, rowCount: result.rows?.length ?? 0, rows: result.rows?.map(row => { const formatted: Record<string, unknown> = {}; for (const k in row) { formatted[k] = formatCellValue(row[k]); } return formatted; }) ?? [], ...(hint ? { hint } : {}) };
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -417,27 +492,91 @@ export function createWindowLagLeadTool(
         const input = WindowLagLeadSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
 
-        const tableCheck = await validateTableExists(adapter, input.table);
+        let tableCheck: { schema: string; table: string };
+        try {
+          tableCheck = await validateTableExists(adapter, input.table);
+        } catch (err: unknown) {
+          const cleanSchemaCandidate = unquoteIdentifier(input.table.trim());
+          if (
+            !input.table.includes(".") &&
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
+            input.partitionBy !== undefined &&
+            input.partitionBy.trim() !== ""
+          ) {
+            const candidateTable = `${cleanSchemaCandidate}.${input.column.trim()}`;
+            try {
+              tableCheck = await validateTableExists(adapter, candidateTable);
+              const maskedOrder = input.orderBy
+                .trim()
+                .replace(
+                  /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+                  "col",
+                );
+              const orderHasModifier = /\S+\s+(?:asc|desc|nulls)\b/i.test(
+                maskedOrder,
+              );
+              input.table = candidateTable;
+              if (orderHasModifier) {
+                input.column = input.partitionBy;
+                input.partitionBy = undefined;
+              } else {
+                input.column = input.orderBy;
+                input.orderBy = input.partitionBy;
+                input.partitionBy = undefined;
+              }
+              if (typeof input.defaultValue === "string") {
+                try {
+                  await validateColumnExists(
+                    adapter,
+                    input.table,
+                    input.defaultValue,
+                  );
+                  input.partitionBy = input.defaultValue;
+                  input.defaultValue = undefined;
+                } catch {
+                  // defaultValue is a literal string fallback, not a partition column
+                }
+              }
+            } catch {
+              throw err;
+            }
+          } else {
+            throw err;
+          }
+        }
         const resolvedCol = await validateColumnExists(adapter, input.table, input.column);
 
         const table = formatStatTable(input.table, tableCheck);
         const func = input.direction.toUpperCase();
 
-        let partitionSql = "";
-        if (input.partitionBy) {
-          partitionSql = `PARTITION BY ${await sanitizePartitionBy(input.partitionBy, tableCheck.table, adapter, input.table)}`;
-        }
-
-        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${await sanitizeOrderByExpr(input.orderBy, tableCheck.table, adapter, input.table)})`;
-
-        const { columnList, hint } = await getWindowColumnList(
+        const partitionExpr = input.partitionBy
+          ? await sanitizePartitionBy(
+              input.partitionBy,
+              tableCheck.table,
+              adapter,
+              input.table,
+            )
+          : "";
+        const partitionSql = partitionExpr
+          ? `PARTITION BY ${partitionExpr}`
+          : "";
+        const orderByExpr = await sanitizeOrderByExpr(
+          input.orderBy,
+          tableCheck.table,
           adapter,
           input.table,
-          input.selectColumns,
-          tableCheck.table,
-          resolvedCol,
-          tableCheck.schema,
         );
+        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${orderByExpr})`;
+
+        const { columnList, hint, projectedColumns } =
+          await getWindowColumnList(
+            adapter,
+            input.table,
+            input.selectColumns,
+            tableCheck.table,
+            resolvedCol,
+            tableCheck.schema,
+          );
 
         const col = quoteSingleIdentifier(resolvedCol);
         let funcCall = `${func}(${col}, ${input.offset})`;
@@ -446,7 +585,9 @@ export function createWindowLagLeadTool(
           queryParams.push(input.defaultValue);
         }
 
-        let sql = `SELECT ${columnList}, ${funcCall} ${overClause} as ${input.direction}_value FROM ${table}`;
+        const outAlias = `${input.direction}_value`;
+        const internalAlias = `_mcp_${outAlias}_`;
+        let sql = `SELECT ${columnList}, ${funcCall} ${overClause} as ${internalAlias} FROM ${table}`;
 
         const { whereSql, whereParams } = await buildStatWhereClause(
           adapter,
@@ -459,6 +600,10 @@ export function createWindowLagLeadTool(
           queryParams.push(...whereParams);
         }
 
+        const outerOrderBy = partitionExpr
+          ? `ORDER BY ${partitionExpr}, ${orderByExpr}`
+          : `ORDER BY ${orderByExpr}`;
+        sql += ` ${outerOrderBy}`;
         if (input.limit) {
           sql += ` LIMIT ${input.limit}`;
         }
@@ -466,7 +611,29 @@ export function createWindowLagLeadTool(
           sql += ` OFFSET ${input.pageOffset}`;
         }
 
-        const result = await adapter.executeReadQuery(sql, queryParams);
+        const uniqueProjectedCols = [
+          ...new Set(
+            (projectedColumns ?? []).filter(
+              (col) => col.toLowerCase() !== outAlias.toLowerCase(),
+            ),
+          ),
+        ];
+        const qInternal = quoteSingleIdentifier(internalAlias);
+        const qOut = quoteSingleIdentifier(outAlias);
+        const finalSql =
+          (projectedColumns ?? []).length > 0
+            ? `SELECT ${uniqueProjectedCols
+                .map((col) => {
+                  const qc = quoteSingleIdentifier(col);
+                  return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
+                })
+                .concat([
+                  `CASE WHEN typeof(${qInternal}) = 'integer' AND (${qInternal} > 9007199254740991 OR ${qInternal} < -9007199254740991) THEN CAST(${qInternal} AS TEXT) ELSE ${qInternal} END AS ${qOut}`,
+                ])
+                .join(", ")} FROM (${sql})`
+            : sql.replace(`as ${internalAlias}`, `as ${outAlias}`);
+
+        const result = await adapter.executeReadQuery(finalSql, queryParams);
         return { success: true, direction: input.direction, offset: input.offset, rowCount: result.rows?.length ?? 0, rows: result.rows?.map(row => { const formatted: Record<string, unknown> = {}; for (const k in row) { formatted[k] = formatCellValue(row[k]); } return formatted; }) ?? [], ...(hint ? { hint } : {}) };
       } catch (error: unknown) {
         return formatHandlerError(error);

@@ -10,7 +10,10 @@ import {
 } from "../../../../utils/where-clause.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier } from "../../../../utils/index.js";
+import {
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
 import { resolveAliases } from "../../../sqlite/types.js";
 import { WindowLagLeadOutputSchema } from "../../../sqlite/schemas/index.js";
 import { LagLeadSchema } from "./schemas.js";
@@ -56,7 +59,61 @@ export function createLagLeadTool(
         // Normalize direction to lowercase (schema describes as LAG/LEAD uppercase)
         const normalizedDirection = input.direction.toLowerCase();
 
-        const tableCheck = await validateWindowTableExists(adapter, input.table);
+        let tableCheck: { schema?: string; table: string };
+        try {
+          tableCheck = await validateWindowTableExists(adapter, input.table);
+        } catch (err: unknown) {
+          const cleanSchemaCandidate = unquoteIdentifier(input.table.trim());
+          if (
+            !input.table.includes(".") &&
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
+            input.partitionBy !== undefined &&
+            input.partitionBy.trim() !== ""
+          ) {
+            const candidateTable = `${cleanSchemaCandidate}.${input.column.trim()}`;
+            try {
+              tableCheck = await validateWindowTableExists(
+                adapter,
+                candidateTable,
+              );
+              const maskedOrder = input.orderBy
+                .trim()
+                .replace(
+                  /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+                  "col",
+                );
+              const orderHasModifier = /\S+\s+(?:asc|desc|nulls)\b/i.test(
+                maskedOrder,
+              );
+              input.table = candidateTable;
+              if (orderHasModifier) {
+                input.column = input.partitionBy;
+                input.partitionBy = undefined;
+              } else {
+                input.column = input.orderBy;
+                input.orderBy = input.partitionBy;
+                input.partitionBy = undefined;
+              }
+              if (typeof input.defaultValue === "string") {
+                try {
+                  await validateColumnInTable(
+                    adapter,
+                    input.table,
+                    input.defaultValue,
+                  );
+                  input.partitionBy = input.defaultValue;
+                  input.defaultValue = undefined;
+                } catch {
+                  // defaultValue is a literal string fallback, not a partition column
+                }
+              }
+            } catch {
+              throw err;
+            }
+          } else {
+            throw err;
+          }
+        }
         const resolvedCol = await validateColumnInTable(
           adapter,
           input.table,
