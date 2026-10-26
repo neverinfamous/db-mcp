@@ -13,7 +13,7 @@ import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../types/index.js";
-import { resolveAliases } from "../../types.js";
+import { resolveAliasesMoved } from "../../types.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import {
   quoteSingleIdentifier,
@@ -151,6 +151,10 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
               rec["field1"] ??
               rec["xColumnName"] ??
               rec["xColumn"] ??
+              rec["columnX"] ??
+              rec["colX"] ??
+              rec["column1Name"] ??
+              rec["targetColumn1"] ??
               rec["x"];
             const col2Candidate =
               rec["column2"] ??
@@ -159,6 +163,10 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
               rec["field2"] ??
               rec["yColumnName"] ??
               rec["yColumn"] ??
+              rec["columnY"] ??
+              rec["colY"] ??
+              rec["column2Name"] ??
+              rec["targetColumn2"] ??
               rec["y"];
             const hasCol1 =
               typeof col1Candidate === "string" &&
@@ -180,7 +188,7 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
         }
-        let aliasedParams = resolveAliases(rawParams, {
+        let aliasedParams = resolveAliasesMoved(rawParams, {
           tableName: "table",
           name: "table",
           tbl: "table",
@@ -188,12 +196,20 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
           columnName1: "column1",
           field1: "column1",
           xColumnName: "column1",
+          column1Name: "column1",
+          targetColumn1: "column1",
+          columnX: "column1",
+          colX: "column1",
           xColumn: "column1",
           x: "column1",
           col2: "column2",
           columnName2: "column2",
           field2: "column2",
           yColumnName: "column2",
+          column2Name: "column2",
+          targetColumn2: "column2",
+          columnY: "column2",
+          colY: "column2",
           yColumn: "column2",
           y: "column2",
         });
@@ -354,12 +370,12 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
 
         ) {
           const exprX = useIntShiftX
-            ? `(CASE WHEN typeof(${col1}) = 'integer' THEN CAST(${col1} - CAST(${intMinX} AS INTEGER) AS REAL) ELSE CAST(${col1} AS REAL) - CAST(CAST(${intMinX} AS INTEGER) AS REAL) END)`
+            ? `(CASE WHEN typeof(${col1}) = 'integer' THEN CAST(${col1} - CAST(${intMinX} AS INTEGER) AS REAL) WHEN typeof(${col1}) = 'real' AND ${col1} >= -9223372036854774784.0 AND ${col1} <= 9223372036854774784.0 THEN CAST(CAST(${col1} AS INTEGER) - CAST(${intMinX} AS INTEGER) AS REAL) + (${col1} - CAST(CAST(${col1} AS INTEGER) AS REAL)) ELSE CAST(${col1} AS REAL) - CAST(CAST(${intMinX} AS INTEGER) AS REAL) END)`
             : scaleX !== 1
               ? `(CAST(${col1} AS REAL) / ${String(scaleX)})`
               : `CAST(${col1} AS REAL)`;
           const exprY = useIntShiftY
-            ? `(CASE WHEN typeof(${col2}) = 'integer' THEN CAST(${col2} - CAST(${intMinY} AS INTEGER) AS REAL) ELSE CAST(${col2} AS REAL) - CAST(CAST(${intMinY} AS INTEGER) AS REAL) END)`
+            ? `(CASE WHEN typeof(${col2}) = 'integer' THEN CAST(${col2} - CAST(${intMinY} AS INTEGER) AS REAL) WHEN typeof(${col2}) = 'real' AND ${col2} >= -9223372036854774784.0 AND ${col2} <= 9223372036854774784.0 THEN CAST(CAST(${col2} AS INTEGER) - CAST(${intMinY} AS INTEGER) AS REAL) + (${col2} - CAST(CAST(${col2} AS INTEGER) AS REAL)) ELSE CAST(${col2} AS REAL) - CAST(CAST(${intMinY} AS INTEGER) AS REAL) END)`
             : scaleY !== 1
               ? `(CAST(${col2} AS REAL) / ${String(scaleY)})`
               : `CAST(${col2} AS REAL)`;

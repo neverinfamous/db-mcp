@@ -189,9 +189,12 @@ export const StatsHypothesisOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
+const nullOrBlankToUndefined = (v: unknown): unknown =>
+  v === null || (typeof v === "string" && v.trim() === "") ? undefined : v;
+
 export const CorrelationSchema = z.object({
   table: z.string().trim().min(1).describe("Table name"),
-  tableName: z.preprocess((v) => (v === null ? undefined : v), z.string().trim().min(1).optional()).describe("Alias for table name"),
+  tableName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
   column1: z.string().trim().min(1).describe("First numeric column"),
   column2: z.string().trim().min(1).describe("Second numeric column"),
   conditions: z

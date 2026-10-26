@@ -7055,6 +7055,7 @@ function normalizeParams(
       "pcts" in v ||
       "pts" in v ||
       "q" in v ||
+      "quantile" in v ||
       "quantiles" in v;
     const hasWhereOptionKey = (v: Record<string, unknown>): boolean =>
       "conditions" in v ||
@@ -7064,7 +7065,8 @@ function normalizeParams(
       "whereClause" in v ||
       "schema" in v ||
       "database" in v ||
-      "db" in v;
+      "db" in v ||
+      "alias" in v;
     const isPctArg = (v: unknown): boolean =>
       isNumericPct(v) ||
       (Array.isArray(v) && !isWhereCondArray(v)) ||
@@ -18120,15 +18122,24 @@ function normalizeParams(
                               "pcts",
                               "pts",
                               "q",
+                              "quantile",
                               "quantiles",
                             ]
                           : []),
                         ...(result["column"] === undefined
-                          ? ["column", "columnName", "col", "field", "valueColumn"]
+                          ? [
+                              "column",
+                              "columnName",
+                              "col",
+                              "field",
+                              "valueColumn",
+                              "targetColumn",
+                            ]
                           : []),
                         "schema",
                         "database",
                         "db",
+                        "alias",
                       ])
                     : methodName === "statsCorrelation" ||
                       scopedKey === "stats.statsCorrelation" ||
@@ -18154,8 +18165,16 @@ function normalizeParams(
                               "col2",
                               "columnName1",
                               "columnName2",
+                              "column1Name",
+                              "column2Name",
+                              "targetColumn1",
+                              "targetColumn2",
                               "xColumn",
                               "yColumn",
+                              "columnX",
+                              "columnY",
+                              "colX",
+                              "colY",
                               "x",
                               "y",
                               "field1",
@@ -18169,6 +18188,7 @@ function normalizeParams(
                         "schema",
                         "database",
                         "db",
+                        "alias",
                       ])
                     : methodName === "statsTopN" ||
                       scopedKey === "stats.statsTopN" ||

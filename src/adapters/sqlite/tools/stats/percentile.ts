@@ -12,7 +12,7 @@ import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../types/index.js";
-import { resolveAliases } from "../../types.js";
+import { resolveAliasesMoved } from "../../types.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import {
   quoteSingleIdentifier,
@@ -40,7 +40,7 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Percentile"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        let aliasedParams = resolveAliases(params, {
+        let aliasedParams = resolveAliasesMoved(params, {
           tableName: "table",
           name: "table",
           tbl: "table",
@@ -48,6 +48,7 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
           col: "column",
           field: "column",
           valueColumn: "column",
+          targetColumn: "column",
           percentile: "percentiles",
           p: "percentiles",
           pct: "percentiles",
@@ -55,6 +56,7 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
           pts: "percentiles",
           q: "percentiles",
           quantiles: "percentiles",
+          quantile: "percentiles",
         });
         aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = PercentileSchema.parse(aliasedParams);

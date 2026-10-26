@@ -507,6 +507,57 @@ describe("Statistics GroupBy & Histogram Edge Cases", () => {
     expect(corrQuotedCsv.success).toBe(true);
     expect(typeof corrQuotedCsv.correlation).toBe("number");
 
+    const pctBlankAliases = (await statsApi["statsPercentile"]?.({
+      table: "sales",
+      tableName: "   ",
+      targetColumn: "price",
+      columnName: "",
+      quantile: [50],
+    })) as { success: boolean; count: number };
+    expect(pctBlankAliases.success).toBe(true);
+    expect(pctBlankAliases.count).toBeGreaterThan(0);
+
+    const pctTrailingAlias = (await statsApi["statsPercentile"]?.(
+      "aux_sales",
+      "x",
+      [50],
+      { alias: "aux_stats" },
+    )) as { success: boolean; count: number };
+    expect(pctTrailingAlias.success).toBe(true);
+    expect(pctTrailingAlias.count).toBe(3);
+
+    const corrTrailingAlias = (await statsApi["statsCorrelation"]?.(
+      "aux_sales",
+      "x",
+      "y",
+      { alias: "aux_stats" },
+    )) as { success: boolean; correlation: number | null };
+    expect(corrTrailingAlias.success).toBe(true);
+    expect(corrTrailingAlias.correlation).toBe(1);
+
+    const corrBlankTableName = (await statsApi["statsCorrelation"]?.({
+      table: "aux_stats.aux_sales",
+      x: "x",
+      y: "y",
+      tableName: "  ",
+    })) as { success: boolean; correlation: number | null };
+    expect(corrBlankTableName.success).toBe(true);
+    expect(corrBlankTableName.correlation).toBe(1);
+
+    await adapter.executeWriteQuery(
+      "CREATE TABLE aux_stats.mixed_int_real (v ANY, y INTEGER) STRICT",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO aux_stats.mixed_int_real VALUES (9007199254740993, 10), (9007199254740992.0, 20), (9007199254740993, 10)",
+    );
+    const corrMixedIntReal = (await statsApi["statsCorrelation"]?.({
+      table: "aux_stats.mixed_int_real",
+      targetColumn1: "v",
+      targetColumn2: "y",
+    })) as { success: boolean; correlation: number | null };
+    expect(corrMixedIntReal.success).toBe(true);
+    expect(corrMixedIntReal.correlation).toBe(-1);
+
     // Schema-first, swapped stat, BigInt/string limit, and trailing schema/targetColumn/group options
     const gbMain5 = (await statsApi["statsGroupBy"]?.(
       "main",
