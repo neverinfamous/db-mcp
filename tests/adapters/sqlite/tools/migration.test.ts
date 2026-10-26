@@ -150,6 +150,61 @@ describe("Migration Tools", () => {
       expect(loadExtBypass.success).toBe(false);
       expect(loadExtBypass.code).toBe("VALIDATION_ERROR");
     });
+
+    it("should block CASE...END comparison bypass of transaction control while allowing valid CASE...END in triggers", async () => {
+      await tools.get("sqlite_migration_init")?.({});
+
+      const caseBypass = (await tools.get("sqlite_migration_record")?.({
+        version: "1.0.0",
+        sql: "SELECT CASE WHEN 1=1 THEN 1 ELSE 0 END = 1; BEGIN TRANSACTION; CREATE TABLE hacked (id INT); COMMIT; END;",
+      })) as { success: boolean; code: string };
+      expect(caseBypass.success).toBe(false);
+      expect(caseBypass.code).toBe("VALIDATION_ERROR");
+
+      const validCaseTrigger = (await tools.get("sqlite_migration_record")?.({
+        version: "1.0.1",
+        sql: "CREATE TRIGGER tr_case AFTER UPDATE ON users BEGIN UPDATE users SET active = (CASE WHEN end = 0 THEN 'a' ELSE 'b' END = 'a') WHERE id = NEW.id; END;",
+      })) as { success: boolean };
+      expect(validCaseTrigger.success).toBe(true);
+    });
+
+    it("should handle null sql/alias fallbacks, origin/system aliases, and Date instances in appliedAt", async () => {
+      await tools.get("sqlite_migration_init")?.({});
+
+      const res1 = (await tools.get("sqlite_migration_record")?.({
+        version: "1.0.0",
+        sql: null,
+        migrationSql: "CREATE TABLE t_null_fallback (id INT);",
+        origin: "flyway",
+        appliedAt: new Date("2024-06-15T12:00:00Z"),
+      })) as {
+        success: boolean;
+        record: { sourceSystem: string; appliedAt: string };
+      };
+      expect(res1.success).toBe(true);
+      expect(res1.record.sourceSystem).toBe("flyway");
+      expect(res1.record.appliedAt).toBe("2024-06-15T12:00:00.000Z");
+
+      const res2 = (await tools.get("sqlite_migration_record")?.({
+        version: "1.0.1",
+        upSql: null,
+        query: "CREATE TABLE t_alias_fallback (id INT);",
+        system: "prisma",
+      })) as {
+        success: boolean;
+        record: { sourceSystem: string };
+      };
+      expect(res2.success).toBe(true);
+      expect(res2.record.sourceSystem).toBe("prisma");
+
+      const invalidDateRes = (await tools.get("sqlite_migration_record")?.({
+        version: "1.0.2",
+        sql: "CREATE TABLE t_bad_date (id INT);",
+        appliedAt: new Date("invalid-date"),
+      })) as { success: boolean; code: string; error: string };
+      expect(invalidDateRes.success).toBe(false);
+      expect(invalidDateRes.error).toContain("appliedAt");
+    });
   });
 
   // ===========================================================================

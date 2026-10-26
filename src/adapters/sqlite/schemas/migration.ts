@@ -247,6 +247,8 @@ function normalizeMigrationRecordInput(val: unknown): unknown {
     undo_sql: "rollbackSql",
     source_system: "sourceSystem",
     source: "sourceSystem",
+    origin: "sourceSystem",
+    system: "sourceSystem",
     applied_by: "appliedBy",
     author: "appliedBy",
     applied_at: "appliedAt",
@@ -259,14 +261,34 @@ function normalizeMigrationRecordInput(val: unknown): unknown {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(val)) {
     if (!(k in aliasMap)) {
+      if ((k === "sql" || k === "migrationSql") && v === null) {
+        continue;
+      }
       out[k] = v;
     }
   }
   for (const [k, v] of Object.entries(val)) {
     const canonical = aliasMap[k];
-    if (canonical !== undefined && out[canonical] === undefined) {
-      out[canonical] = v;
+    if (canonical !== undefined) {
+      if ((canonical === "sql" || canonical === "migrationSql") && v === null) {
+        continue;
+      }
+      if (
+        out[canonical] === undefined ||
+        (out[canonical] === null && v !== null && v !== undefined)
+      ) {
+        out[canonical] = v;
+      }
     }
+  }
+  if (
+    out["appliedAt"] instanceof Date ||
+    Object.prototype.toString.call(out["appliedAt"]) === "[object Date]"
+  ) {
+    const d = out["appliedAt"] as Date;
+    out["appliedAt"] = Number.isNaN(d.getTime())
+      ? "Invalid Date"
+      : d.toISOString();
   }
   return out;
 }

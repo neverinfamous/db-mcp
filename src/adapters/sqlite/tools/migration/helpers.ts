@@ -137,10 +137,10 @@ export function validateMigrationSql(sql: string): void {
             `Migration validation failed: unauthorized command or function call (transaction control and pragmas are not allowed inside migrations)`
           );
         }
-        return " ";
+        return " __MCP_TOKEN__ ";
       }
       
-      // If it's a string literal (s1), check if it references the tracking table and replace with space
+      // If it's a string literal (s1), check if it references the tracking table and replace with token placeholder
       if (s1 !== undefined) {
         const literal = match
           .slice(1, -1)
@@ -152,7 +152,7 @@ export function validateMigrationSql(sql: string): void {
             `Migration validation failed: migration SQL cannot reference the tracking table '${MIGRATIONS_TABLE}'`
           );
         }
-        return " ";
+        return " __MCP_TOKEN__ ";
       }
       
       return match;
@@ -172,15 +172,15 @@ export function validateMigrationSql(sql: string): void {
   }
 
   const upperSql = cleanSql.toUpperCase();
-  // Remove CASE ... END blocks so they don't interfere with BEGIN ... END trigger matching
-  // Use a loop to correctly handle nested CASE statements
+  // Remove CASE ... END blocks so they don't interfere with BEGIN ... END trigger matching.
+  // Use a loop to correctly handle nested CASE statements, never crossing statement semicolons (;).
   let sqlWithoutCase = upperSql;
   let previous = "";
   while (sqlWithoutCase !== previous) {
     previous = sqlWithoutCase;
     sqlWithoutCase = sqlWithoutCase.replace(
-      /\bCASE\b(?:(?!\bCASE\b|(?<!\.)\bEND\b(?!\s*(?:[=<>!]|IS\b|IN\b|LIKE\b|GLOB\b|BETWEEN\b)))[\s\S])*?(?<!\.)\bEND\b(?!\s*(?:[=<>!]|IS\b|IN\b|LIKE\b|GLOB\b|BETWEEN\b))/g,
-      "",
+      /\bCASE\b(?:(?!\bCASE\b|(?<!(?:\b(?:CASE|WHEN|THEN|ELSE|AND|OR|NOT|IS|IN|LIKE|GLOB|BETWEEN)|[.(,=<>!+\-*/|%&~])\s*)\bEND\b)[^;])*?(?<!(?:\b(?:CASE|WHEN|THEN|ELSE|AND|OR|NOT|IS|IN|LIKE|GLOB|BETWEEN)|[.(,=<>!+\-*/|%&~])\s*)\bEND\b/g,
+      " __MCP_TOKEN__ ",
     );
   }
   // Temporarily strip CREATE TRIGGER blocks for transaction keyword validation to avoid false positives on BEGIN/END.
