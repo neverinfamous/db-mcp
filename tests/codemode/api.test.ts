@@ -4757,7 +4757,13 @@ describe("codemode api", () => {
         group: "json",
         handler: vi.fn().mockResolvedValue({ success: true }),
       };
-      const api = createSqliteApi([insertTool, updateTool]);
+      const mergeTool: ToolDefinition = {
+        name: "sqlite_json_merge",
+        description: "JSON merge",
+        group: "json",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const api = createSqliteApi([insertTool, updateTool, mergeTool]);
       const jsonApi = api.json as Record<
         string,
         (...args: unknown[]) => Promise<unknown>
@@ -4844,6 +4850,57 @@ describe("codemode api", () => {
           path: "$.count",
           value: 22,
           conditions: [{ column: "id", operator: "=", value: 1 }],
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi["merge"]?.(
+        "main",
+        "docs",
+        "data",
+        { a: 1 },
+        { id: 1 },
+        true,
+        2,
+      );
+      expect(mergeTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "main.docs",
+          column: "data",
+          mergeData: { a: 1 },
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+          deep: true,
+          expectedVersion: 2,
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi["merge"]?.("main", "docs", {
+        column: "data",
+        mergeData: { a: 2 },
+        deep: true,
+      });
+      expect(mergeTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "main.docs",
+          column: "data",
+          mergeData: { a: 2 },
+          deep: true,
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi["merge"]?.("main", {
+        table: "docs",
+        column: "data",
+        mergeData: { a: 3 },
+      });
+      expect(mergeTool.handler).toHaveBeenLastCalledWith(
+        {
+          schema: "main",
+          table: "docs",
+          column: "data",
+          mergeData: { a: 3 },
         },
         expect.any(Object),
       );

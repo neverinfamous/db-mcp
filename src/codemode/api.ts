@@ -11232,6 +11232,92 @@ function normalizeParams(
     scopedKey === "json.merge" ||
     scopedKey === "json.patch"
   ) {
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string"
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      if (args.length >= 4 && typeof args[2] === "string") {
+        const rawCol = args[2].trim();
+        const cleanCol = rawCol.replace(/^["'`[]|["'`\]]$/g, "").trim();
+        const isSchemaPrefix =
+          (["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+            !rawCol.startsWith("{") &&
+            !rawCol.startsWith("[") &&
+            !/invalid|bad|err|malformed|not[-_]?json/i.test(rawCol)) ||
+          (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanCol) &&
+            !/^(?:true|false|null|-?\d+(?:\.\d+)?)$/i.test(rawCol) &&
+            !rawCol.startsWith("{") &&
+            !rawCol.startsWith("[") &&
+            !rawCol.startsWith('"') &&
+            !/invalid|bad|err|malformed|not[-_]?json/i.test(rawCol) &&
+            (isRecord(args[3]) ||
+              (typeof args[3] === "string" &&
+                args[3].trim().startsWith("{") &&
+                args[3].trim().endsWith("}"))));
+        if (
+          isSchemaPrefix &&
+          cleanArg1 !== "" &&
+          !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          !rawTbl.startsWith("$")
+        ) {
+          const combinedTbl =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+            /^["'`[].*["'`\]]$/.test(rawTbl)
+              ? `${cleanArg0}.${rawTbl}`
+              : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+          args = [combinedTbl, ...args.slice(2)];
+        }
+      } else if (
+        args.length === 3 &&
+        isRecord(args[2]) &&
+        ("column" in args[2] ||
+          "columnName" in args[2] ||
+          "column_name" in args[2] ||
+          "col" in args[2] ||
+          "field" in args[2] ||
+          "jsonColumn" in args[2] ||
+          "json_column" in args[2] ||
+          "dataColumn" in args[2] ||
+          "data_column" in args[2]) &&
+        ("mergeData" in args[2] ||
+          "merge_data" in args[2] ||
+          "data" in args[2] ||
+          "patch" in args[2] ||
+          "value" in args[2] ||
+          "values" in args[2] ||
+          "object" in args[2] ||
+          "json" in args[2] ||
+          "doc" in args[2] ||
+          "document" in args[2]) &&
+        !(
+          "table" in args[2] ||
+          "tableName" in args[2] ||
+          "table_name" in args[2] ||
+          "name" in args[2] ||
+          "tbl" in args[2]
+        ) &&
+        (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
+          ["main", "temp"].includes(cleanArg0.toLowerCase())) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !rawTbl.startsWith("$")
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
     const dynamicMapping: string[] = ["table", "column", "mergeData"];
     const restKeys = ["conditions", "deep", "expectedVersion"];
     for (let i = 3; i < args.length; i++) {
@@ -11260,6 +11346,24 @@ function normalizeParams(
       }
     }
     effectiveParamMapping = dynamicMapping;
+    if (
+      args.length === 2 &&
+      typeof args[0] === "string" &&
+      isRecord(args[1]) &&
+      ("table" in args[1] ||
+        "tableName" in args[1] ||
+        "table_name" in args[1] ||
+        "name" in args[1] ||
+        "tbl" in args[1]) &&
+      !(
+        "schema" in args[1] ||
+        "database" in args[1] ||
+        "db" in args[1] ||
+        "alias" in args[1]
+      )
+    ) {
+      effectiveParamMapping = ["schema"];
+    }
   }
 
   if (

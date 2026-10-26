@@ -874,10 +874,16 @@ export function createJsonValidatePathTool(): ToolDefinition {
         const aliasedParams = unwrapSinglePathParam(
           resolveAliases(params, {
             jsonPath: "path",
+            json_path: "path",
+            paths: "path",
             selectPath: "path",
+            select_path: "path",
             targetPath: "path",
+            target_path: "path",
             objectPath: "path",
+            object_path: "path",
             arrayPath: "path",
+            array_path: "path",
             expr: "path",
             expression: "path",
           }),

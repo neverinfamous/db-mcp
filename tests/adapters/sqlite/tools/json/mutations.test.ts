@@ -750,6 +750,72 @@ describe("JSON Mutation Tools", () => {
       expect(badSchemaMerge.success).toBe(false);
       expect(badSchemaMerge.code).toBe("COLUMN_NOT_FOUND");
     });
+
+    it("should handle STRICT BLOB columns on NULL/empty-blob cells and reject STRICT numeric or generated columns", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE strict_merge_tbl (
+          id INT PRIMARY KEY,
+          doc_blob BLOB,
+          num_col INT,
+          gen_col TEXT GENERATED ALWAYS AS ('{"g":1}') VIRTUAL
+        ) STRICT`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO strict_merge_tbl (id, doc_blob, num_col) VALUES (1, NULL, 10), (2, X'', 20)`,
+      );
+
+      // Deep merge into NULL BLOB on STRICT table initializes as JSONB BLOB
+      const deepBlobRes = (await tools.get("sqlite_json_merge")?.({
+        table: "strict_merge_tbl",
+        column: "doc_blob",
+        mergeData: { deepStrict: 1 },
+        conditions: { id: 1 },
+        deep: true,
+      })) as { success: boolean; rowsAffected: number };
+      expect(deepBlobRes.success).toBe(true);
+      expect(deepBlobRes.rowsAffected).toBe(1);
+
+      // Shallow merge into empty X'' BLOB on STRICT table initializes as JSONB BLOB
+      const shallowBlobRes = (await tools.get("sqlite_json_merge")?.({
+        table: "strict_merge_tbl",
+        column: "doc_blob",
+        mergeData: { shallowStrict: 2 },
+        conditions: { id: 2 },
+        deep: false,
+      })) as { success: boolean; rowsAffected: number };
+      expect(shallowBlobRes.success).toBe(true);
+      expect(shallowBlobRes.rowsAffected).toBe(1);
+
+      const check = await adapter.executeReadQuery(
+        "SELECT id, typeof(doc_blob) AS t, json(doc_blob) AS j FROM strict_merge_tbl ORDER BY id",
+      );
+      expect(check.rows?.[0]?.t).toBe("blob");
+      expect(JSON.parse(check.rows?.[0]?.j as string)).toEqual({
+        deepStrict: 1,
+      });
+      expect(check.rows?.[1]?.t).toBe("blob");
+      expect(JSON.parse(check.rows?.[1]?.j as string)).toEqual({
+        shallowStrict: 2,
+      });
+
+      // Reject STRICT numeric column with DATATYPE_MISMATCH
+      const numColRes = (await tools.get("sqlite_json_merge")?.({
+        table: "strict_merge_tbl",
+        column: "num_col",
+        mergeData: { a: 1 },
+      })) as { success: boolean; code: string };
+      expect(numColRes.success).toBe(false);
+      expect(numColRes.code).toBe("DATATYPE_MISMATCH");
+
+      // Reject generated column with GENERATED_COLUMN_MODIFICATION
+      const genColRes = (await tools.get("sqlite_json_merge")?.({
+        table: "strict_merge_tbl",
+        column: "gen_col",
+        mergeData: { a: 1 },
+      })) as { success: boolean; code: string };
+      expect(genColRes.success).toBe(false);
+      expect(genColRes.code).toBe("GENERATED_COLUMN_MODIFICATION");
+    });
   });
 });
 

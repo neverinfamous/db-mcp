@@ -745,6 +745,58 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
+        let isStrictBlobColumn = false;
+        try {
+          const tableTypeInfo = await adapter.executeReadQuery(
+            "SELECT type, strict FROM pragma_table_list WHERE LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)",
+            [resolvedTarget.table, resolvedTarget.schema],
+          );
+          const resolvedTableRow = tableTypeInfo.rows?.[0];
+          const tableType = resolvedTableRow?.["type"];
+          if (tableType === "virtual" || tableType === "shadow") {
+            throw new ValidationError(
+              `Cannot merge JSON in a ${tableType} table`,
+              "VALIDATION_ERROR",
+            );
+          }
+          const isStrict = Number(resolvedTableRow?.["strict"] ?? 0) === 1;
+          const colXInfo = await adapter.executeReadQuery(
+            "SELECT type, hidden FROM pragma_table_xinfo(?, ?) WHERE LOWER(name) = LOWER(?)",
+            [resolvedTarget.table, resolvedTarget.schema, resolvedMainCol],
+          );
+          const colInfoRow = colXInfo.rows?.[0];
+          const colHidden = Number(colInfoRow?.["hidden"] ?? 0);
+          if (colHidden === 2 || colHidden === 3) {
+            throw new ValidationError(
+              `Cannot merge into generated column '${resolvedMainCol}'`,
+              "GENERATED_COLUMN_MODIFICATION",
+            );
+          }
+          const colDeclaredType =
+            isStrict && typeof colInfoRow?.["type"] === "string"
+              ? colInfoRow["type"].trim().toUpperCase()
+              : "";
+          if (isStrict && colDeclaredType !== "") {
+            if (
+              colDeclaredType === "INT" ||
+              colDeclaredType === "INTEGER" ||
+              colDeclaredType === "REAL"
+            ) {
+              throw new ValidationError(
+                `Cannot merge JSON into '${resolvedMainCol}' (${colDeclaredType}) in STRICT table '${resolvedTarget.table}'. STRICT numeric columns cannot store TEXT or BLOB JSON values.`,
+                "DATATYPE_MISMATCH",
+              );
+            }
+            if (colDeclaredType === "BLOB") {
+              isStrictBlobColumn = true;
+            }
+          }
+        } catch (metaErr: unknown) {
+          if (metaErr instanceof ValidationError) {
+            throw metaErr;
+          }
+        }
+
         if (input.mergeData === undefined) {
           throw new ValidationError(
             "Missing required parameter: mergeData",
@@ -877,8 +929,13 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
         // Deep merge -> use json_patch
         if (input.deep) {
           if (isJsonbSupported()) {
-            sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} WHEN typeof(${safeColumn}) = 'blob' AND length(${safeColumn}) > 0 THEN jsonb_patch(COALESCE(${nonEmptyCol}, jsonb('{}')), json(?)) ELSE json_patch(COALESCE(${nonEmptyCol}, '{}'), json(?)) END${versionUpdate}`;
-            queryParams.push(mergeJson, mergeJson);
+            if (isStrictBlobColumn) {
+              sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} ELSE jsonb_patch(COALESCE(${nonEmptyCol}, jsonb('{}')), json(?)) END${versionUpdate}`;
+              queryParams.push(mergeJson);
+            } else {
+              sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} WHEN typeof(${safeColumn}) = 'blob' AND length(${safeColumn}) > 0 THEN jsonb_patch(COALESCE(${nonEmptyCol}, jsonb('{}')), json(?)) ELSE json_patch(COALESCE(${nonEmptyCol}, '{}'), json(?)) END${versionUpdate}`;
+              queryParams.push(mergeJson, mergeJson);
+            }
           } else {
             sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} ELSE json_patch(COALESCE(${nonEmptyCol}, '{}'), json(?)) END${versionUpdate}`;
             queryParams.push(mergeJson);
@@ -932,8 +989,13 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
           }
 
           if (isJsonb) {
-            sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} WHEN typeof(${safeColumn}) = 'blob' AND length(${safeColumn}) > 0 THEN ${setExprBlob} ELSE ${setExpr} END${versionUpdate}`;
-            queryParams.push(...chunkParams, ...chunkParams);
+            if (isStrictBlobColumn) {
+              sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} ELSE ${setExprBlob} END${versionUpdate}`;
+              queryParams.push(...chunkParams);
+            } else {
+              sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} WHEN typeof(${safeColumn}) = 'blob' AND length(${safeColumn}) > 0 THEN ${setExprBlob} ELSE ${setExpr} END${versionUpdate}`;
+              queryParams.push(...chunkParams, ...chunkParams);
+            }
           } else {
             sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} ELSE ${setExpr} END${versionUpdate}`;
             queryParams.push(...chunkParams);
