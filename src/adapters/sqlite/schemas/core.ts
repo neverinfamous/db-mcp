@@ -641,11 +641,15 @@ export const CountSchema = z.preprocess(
     .optional()
     .describe("Deprecated: Use conditions instead"),
   column: z
-    .string()
-    .refine((c) => c.trim().length > 0, {
-      message: "Column name cannot be empty",
-    })
-    .optional()
+    .preprocess(
+      (val) => (val === null ? undefined : val === 1 || val === 1n ? "1" : val),
+      z
+        .string()
+        .refine((c) => c.trim().length > 0, {
+          message: "Column name cannot be empty",
+        })
+        .optional(),
+    )
     .describe("Column to count (default: * for all rows)"),
   columnName: z.string().optional().describe("Alias for column"),
   distinct: z.preprocess(

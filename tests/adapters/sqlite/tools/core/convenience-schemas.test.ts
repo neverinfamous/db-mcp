@@ -3,7 +3,11 @@ import {
   validateConvenienceTableExists,
   preprocessTableParams
 } from "../../../../../src/adapters/sqlite/tools/core/convenience-schemas.js";
+import { createCountTool, createExistsTool } from "../../../../../src/adapters/sqlite/tools/core/convenience.js";
+import { CountSchema } from "../../../../../src/adapters/sqlite/schemas/core.js";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import type { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
+import type { RequestContext, ToolDefinition } from "../../../../../src/types/index.js";
 
 describe("convenience-schemas", () => {
   describe("validateConvenienceTableExists", () => {
@@ -46,6 +50,102 @@ describe("convenience-schemas", () => {
     it("should return input if not an object", () => {
       expect(preprocessTableParams(null)).toBeNull();
       expect(preprocessTableParams("string")).toBe("string");
+    });
+  });
+
+  describe("CountSchema and convenience count/exists edge cases", () => {
+    it("should coerce numeric 1 and 1n to '1' in CountSchema.column", () => {
+      expect(CountSchema.parse({ table: "test_orders", column: 1 }).column).toBe("1");
+      expect(CountSchema.parse({ table: "test_orders", column: 1n }).column).toBe("1");
+      expect(CountSchema.parse({ table: "test_orders", column: null }).column).toBeUndefined();
+    });
+
+    it("should resolve swapped (table, schema) in createCountTool and createExistsTool", async () => {
+      const mockAdapter = {
+        executeReadQuery: vi.fn().mockImplementation(async (sql: string) => {
+          if (sql.includes("PRAGMA database_list")) {
+            return { rows: [{ name: "main" }, { name: "temp" }] };
+          }
+          if (sql.includes("sqlite_master")) {
+            return { rows: [{ name: "test_orders", type: "table" }] };
+          }
+          if (sql.includes("SELECT COUNT(")) {
+            return { rows: [{ count: 5 }], executionTimeMs: 1 };
+          }
+          if (sql.includes("SELECT 1 FROM")) {
+            return { rows: [{ 1: 1 }], executionTimeMs: 1 };
+          }
+          return { rows: [] };
+        }),
+      } as unknown as SqliteAdapter;
+
+      const countTool = createCountTool(mockAdapter);
+      const countRes = await countTool.handler(
+        { table: "main", schema: "test_orders", column: 1 },
+        {} as RequestContext,
+      );
+      expect(countRes).toMatchObject({ success: true, count: 5 });
+
+      const existsTool = createExistsTool(mockAdapter);
+      const existsRes = await existsTool.handler(
+        { table: "main", schema: "test_orders" },
+        {} as RequestContext,
+      );
+      expect(existsRes).toMatchObject({ success: true, exists: true });
+    });
+
+    it("should normalize positional swapped schema and trailing options for core.count and core.exists in SqliteApi", async () => {
+      const countHandler = vi.fn().mockResolvedValue({ success: true, count: 10 });
+      const existsHandler = vi.fn().mockResolvedValue({ success: true, exists: true });
+      const tools: ToolDefinition[] = [
+        {
+          name: "sqlite_count",
+          description: "count",
+          group: "core",
+          annotations: { readOnlyHint: true },
+          handler: countHandler,
+        },
+        {
+          name: "sqlite_exists",
+          description: "exists",
+          group: "core",
+          annotations: { readOnlyHint: true },
+          handler: existsHandler,
+        },
+      ];
+      const api = createSqliteApi(tools);
+      const countFn = api.core["count"];
+      const existsFn = api.core["exists"];
+
+      await countFn?.("test_orders", "main");
+      expect(countHandler).toHaveBeenLastCalledWith(
+        expect.objectContaining({ table: "main.test_orders" }),
+        expect.anything(),
+      );
+
+      await countFn?.("test_orders", 1);
+      expect(countHandler).toHaveBeenLastCalledWith(
+        expect.objectContaining({ table: "test_orders", column: 1 }),
+        expect.anything(),
+      );
+
+      await existsFn?.("test_orders", "main");
+      expect(existsHandler).toHaveBeenLastCalledWith(
+        expect.objectContaining({ table: "test_orders", schema: "main" }),
+        expect.anything(),
+      );
+
+      await existsFn?.("test_orders", { where: "id > 0", schema: "main" });
+      expect(existsHandler).toHaveBeenLastCalledWith(
+        expect.objectContaining({ table: "test_orders", whereClause: "id > 0", schema: "main" }),
+        expect.anything(),
+      );
+
+      await existsFn?.("test_orders", { schema: "main" });
+      expect(existsHandler).toHaveBeenLastCalledWith(
+        expect.objectContaining({ table: "test_orders", schema: "main" }),
+        expect.anything(),
+      );
     });
   });
 });

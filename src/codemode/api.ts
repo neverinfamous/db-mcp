@@ -6321,6 +6321,13 @@ function normalizeParams(
       !isWhereOrJson1
     ) {
       effectiveParamMapping = ["schema", "table", "conditions"];
+    } else if (
+      ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+      cleanArg0 !== "" &&
+      !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+      !cleanArg0.includes(".")
+    ) {
+      effectiveParamMapping = ["table", "schema", "conditions"];
     }
   }
 
@@ -6512,7 +6519,6 @@ function normalizeParams(
         !isUnsafeWhereString(args[1]);
       const isSwappedSchema =
         !isLeadingSchema &&
-        isStatsCount &&
         typeof args[0] === "string" &&
         typeof args[1] === "string" &&
         ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
@@ -15106,6 +15112,15 @@ function normalizeParams(
                   "filter",
                   "where",
                   "whereClause",
+                  "schema",
+                  "database",
+                  "db",
+                  "alias",
+                  "table",
+                  "tableName",
+                  "table_name",
+                  "name",
+                  "tbl",
                 ])
               : (methodName === "count" && groupName !== "vector") ||
                   scopedKey === "core.count" ||
