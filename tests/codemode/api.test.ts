@@ -2832,6 +2832,150 @@ describe("codemode api", () => {
       );
     });
 
+    it("should disambiguate schema-first, qualified-column, and trailing options for text.fuzzyMatch and text.phoneticMatch", async () => {
+      const fuzzyTool: ToolDefinition = {
+        name: "sqlite_fuzzy_match",
+        description: "Fuzzy match",
+        group: "text",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const phoneticTool: ToolDefinition = {
+        name: "sqlite_phonetic_match",
+        description: "Phonetic match",
+        group: "text",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([fuzzyTool, phoneticTool]);
+      const textApi = api.text as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      await textApi["fuzzyMatch"]?.("main", "users", {
+        column: "name",
+        search: "Alice",
+        maxDistance: 2,
+      });
+      expect(fuzzyTool.handler).toHaveBeenLastCalledWith(
+        {
+          schema: "main",
+          table: "users",
+          column: "name",
+          search: "Alice",
+          maxDistance: 2,
+        },
+        expect.any(Object),
+      );
+
+      await textApi["fuzzy"]?.("main", "users", "name", {
+        search: "Alice",
+        tokenize: false,
+      });
+      expect(fuzzyTool.handler).toHaveBeenLastCalledWith(
+        {
+          schema: "main",
+          table: "users",
+          column: "name",
+          search: "Alice",
+          tokenize: false,
+        },
+        expect.any(Object),
+      );
+
+      await textApi["fuzzyMatch"]?.("users.name", "Alice", 2, false);
+      expect(fuzzyTool.handler).toHaveBeenLastCalledWith(
+        {
+          column: "users.name",
+          search: "Alice",
+          maxDistance: 2,
+          tokenize: false,
+        },
+        expect.any(Object),
+      );
+
+      await textApi["fuzzy"]?.("users.name", {
+        query: "Alice",
+        maxDistance: 1,
+      });
+      expect(fuzzyTool.handler).toHaveBeenLastCalledWith(
+        {
+          column: "users.name",
+          query: "Alice",
+          maxDistance: 1,
+        },
+        expect.any(Object),
+      );
+
+      await textApi["phoneticMatch"]?.("main", "users", {
+        column: "name",
+        search: "Stephen",
+        method: "metaphone",
+      });
+      expect(phoneticTool.handler).toHaveBeenLastCalledWith(
+        {
+          schema: "main",
+          table: "users",
+          column: "name",
+          search: "Stephen",
+          method: "metaphone",
+        },
+        expect.any(Object),
+      );
+
+      await textApi["phonetic"]?.("main", "users", "name", {
+        search: "Stephen",
+        algorithm: "soundex",
+        includeRowData: true,
+      });
+      expect(phoneticTool.handler).toHaveBeenLastCalledWith(
+        {
+          schema: "main",
+          table: "users",
+          column: "name",
+          search: "Stephen",
+          algorithm: "soundex",
+          includeRowData: true,
+        },
+        expect.any(Object),
+      );
+
+      await textApi["phoneticMatch"]?.(
+        "users.name",
+        "Stephen",
+        "metaphone",
+        { id: 1 },
+        5,
+        0,
+        true,
+      );
+      expect(phoneticTool.handler).toHaveBeenLastCalledWith(
+        {
+          column: "users.name",
+          search: "Stephen",
+          algorithm: "metaphone",
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+          limit: 5,
+          offset: 0,
+          includeRowData: true,
+        },
+        expect.any(Object),
+      );
+
+      await textApi["phonetic"]?.("users.name", {
+        query: "Stephen",
+        method: "metaphone",
+      });
+      expect(phoneticTool.handler).toHaveBeenLastCalledWith(
+        {
+          column: "users.name",
+          query: "Stephen",
+          method: "metaphone",
+        },
+        expect.any(Object),
+      );
+    });
+
     it("should disambiguate positional arguments for vector.count and vector.stats", async () => {
       const vecCountTool: ToolDefinition = {
         name: "sqlite_vector_count",

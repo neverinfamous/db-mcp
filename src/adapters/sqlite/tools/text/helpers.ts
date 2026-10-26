@@ -1332,3 +1332,131 @@ export function sanitizeFtsQuery(query: string, validColumns?: string[]): string
 
   return clean.replace(/\s+/g, " ").trim();
 }
+
+function buildAttachedCandidateTable(
+  schemaCandidate: string,
+  tableCandidate: string,
+): string {
+  const sTrimmed = schemaCandidate.trim();
+  const tTrimmed = tableCandidate.trim();
+  const isSimple =
+    /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(sTrimmed) &&
+    /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(tTrimmed);
+  return isSimple
+    ? `${sTrimmed}.${tTrimmed}`
+    : `${quoteSingleIdentifier(sTrimmed)}.${quoteSingleIdentifier(tTrimmed)}`;
+}
+
+export async function resolveSearchTableExists(
+  adapter: SqliteAdapter,
+  input: {
+    table: string;
+    column: string;
+    search: string;
+    algorithm?: string | undefined;
+    conditions?: unknown;
+    whereClause?: string | undefined;
+  },
+): Promise<{ schema: string; table: string }> {
+  try {
+    return await validateTableExists(adapter, input.table);
+  } catch (err: unknown) {
+    if (parseTableReference(input.table).schema === undefined) {
+      if (input.column.includes(".")) {
+        try {
+          const parsedCol = parseTableReference(input.column);
+          if (parsedCol.schema !== undefined && parsedCol.table !== "") {
+            const candidateTable = buildAttachedCandidateTable(
+              input.table,
+              parsedCol.schema,
+            );
+            const tableCheck = await validateTableExists(
+              adapter,
+              candidateTable,
+            );
+            input.table = candidateTable;
+            input.column = parsedCol.table;
+            return tableCheck;
+          }
+        } catch {
+          // Fall through
+        }
+      }
+      if (
+        input.whereClause !== undefined &&
+        input.conditions === undefined &&
+        input.algorithm === undefined
+      ) {
+        try {
+          const candidateTable = buildAttachedCandidateTable(
+            input.table,
+            input.column,
+          );
+          const tableCheck = await validateTableExists(adapter, candidateTable);
+          input.table = candidateTable;
+          input.column = input.search;
+          input.search = input.whereClause;
+          delete input.whereClause;
+          return tableCheck;
+        } catch {
+          // Fall through
+        }
+      }
+      if (input.algorithm !== undefined) {
+        try {
+          const candidateTable = buildAttachedCandidateTable(
+            input.table,
+            input.column,
+          );
+          const tableCheck = await validateTableExists(adapter, candidateTable);
+          input.table = candidateTable;
+          input.column = input.search;
+          input.search = input.algorithm;
+          input.algorithm = "soundex";
+          return tableCheck;
+        } catch {
+          // Fall through
+        }
+      }
+    }
+    throw err;
+  }
+}
+
+export async function resolvePhoneticAlgorithm(
+  adapter: SqliteAdapter,
+  input: {
+    table: string;
+    column: string;
+    search: string;
+    algorithm: string;
+  },
+): Promise<string> {
+  const algorithm = input.algorithm
+    .trim()
+    .replace(/^["'`]|["'`]$/g, "")
+    .trim()
+    .toLowerCase();
+  if (
+    !VALID_PHONETIC_ALGORITHMS.includes(
+      algorithm as (typeof VALID_PHONETIC_ALGORITHMS)[number],
+    ) &&
+    parseTableReference(input.table).schema === undefined
+  ) {
+    try {
+      const candidateTable = buildAttachedCandidateTable(
+        input.table,
+        input.column,
+      );
+      await validateTableExists(adapter, candidateTable);
+      input.table = candidateTable;
+      input.column = input.search;
+      input.search = input.algorithm;
+      input.algorithm = "soundex";
+      return "soundex";
+    } catch {
+      // Keep original algorithm so ValidationError is thrown
+    }
+  }
+  return algorithm;
+}

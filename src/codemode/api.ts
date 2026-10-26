@@ -5178,6 +5178,37 @@ function normalizeParams(
     methodName === "fuzzy" ||
     scopedKey === "text.fuzzy"
   ) {
+    const splitUnquotedDotsLocal = (ref: string): string[] => {
+      const parts: string[] = [];
+      let current = "";
+      let inQuote: string | null = null;
+      for (let idx = 0; idx < ref.length; idx++) {
+        const ch = ref[idx] ?? "";
+        if (inQuote !== null) {
+          current += ch;
+          if (inQuote === "[") {
+            if (ch === "]") inQuote = null;
+          } else if (ch === inQuote) {
+            if (ref[idx + 1] === inQuote) {
+              current += ref[idx + 1] ?? "";
+              idx++;
+            } else {
+              inQuote = null;
+            }
+          }
+        } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+          inQuote = ch;
+          current += ch;
+        } else if (ch === ".") {
+          parts.push(current.trim());
+          current = "";
+        } else {
+          current += ch;
+        }
+      }
+      parts.push(current.trim());
+      return parts;
+    };
     const cleanSchemaStr = (s: string): string =>
       s
         .trim()
@@ -5216,28 +5247,116 @@ function normalizeParams(
       const cleaned = cleanSchemaStr(s);
       return cleaned !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleaned);
     };
-    const hasLeadingSchema =
-      args.length >= 4 &&
+    const hasColumnOpt = (v: unknown): boolean =>
+      isRecord(v) &&
+      ("column" in v ||
+        "columnName" in v ||
+        "column_name" in v ||
+        "col" in v ||
+        "field" in v ||
+        "columns" in v ||
+        "columnNames" in v ||
+        "column_names" in v ||
+        "cols" in v ||
+        "fields" in v);
+    const hasSearchOpt = (v: unknown): boolean =>
+      isRecord(v) &&
+      ("search" in v ||
+        "query" in v ||
+        "searchTerm" in v ||
+        "search_term" in v ||
+        "term" in v ||
+        "pattern" in v ||
+        "text" in v ||
+        "value" in v);
+    const hasSchemaTableOptionsOnly =
+      args.length === 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
+      !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+      hasColumnOpt(args[2]) &&
+      isSchemaIdentifier(args[0]);
+    const hasSchemaTableColOptionsOnly =
+      args.length === 4 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
       typeof args[2] === "string" &&
-      typeof args[3] === "string" &&
-      ((["main", "temp"].includes(cleanSchemaStr(args[0])) &&
-        (args.length >= 5 ||
-          (!isWhereString(args[3]) &&
+      !isWhereString(args[2]) &&
+      !isBooleanArg(args[2]) &&
+      !isNumericArg(args[2]) &&
+      isRecord(args[3]) &&
+      !hasColumnOpt(args[3]) &&
+      hasSearchOpt(args[3]) &&
+      isSchemaIdentifier(args[0]);
+    const hasLeadingSchema =
+      hasSchemaTableOptionsOnly ||
+      hasSchemaTableColOptionsOnly ||
+      (args.length >= 4 &&
+        typeof args[0] === "string" &&
+        typeof args[1] === "string" &&
+        typeof args[2] === "string" &&
+        typeof args[3] === "string" &&
+        ((["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+          (args.length >= 5 ||
+            (!isWhereString(args[3]) &&
+              !isBooleanArg(args[3]) &&
+              !isNumericArg(args[3])))) ||
+          (args.length >= 5 &&
+            isSchemaIdentifier(args[0]) &&
+            !isWhereString(args[3]) &&
             !isBooleanArg(args[3]) &&
-            !isNumericArg(args[3])))) ||
-        (args.length >= 5 &&
-          isSchemaIdentifier(args[0]) &&
-          !isWhereString(args[3]) &&
-          !isBooleanArg(args[3]) &&
-          !isNumericArg(args[3])));
-    const startIdx = hasLeadingSchema ? 4 : 3;
+            !isNumericArg(args[3]))));
+    const firstArgDotParts =
+      typeof args[0] === "string"
+        ? splitUnquotedDotsLocal(args[0].trim()).filter((p) => p !== "")
+        : [];
+    const hasOneArgQualifiedCol =
+      !hasLeadingSchema &&
+      args.length >= 2 &&
+      firstArgDotParts.length >= 2 &&
+      ((args.length === 2 &&
+        (typeof args[1] === "string" ||
+          (isRecord(args[1]) &&
+            !hasColumnOpt(args[1]) &&
+            hasSearchOpt(args[1])))) ||
+        (args.length >= 3 &&
+          (firstArgDotParts.length >= 3 ||
+            (typeof args[1] === "string" &&
+              (isNumericArg(args[2]) ||
+                isBooleanArg(args[2]) ||
+                isWhereString(args[2]) ||
+                Array.isArray(args[2]) ||
+                isRecord(args[2]) ||
+                args[2] === undefined ||
+                args[2] === null)))));
+    const hasPositionalSearch = hasOneArgQualifiedCol
+      ? typeof args[1] === "string"
+      : !hasSchemaTableOptionsOnly && !hasSchemaTableColOptionsOnly;
+    const startIdx = hasSchemaTableOptionsOnly
+      ? 2
+      : hasSchemaTableColOptionsOnly
+        ? 3
+        : hasLeadingSchema
+          ? 4
+          : hasOneArgQualifiedCol
+            ? hasPositionalSearch
+              ? 2
+              : 1
+            : 3;
 
-    if (hasLeadingSchema || args.length >= 4) {
-      const dynamicMapping: string[] = hasLeadingSchema
-        ? ["schema", "table", "column", "search"]
-        : ["table", "column", "search"];
+    if (hasLeadingSchema || hasOneArgQualifiedCol || args.length >= 4) {
+      const dynamicMapping: string[] = hasSchemaTableOptionsOnly
+        ? ["schema", "table"]
+        : hasSchemaTableColOptionsOnly
+          ? ["schema", "table", "column"]
+          : hasLeadingSchema
+            ? ["schema", "table", "column", "search"]
+            : hasOneArgQualifiedCol
+              ? hasPositionalSearch
+                ? ["column", "search"]
+                : ["column"]
+              : ["table", "column", "search"];
       const restKeys = [
         "maxDistance",
         "tokenize",
@@ -5293,6 +5412,37 @@ function normalizeParams(
     methodName === "phonetic" ||
     scopedKey === "text.phonetic"
   ) {
+    const splitUnquotedDotsLocal = (ref: string): string[] => {
+      const parts: string[] = [];
+      let current = "";
+      let inQuote: string | null = null;
+      for (let idx = 0; idx < ref.length; idx++) {
+        const ch = ref[idx] ?? "";
+        if (inQuote !== null) {
+          current += ch;
+          if (inQuote === "[") {
+            if (ch === "]") inQuote = null;
+          } else if (ch === inQuote) {
+            if (ref[idx + 1] === inQuote) {
+              current += ref[idx + 1] ?? "";
+              idx++;
+            } else {
+              inQuote = null;
+            }
+          }
+        } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+          inQuote = ch;
+          current += ch;
+        } else if (ch === ".") {
+          parts.push(current.trim());
+          current = "";
+        } else {
+          current += ch;
+        }
+      }
+      parts.push(current.trim());
+      return parts;
+    };
     const cleanSchemaStr = (s: string): string =>
       s
         .trim()
@@ -5331,33 +5481,123 @@ function normalizeParams(
       const cleaned = cleanSchemaStr(s);
       return cleaned !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleaned);
     };
-    const isAlgorithmStr = (s: string): boolean =>
-      /^['"`]?\s*(?:soundex|metaphone)\s*['"`]?$/i.test(s.trim());
-    const hasLeadingSchema =
-      args.length >= 4 &&
+    const isAlgorithmStr = (v: unknown): boolean =>
+      typeof v === "string" &&
+      /^['"`]?\s*(?:soundex|metaphone)\s*['"`]?$/i.test(v.trim());
+    const hasColumnOpt = (v: unknown): boolean =>
+      isRecord(v) &&
+      ("column" in v ||
+        "columnName" in v ||
+        "column_name" in v ||
+        "col" in v ||
+        "field" in v ||
+        "columns" in v ||
+        "columnNames" in v ||
+        "column_names" in v ||
+        "cols" in v ||
+        "fields" in v);
+    const hasSearchOpt = (v: unknown): boolean =>
+      isRecord(v) &&
+      ("search" in v ||
+        "query" in v ||
+        "searchTerm" in v ||
+        "search_term" in v ||
+        "term" in v ||
+        "pattern" in v ||
+        "text" in v ||
+        "value" in v);
+    const hasSchemaTableOptionsOnly =
+      args.length === 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
+      !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+      hasColumnOpt(args[2]) &&
+      isSchemaIdentifier(args[0]);
+    const hasSchemaTableColOptionsOnly =
+      args.length === 4 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
       typeof args[2] === "string" &&
-      typeof args[3] === "string" &&
-      ((["main", "temp"].includes(cleanSchemaStr(args[0])) &&
-        (args.length >= 5 ||
-          (!isWhereString(args[3]) &&
+      !isWhereString(args[2]) &&
+      !isBooleanArg(args[2]) &&
+      !isNumericArg(args[2]) &&
+      isRecord(args[3]) &&
+      !hasColumnOpt(args[3]) &&
+      hasSearchOpt(args[3]) &&
+      isSchemaIdentifier(args[0]);
+    const hasLeadingSchema =
+      hasSchemaTableOptionsOnly ||
+      hasSchemaTableColOptionsOnly ||
+      (args.length >= 4 &&
+        typeof args[0] === "string" &&
+        typeof args[1] === "string" &&
+        typeof args[2] === "string" &&
+        typeof args[3] === "string" &&
+        ((["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+          (args.length >= 5 ||
+            (!isWhereString(args[3]) &&
+              !isBooleanArg(args[3]) &&
+              !isNumericArg(args[3]) &&
+              !isAlgorithmStr(args[3])))) ||
+          (args.length >= 5 &&
+            isSchemaIdentifier(args[0]) &&
+            !isWhereString(args[3]) &&
             !isBooleanArg(args[3]) &&
             !isNumericArg(args[3]) &&
-            !isAlgorithmStr(args[3])))) ||
-        (args.length >= 5 &&
-          isSchemaIdentifier(args[0]) &&
-          !isWhereString(args[3]) &&
-          !isBooleanArg(args[3]) &&
-          !isNumericArg(args[3]) &&
-          (!isAlgorithmStr(args[3]) ||
-            (typeof args[4] === "string" && isAlgorithmStr(args[4])))));
-    const startIdx = hasLeadingSchema ? 4 : 3;
+            (!isAlgorithmStr(args[3]) ||
+              (typeof args[4] === "string" && isAlgorithmStr(args[4]))))));
+    const firstArgDotParts =
+      typeof args[0] === "string"
+        ? splitUnquotedDotsLocal(args[0].trim()).filter((p) => p !== "")
+        : [];
+    const hasOneArgQualifiedCol =
+      !hasLeadingSchema &&
+      args.length >= 2 &&
+      firstArgDotParts.length >= 2 &&
+      ((args.length === 2 &&
+        (typeof args[1] === "string" ||
+          (isRecord(args[1]) &&
+            !hasColumnOpt(args[1]) &&
+            hasSearchOpt(args[1])))) ||
+        (args.length >= 3 &&
+          (firstArgDotParts.length >= 3 ||
+            (typeof args[1] === "string" &&
+              (isAlgorithmStr(args[2]) ||
+                isNumericArg(args[2]) ||
+                isBooleanArg(args[2]) ||
+                isWhereString(args[2]) ||
+                Array.isArray(args[2]) ||
+                isRecord(args[2]) ||
+                args[2] === undefined ||
+                args[2] === null)))));
+    const hasPositionalSearch = hasOneArgQualifiedCol
+      ? typeof args[1] === "string"
+      : !hasSchemaTableOptionsOnly && !hasSchemaTableColOptionsOnly;
+    const startIdx = hasSchemaTableOptionsOnly
+      ? 2
+      : hasSchemaTableColOptionsOnly
+        ? 3
+        : hasLeadingSchema
+          ? 4
+          : hasOneArgQualifiedCol
+            ? hasPositionalSearch
+              ? 2
+              : 1
+            : 3;
 
-    if (hasLeadingSchema || args.length >= 4) {
-      const dynamicMapping: string[] = hasLeadingSchema
-        ? ["schema", "table", "column", "search"]
-        : ["table", "column", "search"];
+    if (hasLeadingSchema || hasOneArgQualifiedCol || args.length >= 4) {
+      const dynamicMapping: string[] = hasSchemaTableOptionsOnly
+        ? ["schema", "table"]
+        : hasSchemaTableColOptionsOnly
+          ? ["schema", "table", "column"]
+          : hasLeadingSchema
+            ? ["schema", "table", "column", "search"]
+            : hasOneArgQualifiedCol
+              ? hasPositionalSearch
+                ? ["column", "search"]
+                : ["column"]
+              : ["table", "column", "search"];
       const restKeys = [
         "algorithm",
         "conditions",
@@ -18204,6 +18444,12 @@ function normalizeParams(
                               methodName === "fuzzy" ||
                               scopedKey === "text.fuzzy"
                             ? new Set([
+                                ...(["tableName", "tbl"].filter(
+                                  () =>
+                                    argKeys.length > 1 ||
+                                    Reflect.get(arg, "table") ===
+                                      result["table"],
+                                )),
                                 "conditions",
                                 "condition",
                                 "filter",
@@ -18219,6 +18465,29 @@ function normalizeParams(
                                 "topK",
                                 "offset",
                                 "skip",
+                                ...(result["column"] === undefined
+                                  ? [
+                                      "column",
+                                      "columnName",
+                                      "col",
+                                      "field",
+                                      "columns",
+                                      "columnNames",
+                                      "cols",
+                                      "fields",
+                                    ]
+                                  : []),
+                                ...(result["search"] === undefined
+                                  ? [
+                                      "search",
+                                      "query",
+                                      "searchTerm",
+                                      "term",
+                                      "pattern",
+                                      "text",
+                                      "value",
+                                    ]
+                                  : []),
                                 ...(result["maxDistance"] === undefined
                                   ? [
                                       "maxDistance",
@@ -18237,6 +18506,12 @@ function normalizeParams(
                                 methodName === "phonetic" ||
                                 scopedKey === "text.phonetic"
                               ? new Set([
+                                  ...(["tableName", "tbl"].filter(
+                                    () =>
+                                      argKeys.length > 1 ||
+                                      Reflect.get(arg, "table") ===
+                                        result["table"],
+                                  )),
                                   "conditions",
                                   "condition",
                                   "filter",
@@ -18252,6 +18527,29 @@ function normalizeParams(
                                   "topK",
                                   "offset",
                                   "skip",
+                                  ...(result["column"] === undefined
+                                    ? [
+                                        "column",
+                                        "columnName",
+                                        "col",
+                                        "field",
+                                        "columns",
+                                        "columnNames",
+                                        "cols",
+                                        "fields",
+                                      ]
+                                    : []),
+                                  ...(result["search"] === undefined
+                                    ? [
+                                        "search",
+                                        "query",
+                                        "searchTerm",
+                                        "term",
+                                        "pattern",
+                                        "text",
+                                        "value",
+                                      ]
+                                    : []),
                                   ...(result["includeRowData"] === undefined
                                     ? [
                                         "includeRowData",
@@ -18265,6 +18563,19 @@ function normalizeParams(
                                         "algorithm",
                                         "algo",
                                         "phoneticAlgorithm",
+                                        "method",
+                                        ...(["type", "mode"].filter((k) => {
+                                          const rawVal: unknown = Reflect.get(
+                                            arg,
+                                            k,
+                                          );
+                                          return (
+                                            typeof rawVal === "string" &&
+                                            /^['"`]?\s*(?:soundex|metaphone)\s*['"`]?$/i.test(
+                                              rawVal.trim(),
+                                            )
+                                          );
+                                        })),
                                       ]
                                     : []),
                                 ])

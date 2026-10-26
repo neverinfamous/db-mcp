@@ -22,7 +22,10 @@ const coerceNumber = (val: unknown): unknown => {
     return val;
   }
   if (typeof val === "string") {
-    const trimmed = val.trim();
+    const trimmed = val
+      .trim()
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .trim();
     if (trimmed === "") return undefined;
     if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(trimmed)) return val;
     const num = Number(trimmed);
@@ -38,8 +41,16 @@ const coerceBoolean = (val: unknown): unknown => {
     if (val === 1) return true;
     if (val === 0) return false;
   }
+  if (typeof val === "bigint") {
+    if (val === 1n) return true;
+    if (val === 0n) return false;
+  }
   if (typeof val === "string") {
-    const lower = val.trim().toLowerCase();
+    const lower = val
+      .trim()
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .trim()
+      .toLowerCase();
     if (lower === "") return undefined;
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
@@ -403,6 +414,59 @@ const qualifyWithSchema = (
   return rawIdentifier;
 };
 
+const unwrapSingleColumnValue = (rawCol: unknown): unknown => {
+  if (
+    rawCol instanceof Set ||
+    Object.prototype.toString.call(rawCol) === "[object Set]"
+  ) {
+    const arr = Array.from(rawCol as Iterable<unknown>);
+    if (arr.length === 1 && typeof arr[0] === "string") {
+      return arr[0];
+    }
+  } else if (
+    Array.isArray(rawCol) &&
+    rawCol.length === 1 &&
+    typeof rawCol[0] === "string"
+  ) {
+    return rawCol[0];
+  }
+  return rawCol;
+};
+
+const deriveTableFromQualifiedColumn = (
+  rawTable: unknown,
+  column: unknown,
+): { table: unknown; column: unknown } => {
+  if (
+    (rawTable === undefined || rawTable === null) &&
+    typeof column === "string" &&
+    column.includes(".")
+  ) {
+    const dotParts = splitUnquotedDots(column.trim());
+    if (
+      dotParts.length === 2 &&
+      dotParts[0] !== undefined &&
+      dotParts[0] !== "" &&
+      dotParts[1] !== undefined &&
+      dotParts[1] !== ""
+    ) {
+      return { table: dotParts[0], column: dotParts[1] };
+    }
+    if (
+      dotParts.length === 3 &&
+      dotParts[0] !== undefined &&
+      dotParts[0] !== "" &&
+      dotParts[1] !== undefined &&
+      dotParts[1] !== "" &&
+      dotParts[2] !== undefined &&
+      dotParts[2] !== ""
+    ) {
+      return { table: `${dotParts[0]}.${dotParts[1]}`, column: dotParts[2] };
+    }
+  }
+  return { table: rawTable, column };
+};
+
 const resolveFuzzyMatchAliases = (val: unknown): unknown => {
   if (isRecord(val)) {
     const res: Record<string, unknown> = {};
@@ -421,13 +485,21 @@ const resolveFuzzyMatchAliases = (val: unknown): unknown => {
       res["name"],
       res["tbl"],
     );
-    const table = qualifyWithSchema(rawSchema, rawTable);
-    const column = pickAliasValue(
-      res["column"],
-      res["columnName"],
-      res["col"],
-      res["field"],
+    const rawColumn = unwrapSingleColumnValue(
+      pickAliasValue(
+        res["column"],
+        res["columnName"],
+        res["col"],
+        res["field"],
+        res["columns"],
+        res["columnNames"],
+        res["cols"],
+        res["fields"],
+      ),
     );
+    const derived = deriveTableFromQualifiedColumn(rawTable, rawColumn);
+    const table = qualifyWithSchema(rawSchema, derived.table);
+    const column = derived.column;
     const search = pickAliasValue(
       res["search"],
       res["query"],
@@ -488,13 +560,21 @@ const resolvePhoneticMatchAliases = (val: unknown): unknown => {
       res["name"],
       res["tbl"],
     );
-    const table = qualifyWithSchema(rawSchema, rawTable);
-    const column = pickAliasValue(
-      res["column"],
-      res["columnName"],
-      res["col"],
-      res["field"],
+    const rawColumn = unwrapSingleColumnValue(
+      pickAliasValue(
+        res["column"],
+        res["columnName"],
+        res["col"],
+        res["field"],
+        res["columns"],
+        res["columnNames"],
+        res["cols"],
+        res["fields"],
+      ),
     );
+    const derived = deriveTableFromQualifiedColumn(rawTable, rawColumn);
+    const table = qualifyWithSchema(rawSchema, derived.table);
+    const column = derived.column;
     const search = pickAliasValue(
       res["search"],
       res["query"],

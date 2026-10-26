@@ -669,6 +669,68 @@ describe("Text Search Tools", () => {
         )) as { success: boolean; matchCount: number };
         expect(pAttTrailing.success).toBe(true);
         expect(pAttTrailing.matchCount).toBe(1);
+
+        // 3-arg attached-DB positional with 2-part column ("text_att", "att_items.title", search)
+        const fAtt3Arg = (await fuzzyFn?.(
+          "text_att",
+          "att_items.title",
+          "strawbery",
+        )) as { success: boolean; matchCount: number };
+        expect(fAtt3Arg.success).toBe(true);
+        expect(fAtt3Arg.matchCount).toBe(1);
+
+        const pAtt3Arg = (await phoneticFn?.(
+          "text_att",
+          "att_items.title",
+          "Stevens",
+        )) as { success: boolean; matchCount: number };
+        expect(pAtt3Arg.success).toBe(true);
+        expect(pAtt3Arg.matchCount).toBe(1);
+
+        // 4-arg attached-DB positional without explicit maxDistance/algorithm ("text_att", "att_items", "title", search)
+        const fAtt4Arg = (await fuzzyFn?.(
+          "text_att",
+          "att_items",
+          "title",
+          "strawbery",
+        )) as { success: boolean; matchCount: number };
+        expect(fAtt4Arg.success).toBe(true);
+        expect(fAtt4Arg.matchCount).toBe(1);
+
+        const pAtt4Arg = (await phoneticFn?.(
+          "text_att",
+          "att_items",
+          "title",
+          "Stevens",
+        )) as { success: boolean; matchCount: number };
+        expect(pAtt4Arg.success).toBe(true);
+        expect(pAtt4Arg.matchCount).toBe(1);
+
+        // Omitted table with 3-part attached-DB column + Set/Array column + BigInt/quoted boolean/numeric coercion
+        const fDerived3Part = (await tools.get("sqlite_fuzzy_match")?.({
+          columns: new Set(["text_att.att_items.title"]),
+          search: "strawbery",
+          maxDistance: "'2'",
+          tokenize: 1n,
+        })) as { success: boolean; matchCount: number; tokenized: boolean };
+        expect(fDerived3Part.success).toBe(true);
+        expect(fDerived3Part.tokenized).toBe(true);
+        expect(fDerived3Part.matchCount).toBe(1);
+
+        const pDerived2Part = (await tools.get("sqlite_phonetic_match")?.({
+          cols: ["texts.name"],
+          search: "Smyth",
+          algorithm: "soundex",
+          includeRowData: "'true'",
+          limit: '"5"',
+        })) as {
+          success: boolean;
+          matchCount: number;
+          matches: { row?: Record<string, unknown> }[];
+        };
+        expect(pDerived2Part.success).toBe(true);
+        expect(pDerived2Part.matchCount).toBeGreaterThan(0);
+        expect(pDerived2Part.matches[0]?.row).toBeDefined();
       } finally {
         await tools.get("sqlite_detach_database")?.({ alias: "text_att" });
       }

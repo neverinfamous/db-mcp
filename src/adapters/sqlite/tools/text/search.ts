@@ -1,6 +1,5 @@
 import {
   VALID_PHONETIC_ALGORITHMS,
-  validateTableExists,
   validateColumnExists,
   preprocessFuzzyParams,
   preprocessPhoneticParams,
@@ -12,6 +11,8 @@ import {
   buildRegexWhereClause,
   sanitizeCleanRow,
   truncateSurrogateSafe,
+  resolveSearchTableExists,
+  resolvePhoneticAlgorithm,
 } from "./helpers.js";
 /**
  * Text Search and Analysis Tools
@@ -92,7 +93,7 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
         const input = FuzzyMatchSchema.parse(preprocessFuzzyParams(params));
 
         // Validate table, column, and WHERE conditions before checking empty search
-        const tableCheck = await validateTableExists(adapter, input.table);
+        const tableCheck = await resolveSearchTableExists(adapter, input);
         const resolvedCol = await validateColumnExists(
           adapter,
           input.table,
@@ -104,7 +105,7 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
         const colName = resolveBareColumnName(
           resolvedCol,
           tableCheck.table,
-          existingColumns,
+          existingColumns, tableCheck.schema,
         );
         const column =
           !existingColumns.has(colName.toLowerCase()) &&
@@ -287,11 +288,7 @@ export function createPhoneticMatchTool(
         );
         const queryParams: unknown[] = [];
 
-        const algorithm = input.algorithm
-          .trim()
-          .replace(/^["'`]|["'`]$/g, "")
-          .trim()
-          .toLowerCase();
+        const algorithm = await resolvePhoneticAlgorithm(adapter, input);
 
         // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
         if (
@@ -305,7 +302,7 @@ export function createPhoneticMatchTool(
         }
 
         // Validate table, column, and WHERE conditions
-        const tableCheck = await validateTableExists(adapter, input.table);
+        const tableCheck = await resolveSearchTableExists(adapter, input);
         const resolvedCol = await validateColumnExists(
           adapter,
           input.table,
@@ -317,7 +314,7 @@ export function createPhoneticMatchTool(
         const colName = resolveBareColumnName(
           resolvedCol,
           tableCheck.table,
-          existingColumns,
+          existingColumns, tableCheck.schema,
         );
         const column =
           !existingColumns.has(colName.toLowerCase()) &&
