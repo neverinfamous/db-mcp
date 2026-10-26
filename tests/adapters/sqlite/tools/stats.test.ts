@@ -1647,6 +1647,70 @@ describe("Statistics Tools", () => {
         id: 1,
         big_val: "9007199254740993",
       });
+
+      // Internal alias collision protection (_mcp_rn_, _mcp_rn_base_, _mcp_strata_) and 2-arg attached schema recovery
+      await adapter.executeWriteQuery(
+        'CREATE TABLE sample_alias_collision (id INTEGER PRIMARY KEY, grp TEXT, val INTEGER, "_mcp_rn_" TEXT, "_mcp_rn_base_" TEXT, "_mcp_strata_" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO sample_alias_collision VALUES (1, 'A', 10, 'rn1', 'b1', 's1'), (2, 'A', 20, 'rn2', 'b2', 's2'), (3, 'B', 30, 'rn3', 'b3', 's3'), (4, 'B', 40, 'rn4', 'b4', 's4')",
+      );
+
+      for (const method of ["random", "systematic", "bernoulli", "stratified"]) {
+        const collRes = (await tools.get("sqlite_stats_sample")?.({
+          table: "sample_alias_collision",
+          method,
+          sampleSize: 2,
+          percentage: 100,
+          strataColumn: "grp",
+          seed: 42,
+        })) as {
+          success: boolean;
+          sampleSize: number;
+          rows: Record<string, unknown>[];
+        };
+        expect(collRes.success).toBe(true);
+        expect(collRes.sampleSize).toBeGreaterThan(0);
+        expect(collRes.rows[0]?.["_mcp_rn_"]).toMatch(/^rn\d$/);
+        expect(collRes.rows[0]?.["_mcp_rn_base_"]).toMatch(/^b\d$/);
+        expect(collRes.rows[0]?.["_mcp_strata_"]).toMatch(/^s\d$/);
+      }
+
+      await adapter.executeScript("ATTACH DATABASE ':memory:' AS aux_sample");
+      await adapter.executeWriteQuery(
+        "CREATE TABLE aux_sample.items (id INTEGER PRIMARY KEY, val INTEGER, _mcp_ntile_ TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO aux_sample.items VALUES (1, 10, 'u1'), (2, 20, 'u2'), (3, 30, 'u3'), (4, 40, 'u4')",
+      );
+
+      const auxSampleRes = (await tools.get("sqlite_stats_sample")?.({
+        table: "aux_sample",
+        strataColumn: "items",
+        sampleSize: 2,
+        seed: 7,
+      })) as {
+        success: boolean;
+        sampleSize: number;
+        rows: Record<string, unknown>[];
+      };
+      expect(auxSampleRes.success).toBe(true);
+      expect(auxSampleRes.sampleSize).toBe(2);
+
+      const auxNtileRes = (await tools.get("sqlite_stats_windowNtile")?.({
+        table: "aux_sample",
+        partitionBy: "items",
+        buckets: 2,
+        orderBy: "val DESC",
+      })) as {
+        success: boolean;
+        rowCount: number;
+        rows: { id: number; val: number; _mcp_ntile_: string; ntile: number }[];
+      };
+      expect(auxNtileRes.success).toBe(true);
+      expect(auxNtileRes.rowCount).toBe(4);
+      expect(auxNtileRes.rows[0]?.ntile).toBe(1);
+      expect(auxNtileRes.rows[0]?._mcp_ntile_).toBe("u4");
     });
   });
 

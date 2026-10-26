@@ -26,6 +26,21 @@ const VALID_ORDER_MODIFIERS =
   /^(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))$/;
 const ROWID_ALIASES = new Set(["rowid", "_rowid_", "oid"]);
 
+function pickSafeWindowAlias(
+  baseAlias: string,
+  projectedColumns?: string[],
+): string {
+  const usedLower = new Set(
+    (projectedColumns ?? []).map((c) => c.toLowerCase()),
+  );
+  let candidate = baseAlias;
+  let suffix = 2;
+  while (usedLower.has(candidate.toLowerCase())) {
+    candidate = `${baseAlias}${suffix++}`;
+  }
+  return candidate;
+}
+
 async function sanitizePartitionBy(
   partitionBy: string,
   resolvedTableName?: string,
@@ -416,8 +431,12 @@ export function createWindowRankTool(
             tableCheck.schema,
           );
 
-        const internalAlias = `_mcp_${input.rankType}_`;
-        let sql = `SELECT ${columnList}, ${rankFunc}() ${overClause} as ${internalAlias} FROM ${table}`;
+        const internalAlias = pickSafeWindowAlias(
+          `_mcp_${input.rankType}_`,
+          projectedColumns,
+        );
+        const qInternalAlias = quoteSingleIdentifier(internalAlias);
+        let sql = `SELECT ${columnList}, ${rankFunc}() ${overClause} as ${qInternalAlias} FROM ${table}`;
 
         const { whereSql, whereParams } = await buildStatWhereClause(
           adapter,
@@ -456,10 +475,10 @@ export function createWindowRankTool(
                   return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
                 })
                 .concat([
-                  `${quoteSingleIdentifier(internalAlias)} AS ${quoteSingleIdentifier(input.rankType)}`,
+                  `${qInternalAlias} AS ${quoteSingleIdentifier(input.rankType)}`,
                 ])
                 .join(", ")} FROM (${sql})`
-            : sql.replace(`as ${internalAlias}`, `as ${input.rankType}`);
+            : sql.replace(`as ${qInternalAlias}`, `as ${input.rankType}`);
 
         const result = await adapter.executeReadQuery(finalSql, queryParams);
         return { success: true, rankType: input.rankType, rowCount: result.rows?.length ?? 0, rows: result.rows?.map(row => { const formatted: Record<string, unknown> = {}; for (const k in row) { formatted[k] = formatCellValue(row[k]); } return formatted; }) ?? [], ...(hint ? { hint } : {}) };
@@ -586,8 +605,12 @@ export function createWindowLagLeadTool(
         }
 
         const outAlias = `${input.direction}_value`;
-        const internalAlias = `_mcp_${outAlias}_`;
-        let sql = `SELECT ${columnList}, ${funcCall} ${overClause} as ${internalAlias} FROM ${table}`;
+        const internalAlias = pickSafeWindowAlias(
+          `_mcp_${outAlias}_`,
+          projectedColumns,
+        );
+        const qInternal = quoteSingleIdentifier(internalAlias);
+        let sql = `SELECT ${columnList}, ${funcCall} ${overClause} as ${qInternal} FROM ${table}`;
 
         const { whereSql, whereParams } = await buildStatWhereClause(
           adapter,
@@ -618,7 +641,6 @@ export function createWindowLagLeadTool(
             ),
           ),
         ];
-        const qInternal = quoteSingleIdentifier(internalAlias);
         const qOut = quoteSingleIdentifier(outAlias);
         const finalSql =
           (projectedColumns ?? []).length > 0
@@ -631,7 +653,7 @@ export function createWindowLagLeadTool(
                   `CASE WHEN typeof(${qInternal}) = 'integer' AND (${qInternal} > 9007199254740991 OR ${qInternal} < -9007199254740991) THEN CAST(${qInternal} AS TEXT) ELSE ${qInternal} END AS ${qOut}`,
                 ])
                 .join(", ")} FROM (${sql})`
-            : sql.replace(`as ${internalAlias}`, `as ${outAlias}`);
+            : sql.replace(`as ${qInternal}`, `as ${outAlias}`);
 
         const result = await adapter.executeReadQuery(finalSql, queryParams);
         return { success: true, direction: input.direction, offset: input.offset, rowCount: result.rows?.length ?? 0, rows: result.rows?.map(row => { const formatted: Record<string, unknown> = {}; for (const k in row) { formatted[k] = formatCellValue(row[k]); } return formatted; }) ?? [], ...(hint ? { hint } : {}) };
@@ -675,7 +697,12 @@ export function createWindowRowNumberTool(adapter: SqliteAdapter): ToolDefinitio
           tableCheck.schema,
         );
 
-        let sql = `SELECT ${columnList}, ROW_NUMBER() ${overClause} as _mcp_row_number_ FROM ${table}`;
+        const internalAlias = pickSafeWindowAlias(
+          "_mcp_row_number_",
+          projectedColumns,
+        );
+        const qInternalAlias = quoteSingleIdentifier(internalAlias);
+        let sql = `SELECT ${columnList}, ROW_NUMBER() ${overClause} as ${qInternalAlias} FROM ${table}`;
         const { whereSql, whereParams } = await buildStatWhereClause(
           adapter,
           input.table,
@@ -707,9 +734,9 @@ export function createWindowRowNumberTool(adapter: SqliteAdapter): ToolDefinitio
                   const qc = quoteSingleIdentifier(col);
                   return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
                 })
-                .concat(['"_mcp_row_number_" AS "row_number"'])
+                .concat([`${qInternalAlias} AS "row_number"`])
                 .join(", ")} FROM (${sql})`
-            : sql.replace("as _mcp_row_number_", "as row_number");
+            : sql.replace(`as ${qInternalAlias}`, "as row_number");
 
         const result = await adapter.executeReadQuery(finalSql, queryParams);
         return { success: true, rowCount: result.rows?.length ?? 0, rows: result.rows?.map(row => { const formatted: Record<string, unknown> = {}; for (const k in row) { formatted[k] = formatCellValue(row[k]); } return formatted; }) ?? [], ...(hint ? { hint } : {}) };
@@ -892,7 +919,44 @@ export function createWindowNtileTool(adapter: SqliteAdapter): ToolDefinition {
         });
         const input = WindowNtileSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
-        const tableCheck = await validateTableExists(adapter, input.table);
+        let tableCheck: { schema: string; table: string };
+        try {
+          tableCheck = await validateTableExists(adapter, input.table);
+        } catch (err: unknown) {
+          const cleanSchemaCandidate = unquoteIdentifier(input.table.trim());
+          if (
+            !input.table.includes(".") &&
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
+            input.partitionBy !== undefined &&
+            input.partitionBy.trim() !== ""
+          ) {
+            const rawPartition = input.partitionBy;
+            const candidateFromPartition = `${cleanSchemaCandidate}.${rawPartition.trim()}`;
+            try {
+              tableCheck = await validateTableExists(
+                adapter,
+                candidateFromPartition,
+              );
+              input.table = candidateFromPartition;
+              input.partitionBy = undefined;
+            } catch {
+              const candidateFromOrder = `${cleanSchemaCandidate}.${input.orderBy.trim()}`;
+              try {
+                tableCheck = await validateTableExists(
+                  adapter,
+                  candidateFromOrder,
+                );
+                input.table = candidateFromOrder;
+                input.orderBy = rawPartition;
+                input.partitionBy = undefined;
+              } catch {
+                throw err;
+              }
+            }
+          } else {
+            throw err;
+          }
+        }
 
         const table = formatStatTable(input.table, tableCheck);
         const partitionExpr = input.partitionBy
@@ -911,7 +975,12 @@ export function createWindowNtileTool(adapter: SqliteAdapter): ToolDefinition {
           tableCheck.schema,
         );
 
-        let sql = `SELECT ${columnList}, NTILE(${input.buckets}) ${overClause} as _mcp_ntile_ FROM ${table}`;
+        const internalAlias = pickSafeWindowAlias(
+          "_mcp_ntile_",
+          projectedColumns,
+        );
+        const qInternalAlias = quoteSingleIdentifier(internalAlias);
+        let sql = `SELECT ${columnList}, NTILE(${input.buckets}) ${overClause} as ${qInternalAlias} FROM ${table}`;
         const { whereSql, whereParams } = await buildStatWhereClause(
           adapter,
           input.table,
@@ -943,9 +1012,9 @@ export function createWindowNtileTool(adapter: SqliteAdapter): ToolDefinition {
                   const qc = quoteSingleIdentifier(col);
                   return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
                 })
-                .concat(['"_mcp_ntile_" AS "ntile"'])
+                .concat([`${qInternalAlias} AS "ntile"`])
                 .join(", ")} FROM (${sql})`
-            : sql.replace("as _mcp_ntile_", "as ntile");
+            : sql.replace(`as ${qInternalAlias}`, "as ntile");
 
         const result = await adapter.executeReadQuery(finalSql, queryParams);
         return { success: true, buckets: input.buckets, rowCount: result.rows?.length ?? 0, rows: result.rows?.map(row => { const formatted: Record<string, unknown> = {}; for (const k in row) { formatted[k] = formatCellValue(row[k]); } return formatted; }) ?? [], ...(hint ? { hint } : {}) };

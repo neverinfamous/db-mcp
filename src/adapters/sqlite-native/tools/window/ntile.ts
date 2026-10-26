@@ -10,7 +10,10 @@ import {
 } from "../../../../utils/where-clause.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier } from "../../../../utils/index.js";
+import {
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
 import { resolveAliases } from "../../../sqlite/types.js";
 import { WindowNtileOutputSchema } from "../../../sqlite/schemas/index.js";
 import { NtileSchema } from "./schemas.js";
@@ -50,7 +53,44 @@ export function createNtileTool(adapter: NativeSqliteAdapter): ToolDefinition {
         );
         const queryParams: unknown[] = [];
 
-        const tableCheck = await validateWindowTableExists(adapter, input.table);
+        let tableCheck: { schema?: string; table: string };
+        try {
+          tableCheck = await validateWindowTableExists(adapter, input.table);
+        } catch (err: unknown) {
+          const cleanSchemaCandidate = unquoteIdentifier(input.table.trim());
+          if (
+            !input.table.includes(".") &&
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
+            input.partitionBy !== undefined &&
+            input.partitionBy.trim() !== ""
+          ) {
+            const rawPartition = input.partitionBy;
+            const candidateFromPartition = `${cleanSchemaCandidate}.${rawPartition.trim()}`;
+            try {
+              tableCheck = await validateWindowTableExists(
+                adapter,
+                candidateFromPartition,
+              );
+              input.table = candidateFromPartition;
+              input.partitionBy = undefined;
+            } catch {
+              const candidateFromOrder = `${cleanSchemaCandidate}.${input.orderBy.trim()}`;
+              try {
+                tableCheck = await validateWindowTableExists(
+                  adapter,
+                  candidateFromOrder,
+                );
+                input.table = candidateFromOrder;
+                input.orderBy = rawPartition;
+                input.partitionBy = undefined;
+              } catch {
+                throw err;
+              }
+            }
+          } else {
+            throw err;
+          }
+        }
         const orderByExpr = await validateOrderByColumns(
           adapter,
           input.table,
@@ -82,10 +122,19 @@ export function createNtileTool(adapter: NativeSqliteAdapter): ToolDefinition {
           schema: tableCheck.schema ?? "",
           table: tableCheck.table,
         });
+        const projectedLower = new Set(
+          (projectedColumns ?? []).map((col) => col.toLowerCase()),
+        );
+        let internalAlias = "_mcp_ntile_";
+        let aliasSuffix = 2;
+        while (projectedLower.has(internalAlias.toLowerCase())) {
+          internalAlias = `_mcp_ntile_${String(aliasSuffix)}`;
+          aliasSuffix++;
+        }
 
         let sql = `
                 SELECT ${columns},
-                    NTILE(${input.buckets}) OVER (${partition} ORDER BY ${orderByExpr}) as _mcp_ntile_
+                    NTILE(${input.buckets}) OVER (${partition} ORDER BY ${orderByExpr}) as ${quoteSingleIdentifier(internalAlias)}
                 FROM ${safeTable}
             `;
 
@@ -148,9 +197,12 @@ export function createNtileTool(adapter: NativeSqliteAdapter): ToolDefinition {
                   const qc = quoteSingleIdentifier(col);
                   return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
                 })
-                .concat(['"_mcp_ntile_" AS "ntile"'])
+                .concat([`${quoteSingleIdentifier(internalAlias)} AS "ntile"`])
                 .join(", ")} FROM (${sql})`
-            : sql.replace("as _mcp_ntile_", "as ntile");
+            : sql.replace(
+                `as ${quoteSingleIdentifier(internalAlias)}`,
+                'as "ntile"',
+              );
 
         const result = await adapter.executeReadQuery(finalSql, queryParams);
 

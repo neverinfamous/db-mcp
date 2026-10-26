@@ -13,7 +13,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier } from "../../../../utils/index.js";
+import { quoteSingleIdentifier, unquoteIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -44,7 +44,30 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const input = StatsSampleSchema.parse(params);
 
-        const tableCheck = await validateTableExists(adapter, input.table);
+        let tableCheck: { schema: string; table: string };
+        try {
+          tableCheck = await validateTableExists(adapter, input.table);
+        } catch (err: unknown) {
+          const cleanSchemaCandidate = unquoteIdentifier(input.table.trim());
+          if (
+            !input.table.includes(".") &&
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
+            input.strataColumn !== undefined &&
+            input.strataColumn.trim() !== "" &&
+            input.method !== "stratified"
+          ) {
+            const candidateTable = `${cleanSchemaCandidate}.${input.strataColumn.trim()}`;
+            try {
+              tableCheck = await validateTableExists(adapter, candidateTable);
+              input.table = candidateTable;
+              input.strataColumn = undefined;
+            } catch {
+              throw err;
+            }
+          } else {
+            throw err;
+          }
+        }
         const table = formatStatTable(input.table, tableCheck);
 
         let resolvedStrataCol: string | undefined;
@@ -355,6 +378,28 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
+        const usedColsLower = new Set(
+          projectedCols
+            .map((c) => c.toLowerCase())
+            .concat(
+              resolvedStrataCol !== undefined
+                ? [resolvedStrataCol.toLowerCase()]
+                : [],
+            ),
+        );
+        const pickSafeAlias = (base: string): string => {
+          let candidate = base;
+          let suffix = 2;
+          while (usedColsLower.has(candidate.toLowerCase())) {
+            candidate = `${base}${suffix++}`;
+          }
+          usedColsLower.add(candidate.toLowerCase());
+          return candidate;
+        };
+        const rnAlias = pickSafeAlias("_mcp_rn_");
+        const rnBaseAlias = pickSafeAlias("_mcp_rn_base_");
+        const strataAlias = pickSafeAlias("_mcp_strata_");
+
         if (method === "systematic") {
           const k = Math.max(
             1,
@@ -365,7 +410,7 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
             input.seed !== undefined
               ? Number(((BigInt(Math.trunc(input.seed)) % kBig) + kBig) % kBig)
               : 0;
-          innerSql = `SELECT * FROM (SELECT ${columnList}, row_number() over () as _mcp_rn_ FROM ${table}${whereSqlStr}) WHERE (_mcp_rn_ - 1 - ${s}) % ${k} = 0 LIMIT ${effectiveSize}`;
+          innerSql = `SELECT * FROM (SELECT ${columnList}, row_number() over () as ${rnAlias} FROM ${table}${whereSqlStr}) WHERE (${rnAlias} - 1 - ${s}) % ${k} = 0 LIMIT ${effectiveSize}`;
         } else if (method === "bernoulli") {
           const p =
             input.fraction ??
@@ -374,7 +419,7 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
               : effectiveSize / Math.max(1, totalRows));
           const threshold = Math.floor(Math.min(1, Math.max(0, p)) * 1000000);
           if (input.seed !== undefined) {
-            innerSql = `SELECT * FROM (SELECT ${columnList}, row_number() over () as _mcp_rn_ FROM ${table}${whereSqlStr}) WHERE (((_mcp_rn_ * ${seedMult} + ${seedAdd}) % 2147483647) % 1000000) < ${threshold} LIMIT ${MAX_SAMPLE_SIZE}`;
+            innerSql = `SELECT * FROM (SELECT ${columnList}, row_number() over () as ${rnAlias} FROM ${table}${whereSqlStr}) WHERE (((${rnAlias} * ${seedMult} + ${seedAdd}) % 2147483647) % 1000000) < ${threshold} LIMIT ${MAX_SAMPLE_SIZE}`;
           } else {
             innerSql = `SELECT * FROM (SELECT ${columnList} FROM ${table}${whereSqlStr}) WHERE (abs(random()) % 1000000) < ${threshold} LIMIT ${MAX_SAMPLE_SIZE}`;
           }
@@ -392,24 +437,24 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
           );
           const perStratum = Math.max(1, Math.ceil(effectiveSize / numStrata));
           if (input.seed !== undefined) {
-            const orderExpr = `((_mcp_rn_base_ * ${seedMult} + ${seedAdd}) % 2147483647)`;
+            const orderExpr = `((${rnBaseAlias} * ${seedMult} + ${seedAdd}) % 2147483647)`;
             innerSql = `SELECT * FROM (
-              SELECT *, row_number() over (PARTITION BY _mcp_strata_ ORDER BY ${orderExpr}) as _mcp_rn_
+              SELECT *, row_number() over (PARTITION BY ${strataAlias} ORDER BY ${orderExpr}) as ${rnAlias}
               FROM (
-                SELECT ${columnList}, ${strataCol} as _mcp_strata_, row_number() over () as _mcp_rn_base_
+                SELECT ${columnList}, ${strataCol} as ${strataAlias}, row_number() over () as ${rnBaseAlias}
                 FROM ${table}${whereSqlStr}
               )
-            ) WHERE _mcp_rn_ <= ${perStratum} ORDER BY _mcp_rn_, _mcp_strata_ LIMIT ${effectiveSize}`;
+            ) WHERE ${rnAlias} <= ${perStratum} ORDER BY ${rnAlias}, ${strataAlias} LIMIT ${effectiveSize}`;
           } else {
             innerSql = `SELECT * FROM (
-              SELECT ${columnList}, row_number() over (PARTITION BY ${strataCol} ORDER BY RANDOM()) as _mcp_rn_
+              SELECT ${columnList}, row_number() over (PARTITION BY ${strataCol} ORDER BY RANDOM()) as ${rnAlias}
               FROM ${table}${whereSqlStr}
-            ) WHERE _mcp_rn_ <= ${perStratum} ORDER BY _mcp_rn_ LIMIT ${effectiveSize}`;
+            ) WHERE ${rnAlias} <= ${perStratum} ORDER BY ${rnAlias} LIMIT ${effectiveSize}`;
           }
         } else {
           // random / reservoir
           if (input.seed !== undefined) {
-            innerSql = `SELECT * FROM (SELECT ${columnList}, row_number() over () as _mcp_rn_ FROM ${table}${whereSqlStr}) ORDER BY ((_mcp_rn_ * ${seedMult} + ${seedAdd}) % 2147483647) LIMIT ${effectiveSize}`;
+            innerSql = `SELECT * FROM (SELECT ${columnList}, row_number() over () as ${rnAlias} FROM ${table}${whereSqlStr}) ORDER BY ((${rnAlias} * ${seedMult} + ${seedAdd}) % 2147483647) LIMIT ${effectiveSize}`;
           } else {
             innerSql = `SELECT ${columnList} FROM ${table}${whereSqlStr} ORDER BY RANDOM() LIMIT ${effectiveSize}`;
           }
@@ -439,9 +484,9 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
               const formattedRow: Record<string, unknown> = {};
               for (const key in row) {
                 if (
-                  key === "_mcp_rn_" ||
-                  key === "_mcp_rn_base_" ||
-                  key === "_mcp_strata_"
+                  key === rnAlias ||
+                  key === rnBaseAlias ||
+                  key === strataAlias
                 ) {
                   continue;
                 }

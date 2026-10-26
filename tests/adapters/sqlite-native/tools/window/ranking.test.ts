@@ -611,5 +611,78 @@ describe("Window Function Tools - Ranking", () => {
       expect(nAsLimitRes.rows[0]?.amount).toBe(200);
       expect(nAsLimitRes.rows[0]?.ntile).toBe(1);
     });
+
+    it("should preserve user column named _mcp_ntile_ and recover 4-arg custom attached schema calls", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "collision_ntile" ("id" INTEGER PRIMARY KEY, "val" INTEGER, "_mcp_ntile_" TEXT, "ntile" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO \"collision_ntile\" VALUES (1, 10, 'u1', 'old1'), (2, 20, 'u2', 'old2'), (3, 30, 'u3', 'old3'), (4, 40, 'u4', 'old4')",
+      );
+
+      const colRes = (await getTool().handler(
+        {
+          table: "collision_ntile",
+          buckets: 2,
+          orderBy: "val DESC",
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        rows: { id: number; val: number; _mcp_ntile_: string; ntile: number }[];
+      };
+      expect(colRes.success).toBe(true);
+      expect(colRes.rows[0]?.val).toBe(40);
+      expect(colRes.rows[0]?.ntile).toBe(1);
+      expect(colRes.rows[0]?._mcp_ntile_).toBe("u4");
+      expect(colRes.rows[3]?.ntile).toBe(2);
+      expect(colRes.rows[3]?._mcp_ntile_).toBe("u1");
+
+      await adapter.executeScript("ATTACH DATABASE ':memory:' AS aux_ntile");
+      await adapter.executeWriteQuery(
+        "CREATE TABLE aux_ntile.items (id INTEGER PRIMARY KEY, val INTEGER)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO aux_ntile.items VALUES (1, 10), (2, 20), (3, 30), (4, 40)",
+      );
+
+      // Recovery when partitionBy holds table name (e.g. ("aux_ntile", "items", 2, "val DESC"))
+      const recPart = (await getTool().handler(
+        {
+          table: "aux_ntile",
+          partitionBy: "items",
+          buckets: 2,
+          orderBy: "val DESC",
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        rowCount: number;
+        rows: { id: number; val: number; ntile: number }[];
+      };
+      expect(recPart.success).toBe(true);
+      expect(recPart.rowCount).toBe(4);
+      expect(recPart.rows[0]?.val).toBe(40);
+      expect(recPart.rows[0]?.ntile).toBe(1);
+
+      // Recovery when orderBy holds table name and partitionBy holds column (e.g. ("aux_ntile", "items", 2, "val"))
+      const recOrder = (await getTool().handler(
+        {
+          table: "aux_ntile",
+          orderBy: "items",
+          buckets: 2,
+          partitionBy: "val",
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        rowCount: number;
+        rows: { id: number; val: number; ntile: number }[];
+      };
+      expect(recOrder.success).toBe(true);
+      expect(recOrder.rowCount).toBe(4);
+      expect(recOrder.rows[0]?.val).toBe(10);
+      expect(recOrder.rows[0]?.ntile).toBe(1);
+    });
   });
 });
