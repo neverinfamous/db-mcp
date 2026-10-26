@@ -797,6 +797,7 @@ function normalizeParams(
           }
           if (
             typeof arg === "number" ||
+            typeof arg === "bigint" ||
             (typeof arg === "string" &&
               arg.trim() !== "" &&
               /^-?\d+$/.test(arg.trim()))
@@ -12791,9 +12792,31 @@ function normalizeParams(
       "offset",
       "schema",
     ];
+    const lastArg = args[args.length - 1];
+    const trailingOpts =
+      args.length >= 2 && isRecord(lastArg) ? lastArg : undefined;
+    const posArgs = trailingOpts !== undefined ? args.slice(0, -1) : args;
+    const hasSchemaKey =
+      trailingOpts !== undefined &&
+      ("schema" in trailingOpts ||
+        "database" in trailingOpts ||
+        "db" in trailingOpts ||
+        "alias" in trailingOpts);
+    const hasPatternKey =
+      trailingOpts !== undefined &&
+      ("pattern" in trailingOpts ||
+        "filter" in trailingOpts ||
+        "like" in trailingOpts ||
+        "query" in trailingOpts ||
+        "search" in trailingOpts ||
+        "name" in trailingOpts ||
+        "view" in trailingOpts ||
+        "viewName" in trailingOpts ||
+        "where" in trailingOpts ||
+        "whereClause" in trailingOpts);
     const dynamicMapping: string[] = [];
-    for (let i = 0; i < args.length; i++) {
-      const arg = args[i];
+    for (let i = 0; i < posArgs.length; i++) {
+      const arg = posArgs[i];
       if (arg === undefined) {
         const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
         if (fallback !== undefined) dynamicMapping.push(fallback);
@@ -12805,6 +12828,7 @@ function normalizeParams(
           ["true", "false"].includes(arg.trim().toLowerCase()));
       const isNumLike =
         typeof arg === "number" ||
+        typeof arg === "bigint" ||
         (typeof arg === "string" &&
           arg.trim() !== "" &&
           /^-?\d+$/.test(arg.trim()));
@@ -12820,7 +12844,7 @@ function normalizeParams(
           .replace(/^["'`[]|["'`\]]$/g, "")
           .trim()
           .toLowerCase();
-        const nextStrArg = args
+        const nextStrArg = posArgs
           .slice(i + 1)
           .find(
             (a): a is string =>
@@ -12838,7 +12862,10 @@ function normalizeParams(
         if (
           (cleaned === "main" ||
             cleaned === "temp" ||
-            (!thisHasWildcard && nextHasWildcard)) &&
+            (!thisHasWildcard && nextHasWildcard) ||
+            (trailingOpts !== undefined &&
+              !hasSchemaKey &&
+              (hasPatternKey || !thisHasWildcard))) &&
           !dynamicMapping.includes("schema")
         ) {
           dynamicMapping.push("schema");
@@ -12940,75 +12967,124 @@ function normalizeParams(
   }
 
   if (methodName === "dropView" || scopedKey === "schema.dropView") {
-    if (
-      typeof args[0] === "boolean" ||
-      (typeof args[0] === "string" &&
-        ["true", "false"].includes(args[0].trim().toLowerCase()) &&
-        typeof args[1] === "string")
-    ) {
-      if (typeof args[1] === "string" && typeof args[2] === "string") {
-        const secondLower = args[1]
-          .trim()
-          .replace(/^["'`[]|["'`\]]$/g, "")
-          .trim()
-          .toLowerCase();
-        const thirdLower = args[2]
-          .trim()
-          .replace(/^["'`[]|["'`\]]$/g, "")
-          .trim()
-          .toLowerCase();
-        if (
-          (secondLower === "main" || secondLower === "temp") &&
-          !["main", "temp"].includes(thirdLower)
-        ) {
-          effectiveParamMapping = ["ifExists", "schema", "viewName"];
-        } else {
+    const isBoolLikeArg = (v: unknown): boolean =>
+      typeof v === "boolean" ||
+      v === 1 ||
+      v === 0 ||
+      v === 1n ||
+      v === 0n ||
+      (typeof v === "string" &&
+        ["true", "false", "1", "0"].includes(v.trim().toLowerCase()));
+    const cleanStr = (v: unknown): string =>
+      typeof v === "string"
+        ? v
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+            .toLowerCase()
+        : "";
+    const isSchemaFirstPair = (s0: string, s1: string): boolean =>
+      ((s0 === "main" || s0 === "temp") && s1 !== "main" && s1 !== "temp") ||
+      (!s0.includes(".") && s1.includes("."));
+
+    const lastArg = args[args.length - 1];
+    const trailingOpts =
+      args.length >= 2 && isRecord(lastArg) ? lastArg : undefined;
+    const posArgs = trailingOpts !== undefined ? args.slice(0, -1) : args;
+    const hasSchemaKey =
+      trailingOpts !== undefined &&
+      ("schema" in trailingOpts ||
+        "database" in trailingOpts ||
+        "db" in trailingOpts ||
+        "alias" in trailingOpts);
+    const hasViewKey =
+      trailingOpts !== undefined &&
+      ("viewName" in trailingOpts ||
+        "view_name" in trailingOpts ||
+        "view" in trailingOpts ||
+        "name" in trailingOpts ||
+        "tableName" in trailingOpts ||
+        "table" in trailingOpts);
+    const hasIfExistsKey =
+      trailingOpts !== undefined &&
+      ("ifExists" in trailingOpts ||
+        "if_exists" in trailingOpts ||
+        "ignoreMissing" in trailingOpts ||
+        "ignore_missing" in trailingOpts);
+
+    if (posArgs.length >= 3) {
+      if (
+        isBoolLikeArg(posArgs[0]) &&
+        typeof posArgs[1] === "string" &&
+        typeof posArgs[2] === "string"
+      ) {
+        effectiveParamMapping = isSchemaFirstPair(
+          cleanStr(posArgs[1]),
+          cleanStr(posArgs[2]),
+        )
+          ? ["ifExists", "schema", "viewName"]
+          : ["ifExists", "viewName", "schema"];
+      } else if (
+        typeof posArgs[0] === "string" &&
+        isBoolLikeArg(posArgs[1]) &&
+        typeof posArgs[2] === "string"
+      ) {
+        effectiveParamMapping = isSchemaFirstPair(
+          cleanStr(posArgs[0]),
+          cleanStr(posArgs[2]),
+        )
+          ? ["schema", "ifExists", "viewName"]
+          : ["viewName", "ifExists", "schema"];
+      } else if (
+        typeof posArgs[0] === "string" &&
+        typeof posArgs[1] === "string"
+      ) {
+        effectiveParamMapping = isSchemaFirstPair(
+          cleanStr(posArgs[0]),
+          cleanStr(posArgs[1]),
+        )
+          ? ["schema", "viewName", "ifExists"]
+          : ["viewName", "schema", "ifExists"];
+      }
+    } else if (posArgs.length === 2) {
+      if (isBoolLikeArg(posArgs[0]) && typeof posArgs[1] === "string") {
+        const s1 = cleanStr(posArgs[1]);
+        effectiveParamMapping =
+          trailingOpts !== undefined &&
+          !hasSchemaKey &&
+          (s1 === "main" || s1 === "temp" || hasViewKey)
+            ? ["ifExists", "schema", "viewName"]
+            : ["ifExists", "viewName", "schema"];
+      } else if (typeof posArgs[0] === "string" && isBoolLikeArg(posArgs[1])) {
+        const s0 = cleanStr(posArgs[0]);
+        effectiveParamMapping =
+          trailingOpts !== undefined &&
+          !hasSchemaKey &&
+          (s0 === "main" || s0 === "temp" || hasViewKey)
+            ? ["schema", "ifExists", "viewName"]
+            : ["viewName", "ifExists", "schema"];
+      } else if (
+        typeof posArgs[0] === "string" &&
+        typeof posArgs[1] === "string" &&
+        !isBoolLikeArg(posArgs[1])
+      ) {
+        effectiveParamMapping = isSchemaFirstPair(
+          cleanStr(posArgs[0]),
+          cleanStr(posArgs[1]),
+        )
+          ? ["schema", "viewName", "ifExists"]
+          : ["viewName", "schema", "ifExists"];
+      }
+    } else if (posArgs.length === 1 && trailingOpts !== undefined) {
+      if (isBoolLikeArg(posArgs[0])) {
+        if (!hasIfExistsKey && hasViewKey) {
           effectiveParamMapping = ["ifExists", "viewName", "schema"];
         }
-      } else {
-        effectiveParamMapping = ["ifExists", "viewName", "schema"];
-      }
-    } else if (
-      typeof args[0] === "string" &&
-      (typeof args[1] === "boolean" ||
-        (typeof args[1] === "string" &&
-          ["true", "false", "1", "0"].includes(args[1].trim().toLowerCase()))) &&
-      typeof args[2] === "string"
-    ) {
-      const firstLower = args[0]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim()
-        .toLowerCase();
-      const thirdLower = args[2]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim()
-        .toLowerCase();
-      if (
-        (firstLower === "main" || firstLower === "temp") &&
-        !["main", "temp"].includes(thirdLower)
-      ) {
-        effectiveParamMapping = ["schema", "ifExists", "viewName"];
-      }
-    } else if (typeof args[0] === "string" && typeof args[1] === "string") {
-      const firstLower = args[0]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim()
-        .toLowerCase();
-      const secondLower = args[1]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim()
-        .toLowerCase();
-      if (
-        (firstLower === "main" || firstLower === "temp") &&
-        !["true", "false", "1", "0", "main", "temp"].includes(secondLower)
-      ) {
-        effectiveParamMapping = ["schema", "viewName", "ifExists"];
-      } else if (!["true", "false", "1", "0"].includes(secondLower)) {
-        effectiveParamMapping = ["viewName", "schema", "ifExists"];
+      } else if (typeof posArgs[0] === "string") {
+        const s0 = cleanStr(posArgs[0]);
+        if (!hasSchemaKey && (s0 === "main" || s0 === "temp" || hasViewKey)) {
+          effectiveParamMapping = ["schema", "viewName", "ifExists"];
+        }
       }
     }
   }

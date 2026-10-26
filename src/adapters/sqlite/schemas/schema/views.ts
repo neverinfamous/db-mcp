@@ -43,6 +43,10 @@ const coerceBoolean = (val: unknown): unknown => {
     if (val === 1) return true;
     if (val === 0) return false;
   }
+  if (typeof val === "bigint") {
+    if (val === 1n) return true;
+    if (val === 0n) return false;
+  }
   return val;
 };
 
@@ -143,10 +147,20 @@ export const CreateViewSchema = z.preprocess(
 );
 
 const coerceDecimalNumber = (val: unknown): unknown => {
+  if (typeof val === "bigint") {
+    if (val >= BigInt(Number.MIN_SAFE_INTEGER) && val <= BigInt(Number.MAX_SAFE_INTEGER)) {
+      return Number(val);
+    }
+    return val;
+  }
+  if (typeof val === "number") {
+    return Object.is(val, -0) ? 0 : val;
+  }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(trimmed)) {
-      return Number(trimmed);
+      const num = Number(trimmed);
+      return Object.is(num, -0) ? 0 : num;
     }
   }
   return val;
