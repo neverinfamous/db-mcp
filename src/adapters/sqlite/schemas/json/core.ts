@@ -172,6 +172,12 @@ export function splitTopLevelCommaPaths(input: string): string[] {
 }
 
 const coercePathsArray = (val: unknown): unknown => {
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    val = Array.from(val as Iterable<unknown>);
+  }
   if (val === null) return undefined;
   if (typeof val === "string") {
     const trimmed = val.trim();
@@ -279,7 +285,7 @@ export const JsonQuerySchema = z.object({
         }
       }
       return val;
-    }, z.record(z.string(), z.unknown(), { message: "filterPaths must be a JSON object" }).nullable().transform((v) => v ?? undefined).optional())
+    }, z.preprocess((v): unknown => (v instanceof Map || Object.prototype.toString.call(v) === "[object Map]" ? Object.fromEntries(v as Iterable<[string, unknown]>) : v !== null && typeof v === "object" && (v instanceof Set || Object.prototype.toString.call(v) === "[object Set]") ? Array.from(v as Iterable<unknown>) : v), z.record(z.string(), z.unknown(), { message: "filterPaths must be a JSON object" }).nullable().transform((v) => v ?? undefined).optional()))
     .optional()
     .describe("Path-value filters"),
   selectPaths: z

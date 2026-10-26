@@ -10592,8 +10592,12 @@ function normalizeParams(
           dynamicMapping.push("offset");
         }
       } else if (
-        Array.isArray(arg) &&
-        arg.every((item) => typeof item === "string") &&
+        (Array.isArray(arg) ||
+          arg instanceof Set ||
+          Object.prototype.toString.call(arg) === "[object Set]") &&
+        Array.from(arg as Iterable<unknown>).every(
+          (item) => typeof item === "string",
+        ) &&
         !dynamicMapping.includes(pathsKey)
       ) {
         dynamicMapping.push(pathsKey);
@@ -10605,12 +10609,24 @@ function normalizeParams(
         dynamicMapping.push(pathsKey);
       } else if (
         isQueryMethod &&
-        (isRecord(arg) || isFilterPathsStringArg(arg)) &&
+        ((isRecord(arg) &&
+          !(
+            arg instanceof Set ||
+            Object.prototype.toString.call(arg) === "[object Set]"
+          )) ||
+          arg instanceof Map ||
+          Object.prototype.toString.call(arg) === "[object Map]" ||
+          isFilterPathsStringArg(arg)) &&
         !isWhereConditionObject(arg) &&
         !dynamicMapping.includes("filterPaths") &&
         (!dynamicMapping.includes("selectPaths") ||
           (isRecord(arg) &&
             Object.keys(arg).some((k) => k.trim().startsWith("$"))) ||
+          ((arg instanceof Map ||
+            Object.prototype.toString.call(arg) === "[object Map]") &&
+            Array.from((arg as Map<unknown, unknown>).keys()).some(
+              (k) => typeof k === "string" && k.trim().startsWith("$"),
+            )) ||
           (typeof arg === "string" && /"\s*\$/u.test(arg)))
       ) {
         dynamicMapping.push("filterPaths");

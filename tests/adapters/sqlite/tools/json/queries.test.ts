@@ -635,6 +635,46 @@ describe("JSON Query Tools", () => {
       expect(queryBadSchemaRes.success).toBe(false);
       expect(queryBadSchemaRes.code).toBe("TABLE_NOT_FOUND");
     });
+
+    it("should support Set for paths/selectPaths and Set, Map, and BigInt64Array in filterPaths", async () => {
+      await adapter.executeWriteQuery(
+        `INSERT INTO documents (id, data) VALUES
+         (30, '{"tags": ["x", "y"], "meta": {"k": 1}, "bigs": [1, 9007199254740993]}'),
+         (31, '{"tags": {}, "meta": {}, "bigs": []}')`,
+      );
+
+      const selectWithSet = (await tools.get("sqlite_json_select")?.({
+        table: "documents",
+        column: "data",
+        paths: new Set(["$.tags", "$.meta.k"]),
+        conditions: new Set([{ column: "id", operator: "=", value: 30 }]),
+      })) as {
+        success: boolean;
+        rowCount: number;
+        rows: Record<string, unknown>[];
+      };
+      expect(selectWithSet.success).toBe(true);
+      expect(selectWithSet.rowCount).toBe(1);
+      expect(selectWithSet.rows[0]).toEqual({ tags: ["x", "y"], k: 1 });
+
+      const queryWithSetMapTyped = (await tools.get("sqlite_json_query")?.({
+        table: "documents",
+        column: "data",
+        selectPaths: new Set(["$.meta.k"]),
+        filterPaths: new Map<string, unknown>([
+          ["$.tags", new Set(["x", "y"])],
+          ["$.meta", new Map([["k", 1]])],
+          ["$.bigs", new BigInt64Array([1n, 9007199254740993n])],
+        ]),
+      })) as {
+        success: boolean;
+        rowCount: number;
+        rows: Record<string, unknown>[];
+      };
+      expect(queryWithSetMapTyped.success).toBe(true);
+      expect(queryWithSetMapTyped.rowCount).toBe(1);
+      expect(queryWithSetMapTyped.rows[0]).toEqual({ k: 1 });
+    });
   });
 
   describe("sqlite_json_validate_path", () => {

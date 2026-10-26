@@ -105,7 +105,7 @@ function setOwnRowProperty(
 
 function appendFilterPathCondition(
   path: string,
-  value: unknown,
+  rawValue: unknown,
   safeColumn: string,
   isValidExpr: string,
   conditions: string[],
@@ -113,6 +113,40 @@ function appendFilterPathCondition(
   depth = 0,
   seen = new WeakSet(),
 ): void {
+  const isSetObj =
+    rawValue instanceof Set ||
+    Object.prototype.toString.call(rawValue) === "[object Set]";
+  const isMapObj =
+    rawValue instanceof Map ||
+    Object.prototype.toString.call(rawValue) === "[object Map]";
+  const isBigIntTypedArr =
+    rawValue instanceof BigInt64Array ||
+    rawValue instanceof BigUint64Array ||
+    /^\[object Big(?:Int|Uint)64Array\]$/.test(
+      Object.prototype.toString.call(rawValue),
+    );
+  if (
+    (isSetObj || isMapObj) &&
+    typeof rawValue === "object" &&
+    rawValue !== null &&
+    seen.has(rawValue)
+  ) {
+    throw new ValidationError(
+      "Circular reference detected in JSON structure",
+      "VALIDATION_ERROR",
+      {
+        suggestion: "Remove circular references before serialization.",
+      },
+    );
+  }
+  const value: unknown = isSetObj
+    ? Array.from(rawValue as Iterable<unknown>)
+    : isBigIntTypedArr
+      ? Array.from(rawValue as Iterable<bigint>)
+      : isMapObj
+        ? Object.fromEntries(rawValue as Iterable<[unknown, unknown]>)
+        : rawValue;
+
   if (value === null) {
     conditions.push(
       `CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) = 'null' ELSE 0 END`,
@@ -225,6 +259,13 @@ function appendFilterPathCondition(
       queryParams.push(path, path);
     } else if (value.length <= 20 && depth < 10 && queryParams.length < 500) {
       seen.add(value);
+      if (
+        (isSetObj || isMapObj) &&
+        typeof rawValue === "object" &&
+        rawValue !== null
+      ) {
+        seen.add(rawValue);
+      }
       try {
         conditions.push(
           `CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) = 'array' AND json_array_length(${safeColumn}, ?) = ? ELSE 0 END`,
@@ -244,6 +285,13 @@ function appendFilterPathCondition(
         }
       } finally {
         seen.delete(value);
+        if (
+          (isSetObj || isMapObj) &&
+          typeof rawValue === "object" &&
+          rawValue !== null
+        ) {
+          seen.delete(rawValue);
+        }
       }
     } else {
       const jsonStr = serializeJson(value);
@@ -286,6 +334,13 @@ function appendFilterPathCondition(
       queryParams.length < 500
     ) {
       seen.add(value);
+      if (
+        (isSetObj || isMapObj) &&
+        typeof rawValue === "object" &&
+        rawValue !== null
+      ) {
+        seen.add(rawValue);
+      }
       try {
         const removePlaceholders = entries.map(() => "?").join(", ");
         conditions.push(
@@ -311,6 +366,13 @@ function appendFilterPathCondition(
         }
       } finally {
         seen.delete(value);
+        if (
+          (isSetObj || isMapObj) &&
+          typeof rawValue === "object" &&
+          rawValue !== null
+        ) {
+          seen.delete(rawValue);
+        }
       }
     } else {
       const jsonStr = serializeJson(value);
