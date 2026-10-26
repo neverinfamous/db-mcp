@@ -147,6 +147,9 @@ const COLUMN_ITEM_TYPE_KEYS = [
   "col_type",
   "columnType",
   "column_type",
+  "kind",
+  "sqlType",
+  "sql_type",
 ] as const;
 const COLUMN_ITEM_ALL_KEYS = new Set<string>([
   ...COLUMN_ITEM_NAME_KEYS,
@@ -190,19 +193,47 @@ const AdditionalColumnItemSchema = z.preprocess(
       }
       return { name: trimmed, type: "TEXT" };
     }
-    if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
+    if (
+      Array.isArray(raw) &&
+      raw.length >= 1 &&
+      raw.length <= 2 &&
+      typeof raw[0] === "string" &&
+      (raw.length === 1 ||
+        typeof raw[1] === "string" ||
+        raw[1] === null ||
+        raw[1] === undefined)
+    ) {
+      return {
+        name: raw[0],
+        type: typeof raw[1] === "string" ? raw[1] : "TEXT",
+      };
+    }
+    if (
+      typeof raw === "object" &&
+      raw !== null &&
+      !Array.isArray(raw) &&
+      Object.prototype.toString.call(raw) === "[object Object]"
+    ) {
       const record: Record<string, unknown> = { ...raw };
-      if (!("name" in record) || record["name"] === undefined) {
+      if (
+        !("name" in record) ||
+        record["name"] === undefined ||
+        record["name"] === null
+      ) {
         for (const k of COLUMN_ITEM_NAME_KEYS) {
-          if (k in record && record[k] !== undefined) {
+          if (k in record && record[k] !== undefined && record[k] !== null) {
             record["name"] = record[k];
             break;
           }
         }
       }
-      if (!("type" in record) || record["type"] === undefined) {
+      if (
+        !("type" in record) ||
+        record["type"] === undefined ||
+        record["type"] === null
+      ) {
         for (const k of COLUMN_ITEM_TYPE_KEYS) {
-          if (k in record && record[k] !== undefined) {
+          if (k in record && record[k] !== undefined && record[k] !== null) {
             record["type"] = record[k];
             break;
           }
@@ -226,6 +257,19 @@ const AdditionalColumnItemSchema = z.preprocess(
 
 const coerceAdditionalColumns = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (val instanceof Set) {
+    return coerceAdditionalColumns(Array.from(val));
+  }
+  if (val instanceof Map) {
+    return Array.from(val.entries()).map(([k, v]: [unknown, unknown]) =>
+      typeof v === "object" && v !== null && !Array.isArray(v)
+        ? v
+        : {
+            name: typeof k === "string" ? k : String(k),
+            type: v ?? "TEXT",
+          },
+    );
+  }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return [];
@@ -242,7 +286,11 @@ const coerceAdditionalColumns = (val: unknown): unknown => {
     }
     return splitColumnDefStrings(trimmed);
   }
-  if (typeof val === "object" && !Array.isArray(val)) {
+  if (
+    typeof val === "object" &&
+    !Array.isArray(val) &&
+    Object.prototype.toString.call(val) === "[object Object]"
+  ) {
     const record = val as Record<string, unknown>;
     const keys = Object.keys(record);
     if (keys.length === 0) return [];

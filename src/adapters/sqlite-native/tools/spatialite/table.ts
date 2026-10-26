@@ -15,7 +15,10 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
-import { formatHandlerError } from "../../../../utils/errors/index.js";
+import {
+  formatHandlerError,
+  ValidationError,
+} from "../../../../utils/errors/index.js";
 import { write } from "../../../../utils/annotations.js";
 import {
   validateIdentifier,
@@ -23,6 +26,7 @@ import {
   parseTableReference,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
+import { isRecord } from "../../../../utils/type-guards.js";
 import {
   CreateSpatialTableSchema,
   VALID_GEOMETRY_TYPES,
@@ -40,7 +44,11 @@ import { rowString, rowNumber, rowNumberOrNull } from "../../../../utils/row-acc
 const RESERVED_SPATIAL_COLUMNS = new Set(["id", "rowid", "_rowid_", "oid"]);
 
 function normalizeSpatialTableName(raw: string): string {
-  const trimmed = raw.trim();
+  let trimmed = raw.trim().replace(/\s*\.\s*/g, ".");
+  const outerUnquoted = unquoteIdentifier(trimmed);
+  if (outerUnquoted !== trimmed && outerUnquoted.trim() !== "") {
+    trimmed = outerUnquoted.trim().replace(/\s*\.\s*/g, ".");
+  }
   const parsedRef = parseTableReference(trimmed);
   if (parsedRef.schema !== undefined) {
     if (parsedRef.schema.trim().toLowerCase() === "main") {
@@ -60,7 +68,11 @@ function normalizeSpatialTableName(raw: string): string {
 }
 
 function normalizeSpatialColumnName(raw: string, tableName: string): string {
-  const trimmed = raw.trim();
+  let trimmed = raw.trim().replace(/\s*\.\s*/g, ".");
+  const outerUnquoted = unquoteIdentifier(trimmed);
+  if (outerUnquoted !== trimmed && outerUnquoted.trim() !== "") {
+    trimmed = outerUnquoted.trim().replace(/\s*\.\s*/g, ".");
+  }
   const parsedRef = parseTableReference(trimmed);
   if (parsedRef.schema !== undefined) {
     if (parsedRef.schema.trim().toLowerCase() === "main") {
@@ -127,11 +139,52 @@ export function createSpatialTableTool(
           extraColumns: "additionalColumns",
           fields: "additionalColumns",
         });
+        if (isRecord(aliased)) {
+          const rawSchema =
+            aliased["schema"] ??
+            aliased["database"] ??
+            aliased["db"] ??
+            aliased["alias"];
+          if (typeof rawSchema === "string") {
+            const trimmedSchema = rawSchema.trim();
+            if (trimmedSchema === "") {
+              throw new ValidationError(
+                `Invalid identifier: schema cannot be empty.`,
+                "VALIDATION_ERROR",
+              );
+            }
+            const normSchema = unquoteIdentifier(trimmedSchema)
+              .trim()
+              .toLowerCase();
+            if (normSchema === "") {
+              throw new ValidationError(
+                `Invalid identifier: schema cannot be empty.`,
+                "VALIDATION_ERROR",
+              );
+            }
+            if (normSchema !== "main") {
+              throw new ValidationError(
+                `Invalid identifier "${trimmedSchema}": SpatiaLite spatial tables are only supported in the 'main' schema.`,
+                "VALIDATION_ERROR",
+              );
+            }
+          }
+        }
         const input = CreateSpatialTableSchema.parse(aliased);
 
         ensureSpatialite(adapter);
 
         const tableName = normalizeSpatialTableName(input.tableName);
+        const parsedTableRef = parseTableReference(tableName);
+        if (
+          parsedTableRef.schema !== undefined &&
+          parsedTableRef.schema.toLowerCase() !== "main"
+        ) {
+          throw new ValidationError(
+            `Invalid identifier "${tableName}": SpatiaLite spatial tables are only supported in the 'main' schema.`,
+            "VALIDATION_ERROR",
+          );
+        }
         const geometryColumn = normalizeSpatialColumnName(
           input.geometryColumn,
           tableName,

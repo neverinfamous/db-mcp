@@ -10068,7 +10068,10 @@ function normalizeParams(
         v["columnType"] ??
         v["column_type"] ??
         v["dataType"] ??
-        v["data_type"];
+        v["data_type"] ??
+        v["kind"] ??
+        v["sqlType"] ??
+        v["sql_type"];
       if (
         hasColNameKey &&
         (typeof rawTypeVal === "string" ||
@@ -10100,6 +10103,9 @@ function normalizeParams(
         "column_type",
         "dataType",
         "data_type",
+        "kind",
+        "sqlType",
+        "sql_type",
       ]);
       return (
         keys.every((k) => !allToolKeys.has(k)) &&
@@ -10111,6 +10117,20 @@ function normalizeParams(
                 val.trim(),
               )),
         )
+      );
+    };
+    const isAddColsString = (s: string): boolean => {
+      const trimmed = s.trim();
+      if (trimmed.includes(",")) return true;
+      if (
+        (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
+        (trimmed.startsWith("{") && trimmed.endsWith("}"))
+      ) {
+        return true;
+      }
+      const dotNorm = trimmed.replace(/\s*\.\s*/g, ".");
+      return /^[a-zA-Z_][a-zA-Z0-9_.]*\s+(?:text|integer|int|real|blob|numeric|float|double(?:\s+precision)?|nvarchar|varchar|char|character(?:\s+varying)?|boolean|bool|date|datetime|timestamp|bigint|smallint|tinyint|decimal|number|clob|jsonb|json|uuid|any)\b/i.test(
+        dotNorm,
       );
     };
     const dynamicMapping: string[] = ["tableName"];
@@ -10125,12 +10145,16 @@ function normalizeParams(
       const arg = args[i];
       if (
         (Array.isArray(arg) ||
-          isAddColsObject(arg, dynamicMapping.includes("geometryType"))) &&
+          arg instanceof Set ||
+          arg instanceof Map ||
+          isAddColsObject(arg, dynamicMapping.includes("geometryType")) ||
+          (typeof arg === "string" && isAddColsString(arg))) &&
         !dynamicMapping.includes("additionalColumns")
       ) {
         dynamicMapping.push("additionalColumns");
       } else if (
         (typeof arg === "number" ||
+          typeof arg === "bigint" ||
           (typeof arg === "string" && isNumericLikeString(arg.trim()))) &&
         !dynamicMapping.includes("srid")
       ) {
@@ -12145,7 +12169,9 @@ function normalizeParams(
       scopedKey === "schema.createTable" ||
       scopedKey === "core.createTable") &&
     groupName !== "vector" &&
-    scopedKey !== "vector.createTable"
+    scopedKey !== "vector.createTable" &&
+    groupName !== "geo" &&
+    scopedKey !== "geo.createTable"
   ) {
     const isSchemaFirst =
       args.length >= 3 &&

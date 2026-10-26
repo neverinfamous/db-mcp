@@ -245,6 +245,120 @@ describe("createSpatialTableTool", () => {
     expect(result.success).toBe(false);
     expect(result.code).toBe("SPATIALITE_CREATE_FAILED");
   });
+
+  it("should support Set, Map, tuples, kind/sqlType aliases, outer-quoted main.table identifiers, and reject non-main schema or non-plain additionalColumns", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("sqlite_master")) return Promise.resolve({ rows: [] });
+      if (sql.includes("AddGeometryColumn"))
+        return Promise.resolve({ rows: [{ res: 1 }] });
+      if (sql.includes("pragma_table_info"))
+        return Promise.resolve({ rows: [{ name: "geom" }] });
+      return Promise.resolve({ rows: [] });
+    });
+    adapter.executeWriteQuery.mockResolvedValue({ rows: [] });
+
+    const tool = createSpatialTableTool(adapter);
+
+    // 1. Set of column definition strings + outer-quoted main.table and table.column
+    const setRes = (await tool.handler(
+      {
+        tableName: '"main.places_set"',
+        geometryColumn: '"places_set.geom"',
+        schema: "main",
+        additionalColumns: new Set(["label TEXT", "score REAL"]),
+      },
+      ctx,
+    )) as any;
+    expect(setRes.success).toBe(true);
+    expect(setRes.tableName).toBe("places_set");
+    expect(setRes.geometryColumn).toBe("geom");
+    expect(adapter.executeWriteQuery).toHaveBeenLastCalledWith(
+      expect.stringContaining(
+        'CREATE TABLE "places_set" (id INTEGER PRIMARY KEY AUTOINCREMENT, "label" TEXT, "score" REAL)',
+      ),
+    );
+
+    // 2. Map of column definitions
+    const mapRes = (await tool.handler(
+      {
+        tableName: "places_map",
+        additionalColumns: new Map([
+          ["title", "VARCHAR(50)"],
+          ["count", "INTEGER"],
+        ]),
+      },
+      ctx,
+    )) as any;
+    expect(mapRes.success).toBe(true);
+    expect(adapter.executeWriteQuery).toHaveBeenLastCalledWith(
+      expect.stringContaining(
+        'CREATE TABLE "places_map" (id INTEGER PRIMARY KEY AUTOINCREMENT, "title" VARCHAR(50), "count" INTEGER)',
+      ),
+    );
+
+    // 3. Tuples and kind/sqlType aliases with null canonical fallback
+    const tupleRes = (await tool.handler(
+      {
+        tableName: "places_tuple",
+        additionalColumns: [
+          ["city", "TEXT"],
+          { name: null, field: "active", type: null, kind: "BOOLEAN" },
+          { col: "amount", sqlType: "NUMERIC(10, 2)" },
+        ],
+      },
+      ctx,
+    )) as any;
+    expect(tupleRes.success).toBe(true);
+    expect(adapter.executeWriteQuery).toHaveBeenLastCalledWith(
+      expect.stringContaining(
+        'CREATE TABLE "places_tuple" (id INTEGER PRIMARY KEY AUTOINCREMENT, "city" TEXT, "active" BOOLEAN, "amount" NUMERIC(10, 2))',
+      ),
+    );
+
+    // 4. Reject non-plain object (e.g. Date) passed as additionalColumns
+    const dateColsRes = (await tool.handler(
+      {
+        tableName: "places_date",
+        additionalColumns: new Date(),
+      },
+      ctx,
+    )) as any;
+    expect(dateColsRes.success).toBe(false);
+    expect(dateColsRes.code).toBe("VALIDATION_ERROR");
+
+    // 5. Reject non-main schema parameter and non-main schema table prefix
+    const tempSchemaParamRes = (await tool.handler(
+      {
+        tableName: "places_temp",
+        schema: "temp",
+      },
+      ctx,
+    )) as any;
+    expect(tempSchemaParamRes.success).toBe(false);
+    expect(tempSchemaParamRes.code).toBe("VALIDATION_ERROR");
+    expect(tempSchemaParamRes.error).toContain("only supported in the 'main' schema");
+
+    const emptySchemaParamRes = (await tool.handler(
+      {
+        tableName: "places_empty_schema",
+        schema: "   ",
+      },
+      ctx,
+    )) as any;
+    expect(emptySchemaParamRes.success).toBe(false);
+    expect(emptySchemaParamRes.code).toBe("VALIDATION_ERROR");
+
+    const tempPrefixRes = (await tool.handler(
+      {
+        tableName: "temp.places_temp",
+      },
+      ctx,
+    )) as any;
+    expect(tempPrefixRes.success).toBe(false);
+    expect(tempPrefixRes.code).toBe("VALIDATION_ERROR");
+    expect(tempPrefixRes.error).toContain("only supported in the 'main' schema");
+  });
 });
 
 // =============================================================================
