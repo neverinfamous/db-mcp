@@ -10303,6 +10303,7 @@ function normalizeParams(
         (v["type"] === "Feature" && "geometry" in v));
     const isNumericLikeSrid = (v: unknown): boolean =>
       typeof v === "number" ||
+      typeof v === "bigint" ||
       (typeof v === "string" &&
         v.trim() !== "" &&
         (/^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/.test(v.trim()) ||
@@ -15273,6 +15274,7 @@ function normalizeParams(
             return (
               result["srid"] === undefined &&
               (typeof val === "number" ||
+                typeof val === "bigint" ||
                 (typeof val === "string" && /^\s*[-+]?\d+\s*$/.test(val)))
             );
           }
