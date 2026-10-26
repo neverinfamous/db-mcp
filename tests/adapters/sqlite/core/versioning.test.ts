@@ -1558,6 +1558,77 @@ describe("Core Tools - Versioning", () => {
         expect(cuAux5RowId.success).toBe(true);
         expect(cuAux5RowId.currentVersion).toBe(3);
 
+        const cuAux2ArgSchemaOpts = (await api.core["conditionalUpdate"]?.(
+          "aux_ver",
+          {
+            table: "items",
+            rowId: 1,
+            data: { name: "Box4" },
+            expectedVersion: 3,
+          },
+        )) as { success: boolean; currentVersion?: number };
+        expect(cuAux2ArgSchemaOpts.success).toBe(true);
+        expect(cuAux2ArgSchemaOpts.currentVersion).toBe(4);
+
+        const cuFiveArgIdColFirst = (await api.core["conditionalUpdate"]?.(
+          "op_str_pk",
+          "code",
+          "a = b",
+          { val: "eq_row_v2" },
+          3,
+        )) as { success: boolean; currentVersion?: number };
+        expect(cuFiveArgIdColFirst.success).toBe(true);
+        expect(cuFiveArgIdColFirst.currentVersion).toBe(4);
+
+        const cuFiveArgDataFirst = (await api.core["conditionalUpdate"]?.(
+          "op_str_pk",
+          { val: "eq_row_v3" },
+          "code",
+          "a = b",
+          4,
+        )) as { success: boolean; currentVersion?: number };
+        expect(cuFiveArgDataFirst.success).toBe(true);
+        expect(cuFiveArgDataFirst.currentVersion).toBe(5);
+
+        const cuFiveArgSwappedIdCol = (await api.core["conditionalUpdate"]?.(
+          "op_str_pk",
+          { val: "eq_row_v4" },
+          "a = b",
+          "code",
+          5,
+        )) as { success: boolean; currentVersion?: number };
+        expect(cuFiveArgSwappedIdCol.success).toBe(true);
+        expect(cuFiveArgSwappedIdCol.currentVersion).toBe(6);
+
+        const cuLeadingWhere = (await tools.get("sqlite_conditional_update")?.({
+          table: "op_str_pk",
+          whereClause: "WHERE code = 'a = b'",
+          expectedVersion: 6,
+          data: { val: "eq_row_v5" },
+        })) as { success: boolean; currentVersion?: number };
+        expect(cuLeadingWhere.success).toBe(true);
+        expect(cuLeadingWhere.currentVersion).toBe(7);
+
+        const cuBareWhereErr = (await tools.get("sqlite_conditional_update")?.({
+          table: "op_str_pk",
+          whereClause: "WHERE",
+          expectedVersion: 7,
+          data: { val: "eq_row_v6" },
+        })) as { success: boolean; code?: string };
+        expect(cuBareWhereErr.success).toBe(false);
+        expect(cuBareWhereErr.code).toBe("VALIDATION_ERROR");
+
+        const cuInvalidSchemaDot = (await tools.get("sqlite_conditional_update")?.({
+          schema: "main.",
+          table: "op_str_pk",
+          rowId: "a = b",
+          idColumn: "code",
+          expectedVersion: 7,
+          data: { val: "eq_row_v6" },
+        })) as { success: boolean; code?: string };
+        expect(cuInvalidSchemaDot.success).toBe(false);
+        expect(cuInvalidSchemaDot.code).toBe("INVALID_IDENTIFIER");
+
         const disAuxPos = (await api.core["disableVersioning"]?.(
           "aux_ver",
           "items",

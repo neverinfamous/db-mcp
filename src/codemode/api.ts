@@ -9159,8 +9159,11 @@ function normalizeParams(
           const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
           const isFiveArgSchemaCall =
             args.length >= 5 &&
-            (typeof args[4] !== "string" ||
-              (isRecord(args[2]) && isRecord(args[3])));
+            typeof args[4] !== "string" &&
+            (isRecord(args[2]) ||
+              Array.isArray(args[2]) ||
+              (isNumericVersionArg(args[2]) &&
+                (isRecord(args[3]) || Array.isArray(args[3]))));
           if (
             (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
               isFiveArgSchemaCall) &&
@@ -9227,8 +9230,48 @@ function normalizeParams(
         ("column" in v || "field" in v || "col" in v) &&
         ("operator" in v || "op" in v));
 
-    if (args.length >= 4) {
+    if (
+      args.length === 2 &&
+      typeof args[0] === "string" &&
+      isRecord(args[1]) &&
+      !Array.isArray(args[1]) &&
+      ("table" in args[1] ||
+        "tableName" in args[1] ||
+        "table_name" in args[1] ||
+        "name" in args[1] ||
+        "tbl" in args[1])
+    ) {
+      effectiveParamMapping = ["schema"];
+    } else if (args.length >= 4) {
+      const isAnyScalarIdArg = (v: unknown): boolean =>
+        typeof v === "number" ||
+        typeof v === "bigint" ||
+        (typeof v === "string" && v.trim() !== "");
       if (
+        args.length >= 5 &&
+        isRecord(args[1]) &&
+        !isExplicitCondArg(args[1]) &&
+        isAnyScalarIdArg(args[2]) &&
+        isAnyScalarIdArg(args[3]) &&
+        isNumericVersionArg(args[4])
+      ) {
+        effectiveParamMapping =
+          typeof args[2] !== "string" && typeof args[3] === "string"
+            ? ["table", "data", "rowId", "idColumn", "expectedVersion"]
+            : ["table", "data", "idColumn", "rowId", "expectedVersion"];
+      } else if (
+        args.length >= 5 &&
+        isAnyScalarIdArg(args[1]) &&
+        isAnyScalarIdArg(args[2]) &&
+        isRecord(args[3]) &&
+        !isExplicitCondArg(args[3]) &&
+        isNumericVersionArg(args[4])
+      ) {
+        effectiveParamMapping =
+          typeof args[1] !== "string" && typeof args[2] === "string"
+            ? ["table", "rowId", "idColumn", "data", "expectedVersion"]
+            : ["table", "idColumn", "rowId", "data", "expectedVersion"];
+      } else if (
         isRowIdScalarArg(args[1]) &&
         isNumericVersionArg(args[3]) &&
         isRecord(args[2]) &&

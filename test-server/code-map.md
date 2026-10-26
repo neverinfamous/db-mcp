@@ -79,7 +79,7 @@ src/
 │   ├── progress-utils.ts           # MCP progress notification helpers
 │   ├── stream-utils.ts             # MCP streaming result chunks utility
 │   ├── resource-annotations.ts     # MCP resource annotation helpers
-│   ├── where-clause.ts             # WHERE clause builder/validator (balanced-parentheses check, 64-bit BigInt & non-finite number & circular JSON rejection)
+│   ├── where-clause.ts             # WHERE clause builder/validator (leading WHERE normalization, balanced-parentheses check, 64-bit BigInt & non-finite number & circular JSON rejection)
 │   ├── validate-path.ts            # Path traversal validation (shared by attach_database, vacuum_into, dump)
 │   ├── index.ts                    # Barrel re-export
 │   ├── errors/                     # Error class hierarchy (see § Error Classes below)

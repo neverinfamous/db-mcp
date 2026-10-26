@@ -343,7 +343,11 @@ export function preprocessTableParams(input: unknown): unknown {
       }
       const rawSchema = unquoteIdentifier(rawSchemaTrimmed);
       const rawTable = unquoteIdentifier(rawTableTrimmed);
-      if (rawSchema.trim() === "") {
+      if (
+        rawSchema.trim() === "" ||
+        /^\.+$/.test(rawSchema.trim()) ||
+        parseTableReference(rawSchemaTrimmed).schema !== undefined
+      ) {
         return { ...record, table: `"".${rawTableTrimmed}` };
       }
       const parsed = parseTableReference(rawTableTrimmed);

@@ -351,7 +351,11 @@ const applySchemaToTable = (target: Record<string, unknown>): void => {
     }
     const rawSchema = unquoteIdentifier(rawSchemaTrimmed);
     const rawTable = unquoteIdentifier(rawTableTrimmed);
-    if (rawSchema.trim() === "") {
+    if (
+      rawSchema.trim() === "" ||
+      /^\.+$/.test(rawSchema.trim()) ||
+      parseTableReference(rawSchemaTrimmed).schema !== undefined
+    ) {
       target["table"] = `"".${rawTableTrimmed}`;
       return;
     }
@@ -632,6 +636,15 @@ const preprocessFilterParams = (
             // Leave as SQL whereClause (e.g. bracketed identifier `[col] = 1`)
           }
         }
+      }
+    }
+    if (typeof target["whereClause"] === "string") {
+      if (/^\s*where\s*$/i.test(target["whereClause"])) {
+        target["whereClause"] = "";
+      } else if (/^\s*where(?:\s+\S|\s*\()/i.test(target["whereClause"])) {
+        target["whereClause"] = target["whereClause"]
+          .replace(/^\s*where(?:\s+|(?=\())/i, "")
+          .trim();
       }
     }
     return target;

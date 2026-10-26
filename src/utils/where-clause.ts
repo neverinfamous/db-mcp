@@ -310,10 +310,14 @@ export function sanitizeWhereClause(where: string): string {
     throw new UnsafeWhereClauseError("contains null byte");
   }
 
+  const effectiveWhere = /^\s*where(?:\s+\S|\s*\()/i.test(where)
+    ? where.replace(/^\s*where(?:\s+|(?=\())/i, "")
+    : where;
+
   // Length guard: reject extreme-length strings to prevent regex evaluation
   // overhead from adversarial inputs (CWE-1333: ReDoS prevention)
   const MAX_WHERE_LENGTH = 10240; // 10KB
-  if (where.length > MAX_WHERE_LENGTH) {
+  if (effectiveWhere.length > MAX_WHERE_LENGTH) {
     throw new UnsafeWhereClauseError(
       `WHERE clause exceeds maximum length of ${String(MAX_WHERE_LENGTH)} characters`,
     );
@@ -323,7 +327,7 @@ export function sanitizeWhereClause(where: string): string {
   // homoglyph-based blocklist bypasses (CWE-20). Example: "ＵＮＩＯＮ" → "UNION".
   // The original input is preserved (passed to SQLite unchanged); only the
   // normalized copy is used for pattern matching.
-  const normalized = normalizeForPatternMatching(where);
+  const normalized = normalizeForPatternMatching(effectiveWhere);
 
   if (!hasBalancedParentheses(normalized)) {
     throw new UnsafeWhereClauseError("contains unbalanced parentheses");
@@ -335,7 +339,7 @@ export function sanitizeWhereClause(where: string): string {
     }
   }
 
-  return where;
+  return effectiveWhere;
 }
 
 export interface WhereCondition {

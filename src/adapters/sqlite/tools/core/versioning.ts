@@ -945,7 +945,84 @@ export function createConditionalUpdateTool(
         return formatHandlerError(error);
       }
 
-      const validationError = await validateConvenienceTableExists(adapter, input.table);
+      let validationError = await validateConvenienceTableExists(adapter, input.table);
+      if (
+        validationError?.code === "TABLE_NOT_FOUND" &&
+        input.idColumn !== undefined &&
+        parseTableReference(input.table.trim()).schema === undefined
+      ) {
+        const rawSchemaCandidate = unquoteIdentifier(input.table.trim()).trim();
+        const schemas = await getDatabaseSchemas(adapter).catch(() => [
+          "main",
+          "temp",
+        ]);
+        const matchedSchema = schemas.find(
+          (s) => s.toLowerCase() === rawSchemaCandidate.toLowerCase(),
+        );
+        if (matchedSchema !== undefined) {
+          const unquotedTbl = unquoteIdentifier(input.idColumn.trim()).trim();
+          const isSimple =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(matchedSchema) &&
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(unquotedTbl);
+          const combinedTable = isSimple
+            ? `${matchedSchema}.${unquotedTbl}`
+            : `"${matchedSchema.replace(/"/g, '""')}"."${unquotedTbl.replace(/"/g, '""')}"`;
+          const recheck = await validateConvenienceTableExists(
+            adapter,
+            combinedTable,
+          );
+          if (recheck === null) {
+            const restInput: typeof input = {
+              ...input,
+              table: combinedTable,
+            };
+            delete restInput.idColumn;
+            input = restInput;
+            validationError = null;
+          }
+        }
+      } else if (
+        validationError?.code === "TABLE_NOT_FOUND" &&
+        input.idColumn === undefined &&
+        input.rowId !== undefined
+      ) {
+        const hasExplicitSchema =
+          typeof params === "object" &&
+          params !== null &&
+          ("schema" in params ||
+            "database" in params ||
+            "db" in params ||
+            "alias" in params);
+        const parsedRef = parseTableReference(input.table.trim());
+        if (
+          !hasExplicitSchema &&
+          parsedRef.schema !== undefined &&
+          parsedRef.schema.trim() !== "" &&
+          parsedRef.table.trim() !== ""
+        ) {
+          const schemas = await getDatabaseSchemas(adapter).catch(() => [
+            "main",
+            "temp",
+          ]);
+          const isKnownSchema = schemas.some(
+            (s) => s.toLowerCase() === parsedRef.schema?.trim().toLowerCase(),
+          );
+          if (!isKnownSchema) {
+            const fallbackTableErr = await validateConvenienceTableExists(
+              adapter,
+              parsedRef.schema,
+            );
+            if (fallbackTableErr === null) {
+              input = {
+                ...input,
+                table: parsedRef.schema,
+                idColumn: parsedRef.table,
+              };
+              validationError = null;
+            }
+          }
+        }
+      }
       if (validationError) return validationError;
 
       let target: { safeTable: string; schema: string; table: string };
