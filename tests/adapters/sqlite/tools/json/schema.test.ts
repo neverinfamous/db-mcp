@@ -588,6 +588,47 @@ describe("JSON Schema Tools", () => {
         );
         expect(cmAuxAnalyze.success).toBe(true);
         expect(cmAuxAnalyze.schema.properties["a"]?.type).toBe("string");
+
+        // 8. Attached database Code Mode 2-arg and 3-arg schema-first with trailing options object, numeric/bigint timestamps, and Set indexes
+        const cmAuxColl2 = await createCollFn("aux_mem", {
+          tableName: "coll_aux2",
+          idColumn: "doc_id",
+          dataColumn: "doc_body",
+          timestamps: 0,
+          indexes: new Set(["$.b"]),
+        });
+        expect(cmAuxColl2.success).toBe(true);
+        expect(cmAuxColl2.indexCount).toBe(1);
+        expect(cmAuxColl2.sql[0]).not.toContain("created_at");
+
+        const cmAuxColl3 = await createCollFn(
+          "aux_mem",
+          "coll_aux3",
+          {
+            idColumn: "id3",
+            dataColumn: "body3",
+            timestamps: 1n,
+          },
+        );
+        expect(cmAuxColl3.success).toBe(true);
+        expect(cmAuxColl3.sql[0]).toContain("created_at");
+
+        await adapter.executeWriteQuery(
+          `INSERT INTO aux_mem.coll_aux2 (doc_id, doc_body) VALUES ('1', '{"b": 42}')`,
+        );
+        const cmAuxAnalyze2 = await analyzeFn("aux_mem", {
+          table: "coll_aux2",
+          column: "doc_body",
+        });
+        expect(cmAuxAnalyze2.success).toBe(true);
+        expect(cmAuxAnalyze2.schema.properties["b"]?.type).toBe("number");
+
+        const cmAuxAnalyze3 = await analyzeFn("aux_mem", "coll_aux2", {
+          column: "doc_body",
+          sampleSize: 5,
+        });
+        expect(cmAuxAnalyze3.success).toBe(true);
+        expect(cmAuxAnalyze3.schema.properties["b"]?.type).toBe("number");
       } finally {
         await adapter.executeScript("DETACH DATABASE aux_mem;");
       }

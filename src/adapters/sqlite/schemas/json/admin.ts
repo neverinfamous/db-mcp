@@ -28,6 +28,8 @@ const coerceOptionalString = (val: unknown): unknown =>
 
 const coerceBoolean = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (val === 1 || val === 1n) return true;
+  if (val === 0 || val === 0n) return false;
   if (typeof val === "string") {
     const lower = val.trim().toLowerCase();
     if (lower === "true" || lower === "1") return true;
@@ -233,6 +235,12 @@ const splitCsvJsonPaths = (input: string): string[] => {
 
 const coerceCollectionIndexes = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    val = Array.from(val as Iterable<unknown>);
+  }
   if (typeof val === "string" && val.includes(",")) {
     const parts = splitCsvJsonPaths(val.trim());
     if (parts.length > 1 && parts.every((p) => p.startsWith("$"))) {
