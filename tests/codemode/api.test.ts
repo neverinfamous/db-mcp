@@ -4743,6 +4743,111 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should normalize schema-first and trailing options for json.insert and json.update", async () => {
+      const insertTool: ToolDefinition = {
+        name: "sqlite_json_insert",
+        description: "JSON insert",
+        group: "json",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const updateTool: ToolDefinition = {
+        name: "sqlite_json_update",
+        description: "JSON update",
+        group: "json",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const api = createSqliteApi([insertTool, updateTool]);
+      const jsonApi = api.json as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      await jsonApi["insert"]?.(
+        "main",
+        "docs",
+        "data",
+        { a: 1 },
+        { extra: "x" },
+      );
+      expect(insertTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "main.docs",
+          column: "data",
+          data: { a: 1 },
+          otherColumns: { extra: "x" },
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi["insert"]?.("main", {
+        table: "docs",
+        column: "data",
+        data: { a: 2 },
+      });
+      expect(insertTool.handler).toHaveBeenLastCalledWith(
+        {
+          schema: "main",
+          table: "docs",
+          column: "data",
+          data: { a: 2 },
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi["update"]?.("docs", {
+        column: "data",
+        path: "$.count",
+        value: 23,
+        conditions: { id: 1 },
+      });
+      expect(updateTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "docs",
+          column: "data",
+          path: "$.count",
+          value: 23,
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi["update"]?.("main", "docs", {
+        column: "data",
+        path: "$.count",
+        value: 21,
+        conditions: { id: 1 },
+      });
+      expect(updateTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "main.docs",
+          column: "data",
+          path: "$.count",
+          value: 21,
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi["update"]?.("main", {
+        table: "docs",
+        column: "data",
+        path: "$.count",
+        value: 22,
+        conditions: { id: 1 },
+      });
+      expect(updateTool.handler).toHaveBeenLastCalledWith(
+        {
+          schema: "main",
+          table: "docs",
+          column: "data",
+          path: "$.count",
+          value: 22,
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+        },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {

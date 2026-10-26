@@ -11110,6 +11110,107 @@ function normalizeParams(
   }
 
   if (
+    ((groupName === "json" || groupName === undefined) &&
+      (methodName === "insert" || methodName === "add")) ||
+    scopedKey === "json.insert" ||
+    scopedKey === "json.add"
+  ) {
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string"
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      if (args.length >= 4 && typeof args[2] === "string") {
+        const rawCol = args[2].trim();
+        const isSchemaPrefix =
+          ["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+          (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+            (args.length >= 5 ||
+              (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
+                rawCol.replace(/^["'`[]|["'`\]]$/g, "").trim(),
+              ) &&
+                !/^(?:true|false|null|-?\d+(?:\.\d+)?)$/i.test(rawCol) &&
+                !rawCol.startsWith("{") &&
+                !rawCol.startsWith("[") &&
+                !rawCol.startsWith('"'))));
+        if (
+          isSchemaPrefix &&
+          cleanArg1 !== "" &&
+          !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          !rawTbl.startsWith("$")
+        ) {
+          const combinedTbl =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+            /^["'`[].*["'`\]]$/.test(rawTbl)
+              ? `${cleanArg0}.${rawTbl}`
+              : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+          args = [combinedTbl, ...args.slice(2)];
+        }
+      } else if (
+        args.length === 3 &&
+        isRecord(args[2]) &&
+        ("column" in args[2] ||
+          "columnName" in args[2] ||
+          "column_name" in args[2] ||
+          "col" in args[2] ||
+          "field" in args[2] ||
+          "jsonColumn" in args[2] ||
+          "json_column" in args[2] ||
+          "dataColumn" in args[2] ||
+          "data_column" in args[2]) &&
+        ("data" in args[2] ||
+          "value" in args[2] ||
+          "json" in args[2] ||
+          "doc" in args[2] ||
+          "document" in args[2]) &&
+        !(
+          "table" in args[2] ||
+          "tableName" in args[2] ||
+          "table_name" in args[2] ||
+          "name" in args[2] ||
+          "tbl" in args[2]
+        ) &&
+        (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
+          ["main", "temp"].includes(cleanArg0.toLowerCase())) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !rawTbl.startsWith("$")
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
+    if (
+      args.length === 2 &&
+      typeof args[0] === "string" &&
+      isRecord(args[1]) &&
+      ("table" in args[1] ||
+        "tableName" in args[1] ||
+        "table_name" in args[1] ||
+        "name" in args[1] ||
+        "tbl" in args[1]) &&
+      !(
+        "schema" in args[1] ||
+        "database" in args[1] ||
+        "db" in args[1] ||
+        "alias" in args[1]
+      )
+    ) {
+      effectiveParamMapping = ["schema"];
+    }
+  }
+
+  if (
     methodName === "merge" ||
     methodName === "patch" ||
     scopedKey === "json.merge" ||
@@ -11272,8 +11373,24 @@ function normalizeParams(
             )) ||
             (Object.keys(candidateSetsArg).length > 0 &&
               Object.keys(candidateSetsArg).every((k) => k.startsWith("$"))))));
+    const isTwoArgSchemaTableOpts =
+      args.length === 2 &&
+      typeof args[0] === "string" &&
+      isRecord(args[1]) &&
+      ("table" in args[1] ||
+        "tableName" in args[1] ||
+        "table_name" in args[1] ||
+        "name" in args[1] ||
+        "tbl" in args[1]) &&
+      !(
+        "schema" in args[1] ||
+        "database" in args[1] ||
+        "db" in args[1] ||
+        "alias" in args[1]
+      );
     const isTwoArgColumnOpts =
       args.length === 2 &&
+      !isTwoArgSchemaTableOpts &&
       isRecord(args[1]) &&
       ("column" in args[1] ||
         "columnName" in args[1] ||
@@ -11297,18 +11414,21 @@ function normalizeParams(
         "set" in args[2] ||
         "updates" in args[2] ||
         "entries" in args[2]);
-    const dynamicMapping: string[] = isTwoArgColumnOpts
-      ? ["table", "conditions"]
-      : isThreeArgPathOpts
-        ? ["table", "column", "conditions"]
-        : isSetsArg
-          ? ["table", "column", "sets"]
-          : ["table", "column", "path", "value"];
-    const startIdx = isTwoArgColumnOpts
-      ? 2
-      : isThreeArgPathOpts || isSetsArg
-        ? 3
-        : 4;
+    const dynamicMapping: string[] = isTwoArgSchemaTableOpts
+      ? ["schema"]
+      : isTwoArgColumnOpts
+        ? ["table", "conditions"]
+        : isThreeArgPathOpts
+          ? ["table", "column", "conditions"]
+          : isSetsArg
+            ? ["table", "column", "sets"]
+            : ["table", "column", "path", "value"];
+    const startIdx =
+      isTwoArgSchemaTableOpts || isTwoArgColumnOpts
+        ? 2
+        : isThreeArgPathOpts || isSetsArg
+          ? 3
+          : 4;
     const restKeys = ["conditions", "expectedVersion"];
     for (let i = startIdx; i < args.length; i++) {
       const arg = args[i];
@@ -15378,9 +15498,47 @@ function normalizeParams(
         }
       }
       if (key === "conditions") {
+        const allowedWhereCondKeys = new Set([
+          "column",
+          "col",
+          "field",
+          "columnName",
+          "column_name",
+          "operator",
+          "op",
+          "value",
+          "val",
+          "values",
+          "isExpression",
+          "is_expression",
+          "rawExpression",
+          "raw_expression",
+        ]);
         const isWhereCond =
           ("column" in arg || "field" in arg || "col" in arg) &&
-          ("operator" in arg || "op" in arg || "value" in arg || "val" in arg);
+          ("operator" in arg ||
+            "op" in arg ||
+            ((result["column"] !== undefined ||
+              !(
+                methodName === "set" ||
+                methodName === "put" ||
+                scopedKey === "json.set" ||
+                scopedKey === "json.put" ||
+                (groupName === "json" && methodName === "update") ||
+                scopedKey === "json.update" ||
+                methodName === "arrayAppend" ||
+                methodName === "append" ||
+                methodName === "push" ||
+                scopedKey === "json.arrayAppend" ||
+                scopedKey === "json.append" ||
+                scopedKey === "json.push" ||
+                methodName === "replace" ||
+                scopedKey === "text.replace" ||
+                methodName === "textReplace" ||
+                scopedKey === "text.textReplace"
+              )) &&
+              ("value" in arg || "val" in arg))) &&
+          Object.keys(arg).every((k) => allowedWhereCondKeys.has(k));
         if (!isWhereCond) {
           const argKeys = Object.keys(arg);
           const conditionOptionKeys =

@@ -160,6 +160,14 @@ describe("JSON Mutation Tools", () => {
       })) as { success: boolean; code: string };
       expect(verResult.success).toBe(false);
       expect(verResult.code).toBe("VALIDATION_ERROR");
+
+      const schemaVerResult = (await tools.get("sqlite_json_insert")?.({
+        table: "doc_extra",
+        column: "main.doc_extra._version",
+        data: { a: 1 },
+      })) as { success: boolean; code: string };
+      expect(schemaVerResult.success).toBe(false);
+      expect(schemaVerResult.code).toBe("VALIDATION_ERROR");
     });
 
     it("should normalize Date and Buffer values in otherColumns and reject invalid Dates or Buffers", async () => {
@@ -706,6 +714,41 @@ describe("JSON Mutation Tools", () => {
       expect(check.rows?.[1]?.data).toBe("{malformed json");
       expect(check.rows?.[2]?.t).toBe("blob");
       expect(check.rows?.[3]?.t).toBe("blob");
+    });
+
+    it("should validate 3-part schema.table.rowid prefixes in conditions for update and merge", async () => {
+      const okUpdate = (await tools.get("sqlite_json_update")?.({
+        table: "documents",
+        column: "data",
+        path: "$.price",
+        value: 75,
+        conditions: [{ column: "main.documents.rowid", operator: "=", value: 1 }],
+      })) as { success: boolean; rowsAffected: number };
+      expect(okUpdate.success).toBe(true);
+      expect(okUpdate.rowsAffected).toBe(1);
+
+      const badSchemaUpdate = (await tools.get("sqlite_json_update")?.({
+        table: "documents",
+        column: "data",
+        path: "$.price",
+        value: 80,
+        conditions: [
+          { column: "badschema.documents.rowid", operator: "=", value: 1 },
+        ],
+      })) as { success: boolean; code: string };
+      expect(badSchemaUpdate.success).toBe(false);
+      expect(badSchemaUpdate.code).toBe("COLUMN_NOT_FOUND");
+
+      const badSchemaMerge = (await tools.get("sqlite_json_merge")?.({
+        table: "documents",
+        column: "data",
+        mergeData: { price: 80 },
+        conditions: [
+          { column: "badschema.documents.rowid", operator: "=", value: 1 },
+        ],
+      })) as { success: boolean; code: string };
+      expect(badSchemaMerge.success).toBe(false);
+      expect(badSchemaMerge.code).toBe("COLUMN_NOT_FOUND");
     });
   });
 });

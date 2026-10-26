@@ -118,6 +118,7 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
         const rawSafeMainCol = quoteTableColumn(
           input.column,
           resolvedTarget.table,
+          resolvedTarget.schema,
         );
         if (unquoteIdentifier(rawSafeMainCol).toLowerCase() === "_version") {
           throw new ValidationError(
@@ -163,7 +164,11 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
 
           queryParams.push(valueJson); // first parameter is the json string
           for (const key of keys) {
-            const rawSafeKey = quoteTableColumn(key, resolvedTarget.table);
+            const rawSafeKey = quoteTableColumn(
+              key,
+              resolvedTarget.table,
+              resolvedTarget.schema,
+            );
             const preNormalizedKey = unquoteIdentifier(rawSafeKey).toLowerCase();
 
             if (preNormalizedKey === "_version") {
@@ -393,6 +398,7 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
         const rawSafeMainCol = quoteTableColumn(
           input.column,
           resolvedTarget.table,
+          resolvedTarget.schema,
         );
         if (unquoteIdentifier(rawSafeMainCol).toLowerCase() === "_version") {
           throw new ValidationError(
@@ -434,7 +440,11 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.conditions) {
           for (const cond of input.conditions) {
             if (!cond.isExpression) {
-              quoteTableColumn(cond.column, resolvedTarget.table);
+              quoteTableColumn(
+                cond.column,
+                resolvedTarget.table,
+                resolvedTarget.schema,
+              );
               try {
                 const resolvedCondCol = await validateColumnExists(
                   adapter,
@@ -443,11 +453,18 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
                 );
                 resolvedColMap.set(cond.column, resolvedCondCol);
               } catch (colErr: unknown) {
-                if (isRowidAlias(cond.column, resolvedTarget.table)) {
+                if (
+                  isRowidAlias(
+                    cond.column,
+                    resolvedTarget.table,
+                    resolvedTarget.schema,
+                  )
+                ) {
                   try {
                     const safeRowidCol = quoteTableColumn(
                       cond.column,
                       resolvedTarget.table,
+                      resolvedTarget.schema,
                     );
                     await adapter.executeReadQuery(
                       `SELECT ${safeRowidCol} FROM ${safeTable} LIMIT 0`,
@@ -467,6 +484,7 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
               input.conditions,
               resolvedTarget.table,
               resolvedColMap,
+              resolvedTarget.schema,
             )
           : undefined;
         const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(
@@ -705,6 +723,7 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
         const rawSafeMainCol = quoteTableColumn(
           input.column,
           resolvedTarget.table,
+          resolvedTarget.schema,
         );
         if (unquoteIdentifier(rawSafeMainCol).toLowerCase() === "_version") {
           throw new ValidationError(
@@ -743,7 +762,11 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.conditions) {
           for (const cond of input.conditions) {
             if (!cond.isExpression) {
-              quoteTableColumn(cond.column, resolvedTarget.table);
+              quoteTableColumn(
+                cond.column,
+                resolvedTarget.table,
+                resolvedTarget.schema,
+              );
               try {
                 const resolvedCondCol = await validateColumnExists(
                   adapter,
@@ -752,11 +775,18 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
                 );
                 resolvedColMap.set(cond.column, resolvedCondCol);
               } catch (colErr: unknown) {
-                if (isRowidAlias(cond.column, resolvedTarget.table)) {
+                if (
+                  isRowidAlias(
+                    cond.column,
+                    resolvedTarget.table,
+                    resolvedTarget.schema,
+                  )
+                ) {
                   try {
                     const safeRowidCol = quoteTableColumn(
                       cond.column,
                       resolvedTarget.table,
+                      resolvedTarget.schema,
                     );
                     await adapter.executeReadQuery(
                       `SELECT ${safeRowidCol} FROM ${safeTable} LIMIT 0`,
@@ -776,6 +806,7 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
               input.conditions,
               resolvedTarget.table,
               resolvedColMap,
+              resolvedTarget.schema,
             )
           : undefined;
 
