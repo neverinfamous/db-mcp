@@ -216,6 +216,8 @@ describe("Performance Part 2 Tools", () => {
       expect(cmAuxObj.success && cmAuxObj.hitRates[0]?.index === "idx_aux_price").toBe(true);
       const emptyFallback = (await tools.get("sqlite_index_hit_rate")?.({ table: "", tableName: "sales", includeSystem: false })) as { success: boolean; hitRates: { table: string }[] };
       expect(emptyFallback.success && emptyFallback.hitRates[0]?.table === "sales").toBe(true);
+      const bigintBool = (await api.performance["indexHitRate"]?.("sales", 1n)) as { success: boolean; hitRates: { table: string }[] };
+      expect(bigintBool.success && bigintBool.hitRates[0]?.table === "sales").toBe(true);
     });
   });
 
@@ -475,6 +477,10 @@ describe("Performance Part 2 Tools", () => {
       expect(auxColStr.success && auxColStr.totalColumnsAnalyzed === 1 && auxColStr.totalAnomalies === 1).toBe(true);
       const auxColArr = (await api.performance["detectQueryAnomalies"]?.("aux_anom", "aux_items", ["price"])) as { success: boolean; totalColumnsAnalyzed: number };
       expect(auxColArr.success && auxColArr.totalColumnsAnalyzed === 1).toBe(true);
+      const auxColSet = (await api.performance["detectQueryAnomalies"]?.("aux_anom", "aux_items", new Set(["price"]))) as { success: boolean; totalColumnsAnalyzed: number };
+      expect(auxColSet.success && auxColSet.totalColumnsAnalyzed === 1).toBe(true);
+      const setColsAndCond = (await api.performance["detectQueryAnomalies"]?.({ table: "temp.val_cond_t", columns: new Set(["score"]), conditions: new Set([{ column: "value", operator: "=", value: 10 }]) })) as { success: boolean; totalColumnsAnalyzed: number; totalAnomalies: number };
+      expect(setColsAndCond.success && setColsAndCond.totalColumnsAnalyzed === 1 && setColsAndCond.totalAnomalies === 0).toBe(true);
       const auxColObj = (await api.performance["detectQueryAnomalies"]?.("aux_anom", "aux_items", { column: "price", threshold: 1.5 })) as { success: boolean; totalColumnsAnalyzed: number };
       expect(auxColObj.success && auxColObj.totalColumnsAnalyzed === 1).toBe(true);
     },

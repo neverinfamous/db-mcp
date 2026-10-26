@@ -12682,6 +12682,20 @@ function normalizeParams(
       /[=<>!]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(val);
     const isNumStr = (val: string): boolean =>
       val.trim() !== "" && Number.isFinite(Number(val.trim()));
+    const isStringSetOrArray = (val: unknown): boolean => {
+      if (Array.isArray(val)) {
+        return val.every((item) => typeof item === "string");
+      }
+      if (
+        val instanceof Set ||
+        Object.prototype.toString.call(val) === "[object Set]"
+      ) {
+        return Array.from(val as Iterable<unknown>).every(
+          (item) => typeof item === "string",
+        );
+      }
+      return false;
+    };
     const clean0 = cleanStrArg(args[0]);
     const clean1 = cleanStrArg(args[1]);
     const arg2 = args[2];
@@ -12698,7 +12712,7 @@ function normalizeParams(
         arg2.trim() !== "" &&
         !isNumStr(arg2) &&
         !isConditionStr(arg2)) ||
-        (Array.isArray(arg2) && arg2.every((item) => typeof item === "string")) ||
+        isStringSetOrArray(arg2) ||
         (isRecord(arg2) &&
           !("schema" in arg2 || "database" in arg2 || "db" in arg2 || "alias" in arg2) &&
           ("column" in arg2 ||
@@ -12746,8 +12760,7 @@ function normalizeParams(
           if (fallback !== undefined) dynamicMapping.push(fallback);
         }
       } else if (
-        Array.isArray(arg) &&
-        arg.every((item) => typeof item === "string") &&
+        isStringSetOrArray(arg) &&
         !dynamicMapping.includes("columns") &&
         !dynamicMapping.includes("column")
       ) {

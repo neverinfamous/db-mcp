@@ -257,20 +257,47 @@ export function preprocessDetectAnomaliesInput(params: unknown): unknown {
       }
     }
   };
-  pickAlias("table", ["tableName", "tbl", "name"]);
+  pickAlias("table", ["tableName", "table_name", "tbl", "name"]);
   pickAlias("schema", ["database", "db", "alias"]);
-  pickAlias("column", ["columnName", "col", "field"]);
-  pickAlias("columns", ["cols", "columnNames", "fields", "selectColumns"]);
+  pickAlias("column", ["columnName", "column_name", "col", "field"]);
+  pickAlias("columns", [
+    "cols",
+    "columnNames",
+    "column_names",
+    "fields",
+    "selectColumns",
+    "select_columns",
+  ]);
   normalized["threshold"] ??=
     normalized["zScore"] ??
     normalized["zscore"] ??
     normalized["z_score"] ??
-    normalized["minZScore"];
+    normalized["minZScore"] ??
+    normalized["min_z_score"];
   normalized["limit"] ??=
     normalized["maxResults"] ??
+    normalized["max_results"] ??
     normalized["max"] ??
     normalized["topK"] ??
-    normalized["maxAnomalies"];
+    normalized["top_k"] ??
+    normalized["maxAnomalies"] ??
+    normalized["max_anomalies"];
+  if (
+    normalized["column"] instanceof Set ||
+    Object.prototype.toString.call(normalized["column"]) === "[object Set]"
+  ) {
+    normalized["column"] = Array.from(
+      normalized["column"] as Iterable<unknown>,
+    );
+  }
+  if (
+    normalized["columns"] instanceof Set ||
+    Object.prototype.toString.call(normalized["columns"]) === "[object Set]"
+  ) {
+    normalized["columns"] = Array.from(
+      normalized["columns"] as Iterable<unknown>,
+    );
+  }
   if (
     Array.isArray(normalized["column"]) &&
     normalized["columns"] === undefined
@@ -310,7 +337,8 @@ export function preprocessDetectAnomaliesInput(params: unknown): unknown {
     }
   }
   normalized["conditions"] ??= normalized["condition"] ?? normalized["filter"];
-  normalized["whereClause"] ??= normalized["where"];
+  normalized["whereClause"] ??=
+    normalized["where"] ?? normalized["where_clause"];
   if (typeof normalized["conditions"] === "string") {
     try {
       const parsed = JSON.parse(normalized["conditions"]) as unknown;
