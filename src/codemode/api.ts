@@ -687,7 +687,21 @@ function normalizeParams(
           scopedKey === "introspection.audit" ||
           scopedKey === "introspection.indexes"
         ) {
-          if (typeof arg === "boolean") {
+          if (
+            typeof arg === "boolean" ||
+            arg === 1 ||
+            arg === 0 ||
+            arg === 1n ||
+            arg === 0n ||
+            (typeof arg === "string" &&
+              ["true", "false", "1", "0"].includes(
+                arg
+                  .trim()
+                  .replace(/^["'`]|["'`]$/g, "")
+                  .trim()
+                  .toLowerCase(),
+              ))
+          ) {
             return { excludeSystemTables: arg };
           }
           if (Array.isArray(arg)) {
@@ -2330,17 +2344,23 @@ function normalizeParams(
     const boolKeys = ["excludeSystemTables", "recommendComposite"];
     const defaultRest = ["table", "minSeverity", "excludeSystemTables", "recommendComposite", "queriesToAnalyze", "schema"];
     const isSeverityLike = (v: unknown): boolean =>
-      typeof v === "string" && ["info", "warning", "error"].includes(v.trim().toLowerCase());
+      typeof v === "string" && ["info", "warning", "error"].includes(stripQuotes(v).toLowerCase());
     const isSqlQueryLike = (v: unknown): boolean =>
       typeof v === "string" &&
       /^\s*(?:EXPLAIN\b[\s\S]*?)?(?:SELECT|WITH|UPDATE|DELETE|INSERT|REPLACE|VALUES)\b/i.test(v);
-    const isBoolString = (v: unknown): boolean =>
-      typeof v === "string" && ["true", "false"].includes(v.trim().toLowerCase());
+    const isBoolLike = (v: unknown): boolean =>
+      typeof v === "boolean" ||
+      v === 1 ||
+      v === 0 ||
+      v === 1n ||
+      v === 0n ||
+      (typeof v === "string" &&
+        ["true", "false", "1", "0"].includes(stripQuotes(v).toLowerCase()));
     const isKnownSchemaStr = (v: unknown): boolean =>
       typeof v === "string" && ["main", "temp"].includes(stripQuotes(v).toLowerCase());
     const nonSpecialStrings = args.filter(
       (a): a is string =>
-        typeof a === "string" && !isSeverityLike(a) && !isSqlQueryLike(a) && !isBoolString(a),
+        typeof a === "string" && !isSeverityLike(a) && !isSqlQueryLike(a) && !isBoolLike(a),
     );
     const hasOtherTableString = nonSpecialStrings.length > 0;
     const str0IsSchema = nonSpecialStrings[0] !== undefined && isKnownSchemaStr(nonSpecialStrings[0]);
@@ -2364,7 +2384,7 @@ function normalizeParams(
         !dynamicMapping.includes("queriesToAnalyze")
       ) {
         dynamicMapping.push("queriesToAnalyze");
-      } else if (typeof arg === "boolean" || isBoolString(arg)) {
+      } else if (isBoolLike(arg)) {
         const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
         if (nextBool !== undefined) {
           dynamicMapping.push(nextBool);

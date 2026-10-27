@@ -321,11 +321,29 @@ describe("Introspection Query Tools", () => {
       await adapter.executeWriteQuery(`CREATE TABLE "table using index" (id INTEGER PRIMARY KEY, val TEXT)`);
       const quotedKeywordsAudit = (await tools.get("sqlite_index_audit")?.({
         table: '"table using index"',
+        minSeverity: "'warning'",
         recommendComposite: true,
         queriesToAnalyze: new Set([`SELECT * FROM main."table using index" WHERE val = 'x'`]),
       })) as { success: boolean; summary: { missingComposite: number } };
       expect(quotedKeywordsAudit.success).toBe(true);
       expect(quotedKeywordsAudit.summary.missingComposite).toBe(1);
+
+      const badSchemaRes = (await tools.get("sqlite_index_audit")?.({
+        schema: "nonexistent_schema_xyz",
+      })) as { success: boolean; code?: string };
+      expect(badSchemaRes.success).toBe(false);
+      expect(badSchemaRes.code).toBe("DATABASE_NOT_FOUND");
+
+      const swappedSchemaRes = (await tools.get("sqlite_index_audit")?.({
+        schema: "employees",
+        table: "main",
+      })) as { success: boolean };
+      expect(swappedSchemaRes.success).toBe(true);
+
+      const singleSchemaFallbackRes = (await tools.get("sqlite_index_audit")?.({
+        table: "main",
+      })) as { success: boolean };
+      expect(singleSchemaFallbackRes.success).toBe(true);
     });
   });
 
@@ -479,6 +497,13 @@ describe("Introspection Query Tools", () => {
       })) as { success: boolean; analysis: { fullScans: string[] } };
       expect(weirdPlan.success).toBe(true);
       expect(weirdPlan.analysis.fullScans).toContain("table using index");
+
+      const mapParamsPlan = (await tools.get("sqlite_query_plan")?.({
+        sql: "   ",
+        query: "SELECT * FROM employees WHERE name = :name",
+        parameters: new Map([["name", "Alice"]]),
+      })) as { success: boolean };
+      expect(mapParamsPlan.success).toBe(true);
     });
   });
 });

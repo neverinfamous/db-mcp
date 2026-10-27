@@ -132,14 +132,17 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         if (input.table !== undefined) {
-          const tableCandidate =
-            input.schema !== undefined && !input.table.includes(".")
-              ? `${schemaPrefix}${input.table}`
-              : input.table;
-          const resolved = await resolveIndexAuditTargetTable(adapter, tableCandidate);
+          const resolved = await resolveIndexAuditTargetTable(
+            adapter,
+            input.table,
+            input.schema !== undefined ? schemaParam : undefined,
+          );
           if (!resolved.ok) {
             const rawTrimmed = input.table.trim();
-            const rawLower = rawTrimmed.toLowerCase();
+            const rawLower = rawTrimmed
+              .replace(/^["'`]|["'`]$/g, "")
+              .trim()
+              .toLowerCase();
             if (resolved.response["code"] === "TABLE_NOT_FOUND" && input.minSeverity === undefined && (rawLower === "info" || rawLower === "warning" || rawLower === "error")) {
               input.minSeverity = rawLower;
               input.table = undefined;
@@ -151,6 +154,23 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
               input.queriesToAnalyze = [rawTrimmed];
               input.recommendComposite ??= true;
               input.table = undefined;
+            } else if (
+              resolved.response["code"] === "TABLE_NOT_FOUND" &&
+              input.schema === undefined &&
+              !rawTrimmed.includes(".")
+            ) {
+              try {
+                const attachedSchema = await resolveExplicitSchema(adapter, rawTrimmed);
+                schemaParam = attachedSchema;
+                schemaPrefix =
+                  attachedSchema.toLowerCase() === "main"
+                    ? "main."
+                    : `${quoteSingleIdentifier(attachedSchema)}.`;
+                indexQuery = `SELECT name, tbl_name, sql FROM ${schemaPrefix}sqlite_master WHERE type = 'index'`;
+                input.table = undefined;
+              } catch {
+                return resolved.response;
+              }
             } else {
               return resolved.response;
             }

@@ -570,7 +570,7 @@ function finalizeTargetRow(
 }
 
 export async function resolveIndexAuditTargetTable(
-  adapter: SqliteAdapter, rawTable: string,
+  adapter: SqliteAdapter, rawTable: string, explicitSchema?: string,
 ): Promise<IndexAuditTargetResolution> {
   const trimmed = rawTable.trim();
   if (trimmed === "") return makeValidationError("table: Invalid input: cannot be empty string");
@@ -605,6 +605,52 @@ export async function resolveIndexAuditTargetTable(
     (effectiveSchema !== undefined && ["main", "temp"].includes(effectiveSchema.toLowerCase()) && catalogTables.has(effectiveTable.toLowerCase()))
   ) {
     return makeValidationError(`Cannot audit indexes on internal SQLite catalog table '${rawUnquoted}'.`);
+  }
+
+  if (explicitSchema !== undefined) {
+    const explicitPrefix = explicitSchema.toLowerCase() === "main" ? "main." : `${quoteSingleIdentifier(explicitSchema)}.`;
+    const literalCheck = await adapter.executeReadQuery(
+      `SELECT type, name, sql FROM ${explicitPrefix}sqlite_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE`,
+      [rawUnquoted],
+    );
+    if ((literalCheck.rows?.length ?? 0) > 0 && literalCheck.rows?.[0]) {
+      return finalizeTargetRow(literalCheck.rows[0], trimmed, explicitSchema, explicitPrefix);
+    }
+
+    if (effectiveSchema !== undefined && !trimmed.startsWith(".") && effectiveTable.trim() !== "") {
+      if (effectiveSchema.toLowerCase() === explicitSchema.toLowerCase()) {
+        const qualCheck = await adapter.executeReadQuery(
+          `SELECT type, name, sql FROM ${explicitPrefix}sqlite_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE`,
+          [effectiveTable],
+        );
+        if ((qualCheck.rows?.length ?? 0) > 0 && qualCheck.rows?.[0]) {
+          return finalizeTargetRow(qualCheck.rows[0], trimmed, explicitSchema, explicitPrefix);
+        }
+      } else {
+        const attachedSchemas = new Map<string, string>([["main", "main"], ["temp", "temp"]]);
+        try {
+          const dbList = await adapter.executeReadQuery(`PRAGMA database_list`);
+          for (const dbRow of dbList.rows ?? []) {
+            const dbName = rowString(dbRow, "name");
+            if (dbName !== "") attachedSchemas.set(dbName.toLowerCase(), dbName);
+          }
+        } catch { /* Ignore */ }
+        if (attachedSchemas.has(effectiveSchema.toLowerCase())) {
+          return makeValidationError(
+            `Schema mismatch: table schema '${effectiveSchema}' does not match schema '${explicitSchema}'`,
+          );
+        }
+      }
+    }
+
+    const tableNameStr = trimmed.length > 100 ? `${trimmed.substring(0, 97)}...` : trimmed;
+    return {
+      ok: false,
+      response: {
+        success: false, error: `Table '${tableNameStr}' does not exist`, code: "TABLE_NOT_FOUND",
+        category: "resource", suggestion: "Table not found. Run sqlite_list_tables to see available tables.", recoverable: false,
+      },
+    };
   }
 
   const mainLiteralCheck = await adapter.executeReadQuery(

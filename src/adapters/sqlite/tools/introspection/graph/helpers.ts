@@ -373,7 +373,7 @@ export function mapStrictAliases(
       if (
         (obj[canonical] === undefined ||
           obj[canonical] === null ||
-          obj[canonical] === "") &&
+          (typeof obj[canonical] === "string" && obj[canonical].trim() === "")) &&
         obj[alias] !== null &&
         obj[alias] !== undefined
       ) {
@@ -419,26 +419,29 @@ export function mapStrictAliases(
       obj["excludeSystemTables"] = rawInclude;
     }
   }
-  const schemaKeys = ["schema", "database", "db"];
-  let rawSchema: unknown;
-  for (const k of schemaKeys) {
-    if (k in obj) {
-      if (rawSchema === undefined) rawSchema = obj[k];
-      Reflect.deleteProperty(obj, k);
+  const preservesSchema = Object.values(aliasMap).includes("schema");
+  if (!preservesSchema) {
+    const schemaKeys = ["schema", "database", "db"];
+    let rawSchema: unknown;
+    for (const k of schemaKeys) {
+      if (k in obj) {
+        if (rawSchema === undefined) rawSchema = obj[k];
+        Reflect.deleteProperty(obj, k);
+      }
     }
-  }
-  if (typeof rawSchema === "string") {
-    const cleanSchema = rawSchema
-      .trim()
-      .replace(/^["'`[]|["'`\]]$/g, "")
-      .trim();
-    if (cleanSchema !== "" && cleanSchema.toLowerCase() !== "main") {
-      if (
-        typeof obj["table"] === "string" &&
-        obj["table"].trim() !== "" &&
-        !obj["table"].includes(".")
-      ) {
-        obj["table"] = `${cleanSchema}.${obj["table"].trim()}`;
+    if (typeof rawSchema === "string") {
+      const cleanSchema = rawSchema
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      if (cleanSchema !== "" && cleanSchema.toLowerCase() !== "main") {
+        if (
+          typeof obj["table"] === "string" &&
+          obj["table"].trim() !== "" &&
+          !obj["table"].includes(".")
+        ) {
+          obj["table"] = `${cleanSchema}.${obj["table"].trim()}`;
+        }
       }
     }
   }

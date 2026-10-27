@@ -51,7 +51,7 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
           args: "parameters",
         });
         const input = QueryPlanSchema.parse(mappedParams);
-        const sql = (input.sql || input.query || "").trim();
+        const sql = (input.sql.trim() || input.query?.trim() || "");
         const safeQuery = stripLeadingExplainAndComments(sql);
 
         if (!sql || !safeQuery) {

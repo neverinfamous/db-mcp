@@ -215,6 +215,12 @@ const coerceBindParams = (val: unknown): unknown => {
     return Array.from(val as Iterable<unknown>);
   }
   if (
+    val instanceof Map ||
+    Object.prototype.toString.call(val) === "[object Map]"
+  ) {
+    return Object.fromEntries(val as Iterable<[unknown, unknown]>);
+  }
+  if (
     ArrayBuffer.isView(val) &&
     !(val instanceof DataView) &&
     !(typeof Buffer !== "undefined" && Buffer.isBuffer(val)) &&
@@ -254,7 +260,13 @@ export type QueryPlanInput = z.infer<typeof QueryPlanSchema>;
 
 const coerceLowerEnum = (val: unknown): unknown => {
   if (val === null) return undefined;
-  return typeof val === "string" ? val.trim().toLowerCase() : val;
+  return typeof val === "string"
+    ? val
+        .trim()
+        .replace(/^["'`]|["'`]$/g, "")
+        .trim()
+        .toLowerCase()
+    : val;
 };
 
 const coerceQueryItem = (item: unknown): unknown => {
