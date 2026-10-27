@@ -335,6 +335,33 @@ describe("Vector Tools", () => {
       expect(cmMetricMiddle.success).toBe(true);
       expect(cmMetricMiddle.metric).toBe("dot");
       expect(cmMetricMiddle.distance).toBe(11);
+
+      const cmSetTuple = (await api.vector["distance"]?.(
+        new Set([
+          new Set([3, 4]),
+          new Set([0, -1]),
+        ]),
+        '"euclidean distance"',
+      )) as { success: boolean; distance: number; metric: string };
+      expect(cmSetTuple.success).toBe(true);
+      expect(cmSetTuple.metric).toBe("euclidean");
+      expect(cmSetTuple.distance).toBeCloseTo(Math.sqrt(34));
+
+      const cmJsonTuple = (await api.vector["distance"]?.(
+        "[[3, 4], [0, 0]]",
+        "'l2 norm'",
+      )) as { success: boolean; distance: number; metric: string };
+      expect(cmJsonTuple.success).toBe(true);
+      expect(cmJsonTuple.metric).toBe("euclidean");
+      expect(cmJsonTuple.distance).toBe(5);
+
+      const cmObjPlusMetric = (await api.vector["distance"]?.(
+        { a: [1, 2], b: [3, 4] },
+        "dot product",
+      )) as { success: boolean; distance: number; metric: string };
+      expect(cmObjPlusMetric.success).toBe(true);
+      expect(cmObjPlusMetric.metric).toBe("dot");
+      expect(cmObjPlusMetric.distance).toBe(11);
     });
   });
 });

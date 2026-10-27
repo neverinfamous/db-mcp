@@ -737,16 +737,20 @@ const normalizeVectorWhereFields = (val: unknown): unknown => {
 const normalizeVectorMetric = (val: unknown): unknown => {
   if (val === null) return undefined;
   if (typeof val === "string") {
-    const lower = val.trim().toLowerCase();
+    const trimmed = val.trim();
+    const unquoted =
+      (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'"))
+        ? trimmed.slice(1, -1).trim()
+        : trimmed;
+    const lower = unquoted.toLowerCase().replace(/[\s-]+/g, "_");
     if (
       lower === "cosine" ||
       lower === "cos" ||
       lower === "cosine_similarity" ||
       lower === "cosinesimilarity" ||
-      lower === "cosine-similarity" ||
       lower === "cosine_distance" ||
-      lower === "cosinedistance" ||
-      lower === "cosine-distance"
+      lower === "cosinedistance"
     ) {
       return "cosine";
     }
@@ -755,13 +759,10 @@ const normalizeVectorMetric = (val: unknown): unknown => {
       lower === "l2" ||
       lower === "l2_norm" ||
       lower === "l2norm" ||
-      lower === "l2-norm" ||
       lower === "l2_distance" ||
       lower === "l2distance" ||
-      lower === "l2-distance" ||
       lower === "euclidean_distance" ||
-      lower === "euclideandistance" ||
-      lower === "euclidean-distance"
+      lower === "euclideandistance"
     ) {
       return "euclidean";
     }
@@ -769,15 +770,13 @@ const normalizeVectorMetric = (val: unknown): unknown => {
       lower === "dot" ||
       lower === "dot_product" ||
       lower === "dotproduct" ||
-      lower === "dot-product" ||
       lower === "inner_product" ||
       lower === "innerproduct" ||
-      lower === "inner-product" ||
       lower === "ip"
     ) {
       return "dot";
     }
-    return lower;
+    return unquoted.toLowerCase();
   }
   return val;
 };
@@ -798,26 +797,150 @@ const isMetricLikeString = (v: unknown): v is string =>
   !v.includes(",") &&
   !isDecimalNumberString(v);
 
+const extractVectorPairTuple = (v: unknown): [unknown, unknown] | undefined => {
+  let candidate: unknown = v;
+  if (
+    v instanceof Set ||
+    Object.prototype.toString.call(v) === "[object Set]"
+  ) {
+    candidate = Array.from(v as Iterable<unknown>);
+  } else if (typeof v === "string" && v.trim().startsWith("[")) {
+    try {
+      candidate = JSON.parse(v.trim());
+    } catch {
+      return undefined;
+    }
+  }
+  if (
+    Array.isArray(candidate) &&
+    candidate.length === 2 &&
+    isVectorLikeValue(candidate[0]) &&
+    isVectorLikeValue(candidate[1])
+  ) {
+    return [candidate[0], candidate[1]];
+  }
+  return undefined;
+};
+
+const VECTOR_DISTANCE_ALIASES: Record<string, string> = {
+  v1: "vector1",
+  v2: "vector2",
+  vec1: "vector1",
+  vec2: "vector2",
+  vector_1: "vector1",
+  vector_2: "vector2",
+  vec_1: "vector1",
+  vec_2: "vector2",
+  vectorA: "vector1",
+  vectorB: "vector2",
+  vector_a: "vector1",
+  vector_b: "vector2",
+  vecA: "vector1",
+  vecB: "vector2",
+  vec_a: "vector1",
+  vec_b: "vector2",
+  a: "vector1",
+  b: "vector2",
+  x: "vector1",
+  y: "vector2",
+  first: "vector1",
+  second: "vector2",
+  firstVector: "vector1",
+  secondVector: "vector2",
+  first_vector: "vector1",
+  second_vector: "vector2",
+  left: "vector1",
+  right: "vector2",
+  leftVector: "vector1",
+  rightVector: "vector2",
+  left_vector: "vector1",
+  right_vector: "vector2",
+  source: "vector1",
+  target: "vector2",
+  sourceVector: "vector1",
+  targetVector: "vector2",
+  source_vector: "vector1",
+  target_vector: "vector2",
+  from: "vector1",
+  to: "vector2",
+  fromVector: "vector1",
+  toVector: "vector2",
+  from_vector: "vector1",
+  to_vector: "vector2",
+  embedding1: "vector1",
+  embedding2: "vector2",
+  embedding_1: "vector1",
+  embedding_2: "vector2",
+  embeddingA: "vector1",
+  embeddingB: "vector2",
+  embedding_a: "vector1",
+  embedding_b: "vector2",
+  emb1: "vector1",
+  emb2: "vector2",
+  emb_1: "vector1",
+  emb_2: "vector2",
+  embA: "vector1",
+  embB: "vector2",
+  queryVector: "vector1",
+  query_vector: "vector1",
+  pair: "vectors",
+  items: "vectors",
+  tuple: "vectors",
+  distanceMetric: "metric",
+  similarityMetric: "metric",
+  distance_metric: "metric",
+  similarity_metric: "metric",
+  type: "metric",
+  method: "metric",
+  algorithm: "metric",
+  algo: "metric",
+  mode: "metric",
+  measure: "metric",
+};
+
 const normalizeVectorDistanceInput = (val: unknown): unknown => {
+  const directTuple = extractVectorPairTuple(val);
+  if (directTuple !== undefined) {
+    return { vector1: directTuple[0], vector2: directTuple[1] };
+  }
   if (typeof val !== "object" || val === null || Array.isArray(val)) {
     return val;
   }
-  const obj = { ...(val as Record<string, unknown>) };
+  let obj = { ...(val as Record<string, unknown>) };
 
-  const tupleCandidate =
-    obj["vector1"] !== undefined &&
-    Array.isArray(obj["vector1"]) &&
-    obj["vector1"].length === 2 &&
-    isVectorLikeValue(obj["vector1"][0]) &&
-    isVectorLikeValue(obj["vector1"][1]) &&
+  // Handle Code Mode (optionsObj, metricStr) pattern where args[0] is wrapped in vector1
+  if (
+    typeof obj["vector1"] === "object" &&
+    obj["vector1"] !== null &&
+    !isVectorLikeValue(obj["vector1"]) &&
     (obj["vector2"] === undefined || isMetricLikeString(obj["vector2"]))
-      ? obj["vector1"]
-      : Array.isArray(obj["vectors"]) &&
-          obj["vectors"].length === 2 &&
-          obj["vector1"] === undefined &&
-          obj["vector2"] === undefined
-        ? obj["vectors"]
-        : undefined;
+  ) {
+    const innerResolved = resolveAliases(
+      obj["vector1"],
+      VECTOR_DISTANCE_ALIASES,
+    ) as Record<string, unknown>;
+    const outerMetric = isMetricLikeString(obj["vector2"])
+      ? obj["vector2"]
+      : obj["metric"];
+    obj = {
+      ...innerResolved,
+      ...(outerMetric !== undefined && innerResolved["metric"] === undefined
+        ? { metric: outerMetric }
+        : {}),
+    };
+  }
+
+  const v1Tuple =
+    obj["vector2"] === undefined || isMetricLikeString(obj["vector2"])
+      ? extractVectorPairTuple(obj["vector1"])
+      : undefined;
+  const vectorsTuple =
+    v1Tuple === undefined &&
+    obj["vector1"] === undefined &&
+    obj["vector2"] === undefined
+      ? extractVectorPairTuple(obj["vectors"])
+      : undefined;
+  const tupleCandidate = v1Tuple ?? vectorsTuple;
 
   if (tupleCandidate !== undefined) {
     if (isMetricLikeString(obj["vector2"]) && obj["metric"] === undefined) {
@@ -1198,82 +1321,7 @@ export const VectorNormalizeSchema = z.preprocess(
 
 export const VectorDistanceSchema = z.preprocess(
   (val) =>
-    normalizeVectorDistanceInput(
-      resolveAliases(val, {
-        v1: "vector1",
-        v2: "vector2",
-        vec1: "vector1",
-        vec2: "vector2",
-        vector_1: "vector1",
-        vector_2: "vector2",
-        vec_1: "vector1",
-        vec_2: "vector2",
-        vectorA: "vector1",
-        vectorB: "vector2",
-        vector_a: "vector1",
-        vector_b: "vector2",
-        vecA: "vector1",
-        vecB: "vector2",
-        vec_a: "vector1",
-        vec_b: "vector2",
-        a: "vector1",
-        b: "vector2",
-        x: "vector1",
-        y: "vector2",
-        first: "vector1",
-        second: "vector2",
-        firstVector: "vector1",
-        secondVector: "vector2",
-        first_vector: "vector1",
-        second_vector: "vector2",
-        left: "vector1",
-        right: "vector2",
-        leftVector: "vector1",
-        rightVector: "vector2",
-        left_vector: "vector1",
-        right_vector: "vector2",
-        source: "vector1",
-        target: "vector2",
-        sourceVector: "vector1",
-        targetVector: "vector2",
-        source_vector: "vector1",
-        target_vector: "vector2",
-        from: "vector1",
-        to: "vector2",
-        fromVector: "vector1",
-        toVector: "vector2",
-        from_vector: "vector1",
-        to_vector: "vector2",
-        embedding1: "vector1",
-        embedding2: "vector2",
-        embedding_1: "vector1",
-        embedding_2: "vector2",
-        embeddingA: "vector1",
-        embeddingB: "vector2",
-        embedding_a: "vector1",
-        embedding_b: "vector2",
-        emb1: "vector1",
-        emb2: "vector2",
-        emb_1: "vector1",
-        emb_2: "vector2",
-        embA: "vector1",
-        embB: "vector2",
-        queryVector: "vector1",
-        query_vector: "vector1",
-        pair: "vectors",
-        items: "vectors",
-        distanceMetric: "metric",
-        similarityMetric: "metric",
-        distance_metric: "metric",
-        similarity_metric: "metric",
-        type: "metric",
-        method: "metric",
-        algorithm: "metric",
-        algo: "metric",
-        mode: "metric",
-        measure: "metric",
-      }),
-    ),
+    normalizeVectorDistanceInput(resolveAliases(val, VECTOR_DISTANCE_ALIASES)),
   z.object({
     vector1: z.preprocess(
       coerceNumberArray,
