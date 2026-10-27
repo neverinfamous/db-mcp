@@ -3383,6 +3383,7 @@ function normalizeParams(
       const secondStr = typeof args[1] === "string" ? args[1].trim() : "";
       const thirdStr = typeof args[2] === "string" ? args[2].trim() : "";
       const cleanFirst = firstStr.replace(/^["'`[]|["'`\]]$/g, "").toLowerCase();
+      const cleanSecond = secondStr.replace(/^["'`[]|["'`\]]$/g, "").toLowerCase();
       const thirdIsQueryOptionsObj =
         args.length === 3 &&
         isRecord(args[2]) &&
@@ -3401,7 +3402,11 @@ function normalizeParams(
           "alias" in args[2]
         );
       if (firstStr.length > 0 && secondStr.length > 0 && thirdIsQueryOptionsObj) {
-        effectiveParamMapping = ["schema", "table"];
+        effectiveParamMapping =
+          ["main", "temp"].includes(cleanSecond) &&
+          !["main", "temp"].includes(cleanFirst)
+            ? ["table", "schema"]
+            : ["schema", "table"];
       } else {
         const fourthArg = args[3];
         const fourthStr = typeof fourthArg === "string" ? fourthArg.trim() : "";
@@ -3431,15 +3436,21 @@ function normalizeParams(
             "field" in fourthArg ||
             "columnNames" in fourthArg ||
             "column_names" in fourthArg);
+        const isSwappedKnownSchema =
+          ["main", "temp"].includes(cleanSecond) &&
+          !["main", "temp"].includes(cleanFirst);
         const hasLeadingSchema =
           (["main", "temp"].includes(cleanFirst) ||
+            isSwappedKnownSchema ||
             isFourthColumnsArg ||
             isFourthOptionsWithCol) &&
           firstStr.length > 0 &&
           secondStr.length > 0 &&
           thirdStr.length > 0;
         const dynamicMapping: string[] = hasLeadingSchema
-          ? ["schema", "table", "query"]
+          ? isSwappedKnownSchema
+            ? ["table", "schema", "query"]
+            : ["schema", "table", "query"]
           : ["table", "query"];
         const startIndex = hasLeadingSchema ? 3 : 2;
         const boolKeys = ["highlight", "includeFacets", "includeRowData"];
@@ -3521,6 +3532,8 @@ function normalizeParams(
       const secondStr = typeof args[1] === "string" ? args[1].trim() : "";
       const thirdStr = typeof args[2] === "string" ? args[2].trim() : "";
       const cleanFirst = firstStr.replace(/^["'`[]|["'`\]]$/g, "").toLowerCase();
+      const cleanSecond = secondStr.replace(/^["'`[]|["'`\]]$/g, "").toLowerCase();
+      const cleanThird = thirdStr.replace(/^["'`]|["'`]$/g, "").trim();
       const thirdIsQueryOptionsObj =
         args.length === 3 &&
         isRecord(args[2]) &&
@@ -3539,13 +3552,17 @@ function normalizeParams(
           "alias" in args[2]
         );
       if (firstStr.length > 0 && secondStr.length > 0 && thirdIsQueryOptionsObj) {
-        effectiveParamMapping = ["schema", "table"];
+        effectiveParamMapping =
+          ["main", "temp"].includes(cleanSecond) &&
+          !["main", "temp"].includes(cleanFirst)
+            ? ["table", "schema"]
+            : ["schema", "table"];
       } else {
         const isThirdWeightOrBoolOrNum =
           thirdStr.startsWith("[") ||
           (thirdStr.includes(",") && /^[+-]?\d/.test(thirdStr)) ||
-          /^(?:true|false)$/i.test(thirdStr) ||
-          /^[+-]?\d+$/.test(thirdStr);
+          /^(?:true|false)$/i.test(cleanThird) ||
+          /^[+-]?\d+$/.test(cleanThird);
         const fourthArg = args[3];
         const isAttachedFourPlusArgs =
           args.length >= 4 &&
@@ -3558,13 +3575,20 @@ function normalizeParams(
               "db" in fourthArg ||
               "alias" in fourthArg
             ));
+        const isSwappedKnownSchema =
+          ["main", "temp"].includes(cleanSecond) &&
+          !["main", "temp"].includes(cleanFirst);
         const hasLeadingSchema =
-          (["main", "temp"].includes(cleanFirst) || isAttachedFourPlusArgs) &&
+          (["main", "temp"].includes(cleanFirst) ||
+            isSwappedKnownSchema ||
+            isAttachedFourPlusArgs) &&
           secondStr.length > 0 &&
           thirdStr.length > 0 &&
-          !/^(?:bm25|rank|summary|raw)$/i.test(thirdStr);
+          !/^(?:bm25|rank|summary|raw)$/i.test(cleanThird);
         const dynamicMapping: string[] = hasLeadingSchema
-          ? ["schema", "table", "query"]
+          ? isSwappedKnownSchema
+            ? ["table", "schema", "query"]
+            : ["schema", "table", "query"]
           : ["table", "query"];
         const startIndex = hasLeadingSchema ? 3 : 2;
         const restKeys = [
@@ -3588,11 +3612,17 @@ function normalizeParams(
             typeof arg === "string" && /^(?:true|false)$/i.test(trimmedStr);
           const isNumericStr =
             typeof arg === "string" && /^[+-]?\d+$/.test(trimmedStr);
+          const isTypedNumericArray =
+            arg !== null &&
+            typeof arg === "object" &&
+            (ArrayBuffer.isView(arg) ||
+              /^\[object (?:BigInt|BigUint|Int|Uint|Float)(?:8|16|32|64)(?:Clamped)?Array\]$/.test(
+                Object.prototype.toString.call(arg),
+              ));
 
           if (
             (Array.isArray(arg) ||
-              arg instanceof Float32Array ||
-              arg instanceof Float64Array ||
+              isTypedNumericArray ||
               arg instanceof Set ||
               Object.prototype.toString.call(arg) === "[object Set]" ||
               isWeightLikeStr) &&
@@ -3646,6 +3676,7 @@ function normalizeParams(
       const secondStr = typeof args[1] === "string" ? args[1].trim() : "";
       const thirdStr = typeof args[2] === "string" ? args[2].trim() : "";
       const cleanFirst = firstStr.replace(/^["'`[]|["'`\]]$/g, "").toLowerCase();
+      const cleanSecond = secondStr.replace(/^["'`[]|["'`\]]$/g, "").toLowerCase();
       const thirdIsQueryOptionsObj =
         args.length === 3 &&
         isRecord(args[2]) &&
@@ -3664,7 +3695,11 @@ function normalizeParams(
           "alias" in args[2]
         );
       if (firstStr.length > 0 && secondStr.length > 0 && thirdIsQueryOptionsObj) {
-        effectiveParamMapping = ["schema", "table"];
+        effectiveParamMapping =
+          ["main", "temp"].includes(cleanSecond) &&
+          !["main", "temp"].includes(cleanFirst)
+            ? ["table", "schema"]
+            : ["schema", "table"];
       } else {
         const fourthArg = args[3];
         const fourthStr = typeof fourthArg === "string" ? fourthArg.trim() : "";
@@ -3677,14 +3712,27 @@ function normalizeParams(
           (/^\[[^\]]+\]$/.test(s) &&
             nextS !== undefined &&
             /^\[\/?[^\]]*\]$/.test(nextS));
+        const isJsonArrayString = (s: string): boolean => {
+          if (!s.startsWith("[") || !s.endsWith("]")) return false;
+          try {
+            const parsed: unknown = JSON.parse(s);
+            return Array.isArray(parsed);
+          } catch {
+            return false;
+          }
+        };
         const isFourthColumnsArg =
           args.length >= 4 &&
           (Array.isArray(fourthArg) ||
             fourthArg instanceof Set ||
             Object.prototype.toString.call(fourthArg) === "[object Set]" ||
             (typeof fourthArg === "string" &&
-              fourthStr.startsWith("[") &&
-              fourthStr.endsWith("]")));
+              isJsonArrayString(fourthStr) &&
+              !isHeadlineMarker(thirdStr, fourthStr) &&
+              !isHeadlineMarker(
+                fourthStr,
+                typeof fifthArg === "string" ? fifthStr : undefined,
+              )));
         const isFourthOptionsWithCol =
           args.length === 4 &&
           isRecord(fourthArg) &&
@@ -3712,13 +3760,18 @@ function normalizeParams(
           args.length >= 5 &&
           typeof fourthArg === "string" &&
           typeof fifthArg === "string" &&
+          !isHeadlineMarker(thirdStr, fourthStr) &&
           !isHeadlineMarker(fourthStr, fifthStr) &&
           isHeadlineMarker(
             fifthStr,
             typeof sixthArg === "string" ? sixthStr : undefined,
           );
+        const isSwappedKnownSchema =
+          ["main", "temp"].includes(cleanSecond) &&
+          !["main", "temp"].includes(cleanFirst);
         const hasLeadingSchema =
           (["main", "temp"].includes(cleanFirst) ||
+            isSwappedKnownSchema ||
             (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanFirst) &&
               (isFourthColumnsArg ||
                 isFourthOptionsWithCol ||
@@ -3727,7 +3780,9 @@ function normalizeParams(
           secondStr.length > 0 &&
           thirdStr.length > 0;
         const dynamicMapping: string[] = hasLeadingSchema
-          ? ["schema", "table", "query"]
+          ? isSwappedKnownSchema
+            ? ["table", "schema", "query"]
+            : ["schema", "table", "query"]
           : ["table", "query"];
         const startIndex = hasLeadingSchema ? 3 : 2;
         const restKeys = [

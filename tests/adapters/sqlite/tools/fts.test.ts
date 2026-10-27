@@ -1185,5 +1185,200 @@ describe("FTS Tools", () => {
 
       await adapter.executeScript(`DETACH DATABASE aux_fts_db`);
     });
+
+    it("should handle NEAR queries on detail=none/column, swapped schema/table args, bracket markers, Set/TypedArray bm25Weights, and qualified column table derivation", async () => {
+      const { createSqliteApi } = await import(
+        "../../../../src/codemode/api.js"
+      );
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      } as never);
+      const textApi = api.createSandboxBindings()["text"] as Record<
+        string,
+        (...args: unknown[]) => Promise<Record<string, unknown>>
+      >;
+
+      await textApi["ftsCreate"]?.({
+        tableName: "articles_fts",
+        columns: ["title", "body"],
+      });
+      await adapter.executeWriteQuery(
+        `INSERT INTO articles_fts VALUES ('SQLite Guide', 'Introduction to SQLite and FTS5 full text search')`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO articles_fts VALUES ('Database Tips', 'SQLite optimization and indexing')`,
+      );
+
+      // 1. NEAR query on detail=none and detail=column returns FTS_UNSUPPORTED_QUERY (validation category)
+      await textApi["ftsCreate"]?.({
+        tableName: "fts_near_none",
+        columns: ["title", "body"],
+        detail: "none",
+      });
+      await adapter.executeWriteQuery(
+        `INSERT INTO fts_near_none VALUES ('SQLite FTS5', 'Full text search engine')`,
+      );
+      const nearNoneMatch = await textApi["ftsMatchInfo"]?.({
+        table: "fts_near_none",
+        query: "NEAR(SQLite FTS5, 5)",
+      });
+      expect(nearNoneMatch?.["success"]).toBe(false);
+      expect(nearNoneMatch?.["code"]).toBe("FTS_UNSUPPORTED_QUERY");
+      expect(nearNoneMatch?.["category"]).toBe("validation");
+
+      const nearNoneHeadline = await textApi["ftsHeadline"]?.({
+        table: "fts_near_none",
+        query: "NEAR(SQLite FTS5, 5)",
+      });
+      expect(nearNoneHeadline?.["success"]).toBe(false);
+      expect(nearNoneHeadline?.["code"]).toBe("FTS_UNSUPPORTED_QUERY");
+      expect(nearNoneHeadline?.["category"]).toBe("validation");
+
+      // 2. Swapped (table, schema) in object and positional calls
+      const swappedMatchObj = await textApi["ftsMatchInfo"]?.({
+        table: "main",
+        schema: "articles_fts",
+        query: "SQLite",
+      });
+      expect(swappedMatchObj?.["success"]).toBe(true);
+      expect(swappedMatchObj?.["rowCount"]).toBeGreaterThan(0);
+
+      const swappedMatchPos = await textApi["ftsMatchInfo"]?.(
+        "articles_fts",
+        "main",
+        "SQLite",
+      );
+      expect(swappedMatchPos?.["success"]).toBe(true);
+      expect(swappedMatchPos?.["rowCount"]).toBeGreaterThan(0);
+
+      const swappedHeadlineObj = await textApi["ftsHeadline"]?.({
+        table: "main",
+        schema: "articles_fts",
+        query: "SQLite",
+      });
+      expect(swappedHeadlineObj?.["success"]).toBe(true);
+      expect(swappedHeadlineObj?.["rowCount"]).toBeGreaterThan(0);
+
+      const swappedHeadlinePos = await textApi["ftsHeadline"]?.(
+        "articles_fts",
+        "main",
+        "SQLite",
+      );
+      expect(swappedHeadlinePos?.["success"]).toBe(true);
+      expect(swappedHeadlinePos?.["rowCount"]).toBeGreaterThan(0);
+
+      const swappedSearchPos = await textApi["ftsSearch"]?.(
+        "articles_fts",
+        "main",
+        "SQLite",
+      );
+      expect(swappedSearchPos?.["success"]).toBe(true);
+      expect(swappedSearchPos?.["rowCount"]).toBeGreaterThan(0);
+
+      // 3. Bracket markers in ftsHeadline positional calls (without schema)
+      const bracketMarkerPos1 = await textApi["ftsHeadline"]?.(
+        "articles_fts",
+        "SQLite",
+        "[hl]",
+        "[/hl]",
+        5,
+      );
+      expect(bracketMarkerPos1?.["success"]).toBe(true);
+      expect(
+        (bracketMarkerPos1?.["results"] as Record<string, unknown>[])?.[0]?.[
+          "headline"
+        ],
+      ).toContain("[hl]SQLite[/hl]");
+
+      const bracketMarkerPos2 = await textApi["ftsHeadline"]?.(
+        "articles_fts",
+        "SQLite",
+        "title",
+        "[hl]",
+        "[/hl]",
+        5,
+      );
+      expect(bracketMarkerPos2?.["success"]).toBe(true);
+      expect(
+        (bracketMarkerPos2?.["results"] as Record<string, unknown>[])?.[0]?.[
+          "headline"
+        ],
+      ).toContain("[hl]SQLite[/hl]");
+
+      // 4. Positional Set and TypedArrays (Float32Array, Int32Array, BigInt64Array) for bm25Weights
+      const baseMatch = await textApi["ftsMatchInfo"]?.(
+        "articles_fts",
+        "SQLite",
+      );
+      const baseScore = (
+        baseMatch?.["results"] as Record<string, unknown>[]
+      )?.[0]?.["bm25"] as number;
+
+      const setWeightsMatch = await textApi["ftsMatchInfo"]?.(
+        "articles_fts",
+        "SQLite",
+        new Set([10, 1]),
+      );
+      expect(setWeightsMatch?.["success"]).toBe(true);
+      const setScore = (
+        setWeightsMatch?.["results"] as Record<string, unknown>[]
+      )?.[0]?.["bm25"] as number;
+      expect(setScore).not.toBe(baseScore);
+
+      const int32WeightsMatch = await textApi["ftsMatchInfo"]?.(
+        "articles_fts",
+        "SQLite",
+        new Int32Array([10, 1]),
+      );
+      expect(int32WeightsMatch?.["success"]).toBe(true);
+      expect(
+        (int32WeightsMatch?.["results"] as Record<string, unknown>[])?.[0]?.[
+          "bm25"
+        ],
+      ).toBeCloseTo(setScore, 5);
+
+      const bigIntWeightsMatch = await textApi["ftsMatchInfo"]?.(
+        "articles_fts",
+        "SQLite",
+        new BigInt64Array([10n, 1n]),
+      );
+      expect(bigIntWeightsMatch?.["success"]).toBe(true);
+      expect(
+        (bigIntWeightsMatch?.["results"] as Record<string, unknown>[])?.[0]?.[
+          "bm25"
+        ],
+      ).toBeCloseTo(setScore, 5);
+
+      // Sparse CSV string rejected for bm25Weights while trailing comma is accepted
+      const trailingCommaWeights = await textApi["ftsMatchInfo"]?.({
+        table: "articles_fts",
+        query: "SQLite",
+        bm25Weights: "10, 1,",
+      });
+      expect(trailingCommaWeights?.["success"]).toBe(true);
+
+      const sparseCommaWeights = await textApi["ftsMatchInfo"]?.({
+        table: "articles_fts",
+        query: "SQLite",
+        bm25Weights: "10, , 1",
+      });
+      expect(sparseCommaWeights?.["success"]).toBe(false);
+      expect(sparseCommaWeights?.["code"]).toBe("VALIDATION_ERROR");
+
+      // 5. Qualified column table derivation in ftsHeadline (object and 2-arg positional)
+      const derivedHeadlineObj = await textApi["ftsHeadline"]?.({
+        column: "articles_fts.title",
+        query: "SQLite",
+      });
+      expect(derivedHeadlineObj?.["success"]).toBe(true);
+      expect(derivedHeadlineObj?.["rowCount"]).toBeGreaterThan(0);
+
+      const derivedHeadlinePos = await textApi["ftsHeadline"]?.(
+        "articles_fts.title",
+        "SQLite",
+      );
+      expect(derivedHeadlinePos?.["success"]).toBe(true);
+      expect(derivedHeadlinePos?.["rowCount"]).toBeGreaterThan(0);
+    });
   });
 });

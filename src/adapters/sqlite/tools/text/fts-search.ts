@@ -31,6 +31,38 @@ function isPlainRecord(val: unknown): val is Record<string, unknown> {
   return typeof val === "object" && val !== null && !Array.isArray(val);
 }
 
+function splitUnquotedDots(ref: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let inQuote: string | null = null;
+  for (let i = 0; i < ref.length; i++) {
+    const ch = ref[i] ?? "";
+    if (inQuote !== null) {
+      current += ch;
+      if (inQuote === "[") {
+        if (ch === "]") inQuote = null;
+      } else if (ch === inQuote) {
+        if (ref[i + 1] === inQuote) {
+          current += ref[i + 1] ?? "";
+          i++;
+        } else {
+          inQuote = null;
+        }
+      }
+    } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+      inQuote = ch;
+      current += ch;
+    } else if (ch === ".") {
+      parts.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  parts.push(current.trim());
+  return parts;
+}
+
 function buildFtsSelectColumns(
   includeRowData: boolean,
   validColumns: string[],
@@ -82,6 +114,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
                 adapter,
                 params["query"],
                 params["table"],
+                true,
               );
             } catch {
               throw parseErr;
@@ -113,6 +146,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
             adapter,
             input.table,
             input.schema,
+            true,
           );
         } catch (err: unknown) {
           // Support attached-DB 3-arg positional call: ftsSearch("attached_db", "fts_tbl", "query")
@@ -140,6 +174,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
                 adapter,
                 input.query,
                 input.table,
+                true,
               );
             } catch {
               throw err;
@@ -190,7 +225,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
               ...(input.includeFacets ? { facets: {} } : {}),
             };
           }
-          const effectiveTableSchema = resolved.schema || "main";
+          let effectiveTableSchema = resolved.schema || "main";
           let hasWildcardAll = false;
           const resolvedCols: string[] = [];
           for (const col of input.columns) {
@@ -204,17 +239,43 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
             ) {
               hasWildcardAll = true;
             } else {
-              resolvedCols.push(
-                resolveFtsColumn(
-                  col,
-                  validColumnsSearch,
-                  resolved.table,
-                  effectiveTableSchema,
-                ).bareCol,
-              );
+              try {
+                resolvedCols.push(
+                  resolveFtsColumn(
+                    col,
+                    validColumnsSearch,
+                    resolved.table,
+                    effectiveTableSchema,
+                  ).bareCol,
+                );
+              } catch (colErr: unknown) {
+                if (
+                  colErr instanceof ResourceNotFoundError &&
+                  input.schema === undefined &&
+                  input.columns.length === 1
+                ) {
+                  try {
+                    const swappedResolved = await resolveFtsTableTarget(
+                      adapter,
+                      input.table,
+                      input.query,
+                    );
+                    input.schema = swappedResolved.schema;
+                    input.table = swappedResolved.table;
+                    input.query = col;
+                    input.columns = undefined;
+                    resolved = swappedResolved;
+                    effectiveTableSchema = resolved.schema || "main";
+                    break;
+                  } catch {
+                    throw colErr;
+                  }
+                }
+                throw colErr;
+              }
             }
           }
-          if (!hasWildcardAll) {
+          if (!hasWildcardAll && input.columns !== undefined) {
             canonicalColumns = resolvedCols;
             if (
               input.query.trim() !== "*" &&
@@ -419,6 +480,7 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
       let createSql = "";
       try {
         // Support attached-DB 3-arg positional call: ftsMatchInfo("attached_db", "fts_tbl", "query")
+        // or swapped 3-arg positional call: ftsMatchInfo("fts_tbl", "main", "query")
         // where Code Mode mapped (schema, table, query) -> (table, query, format: query)
         let effectiveParams: unknown = params;
         if (
@@ -428,18 +490,21 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
           typeof params["query"] === "string" &&
           typeof params["format"] === "string" &&
           params["format"].trim() !== "" &&
-          !/^(?:bm25|rank)$/i.test(params["format"].trim())
+          !/^(?:bm25|rank|summary|raw)$/i.test(
+            params["format"].trim().replace(/^["'`]|["'`]$/g, "").trim(),
+          )
         ) {
           try {
-            await resolveFtsTableTarget(
+            const shiftedTarget = await resolveFtsTableTarget(
               adapter,
               params["query"],
               params["table"],
+              true,
             );
             const shifted: Record<string, unknown> = {
               ...params,
-              schema: params["table"],
-              table: params["query"],
+              schema: shiftedTarget.schema,
+              table: shiftedTarget.table,
               query: params["format"],
             };
             Reflect.deleteProperty(shifted, "format");
@@ -465,6 +530,7 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
             adapter,
             input.table,
             input.schema,
+            true,
           );
         } catch (err: unknown) {
           if (
@@ -479,9 +545,10 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
                 adapter,
                 input.query,
                 input.table,
+                true,
               );
-              input.schema = input.table;
-              input.table = input.query;
+              input.schema = shiftedResolved.schema;
+              input.table = shiftedResolved.table;
               input.query = effectiveParams["format"];
               input.format = "bm25";
               resolved = shiftedResolved;
@@ -626,6 +693,7 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
             adapter,
             input.table,
             input.schema,
+            true,
           );
         } catch (err: unknown) {
           // Support attached-DB 3/4-arg positional call:
@@ -641,9 +709,10 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
                 adapter,
                 input.query,
                 input.table,
+                true,
               );
-              input.schema = input.table;
-              input.table = input.query;
+              input.schema = shiftedResolved.schema;
+              input.table = shiftedResolved.table;
               input.query = input.column;
               if (
                 isPlainRecord(params) &&
@@ -657,6 +726,53 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
               }
               resolved = shiftedResolved;
             } catch {
+              throw err;
+            }
+          } else if (
+            err instanceof ResourceNotFoundError &&
+            input.column === undefined &&
+            input.table.includes(".")
+          ) {
+            // Support 2-arg qualified table.column call:
+            // ftsHeadline("fts_tbl.col", "query") or ftsHeadline("main.fts_tbl.col", "query")
+            const dotParts = splitUnquotedDots(input.table.trim());
+            const candidateTable =
+              dotParts.length === 2 &&
+              dotParts[0] !== undefined &&
+              dotParts[0] !== "" &&
+              dotParts[1] !== undefined &&
+              dotParts[1] !== ""
+                ? dotParts[0]
+                : dotParts.length === 3 &&
+                    dotParts[0] !== undefined &&
+                    dotParts[0] !== "" &&
+                    dotParts[1] !== undefined &&
+                    dotParts[1] !== "" &&
+                    dotParts[2] !== undefined &&
+                    dotParts[2] !== ""
+                  ? `${dotParts[0]}.${dotParts[1]}`
+                  : undefined;
+            const candidateCol =
+              dotParts.length === 2
+                ? dotParts[1]
+                : dotParts.length === 3
+                  ? dotParts[2]
+                  : undefined;
+            if (candidateTable !== undefined && candidateCol !== undefined) {
+              try {
+                const derivedResolved = await resolveFtsTableTarget(
+                  adapter,
+                  candidateTable,
+                  input.schema,
+                  true,
+                );
+                input.table = candidateTable;
+                input.column = candidateCol;
+                resolved = derivedResolved;
+              } catch {
+                throw err;
+              }
+            } else {
               throw err;
             }
           } else {
@@ -690,14 +806,64 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
             resolved.schema || "main",
           )
         ) {
-          const resolvedCol = resolveFtsColumn(
-            input.column,
-            validColumnsSearch,
-            resolved.table,
-            resolved.schema || "main",
-          );
-          columnIndex = resolvedCol.colIdx;
-          snippetColumnIndex = resolvedCol.colIdx;
+          try {
+            const resolvedCol = resolveFtsColumn(
+              input.column,
+              validColumnsSearch,
+              resolved.table,
+              resolved.schema || "main",
+            );
+            columnIndex = resolvedCol.colIdx;
+            snippetColumnIndex = resolvedCol.colIdx;
+          } catch (colErr: unknown) {
+            if (
+              colErr instanceof ResourceNotFoundError &&
+              input.schema === undefined
+            ) {
+              try {
+                const swappedResolved = await resolveFtsTableTarget(
+                  adapter,
+                  input.table,
+                  input.query,
+                );
+                input.schema = swappedResolved.schema;
+                input.table = swappedResolved.table;
+                input.query = input.column;
+                resolved = swappedResolved;
+                if (
+                  isPlainRecord(params) &&
+                  typeof params["startSel"] === "string" &&
+                  params["stopSel"] === undefined
+                ) {
+                  input.column = params["startSel"];
+                  input.startSel = "<b>";
+                  if (
+                    !isFtsAllColumnsWildcard(
+                      input.column,
+                      validColumnsSearch,
+                      resolved.table,
+                      resolved.schema || "main",
+                    )
+                  ) {
+                    const resolvedCol = resolveFtsColumn(
+                      input.column,
+                      validColumnsSearch,
+                      resolved.table,
+                      resolved.schema || "main",
+                    );
+                    columnIndex = resolvedCol.colIdx;
+                    snippetColumnIndex = resolvedCol.colIdx;
+                  }
+                } else {
+                  input.column = undefined;
+                }
+              } catch {
+                throw colErr;
+              }
+            } else {
+              throw colErr;
+            }
+          }
         }
 
         // Escape single quotes in query

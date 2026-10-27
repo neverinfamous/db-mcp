@@ -417,6 +417,7 @@ export async function handleFtsQueryError(
     if (
       err.message.includes("fts5: column queries are not supported") ||
       err.message.includes("fts5: phrase queries are not supported") ||
+      err.message.includes("fts5: NEAR queries are not supported") ||
       err.message.includes("table does not support scanning")
     ) {
       return new ValidationError(

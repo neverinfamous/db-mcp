@@ -10,7 +10,20 @@
  * a parsed JSON object).
  */
 export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    !ArrayBuffer.isView(value) &&
+    !(value instanceof Set) &&
+    !(value instanceof Map) &&
+    !(value instanceof Date) &&
+    !(value instanceof RegExp) &&
+    !(value instanceof ArrayBuffer) &&
+    !/^\[object (?:Set|Map|Date|RegExp|ArrayBuffer|SharedArrayBuffer|DataView|(?:BigInt|BigUint|Int|Uint|Float)(?:8|16|32|64)(?:Clamped)?Array)\]$/.test(
+      Object.prototype.toString.call(value),
+    )
+  );
 }
 
 /**

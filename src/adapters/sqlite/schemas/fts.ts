@@ -82,6 +82,43 @@ const coerceColumnSize = (val: unknown): unknown => {
   return coerceNumber(val);
 };
 
+const NUMERIC_TYPED_ARRAY_TAGS = new Set([
+  "[object Float32Array]",
+  "[object Float64Array]",
+  "[object Int8Array]",
+  "[object Uint8ClampedArray]",
+  "[object Int16Array]",
+  "[object Uint16Array]",
+  "[object Int32Array]",
+  "[object Uint32Array]",
+]);
+
+const isNumericTypedArray = (val: unknown): val is ArrayLike<number> => {
+  if (val === null || typeof val !== "object") return false;
+  if (
+    val instanceof Float32Array ||
+    val instanceof Float64Array ||
+    val instanceof Int8Array ||
+    val instanceof Uint8ClampedArray ||
+    val instanceof Int16Array ||
+    val instanceof Uint16Array ||
+    val instanceof Int32Array ||
+    val instanceof Uint32Array
+  ) {
+    return true;
+  }
+  return NUMERIC_TYPED_ARRAY_TAGS.has(Object.prototype.toString.call(val));
+};
+
+const isBigIntTypedArray = (val: unknown): val is ArrayLike<bigint> => {
+  if (val === null || typeof val !== "object") return false;
+  if (val instanceof BigInt64Array || val instanceof BigUint64Array) {
+    return true;
+  }
+  const tag = Object.prototype.toString.call(val);
+  return tag === "[object BigInt64Array]" || tag === "[object BigUint64Array]";
+};
+
 const coerceNumberArray = (val: unknown): unknown => {
   if (val === null) return undefined;
   const rawVal =
@@ -112,24 +149,19 @@ const coerceNumberArray = (val: unknown): unknown => {
       const hasOpen = trimmed.startsWith("[");
       const hasClose = trimmed.endsWith("]");
       if (hasOpen !== hasClose) return rawVal;
-      const cleaned = hasOpen && hasClose ? trimmed.slice(1, -1) : trimmed;
-      const parts = cleaned
-        .split(",")
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0);
-      if (parts.length > 0) {
+      const cleaned = (hasOpen && hasClose ? trimmed.slice(1, -1) : trimmed)
+        .trim()
+        .replace(/,\s*$/, "");
+      if (cleaned.length > 0) {
+        const parts = cleaned.split(",").map((s) => s.trim());
+        if (parts.some((s) => s.length === 0)) return rawVal;
         return parts.map(coerceNumber);
       }
     }
-  } else if (
-    rawVal instanceof Float32Array ||
-    rawVal instanceof Float64Array ||
-    (rawVal !== null &&
-      typeof rawVal === "object" &&
-      (Object.prototype.toString.call(rawVal) === "[object Float32Array]" ||
-        Object.prototype.toString.call(rawVal) === "[object Float64Array]"))
-  ) {
-    return Array.from(rawVal as ArrayLike<number>).map(coerceNumber);
+  } else if (isNumericTypedArray(rawVal)) {
+    return Array.from(rawVal).map(coerceNumber);
+  } else if (isBigIntTypedArray(rawVal)) {
+    return Array.from(rawVal).map(coerceNumber);
   }
   return rawVal;
 };

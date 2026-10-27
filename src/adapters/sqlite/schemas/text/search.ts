@@ -1511,7 +1511,7 @@ const resolveTableAlias = (val: unknown): unknown => {
       }
       return unwrapped;
     };
-    const column = pickAliasValue(
+    const rawColumn = pickAliasValue(
       unwrapSingleColumnValue(normalized["column"]),
       unwrapSingleColumnValue(normalized["columnName"]),
       unwrapSingleColumnValue(normalized["col"]),
@@ -1519,6 +1519,9 @@ const resolveTableAlias = (val: unknown): unknown => {
       unwrapSingleColumnValue(normalized["columns"]),
       unwrapSingleColumnValue(normalized["cols"]),
     );
+    const derived = deriveTableFromQualifiedColumn(table, rawColumn);
+    const effectiveTable = derived.table;
+    const column = derived.column;
     const startSel =
       normalized["startSel"] ??
       normalized["startMarker"] ??
@@ -1557,7 +1560,7 @@ const resolveTableAlias = (val: unknown): unknown => {
     );
 
     const res: Record<string, unknown> = { ...normalized };
-    if (table !== undefined) res["table"] = table;
+    if (effectiveTable !== undefined) res["table"] = effectiveTable;
     if (query !== undefined) res["query"] = query;
     if (column !== undefined) res["column"] = column;
     if (startSel !== undefined) res["startSel"] = startSel;
