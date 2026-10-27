@@ -36,8 +36,17 @@ const coerceOperator = (val: unknown): unknown => {
 };
 
 const normalizeConditionItem = (item: unknown): unknown => {
-  if (typeof item === "object" && item !== null && !Array.isArray(item)) {
-    const record = { ...(item as Record<string, unknown>) };
+  const resolvedItem: unknown =
+    item instanceof Map ||
+    Object.prototype.toString.call(item) === "[object Map]"
+      ? Object.fromEntries(item as Iterable<[PropertyKey, unknown]>)
+      : item;
+  if (
+    typeof resolvedItem === "object" &&
+    resolvedItem !== null &&
+    !Array.isArray(resolvedItem)
+  ) {
+    const record = { ...(resolvedItem as Record<string, unknown>) };
     if (!("column" in record)) {
       if ("field" in record && typeof record["field"] === "string") {
         record["column"] = record["field"];
@@ -161,6 +170,12 @@ export const normalizeConditions = (val: unknown): unknown => {
     Object.prototype.toString.call(parsed) === "[object Set]"
   ) {
     parsed = Array.from(parsed as Iterable<unknown>);
+  }
+  if (
+    parsed instanceof Map ||
+    Object.prototype.toString.call(parsed) === "[object Map]"
+  ) {
+    parsed = Object.fromEntries(parsed as Iterable<[unknown, unknown]>);
   }
   if (Array.isArray(parsed)) {
     return parsed.map(normalizeConditionItem);

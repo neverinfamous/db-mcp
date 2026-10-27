@@ -19,6 +19,7 @@ import {
   quoteTableColumn,
   normalizeConvenienceConditions,
 } from "../core/convenience.js";
+import { validateConvenienceTableExists } from "../core/convenience-schemas.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { isDateObject } from "../json-helpers/helpers.js";
 
@@ -160,7 +161,7 @@ export function resolveConditionsPolymorphism(params: unknown): unknown {
 export function validateJsonKeysPath(path: string): void {
   validateJsonPath(path);
   const unquotedPath = path.replace(
-    /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'/g,
+    /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'|\["(?:[^"\\]|\\.)*"\]|\['(?:[^'\\]|\\.)*'\]/g,
     "",
   );
   if (unquotedPath.includes("[*]")) {
@@ -186,7 +187,7 @@ export function validateJsonKeysPath(path: string): void {
 export function validateJsonEachPath(path: string): void {
   validateJsonPath(path);
   const unquotedPath = path.replace(
-    /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'/g,
+    /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'|\["(?:[^"\\]|\\.)*"\]|\['(?:[^'\\]|\\.)*'\]/g,
     "",
   );
   if (unquotedPath.includes("[*]")) {
@@ -361,7 +362,7 @@ export function unwrapSingleStringFields(
 export async function resolveAttachedSchemaPositionalShift(
   adapter: SqliteAdapter,
   params: unknown,
-  thirdKey: "outputFormat" | "sampleSize" | "whereClause",
+  thirdKey: "outputFormat" | "sampleSize" | "whereClause" | "path",
 ): Promise<unknown> {
   if (!isRecord(params)) return params;
   const rawTable = params["table"];
@@ -393,6 +394,9 @@ export async function resolveAttachedSchemaPositionalShift(
     return params;
   }
   if (thirdKey === "sampleSize" && !isNaN(Number(cleanThird))) {
+    return params;
+  }
+  if (thirdKey === "path" && cleanThird.startsWith("$")) {
     return params;
   }
   if (
@@ -431,6 +435,110 @@ export async function resolveAttachedSchemaPositionalShift(
     }
   } catch {
     // Ignore pragma errors and let normal validation proceed
+  }
+  return params;
+}
+
+function splitLastUnquotedDot(
+  ref: string,
+): { prefix: string; suffix: string } | null {
+  let inQuote: string | null = null;
+  let lastDot = -1;
+  for (let i = 0; i < ref.length; i++) {
+    const ch = ref[i];
+    if (inQuote !== null) {
+      if (ch === inQuote) {
+        if (i + 1 < ref.length && ref[i + 1] === inQuote) {
+          i++;
+        } else {
+          inQuote = null;
+        }
+      } else if (inQuote === "[" && ch === "]") {
+        inQuote = null;
+      }
+    } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+      inQuote = ch;
+    } else if (ch === ".") {
+      lastDot = i;
+    }
+  }
+  if (lastDot <= 0 || lastDot >= ref.length - 1) return null;
+  return {
+    prefix: ref.slice(0, lastDot).trim(),
+    suffix: ref.slice(lastDot + 1).trim(),
+  };
+}
+
+export async function resolveDottedTableColumnParam(
+  adapter: SqliteAdapter,
+  params: unknown,
+): Promise<unknown> {
+  if (!isRecord(params)) return params;
+  const rawTable = params["table"];
+  const rawCol = params["column"];
+  if (
+    typeof rawTable === "string" &&
+    (rawCol === undefined ||
+      (typeof rawCol === "string" && rawCol.trim().startsWith("$")) ||
+      typeof rawCol === "number" ||
+      typeof rawCol === "bigint" ||
+      (typeof rawCol === "string" && /^-?\d+$/.test(rawCol.trim())))
+  ) {
+    const split = splitLastUnquotedDot(rawTable.trim());
+    if (split !== null) {
+      const directExists = await validateConvenienceTableExists(
+        adapter,
+        rawTable,
+      );
+      if (directExists !== null) {
+        const prefixExists = await validateConvenienceTableExists(
+          adapter,
+          split.prefix,
+        );
+        if (prefixExists === null) {
+          const nextParams: Record<string, unknown> = {
+            ...params,
+            table: split.prefix,
+            column: split.suffix,
+          };
+          if (
+            typeof rawCol === "string" &&
+            rawCol.trim().startsWith("$") &&
+            params["path"] === undefined
+          ) {
+            nextParams["path"] = rawCol;
+          } else if (
+            rawCol !== undefined &&
+            typeof rawCol !== "string" &&
+            params["limit"] === undefined
+          ) {
+            nextParams["limit"] = rawCol;
+          } else if (
+            typeof rawCol === "string" &&
+            /^-?\d+$/.test(rawCol.trim()) &&
+            params["limit"] === undefined
+          ) {
+            nextParams["limit"] = rawCol;
+          }
+          return nextParams;
+        }
+      }
+    }
+  } else if (rawTable === undefined && typeof rawCol === "string") {
+    const split = splitLastUnquotedDot(rawCol.trim());
+    if (split !== null) {
+      const prefixExists = await validateConvenienceTableExists(
+        adapter,
+        split.prefix,
+      );
+      if (prefixExists === null) {
+        return {
+          ...params,
+          table: split.prefix,
+          column: split.suffix,
+        };
+      }
+    }
   }
   return params;
 }

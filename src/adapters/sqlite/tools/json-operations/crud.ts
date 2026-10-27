@@ -58,6 +58,8 @@ import {
   resolveConditionsPolymorphism,
   unwrapSinglePathParam,
   unwrapSingleStringFields,
+  resolveAttachedSchemaPositionalShift,
+  resolveDottedTableColumnParam,
   resolveValidatedColumnAndConditions,
 } from "./helpers.js";
 
@@ -255,6 +257,15 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
           ["table", "column"],
         );
         aliasedParams = unwrapSinglePathParam(aliasedParams);
+        aliasedParams = await resolveAttachedSchemaPositionalShift(
+          adapter,
+          aliasedParams,
+          "path",
+        );
+        aliasedParams = await resolveDottedTableColumnParam(
+          adapter,
+          aliasedParams,
+        );
         input = JsonExtractSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -1137,7 +1148,7 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
 function validateJsonReadPath(path: string, toolName: string): void {
   validateJsonPath(path);
   const unquotedPath = path.replace(
-    /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'/g,
+    /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'|\["(?:[^"\\]|\\.)*"\]|\['(?:[^'\\]|\\.)*'\]/g,
     "",
   );
   if (unquotedPath.includes("[*]")) {
@@ -1212,6 +1223,15 @@ export function createJsonTypeTool(adapter: SqliteAdapter): ToolDefinition {
           ["table", "column"],
         );
         aliasedParams = unwrapSinglePathParam(aliasedParams);
+        aliasedParams = await resolveAttachedSchemaPositionalShift(
+          adapter,
+          aliasedParams,
+          "path",
+        );
+        aliasedParams = await resolveDottedTableColumnParam(
+          adapter,
+          aliasedParams,
+        );
         input = JsonTypeSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -1339,6 +1359,15 @@ export function createJsonArrayLengthTool(
           ["table", "column"],
         );
         aliasedParams = unwrapSinglePathParam(aliasedParams);
+        aliasedParams = await resolveAttachedSchemaPositionalShift(
+          adapter,
+          aliasedParams,
+          "path",
+        );
+        aliasedParams = await resolveDottedTableColumnParam(
+          adapter,
+          aliasedParams,
+        );
         input = JsonArrayLengthSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);

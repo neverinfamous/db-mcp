@@ -33,6 +33,8 @@ import {
   validateJsonEachPath,
   unwrapSinglePathParam,
   unwrapSingleStringFields,
+  resolveAttachedSchemaPositionalShift,
+  resolveDottedTableColumnParam,
   resolveValidatedColumnAndConditions,
 } from "./helpers.js";
 
@@ -86,6 +88,15 @@ export function createJsonKeysTool(adapter: SqliteAdapter): ToolDefinition {
           ["table", "column"],
         );
         aliasedParams = unwrapSinglePathParam(aliasedParams);
+        aliasedParams = await resolveAttachedSchemaPositionalShift(
+          adapter,
+          aliasedParams,
+          "path",
+        );
+        aliasedParams = await resolveDottedTableColumnParam(
+          adapter,
+          aliasedParams,
+        );
         input = JsonKeysSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -221,6 +232,15 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
           ["table", "column"],
         );
         aliasedParams = unwrapSinglePathParam(aliasedParams);
+        aliasedParams = await resolveAttachedSchemaPositionalShift(
+          adapter,
+          aliasedParams,
+          "path",
+        );
+        aliasedParams = await resolveDottedTableColumnParam(
+          adapter,
+          aliasedParams,
+        );
         input = JsonEachSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);

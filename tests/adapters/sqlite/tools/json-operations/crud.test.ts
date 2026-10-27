@@ -381,6 +381,52 @@ describe("createJsonTypeTool", () => {
       expect.anything(),
     );
   });
+
+  it("should support dotted table.column shorthand and Map conditions", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string, params?: unknown[]) => {
+      if (sql.includes("pragma_table_list")) {
+        const tbl = params?.[0];
+        if (tbl === "users") return Promise.resolve({ rows: [{ 1: 1, schema: "main", name: "users" }] });
+        return Promise.resolve({ rows: [] });
+      }
+      if (sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
+        return Promise.resolve({ rows: [{ name: "data" }, { name: "id" }] });
+      }
+      return Promise.resolve({ rows: [{ type: "array" }] });
+    });
+    const tool = createJsonTypeTool(adapter);
+    const result = (await tool.handler(
+      {
+        table: "users.data",
+        column: "$.tags",
+        conditions: new Map([["id", 1]]),
+      },
+      ctx,
+    )) as Record<string, unknown>;
+    expect(result["success"]).toBe(true);
+    expect(result["types"]).toEqual(["array"]);
+  });
+
+  it("should shift attached schema 3-arg positional parameters", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_database_list")) {
+        return Promise.resolve({ rows: [{ name: "aux" }] });
+      }
+      if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
+        return Promise.resolve({ rows: [{ 1: 1, name: "data" }] });
+      }
+      return Promise.resolve({ rows: [{ type: "object" }] });
+    });
+    const tool = createJsonTypeTool(adapter);
+    const result = (await tool.handler(
+      { table: "aux", column: "users", path: "data" },
+      ctx,
+    )) as Record<string, unknown>;
+    expect(result["success"]).toBe(true);
+    expect(result["types"]).toEqual(["object"]);
+  });
 });
 
 // =============================================================================
@@ -436,6 +482,32 @@ describe("createJsonArrayLengthTool", () => {
       ctx,
     )) as any;
     if(!result.success) console.error(result.error); expect(result.success).toBe(true);
+  });
+
+  it("should support dotted table.column shorthand and Map conditions", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string, params?: unknown[]) => {
+      if (sql.includes("pragma_table_list")) {
+        const tbl = params?.[0];
+        if (tbl === "users") return Promise.resolve({ rows: [{ 1: 1, schema: "main", name: "users" }] });
+        return Promise.resolve({ rows: [] });
+      }
+      if (sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
+        return Promise.resolve({ rows: [{ name: "tags" }, { name: "id" }] });
+      }
+      return Promise.resolve({ rows: [{ length: 4 }] });
+    });
+    const tool = createJsonArrayLengthTool(adapter);
+    const result = (await tool.handler(
+      {
+        table: "users.tags",
+        column: "$.items",
+        conditions: new Map([["id", 1]]),
+      },
+      ctx,
+    )) as Record<string, unknown>;
+    expect(result["success"]).toBe(true);
+    expect(result["lengths"]).toEqual([4]);
   });
 });
 

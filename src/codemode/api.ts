@@ -148,6 +148,14 @@ function applyConditionPolymorphism(target: Record<string, unknown>): void {
       target["conditions"] as Iterable<unknown>,
     );
   }
+  if (
+    target["conditions"] instanceof Map ||
+    Object.prototype.toString.call(target["conditions"]) === "[object Map]"
+  ) {
+    target["conditions"] = Object.fromEntries(
+      target["conditions"] as Iterable<[unknown, unknown]>,
+    );
+  }
 
   if (isRecord(target["conditions"])) {
     const cond = target["conditions"];
