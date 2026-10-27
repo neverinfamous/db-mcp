@@ -96,6 +96,26 @@ export function findInvalidJsonJsValue(val: unknown): string | null {
         for (let i = current.length - 1; i >= 0; i--) {
           stack.push(current[i]);
         }
+      } else if (
+        current instanceof Set ||
+        Object.prototype.toString.call(current) === "[object Set]"
+      ) {
+        const items = Array.from(current as Iterable<unknown>);
+        for (let i = items.length - 1; i >= 0; i--) {
+          stack.push(items[i]);
+        }
+      } else if (
+        current instanceof Map ||
+        Object.prototype.toString.call(current) === "[object Map]"
+      ) {
+        const entries = Array.from(current as Iterable<[unknown, unknown]>);
+        for (let i = entries.length - 1; i >= 0; i--) {
+          const entry = entries[i];
+          if (entry !== undefined) {
+            stack.push(entry[1]);
+            stack.push(entry[0]);
+          }
+        }
       } else if (isRecord(current)) {
         const values = Object.values(current);
         for (let i = values.length - 1; i >= 0; i--) {

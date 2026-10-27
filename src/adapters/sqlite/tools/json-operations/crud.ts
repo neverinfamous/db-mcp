@@ -401,6 +401,33 @@ function validateNoNullByteKeys(
     }
     return;
   }
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    for (const item of val as Iterable<unknown>) {
+      validateNoNullByteKeys(item, seen);
+    }
+    return;
+  }
+  if (
+    val instanceof Map ||
+    Object.prototype.toString.call(val) === "[object Map]"
+  ) {
+    for (const [k, v] of val as Iterable<[unknown, unknown]>) {
+      if (typeof k === "string" && k.includes("\x00")) {
+        throw new ValidationError(
+          "JSON object keys cannot contain null bytes",
+          "INVALID_JSON_PATH",
+          {
+            suggestion: "Remove null bytes (\\x00) from JSON object keys.",
+          },
+        );
+      }
+      validateNoNullByteKeys(v, seen);
+    }
+    return;
+  }
   for (const [k, v] of Object.entries(val)) {
     if (k.includes("\x00")) {
       throw new ValidationError(
