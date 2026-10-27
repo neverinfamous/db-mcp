@@ -437,7 +437,26 @@ export async function resolveScopedTableRef(
     const resolved = await validateTableExists(adapter, rawTableInput);
     return { schema: resolved.schema, table: resolved.table, tableRefToValidate: rawTableInput };
   } catch (err: unknown) {
-    if (!(err instanceof ResourceNotFoundError) || !entirelyQuoted) throw err;
+    if (!(err instanceof ResourceNotFoundError)) throw err;
+    if (
+      !entirelyQuoted &&
+      parsedTable.schema !== undefined &&
+      parsedTable.schema !== ""
+    ) {
+      const schemas = await getDatabaseSchemas(adapter);
+      if (
+        !schemas.some(
+          (s) => s.toLowerCase() === parsedTable.schema?.toLowerCase(),
+        )
+      ) {
+        throw databaseNotFoundError(
+          parsedTable.schema,
+          dottedNameSuggestion(parsedTable.schema, parsedTable.table),
+        );
+      }
+      throw err;
+    }
+    if (!entirelyQuoted) throw err;
     const parsedUnquoted = parseTableReference(rawUnquoted);
     if (
       parsedUnquoted.schema !== undefined &&

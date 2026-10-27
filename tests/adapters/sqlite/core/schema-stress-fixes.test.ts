@@ -335,4 +335,65 @@ describe("Schema stress-test fixes", () => {
       expect(trig.rows).toHaveLength(1);
     });
   });
+
+  describe("getIndexes and createIndex edge cases", () => {
+    it("returns DATABASE_NOT_FOUND for unquoted unknown schema prefix in table on getIndexes and createIndex", async () => {
+      const getRes = await call("sqlite_get_indexes", {
+        table: "ghost_db.some_table",
+      });
+      expect(getRes.success).toBe(false);
+      expect(getRes.code).toBe("DATABASE_NOT_FOUND");
+
+      const createRes = await call("sqlite_create_index", {
+        indexName: "idx_ghost",
+        table: "ghost_db.some_table",
+        columns: ["id"],
+      });
+      expect(createRes.success).toBe(false);
+      expect(createRes.code).toBe("DATABASE_NOT_FOUND");
+    });
+
+    it("strips leading WHERE keyword in createIndex condition and rejects empty WHERE", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE idx_where_tbl (id INTEGER PRIMARY KEY, score INTEGER, where_col INTEGER)",
+      );
+
+      const withSpace = await call("sqlite_create_index", {
+        indexName: "idx_where_space",
+        table: "idx_where_tbl",
+        columns: ["score"],
+        condition: "WHERE score > 0",
+      });
+      expect(withSpace.success).toBe(true);
+      expect(withSpace.sql).toContain("WHERE score > 0");
+      expect(withSpace.sql).not.toContain("WHERE WHERE");
+
+      const withParen = await call("sqlite_create_index", {
+        indexName: "idx_where_paren",
+        table: "idx_where_tbl",
+        columns: ["score"],
+        condition: "WHERE(score > 10)",
+      });
+      expect(withParen.success).toBe(true);
+      expect(withParen.sql).toContain("WHERE (score > 10)");
+
+      const colPrefix = await call("sqlite_create_index", {
+        indexName: "idx_where_col_prefix",
+        table: "idx_where_tbl",
+        columns: ["where_col"],
+        condition: "where_col > 0",
+      });
+      expect(colPrefix.success).toBe(true);
+      expect(colPrefix.sql).toContain("WHERE where_col > 0");
+
+      const emptyWhere = await call("sqlite_create_index", {
+        indexName: "idx_where_empty",
+        table: "idx_where_tbl",
+        columns: ["score"],
+        condition: "WHERE   ",
+      });
+      expect(emptyWhere.success).toBe(false);
+      expect(emptyWhere.code).toBe("INVALID_EXPRESSION");
+    });
+  });
 });
