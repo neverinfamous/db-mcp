@@ -3415,8 +3415,26 @@ function normalizeParams(
               !/^(?:true|false)$/i.test(fourthStr) &&
               !/^[+-]?\d+$/.test(fourthStr) &&
               !/^eyJ[A-Za-z0-9+/=_-]+$/.test(fourthStr)));
+        const isFourthOptionsWithCol =
+          args.length === 4 &&
+          isRecord(fourthArg) &&
+          !(
+            "schema" in fourthArg ||
+            "database" in fourthArg ||
+            "db" in fourthArg ||
+            "alias" in fourthArg
+          ) &&
+          ("columns" in fourthArg ||
+            "cols" in fourthArg ||
+            "column" in fourthArg ||
+            "col" in fourthArg ||
+            "field" in fourthArg ||
+            "columnNames" in fourthArg ||
+            "column_names" in fourthArg);
         const hasLeadingSchema =
-          (["main", "temp"].includes(cleanFirst) || isFourthColumnsArg) &&
+          (["main", "temp"].includes(cleanFirst) ||
+            isFourthColumnsArg ||
+            isFourthOptionsWithCol) &&
           firstStr.length > 0 &&
           secondStr.length > 0 &&
           thirdStr.length > 0;

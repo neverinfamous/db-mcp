@@ -1076,6 +1076,36 @@ describe("FTS Tools", () => {
       expect(auxGenRowidSearch?.["success"]).toBe(true);
       expect(auxGenRowidSearch?.["rowCount"]).toBe(1);
 
+      // Attached-DB 3-arg positional ftsSearch with comma in query and 4-arg trailing options with columns
+      await adapter.executeWriteQuery(
+        `INSERT INTO aux_fts_db.aux_standalone_fts VALUES ('Hello, World')`,
+      );
+      const auxCommaSearch = await textApi["ftsSearch"]?.(
+        "aux_fts_db",
+        "aux_standalone_fts",
+        "Hello, World",
+      );
+      expect(auxCommaSearch?.["success"]).toBe(true);
+      expect(auxCommaSearch?.["rowCount"]).toBe(1);
+
+      const auxTrailingColsSearch = await textApi["ftsSearch"]?.(
+        "aux_fts_db",
+        "aux_standalone_fts",
+        "Hello",
+        { columns: ["title"], limit: 5 },
+      );
+      expect(auxTrailingColsSearch?.["success"]).toBe(true);
+      expect(auxTrailingColsSearch?.["rowCount"]).toBe(1);
+
+      const auxTrailingBadColSearch = await textApi["ftsSearch"]?.(
+        "aux_fts_db",
+        "aux_standalone_fts",
+        "Hello",
+        { columns: ["nonexistent_col"], limit: 5 },
+      );
+      expect(auxTrailingBadColSearch?.["success"]).toBe(false);
+      expect(auxTrailingBadColSearch?.["code"]).toBe("COLUMN_NOT_FOUND");
+
       // Attached-DB 4+ arg positional and trailing options calls for ftsMatchInfo and ftsHeadline
       const auxMatch4Arg = await textApi["ftsMatchInfo"]?.(
         "aux_fts_db",

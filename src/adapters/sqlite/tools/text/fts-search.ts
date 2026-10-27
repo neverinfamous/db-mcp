@@ -66,7 +66,38 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
       let rawTableName = "";
       let createSql = "";
       try {
-        const input = FtsSearchSchema.parse(params);
+        let input: ReturnType<typeof FtsSearchSchema.parse>;
+        try {
+          input = FtsSearchSchema.parse(params);
+        } catch (parseErr: unknown) {
+          if (
+            isPlainRecord(params) &&
+            params["schema"] === undefined &&
+            typeof params["table"] === "string" &&
+            typeof params["query"] === "string" &&
+            typeof params["columns"] === "string"
+          ) {
+            try {
+              await resolveFtsTableTarget(
+                adapter,
+                params["query"],
+                params["table"],
+              );
+            } catch {
+              throw parseErr;
+            }
+            const shifted: Record<string, unknown> = {
+              ...params,
+              schema: params["table"],
+              table: params["query"],
+              query: params["columns"],
+            };
+            Reflect.deleteProperty(shifted, "columns");
+            input = FtsSearchSchema.parse(shifted);
+          } else {
+            throw parseErr;
+          }
+        }
         rawTableName = input.table;
         const queryParams: unknown[] = [];
 
@@ -85,28 +116,46 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
           );
         } catch (err: unknown) {
           // Support attached-DB 3-arg positional call: ftsSearch("attached_db", "fts_tbl", "query")
-          // where Code Mode mapped (schema, table, query) -> (table, query, columns: [query])
+          // where Code Mode mapped (schema, table, query) -> (table, query, columns: query)
+          const rawColsParam =
+            isPlainRecord(params) && typeof params["columns"] === "string"
+              ? params["columns"]
+              : input.columns?.length === 1 &&
+                  typeof input.columns[0] === "string"
+                ? input.columns[0]
+                : undefined;
           if (
             err instanceof ResourceNotFoundError &&
             input.schema === undefined &&
-            input.columns?.length === 1 &&
-            typeof input.columns[0] === "string" &&
-            input.columns[0].trim() !== ""
+            rawColsParam !== undefined &&
+            rawColsParam.trim() !== ""
           ) {
+            let shiftedResolved: {
+              schema: string;
+              table: string;
+              displayTable: string;
+            };
             try {
-              const shiftedResolved = await resolveFtsTableTarget(
+              shiftedResolved = await resolveFtsTableTarget(
                 adapter,
                 input.query,
                 input.table,
               );
-              input.schema = input.table;
-              input.table = input.query;
-              input.query = input.columns[0];
-              input.columns = undefined;
-              resolved = shiftedResolved;
             } catch {
               throw err;
             }
+            const shiftedInput = FtsSearchSchema.parse({
+              ...input,
+              schema: input.table,
+              table: input.query,
+              query: rawColsParam,
+              columns: undefined,
+            });
+            input.schema = shiftedInput.schema;
+            input.table = shiftedInput.table;
+            input.query = shiftedInput.query;
+            input.columns = undefined;
+            resolved = shiftedResolved;
           } else {
             throw err;
           }
