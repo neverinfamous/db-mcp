@@ -15614,11 +15614,16 @@ function normalizeParams(
         "idColumn",
         "id_column",
         "idCol",
+        "id_col",
         "vectorColumn",
         "vector_column",
         "vectorCol",
+        "vecCol",
+        "vec_col",
         "embeddingColumn",
         "embedding_column",
+        "embeddingCol",
+        "embedding_col",
         "vecColumn",
         "vec_column",
         "items",
@@ -15675,8 +15680,12 @@ function normalizeParams(
       "vectorColumn" in optsArg ||
       "vector_column" in optsArg ||
       "vectorCol" in optsArg ||
+      "vecCol" in optsArg ||
+      "vec_col" in optsArg ||
       "embeddingColumn" in optsArg ||
       "embedding_column" in optsArg ||
+      "embeddingCol" in optsArg ||
+      "embedding_col" in optsArg ||
       "vecColumn" in optsArg ||
       "vec_column" in optsArg ||
       "column" in optsArg ||
@@ -15685,6 +15694,7 @@ function normalizeParams(
       "idColumn" in optsArg ||
       "id_column" in optsArg ||
       "idCol" in optsArg ||
+      "id_col" in optsArg ||
       "pk" in optsArg ||
       "primaryKey" in optsArg ||
       "primary_key" in optsArg;
@@ -15820,8 +15830,12 @@ function normalizeParams(
           ("vectorColumn" in a ||
             "vector_column" in a ||
             "vectorCol" in a ||
+            "vecCol" in a ||
+            "vec_col" in a ||
             "embeddingColumn" in a ||
             "embedding_column" in a ||
+            "embeddingCol" in a ||
+            "embedding_col" in a ||
             "vecColumn" in a ||
             "vec_column" in a ||
             "column" in a ||
@@ -16013,15 +16027,51 @@ function normalizeParams(
       !Array.isArray(v) &&
       !ArrayBuffer.isView(v) &&
       !isBinaryOrDateValue(v);
-    const posArgsCount =
+    const hasIdOpt = (opts: Record<string, unknown>): boolean =>
+      "id" in opts ||
+      "rowId" in opts ||
+      "row_id" in opts ||
+      "vectorId" in opts ||
+      "vector_id" in opts;
+    const hasVecColOpt = (opts: Record<string, unknown>): boolean =>
+      "vectorColumn" in opts ||
+      "vector_column" in opts ||
+      "vectorCol" in opts ||
+      "vecCol" in opts ||
+      "vec_col" in opts ||
+      "embeddingColumn" in opts ||
+      "embedding_column" in opts ||
+      "embeddingCol" in opts ||
+      "embedding_col" in opts ||
+      "vecColumn" in opts ||
+      "vec_column" in opts ||
+      "column" in opts ||
+      "col" in opts;
+    const hasIdColOpt = (opts: Record<string, unknown>): boolean =>
+      "idColumn" in opts ||
+      "id_column" in opts ||
+      "idCol" in opts ||
+      "id_col" in opts ||
+      "pk" in opts ||
+      "primaryKey" in opts ||
+      "primary_key" in opts;
+    const lastOptArg =
       args.length > 0 && isPlainOptionsObj(args[args.length - 1])
-        ? args.length - 1
-        : args.length;
+        ? (args[args.length - 1] as Record<string, unknown>)
+        : undefined;
+    const optProvidedCount =
+      lastOptArg !== undefined
+        ? (hasIdOpt(lastOptArg) ? 1 : 0) +
+          (hasVecColOpt(lastOptArg) ? 1 : 0) +
+          (hasIdColOpt(lastOptArg) ? 1 : 0)
+        : 0;
+    const posArgsCount =
+      lastOptArg !== undefined ? args.length - 1 : args.length;
     if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
-      (isSqliteSchemaName(args[0]) || posArgsCount >= 5)
+      (isSqliteSchemaName(args[0]) || posArgsCount + optProvidedCount >= 5)
     ) {
       args = [`${args[0].trim()}.${args[1].trim()}`, ...args.slice(2)];
     }
@@ -16072,27 +16122,10 @@ function normalizeParams(
     } else if (args.length === 3) {
       if (isPlainOptionsObj(args[2])) {
         const opts = args[2];
-        const hasIdInOpts =
-          "id" in opts ||
-          "rowId" in opts ||
-          "row_id" in opts ||
-          "vectorId" in opts ||
-          "vector_id" in opts;
+        const hasIdInOpts = hasIdOpt(opts);
         if (hasIdInOpts) {
-          const hasVecColInOpts =
-            "vectorColumn" in opts ||
-            "vector_column" in opts ||
-            "vectorCol" in opts ||
-            "embeddingColumn" in opts ||
-            "vecColumn" in opts ||
-            "column" in opts ||
-            "col" in opts;
-          const hasIdColInOpts =
-            "idColumn" in opts ||
-            "id_column" in opts ||
-            "idCol" in opts ||
-            "pk" in opts ||
-            "primaryKey" in opts;
+          const hasVecColInOpts = hasVecColOpt(opts);
+          const hasIdColInOpts = hasIdColOpt(opts);
           const colParam = hasVecColInOpts
             ? "idColumn"
             : hasIdColInOpts
@@ -16127,26 +16160,9 @@ function normalizeParams(
       }
     } else if (args.length === 4 && isPlainOptionsObj(args[3])) {
       const opts = args[3];
-      const hasIdInOpts =
-        "id" in opts ||
-        "rowId" in opts ||
-        "row_id" in opts ||
-        "vectorId" in opts ||
-        "vector_id" in opts;
-      const hasVecColInOpts =
-        "vectorColumn" in opts ||
-        "vector_column" in opts ||
-        "vectorCol" in opts ||
-        "embeddingColumn" in opts ||
-        "vecColumn" in opts ||
-        "column" in opts ||
-        "col" in opts;
-      const hasIdColInOpts =
-        "idColumn" in opts ||
-        "id_column" in opts ||
-        "idCol" in opts ||
-        "pk" in opts ||
-        "primaryKey" in opts;
+      const hasIdInOpts = hasIdOpt(opts);
+      const hasVecColInOpts = hasVecColOpt(opts);
+      const hasIdColInOpts = hasIdColOpt(opts);
       if (
         hasIdInOpts &&
         typeof args[1] === "string" &&
@@ -16272,17 +16288,55 @@ function normalizeParams(
       return false;
     };
 
+    const hasIdsOpt = (opts: Record<string, unknown>): boolean =>
+      "ids" in opts ||
+      "id" in opts ||
+      "rowId" in opts ||
+      "row_id" in opts ||
+      "rowIds" in opts ||
+      "row_ids" in opts ||
+      "vectorId" in opts ||
+      "vector_id" in opts ||
+      "vectorIds" in opts ||
+      "vector_ids" in opts ||
+      "values" in opts;
+    const hasIdColOpt = (opts: Record<string, unknown>): boolean =>
+      "idColumn" in opts ||
+      "id_column" in opts ||
+      "idCol" in opts ||
+      "id_col" in opts ||
+      "pk" in opts ||
+      "primaryKey" in opts ||
+      "primary_key" in opts;
+
     if (
+      args.length === 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      !isNumericOrListIdArg(args[1]) &&
+      isPlainOptionsObj(args[2]) &&
+      hasIdsOpt(args[2]) &&
+      hasIdColOpt(args[2])
+    ) {
+      args = [`${args[0].trim()}.${args[1].trim()}`, args[2]];
+    } else if (
       args.length >= 4 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
       !isNumericOrListIdArg(args[1]) &&
       ((typeof args[2] === "string" &&
         !isNumericOrListIdArg(args[2]) &&
-        (isExplicitIdCollection(args[3]) || isNumericOrListIdArg(args[3]))) ||
+        (isExplicitIdCollection(args[3]) ||
+          isNumericOrListIdArg(args[3]) ||
+          (isIdColName(args[2]) && !isIdColName(args[1])))) ||
         (isExplicitIdCollection(args[2]) &&
           typeof args[3] === "string" &&
-          !isNumericOrListIdArg(args[3])))
+          !isNumericOrListIdArg(args[3])) ||
+        (isPlainOptionsObj(args[args.length - 1]) &&
+          ((hasIdColOpt(args[args.length - 1] as Record<string, unknown>) &&
+            (isExplicitIdCollection(args[2]) ||
+              isNumericOrListIdArg(args[2]))) ||
+            hasIdsOpt(args[args.length - 1] as Record<string, unknown>))))
     ) {
       args = [`${args[0].trim()}.${args[1].trim()}`, ...args.slice(2)];
     }
@@ -16291,18 +16345,7 @@ function normalizeParams(
       effectiveParamMapping = ["table", "ids"];
     } else if (args.length === 3 && isPlainOptionsObj(args[2])) {
       const opts = args[2];
-      const hasIdsInOpts =
-        "ids" in opts ||
-        "id" in opts ||
-        "rowId" in opts ||
-        "row_id" in opts ||
-        "rowIds" in opts ||
-        "row_ids" in opts ||
-        "vectorId" in opts ||
-        "vector_id" in opts ||
-        "vectorIds" in opts ||
-        "vector_ids" in opts ||
-        "values" in opts;
+      const hasIdsInOpts = hasIdsOpt(opts);
       effectiveParamMapping = [
         "table",
         hasIdsInOpts ? "idColumn" : "ids",
@@ -16323,13 +16366,7 @@ function normalizeParams(
       const lastArg = args[args.length - 1];
       const lastOpts = isPlainOptionsObj(lastArg) ? lastArg : undefined;
       const hasIdColInOpts =
-        lastOpts !== undefined &&
-        ("idColumn" in lastOpts ||
-          "id_column" in lastOpts ||
-          "idCol" in lastOpts ||
-          "pk" in lastOpts ||
-          "primaryKey" in lastOpts ||
-          "primary_key" in lastOpts);
+        lastOpts !== undefined && hasIdColOpt(lastOpts);
       const idArgsSlice = args.slice(2, lastOpts !== undefined ? -1 : undefined);
       if (hasIdColInOpts) {
         effectiveParamMapping = [
@@ -16402,8 +16439,12 @@ function normalizeParams(
       ("vectorColumn" in v ||
         "vector_column" in v ||
         "vectorCol" in v ||
+        "vecCol" in v ||
+        "vec_col" in v ||
         "embeddingColumn" in v ||
         "embedding_column" in v ||
+        "embeddingCol" in v ||
+        "embedding_col" in v ||
         "vecColumn" in v ||
         "vec_column" in v ||
         "column" in v ||
@@ -16523,8 +16564,12 @@ function normalizeParams(
       ("vectorColumn" in v ||
         "vector_column" in v ||
         "vectorCol" in v ||
+        "vecCol" in v ||
+        "vec_col" in v ||
         "embeddingColumn" in v ||
         "embedding_column" in v ||
+        "embeddingCol" in v ||
+        "embedding_col" in v ||
         "vecColumn" in v ||
         "vec_column" in v ||
         "column" in v ||
@@ -16636,8 +16681,12 @@ function normalizeParams(
         v["vectorColumn"] ??
         v["vector_column"] ??
         v["vectorCol"] ??
+        v["vecCol"] ??
+        v["vec_col"] ??
         v["embeddingColumn"] ??
         v["embedding_column"] ??
+        v["embeddingCol"] ??
+        v["embedding_col"] ??
         v["vecColumn"] ??
         v["vec_column"] ??
         v["column"] ??
@@ -16654,8 +16703,12 @@ function normalizeParams(
       ("vectorColumn" in v ||
         "vector_column" in v ||
         "vectorCol" in v ||
+        "vecCol" in v ||
+        "vec_col" in v ||
         "embeddingColumn" in v ||
         "embedding_column" in v ||
+        "embeddingCol" in v ||
+        "embedding_col" in v ||
         "vecColumn" in v ||
         "vec_column" in v ||
         "column" in v ||
@@ -17482,13 +17535,21 @@ function normalizeParams(
           "idColumn",
           "id_column",
           "idCol",
+          "id_col",
           "pk",
           "primaryKey",
+          "primary_key",
           "vectorColumn",
           "vector_column",
           "vectorCol",
+          "vecCol",
+          "vec_col",
           "embeddingColumn",
+          "embedding_column",
+          "embeddingCol",
+          "embedding_col",
           "vecColumn",
+          "vec_column",
           "column",
           "col",
         ]);
@@ -21474,7 +21535,9 @@ function normalizeParams(
                     "vecWeight",
                     "embeddingWeight",
                     "embeddingColumn",
+                    "embeddingCol",
                     "vecColumn",
+                    "vecCol",
                     "vectorCol",
                     "metric",
                     "distanceMetric",

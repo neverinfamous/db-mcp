@@ -929,6 +929,7 @@ export async function tryResolveSwappedAttachedStoreTarget(
   resolvedTable: { safeTable: string; schema?: string; table: string },
   rawIdCol: string,
   rawVectorCol: string,
+  requireVectorColumn = true,
 ): Promise<{
   resolvedTable: { safeTable: string; schema?: string; table: string };
   idColumn: string;
@@ -1037,16 +1038,21 @@ export async function tryResolveSwappedAttachedStoreTarget(
         colLower === "oid" ||
         colLower.endsWith(".id") ||
         colLower.endsWith("_id");
-      if (isPkOrId && (hasVectorCol || !hasIdCol) && colLower !== "vector") {
+      if (
+        (!requireVectorColumn && matchedRow !== undefined) ||
+        (isPkOrId && (hasVectorCol || !hasIdCol) && colLower !== "vector")
+      ) {
         nextIdColName = remainingCol;
         nextVecColName = "vector";
       }
     }
-    const targetVecExists = altPragma.rows.some(
-      (r) =>
-        typeof r["name"] === "string" &&
-        r["name"].toLowerCase() === nextVecColName.toLowerCase(),
-    );
+    const targetVecExists =
+      !requireVectorColumn ||
+      altPragma.rows.some(
+        (r) =>
+          typeof r["name"] === "string" &&
+          r["name"].toLowerCase() === nextVecColName.toLowerCase(),
+      );
     const nextIdLower = nextIdColName.toLowerCase();
     const targetIdExists =
       nextIdLower === "rowid" ||
@@ -1824,6 +1830,7 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
             resolvedTable,
             rawIdCol,
             "vector",
+            false,
           );
           if (!swapped) return false;
           resolvedTable = swapped.resolvedTable;

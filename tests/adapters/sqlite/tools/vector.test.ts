@@ -2661,6 +2661,102 @@ describe("Vector Tools", () => {
         })) as { success: boolean; code: string };
         expect(sBadRetCol.success).toBe(false);
         expect(sBadRetCol.code).toBe("COLUMN_NOT_FOUND");
+
+        // get and delete on attached custom tables without a standard 'vector' column and with trailing options
+        await api.schema["createTable"]?.({
+          schema: "aux_vec_db",
+          table: "aux_no_vec_col",
+          columns: [
+            { name: "doc_id", type: "TEXT", primaryKey: true },
+            { name: "emb", type: "TEXT" },
+          ],
+        });
+        await api.core["writeQuery"]?.(
+          "INSERT INTO aux_vec_db.aux_no_vec_col (doc_id, emb) VALUES ('r1', '[1, 0, 0]'), ('r2', '[0, 1, 0]'), ('r3', '[0, 0, 1]')",
+        );
+
+        const getAttached3Opts = (await api.vector["get"]?.(
+          "aux_vec_db",
+          "aux_no_vec_col",
+          { id: "r1", idCol: "doc_id", vecCol: "emb" },
+        )) as { success: boolean; vector: number[] };
+        expect(getAttached3Opts.success).toBe(true);
+        expect(getAttached3Opts.vector).toEqual([1, 0, 0]);
+
+        const getAttached4Opts = (await api.vector["get"]?.(
+          "aux_vec_db",
+          "aux_no_vec_col",
+          "r2",
+          { idCol: "doc_id", vecCol: "emb" },
+        )) as { success: boolean; vector: number[] };
+        expect(getAttached4Opts.success).toBe(true);
+        expect(getAttached4Opts.vector).toEqual([0, 1, 0]);
+
+        const delAttached3Opts = (await api.vector["delete"]?.(
+          "aux_vec_db",
+          "aux_no_vec_col",
+          { idCol: "doc_id", ids: ["r1"] },
+        )) as { success: boolean; deleted: number };
+        expect(delAttached3Opts.success).toBe(true);
+        expect(delAttached3Opts.deleted).toBe(1);
+
+        const delAttached4Opts = (await api.vector["delete"]?.(
+          "aux_vec_db",
+          "aux_no_vec_col",
+          ["r2"],
+          { idCol: "doc_id" },
+        )) as { success: boolean; deleted: number };
+        expect(delAttached4Opts.success).toBe(true);
+        expect(delAttached4Opts.deleted).toBe(1);
+
+        const delAttachedStrId = (await api.vector["delete"]?.(
+          "aux_vec_db",
+          "aux_no_vec_col",
+          "doc_id",
+          "r3",
+        )) as { success: boolean; deleted: number };
+        expect(delAttachedStrId.success).toBe(true);
+        expect(delAttachedStrId.deleted).toBe(1);
+
+        // delete(schema, table, ids) on attached table with id PK and non-standard vector column name
+        await api.schema["createTable"]?.({
+          schema: "aux_vec_db",
+          table: "aux_id_emb_only",
+          columns: [
+            { name: "id", type: "INTEGER", primaryKey: true },
+            { name: "emb", type: "TEXT" },
+          ],
+        });
+        await api.core["writeQuery"]?.(
+          "INSERT INTO aux_vec_db.aux_id_emb_only (id, emb) VALUES (1, '[1, 0]'), (2, '[0, 1]')",
+        );
+        const delAttachedIdEmb = (await api.vector["delete"]?.(
+          "aux_vec_db",
+          "aux_id_emb_only",
+          [1],
+        )) as { success: boolean; deleted: number };
+        expect(delAttachedIdEmb.success).toBe(true);
+        expect(delAttachedIdEmb.deleted).toBe(1);
+
+        // 2-arg schema-first (schema, optionsObj) for get and delete
+        const getSchemaFirst2Arg = (await api.vector["get"]?.("aux_vec_db", {
+          table: "aux_vecs",
+          vecCol: "vector",
+          id: 3,
+        })) as { success: boolean; vector: number[] };
+        expect(getSchemaFirst2Arg.success).toBe(true);
+        expect(getSchemaFirst2Arg.vector).toEqual([0, 0, 1]);
+
+        const delSchemaFirst2Arg = (await api.vector["delete"]?.(
+          "aux_vec_db",
+          {
+            table: "aux_vecs",
+            idCol: "id",
+            ids: [999999],
+          },
+        )) as { success: boolean; deleted: number };
+        expect(delSchemaFirst2Arg.success).toBe(true);
+        expect(delSchemaFirst2Arg.deleted).toBe(0);
       } finally {
         await api.admin["detach"]?.("aux_vec_db");
       }

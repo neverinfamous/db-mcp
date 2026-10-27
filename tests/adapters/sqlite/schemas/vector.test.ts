@@ -264,6 +264,33 @@ describe("Vector Schemas Coercion", () => {
     expect(
       VectorNormalizeSchema.safeParse({ input: "[3, 4" }).success,
     ).toBe(false);
+
+    // vecCol, vec_col, embeddingCol, embedding_col, id_col aliases
+    const getVecCol = VectorGetSchema.parse({
+      tableName: "test_embeddings",
+      id_col: "doc_id",
+      vecCol: "embedding",
+      rowId: "1",
+      db: "main",
+    });
+    expect(getVecCol.table).toBe("main.test_embeddings");
+    expect(getVecCol.idColumn).toBe("doc_id");
+    expect(getVecCol.vectorColumn).toBe("embedding");
+    expect(getVecCol.id).toBe("1");
+
+    const getEmbCol = VectorGetSchema.parse({
+      table: "test_embeddings",
+      embedding_col: "emb_vec",
+      id: 2,
+    });
+    expect(getEmbCol.vectorColumn).toBe("emb_vec");
+
+    const delIdCol = VectorDeleteSchema.parse({
+      table: "test_embeddings",
+      id_col: "doc_id",
+      ids: [1, 2],
+    });
+    expect(delIdCol.idColumn).toBe("doc_id");
   });
 });
 
