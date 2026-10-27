@@ -1250,6 +1250,7 @@ export function createJsonCollectionTool(
     annotations: write("Create JSON Collection"),
     handler: async (params: unknown, _context: RequestContext) => {
       let input: CreateJsonCollectionInput;
+      let unwrappedParams: unknown;
       try {
         const resolvedObj = resolveAliases(params, {
           table: "tableName",
@@ -1291,7 +1292,7 @@ export function createJsonCollectionTool(
           path: "indexes",
           jsonPath: "indexes",
         });
-        const unwrappedParams = unwrapSingleStringFields(resolvedObj, [
+        unwrappedParams = unwrapSingleStringFields(resolvedObj, [
           "tableName",
           "idColumn",
           "dataColumn",
@@ -1406,6 +1407,52 @@ export function createJsonCollectionTool(
         } else {
           resolvedSchema = undefined;
           actualTableName = parsed.table;
+          if (
+            isRecord(unwrappedParams) &&
+            unwrappedParams["schema"] === undefined &&
+            typeof unwrappedParams["idColumn"] === "string" &&
+            unwrappedParams["idColumn"].trim() !== "" &&
+            !["main", "temp"].includes(rawUnquoted.toLowerCase())
+          ) {
+            try {
+              const dbListResult = await adapter.executeReadQuery(
+                "PRAGMA database_list",
+                [],
+              );
+              const isAttachedDb = (dbListResult.rows ?? []).some(
+                (r) =>
+                  typeof r["name"] === "string" &&
+                  r["name"].toLowerCase() === rawUnquoted.toLowerCase(),
+              );
+              if (isAttachedDb) {
+                const shiftedTableRaw = unwrappedParams["idColumn"].trim();
+                const shiftedTableUnquoted =
+                  unquoteIdentifier(shiftedTableRaw);
+                if (shiftedTableUnquoted.trim().length === 0) {
+                  throw new ValidationError(
+                    "Invalid identifier: must be a non-empty string",
+                    "INVALID_IDENTIFIER",
+                  );
+                }
+                quoteSingleIdentifier(shiftedTableUnquoted);
+                resolvedSchema = rawUnquoted;
+                actualTableName = shiftedTableUnquoted;
+                const shiftedIdCol =
+                  typeof unwrappedParams["dataColumn"] === "string" &&
+                  unwrappedParams["dataColumn"].trim() !== ""
+                    ? unwrappedParams["dataColumn"].trim()
+                    : "id";
+                input = {
+                  ...input,
+                  tableName: `${rawUnquoted}.${shiftedTableUnquoted}`,
+                  idColumn: shiftedIdCol,
+                  dataColumn: "data",
+                };
+              }
+            } catch (err: unknown) {
+              if (err instanceof ValidationError) throw err;
+            }
+          }
         }
 
         const safeTableName = resolvedSchema

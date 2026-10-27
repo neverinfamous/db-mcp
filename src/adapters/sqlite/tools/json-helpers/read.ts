@@ -23,7 +23,9 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import {
+  parseTableReference,
   quoteSingleIdentifier,
+  unquoteIdentifier,
   validateJsonPath,
 } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
@@ -993,7 +995,7 @@ export function createAnalyzeJsonSchemaTool(
       const queryParams: unknown[] = [];
       let input;
       try {
-        const aliasedParams = unwrapSingleStringFields(
+        let aliasedParams: unknown = unwrapSingleStringFields(
           preprocessTableParams(
             resolveAliases(params, {
               tableName: "table",
@@ -1016,6 +1018,141 @@ export function createAnalyzeJsonSchemaTool(
           ),
           ["table", "column"],
         );
+        if (isRecord(aliasedParams)) {
+          const splitLastUnquotedDot = (
+            ref: string,
+          ): { prefix: string; suffix: string } | null => {
+            let inQuote: string | null = null;
+            let lastDot = -1;
+            for (let i = 0; i < ref.length; i++) {
+              const ch = ref[i];
+              if (inQuote !== null) {
+                if (ch === inQuote) {
+                  if (i + 1 < ref.length && ref[i + 1] === inQuote) {
+                    i++;
+                  } else {
+                    inQuote = null;
+                  }
+                } else if (inQuote === "[" && ch === "]") {
+                  inQuote = null;
+                }
+              } else if (
+                ch === '"' ||
+                ch === "'" ||
+                ch === "`" ||
+                ch === "["
+              ) {
+                inQuote = ch;
+              } else if (ch === ".") {
+                lastDot = i;
+              }
+            }
+            if (lastDot <= 0 || lastDot >= ref.length - 1) return null;
+            return {
+              prefix: ref.slice(0, lastDot).trim(),
+              suffix: ref.slice(lastDot + 1).trim(),
+            };
+          };
+
+          if (
+            typeof aliasedParams["table"] === "string" &&
+            typeof aliasedParams["column"] === "string" &&
+            typeof aliasedParams["sampleSize"] === "string"
+          ) {
+            const sampleTrimmed = aliasedParams["sampleSize"].trim();
+            const tblRef = aliasedParams["table"].trim();
+            if (
+              sampleTrimmed !== "" &&
+              isNaN(Number(sampleTrimmed)) &&
+              parseTableReference(tblRef).schema === undefined
+            ) {
+              const candidateSchema = unquoteIdentifier(tblRef).trim();
+              let isAttachedSchema = false;
+              try {
+                const dbList = await adapter.executeReadQuery(
+                  "PRAGMA database_list",
+                  [],
+                );
+                isAttachedSchema = (dbList.rows ?? []).some(
+                  (r) =>
+                    typeof r["name"] === "string" &&
+                    r["name"].toLowerCase() === candidateSchema.toLowerCase(),
+                );
+              } catch {
+                isAttachedSchema = false;
+              }
+              if (isAttachedSchema) {
+                const rawTbl = unquoteIdentifier(
+                  aliasedParams["column"].trim(),
+                );
+                const isSimple =
+                  /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(candidateSchema) &&
+                  /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl);
+                aliasedParams = {
+                  ...aliasedParams,
+                  table: isSimple
+                    ? `${candidateSchema}.${rawTbl}`
+                    : `"${candidateSchema.replace(/"/g, '""')}"."${rawTbl.replace(/"/g, '""')}"`,
+                  column: sampleTrimmed,
+                  sampleSize: undefined,
+                };
+              }
+            }
+          } else if (
+            typeof aliasedParams["table"] === "string" &&
+            (aliasedParams["column"] === undefined ||
+              typeof aliasedParams["column"] === "number" ||
+              typeof aliasedParams["column"] === "bigint" ||
+              (typeof aliasedParams["column"] === "string" &&
+                /^-?\d+$/.test(aliasedParams["column"].trim())))
+          ) {
+            const split = splitLastUnquotedDot(aliasedParams["table"].trim());
+            if (split !== null) {
+              const directExists = await validateConvenienceTableExists(
+                adapter,
+                aliasedParams["table"],
+              );
+              if (directExists !== null) {
+                const prefixExists = await validateConvenienceTableExists(
+                  adapter,
+                  split.prefix,
+                );
+                if (prefixExists === null) {
+                  const nextParams: Record<string, unknown> = {
+                    ...aliasedParams,
+                    table: split.prefix,
+                    column: split.suffix,
+                  };
+                  if (
+                    aliasedParams["column"] !== undefined &&
+                    aliasedParams["sampleSize"] === undefined
+                  ) {
+                    nextParams["sampleSize"] = aliasedParams["column"];
+                  }
+                  aliasedParams = nextParams;
+                }
+              }
+            }
+          } else if (
+            aliasedParams["table"] === undefined &&
+            typeof aliasedParams["column"] === "string"
+          ) {
+            const split = splitLastUnquotedDot(aliasedParams["column"].trim());
+            if (split !== null) {
+              const prefixExists = await validateConvenienceTableExists(
+                adapter,
+                split.prefix,
+              );
+              if (prefixExists === null) {
+                aliasedParams = {
+                  ...aliasedParams,
+                  table: split.prefix,
+                  column: split.suffix,
+                };
+              }
+            }
+          }
+        }
         input = AnalyzeJsonSchemaSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);

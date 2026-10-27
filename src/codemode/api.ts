@@ -14199,13 +14199,45 @@ function normalizeParams(
         const hasTrailingIdColumnOption =
           args.length === 3 &&
           isRecord(args[2]) &&
+          !(
+            "tableName" in args[2] ||
+            "table_name" in args[2] ||
+            "table" in args[2] ||
+            "tbl" in args[2] ||
+            "name" in args[2] ||
+            "collection" in args[2] ||
+            "collectionName" in args[2] ||
+            "collection_name" in args[2]
+          ) &&
           ("idColumn" in args[2] ||
             "id_column" in args[2] ||
             "idCol" in args[2] ||
             "id" in args[2] ||
             "pk" in args[2] ||
             "primaryKey" in args[2] ||
-            "primary_key" in args[2]);
+            "primary_key" in args[2] ||
+            "dataColumn" in args[2] ||
+            "data_column" in args[2] ||
+            "dataCol" in args[2] ||
+            "data" in args[2] ||
+            "columnName" in args[2] ||
+            "column_name" in args[2] ||
+            "jsonColumn" in args[2] ||
+            "json_column" in args[2] ||
+            "col" in args[2] ||
+            "timestamps" in args[2] ||
+            "timestamp" in args[2] ||
+            "withTimestamps" in args[2] ||
+            "with_timestamps" in args[2] ||
+            "includeTimestamps" in args[2] ||
+            "include_timestamps" in args[2] ||
+            "indexes" in args[2] ||
+            "index" in args[2] ||
+            "paths" in args[2] ||
+            "indexPaths" in args[2] ||
+            "index_paths" in args[2] ||
+            "indexedPaths" in args[2] ||
+            "indexed_paths" in args[2]);
         if (
           (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
             ((hasFourIdentifierStrings || hasTrailingIdColumnOption) &&
