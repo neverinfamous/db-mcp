@@ -12,6 +12,7 @@ import {
   resolveVectorColumn,
   resolveVectorConditions,
   tryResolveSwappedAttachedStoreTarget,
+  verifyVectorColumnsExist,
 } from "./storage.js";
 /**
  * Vector Search Tool Implementations
@@ -88,6 +89,8 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Validate dimensions against table schema
         let expectedDims: number | undefined;
+        let tableExists = false;
+        let vecColExists = true;
         try {
           let dims = await validateDimensions(
             adapter,
@@ -95,7 +98,7 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
             table,
             rawVectorCol,
           );
-          if (!dims.tableExists) {
+          if (!dims.tableExists || !dims.vecColExists) {
             const swapped = await tryResolveSwappedAttachedStoreTarget(
               adapter,
               resolvedTable,
@@ -116,8 +119,18 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
           expectedDims = dims.expectedDims;
+          tableExists = dims.tableExists ?? false;
+          vecColExists = dims.vecColExists ?? true;
         } catch {
           // Table lacks dimensions column — skip validation
+        }
+
+        if (tableExists && !vecColExists) {
+          throw new ResourceNotFoundError(
+            `Column '${rawVectorCol}' not found in table '${resolvedTable.table}'`,
+            "COLUMN_NOT_FOUND",
+            { resourceType: "column", resourceName: rawVectorCol },
+          );
         }
 
         if (
@@ -180,6 +193,16 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
             } else {
               quotedCols.push(quoted);
             }
+          }
+          if (tableExists) {
+            await verifyVectorColumnsExist(
+              adapter,
+              resolvedTable,
+              resolvedReturnCols.map((rawCol) => ({
+                rawCol,
+                allowRowid: true,
+              })),
+            );
           }
           selectCols = quotedCols.join(", ");
         } else if (hasWildcardReturnCol && input.returnColumns) {

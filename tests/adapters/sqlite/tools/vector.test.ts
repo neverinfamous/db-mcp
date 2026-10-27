@@ -2515,6 +2515,152 @@ describe("Vector Tools", () => {
         )) as { success: boolean; dimensions: number };
         expect(storeSwappedTemp.success).toBe(true);
         expect(storeSwappedTemp.dimensions).toBe(3);
+
+        // batchStore: Set, Map, tuple items, JSON-stringified items, single item, ID->vec map, flat item, and 4-arg (schema, table, items, { idColumn, vectorColumn })
+        const bsSet = (await api.vector["batchStore"]?.(
+          "aux_vec_db.aux_vecs",
+          new Set([{ id: 10, vector: [1, 0, 0] }]),
+        )) as { success: boolean; stored: number };
+        expect(bsSet.success).toBe(true);
+        expect(bsSet.stored).toBe(1);
+
+        const bsMap = (await api.vector["batchStore"]?.(
+          "aux_vec_db.aux_vecs",
+          new Map([[11, [0, 1, 0]]]),
+        )) as { success: boolean; stored: number };
+        expect(bsMap.success).toBe(true);
+        expect(bsMap.stored).toBe(1);
+
+        const bsTuples = (await api.vector["batchStore"]?.({
+          table: "aux_vec_db.aux_vecs",
+          items: [
+            [12, [0, 0, 1]],
+            JSON.stringify({ id: 13, vector: [1, 1, 0] }),
+          ],
+        })) as { success: boolean; stored: number };
+        expect(bsTuples.success).toBe(true);
+        expect(bsTuples.stored).toBe(2);
+
+        const bsSingleItem = (await api.vector["batchStore"]?.({
+          table: "aux_vec_db.aux_vecs",
+          items: { id: 14, vector: [0, 1, 1] },
+        })) as { success: boolean; stored: number };
+        expect(bsSingleItem.success).toBe(true);
+        expect(bsSingleItem.stored).toBe(1);
+
+        const bsIdMap = (await api.vector["batchStore"]?.({
+          table: "aux_vec_db.aux_vecs",
+          items: { "15": [1, 0, 1] },
+        })) as { success: boolean; stored: number };
+        expect(bsIdMap.success).toBe(true);
+        expect(bsIdMap.stored).toBe(1);
+
+        const bsFlat = (await api.vector["batchStore"]?.({
+          table: "aux_vec_db.aux_vecs",
+          id: 16,
+          vector: [1, 1, 1],
+        })) as { success: boolean; stored: number };
+        expect(bsFlat.success).toBe(true);
+        expect(bsFlat.stored).toBe(1);
+
+        const bsCustom4Arg = (await api.vector["batchStore"]?.(
+          "aux_vec_db",
+          "aux_custom_vecs",
+          [{ id: 202, vector: [0, 1] }],
+          { idColumn: "doc_id", vectorColumn: "emb" },
+        )) as { success: boolean; stored: number };
+        expect(bsCustom4Arg.success).toBe(true);
+        expect(bsCustom4Arg.stored).toBe(1);
+
+        const bsEmptyBadCol = (await api.vector["batchStore"]?.({
+          table: "aux_vec_db.aux_vecs",
+          idColumn: "nonexistent_id_col",
+          items: [],
+        })) as { success: boolean; code: string };
+        expect(bsEmptyBadCol.success).toBe(false);
+        expect(bsEmptyBadCol.code).toBe("COLUMN_NOT_FOUND");
+
+        // search: positional SQL WHERE, returnColumns array, float minSimilarity, boolean includeVector, and attached DB + trailing { vectorColumn }
+        const sPosWhere = (await api.vector["search"]?.(
+          "aux_vec_db.aux_vecs",
+          [1, 0, 0],
+          "id >= 10",
+        )) as { success: boolean; count: number };
+        expect(sPosWhere.success).toBe(true);
+        expect(sPosWhere.count).toBeGreaterThan(0);
+
+        const sPosLimWhere = (await api.vector["search"]?.(
+          "aux_vec_db.aux_vecs",
+          [1, 0, 0],
+          3,
+          "id = 10",
+        )) as { success: boolean; count: number };
+        expect(sPosLimWhere.success).toBe(true);
+        expect(sPosLimWhere.count).toBe(1);
+
+        const sPosRetCols = (await api.vector["search"]?.(
+          "aux_vec_db.aux_vecs",
+          [1, 0, 0],
+          2,
+          ["id"],
+        )) as { success: boolean; rows: Record<string, unknown>[] };
+        expect(sPosRetCols.success).toBe(true);
+        expect(sPosRetCols.rows[0]?.["id"]).toBeDefined();
+
+        const sPosLimMinSim = (await api.vector["search"]?.(
+          "aux_vec_db.aux_vecs",
+          [1, 0, 0],
+          5,
+          0.99,
+        )) as { success: boolean; rows: { _similarity: number }[] };
+        expect(sPosLimMinSim.success).toBe(true);
+        expect(
+          sPosLimMinSim.rows.every((r) => r._similarity >= 0.99),
+        ).toBe(true);
+
+        const sPosFloatMinSim = (await api.vector["search"]?.(
+          "aux_vec_db.aux_vecs",
+          [1, 0, 0],
+          0.99,
+        )) as { success: boolean; rows: { _similarity: number }[] };
+        expect(sPosFloatMinSim.success).toBe(true);
+        expect(
+          sPosFloatMinSim.rows.every((r) => r._similarity >= 0.99),
+        ).toBe(true);
+
+        const sPosIncVec = (await api.vector["search"]?.(
+          "aux_vec_db.aux_vecs",
+          [1, 0, 0],
+          2,
+          true,
+        )) as { success: boolean; rows: Record<string, unknown>[] };
+        expect(sPosIncVec.success).toBe(true);
+        expect(sPosIncVec.rows[0]?.["vector"]).toBeDefined();
+
+        const sAttachedCustomVec = (await api.vector["search"]?.(
+          "aux_vec_db",
+          "aux_custom_vecs",
+          [0, 1],
+          { vectorColumn: "emb" },
+        )) as { success: boolean; count: number };
+        expect(sAttachedCustomVec.success).toBe(true);
+        expect(sAttachedCustomVec.count).toBeGreaterThan(0);
+
+        const sBadVecCol = (await api.vector["search"]?.({
+          table: "aux_vec_db.aux_vecs",
+          vectorColumn: "nonexistent_vec_col",
+          queryVector: [1, 0, 0],
+        })) as { success: boolean; code: string };
+        expect(sBadVecCol.success).toBe(false);
+        expect(sBadVecCol.code).toBe("COLUMN_NOT_FOUND");
+
+        const sBadRetCol = (await api.vector["search"]?.({
+          table: "aux_vec_db.aux_vecs",
+          queryVector: [1, 0, 0],
+          returnColumns: ["nonexistent_ret_col"],
+        })) as { success: boolean; code: string };
+        expect(sBadRetCol.success).toBe(false);
+        expect(sBadRetCol.code).toBe("COLUMN_NOT_FOUND");
       } finally {
         await api.admin["detach"]?.("aux_vec_db");
       }

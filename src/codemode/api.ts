@@ -15591,6 +15591,72 @@ function normalizeParams(
     const isSqliteSchemaName = (v: unknown): boolean =>
       typeof v === "string" &&
       /^(?:main|temp)$/i.test(v.trim().replace(/^["'`[]|["'`\]]$/g, ""));
+    const isBatchItemsCollection = (v: unknown): boolean =>
+      Array.isArray(v) ||
+      v instanceof Set ||
+      Object.prototype.toString.call(v) === "[object Set]" ||
+      v instanceof Map ||
+      Object.prototype.toString.call(v) === "[object Map]" ||
+      (typeof v === "string" &&
+        v.trim().startsWith("[") &&
+        v.trim().endsWith("]"));
+    const isSingleBatchItemOrMapObj = (v: unknown): boolean => {
+      if (!isRecord(v)) return false;
+      const optOnlyKeys = new Set([
+        "table",
+        "tableName",
+        "table_name",
+        "tbl",
+        "schema",
+        "database",
+        "db",
+        "alias",
+        "idColumn",
+        "id_column",
+        "idCol",
+        "vectorColumn",
+        "vector_column",
+        "vectorCol",
+        "embeddingColumn",
+        "embedding_column",
+        "vecColumn",
+        "vec_column",
+        "items",
+        "rows",
+        "vectors",
+        "records",
+        "entries",
+        "batch",
+      ]);
+      const keys = Object.keys(v);
+      if (keys.length === 0 || keys.some((k) => optOnlyKeys.has(k))) {
+        return false;
+      }
+      const hasId =
+        "id" in v ||
+        "rowId" in v ||
+        "row_id" in v ||
+        "pk" in v ||
+        "primaryKey" in v ||
+        "primary_key" in v ||
+        "vectorId" in v ||
+        "vector_id" in v ||
+        "key" in v;
+      const hasVec =
+        "vector" in v ||
+        "vec" in v ||
+        "v" in v ||
+        "embedding" in v ||
+        "values" in v;
+      if (hasId && hasVec) return true;
+      return Object.values(v).every(
+        (val) =>
+          Array.isArray(val) ||
+          ArrayBuffer.isView(val) ||
+          val instanceof Set ||
+          Object.prototype.toString.call(val) === "[object Set]",
+      );
+    };
     const isIdCol = (colArg: string): boolean => {
       const colLower = colArg
         .trim()
@@ -15605,36 +15671,64 @@ function normalizeParams(
         colLower.endsWith("_id")
       );
     };
+    const hasVecColKey = (optsArg: Record<string, unknown>): boolean =>
+      "vectorColumn" in optsArg ||
+      "vector_column" in optsArg ||
+      "vectorCol" in optsArg ||
+      "embeddingColumn" in optsArg ||
+      "embedding_column" in optsArg ||
+      "vecColumn" in optsArg ||
+      "vec_column" in optsArg ||
+      "column" in optsArg ||
+      "col" in optsArg;
+    const hasIdColKey = (optsArg: Record<string, unknown>): boolean =>
+      "idColumn" in optsArg ||
+      "id_column" in optsArg ||
+      "idCol" in optsArg ||
+      "pk" in optsArg ||
+      "primaryKey" in optsArg ||
+      "primary_key" in optsArg;
+    const hasBothColsInOpts = (optsArg: unknown): boolean =>
+      isRecord(optsArg) && hasVecColKey(optsArg) && hasIdColKey(optsArg);
     const resolveColParam = (colArg: string, optsArg: unknown): string => {
       if (isRecord(optsArg)) {
-        const hasVecColInOpts =
-          "vectorColumn" in optsArg ||
-          "vector_column" in optsArg ||
-          "vectorCol" in optsArg ||
-          "embeddingColumn" in optsArg ||
-          "vecColumn" in optsArg ||
-          "column" in optsArg ||
-          "col" in optsArg;
-        const hasIdColInOpts =
-          "idColumn" in optsArg ||
-          "id_column" in optsArg ||
-          "idCol" in optsArg ||
-          "pk" in optsArg ||
-          "primaryKey" in optsArg;
-        if (hasVecColInOpts) return "idColumn";
-        if (hasIdColInOpts) return "vectorColumn";
+        const hasVecColInOpts = hasVecColKey(optsArg);
+        const hasIdColInOpts = hasIdColKey(optsArg);
+        if (hasVecColInOpts && !hasIdColInOpts) return "idColumn";
+        if (hasIdColInOpts && !hasVecColInOpts) return "vectorColumn";
       }
       return isIdCol(colArg) ? "idColumn" : "vectorColumn";
     };
 
-    if (args.length >= 2 && args.length <= 3 && Array.isArray(args[1])) {
+    if (
+      args.length >= 2 &&
+      typeof args[0] === "string" &&
+      isSingleBatchItemOrMapObj(args[1])
+    ) {
+      const itemObjs: unknown[] = [];
+      let idx = 1;
+      while (idx < args.length && isSingleBatchItemOrMapObj(args[idx])) {
+        itemObjs.push(args[idx]);
+        idx++;
+      }
+      const singleOrMultiple =
+        itemObjs.length === 1 ? itemObjs[0] : itemObjs;
+      args = [args[0], [singleOrMultiple].flat(), ...args.slice(idx)];
+    }
+
+    if (
+      args.length >= 2 &&
+      args.length <= 3 &&
+      isBatchItemsCollection(args[1])
+    ) {
       effectiveParamMapping = ["table", "items"];
     } else if (
       args.length >= 3 &&
       args.length <= 4 &&
-      isSqliteSchemaName(args[0]) &&
+      typeof args[0] === "string" &&
       typeof args[1] === "string" &&
-      Array.isArray(args[2])
+      isBatchItemsCollection(args[2]) &&
+      (isSqliteSchemaName(args[0]) || hasBothColsInOpts(args[3]))
     ) {
       effectiveParamMapping = ["schema", "table", "items"];
     } else if (
@@ -15643,7 +15737,7 @@ function normalizeParams(
       isSqliteSchemaName(args[0]) &&
       typeof args[1] === "string" &&
       typeof args[2] === "string" &&
-      Array.isArray(args[3])
+      isBatchItemsCollection(args[3])
     ) {
       effectiveParamMapping = [
         "schema",
@@ -15657,7 +15751,7 @@ function normalizeParams(
       typeof args[1] === "string" &&
       typeof args[2] === "string" &&
       typeof args[3] === "string" &&
-      Array.isArray(args[4])
+      isBatchItemsCollection(args[4])
     ) {
       const swappedCols = !isIdCol(args[2]) && isIdCol(args[3]);
       effectiveParamMapping = [
@@ -15672,7 +15766,7 @@ function normalizeParams(
       args.length <= 5 &&
       typeof args[1] === "string" &&
       typeof args[2] === "string" &&
-      Array.isArray(args[3])
+      isBatchItemsCollection(args[3])
     ) {
       const swappedCols = !isIdCol(args[1]) && isIdCol(args[2]);
       effectiveParamMapping = [
@@ -15685,7 +15779,7 @@ function normalizeParams(
       args.length >= 3 &&
       args.length <= 4 &&
       typeof args[1] === "string" &&
-      Array.isArray(args[2])
+      isBatchItemsCollection(args[2])
     ) {
       effectiveParamMapping = [
         "table",
@@ -15708,18 +15802,31 @@ function normalizeParams(
   ) {
     const isVectorArg = (v: unknown): boolean =>
       Array.isArray(v) ||
+      v instanceof Set ||
+      Object.prototype.toString.call(v) === "[object Set]" ||
       ArrayBuffer.isView(v) ||
       v instanceof ArrayBuffer ||
       Object.prototype.toString.call(v) === "[object ArrayBuffer]" ||
       (typeof v === "string" &&
         (/^\[[\s\d.,eE+-]*\]$/.test(v.trim()) ||
           (v.includes(",") && /^[\s\d.,eE+-]+$/.test(v))));
-    const isNumericArg = (v: unknown): boolean =>
-      typeof v === "number" ||
-      (typeof v === "string" && /^[+-]?\d+$/.test(v.trim()));
     const isSqliteSchemaName = (v: unknown): v is string =>
       typeof v === "string" &&
       /^(?:main|temp)$/i.test(v.trim().replace(/^["'`[]|["'`\]]$/g, ""));
+    const hasTrailingVectorColOption = (sliceArgs: unknown[]): boolean =>
+      sliceArgs.some(
+        (a) =>
+          isRecord(a) &&
+          ("vectorColumn" in a ||
+            "vector_column" in a ||
+            "vectorCol" in a ||
+            "embeddingColumn" in a ||
+            "embedding_column" in a ||
+            "vecColumn" in a ||
+            "vec_column" in a ||
+            "column" in a ||
+            "col" in a),
+      );
 
     const hasLeadingSchema =
       typeof args[0] === "string" &&
@@ -15727,122 +15834,164 @@ function normalizeParams(
       !isVectorArg(args[1]) &&
       ((args.length >= 3 && isSqliteSchemaName(args[0])) ||
         (args.length >= 4 &&
+          isVectorArg(args[2]) &&
+          hasTrailingVectorColOption(args.slice(3))) ||
+        (args.length >= 4 &&
           typeof args[2] === "string" &&
           !isVectorArg(args[2]) &&
           isVectorArg(args[3])));
     const searchArgs = hasLeadingSchema ? args.slice(1) : args;
+    const isStrList = (v: unknown): boolean => {
+      const arr =
+        Array.isArray(v)
+          ? v
+          : v instanceof Set ||
+              Object.prototype.toString.call(v) === "[object Set]"
+            ? Array.from(v as Iterable<unknown>)
+            : undefined;
+      return arr !== undefined && arr.length > 0 && arr.every((x) => typeof x === "string");
+    };
+    const isWhereLikeString = (s: string): boolean => {
+      const t = s.trim();
+      return (
+        (t.startsWith("[") && t.endsWith("]")) ||
+        (t.startsWith("{") && t.endsWith("}")) ||
+        /(?:[=<>!]+|\s+(?:is|not|in|like|glob|between|and|or)\s+)/i.test(t)
+      );
+    };
+    const buildSearchTailMapping = (
+      prefix: string[],
+      tailArgs: unknown[],
+    ): string[] => {
+      const mapping = [...prefix];
+      const defaultOrder = [
+        "conditions",
+        "whereClause",
+        "minSimilarity",
+        "maxDistance",
+        "returnColumns",
+        "includeVector",
+        "limit",
+        "metric",
+      ];
+      for (const arg of tailArgs) {
+        if (typeof arg === "boolean") {
+          if (!mapping.includes("includeVector")) {
+            mapping.push("includeVector");
+            continue;
+          }
+        } else if (
+          typeof arg === "number" ||
+          typeof arg === "bigint" ||
+          (typeof arg === "string" &&
+            arg.trim() !== "" &&
+            /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(arg.trim()))
+        ) {
+          const numVal =
+            typeof arg === "number"
+              ? arg
+              : typeof arg === "bigint"
+                ? Number(arg)
+                : Number(arg.trim());
+          const isIntLiteral =
+            typeof arg === "bigint" ||
+            (typeof arg === "number" && Number.isInteger(arg)) ||
+            (typeof arg === "string" && /^[+-]?\d+$/.test(arg.trim()));
+          if (isIntLiteral && !mapping.includes("limit")) {
+            mapping.push("limit");
+            continue;
+          }
+          if (!mapping.includes("minSimilarity")) {
+            mapping.push("minSimilarity");
+            continue;
+          }
+          if (!mapping.includes("maxDistance")) {
+            mapping.push("maxDistance");
+            continue;
+          }
+          if (!Number.isNaN(numVal) && !mapping.includes("limit")) {
+            mapping.push("limit");
+            continue;
+          }
+        } else if (isStrList(arg)) {
+          if (!mapping.includes("returnColumns")) {
+            mapping.push("returnColumns");
+            continue;
+          }
+        } else if (
+          Array.isArray(arg) ||
+          arg instanceof Set ||
+          Object.prototype.toString.call(arg) === "[object Set]"
+        ) {
+          if (!mapping.includes("conditions")) {
+            mapping.push("conditions");
+            continue;
+          }
+        } else if (typeof arg === "string") {
+          const trimmed = arg.trim();
+          if (
+            (trimmed === "true" || trimmed === "false") &&
+            !mapping.includes("includeVector")
+          ) {
+            mapping.push("includeVector");
+            continue;
+          }
+          if (isWhereLikeString(trimmed)) {
+            if (!mapping.includes("conditions")) {
+              mapping.push("conditions");
+              continue;
+            }
+            if (!mapping.includes("whereClause")) {
+              mapping.push("whereClause");
+              continue;
+            }
+          }
+          if (
+            (trimmed.includes(",") ||
+              trimmed === "*" ||
+              trimmed.endsWith(".*")) &&
+            !mapping.includes("returnColumns")
+          ) {
+            mapping.push("returnColumns");
+            continue;
+          }
+          if (!mapping.includes("metric")) {
+            mapping.push("metric");
+            continue;
+          }
+          if (!mapping.includes("conditions")) {
+            mapping.push("conditions");
+            continue;
+          }
+        } else if (isRecord(arg)) {
+          if (!mapping.includes("conditions")) {
+            mapping.push("conditions");
+            continue;
+          }
+        }
+        const fallback = defaultOrder.find((k) => !mapping.includes(k));
+        if (fallback !== undefined) {
+          mapping.push(fallback);
+        }
+      }
+      for (const k of defaultOrder) {
+        if (!mapping.includes(k)) {
+          mapping.push(k);
+        }
+      }
+      return mapping;
+    };
+
     if (searchArgs.length >= 2 && isVectorArg(searchArgs[1])) {
-      if (searchArgs.length >= 3 && isNumericArg(searchArgs[2])) {
-        effectiveParamMapping =
-          typeof searchArgs[3] === "string"
-            ? [
-                "table",
-                "queryVector",
-                "limit",
-                "metric",
-                "conditions",
-                "whereClause",
-                "minSimilarity",
-                "maxDistance",
-                "returnColumns",
-                "includeVector",
-              ]
-            : [
-                "table",
-                "queryVector",
-                "limit",
-                "conditions",
-                "whereClause",
-                "minSimilarity",
-                "maxDistance",
-                "returnColumns",
-                "includeVector",
-              ];
-      } else if (searchArgs.length >= 3 && typeof searchArgs[2] === "string") {
-        effectiveParamMapping = [
-          "table",
-          "queryVector",
-          "metric",
-          "limit",
-          "conditions",
-          "whereClause",
-          "minSimilarity",
-          "maxDistance",
-          "returnColumns",
-          "includeVector",
-        ];
-      } else {
-        effectiveParamMapping = [
-          "table",
-          "queryVector",
-          "conditions",
-          "whereClause",
-          "minSimilarity",
-          "maxDistance",
-          "returnColumns",
-          "includeVector",
-        ];
-      }
+      effectiveParamMapping = buildSearchTailMapping(
+        ["table", "queryVector"],
+        searchArgs.slice(2),
+      );
     } else if (searchArgs.length >= 3 && typeof searchArgs[1] === "string") {
-      if (
-        searchArgs.length >= 4 &&
-        typeof searchArgs[3] === "string" &&
-        !isNumericArg(searchArgs[3])
-      ) {
-        effectiveParamMapping = [
-          "table",
-          "vectorColumn",
-          "queryVector",
-          "metric",
-          "limit",
-          "conditions",
-          "whereClause",
-          "minSimilarity",
-          "maxDistance",
-          "returnColumns",
-          "includeVector",
-        ];
-      } else if (searchArgs.length >= 4 && isNumericArg(searchArgs[3])) {
-        effectiveParamMapping =
-          typeof searchArgs[4] === "string"
-            ? [
-                "table",
-                "vectorColumn",
-                "queryVector",
-                "limit",
-                "metric",
-                "conditions",
-                "whereClause",
-                "minSimilarity",
-                "maxDistance",
-                "returnColumns",
-                "includeVector",
-              ]
-            : [
-                "table",
-                "vectorColumn",
-                "queryVector",
-                "limit",
-                "conditions",
-                "whereClause",
-                "minSimilarity",
-                "maxDistance",
-                "returnColumns",
-                "includeVector",
-              ];
-      } else {
-        effectiveParamMapping = [
-          "table",
-          "vectorColumn",
-          "queryVector",
-          "conditions",
-          "whereClause",
-          "minSimilarity",
-          "maxDistance",
-          "returnColumns",
-          "includeVector",
-        ];
-      }
+      effectiveParamMapping = buildSearchTailMapping(
+        ["table", "vectorColumn", "queryVector"],
+        searchArgs.slice(3),
+      );
     }
     if (hasLeadingSchema && effectiveParamMapping.length > 0) {
       effectiveParamMapping = ["schema", ...effectiveParamMapping];
@@ -18112,15 +18261,12 @@ function normalizeParams(
                         "includeVector",
                         "returnVector",
                         "withVector",
+                        "vectorColumn",
+                        "vectorCol",
+                        "embeddingColumn",
+                        "vecColumn",
                         ...(result["vectorColumn"] === undefined
-                          ? [
-                              "vectorColumn",
-                              "vectorCol",
-                              "embeddingColumn",
-                              "vecColumn",
-                              "column",
-                              "col",
-                            ]
+                          ? ["column", "col"]
                           : []),
                         ...(result["queryVector"] === undefined
                           ? [

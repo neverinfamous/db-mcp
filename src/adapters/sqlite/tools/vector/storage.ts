@@ -1410,19 +1410,42 @@ export function createVectorBatchStoreTool(
           );
         }
 
-        // Validate table exists before early-returning for empty items
+        // Validate table and core columns exist before early-returning for empty items
         if (input.items.length === 0) {
-          const checkSql = `SELECT 1 FROM ${table} LIMIT 0`;
-          try {
+          const checkEmptyTarget = async (): Promise<void> => {
+            const checkSql = `SELECT 1 FROM ${table} LIMIT 0`;
             await adapter.executeReadQuery(checkSql, []);
-          } catch {
+            await verifyVectorColumnsExist(adapter, resolvedTable, [
+              { rawCol: rawIdCol, allowRowid: true },
+              { rawCol: rawVectorCol },
+            ]);
+          };
+          try {
+            await checkEmptyTarget();
+          } catch (emptyErr: unknown) {
             const swapped = await tryResolveSwappedAttachedStoreTarget(
               adapter,
               resolvedTable,
               rawIdCol,
               rawVectorCol,
             );
-            if (!swapped) {
+            if (swapped) {
+              resolvedTable = swapped.resolvedTable;
+              table = resolvedTable.safeTable;
+              idColumn = swapped.idColumn;
+              vectorColumn = swapped.vectorColumn;
+              rawIdCol = swapped.rawIdCol;
+              rawVectorCol = swapped.rawVectorCol;
+              if (rawIdCol.toLowerCase() === rawVectorCol.toLowerCase()) {
+                throw new ValidationError(
+                  "idColumn and vectorColumn cannot refer to the same column",
+                  "INVALID_IDENTIFIER",
+                );
+              }
+              await checkEmptyTarget();
+            } else if (emptyErr instanceof ResourceNotFoundError) {
+              throw emptyErr;
+            } else {
               throw new ResourceNotFoundError(
                 `Table '${input.table}' does not exist`,
                 "TABLE_NOT_FOUND",
