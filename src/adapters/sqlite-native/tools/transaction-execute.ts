@@ -2,14 +2,18 @@ import { z } from "zod";
 import type { RequestContext, ToolDefinition } from "../../../types/index.js";
 import { write } from "../../../utils/annotations.js";
 import { formatHandlerError, ValidationError, TransactionError } from "../../../utils/errors/index.js";
+import { unquoteIdentifier } from "../../../utils/identifiers.js";
 import { TransactionExecuteOutputSchema } from "../../sqlite/schemas/index.js";
 import { validateQuery } from "../../query-validation.js";
 import type { NativeSqliteAdapter } from "../native-sqlite-adapter.js";
 
+const isSetInstance = (val: unknown): val is Set<unknown> =>
+  val instanceof Set || Object.prototype.toString.call(val) === "[object Set]";
+
 const coerceBoolean = (val: unknown): unknown => {
   if (val === null) return undefined;
   if (typeof val === "string") {
-    const lower = val.trim().toLowerCase();
+    const lower = unquoteIdentifier(val.trim()).trim().toLowerCase();
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
   }
@@ -17,25 +21,27 @@ const coerceBoolean = (val: unknown): unknown => {
     if (val === 1) return true;
     if (val === 0) return false;
   }
+  if (typeof val === "bigint") {
+    if (val === 1n) return true;
+    if (val === 0n) return false;
+  }
   return val;
 };
 
+const hasNonEmptyStatements = (v: unknown): boolean =>
+  (Array.isArray(v) && v.length > 0) ||
+  (isSetInstance(v) && v.size > 0) ||
+  (typeof v === "string" && v.trim().length > 0);
+
 const ExecuteInTransactionSchema = z.preprocess(
   (val) => {
-    if (typeof val === "object" && val !== null && !Array.isArray(val)) {
+    if (typeof val === "object" && val !== null && !Array.isArray(val) && !isSetInstance(val)) {
       const obj = { ...(val as Record<string, unknown>) };
-      const hasStatements =
-        (Array.isArray(obj["statements"]) && obj["statements"].length > 0) ||
-        (typeof obj["statements"] === "string" && obj["statements"].trim().length > 0);
-      if (!hasStatements) {
+      if (!hasNonEmptyStatements(obj["statements"])) {
         const stmtAliases = ["queries", "sql", "query", "statement"];
-        const nonEmptyAlias = stmtAliases.find((k) => {
-          const v = obj[k];
-          return (
-            (Array.isArray(v) && v.length > 0) ||
-            (typeof v === "string" && v.trim().length > 0)
-          );
-        });
+        const nonEmptyAlias = stmtAliases.find((k) =>
+          hasNonEmptyStatements(obj[k]),
+        );
         if (nonEmptyAlias !== undefined) {
           obj["statements"] = obj[nonEmptyAlias];
         } else if (obj["statements"] === undefined || obj["statements"] === null) {
@@ -78,9 +84,11 @@ const ExecuteInTransactionSchema = z.preprocess(
               ? [val]
               : Array.isArray(val)
                 ? (val as unknown[])
-                : val === undefined
-                  ? []
-                  : val,
+                : isSetInstance(val)
+                  ? Array.from(val)
+                  : val === undefined
+                    ? []
+                    : val,
           z.array(z.string()),
         )
         .describe("Array of SQL statements to execute in order"),
@@ -151,7 +159,9 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
       const queryParams: unknown[] = [];
       let input;
       try {
-        input = ExecuteInTransactionSchema.parse(params);
+        input = ExecuteInTransactionSchema.parse(
+          params === undefined ? {} : params,
+        );
         if (input.statements.length === 0) {
           throw new ValidationError("Must provide at least one SQL statement");
         }
@@ -243,8 +253,13 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
             };
 
             if (result.rows && result.rows.length > 0) {
-              statementResult.rowCount = result.rows.length;
-              if (result.rows.length > 50) {
+              const totalRowCount =
+                result.rowsAffected !== undefined &&
+                result.rowsAffected > result.rows.length
+                  ? result.rowsAffected
+                  : result.rows.length;
+              statementResult.rowCount = totalRowCount;
+              if (totalRowCount > 50) {
                 statementResult.rows = result.rows.slice(0, 50);
                 statementResult.error =
                   "Result truncated to 50 rows. Use sqlite_read_query with LIMIT for larger datasets.";

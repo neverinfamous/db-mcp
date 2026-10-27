@@ -354,10 +354,12 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
     }
   }
 
+  const rootStmt = strippedAll.replace(/^[;\s]+/, "").trim();
+
   let ast: unknown = null;
   let parseError = false;
   try {
-    ast = sqliteParser(strippedAll);
+    ast = sqliteParser(rootStmt);
   } catch {
     parseError = true;
   }
@@ -375,7 +377,7 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
       );
     }
   } else if (parseError) {
-    if (MULTIPLE_STMT_PATTERN.test(strippedAll)) {
+    if (MULTIPLE_STMT_PATTERN.test(rootStmt)) {
       throw new ValidationError(
         "Multiple stacked statements are not allowed.",
         "DB_DANGEROUS_PATTERN",
@@ -383,7 +385,6 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
     }
   }
 
-  const rootStmt = strippedAll.replace(/^[;\s]+/, "").trim();
   const effectiveStmt = /^WITH\b/i.test(rootStmt)
     ? (extractMainStatementAfterWith(rootStmt) ?? "")
     : rootStmt;

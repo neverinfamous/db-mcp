@@ -333,7 +333,7 @@ describe("sqlite_transaction_execute", () => {
     expect(rbRes.success).toBe(true);
     expect(rbRes.savepoint).toBe("sp_cm");
 
-    const maxQuotedName = `"${"a".repeat(255)}"`;
+    const maxQuotedName = `   "${"a".repeat(255)}"   `;
     const spMaxRes = (await api.transactions["savepoint"]?.(maxQuotedName)) as {
       success: boolean;
       savepoint: string;
@@ -347,6 +347,89 @@ describe("sqlite_transaction_execute", () => {
     expect(rbMaxRes.success).toBe(true);
     expect(rbMaxRes.savepoint).toHaveLength(255);
     await api.transactions["rollback"]?.();
+
+    const setVarRes = (await api.transactions["execute"]?.(
+      new Set(["SELECT 1 AS a", "SELECT * FROM nonexistent_var_tbl"]),
+      0,
+    )) as { success: boolean; statementsExecuted: number };
+    expect(setVarRes.success).toBe(false);
+    expect(setVarRes.statementsExecuted).toBe(2);
+
+    const strZeroVarRes = (await api.transactions["execute"]?.(
+      "SELECT 1 AS a",
+      "SELECT * FROM nonexistent_var_tbl",
+      "0",
+    )) as { success: boolean; statementsExecuted: number };
+    expect(strZeroVarRes.success).toBe(false);
+    expect(strZeroVarRes.statementsExecuted).toBe(2);
+  });
+
+  it("should allow leading semicolons on RETURNING/STRICT statements and truncate RETURNING >50 rows with full rowCount", async () => {
+    const semiModern = (await getExecuteTool().handler(
+      {
+        statements: [
+          "; CREATE TABLE test_strict_semi (id INT PRIMARY KEY, val TEXT) STRICT",
+          "; INSERT INTO test_strict_semi VALUES (1, 'ok') RETURNING *",
+          "DROP TABLE test_strict_semi",
+        ],
+      },
+      mockContext,
+    )) as {
+      success: boolean;
+      results: { rowCount?: number; rows?: Record<string, unknown>[] }[];
+    };
+    expect(semiModern.success).toBe(true);
+    expect(semiModern.results[1].rowCount).toBe(1);
+
+    const values = Array.from({ length: 55 }, (_, i) => `(${i + 1}, 'r${i + 1}')`).join(", ");
+    const retTrunc = (await getExecuteTool().handler(
+      {
+        statements: [`INSERT INTO test_txn (id, value) VALUES ${values} RETURNING *`],
+      },
+      mockContext,
+    )) as {
+      success: boolean;
+      results: {
+        rowCount?: number;
+        rowsAffected?: number;
+        rows?: Record<string, unknown>[];
+        error?: string;
+      }[];
+    };
+    expect(retTrunc.success).toBe(true);
+    expect(retTrunc.results[0].rowCount).toBe(55);
+    expect(retTrunc.results[0].rowsAffected).toBe(55);
+    expect(retTrunc.results[0].rows).toHaveLength(50);
+    expect(retTrunc.results[0].error).toContain("Result truncated to 50 rows");
+  });
+
+  it("should coerce Set statements, BigInt/quoted-boolean rollbackOnError, and undefined params", async () => {
+    const undefRes = (await getExecuteTool().handler(undefined, mockContext)) as {
+      success: boolean;
+      message: string;
+    };
+    expect(undefRes.success).toBe(false);
+    expect(undefRes.message).toContain("Must provide at least one SQL statement");
+
+    const setRes = (await getExecuteTool().handler(
+      {
+        statements: new Set(["SELECT 1 AS a", "SELECT * FROM nonexistent_set_tbl"]),
+        rollbackOnError: 0n,
+      },
+      mockContext,
+    )) as { success: boolean; statementsExecuted: number };
+    expect(setRes.success).toBe(false);
+    expect(setRes.statementsExecuted).toBe(2);
+
+    const quotedBoolRes = (await getExecuteTool().handler(
+      {
+        queries: new Set(["SELECT 1 AS a", "SELECT * FROM nonexistent_qbool_tbl"]),
+        rollback_on_error: '"false"',
+      },
+      mockContext,
+    )) as { success: boolean; statementsExecuted: number };
+    expect(quotedBoolRes.success).toBe(false);
+    expect(quotedBoolRes.statementsExecuted).toBe(2);
   });
 
   it("should block leading-semicolon ATTACH/DETACH statements and route leading-semicolon SELECT to read execution", async () => {

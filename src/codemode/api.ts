@@ -1140,21 +1140,42 @@ function normalizeParams(
 
   if (
     (methodName === "execute" ||
+      methodName === "transactionExecute" ||
       (methodName === "exec" && groupName !== "core") ||
       scopedKey === "transactions.execute" ||
-      scopedKey === "transactions.exec") &&
-    (typeof args[0] === "string" || Array.isArray(args[0])) &&
+      scopedKey === "transactions.exec" ||
+      scopedKey === "transactions.transactionExecute") &&
+    (typeof args[0] === "string" ||
+      Array.isArray(args[0]) ||
+      args[0] instanceof Set ||
+      Object.prototype.toString.call(args[0]) === "[object Set]") &&
     args.length >= 2
   ) {
+    const isSetArg = (v: unknown): v is Iterable<unknown> =>
+      v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
     const isTrailingBoolLiteral = (v: unknown): boolean =>
       typeof v === "boolean" ||
-      (typeof v === "string" && /^(?:true|false)$/i.test(v.trim()));
+      v === 1 ||
+      v === 0 ||
+      v === 1n ||
+      v === 0n ||
+      (typeof v === "string" &&
+        /^(?:true|false|1|0)$/i.test(
+          v
+            .trim()
+            .replace(/^["'`]|["'`]$/g, "")
+            .trim(),
+        ));
     const hasMultipleStatementArgs =
       (typeof args[0] === "string" &&
-        typeof args[1] === "string" &&
+        (typeof args[1] === "string" ||
+          Array.isArray(args[1]) ||
+          isSetArg(args[1])) &&
         !isTrailingBoolLiteral(args[1])) ||
-      (Array.isArray(args[0]) &&
-        (typeof args[1] === "string" || Array.isArray(args[1])) &&
+      ((Array.isArray(args[0]) || isSetArg(args[0])) &&
+        (typeof args[1] === "string" ||
+          Array.isArray(args[1]) ||
+          isSetArg(args[1])) &&
         !isTrailingBoolLiteral(args[1]));
     if (hasMultipleStatementArgs) {
       const stmts: unknown[] = [];
@@ -1171,6 +1192,8 @@ function normalizeParams(
           stmts.push(a);
         } else if (Array.isArray(a)) {
           stmts.push(...(a as unknown[]));
+        } else if (isSetArg(a)) {
+          stmts.push(...Array.from(a));
         } else if (
           typeof a === "boolean" &&
           result["rollbackOnError"] === undefined
@@ -1185,6 +1208,13 @@ function normalizeParams(
               result[camelKey] = v;
             }
           }
+        } else if (
+          i === args.length - 1 &&
+          result["rollbackOnError"] === undefined
+        ) {
+          result["rollbackOnError"] = a;
+        } else {
+          stmts.push(a);
         }
       }
       return result;
