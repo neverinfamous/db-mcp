@@ -36,9 +36,7 @@ export async function setupStatelessEndpoints(
     });
   };
 
-  await state.mcpServer.connect(
-    state.statelessTransport as Parameters<typeof state.mcpServer.connect>[0],
-  );
+  await state.mcpServer.connect(state.statelessTransport);
   logger.info("Stateless transport connected", { code: "HTTP_STATELESS" });
 
   state.app.post("/mcp", (req: Request, res: Response): void => {

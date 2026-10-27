@@ -270,9 +270,7 @@ export function setupStatefulEndpoints(
               }
 
               logger.info("Attempting server.connect(newTransport)");
-              await server.connect(
-                newTransport as Parameters<typeof server.connect>[0],
-              );
+              await server.connect(newTransport);
               logger.info("server.connect succeeded in /mcp");
             } finally {
               release();
