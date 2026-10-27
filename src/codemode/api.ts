@@ -14429,50 +14429,67 @@ function normalizeParams(
         args = [combinedTbl, ...args.slice(2)];
       }
     }
-    const arg2PathsCandidate =
-      args[2] instanceof Set ||
-      Object.prototype.toString.call(args[2]) === "[object Set]"
-        ? Array.from(args[2] as Iterable<unknown>)
-        : args[2];
-    let isPathsTuple =
-      Array.isArray(arg2PathsCandidate) &&
-      arg2PathsCandidate.length === 2 &&
-      typeof arg2PathsCandidate[0] === "string" &&
-      typeof arg2PathsCandidate[1] === "string";
-    if (
-      !isPathsTuple &&
-      typeof args[2] === "string" &&
-      args[2].trim().startsWith("[")
-    ) {
-      try {
-        const parsedPaths: unknown = JSON.parse(args[2]);
-        if (
-          Array.isArray(parsedPaths) &&
-          parsedPaths.length === 2 &&
-          typeof parsedPaths[0] === "string" &&
-          typeof parsedPaths[1] === "string"
-        ) {
-          isPathsTuple = true;
+    const isPathsTupleCandidate = (val: unknown): boolean => {
+      const candidate =
+        val instanceof Set || Object.prototype.toString.call(val) === "[object Set]"
+          ? Array.from(val as Iterable<unknown>)
+          : val;
+      if (
+        Array.isArray(candidate) &&
+        candidate.length === 2 &&
+        typeof candidate[0] === "string" &&
+        typeof candidate[1] === "string"
+      ) {
+        return true;
+      }
+      if (typeof val === "string" && val.trim().startsWith("[")) {
+        try {
+          const parsedPaths: unknown = JSON.parse(val);
+          if (
+            Array.isArray(parsedPaths) &&
+            parsedPaths.length === 2 &&
+            typeof parsedPaths[0] === "string" &&
+            typeof parsedPaths[1] === "string"
+          ) {
+            return true;
+          }
+        } catch {
+          // Ignore parse failures and fall back to path1/path2
         }
-      } catch {
-        // Ignore parse failures and fall back to path1/path2
+      } else if (typeof val === "string" && val.includes(",")) {
+        const parts = splitTopLevelCommaPaths(val.trim()).filter(
+          (s) => s.length > 0,
+        );
+        if (parts.length === 2 && parts.every((p) => p.startsWith("$"))) {
+          return true;
+        }
       }
-    } else if (
-      !isPathsTuple &&
+      return false;
+    };
+    const isDottedTableCol =
+      typeof args[0] === "string" && args[0].includes(".");
+    const isArg1PathsTuple = isDottedTableCol && isPathsTupleCandidate(args[1]);
+    const isArg1AndArg2Paths =
+      isDottedTableCol &&
+      !isArg1PathsTuple &&
+      typeof args[1] === "string" &&
+      args[1].trim().startsWith("$") &&
       typeof args[2] === "string" &&
-      args[2].includes(",")
-    ) {
-      const parts = splitTopLevelCommaPaths(args[2].trim()).filter(
-        (s) => s.length > 0,
-      );
-      if (parts.length === 2 && parts.every((p) => p.startsWith("$"))) {
-        isPathsTuple = true;
-      }
-    }
-    const dynamicMapping: string[] = isPathsTuple
-      ? ["table", "column", "paths"]
-      : ["table", "column", "path1", "path2"];
-    const startIdx = isPathsTuple ? 3 : 4;
+      args[2].trim().startsWith("$");
+    const isPathsTuple =
+      !isArg1PathsTuple && !isArg1AndArg2Paths && isPathsTupleCandidate(args[2]);
+    const dynamicMapping: string[] = isArg1PathsTuple
+      ? ["table", "paths"]
+      : isArg1AndArg2Paths
+        ? ["table", "path1", "path2"]
+        : isPathsTuple
+          ? ["table", "column", "paths"]
+          : ["table", "column", "path1", "path2"];
+    const startIdx = isArg1PathsTuple
+      ? 2
+      : isArg1AndArg2Paths || isPathsTuple
+        ? 3
+        : 4;
     const restKeys = ["conditions", "limit", "onlyDifferences", "offset"];
     for (let i = startIdx; i < args.length; i++) {
       const arg = args[i];

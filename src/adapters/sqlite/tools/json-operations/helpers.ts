@@ -476,10 +476,17 @@ export async function resolveDottedTableColumnParam(
   if (!isRecord(params)) return params;
   const rawTable = params["table"];
   const rawCol = params["column"];
+  const isRawColPathsLike =
+    Array.isArray(rawCol) ||
+    rawCol instanceof Set ||
+    Object.prototype.toString.call(rawCol) === "[object Set]" ||
+    (typeof rawCol === "string" &&
+      (rawCol.trim().startsWith("[") || rawCol.includes(",")));
   if (
     typeof rawTable === "string" &&
     (rawCol === undefined ||
       (typeof rawCol === "string" && rawCol.trim().startsWith("$")) ||
+      isRawColPathsLike ||
       typeof rawCol === "number" ||
       typeof rawCol === "bigint" ||
       (typeof rawCol === "string" && /^-?\d+$/.test(rawCol.trim())))
@@ -501,12 +508,18 @@ export async function resolveDottedTableColumnParam(
             table: split.prefix,
             column: split.suffix,
           };
-          if (
-            typeof rawCol === "string" &&
-            rawCol.trim().startsWith("$") &&
-            params["path"] === undefined
-          ) {
-            nextParams["path"] = rawCol;
+          if (typeof rawCol === "string" && rawCol.trim().startsWith("$")) {
+            if (
+              params["path1"] !== undefined &&
+              params["path2"] === undefined
+            ) {
+              nextParams["path1"] = rawCol;
+              nextParams["path2"] = params["path1"];
+            } else if (params["path"] === undefined) {
+              nextParams["path"] = rawCol;
+            }
+          } else if (isRawColPathsLike && params["paths"] === undefined) {
+            nextParams["paths"] = rawCol;
           } else if (
             rawCol !== undefined &&
             typeof rawCol !== "string" &&

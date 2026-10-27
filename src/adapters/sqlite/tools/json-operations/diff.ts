@@ -28,6 +28,7 @@ import { isRecord } from "../../../../utils/type-guards.js";
 import {
   resolveConditionsPolymorphism,
   unwrapSingleStringFields,
+  resolveDottedTableColumnParam,
   resolveValidatedColumnAndConditions,
 } from "./helpers.js";
 import {
@@ -48,7 +49,7 @@ const MAX_LIMIT = 100;
 function validateJsonDiffPath(path: string, paramName: string): void {
   validateJsonPath(path, paramName);
   const unquotedPath = path.replace(
-    /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'/g,
+    /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'|\["(?:[^"\\]|\\.)*"\]|\['(?:[^'\\]|\\.)*'\]/g,
     "",
   );
   if (unquotedPath.includes("[*]")) {
@@ -325,6 +326,15 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
               pageOffset: "offset",
             }),
           ),
+        );
+        aliasedParams = await resolveDottedTableColumnParam(
+          adapter,
+          unwrapSingleStringFields(aliasedParams, [
+            "table",
+            "column",
+            "path1",
+            "path2",
+          ]),
         );
         if (isRecord(aliasedParams)) {
           const nextParams: Record<string, unknown> = { ...aliasedParams };
