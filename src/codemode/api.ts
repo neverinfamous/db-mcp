@@ -14662,6 +14662,24 @@ function normalizeParams(
       }
     }
     effectiveParamMapping = dynamicMapping;
+    if (
+      args.length === 2 &&
+      typeof args[0] === "string" &&
+      isRecord(args[1]) &&
+      ("table" in args[1] ||
+        "tableName" in args[1] ||
+        "table_name" in args[1] ||
+        "name" in args[1] ||
+        "tbl" in args[1]) &&
+      !(
+        "schema" in args[1] ||
+        "database" in args[1] ||
+        "db" in args[1] ||
+        "alias" in args[1]
+      )
+    ) {
+      effectiveParamMapping = ["schema"];
+    }
   }
 
   if (isListViews) {
@@ -20558,7 +20576,9 @@ function normalizeParams(
                       scopedKey === "performance.detectQueryAnomalies" ||
                       scopedKey === "performance.anomalies" ||
                       scopedKey === "performance.detectAnomalies" ||
-                      scopedKey === "performance.queryAnomalies"
+                      scopedKey === "performance.queryAnomalies" ||
+                      scopedKey === "stats.statsDetectAnomalies" ||
+                      scopedKey === "stats.detectAnomalies"
                     ? new Set([
                         "conditions",
                         "condition",
@@ -20570,6 +20590,16 @@ function normalizeParams(
                         "database",
                         "db",
                         "alias",
+                        "tableName",
+                        "table_name",
+                        "tbl",
+                        ...(argKeys.length > 1 ? ["name"] : []),
+                        ...(["table"].filter(
+                          () =>
+                            result["table"] === undefined ||
+                            argKeys.length > 1 ||
+                            Reflect.get(arg, "table") === result["table"],
+                        )),
                         ...(result["column"] === undefined &&
                         result["columns"] === undefined
                           ? [

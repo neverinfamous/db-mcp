@@ -30,7 +30,10 @@ import {
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
 import { getAttachedDatabaseNames } from "../admin/helpers.js";
-import { resolveValidatedSchemaAndTable } from "./indexes.js";
+import {
+  checkTableExistsInSchema,
+  resolveValidatedSchemaAndTable,
+} from "./indexes.js";
 import type { ErrorResponse } from "../../../../utils/errors/index.js";
 
 export const round4 = (n: number): number => {
@@ -115,6 +118,62 @@ export async function resolveAnomalyTargetInput(
         effectiveTable = candidateTable;
         effectiveColumn = undefined;
         tableValidationErr = null;
+      }
+    } else if (!effectiveColumn.includes(".") && !effectiveColumn.includes(",")) {
+      const rawColUnquoted = unquoteIdentifier(effectiveColumn).trim();
+      const swappedDb = dbNames.find(
+        (name) => name.toLowerCase() === rawColUnquoted.toLowerCase(),
+      );
+      if (swappedDb !== undefined) {
+        const candidateTable = `${quoteSingleIdentifier(swappedDb)}.${quoteSingleIdentifier(rawTableUnquoted)}`;
+        const candErr = await validateConvenienceTableExists(
+          adapter,
+          candidateTable,
+        );
+        if (candErr === null) {
+          effectiveTable = candidateTable;
+          effectiveColumn = undefined;
+          tableValidationErr = null;
+        }
+      }
+    }
+  }
+  if (
+    tableValidationErr === null &&
+    effectiveColumn !== undefined &&
+    !effectiveTable.trim().includes(".") &&
+    !effectiveColumn.includes(".") &&
+    !effectiveColumn.includes(",") &&
+    effectiveColumn.trim() !== "*"
+  ) {
+    const rawColUnquoted = unquoteIdentifier(effectiveColumn).trim();
+    const dbNames = await getAttachedDatabaseNames(adapter);
+    const swappedDb = dbNames.find(
+      (name) => name.toLowerCase() === rawColUnquoted.toLowerCase(),
+    );
+    if (swappedDb !== undefined) {
+      const matchedTbl = await checkTableExistsInSchema(
+        adapter,
+        swappedDb,
+        rawTableUnquoted,
+      );
+      if (matchedTbl !== undefined) {
+        const colCheck = await adapter.executeReadQuery(
+          `SELECT 1 FROM pragma_table_xinfo(?, ?) WHERE LOWER(name) = LOWER(?) AND hidden != 1 LIMIT 1`,
+          [matchedTbl, swappedDb, rawColUnquoted],
+        );
+        if ((colCheck.rows ?? []).length === 0) {
+          const safeTable = `${quoteSingleIdentifier(swappedDb)}.${quoteSingleIdentifier(matchedTbl)}`;
+          return {
+            effectiveTable: safeTable,
+            effectiveColumn: undefined,
+            resolvedTarget: {
+              safeTable,
+              schema: swappedDb,
+              table: matchedTbl,
+            },
+          };
+        }
       }
     }
   }
