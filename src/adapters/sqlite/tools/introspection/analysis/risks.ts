@@ -707,9 +707,11 @@ export function createMigrationRisksTool(
                       dependentMap.delete(oldLower);
                     }
                     for (const deps of dependentMap.values()) {
-                      if (deps.has(oldLower)) {
-                        deps.delete(oldLower);
-                        deps.add(newLower);
+                      for (const dep of Array.from(deps)) {
+                        if (dep.toLowerCase() === oldLower) {
+                          deps.delete(dep);
+                          deps.add(newTableName);
+                        }
                       }
                     }
                   }
@@ -773,6 +775,14 @@ export function createMigrationRisksTool(
                 );
                 existingTables.delete(lowerTableName);
                 createdInBatch.delete(lowerTableName);
+                dependentMap.delete(lowerTableName);
+                for (const deps of dependentMap.values()) {
+                  for (const dep of Array.from(deps)) {
+                    if (dep.toLowerCase() === lowerTableName) {
+                      deps.delete(dep);
+                    }
+                  }
+                }
               } else if (tableName !== undefined && lowerTableName !== undefined) {
                 const hasIfExists = /\bIF\s+EXISTS\b/i.test(analyzedPart);
                 if (hasIfExists) {
