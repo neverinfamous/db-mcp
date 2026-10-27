@@ -7762,6 +7762,14 @@ function normalizeParams(
       .trim()
       .replace(/^["'`[]|["'`\]]$/g, "")
       .trim();
+    const isWhereOrJson0 =
+      (args[0].trim().startsWith("[") &&
+        args[0].trim().endsWith("]") &&
+        (args[0].includes("{") || args[0].trim() === "[]")) ||
+      (args[0].trim().startsWith("{") && args[0].trim().endsWith("}")) ||
+      /[;]|--|\/\*|(?:[=<>!]+|\s+(?:is|not|in|like|glob|between|and|or)\s+)/i.test(
+        args[0],
+      );
     const isWhereOrJson1 =
       (args[1].trim().startsWith("[") &&
         args[1].trim().endsWith("]") &&
@@ -7771,7 +7779,10 @@ function normalizeParams(
         args[1],
       );
     if (
-      ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+      (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+        (args.length >= 3 &&
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+          !isWhereOrJson0)) &&
       cleanArg1 !== "" &&
       !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
       !isWhereOrJson1
@@ -7993,21 +8004,8 @@ function normalizeParams(
             !isWhereString(args[0]) &&
             !isUnsafeWhereString(args[0]) &&
             (isColumnLike(args[2]) ||
-              (isRecord(args[2]) &&
-                !(
-                  "operator" in args[2] ||
-                  "op" in args[2] ||
-                  "value" in args[2] ||
-                  "val" in args[2] ||
-                  "values" in args[2]
-                ) &&
-                ("column" in args[2] ||
-                  "columnName" in args[2] ||
-                  "column_name" in args[2] ||
-                  "col" in args[2] ||
-                  "field" in args[2] ||
-                  "valueColumn" in args[2] ||
-                  "targetColumn" in args[2])))));
+              isBoolLike(args[2]) ||
+              isWhereCond(args[2]))));
       const isSwappedSchema =
         !isLeadingSchema &&
         typeof args[0] === "string" &&

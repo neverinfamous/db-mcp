@@ -279,7 +279,75 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
         return { ...formatHandlerError(error) };
       }
 
-      const validationError = await validateConvenienceTableExists(adapter, input.table);
+      let validationError = await validateConvenienceTableExists(adapter, input.table);
+      if (
+        input.column !== undefined &&
+        input.column !== "*" &&
+        input.column !== "1" &&
+        parseTableReference(input.table.trim()).schema === undefined
+      ) {
+        const rawFirst = unquoteIdentifier(input.table.trim()).trim();
+        const rawSecond = unquoteIdentifier(input.column.trim()).trim();
+        if (
+          rawFirst !== "" &&
+          rawSecond !== "" &&
+          parseTableReference(input.column.trim()).schema === undefined
+        ) {
+          const schemas = await getDatabaseSchemas(adapter).catch(() => [
+            "main",
+            "temp",
+          ]);
+          const firstAsSchema =
+            validationError?.code === "TABLE_NOT_FOUND"
+              ? schemas.find((s) => s.toLowerCase() === rawFirst.toLowerCase())
+              : undefined;
+          const secondAsSchema = !firstAsSchema
+            ? schemas.find((s) => s.toLowerCase() === rawSecond.toLowerCase())
+            : undefined;
+          const matchedSchema = firstAsSchema ?? secondAsSchema;
+          const matchedTable = firstAsSchema ? rawSecond : rawFirst;
+          if (matchedSchema !== undefined) {
+            let shouldSwap = validationError?.code === "TABLE_NOT_FOUND";
+            if (!shouldSwap && secondAsSchema !== undefined) {
+              try {
+                const tempTarget = await resolveConvenienceTableTarget(
+                  adapter,
+                  input.table,
+                );
+                await resolveConvenienceColumn(
+                  adapter,
+                  input.table,
+                  tempTarget,
+                  input.column,
+                );
+              } catch {
+                shouldSwap = true;
+              }
+            }
+            if (shouldSwap) {
+              const isSimple =
+                /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(matchedSchema) &&
+                /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(matchedTable);
+              const combinedTable = isSimple
+                ? `${matchedSchema}.${matchedTable}`
+                : `"${matchedSchema.replace(/"/g, '""')}"."${matchedTable.replace(/"/g, '""')}"`;
+              const recheck = await validateConvenienceTableExists(
+                adapter,
+                combinedTable,
+              );
+              if (recheck === null) {
+                const restInput: typeof input = {
+                  ...input,
+                  table: combinedTable,
+                };
+                delete restInput.column;
+                input = restInput;
+                validationError = null;
+              }
+            }
+          }
+        }
+      }
       if (validationError) return validationError;
 
       try {
@@ -433,7 +501,58 @@ export function createExistsTool(adapter: SqliteAdapter): ToolDefinition {
         return { ...formatHandlerError(error) };
       }
 
-      const validationError = await validateConvenienceTableExists(adapter, input.table);
+      let validationError = await validateConvenienceTableExists(adapter, input.table);
+      if (
+        input.whereClause !== undefined &&
+        input.conditions === undefined &&
+        parseTableReference(input.table.trim()).schema === undefined &&
+        !/[=<>!;]|--|\/\*|\b(?:is|not|in|like|glob|between|and|or|null)\b/i.test(
+          input.whereClause,
+        )
+      ) {
+        const rawFirst = unquoteIdentifier(input.table.trim()).trim();
+        const rawSecond = unquoteIdentifier(input.whereClause.trim()).trim();
+        if (
+          rawFirst !== "" &&
+          rawSecond !== "" &&
+          parseTableReference(input.whereClause.trim()).schema === undefined
+        ) {
+          const schemas = await getDatabaseSchemas(adapter).catch(() => [
+            "main",
+            "temp",
+          ]);
+          const firstAsSchema =
+            validationError?.code === "TABLE_NOT_FOUND"
+              ? schemas.find((s) => s.toLowerCase() === rawFirst.toLowerCase())
+              : undefined;
+          const secondAsSchema = !firstAsSchema
+            ? schemas.find((s) => s.toLowerCase() === rawSecond.toLowerCase())
+            : undefined;
+          const matchedSchema = firstAsSchema ?? secondAsSchema;
+          const matchedTable = firstAsSchema ? rawSecond : rawFirst;
+          if (matchedSchema !== undefined) {
+            const isSimple =
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(matchedSchema) &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(matchedTable);
+            const combinedTable = isSimple
+              ? `${matchedSchema}.${matchedTable}`
+              : `"${matchedSchema.replace(/"/g, '""')}"."${matchedTable.replace(/"/g, '""')}"`;
+            const recheck = await validateConvenienceTableExists(
+              adapter,
+              combinedTable,
+            );
+            if (recheck === null) {
+              const restInput: typeof input = {
+                ...input,
+                table: combinedTable,
+              };
+              delete restInput.whereClause;
+              input = restInput;
+              validationError = null;
+            }
+          }
+        }
+      }
       if (validationError) return validationError;
 
       try {
