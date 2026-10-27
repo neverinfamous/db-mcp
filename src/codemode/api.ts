@@ -13052,12 +13052,12 @@ function normalizeParams(
         ("column" in args[2] ||
           "columnName" in args[2] ||
           "column_name" in args[2] ||
-          "col" in args[2] ||
-          "field" in args[2] ||
           "jsonColumn" in args[2] ||
           "json_column" in args[2] ||
           "dataColumn" in args[2] ||
-          "data_column" in args[2]) &&
+          "data_column" in args[2] ||
+          (["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+            ("col" in args[2] || "field" in args[2]))) &&
         ("data" in args[2] ||
           "value" in args[2] ||
           "json" in args[2] ||
@@ -13069,6 +13069,34 @@ function normalizeParams(
           "table_name" in args[2] ||
           "name" in args[2] ||
           "tbl" in args[2]
+        ) &&
+        Object.keys(args[2]).every((k) =>
+          new Set([
+            "column",
+            "columnName",
+            "column_name",
+            "col",
+            "field",
+            "jsonColumn",
+            "json_column",
+            "dataColumn",
+            "data_column",
+            "data",
+            "value",
+            "json",
+            "doc",
+            "document",
+            "otherColumns",
+            "other_columns",
+            "additionalColumns",
+            "additional_columns",
+            "extraColumns",
+            "extra_columns",
+            "schema",
+            "database",
+            "db",
+            "alias",
+          ]).has(k),
         ) &&
         (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
           ["main", "temp"].includes(cleanArg0.toLowerCase())) &&

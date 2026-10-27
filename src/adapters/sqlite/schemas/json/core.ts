@@ -57,6 +57,12 @@ export const JsonInsertSchema = z.object({
   otherColumns: z
     .preprocess((val) => {
       if (val === null) return undefined;
+      if (
+        val instanceof Map ||
+        Object.prototype.toString.call(val) === "[object Map]"
+      ) {
+        return Object.fromEntries(val as Iterable<[string, unknown]>);
+      }
       if (typeof val === "string") {
         const trimmed = val.trim();
         if (trimmed === "") return undefined;
@@ -105,7 +111,10 @@ export const JsonUpdateSchema = z.object({
       message: "Column name cannot be empty",
     })
     .describe("JSON column name"),
-  path: z.string().describe("JSON path (e.g., $.key.subkey)"),
+  path: z
+    .string()
+    .transform((v) => (v.trim().startsWith("$") ? v.trim() : v))
+    .describe("JSON path (e.g., $.key.subkey)"),
   value: z.unknown().describe("New value"),
   conditions: z
     .preprocess(

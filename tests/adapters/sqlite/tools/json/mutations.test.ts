@@ -454,6 +454,146 @@ describe("JSON Mutation Tools", () => {
       expect(nullKeyUpd.success).toBe(false);
       expect(nullKeyUpd.code).toBe("INVALID_JSON_PATH");
     });
+
+    it("should enforce STRICT numeric column, generated column, virtual/shadow table guards, Set/Map serialization, whitespace path trimming, and positional shift recovery", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE strict_json_p1 (
+          id INTEGER PRIMARY KEY,
+          doc TEXT,
+          blob_doc BLOB,
+          num_col INTEGER,
+          gen_col TEXT GENERATED ALWAYS AS (json_extract(doc, '$.title')) STORED
+        ) STRICT`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE VIRTUAL TABLE fts_json_p1 USING fts5(title, body)`,
+      );
+
+      // 1. Insert with Set & Map in data and Map in otherColumns
+      const mapOther = new Map<string, unknown>([["id", 10]]);
+      const insSetMap = (await tools.get("sqlite_json_insert")?.({
+        table: "strict_json_p1",
+        column: "doc",
+        data: {
+          title: "SetMapDoc",
+          tags: new Set(["alpha", "beta"]),
+          meta: new Map([["k1", "v1"]]),
+        },
+        otherColumns: mapOther,
+      })) as { success: boolean; rowsAffected: number };
+      expect(insSetMap.success).toBe(true);
+      expect(insSetMap.rowsAffected).toBe(1);
+
+      const checkSetMap = await adapter.executeReadQuery(
+        "SELECT json(doc) as doc FROM strict_json_p1 WHERE id = 10",
+      );
+      expect(JSON.parse(String(checkSetMap.rows?.[0]?.doc))).toEqual({
+        title: "SetMapDoc",
+        tags: ["alpha", "beta"],
+        meta: { k1: "v1" },
+      });
+
+      // 2. Reject null-byte key inside Map in data/value
+      const badMapIns = (await tools.get("sqlite_json_insert")?.({
+        table: "strict_json_p1",
+        column: "doc",
+        data: new Map([["bad\x00key", 1]]),
+      })) as { success: boolean; code: string };
+      expect(badMapIns.success).toBe(false);
+      expect(badMapIns.code).toBe("INVALID_JSON_PATH");
+
+      // 3. Reject STRICT numeric column in insert and update with DATATYPE_MISMATCH
+      const strictNumIns = (await tools.get("sqlite_json_insert")?.({
+        table: "strict_json_p1",
+        column: "num_col",
+        data: 123,
+      })) as { success: boolean; code: string };
+      expect(strictNumIns.success).toBe(false);
+      expect(strictNumIns.code).toBe("DATATYPE_MISMATCH");
+
+      const strictNumUpd = (await tools.get("sqlite_json_update")?.({
+        table: "strict_json_p1",
+        column: "num_col",
+        path: "$",
+        value: 456,
+        whereClause: "id = 10",
+      })) as { success: boolean; code: string };
+      expect(strictNumUpd.success).toBe(false);
+      expect(strictNumUpd.code).toBe("DATATYPE_MISMATCH");
+
+      // 4. Reject generated column in insert (primary & otherColumns) and update
+      const genColIns = (await tools.get("sqlite_json_insert")?.({
+        table: "strict_json_p1",
+        column: "gen_col",
+        data: { a: 1 },
+      })) as { success: boolean; code: string };
+      expect(genColIns.success).toBe(false);
+      expect(genColIns.code).toBe("GENERATED_COLUMN_MODIFICATION");
+
+      const genOtherIns = (await tools.get("sqlite_json_insert")?.({
+        table: "strict_json_p1",
+        column: "doc",
+        data: { title: "Gen" },
+        otherColumns: { gen_col: "override" },
+      })) as { success: boolean; code: string };
+      expect(genOtherIns.success).toBe(false);
+      expect(genOtherIns.code).toBe("GENERATED_COLUMN_MODIFICATION");
+
+      const genColUpd = (await tools.get("sqlite_json_update")?.({
+        table: "strict_json_p1",
+        column: "gen_col",
+        path: "$",
+        value: "override",
+      })) as { success: boolean; code: string };
+      expect(genColUpd.success).toBe(false);
+      expect(genColUpd.code).toBe("GENERATED_COLUMN_MODIFICATION");
+
+      // 5. Reject virtual and shadow tables in insert and update
+      for (const vTbl of ["fts_json_p1", "fts_json_p1_data"]) {
+        const vCol = vTbl === "fts_json_p1" ? "body" : "block";
+        const vIns = (await tools.get("sqlite_json_insert")?.({
+          table: vTbl,
+          column: vCol,
+          data: { a: 1 },
+        })) as { success: boolean; code: string };
+        expect(vIns.success).toBe(false);
+        expect(vIns.code).toBe("VALIDATION_ERROR");
+
+        const vUpd = (await tools.get("sqlite_json_update")?.({
+          table: vTbl,
+          column: vCol,
+          path: "$",
+          value: { a: 2 },
+        })) as { success: boolean; code: string };
+        expect(vUpd.success).toBe(false);
+        expect(vUpd.code).toBe("VALIDATION_ERROR");
+      }
+
+      // 6. Trim whitespace-padded JSON path in update
+      const trimUpd = (await tools.get("sqlite_json_update")?.({
+        table: "strict_json_p1",
+        column: "doc",
+        path: "  $.title  ",
+        value: "TrimmedTitle",
+        whereClause: "id = 10",
+      })) as { success: boolean; rowsAffected: number };
+      expect(trimUpd.success).toBe(true);
+      expect(trimUpd.rowsAffected).toBe(1);
+
+      // 7. Recover from 4-arg shifted insert (table.column combined as schema.table)
+      const shifted4Arg = (await tools.get("sqlite_json_insert")?.({
+        table: "strict_json_p1.doc",
+        column: "hello_world",
+        data: { id: 11 },
+      })) as { success: boolean; rowsAffected: number };
+      expect(shifted4Arg.success).toBe(true);
+      expect(shifted4Arg.rowsAffected).toBe(1);
+
+      const checkShifted = await adapter.executeReadQuery(
+        "SELECT json(doc) as doc FROM strict_json_p1 WHERE id = 11",
+      );
+      expect(checkShifted.rows?.[0]?.doc).toBe('"hello_world"');
+    });
   });
 
   describe("sqlite_json_merge", () => {

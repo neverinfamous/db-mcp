@@ -118,6 +118,22 @@ export function serializeJson(data: unknown): string {
       }
 
       if (originalValue !== null && typeof originalValue === "object") {
+        // Handle Set (including cross-realm instances)
+        if (
+          originalValue instanceof Set ||
+          Object.prototype.toString.call(originalValue) === "[object Set]"
+        ) {
+          return Array.from(originalValue as Iterable<unknown>);
+        }
+        // Handle Map (including cross-realm instances)
+        if (
+          originalValue instanceof Map ||
+          Object.prototype.toString.call(originalValue) === "[object Map]"
+        ) {
+          return Object.fromEntries(
+            originalValue as Iterable<[string, unknown]>,
+          );
+        }
         // Handle raw ArrayBuffer (including cross-realm instances)
         if (isArrayBuffer(originalValue)) {
           return Array.from(new Uint8Array(originalValue));

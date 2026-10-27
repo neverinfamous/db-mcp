@@ -104,11 +104,70 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       try {
-        const tableError = await validateConvenienceTableExists(
+        let tableError = await validateConvenienceTableExists(
           adapter,
           input.table,
         );
-        if (tableError) return tableError;
+        if (tableError) {
+          const parsedShift = parseTableReference(input.table);
+          if (
+            parsedShift.schema !== undefined &&
+            parsedShift.schema !== "" &&
+            !["main", "temp"].includes(parsedShift.schema.toLowerCase()) &&
+            parsedShift.table !== ""
+          ) {
+            const candidateTblError = await validateConvenienceTableExists(
+              adapter,
+              parsedShift.schema,
+            );
+            if (!candidateTblError) {
+              try {
+                await validateColumnExists(
+                  adapter,
+                  parsedShift.schema,
+                  parsedShift.table,
+                );
+                if (
+                  input.otherColumns === undefined &&
+                  isRecord(input.data)
+                ) {
+                  // Recover from 4-arg insert(table, column, stringData, otherColumns)
+                  // where table.column was combined as schema.table
+                  input = {
+                    table: parsedShift.schema,
+                    column: parsedShift.table,
+                    data: input.column,
+                    otherColumns: input.data,
+                  };
+                  tableError = null;
+                } else {
+                  // Recover from 3-arg insert(table, column, { column: ..., data: ... })
+                  const reconstructedDoc: Record<string, unknown> = {
+                    column: input.column,
+                    data: input.data,
+                    ...(input.otherColumns ? { otherColumns: input.otherColumns } : {}),
+                  };
+                  if (isRecord(params)) {
+                    for (const [k, v] of Object.entries(params)) {
+                      if (k !== "table" && !(k in reconstructedDoc)) {
+                        reconstructedDoc[k] = v;
+                      }
+                    }
+                  }
+                  input = {
+                    table: parsedShift.schema,
+                    column: parsedShift.table,
+                    data: reconstructedDoc,
+                  };
+                  tableError = null;
+                }
+              } catch {
+                // Not a valid column on candidateTbl; preserve original tableError
+              }
+            }
+          }
+          if (tableError) return tableError;
+        }
 
         const resolvedTarget = await resolveConvenienceTableTarget(
           adapter,
@@ -139,6 +198,61 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
             "Cannot manually insert JSON into _version column. It is managed automatically by OCC triggers.",
             "VALIDATION_ERROR",
           );
+        }
+
+        const generatedCols = new Set<string>();
+        try {
+          const tableTypeInfo = await adapter.executeReadQuery(
+            "SELECT type, strict FROM pragma_table_list WHERE LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)",
+            [resolvedTarget.table, resolvedTarget.schema],
+          );
+          const resolvedTableRow = tableTypeInfo.rows?.[0];
+          const tableType = resolvedTableRow?.["type"];
+          if (tableType === "virtual" || tableType === "shadow") {
+            throw new ValidationError(
+              `Cannot insert JSON into a ${tableType} table`,
+              "VALIDATION_ERROR",
+            );
+          }
+          const isStrict = Number(resolvedTableRow?.["strict"] ?? 0) === 1;
+          const colXInfo = await adapter.executeReadQuery(
+            "SELECT name, type, hidden FROM pragma_table_xinfo(?, ?)",
+            [resolvedTarget.table, resolvedTarget.schema],
+          );
+          for (const row of colXInfo.rows ?? []) {
+            const cName = typeof row["name"] === "string" ? row["name"] : "";
+            const cHidden = Number(row["hidden"] ?? 0);
+            if (cHidden === 2 || cHidden === 3) {
+              generatedCols.add(cName.toLowerCase());
+            }
+            if (cName.toLowerCase() === normalizedMainCol) {
+              if (cHidden === 2 || cHidden === 3) {
+                throw new ValidationError(
+                  `Cannot insert into generated column '${resolvedMainCol}'`,
+                  "GENERATED_COLUMN_MODIFICATION",
+                );
+              }
+              const colDeclaredType =
+                isStrict && typeof row["type"] === "string"
+                  ? row["type"].trim().toUpperCase()
+                  : "";
+              if (
+                isStrict &&
+                (colDeclaredType === "INT" ||
+                  colDeclaredType === "INTEGER" ||
+                  colDeclaredType === "REAL")
+              ) {
+                throw new ValidationError(
+                  `Cannot insert JSON into '${resolvedMainCol}' (${colDeclaredType}) in STRICT table '${resolvedTarget.table}'. STRICT numeric columns cannot store TEXT or BLOB JSON values.`,
+                  "DATATYPE_MISMATCH",
+                );
+              }
+            }
+          }
+        } catch (metaErr: unknown) {
+          if (metaErr instanceof ValidationError) {
+            throw metaErr;
+          }
         }
 
         if (input.data === undefined) {
@@ -200,6 +314,12 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
               throw new ValidationError(
                 "Cannot manually set _version column in otherColumns. It is managed automatically by OCC triggers.",
                 "VALIDATION_ERROR",
+              );
+            }
+            if (generatedCols.has(normalizedKey)) {
+              throw new ValidationError(
+                `Cannot insert into generated column '${resolvedOtherCol}' in otherColumns`,
+                "GENERATED_COLUMN_MODIFICATION",
               );
             }
             if (seenOtherCols.has(normalizedKey)) {
@@ -420,6 +540,53 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
+        try {
+          const tableTypeInfo = await adapter.executeReadQuery(
+            "SELECT type, strict FROM pragma_table_list WHERE LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)",
+            [resolvedTarget.table, resolvedTarget.schema],
+          );
+          const resolvedTableRow = tableTypeInfo.rows?.[0];
+          const tableType = resolvedTableRow?.["type"];
+          if (tableType === "virtual" || tableType === "shadow") {
+            throw new ValidationError(
+              `Cannot update JSON in a ${tableType} table`,
+              "VALIDATION_ERROR",
+            );
+          }
+          const isStrict = Number(resolvedTableRow?.["strict"] ?? 0) === 1;
+          const colXInfo = await adapter.executeReadQuery(
+            "SELECT type, hidden FROM pragma_table_xinfo(?, ?) WHERE LOWER(name) = LOWER(?)",
+            [resolvedTarget.table, resolvedTarget.schema, resolvedMainCol],
+          );
+          const colInfoRow = colXInfo.rows?.[0];
+          const colHidden = Number(colInfoRow?.["hidden"] ?? 0);
+          if (colHidden === 2 || colHidden === 3) {
+            throw new ValidationError(
+              `Cannot update generated column '${resolvedMainCol}'`,
+              "GENERATED_COLUMN_MODIFICATION",
+            );
+          }
+          const colDeclaredType =
+            isStrict && typeof colInfoRow?.["type"] === "string"
+              ? colInfoRow["type"].trim().toUpperCase()
+              : "";
+          if (
+            isStrict &&
+            (colDeclaredType === "INT" ||
+              colDeclaredType === "INTEGER" ||
+              colDeclaredType === "REAL")
+          ) {
+            throw new ValidationError(
+              `Cannot update JSON in '${resolvedMainCol}' (${colDeclaredType}) in STRICT table '${resolvedTarget.table}'. STRICT numeric columns cannot store TEXT or BLOB JSON values.`,
+              "DATATYPE_MISMATCH",
+            );
+          }
+        } catch (metaErr: unknown) {
+          if (metaErr instanceof ValidationError) {
+            throw metaErr;
+          }
+        }
+
         // Validate JSON path format
         validateJsonUpdatePath(input.path);
 
@@ -616,6 +783,33 @@ function validateNoNullByteKeys(
   if (Array.isArray(val)) {
     for (const item of val) {
       validateNoNullByteKeys(item, seen);
+    }
+    return;
+  }
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    for (const item of val as Iterable<unknown>) {
+      validateNoNullByteKeys(item, seen);
+    }
+    return;
+  }
+  if (
+    val instanceof Map ||
+    Object.prototype.toString.call(val) === "[object Map]"
+  ) {
+    for (const [k, v] of val as Iterable<[unknown, unknown]>) {
+      if (typeof k === "string" && k.includes("\x00")) {
+        throw new ValidationError(
+          "JSON object keys cannot contain null bytes",
+          "INVALID_JSON_PATH",
+          {
+            suggestion: "Remove null bytes (\\x00) from JSON object keys.",
+          },
+        );
+      }
+      validateNoNullByteKeys(v, seen);
     }
     return;
   }

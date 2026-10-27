@@ -5170,6 +5170,34 @@ describe("codemode api", () => {
         expect.any(Object),
       );
 
+      // 3-arg insert where data object contains keys like 'col'/'data' or 'field'/'value'
+      await jsonApi["insert"]?.("docs", "data", {
+        col: "A",
+        data: 123,
+      });
+      expect(insertTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "docs",
+          column: "data",
+          data: { col: "A", data: 123 },
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi["insert"]?.("docs", "data", {
+        field: "x",
+        value: 1,
+        extraProp: true,
+      });
+      expect(insertTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "docs",
+          column: "data",
+          data: { field: "x", value: 1, extraProp: true },
+        },
+        expect.any(Object),
+      );
+
       await jsonApi["update"]?.("docs", {
         column: "data",
         path: "$.count",
