@@ -11,6 +11,7 @@ import {
   resolveExplicitSchema,
   getDatabaseSchemas,
   databaseNotFoundError,
+  isEntirelyQuotedIdentifier,
 } from "./system-filters.js";
 import { suggestTableName } from "../../../../utils/errors/index.js";
 
@@ -192,6 +193,37 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
               explicitSchema,
               parsed.table,
             );
+            if (!tableExists && isEntirelyQuotedIdentifier(input.table.trim())) {
+              const innerParsed = parseTableReference(rawUnquotedTable);
+              if (
+                innerParsed.schema !== undefined &&
+                innerParsed.schema.trim() !== "" &&
+                innerParsed.table.trim() !== ""
+              ) {
+                if (
+                  innerParsed.schema.toLowerCase() ===
+                  explicitSchema.toLowerCase()
+                ) {
+                  parsed = { schema: explicitSchema, table: innerParsed.table };
+                  tableExists = await checkTableInSchema(
+                    explicitSchema,
+                    innerParsed.table,
+                  );
+                } else {
+                  const schemas = await getDatabaseSchemas(adapter);
+                  if (
+                    schemas.some(
+                      (s) =>
+                        s.toLowerCase() === innerParsed.schema?.toLowerCase(),
+                    )
+                  ) {
+                    throw new ValidationError(
+                      `Conflicting schema definitions: '${schemaArg}' vs '${innerParsed.schema}'`,
+                    );
+                  }
+                }
+              }
+            }
           }
         } else if (parsed.schema !== undefined) {
           const dottedPrefix = parsed.schema;
@@ -254,6 +286,35 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
               parsed = { schema: s, table: parsed.table };
               tableExists = true;
               break;
+            }
+          }
+          if (!tableExists && isEntirelyQuotedIdentifier(input.table.trim())) {
+            const innerParsed = parseTableReference(rawUnquotedTable);
+            if (
+              innerParsed.schema !== undefined &&
+              innerParsed.schema.trim() !== "" &&
+              innerParsed.table.trim() !== ""
+            ) {
+              const matchedInnerSchema = schemas.find(
+                (s) => s.toLowerCase() === innerParsed.schema?.toLowerCase(),
+              );
+              if (matchedInnerSchema !== undefined) {
+                const existsInner = await checkTableInSchema(
+                  matchedInnerSchema,
+                  innerParsed.table,
+                );
+                if (
+                  existsInner ||
+                  isSpatialiteSystemTable(innerParsed.table) ||
+                  innerParsed.table.toLowerCase().startsWith("sqlite_")
+                ) {
+                  parsed = {
+                    schema: matchedInnerSchema,
+                    table: innerParsed.table,
+                  };
+                  tableExists = existsInner;
+                }
+              }
             }
           }
         }

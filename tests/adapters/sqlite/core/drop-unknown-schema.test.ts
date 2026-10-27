@@ -80,6 +80,67 @@ describe("Drop tools: unknown schema handling and alias normalization", () => {
     expect(res.code).toBe("DATABASE_NOT_FOUND");
   });
 
+  it("describeTable on an unattached alias reports DATABASE_NOT_FOUND, while quoted literal reports TABLE_NOT_FOUND", async () => {
+    const unquoted = await call("sqlite_describe_table", { table: "p8aux.zz_t" });
+    expect(unquoted.success).toBe(false);
+    expect(unquoted.code).toBe("DATABASE_NOT_FOUND");
+
+    const quoted = await call("sqlite_describe_table", { table: '"p8aux.zz_t"' });
+    expect(quoted.success).toBe(false);
+    expect(quoted.code).toBe("TABLE_NOT_FOUND");
+
+    await adapter.executeWriteQuery('CREATE TABLE "p8aux.lit" (id INTEGER)');
+    const litRes = await call("sqlite_describe_table", { table: "p8aux.lit" });
+    expect(litRes.success).toBe(true);
+  });
+
+  it("describeTable and dropTable resolve outer-quoted schema-qualified names and detect conflicts", async () => {
+    await adapter.executeWriteQuery(
+      "CREATE TEMP TABLE oq_temp_tbl (x INTEGER PRIMARY KEY, y INTEGER GENERATED ALWAYS AS (x * 5) STORED)",
+    );
+
+    const descOuter = (await call("sqlite_describe_table", {
+      table: '"temp.oq_temp_tbl"',
+    })) as ToolResult & {
+      columns?: { name: string; isGenerated?: boolean; generatedExpression?: string }[];
+    };
+    expect(descOuter.success).toBe(true);
+    const yCol = descOuter.columns?.find((c) => c.name === "y");
+    expect(yCol?.isGenerated).toBe(true);
+    expect(yCol?.generatedExpression).toBe("x * 5");
+
+    const descWithSchema = await call("sqlite_describe_table", {
+      table: '"temp.oq_temp_tbl"',
+      schema: "temp",
+    });
+    expect(descWithSchema.success).toBe(true);
+
+    const descConflict = await call("sqlite_describe_table", {
+      table: '"temp.oq_temp_tbl"',
+      schema: "main",
+    });
+    expect(descConflict.success).toBe(false);
+    expect(descConflict.code).toBe("VALIDATION_ERROR");
+
+    const dropConflict = await call("sqlite_drop_table", {
+      table: '"temp.oq_temp_tbl"',
+      schema: "main",
+    });
+    expect(dropConflict.success).toBe(false);
+    expect(dropConflict.code).toBe("VALIDATION_ERROR");
+
+    const dropSystemOuter = await call("sqlite_drop_table", {
+      table: '"main.sqlite_master"',
+    });
+    expect(dropSystemOuter.success).toBe(false);
+    expect(dropSystemOuter.code).toBe("SYSTEM_TABLE_PROTECTED");
+
+    const dropOuter = await call("sqlite_drop_table", {
+      table: '"temp.oq_temp_tbl"',
+    });
+    expect(dropOuter.success).toBe(true);
+  });
+
   it("dropTable still drops a literal dotted table with an unknown prefix", async () => {
     await adapter.executeWriteQuery('CREATE TABLE "nosuch.lit" (id INTEGER)');
     const res = await call("sqlite_drop_table", { table: "nosuch.lit" });

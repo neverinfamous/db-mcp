@@ -1585,6 +1585,36 @@ export function createDescribeTableTool(
             }
           } else {
             parsed = { schema: explicitSchema, table: parsed.table };
+            if (
+              isEntirelyQuotedIdentifier(input.table.trim()) &&
+              !(await checkTableOrViewInSchema(explicitSchema, parsed.table))
+            ) {
+              const innerParsed = parseTableReference(rawUnquotedTable);
+              if (
+                innerParsed.schema !== undefined &&
+                innerParsed.schema.trim() !== "" &&
+                innerParsed.table.trim() !== ""
+              ) {
+                if (
+                  innerParsed.schema.toLowerCase() ===
+                  explicitSchema.toLowerCase()
+                ) {
+                  parsed = { schema: explicitSchema, table: innerParsed.table };
+                } else {
+                  const schemas = await getDatabaseSchemas(adapter);
+                  if (
+                    schemas.some(
+                      (s) =>
+                        s.toLowerCase() === innerParsed.schema?.toLowerCase(),
+                    )
+                  ) {
+                    throw new ValidationError(
+                      `Conflicting schema definitions: '${schemaArg}' vs '${innerParsed.schema}'`,
+                    );
+                  }
+                }
+              }
+            }
           }
           targetTableRef = `${quoteSingleIdentifier(explicitSchema)}.${quoteSingleIdentifier(parsed.table)}`;
         } else if (parsed.schema !== undefined && parsed.schema !== "") {
@@ -1623,8 +1653,57 @@ export function createDescribeTableTool(
               parsed = { schema: foundLiteralSchema, table: rawUnquotedTable };
               targetTableRef = `${quoteSingleIdentifier(foundLiteralSchema)}.${quoteSingleIdentifier(rawUnquotedTable)}`;
             } else if (matchedSchema === undefined) {
-              parsed = { table: rawUnquotedTable };
-              targetTableRef = quoteSingleIdentifier(rawUnquotedTable);
+              throw databaseNotFoundError(
+                parsed.schema,
+                dottedNameSuggestion(parsed.schema, parsed.table),
+              );
+            }
+          }
+        } else if (isEntirelyQuotedIdentifier(input.table.trim())) {
+          const innerParsed = parseTableReference(rawUnquotedTable);
+          if (
+            innerParsed.schema !== undefined &&
+            innerParsed.schema.trim() !== "" &&
+            innerParsed.table.trim() !== ""
+          ) {
+            let schemas = ["main", "temp"];
+            try {
+              schemas = await getDatabaseSchemas(adapter);
+            } catch {
+              // Fallback to main and temp
+            }
+            const searchOrder = [
+              "temp",
+              "main",
+              ...schemas.filter(
+                (s) =>
+                  s.toLowerCase() !== "temp" && s.toLowerCase() !== "main",
+              ),
+            ];
+            let literalExists = false;
+            for (const s of searchOrder) {
+              if (await checkTableOrViewInSchema(s, rawUnquotedTable)) {
+                literalExists = true;
+                break;
+              }
+            }
+            if (!literalExists) {
+              const matchedInnerSchema = schemas.find(
+                (s) => s.toLowerCase() === innerParsed.schema?.toLowerCase(),
+              );
+              if (
+                matchedInnerSchema !== undefined &&
+                (await checkTableOrViewInSchema(
+                  matchedInnerSchema,
+                  innerParsed.table,
+                ))
+              ) {
+                parsed = {
+                  schema: matchedInnerSchema,
+                  table: innerParsed.table,
+                };
+                targetTableRef = `${quoteSingleIdentifier(matchedInnerSchema)}.${quoteSingleIdentifier(innerParsed.table)}`;
+              }
             }
           }
         }
