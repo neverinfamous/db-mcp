@@ -158,17 +158,6 @@ export async function resolveSpatialTable(
   adapter: NativeSqliteAdapter,
   rawTable: string,
 ): Promise<ResolvedSpatialTable> {
-  const parsed = parseSpatialIdentifier(rawTable);
-  if (parsed.schema === undefined || parsed.wasSingleQuoted) {
-    return {
-      sqlExpr: quoteSingleIdentifier(parsed.unquoted),
-      canonicalKey: `main.${parsed.unquoted.toLowerCase()}`,
-      pragmaSchema: "main",
-      pragmaTable: parsed.unquoted,
-      hasExplicitSchema: false,
-    };
-  }
-
   const hasMatchingName = (
     rows: Record<string, unknown>[] | undefined,
     target: string,
@@ -179,6 +168,56 @@ export async function resolveSpatialTable(
         typeof r["name"] === "string" &&
         r["name"].toLowerCase() === target.toLowerCase(),
     );
+
+  const parsed = parseSpatialIdentifier(rawTable);
+  if (parsed.schema === undefined || parsed.wasSingleQuoted) {
+    if (parsed.wasSingleQuoted) {
+      const schemaPrefixMatch = /^(main|temp)\.(.+)$/i.exec(parsed.unquoted);
+      if (
+        schemaPrefixMatch?.[1] !== undefined &&
+        schemaPrefixMatch[2] !== undefined
+      ) {
+        const schemaCandidate = schemaPrefixMatch[1];
+        const tableCandidate = schemaPrefixMatch[2];
+        let literalExists = false;
+        try {
+          const tempCheck = await adapter.executeReadQuery(
+            "SELECT name FROM sqlite_temp_master WHERE type IN ('table', 'view') AND LOWER(name) = LOWER(?)",
+            [parsed.unquoted],
+          );
+          if (hasMatchingName(tempCheck.rows, parsed.unquoted)) {
+            literalExists = true;
+          } else {
+            const mainCheck = await adapter.executeReadQuery(
+              "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND LOWER(name) = LOWER(?)",
+              [parsed.unquoted],
+            );
+            if (hasMatchingName(mainCheck.rows, parsed.unquoted)) {
+              literalExists = true;
+            }
+          }
+        } catch {
+          // Ignore catalog check errors
+        }
+        if (!literalExists) {
+          return {
+            sqlExpr: `${quoteSingleIdentifier(schemaCandidate)}.${quoteSingleIdentifier(tableCandidate)}`,
+            canonicalKey: `${schemaCandidate.toLowerCase()}.${tableCandidate.toLowerCase()}`,
+            pragmaSchema: schemaCandidate,
+            pragmaTable: tableCandidate,
+            hasExplicitSchema: true,
+          };
+        }
+      }
+    }
+    return {
+      sqlExpr: quoteSingleIdentifier(parsed.unquoted),
+      canonicalKey: `main.${parsed.unquoted.toLowerCase()}`,
+      pragmaSchema: "main",
+      pragmaTable: parsed.unquoted,
+      hasExplicitSchema: false,
+    };
+  }
 
   // Unquoted `prefix.name`: check if a literal table/view `prefix.name` exists in temp or main
   const literalName = parsed.unquoted;
@@ -365,7 +404,8 @@ export async function resolveFallbackRowIdExpr(
 
   if (
     colNames.length > 0 &&
-    !colNames.some((c) => c.toLowerCase() === expectedGeomCol.toLowerCase())
+    (avoidShadowedRowid ||
+      !colNames.some((c) => c.toLowerCase() === expectedGeomCol.toLowerCase()))
   ) {
     try {
       const xinfoRes = await adapter.executeReadQuery(
@@ -422,18 +462,6 @@ export async function resolveFallbackRowIdExpr(
     };
   }
 
-  const idCol = colNames.find(
-    (c) =>
-      c.toLowerCase() === "id" ||
-      (!avoidShadowedRowid && c.toLowerCase() === "rowid"),
-  );
-  if (idCol !== undefined) {
-    const quotedId = quoteSingleIdentifier(idCol);
-    return {
-      exprForAlias: (a: string) => `${a}.${quotedId}`,
-    };
-  }
-
   if (avoidShadowedRowid) {
     for (const candidate of ["_rowid_", "oid"]) {
       if (!colNames.some((c) => c.toLowerCase() === candidate)) {
@@ -451,6 +479,18 @@ export async function resolveFallbackRowIdExpr(
     }
   }
 
+  const idCol = colNames.find(
+    (c) =>
+      c.toLowerCase() === "id" ||
+      (!avoidShadowedRowid && c.toLowerCase() === "rowid"),
+  );
+  if (idCol !== undefined) {
+    const quotedId = quoteSingleIdentifier(idCol);
+    return {
+      exprForAlias: (a: string) => `${a}.${quotedId}`,
+    };
+  }
+
   if (allowRowidProbe) {
     try {
       await adapter.executeReadQuery(
@@ -465,7 +505,9 @@ export async function resolveFallbackRowIdExpr(
   }
 
   const nonGeomCols = colNames.filter(
-    (c) => c.toLowerCase() !== expectedGeomCol.toLowerCase(),
+    (c) =>
+      c.toLowerCase() !== expectedGeomCol.toLowerCase() &&
+      (!avoidShadowedRowid || c.toLowerCase() !== "rowid"),
   );
   if (nonGeomCols.length === 1 && nonGeomCols[0] !== undefined) {
     const quotedCol = quoteSingleIdentifier(nonGeomCols[0]);

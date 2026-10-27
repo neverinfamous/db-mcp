@@ -12,8 +12,14 @@ import type {
   ToolDefinition,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { formatHandlerError } from "../../../../utils/errors/index.js";
-import { unquoteIdentifier } from "../../../../utils/identifiers.js";
+import {
+  formatHandlerError,
+  ValidationError,
+} from "../../../../utils/errors/index.js";
+import {
+  parseTableReference,
+  unquoteIdentifier,
+} from "../../../../utils/identifiers.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import {
   SpatialiteAnalyzeOutputSchema,
@@ -66,28 +72,63 @@ export function createSpatialAnalysisTool(
           maxRows: "limit",
         });
         if (isRecord(aliased)) {
+          const qualifyTableWithSchema = (
+            rawTbl: string,
+            rawSchemaVal: unknown,
+          ): string => {
+            if (typeof rawSchemaVal !== "string") return rawTbl;
+            const trimmedSchema = rawSchemaVal.trim();
+            if (trimmedSchema === "") {
+              throw new ValidationError(
+                "Invalid identifier: schema cannot be empty.",
+                "VALIDATION_ERROR",
+              );
+            }
+            const schemaClean = unquoteIdentifier(trimmedSchema).trim();
+            if (schemaClean === "") {
+              throw new ValidationError(
+                "Invalid identifier: schema cannot be empty.",
+                "VALIDATION_ERROR",
+              );
+            }
+            const tblTrimmed = rawTbl.trim();
+            const parsedRef = parseTableReference(tblTrimmed);
+            if (parsedRef.schema === undefined || parsedRef.schema === "") {
+              const tblUnquoted = unquoteIdentifier(tblTrimmed);
+              const quotedTbl =
+                tblUnquoted.includes(".") || tblUnquoted.startsWith(".")
+                  ? `"${tblUnquoted.replace(/"/g, '""')}"`
+                  : tblTrimmed;
+              return `${schemaClean}.${quotedTbl}`;
+            } else if (
+              parsedRef.schema.toLowerCase() !== "main" &&
+              parsedRef.schema.toLowerCase() !== "temp"
+            ) {
+              return `${schemaClean}."${tblTrimmed.replace(/"/g, '""')}"`;
+            }
+            return rawTbl;
+          };
           const rawSchema =
-            aliased["schema"] ?? aliased["database"] ?? aliased["db"];
+            aliased["schema"] ??
+            aliased["database"] ??
+            aliased["db"] ??
+            aliased["alias"];
           const srcSchema = aliased["sourceSchema"] ?? rawSchema;
           const tgtSchema = aliased["targetSchema"] ?? rawSchema;
-          if (
-            typeof srcSchema === "string" &&
-            srcSchema.trim() !== "" &&
-            typeof aliased["sourceTable"] === "string" &&
-            !aliased["sourceTable"].includes(".")
-          ) {
-            aliased["sourceTable"] =
-              `${srcSchema.trim()}.${aliased["sourceTable"].trim()}`;
+          if (typeof aliased["sourceTable"] === "string") {
+            aliased["sourceTable"] = qualifyTableWithSchema(
+              aliased["sourceTable"],
+              srcSchema,
+            );
           }
           if (
-            typeof tgtSchema === "string" &&
-            tgtSchema.trim() !== "" &&
             typeof aliased["targetTable"] === "string" &&
-            aliased["targetTable"].trim() !== "" &&
-            !aliased["targetTable"].includes(".")
+            aliased["targetTable"].trim() !== ""
           ) {
-            aliased["targetTable"] =
-              `${tgtSchema.trim()}.${aliased["targetTable"].trim()}`;
+            aliased["targetTable"] = qualifyTableWithSchema(
+              aliased["targetTable"],
+              tgtSchema,
+            );
           }
         }
         const input = SpatialAnalysisSchema.parse(aliased);
@@ -272,79 +313,80 @@ export function createSpatialAnalysisTool(
           }
         };
 
-        const query = buildQuery(
-          (a) => `${a}.rowid`,
-          (a) => `${a}.rowid`,
-        );
+        let srcIdFn: (alias: string) => string = (a) => `${a}.rowid`;
+        let tgtIdFn: (alias: string) => string = (a) => `${a}.rowid`;
+
+        if (analysisType !== "spatial_extent") {
+          const hasShadowedRowid = async (
+            tInfo: ResolvedSpatialTable,
+          ): Promise<boolean> => {
+            try {
+              let pRes = await adapter.executeReadQuery(
+                "SELECT name, pk FROM pragma_table_xinfo(?, ?)",
+                [tInfo.pragmaTable, tInfo.pragmaSchema],
+              );
+              if (
+                (pRes.rows?.length ?? 0) === 0 &&
+                !tInfo.hasExplicitSchema &&
+                tInfo.pragmaSchema === "main"
+              ) {
+                try {
+                  const tempRes = await adapter.executeReadQuery(
+                    "SELECT name, pk FROM pragma_table_xinfo(?, 'temp')",
+                    [tInfo.pragmaTable],
+                  );
+                  if ((tempRes.rows?.length ?? 0) > 0) {
+                    pRes = tempRes;
+                  }
+                } catch {
+                  // Ignore temp fallback failure
+                }
+              }
+              return (pRes.rows ?? []).some(
+                (r) =>
+                  typeof r["name"] === "string" &&
+                  r["name"].toLowerCase() === "rowid" &&
+                  Number(r["pk"] ?? 0) === 0,
+              );
+            } catch {
+              return false;
+            }
+          };
+          const srcShadowed = await hasShadowedRowid(srcTableInfo);
+          const tgtShadowed = sameTable
+            ? srcShadowed
+            : await hasShadowedRowid(effectiveTgtTable);
+          if (srcShadowed) {
+            srcIdFn = (
+              await resolveFallbackRowIdExpr(
+                adapter,
+                srcTableInfo,
+                geomColInfo.colName,
+                false,
+                true,
+              )
+            ).exprForAlias;
+          }
+          if (sameTable) {
+            tgtIdFn = srcIdFn;
+          } else if (tgtShadowed) {
+            tgtIdFn = (
+              await resolveFallbackRowIdExpr(
+                adapter,
+                effectiveTgtTable,
+                effectiveTgtGeom.colName,
+                false,
+                true,
+              )
+            ).exprForAlias;
+          }
+        }
+
+        const query = buildQuery(srcIdFn, tgtIdFn);
 
         let result;
         try {
           result = await adapter.executeReadQuery(query, queryParams);
-          if (
-            analysisType !== "spatial_extent" &&
-            input.limit > 0 &&
-            ((result.rows?.length ?? 0) === 0 ||
-              result.rows?.some(
-                (r) =>
-                  r["source_id"] === null ||
-                  r["target_id"] === null ||
-                  r["id1"] === null ||
-                  r["id2"] === null,
-              ))
-          ) {
-            const hasShadowedRowid = async (
-              tInfo: ResolvedSpatialTable,
-            ): Promise<boolean> => {
-              try {
-                const pRes = await adapter.executeReadQuery(
-                  "SELECT name, pk FROM pragma_table_info(?, ?)",
-                  [tInfo.pragmaTable, tInfo.pragmaSchema],
-                );
-                return (pRes.rows ?? []).some(
-                  (r) =>
-                    typeof r["name"] === "string" &&
-                    r["name"].toLowerCase() === "rowid" &&
-                    Number(r["pk"] ?? 0) === 0,
-                );
-              } catch {
-                return false;
-              }
-            };
-            const srcShadowed = await hasShadowedRowid(srcTableInfo);
-            const tgtShadowed = sameTable
-              ? srcShadowed
-              : await hasShadowedRowid(effectiveTgtTable);
-            if (srcShadowed || tgtShadowed) {
-              const srcExpr = srcShadowed
-                ? (
-                    await resolveFallbackRowIdExpr(
-                      adapter,
-                      srcTableInfo,
-                      geomColInfo.colName,
-                      false,
-                      true,
-                    )
-                  ).exprForAlias
-                : (a: string) => `${a}.rowid`;
-              const tgtExpr = sameTable
-                ? srcExpr
-                : tgtShadowed
-                  ? (
-                      await resolveFallbackRowIdExpr(
-                        adapter,
-                        effectiveTgtTable,
-                        effectiveTgtGeom.colName,
-                        false,
-                        true,
-                      )
-                    ).exprForAlias
-                  : (a: string) => `${a}.rowid`;
-              result = await adapter.executeReadQuery(
-                buildQuery(srcExpr, tgtExpr),
-                queryParams,
-              );
-            }
-          }
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : String(err);
           // Fallback when source or target is a WITHOUT ROWID table or VIEW (no .rowid pseudocolumn)
@@ -387,6 +429,26 @@ export function createSpatialAnalysisTool(
               tgtFallback.exprForAlias,
             );
             result = await adapter.executeReadQuery(fallbackQuery, queryParams);
+            if (
+              input.limit > 0 &&
+              ((result.rows?.length ?? 0) === 0 ||
+                result.rows?.some(
+                  (r) =>
+                    r["source_id"] === null ||
+                    r["target_id"] === null ||
+                    r["id1"] === null ||
+                    r["id2"] === null,
+                ))
+            ) {
+              const coalesceSrc = (a: string): string =>
+                `COALESCE(${srcFallback.exprForAlias(a)}, AsText(${a}.${geomCol}))`;
+              const coalesceTgt = (a: string): string =>
+                `COALESCE(${tgtFallback.exprForAlias(a)}, AsText(${a}.${tgtGeomCol}))`;
+              result = await adapter.executeReadQuery(
+                buildQuery(coalesceSrc, coalesceTgt),
+                queryParams,
+              );
+            }
           } else {
             throw err;
           }

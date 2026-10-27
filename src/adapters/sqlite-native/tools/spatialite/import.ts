@@ -74,9 +74,25 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
         });
         if (isRecord(aliased) && typeof aliased["tableName"] === "string") {
           const rawSchema =
-            aliased["schema"] ?? aliased["database"] ?? aliased["db"];
-          if (typeof rawSchema === "string" && rawSchema.trim() !== "") {
-            const schemaClean = unquoteIdentifier(rawSchema.trim()).trim();
+            aliased["schema"] ??
+            aliased["database"] ??
+            aliased["db"] ??
+            aliased["alias"];
+          if (typeof rawSchema === "string") {
+            const trimmedSchema = rawSchema.trim();
+            if (trimmedSchema === "") {
+              throw new ValidationError(
+                "Invalid identifier: schema cannot be empty.",
+                "VALIDATION_ERROR",
+              );
+            }
+            const schemaClean = unquoteIdentifier(trimmedSchema).trim();
+            if (schemaClean === "") {
+              throw new ValidationError(
+                "Invalid identifier: schema cannot be empty.",
+                "VALIDATION_ERROR",
+              );
+            }
             const tblTrimmed = aliased["tableName"].trim();
             const parsedRef = parseTableReference(tblTrimmed);
             if (parsedRef.schema === undefined || parsedRef.schema === "") {

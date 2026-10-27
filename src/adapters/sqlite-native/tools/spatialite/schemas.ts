@@ -36,11 +36,54 @@ const coerceNumber = (val: unknown): unknown => {
  */
 const coerceBoolean = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (typeof val === "number") {
+    if (val === 1) return true;
+    if (val === 0) return false;
+  }
+  if (typeof val === "bigint") {
+    if (val === 1n) return true;
+    if (val === 0n) return false;
+  }
   if (typeof val === "string") {
-    const trimmed = val.trim().toLowerCase();
+    const trimmed = val.trim();
     if (trimmed === "") return undefined;
-    if (trimmed === "true") return true;
-    if (trimmed === "false") return false;
+    const unquoted =
+      (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+      (trimmed.startsWith("`") && trimmed.endsWith("`"))
+        ? trimmed.slice(1, -1).trim().toLowerCase()
+        : trimmed.toLowerCase();
+    if (unquoted === "") return undefined;
+    if (unquoted === "true" || unquoted === "1") return true;
+    if (unquoted === "false" || unquoted === "0") return false;
+  }
+  return val;
+};
+
+/**
+ * Coerce Set, Map, and numeric TypedArrays into bind parameter arrays/records.
+ */
+const coerceBindParams = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    return Array.from(val as Iterable<unknown>);
+  }
+  if (
+    val instanceof Map ||
+    Object.prototype.toString.call(val) === "[object Map]"
+  ) {
+    return Object.fromEntries((val as Map<unknown, unknown>).entries());
+  }
+  if (
+    ArrayBuffer.isView(val) &&
+    !(val instanceof DataView) &&
+    !(typeof Buffer !== "undefined" && Buffer.isBuffer(val)) &&
+    !(val instanceof Uint8Array)
+  ) {
+    return Array.from(val as unknown as ArrayLike<unknown>);
   }
   return val;
 };
@@ -364,7 +407,7 @@ export const CreateSpatialTableSchema = z.object({
 export const SpatialQuerySchema = z.object({
   query: z.string().describe("Spatial SQL query using SpatiaLite functions"),
   params: z.preprocess(
-    (val: unknown) => (val === null ? undefined : val),
+    coerceBindParams,
     z
       .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
       .optional()

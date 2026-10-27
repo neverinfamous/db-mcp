@@ -12044,15 +12044,45 @@ function normalizeParams(
     scopedKey === "geo.spatialiteAnalyze" ||
     (groupName === "geo" && methodName === "analyze")
   ) {
-    const analysisArg =
-      typeof args[0] === "string"
-        ? args[0]
+    const cleanAnalysisToken = (v: unknown): string =>
+      typeof v === "string"
+        ? v
             .trim()
             .replace(/^["'`[]|["'`\]]$/g, "")
             .trim()
             .toLowerCase()
             .replace(/[\s-]+/g, "_")
         : "";
+    const isValidAnalysisToken = (s: string): boolean =>
+      s === "nearest_neighbor" ||
+      s === "point_in_polygon" ||
+      s === "distance_matrix" ||
+      s === "spatial_extent";
+    const clean0 = cleanAnalysisToken(args[0]);
+    const clean1 = cleanAnalysisToken(args[1]);
+    if (
+      args.length >= 3 &&
+      (clean0 === "main" || clean0 === "temp") &&
+      isValidAnalysisToken(clean1) &&
+      typeof args[2] === "string"
+    ) {
+      args = [args[1], `${clean0}.${args[2].trim()}`, ...args.slice(3)];
+    } else if (
+      args.length >= 3 &&
+      isValidAnalysisToken(clean0) &&
+      (clean1 === "main" || clean1 === "temp") &&
+      typeof args[2] === "string"
+    ) {
+      args = [args[0], `${clean1}.${args[2].trim()}`, ...args.slice(3)];
+    } else if (
+      args.length >= 2 &&
+      !isValidAnalysisToken(clean0) &&
+      isValidAnalysisToken(clean1) &&
+      typeof args[0] === "string"
+    ) {
+      args = [args[1], args[0], ...args.slice(2)];
+    }
+    const analysisArg = cleanAnalysisToken(args[0]);
     const isExtent = analysisArg === "spatial_extent";
     const isPip = analysisArg === "point_in_polygon";
     const dynamicMapping: string[] = ["analysisType", "sourceTable"];
@@ -12074,7 +12104,10 @@ function normalizeParams(
         dynamicMapping.push("limit");
       } else if (
         typeof arg === "boolean" ||
-        (typeof arg === "string" && /^\s*(?:true|false)\s*$/i.test(arg))
+        (typeof arg === "string" &&
+          /^(?:true|false)$/i.test(
+            arg.trim().replace(/^["'`]|["'`]$/g, "").trim(),
+          ))
       ) {
         const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
         if (nextBool !== undefined) {
