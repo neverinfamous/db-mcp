@@ -15,6 +15,7 @@ import { quoteIdentifier, quoteSingleIdentifier, parseTableReference, unquoteIde
 import {
   isEntirelyQuotedIdentifier,
   databaseNotFoundError,
+  dottedNameSuggestion,
   isSpatialiteSystemTable,
   isSpatialiteSystemTrigger,
   validateTargetIdentifier,
@@ -291,6 +292,15 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
                   } catch {
                     return formatHandlerError(error);
                   }
+                } else if (
+                  unquotedSchemaMatched !== undefined &&
+                  schemaPrefix !== null
+                ) {
+                  return formatHandlerError(
+                    new ValidationError(
+                      `Schema mismatch: table schema '${unquotedSchemaMatched}' does not match schema '${schemaPrefix}'`,
+                    ),
+                  );
                 } else if (schemaPrefix === null && parsed.schema === undefined) {
                   const cleanTarget = unquoteIdentifier(input.table.trim()).trim();
                   const matchedDb = knownSchemas.find(
@@ -320,6 +330,20 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
                 } else {
                   return formatHandlerError(error);
                 }
+              } else if (
+                error instanceof ResourceNotFoundError &&
+                schemaPrefix === null &&
+                !entirelyQuoted &&
+                parsed.schema !== undefined &&
+                parsed.schema !== "" &&
+                !hasKnownTableSchema
+              ) {
+                return formatHandlerError(
+                  databaseNotFoundError(
+                    parsed.schema,
+                    dottedNameSuggestion(parsed.schema, parsed.table),
+                  ),
+                );
               } else {
                 return formatHandlerError(error);
               }

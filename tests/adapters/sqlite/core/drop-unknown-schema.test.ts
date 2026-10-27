@@ -89,9 +89,20 @@ describe("Drop tools: unknown schema handling and alias normalization", () => {
     expect(quoted.success).toBe(false);
     expect(quoted.code).toBe("TABLE_NOT_FOUND");
 
+    const trigUnquoted = await call("sqlite_list_triggers", { table: "p8aux.zz_t" });
+    expect(trigUnquoted.success).toBe(false);
+    expect(trigUnquoted.code).toBe("DATABASE_NOT_FOUND");
+
+    const trigQuoted = await call("sqlite_list_triggers", { table: '"p8aux.zz_t"' });
+    expect(trigQuoted.success).toBe(false);
+    expect(trigQuoted.code).toBe("TABLE_NOT_FOUND");
+
     await adapter.executeWriteQuery('CREATE TABLE "p8aux.lit" (id INTEGER)');
     const litRes = await call("sqlite_describe_table", { table: "p8aux.lit" });
     expect(litRes.success).toBe(true);
+
+    const trigLitRes = await call("sqlite_list_triggers", { table: "p8aux.lit" });
+    expect(trigLitRes.success).toBe(true);
   });
 
   it("describeTable and dropTable resolve outer-quoted schema-qualified names and detect conflicts", async () => {
@@ -128,6 +139,21 @@ describe("Drop tools: unknown schema handling and alias normalization", () => {
     });
     expect(dropConflict.success).toBe(false);
     expect(dropConflict.code).toBe("VALIDATION_ERROR");
+
+    const trigConflict = await call("sqlite_list_triggers", {
+      table: '"temp.oq_temp_tbl"',
+      schema: "main",
+    });
+    expect(trigConflict.success).toBe(false);
+    expect(trigConflict.code).toBe("VALIDATION_ERROR");
+
+    const idxConflict = await call("sqlite_drop_index", {
+      indexName: '"temp.oq_temp_idx"',
+      schema: "main",
+      ifExists: true,
+    });
+    expect(idxConflict.success).toBe(false);
+    expect(idxConflict.code).toBe("VALIDATION_ERROR");
 
     const dropSystemOuter = await call("sqlite_drop_table", {
       table: '"main.sqlite_master"',

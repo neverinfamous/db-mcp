@@ -667,9 +667,18 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
           parsedUnquoted.schema !== undefined &&
           parsedUnquoted.schema !== "" &&
           parsedUnquoted.table.trim() !== "" &&
-          isKnownSchema(parsedUnquoted.schema) &&
-          (input.schema === undefined || parsedUnquoted.schema.toLowerCase() === schemaPrefix?.toLowerCase())
+          isKnownSchema(parsedUnquoted.schema)
         ) {
+          if (
+            input.schema !== undefined &&
+            parsedUnquoted.schema.toLowerCase() !== schemaPrefix?.toLowerCase()
+          ) {
+            return formatHandlerError(
+              new ValidationError(
+                `Schema mismatch: index schema '${parsedUnquoted.schema}' does not match schema '${schemaPrefix}'`,
+              ),
+            );
+          }
           if (isSpatialiteSystemIndex(parsedUnquoted.table)) {
             return formatHandlerError(
               new ValidationError(`Cannot drop system index '${input.indexName}'`, "SYSTEM_INDEX_PROTECTED"),
