@@ -417,8 +417,17 @@ export function createVectorCreateTableTool(
             );
             if (matchedDb) {
               parsed = { schema: matchedDb, table: parsed.table };
-            } else if (!hasExplicitSchemaParam) {
-              parsed = { table: rawUnquotedTable };
+            } else {
+              const swappedDb = hasExplicitSchemaParam
+                ? dbNames.find(
+                    (n) => n.toLowerCase() === parsed.table.toLowerCase(),
+                  )
+                : undefined;
+              if (swappedDb) {
+                parsed = { schema: swappedDb, table: parsed.schema };
+              } else if (!hasExplicitSchemaParam) {
+                parsed = { table: rawUnquotedTable };
+              }
             }
           } catch {
             if (!hasExplicitSchemaParam) {
@@ -630,6 +639,8 @@ export async function validateDimensions(
   inferred: boolean;
   uniform?: boolean;
   tableExists?: boolean;
+  idColExists?: boolean;
+  vecColExists?: boolean;
   idColType?: string;
 }> {
   let expectedDims: number | undefined;
@@ -639,6 +650,8 @@ export async function validateDimensions(
   let hasStandardVectorCol = false;
   let inferred = false;
   let tableExists = false;
+  let idColExists = false;
+  let vecColExists = false;
   let idColType: string | undefined;
 
   const { schema, table } = parseTableReference(quotedTable || tableName);
@@ -655,11 +668,18 @@ export async function validateDimensions(
   
   if (pragmaResult.rows) {
     tableExists = pragmaResult.rows.length > 0;
+    const rawIdLower = rawIdCol.toLowerCase();
     const idColRow = pragmaResult.rows.find(
       (r: Record<string, unknown>) =>
         typeof r["name"] === "string" &&
-        r["name"].toLowerCase() === rawIdCol.toLowerCase(),
+        r["name"].toLowerCase() === rawIdLower,
     );
+    idColExists =
+      idColRow !== undefined ||
+      (tableExists &&
+        (rawIdLower === "rowid" ||
+          rawIdLower === "_rowid_" ||
+          rawIdLower === "oid"));
     if (idColRow && typeof idColRow["type"] === "string") {
       idColType = idColRow["type"].trim().toUpperCase();
     }
@@ -669,6 +689,7 @@ export async function validateDimensions(
           typeof r["name"] === "string" &&
           r["name"].toLowerCase() === rawVectorCol.toLowerCase(),
       );
+      vecColExists = vecColRow !== undefined;
       if (vecColRow && typeof vecColRow["type"] === "string") {
         const pragmaTypeMatch =
           /^(?:FLOAT32|FLOAT|NUMERIC|VECTOR)\s*\(\s*(\d+)\s*\)$/i.exec(
@@ -678,6 +699,8 @@ export async function validateDimensions(
           expectedDims = parseInt(pragmaTypeMatch[1], 10);
         }
       }
+    } else {
+      vecColExists = tableExists;
     }
     hasStandardVectorCol = pragmaResult.rows.some(
       (r: Record<string, unknown>) =>
@@ -812,6 +835,8 @@ export async function validateDimensions(
             inferred: false,
             uniform: false,
             tableExists,
+            idColExists,
+            vecColExists,
             ...(idColType !== undefined ? { idColType } : {}),
           };
         }
@@ -826,6 +851,8 @@ export async function validateDimensions(
             inferred,
             uniform: true,
             tableExists,
+            idColExists,
+            vecColExists,
             ...(idColType !== undefined ? { idColType } : {}),
           };
         }
@@ -838,6 +865,8 @@ export async function validateDimensions(
           hasStandardVectorCol,
           inferred: false,
           tableExists,
+          idColExists,
+          vecColExists,
           ...(idColType !== undefined ? { idColType } : {}),
         };
       }
@@ -864,6 +893,8 @@ export async function validateDimensions(
           inferred: false,
           uniform: false,
           tableExists,
+          idColExists,
+          vecColExists,
           ...(idColType !== undefined ? { idColType } : {}),
         };
       }
@@ -887,6 +918,8 @@ export async function validateDimensions(
     hasStandardVectorCol,
     inferred,
     tableExists,
+    idColExists,
+    vecColExists,
     ...(idColType !== undefined ? { idColType } : {}),
   };
 }
@@ -1009,6 +1042,24 @@ export async function tryResolveSwappedAttachedStoreTarget(
         nextVecColName = "vector";
       }
     }
+    const targetVecExists = altPragma.rows.some(
+      (r) =>
+        typeof r["name"] === "string" &&
+        r["name"].toLowerCase() === nextVecColName.toLowerCase(),
+    );
+    const nextIdLower = nextIdColName.toLowerCase();
+    const targetIdExists =
+      nextIdLower === "rowid" ||
+      nextIdLower === "_rowid_" ||
+      nextIdLower === "oid" ||
+      altPragma.rows.some(
+        (r) =>
+          typeof r["name"] === "string" &&
+          r["name"].toLowerCase() === nextIdLower,
+      );
+    if (!targetVecExists || !targetIdExists) {
+      return null;
+    }
     const newIdColumn = await resolveVectorColumn(
       adapter,
       newResolvedTable,
@@ -1129,7 +1180,7 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
             rawVectorCol,
             rawIdCol,
           );
-          if (!dims.tableExists) {
+          if (!dims.tableExists || !dims.vecColExists || !dims.idColExists) {
             const swapped = await tryResolveSwappedAttachedStoreTarget(
               adapter,
               resolvedTable,
@@ -1398,7 +1449,7 @@ export function createVectorBatchStoreTool(
             rawVectorCol,
             rawIdCol,
           );
-          if (!dims.tableExists) {
+          if (!dims.tableExists || !dims.vecColExists || !dims.idColExists) {
             const swapped = await tryResolveSwappedAttachedStoreTarget(
               adapter,
               resolvedTable,

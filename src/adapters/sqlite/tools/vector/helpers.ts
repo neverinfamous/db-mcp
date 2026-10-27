@@ -218,6 +218,11 @@ export function parseVector(value: unknown): number[] {
 
   if (Array.isArray(value)) {
     result = value.map(strictNum);
+  } else if (
+    value instanceof Set ||
+    Object.prototype.toString.call(value) === "[object Set]"
+  ) {
+    result = Array.from(value as Iterable<unknown>, strictNum);
   } else if (typeof value === "string") {
     try {
       const parsed: unknown = JSON.parse(value);

@@ -15309,6 +15309,22 @@ function normalizeParams(
       !/^(?:integer|int|text|any)$/i.test(args[1].trim()) &&
       isNaN(Number(args[1].trim()))
     ) {
+      const firstLower = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+      const secondLower = args[1]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+      const firstKeys: [string, string] =
+        (secondLower === "main" || secondLower === "temp") &&
+        firstLower !== "main" &&
+        firstLower !== "temp"
+          ? ["tableName", "schema"]
+          : ["schema", "tableName"];
       if (
         args.length >= 4 &&
         typeof args[2] === "string" &&
@@ -15318,8 +15334,7 @@ function normalizeParams(
           (typeof args[3] === "string" && /^\d+$/.test(args[3].trim())))
       ) {
         effectiveParamMapping = [
-          "schema",
-          "tableName",
+          ...firstKeys,
           "idType",
           "dimensions",
           "additionalColumns",
@@ -15330,8 +15345,7 @@ function normalizeParams(
         !isColSpecString(args[3])
       ) {
         effectiveParamMapping = [
-          "schema",
-          "tableName",
+          ...firstKeys,
           "dimensions",
           "idType",
           "additionalColumns",
@@ -15344,16 +15358,14 @@ function normalizeParams(
         typeof args[4] === "string"
       ) {
         effectiveParamMapping = [
-          "schema",
-          "tableName",
+          ...firstKeys,
           "dimensions",
           "additionalColumns",
           "idType",
         ];
       } else {
         effectiveParamMapping = [
-          "schema",
-          "tableName",
+          ...firstKeys,
           "dimensions",
           "additionalColumns",
           "idType",
@@ -21457,10 +21469,14 @@ function normalizeParams(
       const options: Record<string, unknown> = { ...lastArg };
       const restOptions: Record<string, unknown> = {};
       const mappedKeys = effectiveParamMapping.slice(0, posCount);
+      const primaryTableKey =
+        mappedKeys[0] === "table" || mappedKeys[0] === "tableName"
+          ? mappedKeys[0]
+          : undefined;
       if (
         posCount >= 1 &&
-        mappedKeys[0] === "table" &&
-        typeof result["table"] === "string" &&
+        primaryTableKey !== undefined &&
+        typeof result[primaryTableKey] === "string" &&
         result["schema"] === undefined &&
         options["schema"] === undefined &&
         options["database"] === undefined &&
@@ -21474,7 +21490,7 @@ function normalizeParams(
           options["tbl"] ??
           (Object.keys(options).length > 1 ? options["name"] : undefined);
         if (typeof optTableVal === "string" && optTableVal.trim() !== "") {
-          const cleanPosTbl = result["table"]
+          const cleanPosTbl = result[primaryTableKey]
             .trim()
             .replace(/^["'`[]|["'`\]]$/g, "")
             .trim();
@@ -21487,8 +21503,12 @@ function normalizeParams(
             cleanOptTbl !== "" &&
             cleanPosTbl.toLowerCase() !== cleanOptTbl.toLowerCase()
           ) {
-            result["schema"] = result["table"];
-            result["table"] = optTableVal;
+            result["schema"] = result[primaryTableKey];
+            result[primaryTableKey] = optTableVal;
+            delete options["table"];
+            delete options["tableName"];
+            delete options["table_name"];
+            delete options["tbl"];
           }
         }
       }

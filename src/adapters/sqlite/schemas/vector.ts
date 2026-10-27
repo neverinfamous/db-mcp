@@ -97,6 +97,9 @@ const coerceNumberArray = (val: unknown): unknown => {
   if (Array.isArray(val)) {
     return (val as unknown[]).map(toNum);
   }
+  if (val instanceof Set || Object.prototype.toString.call(val) === "[object Set]") {
+    return Array.from(val as Iterable<unknown>, toNum);
+  }
   if (typeof val === "string") {
     try {
       const parsed: unknown = JSON.parse(val);
@@ -770,6 +773,8 @@ const normalizeVectorMetric = (val: unknown): unknown => {
 
 const isVectorLikeValue = (v: unknown): boolean =>
   Array.isArray(v) ||
+  v instanceof Set ||
+  Object.prototype.toString.call(v) === "[object Set]" ||
   isNumericTypedArray(v) ||
   isBigIntTypedArray(v) ||
   isBinaryBufferOrView(v) ||
@@ -1062,6 +1067,24 @@ const coerceVectorAdditionalColumns = (val: unknown): unknown => {
     return splitVectorColumnDefStrings(trimmed);
   }
   if (typeof val === "object" && !Array.isArray(val)) {
+    if (
+      val instanceof Set ||
+      Object.prototype.toString.call(val) === "[object Set]"
+    ) {
+      return Array.from(val as Iterable<unknown>);
+    }
+    if (
+      val instanceof Map ||
+      Object.prototype.toString.call(val) === "[object Map]"
+    ) {
+      return Array.from(
+        (val as Map<unknown, unknown>).entries(),
+        ([name, type]) => ({
+          name,
+          type: type ?? "TEXT",
+        }),
+      );
+    }
     const record = val as Record<string, unknown>;
     const keys = Object.keys(record);
     if (keys.length === 0) return [];

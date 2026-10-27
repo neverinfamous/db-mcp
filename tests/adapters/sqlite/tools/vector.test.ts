@@ -2466,6 +2466,55 @@ describe("Vector Tools", () => {
         })) as { success: boolean; code: string };
         expect(statsJsonColLiteral.success).toBe(false);
         expect(statsJsonColLiteral.code).toBe("COLUMN_NOT_FOUND");
+
+        // Schema-first (schema, optionsObj) and swapped (tableName, schema, ...) for createTable + Set/Map additionalColumns + Set vector
+        const ctSchemaOpts = (await api.vector["createTable"]?.("aux_vec_db", {
+          tableName: "aux_schema_opts_vecs",
+          dimensions: 3,
+          additionalColumns: new Set([{ name: "tag", type: "TEXT" }]),
+        })) as { success: boolean; sql: string };
+        expect(ctSchemaOpts.success).toBe(true);
+        expect(ctSchemaOpts.sql).toContain('"aux_vec_db"."aux_schema_opts_vecs"');
+        expect(ctSchemaOpts.sql).toContain('"tag" TEXT');
+
+        const ctSwappedAttached = (await api.vector["createTable"]?.(
+          "aux_swapped_vecs",
+          "aux_vec_db",
+          3,
+          new Map([["score", "REAL"]]),
+        )) as { success: boolean; sql: string };
+        expect(ctSwappedAttached.success).toBe(true);
+        expect(ctSwappedAttached.sql).toContain('"aux_vec_db"."aux_swapped_vecs"');
+        expect(ctSwappedAttached.sql).toContain('"score" REAL');
+
+        const storeSwappedAttached = (await api.vector["store"]?.(
+          "aux_swapped_vecs",
+          "aux_vec_db",
+          1,
+          new Set([0.2, 0.4, 0.6]),
+          { score: 9.5 },
+        )) as { success: boolean; dimensions: number };
+        expect(storeSwappedAttached.success).toBe(true);
+        expect(storeSwappedAttached.dimensions).toBe(3);
+
+        const ctSwappedTemp = (await api.vector["createTable"]?.(
+          "vec_swapped_temp_p1",
+          "temp",
+          3,
+          [{ name: "note", type: "TEXT" }],
+        )) as { success: boolean; sql: string };
+        expect(ctSwappedTemp.success).toBe(true);
+        expect(ctSwappedTemp.sql).toContain('"temp"."vec_swapped_temp_p1"');
+
+        const storeSwappedTemp = (await api.vector["store"]?.(
+          "vec_swapped_temp_p1",
+          "temp",
+          1,
+          [0.1, 0.2, 0.3],
+          { note: "temp_swapped" },
+        )) as { success: boolean; dimensions: number };
+        expect(storeSwappedTemp.success).toBe(true);
+        expect(storeSwappedTemp.dimensions).toBe(3);
       } finally {
         await api.admin["detach"]?.("aux_vec_db");
       }
