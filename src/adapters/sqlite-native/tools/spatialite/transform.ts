@@ -49,6 +49,8 @@ function prepareGeometryInput(
         for (const feat of parsed["features"]) {
           if (isRecord(feat) && isRecord(feat["geometry"])) {
             geometries.push(sanitizeGeoJsonGeometry(feat["geometry"]));
+          } else if (isRecord(feat) && feat["geometry"] === null) {
+            continue;
           } else {
             geometries.length = 0;
             break;
@@ -57,10 +59,12 @@ function prepareGeometryInput(
         if (geometries.length === 1) {
           geoJsonStr = JSON.stringify(geometries[0]);
         } else if (geometries.length > 1) {
-          geoJsonStr = JSON.stringify({
-            type: "GeometryCollection",
-            geometries,
-          });
+          geoJsonStr = JSON.stringify(
+            sanitizeGeoJsonGeometry({
+              type: "GeometryCollection",
+              geometries,
+            }),
+          );
         }
       } else if (isRecord(parsed)) {
         geoJsonStr = JSON.stringify(sanitizeGeoJsonGeometry(parsed));
