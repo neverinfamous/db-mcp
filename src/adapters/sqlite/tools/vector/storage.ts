@@ -259,6 +259,25 @@ export async function resolveVectorConditions<
   );
 }
 
+function isPragmaTableInfoRows(
+  rows: Record<string, unknown>[] | undefined,
+): rows is Record<string, unknown>[] {
+  return (
+    Array.isArray(rows) &&
+    rows.length > 0 &&
+    rows.every(
+      (r) =>
+        typeof r["name"] === "string" &&
+        ("cid" in r ||
+          "type" in r ||
+          "dflt_value" in r ||
+          "pk" in r ||
+          "notnull" in r ||
+          "hidden" in r),
+    )
+  );
+}
+
 /**
  * Verify that specified columns exist on a resolved vector table so that backends
  * with SQLITE_DQS enabled (e.g. sql.js WASM) do not silently treat missing
@@ -281,11 +300,7 @@ export async function verifyVectorColumnsExist(
     );
     pragmaRows = pragma.rows;
   }
-  if (
-    pragmaRows &&
-    pragmaRows.length > 0 &&
-    pragmaRows[0]?.["name"] !== undefined
-  ) {
+  if (isPragmaTableInfoRows(pragmaRows)) {
     const cols = pragmaRows.map((r) => String(r["name"]));
     for (const { rawCol, allowRowid } of columns) {
       if (!cols.some((c) => c.toLowerCase() === rawCol.toLowerCase())) {
@@ -666,8 +681,8 @@ export async function validateDimensions(
     `PRAGMA ${schemaPrefix}table_xinfo(${quoteSingleIdentifier(table)})`
   );
   
-  if (pragmaResult.rows) {
-    tableExists = pragmaResult.rows.length > 0;
+  if (isPragmaTableInfoRows(pragmaResult.rows)) {
+    tableExists = true;
     const rawIdLower = rawIdCol.toLowerCase();
     const idColRow = pragmaResult.rows.find(
       (r: Record<string, unknown>) =>
