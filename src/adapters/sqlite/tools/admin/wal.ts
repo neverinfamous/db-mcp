@@ -56,23 +56,30 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
                 ? params.operation
                 : undefined;
           const hasExplicitSchema =
-            ("schema" in params && params.schema !== undefined) ||
-            ("database" in params && params.database !== undefined) ||
-            ("db" in params && params.db !== undefined) ||
-            ("alias" in params && params.alias !== undefined);
-          const rawMode =
+            ("schema" in params &&
+              params.schema !== undefined &&
+              params.schema !== null) ||
+            ("database" in params &&
+              params.database !== undefined &&
+              params.database !== null) ||
+            ("db" in params && params.db !== undefined && params.db !== null) ||
+            ("alias" in params &&
+              params.alias !== undefined &&
+              params.alias !== null);
+          const hasCheckpointMode =
             "checkpointMode" in params &&
-            typeof params.checkpointMode === "string"
-              ? params.checkpointMode
-              : "mode" in params && typeof params.mode === "string"
-                ? params.mode
-                : undefined;
+            typeof params.checkpointMode === "string";
+          const rawMode = hasCheckpointMode
+            ? params.checkpointMode
+            : "mode" in params && typeof params.mode === "string"
+              ? params.mode
+              : undefined;
           if (
             rawAction !== undefined &&
             unquoteIdentifier(rawAction.trim()).trim().toLowerCase() ===
               "checkpoint" &&
             !hasExplicitSchema &&
-            rawMode !== undefined
+            typeof rawMode === "string"
           ) {
             const cleanCandidate = unquoteIdentifier(rawMode.trim()).trim();
             if (
@@ -85,8 +92,11 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
               );
               if (matchedDb !== undefined) {
                 const clone: Record<string, unknown> = { ...params };
-                delete clone["checkpointMode"];
-                delete clone["mode"];
+                if (hasCheckpointMode) {
+                  delete clone["checkpointMode"];
+                } else {
+                  delete clone["mode"];
+                }
                 clone["schema"] = matchedDb;
                 normalizedParams = clone;
               }

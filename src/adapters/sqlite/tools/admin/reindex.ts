@@ -19,6 +19,7 @@ import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import { ReindexSchema, ReindexOutputSchema } from "../../schemas/admin.js";
 import {
   enrichAdminResourceError,
+  getAttachedDatabaseNames,
   resolveAdminTarget,
   validateAdminSchemaIdentifier,
 } from "./helpers.js";
@@ -40,16 +41,16 @@ export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
         const start = Date.now();
 
         if (input.schema !== undefined) {
-          try {
-            validateAdminSchemaIdentifier(input.schema);
-          } catch (e: unknown) {
-            throw new ValidationError(
-              e instanceof Error ? e.message : String(e),
-              "VALIDATION_ERROR",
-              { suggestion: "Specify a valid schema name" },
-            );
-          }
           if (!input.target) {
+            try {
+              validateAdminSchemaIdentifier(input.schema);
+            } catch (e: unknown) {
+              throw new ValidationError(
+                e instanceof Error ? e.message : String(e),
+                "VALIDATION_ERROR",
+                { suggestion: "Specify a valid schema name" },
+              );
+            }
             throw new ValidationError(
               "Target table or index name is required when 'schema' is specified. Omit both 'target' and 'schema' to reindex all databases.",
               "VALIDATION_ERROR",
@@ -58,6 +59,29 @@ export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
                   "Specify a target table or index name, or call sqlite_reindex({}) to reindex everything.",
               },
             );
+          }
+          try {
+            validateAdminSchemaIdentifier(input.schema);
+          } catch (e: unknown) {
+            const dbNames = await getAttachedDatabaseNames(adapter);
+            const targetClean = input.target
+              .trim()
+              .replace(/^["'`[]|["'`\]]$/g, "")
+              .trim()
+              .toLowerCase();
+            const isSwappedAttachedDb = dbNames.some(
+              (n) =>
+                n.toLowerCase() === targetClean &&
+                n.toLowerCase() !== "main" &&
+                n.toLowerCase() !== "temp",
+            );
+            if (!isSwappedAttachedDb) {
+              throw new ValidationError(
+                e instanceof Error ? e.message : String(e),
+                "VALIDATION_ERROR",
+                { suggestion: "Specify a valid schema name" },
+              );
+            }
           }
         }
 

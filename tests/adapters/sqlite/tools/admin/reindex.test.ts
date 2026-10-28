@@ -274,6 +274,18 @@ describe("Admin Tools - Reindex", () => {
       })) as { success: boolean; sql: string };
       expect(rAlias.success).toBe(true);
       expect(rAlias.sql).toBe('REINDEX "main"."test_table"');
+
+      await adapter.rawQuery("ATTACH DATABASE ':memory:' AS att_db");
+      await adapter.executeWriteQuery(
+        'CREATE TABLE att_db."dot.tbl" (id INTEGER PRIMARY KEY, val TEXT)',
+      );
+      const rSwappedDotted = (await tools.get("sqlite_reindex")?.({
+        target: "att_db",
+        schema: "dot.tbl",
+      })) as { success: boolean; sql: string };
+      expect(rSwappedDotted.success).toBe(true);
+      expect(rSwappedDotted.sql).toBe('REINDEX "att_db"."dot.tbl"');
+      await adapter.rawQuery("DETACH DATABASE att_db");
     });
   });
 });

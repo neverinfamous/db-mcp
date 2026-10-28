@@ -3283,9 +3283,29 @@ function normalizeParams(
       args.length >= 3 && typeof args[2] === "string"
         ? stripQuotes(args[2]).toUpperCase()
         : "";
+    const secondObjHasActionWithoutSchema =
+      args.length >= 2 &&
+      isRecord(args[1]) &&
+      ("action" in args[1] || "operation" in args[1]) &&
+      !(
+        "schema" in args[1] ||
+        "database" in args[1] ||
+        "db" in args[1] ||
+        "alias" in args[1]
+      );
+    const thirdObjHasNoSchema =
+      args.length >= 3 &&
+      isRecord(args[2]) &&
+      !(
+        "schema" in args[2] ||
+        "database" in args[2] ||
+        "db" in args[2] ||
+        "alias" in args[2]
+      );
     if (
       !validActions.includes(actionArg) &&
-      validActions.includes(secondActionArg)
+      (validActions.includes(secondActionArg) ||
+        secondObjHasActionWithoutSchema)
     ) {
       effectiveParamMapping = ["schema", "action", "checkpointMode"];
     } else if (
@@ -3311,6 +3331,7 @@ function normalizeParams(
       if (
         !validModes.includes(secondArg) &&
         (validModes.includes(thirdArg) ||
+          thirdObjHasNoSchema ||
           secondArg === "MAIN" ||
           secondArg === "TEMP")
       ) {

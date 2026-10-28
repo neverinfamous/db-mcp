@@ -238,6 +238,30 @@ describe("Admin Tools - WAL Management", () => {
       expect(resSchemaFirstCp.success).toBe(true);
       expect(resSchemaFirstCp.journalMode.toLowerCase()).toBe("wal");
 
+      const resSchemaThenOpts = (await walFn?.("main", {
+        action: "status",
+      })) as {
+        success: boolean;
+        journalMode: string;
+      };
+      expect(resSchemaThenOpts.success).toBe(true);
+      expect(resSchemaThenOpts.journalMode.toLowerCase()).toBe("wal");
+
+      await adapter.rawQuery("ATTACH DATABASE ':memory:' AS att_mem");
+      const resCpAttachedInvalidMode = (await walFn?.(
+        "checkpoint",
+        "att_mem",
+        { mode: "INVALID_MODE" },
+      )) as {
+        success: boolean;
+        code: string;
+        error: string;
+      };
+      expect(resCpAttachedInvalidMode.success).toBe(false);
+      expect(resCpAttachedInvalidMode.code).toBe("VALIDATION_ERROR");
+      expect(resCpAttachedInvalidMode.error).toContain("checkpointMode");
+      await adapter.rawQuery("DETACH DATABASE att_mem");
+
       const resSnake = (await tools.get("sqlite_wal")?.({
         action: "checkpoint",
         checkpoint_mode: "PASSIVE",
