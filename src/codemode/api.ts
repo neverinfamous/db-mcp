@@ -12379,6 +12379,14 @@ function normalizeParams(
     scopedKey === "geo.spatialiteCreateTable" ||
     (groupName === "geo" && methodName === "createTable")
   ) {
+    const stripOuterQuotes = (s: string): string =>
+      s
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+    const isSchemaPrefix = (v: unknown): boolean =>
+      typeof v === "string" &&
+      ["main", "temp"].includes(stripOuterQuotes(v).toLowerCase());
     const validGeomTypes = new Set([
       "POINT",
       "LINESTRING",
@@ -12390,14 +12398,22 @@ function normalizeParams(
       "GEOMETRYCOLLECTION",
     ]);
     const validDims = new Set(["XY", "XYZ", "XYM", "XYZM", "2D", "3D"]);
-    const isNumericLikeString = (s: string): boolean =>
-      /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/.test(s) ||
-      /^0[xXbBoO][0-9a-fA-F]+$/.test(s) ||
-      /^[+-]?Infinity$/i.test(s) ||
-      /^NaN$/i.test(s);
+    const isNumericLikeString = (s: string): boolean => {
+      const clean = stripOuterQuotes(s);
+      return (
+        /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/.test(clean) ||
+        /^0[xXbBoO][0-9a-fA-F]+$/.test(clean) ||
+        /^[+-]?Infinity$/i.test(clean) ||
+        /^NaN$/i.test(clean)
+      );
+    };
     const isAddColsObject = (v: unknown, hasGeomType: boolean): boolean => {
       if (!isRecord(v)) return false;
       const toolOptKeys = new Set([
+        "schema",
+        "database",
+        "db",
+        "alias",
         "tableName",
         "table_name",
         "table",
@@ -12460,7 +12476,7 @@ function normalizeParams(
           (rawTypeVal === undefined && hasUnambiguousColNameKey))
       ) {
         if (typeof rawTypeVal === "string") {
-          const upperType = rawTypeVal.trim().toUpperCase();
+          const upperType = stripOuterQuotes(rawTypeVal).toUpperCase();
           if (validGeomTypes.has(upperType) && !hasGeomType) {
             return false;
           }
@@ -12494,9 +12510,10 @@ function normalizeParams(
           (val) =>
             val === null ||
             (typeof val === "string" &&
-              /^(?:text|integer|int|real|blob|numeric|float|double(?:\s+precision)?|nvarchar|varchar|char|character(?:\s+varying)?|boolean|bool|date|datetime|timestamp|bigint|smallint|tinyint|decimal|number|clob|jsonb|json|uuid|any)\b/i.test(
-                val.trim(),
-              )),
+              (stripOuterQuotes(val) === "" ||
+                /^(?:text|integer|int|real|blob|numeric|float|double(?:\s+precision)?|nvarchar|varchar|char|character(?:\s+varying)?|boolean|bool|date|datetime|timestamp|bigint|smallint|tinyint|decimal|number|clob|jsonb|json|uuid|any)\b/i.test(
+                  stripOuterQuotes(val),
+                ))),
         )
       );
     };
@@ -12514,6 +12531,44 @@ function normalizeParams(
         dotNorm,
       );
     };
+    if (
+      args.length >= 2 &&
+      typeof args[0] === "string" &&
+      isSchemaPrefix(args[0]) &&
+      typeof args[1] === "string" &&
+      args[1].trim() !== "" &&
+      !validGeomTypes.has(stripOuterQuotes(args[1]).toUpperCase()) &&
+      !validDims.has(stripOuterQuotes(args[1]).toUpperCase()) &&
+      !isNumericLikeString(args[1]) &&
+      !isAddColsString(args[1]) &&
+      !/^(?:main|temp)\./i.test(stripOuterQuotes(args[1]))
+    ) {
+      const schemaPrefix = stripOuterQuotes(args[0]);
+      const rawTbl = args[1].trim();
+      const quotedTbl =
+        rawTbl.startsWith(".") ||
+        (rawTbl.includes(".") && !/^["'`[].*["'`\]]$/.test(rawTbl))
+          ? `"${rawTbl.replace(/"/g, '""')}"`
+          : rawTbl;
+      args = [`${schemaPrefix}.${quotedTbl}`, ...args.slice(2)];
+    } else if (
+      args.length >= 2 &&
+      typeof args[0] === "string" &&
+      args[0].trim() !== "" &&
+      !isSchemaPrefix(args[0]) &&
+      !/^(?:main|temp)\./i.test(stripOuterQuotes(args[0])) &&
+      typeof args[1] === "string" &&
+      isSchemaPrefix(args[1])
+    ) {
+      const schemaPrefix = stripOuterQuotes(args[1]);
+      const rawTbl = args[0].trim();
+      const quotedTbl =
+        rawTbl.startsWith(".") ||
+        (rawTbl.includes(".") && !/^["'`[].*["'`\]]$/.test(rawTbl))
+          ? `"${rawTbl.replace(/"/g, '""')}"`
+          : rawTbl;
+      args = [`${schemaPrefix}.${quotedTbl}`, ...args.slice(2)];
+    }
     const dynamicMapping: string[] = ["tableName"];
     const restKeys = [
       "geometryColumn",
@@ -12542,16 +12597,16 @@ function normalizeParams(
         dynamicMapping.push("srid");
       } else if (
         typeof arg === "string" &&
-        validDims.has(arg.trim().toUpperCase()) &&
+        validDims.has(stripOuterQuotes(arg).toUpperCase()) &&
         !dynamicMapping.includes("dimension")
       ) {
         dynamicMapping.push("dimension");
       } else if (typeof arg === "string") {
-        const upper = arg.trim().toUpperCase();
+        const upper = stripOuterQuotes(arg).toUpperCase();
         const nextArg = args[i + 1];
         const nextIsGeomType =
           typeof nextArg === "string" &&
-          validGeomTypes.has(nextArg.trim().toUpperCase());
+          validGeomTypes.has(stripOuterQuotes(nextArg).toUpperCase());
         if (
           validGeomTypes.has(upper) &&
           !dynamicMapping.includes("geometryType") &&
@@ -18265,9 +18320,10 @@ function normalizeParams(
             (val) =>
               val === null ||
               (typeof val === "string" &&
-                /^(?:text|integer|int|real|blob|numeric|float|double(?:\s+precision)?|nvarchar|varchar|char|character(?:\s+varying)?|boolean|bool|date|datetime|timestamp|bigint|smallint|tinyint|decimal|number|clob|jsonb|json|uuid|any)\b/i.test(
-                  val.trim(),
-                )),
+                (val.trim().replace(/^["'`]|["'`]$/g, "").trim() === "" ||
+                  /^(?:text|integer|int|real|blob|numeric|float|double(?:\s+precision)?|nvarchar|varchar|char|character(?:\s+varying)?|boolean|bool|date|datetime|timestamp|bigint|smallint|tinyint|decimal|number|clob|jsonb|json|uuid|any)\b/i.test(
+                    val.trim().replace(/^["'`]|["'`]$/g, "").trim(),
+                  ))),
           );
         if (!isSingleColObj && !isColMapObj) {
           break; // It contains tool options rather than a column definition or column map

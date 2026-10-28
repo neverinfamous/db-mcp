@@ -21,10 +21,17 @@ const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
-    if (!/^[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/.test(trimmed)) {
+    const unquoted =
+      (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+      (trimmed.startsWith("`") && trimmed.endsWith("`"))
+        ? trimmed.slice(1, -1).trim()
+        : trimmed;
+    if (unquoted === "") return undefined;
+    if (!/^[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/.test(unquoted)) {
       return val;
     }
-    const num = Number(trimmed);
+    const num = Number(unquoted);
     return Number.isFinite(num) ? (Object.is(num, -0) ? 0 : num) : val;
   }
   return val;
@@ -248,7 +255,10 @@ const AdditionalColumnItemSchema = z.preprocess(
     ) {
       return {
         name: raw[0],
-        type: typeof raw[1] === "string" ? raw[1] : "TEXT",
+        type:
+          typeof raw[1] === "string" && raw[1].trim() !== ""
+            ? raw[1]
+            : "TEXT",
       };
     }
     if (
@@ -282,7 +292,10 @@ const AdditionalColumnItemSchema = z.preprocess(
           }
         }
       }
-      if (record["type"] === null) {
+      if (
+        record["type"] === null ||
+        (typeof record["type"] === "string" && record["type"].trim() === "")
+      ) {
         delete record["type"];
       }
       return record;
@@ -292,7 +305,10 @@ const AdditionalColumnItemSchema = z.preprocess(
   z.object({
     name: z.string().describe("Column name"),
     type: z.preprocess(
-      (val: unknown) => (val === null ? undefined : val),
+      (val: unknown) =>
+        val === null || (typeof val === "string" && val.trim() === "")
+          ? undefined
+          : val,
       z.string().optional().default("TEXT").describe("Column data type"),
     ),
   }),
@@ -309,7 +325,8 @@ const coerceAdditionalColumns = (val: unknown): unknown => {
         ? v
         : {
             name: typeof k === "string" ? k : String(k),
-            type: v ?? "TEXT",
+            type:
+              typeof v === "string" && v.trim() === "" ? "TEXT" : (v ?? "TEXT"),
           },
     );
   }
@@ -345,13 +362,22 @@ const coerceAdditionalColumns = (val: unknown): unknown => {
     }
     if (
       keys.every(
-        (k) => typeof record[k] === "string" || record[k] === null || record[k] === undefined,
+        (k) =>
+          typeof record[k] === "string" ||
+          record[k] === null ||
+          record[k] === undefined,
       )
     ) {
-      return keys.map((name) => ({
-        name,
-        type: record[name] ?? "TEXT",
-      }));
+      return keys.map((name) => {
+        const rawType = record[name];
+        return {
+          name,
+          type:
+            typeof rawType === "string" && rawType.trim() !== ""
+              ? rawType
+              : "TEXT",
+        };
+      });
     }
   }
   return val;
