@@ -3,6 +3,9 @@ import { z } from "zod";
 import { RowRecordSchema } from "../common.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 
+const nullToUndefined = (val: unknown): unknown =>
+  val === null ? undefined : val;
+
 const coerceNumber = (val: unknown): unknown => {
   if (val === null) return undefined;
   if (typeof val === "number") {
@@ -16,11 +19,14 @@ const coerceNumber = (val: unknown): unknown => {
       : val.toString();
   }
   if (typeof val === "string") {
-    const trimmed = val.trim();
+    const trimmed = val
+      .trim()
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .trim();
     if (trimmed === "") return undefined;
-    if (!/^-?\d+$/.test(trimmed)) return val;
+    if (!/^[+-]?\d+$/.test(trimmed)) return val;
     const num = Number(trimmed);
-    return Number.isFinite(num) ? (Object.is(num, -0) ? 0 : num) : val;
+    return Number.isSafeInteger(num) ? (Object.is(num, -0) ? 0 : num) : val;
   }
   return val;
 };
@@ -30,11 +36,30 @@ const coerceBoolean = (val: unknown): unknown => {
     if (val === 1) return true;
     if (val === 0) return false;
   }
+  if (typeof val === "bigint") {
+    if (val === 1n) return true;
+    if (val === 0n) return false;
+  }
   if (typeof val === "string") {
-    const lower = val.trim().toLowerCase();
+    const lower = val
+      .trim()
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .trim()
+      .toLowerCase();
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
     if (lower === "") return undefined;
+  }
+  return val;
+};
+const coerceFlags = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  if (typeof val === "string") {
+    const cleaned = val
+      .trim()
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .trim();
+    return cleaned === "" ? undefined : cleaned;
   }
   return val;
 };
@@ -83,6 +108,14 @@ export const RegexExtractSchema = z.object({
       message: "Column name cannot be empty",
     })
     .describe("Column to extract from"),
+  tableName: z.preprocess(
+    nullToUndefined,
+    z.string().optional().describe("Legacy alias for table"),
+  ),
+  columnName: z.preprocess(
+    nullToUndefined,
+    z.string().optional().describe("Legacy alias for column"),
+  ),
   pattern: z
     .string()
     .min(1, "Regular expression pattern cannot be empty")
@@ -96,7 +129,7 @@ export const RegexExtractSchema = z.object({
     z.number().int().min(0).optional().default(0).describe("Capture group index"),
   ),
   flags: z.preprocess(
-    (v) => (v === null ? undefined : v),
+    coerceFlags,
     z.string().max(10).regex(/^[gimsuy]*$/, { message: "Invalid flags. Only g, i, m, s, u, y are allowed." }).optional().describe("Regex flags (e.g., 'i', 'g', 'm')"),
   ),
   conditions: z
@@ -109,7 +142,7 @@ export const RegexExtractSchema = z.object({
     )
     .describe("Optional WHERE conditions"),
   whereClause: z.preprocess(
-    (v) => (v === null ? undefined : v),
+    nullToUndefined,
     z
       .string()
       .refine((w) => w.trim().length > 0, {
@@ -147,6 +180,14 @@ export const RegexMatchSchema = z.object({
       message: "Column name cannot be empty",
     })
     .describe("Column to match"),
+  tableName: z.preprocess(
+    nullToUndefined,
+    z.string().optional().describe("Legacy alias for table"),
+  ),
+  columnName: z.preprocess(
+    nullToUndefined,
+    z.string().optional().describe("Legacy alias for column"),
+  ),
   pattern: z
     .string()
     .min(1, "Regular expression pattern cannot be empty")
@@ -156,7 +197,7 @@ export const RegexMatchSchema = z.object({
       message: "Invalid regular expression pattern",
     }),
   flags: z.preprocess(
-    (v) => (v === null ? undefined : v),
+    coerceFlags,
     z.string().max(10).regex(/^[gimsuy]*$/, { message: "Invalid flags. Only g, i, m, s, u, y are allowed." }).optional().describe("Regex flags (e.g., 'i', 'g', 'm')"),
   ),
   invertMatch: z.preprocess(
@@ -173,7 +214,7 @@ export const RegexMatchSchema = z.object({
     )
     .describe("Optional WHERE conditions"),
   whereClause: z.preprocess(
-    (v) => (v === null ? undefined : v),
+    nullToUndefined,
     z
       .string()
       .refine((w) => w.trim().length > 0, {

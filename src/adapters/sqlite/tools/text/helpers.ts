@@ -529,7 +529,68 @@ function preprocessTextToolParams(
  * Preprocess parameters for regex tools (snake_case, aliases, conditions/whereClause polymorphism).
  */
 export function preprocessRegexParams(params: unknown): unknown {
-  return preprocessTextToolParams(params, REGEX_PARAM_ALIASES);
+  const result = preprocessTextToolParams(params, REGEX_PARAM_ALIASES);
+  if (
+    isRecord(result) &&
+    (result["pattern"] === undefined ||
+      result["pattern"] === null ||
+      (typeof result["pattern"] === "string" &&
+        result["pattern"].trim() === "") ||
+      typeof result["pattern"] === "number" ||
+      typeof result["pattern"] === "bigint") &&
+    typeof result["table"] === "string" &&
+    result["column"] !== undefined &&
+    result["column"] !== null
+  ) {
+    const dotParts = splitUnquotedDots(result["table"].trim()).filter(
+      (p) => p !== "",
+    );
+    if (
+      (dotParts.length === 2 || dotParts.length === 3) &&
+      dotParts[0] &&
+      dotParts[1]
+    ) {
+      if (
+        (typeof result["pattern"] === "number" ||
+          typeof result["pattern"] === "bigint") &&
+        (result["groupIndex"] === undefined || result["groupIndex"] === null)
+      ) {
+        result["groupIndex"] = result["pattern"];
+      }
+      const shiftedPattern = result["column"];
+      result["table"] =
+        dotParts.length === 2
+          ? dotParts[0]
+          : `${dotParts[0]}.${dotParts[1]}`;
+      result["column"] =
+        dotParts.length === 2 ? dotParts[1] : (dotParts[2] ?? "");
+      if (
+        typeof shiftedPattern === "object" &&
+        (shiftedPattern instanceof RegExp ||
+          Object.prototype.toString.call(shiftedPattern) ===
+            "[object RegExp]" ||
+          ("source" in shiftedPattern &&
+            typeof shiftedPattern.source === "string" &&
+            "flags" in shiftedPattern &&
+            typeof shiftedPattern.flags === "string"))
+      ) {
+        result["pattern"] = String(Reflect.get(shiftedPattern, "source"));
+        const rxFlags = String(Reflect.get(shiftedPattern, "flags"));
+        if (
+          rxFlags !== "" &&
+          (result["flags"] === undefined ||
+            result["flags"] === null ||
+            (typeof result["flags"] === "string" &&
+              result["flags"].trim() === ""))
+        ) {
+          result["flags"] = rxFlags;
+        }
+      } else {
+        result["pattern"] = shiftedPattern;
+      }
+    }
+  }
+  return result;
 }
 
 /**
@@ -1568,10 +1629,8 @@ export async function resolveTextValidateTableExists(
   try {
     return await validateTableExists(adapter, input.table);
   } catch (err: unknown) {
-    if (
-      parseTableReference(input.table).schema === undefined &&
-      input.column.includes(".")
-    ) {
+    const parsedTbl = parseTableReference(input.table);
+    if (parsedTbl.schema === undefined && input.column.includes(".")) {
       try {
         const parsedCol = parseTableReference(input.column);
         if (parsedCol.schema !== undefined && parsedCol.table !== "") {
@@ -1582,6 +1641,24 @@ export async function resolveTextValidateTableExists(
           const tableCheck = await validateTableExists(adapter, candidateTable);
           input.table = candidateTable;
           input.column = parsedCol.table;
+          return tableCheck;
+        }
+      } catch {
+        // Fall through
+      }
+    } else if (parsedTbl.schema !== undefined && parsedTbl.schema !== "") {
+      try {
+        const dbList = await adapter.executeReadQuery(
+          "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
+          [parsedTbl.table],
+        );
+        if ((dbList.rows ?? []).length > 0) {
+          const swappedTable = buildAttachedCandidateTable(
+            parsedTbl.table,
+            parsedTbl.schema,
+          );
+          const tableCheck = await validateTableExists(adapter, swappedTable);
+          input.table = swappedTable;
           return tableCheck;
         }
       } catch {

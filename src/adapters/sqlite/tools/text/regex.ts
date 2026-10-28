@@ -1,7 +1,7 @@
 import type { WhereCondition } from "../../../../utils/where-clause.js";
 import {
   validateColumnExists,
-  validateTableExists,
+  resolveTextValidateTableExists,
   preprocessRegexParams,
   preprocessSplitParams,
   getTableColumnSet,
@@ -200,7 +200,7 @@ async function runChunkedRegexOperation(
   matches: Record<string, unknown>[];
 }> {
   const queryParams: unknown[] = [];
-  const tableCheck = await validateTableExists(adapter, input.table);
+  const tableCheck = await resolveTextValidateTableExists(adapter, input);
   const resolvedCol = await validateColumnExists(
     adapter,
     input.table,
@@ -402,7 +402,7 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
         const input = TextSplitSchema.parse(preprocessSplitParams(params));
         const queryParams: unknown[] = [];
         // Validate and quote identifiers, then verify column exists
-        const tableCheck = await validateTableExists(adapter, input.table);
+        const tableCheck = await resolveTextValidateTableExists(adapter, input);
         const resolvedCol = await validateColumnExists(
           adapter,
           input.table,
