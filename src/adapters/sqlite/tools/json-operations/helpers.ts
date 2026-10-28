@@ -431,6 +431,19 @@ export async function resolveAttachedSchemaPositionalShift(
         ? `${cleanSchema}.${cleanTbl}`
         : `"${cleanSchema.replace(/"/g, '""')}"."${cleanTbl.replace(/"/g, '""')}"`;
       next["column"] = rawThird;
+      if (thirdKey === "path" && typeof params["whereClause"] === "string") {
+        const rawFourth = params["whereClause"].trim();
+        const isFourthWhere =
+          /[=<>!()]|--|\/\*|;|\b(?:is|in|like|glob|between|and|or|not|null)\b/i.test(
+            rawFourth,
+          ) ||
+          rawFourth.startsWith("{") ||
+          rawFourth.startsWith("[");
+        if (!isFourthWhere) {
+          next["path"] = params["whereClause"];
+          delete next["whereClause"];
+        }
+      }
       return next;
     }
   } catch {
@@ -595,7 +608,9 @@ export async function resolveDottedTableColumnParam(
     !rawCol.trim().startsWith("$") &&
     !rawCol.trim().startsWith("[") &&
     !rawCol.trim().startsWith("{") &&
-    /[=<>!]|--|\/\*|;|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(rawCol);
+    /[=<>!]|--|\/\*|;|^\s*not\s+|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(
+      rawCol,
+    );
   if (
     typeof rawTable === "string" &&
     (rawCol === undefined ||
@@ -695,7 +710,11 @@ export async function resolveDottedTableColumnParam(
             }
           } else if (isRawColPathsLike) {
             const targetKey =
-              pathsTargetKey === "selectPaths" ? "selectPaths" : "paths";
+              pathsTargetKey === "selectPaths"
+                ? "selectPaths"
+                : pathsTargetKey === "path"
+                  ? "path"
+                  : "paths";
             if (params[targetKey] === undefined) {
               nextParams[targetKey] = rawCol;
             }
@@ -719,18 +738,18 @@ export async function resolveDottedTableColumnParam(
           } else if (
             rawCol !== undefined &&
             rawCol !== null &&
-            typeof rawCol !== "string" &&
-            params["limit"] === undefined
+            (typeof rawCol !== "string" || /^-?\d+$/.test(rawCol.trim()))
           ) {
-            nextParams["limit"] = rawCol;
-          } else if (
-            typeof rawCol === "string" &&
-            /^-?\d+$/.test(rawCol.trim()) &&
-            params["limit"] === undefined
-          ) {
-            nextParams["limit"] = rawCol;
+            if (params["limit"] === undefined) {
+              nextParams["limit"] = rawCol;
+            } else if (params["offset"] === undefined) {
+              nextParams["offset"] = params["limit"];
+              nextParams["limit"] = rawCol;
+            }
           }
-          return nextParams;
+          return pathsTargetKey === "path"
+            ? unwrapSinglePathParam(nextParams)
+            : nextParams;
         }
       }
     }

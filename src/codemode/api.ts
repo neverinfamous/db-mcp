@@ -13270,7 +13270,11 @@ function normalizeParams(
             : undefined;
         const hasPathFourthArg =
           args.length >= 4 &&
-          ((typeof args[3] === "string" && args[3].trim().startsWith("$")) ||
+          (args[3] === null ||
+            args[3] === undefined ||
+            (typeof args[3] === "string" &&
+              (args[3].trim().startsWith("$") ||
+                /^\[\s*["']\s*\$/u.test(args[3].trim()))) ||
             (arg3Array !== undefined &&
               arg3Array.length > 0 &&
               typeof arg3Array[0] === "string" &&

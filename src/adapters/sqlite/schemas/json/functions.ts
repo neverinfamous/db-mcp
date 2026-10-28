@@ -119,7 +119,9 @@ export const JsonExtractSchema = z.object({
     .refine((w) => w.trim().length > 0, {
       message: "WHERE clause cannot be empty",
     })
+    .nullable()
     .optional()
+    .transform((v) => v ?? undefined)
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(
     coerceDecimalInteger,
@@ -488,7 +490,9 @@ export const JsonTypeSchema = z.object({
     .refine((w) => w.trim().length > 0, {
       message: "WHERE clause cannot be empty",
     })
+    .nullable()
     .optional()
+    .transform((v) => v ?? undefined)
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(
     coerceDecimalInteger,
@@ -541,7 +545,9 @@ export const JsonArrayLengthSchema = z.object({
     .refine((w) => w.trim().length > 0, {
       message: "WHERE clause cannot be empty",
     })
+    .nullable()
     .optional()
+    .transform((v) => v ?? undefined)
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(
     coerceDecimalInteger,
@@ -595,7 +601,9 @@ export const JsonArrayAppendSchema = z.object({
     .refine((w) => w.trim().length > 0, {
       message: "WHERE clause cannot be empty",
     })
+    .nullable()
     .optional()
+    .transform((v) => v ?? undefined)
     .describe("Deprecated: Use conditions instead"),
   expectedVersion: z.preprocess(
     coerceDecimalInteger,
@@ -653,7 +661,9 @@ export const JsonKeysSchema = z.object({
     .refine((w) => w.trim().length > 0, {
       message: "WHERE clause cannot be empty",
     })
+    .nullable()
     .optional()
+    .transform((v) => v ?? undefined)
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(
     coerceDecimalInteger,
