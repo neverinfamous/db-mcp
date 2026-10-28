@@ -334,16 +334,29 @@ function normalizeParams(
 
     if (arg === null || isBinaryOrDateValue(arg)) {
       if (
-        (methodName === "indexAudit" ||
-          methodName === "audit" ||
-          scopedKey === "introspection.indexAudit" ||
-          scopedKey === "introspection.audit" ||
-          scopedKey === "introspection.indexes") &&
         arg !== null &&
         (arg instanceof Set ||
           Object.prototype.toString.call(arg) === "[object Set]")
       ) {
-        return { recommendComposite: true, queriesToAnalyze: arg };
+        if (
+          methodName === "indexAudit" ||
+          methodName === "audit" ||
+          scopedKey === "introspection.indexAudit" ||
+          scopedKey === "introspection.audit" ||
+          scopedKey === "introspection.indexes"
+        ) {
+          return { recommendComposite: true, queriesToAnalyze: arg };
+        }
+        if (
+          methodName === "constraintAnalysis" ||
+          (methodName === "constraints" &&
+            groupName !== "schema" &&
+            groupName !== "core") ||
+          scopedKey === "introspection.constraintAnalysis" ||
+          scopedKey === "introspection.constraints"
+        ) {
+          return { checks: arg };
+        }
       }
       if (typeof paramMapping === "string") {
         return { [paramMapping]: arg };
@@ -653,8 +666,16 @@ function normalizeParams(
         ) {
           if (
             typeof arg === "boolean" ||
+            typeof arg === "number" ||
+            typeof arg === "bigint" ||
             (typeof arg === "string" &&
-              ["true", "false"].includes(arg.trim().toLowerCase()))
+              ["true", "false", "1", "0"].includes(
+                arg
+                  .trim()
+                  .replace(/^["'`]|["'`]$/g, "")
+                  .trim()
+                  .toLowerCase(),
+              ))
           ) {
             return { excludeSystemTables: arg };
           }
@@ -2259,13 +2280,24 @@ function normalizeParams(
       const arg = args[i];
       if (
         (typeof arg === "boolean" ||
+          typeof arg === "number" ||
+          typeof arg === "bigint" ||
           (typeof arg === "string" &&
-            ["true", "false", "1", "0"].includes(arg.trim().toLowerCase()))) &&
+            ["true", "false", "1", "0"].includes(
+              arg
+                .trim()
+                .replace(/^["'`]|["'`]$/g, "")
+                .trim()
+                .toLowerCase(),
+            ))) &&
         !dynamicMapping.includes("excludeSystemTables")
       ) {
         dynamicMapping.push("excludeSystemTables");
       } else if (
-        (Array.isArray(arg) || typeof arg === "string") &&
+        (Array.isArray(arg) ||
+          typeof arg === "string" ||
+          arg instanceof Set ||
+          Object.prototype.toString.call(arg) === "[object Set]") &&
         !dynamicMapping.includes("sections")
       ) {
         dynamicMapping.push("sections");
@@ -2287,11 +2319,32 @@ function normalizeParams(
       "unindexed_fk",
       "missing_fk",
     ]);
+    const unquoteCheckToken = (s: string): string =>
+      s
+        .trim()
+        .replace(/^["'`]|["'`]$/g, "")
+        .trim()
+        .toLowerCase();
     const isCheckListString = (v: unknown): v is string => {
       if (typeof v !== "string") return false;
-      const parts = v
+      const rawTrimmed = v.trim();
+      if (rawTrimmed.startsWith("[") && rawTrimmed.endsWith("]")) {
+        try {
+          const parsed: unknown = JSON.parse(rawTrimmed);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            return parsed.every(
+              (item) =>
+                typeof item === "string" &&
+                validChecks.has(unquoteCheckToken(item)),
+            );
+          }
+        } catch {
+          // Fall through
+        }
+      }
+      const parts = rawTrimmed
         .split(",")
-        .map((s) => s.trim().toLowerCase())
+        .map(unquoteCheckToken)
         .filter((s) => s.length > 0);
       return parts.length > 0 && parts.every((p) => validChecks.has(p));
     };
@@ -2308,19 +2361,69 @@ function normalizeParams(
       }
       args = [checkArgs, ...args.slice(idx)];
     }
+    const isBoolLike = (val: unknown): boolean =>
+      typeof val === "boolean" ||
+      typeof val === "number" ||
+      typeof val === "bigint" ||
+      (typeof val === "string" &&
+        ["true", "false", "1", "0"].includes(
+          val
+            .trim()
+            .replace(/^["'`]|["'`]$/g, "")
+            .trim()
+            .toLowerCase(),
+        ));
+    const cleanSchemaStr = (s: string): string =>
+      s
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+    const nonCheckStrings = args.filter(
+      (a): a is string =>
+        typeof a === "string" && !isBoolLike(a) && !isCheckListString(a),
+    );
+    const hasSchemaAndTablePair =
+      nonCheckStrings.length >= 2 &&
+      nonCheckStrings.some((s) => ["main", "temp"].includes(cleanSchemaStr(s)));
+    const firstNonCheckStrIsSchema =
+      hasSchemaAndTablePair &&
+      nonCheckStrings[0] !== undefined &&
+      ["main", "temp"].includes(cleanSchemaStr(nonCheckStrings[0])) &&
+      (nonCheckStrings[1] === undefined ||
+        !["main", "temp"].includes(cleanSchemaStr(nonCheckStrings[1])));
     const dynamicMapping: string[] = [];
     for (const arg of args) {
-      if (Array.isArray(arg) && !dynamicMapping.includes("checks")) {
+      if (
+        (Array.isArray(arg) ||
+          arg instanceof Set ||
+          Object.prototype.toString.call(arg) === "[object Set]") &&
+        !dynamicMapping.includes("checks")
+      ) {
         dynamicMapping.push("checks");
       } else if (
-        (typeof arg === "boolean" ||
-          (typeof arg === "string" &&
-            ["true", "false", "1", "0"].includes(arg.trim().toLowerCase()))) &&
+        isBoolLike(arg) &&
         !dynamicMapping.includes("excludeSystemTables")
       ) {
         dynamicMapping.push("excludeSystemTables");
       } else if (typeof arg === "string") {
-        if (!dynamicMapping.includes("table")) {
+        if (isCheckListString(arg) && !dynamicMapping.includes("checks")) {
+          dynamicMapping.push("checks");
+        } else if (hasSchemaAndTablePair) {
+          if (firstNonCheckStrIsSchema) {
+            if (!dynamicMapping.includes("schema")) {
+              dynamicMapping.push("schema");
+            } else if (!dynamicMapping.includes("table")) {
+              dynamicMapping.push("table");
+            }
+          } else {
+            if (!dynamicMapping.includes("table")) {
+              dynamicMapping.push("table");
+            } else if (!dynamicMapping.includes("schema")) {
+              dynamicMapping.push("schema");
+            }
+          }
+        } else if (!dynamicMapping.includes("table")) {
           dynamicMapping.push("table");
         } else if (!dynamicMapping.includes("checks")) {
           dynamicMapping.push("checks");
@@ -18468,13 +18571,18 @@ function normalizeParams(
         }
       }
       if (
-        key === "target" &&
+        (key === "target" || key === "baseline") &&
         (methodName === "reindex" ||
           scopedKey === "admin.reindex" ||
           "target" in arg ||
           "baseline" in arg ||
           "to" in arg ||
-          "from" in arg)
+          "from" in arg ||
+          "source" in arg ||
+          "destination" in arg ||
+          "dest" in arg ||
+          "before" in arg ||
+          "after" in arg)
       ) {
         break; // It contains tool options rather than an inline target snapshot
       }

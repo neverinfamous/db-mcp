@@ -53,9 +53,12 @@ export function createConstraintAnalysisTool(
           mapStrictAliases(params, {
             tableName: "table",
             table_name: "table",
+            tbl: "table",
             name: "table",
             target: "table",
             check: "checks",
+            checksToRun: "checks",
+            checks_to_run: "checks",
             excludeSystem: "excludeSystemTables",
             exclude_system: "excludeSystemTables",
             exclude_system_tables: "excludeSystemTables",
@@ -75,10 +78,33 @@ export function createConstraintAnalysisTool(
               "unindexed_fk",
               "missing_fk",
             ]);
-            const candidateParts = input.table
-              .split(",")
-              .map((s) => s.trim().toLowerCase())
-              .filter((s) => s.length > 0);
+            const unquoteCheckItem = (s: string): string =>
+              s
+                .trim()
+                .replace(/^["'`]|["'`]$/g, "")
+                .trim()
+                .toLowerCase();
+            let candidateParts: string[] = [];
+            const rawTrimmed = input.table.trim();
+            if (rawTrimmed.startsWith("[") && rawTrimmed.endsWith("]")) {
+              try {
+                const parsed: unknown = JSON.parse(rawTrimmed);
+                if (Array.isArray(parsed)) {
+                  candidateParts = parsed
+                    .filter((item): item is string => typeof item === "string")
+                    .map(unquoteCheckItem)
+                    .filter((s) => s.length > 0);
+                }
+              } catch {
+                // Fall through to comma-split
+              }
+            }
+            if (candidateParts.length === 0) {
+              candidateParts = rawTrimmed
+                .split(",")
+                .map(unquoteCheckItem)
+                .filter((s) => s.length > 0);
+            }
             if (
               input.checks === undefined &&
               candidateParts.length > 0 &&

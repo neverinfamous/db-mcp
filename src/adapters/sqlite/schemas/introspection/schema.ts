@@ -49,6 +49,36 @@ const NamedWithTableSchema = z.object({
   table: z.string(),
 });
 
+const normalizeSnapshotColumn = (val: unknown): unknown => {
+  if (typeof val !== "object" || val === null || Array.isArray(val)) {
+    return val;
+  }
+  const obj: Record<string, unknown> = { ...val };
+  if (obj["primaryKey"] === undefined) {
+    const rawPk = obj["pk"] ?? obj["primary_key"];
+    if (rawPk !== undefined && rawPk !== null) {
+      obj["primaryKey"] = typeof rawPk === "number" ? rawPk > 0 : rawPk;
+    }
+  }
+  if (obj["nullable"] === undefined) {
+    const rawNotNull = obj["notNull"] ?? obj["notnull"] ?? obj["not_null"];
+    if (rawNotNull !== undefined && rawNotNull !== null) {
+      const coerced = coerceBoolean(rawNotNull);
+      if (typeof coerced === "boolean") {
+        obj["nullable"] = !coerced;
+      }
+    }
+  }
+  if (obj["defaultValue"] === undefined) {
+    const rawDef =
+      obj["dflt_value"] ?? obj["default_value"] ?? obj["default"];
+    if (rawDef !== undefined) {
+      obj["defaultValue"] = rawDef;
+    }
+  }
+  return obj;
+};
+
 export const SchemaSnapshotShape = z.object({
   tables: z
     .array(
@@ -58,19 +88,22 @@ export const SchemaSnapshotShape = z.object({
         rowCount: z.number().optional(),
         columns: z
           .array(
-            z.object({
-              name: z.string(),
-              type: z.string().optional().default("UNKNOWN"),
-              nullable: z.preprocess(
-                coerceBoolean,
-                z.boolean().optional().default(true),
-              ),
-              primaryKey: z.preprocess(
-                coerceBoolean,
-                z.boolean().optional().default(false),
-              ),
-              defaultValue: z.unknown().optional(),
-            }),
+            z.preprocess(
+              normalizeSnapshotColumn,
+              z.object({
+                name: z.string(),
+                type: z.string().optional().default("UNKNOWN"),
+                nullable: z.preprocess(
+                  coerceBoolean,
+                  z.boolean().optional().default(true),
+                ),
+                primaryKey: z.preprocess(
+                  coerceBoolean,
+                  z.boolean().optional().default(false),
+                ),
+                defaultValue: z.unknown().optional(),
+              }),
+            ),
           )
           .optional(),
       }).strict(),
