@@ -797,17 +797,17 @@ export function metaphone(word: string): string {
       if (next === "H") {
         result += "X";
         i++;
-      } else if ("IEY".includes(next)) result += "S";
+      } else if (next !== "" && "IEY".includes(next)) result += "S";
       else result += "K";
     } else if (c === "D") {
       const afterNext = w.charAt(i + 2);
-      if (next === "G" && "IEY".includes(afterNext)) {
+      if (next === "G" && afterNext !== "" && "IEY".includes(afterNext)) {
         result += "J";
         i++;
       } else result += "T";
     } else if (c === "G") {
       if (next === "H") continue;
-      if ("IEY".includes(next)) result += "J";
+      if (next !== "" && "IEY".includes(next)) result += "J";
       else result += "K";
     } else if (c === "K" && prev === "C") continue;
     else if (c === "P" && next === "H") {
@@ -821,8 +821,8 @@ export function metaphone(word: string): string {
       result += "0";
       i++;
     } else if (c === "V") result += "F";
-    else if (c === "W" && vowels.includes(next)) result += "W";
-    else if (c === "Y" && vowels.includes(next)) result += "Y";
+    else if (c === "W" && next !== "" && vowels.includes(next)) result += "W";
+    else if (c === "Y" && next !== "" && vowels.includes(next)) result += "Y";
     else if (c === "X") result += "KS";
     else if (c === "Z") result += "S";
     else if (!"HWY".includes(c)) result += c;

@@ -386,6 +386,23 @@ describe("Text Search Tools", () => {
       };
 
       expect(result.success).toBe(true);
+
+      await adapter.executeWriteQuery(
+        `INSERT INTO texts (id, name, email, description) VALUES (20, 'Eric Phonetic Mathew', 'e@test.com', 'Trailing consonant test')`,
+      );
+      const trailingRes = (await tools.get("sqlite_phonetic_match")?.({
+        table: "texts",
+        column: "name",
+        search: "Erik",
+        algorithm: "metaphone",
+      })) as {
+        success: boolean;
+        searchCode: string;
+        matchCount: number;
+      };
+      expect(trailingRes.success).toBe(true);
+      expect(trailingRes.searchCode).toBe("ERK");
+      expect(trailingRes.matchCount).toBe(1);
     });
 
     it("should reject empty algorithm and sanitize BLOB columns when includeRowData is true", async () => {
