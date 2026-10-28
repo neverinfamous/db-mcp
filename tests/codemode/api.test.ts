@@ -402,6 +402,12 @@ describe("codemode api", () => {
         expect.any(Object),
       );
 
+      await api.introspection.storageAnalysis("'false'");
+      expect(storageTool.handler).toHaveBeenCalledWith(
+        { includeTableDetails: "'false'" },
+        expect.any(Object),
+      );
+
       await api.introspection.storageAnalysis(false, 10);
       expect(storageTool.handler).toHaveBeenCalledWith(
         { includeTableDetails: false, limit: 10 },
@@ -411,6 +417,12 @@ describe("codemode api", () => {
       await api.introspection.storageAnalysis("false", 5);
       expect(storageTool.handler).toHaveBeenCalledWith(
         { includeTableDetails: "false", limit: 5 },
+        expect.any(Object),
+      );
+
+      await api.introspection.storageAnalysis("'false'", "'5'");
+      expect(storageTool.handler).toHaveBeenCalledWith(
+        { includeTableDetails: "'false'", limit: "'5'" },
         expect.any(Object),
       );
 
@@ -431,6 +443,15 @@ describe("codemode api", () => {
 
       await api.introspection.migrationRisks(
         ["DROP TABLE test_users"],
+        "VACUUM",
+      );
+      expect(risksTool.handler).toHaveBeenCalledWith(
+        { statements: ["DROP TABLE test_users", "VACUUM"] },
+        expect.any(Object),
+      );
+
+      await api.introspection.migrationRisks(
+        new Set(["DROP TABLE test_users"]),
         "VACUUM",
       );
       expect(risksTool.handler).toHaveBeenCalledWith(

@@ -690,7 +690,13 @@ function normalizeParams(
             scopedKey === "introspection.storage") &&
           (typeof arg === "boolean" ||
             (typeof arg === "string" &&
-              ["true", "false"].includes(arg.trim().toLowerCase())))
+              ["true", "false"].includes(
+                arg
+                  .trim()
+                  .replace(/^["'`]|["'`]$/g, "")
+                  .trim()
+                  .toLowerCase(),
+              )))
         ) {
           return { includeTableDetails: arg };
         }
@@ -1203,22 +1209,31 @@ function normalizeParams(
 
   if (typeof paramMapping === "string") {
     const result: Record<string, unknown> = { [paramMapping]: args[0] };
+    const isSetValue = (v: unknown): v is Iterable<unknown> =>
+      v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
     if (
       (methodName === "migrationRisks" ||
         methodName === "risks" ||
         scopedKey === "introspection.migrationRisks" ||
         scopedKey === "introspection.risks") &&
-      (typeof args[0] === "string" || Array.isArray(args[0])) &&
-      (typeof args[1] === "string" || Array.isArray(args[1]))
+      (typeof args[0] === "string" ||
+        Array.isArray(args[0]) ||
+        isSetValue(args[0])) &&
+      args.length >= 2 &&
+      !(args.length === 2 && isRecord(args[1]) && !isSetValue(args[1]))
     ) {
-      const stmts: string[] = [];
-      for (const a of args) {
-        if (typeof a === "string") {
+      const stmts: unknown[] = [];
+      for (let i = 0; i < args.length; i++) {
+        const a = args[i];
+        if (i === args.length - 1 && isRecord(a) && !isSetValue(a)) {
+          continue;
+        }
+        if (Array.isArray(a)) {
+          stmts.push(...(a as unknown[]));
+        } else if (isSetValue(a)) {
+          stmts.push(...Array.from(a));
+        } else {
           stmts.push(a);
-        } else if (Array.isArray(a)) {
-          for (const item of a) {
-            if (typeof item === "string") stmts.push(item);
-          }
         }
       }
       result[paramMapping] = stmts;
@@ -2444,17 +2459,24 @@ function normalizeParams(
     const boolKeys = ["includeTableDetails", "excludeSystemTables"];
     const defaultRest = ["limit", "includeTableDetails", "excludeSystemTables"];
     for (const arg of args) {
+      const unquoted =
+        typeof arg === "string"
+          ? arg
+              .trim()
+              .replace(/^["'`]|["'`]$/g, "")
+              .trim()
+          : "";
       const isBoolLike =
         typeof arg === "boolean" ||
         (typeof arg === "string" &&
-          ["true", "false"].includes(arg.trim().toLowerCase()));
+          ["true", "false"].includes(unquoted.toLowerCase()));
       const isNumLike =
         typeof arg === "number" ||
         typeof arg === "bigint" ||
         (typeof arg === "string" &&
-          arg.trim() !== "" &&
+          unquoted !== "" &&
           !isBoolLike &&
-          /^-?\d+$/.test(arg.trim()));
+          /^-?\d+$/.test(unquoted));
       if (isNumLike && !dynamicMapping.includes("limit")) {
         dynamicMapping.push("limit");
       } else if (isBoolLike) {

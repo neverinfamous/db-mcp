@@ -1456,6 +1456,28 @@ describe("Introspection Schema Tools", () => {
       expect(fallbackRes.summary.totalStatements).toBe(1);
       expect(fallbackRes.summary.totalRisks).toBe(1);
       expect(fallbackRes.summary.highestRisk).toBe("critical");
+
+      // Also verify JSON-array strings and arrays on sql/query/statement aliases
+      const sqlJsonArrRes = (await tools.get("sqlite_migration_risks")?.({
+        sql: JSON.stringify(["VACUUM", "BEGIN"]),
+      })) as {
+        success: boolean;
+        summary: { totalStatements: number; totalRisks: number; highestRisk: string };
+      };
+      expect(sqlJsonArrRes.success).toBe(true);
+      expect(sqlJsonArrRes.summary.totalStatements).toBe(2);
+      expect(sqlJsonArrRes.summary.totalRisks).toBe(2);
+      expect(sqlJsonArrRes.summary.highestRisk).toBe("medium");
+
+      const queryArrRes = (await tools.get("sqlite_migration_risks")?.({
+        query: ["VACUUM", "BEGIN"],
+      })) as {
+        success: boolean;
+        summary: { totalStatements: number; totalRisks: number; highestRisk: string };
+      };
+      expect(queryArrRes.success).toBe(true);
+      expect(queryArrRes.summary.totalStatements).toBe(2);
+      expect(queryArrRes.summary.totalRisks).toBe(2);
     });
   });
 

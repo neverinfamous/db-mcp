@@ -422,6 +422,12 @@ const coerceStatements = (val: unknown): unknown => {
   return val;
 };
 
+const coerceAliasStatements = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  if (typeof val === "string" && val.trim() === "") return undefined;
+  return coerceStatements(val);
+};
+
 export const MigrationRisksSchema = z
   .object({
     statements: z
@@ -436,15 +442,21 @@ export const MigrationRisksSchema = z
       .describe("Array of DDL statements to analyze for risks"),
     statement: z
       .preprocess(
-        (val: unknown): unknown => (val === null ? undefined : val),
-        z.string().optional(),
+        coerceAliasStatements,
+        z
+          .array(z.string().trim().min(1, "statement cannot be empty string"))
+          .max(100, "Maximum 100 statements can be analyzed at once")
+          .optional(),
       )
       .optional()
       .describe("Single DDL statement to analyze (alias for statements)"),
     sql: z
       .preprocess(
-        (val: unknown): unknown => (val === null ? undefined : val),
-        z.string().optional(),
+        coerceAliasStatements,
+        z
+          .array(z.string().trim().min(1, "statement cannot be empty string"))
+          .max(100, "Maximum 100 statements can be analyzed at once")
+          .optional(),
       )
       .optional()
       .describe(
@@ -456,8 +468,8 @@ export const MigrationRisksSchema = z
     const hasStatements =
       data.statements !== undefined && data.statements.length > 0;
     const hasSingle =
-      (typeof data.statement === "string" && data.statement.trim() !== "") ||
-      (typeof data.sql === "string" && data.sql.trim() !== "");
+      (data.statement !== undefined && data.statement.length > 0) ||
+      (data.sql !== undefined && data.sql.length > 0);
 
     if (!hasStatements && !hasSingle) {
       ctx.addIssue({
@@ -471,18 +483,15 @@ export const MigrationRisksSchema = z
     let stmts: string[] = [];
     if (data.statements !== undefined && data.statements.length > 0) {
       stmts = data.statements;
-    } else if (
-      typeof data.statement === "string" &&
-      data.statement.trim() !== ""
-    ) {
-      stmts = [data.statement];
-    } else if (typeof data.sql === "string" && data.sql.trim() !== "") {
-      stmts = [data.sql];
+    } else if (data.statement !== undefined && data.statement.length > 0) {
+      stmts = data.statement;
+    } else if (data.sql !== undefined && data.sql.length > 0) {
+      stmts = data.sql;
     }
     return {
       statements: stmts,
-      statement: data.statement,
-      sql: data.sql,
+      statement: data.statement?.[0],
+      sql: data.sql?.[0],
     };
   });
 
