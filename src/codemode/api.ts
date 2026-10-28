@@ -13092,8 +13092,15 @@ function normalizeParams(
           "name" in args[2] ||
           "tbl" in args[2]
         ) &&
-        (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
-          ["main", "temp"].includes(cleanArg0.toLowerCase())) &&
+        (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+          (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+            ("column" in args[2] ||
+              "columnName" in args[2] ||
+              "column_name" in args[2] ||
+              "jsonColumn" in args[2] ||
+              "json_column" in args[2] ||
+              "dataColumn" in args[2] ||
+              "data_column" in args[2]))) &&
         cleanArg1 !== "" &&
         !rawTbl.startsWith("$")
       ) {
@@ -13315,8 +13322,15 @@ function normalizeParams(
           "name" in args[2] ||
           "tbl" in args[2]
         ) &&
-        (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
-          ["main", "temp"].includes(cleanArg0.toLowerCase())) &&
+        (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+          (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+            ("column" in args[2] ||
+              "columnName" in args[2] ||
+              "column_name" in args[2] ||
+              "jsonColumn" in args[2] ||
+              "json_column" in args[2] ||
+              "dataColumn" in args[2] ||
+              "data_column" in args[2]))) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !rawTbl.startsWith("$")
@@ -13406,6 +13420,25 @@ function normalizeParams(
       )
     ) {
       effectiveParamMapping = ["schema"];
+    } else if (
+      args.length === 2 &&
+      typeof args[0] === "string" &&
+      args[0].includes(".") &&
+      isRecord(args[1]) &&
+      (("operator" in args[1] ||
+        "op" in args[1] ||
+        "value" in args[1] ||
+        "val" in args[1]) ||
+        !(
+          "column" in args[1] ||
+          "col" in args[1] ||
+          "field" in args[1] ||
+          "columnName" in args[1] ||
+          "jsonColumn" in args[1] ||
+          "dataColumn" in args[1]
+        ))
+    ) {
+      effectiveParamMapping = ["table", "conditions"];
     }
   }
 
@@ -13463,8 +13496,15 @@ function normalizeParams(
           "name" in args[2] ||
           "tbl" in args[2]
         ) &&
-        (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
-          ["main", "temp"].includes(cleanArg0.toLowerCase())) &&
+        (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+          (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+            ("column" in args[2] ||
+              "columnName" in args[2] ||
+              "column_name" in args[2] ||
+              "jsonColumn" in args[2] ||
+              "json_column" in args[2] ||
+              "dataColumn" in args[2] ||
+              "data_column" in args[2]))) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !rawTbl.startsWith("$")
@@ -13624,8 +13664,15 @@ function normalizeParams(
           "name" in args[2] ||
           "tbl" in args[2]
         ) &&
-        (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
-          ["main", "temp"].includes(cleanArg0.toLowerCase())) &&
+        (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+          (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+            ("column" in args[2] ||
+              "columnName" in args[2] ||
+              "column_name" in args[2] ||
+              "jsonColumn" in args[2] ||
+              "json_column" in args[2] ||
+              "dataColumn" in args[2] ||
+              "data_column" in args[2]))) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !rawTbl.startsWith("$")
@@ -13884,8 +13931,15 @@ function normalizeParams(
             "alias",
           ]).has(k),
         ) &&
-        (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
-          ["main", "temp"].includes(cleanArg0.toLowerCase())) &&
+        (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+          (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+            ("column" in args[2] ||
+              "columnName" in args[2] ||
+              "column_name" in args[2] ||
+              "jsonColumn" in args[2] ||
+              "json_column" in args[2] ||
+              "dataColumn" in args[2] ||
+              "data_column" in args[2]))) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !rawTbl.startsWith("$")
@@ -14043,8 +14097,15 @@ function normalizeParams(
           "name" in args[2] ||
           "tbl" in args[2]
         ) &&
-        (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
-          ["main", "temp"].includes(cleanArg0.toLowerCase())) &&
+        (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+          (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+            ("column" in args[2] ||
+              "columnName" in args[2] ||
+              "column_name" in args[2] ||
+              "jsonColumn" in args[2] ||
+              "json_column" in args[2] ||
+              "dataColumn" in args[2] ||
+              "data_column" in args[2]))) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !rawTbl.startsWith("$")
@@ -14234,6 +14295,18 @@ function normalizeParams(
             "op" in args[2] ||
             "value" in args[2] ||
             "val" in args[2]) &&
+          !(
+            "path" in args[2] ||
+            "jsonPath" in args[2] ||
+            "targetPath" in args[2] ||
+            "objectPath" in args[2] ||
+            "arrayPath" in args[2] ||
+            "paths" in args[2] ||
+            "sets" in args[2] ||
+            "set" in args[2] ||
+            "updates" in args[2] ||
+            "entries" in args[2]
+          ) &&
           !Object.keys(args[2]).some((k) => k.trim().startsWith("$"))
         ) &&
         ("column" in args[2] ||
@@ -14252,8 +14325,15 @@ function normalizeParams(
           "name" in args[2] ||
           "tbl" in args[2]
         ) &&
-        (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
-          ["main", "temp"].includes(cleanArg0.toLowerCase())) &&
+        (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+          (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+            ("column" in args[2] ||
+              "columnName" in args[2] ||
+              "column_name" in args[2] ||
+              "jsonColumn" in args[2] ||
+              "json_column" in args[2] ||
+              "dataColumn" in args[2] ||
+              "data_column" in args[2]))) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !rawTbl.startsWith("$")
@@ -14447,8 +14527,15 @@ function normalizeParams(
           "name" in args[2] ||
           "tbl" in args[2]
         ) &&
-        (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
-          ["main", "temp"].includes(cleanArg0.toLowerCase())) &&
+        (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+          (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+            ("column" in args[2] ||
+              "columnName" in args[2] ||
+              "column_name" in args[2] ||
+              "jsonColumn" in args[2] ||
+              "json_column" in args[2] ||
+              "dataColumn" in args[2] ||
+              "data_column" in args[2]))) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !rawTbl.startsWith("$")
@@ -15013,8 +15100,15 @@ function normalizeParams(
           "collectionName" in args[2] ||
           "collection_name" in args[2]
         ) &&
-        (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
-          ["main", "temp"].includes(cleanArg0.toLowerCase())) &&
+        (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+          (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+            ("column" in args[2] ||
+              "columnName" in args[2] ||
+              "column_name" in args[2] ||
+              "jsonColumn" in args[2] ||
+              "json_column" in args[2] ||
+              "dataColumn" in args[2] ||
+              "data_column" in args[2]))) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase())
       ) {
@@ -19935,6 +20029,9 @@ function normalizeParams(
                                   (typeof v === "string" &&
                                     v.trim().startsWith("$")) ||
                                   Array.isArray(v) ||
+                                  v instanceof Set ||
+                                  Object.prototype.toString.call(v) ===
+                                    "[object Set]" ||
                                   argKeys.length > 1
                                 );
                               })),

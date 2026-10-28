@@ -408,6 +408,34 @@ describe("createJsonTypeTool", () => {
     expect(result["types"]).toEqual(["array"]);
   });
 
+  it("should shift dotted table.column 2nd-arg condition array into conditions", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string, params?: unknown[]) => {
+      if (sql.includes("pragma_table_list")) {
+        const tbl = params?.[0];
+        if (tbl === "users") return Promise.resolve({ rows: [{ 1: 1, schema: "main", name: "users" }] });
+        return Promise.resolve({ rows: [] });
+      }
+      if (sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
+        return Promise.resolve({ rows: [{ name: "data" }, { name: "id" }] });
+      }
+      return Promise.resolve({ rows: [{ value: '{"name":"Alice"}' }] });
+    });
+    const tool = createJsonExtractTool(adapter);
+    const result = (await tool.handler(
+      {
+        table: "users.data",
+        column: [{ column: "id", operator: "=", value: 1 }],
+      },
+      ctx,
+    )) as Record<string, unknown>;
+    expect(result["success"]).toBe(true);
+    expect(adapter.executeReadQuery).toHaveBeenCalledWith(
+      expect.stringContaining('"id" = ?'),
+      expect.anything(),
+    );
+  });
+
   it("should shift attached schema 3-arg positional parameters", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {

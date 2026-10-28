@@ -5710,5 +5710,50 @@ describe("codemode api", () => {
       expect(methods).toContain("readQuery");
       expect(methods).not.toContain("help");
     });
+
+    it("should map 2-arg dotted table.column with condition object vs options object on json.extract", async () => {
+      const extractTool: ToolDefinition = {
+        name: "sqlite_json_extract",
+        description: "Extract",
+        group: "json",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([extractTool]);
+      await api.json.extract("test_jsonb_docs.doc", { id: 1 });
+      expect(extractTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "test_jsonb_docs.doc",
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+        },
+        expect.any(Object),
+      );
+
+      await api.json.extract("test_jsonb_docs.doc", {
+        column: "id",
+        operator: "=",
+        value: 1,
+      });
+      expect(extractTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "test_jsonb_docs.doc",
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+        },
+        expect.any(Object),
+      );
+
+      await api.json.extract("test_jsonb_docs.doc", {
+        path: "$.title",
+        limit: 2,
+      });
+      expect(extractTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "test_jsonb_docs.doc",
+          path: "$.title",
+          limit: 2,
+        },
+        expect.any(Object),
+      );
+    });
   });
 });

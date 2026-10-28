@@ -477,12 +477,38 @@ export async function resolveDottedTableColumnParam(
   if (!isRecord(params)) return params;
   const rawTable = params["table"];
   const rawCol = params["column"];
+  const isRawColCondArray = (() => {
+    if (
+      Array.isArray(rawCol) ||
+      rawCol instanceof Set ||
+      Object.prototype.toString.call(rawCol) === "[object Set]"
+    ) {
+      const arr = Array.isArray(rawCol)
+        ? rawCol
+        : Array.from(rawCol as Iterable<unknown>);
+      return arr.length > 0 && arr.every((e) => isRecord(e));
+    }
+    if (typeof rawCol === "string" && rawCol.trim().startsWith("[")) {
+      try {
+        const parsed: unknown = JSON.parse(rawCol.trim());
+        return (
+          Array.isArray(parsed) &&
+          parsed.length > 0 &&
+          parsed.every((e) => isRecord(e))
+        );
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  })();
   const isRawColPathsLike =
-    Array.isArray(rawCol) ||
-    rawCol instanceof Set ||
-    Object.prototype.toString.call(rawCol) === "[object Set]" ||
-    (typeof rawCol === "string" &&
-      (rawCol.trim().startsWith("[") || rawCol.includes(",")));
+    !isRawColCondArray &&
+    (Array.isArray(rawCol) ||
+      rawCol instanceof Set ||
+      Object.prototype.toString.call(rawCol) === "[object Set]" ||
+      (typeof rawCol === "string" &&
+        (rawCol.trim().startsWith("[") || rawCol.includes(","))));
   const isRawColWhereCondition =
     isRecord(rawCol) &&
     ("column" in rawCol || "field" in rawCol || "col" in rawCol) &&
@@ -509,6 +535,7 @@ export async function resolveDottedTableColumnParam(
     (rawCol === undefined ||
       rawCol === null ||
       (typeof rawCol === "string" && rawCol.trim().startsWith("$")) ||
+      isRawColCondArray ||
       isRawColPathsLike ||
       isRawColFilterOrCondObj ||
       isRawColWhereClauseStr ||
@@ -557,7 +584,7 @@ export async function resolveDottedTableColumnParam(
             if (params[targetKey] === undefined) {
               nextParams[targetKey] = rawCol;
             }
-          } else if (isRawColWhereCondition) {
+          } else if (isRawColWhereCondition || isRawColCondArray) {
             if (params["conditions"] === undefined) {
               nextParams["conditions"] = rawCol;
             }
