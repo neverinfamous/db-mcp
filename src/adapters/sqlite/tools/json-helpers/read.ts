@@ -48,6 +48,7 @@ import { isRecord } from "../../../../utils/type-guards.js";
 import {
   findInvalidJsonJsValue,
   resolveConditionsPolymorphism,
+  resolveDottedTableColumnParam,
   resolveNormalizedConditions,
   unwrapSinglePathParam,
   unwrapSingleStringFields,
@@ -432,7 +433,7 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
       let input: JsonSelectInput;
 
       try {
-        const aliasedParams = preprocessTableParams(
+        let aliasedParams: unknown = preprocessTableParams(
           unwrapSingleStringFields(
             resolveConditionsPolymorphism(
               resolveAliases(params, {
@@ -460,8 +461,16 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
                 pageOffset: "offset",
               }),
             ),
-            ["table", "column"],
+            ["table"],
           ),
+        );
+        aliasedParams = await resolveDottedTableColumnParam(
+          adapter,
+          aliasedParams,
+          "paths",
+        );
+        aliasedParams = resolveConditionsPolymorphism(
+          unwrapSingleStringFields(aliasedParams, ["table", "column"]),
         );
         input = JsonSelectSchema.parse(aliasedParams);
       } catch (error: unknown) {
@@ -637,7 +646,7 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input: JsonQueryInput;
       try {
-        const aliasedParams = preprocessTableParams(
+        let aliasedParams: unknown = preprocessTableParams(
           unwrapSingleStringFields(
             resolveConditionsPolymorphism(
               resolveAliases(params, {
@@ -666,8 +675,16 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
                 pageOffset: "offset",
               }),
             ),
-            ["table", "column"],
+            ["table"],
           ),
+        );
+        aliasedParams = await resolveDottedTableColumnParam(
+          adapter,
+          aliasedParams,
+          "selectPaths",
+        );
+        aliasedParams = resolveConditionsPolymorphism(
+          unwrapSingleStringFields(aliasedParams, ["table", "column"]),
         );
         input = JsonQuerySchema.parse(aliasedParams);
       } catch (error: unknown) {

@@ -472,6 +472,7 @@ function splitLastUnquotedDot(
 export async function resolveDottedTableColumnParam(
   adapter: SqliteAdapter,
   params: unknown,
+  pathsTargetKey: "path" | "paths" | "selectPaths" = "path",
 ): Promise<unknown> {
   if (!isRecord(params)) return params;
   const rawTable = params["table"];
@@ -482,11 +483,35 @@ export async function resolveDottedTableColumnParam(
     Object.prototype.toString.call(rawCol) === "[object Set]" ||
     (typeof rawCol === "string" &&
       (rawCol.trim().startsWith("[") || rawCol.includes(",")));
+  const isRawColWhereCondition =
+    isRecord(rawCol) &&
+    ("column" in rawCol || "field" in rawCol || "col" in rawCol) &&
+    ("operator" in rawCol ||
+      "op" in rawCol ||
+      "value" in rawCol ||
+      "val" in rawCol) &&
+    !Object.keys(rawCol).some((k) => k.trim().startsWith("$"));
+  const isRawColFilterOrCondObj =
+    isRecord(rawCol) ||
+    rawCol instanceof Map ||
+    Object.prototype.toString.call(rawCol) === "[object Map]" ||
+    (typeof rawCol === "string" &&
+      rawCol.trim().startsWith("{") &&
+      rawCol.trim().endsWith("}"));
+  const isRawColWhereClauseStr =
+    typeof rawCol === "string" &&
+    !rawCol.trim().startsWith("$") &&
+    !rawCol.trim().startsWith("[") &&
+    !rawCol.trim().startsWith("{") &&
+    /[=<>!]|--|\/\*|;|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(rawCol);
   if (
     typeof rawTable === "string" &&
     (rawCol === undefined ||
+      rawCol === null ||
       (typeof rawCol === "string" && rawCol.trim().startsWith("$")) ||
       isRawColPathsLike ||
+      isRawColFilterOrCondObj ||
+      isRawColWhereClauseStr ||
       typeof rawCol === "number" ||
       typeof rawCol === "bigint" ||
       (typeof rawCol === "string" && /^-?\d+$/.test(rawCol.trim())))
@@ -510,6 +535,11 @@ export async function resolveDottedTableColumnParam(
           };
           if (typeof rawCol === "string" && rawCol.trim().startsWith("$")) {
             if (
+              pathsTargetKey !== "path" &&
+              params[pathsTargetKey] === undefined
+            ) {
+              nextParams[pathsTargetKey] = rawCol;
+            } else if (
               params["path1"] !== undefined &&
               params["path2"] === undefined
             ) {
@@ -521,10 +551,32 @@ export async function resolveDottedTableColumnParam(
               nextParams["path"] = rawCol;
               nextParams["value"] = params["path"];
             }
-          } else if (isRawColPathsLike && params["paths"] === undefined) {
-            nextParams["paths"] = rawCol;
+          } else if (isRawColPathsLike) {
+            const targetKey =
+              pathsTargetKey === "selectPaths" ? "selectPaths" : "paths";
+            if (params[targetKey] === undefined) {
+              nextParams[targetKey] = rawCol;
+            }
+          } else if (isRawColWhereCondition) {
+            if (params["conditions"] === undefined) {
+              nextParams["conditions"] = rawCol;
+            }
+          } else if (isRawColFilterOrCondObj) {
+            if (
+              pathsTargetKey === "selectPaths" &&
+              params["filterPaths"] === undefined
+            ) {
+              nextParams["filterPaths"] = rawCol;
+            } else if (params["conditions"] === undefined) {
+              nextParams["conditions"] = rawCol;
+            }
+          } else if (isRawColWhereClauseStr) {
+            if (params["whereClause"] === undefined) {
+              nextParams["whereClause"] = rawCol;
+            }
           } else if (
             rawCol !== undefined &&
+            rawCol !== null &&
             typeof rawCol !== "string" &&
             params["limit"] === undefined
           ) {
@@ -537,6 +589,39 @@ export async function resolveDottedTableColumnParam(
             nextParams["limit"] = rawCol;
           }
           return nextParams;
+        }
+      }
+    }
+  } else if (
+    typeof rawTable === "string" &&
+    typeof rawCol === "string" &&
+    splitLastUnquotedDot(rawTable.trim()) === null
+  ) {
+    const colSplit = splitLastUnquotedDot(rawCol.trim());
+    if (colSplit !== null) {
+      const directExists = await validateConvenienceTableExists(
+        adapter,
+        rawTable,
+      );
+      if (directExists !== null) {
+        const cleanSchema = unquoteIdentifier(rawTable.trim()).trim();
+        const cleanTbl = unquoteIdentifier(colSplit.prefix).trim();
+        const isSimple =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchema) &&
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanTbl);
+        const combinedTable = isSimple
+          ? `${cleanSchema}.${cleanTbl}`
+          : `"${cleanSchema.replace(/"/g, '""')}"."${cleanTbl.replace(/"/g, '""')}"`;
+        const combinedExists = await validateConvenienceTableExists(
+          adapter,
+          combinedTable,
+        );
+        if (combinedExists === null) {
+          return {
+            ...params,
+            table: combinedTable,
+            column: colSplit.suffix,
+          };
         }
       }
     }
