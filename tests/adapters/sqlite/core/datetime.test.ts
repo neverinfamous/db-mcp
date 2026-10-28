@@ -741,6 +741,79 @@ describe("Core Tools - Datetime", () => {
       })) as { success: boolean; code?: string };
       expect(dotOnlyRes.success).toBe(false);
       expect(dotOnlyRes.code).toBe("INVALID_IDENTIFIER");
+
+      // 4. Positional string selectColumns (JSON array string, CSV after WHERE, wildcard) and omitted table inferred from qualified column
+      const jsonSelPosRes = (await api.core["dateAdd"]?.(
+        "dt_edge",
+        "start_dt",
+        1,
+        "days",
+        '["id", "col,with,comma"]',
+        { id: 1 },
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(jsonSelPosRes.success).toBe(true);
+      expect(jsonSelPosRes.rows?.[0]?.["id"]).toBe(1);
+      expect(jsonSelPosRes.rows?.[0]?.["col,with,comma"]).toBe("c1");
+
+      const csvAfterWhereRes = (await api.core["dateAdd"]?.(
+        "dt_edge",
+        "start_dt",
+        1,
+        "days",
+        "id = 1",
+        'id, "col,with,comma"',
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(csvAfterWhereRes.success).toBe(true);
+      expect(csvAfterWhereRes.rows?.[0]?.["id"]).toBe(1);
+      expect(csvAfterWhereRes.rows?.[0]?.["col,with,comma"]).toBe("c1");
+
+      const wildcardPosRes = (await api.core["dateAdd"]?.(
+        "dt_edge",
+        "start_dt",
+        1,
+        "days",
+        "dt_edge.*",
+        { id: 1 },
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(wildcardPosRes.success).toBe(true);
+      expect(wildcardPosRes.rows?.[0]?.["id"]).toBe(1);
+
+      const inferredTableObjRes = (await api.core["dateAdd"]?.({
+        column: "dt_edge.start_dt",
+        amount: 1,
+        unit: "days",
+        conditions: { id: 1 },
+        selectColumns: ["id"],
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(inferredTableObjRes.success).toBe(true);
+      expect(inferredTableObjRes.rows?.[0]?.["id"]).toBe(1);
+      expect(inferredTableObjRes.rows?.[0]?.["date_add_result"]).toBe(
+        "2024-02-29 17:00:00",
+      );
+
+      const inferred3PartPosRes = (await api.core["dateAdd"]?.(
+        "main.dt_edge.start_dt",
+        1,
+        "days",
+        { id: 1 },
+        ["id"],
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(inferred3PartPosRes.success).toBe(true);
+      expect(inferred3PartPosRes.rows?.[0]?.["id"]).toBe(1);
+      expect(inferred3PartPosRes.rows?.[0]?.["date_add_result"]).toBe(
+        "2024-02-29 17:00:00",
+      );
+
+      const inferredDiffPosRes = (await api.core["dateDiff"]?.(
+        "dt_edge.end_dt",
+        "dt_edge.start_dt",
+        "hours",
+        { id: 1 },
+        '["id"]',
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(inferredDiffPosRes.success).toBe(true);
+      expect(inferredDiffPosRes.rows?.[0]?.["id"]).toBe(1);
+      expect(inferredDiffPosRes.rows?.[0]?.["date_diff_result"]).toBe(43);
     });
   });
 });
