@@ -856,7 +856,19 @@ function normalizeParams(
           (methodName === "trim" ||
             scopedKey === "text.trim" ||
             methodName === "textTrim" ||
-            scopedKey === "text.textTrim") &&
+            scopedKey === "text.textTrim" ||
+            methodName === "upper" ||
+            scopedKey === "text.upper" ||
+            methodName === "uppercase" ||
+            scopedKey === "text.uppercase" ||
+            methodName === "toUpperCase" ||
+            scopedKey === "text.toUpperCase" ||
+            methodName === "lower" ||
+            scopedKey === "text.lower" ||
+            methodName === "lowercase" ||
+            scopedKey === "text.lowercase" ||
+            methodName === "toLowerCase" ||
+            scopedKey === "text.toLowerCase") &&
           typeof arg === "string"
         ) {
           const parts: string[] = [];
@@ -5228,7 +5240,10 @@ function normalizeParams(
         !isNumericArg(args[2]) &&
         !isWhereString(args[2]) &&
         ((["main", "temp"].includes(cleanSchemaStr(args[0])) &&
-          (isFixedModeMethod || args.length >= 4 || !isCaseModeStr(args[2]))) ||
+          (isFixedModeMethod ||
+            !isCaseModeStr(args[2]) ||
+            (args.length >= 4 &&
+              (isCaseModeStr(args[3]) || hasCaseModeOpt(args[3]))))) ||
           (isSchemaIdentifier(args[0]) &&
             isColIdentifier(args[2]) &&
             !isCaseModeStr(args[2]) &&
