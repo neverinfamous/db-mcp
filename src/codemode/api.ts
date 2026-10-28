@@ -11145,6 +11145,28 @@ function normalizeParams(
     ) {
       effectiveParamMapping = ["schema"];
     } else if (
+      args.length === 2 &&
+      typeof args[0] === "string" &&
+      args[0].includes(".") &&
+      isRecord(args[1]) &&
+      !Array.isArray(args[1]) &&
+      !(
+        "table" in args[1] ||
+        "tableName" in args[1] ||
+        "table_name" in args[1] ||
+        "name" in args[1] ||
+        "tbl" in args[1] ||
+        "column" in args[1] ||
+        "col" in args[1] ||
+        "columnName" in args[1] ||
+        "column_name" in args[1] ||
+        "field" in args[1] ||
+        "columns" in args[1]
+      ) &&
+      ("amount" in args[1] || "unit" in args[1])
+    ) {
+      effectiveParamMapping = ["column"];
+    } else if (
       args.length === 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
@@ -11175,6 +11197,11 @@ function normalizeParams(
         (typeof v === "string" &&
           v.trim() !== "" &&
           /^-?\d+(?:\.\d+)?$/.test(v.trim()));
+      const isDateDiffUnitStr = (v: unknown): boolean =>
+        typeof v === "string" &&
+        /^(?:days?|d|hours?|hrs?|h|minutes?|mins?|seconds?|secs?|s)$/i.test(
+          v.trim(),
+        );
       const toStringListArg = (v: unknown): string[] | undefined => {
         if (Array.isArray(v) && v.every((item) => typeof item === "string")) {
           return v;
@@ -11187,8 +11214,36 @@ function normalizeParams(
         }
         return undefined;
       };
+      const arg0StringList = toStringListArg(args[0]);
+      if (arg0StringList !== undefined && args[0] instanceof Set) {
+        args[0] = arg0StringList;
+      }
+      const hasOmittedTable = isDateAdd
+        ? args.length >= 3 &&
+          ((typeof args[0] === "string" && args[0].includes(".")) ||
+            (arg0StringList?.length === 1 &&
+              (arg0StringList[0]?.includes(".") ?? false))) &&
+          isNumericAmountArg(args[1]) &&
+          typeof args[2] === "string" &&
+          !(
+            args.length >= 4 &&
+            isNumericAmountArg(args[2]) &&
+            typeof args[3] === "string"
+          )
+        : (args.length >= 2 &&
+            arg0StringList?.length === 2 &&
+            arg0StringList.some((c) => c.includes(".")) &&
+            isDateDiffUnitStr(args[1])) ||
+          (args.length >= 3 &&
+            typeof args[0] === "string" &&
+            typeof args[1] === "string" &&
+            (args[0].includes(".") || args[1].includes(".")) &&
+            isDateDiffUnitStr(args[2]) &&
+            !(args.length >= 4 && isDateDiffUnitStr(args[3])));
+
       const arg2StringList = toStringListArg(args[2]);
       const hasLeadingSchema =
+        !hasOmittedTable &&
         typeof args[0] === "string" &&
         typeof args[1] === "string" &&
         (isDateAdd
@@ -11202,30 +11257,81 @@ function normalizeParams(
             (args.length >= 5 &&
               typeof args[2] === "string" &&
               typeof args[3] === "string" &&
-              typeof args[4] === "string" &&
-              /^(?:days?|d|hours?|hrs?|h|minutes?|mins?|seconds?|secs?|s)$/i.test(
-                args[4].trim(),
-              )));
-      const colStartIdx = hasLeadingSchema ? 2 : 1;
+              isDateDiffUnitStr(args[4])));
+      const colStartIdx = hasOmittedTable ? 0 : hasLeadingSchema ? 2 : 1;
       const colStartList = toStringListArg(args[colStartIdx]);
       if (colStartList !== undefined && args[colStartIdx] instanceof Set) {
         args[colStartIdx] = colStartList;
       }
       const hasTupleColumns = !isDateAdd && colStartList?.length === 2;
       const hasSingleTupleColumn = isDateAdd && colStartList?.length === 1;
-      const rawBaseKeys = isDateAdd
-        ? hasSingleTupleColumn
-          ? ["table", "columns", "amount", "unit"]
-          : ["table", "column", "amount", "unit"]
-        : hasTupleColumns
-          ? ["table", "columns", "unit"]
-          : ["table", "column1", "column2", "unit"];
+      const rawBaseKeys = hasOmittedTable
+        ? isDateAdd
+          ? hasSingleTupleColumn
+            ? ["columns", "amount", "unit"]
+            : ["column", "amount", "unit"]
+          : hasTupleColumns
+            ? ["columns", "unit"]
+            : ["column1", "column2", "unit"]
+        : isDateAdd
+          ? hasSingleTupleColumn
+            ? ["table", "columns", "amount", "unit"]
+            : ["table", "column", "amount", "unit"]
+          : hasTupleColumns
+            ? ["table", "columns", "unit"]
+            : ["table", "column1", "column2", "unit"];
       const baseKeys = hasLeadingSchema
         ? ["schema", ...rawBaseKeys]
         : rawBaseKeys;
 
+      const isJsonStringArrayOfStrings = (v: string): boolean => {
+        const trimmed = v.trim();
+        if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) return false;
+        try {
+          const parsed: unknown = JSON.parse(trimmed);
+          return (
+            Array.isArray(parsed) &&
+            parsed.length > 0 &&
+            parsed.every((item) => typeof item === "string")
+          );
+        } catch {
+          return false;
+        }
+      };
+      const isLikelyConditionString = (v: string): boolean => {
+        const trimmed = v.trim();
+        return (
+          trimmed.startsWith("{") ||
+          trimmed.startsWith("[") ||
+          /[=<>!;()]|--|\/\*|\b(?:where|is|in|like|glob|between|and|or|not)\b/i.test(
+            trimmed,
+          )
+        );
+      };
+      const isConditionArg = (v: unknown): boolean =>
+        isRecord(v) ||
+        (Array.isArray(v) &&
+          (v.length === 0 || v.some((item) => isRecord(item)))) ||
+        (typeof v === "string" &&
+          !isJsonStringArrayOfStrings(v) &&
+          isLikelyConditionString(v));
+
       const dynamicMapping: string[] = [...baseKeys];
-      const optionalKeys = ["conditions", "limit", "selectColumns"];
+      const optionalKeys = ["conditions", "selectColumns", "limit"];
+      const isSelectColumnsString = (v: string, idx: number): boolean => {
+        const trimmed = v.trim();
+        if (trimmed === "") return false;
+        if (isJsonStringArrayOfStrings(trimmed)) return true;
+        if (/^(?:\*|[a-zA-Z0-9_."'`[\]]+\.\*)$/.test(trimmed)) return true;
+        if (dynamicMapping.includes("conditions")) return true;
+        if (!isLikelyConditionString(trimmed)) {
+          if (trimmed.includes(",")) return true;
+          if (args.slice(idx + 1).some((later) => isConditionArg(later))) {
+            return true;
+          }
+        }
+        return false;
+      };
       for (let i = baseKeys.length; i < args.length; i++) {
         let arg = args[i];
         const argList = toStringListArg(arg);
@@ -11243,9 +11349,10 @@ function normalizeParams(
         ) {
           dynamicMapping.push("limit");
         } else if (
-          Array.isArray(arg) &&
-          arg.length > 0 &&
-          arg.every((item) => typeof item === "string") &&
+          ((Array.isArray(arg) &&
+            arg.length > 0 &&
+            arg.every((item) => typeof item === "string")) ||
+            (typeof arg === "string" && isSelectColumnsString(arg, i))) &&
           !dynamicMapping.includes("selectColumns")
         ) {
           dynamicMapping.push("selectColumns");

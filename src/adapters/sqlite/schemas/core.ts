@@ -862,6 +862,89 @@ const coerceSelectColumns = (val: unknown): unknown => {
   return unpacked;
 };
 
+const splitUnquotedDots = (ref: string): string[] => {
+  const parts: string[] = [];
+  let current = "";
+  let inQuote: string | null = null;
+  for (let i = 0; i < ref.length; i++) {
+    const ch = ref[i] ?? "";
+    if (inQuote !== null) {
+      current += ch;
+      if (inQuote === "[") {
+        if (ch === "]") inQuote = null;
+      } else if (ch === inQuote) {
+        if (ref[i + 1] === inQuote) {
+          current += ref[i + 1] ?? "";
+          i++;
+        } else {
+          inQuote = null;
+        }
+      }
+    } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+      inQuote = ch;
+      current += ch;
+    } else if (ch === ".") {
+      parts.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  parts.push(current.trim());
+  return parts;
+};
+
+const ISO_DATE_PREFIX_REGEX = /^\d{4}-\d{2}-\d{2}/;
+const NUMERIC_LITERAL_REGEX = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
+
+const inferTableFromQualifiedColumns = (
+  target: Record<string, unknown>,
+  colKeys: readonly string[],
+): void => {
+  if (target["table"] !== undefined && target["table"] !== null) {
+    return;
+  }
+  for (const key of colKeys) {
+    const rawCol = target[key];
+    if (typeof rawCol !== "string") continue;
+    const trimmed = rawCol.trim();
+    if (
+      trimmed === "" ||
+      !trimmed.includes(".") ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+      NUMERIC_LITERAL_REGEX.test(trimmed) ||
+      ISO_DATE_PREFIX_REGEX.test(trimmed)
+    ) {
+      continue;
+    }
+    const dotParts = splitUnquotedDots(trimmed);
+    if (
+      dotParts.length === 2 &&
+      dotParts[0] !== undefined &&
+      dotParts[0] !== "" &&
+      dotParts[1] !== undefined &&
+      dotParts[1] !== ""
+    ) {
+      target["table"] = dotParts[0];
+      applySchemaToTable(target);
+      return;
+    }
+    if (
+      dotParts.length === 3 &&
+      dotParts[0] !== undefined &&
+      dotParts[0] !== "" &&
+      dotParts[1] !== undefined &&
+      dotParts[1] !== "" &&
+      dotParts[2] !== undefined &&
+      dotParts[2] !== ""
+    ) {
+      target["table"] = `${dotParts[0]}.${dotParts[1]}`;
+      applySchemaToTable(target);
+      return;
+    }
+  }
+};
+
 export const DateAddSchema = z.preprocess(
   (val) => {
     const resolved = preprocessFilterParams(val, {
@@ -888,6 +971,7 @@ export const DateAddSchema = z.preprocess(
       copy["column"] = copy["columns"][0];
       consumedColumnsAsOperand = true;
     }
+    inferTableFromQualifiedColumns(copy, ["column"]);
     if (copy["selectColumns"] === undefined) {
       if (!consumedColumnsAsOperand && copy["columns"] !== undefined) {
         copy["selectColumns"] = copy["columns"];
@@ -993,6 +1077,7 @@ export const DateDiffSchema = z.preprocess(
       copy["column2"] = copy["columns"][1];
       consumedColumnsAsOperands = true;
     }
+    inferTableFromQualifiedColumns(copy, ["column1", "column2"]);
     if (copy["selectColumns"] === undefined) {
       if (!consumedColumnsAsOperands && copy["columns"] !== undefined) {
         copy["selectColumns"] = copy["columns"];
