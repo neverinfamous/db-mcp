@@ -852,6 +852,55 @@ function normalizeParams(
         ) {
           return { schema: arg };
         }
+        if (
+          (methodName === "trim" ||
+            scopedKey === "text.trim" ||
+            methodName === "textTrim" ||
+            scopedKey === "text.textTrim") &&
+          typeof arg === "string"
+        ) {
+          const parts: string[] = [];
+          let current = "";
+          let quoteChar: string | null = null;
+          for (const ch of arg.trim()) {
+            if (quoteChar !== null) {
+              current += ch;
+              if (
+                (quoteChar === "[" && ch === "]") ||
+                (quoteChar !== "[" && ch === quoteChar)
+              ) {
+                quoteChar = null;
+              }
+            } else if (
+              ch === '"' ||
+              ch === "'" ||
+              ch === "`" ||
+              ch === "["
+            ) {
+              quoteChar = ch;
+              current += ch;
+            } else if (ch === ".") {
+              parts.push(current.trim());
+              current = "";
+            } else {
+              current += ch;
+            }
+          }
+          parts.push(current.trim());
+          const dotParts = parts.filter((p) => p !== "");
+          const firstClean = (dotParts[0] ?? "")
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+            .toLowerCase();
+          if (
+            (dotParts.length === 2 &&
+              !["main", "temp"].includes(firstClean)) ||
+            dotParts.length >= 3
+          ) {
+            return { column: arg };
+          }
+        }
         return { [paramMapping[0]]: arg };
       }
 
@@ -4673,15 +4722,16 @@ function normalizeParams(
         "cols",
         "fields",
       ].some((k) => k in v);
-    const hasSearchOrReplaceOpt = (v: unknown): boolean =>
+    const hasSearchOpt = (v: unknown): boolean =>
+      isRecord(v) &&
+      !isBinaryOrDateValue(v) &&
+      ["search", "searchPattern", "find", "from", "oldText"].some(
+        (k) => k in v,
+      );
+    const hasReplaceOpt = (v: unknown): boolean =>
       isRecord(v) &&
       !isBinaryOrDateValue(v) &&
       [
-        "search",
-        "searchPattern",
-        "find",
-        "from",
-        "oldText",
         "replacement",
         "replaceWith",
         "replace",
@@ -4690,6 +4740,17 @@ function normalizeParams(
         "to",
         "value",
       ].some((k) => k in v);
+    const hasSearchOrReplaceOpt = (v: unknown): boolean =>
+      hasSearchOpt(v) || hasReplaceOpt(v);
+    const isQualifiedColRef = (s: string): boolean => {
+      const parts = splitUnquotedDotsLocal(s.trim()).filter((p) => p !== "");
+      return (
+        (parts.length === 2 &&
+          parts[0] !== undefined &&
+          !["main", "temp"].includes(cleanSchemaStr(parts[0]))) ||
+        parts.length >= 3
+      );
+    };
     const hasSchemaTableOptionsOnly =
       args.length === 3 &&
       typeof args[0] === "string" &&
@@ -4704,7 +4765,7 @@ function normalizeParams(
       typeof args[1] === "string" &&
       !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
       typeof args[2] === "string" &&
-      hasSearchOrReplaceOpt(args[3]) &&
+      hasSearchOpt(args[3]) &&
       (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
         (isSchemaIdentifier(args[0]) && isColIdentifier(args[2])));
     const hasSchemaTableColSearchOptionsOnly =
@@ -4734,40 +4795,64 @@ function normalizeParams(
             typeof args[3] === "string" &&
             typeof args[4] === "string" &&
             !isWhereString(args[4]))));
+    const hasOneArgQualifiedColOptions =
+      !hasLeadingSchema &&
+      args.length === 2 &&
+      typeof args[0] === "string" &&
+      isQualifiedColRef(args[0]) &&
+      hasSearchOrReplaceOpt(args[1]);
+    const hasTwoArgQualifiedColOptions =
+      !hasLeadingSchema &&
+      args.length === 3 &&
+      typeof args[0] === "string" &&
+      isQualifiedColRef(args[0]) &&
+      typeof args[1] === "string" &&
+      hasReplaceOpt(args[2]) &&
+      !hasSearchOpt(args[2]);
     const hasTwoArgQualifiedCol =
       !hasLeadingSchema &&
       args.length >= 3 &&
       typeof args[0] === "string" &&
-      splitUnquotedDotsLocal(args[0].trim()).filter((p) => p !== "").length >= 2 &&
+      isQualifiedColRef(args[0]) &&
       typeof args[1] === "string" &&
       typeof args[2] === "string" &&
       (args.length === 3 ||
         typeof args[3] !== "string" ||
         isWhereString(args[3]) ||
         isNumericArg(args[3]));
-    const startIdx = hasSchemaTableOptionsOnly
-      ? 2
-      : hasSchemaTableColOptionsOnly
-        ? 3
-        : hasSchemaTableColSearchOptionsOnly
-          ? 4
-          : hasLeadingSchema
-            ? 5
-            : hasTwoArgQualifiedCol
-              ? 3
-              : 4;
-    if (hasLeadingSchema || hasTwoArgQualifiedCol || args.length > 4) {
-      const dynamicMapping: string[] = hasSchemaTableOptionsOnly
-        ? ["schema", "table"]
-        : hasSchemaTableColOptionsOnly
-          ? ["schema", "table", "column"]
+    const startIdx = hasOneArgQualifiedColOptions
+      ? 1
+      : hasSchemaTableOptionsOnly || hasTwoArgQualifiedColOptions
+        ? 2
+        : hasSchemaTableColOptionsOnly || hasTwoArgQualifiedCol
+          ? 3
           : hasSchemaTableColSearchOptionsOnly
-            ? ["schema", "table", "column", "search"]
+            ? 4
             : hasLeadingSchema
-              ? ["schema", "table", "column", "search", "replacement"]
-              : hasTwoArgQualifiedCol
-                ? ["column", "search", "replacement"]
-                : ["table", "column", "search", "replacement"];
+              ? 5
+              : 4;
+    if (
+      hasLeadingSchema ||
+      hasOneArgQualifiedColOptions ||
+      hasTwoArgQualifiedColOptions ||
+      hasTwoArgQualifiedCol ||
+      args.length > 4
+    ) {
+      const dynamicMapping: string[] = hasOneArgQualifiedColOptions
+        ? ["column"]
+        : hasSchemaTableOptionsOnly
+          ? ["schema", "table"]
+          : hasTwoArgQualifiedColOptions
+            ? ["column", "search"]
+            : hasSchemaTableColOptionsOnly
+              ? ["schema", "table", "column"]
+              : hasSchemaTableColSearchOptionsOnly
+                ? ["schema", "table", "column", "search"]
+                : hasLeadingSchema
+                  ? ["schema", "table", "column", "search", "replacement"]
+                  : hasTwoArgQualifiedCol
+                    ? ["column", "search", "replacement"]
+                    : ["table", "column", "search", "replacement"];
       const restKeys = ["conditions", "expectedVersion"];
       for (let i = startIdx; i < args.length; i++) {
         const arg = args[i];
@@ -8163,8 +8248,11 @@ function normalizeParams(
             !isWhereString(args[0]) &&
             !isUnsafeWhereString(args[0]) &&
             (isColumnLike(args[2]) ||
-              isBoolLike(args[2]) ||
-              isWhereCond(args[2]))));
+              (isRecord(args[2]) &&
+                ("column" in args[2] ||
+                  "columnName" in args[2] ||
+                  "col" in args[2] ||
+                  "distinct" in args[2])))));
       const isSwappedSchema =
         !isLeadingSchema &&
         typeof args[0] === "string" &&

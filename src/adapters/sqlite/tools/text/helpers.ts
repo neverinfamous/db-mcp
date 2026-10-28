@@ -611,14 +611,86 @@ export function preprocessConcatParams(params: unknown): unknown {
  * Preprocess parameters for sqlite_text_replace.
  */
 export function preprocessReplaceParams(params: unknown): unknown {
-  return preprocessTextToolParams(params, REPLACE_PARAM_ALIASES);
+  const result = preprocessTextToolParams(params, REPLACE_PARAM_ALIASES);
+  if (isRecord(result) && typeof result["table"] === "string") {
+    const dotParts = splitUnquotedDots(result["table"].trim()).filter(
+      (p) => p !== "",
+    );
+    const isQualifiedTableCol =
+      (dotParts.length === 2 &&
+        dotParts[0] !== undefined &&
+        dotParts[1] !== undefined &&
+        !["main", "temp"].includes(
+          unquoteIdentifier(dotParts[0]).toLowerCase(),
+        )) ||
+      (dotParts.length === 3 &&
+        dotParts[0] !== undefined &&
+        dotParts[1] !== undefined &&
+        dotParts[2] !== undefined);
+    if (isQualifiedTableCol && dotParts[0] && dotParts[1]) {
+      const resolvedTable =
+        dotParts.length === 2 ? dotParts[0] : `${dotParts[0]}.${dotParts[1]}`;
+      const resolvedCol =
+        dotParts.length === 2 ? dotParts[1] : (dotParts[2] ?? "");
+      if (result["column"] === undefined || result["column"] === null) {
+        result["table"] = resolvedTable;
+        result["column"] = resolvedCol;
+      } else if (
+        typeof result["column"] === "string" &&
+        (result["search"] === undefined || result["search"] === null) &&
+        result["replacement"] !== undefined &&
+        result["replacement"] !== null
+      ) {
+        result["search"] = result["column"];
+        result["table"] = resolvedTable;
+        result["column"] = resolvedCol;
+      } else if (
+        typeof result["column"] === "string" &&
+        typeof result["search"] === "string" &&
+        (result["replacement"] === undefined || result["replacement"] === null)
+      ) {
+        result["replacement"] = result["search"];
+        result["search"] = result["column"];
+        result["table"] = resolvedTable;
+        result["column"] = resolvedCol;
+      }
+    }
+  }
+  return result;
 }
 
 /**
  * Preprocess parameters for sqlite_text_trim.
  */
 export function preprocessTrimParams(params: unknown): unknown {
-  return preprocessTextToolParams(params, TRIM_PARAM_ALIASES);
+  const result = preprocessTextToolParams(params, TRIM_PARAM_ALIASES);
+  if (
+    isRecord(result) &&
+    typeof result["table"] === "string" &&
+    (result["column"] === undefined || result["column"] === null)
+  ) {
+    const dotParts = splitUnquotedDots(result["table"].trim()).filter(
+      (p) => p !== "",
+    );
+    if (
+      dotParts.length === 2 &&
+      dotParts[0] &&
+      dotParts[1] &&
+      !["main", "temp"].includes(unquoteIdentifier(dotParts[0]).toLowerCase())
+    ) {
+      result["table"] = dotParts[0];
+      result["column"] = dotParts[1];
+    } else if (
+      dotParts.length === 3 &&
+      dotParts[0] &&
+      dotParts[1] &&
+      dotParts[2]
+    ) {
+      result["table"] = `${dotParts[0]}.${dotParts[1]}`;
+      result["column"] = dotParts[2];
+    }
+  }
+  return result;
 }
 
 /**

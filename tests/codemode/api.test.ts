@@ -1470,6 +1470,52 @@ describe("codemode api", () => {
         }),
         expect.any(Object),
       );
+
+      await (api2.text as any).trim("test_users.name");
+      expect(trimTool.handler).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          column: "test_users.name",
+        }),
+        expect.any(Object),
+      );
+
+      await (api2.text as any).replace("test_users.bio", {
+        search: "old",
+        replacement: "new",
+      });
+      expect(replaceTool.handler).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          column: "test_users.bio",
+          search: "old",
+          replacement: "new",
+        }),
+        expect.any(Object),
+      );
+
+      await (api2.text as any).replace("test_users.bio", "old", {
+        replacement: "new",
+      });
+      expect(replaceTool.handler).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          column: "test_users.bio",
+          search: "old",
+          replacement: "new",
+        }),
+        expect.any(Object),
+      );
+
+      await (api2.text as any).replace("test_users", "bio", "old", {
+        replacement: "new",
+      });
+      expect(replaceTool.handler).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          table: "test_users",
+          column: "bio",
+          search: "old",
+          replacement: "new",
+        }),
+        expect.any(Object),
+      );
     });
 
     it("should handle transactions.execute and exec positional arguments", async () => {

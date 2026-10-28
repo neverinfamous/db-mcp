@@ -608,6 +608,53 @@ describe("Text Helpers", () => {
       };
       expect(auxColNamedLeftTrim.success).toBe(true);
       expect(auxColNamedLeftTrim.results[0]?.trimmed).toBe("col_named_left");
+
+      // Dot-qualified table.column in table field for trim and replace (omitted column or shifted search/replacement)
+      const qualifiedTblTrim = (await tools.get("sqlite_text_trim")?.({
+        table: "temp.t_aux.txt",
+        characters: " *",
+      })) as {
+        success: boolean;
+        results: { trimmed: string }[];
+      };
+      expect(qualifiedTblTrim.success).toBe(true);
+      expect(qualifiedTblTrim.results[0]?.trimmed).toBe("padded");
+
+      const qualifiedTblReplace1 = (await tools.get("sqlite_text_replace")?.({
+        table: "rep_trim_edge.txt",
+        search: "final",
+        replacement: "step1",
+        expectedVersion: 3,
+      })) as {
+        success: boolean;
+        rowsAffected: number;
+      };
+      expect(qualifiedTblReplace1.success).toBe(true);
+      expect(qualifiedTblReplace1.rowsAffected).toBe(1);
+
+      const qualifiedTblReplace2 = (await tools.get("sqlite_text_replace")?.({
+        table: "rep_trim_edge.txt",
+        column: "step1",
+        replacement: "step2",
+        expectedVersion: 4,
+      })) as {
+        success: boolean;
+        rowsAffected: number;
+      };
+      expect(qualifiedTblReplace2.success).toBe(true);
+      expect(qualifiedTblReplace2.rowsAffected).toBe(1);
+
+      const qualifiedTblReplace3 = (await tools.get("sqlite_text_replace")?.({
+        table: "main.rep_trim_edge.txt",
+        column: "step2",
+        search: "step3",
+        expectedVersion: 5,
+      })) as {
+        success: boolean;
+        rowsAffected: number;
+      };
+      expect(qualifiedTblReplace3.success).toBe(true);
+      expect(qualifiedTblReplace3.rowsAffected).toBe(1);
     });
   });
 });
