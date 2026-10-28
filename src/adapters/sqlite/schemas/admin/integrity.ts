@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
 import { isRecord } from "../../../../utils/type-guards.js";
-import { resolveAliases, resolveAliasesMoved } from "../../types.js";
+import { resolveAliasesMoved } from "../../types.js";
 
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
@@ -164,7 +164,7 @@ export const IntegrityCheckSchema = z.preprocess(
 export const IndexStatsSchema = z.preprocess(
   (val) => {
     const resolved = stripNullOptionalFields(
-      resolveAliases(val ?? {}, {
+      resolveAliasesMoved(val ?? {}, {
         tableName: "table",
         table_name: "table",
         tbl: "table",
@@ -180,6 +180,7 @@ export const IndexStatsSchema = z.preprocess(
       [
         "table",
         "tableName",
+        "table_name",
         "tbl",
         "target",
         "name",
@@ -189,6 +190,8 @@ export const IndexStatsSchema = z.preprocess(
         "alias",
         "excludeSystemIndexes",
         "excludeSystem",
+        "exclude_system",
+        "exclude_system_indexes",
         "includeSystemIndexes",
         "includeSystem",
         "include_system_indexes",

@@ -327,4 +327,29 @@ describe("createIndexStatsTool", () => {
       if (!result.success) console.error("TEST FAILED RESULT:", result);
     expect(result.indexes[0].partial).toBe(true);
   });
+
+  it("should move snake_case aliases and avoid duplicate error messages on invalid alias values", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_list"))
+        return Promise.resolve({ rows: [{ schema: "main", name: "users" }] });
+      if (sql.includes("sqlite_master")) return Promise.resolve({ rows: [] });
+      return Promise.resolve({ rows: [] });
+    });
+    const tool = createIndexStatsTool(adapter);
+
+    const snakeResult = (await tool.handler(
+      { table_name: "users", exclude_system_indexes: false },
+      ctx,
+    )) as any;
+    expect(snakeResult.success).toBe(true);
+
+    const invalidAliasResult = (await tool.handler(
+      { tableName: "" },
+      ctx,
+    )) as any;
+    expect(invalidAliasResult.success).toBe(false);
+    expect(invalidAliasResult.code).toBe("VALIDATION_ERROR");
+    expect(invalidAliasResult.error).toBe("table: Table name cannot be empty");
+  });
 });
