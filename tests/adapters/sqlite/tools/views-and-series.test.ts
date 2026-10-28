@@ -749,6 +749,31 @@ describe("Generate Series and View Tools Edge Cases", () => {
       expect(schemaFirstCm.success).toBe(true);
       expect(schemaFirstCm.sql).toContain('"temp"."cm_sf_view"');
 
+      const schemaOptsCm = (await schemaApi["createView"]?.("temp", {
+        viewName: "cm_sf_opts_view",
+        selectQuery: "SELECT 100 AS val",
+        replace: true,
+      })) as {
+        success: boolean;
+        sql: string;
+      };
+      expect(schemaOptsCm.success).toBe(true);
+      expect(schemaOptsCm.sql).toContain('"temp"."cm_sf_opts_view"');
+
+      const schemaViewOptsCm = (await schemaApi["createView"]?.(
+        "temp",
+        "cm_sf_opts_view",
+        {
+          selectQuery: "SELECT 101 AS val",
+          replace: true,
+        },
+      )) as {
+        success: boolean;
+        sql: string;
+      };
+      expect(schemaViewOptsCm.success).toBe(true);
+      expect(schemaViewOptsCm.sql).toContain('"temp"."cm_sf_opts_view"');
+
       // Main view with INSTEAD OF trigger replaced while shadowed by temp view
       await tools.get("sqlite_create_view")?.({
         viewName: "shadow_trig_v",

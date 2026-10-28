@@ -14805,36 +14805,81 @@ function normalizeParams(
       /^(?:\s*(?:--[^\n]*\n|\/\*[\s\S]*?\*\/))*\s*(?:SELECT|WITH|VALUES)\b/i.test(
         v,
       );
-    const isSchemaFirst =
-      args.length >= 3 &&
-      typeof args[0] === "string" &&
-      typeof args[1] === "string" &&
-      typeof args[2] === "string" &&
-      !looksLikeViewQuery(args[1]) &&
-      looksLikeViewQuery(args[2]);
-    const boolKeys = ["replace", "ifNotExists", "temporary"];
-    const dynamicMapping: string[] = isSchemaFirst
-      ? ["schema", "viewName", "selectQuery"]
-      : ["viewName", "selectQuery"];
-    const startIdx = isSchemaFirst ? 3 : 2;
-    let boolIdx = 0;
-    for (let i = startIdx; i < args.length; i++) {
-      const arg = args[i];
-      if (
-        typeof arg === "string" &&
-        !["true", "false", "1", "0"].includes(arg.trim().toLowerCase()) &&
-        !dynamicMapping.includes("schema")
-      ) {
-        dynamicMapping.push("schema");
-      } else if (boolIdx < boolKeys.length) {
-        dynamicMapping.push(boolKeys[boolIdx] ?? "replace");
-        boolIdx++;
-      } else if (!dynamicMapping.includes("schema")) {
-        dynamicMapping.push("schema");
+    const lastArg = args[args.length - 1];
+    const trailingOpts =
+      args.length >= 2 && isRecord(lastArg) ? lastArg : undefined;
+    const posArgs = trailingOpts !== undefined ? args.slice(0, -1) : args;
+    const hasSchemaKey =
+      trailingOpts !== undefined &&
+      ("schema" in trailingOpts ||
+        "database" in trailingOpts ||
+        "db" in trailingOpts ||
+        "alias" in trailingOpts);
+    const hasViewKey =
+      trailingOpts !== undefined &&
+      ("viewName" in trailingOpts ||
+        "view_name" in trailingOpts ||
+        "view" in trailingOpts ||
+        "name" in trailingOpts ||
+        "tableName" in trailingOpts ||
+        "table" in trailingOpts);
+    const hasQueryKey =
+      trailingOpts !== undefined &&
+      ("selectQuery" in trailingOpts ||
+        "select_query" in trailingOpts ||
+        "query" in trailingOpts ||
+        "sql" in trailingOpts ||
+        "select" in trailingOpts);
+
+    if (
+      posArgs.length === 1 &&
+      typeof posArgs[0] === "string" &&
+      trailingOpts !== undefined &&
+      !hasSchemaKey &&
+      hasViewKey
+    ) {
+      effectiveParamMapping = ["schema"];
+    } else if (
+      posArgs.length === 2 &&
+      typeof posArgs[0] === "string" &&
+      typeof posArgs[1] === "string" &&
+      !looksLikeViewQuery(posArgs[1]) &&
+      trailingOpts !== undefined &&
+      hasQueryKey
+    ) {
+      effectiveParamMapping = ["schema", "viewName"];
+    } else {
+      const isSchemaFirst =
+        posArgs.length >= 3 &&
+        typeof posArgs[0] === "string" &&
+        typeof posArgs[1] === "string" &&
+        typeof posArgs[2] === "string" &&
+        !looksLikeViewQuery(posArgs[1]) &&
+        looksLikeViewQuery(posArgs[2]);
+      const boolKeys = ["replace", "ifNotExists", "temporary"];
+      const dynamicMapping: string[] = isSchemaFirst
+        ? ["schema", "viewName", "selectQuery"]
+        : ["viewName", "selectQuery"];
+      const startIdx = isSchemaFirst ? 3 : 2;
+      let boolIdx = 0;
+      for (let i = startIdx; i < posArgs.length; i++) {
+        const arg = posArgs[i];
+        if (
+          typeof arg === "string" &&
+          !["true", "false", "1", "0"].includes(arg.trim().toLowerCase()) &&
+          !dynamicMapping.includes("schema")
+        ) {
+          dynamicMapping.push("schema");
+        } else if (boolIdx < boolKeys.length) {
+          dynamicMapping.push(boolKeys[boolIdx] ?? "replace");
+          boolIdx++;
+        } else if (!dynamicMapping.includes("schema")) {
+          dynamicMapping.push("schema");
+        }
       }
-    }
-    if (isSchemaFirst || args.length > 2) {
-      effectiveParamMapping = dynamicMapping;
+      if (isSchemaFirst || posArgs.length > 2) {
+        effectiveParamMapping = dynamicMapping;
+      }
     }
   }
 
