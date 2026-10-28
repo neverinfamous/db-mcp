@@ -3711,13 +3711,25 @@ function normalizeParams(
         const isSwappedKnownSchema =
           ["main", "temp"].includes(cleanSecond) &&
           !["main", "temp"].includes(cleanFirst);
+        const fourthTrimmed =
+          typeof fourthArg === "string" ? fourthArg.trim() : "";
+        const isFourthFormatOrPlainStr =
+          typeof fourthArg === "string" &&
+          fourthTrimmed.length > 0 &&
+          !fourthTrimmed.startsWith("[") &&
+          !(fourthTrimmed.includes(",") && /^[+-]?\d/.test(fourthTrimmed)) &&
+          !/^(?:true|false)$/i.test(fourthTrimmed) &&
+          !/^[+-]?\d+$/.test(fourthTrimmed);
         const hasLeadingSchema =
           (["main", "temp"].includes(cleanFirst) ||
             isSwappedKnownSchema ||
             isAttachedFourPlusArgs) &&
           secondStr.length > 0 &&
           thirdStr.length > 0 &&
-          !/^(?:bm25|rank|summary|raw)$/i.test(cleanThird);
+          (["main", "temp"].includes(cleanFirst) ||
+            isSwappedKnownSchema ||
+            isFourthFormatOrPlainStr ||
+            !/^(?:bm25|rank|summary|raw)$/i.test(cleanThird));
         const dynamicMapping: string[] = hasLeadingSchema
           ? isSwappedKnownSchema
             ? ["table", "schema", "query"]
@@ -3840,8 +3852,14 @@ function normalizeParams(
         const fifthStr = typeof fifthArg === "string" ? fifthArg.trim() : "";
         const sixthArg = args[5];
         const sixthStr = typeof sixthArg === "string" ? sixthArg.trim() : "";
-        const isHeadlineMarker = (s: string, nextS?: string): boolean =>
-          /^<[^>]+>$|^[*_~`>|<={}[\]()]+$/.test(s) ||
+        const isHeadlineMarker = (
+          s: string,
+          nextS?: string,
+          afterNextS?: string,
+        ): boolean =>
+          (s === "*"
+            ? nextS === "*" && afterNextS !== "*"
+            : /^<[^>]+>$|^[*_~`>|<={}[\]()]+$/.test(s)) ||
           (/^\[[^\]]+\]$/.test(s) &&
             nextS !== undefined &&
             /^\[\/?[^\]]*\]$/.test(nextS));
@@ -3861,10 +3879,15 @@ function normalizeParams(
             Object.prototype.toString.call(fourthArg) === "[object Set]" ||
             (typeof fourthArg === "string" &&
               isJsonArrayString(fourthStr) &&
-              !isHeadlineMarker(thirdStr, fourthStr) &&
+              !isHeadlineMarker(
+                thirdStr,
+                fourthStr,
+                typeof fifthArg === "string" ? fifthStr : undefined,
+              ) &&
               !isHeadlineMarker(
                 fourthStr,
                 typeof fifthArg === "string" ? fifthStr : undefined,
+                typeof sixthArg === "string" ? sixthStr : undefined,
               )));
         const isFourthOptionsWithCol =
           args.length === 4 &&
@@ -3893,8 +3916,12 @@ function normalizeParams(
           args.length >= 5 &&
           typeof fourthArg === "string" &&
           typeof fifthArg === "string" &&
-          !isHeadlineMarker(thirdStr, fourthStr) &&
-          !isHeadlineMarker(fourthStr, fifthStr) &&
+          !isHeadlineMarker(thirdStr, fourthStr, fifthStr) &&
+          !isHeadlineMarker(
+            fourthStr,
+            fifthStr,
+            typeof sixthArg === "string" ? sixthStr : undefined,
+          ) &&
           isHeadlineMarker(
             fifthStr,
             typeof sixthArg === "string" ? sixthStr : undefined,
@@ -3977,13 +4004,19 @@ function normalizeParams(
             const nextArg = args[i + 1];
             const nextTrimmed =
               typeof nextArg === "string" ? nextArg.trim() : undefined;
+            const afterNextArg = args[i + 2];
+            const afterNextTrimmed =
+              typeof afterNextArg === "string"
+                ? afterNextArg.trim()
+                : undefined;
             const isBracketTagPair =
               /^\[[^\]]+\]$/.test(trimmedStr) &&
               nextTrimmed !== undefined &&
               /^\[\/?[^\]]*\]$/.test(nextTrimmed);
             const isMarkerLike =
-              (!(trimmedStr === "*" && typeof nextArg !== "string") &&
-                /^<[^>]+>$|^[*_~`>|<={}[\]()]+$/.test(trimmedStr)) ||
+              (trimmedStr === "*"
+                ? nextTrimmed === "*" && afterNextTrimmed !== "*"
+                : /^<[^>]+>$|^[*_~`>|<={}[\]()]+$/.test(trimmedStr)) ||
               isBracketTagPair;
             if (
               !dynamicMapping.includes("column") &&
