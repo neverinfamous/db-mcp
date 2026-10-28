@@ -3,6 +3,7 @@ import {
   createTestAdapter,
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
 
 type ToolResult = {
   success: boolean;
@@ -394,6 +395,88 @@ describe("Schema stress-test fixes", () => {
       });
       expect(emptyWhere.success).toBe(false);
       expect(emptyWhere.code).toBe("INVALID_EXPRESSION");
+    });
+  });
+
+  describe("createTrigger and dropTrigger edge cases", () => {
+    it("preserves schema prefix for outer-quoted schema.table when shadowed by temp table and coerces Set columns", async () => {
+      await adapter.executeWriteQuery("CREATE TABLE main.sh_tbl (id INTEGER, main_col TEXT)");
+      await adapter.executeWriteQuery("CREATE TEMP TABLE sh_tbl (id INTEGER, temp_col TEXT)");
+
+      const res = await call("sqlite_create_trigger", {
+        name: "tr_sh_main",
+        table: '"main.sh_tbl"',
+        timing: "AFTER",
+        event: "UPDATE",
+        columns: new Set(["main_col", "MAIN_COL"]),
+        body: "SELECT NEW.main_col;",
+      });
+      expect(res.success).toBe(true);
+      expect(res.sql).toContain('"main"."sh_tbl"');
+      expect(res.sql).toContain('UPDATE OF "main_col"');
+
+      const mainTrigs = await adapter.executeReadQuery(
+        "SELECT name FROM main.sqlite_master WHERE type = 'trigger' AND name = 'tr_sh_main'",
+      );
+      expect(mainTrigs.rows).toHaveLength(1);
+    });
+
+    it("rejects outer-quoted schema-qualified reserved and system trigger names on createTrigger and dropTrigger", async () => {
+      await adapter.executeWriteQuery("CREATE TABLE tr_guard_tbl (id INTEGER)");
+      for (const params of [
+        { name: '"main.sqlite_reserved_tr"', table: "tr_guard_tbl", event: "INSERT", body: "SELECT 1;" },
+        { name: '"main.sqlite_reserved_tr"', schema: "main", table: "tr_guard_tbl", event: "INSERT", body: "SELECT 1;" },
+      ]) {
+        const createRes = await call("sqlite_create_trigger", params);
+        expect(createRes.success).toBe(false);
+        expect(createRes.code).toBe("RESERVED_NAME");
+      }
+
+      const sysCreate = await call("sqlite_create_trigger", {
+        name: '"main.ggi_sys_tr"',
+        schema: "main",
+        table: "tr_guard_tbl",
+        event: "INSERT",
+        body: "SELECT 1;",
+      });
+      expect(sysCreate.success).toBe(false);
+      expect(sysCreate.code).toBe("SYSTEM_TRIGGER_PROTECTED");
+
+      const dropReserved = await call("sqlite_drop_trigger", { name: '"main.sqlite_reserved_tr"', ifExists: true });
+      expect(dropReserved.success).toBe(false);
+      expect(dropReserved.code).toBe("RESERVED_NAME");
+
+      const dropSys = await call("sqlite_drop_trigger", { name: '"main.ggi_sys_tr"', ifExists: true });
+      expect(dropSys.success).toBe(false);
+      expect(dropSys.code).toBe("SYSTEM_TRIGGER_PROTECTED");
+
+      const dropMismatch = await call("sqlite_drop_trigger", { name: '"temp.missing_tr"', schema: "main" });
+      expect(dropMismatch.success).toBe(false);
+      expect(dropMismatch.code).toBe("VALIDATION_ERROR");
+    });
+
+    it("supports attached-database schema-first positional createTrigger in Code Mode API", async () => {
+      await adapter.rawQuery("ATTACH DATABASE ':memory:' AS aux_pos");
+      await adapter.executeWriteQuery("CREATE TABLE aux_pos.items (id INTEGER, val TEXT)");
+      const api = createSqliteApi(adapter.getToolDefinitions()) as {
+        schema: { createTrigger: (...args: unknown[]) => Promise<ToolResult> };
+      };
+
+      const pos5 = await api.schema.createTrigger("aux_pos", "tr_aux_5", "items", "INSERT", "SELECT 1");
+      expect(pos5.success).toBe(true);
+
+      const pos6 = await api.schema.createTrigger(
+        "aux_pos",
+        "tr_aux_6",
+        "items",
+        "AFTER",
+        "UPDATE",
+        "SELECT 1",
+        new Set(["val"]),
+        1n,
+      );
+      expect(pos6.success).toBe(true);
+      expect(pos6.sql).toContain('UPDATE OF "val"');
     });
   });
 });

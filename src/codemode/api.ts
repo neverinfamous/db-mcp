@@ -1697,7 +1697,10 @@ function normalizeParams(
         : "";
     const isSchemaFirst =
       args.length >= 5 &&
-      ["main", "temp"].includes(firstClean) &&
+      firstClean !== "" &&
+      !/^(BEFORE|AFTER|INSTEAD[\s_]+OF|INSERT|UPDATE|DELETE|true|false)$/i.test(
+        firstClean,
+      ) &&
       ((typeof args[3] === "string" &&
         /^(INSERT|UPDATE|DELETE)$/i.test(args[3].trim()) &&
         typeof args[2] === "string" &&
@@ -1735,14 +1738,25 @@ function normalizeParams(
           typeof arg === "string" ? stripOuterQuotes(arg).toLowerCase() : "";
         if (
           typeof arg === "boolean" ||
+          arg === 1 ||
+          arg === 0 ||
+          arg === 1n ||
+          arg === 0n ||
           cleanStr === "true" ||
-          cleanStr === "false"
+          cleanStr === "false" ||
+          cleanStr === "1" ||
+          cleanStr === "0"
         ) {
           const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
           if (nextBool !== undefined) {
             dynamicMapping.push(nextBool);
           }
-        } else if (Array.isArray(arg) && !dynamicMapping.includes("columns")) {
+        } else if (
+          (Array.isArray(arg) ||
+            arg instanceof Set ||
+            Object.prototype.toString.call(arg) === "[object Set]") &&
+          !dynamicMapping.includes("columns")
+        ) {
           dynamicMapping.push("columns");
         } else if (
           typeof arg === "string" &&
