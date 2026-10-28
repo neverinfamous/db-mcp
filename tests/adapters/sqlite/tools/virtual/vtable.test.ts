@@ -824,7 +824,7 @@ describe("createCsvTableTool", () => {
 
     const adapter = createMockAdapter();
     adapter.executeWriteQuery.mockImplementation((sql: string) => {
-      if (sql.includes("PRAGMA table_info")) {
+      if (sql.includes("table_info")) {
         return Promise.resolve({
           rows: [{ name: "col1" }, { name: "col2" }],
         });
@@ -1005,7 +1005,7 @@ describe("createCsvTableTool", () => {
     expect(res.code).toBe("CSV_PARSE_FAILED");
     expect(res.suggestion).toBeDefined();
     expect(adapter.executeWriteQuery).toHaveBeenCalledWith(
-      'DROP TABLE IF EXISTS "bad_csv"',
+      'DROP TABLE IF EXISTS "main"."bad_csv"',
     );
   });
 });
