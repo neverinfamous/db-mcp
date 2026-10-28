@@ -377,11 +377,11 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
           throw error;
         }
 
+        const effectiveSchema = targetSchema ?? "main";
+        const qualifiedTableName = `${quoteSingleIdentifier(effectiveSchema)}.${quoteSingleIdentifier(actualTableName)}`;
         let columns: string[] = [];
         try {
-          const pragmaSql = targetSchema
-            ? `PRAGMA ${quoteSingleIdentifier(targetSchema)}.table_info(${quoteSingleIdentifier(actualTableName)})`
-            : `PRAGMA table_info(${quoteSingleIdentifier(actualTableName)})`;
+          const pragmaSql = `PRAGMA ${quoteSingleIdentifier(effectiveSchema)}.table_info(${quoteSingleIdentifier(actualTableName)})`;
 
           const readColResult = await adapter.executeReadQuery(pragmaSql);
           const colResult =
@@ -395,12 +395,12 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
           );
 
           await adapter.executeWriteQuery(
-            `SELECT * FROM ${safeTableName} LIMIT 100`,
+            `SELECT * FROM ${qualifiedTableName} LIMIT 100`,
           );
         } catch (error: unknown) {
           try {
             await adapter.executeWriteQuery(
-              `DROP TABLE IF EXISTS ${safeTableName}`,
+              `DROP TABLE IF EXISTS ${qualifiedTableName}`,
             );
           } catch {
             /* ignore cleanup failure */

@@ -2613,14 +2613,26 @@ function normalizeParams(
     scopedKey === "admin.analyzeCsv" ||
     scopedKey === "admin.csvSchema"
   ) {
+    const unquoteLower = (s: string): string =>
+      s
+        .trim()
+        .replace(/^["'`]|["'`]$/g, "")
+        .trim()
+        .toLowerCase();
     const dynamicMapping: string[] = ["filePath"];
     const defaultRest = ["header", "sampleRows", "delimiter"];
     for (let i = 1; i < args.length; i++) {
       const arg = args[i];
+      const isNumericBoolHeader =
+        (arg === 0 ||
+          arg === 0n ||
+          ((arg === 1 || arg === 1n) && i + 1 < args.length)) &&
+        !dynamicMapping.includes("header");
       if (
         (typeof arg === "boolean" ||
+          isNumericBoolHeader ||
           (typeof arg === "string" &&
-            ["true", "false", "0", "1"].includes(arg.trim().toLowerCase()))) &&
+            ["true", "false", "0", "1"].includes(unquoteLower(arg)))) &&
         !dynamicMapping.includes("header")
       ) {
         dynamicMapping.push("header");
@@ -2628,16 +2640,15 @@ function normalizeParams(
         (typeof arg === "number" ||
           typeof arg === "bigint" ||
           (typeof arg === "string" &&
-            arg.trim() !== "" &&
-            (!["0", "1"].includes(arg.trim()) ||
+            unquoteLower(arg) !== "" &&
+            (!["0", "1"].includes(unquoteLower(arg)) ||
               dynamicMapping.includes("header")) &&
-            /^-?\d+$/.test(arg.trim()))) &&
+            /^-?\d+$/.test(unquoteLower(arg)))) &&
         !dynamicMapping.includes("sampleRows")
       ) {
         dynamicMapping.push("sampleRows");
       } else if (
         typeof arg === "string" &&
-        ((arg.length === 1 && !/^\d$/.test(arg)) || arg === "\\t") &&
         !dynamicMapping.includes("delimiter")
       ) {
         dynamicMapping.push("delimiter");
@@ -2659,6 +2670,12 @@ function normalizeParams(
     const isLikelyPath = (val: unknown): boolean =>
       typeof val === "string" &&
       (/[\\/]/.test(val) || /\.(csv|tsv|txt|dat)$/i.test(val));
+    const unquoteLower = (s: string): string =>
+      s
+        .trim()
+        .replace(/^["'`]|["'`]$/g, "")
+        .trim()
+        .toLowerCase();
     let dynamicMapping: string[];
     let startIdx = 2;
     if (
@@ -2674,13 +2691,14 @@ function normalizeParams(
     } else if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
-      !isLikelyPath(args[0]) &&
+      ["main", "temp"].includes(args[0].trim().toLowerCase()) &&
       isLikelyPath(args[1]) &&
       typeof args[2] === "string" &&
       !isLikelyPath(args[2]) &&
+      !["main", "temp"].includes(args[2].trim().toLowerCase()) &&
       args[2].length > 1 &&
       args[2] !== "\\t" &&
-      !["true", "false", "0", "1"].includes(args[2].trim().toLowerCase())
+      !["true", "false", "0", "1"].includes(unquoteLower(args[2]))
     ) {
       dynamicMapping = ["schema", "filePath", "tableName"];
       startIdx = 3;
@@ -2698,15 +2716,25 @@ function normalizeParams(
       const arg = args[i];
       if (
         (typeof arg === "boolean" ||
+          arg === 0 ||
+          arg === 1 ||
+          arg === 0n ||
+          arg === 1n ||
           (typeof arg === "string" &&
-            ["true", "false", "0", "1"].includes(arg.trim().toLowerCase()))) &&
+            ["true", "false", "0", "1"].includes(unquoteLower(arg)))) &&
         !dynamicMapping.includes("header")
       ) {
         dynamicMapping.push("header");
       } else if (
         typeof arg === "string" &&
-        ((arg.length === 1 && !/^\d$/.test(arg)) || arg === "\\t") &&
-        !dynamicMapping.includes("delimiter")
+        !dynamicMapping.includes("delimiter") &&
+        ((arg.length === 1 && !/^\d$/.test(arg)) ||
+          arg === "\\t" ||
+          arg === "" ||
+          /^[^a-zA-Z0-9_"'`[\].]+$/.test(arg) ||
+          (i === startIdx + 1 &&
+            dynamicMapping[startIdx] === "header" &&
+            typeof args[i + 1] === "string"))
       ) {
         dynamicMapping.push("delimiter");
       } else if (

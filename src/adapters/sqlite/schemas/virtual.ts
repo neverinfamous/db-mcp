@@ -12,7 +12,10 @@ const coerceNumber = (val: unknown): unknown => {
     return Object.is(val, -0) ? 0 : val;
   }
   if (typeof val === "string") {
-    const trimmed = val.trim();
+    const trimmed = val
+      .trim()
+      .replace(/^["'`]|["'`]$/g, "")
+      .trim();
     if (trimmed === "" || /^0[xXbBoO]/i.test(trimmed)) return val;
     const num = Number(trimmed);
     if (isNaN(num)) return val;
@@ -23,7 +26,11 @@ const coerceNumber = (val: unknown): unknown => {
 
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
-    const lower = val.trim().toLowerCase();
+    const lower = val
+      .trim()
+      .replace(/^["'`]|["'`]$/g, "")
+      .trim()
+      .toLowerCase();
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
   }
