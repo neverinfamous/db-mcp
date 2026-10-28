@@ -54,6 +54,7 @@ import { normalizeBindValue } from "../core/bind-values.js";
 import { serializeJson } from "./helpers.js";
 import {
   isRowidAlias,
+  resolveDottedTableColumnParam,
   unwrapSinglePathParam,
   unwrapSingleStringFields,
 } from "../json-operations/helpers.js";
@@ -77,7 +78,7 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
       let input: JsonInsertInput;
 
       try {
-        const aliasedParams = unwrapSingleStringFields(
+        let aliasedParams = unwrapSingleStringFields(
           preprocessTableParams(
             resolveAliases(params, {
               tableName: "table",
@@ -97,6 +98,10 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
             }),
           ),
           ["table", "column"],
+        );
+        aliasedParams = await resolveDottedTableColumnParam(
+          adapter,
+          aliasedParams,
         );
         input = JsonInsertSchema.parse(aliasedParams);
       } catch (error: unknown) {
@@ -163,6 +168,75 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
                 }
               } catch {
                 // Not a valid column on candidateTbl; preserve original tableError
+              }
+            }
+          } else if (parsedShift.schema === undefined) {
+            const cleanSchema = unquoteIdentifier(input.table.trim()).trim();
+            const cleanTbl = unquoteIdentifier(input.column.trim()).trim();
+            if (
+              cleanSchema !== "" &&
+              cleanTbl !== "" &&
+              !["main", "temp"].includes(cleanSchema.toLowerCase())
+            ) {
+              const isSimple =
+                /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchema) &&
+                /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanTbl);
+              const candidateQualified = isSimple
+                ? `${cleanSchema}.${cleanTbl}`
+                : `"${cleanSchema.replace(/"/g, '""')}"."${cleanTbl.replace(/"/g, '""')}"`;
+              const attachedTblError = await validateConvenienceTableExists(
+                adapter,
+                candidateQualified,
+              );
+              if (!attachedTblError) {
+                try {
+                  if (
+                    typeof input.data === "string" &&
+                    input.otherColumns !== undefined
+                  ) {
+                    await validateColumnExists(
+                      adapter,
+                      candidateQualified,
+                      input.data,
+                    );
+                    input = {
+                      table: candidateQualified,
+                      column: input.data,
+                      data: input.otherColumns,
+                    };
+                    tableError = null;
+                  } else if (isRecord(input.data)) {
+                    const reAliased = unwrapSingleStringFields(
+                      resolveAliases(
+                        { ...input.data, table: candidateQualified },
+                        {
+                          columnName: "column",
+                          col: "column",
+                          field: "column",
+                          jsonColumn: "column",
+                          dataColumn: "column",
+                          value: "data",
+                          json: "data",
+                          document: "data",
+                          doc: "data",
+                          additionalColumns: "otherColumns",
+                          extraColumns: "otherColumns",
+                        },
+                      ),
+                      ["table", "column"],
+                    );
+                    const candidateInput = JsonInsertSchema.parse(reAliased);
+                    await validateColumnExists(
+                      adapter,
+                      candidateInput.table,
+                      candidateInput.column,
+                    );
+                    input = candidateInput;
+                    tableError = null;
+                  }
+                } catch {
+                  // Preserve original tableError
+                }
               }
             }
           }
@@ -368,7 +442,7 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
           const msg = err instanceof Error ? err.message : String(err);
           if (
             useJsonb &&
-            /cannot store BLOB value in TEXT column|CHECK constraint failed:.*json_valid/i.test(
+            /cannot store BLOB value in TEXT column|CHECK constraint failed/i.test(
               msg,
             )
           ) {
@@ -408,7 +482,7 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
 function validateJsonUpdatePath(path: string): void {
   validateJsonPath(path);
   const unquotedPath = path.replace(
-    /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'/g,
+    /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'|\["(?:[^"\\]|\\.)*"\]|\['(?:[^'\\]|\\.)*'\]/g,
     "",
   );
   if (unquotedPath.includes("[*]")) {
@@ -475,6 +549,10 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
           ["table", "column"],
         );
         aliasedParams = unwrapSinglePathParam(aliasedParams);
+        aliasedParams = await resolveDottedTableColumnParam(
+          adapter,
+          aliasedParams,
+        );
         if (isRecord(aliasedParams)) {
           const target: Record<string, unknown> = { ...aliasedParams };
           if (typeof target["conditions"] === "string") {

@@ -13778,12 +13778,12 @@ function normalizeParams(
         ("column" in args[2] ||
           "columnName" in args[2] ||
           "column_name" in args[2] ||
+          "col" in args[2] ||
+          "field" in args[2] ||
           "jsonColumn" in args[2] ||
           "json_column" in args[2] ||
           "dataColumn" in args[2] ||
-          "data_column" in args[2] ||
-          (["main", "temp"].includes(cleanArg0.toLowerCase()) &&
-            ("col" in args[2] || "field" in args[2]))) &&
+          "data_column" in args[2]) &&
         ("data" in args[2] ||
           "value" in args[2] ||
           "json" in args[2] ||
@@ -13838,6 +13838,17 @@ function normalizeParams(
         args = [combinedTbl, ...args.slice(2)];
       }
     }
+    const arg0UnquotedDots =
+      typeof args[0] === "string"
+        ? args[0]
+            .trim()
+            .replace(/"[^"]*"|'[^']*'|`[^`]*`|\[[^\]]*\]/g, "x")
+            .split(".")
+        : [];
+    const isArg0DottedTableCol =
+      arg0UnquotedDots.length >= 3 ||
+      (arg0UnquotedDots.length === 2 &&
+        !["main", "temp"].includes((arg0UnquotedDots[0] ?? "").toLowerCase()));
     if (
       args.length === 2 &&
       typeof args[0] === "string" &&
@@ -13855,6 +13866,35 @@ function normalizeParams(
       )
     ) {
       effectiveParamMapping = ["schema"];
+    } else if (
+      args.length === 2 &&
+      isArg0DottedTableCol &&
+      !(
+        isRecord(args[1]) &&
+        ("column" in args[1] ||
+          "columnName" in args[1] ||
+          "column_name" in args[1] ||
+          "col" in args[1] ||
+          "field" in args[1] ||
+          "jsonColumn" in args[1] ||
+          "json_column" in args[1] ||
+          "dataColumn" in args[1] ||
+          "data_column" in args[1]) &&
+        ("data" in args[1] ||
+          "value" in args[1] ||
+          "json" in args[1] ||
+          "doc" in args[1] ||
+          "document" in args[1])
+      )
+    ) {
+      effectiveParamMapping = ["table", "data"];
+    } else if (
+      args.length === 3 &&
+      isArg0DottedTableCol &&
+      typeof args[1] !== "string" &&
+      isRecord(args[2])
+    ) {
+      effectiveParamMapping = ["table", "data", "otherColumns"];
     }
   }
 
@@ -14087,6 +14127,18 @@ function normalizeParams(
                 args[3].length === 1 &&
                 typeof args[3][0] === "string" &&
                 args[3][0].trim().startsWith("$")))) ||
+          (args.length === 4 &&
+            isRecord(args[3]) &&
+            ("path" in args[3] ||
+              "jsonPath" in args[3] ||
+              "targetPath" in args[3] ||
+              "objectPath" in args[3] ||
+              "arrayPath" in args[3] ||
+              "paths" in args[3] ||
+              "sets" in args[3] ||
+              "set" in args[3] ||
+              "updates" in args[3] ||
+              "entries" in args[3])) ||
           isSetsPayload(args[3]);
         const isSchemaPrefix =
           ["main", "temp"].includes(cleanArg0.toLowerCase()) ||
@@ -14178,10 +14230,34 @@ function normalizeParams(
         "targetPath" in args[2] ||
         "objectPath" in args[2] ||
         "arrayPath" in args[2] ||
+        "paths" in args[2] ||
         "sets" in args[2] ||
         "set" in args[2] ||
         "updates" in args[2] ||
         "entries" in args[2]);
+    const arg0UnquotedDots =
+      typeof args[0] === "string"
+        ? args[0]
+            .trim()
+            .replace(/"[^"]*"|'[^']*'|`[^`]*`|\[[^\]]*\]/g, "x")
+            .split(".")
+        : [];
+    const isDottedTableColUpdate =
+      args.length >= 3 &&
+      !isSetsArg &&
+      !isThreeArgPathOpts &&
+      (arg0UnquotedDots.length >= 3 ||
+        (arg0UnquotedDots.length === 2 &&
+          !["main", "temp"].includes(
+            (arg0UnquotedDots[0] ?? "").toLowerCase(),
+          ))) &&
+      typeof args[1] === "string" &&
+      /^(\$|\$\.|\$\[)/.test(args[1].trim()) &&
+      !(
+        args.length >= 4 &&
+        typeof args[2] === "string" &&
+        /^(\$|\$\.|\$\[)/.test(args[2].trim())
+      );
     const dynamicMapping: string[] = isTwoArgSchemaTableOpts
       ? ["schema"]
       : isTwoArgColumnOpts
@@ -14190,11 +14266,13 @@ function normalizeParams(
           ? ["table", "column", "conditions"]
           : isSetsArg
             ? ["table", "column", "sets"]
-            : ["table", "column", "path", "value"];
+            : isDottedTableColUpdate
+              ? ["table", "path", "value"]
+              : ["table", "column", "path", "value"];
     const startIdx =
       isTwoArgSchemaTableOpts || isTwoArgColumnOpts
         ? 2
-        : isThreeArgPathOpts || isSetsArg
+        : isThreeArgPathOpts || isSetsArg || isDottedTableColUpdate
           ? 3
           : 4;
     const restKeys = ["conditions", "expectedVersion"];

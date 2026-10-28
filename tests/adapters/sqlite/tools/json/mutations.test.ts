@@ -972,6 +972,100 @@ describe("JSON Mutation Tools", () => {
       expect(appendRes.rowsAffected).toBe(1);
       expect(appendRes.message).toContain("$.items");
     });
+
+    it("should resolve dotted table.column in insert/update, handle named CHECK json_valid fallback, and allow bracket-quoted special keys in update", async () => {
+      // 1. Dotted table.column in sqlite_json_insert
+      const insDottedTbl = (await tools.get("sqlite_json_insert")?.({
+        table: "documents.data",
+        data: {
+          title: "Dotted Insert 1",
+          "[*]": { "[-1]": { "[#]": "init" } },
+        },
+      })) as { success: boolean; rowsAffected: number; lastInsertRowid: number };
+      expect(insDottedTbl.success).toBe(true);
+      expect(insDottedTbl.rowsAffected).toBe(1);
+
+      const insDottedCol = (await tools.get("sqlite_json_insert")?.({
+        column: "documents.data",
+        data: { title: "Dotted Insert 2" },
+      })) as { success: boolean; rowsAffected: number };
+      expect(insDottedCol.success).toBe(true);
+
+      // 2. Dotted table.column in sqlite_json_update (including 3-arg shifted form)
+      const updDottedTbl = (await tools.get("sqlite_json_update")?.({
+        table: "documents.data",
+        path: "$.title",
+        value: "Dotted Updated 1",
+        conditions: { id: insDottedTbl.lastInsertRowid },
+      })) as { success: boolean; rowsAffected: number };
+      expect(updDottedTbl.success).toBe(true);
+      expect(updDottedTbl.rowsAffected).toBe(1);
+
+      const updShifted = (await tools.get("sqlite_json_update")?.({
+        table: "documents.data",
+        column: "$.title",
+        path: "Dotted Updated Shifted",
+        conditions: { id: insDottedTbl.lastInsertRowid },
+      })) as { success: boolean; rowsAffected: number };
+      expect(updShifted.success).toBe(true);
+      expect(updShifted.rowsAffected).toBe(1);
+
+      // 3. Quoted literal keys like $."[*]"."[-1]"."[#]" in sqlite_json_update
+      const updQuotedSpecial = (await tools.get("sqlite_json_update")?.({
+        table: "documents",
+        column: "data",
+        path: '$."[*]"."[-1]"."[#]"',
+        value: "specialKeyVal",
+        conditions: { id: insDottedTbl.lastInsertRowid },
+      })) as { success: boolean; rowsAffected: number };
+      expect(updQuotedSpecial.success).toBe(true);
+      expect(updQuotedSpecial.rowsAffected).toBe(1);
+
+      // 4. Named CHECK (json_valid(doc)) constraint fallback on non-STRICT table
+      await adapter.executeWriteQuery(
+        `CREATE TABLE named_chk_tbl (
+          id INTEGER PRIMARY KEY,
+          doc TEXT,
+          CONSTRAINT chk_doc_valid CHECK (json_valid(doc))
+        )`,
+      );
+      const insNamedChk = (await tools.get("sqlite_json_insert")?.({
+        table: "named_chk_tbl",
+        column: "doc",
+        data: { ok: true },
+      })) as { success: boolean; rowsAffected: number };
+      expect(insNamedChk.success).toBe(true);
+      expect(insNamedChk.rowsAffected).toBe(1);
+
+      // 5. Attached database positional/options shift with dotted/hyphenated column and col alias
+      await tools.get("sqlite_attach_database")?.({
+        path: ":memory:",
+        alias: "aux_mut",
+      });
+      try {
+        await adapter.executeWriteQuery(
+          `CREATE TABLE aux_mut.aux_docs (id INTEGER PRIMARY KEY, "my.col" TEXT, "my-col" TEXT)`,
+        );
+        const auxIns1 = (await tools.get("sqlite_json_insert")?.({
+          table: "aux_mut",
+          column: "aux_docs",
+          data: "my.col",
+          otherColumns: { a: 1 },
+        })) as { success: boolean; rowsAffected: number };
+        expect(auxIns1.success).toBe(true);
+        expect(auxIns1.rowsAffected).toBe(1);
+
+        const auxIns2 = (await tools.get("sqlite_json_insert")?.({
+          table: "aux_mut",
+          column: "aux_docs",
+          data: { col: "my-col", data: { a: 2 }, otherColumns: { id: 10 } },
+        })) as { success: boolean; rowsAffected: number };
+        expect(auxIns2.success).toBe(true);
+        expect(auxIns2.rowsAffected).toBe(1);
+      } finally {
+        await tools.get("sqlite_detach_database")?.({ alias: "aux_mut" });
+      }
+    });
   });
 });
 
