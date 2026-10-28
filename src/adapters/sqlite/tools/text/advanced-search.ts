@@ -132,7 +132,61 @@ export function createAdvancedSearchTool(
               tableCheck = await validateTableExists(adapter, swappedTable);
               input.table = swappedTable;
             } else {
-              throw err;
+              try {
+                const innerParsed = parsedTbl.table.includes(".")
+                  ? parseTableReference(parsedTbl.table)
+                  : undefined;
+                const candidateTableRef =
+                  innerParsed?.schema !== undefined && innerParsed.schema !== ""
+                    ? buildAttachedCandidateTable(
+                        parsedTbl.schema,
+                        innerParsed.schema,
+                      )
+                    : parsedTbl.schema;
+                const candidateColName =
+                  innerParsed?.schema !== undefined && innerParsed.schema !== ""
+                    ? innerParsed.table
+                    : parsedTbl.table;
+                const candidateTblCheck = await validateTableExists(
+                  adapter,
+                  candidateTableRef,
+                );
+                const candidateCols = await getTableColumnSet(
+                  adapter,
+                  candidateTblCheck,
+                );
+                if (candidateCols.has(candidateColName.toLowerCase())) {
+                  tableCheck = candidateTblCheck;
+                  const prevCol = input.column;
+                  const prevTerm = input.searchTerm;
+                  input.table = candidateTableRef;
+                  input.column = candidateColName;
+                  if (
+                    prevCol.toLowerCase() !== candidateColName.toLowerCase()
+                  ) {
+                    input.searchTerm = prevCol;
+                    const trimmedPrevTerm = prevTerm.trim();
+                    if (/^(?:true|false)$/i.test(trimmedPrevTerm)) {
+                      input.includeFacets =
+                        trimmedPrevTerm.toLowerCase() === "true";
+                    } else if (
+                      trimmedPrevTerm !== "" &&
+                      Number.isFinite(Number(trimmedPrevTerm))
+                    ) {
+                      const numVal = Number(trimmedPrevTerm);
+                      if (numVal >= 0 && numVal < 1) {
+                        input.fuzzyThreshold = numVal;
+                      } else if (Number.isInteger(numVal) && numVal >= 1) {
+                        input.limit = numVal;
+                      }
+                    }
+                  }
+                } else {
+                  throw err;
+                }
+              } catch {
+                throw err;
+              }
             }
           } else if (input.column.includes(".")) {
             const parsedCol = parseTableReference(input.column);

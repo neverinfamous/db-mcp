@@ -505,6 +505,24 @@ const deriveTableFromQualifiedColumn = (
       return { table: `${dotParts[0]}.${dotParts[1]}`, column: dotParts[2] };
     }
   }
+  if (
+    (column === undefined || column === null) &&
+    typeof rawTable === "string" &&
+    rawTable.includes(".")
+  ) {
+    const dotParts = splitUnquotedDots(rawTable.trim());
+    if (
+      dotParts.length === 3 &&
+      dotParts[0] !== undefined &&
+      dotParts[0] !== "" &&
+      dotParts[1] !== undefined &&
+      dotParts[1] !== "" &&
+      dotParts[2] !== undefined &&
+      dotParts[2] !== ""
+    ) {
+      return { table: `${dotParts[0]}.${dotParts[1]}`, column: dotParts[2] };
+    }
+  }
   return { table: rawTable, column };
 };
 

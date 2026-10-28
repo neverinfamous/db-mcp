@@ -105,21 +105,35 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
               input.table = swappedTable;
             } else {
               try {
+                const innerParsed = parsedTbl.table.includes(".")
+                  ? parseTableReference(parsedTbl.table)
+                  : undefined;
+                const candidateTableRef =
+                  innerParsed?.schema !== undefined && innerParsed.schema !== ""
+                    ? buildAttachedCandidateTable(
+                        parsedTbl.schema,
+                        innerParsed.schema,
+                      )
+                    : parsedTbl.schema;
+                const candidateColName =
+                  innerParsed?.schema !== undefined && innerParsed.schema !== ""
+                    ? innerParsed.table
+                    : parsedTbl.table;
                 const candidateTblCheck = await validateTableExists(
                   adapter,
-                  parsedTbl.schema,
+                  candidateTableRef,
                 );
                 const candidateCols = await getTableColumnSet(
                   adapter,
                   candidateTblCheck,
                 );
-                if (candidateCols.has(parsedTbl.table.toLowerCase())) {
+                if (candidateCols.has(candidateColName.toLowerCase())) {
                   tableCheck = candidateTblCheck;
-                  input.table = parsedTbl.schema;
+                  input.table = candidateTableRef;
                   if (rawVectorCol !== undefined && rawQuery.trim() === "") {
                     rawQuery = rawVectorCol.replaceAll("\x00", "");
                   }
-                  rawVectorCol = parsedTbl.table;
+                  rawVectorCol = candidateColName;
                 } else {
                   throw err;
                 }

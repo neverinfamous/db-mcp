@@ -7474,6 +7474,7 @@ function normalizeParams(
         "text" in v ||
         "value" in v);
 
+    let wasSchemaCombined = false;
     if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
@@ -7524,6 +7525,7 @@ function normalizeParams(
             ? `${cleanArg0}.${rawTbl}`
             : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
+        wasSchemaCombined = true;
       } else if (
         isSwappedMainOrTemp &&
         ((args.length === 3 &&
@@ -7547,6 +7549,7 @@ function normalizeParams(
             ? `${cleanArg1}.${rawArg0}`
             : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
+        wasSchemaCombined = true;
       }
     }
 
@@ -7554,7 +7557,17 @@ function normalizeParams(
       typeof args[0] === "string"
         ? splitUnquotedDotsAdv(args[0].trim()).filter((p) => p !== "")
         : [];
+    const isTwoPartMainOrTemp =
+      firstArgDotParts.length === 2 &&
+      ["main", "temp"].includes(
+        (firstArgDotParts[0] ?? "")
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim()
+          .toLowerCase(),
+      );
     const hasOneArgQualifiedCol =
+      (!wasSchemaCombined || firstArgDotParts.length >= 3) &&
+      !isTwoPartMainOrTemp &&
       args.length >= 2 &&
       firstArgDotParts.length >= 2 &&
       ((args.length === 2 &&
@@ -7566,13 +7579,18 @@ function normalizeParams(
           (firstArgDotParts.length >= 3 ||
             (typeof args[1] === "string" &&
               (isTechniquesString(args[2]) ||
-                isNumericArg(args[2]) ||
-                isBooleanArg(args[2]) ||
+                (args.length > 3
+                  ? isNumericArg(args[2]) || isBooleanArg(args[2])
+                  : typeof args[2] === "number" ||
+                    typeof args[2] === "bigint" ||
+                    typeof args[2] === "boolean") ||
                 isWhereString(args[2]) ||
                 Array.isArray(args[2]) ||
                 args[2] instanceof Set ||
                 Object.prototype.toString.call(args[2]) === "[object Set]" ||
-                isRecord(args[2]) ||
+                (isRecord(args[2]) &&
+                  !hasColumnOpt(args[2]) &&
+                  !hasSearchTermOpt(args[2])) ||
                 args[2] === undefined ||
                 args[2] === null)))));
     const hasPositionalSearchTerm =
@@ -7824,6 +7842,32 @@ function normalizeParams(
       }
     }
 
+    const lastHybridArg = args[args.length - 1];
+    const hasTrailingHybridVecColOpt =
+      isRecord(lastHybridArg) &&
+      ("vectorColumn" in lastHybridArg ||
+        "vector_column" in lastHybridArg ||
+        "vectorCol" in lastHybridArg ||
+        "vecCol" in lastHybridArg ||
+        "embeddingColumn" in lastHybridArg ||
+        "vecColumn" in lastHybridArg ||
+        "column" in lastHybridArg ||
+        "columnName" in lastHybridArg ||
+        "col" in lastHybridArg ||
+        "field" in lastHybridArg);
+    const hasTrailingHybridQueryOrVecOpt =
+      isRecord(lastHybridArg) &&
+      ("query" in lastHybridArg ||
+        "searchTerm" in lastHybridArg ||
+        "search_term" in lastHybridArg ||
+        "search" in lastHybridArg ||
+        "text" in lastHybridArg ||
+        "term" in lastHybridArg ||
+        "q" in lastHybridArg ||
+        "queryVector" in lastHybridArg ||
+        "query_vector" in lastHybridArg ||
+        "embedding" in lastHybridArg ||
+        "vec" in lastHybridArg);
     const hasAnyVectorArg = args.slice(1).some(isVectorLikeArg);
     const nonConditionStringArgCount = args
       .slice(1)
@@ -7949,7 +7993,10 @@ function normalizeParams(
           markHybridAssigned("conditions");
         } else if (
           !assignedVectorColumn &&
-          (hasAnyVectorArg || nonConditionStringArgCount >= 2)
+          !hasTrailingHybridVecColOpt &&
+          (hasAnyVectorArg ||
+            hasTrailingHybridQueryOrVecOpt ||
+            nonConditionStringArgCount >= 2)
         ) {
           markHybridAssigned("vectorColumn");
         } else if (!assignedQuery) {
