@@ -663,7 +663,8 @@ export function createTruncateTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const parsedRef = parseTableReference(input.table);
         const candidateTable = parsedRef.schema === "" ? unquoteIdentifier(input.table) : unquoteIdentifier(parsedRef.table);
-        if (isSpatialiteSystemTable(candidateTable) || candidateTable.toLowerCase().startsWith("sqlite_")) {
+        const innerCandidate = unquoteIdentifier(parseTableReference(candidateTable).table);
+        if ([candidateTable, innerCandidate].some((c) => isSpatialiteSystemTable(c) || c.toLowerCase().startsWith("sqlite_"))) {
           return { ...formatHandlerError(new ValidationError(`Cannot truncate system table '${input.table}'`, "SYSTEM_TABLE_PROTECTED")), rowsAffected: 0 };
         }
       } catch {
@@ -674,6 +675,9 @@ export function createTruncateTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         const target = await resolveConvenienceTableTarget(adapter, input.table);
+        if (isSpatialiteSystemTable(target.table) || target.table.toLowerCase().startsWith("sqlite_")) {
+          return { ...formatHandlerError(new ValidationError(`Cannot truncate system table '${input.table}'`, "SYSTEM_TABLE_PROTECTED")), rowsAffected: 0 };
+        }
         const result = await adapter.executeWriteQuery(`DELETE FROM ${target.safeTable}`, queryParams);
         if (input.restartIdentity) {
           await adapter.executeWriteQuery(
