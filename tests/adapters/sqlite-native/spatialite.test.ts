@@ -2115,4 +2115,116 @@ describe("createSpatialImportTool", () => {
     expect(nonPlainDataRes.success).toBe(false);
     expect(nonPlainDataRes.code).toBe("VALIDATION_ERROR");
   });
+
+  it("should handle redundant/conflicting schema+tableName qualification, nested >53-bit JSON integers, empty FeatureCollection generated columns, Map additionalData, and shifted schema/table fallback", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockResolvedValue({ rows: [{ valid: 1 }] });
+    adapter.executeWriteQuery.mockResolvedValue({ rowsAffected: 1 });
+    const tool = createSpatialImportTool(adapter);
+
+    // 1. Redundant schema + tableName qualification ({ schema: "aux_imp", tableName: "aux_imp.places" })
+    const redundantSchemaRes = (await tool.handler(
+      {
+        schema: "aux_imp",
+        tableName: "aux_imp.places",
+        format: "wkt",
+        data: "POINT(1 2)",
+        additionalData: new Map<string, unknown>([
+          ["name", "Redundant"],
+          ["score", -0],
+        ]),
+      },
+      ctx,
+    )) as any;
+    expect(redundantSchemaRes.success).toBe(true);
+    expect(adapter.executeWriteQuery).toHaveBeenLastCalledWith(
+      expect.stringContaining('INSERT INTO "aux_imp"."places" ("geom", "name", "score")'),
+      ["POINT(1 2)", 4326, "Redundant", 0],
+    );
+
+    // 2. Conflicting schema + tableName ({ schema: "temp", tableName: "main.places" }) wraps unquoted table under temp
+    const conflictSchemaRes = (await tool.handler(
+      {
+        schema: "temp",
+        tableName: "main.places",
+        format: "wkt",
+        data: "POINT(3 4)",
+      },
+      ctx,
+    )) as any;
+    expect(conflictSchemaRes.success).toBe(true);
+    expect(adapter.executeWriteQuery).toHaveBeenLastCalledWith(
+      expect.stringContaining('INSERT INTO "temp"."main.places" ("geom")'),
+      ["POINT(3 4)", 4326],
+    );
+
+    // 3. Nested >53-bit integer in GeoJSON Feature properties serializes cleanly
+    const nestedBigIntRes = (await tool.handler(
+      {
+        tableName: "places",
+        format: "geojson",
+        data: '{"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"meta":{"bigId":9007199254740993}}}',
+      },
+      ctx,
+    )) as any;
+    expect(nestedBigIntRes.success).toBe(true);
+    expect(adapter.executeWriteQuery).toHaveBeenLastCalledWith(
+      expect.stringContaining('INSERT INTO "places" ("geom", "meta")'),
+      [
+        '{"type":"Point","coordinates":[1,2]}',
+        4326,
+        '{"bigId":"9007199254740993"}',
+      ],
+    );
+
+    // 4. Empty FeatureCollection with VIRTUAL/STORED generated column in additionalData throws GENERATED_COLUMN_MODIFICATION
+    adapter.executeReadQuery
+      .mockResolvedValueOnce({ rows: [{ name: "geom" }] }) // pragma_table_info
+      .mockResolvedValueOnce({
+        rows: [
+          { name: "geom", hidden: 0 },
+          { name: "gen_val", hidden: 2 },
+        ],
+      }); // pragma_table_xinfo
+    const emptyFcGenRes = (await tool.handler(
+      {
+        tableName: "places",
+        format: "geojson",
+        data: '{"type":"FeatureCollection","features":[]}',
+        additionalData: { gen_val: 10 },
+      },
+      ctx,
+    )) as any;
+    expect(emptyFcGenRes.success).toBe(false);
+    expect(emptyFcGenRes.code).toBe("GENERATED_COLUMN_MODIFICATION");
+    expect(emptyFcGenRes.category).toBe("validation");
+
+    // 5. Shifted (schema, tableName) recovery when tableName="aux_imp" and geometryColumn="places"
+    adapter.executeReadQuery
+      .mockResolvedValueOnce({ rows: [{ valid: 1 }] }) // ST_IsValid
+      .mockResolvedValueOnce({
+        rows: [{ name: "main" }, { name: "aux_imp" }],
+      }) // pragma_database_list
+      .mockResolvedValueOnce({ rows: [{ name: "geom" }] }) // pragma_table_info('places', 'aux_imp')
+      .mockResolvedValueOnce({ rows: [] }) // sqlite_temp_master in resolveSpatialTable
+      .mockResolvedValueOnce({ rows: [] }); // sqlite_master in resolveSpatialTable
+    adapter.executeWriteQuery
+      .mockRejectedValueOnce(new Error("SqliteError: no such table: aux_imp"))
+      .mockResolvedValueOnce({ rowsAffected: 1 });
+
+    const shiftedRes = (await tool.handler(
+      {
+        tableName: "aux_imp",
+        geometryColumn: "places",
+        format: "wkt",
+        data: "POINT(5 6)",
+      },
+      ctx,
+    )) as any;
+    expect(shiftedRes.success).toBe(true);
+    expect(adapter.executeWriteQuery).toHaveBeenLastCalledWith(
+      expect.stringContaining('INSERT INTO "aux_imp"."places" ("geom")'),
+      ["POINT(5 6)", 4326],
+    );
+  });
 });

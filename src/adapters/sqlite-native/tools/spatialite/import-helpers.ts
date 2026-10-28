@@ -475,11 +475,16 @@ export function processAdditionalData(
     if (finalValue === undefined) {
       finalValue = null;
     }
-    if (typeof finalValue === "number" && !Number.isFinite(finalValue)) {
-      return {
-        success: false,
-        error: `Invalid numeric value for column '${key}': must be a finite number`,
-      };
+    if (typeof finalValue === "number") {
+      if (!Number.isFinite(finalValue)) {
+        return {
+          success: false,
+          error: `Invalid numeric value for column '${key}': must be a finite number`,
+        };
+      }
+      if (Object.is(finalValue, -0)) {
+        finalValue = 0;
+      }
     }
     if (
       typeof finalValue === "bigint" &&
@@ -577,7 +582,18 @@ export function processAdditionalData(
             : Date.prototype.toISOString.call(finalValue);
       } else {
         try {
-          finalValue = JSON.stringify(finalValue);
+          finalValue = JSON.stringify(finalValue, (_k, v: unknown) => {
+            if (typeof v === "bigint") {
+              if (v < MIN_SQLITE_INT64 || v > MAX_SQLITE_INT64) {
+                throw new Error("BigInt exceeds 64-bit signed integer range");
+              }
+              return v.toString();
+            }
+            if (typeof v === "number" && Object.is(v, -0)) {
+              return 0;
+            }
+            return v;
+          });
         } catch (e) {
           return {
             success: false,

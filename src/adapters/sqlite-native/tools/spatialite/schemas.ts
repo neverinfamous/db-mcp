@@ -635,7 +635,17 @@ export const SpatialImportSchema = z.object({
     z.number().int().min(-1).max(9999999).optional().default(4326).describe("SRID of input data"),
   ),
   additionalData: z.preprocess(
-    (val: unknown) => (val === null ? undefined : val),
+    (val: unknown): unknown => {
+      if (val === null) return undefined;
+      if (val instanceof Map) {
+        const rec: Record<string, unknown> = {};
+        for (const [k, v] of val.entries()) {
+          rec[typeof k === "string" ? k : String(k)] = v;
+        }
+        return rec;
+      }
+      return val;
+    },
     z
       .record(z.string(), z.unknown())
       .optional()

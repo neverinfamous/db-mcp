@@ -101,10 +101,10 @@ export function createSpatialAnalysisTool(
                   : tblTrimmed;
               return `${schemaClean}.${quotedTbl}`;
             } else if (
-              parsedRef.schema.toLowerCase() !== "main" &&
-              parsedRef.schema.toLowerCase() !== "temp"
+              parsedRef.schema.toLowerCase() !== schemaClean.toLowerCase()
             ) {
-              return `${schemaClean}."${tblTrimmed.replace(/"/g, '""')}"`;
+              const tblUnquoted = unquoteIdentifier(tblTrimmed);
+              return `${schemaClean}."${tblUnquoted.replace(/"/g, '""')}"`;
             }
             return rawTbl;
           };

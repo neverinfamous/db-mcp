@@ -12782,13 +12782,26 @@ function normalizeParams(
     if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
-      /^(?:main|temp)$/i.test(
-        args[0].trim().replace(/^["'`[]|["'`\]]$/g, ""),
-      ) &&
       typeof args[1] === "string" &&
       args[1].trim() !== "" &&
       !isFormatArg(args[1]) &&
-      !isSpatialDataString(args[1])
+      !isSpatialDataString(args[1]) &&
+      !isNumericLikeSrid(args[1]) &&
+      (/^(?:main|temp)$/i.test(
+        args[0].trim().replace(/^["'`[]|["'`\]]$/g, ""),
+      ) ||
+        (args.length >= 4 &&
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
+            args[0].trim().replace(/^["'`[]|["'`\]]$/g, ""),
+          ) &&
+          typeof args[2] === "string" &&
+          args[2].trim() !== "" &&
+          !isFormatArg(args[2]) &&
+          !isSpatialDataString(args[2]) &&
+          !isNumericLikeSrid(args[2]) &&
+          (isFormatArg(args[3]) ||
+            isSpatialDataString(args[3]) ||
+            isGeoJsonDataRecord(args[3]))))
     ) {
       const schemaPrefix = args[0].trim().replace(/^["'`[]|["'`\]]$/g, "");
       const rawTbl = args[1].trim();
@@ -18810,6 +18823,17 @@ function normalizeParams(
         const isImportOptionKey = (k: string): boolean => {
           const val: unknown = Reflect.get(arg, k);
           if (
+            k === "schema" ||
+            k === "database" ||
+            k === "db" ||
+            k === "alias"
+          ) {
+            return (
+              result["schema"] === undefined &&
+              (typeof val === "string" || val === null)
+            );
+          }
+          if (
             k === "geometryColumn" ||
             k === "geometry_column" ||
             k === "geomColumn" ||
@@ -18836,6 +18860,10 @@ function normalizeParams(
                 "epsg" in arg ||
                 "crs" in arg ||
                 "srs" in arg ||
+                "schema" in arg ||
+                "database" in arg ||
+                "db" in arg ||
+                "alias" in arg ||
                 "additionalData" in arg ||
                 "additional_data" in arg ||
                 "additionalColumns" in arg ||
@@ -18868,7 +18896,12 @@ function normalizeParams(
             k === "extraData" ||
             k === "extra_data"
           ) {
-            return isRecord(val);
+            return (
+              val === null ||
+              isRecord(val) ||
+              val instanceof Map ||
+              Object.prototype.toString.call(val) === "[object Map]"
+            );
           }
           if (
             k === "format" ||

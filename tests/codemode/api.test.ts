@@ -5572,6 +5572,101 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should handle spatialiteImport attached-schema 3-identifier positional args, trailing schema options, and Map/null additionalData", async () => {
+      const importTool: ToolDefinition = {
+        name: "sqlite_spatialite_import",
+        description: "SpatiaLite import",
+        group: "geo",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const api = createSqliteApi([importTool]);
+      const geoApi = api.geo as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      // 5-arg (schema, tableName, geometryColumn, format, data)
+      await geoApi["spatialiteImport"]?.(
+        "aux_imp",
+        "places",
+        "geom",
+        "wkt",
+        "POINT(1 2)",
+      );
+      expect(importTool.handler).toHaveBeenLastCalledWith(
+        {
+          tableName: "aux_imp.places",
+          geometryColumn: "geom",
+          format: "wkt",
+          data: "POINT(1 2)",
+        },
+        expect.any(Object),
+      );
+
+      // 4-arg (schema, tableName, geometryColumn, data) with auto-detected format
+      await geoApi["spatialiteImport"]?.(
+        "aux_imp",
+        "places",
+        "geom",
+        "POINT(3 4)",
+      );
+      expect(importTool.handler).toHaveBeenLastCalledWith(
+        {
+          tableName: "aux_imp.places",
+          geometryColumn: "geom",
+          data: "POINT(3 4)",
+        },
+        expect.any(Object),
+      );
+
+      // Trailing options object with schema and srid
+      await geoApi["spatialiteImport"]?.("places", "wkt", "POINT(5 6)", {
+        schema: "temp",
+        srid: 4326,
+      });
+      expect(importTool.handler).toHaveBeenLastCalledWith(
+        {
+          tableName: "places",
+          format: "wkt",
+          data: "POINT(5 6)",
+          schema: "temp",
+          srid: 4326,
+        },
+        expect.any(Object),
+      );
+
+      // 2-arg + trailing { schema: "temp" }
+      await geoApi["spatialiteImport"]?.("places", "POINT(7 8)", {
+        schema: "temp",
+      });
+      expect(importTool.handler).toHaveBeenLastCalledWith(
+        {
+          tableName: "places",
+          data: "POINT(7 8)",
+          schema: "temp",
+        },
+        expect.any(Object),
+      );
+
+      // Map instance as additionalData
+      const addMap = new Map<string, unknown>([["name", "MapPt"]]);
+      await geoApi["spatialiteImport"]?.(
+        "places",
+        "wkt",
+        "POINT(9 10)",
+        addMap,
+      );
+      expect(importTool.handler).toHaveBeenLastCalledWith(
+        {
+          tableName: "places",
+          format: "wkt",
+          data: "POINT(9 10)",
+          additionalData: addMap,
+        },
+        expect.any(Object),
+      );
+    });
   });
 
   describe("getGroupMethods", () => {
