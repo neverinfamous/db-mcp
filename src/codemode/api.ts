@@ -14396,9 +14396,22 @@ function normalizeParams(
             .replace(/"[^"]*"|'[^']*'|`[^`]*`|\[[^\]]*\]/g, "x")
             .split(".")
         : [];
+    const isDottedTableColSets =
+      args.length >= 2 &&
+      !isTwoArgSchemaTableOpts &&
+      !isTwoArgColumnOpts &&
+      !isThreeArgPathOpts &&
+      !isSetsArg &&
+      (arg0UnquotedDots.length >= 3 ||
+        (arg0UnquotedDots.length === 2 &&
+          !["main", "temp"].includes(
+            (arg0UnquotedDots[0] ?? "").toLowerCase(),
+          ))) &&
+      isSetsPayload(args[1]);
     const isDottedTableColUpdate =
       args.length >= 3 &&
       !isSetsArg &&
+      !isDottedTableColSets &&
       !isThreeArgPathOpts &&
       (arg0UnquotedDots.length >= 3 ||
         (arg0UnquotedDots.length === 2 &&
@@ -14416,15 +14429,17 @@ function normalizeParams(
       ? ["schema"]
       : isTwoArgColumnOpts
         ? ["table", "conditions"]
-        : isThreeArgPathOpts
-          ? ["table", "column", "conditions"]
-          : isSetsArg
-            ? ["table", "column", "sets"]
-            : isDottedTableColUpdate
-              ? ["table", "path", "value"]
-              : ["table", "column", "path", "value"];
+        : isDottedTableColSets
+          ? ["table", "sets"]
+          : isThreeArgPathOpts
+            ? ["table", "column", "conditions"]
+            : isSetsArg
+              ? ["table", "column", "sets"]
+              : isDottedTableColUpdate
+                ? ["table", "path", "value"]
+                : ["table", "column", "path", "value"];
     const startIdx =
-      isTwoArgSchemaTableOpts || isTwoArgColumnOpts
+      isTwoArgSchemaTableOpts || isTwoArgColumnOpts || isDottedTableColSets
         ? 2
         : isThreeArgPathOpts || isSetsArg || isDottedTableColUpdate
           ? 3
@@ -14481,7 +14496,17 @@ function normalizeParams(
           (Array.isArray(fourthArgList) &&
             fourthArgList.length > 0 &&
             typeof fourthArgList[0] === "string" &&
-            fourthArgList[0].trim().startsWith("$"));
+            fourthArgList[0].trim().startsWith("$")) ||
+          (args.length === 4 &&
+            isRecord(args[3]) &&
+            ("path" in args[3] ||
+              "jsonPath" in args[3] ||
+              "targetPath" in args[3] ||
+              "objectPath" in args[3] ||
+              "arrayPath" in args[3] ||
+              "paths" in args[3] ||
+              "jsonPaths" in args[3] ||
+              "keys" in args[3]));
         const isSchemaPrefix =
           ["main", "temp"].includes(cleanArg0.toLowerCase()) ||
           (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) && hasPathFourthArg);
@@ -14548,18 +14573,82 @@ function normalizeParams(
         args = [combinedTbl, ...args.slice(2)];
       }
     }
+    const arg0UnquotedDots =
+      typeof args[0] === "string"
+        ? args[0]
+            .trim()
+            .replace(/"[^"]*"|'[^']*'|`[^`]*`|\[[^\]]*\]/g, "x")
+            .split(".")
+        : [];
+    const hasDottedArg0 =
+      arg0UnquotedDots.length >= 3 ||
+      (arg0UnquotedDots.length === 2 &&
+        !["main", "temp"].includes(
+          (arg0UnquotedDots[0] ?? "").toLowerCase(),
+        ));
+    const secondArgList =
+      args[1] instanceof Set ||
+      Object.prototype.toString.call(args[1]) === "[object Set]"
+        ? Array.from(args[1] as Iterable<unknown>)
+        : args[1];
+    const isDottedMultiPositionalPaths =
+      hasDottedArg0 &&
+      typeof args[1] === "string" &&
+      args[1].trim().startsWith("$") &&
+      typeof args[2] === "string" &&
+      args[2].trim().startsWith("$");
+    const isDottedPathsArray =
+      hasDottedArg0 &&
+      ((Array.isArray(secondArgList) &&
+        secondArgList.length > 0 &&
+        typeof secondArgList[0] === "string" &&
+        secondArgList[0].trim().startsWith("$")) ||
+        isDottedMultiPositionalPaths);
+    const isDottedSinglePath =
+      hasDottedArg0 &&
+      !isDottedPathsArray &&
+      typeof args[1] === "string" &&
+      /^(\$|\$\.|\$\[)/.test(args[1].trim()) &&
+      !(
+        args.length >= 3 &&
+        (typeof args[2] === "string"
+          ? args[2].trim().startsWith("$")
+          : Array.isArray(args[2]) &&
+            args[2].length > 0 &&
+            typeof args[2][0] === "string" &&
+            args[2][0].trim().startsWith("$"))
+      );
     const isMultiPositionalPaths =
+      !isDottedMultiPositionalPaths &&
       typeof args[2] === "string" &&
       args[2].trim().startsWith("$") &&
       typeof args[3] === "string" &&
       args[3].trim().startsWith("$");
     const isPathsArray =
-      Array.isArray(args[2]) ||
-      args[2] instanceof Set ||
-      Object.prototype.toString.call(args[2]) === "[object Set]" ||
-      isMultiPositionalPaths;
+      !isDottedPathsArray &&
+      !isDottedSinglePath &&
+      (Array.isArray(args[2]) ||
+        args[2] instanceof Set ||
+        Object.prototype.toString.call(args[2]) === "[object Set]" ||
+        isMultiPositionalPaths);
+    const isTwoArgRemoveSchemaTableOpts =
+      args.length === 2 &&
+      typeof args[0] === "string" &&
+      isRecord(args[1]) &&
+      ("table" in args[1] ||
+        "tableName" in args[1] ||
+        "table_name" in args[1] ||
+        "name" in args[1] ||
+        "tbl" in args[1]) &&
+      !(
+        "schema" in args[1] ||
+        "database" in args[1] ||
+        "db" in args[1] ||
+        "alias" in args[1]
+      );
     const isTwoArgRemoveColumnOpts =
       args.length === 2 &&
+      !isTwoArgRemoveSchemaTableOpts &&
       isRecord(args[1]) &&
       ("column" in args[1] ||
         "columnName" in args[1] ||
@@ -14572,6 +14661,8 @@ function normalizeParams(
         "data_column" in args[1]);
     const isThreeArgRemovePathOpts =
       args.length === 3 &&
+      !isDottedPathsArray &&
+      !isDottedSinglePath &&
       isRecord(args[2]) &&
       ("path" in args[2] ||
         "jsonPath" in args[2] ||
@@ -14581,14 +14672,27 @@ function normalizeParams(
         "paths" in args[2] ||
         "jsonPaths" in args[2] ||
         "keys" in args[2]);
-    const dynamicMapping: string[] = isTwoArgRemoveColumnOpts
-      ? ["table", "conditions"]
-      : isThreeArgRemovePathOpts
-        ? ["table", "column", "conditions"]
-        : ["table", "column", isPathsArray ? "paths" : "path"];
+    const dynamicMapping: string[] = isTwoArgRemoveSchemaTableOpts
+      ? ["schema"]
+      : isTwoArgRemoveColumnOpts
+        ? ["table", "conditions"]
+        : isDottedPathsArray
+          ? ["table", "paths"]
+          : isDottedSinglePath
+            ? ["table", "path"]
+            : isThreeArgRemovePathOpts
+              ? ["table", "column", "conditions"]
+              : ["table", "column", isPathsArray ? "paths" : "path"];
     const restKeys = ["conditions", "expectedVersion"];
-    let acceptingMorePaths = isMultiPositionalPaths;
-    const removeStartIdx = isTwoArgRemoveColumnOpts ? 2 : 3;
+    let acceptingMorePaths =
+      isMultiPositionalPaths || isDottedMultiPositionalPaths;
+    const removeStartIdx =
+      isTwoArgRemoveSchemaTableOpts ||
+      isTwoArgRemoveColumnOpts ||
+      isDottedPathsArray ||
+      isDottedSinglePath
+        ? 2
+        : 3;
     for (let i = removeStartIdx; i < args.length; i++) {
       const arg = args[i];
       if (

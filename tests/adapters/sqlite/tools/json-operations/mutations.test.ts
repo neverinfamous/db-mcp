@@ -1095,13 +1095,122 @@ describe("JSON Operations Tools - Mutations", () => {
         scopes: ["read", "write", "admin"],
       });
       const sqlite = api.createSandboxBindings() as {
+        admin: {
+          attach: (path: string, alias: string) => Promise<unknown>;
+          detach: (alias: string) => Promise<unknown>;
+        };
         json: {
+          set: (...args: unknown[]) => Promise<{ rowsAffected: number }>;
+          remove: (...args: unknown[]) => Promise<{ rowsAffected: number }>;
           arrayAppend: (...args: unknown[]) => Promise<{ rowsAffected: number }>;
           append: (...args: unknown[]) => Promise<{ rowsAffected: number }>;
           push: (...args: unknown[]) => Promise<{ rowsAffected: number }>;
           keys: (...args: unknown[]) => Promise<{ keys: string[]; rowCount: number }>;
         };
       };
+
+      // Dotted table.column in object and positional forms for set & remove
+      expect(
+        (
+          await sqlite.json.set({
+            table: "json_docs.data",
+            path: "$.dotTbl",
+            value: 1,
+            conditions: { id: 1 },
+          })
+        ).rowsAffected,
+      ).toBe(1);
+      expect(
+        (
+          await sqlite.json.set({
+            column: "json_docs.data",
+            path: "$.dotCol",
+            value: 2,
+            conditions: { id: 1 },
+          })
+        ).rowsAffected,
+      ).toBe(1);
+      expect(
+        (await sqlite.json.set("json_docs.data", "$.dotPos", 3, { id: 1 }))
+          .rowsAffected,
+      ).toBe(1);
+      expect(
+        (
+          await sqlite.json.set(
+            "json_docs.data",
+            { "$.dotSetMap": 4 },
+            { id: 1 },
+          )
+        ).rowsAffected,
+      ).toBe(1);
+      expect(
+        (
+          await sqlite.json.remove({
+            table: "json_docs.data",
+            path: "$.dotTbl",
+            conditions: { id: 1 },
+          })
+        ).rowsAffected,
+      ).toBe(1);
+      expect(
+        (
+          await sqlite.json.remove({
+            column: "json_docs.data",
+            path: "$.dotCol",
+            conditions: { id: 1 },
+          })
+        ).rowsAffected,
+      ).toBe(1);
+      expect(
+        (
+          await sqlite.json.remove(
+            "json_docs.data",
+            "$.dotPos",
+            "$.dotSetMap",
+            { id: 1 },
+          )
+        ).rowsAffected,
+      ).toBe(1);
+
+      // Attached schema 2-arg and 4-arg trailing options for set & remove
+      await sqlite.admin.attach(":memory:", "att_j6");
+      try {
+        await adapter.executeWriteQuery(
+          "CREATE TABLE att_j6.att_docs (id INTEGER PRIMARY KEY, doc TEXT)",
+        );
+        await adapter.executeWriteQuery(
+          'INSERT INTO att_j6.att_docs (id, doc) VALUES (1, \'{"a":1}\')',
+        );
+        expect(
+          (
+            await sqlite.json.set("att_j6", "att_docs", "doc", {
+              path: "$.b",
+              value: 2,
+              conditions: { id: 1 },
+            })
+          ).rowsAffected,
+        ).toBe(1);
+        expect(
+          (
+            await sqlite.json.remove("att_j6", {
+              table: "att_docs",
+              column: "doc",
+              path: "$.b",
+              conditions: { id: 1 },
+            })
+          ).rowsAffected,
+        ).toBe(1);
+        expect(
+          (
+            await sqlite.json.remove("att_j6", "att_docs", "doc", {
+              path: "$.a",
+              conditions: { id: 1 },
+            })
+          ).rowsAffected,
+        ).toBe(1);
+      } finally {
+        await sqlite.admin.detach("att_j6");
+      }
 
       // 5th arg condition map on arrayAppend: should only append to row 1
       const appRes = await sqlite.json.arrayAppend(

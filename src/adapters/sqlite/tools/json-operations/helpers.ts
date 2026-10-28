@@ -472,12 +472,75 @@ function splitLastUnquotedDot(
 export async function resolveDottedTableColumnParam(
   adapter: SqliteAdapter,
   params: unknown,
-  pathsTargetKey: "path" | "paths" | "selectPaths" = "path",
+  pathsTargetKey: "path" | "paths" | "selectPaths" | "sets" = "path",
 ): Promise<unknown> {
   if (!isRecord(params)) return params;
   const rawTable = params["table"];
   const rawCol = params["column"];
+  const isSetEntryRecord = (e: unknown): boolean =>
+    isRecord(e) &&
+    (typeof e["path"] === "string" || typeof e["jsonPath"] === "string") &&
+    ("value" in e || "newValue" in e || "data" in e);
+  const isRawColSetsPayload = (() => {
+    if (
+      Array.isArray(rawCol) ||
+      rawCol instanceof Set ||
+      Object.prototype.toString.call(rawCol) === "[object Set]"
+    ) {
+      const arr = Array.isArray(rawCol)
+        ? rawCol
+        : Array.from(rawCol as Iterable<unknown>);
+      return arr.length > 0 && arr.every(isSetEntryRecord);
+    }
+    if (
+      rawCol instanceof Map ||
+      Object.prototype.toString.call(rawCol) === "[object Map]"
+    ) {
+      const entries = Array.from(rawCol as Iterable<[unknown, unknown]>);
+      return (
+        pathsTargetKey === "sets" &&
+        entries.length > 0 &&
+        entries.every(([k]) => typeof k === "string" && k.trim().startsWith("$"))
+      );
+    }
+    if (isRecord(rawCol)) {
+      if (isSetEntryRecord(rawCol)) return true;
+      const keys = Object.keys(rawCol);
+      return (
+        pathsTargetKey === "sets" &&
+        keys.length > 0 &&
+        keys.every((k) => k.trim().startsWith("$"))
+      );
+    }
+    if (typeof rawCol === "string") {
+      const trimmed = rawCol.trim();
+      if (
+        (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
+        (trimmed.startsWith("{") && trimmed.endsWith("}"))
+      ) {
+        try {
+          const parsed: unknown = JSON.parse(trimmed);
+          if (Array.isArray(parsed)) {
+            return parsed.length > 0 && parsed.every(isSetEntryRecord);
+          }
+          if (isRecord(parsed)) {
+            if (isSetEntryRecord(parsed)) return true;
+            const keys = Object.keys(parsed);
+            return (
+              pathsTargetKey === "sets" &&
+              keys.length > 0 &&
+              keys.every((k) => k.trim().startsWith("$"))
+            );
+          }
+        } catch {
+          return false;
+        }
+      }
+    }
+    return false;
+  })();
   const isRawColCondArray = (() => {
+    if (isRawColSetsPayload) return false;
     if (
       Array.isArray(rawCol) ||
       rawCol instanceof Set ||
@@ -503,6 +566,7 @@ export async function resolveDottedTableColumnParam(
     return false;
   })();
   const isRawColPathsLike =
+    !isRawColSetsPayload &&
     !isRawColCondArray &&
     (Array.isArray(rawCol) ||
       rawCol instanceof Set ||
@@ -510,6 +574,7 @@ export async function resolveDottedTableColumnParam(
       (typeof rawCol === "string" &&
         (rawCol.trim().startsWith("[") || rawCol.includes(","))));
   const isRawColWhereCondition =
+    !isRawColSetsPayload &&
     isRecord(rawCol) &&
     ("column" in rawCol || "field" in rawCol || "col" in rawCol) &&
     ("operator" in rawCol ||
@@ -518,12 +583,13 @@ export async function resolveDottedTableColumnParam(
       "val" in rawCol) &&
     !Object.keys(rawCol).some((k) => k.trim().startsWith("$"));
   const isRawColFilterOrCondObj =
-    isRecord(rawCol) ||
-    rawCol instanceof Map ||
-    Object.prototype.toString.call(rawCol) === "[object Map]" ||
-    (typeof rawCol === "string" &&
-      rawCol.trim().startsWith("{") &&
-      rawCol.trim().endsWith("}"));
+    !isRawColSetsPayload &&
+    (isRecord(rawCol) ||
+      rawCol instanceof Map ||
+      Object.prototype.toString.call(rawCol) === "[object Map]" ||
+      (typeof rawCol === "string" &&
+        rawCol.trim().startsWith("{") &&
+        rawCol.trim().endsWith("}")));
   const isRawColWhereClauseStr =
     typeof rawCol === "string" &&
     !rawCol.trim().startsWith("$") &&
@@ -535,6 +601,7 @@ export async function resolveDottedTableColumnParam(
     (rawCol === undefined ||
       rawCol === null ||
       (typeof rawCol === "string" && rawCol.trim().startsWith("$")) ||
+      isRawColSetsPayload ||
       isRawColCondArray ||
       isRawColPathsLike ||
       isRawColFilterOrCondObj ||
@@ -560,12 +627,51 @@ export async function resolveDottedTableColumnParam(
             table: split.prefix,
             column: split.suffix,
           };
-          if (typeof rawCol === "string" && rawCol.trim().startsWith("$")) {
-            if (
-              pathsTargetKey !== "path" &&
-              params[pathsTargetKey] === undefined
+          if (isRawColSetsPayload) {
+            if (params["sets"] === undefined) {
+              nextParams["sets"] = rawCol;
+              if (params["path"] !== undefined) {
+                if (params["conditions"] === undefined) {
+                  nextParams["conditions"] = params["path"];
+                } else if (params["expectedVersion"] === undefined) {
+                  nextParams["expectedVersion"] = params["conditions"];
+                  nextParams["conditions"] = params["path"];
+                }
+                delete nextParams["path"];
+              }
+            }
+          } else if (typeof rawCol === "string" && rawCol.trim().startsWith("$")) {
+            if (pathsTargetKey === "paths") {
+              if (
+                typeof params["path"] === "string" &&
+                params["path"].trim().startsWith("$")
+              ) {
+                nextParams["paths"] = [rawCol, params["path"]];
+                delete nextParams["path"];
+              } else if (Array.isArray(params["paths"])) {
+                nextParams["paths"] = [
+                  rawCol,
+                  ...(params["paths"] as unknown[]),
+                ];
+              } else if (
+                params["paths"] === undefined &&
+                params["path"] === undefined
+              ) {
+                nextParams["paths"] = rawCol;
+              } else if (params["path"] !== undefined) {
+                nextParams["path"] = rawCol;
+                if (params["conditions"] === undefined) {
+                  nextParams["conditions"] = params["path"];
+                } else if (params["expectedVersion"] === undefined) {
+                  nextParams["expectedVersion"] = params["conditions"];
+                  nextParams["conditions"] = params["path"];
+                }
+              }
+            } else if (
+              pathsTargetKey === "selectPaths" &&
+              params["selectPaths"] === undefined
             ) {
-              nextParams[pathsTargetKey] = rawCol;
+              nextParams["selectPaths"] = rawCol;
             } else if (
               params["path1"] !== undefined &&
               params["path2"] === undefined
@@ -577,6 +683,15 @@ export async function resolveDottedTableColumnParam(
             } else if (params["value"] === undefined) {
               nextParams["path"] = rawCol;
               nextParams["value"] = params["path"];
+            } else {
+              nextParams["path"] = rawCol;
+              nextParams["value"] = params["path"];
+              if (params["conditions"] === undefined) {
+                nextParams["conditions"] = params["value"];
+              } else if (params["expectedVersion"] === undefined) {
+                nextParams["expectedVersion"] = params["conditions"];
+                nextParams["conditions"] = params["value"];
+              }
             }
           } else if (isRawColPathsLike) {
             const targetKey =

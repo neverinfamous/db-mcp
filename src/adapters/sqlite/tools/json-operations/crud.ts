@@ -500,6 +500,16 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
           ),
           ["table", "column"],
         );
+        aliasedParams = await resolveAttachedSchemaPositionalShift(
+          adapter,
+          aliasedParams,
+          "path",
+        );
+        aliasedParams = await resolveDottedTableColumnParam(
+          adapter,
+          aliasedParams,
+          "sets",
+        );
         if (isRecord(aliasedParams)) {
           if (
             aliasedParams["path"] instanceof Set ||
@@ -866,6 +876,16 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
             ),
           ),
           ["table", "column"],
+        );
+        aliasedParams = await resolveAttachedSchemaPositionalShift(
+          adapter,
+          aliasedParams,
+          "path",
+        );
+        aliasedParams = await resolveDottedTableColumnParam(
+          adapter,
+          aliasedParams,
+          "paths",
         );
         if (
           isRecord(aliasedParams) &&
@@ -1525,6 +1545,15 @@ export function createJsonArrayAppendTool(
             ),
           ),
           ["table", "column"],
+        );
+        aliasedParams = await resolveAttachedSchemaPositionalShift(
+          adapter,
+          aliasedParams,
+          "path",
+        );
+        aliasedParams = await resolveDottedTableColumnParam(
+          adapter,
+          aliasedParams,
         );
         aliasedParams = unwrapSinglePathParam(aliasedParams);
         input = JsonArrayAppendSchema.parse(aliasedParams);
