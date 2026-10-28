@@ -361,7 +361,15 @@ function normalizeParams(
       const normalized: Record<string, unknown> = {};
       for (const [key, value] of Object.entries(arg)) {
         const camelKey = key.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
-        normalized[camelKey] = value;
+        if (
+          normalized[camelKey] === undefined ||
+          (normalized[camelKey] === null &&
+            value !== null &&
+            value !== undefined) ||
+          (key === camelKey && value !== null && value !== undefined)
+        ) {
+          normalized[camelKey] = value;
+        }
       }
       if (
         (methodName === "valid" ||
@@ -2786,23 +2794,26 @@ function normalizeParams(
     ) {
       effectiveParamMapping = ["alias", "filepath"];
     } else if (isRecord(args[1])) {
-      const hasAliasKey =
-        "alias" in args[1] ||
-        "schema" in args[1] ||
-        "database" in args[1] ||
-        "db" in args[1] ||
-        "name" in args[1] ||
-        "target" in args[1];
-      const hasFilepathKey =
-        "filepath" in args[1] ||
-        "filePath" in args[1] ||
-        "file_path" in args[1] ||
-        "path" in args[1] ||
-        "file" in args[1] ||
-        "targetPath" in args[1] ||
-        "target_path" in args[1] ||
-        "sourcePath" in args[1] ||
-        "source_path" in args[1];
+      const arg1 = args[1];
+      const hasAliasKey = [
+        "alias",
+        "schema",
+        "database",
+        "db",
+        "name",
+        "target",
+      ].some((k) => arg1[k] !== undefined && arg1[k] !== null);
+      const hasFilepathKey = [
+        "filepath",
+        "filePath",
+        "file_path",
+        "path",
+        "file",
+        "targetPath",
+        "target_path",
+        "sourcePath",
+        "source_path",
+      ].some((k) => arg1[k] !== undefined && arg1[k] !== null);
       if (!hasAliasKey && hasFilepathKey) {
         effectiveParamMapping = ["alias", "filepath"];
       }
@@ -2828,25 +2839,25 @@ function normalizeParams(
     ) {
       effectiveParamMapping = ["schema", "outputPath"];
     } else if (isRecord(args[1])) {
-      const hasSchemaKey =
-        "schema" in args[1] ||
-        "database" in args[1] ||
-        "db" in args[1] ||
-        "alias" in args[1];
-      const hasOutputPathKey =
-        "outputPath" in args[1] ||
-        "output_path" in args[1] ||
-        "targetPath" in args[1] ||
-        "target_path" in args[1] ||
-        "backupPath" in args[1] ||
-        "backup_path" in args[1] ||
-        "filePath" in args[1] ||
-        "file_path" in args[1] ||
-        "filepath" in args[1] ||
-        "path" in args[1] ||
-        "file" in args[1] ||
-        "destination" in args[1] ||
-        "dest" in args[1];
+      const arg1 = args[1];
+      const hasSchemaKey = ["schema", "database", "db", "alias"].some(
+        (k) => arg1[k] !== undefined && arg1[k] !== null,
+      );
+      const hasOutputPathKey = [
+        "outputPath",
+        "output_path",
+        "targetPath",
+        "target_path",
+        "backupPath",
+        "backup_path",
+        "filePath",
+        "file_path",
+        "filepath",
+        "path",
+        "file",
+        "destination",
+        "dest",
+      ].some((k) => arg1[k] !== undefined && arg1[k] !== null);
       if (!hasSchemaKey && hasOutputPathKey) {
         effectiveParamMapping = ["schema", "outputPath"];
       }
@@ -22451,12 +22462,21 @@ function normalizeParams(
         if (
           !mappedKeys.includes(camelKey) ||
           ((result[camelKey] === undefined || result[camelKey] === null) &&
-            value !== undefined) ||
+            value !== undefined &&
+            value !== null) ||
           (camelKey === "pattern" &&
             (value instanceof RegExp ||
               Object.prototype.toString.call(value) === "[object RegExp]"))
         ) {
-          restOptions[camelKey] = value;
+          if (
+            restOptions[camelKey] === undefined ||
+            (restOptions[camelKey] === null &&
+              value !== null &&
+              value !== undefined) ||
+            (key === camelKey && value !== null && value !== undefined)
+          ) {
+            restOptions[camelKey] = value;
+          }
         }
       }
       Object.assign(result, restOptions);
