@@ -105,6 +105,31 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
                 }
               }
             }
+            if (
+              !recovered &&
+              typeof params === "object" &&
+              params !== null &&
+              Reflect.get(params, "_speculativeSchemaCombine") === true
+            ) {
+              let partAExists = false;
+              try {
+                await validateTableExists(adapter, partA);
+                partAExists = true;
+              } catch {
+                // ignore
+              }
+              if (partAExists) {
+                TopNSchema.parse({
+                  ...(typeof aliasedParams === "object" &&
+                  aliasedParams !== null
+                    ? aliasedParams
+                    : {}),
+                  table: partA,
+                  column: partB,
+                  n: columnName,
+                });
+              }
+            }
           }
           if (!recovered) throw tableErr;
           tableCheck = recovered;
@@ -161,7 +186,10 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
             cols = (pragmaRes.rows ?? [])
               .filter((r) => Number(r["hidden"] ?? 0) !== 1)
               .map((r) => ({
-                name: typeof r["name"] === "string" ? r["name"] : "",
+                name:
+                  typeof r["name"] === "string" || typeof r["name"] === "number"
+                    ? String(r["name"])
+                    : "",
                 type: typeof r["type"] === "string" ? r["type"] : "",
               }))
               .filter((c) => c.name !== "");
@@ -169,8 +197,13 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
             cols = [];
           }
           if (cols.length === 0) {
-            const tableInfo = await adapter.describeTable(tableName);
-            cols = tableInfo.columns ?? [];
+            try {
+              const tableInfo = await adapter.describeTable(tableName);
+              cols = tableInfo.columns ?? [];
+            } catch {
+              cols = [];
+            }
+
           }
           return cols;
         };

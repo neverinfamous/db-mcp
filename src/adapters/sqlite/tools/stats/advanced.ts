@@ -107,6 +107,31 @@ export function createDistinctValuesTool(
                 }
               }
             }
+            if (
+              !recovered &&
+              typeof params === "object" &&
+              params !== null &&
+              Reflect.get(params, "_speculativeSchemaCombine") === true
+            ) {
+              let partAExists = false;
+              try {
+                await validateTableExists(adapter, partA);
+                partAExists = true;
+              } catch {
+                // ignore
+              }
+              if (partAExists) {
+                DistinctValuesSchema.parse({
+                  ...(typeof aliasedParams === "object" &&
+                  aliasedParams !== null
+                    ? aliasedParams
+                    : {}),
+                  table: partA,
+                  column: partB,
+                  limit: columnName,
+                });
+              }
+            }
           }
           if (!recovered) throw tableErr;
           tableCheck = recovered;
@@ -221,6 +246,31 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
                 } catch {
                   // ignore
                 }
+              }
+            }
+            if (
+              !recovered &&
+              typeof params === "object" &&
+              params !== null &&
+              Reflect.get(params, "_speculativeSchemaCombine") === true
+            ) {
+              let partAExists = false;
+              try {
+                await validateTableExists(adapter, partA);
+                partAExists = true;
+              } catch {
+                // ignore
+              }
+              if (partAExists) {
+                DistinctValuesSchema.parse({
+                  ...(typeof aliasedParams === "object" &&
+                  aliasedParams !== null
+                    ? aliasedParams
+                    : {}),
+                  table: partA,
+                  column: partB,
+                  limit: columnName,
+                });
               }
             }
           }

@@ -8690,7 +8690,11 @@ function normalizeParams(
     const isDirectionString = (v: unknown): boolean =>
       typeof v === "string" &&
       ["asc", "desc", "ascending", "descending"].includes(
-        v.trim().toLowerCase(),
+        v
+          .trim()
+          .replace(/^["'`]+|["'`]+$/g, "")
+          .trim()
+          .toLowerCase(),
       );
     const isNumericArg = (v: unknown): boolean =>
       typeof v === "number" ||
@@ -8733,7 +8737,12 @@ function normalizeParams(
         return false;
       }
       const trimmed = v.trim();
-      if (trimmed === "*" || /^[a-zA-Z_][a-zA-Z0-9_]*\.\*$/.test(trimmed)) {
+      if (
+        trimmed === "*" ||
+        /^(?:[a-zA-Z_][a-zA-Z0-9_]*|"[^"]+"|'[^']+'|`[^`]+`|\[[^\]]+\])(?:\.(?:[a-zA-Z_][a-zA-Z0-9_]*|"[^"]+"|'[^']+'|`[^`]+`|\[[^\]]+\]))?\.\*$/.test(
+          trimmed,
+        )
+      ) {
         return true;
       }
       if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
@@ -8795,20 +8804,15 @@ function normalizeParams(
         !isKnownSchema &&
         ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !cleanArg0.includes(".");
-      const isCustomSchemaWith4thArg =
-        args.length >= 4 &&
+      const isCustomSchemaWithCol =
+        args.length >= 3 &&
         cleanArg0 !== "" &&
         !isWhereString(args[0]) &&
         !isNumericArg(args[0]) &&
         !isDirectionString(args[0]) &&
-        !isSelectColsString(args[0]) &&
-        (isNumericArg(args[3]) ||
-          isDirectionString(args[3]) ||
-          isSelectColsArg(args[3]) ||
-          isCondArg(args[3]) ||
-          isRecord(args[3]));
+        !isSelectColsString(args[0]);
       if (
-        (isKnownSchema || isCustomSchemaWith4thArg || thirdIsColRecord) &&
+        (isKnownSchema || isCustomSchemaWithCol || thirdIsColRecord) &&
         cleanArg0 !== "" &&
         !isWhereString(args[0]) &&
         !isNumericArg(args[0]) &&
@@ -8822,6 +8826,13 @@ function normalizeParams(
         !isSelectColsString(args[1]) &&
         (thirdIsCol || thirdIsColRecord)
       ) {
+        if (!isKnownSchema && !thirdIsColRecord) {
+          Object.defineProperty(result, "_speculativeSchemaCombine", {
+            value: true,
+            enumerable: false,
+            configurable: true,
+          });
+        }
         const combinedTbl =
           /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
           /^["'`[].*["'`\]]$/.test(rawTbl)
@@ -8966,6 +8977,13 @@ function normalizeParams(
         isNaN(Number(cleanArg1)) &&
         (thirdIsCol || thirdIsColRecord)
       ) {
+        if (!isKnownSchema && !thirdIsColRecord) {
+          Object.defineProperty(result, "_speculativeSchemaCombine", {
+            value: true,
+            enumerable: false,
+            configurable: true,
+          });
+        }
         const combinedTbl =
           /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
           /^["'`[].*["'`\]]$/.test(rawTbl)

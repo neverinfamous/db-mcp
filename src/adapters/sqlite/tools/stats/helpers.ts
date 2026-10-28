@@ -149,13 +149,26 @@ export function resolveStatWhereAliases(raw: unknown): unknown {
     typeof obj["table"] === "string" &&
     obj["table"].trim() !== ""
   ) {
-    const parsedTbl = parseTableReference(obj["table"]);
+    const cleanSchemaForTbl = unquoteIdentifier(schemaCandidate.trim());
+    const schemaPartForTbl = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaForTbl)
+      ? cleanSchemaForTbl
+      : quoteSingleIdentifier(cleanSchemaForTbl);
+    const rawTblForSchema = obj["table"].trim();
+    const parsedTbl = parseTableReference(rawTblForSchema);
+    if (
+      parsedTbl.schema !== undefined &&
+      parsedTbl.schema !== "" &&
+      parsedTbl.schema.toLowerCase() !== cleanSchemaForTbl.toLowerCase() &&
+      !["main", "temp"].includes(parsedTbl.schema.toLowerCase())
+    ) {
+      obj["table"] = `${schemaPartForTbl}.${quoteSingleIdentifier(unquoteIdentifier(rawTblForSchema))}`;
+    }
     if (parsedTbl.schema === undefined || parsedTbl.schema === "") {
       const cleanSchema = unquoteIdentifier(schemaCandidate.trim());
       const schemaPart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchema)
         ? cleanSchema
         : quoteSingleIdentifier(cleanSchema);
-      const rawTbl = obj["table"].trim();
+      const rawTbl = rawTblForSchema;
       const tblPart = rawTbl.startsWith(".")
         ? quoteSingleIdentifier(unquoteIdentifier(rawTbl))
         : rawTbl;
