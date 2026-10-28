@@ -351,9 +351,22 @@ export function createPragmaSettingsTool(
               dbNames.some((n) => n.toLowerCase() === basePragmaName)
             ) {
               const swappedSchema = cleanPragmaName;
-              cleanPragmaName = targetSchema;
-              basePragmaName = cleanPragmaName.toLowerCase();
-              targetSchema = swappedSchema;
+              if (
+                targetValue !== undefined &&
+                typeof targetValue === "string" &&
+                /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
+                  stripBalancedPragmaQuotes(targetValue),
+                )
+              ) {
+                cleanPragmaName = stripBalancedPragmaQuotes(targetValue);
+                basePragmaName = cleanPragmaName.toLowerCase();
+                targetValue = input.schema ?? targetSchema;
+                targetSchema = swappedSchema;
+              } else {
+                cleanPragmaName = targetSchema;
+                basePragmaName = cleanPragmaName.toLowerCase();
+                targetSchema = swappedSchema;
+              }
             }
           }
         }
@@ -443,7 +456,25 @@ export function createPragmaSettingsTool(
           }
 
           // Just read value
-          const result = await adapter.executeQuery(`PRAGMA ${sqlPragma}`);
+          const result = await adapter
+            .executeQuery(`PRAGMA ${sqlPragma}`)
+            .catch((readErr: unknown) => {
+              const readMsg =
+                readErr instanceof Error ? readErr.message : String(readErr);
+              if (
+                !readMsg.toLowerCase().includes("unknown database") &&
+                (readMsg.includes("does not return data") ||
+                  readMsg.includes("SQL logic error") ||
+                  readMsg.includes("syntax error"))
+              ) {
+                throw new ValidationError(
+                  `Unknown or write-only PRAGMA: '${canonicalPragma}'`,
+                  "VALIDATION_ERROR",
+                  { suggestion: "Verify the PRAGMA name is correct" },
+                );
+              }
+              throw readErr;
+            });
           const value = getPragmaValue(result.rows, basePragmaName);
 
           // SQLite returns 0 rows for unknown or write-only PRAGMAs

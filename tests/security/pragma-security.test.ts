@@ -368,6 +368,30 @@ describe("Security: PRAGMA Operations", () => {
       expect(emptyFkCheck.success).toBe(true);
       expect(Array.isArray(emptyFkCheck.value)).toBe(true);
     });
+
+    it("should resolve swapped attached-DB 3-arg and unknown-pragma parameters with canonical PRAGMA names", async () => {
+      await adapter.executeQuery("ATTACH DATABASE ':memory:' AS test_pragma_sec");
+      try {
+        const disallowedRotated = (await getTool("sqlite_pragma_settings")({
+          pragma: "test_pragma_sec",
+          value: "key",
+          schema: "secret",
+        })) as { success: boolean; error: string };
+        expect(disallowedRotated.success).toBe(false);
+        expect(disallowedRotated.error).toContain("test_pragma_sec.key");
+
+        const unknownSwapped = (await getTool("sqlite_pragma_settings")({
+          pragma: "test_pragma_sec",
+          value: "unknown_pragma_xyz",
+        })) as { success: boolean; error: string };
+        expect(unknownSwapped.success).toBe(false);
+        expect(unknownSwapped.error).toContain(
+          "test_pragma_sec.unknown_pragma_xyz",
+        );
+      } finally {
+        await adapter.executeQuery("DETACH DATABASE test_pragma_sec");
+      }
+    });
   });
 });
 
