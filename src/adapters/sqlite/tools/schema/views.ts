@@ -10,7 +10,11 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { idempotent } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
+import {
+  parseTableReference,
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/identifiers.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -106,12 +110,17 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
         let schemaPrefix = parsed.schema ?? null;
         let actualViewName = parsed.table;
 
+        const unquotedRawTable = unquoteIdentifier(
+          parseTableReference(rawUnquotedView).table.trim(),
+        ).trim();
+
         // Check for SpatiaLite system views or SQLite internal views
         if (
           isSpatialiteSystemView(actualViewName) ||
           isSpatialiteSystemView(rawUnquotedView) ||
           actualViewName.toLowerCase().startsWith("sqlite_") ||
-          rawUnquotedView.toLowerCase().startsWith("sqlite_")
+          rawUnquotedView.toLowerCase().startsWith("sqlite_") ||
+          unquotedRawTable.toLowerCase().startsWith("sqlite_")
         ) {
           return formatHandlerError(
             new ValidationError(

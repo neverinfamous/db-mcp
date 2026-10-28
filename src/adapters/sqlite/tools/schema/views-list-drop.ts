@@ -124,14 +124,16 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
         const schemaPrefix = parsed.schema ?? null;
         let actualViewName = parsed.table;
 
+        const unquotedRawTable = unquoteIdentifier(
+          parseTableReference(rawUnquotedView).table.trim(),
+        ).trim();
+
         if (
           isSpatialiteSystemView(actualViewName) ||
           isSpatialiteSystemView(rawUnquotedView) ||
           actualViewName.toLowerCase().startsWith("sqlite_") ||
           rawUnquotedView.toLowerCase().startsWith("sqlite_") ||
-          parseTableReference(rawUnquotedView)
-            .table.toLowerCase()
-            .startsWith("sqlite_")
+          unquotedRawTable.toLowerCase().startsWith("sqlite_")
         ) {
           return formatHandlerError(
             new ValidationError(
@@ -245,16 +247,34 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
             ).trim();
             const unquotedTable = unquoteIdentifier(
               parsedUnquoted.table.trim(),
-            );
+            ).trim();
             const matchedDb = dbNames.find(
               (d) => d.toLowerCase() === unquotedSchema.toLowerCase(),
             );
-            if (
-              matchedDb !== undefined &&
-              (normalizedExplicitSchema === undefined ||
-                matchedDb.toLowerCase() ===
-                  normalizedExplicitSchema.toLowerCase())
-            ) {
+            if (matchedDb !== undefined) {
+              if (
+                normalizedExplicitSchema !== undefined &&
+                matchedDb.toLowerCase() !==
+                  normalizedExplicitSchema.toLowerCase()
+              ) {
+                return formatHandlerError(
+                  new ValidationError(
+                    `Conflicting schema definitions: '${input.schema}' vs '${unquotedSchema}'`,
+                    "VALIDATION_ERROR",
+                  ),
+                );
+              }
+              if (
+                isSpatialiteSystemView(unquotedTable) ||
+                unquotedTable.toLowerCase().startsWith("sqlite_")
+              ) {
+                return formatHandlerError(
+                  new ValidationError(
+                    `Cannot drop system view '${effectiveViewInput}'`,
+                    "SYSTEM_VIEW_PROTECTED",
+                  ),
+                );
+              }
               const targetMaster = getMasterTableForSchema(matchedDb);
               const schemaRes = await adapter.executeQuery(
                 `SELECT name FROM ${targetMaster} WHERE type='view' AND name=? COLLATE NOCASE`,

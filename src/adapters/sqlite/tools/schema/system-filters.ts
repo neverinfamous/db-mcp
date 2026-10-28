@@ -24,7 +24,9 @@ const SPATIALITE_SYSTEM_INDEX_PREFIXES = [
 ];
 
 function extractBaseIdentifier(name: string): string {
-  return parseTableReference(name).table.toLowerCase();
+  return unquoteIdentifier(parseTableReference(name.trim()).table.trim())
+    .trim()
+    .toLowerCase();
 }
 
 export function isSpatialiteSystemIndex(name: string): boolean {

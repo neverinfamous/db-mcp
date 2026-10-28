@@ -158,17 +158,30 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
             if (unquotedPat.length > 0) {
               candidatePatterns.add(unquotedPat);
             }
-            try {
-              const parsedPat = parseTableReference(trimmedPattern);
-              if (
-                parsedPat.schema !== undefined &&
-                parsedPat.schema.length > 0 &&
-                parsedPat.table.length > 0
-              ) {
-                candidatePatterns.add(`${parsedPat.schema}.${parsedPat.table}`);
+            for (const patSource of [trimmedPattern, unquotedPat]) {
+              try {
+                const parsedPat = parseTableReference(patSource);
+                if (
+                  parsedPat.schema !== undefined &&
+                  parsedPat.schema.length > 0 &&
+                  parsedPat.table.length > 0
+                ) {
+                  candidatePatterns.add(
+                    `${parsedPat.schema}.${parsedPat.table}`,
+                  );
+                  const cleanPatSchema = unquoteIdentifier(
+                    parsedPat.schema.trim(),
+                  ).trim();
+                  const cleanPatTable = unquoteIdentifier(
+                    parsedPat.table.trim(),
+                  ).trim();
+                  if (cleanPatSchema.length > 0 && cleanPatTable.length > 0) {
+                    candidatePatterns.add(`${cleanPatSchema}.${cleanPatTable}`);
+                  }
+                }
+              } catch {
+                // ignore unparseable pattern
               }
-            } catch {
-              // ignore unparseable pattern
             }
           }
 

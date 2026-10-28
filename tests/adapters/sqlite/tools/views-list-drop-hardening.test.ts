@@ -253,4 +253,50 @@ describe("sqlite_list_views and sqlite_drop_view hardening", () => {
     };
     expect(dropBoolSchemaView.success).toBe(true);
   });
+
+  it("hardens outer-quoted system views, conflicting schemas, and dot-spaced listViews patterns", async () => {
+    await tools.get("sqlite_create_view")?.({
+      viewName: "v_dot_pattern_test",
+      selectQuery: "SELECT 1 AS a",
+    });
+
+    const dropOuterSpatial = (await tools.get("sqlite_drop_view")?.({
+      viewName: '"main . v_spatial_nonexistent"',
+      ifExists: true,
+    })) as { success: boolean; code: string };
+    expect(dropOuterSpatial.success).toBe(false);
+    expect(dropOuterSpatial.code).toBe("SYSTEM_VIEW_PROTECTED");
+
+    const dropOuterSqlite = (await tools.get("sqlite_drop_view")?.({
+      viewName: '"main . sqlite_nonexistent"',
+      ifExists: true,
+    })) as { success: boolean; code: string };
+    expect(dropOuterSqlite.success).toBe(false);
+    expect(dropOuterSqlite.code).toBe("SYSTEM_VIEW_PROTECTED");
+
+    const dropOuterConflict = (await tools.get("sqlite_drop_view")?.({
+      viewName: '"temp.v_nonexistent"',
+      schema: "main",
+      ifExists: true,
+    })) as { success: boolean; code: string };
+    expect(dropOuterConflict.success).toBe(false);
+    expect(dropOuterConflict.code).toBe("VALIDATION_ERROR");
+
+    for (const pat of [
+      ' "main" . "v_dot_pattern_test" ',
+      " main . v_dot_pattern_test ",
+      '"main . v_dot_pattern_test"',
+    ]) {
+      const listRes = (await tools.get("sqlite_list_views")?.({
+        pattern: pat,
+      })) as {
+        success: boolean;
+        count: number;
+        views: { name: string }[];
+      };
+      expect(listRes.success).toBe(true);
+      expect(listRes.count).toBe(1);
+      expect(listRes.views[0]?.name).toBe("v_dot_pattern_test");
+    }
+  });
 });
