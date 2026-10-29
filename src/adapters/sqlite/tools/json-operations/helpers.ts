@@ -485,7 +485,7 @@ function splitLastUnquotedDot(
 export async function resolveDottedTableColumnParam(
   adapter: SqliteAdapter,
   params: unknown,
-  pathsTargetKey: "path" | "paths" | "selectPaths" | "sets" = "path",
+  pathsTargetKey: "path" | "paths" | "selectPaths" | "sets" | "value" = "path",
 ): Promise<unknown> {
   if (!isRecord(params)) return params;
   const rawTable = params["table"];
@@ -623,7 +623,8 @@ export async function resolveDottedTableColumnParam(
       isRawColWhereClauseStr ||
       typeof rawCol === "number" ||
       typeof rawCol === "bigint" ||
-      (typeof rawCol === "string" && /^-?\d+$/.test(rawCol.trim())))
+      (typeof rawCol === "string" && /^-?\d+$/.test(rawCol.trim())) ||
+      pathsTargetKey === "value")
   ) {
     const split = splitLastUnquotedDot(rawTable.trim());
     if (split !== null) {
@@ -701,11 +702,47 @@ export async function resolveDottedTableColumnParam(
             } else {
               nextParams["path"] = rawCol;
               nextParams["value"] = params["path"];
-              if (params["conditions"] === undefined) {
+              if (
+                typeof params["value"] === "number" ||
+                typeof params["value"] === "bigint" ||
+                (typeof params["value"] === "string" &&
+                  /^\s*-?\d+\s*$/.test(params["value"]))
+              ) {
+                if (params["expectedVersion"] === undefined) {
+                  nextParams["expectedVersion"] = params["value"];
+                }
+              } else if (params["conditions"] === undefined) {
                 nextParams["conditions"] = params["value"];
               } else if (params["expectedVersion"] === undefined) {
                 nextParams["expectedVersion"] = params["conditions"];
                 nextParams["conditions"] = params["value"];
+              }
+            }
+          } else if (pathsTargetKey === "value" && rawCol !== undefined) {
+            const shiftedAfterVal =
+              params["value"] !== undefined ? params["value"] : params["path"];
+            nextParams["value"] = rawCol;
+            if (params["path"] !== undefined && params["value"] === undefined) {
+              delete nextParams["path"];
+            }
+            if (shiftedAfterVal !== undefined) {
+              if (
+                typeof shiftedAfterVal === "number" ||
+                typeof shiftedAfterVal === "bigint" ||
+                (typeof shiftedAfterVal === "string" &&
+                  /^\s*-?\d+\s*$/.test(shiftedAfterVal))
+              ) {
+                if (params["expectedVersion"] === undefined) {
+                  nextParams["expectedVersion"] = shiftedAfterVal;
+                }
+              } else if (
+                params["conditions"] === undefined &&
+                params["whereClause"] === undefined
+              ) {
+                nextParams["conditions"] = shiftedAfterVal;
+              } else if (params["expectedVersion"] === undefined) {
+                nextParams["expectedVersion"] = params["conditions"];
+                nextParams["conditions"] = shiftedAfterVal;
               }
             }
           } else if (isRawColPathsLike) {
@@ -747,9 +784,16 @@ export async function resolveDottedTableColumnParam(
               nextParams["limit"] = rawCol;
             }
           }
-          return pathsTargetKey === "path"
-            ? unwrapSinglePathParam(nextParams)
-            : nextParams;
+          const resolvedNext =
+            pathsTargetKey === "value"
+              ? (resolveConditionsPolymorphism(nextParams) as Record<
+                  string,
+                  unknown
+                >)
+              : nextParams;
+          return pathsTargetKey === "path" || pathsTargetKey === "value"
+            ? unwrapSinglePathParam(resolvedNext)
+            : resolvedNext;
         }
       }
     }

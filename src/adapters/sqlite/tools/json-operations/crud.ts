@@ -1554,6 +1554,7 @@ export function createJsonArrayAppendTool(
         aliasedParams = await resolveDottedTableColumnParam(
           adapter,
           aliasedParams,
+          "value",
         );
         aliasedParams = unwrapSinglePathParam(aliasedParams);
         input = JsonArrayAppendSchema.parse(aliasedParams);

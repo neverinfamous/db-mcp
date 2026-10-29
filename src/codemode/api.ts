@@ -13788,7 +13788,11 @@ function normalizeParams(
     const omitsPath =
       args.length === 3 ||
       !isStringOrSinglePathArray ||
-      isOmittedPathWithConditionsOrOptions;
+      isOmittedPathWithConditionsOrOptions ||
+      (typeof args[0] === "string" &&
+        args[0].includes(".") &&
+        typeof args[1] === "string" &&
+        args[1].trim().startsWith("$"));
     const dynamicMapping: string[] = omitsPath
       ? ["table", "column", "value"]
       : ["table", "column", "path", "value"];
@@ -13830,6 +13834,35 @@ function normalizeParams(
       )
     ) {
       effectiveParamMapping = ["schema"];
+    } else if (
+      args.length === 2 &&
+      typeof args[0] === "string" &&
+      args[0].includes(".") &&
+      isRecord(args[1]) &&
+      !(
+        "table" in args[1] ||
+        "tableName" in args[1] ||
+        "table_name" in args[1] ||
+        "name" in args[1] ||
+        "tbl" in args[1] ||
+        "column" in args[1] ||
+        "columnName" in args[1] ||
+        "column_name" in args[1] ||
+        "col" in args[1] ||
+        "field" in args[1] ||
+        "jsonColumn" in args[1] ||
+        "json_column" in args[1] ||
+        "dataColumn" in args[1] ||
+        "data_column" in args[1] ||
+        "value" in args[1] ||
+        "newValue" in args[1] ||
+        "new_value" in args[1] ||
+        "data" in args[1] ||
+        "item" in args[1] ||
+        "element" in args[1]
+      )
+    ) {
+      effectiveParamMapping = ["table", "value"];
     }
   }
 
