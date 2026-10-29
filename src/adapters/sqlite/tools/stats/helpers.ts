@@ -377,6 +377,7 @@ export const NUMERIC_TYPES = new Set([
   "float",
   "double",
   "numeric",
+  "num",
   "decimal",
   "number",
   "smallint",

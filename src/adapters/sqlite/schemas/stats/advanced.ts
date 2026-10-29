@@ -64,7 +64,10 @@ const coerceNumber = (val: unknown): unknown => {
     return val;
   }
   if (typeof val === "string") {
-    const trimmed = val.trim();
+    const trimmed = val
+      .trim()
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .trim();
     if (trimmed === "") return undefined;
     if (/^0[xbo]/i.test(trimmed)) return val;
     const num = Number(trimmed);
@@ -113,6 +116,7 @@ const appendOrderDirection = (orderBy: unknown, dir: unknown): unknown => {
 const OUTLIER_METHOD_MAP: Record<string, string> = {
   iqr: "iqr",
   interquartile: "iqr",
+  interquartile_range: "iqr",
   zscore: "zscore",
   "z-score": "zscore",
   z_score: "zscore",
@@ -121,7 +125,12 @@ const OUTLIER_METHOD_MAP: Record<string, string> = {
 const coerceOutlierMethod = (val: unknown): unknown => {
   if (val === null) return undefined;
   if (typeof val === "string") {
-    const normalized = val.trim().toLowerCase();
+    const normalized = val
+      .trim()
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .trim()
+      .toLowerCase()
+      .replace(/[\s-]+/g, "_");
     if (normalized === "") return undefined;
     return OUTLIER_METHOD_MAP[normalized] ?? val;
   }
@@ -140,7 +149,12 @@ const DEGREE_MAP: Record<string, number> = {
 
 const coerceDegree = (val: unknown): unknown => {
   if (typeof val === "string") {
-    const normalized = val.trim().toLowerCase().replace(/[\s-]+/g, "_");
+    const normalized = val
+      .trim()
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .trim()
+      .toLowerCase()
+      .replace(/[\s-]+/g, "_");
     if (normalized in DEGREE_MAP) {
       return DEGREE_MAP[normalized];
     }

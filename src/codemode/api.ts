@@ -10250,28 +10250,144 @@ function normalizeParams(
     };
     const isMethodString = (v: unknown): boolean =>
       typeof v === "string" &&
-      ["iqr", "zscore", "z-score", "z_score", "interquartile"].includes(
-        v.trim().toLowerCase(),
+      [
+        "iqr",
+        "zscore",
+        "z-score",
+        "z_score",
+        "interquartile",
+        "interquartile_range",
+      ].includes(
+        v
+          .trim()
+          .replace(/^["'`]+|["'`]+$/g, "")
+          .trim()
+          .toLowerCase()
+          .replace(/[\s-]+/g, "_"),
       );
-    const isNumericArg = (v: unknown): boolean =>
-      typeof v === "number" ||
-      typeof v === "bigint" ||
-      (typeof v === "string" &&
-        v.trim() !== "" &&
-        !/^0[xbo]/i.test(v.trim()) &&
-        Number.isFinite(Number(v.trim())));
+    const isNumericArg = (v: unknown): boolean => {
+      if (typeof v === "number" || typeof v === "bigint") return true;
+      if (typeof v === "string") {
+        const clean = v
+          .trim()
+          .replace(/^["'`]+|["'`]+$/g, "")
+          .trim();
+        return (
+          clean !== "" &&
+          !/^0[xbo]/i.test(clean) &&
+          Number.isFinite(Number(clean))
+        );
+      }
+      return false;
+    };
+    const splitUnquotedDotted = (
+      raw: string,
+    ): { table: string; column: string } | null => {
+      const trimmed = raw.trim();
+      let quoteChar: string | null = null;
+      let lastDotIdx = -1;
+      for (let i = 0; i < trimmed.length; i++) {
+        const ch = trimmed[i] ?? "";
+        if (quoteChar !== null) {
+          if (
+            (quoteChar === "[" && ch === "]") ||
+            (quoteChar !== "[" && ch === quoteChar)
+          ) {
+            if (quoteChar !== "[" && trimmed[i + 1] === quoteChar) {
+              i++;
+            } else {
+              quoteChar = null;
+            }
+          }
+        } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+          quoteChar = ch;
+        } else if (ch === ".") {
+          lastDotIdx = i;
+        }
+      }
+      if (lastDotIdx <= 0 || lastDotIdx >= trimmed.length - 1) return null;
+      const tablePart = trimmed.slice(0, lastDotIdx).trim();
+      const columnPart = trimmed.slice(lastDotIdx + 1).trim();
+      if (
+        tablePart === "" ||
+        columnPart === "" ||
+        /^(?:""|''|``|\[\])$/.test(tablePart) ||
+        /^(?:""|''|``|\[\])$/.test(columnPart)
+      ) {
+        return null;
+      }
+      return { table: tablePart, column: columnPart };
+    };
+    if (args.length >= 2 && typeof args[0] === "string") {
+      const split0 = splitUnquotedDotted(args[0]);
+      if (
+        split0 !== null &&
+        !["main", "temp"].includes(
+          split0.table
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+            .toLowerCase(),
+        ) &&
+        (isMethodString(args[1]) ||
+          isNumericArg(args[1]) ||
+          isWhereString(args[1]) ||
+          Array.isArray(args[1]) ||
+          isRecord(args[1]))
+      ) {
+        args = [split0.table, split0.column, ...args.slice(1)];
+      } else if (
+        typeof args[1] === "string" &&
+        !isMethodString(args[1]) &&
+        !isNumericArg(args[1]) &&
+        !isWhereString(args[1])
+      ) {
+        const rawArg0 = args[0].trim();
+        const cleanArg0 = rawArg0
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim();
+        const split1 = splitUnquotedDotted(args[1]);
+        const isValidRest =
+          args.length === 2 ||
+          isMethodString(args[2]) ||
+          isNumericArg(args[2]) ||
+          isWhereString(args[2]) ||
+          Array.isArray(args[2]) ||
+          isRecord(args[2]);
+        if (
+          split1 !== null &&
+          cleanArg0 !== "" &&
+          !cleanArg0.includes(".") &&
+          !isWhereString(args[0]) &&
+          !isNumericArg(args[0]) &&
+          !isMethodString(args[0]) &&
+          isValidRest
+        ) {
+          const combinedTbl =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(split1.table) ||
+            /^["'`[].*["'`\]]$/.test(split1.table)
+              ? `${cleanArg0}.${split1.table}`
+              : `"${cleanArg0}"."${split1.table.replace(/"/g, '""')}"`;
+          args = [combinedTbl, split1.column, ...args.slice(2)];
+        }
+      }
+    }
     if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
       typeof args[2] === "string"
     ) {
-      const cleanArg0 = args[0]
-        .trim()
+      const rawArg0 = args[0].trim();
+      const cleanArg0 = rawArg0
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim();
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const isKnownSchema = ["main", "temp"].includes(cleanArg0.toLowerCase());
+      const isSwappedMainOrTemp =
+        !isKnownSchema &&
+        ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !cleanArg0.includes(".");
       const is4ArgSchema =
         args.length >= 4 &&
         cleanArg0 !== "" &&
@@ -10282,7 +10398,7 @@ function normalizeParams(
           isRecord(args[3]) ||
           Array.isArray(args[3]));
       if (
-        (["main", "temp"].includes(cleanArg0.toLowerCase()) || is4ArgSchema) &&
+        (isKnownSchema || is4ArgSchema) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !isWhereString(args[1]) &&
@@ -10295,6 +10411,20 @@ function normalizeParams(
           /^["'`[].*["'`\]]$/.test(rawTbl)
             ? `${cleanArg0}.${rawTbl}`
             : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      } else if (
+        isSwappedMainOrTemp &&
+        cleanArg0 !== "" &&
+        !isWhereString(args[0]) &&
+        !isMethodString(args[2]) &&
+        !isNumericArg(args[2]) &&
+        !isWhereString(args[2])
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+          /^["'`[].*["'`\]]$/.test(rawArg0)
+            ? `${cleanArg1}.${rawArg0}`
+            : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
       }
     }
@@ -10361,18 +10491,67 @@ function normalizeParams(
         (/[=<>!]|\b(?:is|in|like|glob|between|and|or|not|null)\b/i.test(v))
       );
     };
-    const isNumericArg = (v: unknown): boolean =>
-      typeof v === "number" ||
-      typeof v === "bigint" ||
-      (typeof v === "string" &&
-        v.trim() !== "" &&
-        !/^0[xbo]/i.test(v.trim()) &&
-        Number.isFinite(Number(v.trim())));
+    const isNumericArg = (v: unknown): boolean => {
+      if (typeof v === "number" || typeof v === "bigint") return true;
+      if (typeof v === "string") {
+        const clean = v
+          .trim()
+          .replace(/^["'`]+|["'`]+$/g, "")
+          .trim();
+        return (
+          clean !== "" &&
+          !/^0[xbo]/i.test(clean) &&
+          Number.isFinite(Number(clean))
+        );
+      }
+      return false;
+    };
     const isDegreeString = (v: unknown): boolean =>
       typeof v === "string" &&
       /^(?:linear|quadratic|cubic|poly(?:nomial)?[_-\s]*[23])$/i.test(
-        v.trim(),
+        v
+          .trim()
+          .replace(/^["'`]+|["'`]+$/g, "")
+          .trim(),
       );
+    const splitUnquotedDotted = (
+      raw: string,
+    ): { table: string; column: string } | null => {
+      const trimmed = raw.trim();
+      let quoteChar: string | null = null;
+      let lastDotIdx = -1;
+      for (let i = 0; i < trimmed.length; i++) {
+        const ch = trimmed[i] ?? "";
+        if (quoteChar !== null) {
+          if (
+            (quoteChar === "[" && ch === "]") ||
+            (quoteChar !== "[" && ch === quoteChar)
+          ) {
+            if (quoteChar !== "[" && trimmed[i + 1] === quoteChar) {
+              i++;
+            } else {
+              quoteChar = null;
+            }
+          }
+        } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+          quoteChar = ch;
+        } else if (ch === ".") {
+          lastDotIdx = i;
+        }
+      }
+      if (lastDotIdx <= 0 || lastDotIdx >= trimmed.length - 1) return null;
+      const tablePart = trimmed.slice(0, lastDotIdx).trim();
+      const columnPart = trimmed.slice(lastDotIdx + 1).trim();
+      if (
+        tablePart === "" ||
+        columnPart === "" ||
+        /^(?:""|''|``|\[\])$/.test(tablePart) ||
+        /^(?:""|''|``|\[\])$/.test(columnPart)
+      ) {
+        return null;
+      }
+      return { table: tablePart, column: columnPart };
+    };
     const isTwoColArrayOrSet = (v: unknown): boolean => {
       if (
         v instanceof Set ||
@@ -10417,18 +10596,44 @@ function normalizeParams(
       return false;
     };
     if (
+      args.length >= 2 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      !isTwoColString(args[1]) &&
+      !isWhereString(args[1]) &&
+      !isNumericArg(args[1]) &&
+      !isDegreeString(args[1])
+    ) {
+      const split0 = splitUnquotedDotted(args[0]);
+      if (
+        split0 !== null &&
+        (args.length === 2 ||
+          isNumericArg(args[2]) ||
+          isDegreeString(args[2]) ||
+          isWhereString(args[2]) ||
+          isRecord(args[2]) ||
+          Array.isArray(args[2]))
+      ) {
+        args = [split0.table, split0.column, ...args.slice(1)];
+      }
+    }
+    if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
       !isTwoColString(args[1]) &&
       !isWhereString(args[1])
     ) {
-      const cleanArg0 = args[0]
-        .trim()
+      const rawArg0 = args[0].trim();
+      const cleanArg0 = rawArg0
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim();
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const isSwappedMainOrTemp =
+        !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !cleanArg0.includes(".");
       const isTupleAt2 =
         isTwoColArrayOrSet(args[2]) || isTwoColString(args[2]);
       const isTwoColsAt2And3 =
@@ -10455,6 +10660,18 @@ function normalizeParams(
           /^["'`[].*["'`\]]$/.test(rawTbl)
             ? `${cleanArg0}.${rawTbl}`
             : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      } else if (
+        isSwappedMainOrTemp &&
+        cleanArg0 !== "" &&
+        !isWhereString(args[0]) &&
+        (isTupleAt2 || isTwoColsAt2And3)
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+          /^["'`[].*["'`\]]$/.test(rawArg0)
+            ? `${cleanArg1}.${rawArg0}`
+            : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
       }
     }

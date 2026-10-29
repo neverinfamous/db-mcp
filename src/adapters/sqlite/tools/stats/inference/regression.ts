@@ -6,6 +6,7 @@ import {
   buildStatWhereClause,
   resolveStatWhereAliases,
   extractBareColumnName,
+  splitDottedTableColumn,
 } from "../helpers.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type {
@@ -14,7 +15,7 @@ import type {
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../../utils/index.js";
-import { resolveAliases } from "../../../types.js";
+import { resolveAliasesMoved } from "../../../types.js";
 import {
   formatHandlerError,
   DbMcpError,
@@ -165,7 +166,11 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
                 rec["column1"] ??
                 rec["col1"] ??
                 rec["columnName1"] ??
-                rec["field1"]
+                rec["field1"] ??
+                rec["columnX"] ??
+                rec["colX"] ??
+                rec["column1Name"] ??
+                rec["targetColumn1"]
               ) === "string";
             const hasYCol =
               typeof (
@@ -175,13 +180,27 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
                 rec["column2"] ??
                 rec["col2"] ??
                 rec["columnName2"] ??
-                rec["field2"]
+                rec["field2"] ??
+                rec["columnY"] ??
+                rec["colY"] ??
+                rec["column2Name"] ??
+                rec["targetColumn2"]
               ) === "string";
             if (parsedCols !== null && parsedCols.length === 2) {
               rawParams = {
                 ...rec,
-                xColumn: hasXCol ? rec["xColumn"] ?? parsedCols[0] : parsedCols[0],
-                yColumn: hasYCol ? rec["yColumn"] ?? parsedCols[1] : parsedCols[1],
+                xColumn:
+                  hasXCol &&
+                  typeof rec["xColumn"] === "string" &&
+                  rec["xColumn"].trim() !== ""
+                    ? rec["xColumn"]
+                    : parsedCols[0],
+                yColumn:
+                  hasYCol &&
+                  typeof rec["yColumn"] === "string" &&
+                  rec["yColumn"].trim() !== ""
+                    ? rec["yColumn"]
+                    : parsedCols[1],
               };
             } else if (!hasXCol || !hasYCol) {
               throw new ValidationError(
@@ -191,7 +210,7 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
         }
-        let aliasedParams = resolveAliases(rawParams, {
+        let aliasedParams = resolveAliasesMoved(rawParams, {
           tableName: "table",
           name: "table",
           tbl: "table",
@@ -201,18 +220,46 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           col1: "xColumn",
           columnName1: "xColumn",
           field1: "xColumn",
+          columnX: "xColumn",
+          colX: "xColumn",
+          column1Name: "xColumn",
+          targetColumn1: "xColumn",
           yColumnName: "yColumn",
           y: "yColumn",
           column2: "yColumn",
           col2: "yColumn",
           columnName2: "yColumn",
           field2: "yColumn",
+          columnY: "yColumn",
+          colY: "yColumn",
+          column2Name: "yColumn",
+          targetColumn2: "yColumn",
           order: "degree",
           polynomialDegree: "degree",
           polyDegree: "degree",
           type: "degree",
         });
         aliasedParams = resolveStatWhereAliases(aliasedParams);
+        if (
+          typeof aliasedParams === "object" &&
+          aliasedParams !== null &&
+          !Array.isArray(aliasedParams)
+        ) {
+          const rec = aliasedParams as Record<string, unknown>;
+          const hasTable =
+            typeof rec["table"] === "string" && rec["table"].trim() !== "";
+          if (
+            !hasTable &&
+            typeof rec["xColumn"] === "string" &&
+            rec["xColumn"].includes(".")
+          ) {
+            const split = splitDottedTableColumn(rec["xColumn"]);
+            if (split) {
+              rec["table"] = split.table;
+              rec["xColumn"] = split.column;
+            }
+          }
+        }
         const input = RegressionSchema.parse(aliasedParams);
 
         if (input.degree < 1 || input.degree > 3) {
@@ -222,7 +269,23 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        const tableCheck = await validateTableExists(adapter, input.table);
+        let tableCheck: Awaited<ReturnType<typeof validateTableExists>>;
+        try {
+          tableCheck = await validateTableExists(adapter, input.table);
+        } catch (err) {
+          if (input.table.includes(".")) {
+            const splitSwapped = splitDottedTableColumn(input.table);
+            if (splitSwapped) {
+              const swappedTable = `${splitSwapped.column}.${splitSwapped.table}`;
+              tableCheck = await validateTableExists(adapter, swappedTable);
+              input.table = swappedTable;
+            } else {
+              throw err;
+            }
+          } else {
+            throw err;
+          }
+        }
         const [resolvedXCol, resolvedYCol] = await validateColumnsExist(
           adapter,
           input.table,
@@ -261,6 +324,7 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
                  MAX(ABS(CAST(${safeXColumn} AS REAL))) as max_abs_x,
                  CAST(MIN(CASE WHEN typeof(${safeXColumn}) = 'integer' THEN ${safeXColumn} END) AS TEXT) as int_min_x,
                  CAST(MAX(CASE WHEN typeof(${safeXColumn}) = 'integer' THEN ${safeXColumn} END) AS TEXT) as int_max_x,
+                 COUNT(CASE WHEN typeof(${safeXColumn}) = 'real' THEN 1 END) as real_count_x,
                  AVG(CAST(${safeYColumn} AS REAL)) as mean_y,
                  MIN(CAST(${safeYColumn} AS REAL)) as min_y,
                  MAX(CAST(${safeYColumn} AS REAL)) as max_y,
@@ -331,7 +395,17 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
             ? pass1Row["int_min_y"]
             : null;
 
-        if (minX === maxX && (intMinX === null || intMinX === intMaxX)) {
+        const realCountX = Number(pass1Row["real_count_x"] ?? 0);
+        const isConstantX =
+          (realCountX === 0 && intMinX !== null && intMinX === intMaxX) ||
+          (intMinX === null && minX === maxX) ||
+          (realCountX > 0 &&
+            intMinX !== null &&
+            intMinX === intMaxX &&
+            minX === maxX &&
+            Number.isInteger(minX) &&
+            BigInt(minX).toString() === intMinX);
+        if (isConstantX) {
           throw new DbMcpError(
             "Matrix is singular, cannot compute inverse",
             "MATH_SINGULAR",
@@ -351,10 +425,10 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           (minY >= 0 || maxY < 0);
 
         const rawXExpr = useIntShiftX
-          ? `(CASE WHEN typeof(${safeXColumn}) = 'integer' THEN CAST(${safeXColumn} - CAST('${intMinX}' AS INTEGER) AS REAL) ELSE CAST(${safeXColumn} AS REAL) - CAST(CAST('${intMinX}' AS INTEGER) AS REAL) END)`
+          ? `(CASE WHEN typeof(${safeXColumn}) = 'integer' THEN CAST(${safeXColumn} - CAST('${intMinX}' AS INTEGER) AS REAL) WHEN typeof(${safeXColumn}) = 'real' AND ${safeXColumn} >= -9223372036854774784.0 AND ${safeXColumn} <= 9223372036854774784.0 THEN CAST(CAST(${safeXColumn} AS INTEGER) - CAST('${intMinX}' AS INTEGER) AS REAL) + (${safeXColumn} - CAST(CAST(${safeXColumn} AS INTEGER) AS REAL)) ELSE CAST(${safeXColumn} AS REAL) - CAST(CAST('${intMinX}' AS INTEGER) AS REAL) END)`
           : `CAST(${safeXColumn} AS REAL)`;
         const rawYExpr = useIntShiftY
-          ? `(CASE WHEN typeof(${safeYColumn}) = 'integer' THEN CAST(${safeYColumn} - CAST('${intMinY}' AS INTEGER) AS REAL) ELSE CAST(${safeYColumn} AS REAL) - CAST(CAST('${intMinY}' AS INTEGER) AS REAL) END)`
+          ? `(CASE WHEN typeof(${safeYColumn}) = 'integer' THEN CAST(${safeYColumn} - CAST('${intMinY}' AS INTEGER) AS REAL) WHEN typeof(${safeYColumn}) = 'real' AND ${safeYColumn} >= -9223372036854774784.0 AND ${safeYColumn} <= 9223372036854774784.0 THEN CAST(CAST(${safeYColumn} AS INTEGER) - CAST('${intMinY}' AS INTEGER) AS REAL) + (${safeYColumn} - CAST(CAST(${safeYColumn} AS INTEGER) AS REAL)) ELSE CAST(${safeYColumn} AS REAL) - CAST(CAST('${intMinY}' AS INTEGER) AS REAL) END)`
           : `CAST(${safeYColumn} AS REAL)`;
         const xBase = useIntShiftX ? Number(intMinX) : 0;
         const yBase = useIntShiftY ? Number(intMinY) : 0;
@@ -583,7 +657,13 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
               : ((c3 * scaleRatio) / scaleX) / scaleX
             : 0;
 
-        const beta: number[] = [beta0, beta1, beta2, beta3];
+        const normZero = (v: number): number => (Object.is(v, -0) ? 0 : v);
+        const beta: number[] = [
+          normZero(beta0),
+          normZero(beta1),
+          normZero(beta2),
+          normZero(beta3),
+        ];
 
         const coefficients: {
           intercept: number;
@@ -591,12 +671,12 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           quadratic?: number;
           cubic?: number;
         } = {
-          intercept: beta0,
+          intercept: normZero(beta0),
         };
 
-        if (degree >= 1) coefficients.linear = beta1;
-        if (degree >= 2) coefficients.quadratic = beta2;
-        if (degree >= 3) coefficients.cubic = beta3;
+        if (degree >= 1) coefficients.linear = normZero(beta1);
+        if (degree >= 2) coefficients.quadratic = normZero(beta2);
+        if (degree >= 3) coefficients.cubic = normZero(beta3);
 
         // Prevent NaN/Infinity or IEEE-754 underflow to zero from returning invalid coefficients
         if (
@@ -622,10 +702,12 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
         const terms: string[] = [];
         const formatTerm = (coef: number, powerStr: string): string => {
           if (terms.length === 0) {
-            return `${coef.toFixed(4)}${powerStr}`;
+            const absFixed = Math.abs(coef).toFixed(4);
+            return `${absFixed === "0.0000" ? "0.0000" : coef.toFixed(4)}${powerStr}`;
           }
-          const sign = coef >= 0 ? " + " : " - ";
-          return `${sign}${Math.abs(coef).toFixed(4)}${powerStr}`;
+          const absFixed = Math.abs(coef).toFixed(4);
+          const sign = coef >= 0 || absFixed === "0.0000" ? " + " : " - ";
+          return `${sign}${absFixed}${powerStr}`;
         };
 
         if (degree >= 3 && beta[3] !== undefined) {

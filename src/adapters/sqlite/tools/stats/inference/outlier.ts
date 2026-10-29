@@ -5,6 +5,7 @@ import {
   formatStatTable,
   buildStatWhereClause,
   resolveStatWhereAliases,
+  splitDottedTableColumn,
 } from "../helpers.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type {
@@ -13,7 +14,7 @@ import type {
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../../utils/index.js";
-import { resolveAliases } from "../../../types.js";
+import { resolveAliasesMoved } from "../../../types.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -45,6 +46,7 @@ async function resolveUnshadowedRowidExpr(
     ? [tableCheck.table, tableCheck.schema]
     : [tableCheck.table];
   const nonRowidCols = new Set<string>();
+  let intPkCol: string | null = null;
   try {
     const res = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
     const rows = res.rows ?? [];
@@ -56,7 +58,9 @@ async function resolveUnshadowedRowidExpr(
           Number(r["pk"] ?? 0) === 1 &&
           typeof r["type"] === "string" &&
           r["type"].trim().toLowerCase() === "integer";
-        if (!isIntPk) {
+        if (isIntPk) {
+          intPkCol = r["name"];
+        } else {
           nonRowidCols.add(r["name"].toLowerCase());
         }
       }
@@ -69,7 +73,7 @@ async function resolveUnshadowedRowidExpr(
       return quoteSingleIdentifier(candidate);
     }
   }
-  return null;
+  return intPkCol !== null ? quoteSingleIdentifier(intPkCol) : null;
 }
 
 async function fetchOutliersWithRowid(
@@ -89,7 +93,7 @@ async function fetchOutliersWithRowid(
   if (rowidExpr !== null) {
     try {
       const outlierResult = await adapter.executeReadQuery(
-        `SELECT ${rowidExpr} AS __mcp_rowid__, ${safeColumn} AS value FROM ${safeTable}
+        `SELECT CASE WHEN typeof(${rowidExpr}) = 'integer' AND (${rowidExpr} > 9007199254740991 OR ${rowidExpr} < -9007199254740991) THEN CAST(${rowidExpr} AS TEXT) ELSE ${rowidExpr} END AS __mcp_rowid__, ${safeColumn} AS value FROM ${safeTable}
          WHERE ${safeColumn} IS NOT NULL${conditions}
            AND (${valExpr} < ? OR ${valExpr} > ?)
          LIMIT ${queryLimit}`,
@@ -144,7 +148,7 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Outlier Detection"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        let aliasedParams = resolveAliases(params, {
+        let aliasedParams = resolveAliasesMoved(params, {
           tableName: "table",
           name: "table",
           tbl: "table",
@@ -161,6 +165,31 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
           count: "maxOutliers",
         });
         aliasedParams = resolveStatWhereAliases(aliasedParams);
+        let unsplitTableCandidate: string | undefined;
+        if (
+          typeof aliasedParams === "object" &&
+          aliasedParams !== null &&
+          !Array.isArray(aliasedParams)
+        ) {
+          const rec = aliasedParams as Record<string, unknown>;
+          if (typeof rec["table"] === "string" && rec["column"] === undefined) {
+            const split = splitDottedTableColumn(rec["table"]);
+            if (split !== null) {
+              unsplitTableCandidate = rec["table"];
+              rec["table"] = split.table;
+              rec["column"] = split.column;
+            }
+          } else if (
+            typeof rec["column"] === "string" &&
+            rec["table"] === undefined
+          ) {
+            const split = splitDottedTableColumn(rec["column"]);
+            if (split !== null) {
+              rec["table"] = split.table;
+              rec["column"] = split.column;
+            }
+          }
+        }
 
         const rawObj =
           typeof aliasedParams === "object" && aliasedParams !== null
@@ -201,7 +230,27 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
                 method: undefined,
               };
             } catch {
-              // Keep original params if combined table does not exist
+              const cleanCol = rawObj["column"]
+                .trim()
+                .replace(/^["'`[]|["'`\]]$/g, "")
+                .trim();
+              const rawTable = rawObj["table"].trim();
+              const swappedTbl =
+                /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTable) ||
+                /^["'`[].*["'`\]]$/.test(rawTable)
+                  ? `${cleanCol}.${rawTable}`
+                  : `"${cleanCol}"."${rawTable.replace(/"/g, '""')}"`;
+              try {
+                await validateTableExists(adapter, swappedTbl);
+                aliasedParams = {
+                  ...rawObj,
+                  table: swappedTbl,
+                  column: rawObj["method"],
+                  method: undefined,
+                };
+              } catch {
+                // Keep original params if combined table does not exist
+              }
             }
           }
         }
@@ -218,7 +267,70 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        const tableCheck = await validateTableExists(adapter, input.table);
+        let tableCheck: { schema: string; table: string };
+        try {
+          tableCheck = await validateTableExists(adapter, input.table);
+        } catch (tableErr: unknown) {
+          if (unsplitTableCandidate !== undefined) {
+            let unsplitExists = false;
+            try {
+              await validateTableExists(adapter, unsplitTableCandidate);
+              unsplitExists = true;
+            } catch {
+              // ignore
+            }
+            if (unsplitExists) {
+              OutlierSchema.parse({
+                ...(typeof aliasedParams === "object" && aliasedParams !== null
+                  ? aliasedParams
+                  : {}),
+                table: unsplitTableCandidate,
+                column: undefined,
+              });
+            }
+          }
+          let recovered: { schema: string; table: string } | undefined;
+          if (!input.table.includes(".") && input.column.includes(".")) {
+            const splitCol = splitDottedTableColumn(input.column);
+            if (splitCol !== null) {
+              try {
+                recovered = await validateTableExists(
+                  adapter,
+                  `${input.table}.${splitCol.table}`,
+                );
+                input.table = `${input.table}.${splitCol.table}`;
+                input.column = splitCol.column;
+              } catch {
+                try {
+                  recovered = await validateTableExists(
+                    adapter,
+                    `${splitCol.table}.${input.table}`,
+                  );
+                  input.table = `${splitCol.table}.${input.table}`;
+                  input.column = splitCol.column;
+                } catch {
+                  // ignore
+                }
+              }
+            }
+          }
+          if (!recovered && input.table.includes(".")) {
+            const dotIdx = input.table.indexOf(".");
+            const partA = input.table.slice(0, dotIdx);
+            const partB = input.table.slice(dotIdx + 1);
+            try {
+              recovered = await validateTableExists(
+                adapter,
+                `${partB}.${partA}`,
+              );
+              input.table = `${partB}.${partA}`;
+            } catch {
+              // ignore
+            }
+          }
+          if (!recovered) throw tableErr;
+          tableCheck = recovered;
+        }
         const resolvedCol = await validateColumnExists(
           adapter,
           input.table,
@@ -255,7 +367,8 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
                   MAX(CAST(${safeColumn} AS REAL)) as max_val,
                   MAX(ABS(CAST(${safeColumn} AS REAL))) as max_abs,
                   CAST(MIN(CASE WHEN typeof(${safeColumn}) = 'integer' THEN ${safeColumn} END) AS TEXT) as int_min,
-                  CAST(MAX(CASE WHEN typeof(${safeColumn}) = 'integer' THEN ${safeColumn} END) AS TEXT) as int_max
+                  CAST(MAX(CASE WHEN typeof(${safeColumn}) = 'integer' THEN ${safeColumn} END) AS TEXT) as int_max,
+                  COUNT(CASE WHEN typeof(${safeColumn}) = 'real' THEN 1 END) as real_count
            FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions}`,
           whereParams,
         );
@@ -297,14 +410,23 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
             ? pass1Row["int_max"]
             : null;
         const isConstantColumn =
-          minVal === maxVal && (intMin === null || intMin === intMax);
+          (Number(pass1Row?.["real_count"] ?? 0) === 0 &&
+            intMin !== null &&
+            intMin === intMax) ||
+          (intMin === null && minVal === maxVal) ||
+          (Number(pass1Row?.["real_count"] ?? 0) > 0 &&
+            intMin !== null &&
+            intMin === intMax &&
+            minVal === maxVal &&
+            Number.isInteger(minVal) &&
+            BigInt(minVal).toString() === intMin);
         const useIntShift =
           intMin !== null &&
           maxAbs >= 4503599627370496 &&
           maxAbs <= 9223372036854775808 &&
           (minVal >= 0 || maxVal < 0);
         const valExpr = useIntShift
-          ? `(CASE WHEN typeof(${safeColumn}) = 'integer' THEN CAST(${safeColumn} - CAST('${intMin}' AS INTEGER) AS REAL) ELSE CAST(${safeColumn} AS REAL) - CAST(CAST('${intMin}' AS INTEGER) AS REAL) END)`
+          ? `(CASE WHEN typeof(${safeColumn}) = 'integer' THEN CAST(${safeColumn} - CAST('${intMin}' AS INTEGER) AS REAL) WHEN typeof(${safeColumn}) = 'real' AND ${safeColumn} >= -9223372036854774784.0 AND ${safeColumn} <= 9223372036854774784.0 THEN CAST(CAST(${safeColumn} AS INTEGER) - CAST('${intMin}' AS INTEGER) AS REAL) + (${safeColumn} - CAST(CAST(${safeColumn} AS INTEGER) AS REAL)) ELSE CAST(${safeColumn} AS REAL) - CAST(CAST('${intMin}' AS INTEGER) AS REAL) END)`
           : `CAST(${safeColumn} AS REAL)`;
         const intBase = useIntShift ? Number(intMin) : 0;
 
