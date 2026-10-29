@@ -94,6 +94,49 @@ function computeRange(
 }
 
 /**
+ * Split a `table.column` or `schema.table.column` reference at the last
+ * unquoted dot when both parts are non-empty and non-blank.
+ */
+function splitDottedTableColumn(
+  raw: string,
+): { table: string; column: string } | null {
+  const trimmed = raw.trim();
+  let quoteChar: string | null = null;
+  let lastDotIdx = -1;
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i] ?? "";
+    if (quoteChar !== null) {
+      if (
+        (quoteChar === "[" && ch === "]") ||
+        (quoteChar !== "[" && ch === quoteChar)
+      ) {
+        if (quoteChar !== "[" && trimmed[i + 1] === quoteChar) {
+          i++;
+        } else {
+          quoteChar = null;
+        }
+      }
+    } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+      quoteChar = ch;
+    } else if (ch === ".") {
+      lastDotIdx = i;
+    }
+  }
+  if (lastDotIdx <= 0 || lastDotIdx >= trimmed.length - 1) return null;
+  const tablePart = trimmed.slice(0, lastDotIdx).trim();
+  const columnPart = trimmed.slice(lastDotIdx + 1).trim();
+  if (
+    tablePart === "" ||
+    columnPart === "" ||
+    /^(?:""|''|``|\[\])$/.test(tablePart) ||
+    /^(?:""|''|``|\[\])$/.test(columnPart)
+  ) {
+    return null;
+  }
+  return { table: tablePart, column: columnPart };
+}
+
+/**
  * Basic statistics (sum, avg, min, max, stdev)
  */
 export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
@@ -119,6 +162,29 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
           targetColumn: "column",
         });
         aliasedParams = resolveStatWhereAliases(aliasedParams);
+        if (
+          typeof aliasedParams === "object" &&
+          aliasedParams !== null &&
+          !Array.isArray(aliasedParams)
+        ) {
+          const rec = aliasedParams as Record<string, unknown>;
+          if (typeof rec["table"] === "string" && rec["column"] === undefined) {
+            const split = splitDottedTableColumn(rec["table"]);
+            if (split !== null) {
+              rec["table"] = split.table;
+              rec["column"] = split.column;
+            }
+          } else if (
+            typeof rec["column"] === "string" &&
+            rec["table"] === undefined
+          ) {
+            const split = splitDottedTableColumn(rec["column"]);
+            if (split !== null) {
+              rec["table"] = split.table;
+              rec["column"] = split.column;
+            }
+          }
+        }
         const input = BasicStatsSchema.parse(aliasedParams);
 
         let effectiveTable = input.table;
@@ -150,6 +216,32 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
                 } catch {
                   // ignore
                 }
+              }
+            }
+            if (
+              !recovered &&
+              typeof params === "object" &&
+              params !== null &&
+              Reflect.get(params, "_speculativeSchemaCombine") === true
+            ) {
+              let partAExists = false;
+              try {
+                await validateTableExists(adapter, partA);
+                partAExists = true;
+              } catch {
+                // ignore
+              }
+              if (partAExists) {
+                await validateColumnExists(adapter, partA, partB);
+                await validateNumericColumn(adapter, partA, partB);
+                throw new ValidationError(
+                  `Invalid WHERE clause or schema parameter '${effectiveColumn}'`,
+                  "VALIDATION_ERROR",
+                  {
+                    suggestion:
+                      "Provide a valid SQL WHERE expression or condition object as the third argument",
+                  },
+                );
               }
             }
           }
@@ -299,6 +391,23 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
           targetColumn: "column",
         });
         aliasedParams = resolveStatWhereAliases(aliasedParams);
+        if (
+          typeof aliasedParams === "object" &&
+          aliasedParams !== null &&
+          !Array.isArray(aliasedParams)
+        ) {
+          const rec = aliasedParams as Record<string, unknown>;
+          if (
+            typeof rec["column"] === "string" &&
+            rec["table"] === undefined
+          ) {
+            const split = splitDottedTableColumn(rec["column"]);
+            if (split !== null) {
+              rec["table"] = split.table;
+              rec["column"] = split.column;
+            }
+          }
+        }
         const input = StatsCountSchema.parse(aliasedParams);
 
         let effectiveTable = input.table;
@@ -329,12 +438,76 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
             }
           } else if (effectiveTable.includes(".")) {
             const dotIdx = effectiveTable.indexOf(".");
-            const swapped = `${effectiveTable.slice(dotIdx + 1)}.${effectiveTable.slice(0, dotIdx)}`;
+            const partA = effectiveTable.slice(0, dotIdx);
+            const partB = effectiveTable.slice(dotIdx + 1);
+            const swapped = `${partB}.${partA}`;
             try {
               recovered = await validateTableExists(adapter, swapped);
               effectiveTable = swapped;
             } catch {
-              // ignore
+              if (
+                normalizedInputCol !== undefined &&
+                !normalizedInputCol.includes(".")
+              ) {
+                try {
+                  recovered = await validateTableExists(
+                    adapter,
+                    `${normalizedInputCol}.${partA}`,
+                  );
+                  effectiveTable = `${normalizedInputCol}.${partA}`;
+                  normalizedInputCol = partB;
+                } catch {
+                  // ignore
+                }
+              }
+            }
+            if (
+              !recovered &&
+              typeof params === "object" &&
+              params !== null &&
+              Reflect.get(params, "_speculativeSchemaCombine") === true
+            ) {
+              let partAExists = false;
+              try {
+                await validateTableExists(adapter, partA);
+                partAExists = true;
+              } catch {
+                // ignore
+              }
+              if (partAExists) {
+                StatsCountSchema.parse({
+                  ...(typeof aliasedParams === "object" &&
+                  aliasedParams !== null
+                    ? aliasedParams
+                    : {}),
+                  table: partA,
+                  column: partB,
+                  distinct: normalizedInputCol,
+                });
+              }
+            }
+            if (!recovered && normalizedInputCol === undefined) {
+              const split = splitDottedTableColumn(effectiveTable);
+              if (split !== null) {
+                try {
+                  const candTbl = await validateTableExists(
+                    adapter,
+                    split.table,
+                  );
+                  if (split.column !== "*" && split.column !== "1") {
+                    await validateColumnExists(
+                      adapter,
+                      split.table,
+                      split.column,
+                    );
+                  }
+                  recovered = candTbl;
+                  effectiveTable = split.table;
+                  normalizedInputCol = split.column;
+                } catch {
+                  // ignore
+                }
+              }
             }
           }
           if (!recovered) throw tableErr;

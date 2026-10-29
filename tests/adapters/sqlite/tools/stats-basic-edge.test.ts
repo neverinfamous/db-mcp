@@ -945,6 +945,105 @@ describe("Statistics Basic & Count Edge Cases", () => {
     expect(auxCountSwapped.count).toBe(2);
     expect(auxCountSwapped.distinct).toBe(true);
   });
+
+  it("supports string/quoted distinct booleans, table.column derivation, and speculative schema validation errors", async () => {
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      timestamp: new Date(),
+      requestId: "test-req-dotted-speculative",
+    });
+    const bindings = api.createSandboxBindings();
+    const statsApi = bindings["stats"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+
+    const countYes = (await statsApi["statsCount"]?.(
+      "sales",
+      "category",
+      "yes",
+    )) as { success: boolean; count: number; distinct: boolean };
+    expect(countYes.success).toBe(true);
+    expect(countYes.distinct).toBe(true);
+    expect(countYes.count).toBe(3);
+
+    const countStrOne = (await statsApi["statsCount"]?.(
+      "sales",
+      "category",
+      "1",
+    )) as { success: boolean; count: number; distinct: boolean };
+    expect(countStrOne.success).toBe(true);
+    expect(countStrOne.distinct).toBe(true);
+    expect(countStrOne.count).toBe(3);
+
+    const countQuotedTrue = (await statsApi["statsCount"]?.(
+      "sales",
+      "category",
+      '"true"',
+    )) as { success: boolean; count: number; distinct: boolean };
+    expect(countQuotedTrue.success).toBe(true);
+    expect(countQuotedTrue.distinct).toBe(true);
+    expect(countQuotedTrue.count).toBe(3);
+
+    const countStrColOne = (await statsApi["statsCount"]?.(
+      "sales",
+      "1",
+    )) as { success: boolean; count: number; distinct: boolean };
+    expect(countStrColOne.success).toBe(true);
+    expect(countStrColOne.distinct).toBe(false);
+    expect(countStrColOne.count).toBe(5);
+
+    const basicSingleDot = (await statsApi["statsBasic"]?.(
+      "sales.price",
+    )) as { success: boolean; stats: { count: number; sum: number } };
+    expect(basicSingleDot.success).toBe(true);
+    expect(basicSingleDot.stats.count).toBe(5);
+    expect(basicSingleDot.stats.sum).toBe(6.5);
+
+    const basicDotWhere = (await statsApi["statsBasic"]?.(
+      "sales.price",
+      "price >= 1.25",
+    )) as { success: boolean; stats: { count: number; sum: number } };
+    expect(basicDotWhere.success).toBe(true);
+    expect(basicDotWhere.stats.count).toBe(3);
+    expect(basicDotWhere.stats.sum).toBe(5.25);
+
+    const basicColOnlyDot = (await tools.get("sqlite_stats_basic")?.({
+      column: "main.sales.price",
+    })) as { success: boolean; stats: { count: number; sum: number } };
+    expect(basicColOnlyDot.success).toBe(true);
+    expect(basicColOnlyDot.stats.count).toBe(5);
+
+    const countSingleDot = (await statsApi["statsCount"]?.(
+      "sales.category",
+    )) as { success: boolean; count: number; distinct: boolean };
+    expect(countSingleDot.success).toBe(true);
+    expect(countSingleDot.count).toBe(5);
+    expect(countSingleDot.distinct).toBe(false);
+
+    const countDotDistinct = (await statsApi["statsCount"]?.(
+      "sales.category",
+      true,
+    )) as { success: boolean; count: number; distinct: boolean };
+    expect(countDotDistinct.success).toBe(true);
+    expect(countDotDistinct.count).toBe(3);
+    expect(countDotDistinct.distinct).toBe(true);
+
+    const countInvalidDistinct = (await statsApi["statsCount"]?.(
+      "sales",
+      "category",
+      "invalid_bool",
+    )) as { success: boolean; code: string };
+    expect(countInvalidDistinct.success).toBe(false);
+    expect(countInvalidDistinct.code).toBe("VALIDATION_ERROR");
+
+    const basicInvalidWhere = (await statsApi["statsBasic"]?.(
+      "sales",
+      "price",
+      "invalid_where",
+    )) as { success: boolean; code: string };
+    expect(basicInvalidWhere.success).toBe(false);
+    expect(basicInvalidWhere.code).toBe("VALIDATION_ERROR");
+  });
 });
 
 

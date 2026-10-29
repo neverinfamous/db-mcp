@@ -8676,6 +8676,16 @@ function normalizeParams(
             !/\s/.test(args[2].trim()))) ||
           (args.length === 3 && isColOptionObj(args[2])))
       ) {
+        if (
+          !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+          !isColOptionObj(args[2])
+        ) {
+          Object.defineProperty(result, "_speculativeSchemaCombine", {
+            value: true,
+            enumerable: false,
+            configurable: true,
+          });
+        }
         args = [combineSchemaTable(cleanArg0, rawArg1), ...args.slice(2)];
       } else if (
         ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
@@ -8706,6 +8716,15 @@ function normalizeParams(
       }
     }
     if (
+      args.length === 2 &&
+      typeof args[0] === "string" &&
+      args[0].includes(".") &&
+      (Array.isArray(args[1]) ||
+        (isRecord(args[1]) && !isColOptionObj(args[1])) ||
+        isWhereString(args[1]))
+    ) {
+      effectiveParamMapping = ["table", "conditions"];
+    } else if (
       args.length >= 3 &&
       (Array.isArray(args[1]) ||
         (isRecord(args[1]) && !isColOptionObj(args[1])) ||
@@ -8735,7 +8754,10 @@ function normalizeParams(
       v === 0 ||
       v === 1n ||
       v === 0n ||
-      (typeof v === "string" && /^(?:true|false)$/i.test(v.trim()));
+      (typeof v === "string" &&
+        /^(?:true|false|1|0|yes|no|on|off)$/i.test(
+          v.trim().replace(/^["'`]+|["'`]+$/g, "").trim(),
+        ));
     const isWhereString = (v: unknown): boolean => {
       if (typeof v !== "string") return false;
       const trimmed = v.trim();
@@ -8759,7 +8781,7 @@ function normalizeParams(
     const isColumnLike = (v: unknown): boolean => {
       if (typeof v !== "string") return false;
       const trimmed = v.trim();
-      if (trimmed === "*" || trimmed === "1") return true;
+      if (trimmed === "*") return true;
       if (isWhereString(trimmed) || isBoolLike(trimmed)) return false;
       if (
         (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) ||
@@ -8825,6 +8847,16 @@ function normalizeParams(
           isBoolLike(args[2]) ||
           isWhereCond(args[2]));
       if (isLeadingSchema && isStatsCount) {
+        if (
+          !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+          !isRecord(args[2])
+        ) {
+          Object.defineProperty(result, "_speculativeSchemaCombine", {
+            value: true,
+            enumerable: false,
+            configurable: true,
+          });
+        }
         const rawTbl = (args[1] as string).trim();
         const combinedTbl =
           /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
@@ -8854,7 +8886,11 @@ function normalizeParams(
       for (let i = useSchemaSlot ? 2 : 1; i < args.length; i++) {
         const arg = args[i];
         const isOneWithoutColumn =
-          (arg === 1 || arg === 1n) && !hasOtherColumnArg(i);
+          (arg === 1 ||
+            arg === 1n ||
+            (typeof arg === "string" &&
+              arg.trim().replace(/^["'`]+|["'`]+$/g, "").trim() === "1")) &&
+          !hasOtherColumnArg(i);
         if (
           isBoolLike(arg) &&
           !isOneWithoutColumn &&
