@@ -86,6 +86,35 @@ export function dotProduct(a: number[], b: number[]): number {
   for (let i = 0; i < a.length; i++) {
     sum += (a[i] ?? 0) * (b[i] ?? 0);
   }
+  if (!Number.isFinite(sum)) {
+    let maxA = 0;
+    let maxB = 0;
+    for (let i = 0; i < a.length; i++) {
+      const absA = Math.abs(a[i] ?? 0);
+      if (absA > maxA) maxA = absA;
+      const absB = Math.abs(b[i] ?? 0);
+      if (absB > maxB) maxB = absB;
+    }
+    if (maxA === 0 || maxB === 0) return 0;
+    if (Number.isFinite(maxA) && Number.isFinite(maxB)) {
+      let scaledSum = 0;
+      for (let i = 0; i < a.length; i++) {
+        scaledSum += ((a[i] ?? 0) / maxA) * ((b[i] ?? 0) / maxB);
+      }
+      if (scaledSum === 0) return 0;
+      const combinedScale = maxA * maxB;
+      if (Number.isFinite(combinedScale)) {
+        sum = scaledSum * combinedScale;
+      } else {
+        const largerScale = Math.max(maxA, maxB);
+        const smallerScale = Math.min(maxA, maxB);
+        sum =
+          Math.abs(scaledSum) < 1
+            ? scaledSum * largerScale * smallerScale
+            : scaledSum * smallerScale * largerScale;
+      }
+    }
+  }
   return Object.is(sum, -0) ? 0 : sum;
 }
 

@@ -906,9 +906,25 @@ const normalizeVectorDistanceInput = (val: unknown): unknown => {
   if (typeof val !== "object" || val === null || Array.isArray(val)) {
     return val;
   }
-  let obj = { ...(val as Record<string, unknown>) };
+  const rawObj = { ...(val as Record<string, unknown>) };
+  if (isMetricLikeString(rawObj["vector1"]) && rawObj["metric"] === undefined) {
+    const hasAltVectorKey = Object.entries(VECTOR_DISTANCE_ALIASES).some(
+      ([aliasKey, targetKey]) =>
+        (targetKey === "vector1" || targetKey === "vectors") &&
+        rawObj[aliasKey] !== undefined &&
+        rawObj[aliasKey] !== null,
+    );
+    if (hasAltVectorKey || rawObj["vectors"] !== undefined) {
+      rawObj["metric"] = rawObj["vector1"];
+      delete rawObj["vector1"];
+    }
+  }
+  let obj = resolveAliases(rawObj, VECTOR_DISTANCE_ALIASES) as Record<
+    string,
+    unknown
+  >;
 
-  // Handle Code Mode (optionsObj, metricStr) pattern where args[0] is wrapped in vector1
+  // Handle Code Mode (optionsObj, metricStr) or (metricStr, optionsObj) pattern
   if (
     typeof obj["vector1"] === "object" &&
     obj["vector1"] !== null &&
@@ -928,23 +944,54 @@ const normalizeVectorDistanceInput = (val: unknown): unknown => {
         ? { metric: outerMetric }
         : {}),
     };
+  } else if (
+    isMetricLikeString(obj["vector1"]) &&
+    typeof obj["vector2"] === "object" &&
+    obj["vector2"] !== null &&
+    !isVectorLikeValue(obj["vector2"])
+  ) {
+    const innerResolved = resolveAliases(
+      obj["vector2"],
+      VECTOR_DISTANCE_ALIASES,
+    ) as Record<string, unknown>;
+    const outerMetric = obj["metric"] ?? obj["vector1"];
+    obj = {
+      ...innerResolved,
+      ...(outerMetric !== undefined && innerResolved["metric"] === undefined
+        ? { metric: outerMetric }
+        : {}),
+    };
   }
 
   const v1Tuple =
     obj["vector2"] === undefined || isMetricLikeString(obj["vector2"])
       ? extractVectorPairTuple(obj["vector1"])
       : undefined;
+  const v2Tuple =
+    v1Tuple === undefined &&
+    isMetricLikeString(obj["vector1"]) &&
+    obj["metric"] === undefined
+      ? (extractVectorPairTuple(obj["vector2"]) ??
+        extractVectorPairTuple(obj["vectors"]))
+      : undefined;
   const vectorsTuple =
     v1Tuple === undefined &&
+    v2Tuple === undefined &&
     obj["vector1"] === undefined &&
     obj["vector2"] === undefined
       ? extractVectorPairTuple(obj["vectors"])
       : undefined;
-  const tupleCandidate = v1Tuple ?? vectorsTuple;
+  const tupleCandidate = v1Tuple ?? v2Tuple ?? vectorsTuple;
 
   if (tupleCandidate !== undefined) {
     if (isMetricLikeString(obj["vector2"]) && obj["metric"] === undefined) {
       obj["metric"] = obj["vector2"];
+    } else if (
+      v2Tuple !== undefined &&
+      isMetricLikeString(obj["vector1"]) &&
+      obj["metric"] === undefined
+    ) {
+      obj["metric"] = obj["vector1"];
     }
     obj["vector1"] = tupleCandidate[0];
     obj["vector2"] = tupleCandidate[1];
@@ -1320,8 +1367,7 @@ export const VectorNormalizeSchema = z.preprocess(
 );
 
 export const VectorDistanceSchema = z.preprocess(
-  (val) =>
-    normalizeVectorDistanceInput(resolveAliases(val, VECTOR_DISTANCE_ALIASES)),
+  normalizeVectorDistanceInput,
   z.object({
     vector1: z.preprocess(
       coerceNumberArray,

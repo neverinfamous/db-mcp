@@ -382,6 +382,56 @@ describe("Vector Tools", () => {
       expect(cmObjPlusMetric.success).toBe(true);
       expect(cmObjPlusMetric.metric).toBe("dot");
       expect(cmObjPlusMetric.distance).toBe(11);
+
+      const cmMetricPlusTuple = (await api.vector["distance"]?.("euclidean", [
+        [3, 4],
+        [0, 0],
+      ])) as { success: boolean; distance: number; metric: string };
+      expect(cmMetricPlusTuple.success).toBe(true);
+      expect(cmMetricPlusTuple.metric).toBe("euclidean");
+      expect(cmMetricPlusTuple.distance).toBe(5);
+
+      const cmMetricPlusObj = (await api.vector["distance"]?.("dot product", {
+        a: [1, 2],
+        b: [3, 4],
+      })) as { success: boolean; distance: number; metric: string };
+      expect(cmMetricPlusObj.success).toBe(true);
+      expect(cmMetricPlusObj.metric).toBe("dot");
+      expect(cmMetricPlusObj.distance).toBe(11);
+
+      const cmMetricPlusPairObj = (await api.vector["distance"]?.("euclidean", {
+        pair: [
+          [3, 4],
+          [0, 0],
+        ],
+      })) as { success: boolean; distance: number; metric: string };
+      expect(cmMetricPlusPairObj.success).toBe(true);
+      expect(cmMetricPlusPairObj.metric).toBe("euclidean");
+      expect(cmMetricPlusPairObj.distance).toBe(5);
+
+      const dotIntermediateOverflowCancel = (await api.vector["distance"]?.(
+        [1e308, -1e308],
+        [2, 2],
+        "dot",
+      )) as { success: boolean; distance: number; metric: string };
+      expect(dotIntermediateOverflowCancel.success).toBe(true);
+      expect(dotIntermediateOverflowCancel.distance).toBe(0);
+
+      const dotPartialSumOverflow = (await api.vector["distance"]?.(
+        [1e308, 1e308, -1e308],
+        [1, 1, 1],
+        "dot",
+      )) as { success: boolean; distance: number; metric: string };
+      expect(dotPartialSumOverflow.success).toBe(true);
+      expect(dotPartialSumOverflow.distance).toBe(1e308);
+
+      const dotScaledFinite = (await api.vector["distance"]?.(
+        [1e200, 1e200, -1e200],
+        [1e108, 1e108, 1e108],
+        "dot",
+      )) as { success: boolean; distance: number; metric: string };
+      expect(dotScaledFinite.success).toBe(true);
+      expect(dotScaledFinite.distance).toBeCloseTo(1e308, -295);
     });
   });
 });
