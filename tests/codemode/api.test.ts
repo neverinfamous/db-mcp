@@ -2697,6 +2697,23 @@ describe("codemode api", () => {
         },
         expect.any(Object),
       );
+
+      await textApi["concat"]?.(["users.first", "users.last"]);
+      expect(concatTool.handler).toHaveBeenCalledWith(
+        {
+          columns: ["users.first", "users.last"],
+        },
+        expect.any(Object),
+      );
+
+      const colSet = new Set(["users.first", "users.last"]);
+      await textApi["concat"]?.(colSet);
+      expect(concatTool.handler).toHaveBeenCalledWith(
+        {
+          columns: colSet,
+        },
+        expect.any(Object),
+      );
     });
 
     it("should disambiguate positional arguments for text.case, text.upper, text.lower, and text.substring", async () => {

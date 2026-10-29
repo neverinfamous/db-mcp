@@ -368,7 +368,11 @@ function normalizeParams(
           methodName === "summary" ||
           scopedKey === "stats.summary" ||
           methodName === "describe" ||
-          scopedKey === "stats.describe"
+          scopedKey === "stats.describe" ||
+          methodName === "concat" ||
+          scopedKey === "text.concat" ||
+          methodName === "textConcat" ||
+          scopedKey === "text.textConcat"
         ) {
           return { columns: arg };
         }
@@ -976,7 +980,11 @@ function normalizeParams(
             methodName === "summary" ||
             scopedKey === "stats.summary" ||
             methodName === "describe" ||
-            scopedKey === "stats.describe")
+            scopedKey === "stats.describe" ||
+            methodName === "concat" ||
+            scopedKey === "text.concat" ||
+            methodName === "textConcat" ||
+            scopedKey === "text.textConcat")
         ) {
           return { columns: arg };
         }
@@ -4850,7 +4858,7 @@ function normalizeParams(
       args.length === 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
-      !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+      cleanSchemaStr(args[0]) !== cleanSchemaStr(args[1]) &&
       hasColumnOpt(args[2]) &&
       (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
         (isSchemaIdentifier(args[0]) && hasDelimOpt(args[2])));
@@ -4858,7 +4866,7 @@ function normalizeParams(
       args.length === 4 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
-      !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+      cleanSchemaStr(args[0]) !== cleanSchemaStr(args[1]) &&
       typeof args[2] === "string" &&
       hasDelimOpt(args[3]) &&
       (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
@@ -4869,10 +4877,11 @@ function normalizeParams(
       (args.length >= 4 &&
         typeof args[0] === "string" &&
         typeof args[1] === "string" &&
-        !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+        cleanSchemaStr(args[0]) !== cleanSchemaStr(args[1]) &&
         typeof args[2] === "string" &&
         typeof args[3] === "string" &&
-        (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
+        ((["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+          !["main", "temp"].includes(cleanSchemaStr(args[1]))) ||
           (isSchemaIdentifier(args[0]) &&
             isColIdentifier(args[2]) &&
             !isWhereString(args[3]) &&
@@ -5026,7 +5035,7 @@ function normalizeParams(
       args.length === 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
-      !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+      cleanSchemaStr(args[0]) !== cleanSchemaStr(args[1]) &&
       hasColumnsOpt(args[2]) &&
       isSchemaIdentifier(args[0]);
     const hasLeadingSchema =
@@ -5034,10 +5043,11 @@ function normalizeParams(
       (args.length >= 3 &&
         typeof args[0] === "string" &&
         typeof args[1] === "string" &&
-        !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+        cleanSchemaStr(args[0]) !== cleanSchemaStr(args[1]) &&
         !args[1].includes(",") &&
         !args[1].trim().startsWith("[") &&
         ((["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+          !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
           (Array.isArray(args[2]) ||
             isSetVal(args[2]) ||
             (typeof args[2] === "string" &&
@@ -5049,7 +5059,8 @@ function normalizeParams(
               isColIdentifier(args[3])))) ||
           (isSchemaIdentifier(args[0]) &&
             (isStringArrayOrSet(args[2]) ||
-              (typeof args[2] === "string" &&
+              (!["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+                typeof args[2] === "string" &&
                 (args[2].includes(",") ||
                   (args[2].trim().startsWith("[") &&
                     args[2].trim().endsWith("]") &&

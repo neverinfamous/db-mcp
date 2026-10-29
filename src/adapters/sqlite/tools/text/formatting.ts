@@ -63,7 +63,7 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate and quote identifiers, then verify columns exist
         let effectiveTable = input.table;
         let effectiveColumns = input.columns;
-        let tableCheck: { schema: string; table: string };
+        let tableCheck: { schema: string; table: string } | undefined;
         try {
           tableCheck = await validateTableExists(adapter, effectiveTable);
         } catch (err: unknown) {
@@ -90,6 +90,49 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
               effectiveColumns = effectiveColumns.slice(1);
             } catch {
               throw err;
+            }
+          } else if (parsedTbl.schema !== undefined && parsedTbl.schema !== "") {
+            try {
+              const dbList = await adapter.executeReadQuery(
+                "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
+                [parsedTbl.table],
+              );
+              if ((dbList.rows ?? []).length > 0) {
+                const swappedTable = buildAttachedCandidateTable(
+                  parsedTbl.table,
+                  parsedTbl.schema,
+                );
+                tableCheck = await validateTableExists(adapter, swappedTable);
+                effectiveTable = swappedTable;
+              }
+            } catch {
+              // Fall through to qualified column check
+            }
+            if (tableCheck === undefined) {
+              try {
+                const innerParsed = parseTableReference(parsedTbl.table);
+                const candidateTable =
+                  innerParsed.schema !== undefined && innerParsed.schema !== ""
+                    ? buildAttachedCandidateTable(
+                        parsedTbl.schema,
+                        innerParsed.schema,
+                      )
+                    : parsedTbl.schema;
+                const candidateFirstCol =
+                  innerParsed.schema !== undefined && innerParsed.schema !== ""
+                    ? innerParsed.table
+                    : parsedTbl.table;
+                tableCheck = await validateTableExists(adapter, candidateTable);
+                await validateColumnExists(
+                  adapter,
+                  candidateTable,
+                  candidateFirstCol,
+                );
+                effectiveTable = candidateTable;
+                effectiveColumns = [candidateFirstCol, ...effectiveColumns];
+              } catch {
+                throw err;
+              }
             }
           } else {
             throw err;

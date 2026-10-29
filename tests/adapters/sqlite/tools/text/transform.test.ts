@@ -177,6 +177,29 @@ describe("Text Transform Tools", () => {
       const boundaryPart = inCondSplit.rows.find((r) => r.rowid === 99)?.parts[0] ?? "";
       expect(boundaryPart.length).toBe(999);
       expect(boundaryPart.charCodeAt(boundaryPart.length - 1)).toBe("a".charCodeAt(0));
+
+      // Qualified table.column passed in table field (with delimiter or shifted column->delimiter)
+      const qualTableSplit1 = (await tools.get("sqlite_text_split")?.({
+        table: "texts.email",
+        delimiter: "@",
+        conditions: { id: 1 },
+      })) as {
+        success: boolean;
+        rows: { rowid: number | string; parts: string[] }[];
+      };
+      expect(qualTableSplit1.success).toBe(true);
+      expect(qualTableSplit1.rows[0]?.parts).toEqual(["alice", "example.com"]);
+
+      const qualTableSplit2 = (await tools.get("sqlite_text_split")?.({
+        table: "texts.email",
+        column: "@",
+        conditions: { id: 1 },
+      })) as {
+        success: boolean;
+        rows: { rowid: number | string; parts: string[] }[];
+      };
+      expect(qualTableSplit2.success).toBe(true);
+      expect(qualTableSplit2.rows[0]?.parts).toEqual(["alice", "example.com"]);
     });
   });
 
@@ -309,6 +332,41 @@ describe("Text Transform Tools", () => {
       };
       expect(mainRes.success).toBe(true);
       expect(mainRes.rows[0]?.value).toBe("Alice Smith:alice@example.com");
+
+      // Swapped table.schema, qualified column in table field, and 1-arg table=columnList forms
+      const swappedTempRes = (await tools.get("sqlite_text_concat")?.({
+        table: "texts.temp",
+        columns: ["name", "email"],
+        separator: ":",
+      })) as {
+        success: boolean;
+        rows: { rowid: number | string; value: string }[];
+      };
+      expect(swappedTempRes.success).toBe(true);
+      expect(swappedTempRes.rows[0]?.value).toBe("Temp User:temp@x.io");
+
+      const qualFirstColRes = (await tools.get("sqlite_text_concat")?.({
+        table: "main.texts.name",
+        columns: ["email"],
+        separator: " - ",
+        conditions: { id: 1 },
+      })) as {
+        success: boolean;
+        rows: { rowid: number | string; value: string }[];
+      };
+      expect(qualFirstColRes.success).toBe(true);
+      expect(qualFirstColRes.rows[0]?.value).toBe("Alice Smith - alice@example.com");
+
+      const tblCommaListRes = (await tools.get("sqlite_text_concat")?.({
+        table: "main.texts.name, main.texts.email",
+        separator: " / ",
+        conditions: { id: 1 },
+      })) as {
+        success: boolean;
+        rows: { rowid: number | string; value: string }[];
+      };
+      expect(tblCommaListRes.success).toBe(true);
+      expect(tblCommaListRes.rows[0]?.value).toBe("Alice Smith / alice@example.com");
     });
   });
 
