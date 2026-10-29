@@ -2819,6 +2819,26 @@ describe("Vector Tools", () => {
         )) as { success: boolean; count: number };
         expect(sZeroMinSimThenLimit.success).toBe(true);
         expect(sZeroMinSimThenLimit.count).toBe(2);
+
+        const cntSwappedTableSchema = (await api.vector["count"]?.({
+          table: "aux_vecs.aux_vec_db",
+        })) as { success: boolean; count: number };
+        expect(cntSwappedTableSchema.success).toBe(true);
+        expect(cntSwappedTableSchema.count).toBeGreaterThan(0);
+
+        const cntSwappedTableSchemaDims = (await api.vector["count"]?.({
+          table: "aux_vecs.aux_vec_db",
+          dimensions: 3,
+        })) as { success: boolean; count: number };
+        expect(cntSwappedTableSchemaDims.success).toBe(true);
+        expect(cntSwappedTableSchemaDims.count).toBeGreaterThan(0);
+
+        const cntMissingQualifiedWithDims = (await api.vector["count"]?.({
+          table: "nonexistent_db.some_table",
+          dimensions: 3,
+        })) as { success: boolean; code: string };
+        expect(cntMissingQualifiedWithDims.success).toBe(false);
+        expect(cntMissingQualifiedWithDims.code).toBe("TABLE_NOT_FOUND");
       } finally {
         await api.admin["detach"]?.("aux_vec_db");
       }

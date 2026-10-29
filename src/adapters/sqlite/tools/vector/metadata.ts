@@ -69,11 +69,49 @@ async function resolveVectorMetadataTarget(
 }> {
   let resolvedTable = await resolveVectorTableTarget(adapter, tableInput);
   if (vectorColumnInput === undefined) {
+    let pragmaRows: Record<string, unknown>[] | undefined;
+    if (resolvedTable.schema !== undefined) {
+      const schemaPrefix = `${quoteSingleIdentifier(resolvedTable.schema)}.`;
+      try {
+        const pragmaResult = await adapter.executeReadQuery(
+          `PRAGMA ${schemaPrefix}table_xinfo(${quoteSingleIdentifier(resolvedTable.table)})`,
+        );
+        pragmaRows = pragmaResult.rows;
+      } catch {
+        const originalSchema = resolvedTable.schema;
+        const originalTable = resolvedTable.table;
+        try {
+          const dbList = await adapter.executeReadQuery("PRAGMA database_list");
+          const dbNames = (dbList.rows ?? [])
+            .map((r) => (typeof r["name"] === "string" ? r["name"] : ""))
+            .filter(Boolean);
+          const schemaFromTable = dbNames.find(
+            (n) => n.toLowerCase() === originalTable.toLowerCase(),
+          );
+          if (schemaFromTable !== undefined) {
+            const candidateTable = originalSchema;
+            const altPragma = await adapter.executeReadQuery(
+              `PRAGMA ${quoteSingleIdentifier(schemaFromTable)}.table_xinfo(${quoteSingleIdentifier(candidateTable)})`,
+            );
+            if (altPragma.rows && altPragma.rows.length > 0) {
+              resolvedTable = {
+                safeTable: `${quoteSingleIdentifier(schemaFromTable)}.${quoteSingleIdentifier(candidateTable)}`,
+                schema: schemaFromTable,
+                table: candidateTable,
+              };
+              pragmaRows = altPragma.rows;
+            }
+          }
+        } catch {
+          // Fall through to let downstream query report TABLE_NOT_FOUND
+        }
+      }
+    }
     return {
       resolvedTable,
       vectorColumn: undefined,
       rawVectorCol: undefined,
-      pragmaRows: undefined,
+      pragmaRows,
     };
   }
 
@@ -302,20 +340,27 @@ export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
             );
           } else {
             // Verify table has a dimensions column (or fallback 'vector' column) before querying
-            const dims = await validateDimensions(
-              adapter,
-              resolvedTable.table,
-              table,
-              rawVectorCol,
-            );
-            if (dims.hasStandardVectorCol === true) {
+            let dims:
+              | Awaited<ReturnType<typeof validateDimensions>>
+              | undefined;
+            try {
+              dims = await validateDimensions(
+                adapter,
+                resolvedTable.table,
+                table,
+                rawVectorCol,
+              );
+            } catch {
+              // Fall through to SELECT 1 FROM table LIMIT 0 so missing tables report TABLE_NOT_FOUND
+            }
+            if (dims?.hasStandardVectorCol === true) {
               const stdVec = quoteSingleIdentifier("vector");
               vc = stdVec;
               blobCond = `${getBlobVectorValidCondition(stdVec)} AND length(${stdVec}) = ${input.dimensions * 4}`;
               whereParts.push(
                 `CASE WHEN ${getJsonArrayValidCondition(stdVec)} THEN json_array_length(${stdVec}) = ${input.dimensions} AND NOT EXISTS (SELECT 1 FROM json_each(${stdVec}) WHERE type NOT IN ('integer', 'real')) WHEN ${getBlobVectorValidCondition(stdVec)} THEN length(${stdVec}) = ${input.dimensions * 4} ELSE 0 END`,
               );
-            } else if (dims.hasDimsColumn) {
+            } else if (dims?.hasDimsColumn === true) {
               whereParts.push(`dimensions = ${input.dimensions}`);
             } else {
               // Ensure table actually exists so missing tables report TABLE_NOT_FOUND
