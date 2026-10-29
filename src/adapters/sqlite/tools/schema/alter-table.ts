@@ -15,6 +15,7 @@ import { destructive } from "../../../../utils/annotations.js";
 import {
   parseTableReference,
   quoteSingleIdentifier,
+  unquoteIdentifier,
 } from "../../../../utils/index.js";
 import { validateAddColumnDefinition } from "./column-definition-validation.js";
 import {
@@ -124,17 +125,27 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             // ADD COLUMN (NOT NULL, CHECK, COLLATE, REFERENCES, VIRTUAL generated).
             // PRIMARY KEY / UNIQUE / STORED generated columns are SQLITE_LIMITATION errors.
             const safeType = validateAddColumnDefinition(input.type);
+            const isGenerated = /\b(?:GENERATED\s+ALWAYS\s+)?AS\s*\(/i.test(
+              safeType,
+            );
+
+            if (isGenerated && input.defaultValue !== undefined) {
+              throw new ValidationError(
+                "Cannot specify 'defaultValue' on a generated column in SQLite.",
+                "SQLITE_LIMITATION",
+              );
+            }
 
             const hasInlineNotNull = /\bNOT\s+NULL\b/i.test(input.type);
             const isNotNull = !input.nullable || hasInlineNotNull;
 
-            // NOT NULL without default or with NULL default is not allowed
+            // NOT NULL without default or with NULL default is not allowed (except on generated columns)
             const isNullDefault =
               input.defaultValue === undefined ||
               input.defaultValue === null ||
               (typeof input.defaultValue === "string" &&
                 input.defaultValue.trim().toUpperCase() === "NULL");
-            if (isNotNull && isNullDefault) {
+            if (isNotNull && isNullDefault && !isGenerated) {
               throw new ValidationError(
                 "Cannot add a NOT NULL column without a non-null default value. Provide a valid 'defaultValue' or set 'nullable' to true.",
                 "SQLITE_LIMITATION",
@@ -451,9 +462,20 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               const name = match[2];
               const isAfterDrop = match[3] !== undefined;
               const reason = match[4] ?? "";
-              const missingColMatch =
-                /no such column:\s*["'`[]?(?:\w+\.)?["'`[]?(\w+)/i.exec(reason);
-              const missingCol = missingColMatch?.[1];
+              const rawColRef =
+                /no such column:\s*(.+?)(?:\s+-\s+should this be\b|$)/i
+                  .exec(reason)?.[1]
+                  ?.trim();
+              let missingCol: string | undefined;
+              if (rawColRef !== undefined) {
+                let cur = rawColRef;
+                while (!isEntirelyQuotedIdentifier(cur)) {
+                  const parsedCol = parseTableReference(cur);
+                  if (parsedCol.schema === undefined) break;
+                  cur = parsedCol.table.trim();
+                }
+                missingCol = unquoteIdentifier(cur);
+              }
               if (
                 isAfterDrop &&
                 droppedColTarget !== "" &&

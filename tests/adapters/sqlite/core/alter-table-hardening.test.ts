@@ -81,6 +81,26 @@ describe("Core Tools - Alter Table Hardening", () => {
     })) as { success: boolean; code: string };
     expect(dropPk.success).toBe(false);
     expect(dropPk.code).toBe("DROP_COLUMN_FAILED");
+
+    // Adding a NOT NULL VIRTUAL generated column without defaultValue succeeds
+    const addVirtNotNull = (await tools.get("sqlite_alter_table")?.({
+      table: "gen_tbl",
+      operation: "add_column",
+      column: "virt_nn",
+      type: "INTEGER NOT NULL GENERATED ALWAYS AS (id + 1) VIRTUAL",
+    })) as { success: boolean; sql: string };
+    expect(addVirtNotNull.success).toBe(true);
+
+    // Specifying defaultValue on a generated column fails with SQLITE_LIMITATION
+    const addVirtWithDefault = (await tools.get("sqlite_alter_table")?.({
+      table: "gen_tbl",
+      operation: "add_column",
+      column: "virt_def",
+      type: "INTEGER GENERATED ALWAYS AS (id + 2) VIRTUAL",
+      defaultValue: 0,
+    })) as { success: boolean; code: string };
+    expect(addVirtWithDefault.success).toBe(false);
+    expect(addVirtWithDefault.code).toBe("SQLITE_LIMITATION");
   });
 
   it("should handle inline NOT NULL in add_column type and numeric nullable coercion", async () => {
@@ -213,6 +233,22 @@ describe("Core Tools - Alter Table Hardening", () => {
     })) as { success: boolean; code: string };
     expect(strictMismatch.success).toBe(false);
     expect(strictMismatch.code).toBe("DATATYPE_MISMATCH");
+
+    // Quoted column with spaces referenced by a view should also report DROP_COLUMN_FAILED (not SCHEMA_CORRUPTION)
+    await adapter.executeWriteQuery(
+      'ALTER TABLE dep_tbl ADD COLUMN "quoted col" TEXT',
+    );
+    await adapter.executeWriteQuery(
+      'CREATE VIEW v_dep_quoted AS SELECT "quoted col" FROM dep_tbl',
+    );
+    const dropQuotedRef = (await tools.get("sqlite_alter_table")?.({
+      table: "dep_tbl",
+      operation: "drop_column",
+      column: "quoted col",
+    })) as { success: boolean; code: string; error: string };
+    expect(dropQuotedRef.success).toBe(false);
+    expect(dropQuotedRef.code).toBe("DROP_COLUMN_FAILED");
+    expect(dropQuotedRef.error).toContain("v_dep_quoted");
   });
 
   it("should disambiguate temp vs main via explicit schema parameter and strip redundant table prefix on column", async () => {
