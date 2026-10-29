@@ -35,6 +35,7 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
           resolveAliases(params, {
             tableName: "table",
             name: "table",
+            tbl: "table",
             if_exists: "ifExists",
             ignoreMissing: "ifExists",
             database: "schema",
@@ -62,14 +63,26 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
           if (
             parsed.schema === "" &&
             input.table.trim().startsWith(".") &&
-            rawUnquotedTable.slice(1).trim() !== ""
+            rawUnquotedTable.slice(1).trim() !== "" &&
+            (isEntirelyQuotedIdentifier(input.table.trim()) ||
+              !/^[.\s]+$/.test(rawUnquotedTable))
           ) {
             parsed = { table: rawUnquotedTable };
           } else {
             throw new Error("Schema or table name cannot be empty");
           }
+        } else if (
+          parsed.schema !== undefined &&
+          !isEntirelyQuotedIdentifier(input.table.trim()) &&
+          /^[.\s]+$/.test(parsed.schema)
+        ) {
+          throw new Error("Schema or table name cannot be empty");
         }
-        if (parsed.table.trim() === "") {
+        if (
+          parsed.table.trim() === "" ||
+          (!isEntirelyQuotedIdentifier(input.table.trim()) &&
+            /^[.\s]+$/.test(parsed.table))
+        ) {
           throw new Error("Table name cannot be empty or whitespace");
         }
       } catch (err: unknown) {
@@ -303,17 +316,11 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
                   matchedInnerSchema,
                   innerParsed.table,
                 );
-                if (
-                  existsInner ||
-                  isSpatialiteSystemTable(innerParsed.table) ||
-                  innerParsed.table.toLowerCase().startsWith("sqlite_")
-                ) {
-                  parsed = {
-                    schema: matchedInnerSchema,
-                    table: innerParsed.table,
-                  };
-                  tableExists = existsInner;
-                }
+                parsed = {
+                  schema: matchedInnerSchema,
+                  table: innerParsed.table,
+                };
+                tableExists = existsInner;
               }
             }
           }
@@ -411,16 +418,25 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
               const bodySql = beginMatch?.[1] ?? "";
 
               const singleQuoted = quoteSingleIdentifier(baseTableName);
-              const backticked = `\`${baseTableName.replace(/`/g, '``')}\``;
-              const bracketed = `[${baseTableName.replace(/]/g, ']]')}]`;
+              const backticked = `\`${baseTableName.replace(/`/g, "``")}\``;
+              const bracketed = `[${baseTableName.replace(/]/g, "]]")}]`;
+              const sqlLiteral = `'${baseTableName.replace(/'/g, "''")}'`;
+              const bodyUpper = bodySql.toUpperCase();
+              const escapedBase = baseTableName.replace(
+                /[.*+?^${}()|[\]\\]/g,
+                "\\$&",
+              );
+              const dmlTargetRegex = new RegExp(
+                `\\b(?:INTO|FROM|UPDATE)\\s+(?:(?:[a-zA-Z0-9_]+|"[^"]*"|\`[^\`]*\`|\\[[^\\]]*\\])\\s*\\.\\s*)?${escapedBase}\\b`,
+                "i",
+              );
 
               if (
-                bodySql.includes(singleQuoted) ||
-                bodySql.includes(backticked) ||
-                bodySql.includes(bracketed) ||
-                bodySql.includes(baseTableName) ||
-                bodySql.includes(`"${baseTableName}"`) ||
-                bodySql.toUpperCase().includes(baseTableName.toUpperCase())
+                bodyUpper.includes(singleQuoted.toUpperCase()) ||
+                bodyUpper.includes(backticked.toUpperCase()) ||
+                bodyUpper.includes(bracketed.toUpperCase()) ||
+                bodyUpper.includes(sqlLiteral.toUpperCase()) ||
+                dmlTargetRegex.test(bodySql)
               ) {
                 const dropTriggerSql = parsed.schema
                   ? `DROP TRIGGER IF EXISTS ${quoteSingleIdentifier(parsed.schema)}.${quoteSingleIdentifier(triggerName)}`

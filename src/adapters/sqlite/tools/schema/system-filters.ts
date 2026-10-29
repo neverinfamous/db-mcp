@@ -117,12 +117,22 @@ export function validateTargetIdentifier(raw: string, label: string): void {
     if (
       parsed.schema !== "" ||
       !trimmedRaw.startsWith(".") ||
-      rawUnquoted.slice(1).trim() === ""
+      rawUnquoted.slice(1).trim() === "" ||
+      (!isEntirelyQuotedIdentifier(trimmedRaw) && /^[.\s]+$/.test(rawUnquoted))
     ) {
       throw new Error(`Schema or ${label.toLowerCase()} name cannot be empty`);
     }
+  } else if (
+    cleanSchema !== undefined &&
+    !isEntirelyQuotedIdentifier(trimmedRaw) &&
+    /^[.\s]+$/.test(cleanSchema)
+  ) {
+    throw new Error(`Schema or ${label.toLowerCase()} name cannot be empty`);
   }
-  if (cleanTable.trim() === "") {
+  if (
+    cleanTable.trim() === "" ||
+    (!isEntirelyQuotedIdentifier(trimmedRaw) && /^[.\s]+$/.test(cleanTable))
+  ) {
     throw new Error(`${label} name cannot be empty or whitespace`);
   }
 }

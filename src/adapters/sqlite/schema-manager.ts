@@ -581,7 +581,23 @@ export class SchemaManager {
           tableName.startsWith('"') && tableName.endsWith('"')
             ? parsedTableName
             : tableName;
-        const suggestion = suggestTableName(parsedTableName, allTables);
+        let suggestion = suggestTableName(parsedTableName, allTables);
+        if (!suggestion.includes("Did you mean")) {
+          const innerCheck = parseTableReference(parsedTableName);
+          if (
+            innerCheck.schema !== undefined &&
+            innerCheck.schema.trim() !== "" &&
+            innerCheck.table.trim() !== ""
+          ) {
+            const innerSuggestion = suggestTableName(
+              innerCheck.table,
+              allTables,
+            );
+            if (innerSuggestion.includes("Did you mean")) {
+              suggestion = innerSuggestion;
+            }
+          }
+        }
         throw new DbMcpError(
           `Table '${displayTableName}' does not exist`,
           "TABLE_NOT_FOUND",

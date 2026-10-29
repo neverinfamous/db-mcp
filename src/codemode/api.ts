@@ -16722,8 +16722,14 @@ function normalizeParams(
       args[0] === 1n ||
       args[0] === 0n ||
       (typeof args[0] === "string" &&
-        ["true", "false", "1", "0"].includes(args[0].trim().toLowerCase()) &&
-        typeof args[1] === "string")
+        ["true", "false", "1", "0"].includes(
+          args[0]
+            .trim()
+            .replace(/^["'`]|["'`]$/g, "")
+            .trim()
+            .toLowerCase(),
+        ) &&
+        (typeof args[1] === "string" || isRecord(args[1])))
     ) {
       if (typeof args[1] === "string" && typeof args[2] === "string") {
         const secondLower = args[1]
@@ -16750,8 +16756,18 @@ function normalizeParams(
     } else if (
       typeof args[0] === "string" &&
       (typeof args[1] === "boolean" ||
+        args[1] === 1 ||
+        args[1] === 0 ||
+        args[1] === 1n ||
+        args[1] === 0n ||
         (typeof args[1] === "string" &&
-          ["true", "false", "1", "0"].includes(args[1].trim().toLowerCase()))) &&
+          ["true", "false", "1", "0"].includes(
+            args[1]
+              .trim()
+              .replace(/^["'`]|["'`]$/g, "")
+              .trim()
+              .toLowerCase(),
+          ))) &&
       typeof args[2] === "string"
     ) {
       const firstLower = args[0]

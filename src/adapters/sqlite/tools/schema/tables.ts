@@ -210,6 +210,7 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
           resolveAliases(params, {
             tableName: "table",
             name: "table",
+            tbl: "table",
             database: "schema",
             db: "schema",
             alias: "schema",
@@ -251,14 +252,26 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
           if (
             parsed.schema === "" &&
             input.table.trim().startsWith(".") &&
-            rawUnquotedTable.slice(1).trim() !== ""
+            rawUnquotedTable.slice(1).trim() !== "" &&
+            (isEntirelyQuotedIdentifier(input.table.trim()) ||
+              !/^[.\s]+$/.test(rawUnquotedTable))
           ) {
             parsed = { table: rawUnquotedTable };
           } else {
             throw new Error("Schema or table name cannot be empty");
           }
+        } else if (
+          parsed.schema !== undefined &&
+          !isEntirelyQuotedIdentifier(input.table.trim()) &&
+          /^[.\s]+$/.test(parsed.schema)
+        ) {
+          throw new Error("Schema or table name cannot be empty");
         }
-        if (parsed.table.trim() === "") {
+        if (
+          parsed.table.trim() === "" ||
+          (!isEntirelyQuotedIdentifier(input.table.trim()) &&
+            /^[.\s]+$/.test(parsed.table))
+        ) {
           throw new Error("Table name cannot be empty or whitespace");
         }
       } catch (err: unknown) {
@@ -853,6 +866,7 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
             name: "search",
             table: "search",
             tableName: "search",
+            tbl: "search",
             excludeSystem: "excludeSystemTables",
             database: "schema",
             db: "schema",
@@ -1362,7 +1376,7 @@ export function extractGeneratedExpression(
       }
       if (colDepth === 0) {
         const prevCh = pos > 0 ? (item[pos - 1] ?? "") : " ";
-        if (/[\s)/]/.test(prevCh) && /^AS(?=[\s(]|--|\/\*)/i.test(item.slice(pos))) {
+        if (/[\s)/"'`\]]/.test(prevCh) && /^AS(?=[\s(]|--|\/\*)/i.test(item.slice(pos))) {
           let lookahead = pos + 2;
           while (lookahead < item.length) {
             if (/\s/.test(item[lookahead] ?? "")) {
@@ -1429,6 +1443,7 @@ export function createDescribeTableTool(
           resolveAliases(params, {
             tableName: "table",
             name: "table",
+            tbl: "table",
             database: "schema",
             db: "schema",
             alias: "schema",
@@ -1457,13 +1472,25 @@ export function createDescribeTableTool(
           if (
             parsed.schema === "" &&
             input.table.trim().startsWith(".") &&
-            rawUnquotedTable.slice(1).trim() !== ""
+            rawUnquotedTable.slice(1).trim() !== "" &&
+            (isEntirelyQuotedIdentifier(input.table.trim()) ||
+              !/^[.\s]+$/.test(rawUnquotedTable))
           ) {
             parsed = { table: rawUnquotedTable };
           } else {
             throw new Error("Schema or table name cannot be empty");
           }
-        } else if (parsed.table.trim() === "") {
+        } else if (
+          parsed.schema !== undefined &&
+          !isEntirelyQuotedIdentifier(input.table.trim()) &&
+          /^[.\s]+$/.test(parsed.schema)
+        ) {
+          throw new Error("Schema or table name cannot be empty");
+        } else if (
+          parsed.table.trim() === "" ||
+          (!isEntirelyQuotedIdentifier(input.table.trim()) &&
+            /^[.\s]+$/.test(parsed.table))
+        ) {
           throw new Error("Table name cannot be empty or whitespace");
         }
       } catch (err: unknown) {

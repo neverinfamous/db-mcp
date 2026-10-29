@@ -74,13 +74,21 @@ export const DropTableOutputSchema = z
 
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
-    const lower = val.trim().toLowerCase();
+    const lower = val
+      .trim()
+      .replace(/^["'`]|["'`]$/g, "")
+      .trim()
+      .toLowerCase();
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
   }
   if (typeof val === "number") {
     if (val === 1) return true;
     if (val === 0) return false;
+  }
+  if (typeof val === "bigint") {
+    if (val === 1n) return true;
+    if (val === 0n) return false;
   }
   return val;
 };
@@ -92,6 +100,16 @@ const stripNullFields = (
   for (const k of keys) {
     if (rec[k] === null) {
       rec[k] = undefined;
+    }
+  }
+};
+
+const stripBlankTableAliases = (rec: Record<string, unknown>): void => {
+  if (typeof rec["table"] === "string" && rec["table"].trim() !== "") {
+    for (const k of ["tableName", "name", "tbl"]) {
+      if (typeof rec[k] === "string" && rec[k].trim() === "") {
+        rec[k] = undefined;
+      }
     }
   }
 };
@@ -159,6 +177,7 @@ export const CreateTableSchema = z.preprocess(
     const resolved = resolveAliasesMoved(val, {
       tableName: "table",
       name: "table",
+      tbl: "table",
       database: "schema",
       db: "schema",
       alias: "schema",
@@ -187,6 +206,7 @@ export const CreateTableSchema = z.preprocess(
         "strict",
         "withoutRowid",
       ]);
+      stripBlankTableAliases(rec);
       return rec;
     }
     return resolved;
@@ -384,6 +404,7 @@ export const DescribeTableSchema = z.preprocess(
     const resolved = resolveAliasesMoved(val, {
       tableName: "table",
       name: "table",
+      tbl: "table",
       database: "schema",
       db: "schema",
       alias: "schema",
@@ -395,6 +416,7 @@ export const DescribeTableSchema = z.preprocess(
     ) {
       const rec: Record<string, unknown> = { ...resolved };
       stripNullFields(rec, ["tableName", "name", "schema"]);
+      stripBlankTableAliases(rec);
       return rec;
     }
     return resolved;
@@ -412,6 +434,7 @@ export const DropTableSchema = z.preprocess(
     const resolved = resolveAliasesMoved(val, {
       tableName: "table",
       name: "table",
+      tbl: "table",
       if_exists: "ifExists",
       ignoreMissing: "ifExists",
       database: "schema",
@@ -425,6 +448,7 @@ export const DropTableSchema = z.preprocess(
     ) {
       const rec: Record<string, unknown> = { ...resolved };
       stripNullFields(rec, ["tableName", "name", "ifExists", "schema"]);
+      stripBlankTableAliases(rec);
       return rec;
     }
     return resolved;
@@ -439,6 +463,9 @@ export const DropTableSchema = z.preprocess(
 );
 
 const coerceDecimalNumber = (val: unknown): unknown => {
+  if (typeof val === "bigint") {
+    return Number(val);
+  }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return val;
@@ -459,6 +486,7 @@ export const ListTablesSchema = z.preprocess(
       name: "search",
       table: "search",
       tableName: "search",
+      tbl: "search",
       excludeSystem: "excludeSystemTables",
       database: "schema",
       db: "schema",
