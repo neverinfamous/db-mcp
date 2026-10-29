@@ -370,7 +370,7 @@ describe("Security: PRAGMA Operations", () => {
     });
 
     it("should resolve swapped attached-DB 3-arg and unknown-pragma parameters with canonical PRAGMA names", async () => {
-      await adapter.executeQuery("ATTACH DATABASE ':memory:' AS test_pragma_sec");
+      await adapter.rawQuery("ATTACH DATABASE ':memory:' AS test_pragma_sec");
       try {
         const disallowedRotated = (await getTool("sqlite_pragma_settings")({
           pragma: "test_pragma_sec",
@@ -389,7 +389,7 @@ describe("Security: PRAGMA Operations", () => {
           "test_pragma_sec.unknown_pragma_xyz",
         );
       } finally {
-        await adapter.executeQuery("DETACH DATABASE test_pragma_sec");
+        await adapter.rawQuery("DETACH DATABASE test_pragma_sec");
       }
     });
   });
