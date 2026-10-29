@@ -182,6 +182,10 @@ export const ListViewsSchema = z.preprocess(
       name: "pattern",
       view: "pattern",
       viewName: "pattern",
+      view_name: "pattern",
+      table: "pattern",
+      tableName: "pattern",
+      tbl: "pattern",
       where: "pattern",
       whereClause: "pattern",
       excludeSystem: "excludeSystemViews",
@@ -205,12 +209,22 @@ export const ListViewsSchema = z.preprocess(
         "name",
         "view",
         "viewName",
+        "view_name",
+        "table",
+        "tableName",
+        "tbl",
+        "where",
+        "whereClause",
         "schema",
         "database",
         "db",
         "alias",
         "excludeSystemViews",
         "excludeSystem",
+        "excludeSystemTables",
+        "includeSystemViews",
+        "includeSystem",
+        "includeSystemTables",
         "limit",
         "offset",
       ]);
@@ -219,9 +233,10 @@ export const ListViewsSchema = z.preprocess(
           rec["includeSystemViews"] ??
           rec["includeSystem"] ??
           rec["includeSystemTables"];
-        const coerced = coerceBoolean(inc);
-        if (typeof coerced === "boolean") {
-          rec["excludeSystemViews"] = !coerced;
+        if (inc !== undefined) {
+          const coerced = coerceBoolean(inc);
+          rec["excludeSystemViews"] =
+            typeof coerced === "boolean" ? !coerced : coerced;
         }
       }
       return rec;

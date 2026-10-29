@@ -16297,7 +16297,7 @@ function normalizeParams(
             (!thisHasWildcard && nextHasWildcard) ||
             (trailingOpts !== undefined &&
               !hasSchemaKey &&
-              (hasPatternKey || !thisHasWildcard))) &&
+              hasPatternKey)) &&
           !dynamicMapping.includes("schema")
         ) {
           dynamicMapping.push("schema");

@@ -299,4 +299,80 @@ describe("sqlite_list_views and sqlite_drop_view hardening", () => {
       expect(listRes.views[0]?.name).toBe("v_dot_pattern_test");
     }
   });
+
+  it("hardens plain view name with trailing options, invalid includeSystemViews rejection, and dependent view prefix/dotted false-positive avoidance", async () => {
+    const api = createSqliteApi(
+      adapter.getToolDefinitions(),
+    ).createSandboxBindings();
+    const schemaApi = api["schema"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+
+    await schemaApi["createView"]?.("views8plain", "SELECT 1 AS a");
+    const plainWithOpts = (await schemaApi["listViews"]?.("views8plain", {
+      limit: 5,
+    })) as {
+      success: boolean;
+      count: number;
+      views: { name: string }[];
+    };
+    expect(plainWithOpts.success).toBe(true);
+    expect(plainWithOpts.count).toBe(1);
+    expect(plainWithOpts.views[0]?.name).toBe("views8plain");
+
+    const badIncSys = (await schemaApi["listViews"]?.({
+      includeSystemViews: "not_a_boolean",
+    })) as {
+      success: boolean;
+      code: string;
+    };
+    expect(badIncSys.success).toBe(false);
+    expect(badIncSys.code).toBe("VALIDATION_ERROR");
+
+    const nullIncSys = (await schemaApi["listViews"]?.({
+      includeSystemViews: null,
+      tbl: "views8plain",
+    })) as {
+      success: boolean;
+      count: number;
+    };
+    expect(nullIncSys.success).toBe(true);
+    expect(nullIncSys.count).toBe(1);
+
+    await schemaApi["createView"]?.("v_base_s8", "SELECT id, label FROM base_items");
+    await schemaApi["createView"]?.("v_dep_s8", "SELECT id FROM v_base_s8");
+    await schemaApi["createView"]?.(
+      "v_dep_s8_temp",
+      "SELECT id FROM v_base_s8",
+      { temporary: true },
+    );
+    await schemaApi["createView"]?.(
+      '"v.dep.s8.dotted"',
+      "SELECT label FROM v_base_s8",
+    );
+
+    const dropBase = (await schemaApi["dropView"]?.("v_base_s8")) as {
+      success: boolean;
+      brokenDependents?: string[];
+    };
+    expect(dropBase.success).toBe(true);
+    expect(dropBase.brokenDependents).toEqual(
+      expect.arrayContaining([
+        "v_dep_s8",
+        "temp.v_dep_s8_temp",
+        '"v.dep.s8.dotted"',
+      ]),
+    );
+
+    // Dropping v_dep_s8 must NOT falsely report already-broken v_dep_s8_temp
+    const dropDep = (await schemaApi["dropView"]?.("v_dep_s8")) as {
+      success: boolean;
+      brokenDependents?: string[];
+      warning?: string;
+    };
+    expect(dropDep.success).toBe(true);
+    expect(dropDep.brokenDependents).toBeUndefined();
+    expect(dropDep.warning).toBeUndefined();
+  });
 });

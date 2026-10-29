@@ -9,11 +9,58 @@
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
-import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
+import {
+  needsQuoting,
+  quoteSingleIdentifier,
+} from "../../../../utils/identifiers.js";
 import { getMasterTableForSchema } from "./view-helpers.js";
 
+function extractViewSelectBody(sql: string): string {
+  let quote: string | null = null;
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i] ?? "";
+    if (quote !== null) {
+      if ((quote === "[" && ch === "]") || (quote !== "[" && ch === quote)) {
+        if (quote !== "[" && sql[i + 1] === quote) {
+          i++;
+        } else {
+          quote = null;
+        }
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+      quote = ch;
+      continue;
+    }
+    if (
+      (ch === "a" || ch === "A") &&
+      (sql[i + 1] === "s" || sql[i + 1] === "S")
+    ) {
+      const prev = i > 0 ? (sql[i - 1] ?? "") : " ";
+      const next = sql[i + 2] ?? " ";
+      if (!/[a-z0-9_]/i.test(prev) && !/[a-z0-9_]/i.test(next)) {
+        return sql.slice(i + 2);
+      }
+    }
+  }
+  return sql;
+}
+
+function mentionsViewInSelectBody(sql: string, needle: string): boolean {
+  const selectBody = extractViewSelectBody(sql).toLowerCase();
+  if (!selectBody.includes(needle)) return false;
+  if (/^[a-z0-9_]+$/i.test(needle)) {
+    const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const tokenRegex = new RegExp(`(?<![a-z0-9_])${escaped}(?![a-z0-9_])`, "i");
+    return tokenRegex.test(selectBody);
+  }
+  return true;
+}
+
 /**
- * Snapshot candidate dependents (views whose SQL mentions `viewName`).
+ * Snapshot candidate dependents (views whose SQL mentions `viewName` and
+ * that currently resolve before the drop).
  * Must be called BEFORE the drop so the lookup is cheap and exact-scoped.
  */
 export async function findDependentViewCandidates(
@@ -33,12 +80,23 @@ export async function findDependentViewCandidates(
       for (const row of res.rows ?? []) {
         const name = typeof row["name"] === "string" ? row["name"] : "";
         const sql = typeof row["sql"] === "string" ? row["sql"] : "";
-        if (name.length === 0 || !sql.toLowerCase().includes(needle)) continue;
+        if (name.length === 0 || !mentionsViewInSelectBody(sql, needle)) {
+          continue;
+        }
         const isSelf =
           name.toLowerCase() === needle &&
           (droppedSchema === null ||
             dbName.toLowerCase() === droppedSchema.toLowerCase());
-        if (!isSelf) candidates.push({ schema: dbName, name });
+        if (isSelf) continue;
+        try {
+          await adapter.executeQuery(
+            `SELECT * FROM ${quoteSingleIdentifier(dbName)}.${quoteSingleIdentifier(name)} LIMIT 0`,
+            [],
+          );
+          candidates.push({ schema: dbName, name });
+        } catch {
+          // Already broken before this drop — not broken by this drop.
+        }
       }
     } catch {
       // Unreadable schema (e.g. detached mid-flight) — skip silently.
@@ -63,8 +121,20 @@ export async function probeBrokenViews(
         [],
       );
     } catch {
+      const formattedSchema =
+        c.schema.length > 0 &&
+        c.schema.toLowerCase() !== "temp" &&
+        (c.schema.includes(".") || needsQuoting(c.schema))
+          ? quoteSingleIdentifier(c.schema)
+          : c.schema;
+      const formattedName =
+        c.name.includes(".") || needsQuoting(c.name)
+          ? quoteSingleIdentifier(c.name)
+          : c.name;
       broken.push(
-        c.schema.toLowerCase() === "main" ? c.name : `${c.schema}.${c.name}`,
+        c.schema.toLowerCase() === "main"
+          ? formattedName
+          : `${formattedSchema}.${formattedName}`,
       );
     }
   }
