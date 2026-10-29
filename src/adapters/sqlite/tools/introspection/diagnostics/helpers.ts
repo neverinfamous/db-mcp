@@ -325,7 +325,7 @@ export function extractExplainTargetAndIndex(
     rawTable = bodyWithoutJoin;
   } else {
     const usingSplit =
-      /^(.+?)\s+(USING\s+(?:(?:INTEGER\s+)?PRIMARY\s+KEY\b|AUTOMATIC\s+(?:PARTIAL\s+)?(?:COVERING\s+)?INDEX(?:\s+\S+)?|(?:PARTIAL\s+)?(?:COVERING\s+)?INDEX\s+\S+)(?:\s*\([^)]*\))?(?:\s+(?:LEFT-JOIN|RIGHT-JOIN|FULL-JOIN|EXISTS))?|VIRTUAL\s+TABLE\s+INDEX\b[\s\S]*)$/i.exec(
+      /^(.+?)\s+(USING\s+(?:(?:INTEGER\s+)?PRIMARY\s+KEY\b|AUTOMATIC\s+(?:PARTIAL\s+)?(?:COVERING\s+)?INDEX(?:\s+[^\s(]+(?:\s+(?!USING\b|LEFT-JOIN\b|RIGHT-JOIN\b|FULL-JOIN\b|EXISTS\b)[^\s(]+)*)?|(?:PARTIAL\s+)?(?:COVERING\s+)?INDEX\s+[^\s(]+(?:\s+(?!USING\b|LEFT-JOIN\b|RIGHT-JOIN\b|FULL-JOIN\b|EXISTS\b)[^\s(]+)*)(?:\s*\([^)]*\))?(?:\s+(?:LEFT-JOIN|RIGHT-JOIN|FULL-JOIN|EXISTS))?|VIRTUAL\s+TABLE\s+INDEX\b[\s\S]*)$/i.exec(
         body,
       );
     if (usingSplit !== null) {

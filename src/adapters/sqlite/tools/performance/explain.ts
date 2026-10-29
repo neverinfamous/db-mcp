@@ -201,11 +201,15 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
             ) {
               cost += 25; // Scanning materialized CTE, co-routine, or subquery
             } else if (
-              /\busing\s+(?:partial\s+)?covering\s+index\s+\S+/.test(usingLower)
+              /\busing\s+(?:automatic\s+)?(?:partial\s+)?covering\s+index\b/.test(
+                usingLower,
+              )
             ) {
               cost += 100;
             } else if (
-              /\busing\s+(?:partial\s+)?index\s+\S+/.test(usingLower)
+              /\busing\s+(?:(?:integer\s+)?primary\s+key\b|automatic\s+(?:partial\s+)?index\b|(?:partial\s+)?index\s+\S+)/.test(
+                usingLower,
+              )
             ) {
               cost += 250;
             } else {

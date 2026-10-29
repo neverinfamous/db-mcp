@@ -23200,7 +23200,10 @@ function normalizeParams(
           "sql",
           "statement",
         ]);
-        const sqlStr = typeof args[0] === "string" ? args[0] : "";
+        const rawSqlStr = typeof args[0] === "string" ? args[0] : "";
+        const unquotedSqlStr = rawSqlStr
+          .replace(/\/\*[\s\S]*?\*\/|--[^\r\n]*/g, " ")
+          .replace(/'(?:''|[^'])*'/g, "''");
         const wrappedParamKeys = [
           "params",
           "parameters",
@@ -23212,9 +23215,39 @@ function normalizeParams(
         const hasWrappedParams = wrappedParamKeys.some((wk) => {
           if (!(wk in arg)) return false;
           const val: unknown = Reflect.get(arg, wk);
-          if (!Array.isArray(val) && !isRecord(val)) return false;
-          if (new RegExp(`[:$@]${wk}\\b`).test(sqlStr)) {
-            return isRecord(val) && wk in val;
+          const isSetOrMapOrTypedArray =
+            val instanceof Set ||
+            val instanceof Map ||
+            (ArrayBuffer.isView(val) &&
+              !(val instanceof DataView) &&
+              !(typeof Buffer !== "undefined" && Buffer.isBuffer(val)) &&
+              !(val instanceof Uint8Array)) ||
+            /^\[object (?:Set|Map|(?:BigInt|BigUint|Int|Uint|Float)(?:8|16|32|64)(?:Clamped)?Array)\]$/.test(
+              Object.prototype.toString.call(val),
+            );
+          if (!Array.isArray(val) && !isRecord(val) && !isSetOrMapOrTypedArray) {
+            return false;
+          }
+          if (new RegExp(`[:$@]${wk}\\b`).test(unquotedSqlStr)) {
+            if (
+              val instanceof Map ||
+              Object.prototype.toString.call(val) === "[object Map]"
+            ) {
+              const mapVal = val as Map<unknown, unknown>;
+              return (
+                mapVal.has(wk) ||
+                mapVal.has(`:${wk}`) ||
+                mapVal.has(`$${wk}`) ||
+                mapVal.has(`@${wk}`)
+              );
+            }
+            return (
+              isRecord(val) &&
+              (wk in val ||
+                `:${wk}` in val ||
+                `$${wk}` in val ||
+                `@${wk}` in val)
+            );
           }
           return true;
         });
@@ -23224,7 +23257,9 @@ function normalizeParams(
           (hasWrappedParams ||
             argKeys.every(
               (k) =>
-                !new RegExp(`[:$@]${k.replace(/^[:$@]/, "")}\\b`).test(sqlStr),
+                !new RegExp(`[:$@]${k.replace(/^[:$@]/, "")}\\b`).test(
+                  unquotedSqlStr,
+                ),
             ))
         ) {
           break; // It contains tool options rather than named SQL bind parameters
