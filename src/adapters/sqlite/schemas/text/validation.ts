@@ -34,6 +34,17 @@ const coerceNumber = (val: unknown): unknown => {
 };
 const nullToUndefined = (val: unknown): unknown =>
   val === null ? undefined : val;
+const coerceFlags = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  if (typeof val === "string") {
+    const cleaned = val
+      .trim()
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .trim();
+    return cleaned === "" ? undefined : cleaned;
+  }
+  return val;
+};
 export const TextValidateOutputSchema = z
   .object({
     success: z.boolean(),
@@ -89,7 +100,7 @@ export const TextValidateSchema = z.object({
       .describe("Custom regex (required if pattern=custom)"),
   ),
   customFlags: z.preprocess(
-    nullToUndefined,
+    coerceFlags,
     z
       .string()
       .max(10)

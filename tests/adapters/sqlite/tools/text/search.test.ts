@@ -1044,6 +1044,64 @@ describe("Text Search Tools", () => {
         };
         expect(normSetCols.success).toBe(true);
         expect(normSetCols.rows[0]?.normalized).toBe("Cafe");
+
+        const normSwappedMain = (await normalizeFn?.(
+          "norm_precision",
+          "main",
+          "txt",
+          "nfc",
+          "id = 2",
+        )) as {
+          success: boolean;
+          rowCount: number;
+          rows: { normalized: string }[];
+        };
+        expect(normSwappedMain.success).toBe(true);
+        expect(normSwappedMain.rowCount).toBe(1);
+        expect(normSwappedMain.rows[0]?.normalized).toBe("café");
+
+        const normSwappedMainOpts3 = (await normalizeFn?.(
+          "norm_precision",
+          "main",
+          { column: "txt", mode: "nfc", whereClause: "id = 2" },
+        )) as {
+          success: boolean;
+          rowCount: number;
+          rows: { normalized: string }[];
+        };
+        expect(normSwappedMainOpts3.success).toBe(true);
+        expect(normSwappedMainOpts3.rowCount).toBe(1);
+        expect(normSwappedMainOpts3.rows[0]?.normalized).toBe("café");
+
+        const normMainTableCol = (await normalizeFn?.(
+          "main",
+          "norm_precision.txt",
+          "nfc",
+          "id = 2",
+        )) as {
+          success: boolean;
+          rowCount: number;
+          rows: { normalized: string }[];
+        };
+        expect(normMainTableCol.success).toBe(true);
+        expect(normMainTableCol.rowCount).toBe(1);
+        expect(normMainTableCol.rows[0]?.normalized).toBe("café");
+
+        const normArrayAliasAndMapWhere = (await tools.get(
+          "sqlite_text_normalize",
+        )?.({
+          tableName: ["norm_precision"],
+          columnName: new Set(["txt"]),
+          mode: "nfc",
+          whereClause: new Map([["id", 2]]),
+        })) as {
+          success: boolean;
+          rowCount: number;
+          rows: { normalized: string }[];
+        };
+        expect(normArrayAliasAndMapWhere.success).toBe(true);
+        expect(normArrayAliasAndMapWhere.rowCount).toBe(1);
+        expect(normArrayAliasAndMapWhere.rows[0]?.normalized).toBe("café");
       } finally {
         await tools.get("sqlite_detach_database")?.({ alias: "norm_att" });
       }
@@ -1360,6 +1418,52 @@ describe("Text Search Tools", () => {
         expect(valSetCols.success).toBe(true);
         expect(valSetCols.validCount).toBe(1);
         expect(valSetCols.invalidCount).toBe(1);
+
+        const valSwappedMain = (await validateFn?.(
+          "texts",
+          "main",
+          "email",
+          "email",
+          "id = 1",
+        )) as { success: boolean; totalRows: number; validCount: number };
+        expect(valSwappedMain.success).toBe(true);
+        expect(valSwappedMain.totalRows).toBe(1);
+        expect(valSwappedMain.validCount).toBe(1);
+
+        const valSwappedMainOpts3 = (await validateFn?.(
+          "texts",
+          "main",
+          { column: "email", pattern: "email", limit: 2 },
+        )) as { success: boolean; totalRows: number; validCount: number };
+        expect(valSwappedMainOpts3.success).toBe(true);
+        expect(valSwappedMainOpts3.totalRows).toBe(2);
+        expect(valSwappedMainOpts3.validCount).toBe(2);
+
+        const valMainTableColCustom = (await validateFn?.(
+          "main",
+          "texts.email",
+          "custom",
+          "^[A-Z]+@",
+          "'i'",
+          "id = 1",
+        )) as { success: boolean; totalRows: number; validCount: number };
+        expect(valMainTableColCustom.success).toBe(true);
+        expect(valMainTableColCustom.totalRows).toBe(1);
+        expect(valMainTableColCustom.validCount).toBe(1);
+
+        const valArrayAliasAndQuotedFlags = (await tools.get(
+          "sqlite_text_validate",
+        )?.({
+          table: new Set(["texts"]),
+          columnName: ["email"],
+          pattern: "custom",
+          customPattern: "^[A-Z]+@",
+          customFlags: " 'i' ",
+          whereClause: new Set([{ column: "id", operator: "=", value: 1 }]),
+        })) as { success: boolean; totalRows: number; validCount: number };
+        expect(valArrayAliasAndQuotedFlags.success).toBe(true);
+        expect(valArrayAliasAndQuotedFlags.totalRows).toBe(1);
+        expect(valArrayAliasAndQuotedFlags.validCount).toBe(1);
       } finally {
         await tools.get("sqlite_detach_database")?.({ alias: "val_att" });
       }

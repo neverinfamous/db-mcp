@@ -254,6 +254,32 @@ function preprocessTextToolParams(
     }
   }
 
+  if (normalized["table"] !== undefined) {
+    const rawTbl = normalized["table"];
+    if (
+      rawTbl instanceof Set ||
+      Object.prototype.toString.call(rawTbl) === "[object Set]"
+    ) {
+      const arr = Array.from(rawTbl as Iterable<unknown>);
+      if (arr.length === 1 && typeof arr[0] === "string") {
+        normalized["table"] = arr[0];
+      }
+    } else if (
+      Array.isArray(rawTbl) &&
+      rawTbl.length === 1 &&
+      typeof rawTbl[0] === "string"
+    ) {
+      normalized["table"] = rawTbl[0];
+    }
+    if (
+      typeof normalized["table"] === "string" &&
+      normalized["tableName"] !== undefined &&
+      typeof normalized["tableName"] !== "string"
+    ) {
+      delete normalized["tableName"];
+    }
+  }
+
   if (aliasMap !== CONCAT_PARAM_ALIASES && normalized["column"] !== undefined) {
     const rawCol = normalized["column"];
     if (
@@ -270,6 +296,13 @@ function preprocessTextToolParams(
       typeof rawCol[0] === "string"
     ) {
       normalized["column"] = rawCol[0];
+    }
+    if (
+      typeof normalized["column"] === "string" &&
+      normalized["columnName"] !== undefined &&
+      typeof normalized["columnName"] !== "string"
+    ) {
+      delete normalized["columnName"];
     }
   }
 
@@ -471,7 +504,13 @@ function preprocessTextToolParams(
   } else if (normalized["whereClause"] !== undefined) {
     if (
       Array.isArray(normalized["whereClause"]) ||
-      isRecord(normalized["whereClause"])
+      isRecord(normalized["whereClause"]) ||
+      normalized["whereClause"] instanceof Set ||
+      normalized["whereClause"] instanceof Map ||
+      Object.prototype.toString.call(normalized["whereClause"]) ===
+        "[object Set]" ||
+      Object.prototype.toString.call(normalized["whereClause"]) ===
+        "[object Map]"
     ) {
       normalized["conditions"] = normalized["whereClause"];
       delete normalized["whereClause"];
@@ -503,6 +542,14 @@ function preprocessTextToolParams(
   ) {
     normalized["conditions"] = Array.from(
       normalized["conditions"] as Iterable<unknown>,
+    );
+  }
+  if (
+    normalized["conditions"] instanceof Map ||
+    Object.prototype.toString.call(normalized["conditions"]) === "[object Map]"
+  ) {
+    normalized["conditions"] = Object.fromEntries(
+      normalized["conditions"] as Iterable<[unknown, unknown]>,
     );
   }
 

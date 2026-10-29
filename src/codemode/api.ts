@@ -119,7 +119,12 @@ function applyConditionPolymorphism(target: Record<string, unknown>): void {
   } else if (target["whereClause"] !== undefined) {
     if (
       Array.isArray(target["whereClause"]) ||
-      isRecord(target["whereClause"])
+      isRecord(target["whereClause"]) ||
+      target["whereClause"] instanceof Set ||
+      target["whereClause"] instanceof Map ||
+      Object.prototype.toString.call(target["whereClause"]) ===
+        "[object Set]" ||
+      Object.prototype.toString.call(target["whereClause"]) === "[object Map]"
     ) {
       target["conditions"] = target["whereClause"];
       delete target["whereClause"];
@@ -6700,13 +6705,30 @@ function normalizeParams(
         "column_names" in v ||
         "cols" in v ||
         "fields" in v);
+    const firstArgDotParts =
+      typeof args[0] === "string"
+        ? splitUnquotedDotsLocal(args[0].trim()).filter((p) => p !== "")
+        : [];
+    const secondArgDotParts =
+      typeof args[1] === "string"
+        ? splitUnquotedDotsLocal(args[1].trim()).filter((p) => p !== "")
+        : [];
+    const isFirstBuiltInSchema =
+      typeof args[0] === "string" &&
+      ["main", "temp"].includes(cleanSchemaStr(args[0]));
+    const isSecondBuiltInSchema =
+      typeof args[1] === "string" &&
+      ["main", "temp"].includes(cleanSchemaStr(args[1]));
+    const hasBuiltInSchemaPair =
+      isFirstBuiltInSchema !== isSecondBuiltInSchema;
     const hasSchemaTableOptionsOnly =
       args.length === 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
-      !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+      firstArgDotParts.length < 2 &&
+      secondArgDotParts.length < 2 &&
       isRecord(args[2]) &&
-      (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
+      (hasBuiltInSchemaPair ||
         (isSchemaIdentifier(args[0]) &&
           hasColumnOpt(args[2]) &&
           hasNormalizeModeOpt(args[2])));
@@ -6714,13 +6736,14 @@ function normalizeParams(
       args.length === 4 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
-      !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+      firstArgDotParts.length < 2 &&
+      secondArgDotParts.length < 2 &&
       typeof args[2] === "string" &&
+      !isNormalizeModeStr(args[2]) &&
       isRecord(args[3]) &&
       !hasColumnOpt(args[3]) &&
-      (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
+      (hasBuiltInSchemaPair ||
         (isSchemaIdentifier(args[0]) &&
-          !isNormalizeModeStr(args[2]) &&
           hasNormalizeModeOpt(args[3])));
     const hasLeadingSchema =
       hasSchemaTableOptionsOnly ||
@@ -6728,17 +6751,14 @@ function normalizeParams(
       (args.length >= 4 &&
         typeof args[0] === "string" &&
         typeof args[1] === "string" &&
-        !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+        firstArgDotParts.length < 2 &&
+        secondArgDotParts.length < 2 &&
         typeof args[2] === "string" &&
-        (["main", "temp"].includes(cleanSchemaStr(args[0]))
+        !isNormalizeModeStr(args[2]) &&
+        (hasBuiltInSchemaPair
           ? typeof args[3] === "string"
           : isSchemaIdentifier(args[0]) &&
-            !isNormalizeModeStr(args[2]) &&
             isNormalizeModeStr(args[3])));
-    const firstArgDotParts =
-      typeof args[0] === "string"
-        ? splitUnquotedDotsLocal(args[0].trim()).filter((p) => p !== "")
-        : [];
     const hasOneArgQualifiedCol =
       !hasLeadingSchema &&
       args.length >= 2 &&
@@ -6773,12 +6793,16 @@ function normalizeParams(
             : 3;
 
     if (hasLeadingSchema || hasOneArgQualifiedCol || args.length >= 4) {
+      const schemaTablePair: [string, string] =
+        isSecondBuiltInSchema && !isFirstBuiltInSchema
+          ? ["table", "schema"]
+          : ["schema", "table"];
       const dynamicMapping: string[] = hasSchemaTableOptionsOnly
-        ? ["schema", "table"]
+        ? [...schemaTablePair]
         : hasSchemaTableColOptionsOnly
-          ? ["schema", "table", "column"]
+          ? [...schemaTablePair, "column"]
           : hasLeadingSchema
-            ? ["schema", "table", "column", "mode"]
+            ? [...schemaTablePair, "column", "mode"]
             : hasOneArgQualifiedCol
               ? hasPositionalMode
                 ? ["column", "mode"]
@@ -6932,14 +6956,31 @@ function normalizeParams(
         "column_names" in v ||
         "cols" in v ||
         "fields" in v);
+    const firstArgDotParts =
+      typeof args[0] === "string"
+        ? splitUnquotedDotsLocal(args[0].trim()).filter((p) => p !== "")
+        : [];
+    const secondArgDotParts =
+      typeof args[1] === "string"
+        ? splitUnquotedDotsLocal(args[1].trim()).filter((p) => p !== "")
+        : [];
+    const isFirstBuiltInSchema =
+      typeof args[0] === "string" &&
+      ["main", "temp"].includes(cleanSchemaStr(args[0]));
+    const isSecondBuiltInSchema =
+      typeof args[1] === "string" &&
+      ["main", "temp"].includes(cleanSchemaStr(args[1]));
+    const hasBuiltInSchemaPair =
+      isFirstBuiltInSchema !== isSecondBuiltInSchema;
     const hasSchemaTableOptionsOnly =
       args.length === 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
-      !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+      firstArgDotParts.length < 2 &&
+      secondArgDotParts.length < 2 &&
       isRecord(args[2]) &&
       !isRegExpValue(args[2]) &&
-      (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
+      (hasBuiltInSchemaPair ||
         (isSchemaIdentifier(args[0]) &&
           hasColumnOpt(args[2]) &&
           hasValidatePatternOpt(args[2])));
@@ -6947,15 +6988,16 @@ function normalizeParams(
       args.length === 4 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
-      !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+      firstArgDotParts.length < 2 &&
+      secondArgDotParts.length < 2 &&
       typeof args[2] === "string" &&
+      !isCustomKeywordStr(args[2]) &&
       isRecord(args[3]) &&
       !isRegExpValue(args[3]) &&
       !hasColumnOpt(args[3]) &&
-      (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
+      (hasBuiltInSchemaPair ||
         (isSchemaIdentifier(args[0]) &&
           cleanSchemaStr(args[1]) !== cleanSchemaStr(args[2]) &&
-          !isCustomKeywordStr(args[2]) &&
           hasValidatePatternOpt(args[3])));
     const hasLeadingSchema =
       hasSchemaTableOptionsOnly ||
@@ -6963,14 +7005,15 @@ function normalizeParams(
       (args.length >= 4 &&
         typeof args[0] === "string" &&
         typeof args[1] === "string" &&
-        !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+        firstArgDotParts.length < 2 &&
+        secondArgDotParts.length < 2 &&
         typeof args[2] === "string" &&
-        (["main", "temp"].includes(cleanSchemaStr(args[0]))
+        !isCustomKeywordStr(args[2]) &&
+        (hasBuiltInSchemaPair
           ? typeof args[3] === "string" ||
             isRegExpValue(args[3]) ||
             ((args[3] === undefined || args[3] === null) && args.length >= 5)
           : isSchemaIdentifier(args[0]) &&
-            !isCustomKeywordStr(args[2]) &&
             (isValidatePatternVal(args[3]) ||
               ((args[3] === undefined || args[3] === null) &&
                 args.length >= 5 &&
@@ -6979,10 +7022,6 @@ function normalizeParams(
                     args[4].trim() !== "" &&
                     !isNumericArg(args[4]) &&
                     !isWhereString(args[4])))))));
-    const firstArgDotParts =
-      typeof args[0] === "string"
-        ? splitUnquotedDotsLocal(args[0].trim()).filter((p) => p !== "")
-        : [];
     const hasOneArgQualifiedCol =
       !hasLeadingSchema &&
       args.length >= 2 &&
@@ -7050,12 +7089,16 @@ function normalizeParams(
         ));
 
     if (hasLeadingSchema || hasOneArgQualifiedCol || args.length >= 4) {
+      const schemaTablePair: [string, string] =
+        isSecondBuiltInSchema && !isFirstBuiltInSchema
+          ? ["table", "schema"]
+          : ["schema", "table"];
       const dynamicMapping: string[] = hasSchemaTableOptionsOnly
-        ? ["schema", "table"]
+        ? [...schemaTablePair]
         : hasSchemaTableColOptionsOnly
-          ? ["schema", "table", "column"]
+          ? [...schemaTablePair, "column"]
           : hasLeadingSchema
-            ? ["schema", "table", "column", "pattern"]
+            ? [...schemaTablePair, "column", "pattern"]
             : hasOneArgQualifiedCol
               ? hasPositionalPattern
                 ? ["column", "pattern"]
