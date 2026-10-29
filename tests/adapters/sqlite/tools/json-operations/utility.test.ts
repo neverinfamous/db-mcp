@@ -477,6 +477,21 @@ describe("JSON Operations Tools - Utility", () => {
       })) as { success: boolean; code?: string };
       expect(json5Buf.success).toBe(false);
       expect(json5Buf.code).toBe("MALFORMED_JSON");
+
+      // Top-level Set and Map instances
+      const setRes = (await formatFn?.(new Set([1, 2, 3]))) as {
+        success: boolean;
+        formatted: string;
+      };
+      expect(setRes.success).toBe(true);
+      expect(JSON.parse(setRes.formatted)).toEqual([1, 2, 3]);
+
+      const mapRes = (await formatFn?.(new Map([["k", 42]]))) as {
+        success: boolean;
+        formatted: string;
+      };
+      expect(mapRes.success).toBe(true);
+      expect(JSON.parse(mapRes.formatted)).toEqual({ k: 42 });
     });
   });
 

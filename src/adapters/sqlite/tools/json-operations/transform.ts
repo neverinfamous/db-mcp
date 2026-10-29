@@ -218,6 +218,10 @@ export function createJsonPrettyTool(adapter?: SqliteAdapter): ToolDefinition {
             };
           } else if (
             Array.isArray(rawJson) ||
+            rawJson instanceof Set ||
+            rawJson instanceof Map ||
+            Object.prototype.toString.call(rawJson) === "[object Set]" ||
+            Object.prototype.toString.call(rawJson) === "[object Map]" ||
             (isRecord(rawJson) &&
               !isDateObject(rawJson) &&
               !(rawJson instanceof RegExp))

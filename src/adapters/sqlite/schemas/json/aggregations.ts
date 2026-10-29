@@ -32,7 +32,11 @@ const coerceBoolean = (val: unknown): unknown => {
   if (val === 1 || val === 1n) return true;
   if (val === 0 || val === 0n) return false;
   if (typeof val === "string") {
-    const lower = val.trim().toLowerCase();
+    const lower = val
+      .trim()
+      .replace(/^["'`]|["'`]$/g, "")
+      .trim()
+      .toLowerCase();
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
     if (lower === "") return undefined;
@@ -174,6 +178,8 @@ export const JsonGroupArraySchema = z.object({
       message: "WHERE clause cannot be empty",
     })
     .optional()
+    .nullable()
+    .transform((v) => v ?? undefined)
     .describe("Deprecated: Use conditions instead"),
   allowExpressions: z
     .preprocess(coerceBoolean, z.boolean().optional().default(false))
@@ -247,6 +253,8 @@ export const JsonGroupObjectSchema = z.object({
       message: "WHERE clause cannot be empty",
     })
     .optional()
+    .nullable()
+    .transform((v) => v ?? undefined)
     .describe("Deprecated: Use conditions instead"),
   aggregateFunction: z
     .string()

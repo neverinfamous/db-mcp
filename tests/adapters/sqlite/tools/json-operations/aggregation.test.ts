@@ -508,6 +508,92 @@ describe("JSON Operations Tools - Aggregation", () => {
       )) as { success: boolean; rows: Record<string, unknown>[] };
       expect(posJsonCondLimit.success).toBe(true);
       expect(posJsonCondLimit.rows[0]?.object_result).toEqual({ k1: 10 });
+
+      // 12. Schema-first options object, attached DB positional variants, and dotted table.column shorthand
+      const mainSchemaOptsRes = (await groupObjFn?.("main", "dot.obj", {
+        keyColumn: "my.key",
+        valueColumn: "my.val",
+        limit: 1,
+      })) as { success: boolean; rows: Record<string, unknown>[] };
+      expect(mainSchemaOptsRes.success).toBe(true);
+      expect(mainSchemaOptsRes.rows[0]?.object_result).toEqual({ k1: 10 });
+
+      const dottedOneArg = (await groupObjFn?.('"dot.obj".cat')) as {
+        success: boolean;
+        rows: Record<string, unknown>[];
+      };
+      expect(dottedOneArg.success).toBe(true);
+      expect(dottedOneArg.rows[0]?.object_result).toEqual({
+        "1": "A",
+        "2": "A",
+        "3": "B",
+      });
+
+      const dottedTwoArgs = (await groupObjFn?.(
+        '"dot.obj"."my.key"',
+        "my.val",
+      )) as {
+        success: boolean;
+        rows: Record<string, unknown>[];
+      };
+      expect(dottedTwoArgs.success).toBe(true);
+      expect(dottedTwoArgs.rows[0]?.object_result).toEqual({
+        k1: 30,
+        k2: 20,
+      });
+
+      await tools.get("sqlite_attach_database")?.({
+        path: ":memory:",
+        alias: "aux_go",
+      });
+      try {
+        await adapter.executeWriteQuery(
+          "CREATE TABLE aux_go.items (id INTEGER PRIMARY KEY, k TEXT, v INTEGER, grp TEXT)",
+        );
+        await adapter.executeWriteQuery(
+          "INSERT INTO aux_go.items VALUES (1, 'a', 10, 'g1'), (2, 'b', 20, 'g1')",
+        );
+        const auxFourArgs = (await groupObjFn?.(
+          "aux_go",
+          "items",
+          "k",
+          "v",
+        )) as { success: boolean; rows: Record<string, unknown>[] };
+        expect(auxFourArgs.success).toBe(true);
+        expect(auxFourArgs.rows[0]?.object_result).toEqual({ a: 10, b: 20 });
+
+        const auxThreeArgsOmittedKey = (await groupObjFn?.(
+          "aux_go",
+          "items",
+          "v",
+        )) as { success: boolean; rows: Record<string, unknown>[] };
+        expect(auxThreeArgsOmittedKey.success).toBe(true);
+        expect(auxThreeArgsOmittedKey.rows[0]?.object_result).toEqual({
+          "1": 10,
+          "2": 20,
+        });
+
+        const auxFourArgsAgg = (await groupObjFn?.(
+          "aux_go",
+          "items",
+          "k",
+          "SUM(v)",
+        )) as { success: boolean; rows: Record<string, unknown>[] };
+        expect(auxFourArgsAgg.success).toBe(true);
+        expect(auxFourArgsAgg.rows[0]?.object_result).toEqual({ a: 10, b: 20 });
+
+        const auxThreeArgsOpts = (await groupObjFn?.("aux_go", "items", {
+          keyColumn: "k",
+          valueColumn: "v",
+        })) as { success: boolean; rows: Record<string, unknown>[] };
+        expect(auxThreeArgsOpts.success).toBe(true);
+        expect(auxThreeArgsOpts.rows[0]?.object_result).toEqual({
+          a: 10,
+          b: 20,
+        });
+      } finally {
+        await tools.get("sqlite_detach_database")?.({ alias: "aux_go" });
+      }
     }, 30000);
   });
 });

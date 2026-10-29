@@ -153,6 +153,260 @@ function collectRowidCols(
   return [...rowidCols];
 }
 
+function splitLastUnquotedDotInRef(
+  ref: string,
+): { prefix: string; suffix: string } | null {
+  let inQuote: string | null = null;
+  let lastDot = -1;
+  for (let i = 0; i < ref.length; i++) {
+    const ch = ref[i];
+    if (inQuote !== null) {
+      if (ch === inQuote) {
+        if (i + 1 < ref.length && ref[i + 1] === inQuote) {
+          i++;
+        } else {
+          inQuote = null;
+        }
+      } else if (inQuote === "[" && ch === "]") {
+        inQuote = null;
+      }
+    } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+      inQuote = ch;
+    } else if (ch === ".") {
+      lastDot = i;
+    }
+  }
+  if (lastDot <= 0 || lastDot >= ref.length - 1) return null;
+  return {
+    prefix: ref.slice(0, lastDot).trim(),
+    suffix: ref.slice(lastDot + 1).trim(),
+  };
+}
+
+function formatSchemaTableCombo(schemaInput: string, tableInput: string): string {
+  const cleanSchema = unquoteIdentifier(schemaInput.trim()).trim();
+  const cleanTbl = unquoteIdentifier(tableInput.trim()).trim();
+  const isSimple =
+    /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchema) &&
+    /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanTbl);
+  return isSimple
+    ? `${cleanSchema}.${cleanTbl}`
+    : `"${cleanSchema.replace(/"/g, '""')}"."${cleanTbl.replace(/"/g, '""')}"`;
+}
+
+function isWhereLikeSqlString(val: string): boolean {
+  const trimmed = val.trim();
+  if (/^\s*case\b[\s\S]*\bend\s*$/i.test(trimmed)) return false;
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) return true;
+  const unquoted = trimmed.replace(
+    /'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]/g,
+    " ",
+  );
+  return /[=<>!;]|--|\/\*|\s+(?:is|in|like|glob|between|and|or|not)\s+|^\s*not\s+/i.test(
+    unquoted,
+  );
+}
+
+async function resolveGroupArrayTableAndColumns(
+  adapter: SqliteAdapter,
+  params: unknown,
+): Promise<unknown> {
+  if (!isRecord(params)) return params;
+  const rawTable = params["table"];
+  if (typeof rawTable !== "string" || rawTable.trim() === "") return params;
+
+  const directExists = await validateConvenienceTableExists(adapter, rawTable);
+  if (directExists === null) return params;
+
+  const split = splitLastUnquotedDotInRef(rawTable.trim());
+  if (split !== null) {
+    const prefixExists = await validateConvenienceTableExists(
+      adapter,
+      split.prefix,
+    );
+    if (prefixExists === null) {
+      if (params["valueColumn"] === undefined) {
+        return {
+          ...params,
+          table: split.prefix,
+          valueColumn: split.suffix,
+        };
+      }
+      if (params["groupByColumn"] === undefined) {
+        return {
+          ...params,
+          table: split.prefix,
+          valueColumn: split.suffix,
+          groupByColumn: params["valueColumn"],
+        };
+      }
+    }
+    return params;
+  }
+
+  const rawValCol = params["valueColumn"];
+  if (typeof rawValCol === "string" && rawValCol.trim() !== "") {
+    const combinedTable = formatSchemaTableCombo(rawTable, rawValCol);
+    const combinedExists = await validateConvenienceTableExists(
+      adapter,
+      combinedTable,
+    );
+    if (combinedExists === null && params["groupByColumn"] !== undefined) {
+      const next: Record<string, unknown> = {
+        ...params,
+        table: combinedTable,
+        valueColumn: params["groupByColumn"],
+      };
+      if (
+        typeof params["whereClause"] === "string" &&
+        params["conditions"] === undefined &&
+        !isWhereLikeSqlString(params["whereClause"])
+      ) {
+        next["groupByColumn"] = params["whereClause"];
+        delete next["whereClause"];
+      } else {
+        delete next["groupByColumn"];
+      }
+      return next;
+    }
+    const valSplit = splitLastUnquotedDotInRef(rawValCol.trim());
+    if (valSplit !== null) {
+      const dottedCombined = formatSchemaTableCombo(rawTable, valSplit.prefix);
+      const dottedExists = await validateConvenienceTableExists(
+        adapter,
+        dottedCombined,
+      );
+      if (dottedExists === null) {
+        return {
+          ...params,
+          table: dottedCombined,
+          valueColumn: valSplit.suffix,
+        };
+      }
+    }
+  }
+  return params;
+}
+
+async function resolveGroupObjectTableAndColumns(
+  adapter: SqliteAdapter,
+  params: unknown,
+): Promise<unknown> {
+  if (!isRecord(params)) return params;
+  const rawTable = params["table"];
+  if (typeof rawTable !== "string" || rawTable.trim() === "") return params;
+
+  const directExists = await validateConvenienceTableExists(adapter, rawTable);
+  if (directExists === null) return params;
+
+  const split = splitLastUnquotedDotInRef(rawTable.trim());
+  if (split !== null) {
+    const prefixExists = await validateConvenienceTableExists(
+      adapter,
+      split.prefix,
+    );
+    if (prefixExists === null) {
+      if (
+        params["keyColumn"] === undefined &&
+        params["valueColumn"] === undefined &&
+        params["aggregateFunction"] === undefined
+      ) {
+        return {
+          ...params,
+          table: split.prefix,
+          valueColumn: split.suffix,
+        };
+      }
+      if (
+        params["keyColumn"] === undefined &&
+        (params["valueColumn"] !== undefined ||
+          params["aggregateFunction"] !== undefined)
+      ) {
+        return {
+          ...params,
+          table: split.prefix,
+          keyColumn: split.suffix,
+        };
+      }
+      if (
+        params["keyColumn"] !== undefined &&
+        (params["valueColumn"] !== undefined ||
+          params["aggregateFunction"] !== undefined) &&
+        params["groupByColumn"] === undefined
+      ) {
+        return {
+          ...params,
+          table: split.prefix,
+          keyColumn: split.suffix,
+          valueColumn: params["keyColumn"],
+          groupByColumn: params["valueColumn"],
+        };
+      }
+    }
+    return params;
+  }
+
+  const rawKeyCol = params["keyColumn"];
+  if (typeof rawKeyCol === "string" && rawKeyCol.trim() !== "") {
+    const combinedTable = formatSchemaTableCombo(rawTable, rawKeyCol);
+    const combinedExists = await validateConvenienceTableExists(
+      adapter,
+      combinedTable,
+    );
+    if (combinedExists === null) {
+      const next: Record<string, unknown> = {
+        ...params,
+        table: combinedTable,
+      };
+      if (
+        params["groupByColumn"] !== undefined &&
+        params["aggregateFunction"] === undefined
+      ) {
+        next["keyColumn"] = params["valueColumn"];
+        next["valueColumn"] = params["groupByColumn"];
+        if (
+          typeof params["whereClause"] === "string" &&
+          params["conditions"] === undefined &&
+          !isWhereLikeSqlString(params["whereClause"])
+        ) {
+          next["groupByColumn"] = params["whereClause"];
+          delete next["whereClause"];
+        } else {
+          delete next["groupByColumn"];
+        }
+      } else {
+        delete next["keyColumn"];
+      }
+      return next;
+    }
+  }
+
+  const rawValCol = params["valueColumn"];
+  if (
+    rawKeyCol === undefined &&
+    typeof rawValCol === "string" &&
+    rawValCol.trim() !== ""
+  ) {
+    const valSplit = splitLastUnquotedDotInRef(rawValCol.trim());
+    if (valSplit !== null) {
+      const dottedCombined = formatSchemaTableCombo(rawTable, valSplit.prefix);
+      const dottedExists = await validateConvenienceTableExists(
+        adapter,
+        dottedCombined,
+      );
+      if (dottedExists === null) {
+        return {
+          ...params,
+          table: dottedCombined,
+          valueColumn: valSplit.suffix,
+        };
+      }
+    }
+  }
+
+  return params;
+}
+
 /**
  * Aggregate values into JSON array
  */
@@ -172,35 +426,38 @@ export function createJsonGroupArrayTool(
       const queryParams: unknown[] = [];
       let input;
       try {
-        const aliasedParams = unwrapSingleStringFields(
-          preprocessTableParams(
-            resolveConditionsPolymorphism(
-              resolveAliases(params, {
-                tableName: "table",
-                name: "table",
-                tbl: "table",
-                column: "valueColumn",
-                columnName: "valueColumn",
-                col: "valueColumn",
-                valColumn: "valueColumn",
-                value: "valueColumn",
-                groupBy: "groupByColumn",
-                groupColumn: "groupByColumn",
-                group: "groupByColumn",
-                allowExpression: "allowExpressions",
-                expressions: "allowExpressions",
-                condition: "conditions",
-                filter: "conditions",
-                where: "whereClause",
-                maxResults: "limit",
-                maxRows: "limit",
-                topK: "limit",
-                skip: "offset",
-                pageOffset: "offset",
-              }),
+        const aliasedParams = await resolveGroupArrayTableAndColumns(
+          adapter,
+          unwrapSingleStringFields(
+            preprocessTableParams(
+              resolveConditionsPolymorphism(
+                resolveAliases(params, {
+                  tableName: "table",
+                  name: "table",
+                  tbl: "table",
+                  column: "valueColumn",
+                  columnName: "valueColumn",
+                  col: "valueColumn",
+                  valColumn: "valueColumn",
+                  value: "valueColumn",
+                  groupBy: "groupByColumn",
+                  groupColumn: "groupByColumn",
+                  group: "groupByColumn",
+                  allowExpression: "allowExpressions",
+                  expressions: "allowExpressions",
+                  condition: "conditions",
+                  filter: "conditions",
+                  where: "whereClause",
+                  maxResults: "limit",
+                  maxRows: "limit",
+                  topK: "limit",
+                  skip: "offset",
+                  pageOffset: "offset",
+                }),
+              ),
             ),
+            ["table", "valueColumn", "groupByColumn"],
           ),
-          ["table", "valueColumn", "groupByColumn"],
         );
         input = JsonGroupArraySchema.parse(aliasedParams);
       } catch (error: unknown) {
@@ -422,43 +679,46 @@ export function createJsonGroupObjectTool(
         const columnTarget =
           !hasKeyCol && hasValueOrAgg ? "keyColumn" : "valueColumn";
 
-        const aliasedParams = unwrapSingleStringFields(
-          preprocessTableParams(
-            resolveConditionsPolymorphism(
-              resolveAliases(params, {
-                tableName: "table",
-                name: "table",
-                tbl: "table",
-                key: "keyColumn",
-                keyCol: "keyColumn",
-                keyColumnName: "keyColumn",
-                value: "valueColumn",
-                valColumn: "valueColumn",
-                valueCol: "valueColumn",
-                valueColumnName: "valueColumn",
-                column: columnTarget,
-                columnName: columnTarget,
-                col: columnTarget,
-                groupBy: "groupByColumn",
-                groupColumn: "groupByColumn",
-                group: "groupByColumn",
-                aggregate: "aggregateFunction",
-                agg: "aggregateFunction",
-                aggFunction: "aggregateFunction",
-                allowExpression: "allowExpressions",
-                expressions: "allowExpressions",
-                condition: "conditions",
-                filter: "conditions",
-                where: "whereClause",
-                maxResults: "limit",
-                maxRows: "limit",
-                topK: "limit",
-                skip: "offset",
-                pageOffset: "offset",
-              }),
+        const aliasedParams = await resolveGroupObjectTableAndColumns(
+          adapter,
+          unwrapSingleStringFields(
+            preprocessTableParams(
+              resolveConditionsPolymorphism(
+                resolveAliases(params, {
+                  tableName: "table",
+                  name: "table",
+                  tbl: "table",
+                  key: "keyColumn",
+                  keyCol: "keyColumn",
+                  keyColumnName: "keyColumn",
+                  value: "valueColumn",
+                  valColumn: "valueColumn",
+                  valueCol: "valueColumn",
+                  valueColumnName: "valueColumn",
+                  column: columnTarget,
+                  columnName: columnTarget,
+                  col: columnTarget,
+                  groupBy: "groupByColumn",
+                  groupColumn: "groupByColumn",
+                  group: "groupByColumn",
+                  aggregate: "aggregateFunction",
+                  agg: "aggregateFunction",
+                  aggFunction: "aggregateFunction",
+                  allowExpression: "allowExpressions",
+                  expressions: "allowExpressions",
+                  condition: "conditions",
+                  filter: "conditions",
+                  where: "whereClause",
+                  maxResults: "limit",
+                  maxRows: "limit",
+                  topK: "limit",
+                  skip: "offset",
+                  pageOffset: "offset",
+                }),
+              ),
             ),
+            ["table", "keyColumn", "valueColumn", "groupByColumn"],
           ),
-          ["table", "keyColumn", "valueColumn", "groupByColumn"],
         );
         input = JsonGroupObjectSchema.parse(aliasedParams);
       } catch (error: unknown) {

@@ -1984,42 +1984,6 @@ function normalizeParams(
     }
   }
   if (methodName === "groupObject" || scopedKey === "json.groupObject") {
-    if (
-      args.length >= 3 &&
-      typeof args[0] === "string" &&
-      typeof args[1] === "string" &&
-      typeof args[2] === "string"
-    ) {
-      const cleanArg0 = args[0]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim();
-      const rawTbl = args[1].trim();
-      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
-      const rawSecondCol = args[2].trim();
-      const isWhereLikeSecondCol =
-        /[=<>!]|--|\/\*|;|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(
-          rawSecondCol,
-        );
-      if (
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
-        cleanArg1 !== "" &&
-        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
-        !rawTbl.startsWith("$") &&
-        !rawSecondCol.startsWith("$") &&
-        !rawSecondCol.startsWith("[") &&
-        !rawSecondCol.startsWith("{") &&
-        !/^(?:true|false|-?\d+)$/i.test(rawSecondCol) &&
-        !isWhereLikeSecondCol
-      ) {
-        const combinedTbl =
-          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
-          /^["'`[].*["'`\]]$/.test(rawTbl)
-            ? `${cleanArg0}.${rawTbl}`
-            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
-        args = [combinedTbl, ...args.slice(2)];
-      }
-    }
     const isAggStr = (val: unknown): boolean =>
       typeof val === "string" &&
       /^(count|sum|avg|min|max|group_concat|total)\s*\(/i.test(val.trim());
@@ -2055,6 +2019,81 @@ function normalizeParams(
         "column" in val ||
         "columnName" in val ||
         "col" in val);
+    const hasExplicitKeyInObj = (val: unknown): boolean =>
+      isRecord(val) &&
+      ("keyColumn" in val ||
+        "keyCol" in val ||
+        "keyColumnName" in val ||
+        "key" in val);
+
+    if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string"
+    ) {
+      const cleanArg0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const rawTbl = args[1].trim();
+      const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      if (typeof args[2] === "string") {
+        const rawSecondCol = args[2].trim();
+        const isWhereLikeSecondCol =
+          /[=<>!]|--|\/\*|;|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(
+            rawSecondCol,
+          );
+        const hasFourthAggArg =
+          args.length >= 4 &&
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+          !isAggStr(args[2]) &&
+          isAggStr(args[3]);
+        if (
+          (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+            hasFourthAggArg) &&
+          cleanArg1 !== "" &&
+          !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          !rawTbl.startsWith("$") &&
+          !rawSecondCol.startsWith("$") &&
+          !rawSecondCol.startsWith("[") &&
+          !rawSecondCol.startsWith("{") &&
+          !/^(?:true|false|-?\d+)$/i.test(rawSecondCol) &&
+          !isWhereLikeSecondCol
+        ) {
+          const combinedTbl =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+            /^["'`[].*["'`\]]$/.test(rawTbl)
+              ? `${cleanArg0}.${rawTbl}`
+              : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+          args = [combinedTbl, ...args.slice(2)];
+        }
+      } else if (
+        args.length === 3 &&
+        isRecord(args[2]) &&
+        (hasExplicitValOrAggInObj(args[2]) || hasExplicitKeyInObj(args[2])) &&
+        !(
+          "table" in args[2] ||
+          "tableName" in args[2] ||
+          "table_name" in args[2] ||
+          "name" in args[2] ||
+          "tbl" in args[2]
+        ) &&
+        (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+          (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+            hasExplicitKeyInObj(args[2]) &&
+            hasExplicitValOrAggInObj(args[2]))) &&
+        cleanArg1 !== "" &&
+        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !rawTbl.startsWith("$")
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      }
+    }
 
     const omittedKeyColumn =
       typeof args[1] === "string" &&
