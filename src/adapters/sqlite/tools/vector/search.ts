@@ -177,6 +177,7 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
 
         let selectCols = "*";
         let resolvedReturnCols: string[] | undefined;
+        let explicitVectorInWildcard = false;
         if (effectiveReturnColumns) {
           resolvedReturnCols = [];
           const quotedCols: string[] = [];
@@ -207,6 +208,7 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
           selectCols = quotedCols.join(", ");
         } else if (hasWildcardReturnCol && input.returnColumns) {
           const extraRowidCols: string[] = [];
+          const nonWildcardCols: string[] = [];
           for (const c of input.returnColumns) {
             const trimmed = unquoteIdentifier(c).trim();
             if (trimmed === "*" || trimmed.endsWith(".*")) continue;
@@ -216,9 +218,23 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
               c,
             );
             const bare = unquoteIdentifier(quoted);
+            nonWildcardCols.push(bare);
+            if (bare.toLowerCase() === rawVectorCol.toLowerCase()) {
+              explicitVectorInWildcard = true;
+            }
             if (/^(rowid|_rowid_|oid)$/i.test(bare)) {
               extraRowidCols.push(`${quoted} AS ${quoted}`);
             }
+          }
+          if (tableExists && nonWildcardCols.length > 0) {
+            await verifyVectorColumnsExist(
+              adapter,
+              resolvedTable,
+              nonWildcardCols.map((rawCol) => ({
+                rawCol,
+                allowRowid: true,
+              })),
+            );
           }
           if (extraRowidCols.length > 0) {
             selectCols = `*, ${extraRowidCols.join(", ")}`;
@@ -438,7 +454,7 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
             return filtered;
           }
 
-          if (input.includeVector) {
+          if (input.includeVector || explicitVectorInWildcard) {
             const res = Object.fromEntries(
               Object.entries(rowData).filter(([k]) => k !== vectorAlias),
             );

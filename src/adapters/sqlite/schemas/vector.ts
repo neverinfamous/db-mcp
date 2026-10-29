@@ -1399,8 +1399,64 @@ const isPlainItemObject = (v: unknown): v is Record<string, unknown> =>
   !isBigIntTypedArray(v) &&
   !isBinaryBufferOrView(v);
 
+const isSingleTupleBatchItem = (val: unknown): boolean =>
+  Array.isArray(val) &&
+  (val.length === 2 || val.length === 3) &&
+  (typeof val[0] === "number" ||
+    typeof val[0] === "bigint" ||
+    (typeof val[0] === "string" &&
+      !val[0].trim().startsWith("{") &&
+      !val[0].trim().startsWith("["))) &&
+  isVectorLikeValue(val[1]) &&
+  (val.length === 2 || isPlainItemObject(val[2]) || val[2] === undefined);
+
+const expandDictionaryItemObject = (
+  target: Record<string, unknown>,
+): Record<string, unknown>[] | null => {
+  const aliased = resolveAliases(target, BATCH_ITEM_ALIASES) as Record<
+    string,
+    unknown
+  >;
+  if ("id" in aliased || "vector" in aliased) {
+    return null;
+  }
+  const entries = Object.entries(target);
+  if (
+    entries.length > 0 &&
+    entries.every(([, v]) => {
+      if (isVectorLikeValue(v)) return true;
+      if (!isPlainItemObject(v)) return false;
+      const aliasedV = resolveAliases(v, BATCH_ITEM_ALIASES);
+      return (
+        isPlainItemObject(aliasedV) &&
+        ("vector" in aliasedV || "id" in aliasedV)
+      );
+    })
+  ) {
+    return entries.map(([k, v]) =>
+      isPlainItemObject(v) && !isVectorLikeValue(v)
+        ? { id: toSafeIdNum(k), ...v }
+        : { id: toSafeIdNum(k), vector: v },
+    );
+  }
+  return null;
+};
+
 const coerceBatchStoreItems = (val: unknown): unknown => {
-  if (Array.isArray(val)) return val;
+  if (Array.isArray(val)) {
+    if (isSingleTupleBatchItem(val)) {
+      return [val];
+    }
+    return (val as unknown[]).flatMap((item): unknown[] => {
+      if (isPlainItemObject(item)) {
+        const expanded = expandDictionaryItemObject(item);
+        if (expanded !== null) {
+          return expanded;
+        }
+      }
+      return [item];
+    });
+  }
   if (
     val instanceof Set ||
     Object.prototype.toString.call(val) === "[object Set]"
@@ -1421,7 +1477,7 @@ const coerceBatchStoreItems = (val: unknown): unknown => {
   if (typeof target === "string") {
     try {
       const parsed: unknown = JSON.parse(target);
-      if (Array.isArray(parsed)) return parsed;
+      if (Array.isArray(parsed)) return coerceBatchStoreItems(parsed);
       if (parsed !== null && typeof parsed === "object") {
         target = parsed;
       }
@@ -1440,24 +1496,9 @@ const coerceBatchStoreItems = (val: unknown): unknown => {
     if ("id" in aliased || "vector" in aliased) {
       return [aliased];
     }
-    const entries = Object.entries(target);
-    if (
-      entries.length > 0 &&
-      entries.every(([, v]) => {
-        if (isVectorLikeValue(v)) return true;
-        if (!isPlainItemObject(v)) return false;
-        const aliasedV = resolveAliases(v, BATCH_ITEM_ALIASES);
-        return (
-          isPlainItemObject(aliasedV) &&
-          ("vector" in aliasedV || "id" in aliasedV)
-        );
-      })
-    ) {
-      return entries.map(([k, v]) =>
-        isPlainItemObject(v) && !isVectorLikeValue(v)
-          ? { id: toSafeIdNum(k), ...v }
-          : { id: toSafeIdNum(k), vector: v },
-      );
+    const expanded = expandDictionaryItemObject(target);
+    if (expanded !== null) {
+      return expanded;
     }
   }
   return coerceArray(target);

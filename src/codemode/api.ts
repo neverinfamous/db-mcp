@@ -18843,6 +18843,25 @@ function normalizeParams(
       (typeof v === "string" &&
         v.trim().startsWith("[") &&
         v.trim().endsWith("]"));
+    const isVectorLikeInBatch = (v: unknown): boolean =>
+      Array.isArray(v) ||
+      ArrayBuffer.isView(v) ||
+      v instanceof ArrayBuffer ||
+      Object.prototype.toString.call(v) === "[object ArrayBuffer]" ||
+      v instanceof Set ||
+      Object.prototype.toString.call(v) === "[object Set]" ||
+      (typeof v === "string" &&
+        (v.trim().startsWith("[") || v.includes(",")));
+    const isBatchTupleItem = (v: unknown): boolean =>
+      Array.isArray(v) &&
+      (v.length === 2 || v.length === 3) &&
+      (typeof v[0] === "number" ||
+        typeof v[0] === "bigint" ||
+        (typeof v[0] === "string" &&
+          !v[0].trim().startsWith("{") &&
+          !v[0].trim().startsWith("["))) &&
+      isVectorLikeInBatch(v[1]) &&
+      (v.length === 2 || isRecord(v[2]) || v[2] === undefined);
     const isSingleBatchItemOrMapObj = (v: unknown): boolean => {
       if (!isRecord(v)) return false;
       const optOnlyKeys = new Set([
@@ -18899,10 +18918,14 @@ function normalizeParams(
       if (hasId && hasVec) return true;
       return Object.values(v).every(
         (val) =>
-          Array.isArray(val) ||
-          ArrayBuffer.isView(val) ||
-          val instanceof Set ||
-          Object.prototype.toString.call(val) === "[object Set]",
+          isVectorLikeInBatch(val) ||
+          (isRecord(val) &&
+            ("vector" in val ||
+              "vec" in val ||
+              "v" in val ||
+              "embedding" in val ||
+              "values" in val ||
+              "id" in val)),
       );
     };
     const isIdCol = (colArg: string): boolean => {
@@ -18953,20 +18976,32 @@ function normalizeParams(
       return isIdCol(colArg) ? "idColumn" : "vectorColumn";
     };
 
-    if (
-      args.length >= 2 &&
-      typeof args[0] === "string" &&
-      isSingleBatchItemOrMapObj(args[1])
-    ) {
+    let firstItemIdx = -1;
+    for (let i = 1; i < args.length; i++) {
+      if (typeof args[i - 1] !== "string") break;
+      if (
+        isSingleBatchItemOrMapObj(args[i]) ||
+        isBatchTupleItem(args[i])
+      ) {
+        firstItemIdx = i;
+        break;
+      }
+    }
+    if (firstItemIdx >= 1) {
       const itemObjs: unknown[] = [];
-      let idx = 1;
-      while (idx < args.length && isSingleBatchItemOrMapObj(args[idx])) {
+      let idx = firstItemIdx;
+      while (
+        idx < args.length &&
+        (isSingleBatchItemOrMapObj(args[idx]) || isBatchTupleItem(args[idx]))
+      ) {
         itemObjs.push(args[idx]);
         idx++;
       }
-      const singleOrMultiple =
-        itemObjs.length === 1 ? itemObjs[0] : itemObjs;
-      args = [args[0], [singleOrMultiple].flat(), ...args.slice(idx)];
+      args = [
+        ...args.slice(0, firstItemIdx),
+        itemObjs,
+        ...args.slice(idx),
+      ];
     }
 
     if (
@@ -19131,6 +19166,21 @@ function normalizeParams(
         "limit",
         "metric",
       ];
+      const isPosIntArg = (v: unknown): boolean => {
+        const isInt =
+          typeof v === "bigint" ||
+          (typeof v === "number" && Number.isInteger(v)) ||
+          (typeof v === "string" && /^[+-]?\d+$/.test(v.trim()));
+        if (!isInt) return false;
+        const n =
+          typeof v === "number"
+            ? v
+            : typeof v === "bigint"
+              ? Number(v)
+              : Number(v.trim());
+        return n >= 1;
+      };
+      const hasPositiveIntTailArg = tailArgs.some(isPosIntArg);
       for (const arg of tailArgs) {
         if (typeof arg === "boolean") {
           if (!mapping.includes("includeVector")) {
@@ -19154,7 +19204,11 @@ function normalizeParams(
             typeof arg === "bigint" ||
             (typeof arg === "number" && Number.isInteger(arg)) ||
             (typeof arg === "string" && /^[+-]?\d+$/.test(arg.trim()));
-          if (isIntLiteral && !mapping.includes("limit")) {
+          if (
+            isIntLiteral &&
+            (numVal >= 1 || !hasPositiveIntTailArg) &&
+            !mapping.includes("limit")
+          ) {
             mapping.push("limit");
             continue;
           }

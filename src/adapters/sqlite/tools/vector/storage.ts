@@ -1191,6 +1191,7 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Validate dimensions against table schema
         let hasDimsColumn = false;
+        let hasAnyDimsColumn = false;
         let expectedDims: number | undefined;
         let idColType: string | undefined;
         try {
@@ -1230,6 +1231,7 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
               );
             }
           }
+          hasAnyDimsColumn = dims.hasDimsColumn;
           hasDimsColumn = dims.hasDimsColumn && !dims.isDimsGenerated;
           expectedDims = dims.expectedDims;
           idColType = dims.idColType;
@@ -1268,7 +1270,7 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
           : [];
         if (metadataEntries.length > 0) {
           const coreCols = new Set([
-            ...(hasDimsColumn ? ["dimensions"] : []),
+            ...(hasAnyDimsColumn ? ["dimensions"] : []),
             "rowid",
             "_rowid_",
             "oid",
@@ -1483,6 +1485,7 @@ export function createVectorBatchStoreTool(
 
         // Validate dimensions against table schema
         let hasDimsColumn = false;
+        let hasAnyDimsColumn = false;
         let expectedDims: number | undefined;
         let idColType: string | undefined;
         try {
@@ -1522,6 +1525,7 @@ export function createVectorBatchStoreTool(
               );
             }
           }
+          hasAnyDimsColumn = dims.hasDimsColumn;
           hasDimsColumn = dims.hasDimsColumn && !dims.isDimsGenerated;
           expectedDims = dims.expectedDims;
           idColType = dims.idColType;
@@ -1554,7 +1558,7 @@ export function createVectorBatchStoreTool(
         let stored = 0;
 
         const coreCols = new Set([
-          ...(hasDimsColumn ? ["dimensions"] : []),
+          ...(hasAnyDimsColumn ? ["dimensions"] : []),
           "rowid",
           "_rowid_",
           "oid",

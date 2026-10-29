@@ -2757,6 +2757,68 @@ describe("Vector Tools", () => {
         )) as { success: boolean; deleted: number };
         expect(delSchemaFirst2Arg.success).toBe(true);
         expect(delSchemaFirst2Arg.deleted).toBe(0);
+
+        // Positional dictionary maps, variadic items/tuples after schema/col, wildcard returnColumns validation/vector inclusion, and non-positive minSimilarity before integer limit
+        const bsPosDict = (await api.vector["batchStore"]?.(
+          "aux_vec_db.aux_vecs",
+          {
+            "20": [1, 0, 0],
+            "21": { vector: [0, 1, 0], metadata: { label: "dict_meta" } },
+          },
+        )) as { success: boolean; stored: number };
+        expect(bsPosDict.success).toBe(true);
+        expect(bsPosDict.stored).toBe(2);
+
+        const bsPosVariadic = (await api.vector["batchStore"]?.(
+          "temp",
+          "vec_swapped_temp_p1",
+          { id: 22, vector: [0, 0, 1] },
+          { id: 23, vector: [1, 1, 0] },
+        )) as { success: boolean; stored: number };
+        expect(bsPosVariadic.success).toBe(true);
+        expect(bsPosVariadic.stored).toBe(2);
+
+        const bsPosSingleTuple = (await api.vector["batchStore"]?.(
+          "aux_vec_db.aux_vecs",
+          [24, [1, 0, 1], { label: "single_tuple" }],
+        )) as { success: boolean; stored: number };
+        expect(bsPosSingleTuple.success).toBe(true);
+        expect(bsPosSingleTuple.stored).toBe(1);
+
+        const bsPosColItem = (await api.vector["batchStore"]?.(
+          "aux_vec_db.aux_vecs",
+          "vector",
+          { id: 25, vector: [0, 1, 1] },
+        )) as { success: boolean; stored: number };
+        expect(bsPosColItem.success).toBe(true);
+        expect(bsPosColItem.stored).toBe(1);
+
+        const sWildcardBadCol = (await api.vector["search"]?.({
+          table: "aux_vec_db.aux_vecs",
+          queryVector: [1, 0, 0],
+          returnColumns: ["*", "nonexistent_wildcard_col"],
+        })) as { success: boolean; code: string };
+        expect(sWildcardBadCol.success).toBe(false);
+        expect(sWildcardBadCol.code).toBe("COLUMN_NOT_FOUND");
+
+        const sWildcardWithVec = (await api.vector["search"]?.({
+          table: "aux_vec_db.aux_vecs",
+          queryVector: [1, 0, 0],
+          returnColumns: ["*", "vector"],
+          includeVector: false,
+          limit: 1,
+        })) as { success: boolean; rows: Record<string, unknown>[] };
+        expect(sWildcardWithVec.success).toBe(true);
+        expect(Array.isArray(sWildcardWithVec.rows[0]?.["vector"])).toBe(true);
+
+        const sZeroMinSimThenLimit = (await api.vector["search"]?.(
+          "aux_vec_db.aux_vecs",
+          [1, 0, 0],
+          0,
+          2,
+        )) as { success: boolean; count: number };
+        expect(sZeroMinSimThenLimit.success).toBe(true);
+        expect(sZeroMinSimThenLimit.count).toBe(2);
       } finally {
         await api.admin["detach"]?.("aux_vec_db");
       }
