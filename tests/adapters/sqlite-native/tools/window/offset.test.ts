@@ -470,6 +470,136 @@ describe("Window Function Tools - Offset", () => {
             };
             expect(lSwapExt4.success).toBe(true);
             expect(lSwapExt4.rows[1]?.lag_value).toBe(100);
+
+            // 5. Dotted table.column and swapped schema in windowRunningTotal & windowMovingAvg
+            const rtDotObj1 = (await statsApi["windowRunningTotal"]?.({
+              table: "test_products.price",
+              orderBy: "id ASC",
+              limit: 2,
+            })) as {
+              success: boolean;
+              rows: { id: number; running_total: number }[];
+            };
+            expect(rtDotObj1.success).toBe(true);
+            expect(rtDotObj1.rows[0]?.running_total).toBe(1299.99);
+            expect(rtDotObj1.rows[1]?.running_total).toBeCloseTo(1349.98, 2);
+
+            const rtDotObj2 = (await statsApi["windowRunningTotal"]?.({
+              column: "test_products.price",
+              orderBy: "id ASC",
+              limit: 2,
+            })) as {
+              success: boolean;
+              rows: { id: number; running_total: number }[];
+            };
+            expect(rtDotObj2.success).toBe(true);
+            expect(rtDotObj2.rows).toHaveLength(2);
+
+            const rtDotPos = (await statsApi["windowRunningTotal"]?.(
+              "test_products.price",
+              "id",
+              2,
+            )) as {
+              success: boolean;
+              rows: { id: number; running_total: number }[];
+            };
+            expect(rtDotPos.success).toBe(true);
+            expect(rtDotPos.rows).toHaveLength(2);
+            expect(rtDotPos.rows[0]?.running_total).toBe(1299.99);
+
+            const rtSwapObj = (await statsApi["windowRunningTotal"]?.({
+              table: "main",
+              schema: "test_products",
+              column: "price",
+              orderBy: "id",
+              limit: 2,
+            })) as {
+              success: boolean;
+              rows: { id: number; running_total: number }[];
+            };
+            expect(rtSwapObj.success).toBe(true);
+            expect(rtSwapObj.rows).toHaveLength(2);
+
+            const rtSwapMain = (await statsApi["windowRunningTotal"]?.(
+              "test_products",
+              "main",
+              "price",
+              "id",
+              2,
+            )) as {
+              success: boolean;
+              rows: { id: number; running_total: number }[];
+            };
+            expect(rtSwapMain.success).toBe(true);
+            expect(rtSwapMain.rows).toHaveLength(2);
+
+            const rtSwapExt = (await statsApi["windowRunningTotal"]?.(
+              "ext_sales",
+              "extdb",
+              "rev",
+              "id",
+            )) as {
+              success: boolean;
+              rows: { id: number; running_total: number }[];
+            };
+            expect(rtSwapExt.success).toBe(true);
+            expect(rtSwapExt.rows[0]?.running_total).toBe(100);
+            expect(rtSwapExt.rows[1]?.running_total).toBe(300);
+
+            const maDotObj = (await statsApi["windowMovingAvg"]?.({
+              table: "test_products.price",
+              orderBy: "id ASC",
+              windowSize: 2,
+              limit: 2,
+            })) as {
+              success: boolean;
+              rows: { id: number; moving_avg: number }[];
+            };
+            expect(maDotObj.success).toBe(true);
+            expect(maDotObj.rows[0]?.moving_avg).toBe(1299.99);
+            expect(maDotObj.rows[1]?.moving_avg).toBeCloseTo(674.99, 2);
+
+            const maDotPos = (await statsApi["windowMovingAvg"]?.(
+              "test_products.price",
+              "id",
+              2,
+              2,
+            )) as {
+              success: boolean;
+              rows: { id: number; moving_avg: number }[];
+            };
+            expect(maDotPos.success).toBe(true);
+            expect(maDotPos.rows).toHaveLength(2);
+            expect(maDotPos.rows[1]?.moving_avg).toBeCloseTo(674.99, 2);
+
+            const maSwapMain = (await statsApi["windowMovingAvg"]?.(
+              "test_products",
+              "main",
+              "price",
+              "id",
+              2,
+              2,
+            )) as {
+              success: boolean;
+              rows: { id: number; moving_avg: number }[];
+            };
+            expect(maSwapMain.success).toBe(true);
+            expect(maSwapMain.rows).toHaveLength(2);
+            expect(maSwapMain.rows[1]?.moving_avg).toBeCloseTo(674.99, 2);
+
+            const maSwapExt = (await statsApi["windowMovingAvg"]?.(
+              "ext_sales",
+              "extdb",
+              "rev",
+              "id",
+              2,
+            )) as {
+              success: boolean;
+              rows: { id: number; moving_avg: number }[];
+            };
+            expect(maSwapExt.success).toBe(true);
+            expect(maSwapExt.rows[0]?.moving_avg).toBe(100);
+            expect(maSwapExt.rows[1]?.moving_avg).toBe(150);
           } finally {
             if (inst instanceof NativeSqliteAdapter) {
               await inst.executeScript("DETACH DATABASE extdb");

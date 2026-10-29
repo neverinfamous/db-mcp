@@ -11528,19 +11528,118 @@ function normalizeParams(
       !isWhereString(v) &&
       !v.includes(",") &&
       !v.trim().startsWith("[");
+    const splitUnquotedDottedRunningTotal = (
+      raw: string,
+    ): { table: string; column: string } | null => {
+      const trimmed = raw.trim();
+      let quoteChar: string | null = null;
+      let lastDotIdx = -1;
+      for (let i = 0; i < trimmed.length; i++) {
+        const ch = trimmed[i] ?? "";
+        if (quoteChar !== null) {
+          if (
+            (quoteChar === "[" && ch === "]") ||
+            (quoteChar !== "[" && ch === quoteChar)
+          ) {
+            if (quoteChar !== "[" && trimmed[i + 1] === quoteChar) {
+              i++;
+            } else {
+              quoteChar = null;
+            }
+          }
+        } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+          quoteChar = ch;
+        } else if (ch === ".") {
+          lastDotIdx = i;
+        }
+      }
+      if (lastDotIdx <= 0 || lastDotIdx >= trimmed.length - 1) return null;
+      const tablePart = trimmed.slice(0, lastDotIdx).trim();
+      const columnPart = trimmed.slice(lastDotIdx + 1).trim();
+      if (
+        tablePart === "" ||
+        columnPart === "" ||
+        /^(?:""|''|``|\[\])$/.test(tablePart) ||
+        /^(?:""|''|``|\[\])$/.test(columnPart)
+      ) {
+        return null;
+      }
+      return { table: tablePart, column: columnPart };
+    };
+
+    let didSplitDottedRunningTotalArg0 = false;
+    if (args.length >= 1 && typeof args[0] === "string") {
+      const split0 = splitUnquotedDottedRunningTotal(args[0]);
+      if (split0 !== null) {
+        const cleanSplit0Table = split0.table
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim()
+          .toLowerCase();
+        const isThreePart =
+          splitUnquotedDottedRunningTotal(split0.table) !== null;
+        const hasColKeyInArg1 =
+          isRecord(args[1]) &&
+          ("column" in args[1] ||
+            "valueColumn" in args[1] ||
+            "value_column" in args[1] ||
+            "targetColumn" in args[1] ||
+            "target_column" in args[1] ||
+            "col" in args[1] ||
+            "columnName" in args[1] ||
+            "column_name" in args[1] ||
+            "field" in args[1] ||
+            "sumColumn" in args[1] ||
+            "totalColumn" in args[1] ||
+            "avgColumn" in args[1] ||
+            "averageColumn" in args[1]);
+        const hasOrderKeyInArg2 =
+          isRecord(args[2]) &&
+          ("orderBy" in args[2] ||
+            "order_by" in args[2] ||
+            "order" in args[2] ||
+            "sort" in args[2] ||
+            "sortBy" in args[2] ||
+            "sort_by" in args[2] ||
+            "orderColumn" in args[2] ||
+            "order_column" in args[2] ||
+            "sortColumn" in args[2] ||
+            "sort_column" in args[2]);
+        if (
+          isThreePart ||
+          (!["main", "temp"].includes(cleanSplit0Table) &&
+            (args.length === 1 ||
+              (args.length === 2 && !hasColKeyInArg1) ||
+              (args.length >= 3 &&
+                (hasOrderModifier(args[1]) ||
+                  isDirectionOnly(args[2]) ||
+                  isNumericArg(args[2]) ||
+                  isWhereString(args[2]) ||
+                  isStringArray(args[2]) ||
+                  (isRecord(args[2]) && !hasOrderKeyInArg2)))))
+        ) {
+          args = [split0.table, split0.column, ...args.slice(1)];
+          didSplitDottedRunningTotalArg0 = true;
+        }
+      }
+    }
 
     if (
+      !didSplitDottedRunningTotalArg0 &&
       args.length >= 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string"
     ) {
-      const cleanArg0 = args[0]
-        .trim()
+      const rawArg0 = args[0].trim();
+      const cleanArg0 = rawArg0
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim();
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
       const isMainOrTemp = ["main", "temp"].includes(cleanArg0.toLowerCase());
+      const isSwappedMainOrTemp =
+        !isMainOrTemp &&
+        ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !cleanArg0.includes(".");
       const isSchemaId =
         cleanArg0 !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0);
       const hasColInOptsAt2 =
@@ -11559,17 +11658,32 @@ function normalizeParams(
           "totalColumn" in args[2] ||
           "avgColumn" in args[2] ||
           "averageColumn" in args[2]);
+      const hasOrderInOptsAt3 =
+        args.length === 4 &&
+        typeof args[2] === "string" &&
+        isRecord(args[3]) &&
+        ("orderBy" in args[3] ||
+          "order_by" in args[3] ||
+          "order" in args[3] ||
+          "sort" in args[3] ||
+          "sortBy" in args[3] ||
+          "sort_by" in args[3] ||
+          "orderColumn" in args[3] ||
+          "order_column" in args[3] ||
+          "sortColumn" in args[3] ||
+          "sort_column" in args[3]);
       const isCustomSchemaWithOrderAndPartition =
         isSchemaId &&
         args.length >= 5 &&
         typeof args[2] === "string" &&
         ((hasOrderModifier(args[3]) && isSingleColArg(args[4])) ||
-          (isSingleColArg(args[3]) && hasOrderModifier(args[4])));
+          (isSingleColArg(args[3]) && hasOrderModifier(args[4])) ||
+          (isSingleColArg(args[3]) && isSingleColArg(args[4])));
       const hasColOrOptsAt2 =
         (args.length >= 4 && typeof args[2] === "string") || isRecord(args[2]);
       if (
         (isMainOrTemp ||
-          (isSchemaId && hasColInOptsAt2) ||
+          (isSchemaId && (hasColInOptsAt2 || hasOrderInOptsAt3)) ||
           isCustomSchemaWithOrderAndPartition) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
@@ -11584,6 +11698,21 @@ function normalizeParams(
           /^["'`[].*["'`\]]$/.test(rawTbl)
             ? `${cleanArg0}.${rawTbl}`
             : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      } else if (
+        isSwappedMainOrTemp &&
+        cleanArg0 !== "" &&
+        !hasOrderModifier(args[0]) &&
+        !isDirectionOnly(args[0]) &&
+        !isWhereString(args[0]) &&
+        !isNumericArg(args[0]) &&
+        hasColOrOptsAt2
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+          /^["'`[].*["'`\]]$/.test(rawArg0)
+            ? `${cleanArg1}.${rawArg0}`
+            : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
       }
     }
@@ -11744,19 +11873,121 @@ function normalizeParams(
       !isWhereString(v) &&
       !v.includes(",") &&
       !v.trim().startsWith("[");
+    const splitUnquotedDottedMovingAvg = (
+      raw: string,
+    ): { table: string; column: string } | null => {
+      const trimmed = raw.trim();
+      let quoteChar: string | null = null;
+      let lastDotIdx = -1;
+      for (let i = 0; i < trimmed.length; i++) {
+        const ch = trimmed[i] ?? "";
+        if (quoteChar !== null) {
+          if (
+            (quoteChar === "[" && ch === "]") ||
+            (quoteChar !== "[" && ch === quoteChar)
+          ) {
+            if (quoteChar !== "[" && trimmed[i + 1] === quoteChar) {
+              i++;
+            } else {
+              quoteChar = null;
+            }
+          }
+        } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+          quoteChar = ch;
+        } else if (ch === ".") {
+          lastDotIdx = i;
+        }
+      }
+      if (lastDotIdx <= 0 || lastDotIdx >= trimmed.length - 1) return null;
+      const tablePart = trimmed.slice(0, lastDotIdx).trim();
+      const columnPart = trimmed.slice(lastDotIdx + 1).trim();
+      if (
+        tablePart === "" ||
+        columnPart === "" ||
+        /^(?:""|''|``|\[\])$/.test(tablePart) ||
+        /^(?:""|''|``|\[\])$/.test(columnPart)
+      ) {
+        return null;
+      }
+      return { table: tablePart, column: columnPart };
+    };
+
+    let didSplitDottedMovingAvgArg0 = false;
+    if (args.length >= 1 && typeof args[0] === "string") {
+      const split0 = splitUnquotedDottedMovingAvg(args[0]);
+      if (split0 !== null) {
+        const cleanSplit0Table = split0.table
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim()
+          .toLowerCase();
+        const isThreePart =
+          splitUnquotedDottedMovingAvg(split0.table) !== null;
+        const hasColKeyInArg1 =
+          isRecord(args[1]) &&
+          ("column" in args[1] ||
+            "valueColumn" in args[1] ||
+            "value_column" in args[1] ||
+            "targetColumn" in args[1] ||
+            "target_column" in args[1] ||
+            "col" in args[1] ||
+            "columnName" in args[1] ||
+            "column_name" in args[1] ||
+            "field" in args[1] ||
+            "sumColumn" in args[1] ||
+            "totalColumn" in args[1] ||
+            "avgColumn" in args[1] ||
+            "averageColumn" in args[1]);
+        const hasOrderKeyInArg2 =
+          isRecord(args[2]) &&
+          ("orderBy" in args[2] ||
+            "order_by" in args[2] ||
+            "order" in args[2] ||
+            "sort" in args[2] ||
+            "sortBy" in args[2] ||
+            "sort_by" in args[2] ||
+            "orderColumn" in args[2] ||
+            "order_column" in args[2] ||
+            "sortColumn" in args[2] ||
+            "sort_column" in args[2]);
+        if (
+          isThreePart ||
+          (!["main", "temp"].includes(cleanSplit0Table) &&
+            (args.length === 1 ||
+              (args.length === 2 && !hasColKeyInArg1) ||
+              (args.length >= 3 &&
+                (isNumericArg(args[1]) ||
+                  hasOrderModifier(args[1]) ||
+                  isDirectionOnly(args[2]) ||
+                  (isNumericArg(args[2]) &&
+                    (args.length === 3 ||
+                      (!isSingleColArg(args[3]) && !hasOrderModifier(args[3])))) ||
+                  isWhereString(args[2]) ||
+                  isStringArray(args[2]) ||
+                  (isRecord(args[2]) && !hasOrderKeyInArg2)))))
+        ) {
+          args = [split0.table, split0.column, ...args.slice(1)];
+          didSplitDottedMovingAvgArg0 = true;
+        }
+      }
+    }
 
     if (
+      !didSplitDottedMovingAvgArg0 &&
       args.length >= 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string"
     ) {
-      const cleanArg0 = args[0]
-        .trim()
+      const rawArg0 = args[0].trim();
+      const cleanArg0 = rawArg0
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim();
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
       const isMainOrTemp = ["main", "temp"].includes(cleanArg0.toLowerCase());
+      const isSwappedMainOrTemp =
+        !isMainOrTemp &&
+        ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !cleanArg0.includes(".");
       const isSchemaId =
         cleanArg0 !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0);
       const hasColInOptsAt2 =
@@ -11775,21 +12006,38 @@ function normalizeParams(
           "totalColumn" in args[2] ||
           "avgColumn" in args[2] ||
           "averageColumn" in args[2]);
+      const hasOrderInOptsAt3 =
+        args.length === 4 &&
+        typeof args[2] === "string" &&
+        isRecord(args[3]) &&
+        ("orderBy" in args[3] ||
+          "order_by" in args[3] ||
+          "order" in args[3] ||
+          "sort" in args[3] ||
+          "sortBy" in args[3] ||
+          "sort_by" in args[3] ||
+          "orderColumn" in args[3] ||
+          "order_column" in args[3] ||
+          "sortColumn" in args[3] ||
+          "sort_column" in args[3]);
       const isCustomSchemaWithOrderAndPartition =
         isSchemaId &&
         args.length >= 5 &&
         typeof args[2] === "string" &&
         ((hasOrderModifier(args[3]) && isSingleColArg(args[4])) ||
           (isSingleColArg(args[3]) && hasOrderModifier(args[4])) ||
+          (isSingleColArg(args[3]) && isSingleColArg(args[4])) ||
           (args.length >= 6 &&
             [args[3], args[4], args[5]].some((x) => isNumericArg(x)) &&
-            [args[3], args[4], args[5]].some((x) => hasOrderModifier(x)) &&
+            ([args[3], args[4], args[5]].some((x) => hasOrderModifier(x)) ||
+              [args[3], args[4], args[5]].filter((x) => isSingleColArg(x))
+                .length >= 2) &&
             [args[3], args[4], args[5]].some((x) => isSingleColArg(x))));
       const hasColOrOptsAt2 =
         (args.length >= 4 && typeof args[2] === "string") || isRecord(args[2]);
       if (
         (isMainOrTemp ||
-          (isSchemaId && hasColInOptsAt2) ||
+          (isSchemaId && (hasColInOptsAt2 || hasOrderInOptsAt3)) ||
           isCustomSchemaWithOrderAndPartition) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
@@ -11804,6 +12052,21 @@ function normalizeParams(
           /^["'`[].*["'`\]]$/.test(rawTbl)
             ? `${cleanArg0}.${rawTbl}`
             : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      } else if (
+        isSwappedMainOrTemp &&
+        cleanArg0 !== "" &&
+        !hasOrderModifier(args[0]) &&
+        !isDirectionOnly(args[0]) &&
+        !isWhereString(args[0]) &&
+        !isNumericArg(args[0]) &&
+        hasColOrOptsAt2
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+          /^["'`[].*["'`\]]$/.test(rawArg0)
+            ? `${cleanArg1}.${rawArg0}`
+            : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
       }
     }

@@ -1335,28 +1335,289 @@ export function createWindowRunningTotalTool(adapter: SqliteAdapter): ToolDefini
     annotations: readOnly("Window Running Total"),
     handler: async (params: unknown) => {
       try {
-        const aliasedParams = resolveAliases(params, { valueColumn: "column", targetColumn: "column", tableName: "table" });
+        const aliasedParams = resolveAliases(params, {
+          tableName: "table",
+          name: "table",
+          tbl: "table",
+          valueColumn: "column",
+          targetColumn: "column",
+          col: "column",
+          columnName: "column",
+          field: "column",
+          sumColumn: "column",
+          totalColumn: "column",
+          avgColumn: "column",
+          averageColumn: "column",
+          order: "orderBy",
+          sort: "orderBy",
+          sortBy: "orderBy",
+          orderColumn: "orderBy",
+          sortColumn: "orderBy",
+        });
+        let unsplitTableCandidate: string | undefined;
+        if (
+          typeof aliasedParams === "object" &&
+          aliasedParams !== null &&
+          !Array.isArray(aliasedParams)
+        ) {
+          const rec = aliasedParams as Record<string, unknown>;
+          if (typeof rec["table"] === "string" && rec["column"] === undefined) {
+            const split = splitDottedTableColumn(rec["table"]);
+            if (split !== null) {
+              unsplitTableCandidate = rec["table"];
+              rec["table"] = split.table;
+              rec["column"] = split.column;
+            }
+          } else if (
+            typeof rec["column"] === "string" &&
+            rec["table"] === undefined
+          ) {
+            const split = splitDottedTableColumn(rec["column"]);
+            if (split !== null) {
+              rec["table"] = split.table;
+              rec["column"] = split.column;
+            }
+          }
+        }
         const input = WindowRunningTotalSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
-        const tableCheck = await validateTableExists(adapter, input.table);
-        const resolvedCol = await validateColumnExists(adapter, input.table, input.column);
+
+        const applyRunningTotalSchemaShift = (
+          resolvedTableRef: string,
+        ): void => {
+          const maskedOrder = input.orderBy
+            .trim()
+            .replace(
+              /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+              "col",
+            );
+          const orderHasModifier = /\S+\s+(?:asc|desc|nulls)\b/i.test(
+            maskedOrder,
+          );
+          input.table = resolvedTableRef;
+          if (orderHasModifier && input.partitionBy !== undefined) {
+            input.column = input.partitionBy;
+            input.partitionBy = undefined;
+          } else if (input.partitionBy !== undefined) {
+            input.column = input.orderBy;
+            input.orderBy = input.partitionBy;
+            input.partitionBy = undefined;
+          }
+        };
+
+        let tableCheck: { schema: string; table: string } | undefined;
+        try {
+          tableCheck = await validateTableExists(adapter, input.table);
+        } catch (err: unknown) {
+          if (unsplitTableCandidate !== undefined) {
+            let unsplitExists = false;
+            try {
+              await validateTableExists(adapter, unsplitTableCandidate);
+              unsplitExists = true;
+            } catch {
+              // ignore
+            }
+            if (unsplitExists) {
+              throw new ValidationError(
+                "column: Invalid input: expected string, received undefined",
+                "VALIDATION_ERROR",
+              );
+            }
+          }
+          const cleanSchemaCandidate = unquoteIdentifier(input.table.trim());
+          if (input.table.includes(".")) {
+            const parsedFailed = parseTableReference(input.table);
+            let recovered = false;
+            if (
+              parsedFailed.schema !== undefined &&
+              parsedFailed.schema !== "" &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(parsedFailed.table)
+            ) {
+              const swappedTablePart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
+                parsedFailed.schema,
+              )
+                ? parsedFailed.schema
+                : quoteSingleIdentifier(parsedFailed.schema);
+              const swappedSchemaTable = `${parsedFailed.table}.${swappedTablePart}`;
+              try {
+                tableCheck = await validateTableExists(
+                  adapter,
+                  swappedSchemaTable,
+                );
+                input.table = swappedSchemaTable;
+                recovered = true;
+              } catch {
+                // fall through
+              }
+            }
+            if (!recovered && input.partitionBy === undefined) {
+              const splitTblCol = splitDottedTableColumn(input.table);
+              if (splitTblCol !== null) {
+                try {
+                  tableCheck = await validateTableExists(
+                    adapter,
+                    splitTblCol.table,
+                  );
+                  await validateColumnExists(
+                    adapter,
+                    splitTblCol.table,
+                    splitTblCol.column,
+                  );
+                  const maskedCol = input.column
+                    .trim()
+                    .replace(
+                      /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+                      "col",
+                    );
+                  const colHasModifier = /\S+\s+(?:asc|desc|nulls)\b/i.test(
+                    maskedCol,
+                  );
+                  const maskedOrd = input.orderBy
+                    .trim()
+                    .replace(
+                      /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+                      "col",
+                    );
+                  const ordHasModifier = /\S+\s+(?:asc|desc|nulls)\b/i.test(
+                    maskedOrd,
+                  );
+                  input.table = splitTblCol.table;
+                  if (!colHasModifier && ordHasModifier) {
+                    input.partitionBy = input.column;
+                    input.column = splitTblCol.column;
+                  } else {
+                    input.partitionBy = input.orderBy;
+                    input.orderBy = input.column;
+                    input.column = splitTblCol.column;
+                  }
+                  recovered = true;
+                } catch {
+                  // ignore
+                }
+              }
+            }
+            if (!recovered) {
+              throw err;
+            }
+          } else if (
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
+            input.partitionBy !== undefined &&
+            input.partitionBy.trim() !== ""
+          ) {
+            const candidateTable = `${cleanSchemaCandidate}.${input.column.trim()}`;
+            try {
+              tableCheck = await validateTableExists(adapter, candidateTable);
+              applyRunningTotalSchemaShift(candidateTable);
+            } catch {
+              const cleanColSchema = unquoteIdentifier(input.column.trim());
+              const swappedCandidate = `${cleanColSchema}.${input.table.trim()}`;
+              if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanColSchema)) {
+                try {
+                  tableCheck = await validateTableExists(
+                    adapter,
+                    swappedCandidate,
+                  );
+                  applyRunningTotalSchemaShift(swappedCandidate);
+                } catch {
+                  throw err;
+                }
+              } else {
+                throw err;
+              }
+            }
+          } else {
+            throw err;
+          }
+        }
+        tableCheck ??= await validateTableExists(adapter, input.table);
+        let resolvedCol: string;
+        try {
+          resolvedCol = await validateColumnExists(
+            adapter,
+            input.table,
+            input.column,
+          );
+        } catch (colErr: unknown) {
+          if (
+            !input.table.includes(".") &&
+            input.partitionBy !== undefined &&
+            input.partitionBy.trim() !== ""
+          ) {
+            const cleanColSchema = unquoteIdentifier(input.column.trim());
+            const cleanTableSchema = unquoteIdentifier(input.table.trim());
+            const swappedCandidate = `${cleanColSchema}.${input.table.trim()}`;
+            const candidateTable = `${cleanTableSchema}.${input.column.trim()}`;
+            let resolvedCandidate: string | undefined;
+            if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanColSchema)) {
+              try {
+                tableCheck = await validateTableExists(
+                  adapter,
+                  swappedCandidate,
+                );
+                resolvedCandidate = swappedCandidate;
+              } catch {
+                // ignore
+              }
+            }
+            if (
+              resolvedCandidate === undefined &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanTableSchema)
+            ) {
+              try {
+                tableCheck = await validateTableExists(adapter, candidateTable);
+                resolvedCandidate = candidateTable;
+              } catch {
+                // ignore
+              }
+            }
+            if (resolvedCandidate !== undefined) {
+              applyRunningTotalSchemaShift(resolvedCandidate);
+              resolvedCol = await validateColumnExists(
+                adapter,
+                input.table,
+                input.column,
+              );
+            } else {
+              throw colErr;
+            }
+          } else {
+            throw colErr;
+          }
+        }
         await validateNumericColumn(adapter, input.table, resolvedCol);
 
         const table = formatStatTable(input.table, tableCheck);
         const col = ROWID_ALIASES.has(resolvedCol.toLowerCase())
           ? resolvedCol.toLowerCase()
           : quoteSingleIdentifier(resolvedCol);
-        const partitionSql = input.partitionBy ? `PARTITION BY ${await sanitizePartitionBy(input.partitionBy, tableCheck.table, adapter, input.table)}` : "";
-        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${await sanitizeOrderByExpr(input.orderBy, tableCheck.table, adapter, input.table)} ROWS UNBOUNDED PRECEDING)`;
-
-        const { columnList, hint } = await getWindowColumnList(
+        const partitionExpr = input.partitionBy
+          ? await sanitizePartitionBy(
+              input.partitionBy,
+              tableCheck.table,
+              adapter,
+              input.table,
+            )
+          : "";
+        const partitionSql = partitionExpr
+          ? `PARTITION BY ${partitionExpr}`
+          : "";
+        const orderByExpr = await sanitizeOrderByExpr(
+          input.orderBy,
+          tableCheck.table,
           adapter,
           input.table,
-          input.selectColumns,
-          tableCheck.table,
-          resolvedCol,
-          tableCheck.schema,
         );
+        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${orderByExpr} ROWS UNBOUNDED PRECEDING)`;
+
+        const { columnList, hint, projectedColumns } =
+          await getWindowColumnList(
+            adapter,
+            input.table,
+            input.selectColumns,
+            tableCheck.table,
+            resolvedCol,
+            tableCheck.schema,
+          );
 
         const numericExpr = `(CASE WHEN typeof(${col}) IN ('integer', 'real') THEN ${col} WHEN typeof(${col}) = 'text' AND trim(${col}) != '' AND trim(${col}) NOT GLOB '*[^0-9.+-eE]*' AND CAST(${col} AS REAL) != 0.0 THEN CAST(${col} AS REAL) WHEN typeof(${col}) = 'text' AND trim(${col}) IN ('0', '0.0', '-0', '+0', '-0.0', '+0.0') THEN 0.0 ELSE NULL END)`;
         const finiteExpr = `(CASE WHEN ${numericExpr} > -9e999 AND ${numericExpr} < 9e999 THEN ${numericExpr} ELSE NULL END)`;
@@ -1374,12 +1635,41 @@ export function createWindowRunningTotalTool(adapter: SqliteAdapter): ToolDefini
           queryParams.push(...whereParams);
         }
 
+        const outerOrderBy = partitionExpr
+          ? `ORDER BY ${partitionExpr}, ${orderByExpr}`
+          : `ORDER BY ${orderByExpr}`;
+        const uniqueProjectedCols = [
+          ...new Set(
+            (projectedColumns ?? []).filter(
+              (c) => c.toLowerCase() !== "running_total",
+            ),
+          ),
+        ];
+        const internalAlias = pickSafeWindowAlias(
+          "_mcp_running_total_",
+          projectedColumns,
+        );
+        const qInternalAlias = quoteSingleIdentifier(internalAlias);
+
         const buildSql = (sumExpr: string): string => {
-          let q = `SELECT ${columnList}, ${sumExpr} as running_total FROM ${table}`;
+          let q = `SELECT ${columnList}, ${sumExpr} as ${qInternalAlias} FROM ${table}`;
           if (whereSql !== "") q += ` WHERE ${whereSql}`;
+          q += ` ${outerOrderBy}`;
           if (input.limit) q += ` LIMIT ${input.limit}`;
           if (input.offset !== undefined && input.offset > 0) q += ` OFFSET ${input.offset}`;
-          return q;
+          if ((projectedColumns ?? []).length > 0) {
+            const outerCols = uniqueProjectedCols
+              .map((c) => {
+                const qc = quoteSingleIdentifier(c);
+                return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
+              })
+              .concat([
+                `CASE WHEN typeof(${qInternalAlias}) = 'integer' AND (${qInternalAlias} > 9007199254740991 OR ${qInternalAlias} < -9007199254740991) THEN CAST(${qInternalAlias} AS TEXT) ELSE ${qInternalAlias} END AS "running_total"`,
+              ])
+              .join(", ");
+            return `SELECT ${outerCols} FROM (${q})`;
+          }
+          return q.replace(`as ${qInternalAlias}`, "as running_total");
         };
 
         let result: { rows?: Record<string, unknown>[] };
@@ -1414,18 +1704,272 @@ export function createWindowMovingAvgTool(adapter: SqliteAdapter): ToolDefinitio
     annotations: readOnly("Window Moving Average"),
     handler: async (params: unknown) => {
       try {
-        const aliasedParams = resolveAliases(params, { valueColumn: "column", targetColumn: "column", tableName: "table" });
+        const aliasedParams = resolveAliases(params, {
+          tableName: "table",
+          name: "table",
+          tbl: "table",
+          valueColumn: "column",
+          targetColumn: "column",
+          col: "column",
+          columnName: "column",
+          field: "column",
+          sumColumn: "column",
+          totalColumn: "column",
+          avgColumn: "column",
+          averageColumn: "column",
+          order: "orderBy",
+          sort: "orderBy",
+          sortBy: "orderBy",
+          orderColumn: "orderBy",
+          sortColumn: "orderBy",
+        });
+        let unsplitTableCandidate: string | undefined;
+        if (
+          typeof aliasedParams === "object" &&
+          aliasedParams !== null &&
+          !Array.isArray(aliasedParams)
+        ) {
+          const rec = aliasedParams as Record<string, unknown>;
+          if (typeof rec["table"] === "string" && rec["column"] === undefined) {
+            const split = splitDottedTableColumn(rec["table"]);
+            if (split !== null) {
+              unsplitTableCandidate = rec["table"];
+              rec["table"] = split.table;
+              rec["column"] = split.column;
+            }
+          } else if (
+            typeof rec["column"] === "string" &&
+            rec["table"] === undefined
+          ) {
+            const split = splitDottedTableColumn(rec["column"]);
+            if (split !== null) {
+              rec["table"] = split.table;
+              rec["column"] = split.column;
+            }
+          }
+        }
         const input = WindowMovingAvgSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
-        const tableCheck = await validateTableExists(adapter, input.table);
-        const resolvedCol = await validateColumnExists(adapter, input.table, input.column);
+
+        const applyMovingAvgSchemaShift = (
+          resolvedTableRef: string,
+        ): void => {
+          const maskedOrder = input.orderBy
+            .trim()
+            .replace(
+              /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+              "col",
+            );
+          const orderHasModifier = /\S+\s+(?:asc|desc|nulls)\b/i.test(
+            maskedOrder,
+          );
+          input.table = resolvedTableRef;
+          if (orderHasModifier && input.partitionBy !== undefined) {
+            input.column = input.partitionBy;
+            input.partitionBy = undefined;
+          } else if (input.partitionBy !== undefined) {
+            input.column = input.orderBy;
+            input.orderBy = input.partitionBy;
+            input.partitionBy = undefined;
+          }
+        };
+
+        let tableCheck: { schema: string; table: string } | undefined;
+        try {
+          tableCheck = await validateTableExists(adapter, input.table);
+        } catch (err: unknown) {
+          if (unsplitTableCandidate !== undefined) {
+            let unsplitExists = false;
+            try {
+              await validateTableExists(adapter, unsplitTableCandidate);
+              unsplitExists = true;
+            } catch {
+              // ignore
+            }
+            if (unsplitExists) {
+              throw new ValidationError(
+                "column: Invalid input: expected string, received undefined",
+                "VALIDATION_ERROR",
+              );
+            }
+          }
+          const cleanSchemaCandidate = unquoteIdentifier(input.table.trim());
+          if (input.table.includes(".")) {
+            const parsedFailed = parseTableReference(input.table);
+            let recovered = false;
+            if (
+              parsedFailed.schema !== undefined &&
+              parsedFailed.schema !== "" &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(parsedFailed.table)
+            ) {
+              const swappedTablePart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
+                parsedFailed.schema,
+              )
+                ? parsedFailed.schema
+                : quoteSingleIdentifier(parsedFailed.schema);
+              const swappedSchemaTable = `${parsedFailed.table}.${swappedTablePart}`;
+              try {
+                tableCheck = await validateTableExists(
+                  adapter,
+                  swappedSchemaTable,
+                );
+                input.table = swappedSchemaTable;
+                recovered = true;
+              } catch {
+                // fall through
+              }
+            }
+            if (!recovered && input.partitionBy === undefined) {
+              const splitTblCol = splitDottedTableColumn(input.table);
+              if (splitTblCol !== null) {
+                try {
+                  tableCheck = await validateTableExists(
+                    adapter,
+                    splitTblCol.table,
+                  );
+                  await validateColumnExists(
+                    adapter,
+                    splitTblCol.table,
+                    splitTblCol.column,
+                  );
+                  const maskedCol = input.column
+                    .trim()
+                    .replace(
+                      /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+                      "col",
+                    );
+                  const colHasModifier = /\S+\s+(?:asc|desc|nulls)\b/i.test(
+                    maskedCol,
+                  );
+                  const maskedOrd = input.orderBy
+                    .trim()
+                    .replace(
+                      /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+                      "col",
+                    );
+                  const ordHasModifier = /\S+\s+(?:asc|desc|nulls)\b/i.test(
+                    maskedOrd,
+                  );
+                  input.table = splitTblCol.table;
+                  if (!colHasModifier && ordHasModifier) {
+                    input.partitionBy = input.column;
+                    input.column = splitTblCol.column;
+                  } else {
+                    input.partitionBy = input.orderBy;
+                    input.orderBy = input.column;
+                    input.column = splitTblCol.column;
+                  }
+                  recovered = true;
+                } catch {
+                  // ignore
+                }
+              }
+            }
+            if (!recovered) {
+              throw err;
+            }
+          } else if (
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
+            input.partitionBy !== undefined &&
+            input.partitionBy.trim() !== ""
+          ) {
+            const candidateTable = `${cleanSchemaCandidate}.${input.column.trim()}`;
+            try {
+              tableCheck = await validateTableExists(adapter, candidateTable);
+              applyMovingAvgSchemaShift(candidateTable);
+            } catch {
+              const cleanColSchema = unquoteIdentifier(input.column.trim());
+              const swappedCandidate = `${cleanColSchema}.${input.table.trim()}`;
+              if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanColSchema)) {
+                try {
+                  tableCheck = await validateTableExists(
+                    adapter,
+                    swappedCandidate,
+                  );
+                  applyMovingAvgSchemaShift(swappedCandidate);
+                } catch {
+                  throw err;
+                }
+              } else {
+                throw err;
+              }
+            }
+          } else {
+            throw err;
+          }
+        }
+        tableCheck ??= await validateTableExists(adapter, input.table);
+        let resolvedCol: string;
+        try {
+          resolvedCol = await validateColumnExists(
+            adapter,
+            input.table,
+            input.column,
+          );
+        } catch (colErr: unknown) {
+          if (
+            !input.table.includes(".") &&
+            input.partitionBy !== undefined &&
+            input.partitionBy.trim() !== ""
+          ) {
+            const cleanColSchema = unquoteIdentifier(input.column.trim());
+            const cleanTableSchema = unquoteIdentifier(input.table.trim());
+            const swappedCandidate = `${cleanColSchema}.${input.table.trim()}`;
+            const candidateTable = `${cleanTableSchema}.${input.column.trim()}`;
+            let resolvedCandidate: string | undefined;
+            if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanColSchema)) {
+              try {
+                tableCheck = await validateTableExists(
+                  adapter,
+                  swappedCandidate,
+                );
+                resolvedCandidate = swappedCandidate;
+              } catch {
+                // ignore
+              }
+            }
+            if (
+              resolvedCandidate === undefined &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanTableSchema)
+            ) {
+              try {
+                tableCheck = await validateTableExists(adapter, candidateTable);
+                resolvedCandidate = candidateTable;
+              } catch {
+                // ignore
+              }
+            }
+            if (resolvedCandidate !== undefined) {
+              applyMovingAvgSchemaShift(resolvedCandidate);
+              resolvedCol = await validateColumnExists(
+                adapter,
+                input.table,
+                input.column,
+              );
+            } else {
+              throw colErr;
+            }
+          } else {
+            throw colErr;
+          }
+        }
         await validateNumericColumn(adapter, input.table, resolvedCol);
 
         const table = formatStatTable(input.table, tableCheck);
         const col = ROWID_ALIASES.has(resolvedCol.toLowerCase())
           ? resolvedCol.toLowerCase()
           : quoteSingleIdentifier(resolvedCol);
-        const partitionSql = input.partitionBy ? `PARTITION BY ${await sanitizePartitionBy(input.partitionBy, tableCheck.table, adapter, input.table)}` : "";
+        const partitionExpr = input.partitionBy
+          ? await sanitizePartitionBy(
+              input.partitionBy,
+              tableCheck.table,
+              adapter,
+              input.table,
+            )
+          : "";
+        const partitionSql = partitionExpr
+          ? `PARTITION BY ${partitionExpr}`
+          : "";
         const preceding = input.preceding ?? (input.windowSize - 1);
         const following = input.following ?? 0;
         let frameClause = "";
@@ -1438,16 +1982,23 @@ export function createWindowMovingAvgTool(adapter: SqliteAdapter): ToolDefinitio
         } else {
           frameClause = `ROWS BETWEEN CURRENT ROW AND CURRENT ROW`;
         }
-        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${await sanitizeOrderByExpr(input.orderBy, tableCheck.table, adapter, input.table)} ${frameClause})`;
-
-        const { columnList, hint } = await getWindowColumnList(
+        const orderByExpr = await sanitizeOrderByExpr(
+          input.orderBy,
+          tableCheck.table,
           adapter,
           input.table,
-          input.selectColumns,
-          tableCheck.table,
-          resolvedCol,
-          tableCheck.schema,
         );
+        const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${orderByExpr} ${frameClause})`;
+
+        const { columnList, hint, projectedColumns } =
+          await getWindowColumnList(
+            adapter,
+            input.table,
+            input.selectColumns,
+            tableCheck.table,
+            resolvedCol,
+            tableCheck.schema,
+          );
 
         const numericExpr = `(CASE WHEN typeof(${col}) IN ('integer', 'real') THEN ${col} WHEN typeof(${col}) = 'text' AND trim(${col}) != '' AND trim(${col}) NOT GLOB '*[^0-9.+-eE]*' AND CAST(${col} AS REAL) != 0.0 THEN CAST(${col} AS REAL) WHEN typeof(${col}) = 'text' AND trim(${col}) IN ('0', '0.0', '-0', '+0', '-0.0', '+0.0') THEN 0.0 ELSE NULL END)`;
         const finiteExpr = `(CASE WHEN ${numericExpr} > -9e999 AND ${numericExpr} < 9e999 THEN ${numericExpr} ELSE NULL END)`;
@@ -1455,7 +2006,20 @@ export function createWindowMovingAvgTool(adapter: SqliteAdapter): ToolDefinitio
         const scaledExpr = `(${finiteExpr} * ${scale})`;
         const movingAvgExpr = `(CASE WHEN COUNT(${finiteExpr}) ${overClause} > 0 THEN COALESCE(CASE WHEN ABS(AVG(${finiteExpr}) ${overClause}) <= 9e999 THEN AVG(${finiteExpr}) ${overClause} ELSE NULL END, (AVG(${scaledExpr}) ${overClause}) / ${scale}) ELSE NULL END)`;
 
-        let sql = `SELECT ${columnList}, ${movingAvgExpr} as moving_avg FROM ${table}`;
+        const uniqueProjectedCols = [
+          ...new Set(
+            (projectedColumns ?? []).filter(
+              (c) => c.toLowerCase() !== "moving_avg",
+            ),
+          ),
+        ];
+        const internalAlias = pickSafeWindowAlias(
+          "_mcp_moving_avg_",
+          projectedColumns,
+        );
+        const qInternalAlias = quoteSingleIdentifier(internalAlias);
+
+        let sql = `SELECT ${columnList}, ${movingAvgExpr} as ${qInternalAlias} FROM ${table}`;
         const { whereSql, whereParams } = await buildStatWhereClause(
           adapter,
           input.table,
@@ -1466,10 +2030,25 @@ export function createWindowMovingAvgTool(adapter: SqliteAdapter): ToolDefinitio
           sql += ` WHERE ${whereSql}`;
           queryParams.push(...whereParams);
         }
+        const outerOrderBy = partitionExpr
+          ? `ORDER BY ${partitionExpr}, ${orderByExpr}`
+          : `ORDER BY ${orderByExpr}`;
+        sql += ` ${outerOrderBy}`;
         if (input.limit) sql += ` LIMIT ${input.limit}`;
         if (input.offset !== undefined && input.offset > 0) sql += ` OFFSET ${input.offset}`;
 
-        const result = await adapter.executeReadQuery(sql, queryParams);
+        const finalSql =
+          (projectedColumns ?? []).length > 0
+            ? `SELECT ${uniqueProjectedCols
+                .map((c) => {
+                  const qc = quoteSingleIdentifier(c);
+                  return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
+                })
+                .concat([`${qInternalAlias} AS "moving_avg"`])
+                .join(", ")} FROM (${sql})`
+            : sql.replace(`as ${qInternalAlias}`, "as moving_avg");
+
+        const result = await adapter.executeReadQuery(finalSql, queryParams);
         return { success: true, valueColumn: resolvedCol, windowSize: input.windowSize, ...(input.preceding !== undefined ? { preceding: input.preceding } : {}), ...(input.following !== undefined ? { following: input.following } : {}), rowCount: result.rows?.length ?? 0, rows: result.rows?.map(row => { const formatted: Record<string, unknown> = {}; for (const k in row) { formatted[k] = formatCellValue(row[k]); } return formatted; }) ?? [], ...(hint ? { hint } : {}) };
       } catch (error: unknown) {
         return formatHandlerError(error);
