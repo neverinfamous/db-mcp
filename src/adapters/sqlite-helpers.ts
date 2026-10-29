@@ -55,11 +55,14 @@ const MAX_SQLITE_INT64 = 9223372036854775807n;
 function normalizeSingleParamValue(p: unknown): unknown {
   if (p === null || p === undefined) return null;
   if (typeof p === "boolean") return p ? 1 : 0;
-  if (typeof p === "number" && !Number.isFinite(p)) {
-    throw new ValidationError(
-      "Invalid numeric value in query parameters: must be a finite number",
-      "VALIDATION_ERROR",
-    );
+  if (typeof p === "number") {
+    if (!Number.isFinite(p)) {
+      throw new ValidationError(
+        "Invalid numeric value in query parameters: must be a finite number",
+        "VALIDATION_ERROR",
+      );
+    }
+    return Object.is(p, -0) ? 0 : p;
   }
   if (typeof p === "bigint") {
     if (p < MIN_SQLITE_INT64 || p > MAX_SQLITE_INT64) {
@@ -105,8 +108,32 @@ function normalizeSingleParamValue(p: unknown): unknown {
       return decodeSerializedUint8Array(p.data);
     }
     try {
-      return JSON.stringify(p);
+      return JSON.stringify(
+        p,
+        function (this: unknown, key: string, val: unknown) {
+          const orig: unknown =
+            typeof this === "object" && this !== null
+              ? Reflect.get(this, key)
+              : val;
+          if (typeof orig === "number" && !Number.isFinite(orig)) {
+            throw new ValidationError(
+              `Invalid numeric value (${String(orig)}) in query parameters: must be a finite number`,
+              "VALIDATION_ERROR",
+            );
+          }
+          if (isDate(orig) && Number.isNaN(orig.getTime())) {
+            throw new ValidationError(
+              "Invalid Date value in query parameters",
+              "VALIDATION_ERROR",
+            );
+          }
+          return val;
+        },
+      );
     } catch (err: unknown) {
+      if (err instanceof ValidationError) {
+        throw err;
+      }
       const msg = err instanceof Error ? err.message : String(err);
       throw new ValidationError(
         `Invalid object value in query parameters: ${msg}`,

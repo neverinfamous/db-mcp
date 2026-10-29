@@ -8958,15 +8958,50 @@ function normalizeParams(
   if (
     (methodName === "readQuery" ||
       scopedKey === "core.readQuery" ||
+      scopedKey === "core.query" ||
+      scopedKey === "core.select" ||
       methodName === "spatialiteQuery" ||
       scopedKey === "geo.spatialiteQuery" ||
       scopedKey === "geo.query") &&
-    args.length >= 2 &&
-    (typeof args[1] === "number" ||
-      typeof args[1] === "bigint" ||
-      (typeof args[1] === "string" && /^\s*[-+]?\d+\s*$/.test(args[1])))
+    args.length >= 2
   ) {
-    effectiveParamMapping = ["query", "limit", "params", "cursor"];
+    const isReadQueryTool =
+      methodName === "readQuery" ||
+      scopedKey === "core.readQuery" ||
+      scopedKey === "core.query" ||
+      scopedKey === "core.select";
+    const isNumericLimitArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      typeof v === "bigint" ||
+      (typeof v === "string" &&
+        /^\s*[-+]?\d+\s*$/.test(v.trim().replace(/^([`"'])(.*)\1$/, "$2")));
+    const isJsonParamsStringArg = (v: unknown): boolean =>
+      typeof v === "string" && /^(\[[\s\S]*\]|\{[\s\S]*\})$/.test(v.trim());
+    const isCursorStringArg = (v: unknown): boolean =>
+      typeof v === "string" &&
+      v.trim() !== "" &&
+      !isNumericLimitArg(v) &&
+      !isJsonParamsStringArg(v);
+
+    if (isNumericLimitArg(args[1])) {
+      if (isReadQueryTool && args.length >= 3 && isCursorStringArg(args[2])) {
+        effectiveParamMapping = ["query", "limit", "cursor", "params"];
+      } else {
+        effectiveParamMapping = ["query", "limit", "params", "cursor"];
+      }
+    } else if (isReadQueryTool && isCursorStringArg(args[1])) {
+      if (args.length >= 3 && !isNumericLimitArg(args[2])) {
+        effectiveParamMapping = ["query", "cursor", "params", "limit"];
+      } else {
+        effectiveParamMapping = ["query", "cursor", "limit", "params"];
+      }
+    } else if (
+      isReadQueryTool &&
+      args.length >= 3 &&
+      isCursorStringArg(args[2])
+    ) {
+      effectiveParamMapping = ["query", "params", "cursor", "limit"];
+    }
   }
 
   if (

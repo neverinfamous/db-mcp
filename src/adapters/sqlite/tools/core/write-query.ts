@@ -188,59 +188,84 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
 
       if (input.expectedVersion === undefined) {
         // Strict Enforcement: Check if any modified table is versioned
-        const tables: string[] = [];
+        const targetTables: { schema: string | undefined; table: string }[] = [];
         // Match table name, allowing for optional schema prefix and quoting.
-        // Group 1 matches the table name with or without quotes.
+        // Group 1 matches the optional schema name; Group 2 matches the table name.
         // We use queryWithoutStringLiterals so single-quoted string literals do not trigger false positives,
         // while quoted identifiers ("...", `...`, [...]) remain intact.
         const identPattern = `(?:[a-zA-Z_][a-zA-Z0-9_]*|"(?:[^"]|"")+"|\`(?:[^\`]|\`\`)+\\\`|\\[[^\\]]+\\])`;
         const tableRegex = new RegExp(
-          `(?<!\\bDO\\s+)\\b(?:UPDATE(?:\\s+OR\\s+(?:ROLLBACK|ABORT|REPLACE|FAIL|IGNORE))?|DELETE\\s+FROM|REPLACE\\s+INTO)\\s+(?:${identPattern}\\s*\\.\\s*)?(${identPattern})`,
+          `(?<!\\bDO\\s+)\\b(?:UPDATE(?:\\s+OR\\s+(?:ROLLBACK|ABORT|REPLACE|FAIL|IGNORE))?|DELETE\\s+FROM|REPLACE\\s+INTO)\\s+(?:(${identPattern})\\s*\\.\\s*)?(${identPattern})`,
           "gi",
         );
         let match;
         while ((match = tableRegex.exec(queryWithoutStringLiterals)) !== null) {
-          if (match[1]) {
-            tables.push(unquoteIdentifier(match[1]));
+          if (match[2]) {
+            targetTables.push({
+              schema: match[1] ? unquoteIdentifier(match[1]) : undefined,
+              table: unquoteIdentifier(match[2]),
+            });
           }
         }
 
         if (/\bON\s+CONFLICT\b/i.test(queryForStructure) && /\bDO\s+UPDATE\b/i.test(queryForStructure)) {
           const insertRegex = new RegExp(
-            `\\bINSERT\\s+(?:OR\\s+(?:ROLLBACK|ABORT|REPLACE|FAIL|IGNORE)\\s+)?INTO\\s+(?:${identPattern}\\s*\\.\\s*)?(${identPattern})`,
+            `\\bINSERT\\s+(?:OR\\s+(?:ROLLBACK|ABORT|REPLACE|FAIL|IGNORE)\\s+)?INTO\\s+(?:(${identPattern})\\s*\\.\\s*)?(${identPattern})`,
             "i",
           );
           const insertMatch = insertRegex.exec(queryWithoutStringLiterals);
-          if (insertMatch?.[1]) {
-            tables.push(unquoteIdentifier(insertMatch[1]));
+          if (insertMatch?.[2]) {
+            targetTables.push({
+              schema: insertMatch[1] ? unquoteIdentifier(insertMatch[1]) : undefined,
+              table: unquoteIdentifier(insertMatch[2]),
+            });
           }
         }
 
-        if (tables.length > 0) {
+        if (targetTables.length > 0) {
           try {
-            const lowerTables = tables.map((t) => t.toLowerCase());
-            const placeholders = lowerTables.map(() => "?").join(",");
-            const sql = `SELECT m.name as tableName
-                         FROM pragma_table_list m
-                         JOIN pragma_table_info(m.name, m.schema) p
-                         WHERE m.type = 'table' AND lower(m.name) IN (${placeholders}) AND lower(p.name) = '_version' LIMIT 1`;
-            const versionCheck = await adapter.executeReadQuery(sql, lowerTables);
-            if (versionCheck.rows && versionCheck.rows.length > 0 && versionCheck.rows[0]) {
-              const tableName = rowString(versionCheck.rows[0], "tableName");
-              return {
-                ...formatHandlerError(
-                  new ConflictError(
-                    `expectedVersion is required when updating versioned table '${tableName}'`,
-                    "CONFLICT_ERROR",
-                    {
-                      conflictType: "missing_expected_version",
-                      suggestion:
-                        "Use sqlite_check_version to get the current version, then include expectedVersion in your request.",
-                    },
+            for (const ref of targetTables) {
+              const lowerTable = ref.table.toLowerCase();
+              const sql =
+                ref.schema !== undefined
+                  ? `SELECT m.name as tableName
+                     FROM pragma_table_list m
+                     JOIN pragma_table_info(m.name, m.schema) p
+                     WHERE m.type = 'table' AND lower(m.schema) = ? AND lower(m.name) = ? AND lower(p.name) = '_version'
+                     LIMIT 1`
+                  : `SELECT resolved.name as tableName
+                     FROM (
+                       SELECT m.schema, m.name
+                       FROM pragma_table_list m
+                       WHERE m.type = 'table' AND lower(m.name) = ?
+                       ORDER BY CASE WHEN lower(m.schema) = 'temp' THEN 0 WHEN lower(m.schema) = 'main' THEN 1 ELSE 2 END
+                       LIMIT 1
+                     ) resolved
+                     JOIN pragma_table_info(resolved.name, resolved.schema) p
+                     WHERE lower(p.name) = '_version'
+                     LIMIT 1`;
+              const bindArgs =
+                ref.schema !== undefined
+                  ? [ref.schema.toLowerCase(), lowerTable]
+                  : [lowerTable];
+              const versionCheck = await adapter.executeReadQuery(sql, bindArgs);
+              if (versionCheck.rows && versionCheck.rows.length > 0 && versionCheck.rows[0]) {
+                const tableName = rowString(versionCheck.rows[0], "tableName");
+                return {
+                  ...formatHandlerError(
+                    new ConflictError(
+                      `expectedVersion is required when updating versioned table '${tableName}'`,
+                      "CONFLICT_ERROR",
+                      {
+                        conflictType: "missing_expected_version",
+                        suggestion:
+                          "Use sqlite_check_version to get the current version, then include expectedVersion in your request.",
+                      },
+                    ),
                   ),
-                ),
-                rowsAffected: 0,
-              };
+                  rowsAffected: 0,
+                };
+              }
             }
           } catch {
             // Ignore table lookup errors here, they will fail naturally during execution

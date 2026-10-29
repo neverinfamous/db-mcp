@@ -6,7 +6,7 @@ import { OptionalWhereConditionsSchema } from "./where.js";
 import { z } from "zod";
 import { RowRecordSchema } from "./common.js";
 import { ErrorFieldsMixin } from "./error-mixin.js";
-import { resolveAliases } from "../types.js";
+import { resolveAliases, resolveAliasesMoved } from "../types.js";
 import { isRecord } from "../../../utils/type-guards.js";
 import {
   parseTableReference,
@@ -14,6 +14,7 @@ import {
 } from "../../../utils/identifiers.js";
 
 const coerceNumber = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "number") {
     return Object.is(val, -0) ? 0 : val;
   }
@@ -27,7 +28,10 @@ const coerceNumber = (val: unknown): unknown => {
     return val;
   }
   if (typeof val === "string") {
-    const trimmed = val.trim();
+    const trimmed = val
+      .trim()
+      .replace(/^([`"'])(.*)\1$/, "$2")
+      .trim();
     if (trimmed === "") return undefined;
     if (/^[+-]?0[xbo]/i.test(trimmed)) return val;
     const num = Number(trimmed);
@@ -106,6 +110,7 @@ export const DateMathOutputSchema = z
 // =============================================================================
 
 const coerceBoolean = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "number") {
     if (val === 1) return true;
     if (val === 0) return false;
@@ -115,16 +120,62 @@ const coerceBoolean = (val: unknown): unknown => {
     if (val === 0n) return false;
   }
   if (typeof val === "string") {
-    const lower = val.trim().toLowerCase();
+    const lower = val
+      .trim()
+      .replace(/^([`"'])(.*)\1$/, "$2")
+      .trim()
+      .toLowerCase();
+    if (lower === "") return undefined;
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
   }
   return val;
 };
 
+const coerceBindParams = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    return Array.from(val as Iterable<unknown>);
+  }
+  if (
+    val instanceof Map ||
+    Object.prototype.toString.call(val) === "[object Map]"
+  ) {
+    return Object.fromEntries(val as Iterable<[unknown, unknown]>);
+  }
+  if (
+    ArrayBuffer.isView(val) &&
+    !(val instanceof DataView) &&
+    !(typeof Buffer !== "undefined" && Buffer.isBuffer(val)) &&
+    !(val instanceof Uint8Array)
+  ) {
+    return Array.from(val as unknown as ArrayLike<unknown>);
+  }
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (
+      (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
+      (trimmed.startsWith("{") && trimmed.endsWith("}"))
+    ) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (Array.isArray(parsed) || isRecord(parsed)) {
+          return parsed;
+        }
+      } catch {
+        // Leave as original string so Zod rejects invalid JSON string for params
+      }
+    }
+  }
+  return val;
+};
+
 export const ReadQuerySchema = z.preprocess(
   (val) => {
-    const resolved = resolveAliases(val, {
+    const resolved = resolveAliasesMoved(val, {
       sql: "query",
       statement: "query",
       parameters: "params",
@@ -153,8 +204,12 @@ export const ReadQuerySchema = z.preprocess(
   z.object({
     query: z.string().default("").describe("SELECT query to execute"), sql: z.string().optional().describe("Alias for query"),
   params: z
-    .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
-    .optional()
+    .preprocess(
+      coerceBindParams,
+      z
+        .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
+        .optional(),
+    )
     .describe("Query parameters for prepared statements (array or object)"),
   cursor: z.string().optional().describe("Opaque cursor for pagination"),
   stream: z.preprocess(
@@ -186,7 +241,7 @@ export const ReadQuerySchema = z.preprocess(
 
 export const WriteQuerySchema = z.preprocess(
   (val) => {
-    const resolved = resolveAliases(val, {
+    const resolved = resolveAliasesMoved(val, {
       sql: "query",
       statement: "query",
       parameters: "params",
@@ -209,8 +264,12 @@ export const WriteQuerySchema = z.preprocess(
   z.object({
     query: z.string().default("").describe("INSERT/UPDATE/DELETE query to execute"), sql: z.string().optional().describe("Alias for query"),
   params: z
-    .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
-    .optional()
+    .preprocess(
+      coerceBindParams,
+      z
+        .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
+        .optional(),
+    )
     .describe("Query parameters for prepared statements (array or object)"),
   expectedVersion: z.preprocess(
     coerceNumber,
