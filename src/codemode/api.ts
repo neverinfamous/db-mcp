@@ -3214,16 +3214,6 @@ function normalizeParams(
     effectiveParamMapping = dynamicMapping;
   }
   if (
-    (methodName === "createSeriesTable" ||
-      scopedKey === "admin.createSeriesTable") &&
-    args.length >= 4 &&
-    typeof args[3] === "string" &&
-    args[3].trim() !== "" &&
-    isNaN(Number(args[3]))
-  ) {
-    effectiveParamMapping = ["tableName", "start", "stop", "columnName", "schema"];
-  }
-  if (
     (methodName === "attachDatabase" ||
       scopedKey === "admin.attachDatabase" ||
       methodName === "attach" ||
@@ -20483,31 +20473,128 @@ function normalizeParams(
       !/^0[xbo]/i.test(v.trim()) &&
       !/^-?(?:Infinity|NaN)$/i.test(v.trim()) &&
       isNaN(Number(v.trim()));
+    const isDimLike = (v: unknown): boolean =>
+      typeof v === "number" ||
+      typeof v === "bigint" ||
+      (typeof v === "string" && !isNonNumericIdentifierArg(v));
+    const cleanStr = (v: string): string =>
+      v
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .toLowerCase();
 
-    if (typeof args[0] === "string" && typeof args[1] === "string") {
-      const firstLower = args[0]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .toLowerCase();
-      const secondLower = args[1]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .toLowerCase();
-      if (
-        (firstLower === "main" || firstLower === "temp") &&
-        isNonNumericIdentifierArg(args[1]) &&
-        secondLower !== "main" &&
-        secondLower !== "temp" &&
-        (args.length >= 3 || typeof args[2] === "number")
-      ) {
-        effectiveParamMapping = [
-          "schema",
-          "tableName",
-          "dimensions",
-          "idColumn",
-        ];
-      } else if (isNonNumericIdentifierArg(args[1])) {
-        effectiveParamMapping = ["tableName", "idColumn", "schema"];
+    const lastArg = args[args.length - 1];
+    const trailingOpts = args.length >= 2 && isRecord(lastArg) ? lastArg : undefined;
+    const posArgs = trailingOpts !== undefined ? args.slice(0, -1) : args;
+
+    const hasTableKey =
+      trailingOpts !== undefined &&
+      ("tableName" in trailingOpts ||
+        "table_name" in trailingOpts ||
+        "table" in trailingOpts ||
+        "name" in trailingOpts ||
+        "tbl" in trailingOpts ||
+        "vtable" in trailingOpts ||
+        "virtualTable" in trailingOpts ||
+        "virtual_table" in trailingOpts ||
+        "rtree" in trailingOpts);
+    const hasSchemaKey =
+      trailingOpts !== undefined &&
+      ("schema" in trailingOpts ||
+        "schemaName" in trailingOpts ||
+        "schema_name" in trailingOpts ||
+        "database" in trailingOpts ||
+        "db" in trailingOpts);
+    const hasIdColKey =
+      trailingOpts !== undefined &&
+      ("idColumn" in trailingOpts ||
+        "id_column" in trailingOpts ||
+        "idCol" in trailingOpts ||
+        "id_col" in trailingOpts ||
+        "id" in trailingOpts ||
+        "pk" in trailingOpts ||
+        "primaryKey" in trailingOpts ||
+        "primary_key" in trailingOpts ||
+        "column" in trailingOpts ||
+        "columnName" in trailingOpts ||
+        "column_name" in trailingOpts ||
+        "col" in trailingOpts ||
+        "colName" in trailingOpts ||
+        "col_name" in trailingOpts ||
+        "field" in trailingOpts);
+
+    if (posArgs.length === 1 && typeof posArgs[0] === "string") {
+      if (trailingOpts !== undefined && hasTableKey && !hasSchemaKey) {
+        effectiveParamMapping = ["schema"];
+      }
+    } else if (posArgs.length >= 2 && isDimLike(posArgs[0]) && typeof posArgs[1] === "string") {
+      effectiveParamMapping = ["dimensions", "tableName", "idColumn", "schema"];
+    } else if (
+      posArgs.length >= 2 &&
+      typeof posArgs[0] === "string" &&
+      typeof posArgs[1] === "string" &&
+      isNonNumericIdentifierArg(posArgs[1])
+    ) {
+      const firstLower = cleanStr(posArgs[0]);
+      const secondLower = cleanStr(posArgs[1]);
+      if (posArgs.length >= 3 && isDimLike(posArgs[2])) {
+        if (
+          (secondLower === "main" || secondLower === "temp") &&
+          firstLower !== "main" &&
+          firstLower !== "temp"
+        ) {
+          effectiveParamMapping = ["tableName", "schema", "dimensions", "idColumn"];
+        } else {
+          effectiveParamMapping = ["schema", "tableName", "dimensions", "idColumn"];
+        }
+      } else if (posArgs.length >= 3 && isNonNumericIdentifierArg(posArgs[2])) {
+        if (
+          (firstLower === "main" || firstLower === "temp") &&
+          secondLower !== "main" &&
+          secondLower !== "temp"
+        ) {
+          effectiveParamMapping = ["schema", "tableName", "idColumn"];
+        } else if (
+          (secondLower === "main" || secondLower === "temp") &&
+          firstLower !== "main" &&
+          firstLower !== "temp"
+        ) {
+          effectiveParamMapping = ["tableName", "schema", "idColumn"];
+        } else {
+          effectiveParamMapping = ["tableName", "idColumn", "schema"];
+        }
+      } else {
+        if (
+          (firstLower === "main" || firstLower === "temp") &&
+          secondLower !== "main" &&
+          secondLower !== "temp"
+        ) {
+          if (trailingOpts !== undefined && hasTableKey && !hasSchemaKey) {
+            effectiveParamMapping = ["schema", "idColumn"];
+          } else {
+            effectiveParamMapping = ["schema", "tableName"];
+          }
+        } else if (
+          (secondLower === "main" || secondLower === "temp") &&
+          firstLower !== "main" &&
+          firstLower !== "temp"
+        ) {
+          effectiveParamMapping = ["tableName", "schema"];
+        } else if (trailingOpts !== undefined && hasIdColKey && !hasSchemaKey) {
+          effectiveParamMapping = ["schema", "tableName"];
+        } else {
+          effectiveParamMapping = ["tableName", "idColumn", "schema"];
+        }
+      }
+    } else if (
+      posArgs.length >= 3 &&
+      typeof posArgs[0] === "string" &&
+      isDimLike(posArgs[1]) &&
+      typeof posArgs[2] === "string"
+    ) {
+      const thirdLower = cleanStr(posArgs[2]);
+      if (thirdLower === "main" || thirdLower === "temp") {
+        effectiveParamMapping = ["tableName", "dimensions", "schema", "idColumn"];
       }
     }
   }
@@ -20526,43 +20613,100 @@ function normalizeParams(
       !/^0[xbo]/i.test(v.trim()) &&
       !/^-?(?:Infinity|NaN)$/i.test(v.trim()) &&
       isNaN(Number(v.trim()));
+    const cleanStr = (v: string): string =>
+      v
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .toLowerCase();
 
-    if (
-      typeof args[0] === "string" &&
-      typeof args[1] === "string" &&
-      isNonNumericIdentifierArg(args[1]) &&
-      args.length >= 4
-    ) {
-      const firstLower = args[0]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .toLowerCase();
-      const secondLower = args[1]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .toLowerCase();
+    const lastArg = args[args.length - 1];
+    const trailingOpts = args.length >= 2 && isRecord(lastArg) ? lastArg : undefined;
+    const posArgs = trailingOpts !== undefined ? args.slice(0, -1) : args;
+
+    const hasTableKey =
+      trailingOpts !== undefined &&
+      ("tableName" in trailingOpts ||
+        "table_name" in trailingOpts ||
+        "table" in trailingOpts ||
+        "name" in trailingOpts ||
+        "tbl" in trailingOpts ||
+        "vtable" in trailingOpts ||
+        "virtualTable" in trailingOpts ||
+        "virtual_table" in trailingOpts);
+    const hasSchemaKey =
+      trailingOpts !== undefined &&
+      ("schema" in trailingOpts ||
+        "schemaName" in trailingOpts ||
+        "schema_name" in trailingOpts ||
+        "database" in trailingOpts ||
+        "db" in trailingOpts);
+
+    if (posArgs.length >= 1) {
+      const dynamicMapping: string[] = [];
+      let idx = 0;
+
       if (
-        (firstLower === "main" || firstLower === "temp") &&
-        secondLower !== "main" &&
-        secondLower !== "temp"
+        posArgs.length >= 2 &&
+        typeof posArgs[0] === "string" &&
+        typeof posArgs[1] === "string" &&
+        isNonNumericIdentifierArg(posArgs[0]) &&
+        isNonNumericIdentifierArg(posArgs[1])
       ) {
-        effectiveParamMapping = [
-          "schema",
-          "tableName",
-          "start",
-          "stop",
-          "step",
-          "columnName",
-        ];
+        const s0 = cleanStr(posArgs[0]);
+        const s1 = cleanStr(posArgs[1]);
+        if ((s1 === "main" || s1 === "temp") && s0 !== "main" && s0 !== "temp") {
+          dynamicMapping.push("tableName", "schema");
+        } else {
+          dynamicMapping.push("schema", "tableName");
+        }
+        idx = 2;
+      } else if (typeof posArgs[0] === "string" && isNonNumericIdentifierArg(posArgs[0])) {
+        if (posArgs.length === 1 && trailingOpts !== undefined && hasTableKey && !hasSchemaKey) {
+          dynamicMapping.push("schema");
+        } else {
+          dynamicMapping.push("tableName");
+        }
+        idx = 1;
       }
-    } else if (args.length >= 4 && isNonNumericIdentifierArg(args[3])) {
-      effectiveParamMapping = [
-        "tableName",
-        "start",
-        "stop",
-        "columnName",
-        "schema",
-      ];
+
+      const numKeys = ["start", "stop", "step"];
+      let numIdx = 0;
+      while (
+        idx < posArgs.length &&
+        numIdx < numKeys.length &&
+        !isNonNumericIdentifierArg(posArgs[idx])
+      ) {
+        const key = numKeys[numIdx];
+        if (key !== undefined) {
+          dynamicMapping.push(key);
+        }
+        numIdx++;
+        idx++;
+      }
+
+      const remStrCount = posArgs.length - idx;
+      if (remStrCount === 1) {
+        const remVal = posArgs[idx];
+        const remClean = typeof remVal === "string" ? cleanStr(remVal) : "";
+        if (!dynamicMapping.includes("schema") && (remClean === "main" || remClean === "temp")) {
+          dynamicMapping.push("schema");
+        } else {
+          dynamicMapping.push("columnName");
+        }
+      } else if (remStrCount >= 2) {
+        const remVal0 = posArgs[idx];
+        const remClean0 = typeof remVal0 === "string" ? cleanStr(remVal0) : "";
+        if (
+          !dynamicMapping.includes("schema") &&
+          (remClean0 === "main" || remClean0 === "temp")
+        ) {
+          dynamicMapping.push("schema", "columnName");
+        } else {
+          dynamicMapping.push("columnName", "schema");
+        }
+      }
+
+      effectiveParamMapping = dynamicMapping;
     }
   } else if (methodName === "batchInsert" || scopedKey === "core.batchInsert") {
     const hasLeadingSchema =

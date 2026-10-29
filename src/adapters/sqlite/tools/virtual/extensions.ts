@@ -24,6 +24,7 @@ import {
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import { isModuleAvailable } from "./analysis.js";
+import { isRecord } from "../../../../utils/type-guards.js";
 import {
   CreateRtreeTableSchema,
   CreateSeriesTableSchema,
@@ -33,7 +34,33 @@ import {
   CreateSeriesTableOutputSchema,
 } from "../../schemas/virtual.js";
 
-function validateSingleColumnIdentifier(rawInput: string): {
+function splitFirstUnquotedDot(ref: string): string | undefined {
+  let inQuote: string | null = null;
+  for (let i = 0; i < ref.length; i++) {
+    const ch = ref[i];
+    if (inQuote !== null) {
+      if (ch === inQuote) {
+        if (i + 1 < ref.length && ref[i + 1] === inQuote) {
+          i++;
+        } else {
+          inQuote = null;
+        }
+      } else if (inQuote === "[" && ch === "]") {
+        inQuote = null;
+      }
+    } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+      inQuote = ch;
+    } else if (ch === ".") {
+      return ref.slice(i + 1).trim();
+    }
+  }
+  return undefined;
+}
+
+function validateSingleColumnIdentifier(
+  rawInput: string,
+  tableCtx?: { actualTableName: string; effectiveSchema: string },
+): {
   rawColumnName: string;
   safeColumnName: string;
 } {
@@ -50,7 +77,69 @@ function validateSingleColumnIdentifier(rawInput: string): {
       "Column name must be a non-empty string",
     );
   }
-  const rawColumnName = unquoteIdentifier(trimmed);
+  let rawColumnName = unquoteIdentifier(trimmed);
+  if (tableCtx !== undefined) {
+    const tableLower = tableCtx.actualTableName.toLowerCase();
+    const schemaLower = tableCtx.effectiveSchema.toLowerCase();
+    const tablePrefix = `${tableLower}.`;
+    const schemaTablePrefix = `${schemaLower}.${tableLower}.`;
+    const colParsed = parseTableReference(trimmed);
+    if (colParsed.schema !== undefined && colParsed.schema !== "") {
+      const rawPrefix = colParsed.schema.trim();
+      const unquotedPrefix = unquoteIdentifier(rawPrefix);
+      const rawRest = splitFirstUnquotedDot(trimmed) ?? colParsed.table;
+      if (
+        unquotedPrefix.toLowerCase() === tableLower &&
+        parseTableReference(rawRest).schema === undefined
+      ) {
+        rawColumnName = unquoteIdentifier(rawRest.trim());
+      } else if (unquotedPrefix.toLowerCase() === schemaLower) {
+        const innerParsed = parseTableReference(rawRest);
+        if (
+          innerParsed.schema !== undefined &&
+          unquoteIdentifier(innerParsed.schema.trim()).toLowerCase() ===
+            tableLower &&
+          innerParsed.table.trim() !== ""
+        ) {
+          rawColumnName = unquoteIdentifier(innerParsed.table.trim());
+        } else {
+          const innerUnquoted = unquoteIdentifier(rawRest.trim());
+          if (
+            innerUnquoted.toLowerCase().startsWith(tablePrefix) &&
+            innerUnquoted.length > tablePrefix.length
+          ) {
+            rawColumnName = unquoteIdentifier(
+              innerUnquoted.slice(tablePrefix.length).trim(),
+            );
+          }
+        }
+      } else if (
+        trimmed.startsWith('"') ||
+        trimmed.startsWith("'") ||
+        trimmed.startsWith("`") ||
+        trimmed.startsWith("[")
+      ) {
+        throw new ValidationError(
+          `Column qualifier in '${rawInput}' does not match table '${tableCtx.actualTableName}'`,
+          "VALIDATION_ERROR",
+        );
+      }
+    } else if (
+      rawColumnName.toLowerCase().startsWith(schemaTablePrefix) &&
+      rawColumnName.length > schemaTablePrefix.length
+    ) {
+      rawColumnName = unquoteIdentifier(
+        rawColumnName.slice(schemaTablePrefix.length).trim(),
+      );
+    } else if (
+      rawColumnName.toLowerCase().startsWith(tablePrefix) &&
+      rawColumnName.length > tablePrefix.length
+    ) {
+      rawColumnName = unquoteIdentifier(
+        rawColumnName.slice(tablePrefix.length).trim(),
+      );
+    }
+  }
   if (rawColumnName.trim() === "") {
     throw new InvalidIdentifierError(
       rawInput,
@@ -61,10 +150,36 @@ function validateSingleColumnIdentifier(rawInput: string): {
   return { rawColumnName, safeColumnName };
 }
 
+const RTREE_ID_COL_KEYS = [
+  "idColumn",
+  "id_column",
+  "idCol",
+  "id_col",
+  "id",
+  "pk",
+  "primaryKey",
+  "primary_key",
+  "column",
+  "columnName",
+  "column_name",
+  "col",
+  "colName",
+  "col_name",
+  "field",
+] as const;
+
 async function resolveTargetTableName(
   adapter: SqliteAdapter,
-  input: { tableName: string; schema?: string | undefined },
-): Promise<{ safeTableName: string; displayTable: string }> {
+  input: { tableName: string; schema?: string | undefined; idColumn?: string | undefined },
+  options?: { rawParams?: unknown; isRtree?: boolean },
+): Promise<{
+  safeTableName: string;
+  qualifiedTableName: string;
+  displayTable: string;
+  actualTableName: string;
+  effectiveSchema: string;
+  shiftedIdColumn?: string;
+}> {
   const rawName = input.tableName.trim();
   if (rawName === "" || rawName === "." || rawName.endsWith(".")) {
     throw new InvalidIdentifierError(
@@ -116,10 +231,31 @@ async function resolveTargetTableName(
   quoteSingleIdentifier(rawUnquotedTable);
   quoteIdentifier(rawName);
 
+  const isTargetQuoted =
+    (rawName.startsWith('"') && rawName.endsWith('"')) ||
+    (rawName.startsWith("'") && rawName.endsWith("'")) ||
+    (rawName.startsWith("`") && rawName.endsWith("`")) ||
+    (rawName.startsWith("[") && rawName.endsWith("]"));
+  const hasQuotedQualifiedFallback =
+    isTargetQuoted &&
+    parsedRaw.schema === undefined &&
+    rawUnquotedTable.includes(".");
+  const parsedUnquotedRaw = hasQuotedQualifiedFallback
+    ? parseTableReference(rawUnquotedTable)
+    : undefined;
+  const parsedUnquoted =
+    parsedUnquotedRaw?.schema !== undefined
+      ? {
+          schema: unquoteIdentifier(parsedUnquotedRaw.schema.trim()),
+          table: unquoteIdentifier(parsedUnquotedRaw.table.trim()),
+        }
+      : undefined;
+
   let requestedSchema: string | undefined;
+  let isQuotedSchema = false;
   if (input.schema !== undefined) {
     const rawSchema = input.schema.trim();
-    const isQuotedSchema =
+    isQuotedSchema =
       (rawSchema.startsWith('"') && rawSchema.endsWith('"')) ||
       (rawSchema.startsWith("'") && rawSchema.endsWith("'")) ||
       (rawSchema.startsWith("`") && rawSchema.endsWith("`")) ||
@@ -166,26 +302,123 @@ async function resolveTargetTableName(
     new Set(["main", "temp", ...rawReadDbNames, ...writeDbNames]),
   );
 
+  const hasExplicitIdColParam =
+    options?.isRtree === true &&
+    isRecord(options.rawParams) &&
+    RTREE_ID_COL_KEYS.some(
+      (k) =>
+        options.rawParams !== null &&
+        typeof options.rawParams === "object" &&
+        k in options.rawParams &&
+        (options.rawParams as Record<string, unknown>)[k] !== undefined &&
+        (options.rawParams as Record<string, unknown>)[k] !== null,
+    );
+
   let targetSchema: string | undefined;
   let actualTableName: string;
+  let displayTable = input.tableName;
+  let shiftedIdColumn: string | undefined;
 
   if (requestedSchema !== undefined) {
+    const currentSchema = requestedSchema;
     const matchedDb = dbNames.find(
-      (n) => n.toLowerCase() === requestedSchema.toLowerCase(),
+      (n) => n.toLowerCase() === currentSchema.toLowerCase(),
     );
     if (!matchedDb) {
-      throw new ResourceNotFoundError(
-        `Database schema '${requestedSchema}' not found`,
-        "DATABASE_NOT_FOUND",
-        { resourceType: "database", resourceName: requestedSchema },
-      );
+      const swappedDb =
+        parsed.schema === undefined
+          ? dbNames.find(
+              (n) => n.toLowerCase() === rawUnquotedTable.toLowerCase(),
+            )
+          : undefined;
+      if (swappedDb !== undefined) {
+        targetSchema = swappedDb;
+        if (
+          hasExplicitIdColParam &&
+          typeof input.idColumn === "string" &&
+          input.idColumn.trim() !== ""
+        ) {
+          const shiftedTbl = unquoteIdentifier(input.idColumn.trim());
+          if (shiftedTbl.trim() === "") {
+            throw new InvalidIdentifierError(
+              input.idColumn,
+              "Table name must be a non-empty string",
+            );
+          }
+          quoteSingleIdentifier(shiftedTbl);
+          actualTableName = shiftedTbl;
+          shiftedIdColumn = currentSchema;
+          displayTable = `${swappedDb}.${actualTableName}`;
+        } else {
+          const swappedParsed = parseTableReference(currentSchema);
+          actualTableName =
+            swappedParsed.schema?.toLowerCase() === swappedDb.toLowerCase()
+              ? unquoteIdentifier(swappedParsed.table.trim())
+              : currentSchema;
+          quoteSingleIdentifier(actualTableName);
+          displayTable = `${swappedDb}.${actualTableName}`;
+        }
+      } else {
+        if (!isQuotedSchema && currentSchema.includes(".")) {
+          throw new InvalidIdentifierError(
+            input.schema ?? currentSchema,
+            "Schema name cannot contain unquoted dots",
+          );
+        }
+        throw new ResourceNotFoundError(
+          `Database schema '${currentSchema}' not found`,
+          "DATABASE_NOT_FOUND",
+          { resourceType: "database", resourceName: currentSchema },
+        );
+      }
+    } else {
+      targetSchema = matchedDb;
+      if (parsed.schema !== undefined && parsed.schema !== "") {
+        if (parsed.schema.toLowerCase() === currentSchema.toLowerCase()) {
+          actualTableName = parsed.table;
+          displayTable = `${currentSchema}.${parsed.table}`;
+        } else if (
+          dbNames.some(
+            (n) => n.toLowerCase() === parsed.schema?.toLowerCase(),
+          )
+        ) {
+          throw new ValidationError(
+            `Conflicting schema definitions: '${currentSchema}' vs '${parsed.schema}'`,
+            "VALIDATION_ERROR",
+          );
+        } else {
+          actualTableName = rawUnquotedTable;
+          displayTable = `${currentSchema}.${input.tableName}`;
+        }
+      } else if (
+        parsedUnquoted !== undefined &&
+        parsedUnquoted.schema !== "" &&
+        parsedUnquoted.table.trim() !== ""
+      ) {
+        if (
+          parsedUnquoted.schema.toLowerCase() === currentSchema.toLowerCase()
+        ) {
+          actualTableName = parsedUnquoted.table;
+          displayTable = `${currentSchema}.${parsedUnquoted.table}`;
+        } else if (
+          dbNames.some(
+            (n) => n.toLowerCase() === parsedUnquoted.schema.toLowerCase(),
+          )
+        ) {
+          throw new ValidationError(
+            `Conflicting schema definitions: '${currentSchema}' vs '${parsedUnquoted.schema}'`,
+            "VALIDATION_ERROR",
+          );
+        } else {
+          actualTableName = rawUnquotedTable;
+          displayTable = `${currentSchema}.${input.tableName}`;
+        }
+      } else {
+        actualTableName = rawUnquotedTable;
+        displayTable = `${currentSchema}.${input.tableName}`;
+      }
+      quoteSingleIdentifier(actualTableName);
     }
-    targetSchema = matchedDb;
-    actualTableName =
-      parsed.schema?.toLowerCase() === requestedSchema.toLowerCase()
-        ? parsed.table
-        : rawUnquotedTable;
-    quoteSingleIdentifier(actualTableName);
   } else if (parsed.schema !== undefined) {
     const matchedDb =
       parsed.schema !== ""
@@ -203,26 +436,68 @@ async function resolveTargetTableName(
       actualTableName = rawUnquotedTable;
       quoteSingleIdentifier(actualTableName);
     }
+  } else if (
+    parsedUnquoted !== undefined &&
+    parsedUnquoted.schema !== "" &&
+    parsedUnquoted.table.trim() !== ""
+  ) {
+    const matchedDb = dbNames.find(
+      (n) => n.toLowerCase() === parsedUnquoted.schema.toLowerCase(),
+    );
+    if (matchedDb !== undefined) {
+      targetSchema = matchedDb;
+      actualTableName = parsedUnquoted.table;
+      displayTable = `${matchedDb}.${parsedUnquoted.table}`;
+      quoteSingleIdentifier(actualTableName);
+    } else {
+      targetSchema = undefined;
+      actualTableName = parsed.table;
+      quoteSingleIdentifier(actualTableName);
+    }
   } else {
-    targetSchema = undefined;
-    actualTableName = parsed.table;
-    quoteSingleIdentifier(actualTableName);
+    const matchedAttachedDb =
+      hasExplicitIdColParam &&
+      typeof input.idColumn === "string" &&
+      input.idColumn.trim() !== "" &&
+      !["main", "temp"].includes(rawUnquotedTable.toLowerCase())
+        ? dbNames.find(
+            (n) => n.toLowerCase() === rawUnquotedTable.toLowerCase(),
+          )
+        : undefined;
+    if (matchedAttachedDb !== undefined && typeof input.idColumn === "string") {
+      const shiftedTbl = unquoteIdentifier(input.idColumn.trim());
+      if (shiftedTbl.trim() === "") {
+        throw new InvalidIdentifierError(
+          input.idColumn,
+          "Table name must be a non-empty string",
+        );
+      }
+      quoteSingleIdentifier(shiftedTbl);
+      targetSchema = matchedAttachedDb;
+      actualTableName = shiftedTbl;
+      shiftedIdColumn = "id";
+      displayTable = `${matchedAttachedDb}.${actualTableName}`;
+    } else {
+      targetSchema = undefined;
+      actualTableName = parsed.table;
+      quoteSingleIdentifier(actualTableName);
+    }
   }
 
+  const effectiveSchema = targetSchema ?? "main";
   const safeTableName = targetSchema
     ? `${quoteSingleIdentifier(targetSchema)}.${quoteSingleIdentifier(actualTableName)}`
     : quoteSingleIdentifier(actualTableName);
+  const qualifiedTableName = `${quoteSingleIdentifier(effectiveSchema)}.${quoteSingleIdentifier(actualTableName)}`;
 
-  const displayTable =
-    requestedSchema !== undefined
-      ? parsed.schema !== undefined &&
-        parsed.schema !== "" &&
-        parsed.schema.toLowerCase() === requestedSchema.toLowerCase()
-        ? `${requestedSchema}.${parsed.table}`
-        : `${requestedSchema}.${input.tableName}`
-      : input.tableName;
-
-  return { safeTableName, displayTable };
+  return {
+    safeTableName,
+    qualifiedTableName,
+    displayTable,
+    actualTableName,
+    effectiveSchema,
+    ...(shiftedIdColumn !== undefined ? { shiftedIdColumn } : {}),
+  };
 }
 
 export function createRtreeTableTool(adapter: SqliteAdapter): ToolDefinition {
@@ -239,11 +514,28 @@ export function createRtreeTableTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const input = CreateRtreeTableSchema.parse(params);
 
-        // Validate and sanitize identifiers
+        // Pre-validate basic column syntax before schema lookup
+        validateSingleColumnIdentifier(input.idColumn);
+
+        const {
+          safeTableName,
+          displayTable,
+          actualTableName,
+          effectiveSchema,
+          shiftedIdColumn,
+        } = await resolveTargetTableName(adapter, input, {
+          rawParams: params,
+          isRtree: true,
+        });
+
+        // Validate and sanitize identifiers with resolved table context
         const {
           rawColumnName: rawIdColumn,
           safeColumnName: idColumn,
-        } = validateSingleColumnIdentifier(input.idColumn);
+        } = validateSingleColumnIdentifier(
+          shiftedIdColumn ?? input.idColumn,
+          { actualTableName, effectiveSchema },
+        );
 
         // Build column list based on dimensions and check for duplicate column names
         const sqlColumns = [idColumn];
@@ -269,11 +561,6 @@ export function createRtreeTableTool(adapter: SqliteAdapter): ToolDefinition {
           sqlColumns.push(minCol, maxCol);
           resultColumns.push(minCol, maxCol);
         }
-
-        const { safeTableName, displayTable } = await resolveTargetTableName(
-          adapter,
-          input,
-        );
 
         // Check if rtree module is available
         const rtreeAvailable = await isModuleAvailable(adapter, "rtree");
@@ -320,13 +607,21 @@ export function createSeriesTableTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const input = CreateSeriesTableSchema.parse(params);
 
-        // Validate and quote identifiers
+        // Pre-validate basic column syntax before schema lookup
+        validateSingleColumnIdentifier(input.columnName);
+
+        const {
+          safeTableName,
+          qualifiedTableName,
+          displayTable,
+          actualTableName,
+          effectiveSchema,
+        } = await resolveTargetTableName(adapter, input);
+
+        // Validate and quote identifiers with resolved table context
         const { safeColumnName: columnName } = validateSingleColumnIdentifier(
           input.columnName,
-        );
-        const { safeTableName, displayTable } = await resolveTargetTableName(
-          adapter,
-          input,
+          { actualTableName, effectiveSchema },
         );
 
         const MAX_SERIES_LENGTH = 100000;
@@ -363,14 +658,14 @@ export function createSeriesTableTool(adapter: SqliteAdapter): ToolDefinition {
                  SELECT x + (${input.step}) FROM cnt
                   WHERE x + (${input.step}) ${operator} ${input.stop}
               )
-            INSERT OR IGNORE INTO ${safeTableName} (${columnName})
+            INSERT OR IGNORE INTO ${qualifiedTableName} (${columnName})
             SELECT x FROM cnt;
             `
           );
         } catch (error) {
           // If insertion fails, drop the table we just created to rollback
           try {
-            await adapter.executeWriteQuery(`DROP TABLE IF EXISTS ${safeTableName}`);
+            await adapter.executeWriteQuery(`DROP TABLE IF EXISTS ${qualifiedTableName}`);
           } catch {
             // Ignore rollback errors to ensure we throw the original insertion error
           }
@@ -378,9 +673,16 @@ export function createSeriesTableTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Count rows
-        const countResult = await adapter.executeReadQuery(
-          `SELECT COUNT(*) as cnt FROM ${safeTableName}`,
-        );
+        const countSql = `SELECT COUNT(*) as cnt FROM ${qualifiedTableName}`;
+        let countResult: { rows?: Record<string, unknown>[] } | undefined;
+        try {
+          countResult = await adapter.executeReadQuery(countSql);
+          if (!countResult?.rows || countResult.rows.length === 0) {
+            countResult = await adapter.executeWriteQuery(countSql);
+          }
+        } catch {
+          countResult = await adapter.executeWriteQuery(countSql);
+        }
         const rowCount =
           typeof countResult.rows?.[0]?.["cnt"] === "number"
             ? countResult.rows[0]["cnt"]

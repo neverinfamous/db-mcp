@@ -17,6 +17,7 @@ import {
   createSeriesTableTool,
 } from "../../../../../src/adapters/sqlite/tools/virtual/extensions.js";
 import { isModuleAvailable } from "../../../../../src/adapters/sqlite/tools/virtual/analysis.js";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import type { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 
 const ctx = { timestamp: new Date(), requestId: "test" };
@@ -485,5 +486,211 @@ describe("createSeriesTableTool", () => {
       ctx,
     )) as { success: boolean };
     expect(serNullRes.success).toBe(true);
+  });
+
+  it("should qualify INSERT, DROP, and SELECT COUNT(*) with main to prevent temp table shadowing", async () => {
+    vi.mocked(isModuleAvailable).mockResolvedValue(true);
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("PRAGMA database_list")) {
+        return Promise.resolve({
+          rows: [{ name: "main" }, { name: "temp" }],
+        });
+      }
+      if (sql.includes('SELECT COUNT(*) as cnt FROM "main"."shadow_tbl"')) {
+        return Promise.resolve({
+          rows: [{ cnt: 5 }],
+        });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+    adapter.executeWriteQuery.mockResolvedValue({ rows: [] });
+
+    const seriesTool = createSeriesTableTool(adapter);
+    const res = (await seriesTool.handler(
+      {
+        tableName: "shadow_tbl",
+        start: 1,
+        stop: 5,
+      },
+      ctx,
+    )) as { success: boolean; rowCount?: number };
+
+    expect(res.success).toBe(true);
+    expect(res.rowCount).toBe(5);
+    expect(adapter.executeWriteQuery).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT OR IGNORE INTO "main"."shadow_tbl"'),
+    );
+
+    // Also verify rollback DROP is schema-qualified when INSERT fails
+    adapter.executeWriteQuery.mockImplementation((sql: string) => {
+      if (sql.includes("INSERT OR IGNORE")) {
+        return Promise.reject(new Error("INSERT failed"));
+      }
+      return Promise.resolve({ rows: [] });
+    });
+    const failRes = (await seriesTool.handler(
+      {
+        tableName: "shadow_fail",
+        start: 1,
+        stop: 5,
+      },
+      ctx,
+    )) as { success: boolean };
+    expect(failRes.success).toBe(false);
+    expect(adapter.executeWriteQuery).toHaveBeenCalledWith(
+      'DROP TABLE IF EXISTS "main"."shadow_fail"',
+    );
+  });
+
+  it("should resolve outer-quoted schema.table, swapped (tableName, schema), attached DB positional args, and strip redundant table/schema prefixes from column names", async () => {
+    vi.mocked(isModuleAvailable).mockResolvedValue(true);
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("PRAGMA database_list")) {
+        return Promise.resolve({
+          rows: [{ name: "main" }, { name: "temp" }, { name: "ext_mem" }],
+        });
+      }
+      if (sql.includes("SELECT COUNT(*)")) {
+        return Promise.resolve({ rows: [{ cnt: 3 }] });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+    adapter.executeWriteQuery.mockResolvedValue({ rows: [] });
+
+    const rtreeTool = createRtreeTableTool(adapter);
+    const seriesTool = createSeriesTableTool(adapter);
+
+    // Outer-quoted "temp.test_rt_oq"
+    const oqRes = (await rtreeTool.handler(
+      { tableName: '"temp.test_rt_oq"' },
+      ctx,
+    )) as { success: boolean; sql?: string };
+    expect(oqRes.success).toBe(true);
+    expect(oqRes.sql).toContain('"temp"."test_rt_oq"');
+
+    // Conflicting schema with outer-quoted "temp.test_rt_oq"
+    const conflictRes = (await rtreeTool.handler(
+      { tableName: '"temp.test_rt_oq"', schema: "main" },
+      ctx,
+    )) as { success: boolean; code?: string };
+    expect(conflictRes.success).toBe(false);
+    expect(conflictRes.code).toBe("VALIDATION_ERROR");
+
+    // Unquoted-dot schema
+    const badDotSchema = (await rtreeTool.handler(
+      { tableName: "valid_rt", schema: "a.b" },
+      ctx,
+    )) as { success: boolean; code?: string };
+    expect(badDotSchema.success).toBe(false);
+    expect(badDotSchema.code).toBe("INVALID_IDENTIFIER");
+
+    // Swapped { tableName: "ext_mem", schema: "rt_ext_swapped" }
+    const swapRes = (await rtreeTool.handler(
+      { tableName: "ext_mem", schema: "rt_ext_swapped", dimensions: 2 },
+      ctx,
+    )) as { success: boolean; sql?: string };
+    expect(swapRes.success).toBe(true);
+    expect(swapRes.sql).toContain('"ext_mem"."rt_ext_swapped"');
+
+    // Attached-DB 2-arg/3-arg shift where tableName="ext_mem", idColumn="rt_ext_shift", schema="node_id"
+    const shiftRes = (await rtreeTool.handler(
+      { tableName: "ext_mem", idColumn: "rt_ext_shift", schema: "node_id" },
+      ctx,
+    )) as { success: boolean; sql?: string; columns?: string[] };
+    expect(shiftRes.success).toBe(true);
+    expect(shiftRes.sql).toContain('"ext_mem"."rt_ext_shift"');
+    expect(shiftRes.columns?.[0]).toBe("node_id");
+
+    // Redundant 2-part and 3-part column prefix stripping & omitted tableName derivation
+    const prefColRes = (await rtreeTool.handler(
+      { idColumn: '"temp"."derived_rt"."spatial_id"' },
+      ctx,
+    )) as { success: boolean; sql?: string; columns?: string[] };
+    expect(prefColRes.success).toBe(true);
+    expect(prefColRes.sql).toContain('"temp"."derived_rt"');
+    expect(prefColRes.columns?.[0]).toBe("spatial_id");
+
+    const serPrefColRes = (await seriesTool.handler(
+      {
+        tableName: "ser_pref",
+        start: 1,
+        stop: 3,
+        columnName: '"ser_pref"."seq_val"',
+      },
+      ctx,
+    )) as { success: boolean };
+    expect(serPrefColRes.success).toBe(true);
+    expect(adapter.executeWriteQuery).toHaveBeenCalledWith(
+      'CREATE TABLE "ser_pref" ("seq_val" INTEGER PRIMARY KEY) STRICT',
+    );
+  });
+
+  it("should normalize positional arguments in Code Mode for createRtreeTable and createSeriesTable", async () => {
+    const rtreeHandler = vi.fn().mockResolvedValue({ success: true });
+    const seriesHandler = vi.fn().mockResolvedValue({ success: true });
+
+    const api = createSqliteApi([
+      {
+        name: "sqlite_create_rtree_table",
+        description: "RTree",
+        group: "admin",
+        handler: rtreeHandler,
+      },
+      {
+        name: "sqlite_create_series_table",
+        description: "Series",
+        group: "admin",
+        handler: seriesHandler,
+      },
+    ]);
+
+    const admin = api.admin as Record<string, (...args: unknown[]) => Promise<unknown>>;
+    await admin["createRtreeTable"]?.("temp", "my_rtree");
+    expect(rtreeHandler).toHaveBeenLastCalledWith(
+      { schema: "temp", tableName: "my_rtree" },
+      expect.anything(),
+    );
+
+    await admin["createRtreeTable"]?.("temp", "my_rtree", "custom_id");
+    expect(rtreeHandler).toHaveBeenLastCalledWith(
+      { schema: "temp", tableName: "my_rtree", idColumn: "custom_id" },
+      expect.anything(),
+    );
+
+    await admin["createRtreeTable"]?.("ext_mem", "rt_ext_1", 3, "node_id");
+    expect(rtreeHandler).toHaveBeenLastCalledWith(
+      {
+        schema: "ext_mem",
+        tableName: "rt_ext_1",
+        dimensions: 3,
+        idColumn: "node_id",
+      },
+      expect.anything(),
+    );
+
+    await admin["createSeriesTable"]?.("ext_mem", "ser_ext_1", 1, 5);
+    expect(seriesHandler).toHaveBeenLastCalledWith(
+      {
+        schema: "ext_mem",
+        tableName: "ser_ext_1",
+        start: 1,
+        stop: 5,
+      },
+      expect.anything(),
+    );
+
+    await admin["createSeriesTable"]?.("temp", "test_ser_5arg", 1, 5, "custom_col");
+    expect(seriesHandler).toHaveBeenLastCalledWith(
+      {
+        schema: "temp",
+        tableName: "test_ser_5arg",
+        start: 1,
+        stop: 5,
+        columnName: "custom_col",
+      },
+      expect.anything(),
+    );
   });
 });
