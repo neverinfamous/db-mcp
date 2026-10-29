@@ -914,6 +914,17 @@ describe("Text Transform Tools", () => {
       };
       expect(auxCaseFallback.success).toBe(true);
       expect(auxCaseFallback.results[0]?.transformed).toBe("AUX_CASE");
+
+      const auxCaseSwapped = (await tools.get("sqlite_text_case")?.({
+        table: "items.label",
+        column: "aux_case",
+        mode: "lower",
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; transformed: string }[];
+      };
+      expect(auxCaseSwapped.success).toBe(true);
+      expect(auxCaseSwapped.results[0]?.transformed).toBe("aux_case");
       await tools.get("sqlite_detach_database")?.({ alias: "aux_case" });
     });
   });
@@ -1051,6 +1062,18 @@ describe("Text Transform Tools", () => {
       };
       expect(auxSubFallback.success).toBe(true);
       expect(auxSubFallback.results[0]?.substring).toBe("SuB");
+
+      const auxSubSwapped = (await tools.get("sqlite_text_substring")?.({
+        table: "items.label",
+        column: "aux_sub",
+        start: 1,
+        length: 3,
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; substring: string }[];
+      };
+      expect(auxSubSwapped.success).toBe(true);
+      expect(auxSubSwapped.results[0]?.substring).toBe("AuX");
       await tools.get("sqlite_detach_database")?.({ alias: "aux_sub" });
     });
   });

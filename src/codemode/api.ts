@@ -378,10 +378,14 @@ function normalizeParams(
         }
       }
       if (typeof paramMapping === "string") {
-        return { [paramMapping]: arg };
+        const singleRes: Record<string, unknown> = { [paramMapping]: arg };
+        applyMethodAliasDefaults(methodName, singleRes);
+        return singleRes;
       }
       if (Array.isArray(paramMapping) && paramMapping[0] !== undefined) {
-        return { [paramMapping[0]]: arg };
+        const singleRes: Record<string, unknown> = { [paramMapping[0]]: arg };
+        applyMethodAliasDefaults(methodName, singleRes);
+        return singleRes;
       }
       throw new ValidationError(
         `Positional arguments are not supported for method: ${methodName}. Please use an options object.`,
@@ -447,7 +451,9 @@ function normalizeParams(
       Array.isArray(arg)
     ) {
       if (typeof paramMapping === "string") {
-        return { [paramMapping]: arg };
+        const singleRes: Record<string, unknown> = { [paramMapping]: arg };
+        applyMethodAliasDefaults(methodName, singleRes);
+        return singleRes;
       }
       if (Array.isArray(paramMapping) && paramMapping[0] !== undefined) {
         if (
@@ -970,7 +976,9 @@ function normalizeParams(
               !["main", "temp"].includes(firstClean)) ||
             dotParts.length >= 3
           ) {
-            return { column: arg };
+            const singleRes: Record<string, unknown> = { column: arg };
+            applyMethodAliasDefaults(methodName, singleRes);
+            return singleRes;
           }
         }
         if (
@@ -988,7 +996,9 @@ function normalizeParams(
         ) {
           return { columns: arg };
         }
-        return { [paramMapping[0]]: arg };
+        const singleRes: Record<string, unknown> = { [paramMapping[0]]: arg };
+        applyMethodAliasDefaults(methodName, singleRes);
+        return singleRes;
       }
 
       throw new ValidationError(
@@ -5758,30 +5768,43 @@ function normalizeParams(
         "column_names" in v ||
         "cols" in v ||
         "fields" in v);
+    const isSinglePartIdentifier = (v: unknown): v is string =>
+      typeof v === "string" &&
+      splitUnquotedDotsLocal(v.trim()).filter((p) => p !== "").length === 1;
+    const isQualifiedColRef = (s: string): boolean => {
+      const parts = splitUnquotedDotsLocal(s.trim()).filter((p) => p !== "");
+      if (parts.length < 2) return false;
+      if (
+        parts.length === 2 &&
+        ["main", "temp"].includes(cleanSchemaStr(parts[0] ?? ""))
+      ) {
+        return false;
+      }
+      return true;
+    };
     const hasSchemaTableOptionsOnly =
       args.length === 3 &&
-      typeof args[0] === "string" &&
-      typeof args[1] === "string" &&
-      !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+      isSinglePartIdentifier(args[0]) &&
+      isSinglePartIdentifier(args[1]) &&
       hasColumnOpt(args[2]) &&
       (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
-        (isSchemaIdentifier(args[0]) &&
+        ["main", "temp"].includes(cleanSchemaStr(args[1])) ||
+        ((isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
           (isFixedModeMethod || hasCaseModeOpt(args[2]))));
     const hasLeadingSchema =
       hasSchemaTableOptionsOnly ||
       (args.length >= 3 &&
-        typeof args[0] === "string" &&
-        typeof args[1] === "string" &&
-        !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+        isSinglePartIdentifier(args[0]) &&
+        isSinglePartIdentifier(args[1]) &&
         typeof args[2] === "string" &&
         !isNumericArg(args[2]) &&
         !isWhereString(args[2]) &&
-        ((["main", "temp"].includes(cleanSchemaStr(args[0])) &&
-          (isFixedModeMethod ||
-            !isCaseModeStr(args[2]) ||
+        (((["main", "temp"].includes(cleanSchemaStr(args[0])) ||
+          ["main", "temp"].includes(cleanSchemaStr(args[1]))) &&
+          (!isCaseModeStr(args[2]) ||
             (args.length >= 4 &&
               (isCaseModeStr(args[3]) || hasCaseModeOpt(args[3]))))) ||
-          (isSchemaIdentifier(args[0]) &&
+          ((isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
             isColIdentifier(args[2]) &&
             !isCaseModeStr(args[2]) &&
             (isFixedModeMethod ||
@@ -5795,8 +5818,7 @@ function normalizeParams(
       !hasLeadingSchema &&
       args.length >= 1 &&
       typeof args[0] === "string" &&
-      splitUnquotedDotsLocal(args[0].trim()).filter((p) => p !== "").length >=
-        2 &&
+      isQualifiedColRef(args[0]) &&
       (isFixedModeMethod
         ? args.length === 1 ||
           (typeof args[1] !== "string" && !hasColumnOpt(args[1])) ||
@@ -5976,34 +5998,48 @@ function normalizeParams(
         "index" in v ||
         "position" in v ||
         "pos" in v);
+    const isSinglePartIdentifier = (v: unknown): v is string =>
+      typeof v === "string" &&
+      splitUnquotedDotsLocal(v.trim()).filter((p) => p !== "").length === 1;
+    const isQualifiedColRef = (s: string): boolean => {
+      const parts = splitUnquotedDotsLocal(s.trim()).filter((p) => p !== "");
+      if (parts.length < 2) return false;
+      if (
+        parts.length === 2 &&
+        ["main", "temp"].includes(cleanSchemaStr(parts[0] ?? ""))
+      ) {
+        return false;
+      }
+      return true;
+    };
     const hasSchemaTableOptionsOnly =
       args.length === 3 &&
-      typeof args[0] === "string" &&
-      typeof args[1] === "string" &&
-      !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+      isSinglePartIdentifier(args[0]) &&
+      isSinglePartIdentifier(args[1]) &&
       hasColumnOpt(args[2]) &&
       (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
-        (isSchemaIdentifier(args[0]) && hasStartOpt(args[2])));
+        ["main", "temp"].includes(cleanSchemaStr(args[1])) ||
+        ((isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
+          hasStartOpt(args[2])));
     const hasLeadingSchema =
       hasSchemaTableOptionsOnly ||
       (args.length >= 4 &&
-        typeof args[0] === "string" &&
-        typeof args[1] === "string" &&
-        !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+        isSinglePartIdentifier(args[0]) &&
+        isSinglePartIdentifier(args[1]) &&
         typeof args[2] === "string" &&
         !isNumericArg(args[2]) &&
         !isWhereString(args[2]) &&
-        ((["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+        (((["main", "temp"].includes(cleanSchemaStr(args[0])) ||
+          ["main", "temp"].includes(cleanSchemaStr(args[1]))) &&
           (isNumericArg(args[3]) || isRecord(args[3]))) ||
-          (isSchemaIdentifier(args[0]) &&
+          ((isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
             isColIdentifier(args[2]) &&
             (isNumericArg(args[3]) || hasStartOpt(args[3])))));
     const hasOneArgQualifiedCol =
       !hasLeadingSchema &&
       args.length >= 2 &&
       typeof args[0] === "string" &&
-      splitUnquotedDotsLocal(args[0].trim()).filter((p) => p !== "").length >=
-        2 &&
+      isQualifiedColRef(args[0]) &&
       (isNumericArg(args[1]) ||
         (args.length === 2 &&
           isRecord(args[1]) &&

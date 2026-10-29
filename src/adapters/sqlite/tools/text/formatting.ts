@@ -613,39 +613,16 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate and quote identifiers, then verify column exists
-        let effectiveTable = input.table;
-        let effectiveColumn = input.column;
-        let tableCheck: { schema: string; table: string } | undefined;
-        try {
-          tableCheck = await validateTableExists(adapter, effectiveTable);
-        } catch (err: unknown) {
-          if (parseTableReference(effectiveTable).schema === undefined) {
-            if (effectiveColumn.includes(".")) {
-              try {
-                const parsedCol = parseTableReference(effectiveColumn);
-                if (parsedCol.schema !== undefined && parsedCol.table !== "") {
-                  const candidateTable = buildAttachedCandidateTable(
-                    effectiveTable,
-                    parsedCol.schema,
-                  );
-                  tableCheck = await validateTableExists(
-                    adapter,
-                    candidateTable,
-                  );
-                  effectiveTable = candidateTable;
-                  effectiveColumn = parsedCol.table;
-                }
-              } catch {
-                // Fall through to rethrow original error
-              }
-            }
-            if (tableCheck === undefined) {
-              throw err;
-            }
-          } else {
-            throw err;
-          }
-        }
+        const resolvedTarget = {
+          table: input.table,
+          column: input.column,
+        };
+        const tableCheck = await resolveTextValidateTableExists(
+          adapter,
+          resolvedTarget,
+        );
+        const effectiveTable = resolvedTarget.table;
+        const effectiveColumn = resolvedTarget.column;
         const resolvedCol = await validateColumnExists(
           adapter,
           effectiveTable,

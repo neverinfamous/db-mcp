@@ -5984,5 +5984,162 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should apply fixed-mode defaults on 1-arg dotted column calls and disambiguate swapped (table, schema) in text.case, text.upper, text.lower, and text.substring", async () => {
+      const caseTool: ToolDefinition = {
+        name: "sqlite_text_case",
+        description: "Case",
+        group: "text",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const substringTool: ToolDefinition = {
+        name: "sqlite_text_substring",
+        description: "Substring",
+        group: "text",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([caseTool, substringTool]);
+      const textApi = api.text as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      // 1-arg fixed-mode dotted column calls
+      await textApi["upper"]?.("test_products.name");
+      expect(caseTool.handler).toHaveBeenLastCalledWith(
+        {
+          column: "test_products.name",
+          mode: "upper",
+        },
+        expect.any(Object),
+      );
+
+      await textApi["lower"]?.("main.test_products.name");
+      expect(caseTool.handler).toHaveBeenLastCalledWith(
+        {
+          column: "main.test_products.name",
+          mode: "lower",
+        },
+        expect.any(Object),
+      );
+
+      // Swapped (table, schema, column, mode) on text.case and text.upper
+      await textApi["case"]?.("test_products", "main", "name", "upper", {
+        id: 1,
+      });
+      expect(caseTool.handler).toHaveBeenLastCalledWith(
+        {
+          schema: "test_products",
+          table: "main",
+          column: "name",
+          mode: "upper",
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+        },
+        expect.any(Object),
+      );
+
+      await textApi["upper"]?.("test_products", "main", "name", { id: 1 });
+      expect(caseTool.handler).toHaveBeenLastCalledWith(
+        {
+          schema: "test_products",
+          table: "main",
+          column: "name",
+          mode: "upper",
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+        },
+        expect.any(Object),
+      );
+
+      await textApi["case"]?.("test_products", "main", {
+        column: "name",
+        mode: "upper",
+      });
+      expect(caseTool.handler).toHaveBeenLastCalledWith(
+        {
+          schema: "test_products",
+          table: "main",
+          column: "name",
+          mode: "upper",
+        },
+        expect.any(Object),
+      );
+
+      // 2-part schema.table with trailing options object
+      await textApi["case"]?.("temp.stress_case_tbl", {
+        column: "txt",
+        mode: "lower",
+      });
+      expect(caseTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "temp.stress_case_tbl",
+          column: "txt",
+          mode: "lower",
+        },
+        expect.any(Object),
+      );
+
+      // Swapped (table, schema) on text.substring
+      await textApi["substring"]?.("test_products", "main", "name", 1, 5, {
+        id: 1,
+      });
+      expect(substringTool.handler).toHaveBeenLastCalledWith(
+        {
+          schema: "test_products",
+          table: "main",
+          column: "name",
+          start: 1,
+          length: 5,
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+        },
+        expect.any(Object),
+      );
+
+      await textApi["substring"]?.("test_products", "main", {
+        column: "name",
+        start: 1,
+        length: 5,
+      });
+      expect(substringTool.handler).toHaveBeenLastCalledWith(
+        {
+          schema: "test_products",
+          table: "main",
+          column: "name",
+          start: 1,
+          length: 5,
+        },
+        expect.any(Object),
+      );
+
+      await textApi["substring"]?.("test_products", "main", "name", {
+        start: 1,
+        length: 5,
+      });
+      expect(substringTool.handler).toHaveBeenLastCalledWith(
+        {
+          schema: "test_products",
+          table: "main",
+          column: "name",
+          start: 1,
+          length: 5,
+        },
+        expect.any(Object),
+      );
+
+      await textApi["substring"]?.("temp.stress_sub_tbl", {
+        column: "txt",
+        start: 2,
+        length: 4,
+      });
+      expect(substringTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "temp.stress_sub_tbl",
+          column: "txt",
+          start: 2,
+          length: 4,
+        },
+        expect.any(Object),
+      );
+    });
   });
 });

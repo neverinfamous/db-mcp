@@ -1896,6 +1896,25 @@ export async function resolveTextValidateTableExists(
       } catch {
         // Fall through
       }
+      try {
+        const cleanColSchema = unquoteIdentifier(input.column.trim());
+        const dbListCol = await adapter.executeReadQuery(
+          "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
+          [cleanColSchema],
+        );
+        if ((dbListCol.rows ?? []).length > 0) {
+          const candidateTable = buildAttachedCandidateTable(
+            cleanColSchema,
+            parsedTbl.schema,
+          );
+          const tableCheck = await validateTableExists(adapter, candidateTable);
+          input.table = candidateTable;
+          input.column = parsedTbl.table;
+          return tableCheck;
+        }
+      } catch {
+        // Fall through
+      }
     }
     throw err;
   }

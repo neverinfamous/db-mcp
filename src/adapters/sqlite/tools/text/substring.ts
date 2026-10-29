@@ -1,5 +1,5 @@
 import {
-  validateTableExists,
+  resolveTextValidateTableExists,
   validateColumnExists,
   preprocessSubstringParams,
   getTableColumnSet,
@@ -17,10 +17,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import {
-  parseTableReference,
-  quoteSingleIdentifier,
-} from "../../../../utils/identifiers.js";
+import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import {
   TextSubstringOutputSchema,
@@ -49,47 +46,16 @@ export function createTextSubstringTool(
         const queryParams: unknown[] = [];
 
         // Validate and quote identifiers, then verify column exists
-        let effectiveTable = input.table;
-        let effectiveColumn = input.column;
-        let tableCheck: { schema: string; table: string } | undefined;
-        try {
-          tableCheck = await validateTableExists(adapter, effectiveTable);
-        } catch (err: unknown) {
-          if (parseTableReference(effectiveTable).schema === undefined) {
-            if (effectiveColumn.includes(".")) {
-              try {
-                const parsedCol = parseTableReference(effectiveColumn);
-                if (parsedCol.schema !== undefined && parsedCol.table !== "") {
-                  const sTrimmed = effectiveTable.trim();
-                  const tTrimmed = parsedCol.schema.trim();
-                  const isSimpleSchema = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
-                    sTrimmed,
-                  );
-                  const isSimpleTbl = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
-                    tTrimmed,
-                  );
-                  const candidateTable =
-                    isSimpleSchema && isSimpleTbl
-                      ? `${sTrimmed}.${tTrimmed}`
-                      : `${quoteSingleIdentifier(sTrimmed)}.${quoteSingleIdentifier(tTrimmed)}`;
-                  tableCheck = await validateTableExists(
-                    adapter,
-                    candidateTable,
-                  );
-                  effectiveTable = candidateTable;
-                  effectiveColumn = parsedCol.table;
-                }
-              } catch {
-                // Fall through to rethrow original error
-              }
-            }
-            if (tableCheck === undefined) {
-              throw err;
-            }
-          } else {
-            throw err;
-          }
-        }
+        const resolvedTarget = {
+          table: input.table,
+          column: input.column,
+        };
+        const tableCheck = await resolveTextValidateTableExists(
+          adapter,
+          resolvedTarget,
+        );
+        const effectiveTable = resolvedTarget.table;
+        const effectiveColumn = resolvedTarget.column;
         const resolvedCol = await validateColumnExists(
           adapter,
           effectiveTable,
