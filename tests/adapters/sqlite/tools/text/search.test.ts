@@ -723,6 +723,71 @@ describe("Text Search Tools", () => {
         expect(pAtt4Arg.success).toBe(true);
         expect(pAtt4Arg.matchCount).toBe(1);
 
+        // Swapped (table, schema) 4-arg, 3-arg qualified, and 3-arg options positional calls
+        const fSwapped4Arg = (await fuzzyFn?.(
+          "att_items",
+          "text_att",
+          "title",
+          "strawbery",
+        )) as { success: boolean; matchCount: number };
+        expect(fSwapped4Arg.success).toBe(true);
+        expect(fSwapped4Arg.matchCount).toBe(1);
+
+        const pSwapped4Arg = (await phoneticFn?.(
+          "att_items",
+          "text_att",
+          "title",
+          "Stevens",
+        )) as { success: boolean; matchCount: number };
+        expect(pSwapped4Arg.success).toBe(true);
+        expect(pSwapped4Arg.matchCount).toBe(1);
+
+        const fSwappedQual = (await fuzzyFn?.(
+          "att_items.title",
+          "text_att",
+          "strawbery",
+        )) as { success: boolean; matchCount: number };
+        expect(fSwappedQual.success).toBe(true);
+        expect(fSwappedQual.matchCount).toBe(1);
+
+        const pSwappedQual = (await phoneticFn?.(
+          "att_items.title",
+          "text_att",
+          "Stevens",
+        )) as { success: boolean; matchCount: number };
+        expect(pSwappedQual.success).toBe(true);
+        expect(pSwappedQual.matchCount).toBe(1);
+
+        const fSwappedOpts = (await fuzzyFn?.("att_items", "text_att", {
+          column: "title",
+          search: "strawbery",
+        })) as { success: boolean; matchCount: number };
+        expect(fSwappedOpts.success).toBe(true);
+        expect(fSwappedOpts.matchCount).toBe(1);
+
+        const pSwappedOpts = (await phoneticFn?.("att_items", "text_att", {
+          column: "title",
+          search: "Stevens",
+        })) as { success: boolean; matchCount: number };
+        expect(pSwappedOpts.success).toBe(true);
+        expect(pSwappedOpts.matchCount).toBe(1);
+
+        // 2-part table with omitted column or shifted search in object calls
+        const fQualTable = (await tools.get("sqlite_fuzzy_match")?.({
+          schema: "text_att",
+          table: "att_items.title",
+          search: "strawbery",
+        })) as { success: boolean; matchCount: number };
+        expect(fQualTable.success).toBe(true);
+        expect(fQualTable.matchCount).toBe(1);
+
+        const pShiftedCol = (await tools.get("sqlite_phonetic_match")?.({
+          table: "text_att.att_items.title",
+          column: "Stevens",
+        })) as { success: boolean; matchCount: number };
+        expect(pShiftedCol.success).toBe(true);
+        expect(pShiftedCol.matchCount).toBe(1);
+
         // Omitted table with 3-part attached-DB column + Set/Array column + BigInt/quoted boolean/numeric coercion
         const fDerived3Part = (await tools.get("sqlite_fuzzy_match")?.({
           columns: new Set(["text_att.att_items.title"]),

@@ -26,7 +26,9 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier } from "../../../../utils/index.js";
+import {
+  quoteSingleIdentifier,
+} from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -145,7 +147,10 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
         const colExpr = isJsonbSupported()
           ? `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) WHEN typeof(${column}) = 'integer' AND (${column} > 9007199254740991 OR ${column} < -9007199254740991) THEN CAST(${column} AS TEXT) ELSE ${column} END`
           : `CASE WHEN typeof(${column}) = 'integer' AND (${column} > 9007199254740991 OR ${column} < -9007199254740991) THEN CAST(${column} AS TEXT) ELSE ${column} END`;
-        const selectCols = `${colExpr} AS __mcp_fuzzy_value__`;
+        const fuzzyValAlias = existingColumns.has("__mcp_fuzzy_value__")
+          ? "__mcp_internal_fuzzy_val_99__"
+          : "__mcp_fuzzy_value__";
+        const selectCols = `${colExpr} AS ${fuzzyValAlias}`;
         const baseSql = await buildRegexSelectSql(
           adapter,
           table,
@@ -172,7 +177,7 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
         for (let i = 0; i < rows.length; i++) {
           const row = rows[i];
           if (!row) continue;
-          const rawValue = row["__mcp_fuzzy_value__"] ?? row[colName];
+          const rawValue = row[fuzzyValAlias] ?? row[colName];
           const rowid = extractRowId(row, i + 1);
           const value = normalizeSearchCellValue(rawValue);
 
@@ -357,9 +362,12 @@ export function createPhoneticMatchTool(
         const colExpr = isJsonbSupported()
           ? `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) WHEN typeof(${column}) = 'integer' AND (${column} > 9007199254740991 OR ${column} < -9007199254740991) THEN CAST(${column} AS TEXT) ELSE ${column} END`
           : `CASE WHEN typeof(${column}) = 'integer' AND (${column} > 9007199254740991 OR ${column} < -9007199254740991) THEN CAST(${column} AS TEXT) ELSE ${column} END`;
+        const phoneticValAlias = existingColumns.has("__mcp_phonetic_value__")
+          ? "__mcp_internal_phonetic_val_99__"
+          : "__mcp_phonetic_value__";
         const selectCols = input.includeRowData
-          ? `*, ${colExpr} AS __mcp_phonetic_value__`
-          : `${colExpr} AS __mcp_phonetic_value__`;
+          ? `*, ${colExpr} AS ${phoneticValAlias}`
+          : `${colExpr} AS ${phoneticValAlias}`;
         const baseSql = await buildRegexSelectSql(
           adapter,
           table,
@@ -385,7 +393,7 @@ export function createPhoneticMatchTool(
         for (let i = 0; i < rows.length; i++) {
           const row = rows[i];
           if (!row) continue;
-          const rawValue = row["__mcp_phonetic_value__"] ?? row[colName];
+          const rawValue = row[phoneticValAlias] ?? row[colName];
           const rowid = extractRowId(row, i + 1);
           const value = normalizeSearchCellValue(rawValue);
           const words = value
@@ -412,7 +420,11 @@ export function createPhoneticMatchTool(
               if (input.includeRowData) {
                 const cleanRow: Record<string, unknown> = {};
                 for (const [k, v] of Object.entries(row)) {
-                  if (k !== "__mcp_rowid__" && k !== "__mcp_phonetic_value__") {
+                  if (
+                    (k !== "__mcp_rowid__" ||
+                      existingColumns.has("__mcp_rowid__")) &&
+                    k !== phoneticValAlias
+                  ) {
                     cleanRow[k] = typeof v === "bigint" ? v.toString() : v;
                   }
                 }

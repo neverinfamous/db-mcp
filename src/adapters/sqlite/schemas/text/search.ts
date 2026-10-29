@@ -512,6 +512,18 @@ const deriveTableFromQualifiedColumn = (
   ) {
     const dotParts = splitUnquotedDots(rawTable.trim());
     if (
+      dotParts.length === 2 &&
+      dotParts[0] !== undefined &&
+      dotParts[0] !== "" &&
+      dotParts[1] !== undefined &&
+      dotParts[1] !== "" &&
+      !["main", "temp"].includes(
+        stripSurroundingQuotes(dotParts[0]).toLowerCase(),
+      )
+    ) {
+      return { table: dotParts[0], column: dotParts[1] };
+    }
+    if (
       dotParts.length === 3 &&
       dotParts[0] !== undefined &&
       dotParts[0] !== "" &&

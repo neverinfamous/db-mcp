@@ -6201,6 +6201,7 @@ function normalizeParams(
         "fields" in v);
     const hasSearchOpt = (v: unknown): boolean =>
       isRecord(v) &&
+      !("operator" in v || "op" in v) &&
       ("search" in v ||
         "query" in v ||
         "searchTerm" in v ||
@@ -6209,18 +6210,19 @@ function normalizeParams(
         "pattern" in v ||
         "text" in v ||
         "value" in v);
+    const isSinglePartIdentifier = (v: unknown): v is string =>
+      typeof v === "string" &&
+      splitUnquotedDotsLocal(v.trim()).filter((p) => p !== "").length === 1;
     const hasSchemaTableOptionsOnly =
       args.length === 3 &&
-      typeof args[0] === "string" &&
-      typeof args[1] === "string" &&
-      !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+      isSinglePartIdentifier(args[0]) &&
+      isSinglePartIdentifier(args[1]) &&
       hasColumnOpt(args[2]) &&
-      isSchemaIdentifier(args[0]);
+      (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1]));
     const hasSchemaTableColOptionsOnly =
       args.length === 4 &&
-      typeof args[0] === "string" &&
-      typeof args[1] === "string" &&
-      !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+      isSinglePartIdentifier(args[0]) &&
+      isSinglePartIdentifier(args[1]) &&
       typeof args[2] === "string" &&
       !isWhereString(args[2]) &&
       !isBooleanArg(args[2]) &&
@@ -6228,22 +6230,23 @@ function normalizeParams(
       isRecord(args[3]) &&
       !hasColumnOpt(args[3]) &&
       hasSearchOpt(args[3]) &&
-      isSchemaIdentifier(args[0]);
+      (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1]));
     const hasLeadingSchema =
       hasSchemaTableOptionsOnly ||
       hasSchemaTableColOptionsOnly ||
       (args.length >= 4 &&
-        typeof args[0] === "string" &&
-        typeof args[1] === "string" &&
+        isSinglePartIdentifier(args[0]) &&
+        isSinglePartIdentifier(args[1]) &&
         typeof args[2] === "string" &&
         typeof args[3] === "string" &&
-        ((["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+        (((["main", "temp"].includes(cleanSchemaStr(args[0])) ||
+          ["main", "temp"].includes(cleanSchemaStr(args[1]))) &&
           (args.length >= 5 ||
             (!isWhereString(args[3]) &&
               !isBooleanArg(args[3]) &&
               !isNumericArg(args[3])))) ||
           (args.length >= 5 &&
-            isSchemaIdentifier(args[0]) &&
+            (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
             !isWhereString(args[3]) &&
             !isBooleanArg(args[3]) &&
             !isNumericArg(args[3]))));
@@ -6267,7 +6270,12 @@ function normalizeParams(
                 isBooleanArg(args[2]) ||
                 isWhereString(args[2]) ||
                 Array.isArray(args[2]) ||
-                isRecord(args[2]) ||
+                (isRecord(args[2]) &&
+                  !(
+                    args.length === 3 &&
+                    !hasColumnOpt(args[2]) &&
+                    hasSearchOpt(args[2])
+                  )) ||
                 args[2] === undefined ||
                 args[2] === null)))));
     const hasPositionalSearch = hasOneArgQualifiedCol
@@ -6438,6 +6446,7 @@ function normalizeParams(
         "fields" in v);
     const hasSearchOpt = (v: unknown): boolean =>
       isRecord(v) &&
+      !("operator" in v || "op" in v) &&
       ("search" in v ||
         "query" in v ||
         "searchTerm" in v ||
@@ -6446,18 +6455,19 @@ function normalizeParams(
         "pattern" in v ||
         "text" in v ||
         "value" in v);
+    const isSinglePartIdentifier = (v: unknown): v is string =>
+      typeof v === "string" &&
+      splitUnquotedDotsLocal(v.trim()).filter((p) => p !== "").length === 1;
     const hasSchemaTableOptionsOnly =
       args.length === 3 &&
-      typeof args[0] === "string" &&
-      typeof args[1] === "string" &&
-      !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+      isSinglePartIdentifier(args[0]) &&
+      isSinglePartIdentifier(args[1]) &&
       hasColumnOpt(args[2]) &&
-      isSchemaIdentifier(args[0]);
+      (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1]));
     const hasSchemaTableColOptionsOnly =
       args.length === 4 &&
-      typeof args[0] === "string" &&
-      typeof args[1] === "string" &&
-      !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+      isSinglePartIdentifier(args[0]) &&
+      isSinglePartIdentifier(args[1]) &&
       typeof args[2] === "string" &&
       !isWhereString(args[2]) &&
       !isBooleanArg(args[2]) &&
@@ -6465,23 +6475,24 @@ function normalizeParams(
       isRecord(args[3]) &&
       !hasColumnOpt(args[3]) &&
       hasSearchOpt(args[3]) &&
-      isSchemaIdentifier(args[0]);
+      (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1]));
     const hasLeadingSchema =
       hasSchemaTableOptionsOnly ||
       hasSchemaTableColOptionsOnly ||
       (args.length >= 4 &&
-        typeof args[0] === "string" &&
-        typeof args[1] === "string" &&
+        isSinglePartIdentifier(args[0]) &&
+        isSinglePartIdentifier(args[1]) &&
         typeof args[2] === "string" &&
         typeof args[3] === "string" &&
-        ((["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+        (((["main", "temp"].includes(cleanSchemaStr(args[0])) ||
+          ["main", "temp"].includes(cleanSchemaStr(args[1]))) &&
           (args.length >= 5 ||
             (!isWhereString(args[3]) &&
               !isBooleanArg(args[3]) &&
               !isNumericArg(args[3]) &&
               !isAlgorithmStr(args[3])))) ||
           (args.length >= 5 &&
-            isSchemaIdentifier(args[0]) &&
+            (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
             !isWhereString(args[3]) &&
             !isBooleanArg(args[3]) &&
             !isNumericArg(args[3]) &&
@@ -6508,7 +6519,12 @@ function normalizeParams(
                 isBooleanArg(args[2]) ||
                 isWhereString(args[2]) ||
                 Array.isArray(args[2]) ||
-                isRecord(args[2]) ||
+                (isRecord(args[2]) &&
+                  !(
+                    args.length === 3 &&
+                    !hasColumnOpt(args[2]) &&
+                    hasSearchOpt(args[2])
+                  )) ||
                 args[2] === undefined ||
                 args[2] === null)))));
     const hasPositionalSearch = hasOneArgQualifiedCol

@@ -391,6 +391,35 @@ function preprocessTextToolParams(
   }
 
   if (
+    (normalized["column"] === undefined || normalized["column"] === null) &&
+    aliasMap !== CONCAT_PARAM_ALIASES &&
+    aliasMap !== SENTIMENT_PARAM_ALIASES &&
+    typeof normalized["table"] === "string" &&
+    normalized["table"].includes(".")
+  ) {
+    const tblDotParts = splitUnquotedDots(normalized["table"].trim()).filter(
+      (p) => p !== "",
+    );
+    if (
+      tblDotParts.length === 2 &&
+      tblDotParts[0] !== undefined &&
+      tblDotParts[1] !== undefined &&
+      !["main", "temp"].includes(unquoteIdentifier(tblDotParts[0]).toLowerCase())
+    ) {
+      normalized["table"] = tblDotParts[0];
+      normalized["column"] = tblDotParts[1];
+    } else if (
+      tblDotParts.length === 3 &&
+      tblDotParts[0] !== undefined &&
+      tblDotParts[1] !== undefined &&
+      tblDotParts[2] !== undefined
+    ) {
+      normalized["table"] = `${tblDotParts[0]}.${tblDotParts[1]}`;
+      normalized["column"] = tblDotParts[2];
+    }
+  }
+
+  if (
     typeof normalized["schema"] === "string" &&
     typeof normalized["table"] === "string" &&
     normalized["table"].trim() !== ""
@@ -868,14 +897,82 @@ export function preprocessSubstringParams(params: unknown): unknown {
  * Preprocess parameters for sqlite_fuzzy_match.
  */
 export function preprocessFuzzyParams(params: unknown): unknown {
-  return preprocessTextToolParams(params, FUZZY_PARAM_ALIASES);
+  const result = preprocessTextToolParams(params, FUZZY_PARAM_ALIASES);
+  if (isRecord(result) && typeof result["table"] === "string") {
+    const dotParts = splitUnquotedDots(result["table"].trim()).filter(
+      (p) => p !== "",
+    );
+    const isQualifiedTableCol =
+      (dotParts.length === 2 &&
+        dotParts[0] !== undefined &&
+        dotParts[1] !== undefined &&
+        !["main", "temp"].includes(
+          unquoteIdentifier(dotParts[0]).toLowerCase(),
+        )) ||
+      (dotParts.length === 3 &&
+        dotParts[0] !== undefined &&
+        dotParts[1] !== undefined &&
+        dotParts[2] !== undefined);
+    if (isQualifiedTableCol && dotParts[0] && dotParts[1]) {
+      const resolvedTable =
+        dotParts.length === 2 ? dotParts[0] : `${dotParts[0]}.${dotParts[1]}`;
+      const resolvedCol =
+        dotParts.length === 2 ? dotParts[1] : (dotParts[2] ?? "");
+      if (result["column"] === undefined || result["column"] === null) {
+        result["table"] = resolvedTable;
+        result["column"] = resolvedCol;
+      } else if (
+        typeof result["column"] === "string" &&
+        (result["search"] === undefined || result["search"] === null)
+      ) {
+        result["search"] = result["column"];
+        result["table"] = resolvedTable;
+        result["column"] = resolvedCol;
+      }
+    }
+  }
+  return result;
 }
 
 /**
  * Preprocess parameters for sqlite_phonetic_match.
  */
 export function preprocessPhoneticParams(params: unknown): unknown {
-  return preprocessTextToolParams(params, PHONETIC_PARAM_ALIASES);
+  const result = preprocessTextToolParams(params, PHONETIC_PARAM_ALIASES);
+  if (isRecord(result) && typeof result["table"] === "string") {
+    const dotParts = splitUnquotedDots(result["table"].trim()).filter(
+      (p) => p !== "",
+    );
+    const isQualifiedTableCol =
+      (dotParts.length === 2 &&
+        dotParts[0] !== undefined &&
+        dotParts[1] !== undefined &&
+        !["main", "temp"].includes(
+          unquoteIdentifier(dotParts[0]).toLowerCase(),
+        )) ||
+      (dotParts.length === 3 &&
+        dotParts[0] !== undefined &&
+        dotParts[1] !== undefined &&
+        dotParts[2] !== undefined);
+    if (isQualifiedTableCol && dotParts[0] && dotParts[1]) {
+      const resolvedTable =
+        dotParts.length === 2 ? dotParts[0] : `${dotParts[0]}.${dotParts[1]}`;
+      const resolvedCol =
+        dotParts.length === 2 ? dotParts[1] : (dotParts[2] ?? "");
+      if (result["column"] === undefined || result["column"] === null) {
+        result["table"] = resolvedTable;
+        result["column"] = resolvedCol;
+      } else if (
+        typeof result["column"] === "string" &&
+        (result["search"] === undefined || result["search"] === null)
+      ) {
+        result["search"] = result["column"];
+        result["table"] = resolvedTable;
+        result["column"] = resolvedCol;
+      }
+    }
+  }
+  return result;
 }
 
 /**
@@ -1749,9 +1846,45 @@ export async function resolveSearchTableExists(
   },
 ): Promise<{ schema: string; table: string }> {
   try {
-    return await validateTableExists(adapter, input.table);
+    const tableCheck = await validateTableExists(adapter, input.table);
+    if (
+      parseTableReference(input.table).schema === undefined &&
+      input.whereClause !== undefined &&
+      input.conditions === undefined &&
+      input.algorithm === undefined
+    ) {
+      const existingCols = await getTableColumnSet(adapter, tableCheck);
+      const cleanColSchema = unquoteIdentifier(input.column.trim());
+      if (!existingCols.has(cleanColSchema.toLowerCase())) {
+        try {
+          const dbListCol = await adapter.executeReadQuery(
+            "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
+            [cleanColSchema],
+          );
+          if ((dbListCol.rows ?? []).length > 0) {
+            const swappedTable = buildAttachedCandidateTable(
+              cleanColSchema,
+              input.table,
+            );
+            const swappedCheck = await validateTableExists(
+              adapter,
+              swappedTable,
+            );
+            input.table = swappedTable;
+            input.column = input.search;
+            input.search = input.whereClause;
+            delete input.whereClause;
+            return swappedCheck;
+          }
+        } catch {
+          // Keep original tableCheck
+        }
+      }
+    }
+    return tableCheck;
   } catch (err: unknown) {
-    if (parseTableReference(input.table).schema === undefined) {
+    const parsedTbl = parseTableReference(input.table);
+    if (parsedTbl.schema === undefined) {
       if (input.column.includes(".")) {
         try {
           const parsedCol = parseTableReference(input.column);
@@ -1777,6 +1910,7 @@ export async function resolveSearchTableExists(
         input.conditions === undefined &&
         input.algorithm === undefined
       ) {
+        const shiftedWhere = input.whereClause;
         try {
           const candidateTable = buildAttachedCandidateTable(
             input.table,
@@ -1785,11 +1919,34 @@ export async function resolveSearchTableExists(
           const tableCheck = await validateTableExists(adapter, candidateTable);
           input.table = candidateTable;
           input.column = input.search;
-          input.search = input.whereClause;
+          input.search = shiftedWhere;
           delete input.whereClause;
           return tableCheck;
         } catch {
-          // Fall through
+          try {
+            const cleanColSchema = unquoteIdentifier(input.column.trim());
+            const dbListCol = await adapter.executeReadQuery(
+              "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
+              [cleanColSchema],
+            );
+            if ((dbListCol.rows ?? []).length > 0) {
+              const swappedTable = buildAttachedCandidateTable(
+                cleanColSchema,
+                input.table,
+              );
+              const tableCheck = await validateTableExists(
+                adapter,
+                swappedTable,
+              );
+              input.table = swappedTable;
+              input.column = input.search;
+              input.search = shiftedWhere;
+              delete input.whereClause;
+              return tableCheck;
+            }
+          } catch {
+            // Fall through
+          }
         }
       }
       if (input.algorithm !== undefined) {
@@ -1805,8 +1962,68 @@ export async function resolveSearchTableExists(
           input.algorithm = "soundex";
           return tableCheck;
         } catch {
-          // Fall through
+          try {
+            const cleanColSchema = unquoteIdentifier(input.column.trim());
+            const dbListCol = await adapter.executeReadQuery(
+              "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
+              [cleanColSchema],
+            );
+            if ((dbListCol.rows ?? []).length > 0) {
+              const swappedTable = buildAttachedCandidateTable(
+                cleanColSchema,
+                input.table,
+              );
+              const tableCheck = await validateTableExists(
+                adapter,
+                swappedTable,
+              );
+              input.table = swappedTable;
+              input.column = input.search;
+              input.search = input.algorithm;
+              input.algorithm = "soundex";
+              return tableCheck;
+            }
+          } catch {
+            // Fall through
+          }
         }
+      }
+    } else if (parsedTbl.schema !== "") {
+      try {
+        const dbList = await adapter.executeReadQuery(
+          "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
+          [parsedTbl.table],
+        );
+        if ((dbList.rows ?? []).length > 0) {
+          const swappedTable = buildAttachedCandidateTable(
+            parsedTbl.table,
+            parsedTbl.schema,
+          );
+          const tableCheck = await validateTableExists(adapter, swappedTable);
+          input.table = swappedTable;
+          return tableCheck;
+        }
+      } catch {
+        // Fall through
+      }
+      try {
+        const cleanColSchema = unquoteIdentifier(input.column.trim());
+        const dbListCol = await adapter.executeReadQuery(
+          "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
+          [cleanColSchema],
+        );
+        if ((dbListCol.rows ?? []).length > 0) {
+          const candidateTable = buildAttachedCandidateTable(
+            cleanColSchema,
+            parsedTbl.schema,
+          );
+          const tableCheck = await validateTableExists(adapter, candidateTable);
+          input.table = candidateTable;
+          input.column = parsedTbl.table;
+          return tableCheck;
+        }
+      } catch {
+        // Fall through
       }
     }
     throw err;
@@ -1845,7 +2062,27 @@ export async function resolvePhoneticAlgorithm(
       input.algorithm = "soundex";
       return "soundex";
     } catch {
-      // Keep original algorithm so ValidationError is thrown
+      try {
+        const cleanColSchema = unquoteIdentifier(input.column.trim());
+        const dbListCol = await adapter.executeReadQuery(
+          "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
+          [cleanColSchema],
+        );
+        if ((dbListCol.rows ?? []).length > 0) {
+          const swappedTable = buildAttachedCandidateTable(
+            cleanColSchema,
+            input.table,
+          );
+          await validateTableExists(adapter, swappedTable);
+          input.table = swappedTable;
+          input.column = input.search;
+          input.search = input.algorithm;
+          input.algorithm = "soundex";
+          return "soundex";
+        }
+      } catch {
+        // Keep original algorithm so ValidationError is thrown
+      }
     }
   }
   return algorithm;
