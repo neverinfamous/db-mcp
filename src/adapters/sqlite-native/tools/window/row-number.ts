@@ -14,6 +14,7 @@ import {
 } from "../../../../utils/errors/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import {
+  parseTableReference,
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
@@ -113,8 +114,32 @@ export function createRowNumberTool(
             }
           }
           const cleanSchemaCandidate = unquoteIdentifier(input.table.trim());
-          if (
-            !input.table.includes(".") &&
+          if (input.table.includes(".")) {
+            const parsedFailed = parseTableReference(input.table);
+            if (
+              parsedFailed.schema !== undefined &&
+              parsedFailed.schema !== "" &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(parsedFailed.table)
+            ) {
+              const swappedTablePart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
+                parsedFailed.schema,
+              )
+                ? parsedFailed.schema
+                : quoteSingleIdentifier(parsedFailed.schema);
+              const swappedSchemaTable = `${parsedFailed.table}.${swappedTablePart}`;
+              try {
+                tableCheck = await validateWindowTableExists(
+                  adapter,
+                  swappedSchemaTable,
+                );
+                input.table = swappedSchemaTable;
+              } catch {
+                throw err;
+              }
+            } else {
+              throw err;
+            }
+          } else if (
             /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
             input.partitionBy !== undefined &&
             input.partitionBy.trim() !== ""
@@ -156,18 +181,102 @@ export function createRowNumberTool(
             throw err;
           }
         }
-        const orderByExpr = await validateOrderByColumns(
-          adapter,
-          input.table,
-          input.orderBy,
-        );
-        const sanitizedPartition = input.partitionBy
-          ? await validatePartitionByColumns(
+        let orderByExpr: string;
+        try {
+          orderByExpr = await validateOrderByColumns(
+            adapter,
+            input.table,
+            input.orderBy,
+          );
+        } catch (orderErr: unknown) {
+          if (
+            !input.table.includes(".") &&
+            input.partitionBy !== undefined &&
+            input.partitionBy.trim() !== ""
+          ) {
+            const rawPart = input.partitionBy;
+            const cleanOrderSchema = unquoteIdentifier(input.orderBy.trim());
+            const cleanTableSchema = unquoteIdentifier(input.table.trim());
+            const swappedFromOrder = `${cleanOrderSchema}.${input.table.trim()}`;
+            const candidateFromOrder = `${cleanTableSchema}.${input.orderBy.trim()}`;
+            let resolvedCandidate: string | undefined;
+            if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanOrderSchema)) {
+              try {
+                tableCheck = await validateWindowTableExists(
+                  adapter,
+                  swappedFromOrder,
+                );
+                resolvedCandidate = swappedFromOrder;
+              } catch {
+                // ignore
+              }
+            }
+            if (
+              resolvedCandidate === undefined &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanTableSchema)
+            ) {
+              try {
+                tableCheck = await validateWindowTableExists(
+                  adapter,
+                  candidateFromOrder,
+                );
+                resolvedCandidate = candidateFromOrder;
+              } catch {
+                // ignore
+              }
+            }
+            if (resolvedCandidate !== undefined) {
+              input.table = resolvedCandidate;
+              input.orderBy = rawPart;
+              input.partitionBy = undefined;
+              orderByExpr = await validateOrderByColumns(
+                adapter,
+                input.table,
+                input.orderBy,
+              );
+            } else {
+              throw orderErr;
+            }
+          } else {
+            throw orderErr;
+          }
+        }
+        let sanitizedPartition = "";
+        if (input.partitionBy) {
+          try {
+            sanitizedPartition = await validatePartitionByColumns(
               adapter,
               input.table,
               input.partitionBy,
-            )
-          : "";
+            );
+          } catch (partErr: unknown) {
+            const cleanPartSchema = unquoteIdentifier(input.partitionBy.trim());
+            if (
+              !input.table.includes(".") &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanPartSchema)
+            ) {
+              const swappedFromPartition = `${cleanPartSchema}.${input.table.trim()}`;
+              try {
+                tableCheck = await validateWindowTableExists(
+                  adapter,
+                  swappedFromPartition,
+                );
+                input.table = swappedFromPartition;
+                input.partitionBy = undefined;
+                orderByExpr = await validateOrderByColumns(
+                  adapter,
+                  input.table,
+                  input.orderBy,
+                );
+                sanitizedPartition = "";
+              } catch {
+                throw partErr;
+              }
+            } else {
+              throw partErr;
+            }
+          }
+        }
 
         const {
           columnList: columns,

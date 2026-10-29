@@ -17,7 +17,12 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteIdentifier, quoteSingleIdentifier, unquoteIdentifier } from "../../../../utils/index.js";
+import {
+  parseTableReference,
+  quoteIdentifier,
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -357,7 +362,53 @@ export function createWindowRankTool(
       try {
         const aliasedParams = resolveAliases(params, {
           tableName: "table",
+          name: "table",
+          tbl: "table",
+          order: "orderBy",
+          sort: "orderBy",
+          sortBy: "orderBy",
+          orderColumn: "orderBy",
+          sortColumn: "orderBy",
+          column: "orderBy",
+          col: "orderBy",
+          columnName: "orderBy",
+          field: "orderBy",
+          valueColumn: "orderBy",
+          targetColumn: "orderBy",
+          rankColumn: "orderBy",
+          type: "rankType",
+          method: "rankType",
+          function: "rankType",
+          rankFunction: "rankType",
+          func: "rankType",
+          mode: "rankType",
+          rank: "rankType",
         });
+        let unsplitTableCandidate: string | undefined;
+        if (
+          typeof aliasedParams === "object" &&
+          aliasedParams !== null &&
+          !Array.isArray(aliasedParams)
+        ) {
+          const rec = aliasedParams as Record<string, unknown>;
+          if (typeof rec["table"] === "string" && rec["orderBy"] === undefined) {
+            const split = splitDottedTableColumn(rec["table"]);
+            if (split !== null) {
+              unsplitTableCandidate = rec["table"];
+              rec["table"] = split.table;
+              rec["orderBy"] = split.column;
+            }
+          } else if (
+            typeof rec["orderBy"] === "string" &&
+            rec["table"] === undefined
+          ) {
+            const split = splitDottedTableColumn(rec["orderBy"]);
+            if (split !== null) {
+              rec["table"] = split.table;
+              rec["orderBy"] = split.column;
+            }
+          }
+        }
         const input = WindowRankSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
 
@@ -365,9 +416,48 @@ export function createWindowRankTool(
         try {
           tableCheck = await validateTableExists(adapter, input.table);
         } catch (err: unknown) {
+          if (unsplitTableCandidate !== undefined) {
+            let unsplitExists = false;
+            try {
+              await validateTableExists(adapter, unsplitTableCandidate);
+              unsplitExists = true;
+            } catch {
+              // ignore
+            }
+            if (unsplitExists) {
+              throw new ValidationError(
+                "orderBy: Invalid input: expected string, received undefined",
+                "VALIDATION_ERROR",
+              );
+            }
+          }
           const cleanSchemaCandidate = unquoteIdentifier(input.table.trim());
-          if (
-            !input.table.includes(".") &&
+          if (input.table.includes(".")) {
+            const parsedFailed = parseTableReference(input.table);
+            if (
+              parsedFailed.schema !== undefined &&
+              parsedFailed.schema !== "" &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(parsedFailed.table)
+            ) {
+              const swappedTablePart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
+                parsedFailed.schema,
+              )
+                ? parsedFailed.schema
+                : quoteSingleIdentifier(parsedFailed.schema);
+              const swappedSchemaTable = `${parsedFailed.table}.${swappedTablePart}`;
+              try {
+                tableCheck = await validateTableExists(
+                  adapter,
+                  swappedSchemaTable,
+                );
+                input.table = swappedSchemaTable;
+              } catch {
+                throw err;
+              }
+            } else {
+              throw err;
+            }
+          } else if (
             /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
             input.partitionBy !== undefined &&
             input.partitionBy.trim() !== ""
@@ -392,7 +482,28 @@ export function createWindowRankTool(
                 input.orderBy = rawPartition;
                 input.partitionBy = undefined;
               } catch {
-                throw err;
+                const swappedFromPartition = `${unquoteIdentifier(rawPartition.trim())}.${input.table.trim()}`;
+                try {
+                  tableCheck = await validateTableExists(
+                    adapter,
+                    swappedFromPartition,
+                  );
+                  input.table = swappedFromPartition;
+                  input.partitionBy = undefined;
+                } catch {
+                  const swappedFromOrder = `${unquoteIdentifier(input.orderBy.trim())}.${input.table.trim()}`;
+                  try {
+                    tableCheck = await validateTableExists(
+                      adapter,
+                      swappedFromOrder,
+                    );
+                    input.table = swappedFromOrder;
+                    input.orderBy = rawPartition;
+                    input.partitionBy = undefined;
+                  } catch {
+                    throw err;
+                  }
+                }
               }
             }
           } else {
@@ -400,26 +511,112 @@ export function createWindowRankTool(
           }
         }
 
-        const table = formatStatTable(input.table, tableCheck);
-        const rankFunc = input.rankType.toUpperCase();
+        let orderByExpr: string;
+        try {
+          orderByExpr = await sanitizeOrderByExpr(
+            input.orderBy,
+            tableCheck.table,
+            adapter,
+            input.table,
+          );
+        } catch (orderErr: unknown) {
+          if (
+            !input.table.includes(".") &&
+            input.partitionBy !== undefined &&
+            input.partitionBy.trim() !== ""
+          ) {
+            const rawPart = input.partitionBy;
+            const cleanOrderSchema = unquoteIdentifier(input.orderBy.trim());
+            const cleanTableSchema = unquoteIdentifier(input.table.trim());
+            const swappedFromOrder = `${cleanOrderSchema}.${input.table.trim()}`;
+            const candidateFromOrder = `${cleanTableSchema}.${input.orderBy.trim()}`;
+            let resolvedCandidate: string | undefined;
+            if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanOrderSchema)) {
+              try {
+                tableCheck = await validateTableExists(
+                  adapter,
+                  swappedFromOrder,
+                );
+                resolvedCandidate = swappedFromOrder;
+              } catch {
+                // ignore
+              }
+            }
+            if (
+              resolvedCandidate === undefined &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanTableSchema)
+            ) {
+              try {
+                tableCheck = await validateTableExists(
+                  adapter,
+                  candidateFromOrder,
+                );
+                resolvedCandidate = candidateFromOrder;
+              } catch {
+                // ignore
+              }
+            }
+            if (resolvedCandidate !== undefined) {
+              input.table = resolvedCandidate;
+              input.orderBy = rawPart;
+              input.partitionBy = undefined;
+              orderByExpr = await sanitizeOrderByExpr(
+                input.orderBy,
+                tableCheck.table,
+                adapter,
+                input.table,
+              );
+            } else {
+              throw orderErr;
+            }
+          } else {
+            throw orderErr;
+          }
+        }
 
-        const partitionExpr = input.partitionBy
-          ? await sanitizePartitionBy(
+        let partitionExpr = "";
+        if (input.partitionBy) {
+          try {
+            partitionExpr = await sanitizePartitionBy(
               input.partitionBy,
               tableCheck.table,
               adapter,
               input.table,
-            )
-          : "";
+            );
+          } catch (partErr: unknown) {
+            const cleanPartSchema = unquoteIdentifier(input.partitionBy.trim());
+            if (
+              !input.table.includes(".") &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanPartSchema)
+            ) {
+              const swappedFromPartition = `${cleanPartSchema}.${input.table.trim()}`;
+              try {
+                tableCheck = await validateTableExists(
+                  adapter,
+                  swappedFromPartition,
+                );
+                input.table = swappedFromPartition;
+                input.partitionBy = undefined;
+                orderByExpr = await sanitizeOrderByExpr(
+                  input.orderBy,
+                  tableCheck.table,
+                  adapter,
+                  input.table,
+                );
+                partitionExpr = "";
+              } catch {
+                throw partErr;
+              }
+            } else {
+              throw partErr;
+            }
+          }
+        }
+        const table = formatStatTable(input.table, tableCheck);
+        const rankFunc = input.rankType.toUpperCase();
         const partitionSql = partitionExpr
           ? `PARTITION BY ${partitionExpr}`
           : "";
-        const orderByExpr = await sanitizeOrderByExpr(
-          input.orderBy,
-          tableCheck.table,
-          adapter,
-          input.table,
-        );
         const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${orderByExpr})`;
 
         const { columnList, hint, projectedColumns } =
@@ -505,20 +702,130 @@ export function createWindowLagLeadTool(
       try {
         const aliasedParams = resolveAliases(params, {
           tableName: "table",
+          name: "table",
+          tbl: "table",
           targetColumn: "column",
           valueColumn: "column",
+          col: "column",
+          columnName: "column",
+          field: "column",
+          order: "orderBy",
+          sort: "orderBy",
+          sortBy: "orderBy",
+          orderColumn: "orderBy",
+          sortColumn: "orderBy",
           operation: "direction",
         });
+        let unsplitTableCandidate: string | undefined;
+        if (
+          typeof aliasedParams === "object" &&
+          aliasedParams !== null &&
+          !Array.isArray(aliasedParams)
+        ) {
+          const rec = aliasedParams as Record<string, unknown>;
+          if (typeof rec["table"] === "string" && rec["column"] === undefined) {
+            const split = splitDottedTableColumn(rec["table"]);
+            if (split !== null) {
+              unsplitTableCandidate = rec["table"];
+              rec["table"] = split.table;
+              rec["column"] = split.column;
+            }
+          } else if (
+            typeof rec["column"] === "string" &&
+            rec["table"] === undefined
+          ) {
+            const split = splitDottedTableColumn(rec["column"]);
+            if (split !== null) {
+              rec["table"] = split.table;
+              rec["column"] = split.column;
+            }
+          }
+        }
         const input = WindowLagLeadSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
+
+        const applyLagLeadSchemaShift = async (
+          resolvedTableRef: string,
+        ): Promise<void> => {
+          const maskedOrder = input.orderBy
+            .trim()
+            .replace(
+              /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+              "col",
+            );
+          const orderHasModifier = /\S+\s+(?:asc|desc|nulls)\b/i.test(
+            maskedOrder,
+          );
+          input.table = resolvedTableRef;
+          if (orderHasModifier && input.partitionBy !== undefined) {
+            input.column = input.partitionBy;
+            input.partitionBy = undefined;
+          } else if (input.partitionBy !== undefined) {
+            input.column = input.orderBy;
+            input.orderBy = input.partitionBy;
+            input.partitionBy = undefined;
+          }
+          if (typeof input.defaultValue === "string") {
+            try {
+              await validateColumnExists(
+                adapter,
+                input.table,
+                input.defaultValue,
+              );
+              input.partitionBy = input.defaultValue;
+              input.defaultValue = undefined;
+            } catch {
+              // defaultValue is a literal string fallback, not a partition column
+            }
+          }
+        };
 
         let tableCheck: { schema: string; table: string };
         try {
           tableCheck = await validateTableExists(adapter, input.table);
         } catch (err: unknown) {
+          if (unsplitTableCandidate !== undefined) {
+            let unsplitExists = false;
+            try {
+              await validateTableExists(adapter, unsplitTableCandidate);
+              unsplitExists = true;
+            } catch {
+              // ignore
+            }
+            if (unsplitExists) {
+              throw new ValidationError(
+                "column: Invalid input: expected string, received undefined",
+                "VALIDATION_ERROR",
+              );
+            }
+          }
           const cleanSchemaCandidate = unquoteIdentifier(input.table.trim());
-          if (
-            !input.table.includes(".") &&
+          if (input.table.includes(".")) {
+            const parsedFailed = parseTableReference(input.table);
+            if (
+              parsedFailed.schema !== undefined &&
+              parsedFailed.schema !== "" &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(parsedFailed.table)
+            ) {
+              const swappedTablePart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
+                parsedFailed.schema,
+              )
+                ? parsedFailed.schema
+                : quoteSingleIdentifier(parsedFailed.schema);
+              const swappedSchemaTable = `${parsedFailed.table}.${swappedTablePart}`;
+              try {
+                tableCheck = await validateTableExists(
+                  adapter,
+                  swappedSchemaTable,
+                );
+                input.table = swappedSchemaTable;
+              } catch {
+                throw err;
+              }
+            } else {
+              throw err;
+            }
+          } else if (
             /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
             input.partitionBy !== undefined &&
             input.partitionBy.trim() !== ""
@@ -526,45 +833,82 @@ export function createWindowLagLeadTool(
             const candidateTable = `${cleanSchemaCandidate}.${input.column.trim()}`;
             try {
               tableCheck = await validateTableExists(adapter, candidateTable);
-              const maskedOrder = input.orderBy
-                .trim()
-                .replace(
-                  /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
-                  "col",
-                );
-              const orderHasModifier = /\S+\s+(?:asc|desc|nulls)\b/i.test(
-                maskedOrder,
-              );
-              input.table = candidateTable;
-              if (orderHasModifier) {
-                input.column = input.partitionBy;
-                input.partitionBy = undefined;
-              } else {
-                input.column = input.orderBy;
-                input.orderBy = input.partitionBy;
-                input.partitionBy = undefined;
-              }
-              if (typeof input.defaultValue === "string") {
-                try {
-                  await validateColumnExists(
-                    adapter,
-                    input.table,
-                    input.defaultValue,
-                  );
-                  input.partitionBy = input.defaultValue;
-                  input.defaultValue = undefined;
-                } catch {
-                  // defaultValue is a literal string fallback, not a partition column
-                }
-              }
+              await applyLagLeadSchemaShift(candidateTable);
             } catch {
-              throw err;
+              const cleanColSchema = unquoteIdentifier(input.column.trim());
+              const swappedCandidate = `${cleanColSchema}.${input.table.trim()}`;
+              if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanColSchema)) {
+                try {
+                  tableCheck = await validateTableExists(
+                    adapter,
+                    swappedCandidate,
+                  );
+                  await applyLagLeadSchemaShift(swappedCandidate);
+                } catch {
+                  throw err;
+                }
+              } else {
+                throw err;
+              }
             }
           } else {
             throw err;
           }
         }
-        const resolvedCol = await validateColumnExists(adapter, input.table, input.column);
+        let resolvedCol: string;
+        try {
+          resolvedCol = await validateColumnExists(
+            adapter,
+            input.table,
+            input.column,
+          );
+        } catch (colErr: unknown) {
+          if (
+            !input.table.includes(".") &&
+            input.partitionBy !== undefined &&
+            input.partitionBy.trim() !== ""
+          ) {
+            const cleanColSchema = unquoteIdentifier(input.column.trim());
+            const cleanTableSchema = unquoteIdentifier(input.table.trim());
+            const swappedCandidate = `${cleanColSchema}.${input.table.trim()}`;
+            const candidateTable = `${cleanTableSchema}.${input.column.trim()}`;
+            let resolvedCandidate: string | undefined;
+            if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanColSchema)) {
+              try {
+                tableCheck = await validateTableExists(
+                  adapter,
+                  swappedCandidate,
+                );
+                resolvedCandidate = swappedCandidate;
+              } catch {
+                // ignore
+              }
+            }
+            if (
+              resolvedCandidate === undefined &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanTableSchema)
+            ) {
+              try {
+                tableCheck = await validateTableExists(adapter, candidateTable);
+                resolvedCandidate = candidateTable;
+              } catch {
+                // ignore
+              }
+            }
+            if (resolvedCandidate !== undefined) {
+              await applyLagLeadSchemaShift(resolvedCandidate);
+              resolvedCol = await validateColumnExists(
+                adapter,
+                input.table,
+                input.column,
+              );
+            } else {
+              throw colErr;
+            }
+          } else {
+            throw colErr;
+          }
+        }
 
         const table = formatStatTable(input.table, tableCheck);
         const func = input.direction.toUpperCase();
@@ -737,8 +1081,32 @@ export function createWindowRowNumberTool(adapter: SqliteAdapter): ToolDefinitio
             }
           }
           const cleanSchemaCandidate = unquoteIdentifier(input.table.trim());
-          if (
-            !input.table.includes(".") &&
+          if (input.table.includes(".")) {
+            const parsedFailed = parseTableReference(input.table);
+            if (
+              parsedFailed.schema !== undefined &&
+              parsedFailed.schema !== "" &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(parsedFailed.table)
+            ) {
+              const swappedTablePart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
+                parsedFailed.schema,
+              )
+                ? parsedFailed.schema
+                : quoteSingleIdentifier(parsedFailed.schema);
+              const swappedSchemaTable = `${parsedFailed.table}.${swappedTablePart}`;
+              try {
+                tableCheck = await validateTableExists(
+                  adapter,
+                  swappedSchemaTable,
+                );
+                input.table = swappedSchemaTable;
+              } catch {
+                throw err;
+              }
+            } else {
+              throw err;
+            }
+          } else if (
             /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
             input.partitionBy !== undefined &&
             input.partitionBy.trim() !== ""
@@ -772,7 +1140,18 @@ export function createWindowRowNumberTool(adapter: SqliteAdapter): ToolDefinitio
                   input.table = swappedFromPartition;
                   input.partitionBy = undefined;
                 } catch {
-                  throw err;
+                  const swappedFromOrder = `${unquoteIdentifier(input.orderBy.trim())}.${input.table.trim()}`;
+                  try {
+                    tableCheck = await validateTableExists(
+                      adapter,
+                      swappedFromOrder,
+                    );
+                    input.table = swappedFromOrder;
+                    input.orderBy = rawPartition;
+                    input.partitionBy = undefined;
+                  } catch {
+                    throw err;
+                  }
                 }
               }
             }
@@ -781,12 +1160,109 @@ export function createWindowRowNumberTool(adapter: SqliteAdapter): ToolDefinitio
           }
         }
 
+        let orderByExpr: string;
+        try {
+          orderByExpr = await sanitizeOrderByExpr(
+            input.orderBy,
+            tableCheck.table,
+            adapter,
+            input.table,
+          );
+        } catch (orderErr: unknown) {
+          if (
+            !input.table.includes(".") &&
+            input.partitionBy !== undefined &&
+            input.partitionBy.trim() !== ""
+          ) {
+            const rawPart = input.partitionBy;
+            const cleanOrderSchema = unquoteIdentifier(input.orderBy.trim());
+            const cleanTableSchema = unquoteIdentifier(input.table.trim());
+            const swappedFromOrder = `${cleanOrderSchema}.${input.table.trim()}`;
+            const candidateFromOrder = `${cleanTableSchema}.${input.orderBy.trim()}`;
+            let resolvedCandidate: string | undefined;
+            if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanOrderSchema)) {
+              try {
+                tableCheck = await validateTableExists(
+                  adapter,
+                  swappedFromOrder,
+                );
+                resolvedCandidate = swappedFromOrder;
+              } catch {
+                // ignore
+              }
+            }
+            if (
+              resolvedCandidate === undefined &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanTableSchema)
+            ) {
+              try {
+                tableCheck = await validateTableExists(
+                  adapter,
+                  candidateFromOrder,
+                );
+                resolvedCandidate = candidateFromOrder;
+              } catch {
+                // ignore
+              }
+            }
+            if (resolvedCandidate !== undefined) {
+              input.table = resolvedCandidate;
+              input.orderBy = rawPart;
+              input.partitionBy = undefined;
+              orderByExpr = await sanitizeOrderByExpr(
+                input.orderBy,
+                tableCheck.table,
+                adapter,
+                input.table,
+              );
+            } else {
+              throw orderErr;
+            }
+          } else {
+            throw orderErr;
+          }
+        }
+
+        let partitionExpr = "";
+        if (input.partitionBy) {
+          try {
+            partitionExpr = await sanitizePartitionBy(
+              input.partitionBy,
+              tableCheck.table,
+              adapter,
+              input.table,
+            );
+          } catch (partErr: unknown) {
+            const cleanPartSchema = unquoteIdentifier(input.partitionBy.trim());
+            if (
+              !input.table.includes(".") &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanPartSchema)
+            ) {
+              const swappedFromPartition = `${cleanPartSchema}.${input.table.trim()}`;
+              try {
+                tableCheck = await validateTableExists(
+                  adapter,
+                  swappedFromPartition,
+                );
+                input.table = swappedFromPartition;
+                input.partitionBy = undefined;
+                orderByExpr = await sanitizeOrderByExpr(
+                  input.orderBy,
+                  tableCheck.table,
+                  adapter,
+                  input.table,
+                );
+                partitionExpr = "";
+              } catch {
+                throw partErr;
+              }
+            } else {
+              throw partErr;
+            }
+          }
+        }
         const table = formatStatTable(input.table, tableCheck);
-        const partitionExpr = input.partitionBy
-          ? await sanitizePartitionBy(input.partitionBy, tableCheck.table, adapter, input.table)
-          : "";
         const partitionSql = partitionExpr ? `PARTITION BY ${partitionExpr}` : "";
-        const orderByExpr = await sanitizeOrderByExpr(input.orderBy, tableCheck.table, adapter, input.table);
         const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${orderByExpr})`;
 
         const { columnList, hint, projectedColumns } = await getWindowColumnList(

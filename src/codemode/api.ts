@@ -53,6 +53,11 @@ export function toolNameToMethodName(
   // Remove sqlite_ prefix
   let name = toolName.replace(/^sqlite_/, "");
 
+  // Normalize WASM stats_window* tool names (e.g., sqlite_stats_windowRank → windowRank)
+  if (groupName === "stats" && name.startsWith("stats_window")) {
+    name = name.substring("stats_".length);
+  }
+
   // For groups not in KEEP_PREFIX_GROUPS, strip the group prefix
   if (!KEEP_PREFIX_GROUPS.has(groupName)) {
     const groupPrefix = GROUP_PREFIX_MAP[groupName] ?? groupName + "_";
@@ -7403,7 +7408,14 @@ function normalizeParams(
       "cume",
     ]);
     const isRankTypeArg = (v: unknown): boolean =>
-      typeof v === "string" && knownRankTypes.has(v.trim().toLowerCase());
+      typeof v === "string" &&
+      knownRankTypes.has(
+        v
+          .trim()
+          .replace(/^["'`]|["'`]$/g, "")
+          .trim()
+          .toLowerCase(),
+      );
     const isWhereString = (v: unknown): boolean =>
       typeof v === "string" &&
       !/[;]|--|\/\*/.test(v) &&
@@ -7444,18 +7456,84 @@ function normalizeParams(
       "windowCumeDist",
     ].includes(methodName);
 
+    const splitUnquotedDottedRank = (
+      raw: string,
+    ): { table: string; column: string } | null => {
+      const trimmed = raw.trim();
+      let quoteChar: string | null = null;
+      let lastDotIdx = -1;
+      for (let i = 0; i < trimmed.length; i++) {
+        const ch = trimmed[i] ?? "";
+        if (quoteChar !== null) {
+          if (
+            (quoteChar === "[" && ch === "]") ||
+            (quoteChar !== "[" && ch === quoteChar)
+          ) {
+            if (quoteChar !== "[" && trimmed[i + 1] === quoteChar) {
+              i++;
+            } else {
+              quoteChar = null;
+            }
+          }
+        } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+          quoteChar = ch;
+        } else if (ch === ".") {
+          lastDotIdx = i;
+        }
+      }
+      if (lastDotIdx <= 0 || lastDotIdx >= trimmed.length - 1) return null;
+      const tablePart = trimmed.slice(0, lastDotIdx).trim();
+      const columnPart = trimmed.slice(lastDotIdx + 1).trim();
+      if (
+        tablePart === "" ||
+        columnPart === "" ||
+        /^(?:""|''|``|\[\])$/.test(tablePart) ||
+        /^(?:""|''|``|\[\])$/.test(columnPart)
+      ) {
+        return null;
+      }
+      return { table: tablePart, column: columnPart };
+    };
+
+    if (args.length >= 1 && typeof args[0] === "string") {
+      const split0 = splitUnquotedDottedRank(args[0]);
+      if (
+        split0 !== null &&
+        !["main", "temp"].includes(
+          split0.table
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+            .toLowerCase(),
+        ) &&
+        (args.length === 1 ||
+          isRankTypeArg(args[1]) ||
+          isDirectionOnly(args[1]) ||
+          isNumericArg(args[1]) ||
+          isStringArray(args[1]) ||
+          isWhereString(args[1]) ||
+          isRecord(args[1]) ||
+          hasOrderModifier(split0.column))
+      ) {
+        args = [split0.table, split0.column, ...args.slice(1)];
+      }
+    }
+
     if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string"
     ) {
-      const cleanArg0 = args[0]
-        .trim()
+      const rawArg0 = args[0].trim();
+      const cleanArg0 = rawArg0
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim();
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
       const isMainOrTemp = ["main", "temp"].includes(cleanArg0.toLowerCase());
+      const isSwappedMainOrTemp =
+        !isMainOrTemp &&
+        ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !cleanArg0.includes(".");
       const isSchemaId =
         cleanArg0 !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0);
       const hasOrderAt2 =
@@ -7482,8 +7560,11 @@ function normalizeParams(
         isSchemaId &&
         args.length >= 4 &&
         typeof args[2] === "string" &&
-        hasOrderModifier(args[2]) &&
         typeof args[3] === "string" &&
+        !isRankTypeArg(args[2]) &&
+        !isDirectionOnly(args[2]) &&
+        !isNumericArg(args[2]) &&
+        !isWhereString(args[2]) &&
         !isRankTypeArg(args[3]) &&
         !isDirectionOnly(args[3]) &&
         !isNumericArg(args[3]) &&
@@ -7506,6 +7587,22 @@ function normalizeParams(
           /^["'`[].*["'`\]]$/.test(rawTbl)
             ? `${cleanArg0}.${rawTbl}`
             : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      } else if (
+        isSwappedMainOrTemp &&
+        cleanArg0 !== "" &&
+        !hasOrderModifier(args[0]) &&
+        !isDirectionOnly(args[0]) &&
+        !isWhereString(args[0]) &&
+        !isNumericArg(args[0]) &&
+        !isRankTypeArg(args[0]) &&
+        hasOrderAt2
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+          /^["'`[].*["'`\]]$/.test(rawArg0)
+            ? `${cleanArg1}.${rawArg0}`
+            : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
       }
     }
@@ -7662,7 +7759,13 @@ function normalizeParams(
         (v as Set<unknown>).size > 0 &&
         Array.from(v as Set<unknown>).every((item) => typeof item === "string"));
     const isDirectionArg = (v: unknown): boolean =>
-      typeof v === "string" && /^(lag|lead)$/i.test(v.trim());
+      typeof v === "string" &&
+      /^(lag|lead)$/i.test(
+        v
+          .trim()
+          .replace(/^["'`]|["'`]$/g, "")
+          .trim(),
+      );
     const isOrderDirectionOnly = (v: unknown): boolean =>
       typeof v === "string" && /^(?:asc|desc)$/i.test(v.trim());
     const hasOrderModifier = (v: unknown): boolean => {
@@ -7676,18 +7779,111 @@ function normalizeParams(
       return /\S+\s+(?:asc|desc|nulls)\b/i.test(masked);
     };
 
+    const splitUnquotedDottedLagLead = (
+      raw: string,
+    ): { table: string; column: string } | null => {
+      const trimmed = raw.trim();
+      let quoteChar: string | null = null;
+      let lastDotIdx = -1;
+      for (let i = 0; i < trimmed.length; i++) {
+        const ch = trimmed[i] ?? "";
+        if (quoteChar !== null) {
+          if (
+            (quoteChar === "[" && ch === "]") ||
+            (quoteChar !== "[" && ch === quoteChar)
+          ) {
+            if (quoteChar !== "[" && trimmed[i + 1] === quoteChar) {
+              i++;
+            } else {
+              quoteChar = null;
+            }
+          }
+        } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+          quoteChar = ch;
+        } else if (ch === ".") {
+          lastDotIdx = i;
+        }
+      }
+      if (lastDotIdx <= 0 || lastDotIdx >= trimmed.length - 1) return null;
+      const tablePart = trimmed.slice(0, lastDotIdx).trim();
+      const columnPart = trimmed.slice(lastDotIdx + 1).trim();
+      if (
+        tablePart === "" ||
+        columnPart === "" ||
+        /^(?:""|''|``|\[\])$/.test(tablePart) ||
+        /^(?:""|''|``|\[\])$/.test(columnPart)
+      ) {
+        return null;
+      }
+      return { table: tablePart, column: columnPart };
+    };
+
+    if (args.length >= 1 && typeof args[0] === "string") {
+      const split0 = splitUnquotedDottedLagLead(args[0]);
+      if (split0 !== null) {
+        const cleanSplit0Table = split0.table
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim()
+          .toLowerCase();
+        const isThreePart = splitUnquotedDottedLagLead(split0.table) !== null;
+        const hasColKeyInArg1 =
+          isRecord(args[1]) &&
+          ("column" in args[1] ||
+            "valueColumn" in args[1] ||
+            "value_column" in args[1] ||
+            "targetColumn" in args[1] ||
+            "target_column" in args[1] ||
+            "col" in args[1] ||
+            "columnName" in args[1] ||
+            "column_name" in args[1] ||
+            "field" in args[1]);
+        const hasOrderKeyInArg2 =
+          isRecord(args[2]) &&
+          ("orderBy" in args[2] ||
+            "order_by" in args[2] ||
+            "order" in args[2] ||
+            "sort" in args[2] ||
+            "sortBy" in args[2] ||
+            "sort_by" in args[2] ||
+            "orderColumn" in args[2] ||
+            "order_column" in args[2] ||
+            "sortColumn" in args[2] ||
+            "sort_column" in args[2]);
+        if (
+          isThreePart ||
+          (!["main", "temp"].includes(cleanSplit0Table) &&
+            (args.length === 1 ||
+              (args.length === 2 && !hasColKeyInArg1) ||
+              (args.length >= 3 &&
+                (hasOrderModifier(args[1]) ||
+                  isDirectionArg(args[2]) ||
+                  isOrderDirectionOnly(args[2]) ||
+                  isNumericArg(args[2]) ||
+                  isWhereString(args[2]) ||
+                  isStringArray(args[2]) ||
+                  (isRecord(args[2]) && !hasOrderKeyInArg2)))))
+        ) {
+          args = [split0.table, split0.column, ...args.slice(1)];
+        }
+      }
+    }
+
     if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string"
     ) {
-      const cleanArg0 = args[0]
-        .trim()
+      const rawArg0 = args[0].trim();
+      const cleanArg0 = rawArg0
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim();
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
       const isMainOrTemp = ["main", "temp"].includes(cleanArg0.toLowerCase());
+      const isSwappedMainOrTemp =
+        !isMainOrTemp &&
+        ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !cleanArg0.includes(".");
       const isSchemaId =
         cleanArg0 !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0);
       const hasColInOptsAt2 =
@@ -7734,6 +7930,22 @@ function normalizeParams(
           /^["'`[].*["'`\]]$/.test(rawTbl)
             ? `${cleanArg0}.${rawTbl}`
             : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      } else if (
+        isSwappedMainOrTemp &&
+        cleanArg0 !== "" &&
+        !hasOrderModifier(args[0]) &&
+        !isOrderDirectionOnly(args[0]) &&
+        !isWhereString(args[0]) &&
+        !isNumericArg(args[0]) &&
+        !isDirectionArg(args[0]) &&
+        hasColOrOptsAt2
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+          /^["'`[].*["'`\]]$/.test(rawArg0)
+            ? `${cleanArg1}.${rawArg0}`
+            : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
       }
     }

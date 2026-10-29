@@ -774,7 +774,11 @@ const RANK_TYPE_MAP: Record<string, string> = {
 
 const coerceRankType = (val: unknown): unknown => {
   if (typeof val === "string") {
-    const normalized = val.trim().toLowerCase();
+    const normalized = val
+      .trim()
+      .replace(/^["'`]|["'`]$/g, "")
+      .trim()
+      .toLowerCase();
     return RANK_TYPE_MAP[normalized] ?? val;
   }
   return val;
@@ -1045,7 +1049,14 @@ export const WindowLagLeadSchema = z.preprocess(
     column: z.string().trim().min(1).describe("Column to get lag/lead value from"),
     orderBy: z.string().trim().min(1).describe("Column(s) to order by"),
     direction: z.preprocess(
-      (val) => typeof val === "string" ? val.trim().toLowerCase() : val,
+      (val) =>
+        typeof val === "string"
+          ? val
+              .trim()
+              .replace(/^["'`]|["'`]$/g, "")
+              .trim()
+              .toLowerCase()
+          : val,
       z.enum(["lag", "lead"]).optional().default("lag").describe("LAG (previous) or LEAD (next) row")
     ),
     offset: z.preprocess(coerceNumber, z.number().int().min(0).optional().default(1).describe("Number of rows to look back/ahead")),
