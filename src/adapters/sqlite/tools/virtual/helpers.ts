@@ -13,6 +13,7 @@ import {
   parseTableReference,
 } from "../../../../utils/index.js";
 import { rowString } from "../../../../utils/row-accessors.js";
+import { stripSqlComments } from "../../../sqlite-helpers.js";
 
 export interface VirtualTableLookupResult {
   displayTable: string;
@@ -262,17 +263,39 @@ export async function lookupVirtualTable(
     // search defaultSchemas for the literal unquoted table name (handles dotted table names like "dot.test")
     if (!sqlResult.rows || sqlResult.rows.length === 0) {
       const fallbackTableName = schemaPart ? rawUnquotedTable : actualTableName;
+      let firstNonVirtualRows: Record<string, unknown>[] | undefined;
+      let firstNonVirtualSchema = "";
       for (const schema of defaultSchemas) {
         const prefix = quoteSingleIdentifier(schema) + ".";
-        sqlResult = await adapter.executeReadQuery(
+        const candidateResult = await adapter.executeReadQuery(
           `SELECT name, sql, type FROM ${prefix}sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
           [fallbackTableName],
         );
-        if (sqlResult.rows && sqlResult.rows.length > 0) {
-          foundSchema = schema;
-          actualTableName = fallbackTableName;
-          break;
+        if (candidateResult.rows && candidateResult.rows.length > 0) {
+          const firstRow = candidateResult.rows[0];
+          const candidateSql = firstRow ? rowString(firstRow, "sql") : "";
+          const candidateIsVtable = /^\s*CREATE\s+VIRTUAL\s+TABLE\b/i.test(
+            stripSqlComments(candidateSql),
+          );
+          if (candidateIsVtable) {
+            sqlResult = candidateResult;
+            foundSchema = schema;
+            actualTableName = fallbackTableName;
+            break;
+          }
+          if (!firstNonVirtualRows) {
+            firstNonVirtualRows = candidateResult.rows;
+            firstNonVirtualSchema = schema;
+          }
         }
+      }
+      if (
+        (!sqlResult.rows || sqlResult.rows.length === 0) &&
+        firstNonVirtualRows
+      ) {
+        sqlResult = { rows: firstNonVirtualRows };
+        foundSchema = firstNonVirtualSchema;
+        actualTableName = fallbackTableName;
       }
     }
 

@@ -109,16 +109,47 @@ export function createDropVirtualTableTool(
               .map(() => "name COLLATE NOCASE = ?")
               .join(" OR ");
             const triggersResult = await adapter.executeReadQuery(
-              `SELECT name FROM ${safeSchemaPrefix}sqlite_master WHERE type='trigger' AND (${placeholders})`,
+              `SELECT name, sql FROM ${safeSchemaPrefix}sqlite_master WHERE type='trigger' AND (${placeholders})`,
               [...triggerNamesToSearch],
             );
 
             if (triggersResult.rows && triggersResult.rows.length > 0) {
               for (const row of triggersResult.rows) {
+                const rawSql = row["sql"];
+                const triggerSql = typeof rawSql === "string" ? rawSql : "";
                 const triggerName = row["name"];
                 if (
-                  typeof triggerName === "string" &&
-                  triggerName.length <= 255
+                  typeof triggerName !== "string" ||
+                  triggerName.length > 255
+                ) {
+                  continue;
+                }
+
+                // Inspect only the trigger body (after BEGIN) so unrelated user triggers
+                // that do not reference the dropped virtual table in their body are preserved
+                const beginMatch = /\bBEGIN\b([\s\S]*)$/i.exec(triggerSql);
+                const bodySql = beginMatch?.[1] ?? "";
+
+                const singleQuoted = quoteSingleIdentifier(baseTableName);
+                const backticked = `\`${baseTableName.replace(/`/g, "``")}\``;
+                const bracketed = `[${baseTableName.replace(/]/g, "]]")}]`;
+                const sqlLiteral = `'${baseTableName.replace(/'/g, "''")}'`;
+                const bodyUpper = bodySql.toUpperCase();
+                const escapedBase = baseTableName.replace(
+                  /[.*+?^${}()|[\]\\]/g,
+                  "\\$&",
+                );
+                const dmlTargetRegex = new RegExp(
+                  `\\b(?:INTO|FROM|UPDATE)\\s+(?:(?:[a-zA-Z0-9_]+|"[^"]*"|\`[^\`]*\`|\\[[^\\]]*\\])\\s*\\.\\s*)?${escapedBase}\\b`,
+                  "i",
+                );
+
+                if (
+                  bodyUpper.includes(singleQuoted.toUpperCase()) ||
+                  bodyUpper.includes(backticked.toUpperCase()) ||
+                  bodyUpper.includes(bracketed.toUpperCase()) ||
+                  bodyUpper.includes(sqlLiteral.toUpperCase()) ||
+                  dmlTargetRegex.test(bodySql)
                 ) {
                   try {
                     const safeTriggerName = schemaPart

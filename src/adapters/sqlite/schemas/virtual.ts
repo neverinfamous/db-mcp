@@ -459,6 +459,7 @@ export const VirtualTableInfoSchema = z.preprocess(
       resolveAliasesMoved(val, {
         table_name: "tableName",
         table: "tableName",
+        tbl: "tableName",
         name: "tableName",
         vtable: "tableName",
         virtualTable: "tableName",
@@ -471,6 +472,7 @@ export const VirtualTableInfoSchema = z.preprocess(
       [
         "table_name",
         "table",
+        "tbl",
         "name",
         "vtable",
         "virtualTable",
@@ -486,6 +488,7 @@ export const VirtualTableInfoSchema = z.preprocess(
     .object({
       tableName: vtableNameField.describe("Name of the virtual table"),
       table: vtableNameField.optional().describe("Alias for tableName"),
+      tbl: vtableNameField.optional().describe("Alias for tableName"),
       name: vtableNameField.optional().describe("Alias for tableName"),
       vtable: vtableNameField.optional().describe("Alias for tableName"),
       virtualTable: vtableNameField.optional().describe("Alias for tableName"),
@@ -506,6 +509,7 @@ export const DropVirtualTableSchema = z.preprocess(
       resolveAliasesMoved(val, {
         table_name: "tableName",
         table: "tableName",
+        tbl: "tableName",
         name: "tableName",
         vtable: "tableName",
         virtualTable: "tableName",
@@ -521,6 +525,7 @@ export const DropVirtualTableSchema = z.preprocess(
       [
         "table_name",
         "table",
+        "tbl",
         "name",
         "vtable",
         "virtualTable",
@@ -540,6 +545,7 @@ export const DropVirtualTableSchema = z.preprocess(
     .object({
       tableName: vtableNameField.describe("Name of the virtual table to drop"),
       table: vtableNameField.optional().describe("Alias for tableName"),
+      tbl: vtableNameField.optional().describe("Alias for tableName"),
       name: vtableNameField.optional().describe("Alias for tableName"),
       vtable: vtableNameField.optional().describe("Alias for tableName"),
       virtualTable: vtableNameField.optional().describe("Alias for tableName"),

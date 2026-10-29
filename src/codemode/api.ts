@@ -20263,6 +20263,7 @@ function normalizeParams(
         "tableName" in args[1] ||
         "table_name" in args[1] ||
         "table" in args[1] ||
+        "tbl" in args[1] ||
         "name" in args[1] ||
         "vtable" in args[1] ||
         "virtualTable" in args[1] ||
@@ -20318,6 +20319,7 @@ function normalizeParams(
       ("tableName" in trailingOpts ||
         "table_name" in trailingOpts ||
         "table" in trailingOpts ||
+        "tbl" in trailingOpts ||
         "name" in trailingOpts ||
         "vtable" in trailingOpts ||
         "virtualTable" in trailingOpts ||
