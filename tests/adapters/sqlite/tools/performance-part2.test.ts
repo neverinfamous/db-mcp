@@ -483,6 +483,13 @@ describe("Performance Part 2 Tools", () => {
       expect(setColsAndCond.success && setColsAndCond.totalColumnsAnalyzed === 1 && setColsAndCond.totalAnomalies === 0).toBe(true);
       const auxColObj = (await api.performance["detectQueryAnomalies"]?.("aux_anom", "aux_items", { column: "price", threshold: 1.5 })) as { success: boolean; totalColumnsAnalyzed: number };
       expect(auxColObj.success && auxColObj.totalColumnsAnalyzed === 1).toBe(true);
+      const bigIntPos = (await api.performance["detectQueryAnomalies"]?.("sales", "price", 2n, 5n)) as { success: boolean; totalColumnsAnalyzed: number };
+      expect(bigIntPos.success && bigIntPos.totalColumnsAnalyzed === 1).toBe(true);
+      const swapMainCol = (await api.performance["detectQueryAnomalies"]?.("sales", "main", "price")) as { success: boolean; totalColumnsAnalyzed: number };
+      const swapMainArr = (await api.performance["detectQueryAnomalies"]?.("sales", "main", ["price"])) as { success: boolean; totalColumnsAnalyzed: number };
+      const swapMainObj = (await api.performance["detectQueryAnomalies"]?.("sales", "main", { column: "price", threshold: '"1.5"' })) as { success: boolean; totalColumnsAnalyzed: number };
+      const quotedBoolHit = (await api.performance["indexHitRate"]?.({ table: "sales", excludeSystemIndexes: '"true"' })) as { success: boolean };
+      expect(swapMainCol.totalColumnsAnalyzed === 1 && swapMainArr.totalColumnsAnalyzed === 1 && swapMainObj.totalColumnsAnalyzed === 1 && quotedBoolHit.success).toBe(true);
     },
     60000,
   );

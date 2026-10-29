@@ -15947,10 +15947,19 @@ function normalizeParams(
       !["main", "temp"].includes(clean1.toLowerCase()) &&
       (["main", "temp"].includes(clean0.toLowerCase()) ||
         arg2IndicatesColumnAfterSchemaTable);
+    const isSecondSchemaArg =
+      !isLeadingSchemaArg &&
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      !["main", "temp"].includes(clean0.toLowerCase()) &&
+      ["main", "temp"].includes(clean1.toLowerCase());
     const dynamicMapping: string[] = isLeadingSchemaArg
       ? ["schema", "table"]
-      : ["table"];
-    const startIdx = isLeadingSchemaArg ? 2 : 1;
+      : isSecondSchemaArg
+        ? ["table", "schema"]
+        : ["table"];
+    const startIdx = isLeadingSchemaArg || isSecondSchemaArg ? 2 : 1;
     const restKeys = ["column", "threshold", "limit", "conditions"];
     for (let i = startIdx; i < args.length; i++) {
       const arg = args[i];
@@ -15959,14 +15968,21 @@ function normalizeParams(
         if (fallback !== undefined) dynamicMapping.push(fallback);
         continue;
       }
+      const unquotedArgStr =
+        typeof arg === "string"
+          ? arg
+              .trim()
+              .replace(/^([`"'])(.*)\1$/, "$2")
+              .trim()
+          : "";
       const isNumericStr =
         typeof arg === "string" &&
-        arg.trim() !== "" &&
-        Number.isFinite(Number(arg.trim())) &&
+        unquotedArgStr !== "" &&
+        Number.isFinite(Number(unquotedArgStr)) &&
         (dynamicMapping.includes("column") ||
           dynamicMapping.includes("columns") ||
           dynamicMapping.includes("threshold"));
-      if (typeof arg === "number" || isNumericStr) {
+      if (typeof arg === "number" || typeof arg === "bigint" || isNumericStr) {
         if (!dynamicMapping.includes("threshold")) {
           dynamicMapping.push("threshold");
         } else if (!dynamicMapping.includes("limit")) {

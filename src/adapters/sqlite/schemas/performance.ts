@@ -45,7 +45,10 @@ const coerceNumber = (val: unknown): unknown => {
     return val;
   }
   if (typeof val === "string") {
-    const trimmed = val.trim();
+    const trimmed = val
+      .trim()
+      .replace(/^([`"'])(.*)\1$/, "$2")
+      .trim();
     if (trimmed === "") return undefined;
     if (!/^[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/.test(trimmed)) return val;
     const num = Number(trimmed);
@@ -57,7 +60,11 @@ const coerceNumber = (val: unknown): unknown => {
 const coerceBoolean = (val: unknown): unknown => {
   if (val === null) return undefined;
   if (typeof val === "string") {
-    const lower = val.trim().toLowerCase();
+    const lower = val
+      .trim()
+      .replace(/^([`"'])(.*)\1$/, "$2")
+      .trim()
+      .toLowerCase();
     if (lower === "") return undefined;
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
