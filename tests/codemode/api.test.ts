@@ -2201,6 +2201,21 @@ describe("codemode api", () => {
         expect.any(Object),
       );
 
+      await histApi["migrationHistory"]?.("agent", {
+        status: "applied",
+        limit: 5,
+      });
+      expect(historyTool.handler).toHaveBeenCalledWith(
+        { sourceSystem: "agent", status: "applied", limit: 5 },
+        expect.any(Object),
+      );
+
+      await histApi["migrationHistory"]?.(5, { limit: 10, compact: true });
+      expect(historyTool.handler).toHaveBeenCalledWith(
+        { offset: 5, limit: 10, compact: true },
+        expect.any(Object),
+      );
+
       await migrationApi["migrationRollback"]?.(1n, true);
       expect(rollbackTool.handler).toHaveBeenCalledWith(
         { id: 1n, dryRun: true },

@@ -6920,7 +6920,26 @@ function normalizeParams(
       if (isBoolLike && !dynamicMapping.includes("compact")) {
         dynamicMapping.push("compact");
       } else if (isNumLike) {
-        if (!dynamicMapping.includes("limit")) {
+        const laterHasLimitOnly = args.slice(i + 1).some(
+          (a) =>
+            isRecord(a) &&
+            (a["limit"] !== undefined ||
+              a["maxResults"] !== undefined ||
+              a["max_results"] !== undefined ||
+              a["maxRows"] !== undefined ||
+              a["max_rows"] !== undefined ||
+              a["topK"] !== undefined ||
+              a["top_k"] !== undefined ||
+              a["pageSize"] !== undefined ||
+              a["page_size"] !== undefined) &&
+            a["offset"] === undefined &&
+            a["pageOffset"] === undefined &&
+            a["page_offset"] === undefined &&
+            a["skip"] === undefined,
+        );
+        if (laterHasLimitOnly && !dynamicMapping.includes("offset")) {
+          dynamicMapping.push("offset");
+        } else if (!dynamicMapping.includes("limit")) {
           dynamicMapping.push("limit");
         } else if (!dynamicMapping.includes("offset")) {
           dynamicMapping.push("offset");
@@ -6929,7 +6948,13 @@ function normalizeParams(
           if (fallback !== undefined) dynamicMapping.push(fallback);
         }
       } else if (typeof arg === "string") {
-        const laterHasStatus = args.slice(i + 1).some(isStatusLikeStr);
+        const laterHasStatus = args
+          .slice(i + 1)
+          .some(
+            (a) =>
+              isStatusLikeStr(a) ||
+              (isRecord(a) && a["status"] !== undefined && a["status"] !== null),
+          );
         if (
           !isStatusLikeStr(arg) &&
           laterHasStatus &&
