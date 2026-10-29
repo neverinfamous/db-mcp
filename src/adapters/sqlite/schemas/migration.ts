@@ -300,15 +300,22 @@ function normalizeMigrationRollbackInput(val: unknown): unknown {
     migration_id: "id",
     dry_run: "dryRun",
   };
+  const optionalKnownKeys = new Set(["id", "version", "dryRun"]);
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(val)) {
     if (!(k in aliasMap)) {
+      if (optionalKnownKeys.has(k) && v === null) {
+        continue;
+      }
       out[k] = v;
     }
   }
   for (const [k, v] of Object.entries(val)) {
     const canonical = aliasMap[k];
     if (canonical !== undefined && out[canonical] === undefined) {
+      if (v === null) {
+        continue;
+      }
       out[canonical] = v;
     }
   }

@@ -2129,6 +2129,12 @@ describe("codemode api", () => {
         expect.any(Object),
       );
 
+      await migrationApi["migrationRollback"]?.("2.0.0", null, true);
+      expect(rollbackTool.handler).toHaveBeenCalledWith(
+        { version: "2.0.0", id: null, dryRun: true },
+        expect.any(Object),
+      );
+
       const historyTool: ToolDefinition = {
         name: "sqlite_migration_history",
         description: "Migration history",

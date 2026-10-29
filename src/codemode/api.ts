@@ -6856,7 +6856,11 @@ function normalizeParams(
         effectiveParamMapping = ["dryRun", "version", "id"];
       }
     } else if (typeof args[0] === "string") {
-      if (typeof args[1] === "number" || typeof args[1] === "bigint") {
+      if (
+        typeof args[1] === "number" ||
+        typeof args[1] === "bigint" ||
+        ((args[1] === null || args[1] === undefined) && args.length >= 3)
+      ) {
         effectiveParamMapping = ["version", "id", "dryRun"];
       } else {
         effectiveParamMapping = ["version", "dryRun"];

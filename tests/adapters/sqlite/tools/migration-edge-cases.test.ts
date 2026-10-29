@@ -320,6 +320,33 @@ describe("Migration Tools Edge Cases", () => {
       expect(dryRunResult.success).toBe(true);
       expect(dryRunResult.dryRun).toBe(true);
       expect(dryRunResult.rollbackSql).toBe("DROP TABLE snake_t");
+
+      const nullVersionDryRun = (await tools.get("sqlite_migration_rollback")?.({
+        id: null,
+        migrationId: 1,
+        version: null,
+        dryRun: null,
+        dry_run: true,
+      })) as {
+        success: boolean;
+        dryRun: boolean;
+        rollbackSql: string;
+      };
+      expect(nullVersionDryRun.success).toBe(true);
+      expect(nullVersionDryRun.dryRun).toBe(true);
+      expect(nullVersionDryRun.rollbackSql).toBe("DROP TABLE snake_t");
+
+      const bothNullRes = (await tools.get("sqlite_migration_rollback")?.({
+        id: null,
+        version: null,
+      })) as {
+        success: boolean;
+        code: string;
+        error: string;
+      };
+      expect(bothNullRes.success).toBe(false);
+      expect(bothNullRes.code).toBe("VALIDATION_ERROR");
+      expect(bothNullRes.error).toContain("Either id or version must be provided");
     });
 
     it("should reject non-positive, float, or hex id in migrationRollback", async () => {
