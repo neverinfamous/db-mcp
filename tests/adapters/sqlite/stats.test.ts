@@ -164,6 +164,73 @@ describe("Stats Tools", () => {
       );
       expect(electronics?.["_mcp_stat_value"]).toBe(3);
     });
+
+    it("should support 4-arg positional count with valueColumn, dotted table.column splitting, and reject unsafe positional WHERE clauses", async () => {
+      const { createSqliteApi } = await import(
+        "../../../src/codemode/api.js"
+      );
+      const sqlite = createSqliteApi(
+        adapter.getToolDefinitions(),
+      ).createSandboxBindings() as {
+        stats: {
+          statsGroupBy: (...args: unknown[]) => Promise<{
+            success: boolean;
+            statistic?: string;
+            results?: Record<string, unknown>[];
+            code?: string;
+          }>;
+        };
+      };
+
+      await adapter.executeWriteQuery(
+        "CREATE TABLE gb_nulls (grp TEXT, val REAL)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO gb_nulls VALUES ('A', 10), ('A', NULL), ('B', NULL)",
+      );
+
+      // 4-arg positional (table, valueColumn, groupByColumn, "count") should count non-null valueColumn
+      const pos4Count = await sqlite.stats.statsGroupBy(
+        "gb_nulls",
+        "val",
+        "grp",
+        "count",
+      );
+      expect(pos4Count.success).toBe(true);
+      expect(pos4Count.results).toEqual([
+        { grp: "B", _mcp_stat_value: 0 },
+        { grp: "A", _mcp_stat_value: 1 },
+      ]);
+
+      // Dotted table.column in table parameter with stat: "sum"
+      const dottedSum = await sqlite.stats.statsGroupBy({
+        table: "sales.amount",
+        groupBy: "category",
+        stat: "sum",
+      });
+      expect(dottedSum.success).toBe(true);
+      expect(dottedSum.results).toEqual([
+        { category: "Gadgets", _mcp_stat_value: 450 },
+        { category: "Electronics", _mcp_stat_value: 350 },
+      ]);
+
+      // 1-arg dotted table.groupByColumn for default count
+      const dottedGroupCount = await sqlite.stats.statsGroupBy("sales.category");
+      expect(dottedGroupCount.success).toBe(true);
+      expect(dottedGroupCount.results).toEqual([
+        { category: "Gadgets", _mcp_stat_value: 2 },
+        { category: "Electronics", _mcp_stat_value: 3 },
+      ]);
+
+      // Unsafe positional WHERE clause should return UNSAFE_WHERE_CLAUSE
+      const unsafeWhere = await sqlite.stats.statsGroupBy(
+        "sales",
+        "category",
+        "1=1; DROP TABLE sales",
+      );
+      expect(unsafeWhere.success).toBe(false);
+      expect(unsafeWhere.code).toBe("UNSAFE_WHERE_CLAUSE");
+    });
   });
 
   describe("sqlite_stats_top_n", () => {
@@ -824,6 +891,55 @@ describe("Stats Tools", () => {
 
       expect(result.buckets).toBeDefined();
       expect(result.buckets.length).toBeGreaterThan(0);
+    });
+
+    it("should support dotted table.column references, reject invalid 3rd-arg bucket strings with VALIDATION_ERROR, and reject unsafe positional WHERE clauses", async () => {
+      const { createSqliteApi } = await import(
+        "../../../src/codemode/api.js"
+      );
+      const sqlite = createSqliteApi(
+        adapter.getToolDefinitions(),
+      ).createSandboxBindings() as {
+        stats: {
+          statsHistogram: (...args: unknown[]) => Promise<{
+            success: boolean;
+            column?: string;
+            buckets?: { bucket: number; min: number; max: number; count: number }[];
+            code?: string;
+          }>;
+        };
+      };
+
+      const dotted1Arg = await sqlite.stats.statsHistogram("sales.amount");
+      expect(dotted1Arg.success).toBe(true);
+      expect(dotted1Arg.buckets).toHaveLength(10);
+
+      const dotted2Arg = await sqlite.stats.statsHistogram("sales.amount", 4);
+      expect(dotted2Arg.success).toBe(true);
+      expect(dotted2Arg.buckets).toHaveLength(4);
+
+      const dottedObj = await sqlite.stats.statsHistogram({
+        table: "sales.amount",
+        buckets: 3,
+      });
+      expect(dottedObj.success).toBe(true);
+      expect(dottedObj.buckets).toHaveLength(3);
+
+      const invalidBuckets = await sqlite.stats.statsHistogram(
+        "sales",
+        "amount",
+        "invalid_buckets",
+      );
+      expect(invalidBuckets.success).toBe(false);
+      expect(invalidBuckets.code).toBe("VALIDATION_ERROR");
+
+      const unsafeWhere = await sqlite.stats.statsHistogram(
+        "sales",
+        "amount",
+        "1=1; DROP TABLE sales",
+      );
+      expect(unsafeWhere.success).toBe(false);
+      expect(unsafeWhere.code).toBe("UNSAFE_WHERE_CLAUSE");
     });
   });
 

@@ -97,7 +97,7 @@ function computeRange(
  * Split a `table.column` or `schema.table.column` reference at the last
  * unquoted dot when both parts are non-empty and non-blank.
  */
-function splitDottedTableColumn(
+export function splitDottedTableColumn(
   raw: string,
 ): { table: string; column: string } | null {
   const trimmed = raw.trim();
@@ -674,16 +674,10 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (tableName === undefined || tableName === null)
           throw new ValidationError("table (or tableName) is required");
-        if (
-          (rawValueCol === undefined || rawValueCol === null) &&
-          statType !== "count"
-        )
-          throw new ValidationError("valueColumn (or column) is required");
-        if (groupByCol === undefined || groupByCol === null)
-          throw new ValidationError("groupByColumn (or groupBy) is required");
 
         let effectiveTable = tableName;
         let effectiveRawValueCol = rawValueCol;
+        let effectiveGroupByCol = groupByCol;
         let tableCheck: { schema: string; table: string };
         try {
           tableCheck = await validateTableExists(adapter, effectiveTable);
@@ -696,7 +690,26 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
               recovered = await validateTableExists(adapter, swapped);
               effectiveTable = swapped;
             } catch {
-              // ignore
+              const split = splitDottedTableColumn(effectiveTable);
+              if (split !== null) {
+                try {
+                  recovered = await validateTableExists(adapter, split.table);
+                  effectiveTable = split.table;
+                  if (
+                    (effectiveGroupByCol === undefined ||
+                      effectiveGroupByCol === null) &&
+                    (effectiveRawValueCol === undefined ||
+                      effectiveRawValueCol === null) &&
+                    statType === "count"
+                  ) {
+                    effectiveGroupByCol = split.column;
+                  } else {
+                    effectiveRawValueCol ??= split.column;
+                  }
+                } catch {
+                  // ignore
+                }
+              }
             }
           } else if (
             effectiveRawValueCol !== undefined &&
@@ -726,6 +739,15 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
           tableCheck = recovered;
         }
 
+        if (
+          (effectiveRawValueCol === undefined ||
+            effectiveRawValueCol === null) &&
+          statType !== "count"
+        )
+          throw new ValidationError("valueColumn (or column) is required");
+        if (effectiveGroupByCol === undefined || effectiveGroupByCol === null)
+          throw new ValidationError("groupByColumn (or groupBy) is required");
+
         const initialValueCol =
           (effectiveRawValueCol === undefined ||
             effectiveRawValueCol === null) &&
@@ -749,7 +771,7 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
           valueCol = "*";
         }
 
-        let colsToValidate = [groupByCol];
+        let colsToValidate = [effectiveGroupByCol];
         if (valueCol !== "*" && valueCol !== "1") {
           colsToValidate.push(valueCol);
         }
@@ -783,7 +805,7 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
                   input.column !== effectiveRawValueCol
                     ? input.column
                     : "*";
-                const nextCols = [groupByCol];
+                const nextCols = [effectiveGroupByCol];
                 if (nextValueCol !== "*" && nextValueCol !== "1") {
                   nextCols.push(nextValueCol);
                 }
@@ -821,7 +843,7 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const table = formatStatTable(effectiveTable, tableCheck);
-        const resolvedGroupByCol = resolvedCols[0] ?? groupByCol;
+        const resolvedGroupByCol = resolvedCols[0] ?? effectiveGroupByCol;
         const resolvedValueCol =
           valueCol !== "*" && valueCol !== "1"
             ? (resolvedCols[1] ?? valueCol)

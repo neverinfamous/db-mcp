@@ -6,6 +6,7 @@ import {
   buildStatWhereClause,
   resolveStatWhereAliases,
 } from "./helpers.js";
+import { splitDottedTableColumn } from "./basic.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
@@ -59,6 +60,29 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
           count: "buckets",
         });
         aliasedParams = resolveStatWhereAliases(aliasedParams);
+        if (
+          typeof aliasedParams === "object" &&
+          aliasedParams !== null &&
+          !Array.isArray(aliasedParams)
+        ) {
+          const rec = aliasedParams as Record<string, unknown>;
+          if (typeof rec["table"] === "string" && rec["column"] === undefined) {
+            const split = splitDottedTableColumn(rec["table"]);
+            if (split !== null) {
+              rec["table"] = split.table;
+              rec["column"] = split.column;
+            }
+          } else if (
+            typeof rec["column"] === "string" &&
+            rec["table"] === undefined
+          ) {
+            const split = splitDottedTableColumn(rec["column"]);
+            if (split !== null) {
+              rec["table"] = split.table;
+              rec["column"] = split.column;
+            }
+          }
+        }
         const input = HistogramSchema.parse(aliasedParams);
 
         let effectiveTable = input.table;
@@ -89,6 +113,33 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
                   effectiveColumn = partB;
                 } catch {
                   // ignore
+                }
+              }
+            }
+            if (!recovered) {
+              const split = splitDottedTableColumn(effectiveTable);
+              if (split !== null) {
+                let splitTableExists = false;
+                try {
+                  await validateTableExists(adapter, split.table);
+                  splitTableExists = true;
+                } catch {
+                  // ignore
+                }
+                if (splitTableExists) {
+                  await validateColumnExists(
+                    adapter,
+                    split.table,
+                    split.column,
+                  );
+                  await validateNumericColumn(
+                    adapter,
+                    split.table,
+                    split.column,
+                  );
+                  throw new ValidationError(
+                    `buckets: Invalid input '${effectiveColumn}' (expected integer between 1 and 100 or a valid WHERE clause)`,
+                  );
                 }
               }
             }

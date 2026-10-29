@@ -8939,6 +8939,8 @@ function normalizeParams(
       (/[=<>!]|\s+(?:is|in|like|glob|between|and|or|not)\s+|\s+null\b/i.test(v) ||
         (v.trim().startsWith("{") && v.trim().endsWith("}")) ||
         (v.trim().startsWith("[") && v.trim().endsWith("]")));
+    const isUnsafeWhereString = (v: unknown): boolean =>
+      typeof v === "string" && /[;]|--|\/\*/.test(v);
     const hasGroupOption = (v: unknown): boolean =>
       isRecord(v) &&
       ("groupBy" in v ||
@@ -8971,6 +8973,7 @@ function normalizeParams(
     const isCondArg = (v: unknown): boolean =>
       Array.isArray(v) ||
       isWhereString(v) ||
+      isUnsafeWhereString(v) ||
       (isRecord(v) && !hasGroupOption(v));
 
     if (
@@ -8994,6 +8997,7 @@ function normalizeParams(
         typeof args[2] === "string" &&
         typeof args[3] === "string" &&
         !isWhereString(args[2]) &&
+        !isUnsafeWhereString(args[2]) &&
         !isOrderByWord(args[2]) &&
         !isOrderDirWord(args[2]) &&
         !isNumericLimit(args[2]) &&
@@ -9005,12 +9009,14 @@ function normalizeParams(
       if (
         cleanArg0 !== "" &&
         !isWhereString(args[0]) &&
+        !isUnsafeWhereString(args[0]) &&
         !isStatWord(args[0]) &&
         cleanArg1 !== "" &&
         cleanArg1 !== "*" &&
         cleanArg1 !== "1" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !isWhereString(args[1]) &&
+        !isUnsafeWhereString(args[1]) &&
         !isStatWord(args[1]) &&
         !isOrderByWord(args[1]) &&
         !isOrderDirWord(args[1]) &&
@@ -9028,6 +9034,7 @@ function normalizeParams(
         cleanArg0 !== "*" &&
         cleanArg0 !== "1" &&
         !isWhereString(args[0]) &&
+        !isUnsafeWhereString(args[0]) &&
         !isStatWord(args[0]) &&
         !isOrderByWord(args[0]) &&
         !isOrderDirWord(args[0])
@@ -9048,6 +9055,7 @@ function normalizeParams(
         typeof v === "string" &&
         v.trim() !== "" &&
         !isWhereString(v) &&
+        !isUnsafeWhereString(v) &&
         !isStatWord(v) &&
         !isOrderByWord(v) &&
         !isOrderDirWord(v) &&
@@ -9127,6 +9135,8 @@ function normalizeParams(
       (/[=<>!]|\s+(?:is|in|like|glob|between|and|or|not)\s+|\s+null\b/i.test(v) ||
         (v.trim().startsWith("{") && v.trim().endsWith("}")) ||
         (v.trim().startsWith("[") && v.trim().endsWith("]")));
+    const isUnsafeWhereString = (v: unknown): boolean =>
+      typeof v === "string" && /[;]|--|\/\*/.test(v);
     const isBucketNum = (v: unknown): boolean =>
       (typeof v === "number" && Number.isFinite(v)) ||
       typeof v === "bigint" ||
@@ -9149,6 +9159,7 @@ function normalizeParams(
         typeof args[2] === "string" &&
         args[2].trim() !== "" &&
         !isWhereString(args[2]) &&
+        !isUnsafeWhereString(args[2]) &&
         !isBucketNum(args[2]);
       const isSchemaWithRecord =
         isRecord(args[2]) &&
@@ -9175,10 +9186,12 @@ function normalizeParams(
       if (
         cleanArg0 !== "" &&
         !isWhereString(args[0]) &&
+        !isUnsafeWhereString(args[0]) &&
         !isBucketNum(args[0]) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !isWhereString(args[1]) &&
+        !isUnsafeWhereString(args[1]) &&
         !isBucketNum(args[1]) &&
         (thirdIsCol || isSchemaWithRecord)
       ) {
@@ -9192,6 +9205,7 @@ function normalizeParams(
         isSwappedMainOrTemp &&
         cleanArg0 !== "" &&
         !isWhereString(args[0]) &&
+        !isUnsafeWhereString(args[0]) &&
         !isBucketNum(args[0]) &&
         (thirdIsCol || isSchemaWithRecord)
       ) {
@@ -9204,8 +9218,26 @@ function normalizeParams(
       }
     }
     if (
+      args.length >= 2 &&
+      typeof args[0] === "string" &&
+      args[0].includes(".") &&
+      (isBucketNum(args[1]) ||
+        isWhereString(args[1]) ||
+        isUnsafeWhereString(args[1]) ||
+        Array.isArray(args[1]))
+    ) {
+      effectiveParamMapping =
+        isWhereString(args[1]) ||
+        isUnsafeWhereString(args[1]) ||
+        Array.isArray(args[1])
+          ? ["table", "conditions", "buckets"]
+          : ["table", "buckets", "conditions"];
+    } else if (
       args.length >= 3 &&
-      (Array.isArray(args[2]) || isRecord(args[2]) || isWhereString(args[2]))
+      (Array.isArray(args[2]) ||
+        isRecord(args[2]) ||
+        isWhereString(args[2]) ||
+        isUnsafeWhereString(args[2]))
     ) {
       effectiveParamMapping = ["table", "column", "conditions", "buckets"];
     }
