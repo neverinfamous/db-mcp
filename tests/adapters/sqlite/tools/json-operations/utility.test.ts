@@ -772,6 +772,25 @@ describe("JSON Operations Tools - Utility", () => {
       })) as { success: boolean; code?: string };
       expect(wrongSchemaRowidConv.success).toBe(false);
       expect(wrongSchemaRowidConv.code).toBe("COLUMN_NOT_FOUND");
+
+      // Dotted table.column single-arg/2-arg and collection alias support
+      await adapter.executeWriteQuery(
+        `INSERT INTO strict_conv_j11 VALUES (2, '{"a":2}', '{"b":3}'), (3, '{"a":3}', '{"b":4}')`,
+      );
+      const dottedConvRes = (await api.json["jsonbConvert"]?.(
+        "strict_conv_j11.any_doc",
+        { id: 2 },
+      )) as { success: boolean; rowsAffected: number };
+      expect(dottedConvRes.success).toBe(true);
+      expect(dottedConvRes.rowsAffected).toBe(1);
+
+      const collAliasConvRes = (await api.json["jsonbConvert"]?.("main", {
+        collection: "strict_conv_j11",
+        column: "any_doc",
+        where: { id: 3 },
+      })) as { success: boolean; rowsAffected: number };
+      expect(collAliasConvRes.success).toBe(true);
+      expect(collAliasConvRes.rowsAffected).toBe(1);
     });
   });
 
@@ -983,6 +1002,31 @@ describe("JSON Operations Tools - Utility", () => {
       })) as { success: boolean; code?: string };
       expect(wrongSchemaRowidInfo.success).toBe(false);
       expect(wrongSchemaRowidInfo.code).toBe("COLUMN_NOT_FOUND");
+
+      // Dotted table.column single-arg/2-arg and collection alias support
+      const dottedInfoRes = (await api.json["storageInfo"]?.(
+        "strict_info_j11.doc",
+        5,
+        { id: 1 },
+      )) as { success: boolean; sampleSize: number };
+      expect(dottedInfoRes.success).toBe(true);
+      expect(dottedInfoRes.sampleSize).toBe(1);
+
+      const collAliasInfoRes = (await api.json["storageInfo"]?.("main", {
+        collection: "strict_info_j11",
+        column: "doc",
+      })) as { success: boolean; sampleSize: number };
+      expect(collAliasInfoRes.success).toBe(true);
+      expect(collAliasInfoRes.sampleSize).toBe(1);
+
+      const colOnlyDottedInfoRes = (await tools.get(
+        "sqlite_json_storage_info",
+      )?.({
+        schema: "main",
+        column: "strict_info_j11.doc",
+      })) as { success: boolean; sampleSize: number };
+      expect(colOnlyDottedInfoRes.success).toBe(true);
+      expect(colOnlyDottedInfoRes.sampleSize).toBe(1);
     });
   });
 

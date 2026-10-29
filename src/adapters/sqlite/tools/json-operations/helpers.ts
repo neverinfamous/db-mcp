@@ -19,7 +19,10 @@ import {
   quoteTableColumn,
   normalizeConvenienceConditions,
 } from "../core/convenience.js";
-import { validateConvenienceTableExists } from "../core/convenience-schemas.js";
+import {
+  preprocessTableParams,
+  validateConvenienceTableExists,
+} from "../core/convenience-schemas.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { isDateObject } from "../json-helpers/helpers.js";
 
@@ -485,7 +488,15 @@ function splitLastUnquotedDot(
 export async function resolveDottedTableColumnParam(
   adapter: SqliteAdapter,
   params: unknown,
-  pathsTargetKey: "path" | "paths" | "selectPaths" | "sets" | "value" = "path",
+  pathsTargetKey:
+    | "path"
+    | "paths"
+    | "selectPaths"
+    | "sets"
+    | "value"
+    | "sampleSize"
+    | "expectedVersion"
+    | "outputFormat" = "path",
 ): Promise<unknown> {
   if (!isRecord(params)) return params;
   const rawTable = params["table"];
@@ -611,6 +622,10 @@ export async function resolveDottedTableColumnParam(
     /[=<>!]|--|\/\*|;|^\s*not\s+|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(
       rawCol,
     );
+  const isRawColOutputFormatStr =
+    pathsTargetKey === "outputFormat" &&
+    typeof rawCol === "string" &&
+    /^(?:preserve|text|jsonb)$/i.test(rawCol.trim());
   if (
     typeof rawTable === "string" &&
     (rawCol === undefined ||
@@ -621,6 +636,7 @@ export async function resolveDottedTableColumnParam(
       isRawColPathsLike ||
       isRawColFilterOrCondObj ||
       isRawColWhereClauseStr ||
+      isRawColOutputFormatStr ||
       typeof rawCol === "number" ||
       typeof rawCol === "bigint" ||
       (typeof rawCol === "string" && /^-?\d+$/.test(rawCol.trim())) ||
@@ -772,12 +788,27 @@ export async function resolveDottedTableColumnParam(
             if (params["whereClause"] === undefined) {
               nextParams["whereClause"] = rawCol;
             }
+          } else if (isRawColOutputFormatStr) {
+            if (params["outputFormat"] === undefined) {
+              nextParams["outputFormat"] = rawCol;
+            }
           } else if (
             rawCol !== undefined &&
             rawCol !== null &&
             (typeof rawCol !== "string" || /^-?\d+$/.test(rawCol.trim()))
           ) {
-            if (params["limit"] === undefined) {
+            if (pathsTargetKey === "sampleSize") {
+              if (params["sampleSize"] === undefined) {
+                nextParams["sampleSize"] = rawCol;
+              }
+            } else if (
+              pathsTargetKey === "expectedVersion" ||
+              pathsTargetKey === "outputFormat"
+            ) {
+              if (params["expectedVersion"] === undefined) {
+                nextParams["expectedVersion"] = rawCol;
+              }
+            } else if (params["limit"] === undefined) {
               nextParams["limit"] = rawCol;
             } else if (params["offset"] === undefined) {
               nextParams["offset"] = params["limit"];
@@ -785,7 +816,9 @@ export async function resolveDottedTableColumnParam(
             }
           }
           const resolvedNext =
-            pathsTargetKey === "value"
+            pathsTargetKey === "value" ||
+            nextParams["conditions"] !== params["conditions"] ||
+            nextParams["whereClause"] !== params["whereClause"]
               ? (resolveConditionsPolymorphism(nextParams) as Record<
                   string,
                   unknown
@@ -833,16 +866,28 @@ export async function resolveDottedTableColumnParam(
   } else if (rawTable === undefined && typeof rawCol === "string") {
     const split = splitLastUnquotedDot(rawCol.trim());
     if (split !== null) {
+      const candidateParams = preprocessTableParams({
+        ...params,
+        table: split.prefix,
+        column: split.suffix,
+      });
+      const candidateTable =
+        isRecord(candidateParams) &&
+        typeof candidateParams["table"] === "string"
+          ? candidateParams["table"]
+          : split.prefix;
       const prefixExists = await validateConvenienceTableExists(
         adapter,
-        split.prefix,
+        candidateTable,
       );
       if (prefixExists === null) {
-        return {
-          ...params,
-          table: split.prefix,
-          column: split.suffix,
-        };
+        return isRecord(candidateParams)
+          ? candidateParams
+          : {
+              ...params,
+              table: candidateTable,
+              column: split.suffix,
+            };
       }
     }
   }

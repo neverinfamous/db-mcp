@@ -51,6 +51,7 @@ import {
   resolveConditionsPolymorphism,
   unwrapSingleStringFields,
   resolveAttachedSchemaPositionalShift,
+  resolveDottedTableColumnParam,
   resolveValidatedColumnAndConditions,
 } from "./helpers.js";
 import {
@@ -305,30 +306,36 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        const aliasedParams = await resolveAttachedSchemaPositionalShift(
+        const aliasedParams = await resolveDottedTableColumnParam(
           adapter,
-          unwrapSingleStringFields(
-            preprocessTableParams(
-              resolveConditionsPolymorphism(
-                resolveAliases(params, {
-                  tableName: "table",
-                  name: "table",
-                  tbl: "table",
-                  columnName: "column",
-                  col: "column",
-                  jsonColumn: "column",
-                  field: "column",
-                  dataColumn: "column",
-                  condition: "conditions",
-                  filter: "conditions",
-                  where: "whereClause",
-                  version: "expectedVersion",
-                }),
+          await resolveAttachedSchemaPositionalShift(
+            adapter,
+            unwrapSingleStringFields(
+              preprocessTableParams(
+                resolveConditionsPolymorphism(
+                  resolveAliases(params, {
+                    tableName: "table",
+                    name: "table",
+                    tbl: "table",
+                    collection: "table",
+                    collectionName: "table",
+                    columnName: "column",
+                    col: "column",
+                    jsonColumn: "column",
+                    field: "column",
+                    dataColumn: "column",
+                    condition: "conditions",
+                    filter: "conditions",
+                    where: "whereClause",
+                    version: "expectedVersion",
+                  }),
+                ),
               ),
+              ["table", "column"],
             ),
-            ["table", "column"],
+            "whereClause",
           ),
-          "whereClause",
+          "expectedVersion",
         );
         input = JsonbConvertSchema.parse(aliasedParams);
       } catch (error: unknown) {
@@ -604,32 +611,38 @@ export function createJsonStorageInfoTool(
       const queryParams: unknown[] = [];
       let input;
       try {
-        const aliasedParams = await resolveAttachedSchemaPositionalShift(
+        const aliasedParams = await resolveDottedTableColumnParam(
           adapter,
-          unwrapSingleStringFields(
-            preprocessTableParams(
-              resolveConditionsPolymorphism(
-                resolveAliases(params, {
-                  tableName: "table",
-                  name: "table",
-                  tbl: "table",
-                  columnName: "column",
-                  col: "column",
-                  jsonColumn: "column",
-                  field: "column",
-                  dataColumn: "column",
-                  sample: "sampleSize",
-                  limit: "sampleSize",
-                  maxRows: "sampleSize",
-                  maxResults: "sampleSize",
-                  topK: "sampleSize",
-                  condition: "conditions",
-                  filter: "conditions",
-                  where: "whereClause",
-                }),
+          await resolveAttachedSchemaPositionalShift(
+            adapter,
+            unwrapSingleStringFields(
+              preprocessTableParams(
+                resolveConditionsPolymorphism(
+                  resolveAliases(params, {
+                    tableName: "table",
+                    name: "table",
+                    tbl: "table",
+                    collection: "table",
+                    collectionName: "table",
+                    columnName: "column",
+                    col: "column",
+                    jsonColumn: "column",
+                    field: "column",
+                    dataColumn: "column",
+                    sample: "sampleSize",
+                    limit: "sampleSize",
+                    maxRows: "sampleSize",
+                    maxResults: "sampleSize",
+                    topK: "sampleSize",
+                    condition: "conditions",
+                    filter: "conditions",
+                    where: "whereClause",
+                  }),
+                ),
               ),
+              ["table", "column"],
             ),
-            ["table", "column"],
+            "sampleSize",
           ),
           "sampleSize",
         );
@@ -808,31 +821,37 @@ export function createJsonNormalizeColumnTool(
       const queryParams: unknown[] = [];
       let input;
       try {
-        const aliasedParams = await resolveAttachedSchemaPositionalShift(
+        const aliasedParams = await resolveDottedTableColumnParam(
           adapter,
-          unwrapSingleStringFields(
-            preprocessTableParams(
-              resolveConditionsPolymorphism(
-                resolveAliases(params, {
-                  tableName: "table",
-                  name: "table",
-                  tbl: "table",
-                  columnName: "column",
-                  col: "column",
-                  jsonColumn: "column",
-                  field: "column",
-                  dataColumn: "column",
-                  format: "outputFormat",
-                  targetFormat: "outputFormat",
-                  mode: "outputFormat",
-                  condition: "conditions",
-                  filter: "conditions",
-                  where: "whereClause",
-                  version: "expectedVersion",
-                }),
+          await resolveAttachedSchemaPositionalShift(
+            adapter,
+            unwrapSingleStringFields(
+              preprocessTableParams(
+                resolveConditionsPolymorphism(
+                  resolveAliases(params, {
+                    tableName: "table",
+                    name: "table",
+                    tbl: "table",
+                    collection: "table",
+                    collectionName: "table",
+                    columnName: "column",
+                    col: "column",
+                    jsonColumn: "column",
+                    field: "column",
+                    dataColumn: "column",
+                    format: "outputFormat",
+                    targetFormat: "outputFormat",
+                    mode: "outputFormat",
+                    condition: "conditions",
+                    filter: "conditions",
+                    where: "whereClause",
+                    version: "expectedVersion",
+                  }),
+                ),
               ),
+              ["table", "column", "outputFormat"],
             ),
-            ["table", "column", "outputFormat"],
+            "outputFormat",
           ),
           "outputFormat",
         );

@@ -5592,6 +5592,38 @@ describe("codemode api", () => {
         },
         expect.any(Object),
       );
+
+      // Dotted table.column positional calls with non-column 2nd arg
+      await jsonApi3["storageInfo"]?.("docs.data", 5, { id: 1 });
+      expect(storageInfoTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "docs.data",
+          sampleSize: 5,
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi3["jsonbConvert"]?.("docs.data", { id: 1 }, 2);
+      expect(jsonbConvertTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "docs.data",
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+          expectedVersion: 2,
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi3["normalizeColumn"]?.("docs.data", "jsonb", { id: 1 }, 3);
+      expect(normalizeColTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "docs.data",
+          outputFormat: "jsonb",
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+          expectedVersion: 3,
+        },
+        expect.any(Object),
+      );
     });
 
     it("should handle spatialiteImport attached-schema 3-identifier positional args, trailing schema options, and Map/null additionalData", async () => {

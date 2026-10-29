@@ -14905,9 +14905,52 @@ function normalizeParams(
           args = [combinedTbl, ...args.slice(2)];
         }
       }
-      const dynamicMapping: string[] = ["table", "column"];
+      const arg0UnquotedDots =
+        typeof args[0] === "string"
+          ? args[0]
+              .trim()
+              .replace(/"[^"]*"|'[^']*'|`[^`]*`|\[[^\]]*\]/g, "x")
+              .split(".")
+          : [];
+      const hasDottedArg0 =
+        arg0UnquotedDots.length >= 3 ||
+        (arg0UnquotedDots.length === 2 &&
+          !["main", "temp"].includes(
+            (arg0UnquotedDots[0] ?? "").toLowerCase(),
+          ));
+      const isArg1NonColumn =
+        hasDottedArg0 &&
+        args.length >= 2 &&
+        (typeof args[1] === "number" ||
+          typeof args[1] === "bigint" ||
+          (typeof args[1] === "string" &&
+            args[1].trim() !== "" &&
+            (!isNaN(Number(args[1].trim())) || isConditionStr(args[1]))) ||
+          args[1] instanceof Map ||
+          Object.prototype.toString.call(args[1]) === "[object Map]" ||
+          ((Array.isArray(args[1]) ||
+            args[1] instanceof Set ||
+            Object.prototype.toString.call(args[1]) === "[object Set]") &&
+            Array.from(args[1] as Iterable<unknown>).some((e) =>
+              isRecord(e),
+            )) ||
+          (isRecord(args[1]) &&
+            !(
+              "column" in args[1] ||
+              "columnName" in args[1] ||
+              "column_name" in args[1] ||
+              "col" in args[1] ||
+              "field" in args[1] ||
+              "jsonColumn" in args[1] ||
+              "json_column" in args[1] ||
+              "dataColumn" in args[1] ||
+              "data_column" in args[1]
+            )));
+      const dynamicMapping: string[] = isArg1NonColumn
+        ? ["table"]
+        : ["table", "column"];
       const restKeys = ["sampleSize", "conditions"];
-      for (let i = 2; i < args.length; i++) {
+      for (let i = isArg1NonColumn ? 1 : 2; i < args.length; i++) {
         const arg = args[i];
         if (
           (typeof arg === "number" ||
@@ -15032,9 +15075,56 @@ function normalizeParams(
           args = [combinedTbl, ...args.slice(2)];
         }
       }
-      const dynamicMapping: string[] = ["table", "column"];
+      const arg0UnquotedDots =
+        typeof args[0] === "string"
+          ? args[0]
+              .trim()
+              .replace(/"[^"]*"|'[^']*'|`[^`]*`|\[[^\]]*\]/g, "x")
+              .split(".")
+          : [];
+      const hasDottedArg0 =
+        arg0UnquotedDots.length >= 3 ||
+        (arg0UnquotedDots.length === 2 &&
+          !["main", "temp"].includes(
+            (arg0UnquotedDots[0] ?? "").toLowerCase(),
+          ));
+      const isArg1NonColumn =
+        hasDottedArg0 &&
+        args.length >= 2 &&
+        (typeof args[1] === "number" ||
+          typeof args[1] === "bigint" ||
+          (typeof args[1] === "string" &&
+            args[1].trim() !== "" &&
+            (!isNaN(Number(args[1].trim())) ||
+              ["text", "jsonb", "preserve"].includes(
+                args[1].trim().toLowerCase(),
+              ) ||
+              isConditionStr(args[1]))) ||
+          args[1] instanceof Map ||
+          Object.prototype.toString.call(args[1]) === "[object Map]" ||
+          ((Array.isArray(args[1]) ||
+            args[1] instanceof Set ||
+            Object.prototype.toString.call(args[1]) === "[object Set]") &&
+            Array.from(args[1] as Iterable<unknown>).some((e) =>
+              isRecord(e),
+            )) ||
+          (isRecord(args[1]) &&
+            !(
+              "column" in args[1] ||
+              "columnName" in args[1] ||
+              "column_name" in args[1] ||
+              "col" in args[1] ||
+              "field" in args[1] ||
+              "jsonColumn" in args[1] ||
+              "json_column" in args[1] ||
+              "dataColumn" in args[1] ||
+              "data_column" in args[1]
+            )));
+      const dynamicMapping: string[] = isArg1NonColumn
+        ? ["table"]
+        : ["table", "column"];
       const restKeys = ["outputFormat", "conditions", "expectedVersion"];
-      for (let i = 2; i < args.length; i++) {
+      for (let i = isArg1NonColumn ? 1 : 2; i < args.length; i++) {
         const arg = args[i];
         if (
           typeof arg === "string" &&
@@ -15172,9 +15262,52 @@ function normalizeParams(
           args = [combinedTbl, ...args.slice(2)];
         }
       }
-      const dynamicMapping: string[] = ["table", "column"];
+      const arg0UnquotedDots =
+        typeof args[0] === "string"
+          ? args[0]
+              .trim()
+              .replace(/"[^"]*"|'[^']*'|`[^`]*`|\[[^\]]*\]/g, "x")
+              .split(".")
+          : [];
+      const hasDottedArg0 =
+        arg0UnquotedDots.length >= 3 ||
+        (arg0UnquotedDots.length === 2 &&
+          !["main", "temp"].includes(
+            (arg0UnquotedDots[0] ?? "").toLowerCase(),
+          ));
+      const isArg1NonColumn =
+        hasDottedArg0 &&
+        args.length >= 2 &&
+        (typeof args[1] === "number" ||
+          typeof args[1] === "bigint" ||
+          (typeof args[1] === "string" &&
+            args[1].trim() !== "" &&
+            (!isNaN(Number(args[1].trim())) || isConditionStr(args[1]))) ||
+          args[1] instanceof Map ||
+          Object.prototype.toString.call(args[1]) === "[object Map]" ||
+          ((Array.isArray(args[1]) ||
+            args[1] instanceof Set ||
+            Object.prototype.toString.call(args[1]) === "[object Set]") &&
+            Array.from(args[1] as Iterable<unknown>).some((e) =>
+              isRecord(e),
+            )) ||
+          (isRecord(args[1]) &&
+            !(
+              "column" in args[1] ||
+              "columnName" in args[1] ||
+              "column_name" in args[1] ||
+              "col" in args[1] ||
+              "field" in args[1] ||
+              "jsonColumn" in args[1] ||
+              "json_column" in args[1] ||
+              "dataColumn" in args[1] ||
+              "data_column" in args[1]
+            )));
+      const dynamicMapping: string[] = isArg1NonColumn
+        ? ["table"]
+        : ["table", "column"];
       const restKeys = ["conditions", "expectedVersion"];
-      for (let i = 2; i < args.length; i++) {
+      for (let i = isArg1NonColumn ? 1 : 2; i < args.length; i++) {
         const arg = args[i];
         if (
           (typeof arg === "number" ||
@@ -23134,6 +23267,9 @@ function normalizeParams(
           options["tableName"] ??
           options["table_name"] ??
           options["tbl"] ??
+          options["collection"] ??
+          options["collectionName"] ??
+          options["collection_name"] ??
           (Object.keys(options).length > 1 ? options["name"] : undefined);
         if (typeof optTableVal === "string" && optTableVal.trim() !== "") {
           const cleanPosTbl = result[primaryTableKey]
@@ -23155,6 +23291,9 @@ function normalizeParams(
             delete options["tableName"];
             delete options["table_name"];
             delete options["tbl"];
+            delete options["collection"];
+            delete options["collectionName"];
+            delete options["collection_name"];
           }
         }
       }

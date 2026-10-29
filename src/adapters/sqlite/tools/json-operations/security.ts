@@ -26,6 +26,7 @@ import {
   resolveConditionsPolymorphism,
   unwrapSingleStringFields,
   resolveAttachedSchemaPositionalShift,
+  resolveDottedTableColumnParam,
   resolveValidatedColumnAndConditions,
 } from "./helpers.js";
 import {
@@ -102,32 +103,38 @@ export function createJsonSecurityScanTool(
       let input;
 
       try {
-        const aliasedParams = await resolveAttachedSchemaPositionalShift(
+        const aliasedParams = await resolveDottedTableColumnParam(
           adapter,
-          unwrapSingleStringFields(
-            preprocessTableParams(
-              resolveConditionsPolymorphism(
-                resolveAliases(params, {
-                  tableName: "table",
-                  name: "table",
-                  tbl: "table",
-                  columnName: "column",
-                  col: "column",
-                  jsonColumn: "column",
-                  field: "column",
-                  dataColumn: "column",
-                  sample: "sampleSize",
-                  limit: "sampleSize",
-                  maxRows: "sampleSize",
-                  maxResults: "sampleSize",
-                  topK: "sampleSize",
-                  condition: "conditions",
-                  filter: "conditions",
-                  where: "whereClause",
-                }),
+          await resolveAttachedSchemaPositionalShift(
+            adapter,
+            unwrapSingleStringFields(
+              preprocessTableParams(
+                resolveConditionsPolymorphism(
+                  resolveAliases(params, {
+                    tableName: "table",
+                    name: "table",
+                    tbl: "table",
+                    collection: "table",
+                    collectionName: "table",
+                    columnName: "column",
+                    col: "column",
+                    jsonColumn: "column",
+                    field: "column",
+                    dataColumn: "column",
+                    sample: "sampleSize",
+                    limit: "sampleSize",
+                    maxRows: "sampleSize",
+                    maxResults: "sampleSize",
+                    topK: "sampleSize",
+                    condition: "conditions",
+                    filter: "conditions",
+                    where: "whereClause",
+                  }),
+                ),
               ),
+              ["table", "column"],
             ),
-            ["table", "column"],
+            "sampleSize",
           ),
           "sampleSize",
         );
