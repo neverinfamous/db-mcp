@@ -943,6 +943,20 @@ describe("createCsvTableTool", () => {
     );
     expect(swappedArgsRes.message).toContain("'temp.swapped_csv_tbl'");
 
+    const tblAliasAndQuotedDelimRes = (await tool.handler(
+      {
+        tbl: "tbl_alias_csv",
+        filePath: "/absolute/path.csv",
+        delimiter: '"|"',
+      },
+      ctx,
+    )) as { success: boolean; sql?: string };
+    expect(tblAliasAndQuotedDelimRes.success).toBe(true);
+    expect(tblAliasAndQuotedDelimRes.sql).toContain(
+      'CREATE VIRTUAL TABLE "tbl_alias_csv"',
+    );
+    expect(tblAliasAndQuotedDelimRes.sql).toContain('delimiter="|"');
+
     for (const badInput of [
       { tableName: '""', filePath: "/absolute/path.csv" },
       { tableName: "main.", filePath: "/absolute/path.csv" },

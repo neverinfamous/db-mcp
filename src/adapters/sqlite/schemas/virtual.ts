@@ -586,7 +586,17 @@ const csvDelimiterBase = z
   );
 
 const coerceDelimiter = (val: unknown): unknown => {
-  if (val === "\\t") return "\t";
+  if (typeof val === "string") {
+    const unwrapped =
+      val.length >= 3 &&
+      ((val.startsWith('"') && val.endsWith('"')) ||
+        (val.startsWith("'") && val.endsWith("'")) ||
+        (val.startsWith("`") && val.endsWith("`")))
+        ? val.slice(1, -1)
+        : val;
+    if (unwrapped === "\\t") return "\t";
+    return unwrapped;
+  }
   return val;
 };
 
@@ -596,6 +606,7 @@ export const CreateCsvTableSchema = z.preprocess(
       resolveAliasesMoved(val, {
         table_name: "tableName",
         table: "tableName",
+        tbl: "tableName",
         name: "tableName",
         vtable: "tableName",
         virtualTable: "tableName",
@@ -616,6 +627,7 @@ export const CreateCsvTableSchema = z.preprocess(
       [
         "table_name",
         "table",
+        "tbl",
         "name",
         "vtable",
         "virtualTable",
@@ -641,6 +653,7 @@ export const CreateCsvTableSchema = z.preprocess(
     .object({
       tableName: vtableNameField.describe("Name for the virtual table"),
       table: vtableNameField.optional().describe("Alias for tableName"),
+      tbl: vtableNameField.optional().describe("Alias for tableName"),
       name: vtableNameField.optional().describe("Alias for tableName"),
       vtable: vtableNameField.optional().describe("Alias for tableName"),
       virtualTable: vtableNameField.optional().describe("Alias for tableName"),
@@ -791,6 +804,7 @@ export const CreateRtreeTableSchema = z.preprocess(
       resolveAliasesMoved(val, {
         table_name: "tableName",
         table: "tableName",
+        tbl: "tableName",
         name: "tableName",
         vtable: "tableName",
         virtualTable: "tableName",
@@ -813,6 +827,7 @@ export const CreateRtreeTableSchema = z.preprocess(
       [
         "table_name",
         "table",
+        "tbl",
         "name",
         "vtable",
         "virtualTable",
@@ -840,6 +855,7 @@ export const CreateRtreeTableSchema = z.preprocess(
     .object({
       tableName: vtableNameField.describe("Name for the R-Tree table"),
       table: vtableNameField.optional().describe("Alias for tableName"),
+      tbl: vtableNameField.optional().describe("Alias for tableName"),
       name: vtableNameField.optional().describe("Alias for tableName"),
       vtable: vtableNameField.optional().describe("Alias for tableName"),
       virtualTable: vtableNameField.optional().describe("Alias for tableName"),
@@ -889,6 +905,7 @@ export const CreateSeriesTableSchema = z.preprocess(
       resolveAliasesMoved(val, {
         table_name: "tableName",
         table: "tableName",
+        tbl: "tableName",
         name: "tableName",
         target: "tableName",
         database: "schema",
@@ -905,6 +922,7 @@ export const CreateSeriesTableSchema = z.preprocess(
       [
         "table_name",
         "table",
+        "tbl",
         "name",
         "target",
         "schema",
@@ -926,6 +944,7 @@ export const CreateSeriesTableSchema = z.preprocess(
     .object({
       tableName: vtableNameField.describe("Name for the series table"),
       table: vtableNameField.optional().describe("Alias for tableName"),
+      tbl: vtableNameField.optional().describe("Alias for tableName"),
       name: vtableNameField.optional().describe("Alias for tableName"),
       target: vtableNameField.optional().describe("Alias for tableName"),
       schema: listVtableSchemaField.describe(

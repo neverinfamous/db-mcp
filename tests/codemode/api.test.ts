@@ -6141,5 +6141,80 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should disambiguate positional arguments for admin.analyzeCsvSchema and admin.createCsvTable", async () => {
+      const analyzeTool: ToolDefinition = {
+        name: "sqlite_analyze_csv_schema",
+        description: "Analyze CSV",
+        group: "admin",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const createTool: ToolDefinition = {
+        name: "sqlite_create_csv_table",
+        description: "Create CSV table",
+        group: "admin",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([analyzeTool, createTool]);
+      const adminApi = api.admin as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      // Single integer 1 with delimiter maps to sampleRows, not header
+      await adminApi["analyzeCsvSchema"]?.("/data/pipe.csv", 1, "|");
+      expect(analyzeTool.handler).toHaveBeenLastCalledWith(
+        {
+          filePath: "/data/pipe.csv",
+          sampleRows: 1,
+          delimiter: "|",
+        },
+        expect.any(Object),
+      );
+
+      // Two integers: first 1 maps to header, second maps to sampleRows
+      await adminApi["analyzeCsv"]?.("/data/pipe.csv", 1, 10, "|");
+      expect(analyzeTool.handler).toHaveBeenLastCalledWith(
+        {
+          filePath: "/data/pipe.csv",
+          header: 1,
+          sampleRows: 10,
+          delimiter: "|",
+        },
+        expect.any(Object),
+      );
+
+      // 3-arg (schema, tableName, optionsObj) and quoted delimiter positional arg
+      await adminApi["createCsvTable"]?.("att_csv", "att_tbl", {
+        filePath: "/data/pipe.csv",
+        delimiter: "|",
+      });
+      expect(createTool.handler).toHaveBeenLastCalledWith(
+        {
+          schema: "att_csv",
+          tableName: "att_tbl",
+          filePath: "/data/pipe.csv",
+          delimiter: "|",
+        },
+        expect.any(Object),
+      );
+
+      await adminApi["createCsv"]?.(
+        "csv_tbl",
+        "/data/pipe.csv",
+        '"|"',
+        "temp",
+      );
+      expect(createTool.handler).toHaveBeenLastCalledWith(
+        {
+          tableName: "csv_tbl",
+          filePath: "/data/pipe.csv",
+          delimiter: '"|"',
+          schema: "temp",
+        },
+        expect.any(Object),
+      );
+    });
   });
 });
