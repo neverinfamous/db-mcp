@@ -191,6 +191,26 @@ export const DetectSchemaRisksSchema = z
         .optional()
         .describe("Alias for limit"),
     ),
+    maxResults: z.preprocess(
+      coerceNumber,
+      z
+        .number()
+        .int()
+        .min(1)
+        .max(500)
+        .optional()
+        .describe("Alias for limit"),
+    ),
+    maxRows: z.preprocess(
+      coerceNumber,
+      z
+        .number()
+        .int()
+        .min(1)
+        .max(500)
+        .optional()
+        .describe("Alias for limit"),
+    ),
     excludeSystemTables: z.preprocess(
       coerceBoolean,
       z
@@ -204,6 +224,20 @@ export const DetectSchemaRisksSchema = z
         .boolean()
         .optional()
         .describe("Alias for excludeSystemTables"),
+    ),
+    includeSystemTables: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .describe("Inverted alias for excludeSystemTables"),
+    ),
+    includeSystem: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .describe("Inverted alias for excludeSystemTables"),
     ),
     includeZeroRisk: z.preprocess(
       coerceBoolean,
@@ -300,6 +334,26 @@ export const DetectBloatSchema = z
         .optional()
         .describe("Alias for limit"),
     ),
+    maxResults: z.preprocess(
+      coerceNumber,
+      z
+        .number()
+        .int()
+        .min(1)
+        .max(500)
+        .optional()
+        .describe("Alias for limit"),
+    ),
+    maxRows: z.preprocess(
+      coerceNumber,
+      z
+        .number()
+        .int()
+        .min(1)
+        .max(500)
+        .optional()
+        .describe("Alias for limit"),
+    ),
     excludeSystemTables: z.preprocess(
       coerceBoolean,
       z
@@ -313,6 +367,20 @@ export const DetectBloatSchema = z
         .boolean()
         .optional()
         .describe("Alias for excludeSystemTables"),
+    ),
+    includeSystemTables: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .describe("Inverted alias for excludeSystemTables"),
+    ),
+    includeSystem: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .describe("Inverted alias for excludeSystemTables"),
     ),
     includeZeroRisk: z.preprocess(
       coerceBoolean,

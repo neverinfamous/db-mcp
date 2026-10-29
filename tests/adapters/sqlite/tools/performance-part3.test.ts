@@ -481,6 +481,47 @@ describe("Performance Part 3 Tools", () => {
       )) as BloatResponse;
       expect(bloatMulti.success).toBe(true);
       expect(bloatMulti.tables.length).toBe(1);
+
+      // Quoted string-boolean and quoted string-number positional args
+      const bloatQuotedBool = (await api.performance.detectBloatRisk(
+        '"true"',
+      )) as BloatResponse;
+      expect(bloatQuotedBool.success).toBe(true);
+      expect(bloatQuotedBool.tables.length).toBeGreaterThan(0);
+
+      const risksQuotedMulti = (await api.performance.detectSchemaRisks(
+        '"true"',
+        undefined,
+        '"1"',
+      )) as SchemaRisksResponse;
+      expect(risksQuotedMulti.success).toBe(true);
+      expect(risksQuotedMulti.tables.length).toBe(1);
+
+      // Inverted includeSystemTables / includeSystem and maxResults / maxRows aliases
+      await adapter.executeWriteQuery(
+        "CREATE TABLE spatial_ref_sys (srid INTEGER, auth_name TEXT)",
+      );
+      const bloatIncSys = (await api.performance.detectBloatRisk({
+        includeSystemTables: true,
+        includeZeroRisk: '""',
+        includeZero: true,
+        limit: '""',
+        maxResults: 2,
+      })) as BloatResponse;
+      expect(bloatIncSys.success).toBe(true);
+      expect(bloatIncSys.totalAnalyzed).toBe(3);
+      expect(bloatIncSys.tables.length).toBe(2);
+
+      const risksIncSys = (await api.performance.detectSchemaRisks({
+        includeSystem: true,
+        includeZeroRisk: '""',
+        includeZero: true,
+        limit: '""',
+        maxRows: 2,
+      })) as SchemaRisksResponse;
+      expect(risksIncSys.success).toBe(true);
+      expect(risksIncSys.totalAnalyzed).toBe(3);
+      expect(risksIncSys.tables.length).toBe(2);
     });
   });
 });

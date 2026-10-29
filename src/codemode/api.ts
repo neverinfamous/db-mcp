@@ -719,7 +719,13 @@ function normalizeParams(
             scopedKey === "performance.detectBloat") &&
           (typeof arg === "boolean" ||
             (typeof arg === "string" &&
-              ["true", "false"].includes(arg.trim().toLowerCase())))
+              ["true", "false"].includes(
+                arg
+                  .trim()
+                  .replace(/^([`"'])(.*)\1$/, "$2")
+                  .trim()
+                  .toLowerCase(),
+              )))
         ) {
           return { includeZeroRisk: arg };
         }
@@ -2538,6 +2544,7 @@ function normalizeParams(
   if (
     methodName === "detectSchemaRisks" ||
     methodName === "schemaRisks" ||
+    (methodName === "risks" && groupName === "performance") ||
     methodName === "detectBloatRisk" ||
     methodName === "bloatRisk" ||
     methodName === "bloat" ||
@@ -2555,27 +2562,44 @@ function normalizeParams(
     const dynamicMapping: string[] = [];
     const boolKeys = ["includeZeroRisk", "excludeSystemTables"];
     const defaultRest = ["limit", "includeZeroRisk", "excludeSystemTables"];
-    for (const arg of args) {
-      const isBoolLike =
-        typeof arg === "boolean" ||
-        (typeof arg === "string" &&
-          ["true", "false"].includes(arg.trim().toLowerCase()));
-      const isNumLike =
-        typeof arg === "number" ||
-        typeof arg === "bigint" ||
-        (typeof arg === "string" &&
-          arg.trim() !== "" &&
-          !isBoolLike &&
-          /^-?\d+$/.test(arg.trim()));
-      if (isNumLike && !dynamicMapping.includes("limit")) {
+    const unquoteStr = (v: unknown): string =>
+      typeof v === "string"
+        ? v
+            .trim()
+            .replace(/^([`"'])(.*)\1$/, "$2")
+            .trim()
+        : "";
+    const isBoolArg = (v: unknown): boolean =>
+      typeof v === "boolean" ||
+      (typeof v === "string" &&
+        ["true", "false"].includes(unquoteStr(v).toLowerCase()));
+    const isNumArg = (v: unknown): boolean => {
+      if (typeof v === "number" || typeof v === "bigint") return true;
+      const u = unquoteStr(v);
+      return u !== "" && !isBoolArg(v) && /^-?\d+$/.test(u);
+    };
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i];
+      if (isNumArg(arg) && !dynamicMapping.includes("limit")) {
         dynamicMapping.push("limit");
-      } else if (isBoolLike) {
+      } else if (isBoolArg(arg)) {
         const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
         if (nextBool !== undefined) {
           dynamicMapping.push(nextBool);
         } else {
           const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
           if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      } else if (
+        (arg === undefined || arg === null) &&
+        !dynamicMapping.includes("limit") &&
+        args.slice(i + 1).some(isNumArg)
+      ) {
+        const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
+        if (nextBool !== undefined) {
+          dynamicMapping.push(nextBool);
+        } else {
+          dynamicMapping.push("limit");
         }
       } else {
         const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));

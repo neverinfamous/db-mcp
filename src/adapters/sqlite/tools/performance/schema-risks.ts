@@ -33,11 +33,21 @@ import {
 
 const USER_TABLES_CTE = `WITH user_tables AS (
   SELECT name FROM main.sqlite_master
-  WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_mcp\\_%' ESCAPE '\\'
+  WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_mcp\\_%' ESCAPE '\\' AND (sql IS NULL OR UPPER(sql) NOT LIKE '%VIRTUAL TABLE%')
 )`;
 
-const isNonEmptyParam = (val: unknown): boolean =>
-  val !== undefined && val !== null && (typeof val !== "string" || val.trim() !== "");
+const isNonEmptyParam = (val: unknown): boolean => {
+  if (val === undefined || val === null) return false;
+  if (typeof val === "string") {
+    return (
+      val
+        .trim()
+        .replace(/^([`"'])(.*)\1$/, "$2")
+        .trim() !== ""
+    );
+  }
+  return true;
+};
 
 export function createDetectSchemaRisksTool(
   adapter: SqliteAdapter,
@@ -63,9 +73,15 @@ export function createDetectSchemaRisksTool(
             : {};
         const limit = isNonEmptyParam(rec["limit"])
           ? input.limit
-          : (input.maxTables ?? input.limit);
+          : (input.maxTables ??
+            input.maxResults ??
+            input.maxRows ??
+            input.limit);
+        const rawIncludeSys = input.includeSystemTables ?? input.includeSystem;
         const excludeSystem =
-          (input.excludeSystemTables ?? input.excludeSystem) !== false;
+          input.excludeSystemTables ??
+          input.excludeSystem ??
+          (rawIncludeSys !== undefined ? !rawIncludeSys : true);
         const includeZeroRisk = isNonEmptyParam(rec["includeZeroRisk"])
           ? input.includeZeroRisk
           : (input.includeZero ?? input.includeZeroRisk);
@@ -471,7 +487,10 @@ export function createDetectSchemaRisksTool(
           tables = tables.filter((t) => t.riskScore > 0);
         }
 
-        tables.sort((a, b) => b.riskScore - a.riskScore);
+        tables.sort(
+          (a, b) =>
+            b.riskScore - a.riskScore || a.name.localeCompare(b.name),
+        );
         tables = tables.slice(0, limit);
 
         const summary =

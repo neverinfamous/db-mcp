@@ -68,26 +68,39 @@ export function createDetectBloatRiskTool(adapter: SqliteAdapter): ToolDefinitio
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = DetectBloatSchema.parse(params ?? undefined);
+        const isExplicitVal = (val: unknown): boolean => {
+          if (val === undefined || val === null) return false;
+          if (typeof val === "string") {
+            return (
+              val
+                .trim()
+                .replace(/^([`"'])(.*)\1$/, "$2")
+                .trim() !== ""
+            );
+          }
+          return true;
+        };
         const hasExplicitLimit =
           typeof params === "object" &&
           params !== null &&
           "limit" in params &&
-          params.limit !== undefined &&
-          params.limit !== null &&
-          (typeof params.limit !== "string" || params.limit.trim() !== "");
+          isExplicitVal(params.limit);
         const limit = hasExplicitLimit
           ? input.limit
-          : (input.maxTables ?? input.limit);
+          : (input.maxTables ??
+            input.maxResults ??
+            input.maxRows ??
+            input.limit);
+        const rawIncludeSys = input.includeSystemTables ?? input.includeSystem;
         const excludeSystem =
-          (input.excludeSystemTables ?? input.excludeSystem) !== false;
+          input.excludeSystemTables ??
+          input.excludeSystem ??
+          (rawIncludeSys !== undefined ? !rawIncludeSys : true);
         const hasExplicitIncludeZeroRisk =
           typeof params === "object" &&
           params !== null &&
           "includeZeroRisk" in params &&
-          params.includeZeroRisk !== undefined &&
-          params.includeZeroRisk !== null &&
-          (typeof params.includeZeroRisk !== "string" ||
-            params.includeZeroRisk.trim() !== "");
+          isExplicitVal(params.includeZeroRisk);
         const includeZeroRisk = hasExplicitIncludeZeroRisk
           ? input.includeZeroRisk
           : (input.includeZero ?? input.includeZeroRisk);
@@ -125,7 +138,12 @@ export function createDetectBloatRiskTool(adapter: SqliteAdapter): ToolDefinitio
           tables = tables.filter((t) => t.riskScore > 0);
         }
 
-        tables.sort((a, b) => b.riskScore - a.riskScore);
+        tables.sort(
+          (a, b) =>
+            b.riskScore - a.riskScore ||
+            b.sizeBytes - a.sizeBytes ||
+            a.name.localeCompare(b.name),
+        );
         tables = tables.slice(0, limit);
 
         const summary =
