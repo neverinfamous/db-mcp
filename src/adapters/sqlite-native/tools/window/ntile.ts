@@ -8,9 +8,13 @@ import {
   getWhereClause,
   type WhereCondition,
 } from "../../../../utils/where-clause.js";
-import { formatHandlerError } from "../../../../utils/errors/index.js";
+import {
+  formatHandlerError,
+  ValidationError,
+} from "../../../../utils/errors/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import {
+  parseTableReference,
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
@@ -23,10 +27,12 @@ import {
   validateOrderByColumns,
   validatePartitionByColumns,
   resolveSelectColumns,
+  pickSafeWindowAlias,
 } from "./helpers.js";
 import {
   formatCellValue,
   formatStatTable,
+  splitDottedTableColumn,
 } from "../../../sqlite/tools/stats/helpers.js";
 
 /**
@@ -44,22 +50,102 @@ export function createNtileTool(adapter: NativeSqliteAdapter): ToolDefinition {
     requiredScopes: ["read"],
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = NtileSchema.parse(
-          resolveAliases(params, {
-            tableName: "table",
-            numBuckets: "buckets",
-            tiles: "buckets",
-          }),
-        );
+        const aliasedParams = resolveAliases(params, {
+          tableName: "table",
+          name: "table",
+          tbl: "table",
+          numBuckets: "buckets",
+          tiles: "buckets",
+          bucketCount: "buckets",
+          ntiles: "buckets",
+          quantiles: "buckets",
+          groups: "buckets",
+          order: "orderBy",
+          sort: "orderBy",
+          sortBy: "orderBy",
+          orderColumn: "orderBy",
+          sortColumn: "orderBy",
+          column: "orderBy",
+          col: "orderBy",
+          columnName: "orderBy",
+          field: "orderBy",
+          valueColumn: "orderBy",
+          targetColumn: "orderBy",
+        });
+        let unsplitTableCandidate: string | undefined;
+        if (
+          typeof aliasedParams === "object" &&
+          aliasedParams !== null &&
+          !Array.isArray(aliasedParams)
+        ) {
+          const rec = aliasedParams as Record<string, unknown>;
+          if (typeof rec["table"] === "string" && rec["orderBy"] === undefined) {
+            const split = splitDottedTableColumn(rec["table"]);
+            if (split !== null) {
+              unsplitTableCandidate = rec["table"];
+              rec["table"] = split.table;
+              rec["orderBy"] = split.column;
+            }
+          } else if (
+            typeof rec["orderBy"] === "string" &&
+            rec["table"] === undefined
+          ) {
+            const split = splitDottedTableColumn(rec["orderBy"]);
+            if (split !== null) {
+              rec["table"] = split.table;
+              rec["orderBy"] = split.column;
+            }
+          }
+        }
+        const input = NtileSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
 
         let tableCheck: { schema?: string; table: string };
         try {
           tableCheck = await validateWindowTableExists(adapter, input.table);
         } catch (err: unknown) {
+          if (unsplitTableCandidate !== undefined) {
+            let unsplitExists = false;
+            try {
+              await validateWindowTableExists(adapter, unsplitTableCandidate);
+              unsplitExists = true;
+            } catch {
+              // ignore
+            }
+            if (unsplitExists) {
+              throw new ValidationError(
+                "orderBy: Invalid input: expected string, received undefined",
+                "VALIDATION_ERROR",
+              );
+            }
+          }
           const cleanSchemaCandidate = unquoteIdentifier(input.table.trim());
-          if (
-            !input.table.includes(".") &&
+          if (input.table.includes(".")) {
+            const parsedFailed = parseTableReference(input.table);
+            if (
+              parsedFailed.schema !== undefined &&
+              parsedFailed.schema !== "" &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(parsedFailed.table)
+            ) {
+              const swappedTablePart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
+                parsedFailed.schema,
+              )
+                ? parsedFailed.schema
+                : quoteSingleIdentifier(parsedFailed.schema);
+              const swappedSchemaTable = `${parsedFailed.table}.${swappedTablePart}`;
+              try {
+                tableCheck = await validateWindowTableExists(
+                  adapter,
+                  swappedSchemaTable,
+                );
+                input.table = swappedSchemaTable;
+              } catch {
+                throw err;
+              }
+            } else {
+              throw err;
+            }
+          } else if (
             /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
             input.partitionBy !== undefined &&
             input.partitionBy.trim() !== ""
@@ -84,25 +170,130 @@ export function createNtileTool(adapter: NativeSqliteAdapter): ToolDefinition {
                 input.orderBy = rawPartition;
                 input.partitionBy = undefined;
               } catch {
-                throw err;
+                const swappedFromPartition = `${unquoteIdentifier(rawPartition.trim())}.${input.table.trim()}`;
+                try {
+                  tableCheck = await validateWindowTableExists(
+                    adapter,
+                    swappedFromPartition,
+                  );
+                  input.table = swappedFromPartition;
+                  input.partitionBy = undefined;
+                } catch {
+                  const swappedFromOrder = `${unquoteIdentifier(input.orderBy.trim())}.${input.table.trim()}`;
+                  try {
+                    tableCheck = await validateWindowTableExists(
+                      adapter,
+                      swappedFromOrder,
+                    );
+                    input.table = swappedFromOrder;
+                    input.orderBy = rawPartition;
+                    input.partitionBy = undefined;
+                  } catch {
+                    throw err;
+                  }
+                }
               }
             }
           } else {
             throw err;
           }
         }
-        const orderByExpr = await validateOrderByColumns(
-          adapter,
-          input.table,
-          input.orderBy,
-        );
-        const sanitizedPartition = input.partitionBy
-          ? await validatePartitionByColumns(
+        let orderByExpr: string;
+        try {
+          orderByExpr = await validateOrderByColumns(
+            adapter,
+            input.table,
+            input.orderBy,
+          );
+        } catch (orderErr: unknown) {
+          if (
+            !input.table.includes(".") &&
+            input.partitionBy !== undefined &&
+            input.partitionBy.trim() !== ""
+          ) {
+            const rawPart = input.partitionBy;
+            const cleanOrderSchema = unquoteIdentifier(input.orderBy.trim());
+            const cleanTableSchema = unquoteIdentifier(input.table.trim());
+            const swappedFromOrder = `${cleanOrderSchema}.${input.table.trim()}`;
+            const candidateFromOrder = `${cleanTableSchema}.${input.orderBy.trim()}`;
+            let resolvedCandidate: string | undefined;
+            if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanOrderSchema)) {
+              try {
+                tableCheck = await validateWindowTableExists(
+                  adapter,
+                  swappedFromOrder,
+                );
+                resolvedCandidate = swappedFromOrder;
+              } catch {
+                // ignore
+              }
+            }
+            if (
+              resolvedCandidate === undefined &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanTableSchema)
+            ) {
+              try {
+                tableCheck = await validateWindowTableExists(
+                  adapter,
+                  candidateFromOrder,
+                );
+                resolvedCandidate = candidateFromOrder;
+              } catch {
+                // ignore
+              }
+            }
+            if (resolvedCandidate !== undefined) {
+              input.table = resolvedCandidate;
+              input.orderBy = rawPart;
+              input.partitionBy = undefined;
+              orderByExpr = await validateOrderByColumns(
+                adapter,
+                input.table,
+                input.orderBy,
+              );
+            } else {
+              throw orderErr;
+            }
+          } else {
+            throw orderErr;
+          }
+        }
+        let sanitizedPartition = "";
+        if (input.partitionBy) {
+          try {
+            sanitizedPartition = await validatePartitionByColumns(
               adapter,
               input.table,
               input.partitionBy,
-            )
-          : "";
+            );
+          } catch (partErr: unknown) {
+            const cleanPartSchema = unquoteIdentifier(input.partitionBy.trim());
+            if (
+              !input.table.includes(".") &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanPartSchema)
+            ) {
+              const swappedFromPartition = `${cleanPartSchema}.${input.table.trim()}`;
+              try {
+                tableCheck = await validateWindowTableExists(
+                  adapter,
+                  swappedFromPartition,
+                );
+                input.table = swappedFromPartition;
+                input.partitionBy = undefined;
+                orderByExpr = await validateOrderByColumns(
+                  adapter,
+                  input.table,
+                  input.orderBy,
+                );
+                sanitizedPartition = "";
+              } catch {
+                throw partErr;
+              }
+            } else {
+              throw partErr;
+            }
+          }
+        }
 
         const {
           columnList: columns,
@@ -122,15 +313,10 @@ export function createNtileTool(adapter: NativeSqliteAdapter): ToolDefinition {
           schema: tableCheck.schema ?? "",
           table: tableCheck.table,
         });
-        const projectedLower = new Set(
-          (projectedColumns ?? []).map((col) => col.toLowerCase()),
+        const internalAlias = pickSafeWindowAlias(
+          "_mcp_ntile_",
+          projectedColumns,
         );
-        let internalAlias = "_mcp_ntile_";
-        let aliasSuffix = 2;
-        while (projectedLower.has(internalAlias.toLowerCase())) {
-          internalAlias = `_mcp_ntile_${String(aliasSuffix)}`;
-          aliasSuffix++;
-        }
 
         let sql = `
                 SELECT ${columns},

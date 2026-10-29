@@ -683,6 +683,69 @@ describe("Window Function Tools - Ranking", () => {
       expect(recOrder.rowCount).toBe(4);
       expect(recOrder.rows[0]?.val).toBe(10);
       expect(recOrder.rows[0]?.ntile).toBe(1);
+
+      // Dotted table.column derivation and swapped (table, schema) recovery
+      const dottedTblRes = (await getTool().handler(
+        {
+          table: "sales.amount",
+          buckets: 2,
+          direction: "DESC",
+          selectColumns: ["*", "id", "ID"],
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        rowCount: number;
+        rows: { amount: number; ntile: number }[];
+      };
+      expect(dottedTblRes.success).toBe(true);
+      expect(dottedTblRes.rowCount).toBe(6);
+      expect(dottedTblRes.rows[0]?.amount).toBe(200);
+      expect(dottedTblRes.rows[0]?.ntile).toBe(1);
+
+      const dottedOrderRes = (await getTool().handler(
+        {
+          orderBy: "sales.amount DESC",
+          buckets: 2,
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        rowCount: number;
+        rows: { amount: number; ntile: number }[];
+      };
+      expect(dottedOrderRes.success).toBe(true);
+      expect(dottedOrderRes.rowCount).toBe(6);
+      expect(dottedOrderRes.rows[0]?.amount).toBe(200);
+
+      const swappedDotRes = (await getTool().handler(
+        {
+          table: "items.aux_ntile",
+          buckets: 2,
+          orderBy: "val DESC",
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        rowCount: number;
+      };
+      expect(swappedDotRes.success).toBe(true);
+      expect(swappedDotRes.rowCount).toBe(4);
+
+      const swappedPartRes = (await getTool().handler(
+        {
+          table: "items",
+          buckets: 2,
+          orderBy: "val DESC",
+          partitionBy: "aux_ntile",
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        rowCount: number;
+      };
+      expect(swappedPartRes.success).toBe(true);
+      expect(swappedPartRes.rowCount).toBe(4);
     });
   });
 });

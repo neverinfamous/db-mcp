@@ -516,6 +516,14 @@ export async function resolveSelectColumns(
   if (selectColumns && selectColumns.length > 0) {
     const sanitizedCols: string[] = [];
     const projectedCols: string[] = [];
+    const seenCols = new Set<string>();
+    const addProjectedCol = (colName: string): void => {
+      const lower = colName.toLowerCase();
+      if (!seenCols.has(lower)) {
+        seenCols.add(lower);
+        projectedCols.push(colName);
+      }
+    };
     let hasWildcard = false;
     for (const c of selectColumns) {
       const trimmed = c.trim();
@@ -528,13 +536,17 @@ export async function resolveSelectColumns(
             resolvedSchema ?? undefined,
           ) === "*");
       if (isWildcard) {
-        hasWildcard = true;
-        sanitizedCols.push("*");
+        if (!hasWildcard) {
+          hasWildcard = true;
+          sanitizedCols.push("*");
+        }
         continue;
       }
       const resolvedCol = await validateColumnInTable(adapter, table, trimmed);
-      projectedCols.push(resolvedCol);
-      if (ROWID_ALIASES.has(resolvedCol.toLowerCase())) {
+      const lowerCol = resolvedCol.toLowerCase();
+      if (seenCols.has(lowerCol)) continue;
+      addProjectedCol(resolvedCol);
+      if (ROWID_ALIASES.has(lowerCol)) {
         sanitizedCols.push(
           `${quoteSingleIdentifier(resolvedCol)} AS ${quoteSingleIdentifier(resolvedCol)}`,
         );
@@ -564,7 +576,7 @@ export async function resolveSelectColumns(
       }
       for (const r of wcInfo?.rows ?? []) {
         const name = rowString(r, "name");
-        if (name !== "") projectedCols.push(name);
+        if (name !== "") addProjectedCol(name);
       }
     }
     return {

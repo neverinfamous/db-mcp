@@ -1711,6 +1711,43 @@ describe("Statistics Tools", () => {
       expect(auxNtileRes.rowCount).toBe(4);
       expect(auxNtileRes.rows[0]?.ntile).toBe(1);
       expect(auxNtileRes.rows[0]?._mcp_ntile_).toBe("u4");
+
+      const dottedStratSample = (await tools.get("sqlite_stats_sample")?.({
+        table: "sales.category",
+        method: "stratified",
+        sampleSize: 2,
+        seed: 42,
+      })) as {
+        success: boolean;
+        sampleSize: number;
+        strataColumn: string;
+      };
+      expect(dottedStratSample.success).toBe(true);
+      expect(dottedStratSample.strataColumn).toBe("category");
+
+      const dottedStrataOnlySample = (await tools.get("sqlite_stats_sample")?.({
+        strataColumn: "sales.category",
+        method: "stratified",
+        sampleSize: 2,
+        seed: 42,
+      })) as {
+        success: boolean;
+        sampleSize: number;
+        strataColumn: string;
+      };
+      expect(dottedStrataOnlySample.success).toBe(true);
+      expect(dottedStrataOnlySample.strataColumn).toBe("category");
+
+      const dottedWasmNtile = (await tools.get("sqlite_stats_windowNtile")?.({
+        table: "sales.price",
+        buckets: 2,
+        direction: "DESC",
+      })) as {
+        success: boolean;
+        rowCount: number;
+      };
+      expect(dottedWasmNtile.success).toBe(true);
+      expect(dottedWasmNtile.rowCount).toBeGreaterThan(0);
     });
   });
 

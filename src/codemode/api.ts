@@ -7911,7 +7911,16 @@ function normalizeParams(
           "orderColumn" in args[3] ||
           "order_column" in args[3] ||
           "sortColumn" in args[3] ||
-          "sort_column" in args[3]);
+          "sort_column" in args[3]) &&
+        ("partitionBy" in args[3] ||
+          "partition_by" in args[3] ||
+          "partition" in args[3] ||
+          "partitionColumn" in args[3] ||
+          "partition_column" in args[3] ||
+          "groupBy" in args[3] ||
+          "group_by" in args[3] ||
+          "groupColumn" in args[3] ||
+          "group_column" in args[3]);
       const hasColOrOptsAt2 =
         (args.length >= 4 && typeof args[2] === "string") || isRecord(args[2]);
       if (
@@ -11671,7 +11680,16 @@ function normalizeParams(
           "orderColumn" in args[3] ||
           "order_column" in args[3] ||
           "sortColumn" in args[3] ||
-          "sort_column" in args[3]);
+          "sort_column" in args[3]) &&
+        ("partitionBy" in args[3] ||
+          "partition_by" in args[3] ||
+          "partition" in args[3] ||
+          "partitionColumn" in args[3] ||
+          "partition_column" in args[3] ||
+          "groupBy" in args[3] ||
+          "group_by" in args[3] ||
+          "groupColumn" in args[3] ||
+          "group_column" in args[3]);
       const isCustomSchemaWithOrderAndPartition =
         isSchemaId &&
         args.length >= 5 &&
@@ -12019,7 +12037,16 @@ function normalizeParams(
           "orderColumn" in args[3] ||
           "order_column" in args[3] ||
           "sortColumn" in args[3] ||
-          "sort_column" in args[3]);
+          "sort_column" in args[3]) &&
+        ("partitionBy" in args[3] ||
+          "partition_by" in args[3] ||
+          "partition" in args[3] ||
+          "partitionColumn" in args[3] ||
+          "partition_column" in args[3] ||
+          "groupBy" in args[3] ||
+          "group_by" in args[3] ||
+          "groupColumn" in args[3] ||
+          "group_column" in args[3]);
       const isCustomSchemaWithOrderAndPartition =
         isSchemaId &&
         args.length >= 5 &&
@@ -12235,14 +12262,115 @@ function normalizeParams(
         Object.prototype.toString.call(v) === "[object Set]") &&
         (v as Set<unknown>).size > 0 &&
         Array.from(v as Set<unknown>).every((item) => typeof item === "string"));
+    const isDirectionOnly = (v: unknown): boolean =>
+      typeof v === "string" &&
+      /^(?:asc|desc)(?:\s+nulls\s+(?:first|last))?$/i.test(v.trim());
+    const hasOrderModifier = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const masked = v
+        .trim()
+        .replace(
+          /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+          "col",
+        );
+      return /\S+\s+(?:asc|desc|nulls)\b/i.test(masked);
+    };
+    const hasOrderByProp = (v: unknown): boolean =>
+      isRecord(v) &&
+      ("orderBy" in v ||
+        "order_by" in v ||
+        "order" in v ||
+        "sort" in v ||
+        "sortBy" in v ||
+        "sort_by" in v ||
+        "orderColumn" in v ||
+        "order_column" in v ||
+        "sortColumn" in v ||
+        "sort_column" in v ||
+        "valueColumn" in v ||
+        "value_column" in v ||
+        "targetColumn" in v ||
+        "target_column" in v ||
+        "column" in v ||
+        "col" in v ||
+        "columnName" in v ||
+        "column_name" in v ||
+        "field" in v);
+
+    const splitUnquotedDottedNtile = (
+      raw: string,
+    ): { table: string; column: string } | null => {
+      const trimmed = raw.trim();
+      let quoteChar: string | null = null;
+      let lastDotIdx = -1;
+      for (let i = 0; i < trimmed.length; i++) {
+        const ch = trimmed[i] ?? "";
+        if (quoteChar !== null) {
+          if (
+            (quoteChar === "[" && ch === "]") ||
+            (quoteChar !== "[" && ch === quoteChar)
+          ) {
+            if (quoteChar !== "[" && trimmed[i + 1] === quoteChar) {
+              i++;
+            } else {
+              quoteChar = null;
+            }
+          }
+        } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+          quoteChar = ch;
+        } else if (ch === ".") {
+          lastDotIdx = i;
+        }
+      }
+      if (lastDotIdx <= 0 || lastDotIdx >= trimmed.length - 1) return null;
+      const tablePart = trimmed.slice(0, lastDotIdx).trim();
+      const columnPart = trimmed.slice(lastDotIdx + 1).trim();
+      if (
+        tablePart === "" ||
+        columnPart === "" ||
+        /^(?:""|''|``|\[\])$/.test(tablePart) ||
+        /^(?:""|''|``|\[\])$/.test(columnPart)
+      ) {
+        return null;
+      }
+      return { table: tablePart, column: columnPart };
+    };
+
+    if (args.length >= 1 && typeof args[0] === "string") {
+      const split0 = splitUnquotedDottedNtile(args[0]);
+      if (
+        split0 !== null &&
+        !["main", "temp"].includes(
+          split0.table
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+            .toLowerCase(),
+        ) &&
+        (hasOrderModifier(split0.column) ||
+          args.length === 1 ||
+          (args.length === 2 &&
+            (isNumericArg(args[1]) ||
+              (isRecord(args[1]) && !hasOrderByProp(args[1])))) ||
+          (args.length >= 3 &&
+            isNumericArg(args[1]) &&
+            (isDirectionOnly(args[2]) ||
+              isNumericArg(args[2]) ||
+              isStringArray(args[2]) ||
+              isWhereString(args[2]) ||
+              (isRecord(args[2]) && !hasOrderByProp(args[2])))) ||
+          (args.length >= 2 && isDirectionOnly(args[1])))
+      ) {
+        args = [split0.table, split0.column, ...args.slice(1)];
+      }
+    }
 
     if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string"
     ) {
-      const cleanArg0 = args[0]
-        .trim()
+      const rawArg0 = args[0].trim();
+      const cleanArg0 = rawArg0
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim();
       const rawTbl = args[1].trim();
@@ -12253,6 +12381,10 @@ function normalizeParams(
         isStringArray(args[2]) ||
         isRecord(args[2]);
       const isKnownSchema = ["main", "temp"].includes(cleanArg0.toLowerCase());
+      const isSwappedMainOrTemp =
+        !isKnownSchema &&
+        ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !cleanArg0.includes(".");
       const isCustomSchemaWithFullNtile =
         cleanArg0 !== "" &&
         !isWhereString(args[0]) &&
@@ -12260,16 +12392,7 @@ function normalizeParams(
         !/\b(asc|desc|nulls)\b/i.test(args[0]) &&
         ((args.length === 3 &&
           isRecord(args[2]) &&
-          ("orderBy" in args[2] ||
-            "order_by" in args[2] ||
-            "order" in args[2] ||
-            "sort" in args[2] ||
-            "sortBy" in args[2] ||
-            "sort_by" in args[2] ||
-            "orderColumn" in args[2] ||
-            "order_column" in args[2] ||
-            "sortColumn" in args[2] ||
-            "sort_column" in args[2]) &&
+          hasOrderByProp(args[2]) &&
           ("buckets" in args[2] ||
             "numBuckets" in args[2] ||
             "num_buckets" in args[2] ||
@@ -12302,25 +12425,26 @@ function normalizeParams(
             ? `${cleanArg0}.${rawTbl}`
             : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
+      } else if (
+        isSwappedMainOrTemp &&
+        cleanArg0 !== "" &&
+        !/\b(asc|desc|nulls)\b/i.test(args[0]) &&
+        !isWhereString(args[0]) &&
+        !isNumericArg(args[0]) &&
+        hasColOrOptsAt2
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+          /^["'`[].*["'`\]]$/.test(rawArg0)
+            ? `${cleanArg1}.${rawArg0}`
+            : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
       }
     }
 
     const hasOrderByOptionAt = (idx: number): boolean =>
       isRecord(args[idx]) &&
-      ("orderBy" in args[idx] ||
-        "order_by" in args[idx] ||
-        "order" in args[idx] ||
-        "sort" in args[idx] ||
-        "sortBy" in args[idx] ||
-        "sort_by" in args[idx] ||
-        "orderColumn" in args[idx] ||
-        "order_column" in args[idx] ||
-        "sortColumn" in args[idx] ||
-        "sort_column" in args[idx] ||
-        "valueColumn" in args[idx] ||
-        "value_column" in args[idx] ||
-        "targetColumn" in args[idx] ||
-        "target_column" in args[idx]) &&
+      hasOrderByProp(args[idx]) &&
       !(
         "partitionBy" in args[idx] ||
         "partition_by" in args[idx] ||
@@ -12345,8 +12469,9 @@ function normalizeParams(
         args.length >= 4 &&
         typeof args[3] === "string" &&
         !isNumericArg(args[3]) &&
-        /\b(asc|desc|nulls)\b/i.test(args[3]) &&
-        !/\b(asc|desc|nulls)\b/i.test(args[1])
+        hasOrderModifier(args[3]) &&
+        !hasOrderModifier(args[1]) &&
+        !isDirectionOnly(args[1])
       ) {
         dynamicMapping = ["table", "partitionBy", "buckets", "orderBy"];
         startIdx = 4;
@@ -12354,6 +12479,16 @@ function normalizeParams(
         dynamicMapping = ["table", "orderBy", "buckets"];
         startIdx = 3;
       }
+    } else if (
+      args.length >= 4 &&
+      typeof args[1] === "string" &&
+      !isNumericArg(args[1]) &&
+      isDirectionOnly(args[2]) &&
+      !hasOrderModifier(args[1]) &&
+      isNumericArg(args[3])
+    ) {
+      dynamicMapping = ["table", "orderBy", "direction", "buckets"];
+      startIdx = 4;
     } else if (
       args.length >= 4 &&
       typeof args[1] === "string" &&
@@ -12380,12 +12515,17 @@ function normalizeParams(
       !isNumericArg(args[2]) &&
       isRecord(args[3])
     ) {
-      const isSwappedStrings =
-        !/\b(asc|desc|nulls)\b/i.test(args[1]) &&
-        /\b(asc|desc|nulls)\b/i.test(args[2]);
-      dynamicMapping = isSwappedStrings
-        ? ["table", "partitionBy", "orderBy"]
-        : ["table", "orderBy", "partitionBy"];
+      if (isDirectionOnly(args[2]) && !hasOrderModifier(args[1])) {
+        dynamicMapping = ["table", "orderBy", "direction"];
+      } else {
+        const isSwappedStrings =
+          !hasOrderModifier(args[1]) &&
+          !isDirectionOnly(args[1]) &&
+          hasOrderModifier(args[2]);
+        dynamicMapping = isSwappedStrings
+          ? ["table", "partitionBy", "orderBy"]
+          : ["table", "orderBy", "partitionBy"];
+      }
       startIdx = 3;
     } else if (
       args.length === 3 &&
@@ -12399,10 +12539,11 @@ function normalizeParams(
       isNumericArg(args[1]) &&
       typeof args[2] === "string" &&
       !isNumericArg(args[2]) &&
-      !/\b(asc|desc|nulls)\b/i.test(args[2]) &&
+      !hasOrderModifier(args[2]) &&
+      !isDirectionOnly(args[2]) &&
       ((typeof args[3] === "string" &&
         !isNumericArg(args[3]) &&
-        /\b(asc|desc|nulls)\b/i.test(args[3])) ||
+        hasOrderModifier(args[3])) ||
         (args.length === 4 && hasOrderByOptionAt(3)))
     ) {
       dynamicMapping = ["table", "buckets", "partitionBy", "orderBy"];
@@ -12412,6 +12553,8 @@ function normalizeParams(
       startIdx = 3;
     }
 
+    const orderIdx = dynamicMapping.indexOf("orderBy");
+    const orderArg = orderIdx >= 0 ? args[orderIdx] : undefined;
     const restKeys = [
       "buckets",
       "partitionBy",
@@ -12449,6 +12592,12 @@ function normalizeParams(
         !dynamicMapping.includes("conditions")
       ) {
         dynamicMapping.push("conditions");
+      } else if (
+        isDirectionOnly(arg) &&
+        !hasOrderModifier(orderArg) &&
+        !dynamicMapping.includes("direction")
+      ) {
+        dynamicMapping.push("direction");
       } else if (
         typeof arg === "string" &&
         !dynamicMapping.includes("partitionBy")
@@ -12504,8 +12653,8 @@ function normalizeParams(
       typeof args[0] === "string" &&
       typeof args[1] === "string"
     ) {
-      const cleanArg0 = args[0]
-        .trim()
+      const rawArg0 = args[0].trim();
+      const cleanArg0 = rawArg0
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim();
       const rawTbl = args[1].trim();
@@ -12515,6 +12664,11 @@ function normalizeParams(
         args.length === 3 &&
         typeof args[2] === "string" &&
         /^stratified(?:[_-\s]*sampling)?$/i.test(args[2].trim());
+      const isSwappedMainOrTemp =
+        !isKnownSchema &&
+        ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !cleanArg0.includes(".") &&
+        !isSwappedStrataMethod3Arg;
       const isCustomSchemaSample =
         args.length >= 3 &&
         cleanArg0 !== "" &&
@@ -12543,6 +12697,20 @@ function normalizeParams(
           /^["'`[].*["'`\]]$/.test(rawTbl)
             ? `${cleanArg0}.${rawTbl}`
             : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      } else if (
+        isSwappedMainOrTemp &&
+        cleanArg0 !== "" &&
+        !isSamplingMethod(args[0]) &&
+        !isWhereString(args[0]) &&
+        !isNumericArg(args[0]) &&
+        !/[,[\]*]/.test(args[0])
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+          /^["'`[].*["'`\]]$/.test(rawArg0)
+            ? `${cleanArg1}.${rawArg0}`
+            : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
       }
     }

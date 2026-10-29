@@ -6,6 +6,7 @@ import {
   formatStatTable,
   buildStatWhereClause,
   extractBareColumnName,
+  splitDottedTableColumn,
 } from "./helpers.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
@@ -13,7 +14,11 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier, unquoteIdentifier } from "../../../../utils/index.js";
+import {
+  parseTableReference,
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -42,27 +47,147 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Random Sample"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = StatsSampleSchema.parse(params);
+        let unsplitTableCandidate: string | undefined;
+        let resolvedParams = params;
+        if (
+          typeof params === "object" &&
+          params !== null &&
+          !Array.isArray(params)
+        ) {
+          const rec = { ...(params as Record<string, unknown>) };
+          const tableCandidate =
+            rec["table"] ?? rec["tableName"] ?? rec["name"] ?? rec["tbl"];
+          const strataCandidate =
+            rec["strataColumn"] ??
+            rec["strata"] ??
+            rec["stratum"] ??
+            rec["stratifyBy"] ??
+            rec["groupBy"] ??
+            rec["groupByColumn"] ??
+            rec["groupColumn"] ??
+            rec["partitionBy"] ??
+            rec["partition"] ??
+            rec["partitionColumn"];
+          if (
+            tableCandidate === undefined &&
+            typeof strataCandidate === "string"
+          ) {
+            const split = splitDottedTableColumn(strataCandidate);
+            if (split !== null) {
+              unsplitTableCandidate = strataCandidate;
+              rec["table"] = split.table;
+              rec["strataColumn"] = split.column;
+              resolvedParams = rec;
+            }
+          }
+        }
+        const input = StatsSampleSchema.parse(resolvedParams);
 
         let tableCheck: { schema: string; table: string };
         try {
           tableCheck = await validateTableExists(adapter, input.table);
         } catch (err: unknown) {
+          if (unsplitTableCandidate !== undefined) {
+            let unsplitExists = false;
+            try {
+              await validateTableExists(adapter, unsplitTableCandidate);
+              unsplitExists = true;
+            } catch {
+              // ignore
+            }
+            if (unsplitExists) {
+              throw new ValidationError(
+                "table: Invalid input: expected string, received undefined",
+                "VALIDATION_ERROR",
+              );
+            }
+          }
           const cleanSchemaCandidate = unquoteIdentifier(input.table.trim());
-          if (
-            !input.table.includes(".") &&
+          if (input.table.includes(".")) {
+            const parsedFailed = parseTableReference(input.table);
+            let recoveredFromDot = false;
+            if (
+              parsedFailed.schema !== undefined &&
+              parsedFailed.schema !== "" &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(parsedFailed.table)
+            ) {
+              const swappedTablePart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
+                parsedFailed.schema,
+              )
+                ? parsedFailed.schema
+                : quoteSingleIdentifier(parsedFailed.schema);
+              const swappedSchemaTable = `${parsedFailed.table}.${swappedTablePart}`;
+              try {
+                tableCheck = await validateTableExists(
+                  adapter,
+                  swappedSchemaTable,
+                );
+                input.table = swappedSchemaTable;
+                recoveredFromDot = true;
+              } catch {
+                // fall through
+              }
+            }
+            if (
+              !recoveredFromDot &&
+              input.strataColumn === undefined &&
+              input.method === "stratified"
+            ) {
+              const split = splitDottedTableColumn(input.table);
+              if (split !== null) {
+                try {
+                  tableCheck = await validateTableExists(adapter, split.table);
+                  input.table = split.table;
+                  input.strataColumn = split.column;
+                  recoveredFromDot = true;
+                } catch {
+                  // fall through
+                }
+              }
+            }
+            if (!recoveredFromDot) {
+              throw err;
+            }
+            tableCheck ??= await validateTableExists(adapter, input.table);
+          } else if (
             /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
             input.strataColumn !== undefined &&
-            input.strataColumn.trim() !== "" &&
-            input.method !== "stratified"
+            input.strataColumn.trim() !== ""
           ) {
-            const candidateTable = `${cleanSchemaCandidate}.${input.strataColumn.trim()}`;
-            try {
-              tableCheck = await validateTableExists(adapter, candidateTable);
-              input.table = candidateTable;
-              input.strataColumn = undefined;
-            } catch {
-              throw err;
+            const rawStrata = input.strataColumn;
+            if (input.method !== "stratified") {
+              const candidateTable = `${cleanSchemaCandidate}.${rawStrata.trim()}`;
+              try {
+                tableCheck = await validateTableExists(adapter, candidateTable);
+                input.table = candidateTable;
+                input.strataColumn = undefined;
+              } catch {
+                const swappedTable = `${unquoteIdentifier(rawStrata.trim())}.${input.table.trim()}`;
+                try {
+                  tableCheck = await validateTableExists(adapter, swappedTable);
+                  input.table = swappedTable;
+                  input.strataColumn = undefined;
+                } catch {
+                  throw err;
+                }
+              }
+            } else {
+              const splitStrata = splitDottedTableColumn(rawStrata);
+              if (splitStrata !== null) {
+                const candidateTable = `${cleanSchemaCandidate}.${splitStrata.table.trim()}`;
+                try {
+                  tableCheck = await validateTableExists(
+                    adapter,
+                    candidateTable,
+                  );
+                  input.table = candidateTable;
+                  input.strataColumn = splitStrata.column;
+                } catch {
+                  throw err;
+                }
+              } else {
+                throw err;
+              }
             }
           } else {
             throw err;

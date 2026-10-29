@@ -4180,6 +4180,65 @@ describe("codemode api", () => {
       expect(parsedNtile.orderBy).toBe("price, id");
       expect(parsedNtile.partitionBy).toBe("category");
       expect(parsedNtile.selectColumns).toEqual(["id", "price"]);
+
+      // Dotted table.column, swapped (table, schema), and standalone direction for windowNtile & statsSample
+      await statsApi["windowNtile"]?.("test_products.price", 4);
+      expect(windowNtileTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "test_products",
+          orderBy: "price",
+          buckets: 4,
+        },
+        expect.any(Object),
+      );
+
+      await statsApi["windowNtile"]?.("test_products", "main", "price DESC", 4);
+      expect(windowNtileTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "main.test_products",
+          orderBy: "price DESC",
+          buckets: 4,
+        },
+        expect.any(Object),
+      );
+
+      await statsApi["windowNtile"]?.("test_products", "price", 4, "DESC");
+      expect(windowNtileTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "test_products",
+          orderBy: "price",
+          buckets: 4,
+          direction: "DESC",
+        },
+        expect.any(Object),
+      );
+
+      await statsApi["windowNtile"]?.("test_products", 4, "price", "DESC");
+      expect(windowNtileTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "test_products",
+          buckets: 4,
+          orderBy: "price",
+          direction: "DESC",
+        },
+        expect.any(Object),
+      );
+
+      await statsApi["statsSample"]?.("test_products", "main", 3);
+      expect(statsSampleTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "main.test_products",
+          sampleSize: 3,
+        },
+        expect.any(Object),
+      );
+
+      expect(
+        StatsSampleSchema.safeParse({
+          table: "test_products",
+          selectColumns: [],
+        }).success,
+      ).toBe(false);
     });
 
     it("should normalize single-argument boolean strings for admin.indexStats", async () => {

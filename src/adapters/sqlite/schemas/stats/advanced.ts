@@ -715,6 +715,7 @@ export const StatsSampleSchema = z.preprocess(
     .describe("Deprecated: Use conditions instead"),
   selectColumns: z
     .array(z.string().trim().min(1))
+    .min(1)
     .optional()
     .describe("Columns to include in result (default: all columns)"),
 }));
