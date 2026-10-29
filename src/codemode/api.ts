@@ -5266,56 +5266,69 @@ function normalizeParams(
         parts.length >= 3
       );
     };
+    const isSinglePartIdentifier = (s: string): boolean =>
+      splitUnquotedDotsLocal(s.trim()).filter((p) => p !== "").length === 1;
     const hasSchemaTableOptionsOnly =
       args.length === 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
-      !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+      isSinglePartIdentifier(args[0]) &&
+      isSinglePartIdentifier(args[1]) &&
       hasColumnOpt(args[2]) &&
       (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
-        (isSchemaIdentifier(args[0]) && hasSearchOrReplaceOpt(args[2])));
+        ["main", "temp"].includes(cleanSchemaStr(args[1])) ||
+        ((isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
+          hasSearchOrReplaceOpt(args[2])));
     const hasSchemaTableColOptionsOnly =
       args.length === 4 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
-      !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+      isSinglePartIdentifier(args[0]) &&
+      isSinglePartIdentifier(args[1]) &&
       typeof args[2] === "string" &&
       hasSearchOpt(args[3]) &&
+      !hasColumnOpt(args[3]) &&
       (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
-        (isSchemaIdentifier(args[0]) && isColIdentifier(args[2])));
+        ["main", "temp"].includes(cleanSchemaStr(args[1])) ||
+        ((isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
+          isColIdentifier(args[2])));
     const hasSchemaTableColSearchOptionsOnly =
       args.length === 5 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
-      !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+      isSinglePartIdentifier(args[0]) &&
+      isSinglePartIdentifier(args[1]) &&
       typeof args[2] === "string" &&
       typeof args[3] === "string" &&
       hasSearchOrReplaceOpt(args[4]) &&
+      !hasColumnOpt(args[4]) &&
       (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
-        (isSchemaIdentifier(args[0]) && isColIdentifier(args[2])));
+        ["main", "temp"].includes(cleanSchemaStr(args[1])) ||
+        ((isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
+          isColIdentifier(args[2])));
     const hasLeadingSchema =
       hasSchemaTableOptionsOnly ||
       hasSchemaTableColOptionsOnly ||
       hasSchemaTableColSearchOptionsOnly ||
-      (args.length >= 2 &&
+      (args.length >= 5 &&
         typeof args[0] === "string" &&
         typeof args[1] === "string" &&
-        !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
-        ((["main", "temp"].includes(cleanSchemaStr(args[0])) &&
-          (args.length >= 5 || isRecord(args[args.length - 1]))) ||
-          (args.length >= 5 &&
-            isSchemaIdentifier(args[0]) &&
-            isColIdentifier(args[1]) &&
-            isColIdentifier(args[2]) &&
-            typeof args[3] === "string" &&
-            typeof args[4] === "string" &&
-            !isWhereString(args[4]))));
+        isSinglePartIdentifier(args[0]) &&
+        isSinglePartIdentifier(args[1]) &&
+        (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
+        isColIdentifier(args[0]) &&
+        isColIdentifier(args[1]) &&
+        isColIdentifier(args[2]) &&
+        typeof args[3] === "string" &&
+        typeof args[4] === "string" &&
+        !isWhereString(args[4]));
     const hasOneArgQualifiedColOptions =
       !hasLeadingSchema &&
       args.length === 2 &&
       typeof args[0] === "string" &&
       isQualifiedColRef(args[0]) &&
-      hasSearchOrReplaceOpt(args[1]);
+      hasSearchOrReplaceOpt(args[1]) &&
+      !hasColumnOpt(args[1]);
     const hasTwoArgQualifiedColOptions =
       !hasLeadingSchema &&
       args.length === 3 &&
@@ -5323,7 +5336,8 @@ function normalizeParams(
       isQualifiedColRef(args[0]) &&
       typeof args[1] === "string" &&
       hasReplaceOpt(args[2]) &&
-      !hasSearchOpt(args[2]);
+      !hasSearchOpt(args[2]) &&
+      !hasColumnOpt(args[2]);
     const hasTwoArgQualifiedCol =
       !hasLeadingSchema &&
       args.length >= 3 &&
@@ -5332,9 +5346,15 @@ function normalizeParams(
       typeof args[1] === "string" &&
       typeof args[2] === "string" &&
       (args.length === 3 ||
-        typeof args[3] !== "string" ||
+        (typeof args[3] !== "string" &&
+          !(
+            isRecord(args[3]) &&
+            (hasSearchOrReplaceOpt(args[3]) || hasColumnOpt(args[3]))
+          )) ||
         isWhereString(args[3]) ||
-        isNumericArg(args[3]));
+        (splitUnquotedDotsLocal(args[0].trim()).filter((p) => p !== "")
+          .length >= 3 &&
+          isNumericArg(args[3])));
     const startIdx = hasOneArgQualifiedColOptions
       ? 1
       : hasSchemaTableOptionsOnly || hasTwoArgQualifiedColOptions
@@ -5499,25 +5519,39 @@ function normalizeParams(
         "offset",
         "skip",
       ].some((k) => k in v);
+    const isQualifiedColRef = (s: string): boolean => {
+      const parts = splitUnquotedDotsLocal(s.trim()).filter((p) => p !== "");
+      return (
+        (parts.length === 2 &&
+          parts[0] !== undefined &&
+          !["main", "temp"].includes(cleanSchemaStr(parts[0]))) ||
+        parts.length >= 3
+      );
+    };
+    const isSinglePartIdentifier = (s: string): boolean =>
+      splitUnquotedDotsLocal(s.trim()).filter((p) => p !== "").length === 1;
     const hasSchemaTableOptionsOnly =
       args.length === 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
-      !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+      isSinglePartIdentifier(args[0]) &&
+      isSinglePartIdentifier(args[1]) &&
       hasColumnOpt(args[2]) &&
-      isSchemaIdentifier(args[0]);
+      (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1]));
     const hasLeadingSchema =
       hasSchemaTableOptionsOnly ||
       (args.length >= 3 &&
         typeof args[0] === "string" &&
         typeof args[1] === "string" &&
-        !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+        isSinglePartIdentifier(args[0]) &&
+        isSinglePartIdentifier(args[1]) &&
         typeof args[2] === "string" &&
         !isWhereString(args[2]) &&
-        ((["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+        (((["main", "temp"].includes(cleanSchemaStr(args[0])) ||
+          ["main", "temp"].includes(cleanSchemaStr(args[1]))) &&
           (args.length >= 4 || !isTrimModeStr(args[2]))) ||
           (args.length >= 4 &&
-            isSchemaIdentifier(args[0]) &&
+            (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
             !isTrimModeStr(args[2]) &&
             (isTrimModeStr(args[3]) ||
               hasTrimOpt(args[3]) ||
@@ -5527,9 +5561,9 @@ function normalizeParams(
       !hasLeadingSchema &&
       args.length >= 1 &&
       typeof args[0] === "string" &&
-      splitUnquotedDotsLocal(args[0].trim()).filter((p) => p !== "").length >= 2 &&
+      isQualifiedColRef(args[0]) &&
       (args.length === 1 ||
-        typeof args[1] !== "string" ||
+        (typeof args[1] !== "string" && !hasColumnOpt(args[1])) ||
         isTrimModeStr(args[1]) ||
         isWhereString(args[1]) ||
         isNumericArg(args[1]));

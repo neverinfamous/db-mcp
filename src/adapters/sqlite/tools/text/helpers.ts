@@ -735,28 +735,39 @@ export function preprocessReplaceParams(params: unknown): unknown {
  */
 export function preprocessTrimParams(params: unknown): unknown {
   const result = preprocessTextToolParams(params, TRIM_PARAM_ALIASES);
-  if (
-    isRecord(result) &&
-    typeof result["table"] === "string" &&
-    (result["column"] === undefined || result["column"] === null)
-  ) {
+  if (isRecord(result) && typeof result["table"] === "string") {
     const dotParts = splitUnquotedDots(result["table"].trim()).filter(
       (p) => p !== "",
     );
-    if (
-      dotParts.length === 2 &&
-      dotParts[0] &&
-      dotParts[1] &&
-      !["main", "temp"].includes(unquoteIdentifier(dotParts[0]).toLowerCase())
-    ) {
-      result["table"] = dotParts[0];
-      result["column"] = dotParts[1];
+    if (result["column"] === undefined || result["column"] === null) {
+      if (
+        dotParts.length === 2 &&
+        dotParts[0] &&
+        dotParts[1] &&
+        !["main", "temp"].includes(unquoteIdentifier(dotParts[0]).toLowerCase())
+      ) {
+        result["table"] = dotParts[0];
+        result["column"] = dotParts[1];
+      } else if (
+        dotParts.length === 3 &&
+        dotParts[0] &&
+        dotParts[1] &&
+        dotParts[2]
+      ) {
+        result["table"] = `${dotParts[0]}.${dotParts[1]}`;
+        result["column"] = dotParts[2];
+      }
     } else if (
       dotParts.length === 3 &&
       dotParts[0] &&
       dotParts[1] &&
-      dotParts[2]
+      dotParts[2] &&
+      typeof result["column"] === "string" &&
+      (result["mode"] === undefined ||
+        result["mode"] === null ||
+        (typeof result["mode"] === "string" && result["mode"].trim() === ""))
     ) {
+      result["mode"] = result["column"];
       result["table"] = `${dotParts[0]}.${dotParts[1]}`;
       result["column"] = dotParts[2];
     }

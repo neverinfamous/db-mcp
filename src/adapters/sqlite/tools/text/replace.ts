@@ -1,5 +1,6 @@
 import {
   validateTableExists,
+  resolveTextValidateTableExists,
   preprocessReplaceParams,
   getTableColumnSet,
   formatRegexTable,
@@ -52,9 +53,15 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
         let expectedVersion = input.expectedVersion;
 
         // Validate and quote identifiers, then verify target column exists in table schema
+        const resolvedTarget = { table: tableStr, column: columnStr };
         let tableCheck: Awaited<ReturnType<typeof validateTableExists>>;
         try {
-          tableCheck = await validateTableExists(adapter, tableStr);
+          tableCheck = await resolveTextValidateTableExists(
+            adapter,
+            resolvedTarget,
+          );
+          tableStr = resolvedTarget.table;
+          columnStr = resolvedTarget.column;
         } catch (err: unknown) {
           let parsedTbl: ReturnType<typeof parseTableReference> | undefined;
           try {

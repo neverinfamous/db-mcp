@@ -5884,5 +5884,105 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should disambiguate schema.table vs table.column with trailing options and swapped (table, schema) in text.replace and text.trim", async () => {
+      const replaceTool: ToolDefinition = {
+        name: "sqlite_text_replace",
+        description: "Replace",
+        group: "text",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const trimTool: ToolDefinition = {
+        name: "sqlite_text_trim",
+        description: "Trim",
+        group: "text",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([replaceTool, trimTool]);
+
+      // text.replace("aux_p3.items", { column: "name", search: "old", replacement: "new" })
+      await api.text.replace("aux_p3.items", {
+        column: "name",
+        search: "old",
+        replacement: "new",
+      });
+      expect(replaceTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "aux_p3.items",
+          column: "name",
+          search: "old",
+          replacement: "new",
+        },
+        expect.any(Object),
+      );
+
+      // text.replace("aux_p3.items", "name", "old", { replacement: "new2" })
+      await api.text.replace("aux_p3.items", "name", "old", {
+        replacement: "new2",
+      });
+      expect(replaceTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "aux_p3.items",
+          column: "name",
+          search: "old",
+          replacement: "new2",
+        },
+        expect.any(Object),
+      );
+
+      // Swapped (table, "temp", column, search, replacement)
+      await api.text.replace("t_p3", "temp", "col", "val_1", "val_2");
+      expect(replaceTool.handler).toHaveBeenLastCalledWith(
+        {
+          schema: "t_p3",
+          table: "temp",
+          column: "col",
+          search: "val_1",
+          replacement: "val_2",
+        },
+        expect.any(Object),
+      );
+
+      // text.trim("temp.stress_trim_bug", { column: "txt", mode: "left" })
+      await api.text.trim("temp.stress_trim_bug", {
+        column: "txt",
+        mode: "left",
+      });
+      expect(trimTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "temp.stress_trim_bug",
+          column: "txt",
+          mode: "left",
+        },
+        expect.any(Object),
+      );
+
+      // text.trim("aux_p3.items", { column: "name", mode: "left" })
+      await api.text.trim("aux_p3.items", {
+        column: "name",
+        mode: "left",
+      });
+      expect(trimTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "aux_p3.items",
+          column: "name",
+          mode: "left",
+        },
+        expect.any(Object),
+      );
+
+      // Swapped (table, "temp", column, mode)
+      await api.text.trim("t_p3", "temp", "col", "both");
+      expect(trimTool.handler).toHaveBeenLastCalledWith(
+        {
+          schema: "t_p3",
+          table: "temp",
+          column: "col",
+          mode: "both",
+        },
+        expect.any(Object),
+      );
+    });
   });
 });

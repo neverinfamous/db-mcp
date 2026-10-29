@@ -547,6 +547,42 @@ describe("Text Transform Tools", () => {
       );
       expect(afterUnquoted.rows?.[0]?.val).toBe("bare_new");
       expect(afterUnquoted.rows?.[0]?.dotted).toBe("dotted_old");
+
+      // Attached schema and temp schema 2-part table.col and swapped (table, schema) resolution
+      await tools.get("sqlite_attach_database")?.({
+        path: ":memory:",
+        alias: "aux_rep",
+      });
+      await adapter.executeWriteQuery(
+        "CREATE TABLE aux_rep.items (id INTEGER PRIMARY KEY, name TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO aux_rep.items VALUES (1, 'old_val')",
+      );
+
+      const repSchemaTableCol = (await tools.get("sqlite_text_replace")?.({
+        table: "aux_rep",
+        column: "items.name",
+        search: "old",
+        replacement: "mid",
+      })) as { success: boolean; rowsAffected: number };
+      expect(repSchemaTableCol.success).toBe(true);
+      expect(repSchemaTableCol.rowsAffected).toBe(1);
+
+      const repSwappedSchema = (await tools.get("sqlite_text_replace")?.({
+        table: "aux_rep",
+        schema: "items",
+        column: "name",
+        search: "mid",
+        replacement: "final",
+      })) as { success: boolean; rowsAffected: number };
+      expect(repSwappedSchema.success).toBe(true);
+      expect(repSwappedSchema.rowsAffected).toBe(1);
+
+      const verifyAuxRep = await adapter.executeReadQuery(
+        "SELECT name FROM aux_rep.items WHERE id = 1",
+      );
+      expect(verifyAuxRep.rows?.[0]?.name).toBe("final_val");
     });
   });
 
@@ -690,6 +726,73 @@ describe("Text Transform Tools", () => {
       };
       expect(implicitRowidTrim.success).toBe(true);
       expect(implicitRowidTrim.results[0]?.trimmed).toBe("1");
+
+      // Attached schema 2-part table.col, swapped (table, schema), and 3-part table.col with mode shift
+      await tools.get("sqlite_attach_database")?.({
+        path: ":memory:",
+        alias: "aux_trim",
+      });
+      await adapter.executeWriteQuery(
+        "CREATE TABLE aux_trim.items (id INTEGER PRIMARY KEY, name TEXT, left TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO aux_trim.items VALUES (1, '  aux_val  ', '  left_col_val  ')",
+      );
+
+      const trimSchemaTableCol = (await tools.get("sqlite_text_trim")?.({
+        table: "aux_trim",
+        column: "items.name",
+        mode: "left",
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; trimmed: string }[];
+      };
+      expect(trimSchemaTableCol.success).toBe(true);
+      expect(trimSchemaTableCol.results[0]?.trimmed).toBe("aux_val  ");
+
+      const trimSwappedSchema = (await tools.get("sqlite_text_trim")?.({
+        table: "aux_trim",
+        schema: "items",
+        column: "name",
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; trimmed: string }[];
+      };
+      expect(trimSwappedSchema.success).toBe(true);
+      expect(trimSwappedSchema.results[0]?.trimmed).toBe("aux_val");
+
+      const trimSwapped3Arg = (await tools.get("sqlite_text_trim")?.({
+        table: "items",
+        column: "aux_trim",
+        mode: "name",
+        characters: "right",
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; trimmed: string }[];
+      };
+      expect(trimSwapped3Arg.success).toBe(true);
+      expect(trimSwapped3Arg.results[0]?.trimmed).toBe("  aux_val");
+
+      const trimSwappedColNamedLeft = (await tools.get("sqlite_text_trim")?.({
+        table: "items",
+        column: "aux_trim",
+        mode: "left",
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; trimmed: string }[];
+      };
+      expect(trimSwappedColNamedLeft.success).toBe(true);
+      expect(trimSwappedColNamedLeft.results[0]?.trimmed).toBe("left_col_val");
+
+      const trim3PartModeShift = (await tools.get("sqlite_text_trim")?.({
+        table: "aux_trim.items.name",
+        column: "right",
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; trimmed: string }[];
+      };
+      expect(trim3PartModeShift.success).toBe(true);
+      expect(trim3PartModeShift.results[0]?.trimmed).toBe("  aux_val");
     });
   });
 
