@@ -341,7 +341,8 @@ export function createPragmaSettingsTool(
             targetSchema.toLowerCase() !== "temp" &&
             basePragmaName !== "main" &&
             basePragmaName !== "temp" &&
-            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(targetSchema)
+            (targetValue !== undefined ||
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(targetSchema))
           ) {
             const dbNames = await getAttachedDatabaseNames(adapter);
             if (

@@ -3480,8 +3480,8 @@ function normalizeParams(
         typeof args[2] === "boolean" ||
         typeof args[2] === "bigint" ||
         (typeof args[2] === "string" &&
-          writablePragmas.has(cleanArg1) &&
-          !writablePragmas.has(cleanArg0)) ||
+          ((writablePragmas.has(cleanArg1) && !writablePragmas.has(cleanArg0)) ||
+            /^-?\d+(?:\.\d+)?$/.test(args[2].trim()))) ||
         (isRecord(args[2]) &&
           !(
             "pragma" in args[2] ||

@@ -377,6 +377,98 @@ describe("sqlite_execute_code handler - readonly guards", () => {
     const allowedPosRes = await roMigration["rollback"]!(1, "true");
     expect(allowedPosRes.success).toBe(true);
   });
+
+  it("should enforce readonly guards accurately for pragmaSettings and pragmaOptimize across positional, null-value, BigInt, and trailing-options signatures", async () => {
+    const pragmaSettingsHandler = vi.fn().mockResolvedValue({
+      success: true,
+      pragma: "main.cache_size",
+      value: -16000,
+    });
+    const pragmaSettingsTool: ToolDefinition = {
+      name: "sqlite_pragma_settings",
+      description: "Pragma Settings",
+      group: "admin",
+      annotations: { readOnlyHint: false },
+      handler: pragmaSettingsHandler,
+    };
+
+    const pragmaOptimizeHandler = vi.fn().mockResolvedValue({
+      success: true,
+      message: "Optimization analysis complete",
+      queries: [],
+    });
+    const pragmaOptimizeTool: ToolDefinition = {
+      name: "sqlite_pragma_optimize",
+      description: "Pragma Optimize",
+      group: "admin",
+      annotations: { readOnlyHint: false },
+      handler: pragmaOptimizeHandler,
+    };
+
+    const adapter = {
+      getToolDefinitions: vi
+        .fn()
+        .mockReturnValue([pragmaSettingsTool, pragmaOptimizeTool]),
+      executeQuery: vi.fn().mockResolvedValue({
+        rows: [
+          { seq: 0, name: "main", file: "" },
+          { seq: 2, name: "attached_ro", file: "" },
+        ],
+      }),
+    };
+
+    const tool = getCodeModeTools(adapter as any)[0]!;
+    await tool.handler(
+      { code: "return 1;", readonly: true },
+      { timestamp: new Date(), requestId: "test" },
+    );
+
+    const roAdmin = lastCapturedBindings?.admin as Record<
+      string,
+      (...args: unknown[]) => Promise<Record<string, unknown>>
+    >;
+    expect(roAdmin).toBeDefined();
+
+    // 2-arg schema+pragma reads should succeed in readonly mode
+    expect((await roAdmin["pragmaSettings"]!("main", "cache_size")).success).toBe(true);
+    expect((await roAdmin["pragmaSettings"]!("cache_size", "main")).success).toBe(true);
+    expect((await roAdmin["pragmaSettings"]!("attached_ro", "cache_size")).success).toBe(true);
+    expect((await roAdmin["pragmaSettings"]!("cache_size", "attached_ro")).success).toBe(true);
+
+    // Null value is stripped to undefined (read), so should succeed in readonly mode
+    expect(
+      (await roAdmin["pragmaSettings"]!({ pragma: "cache_size", value: null }))
+        .success,
+    ).toBe(true);
+
+    // Mutating readless pragma in 2nd arg object or string should be blocked
+    const blockedVacuumObj = await roAdmin["pragmaSettings"]!("main", {
+      pragma: "incremental_vacuum",
+    });
+    expect(blockedVacuumObj.success).toBe(false);
+    expect(blockedVacuumObj.code).toBe("CODEMODE_READONLY_VIOLATION");
+
+    const blockedVacuumPos = await roAdmin["pragmaSettings"]!(
+      "main",
+      "incremental_vacuum",
+    );
+    expect(blockedVacuumPos.success).toBe(false);
+    expect(blockedVacuumPos.code).toBe("CODEMODE_READONLY_VIOLATION");
+
+    // Dry-run pragmaOptimize with BigInt mask or trailing options object should succeed
+    expect((await roAdmin["pragmaOptimize"]!({ mask: 1n })).success).toBe(true);
+    expect(
+      (await roAdmin["pragmaOptimize"]!("main", { mask: 1 })).success,
+    ).toBe(true);
+    expect((await roAdmin["pragmaOptimize"]!(1n, "main")).success).toBe(true);
+
+    // Mutating pragmaOptimize mask (0xfffe) in trailing options should be blocked
+    const blockedOpt = await roAdmin["pragmaOptimize"]!("main", {
+      mask: 0xfffe,
+    });
+    expect(blockedOpt.success).toBe(false);
+    expect(blockedOpt.code).toBe("CODEMODE_READONLY_VIOLATION");
+  });
 });
 
 // =============================================================================

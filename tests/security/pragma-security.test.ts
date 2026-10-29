@@ -380,6 +380,18 @@ describe("Security: PRAGMA Operations", () => {
         expect(disallowedRotated.success).toBe(false);
         expect(disallowedRotated.error).toContain("test_pragma_sec.key");
 
+        const disallowedRotatedNumericStr = (await getTool(
+          "sqlite_pragma_settings",
+        )({
+          pragma: "test_pragma_sec",
+          value: "user_version",
+          schema: "1",
+        })) as { success: boolean; error: string };
+        expect(disallowedRotatedNumericStr.success).toBe(false);
+        expect(disallowedRotatedNumericStr.error).toContain(
+          "test_pragma_sec.user_version",
+        );
+
         const unknownSwapped = (await getTool("sqlite_pragma_settings")({
           pragma: "test_pragma_sec",
           value: "unknown_pragma_xyz",
