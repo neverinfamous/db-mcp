@@ -11,6 +11,7 @@ import {
   createTestAdapter,
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
 
 interface ToolResult {
   success: boolean;
@@ -139,5 +140,96 @@ describe("sqlite_create_view definition validation", () => {
     });
     expect(again.success).toBe(true);
     expect(again.message).toContain("no changes made");
+  });
+
+  it("handles single-step series near MAX_SAFE_INTEGER, preserves literal dotted views/triggers on replace rollback, and resolves swapped view/schema args", async () => {
+    await adapter.executeWriteQuery(
+      "INSERT INTO items (id, name) VALUES (1, 'a'), (2, 'b'), (3, 'c')",
+    );
+    const api = createSqliteApi(
+      adapter.getToolDefinitions(),
+    ).createSandboxBindings();
+    const schemaApi = api["schema"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+
+    const singleNearMax = (await schemaApi["generateSeries"]?.({
+      start: Number.MAX_SAFE_INTEGER - 1,
+      stop: Number.MAX_SAFE_INTEGER,
+      step: 3,
+    })) as {
+      success: boolean;
+      count: number;
+      values: number[];
+    };
+    expect(singleNearMax.success).toBe(true);
+    expect(singleNearMax.count).toBe(1);
+    expect(singleNearMax.values).toEqual([Number.MAX_SAFE_INTEGER - 1]);
+
+    const badAliasErr = (await schemaApi["generateSeries"]?.({
+      start: 1,
+      stop: 5,
+      increment: 0,
+    })) as {
+      success: boolean;
+      error: string;
+    };
+    expect(badAliasErr.success).toBe(false);
+    expect(badAliasErr.error).not.toContain("increment:");
+
+    await createView({
+      viewName: '"main.lit_rollback_v"',
+      selectQuery: "SELECT id, name FROM items",
+    });
+    await schemaApi["createTrigger"]?.({
+      name: '"main.lit_rollback_tr"',
+      table: '"main.lit_rollback_v"',
+      timing: "INSTEAD OF",
+      event: "INSERT",
+      body: "SELECT 1;",
+    });
+
+    const failedReplace = await createView({
+      viewName: '"main.lit_rollback_v"',
+      selectQuery: "SELECT nonexistent_col FROM items",
+      replace: true,
+    });
+    expect(failedReplace.success).toBe(false);
+    expect(failedReplace.code).toBe("INVALID_VIEW_DEFINITION");
+
+    const restoredCheck = await adapter.executeReadQuery(
+      'SELECT COUNT(*) AS cnt FROM "main.lit_rollback_v"',
+    );
+    expect(restoredCheck.rows?.[0]?.["cnt"]).toBe(3);
+
+    const restoredTrigs = (await schemaApi["listTriggers"]?.({
+      table: '"main.lit_rollback_v"',
+    })) as {
+      success: boolean;
+      count: number;
+    };
+    expect(restoredTrigs.count).toBe(1);
+
+    const swappedPos = (await schemaApi["createView"]?.(
+      "swapped_pos_v",
+      "temp",
+      "SELECT 1 AS a",
+      '"true"',
+    )) as {
+      success: boolean;
+      sql: string;
+    };
+    expect(swappedPos.success).toBe(true);
+    expect(swappedPos.sql).toContain('"temp"."swapped_pos_v"');
+
+    const swappedObj = (await createView({
+      tbl: "temp",
+      schema: "swapped_obj_v",
+      selectQuery: "SELECT 2 AS b",
+      orReplace: '"true"',
+    })) as ToolResult & { sql?: string };
+    expect(swappedObj.success).toBe(true);
+    expect(swappedObj.sql).toContain('"temp"."swapped_obj_v"');
   });
 });

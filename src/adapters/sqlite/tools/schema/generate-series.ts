@@ -72,7 +72,10 @@ export function createGenerateSeriesTool(
         });
       }
 
-      if (input.start === input.stop) {
+      if (
+        input.start === input.stop ||
+        Math.abs(input.stop - input.start) < Math.abs(input.step) * (1 - 1e-9)
+      ) {
         const singleVal = input.start === 0 ? 0 : input.start;
         return Promise.resolve({
           success: true,

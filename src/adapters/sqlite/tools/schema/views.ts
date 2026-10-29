@@ -80,7 +80,38 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        if (input.schema !== undefined) {
+        const target = await resolveViewTarget(
+          adapter,
+          input.viewName,
+          input.schema,
+          {
+            checkLiteralOnConflict: input.replace || input.ifNotExists,
+            viewOnly: false,
+          },
+        );
+        const {
+          effectiveViewInput,
+          rawUnquotedView,
+          normalizedExplicitSchema,
+          parsed,
+          dbNamesLower,
+        } = target;
+        let { viewName } = target;
+
+        if (effectiveViewInput !== input.viewName) {
+          try {
+            validateTargetIdentifier(effectiveViewInput, "View");
+          } catch (err: unknown) {
+            const truncatedName =
+              effectiveViewInput.substring(0, 50) +
+              (effectiveViewInput.length > 50 ? "..." : "");
+            return formatHandlerError(
+              new ValidationError(
+                `Invalid view name '${truncatedName}': ${err instanceof Error ? err.message : String(err)}`,
+              ),
+            );
+          }
+        } else if (input.schema !== undefined) {
           try {
             validateTargetIdentifier(input.schema, "Schema");
           } catch (err: unknown) {
@@ -94,18 +125,6 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
         }
-
-        const target = await resolveViewTarget(
-          adapter,
-          input.viewName,
-          input.schema,
-          {
-            checkLiteralOnConflict: input.replace || input.ifNotExists,
-            viewOnly: false,
-          },
-        );
-        const { rawUnquotedView, parsed, dbNamesLower } = target;
-        let { viewName } = target;
 
         let schemaPrefix = parsed.schema ?? null;
         let actualViewName = parsed.table;
@@ -124,7 +143,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
         ) {
           return formatHandlerError(
             new ValidationError(
-              `Cannot create or replace system view '${input.viewName}'`,
+              `Cannot create or replace system view '${effectiveViewInput}'`,
               "SYSTEM_VIEW_PROTECTED",
             ),
           );
@@ -136,7 +155,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
           schemaPrefix.toLowerCase() !== "temp"
         ) {
           if (
-            input.schema !== undefined ||
+            normalizedExplicitSchema !== undefined ||
             dbNamesLower.includes(schemaPrefix.toLowerCase())
           ) {
             return formatHandlerError(
@@ -310,7 +329,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
             } else if (dbNameLower !== "temp") {
               const escapedDb = dbName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
               const schemaPrefixPattern = new RegExp(
-                `CREATE\\s+VIEW\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(?:["'\`\\[]?${escapedDb}["'\`\\]]?\\.)?`,
+                `CREATE\\s+VIEW\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(?:(?:"${escapedDb}"|'${escapedDb}'|\`${escapedDb}\`|\\[${escapedDb}\\]|${escapedDb})\\.)?`,
                 "i",
               );
               sqlToRestore = sqlToRestore.replace(
@@ -336,7 +355,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
                       "\\$&",
                     );
                     const triggerPrefixPattern = new RegExp(
-                      `CREATE\\s+TRIGGER\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(?:["'\`\\[]?${escapedDb}["'\`\\]]?\\.)?`,
+                      `CREATE\\s+TRIGGER\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(?:(?:"${escapedDb}"|'${escapedDb}'|\`${escapedDb}\`|\\[${escapedDb}\\]|${escapedDb})\\.)?`,
                       "i",
                     );
                     return {
@@ -347,7 +366,15 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
                       ),
                     };
                   }
-                  return t;
+                  return !/CREATE\s+TEMP(?:ORARY)?\s+TRIGGER/i.test(t.sql)
+                    ? {
+                        name: t.name,
+                        sql: t.sql.replace(
+                          /CREATE\s+TRIGGER/i,
+                          "CREATE TEMP TRIGGER",
+                        ),
+                      }
+                    : t;
                 });
             }
 
@@ -450,8 +477,8 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
         return {
           success: true,
           message: viewExisted
-            ? `View '${input.viewName}' already exists (no changes made)`
-            : `View '${input.viewName}' created`,
+            ? `View '${effectiveViewInput}' already exists (no changes made)`
+            : `View '${effectiveViewInput}' created`,
           sql,
         };
       } catch (error: unknown) {

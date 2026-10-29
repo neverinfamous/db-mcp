@@ -16351,6 +16351,24 @@ function normalizeParams(
         "sql" in trailingOpts ||
         "select" in trailingOpts);
 
+    const isBuiltinSchemaName = (v: unknown): boolean =>
+      typeof v === "string" &&
+      ["main", "temp"].includes(
+        v
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim()
+          .toLowerCase(),
+      );
+    const isBoolString = (v: string): boolean =>
+      ["true", "false", "1", "0"].includes(
+        v
+          .trim()
+          .replace(/^["'`]|["'`]$/g, "")
+          .trim()
+          .toLowerCase(),
+      );
+
     if (
       posArgs.length === 1 &&
       typeof posArgs[0] === "string" &&
@@ -16367,26 +16385,36 @@ function normalizeParams(
       trailingOpts !== undefined &&
       hasQueryKey
     ) {
-      effectiveParamMapping = ["schema", "viewName"];
+      effectiveParamMapping =
+        isBuiltinSchemaName(posArgs[1]) && !isBuiltinSchemaName(posArgs[0])
+          ? ["viewName", "schema"]
+          : ["schema", "viewName"];
     } else {
-      const isSchemaFirst =
+      const hasThreeNonQueryStrings =
         posArgs.length >= 3 &&
         typeof posArgs[0] === "string" &&
         typeof posArgs[1] === "string" &&
         typeof posArgs[2] === "string" &&
         !looksLikeViewQuery(posArgs[1]) &&
         looksLikeViewQuery(posArgs[2]);
+      const isViewThenSchema =
+        hasThreeNonQueryStrings &&
+        isBuiltinSchemaName(posArgs[1]) &&
+        !isBuiltinSchemaName(posArgs[0]);
+      const isSchemaFirst = hasThreeNonQueryStrings && !isViewThenSchema;
       const boolKeys = ["replace", "ifNotExists", "temporary"];
-      const dynamicMapping: string[] = isSchemaFirst
-        ? ["schema", "viewName", "selectQuery"]
-        : ["viewName", "selectQuery"];
-      const startIdx = isSchemaFirst ? 3 : 2;
+      const dynamicMapping: string[] = isViewThenSchema
+        ? ["viewName", "schema", "selectQuery"]
+        : isSchemaFirst
+          ? ["schema", "viewName", "selectQuery"]
+          : ["viewName", "selectQuery"];
+      const startIdx = hasThreeNonQueryStrings ? 3 : 2;
       let boolIdx = 0;
       for (let i = startIdx; i < posArgs.length; i++) {
         const arg = posArgs[i];
         if (
           typeof arg === "string" &&
-          !["true", "false", "1", "0"].includes(arg.trim().toLowerCase()) &&
+          !isBoolString(arg) &&
           !dynamicMapping.includes("schema")
         ) {
           dynamicMapping.push("schema");
@@ -16397,7 +16425,7 @@ function normalizeParams(
           dynamicMapping.push("schema");
         }
       }
-      if (isSchemaFirst || posArgs.length > 2) {
+      if (hasThreeNonQueryStrings || posArgs.length > 2) {
         effectiveParamMapping = dynamicMapping;
       }
     }

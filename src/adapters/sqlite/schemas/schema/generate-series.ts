@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
-import { resolveAliases } from "../../types.js";
+import { resolveAliasesMoved } from "../../types.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "bigint") {
@@ -39,7 +39,7 @@ export const GenerateSeriesOutputSchema = z
 
 export const GenerateSeriesSchema = z.preprocess(
   (val) => {
-    const resolved = resolveAliases(val, {
+    const resolved = resolveAliasesMoved(val, {
       from: "start",
       end: "stop",
       to: "stop",
@@ -64,8 +64,12 @@ export const GenerateSeriesSchema = z.preprocess(
         "to",
         "step",
         "increment",
+        "by",
+        "stepSize",
         "limit",
         "maxResults",
+        "maxRows",
+        "max",
         "count",
       ]);
       return rec;

@@ -35,7 +35,11 @@ export const DropViewOutputSchema = z
 
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
-    const lower = val.trim().toLowerCase();
+    const lower = val
+      .trim()
+      .replace(/^["'`]|["'`]$/g, "")
+      .trim()
+      .toLowerCase();
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
   }
@@ -69,6 +73,7 @@ export const CreateViewSchema = z.preprocess(
       name: "viewName",
       tableName: "viewName",
       table: "viewName",
+      tbl: "viewName",
       query: "selectQuery",
       sql: "selectQuery",
       select: "selectQuery",
@@ -92,6 +97,7 @@ export const CreateViewSchema = z.preprocess(
         "name",
         "tableName",
         "table",
+        "tbl",
         "schema",
         "database",
         "db",
@@ -288,6 +294,7 @@ export const DropViewSchema = z.preprocess(
       name: "viewName",
       tableName: "viewName",
       table: "viewName",
+      tbl: "viewName",
       database: "schema",
       db: "schema",
       alias: "schema",
@@ -306,6 +313,7 @@ export const DropViewSchema = z.preprocess(
         "name",
         "tableName",
         "table",
+        "tbl",
         "schema",
         "database",
         "db",

@@ -191,7 +191,6 @@ export async function resolveViewTarget(
     : "type IN ('table', 'view')";
 
   if (
-    options.viewOnly &&
     normalizedExplicitSchema !== undefined &&
     normalizedExplicitSchema !== "" &&
     !dbNamesLower.includes(normalizedExplicitSchema.toLowerCase()) &&
