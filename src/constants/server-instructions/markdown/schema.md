@@ -31,6 +31,6 @@ Tools for managing database schema and structure safely.
 5. **Triggers**: Use triggers for audit logging (e.g., tracking `updated_at` or creating history tables) and complex validation.
    - **Timing & Targets**: `INSTEAD OF` triggers are only valid on views. `BEFORE` and `AFTER` triggers are only valid on tables.
    - **Event Columns**: The `columns` (or `updateColumns`) parameter can only be specified for `UPDATE` triggers (`UPDATE OF ...`). Duplicate columns are de-duplicated case-insensitively.
-   - **NEW/OLD References**: `NEW.<col>` / `OLD.<col>` references in `whenClause` and `body` are validated up-front: unknown columns return `COLUMN_NOT_FOUND`, and `OLD` in `INSERT` triggers or `NEW` in `DELETE` triggers return `INVALID_TRIGGER_REFERENCE` (SQLite would otherwise accept the trigger and then fail every later write on the table).
+   - **NEW/OLD References**: `NEW.<col>` / `OLD.<col>` references in `whenClause` and `body` are validated up-front: unknown columns return `COLUMN_NOT_FOUND`, and `OLD` in `INSERT` triggers, `NEW` in `DELETE` triggers, or unquoted `NEW.*` / `OLD.*` wildcards return `INVALID_TRIGGER_REFERENCE` (SQLite would otherwise accept the trigger and then fail every later write on the table).
    - **System Protection**: System triggers prefixed with `ggi_` or `tmd_` (SpatiaLite) are protected and cannot be created or dropped.
    - **Idempotency**: `sqlite_create_trigger` with `ifNotExists: true` returns an idempotent `(no changes made)` message when the trigger already exists.

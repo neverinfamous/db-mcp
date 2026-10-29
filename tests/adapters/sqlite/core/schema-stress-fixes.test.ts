@@ -477,6 +477,85 @@ describe("Schema stress-test fixes", () => {
       );
       expect(pos6.success).toBe(true);
       expect(pos6.sql).toContain('UPDATE OF "val"');
+
+      // Trailing options with schema-first 1/2/3/4 positional args
+      const trail1 = await api.schema.createTrigger("aux_pos", {
+        name: "tr_aux_trail1",
+        tbl: "items",
+        event: "INSERT",
+        body: "SELECT 1",
+      });
+      expect(trail1.success).toBe(true);
+      expect(trail1.sql).toContain('"aux_pos"."tr_aux_trail1"');
+
+      const trail2 = await api.schema.createTrigger("aux_pos", "tr_aux_trail2", {
+        table: "items",
+        event: "INSERT",
+        body: "SELECT 1",
+      });
+      expect(trail2.success).toBe(true);
+      expect(trail2.sql).toContain('"aux_pos"."tr_aux_trail2"');
+
+      const trail3 = await api.schema.createTrigger("aux_pos", "tr_aux_trail3", "items", {
+        event: "INSERT",
+        body: "SELECT 1",
+      });
+      expect(trail3.success).toBe(true);
+      expect(trail3.sql).toContain('"aux_pos"."tr_aux_trail3"');
+
+      const trail4 = await api.schema.createTrigger("aux_pos", "tr_aux_trail4", "items", "INSERT", {
+        body: "SELECT 1",
+      });
+      expect(trail4.success).toBe(true);
+      expect(trail4.sql).toContain('"aux_pos"."tr_aux_trail4"');
+
+      // Swapped (name, schema, table, event, body) recovery and string columns + whenClause
+      const swapped = await api.schema.createTrigger(
+        "tr_aux_swapped",
+        "aux_pos",
+        "items",
+        "AFTER",
+        "UPDATE",
+        "SELECT 1",
+        "id, val",
+        "NEW.val != OLD.val",
+      );
+      expect(swapped.success).toBe(true);
+      expect(swapped.sql).toContain('"aux_pos"."tr_aux_swapped"');
+      expect(swapped.sql).toContain('UPDATE OF "id", "val"');
+      expect(swapped.sql).toContain("WHEN NEW.val != OLD.val");
+    });
+
+    it("rejects unquoted NEW.* and OLD.* wildcards in trigger body and WHEN clause with INVALID_TRIGGER_REFERENCE", async () => {
+      await adapter.executeWriteQuery('CREATE TABLE star_tbl (id INTEGER, "*" TEXT)');
+
+      const badBody = await call("sqlite_create_trigger", {
+        name: "tr_bad_new_star",
+        table: "star_tbl",
+        event: "INSERT",
+        body: "SELECT NEW.*;",
+      });
+      expect(badBody.success).toBe(false);
+      expect(badBody.code).toBe("INVALID_TRIGGER_REFERENCE");
+
+      const badWhen = await call("sqlite_create_trigger", {
+        name: "tr_bad_old_star",
+        table: "star_tbl",
+        event: "DELETE",
+        whenClause: "EXISTS (SELECT OLD.*)",
+        body: "SELECT 1;",
+      });
+      expect(badWhen.success).toBe(false);
+      expect(badWhen.code).toBe("INVALID_TRIGGER_REFERENCE");
+
+      // Quoted column literally named "*" and shadowed table alias "new.*" remain valid
+      const quotedStar = await call("sqlite_create_trigger", {
+        name: "tr_ok_quoted_star",
+        table: "star_tbl",
+        event: "INSERT",
+        body: 'SELECT NEW."*", new.* FROM star_tbl AS new;',
+      });
+      expect(quotedStar.success).toBe(true);
     });
   });
 });

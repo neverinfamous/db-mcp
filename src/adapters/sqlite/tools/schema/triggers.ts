@@ -473,7 +473,26 @@ export function createCreateTriggerTool(
         try {
           explicitSchema = await resolveExplicitSchema(adapter, input.schema);
         } catch (error: unknown) {
-          return { ...formatHandlerError(error), sql: "" };
+          if (error instanceof ResourceNotFoundError) {
+            try {
+              const swappedSchema = await resolveExplicitSchema(
+                adapter,
+                input.name,
+              );
+              const swappedTriggerName = input.schema;
+              await resolveScopedTableRef(adapter, input.table, swappedSchema);
+              explicitSchema = swappedSchema;
+              input = {
+                ...input,
+                name: swappedTriggerName,
+                schema: swappedSchema,
+              };
+            } catch {
+              return { ...formatHandlerError(error), sql: "" };
+            }
+          } else {
+            return { ...formatHandlerError(error), sql: "" };
+          }
         }
       }
 

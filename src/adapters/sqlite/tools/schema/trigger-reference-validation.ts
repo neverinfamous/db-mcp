@@ -17,6 +17,7 @@ type PseudoRow = "NEW" | "OLD";
 interface PseudoRowReference {
   pseudo: PseudoRow;
   column: string;
+  isWildcard?: boolean;
 }
 
 /** Implicit rowid aliases are always addressable on rowid tables. */
@@ -103,7 +104,7 @@ function maskLiteralsAndComments(sql: string): string {
 }
 
 const PSEUDO_REF_REGEX =
-  /(?<![\p{L}\p{N}_$."'`\]])(NEW|OLD)\s*\.\s*("(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[\p{L}_][\p{L}\p{N}_$]*)/giu;
+  /(?<![\p{L}\p{N}_$."'`\]])(NEW|OLD)\s*\.\s*(\*|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[\p{L}_][\p{L}\p{N}_$]*)/giu;
 
 /**
  * Table/CTE aliases named NEW/OLD (e.g. `FROM t AS new`, `JOIN t old`,
@@ -132,7 +133,11 @@ export function extractPseudoRowReferences(sql: string): PseudoRowReference[] {
     if (pseudoRaw === undefined || colRaw === undefined) continue;
     const pseudo: PseudoRow = pseudoRaw.toUpperCase() === "NEW" ? "NEW" : "OLD";
     if (shadowed.has(pseudo)) continue;
-    refs.push({ pseudo, column: unquoteIdentifier(colRaw) });
+    if (colRaw === "*") {
+      refs.push({ pseudo, column: "*", isWildcard: true });
+    } else {
+      refs.push({ pseudo, column: unquoteIdentifier(colRaw) });
+    }
   }
   return refs;
 }
@@ -176,6 +181,15 @@ export async function validateTriggerPseudoRowReferences(
         `Invalid ${label}: NEW.${ref.column} cannot be referenced in a DELETE trigger (no NEW row exists)`,
         "INVALID_TRIGGER_REFERENCE",
         { suggestion: "Use OLD.<column> in DELETE triggers; NEW is only available in INSERT and UPDATE triggers." },
+      );
+    }
+    if (ref.isWildcard === true) {
+      throw new ValidationError(
+        `Invalid ${label}: ${ref.pseudo}.* wildcard is not supported in SQLite triggers (specify explicit columns like ${ref.pseudo}.<column>)`,
+        "INVALID_TRIGGER_REFERENCE",
+        {
+          suggestion: `Replace ${ref.pseudo}.* with explicit column references (e.g., ${ref.pseudo}.id).`,
+        },
       );
     }
   }

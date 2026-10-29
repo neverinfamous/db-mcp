@@ -1802,62 +1802,205 @@ function normalizeParams(
   ) {
     const stripOuterQuotes = (s: string): string =>
       s.trim().replace(/^["'`[]|["'`\]]$/g, "").trim();
+    const isTimingStr = (v: unknown): boolean =>
+      typeof v === "string" &&
+      /^(BEFORE|AFTER|INSTEAD[\s_]+OF)$/i.test(stripOuterQuotes(v));
+    const isEventStr = (v: unknown): boolean =>
+      typeof v === "string" &&
+      /^(INSERT|UPDATE|DELETE)$/i.test(stripOuterQuotes(v));
+    const isBoolLike = (v: unknown): boolean => {
+      if (
+        typeof v === "boolean" ||
+        v === 1 ||
+        v === 0 ||
+        v === 1n ||
+        v === 0n
+      ) {
+        return true;
+      }
+      if (typeof v === "string") {
+        const clean = stripOuterQuotes(v).toLowerCase();
+        return (
+          clean === "true" ||
+          clean === "false" ||
+          clean === "1" ||
+          clean === "0"
+        );
+      }
+      return false;
+    };
+    const isWhenLikeStr = (s: string): boolean =>
+      /[=<>!]|\b(?:NEW|OLD)\s*\.|\b(?:WHEN|IS|IN|LIKE|GLOB|BETWEEN|AND|OR|NOT)\b/i.test(
+        s.trim(),
+      );
+
+    const lastArg = args[args.length - 1];
+    const trailingOpts =
+      args.length >= 2 &&
+      isRecord(lastArg) &&
+      !Array.isArray(lastArg) &&
+      !ArrayBuffer.isView(lastArg) &&
+      !isBinaryOrDateValue(lastArg)
+        ? lastArg
+        : undefined;
+    const posArgs = trailingOpts !== undefined ? args.slice(0, -1) : args;
+    const hasSchemaKey =
+      trailingOpts !== undefined &&
+      ("schema" in trailingOpts ||
+        "database" in trailingOpts ||
+        "db" in trailingOpts ||
+        "alias" in trailingOpts);
+    const hasTriggerKey =
+      trailingOpts !== undefined &&
+      ("name" in trailingOpts ||
+        "triggerName" in trailingOpts ||
+        "trigger_name" in trailingOpts ||
+        "trigger" in trailingOpts);
+    const hasTableKey =
+      trailingOpts !== undefined &&
+      ("table" in trailingOpts ||
+        "tableName" in trailingOpts ||
+        "table_name" in trailingOpts ||
+        "tbl" in trailingOpts);
+    const hasEventKey =
+      trailingOpts !== undefined && "event" in trailingOpts;
+    const hasBodyKey =
+      trailingOpts !== undefined &&
+      ("body" in trailingOpts ||
+        "sql" in trailingOpts ||
+        "statement" in trailingOpts ||
+        "statements" in trailingOpts);
+
     const firstClean =
-      typeof args[0] === "string"
-        ? stripOuterQuotes(args[0]).toLowerCase()
+      typeof posArgs[0] === "string"
+        ? stripOuterQuotes(posArgs[0]).toLowerCase()
         : "";
-    const isSchemaFirst =
-      args.length >= 5 &&
-      firstClean !== "" &&
-      !/^(BEFORE|AFTER|INSTEAD[\s_]+OF|INSERT|UPDATE|DELETE|true|false)$/i.test(
-        firstClean,
-      ) &&
-      ((typeof args[3] === "string" &&
-        /^(INSERT|UPDATE|DELETE)$/i.test(args[3].trim()) &&
-        typeof args[2] === "string" &&
-        !/^(BEFORE|AFTER|INSTEAD[\s_]+OF|INSERT|UPDATE|DELETE)$/i.test(
-          args[2].trim(),
-        )) ||
-        (args.length >= 6 &&
-          typeof args[3] === "string" &&
-          /^(BEFORE|AFTER|INSTEAD[\s_]+OF)$/i.test(args[3].trim()) &&
-          typeof args[4] === "string" &&
-          /^(INSERT|UPDATE|DELETE)$/i.test(args[4].trim())));
-    const isTimingThird =
-      !isSchemaFirst &&
-      args.length >= 5 &&
-      typeof args[2] === "string" &&
-      /^(BEFORE|AFTER|INSTEAD[\s_]+OF)$/i.test(args[2].trim());
-    const isSchemaFirstTimingFourth =
-      isSchemaFirst &&
-      args.length >= 6 &&
-      typeof args[3] === "string" &&
-      /^(BEFORE|AFTER|INSTEAD[\s_]+OF)$/i.test(args[3].trim());
-    const baseTriggerMapping = isSchemaFirstTimingFourth
-      ? ["schema", "name", "table", "timing", "event", "body"]
-      : isSchemaFirst
-        ? ["schema", "name", "table", "event", "body"]
-        : isTimingThird
-          ? ["name", "table", "timing", "event", "body"]
-          : ["name", "table", "event", "body"];
-    if (args.length > baseTriggerMapping.length) {
+    const secondClean =
+      typeof posArgs[1] === "string"
+        ? stripOuterQuotes(posArgs[1]).toLowerCase()
+        : "";
+
+    let baseTriggerMapping: string[];
+    if (trailingOpts !== undefined && posArgs.length === 1) {
+      baseTriggerMapping =
+        typeof posArgs[0] === "string" &&
+        !hasSchemaKey &&
+        (hasTriggerKey || firstClean === "main" || firstClean === "temp")
+          ? ["schema"]
+          : ["name"];
+    } else if (trailingOpts !== undefined && posArgs.length === 2) {
+      baseTriggerMapping =
+        typeof posArgs[0] === "string" &&
+        typeof posArgs[1] === "string" &&
+        !hasSchemaKey &&
+        !hasTriggerKey &&
+        (hasTableKey ||
+          ((firstClean === "main" || firstClean === "temp") &&
+            secondClean !== "main" &&
+            secondClean !== "temp"))
+          ? ["schema", "name"]
+          : ["name", "table"];
+    } else if (trailingOpts !== undefined && posArgs.length === 3) {
+      if (
+        typeof posArgs[0] === "string" &&
+        typeof posArgs[1] === "string" &&
+        typeof posArgs[2] === "string" &&
+        !hasSchemaKey &&
+        !hasTableKey &&
+        hasEventKey &&
+        !isTimingStr(posArgs[2]) &&
+        !isEventStr(posArgs[2])
+      ) {
+        baseTriggerMapping =
+          (secondClean === "main" || secondClean === "temp") &&
+          firstClean !== "main" &&
+          firstClean !== "temp"
+            ? ["name", "schema", "table"]
+            : ["schema", "name", "table"];
+      } else if (isTimingStr(posArgs[2]) && hasEventKey) {
+        baseTriggerMapping = ["name", "table", "timing"];
+      } else {
+        baseTriggerMapping = ["name", "table", "event"];
+      }
+    } else if (trailingOpts !== undefined && posArgs.length === 4) {
+      if (!hasSchemaKey && isTimingStr(posArgs[3]) && hasEventKey) {
+        baseTriggerMapping =
+          (secondClean === "main" || secondClean === "temp") &&
+          firstClean !== "main" &&
+          firstClean !== "temp"
+            ? ["name", "schema", "table", "timing"]
+            : ["schema", "name", "table", "timing"];
+      } else if (
+        !hasSchemaKey &&
+        isEventStr(posArgs[3]) &&
+        !isTimingStr(posArgs[2]) &&
+        hasBodyKey
+      ) {
+        baseTriggerMapping =
+          (secondClean === "main" || secondClean === "temp") &&
+          firstClean !== "main" &&
+          firstClean !== "temp"
+            ? ["name", "schema", "table", "event"]
+            : ["schema", "name", "table", "event"];
+      } else if (isTimingStr(posArgs[2]) && isEventStr(posArgs[3])) {
+        baseTriggerMapping = ["name", "table", "timing", "event"];
+      } else {
+        baseTriggerMapping = ["name", "table", "event", "body"];
+      }
+    } else {
+      const isSchemaFirst =
+        posArgs.length >= 5 &&
+        firstClean !== "" &&
+        !isTimingStr(posArgs[0]) &&
+        !isEventStr(posArgs[0]) &&
+        !isBoolLike(posArgs[0]) &&
+        ((isEventStr(posArgs[3]) &&
+          typeof posArgs[2] === "string" &&
+          !isTimingStr(posArgs[2]) &&
+          !isEventStr(posArgs[2])) ||
+          (posArgs.length >= 6 &&
+            isTimingStr(posArgs[3]) &&
+            isEventStr(posArgs[4])));
+      const isSwappedNameSchema =
+        isSchemaFirst &&
+        (secondClean === "main" || secondClean === "temp") &&
+        firstClean !== "main" &&
+        firstClean !== "temp";
+      const isTimingThird =
+        !isSchemaFirst && posArgs.length >= 5 && isTimingStr(posArgs[2]);
+      const isSchemaFirstTimingFourth =
+        isSchemaFirst && posArgs.length >= 6 && isTimingStr(posArgs[3]);
+      baseTriggerMapping = isSchemaFirstTimingFourth
+        ? isSwappedNameSchema
+          ? ["name", "schema", "table", "timing", "event", "body"]
+          : ["schema", "name", "table", "timing", "event", "body"]
+        : isSchemaFirst
+          ? isSwappedNameSchema
+            ? ["name", "schema", "table", "event", "body"]
+            : ["schema", "name", "table", "event", "body"]
+          : isTimingThird
+            ? ["name", "table", "timing", "event", "body"]
+            : ["name", "table", "event", "body"];
+    }
+    if (posArgs.length > baseTriggerMapping.length) {
       const dynamicMapping = [...baseTriggerMapping];
       const boolKeys = ["ifNotExists", "temporary", "forEachRow"];
-      for (let i = baseTriggerMapping.length; i < args.length; i++) {
-        const arg = args[i];
+      const eventIdx = baseTriggerMapping.indexOf("event");
+      const rawEvent =
+        eventIdx >= 0 && typeof posArgs[eventIdx] === "string"
+          ? stripOuterQuotes(posArgs[eventIdx]).toUpperCase()
+          : typeof trailingOpts?.["event"] === "string"
+            ? stripOuterQuotes(trailingOpts["event"]).toUpperCase()
+            : "";
+      const isUpdateEvent = rawEvent === "UPDATE";
+      for (let i = baseTriggerMapping.length; i < posArgs.length; i++) {
+        const arg = posArgs[i];
         const cleanStr =
           typeof arg === "string" ? stripOuterQuotes(arg).toLowerCase() : "";
-        if (
-          typeof arg === "boolean" ||
-          arg === 1 ||
-          arg === 0 ||
-          arg === 1n ||
-          arg === 0n ||
-          cleanStr === "true" ||
-          cleanStr === "false" ||
-          cleanStr === "1" ||
-          cleanStr === "0"
-        ) {
+        const hasLaterWhenLikeStr = posArgs
+          .slice(i + 1)
+          .some((later) => typeof later === "string" && isWhenLikeStr(later));
+        if (isBoolLike(arg)) {
           const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
           if (nextBool !== undefined) {
             dynamicMapping.push(nextBool);
@@ -1872,7 +2015,7 @@ function normalizeParams(
         } else if (
           typeof arg === "string" &&
           !dynamicMapping.includes("timing") &&
-          /^(BEFORE|AFTER|INSTEAD[\s_]+OF)$/i.test(arg.trim())
+          isTimingStr(arg)
         ) {
           dynamicMapping.push("timing");
         } else if (
@@ -1883,6 +2026,16 @@ function normalizeParams(
           dynamicMapping.push("schema");
         } else if (
           typeof arg === "string" &&
+          isUpdateEvent &&
+          !dynamicMapping.includes("columns") &&
+          !isWhenLikeStr(arg) &&
+          ((arg.trim().startsWith("[") && arg.trim().endsWith("]")) ||
+            arg.includes(",") ||
+            hasLaterWhenLikeStr)
+        ) {
+          dynamicMapping.push("columns");
+        } else if (
+          typeof arg === "string" &&
           !dynamicMapping.includes("whenClause")
         ) {
           dynamicMapping.push("whenClause");
@@ -1891,6 +2044,12 @@ function normalizeParams(
           !dynamicMapping.includes("schema")
         ) {
           dynamicMapping.push("schema");
+        } else if (
+          (arg === undefined || arg === null) &&
+          hasLaterWhenLikeStr &&
+          !dynamicMapping.includes("columns")
+        ) {
+          dynamicMapping.push("columns");
         } else {
           const restKeys = [
             "timing",

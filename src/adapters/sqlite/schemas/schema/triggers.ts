@@ -212,6 +212,7 @@ export const CreateTriggerSchema = z.preprocess(
       triggerName: "name",
       trigger: "name",
       tableName: "table",
+      tbl: "table",
       updateColumns: "columns",
       cols: "columns",
       col: "columns",
