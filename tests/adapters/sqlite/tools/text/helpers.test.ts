@@ -126,6 +126,26 @@ describe("Text Helpers", () => {
       );
       expect(sanitizeFtsQuery("title:12:34:56")).toBe('"title:12:34:56"');
     });
+
+    it("should insert implicit AND around parenthesized groups adjacent to terms or other groups", () => {
+      expect(sanitizeFtsQuery("Model Context Protocol (MCP)")).toBe(
+        "Model Context Protocol AND (MCP)",
+      );
+      expect(sanitizeFtsQuery("Full-text search (FTS) enables")).toBe(
+        '"Full-text" search AND (FTS) AND enables',
+      );
+      expect(sanitizeFtsQuery("(SQLite) database")).toBe("(SQLite) AND database");
+      expect(sanitizeFtsQuery("(SQLite) (database)")).toBe(
+        "(SQLite) AND (database)",
+      );
+      expect(sanitizeFtsQuery("C++(SQL)")).toBe('"C++" AND (SQL)');
+      expect(
+        sanitizeFtsQuery("title:(SQLite OR Postgres) body:(FTS5 OR GIN)", [
+          "title",
+          "body",
+        ]),
+      ).toBe("title:(SQLite OR Postgres) AND body:(FTS5 OR GIN)");
+    });
   });
 
   describe("buildRegexSelectSql, text_case, and text_substring edge cases", () => {

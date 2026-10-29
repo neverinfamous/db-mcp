@@ -1379,6 +1379,17 @@ describe("FTS Tools", () => {
       );
       expect(derivedHeadlinePos?.["success"]).toBe(true);
       expect(derivedHeadlinePos?.["rowCount"]).toBeGreaterThan(0);
+
+      // 6. Natural text queries with balanced parenthesized abbreviations adjacent to terms
+      await adapter.executeWriteQuery(
+        `INSERT INTO articles_fts VALUES ('MCP Guide', 'Integrating SQLite with the Model Context Protocol (MCP) for AI agents')`,
+      );
+      const parenTermSearch = await textApi["ftsSearch"]?.(
+        "articles_fts",
+        "Model Context Protocol (MCP) agents",
+      );
+      expect(parenTermSearch?.["success"]).toBe(true);
+      expect(parenTermSearch?.["rowCount"]).toBe(1);
     });
   });
 });

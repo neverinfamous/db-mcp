@@ -1834,6 +1834,26 @@ export function sanitizeFtsQuery(query: string, validColumns?: string[]): string
   // A comma is only valid syntax when used as the distance parameter in NEAR(..., N).
   clean = clean.replace(/,(?!\s*\d+\s*\))/g, " ");
 
+  // 7.5. Ensure parenthesized groups have explicit boolean operators when adjacent to terms/groups.
+  // In FTS5's grammar, parenthesized expressions `( ... )` are `expr` (not `phrase`), so adjacent
+  // tokens before `(` or after `)` without an explicit operator cause FTS5 syntax errors.
+  clean = clean.replace(
+    /\)\s*(?![)\s]|(?:AND|OR|NOT)\b(?=\s|\(|$)|$)/g,
+    ") AND ",
+  );
+  clean = clean.replace(
+    /(^|[\s(:])([^\s(:]+)\s*(?=\()/g,
+    (_match: string, prefix: string, token: string) => {
+      if (/^(?:AND|OR|NOT)$/.test(token)) {
+        return `${prefix}${token} `;
+      }
+      if (token === "NEAR") {
+        return `${prefix}NEAR`;
+      }
+      return `${prefix}${token} AND `;
+    },
+  );
+
   // 8. Wrap words containing special chars in double quotes if not already quoted.
   // This prevents FTS5 syntax errors (e.g. from dangling single quotes).
   // Also wrap reserved operators (AND/OR/NOT) if used as search terms (e.g. title:AND or AND*)
