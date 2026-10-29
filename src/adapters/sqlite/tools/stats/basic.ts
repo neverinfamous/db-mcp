@@ -9,7 +9,9 @@ import {
   formatStatTable,
   buildStatWhereClause,
   resolveStatWhereAliases,
+  splitDottedTableColumn,
 } from "./helpers.js";
+export { splitDottedTableColumn };
 /**
  * Basic Statistics Tools
  *
@@ -91,49 +93,6 @@ function computeRange(
   const raw = Number(max) - Number(min);
   if (!Number.isFinite(raw)) return null;
   return raw === 0 ? 0 : raw;
-}
-
-/**
- * Split a `table.column` or `schema.table.column` reference at the last
- * unquoted dot when both parts are non-empty and non-blank.
- */
-export function splitDottedTableColumn(
-  raw: string,
-): { table: string; column: string } | null {
-  const trimmed = raw.trim();
-  let quoteChar: string | null = null;
-  let lastDotIdx = -1;
-  for (let i = 0; i < trimmed.length; i++) {
-    const ch = trimmed[i] ?? "";
-    if (quoteChar !== null) {
-      if (
-        (quoteChar === "[" && ch === "]") ||
-        (quoteChar !== "[" && ch === quoteChar)
-      ) {
-        if (quoteChar !== "[" && trimmed[i + 1] === quoteChar) {
-          i++;
-        } else {
-          quoteChar = null;
-        }
-      }
-    } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
-      quoteChar = ch;
-    } else if (ch === ".") {
-      lastDotIdx = i;
-    }
-  }
-  if (lastDotIdx <= 0 || lastDotIdx >= trimmed.length - 1) return null;
-  const tablePart = trimmed.slice(0, lastDotIdx).trim();
-  const columnPart = trimmed.slice(lastDotIdx + 1).trim();
-  if (
-    tablePart === "" ||
-    columnPart === "" ||
-    /^(?:""|''|``|\[\])$/.test(tablePart) ||
-    /^(?:""|''|``|\[\])$/.test(columnPart)
-  ) {
-    return null;
-  }
-  return { table: tablePart, column: columnPart };
 }
 
 /**

@@ -5,6 +5,7 @@ import {
   formatStatTable,
   buildStatWhereClause,
   resolveStatWhereAliases,
+  splitDottedTableColumn,
 } from "./helpers.js";
 /**
  * Advanced Statistics Tools
@@ -69,6 +70,31 @@ export function createDistinctValuesTool(
           maxResults: "limit",
           maxRows: "limit",
         });
+        let unsplitTableCandidate: string | undefined;
+        if (
+          typeof aliasedParams === "object" &&
+          aliasedParams !== null &&
+          !Array.isArray(aliasedParams)
+        ) {
+          const rec = aliasedParams as Record<string, unknown>;
+          if (typeof rec["table"] === "string" && rec["column"] === undefined) {
+            const split = splitDottedTableColumn(rec["table"]);
+            if (split !== null) {
+              unsplitTableCandidate = rec["table"];
+              rec["table"] = split.table;
+              rec["column"] = split.column;
+            }
+          } else if (
+            typeof rec["column"] === "string" &&
+            rec["table"] === undefined
+          ) {
+            const split = splitDottedTableColumn(rec["column"]);
+            if (split !== null) {
+              rec["table"] = split.table;
+              rec["column"] = split.column;
+            }
+          }
+        }
         aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = DistinctValuesSchema.parse(aliasedParams);
 
@@ -82,8 +108,50 @@ export function createDistinctValuesTool(
         try {
           tableCheck = await validateTableExists(adapter, tableName);
         } catch (tableErr: unknown) {
+          if (unsplitTableCandidate !== undefined) {
+            let unsplitExists = false;
+            try {
+              await validateTableExists(adapter, unsplitTableCandidate);
+              unsplitExists = true;
+            } catch {
+              // ignore
+            }
+            if (unsplitExists) {
+              DistinctValuesSchema.parse({
+                ...(typeof aliasedParams === "object" && aliasedParams !== null
+                  ? aliasedParams
+                  : {}),
+                table: unsplitTableCandidate,
+                column: undefined,
+              });
+            }
+          }
           let recovered: { schema: string; table: string } | undefined;
-          if (tableName.includes(".")) {
+          if (!tableName.includes(".") && columnName.includes(".")) {
+            const splitCol = splitDottedTableColumn(columnName);
+            if (splitCol !== null) {
+              try {
+                recovered = await validateTableExists(
+                  adapter,
+                  `${tableName}.${splitCol.table}`,
+                );
+                tableName = `${tableName}.${splitCol.table}`;
+                columnName = splitCol.column;
+              } catch {
+                try {
+                  recovered = await validateTableExists(
+                    adapter,
+                    `${splitCol.table}.${tableName}`,
+                  );
+                  tableName = `${splitCol.table}.${tableName}`;
+                  columnName = splitCol.column;
+                } catch {
+                  // ignore
+                }
+              }
+            }
+          }
+          if (!recovered && tableName.includes(".")) {
             const dotIdx = tableName.indexOf(".");
             const partA = tableName.slice(0, dotIdx);
             const partB = tableName.slice(dotIdx + 1);
@@ -208,6 +276,31 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
           maxResults: "limit",
           maxRows: "limit",
         });
+        let unsplitTableCandidate: string | undefined;
+        if (
+          typeof aliasedParams === "object" &&
+          aliasedParams !== null &&
+          !Array.isArray(aliasedParams)
+        ) {
+          const rec = aliasedParams as Record<string, unknown>;
+          if (typeof rec["table"] === "string" && rec["column"] === undefined) {
+            const split = splitDottedTableColumn(rec["table"]);
+            if (split !== null) {
+              unsplitTableCandidate = rec["table"];
+              rec["table"] = split.table;
+              rec["column"] = split.column;
+            }
+          } else if (
+            typeof rec["column"] === "string" &&
+            rec["table"] === undefined
+          ) {
+            const split = splitDottedTableColumn(rec["column"]);
+            if (split !== null) {
+              rec["table"] = split.table;
+              rec["column"] = split.column;
+            }
+          }
+        }
         aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = FrequencySchema.parse(aliasedParams);
 
@@ -223,8 +316,50 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
         try {
           tableCheck = await validateTableExists(adapter, tableName);
         } catch (tableErr: unknown) {
+          if (unsplitTableCandidate !== undefined) {
+            let unsplitExists = false;
+            try {
+              await validateTableExists(adapter, unsplitTableCandidate);
+              unsplitExists = true;
+            } catch {
+              // ignore
+            }
+            if (unsplitExists) {
+              DistinctValuesSchema.parse({
+                ...(typeof aliasedParams === "object" && aliasedParams !== null
+                  ? aliasedParams
+                  : {}),
+                table: unsplitTableCandidate,
+                column: undefined,
+              });
+            }
+          }
           let recovered: { schema: string; table: string } | undefined;
-          if (tableName.includes(".")) {
+          if (!tableName.includes(".") && columnName.includes(".")) {
+            const splitCol = splitDottedTableColumn(columnName);
+            if (splitCol !== null) {
+              try {
+                recovered = await validateTableExists(
+                  adapter,
+                  `${tableName}.${splitCol.table}`,
+                );
+                tableName = `${tableName}.${splitCol.table}`;
+                columnName = splitCol.column;
+              } catch {
+                try {
+                  recovered = await validateTableExists(
+                    adapter,
+                    `${splitCol.table}.${tableName}`,
+                  );
+                  tableName = `${splitCol.table}.${tableName}`;
+                  columnName = splitCol.column;
+                } catch {
+                  // ignore
+                }
+              }
+            }
+          }
+          if (!recovered && tableName.includes(".")) {
             const dotIdx = tableName.indexOf(".");
             const partA = tableName.slice(0, dotIdx);
             const partB = tableName.slice(dotIdx + 1);

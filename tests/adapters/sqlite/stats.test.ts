@@ -457,6 +457,99 @@ describe("Stats Tools", () => {
       });
       expect(swappedDotBlank.success).toBe(true);
       expect(swappedDotBlank.count).toBe(2);
+
+      // Dotted table.column 1-arg, 2-arg, multi-arg, schema+dotted, and object derivation
+      const dot1Arg = await sqlite.stats.statsTopN("sales.amount");
+      expect(dot1Arg.success).toBe(true);
+      expect(dot1Arg.count).toBe(5);
+
+      const dot2Arg = await sqlite.stats.statsTopN("sales.amount", 2);
+      expect(dot2Arg.success).toBe(true);
+      expect(dot2Arg.count).toBe(2);
+
+      const dotMultiArg = await sqlite.stats.statsTopN(
+        "main.sales.amount",
+        2,
+        "asc",
+        "id, amount",
+      );
+      expect(dotMultiArg.success).toBe(true);
+      expect(dotMultiArg.rows).toEqual([
+        { id: 4, amount: 50 },
+        { id: 1, amount: 100 },
+      ]);
+
+      const schemaDotArg = await sqlite.stats.statsTopN(
+        "main",
+        "sales.amount",
+        2,
+      );
+      expect(schemaDotArg.success).toBe(true);
+      expect(schemaDotArg.count).toBe(2);
+
+      const dotObjTableOnly = await sqlite.stats.statsTopN({
+        table: "sales.amount",
+        n: 2,
+      });
+      expect(dotObjTableOnly.success).toBe(true);
+      expect(dotObjTableOnly.count).toBe(2);
+
+      const dotObjColOnly = await sqlite.stats.statsTopN({
+        column: "sales.amount",
+        n: 2,
+      });
+      expect(dotObjColOnly.success).toBe(true);
+      expect(dotObjColOnly.count).toBe(2);
+
+      // Single selectColumns before orderDirection and column named "desc"
+      const singleSelectBeforeOrder = await sqlite.stats.statsTopN(
+        "sales",
+        "amount",
+        2,
+        "id",
+        "asc",
+      );
+      expect(singleSelectBeforeOrder.success).toBe(true);
+      expect(singleSelectBeforeOrder.rows).toEqual([{ id: 4 }, { id: 1 }]);
+
+      await adapter.executeWriteQuery(
+        'CREATE TABLE topn_desc_col (id INTEGER PRIMARY KEY, "desc" INTEGER, msg TEXT)',
+      );
+      const longEmoji = "a".repeat(255) + "🚀" + "z".repeat(20);
+      await adapter.executeWriteQuery(
+        "INSERT INTO topn_desc_col VALUES (1, 10, ?), (2, 20, 'short')",
+        [longEmoji],
+      );
+      const descColSchemaFirst = await sqlite.stats.statsTopN(
+        "main",
+        "topn_desc_col",
+        "desc",
+        2,
+      );
+      expect(descColSchemaFirst.success).toBe(true);
+      expect(descColSchemaFirst.count).toBe(2);
+      const msgVal = (descColSchemaFirst.rows[1] as { msg: string }).msg;
+      // High surrogate at index 255 must not be split into a lone surrogate
+      expect(msgVal.charCodeAt(254)).toBe(97);
+      expect(msgVal.slice(255)).toBe("... (truncated)");
+
+      const descColSwapped = await sqlite.stats.statsTopN(
+        "topn_desc_col",
+        "main",
+        "desc",
+        2,
+      );
+      expect(descColSwapped.success).toBe(true);
+      expect(descColSwapped.count).toBe(2);
+
+      // Conflicting explicit schema with main.sales should fail with TABLE_NOT_FOUND
+      const conflictSchema = (await sqlite.stats.statsTopN({
+        table: "main.sales",
+        schema: "nonexistent_schema",
+        column: "amount",
+      })) as { success: boolean; code?: string };
+      expect(conflictSchema.success).toBe(false);
+      expect(conflictSchema.code).toBe("TABLE_NOT_FOUND");
     });
   });
 
@@ -615,6 +708,57 @@ describe("Stats Tools", () => {
       });
       expect(swappedDotBlank.success).toBe(true);
       expect(swappedDotBlank.distinctCount).toBe(2);
+
+      // Dotted table.column 1-arg, 2-arg, multi-arg, schema+dotted, and object derivation
+      const dot1Arg = await sqlite.stats.statsDistinct("sales.category");
+      expect(dot1Arg.success).toBe(true);
+      expect(dot1Arg.distinctCount).toBe(2);
+
+      const dot2Arg = await sqlite.stats.statsDistinct("sales.category", 1);
+      expect(dot2Arg.success).toBe(true);
+      expect(dot2Arg.values).toHaveLength(1);
+
+      const dotMultiArg = await sqlite.stats.statsDistinct(
+        "main.sales.category",
+        2,
+        "amount > 100",
+      );
+      expect(dotMultiArg.success).toBe(true);
+      expect(dotMultiArg.distinctCount).toBe(2);
+
+      const schemaDotArg = await sqlite.stats.statsDistinct(
+        "main",
+        "sales.category",
+        2,
+      );
+      expect(schemaDotArg.success).toBe(true);
+      expect(schemaDotArg.distinctCount).toBe(2);
+
+      const dotObjTableOnly = await sqlite.stats.statsDistinct({
+        table: "sales.category",
+        limit: 1,
+      });
+      expect(dotObjTableOnly.success).toBe(true);
+      expect(dotObjTableOnly.values).toHaveLength(1);
+
+      const dotObjColOnly = await sqlite.stats.statsDistinct({
+        column: "sales.category",
+        limit: 1,
+      });
+      expect(dotObjColOnly.success).toBe(true);
+      expect(dotObjColOnly.values).toHaveLength(1);
+
+      // Surrogate-safe 256-char truncation in statsDistinct
+      await adapter.executeWriteQuery(
+        "CREATE TABLE dist_surrogate (txt TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO dist_surrogate VALUES (?)",
+        ["a".repeat(255) + "🚀" + "z".repeat(20)],
+      );
+      const surrRes = await sqlite.stats.statsDistinct("dist_surrogate.txt");
+      expect(surrRes.success).toBe(true);
+      expect(surrRes.values).toEqual(["a".repeat(255) + "... (truncated)"]);
     });
   });
 

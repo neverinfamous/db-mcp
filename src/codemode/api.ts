@@ -9591,6 +9591,64 @@ function normalizeParams(
       (Array.isArray(v) && !isStringArray(v)) ||
       (isRecord(v) && !isStringSet(v)) ||
       isWhereString(v);
+    const splitUnquotedDotted = (
+      raw: string,
+    ): { table: string; column: string } | null => {
+      const trimmed = raw.trim();
+      let quoteChar: string | null = null;
+      let lastDotIdx = -1;
+      for (let i = 0; i < trimmed.length; i++) {
+        const ch = trimmed[i] ?? "";
+        if (quoteChar !== null) {
+          if (
+            (quoteChar === "[" && ch === "]") ||
+            (quoteChar !== "[" && ch === quoteChar)
+          ) {
+            if (quoteChar !== "[" && trimmed[i + 1] === quoteChar) {
+              i++;
+            } else {
+              quoteChar = null;
+            }
+          }
+        } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+          quoteChar = ch;
+        } else if (ch === ".") {
+          lastDotIdx = i;
+        }
+      }
+      if (lastDotIdx <= 0 || lastDotIdx >= trimmed.length - 1) return null;
+      const tablePart = trimmed.slice(0, lastDotIdx).trim();
+      const columnPart = trimmed.slice(lastDotIdx + 1).trim();
+      if (
+        tablePart === "" ||
+        columnPart === "" ||
+        /^(?:""|''|``|\[\])$/.test(tablePart) ||
+        /^(?:""|''|``|\[\])$/.test(columnPart)
+      ) {
+        return null;
+      }
+      return { table: tablePart, column: columnPart };
+    };
+
+    if (args.length >= 2 && typeof args[0] === "string") {
+      const split0 = splitUnquotedDotted(args[0]);
+      if (
+        split0 !== null &&
+        !["main", "temp"].includes(
+          split0.table
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+            .toLowerCase(),
+        ) &&
+        (isNumericArg(args[1]) ||
+          (isDirectionString(args[1]) &&
+            !(args.length >= 3 && isDirectionString(args[2]))) ||
+          isSelectColsArg(args[1]) ||
+          isCondArg(args[1]))
+      ) {
+        args = [split0.table, split0.column, ...args.slice(1)];
+      }
+    }
 
     if (
       args.length >= 3 &&
@@ -9603,10 +9661,19 @@ function normalizeParams(
         .trim();
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const isKnownSchema = ["main", "temp"].includes(cleanArg0.toLowerCase());
+      const isSwappedMainOrTemp =
+        !isKnownSchema &&
+        ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !cleanArg0.includes(".");
       const thirdIsCol =
         typeof args[2] === "string" &&
         args[2].trim() !== "" &&
-        !isDirectionString(args[2]) &&
+        (!isDirectionString(args[2]) ||
+          isKnownSchema ||
+          isSwappedMainOrTemp ||
+          /^["'`[].*["'`\]]$/.test(args[2].trim()) ||
+          (args.length >= 4 && isDirectionString(args[3]))) &&
         !isNumericArg(args[2]) &&
         !isSelectColsString(args[2]) &&
         !isWhereString(args[2]);
@@ -9629,11 +9696,6 @@ function normalizeParams(
           "value_column" in args[2] ||
           "targetColumn" in args[2] ||
           "target_column" in args[2]);
-      const isKnownSchema = ["main", "temp"].includes(cleanArg0.toLowerCase());
-      const isSwappedMainOrTemp =
-        !isKnownSchema &&
-        ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
-        !cleanArg0.includes(".");
       const isCustomSchemaWithCol =
         args.length >= 3 &&
         cleanArg0 !== "" &&
@@ -9641,7 +9703,33 @@ function normalizeParams(
         !isNumericArg(args[0]) &&
         !isDirectionString(args[0]) &&
         !isSelectColsString(args[0]);
+      const split1 = splitUnquotedDotted(rawTbl);
       if (
+        (isKnownSchema || isCustomSchemaWithCol) &&
+        split1 !== null &&
+        !thirdIsCol &&
+        !thirdIsColRecord &&
+        cleanArg0 !== "" &&
+        !cleanArg0.includes(".") &&
+        !isWhereString(args[0]) &&
+        !isNumericArg(args[0]) &&
+        !isDirectionString(args[0]) &&
+        !isSelectColsString(args[0])
+      ) {
+        if (!isKnownSchema) {
+          Object.defineProperty(result, "_speculativeSchemaCombine", {
+            value: true,
+            enumerable: false,
+            configurable: true,
+          });
+        }
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(split1.table) ||
+          /^["'`[].*["'`\]]$/.test(split1.table)
+            ? `${cleanArg0}.${split1.table}`
+            : `"${cleanArg0}"."${split1.table.replace(/"/g, '""')}"`;
+        args = [combinedTbl, split1.column, ...args.slice(2)];
+      } else if (
         (isKnownSchema || isCustomSchemaWithCol || thirdIsColRecord) &&
         cleanArg0 !== "" &&
         !isWhereString(args[0]) &&
@@ -9710,7 +9798,22 @@ function normalizeParams(
         ) {
           dynamicMapping.push("conditions");
         } else {
-          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
+          const remainingArgs = args.slice(i + 1);
+          const reserved = new Set<string>();
+          if (remainingArgs.some((a) => isNumericArg(a))) reserved.add("n");
+          if (remainingArgs.some((a) => isDirectionString(a))) {
+            reserved.add("orderDirection");
+          }
+          if (remainingArgs.some((a) => isSelectColsArg(a))) {
+            reserved.add("selectColumns");
+          }
+          if (remainingArgs.some((a) => isCondArg(a))) {
+            reserved.add("conditions");
+          }
+          const fallback =
+            restKeys.find(
+              (k) => !dynamicMapping.includes(k) && !reserved.has(k),
+            ) ?? restKeys.find((k) => !dynamicMapping.includes(k));
           if (fallback !== undefined) dynamicMapping.push(fallback);
         }
       }
@@ -9750,6 +9853,69 @@ function normalizeParams(
         ))
       );
     };
+    const isNumericLimitArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      typeof v === "bigint" ||
+      (typeof v === "string" &&
+        v.trim() !== "" &&
+        !/^0[xbo]/i.test(v.trim()) &&
+        Number.isFinite(Number(v.trim())));
+    const splitUnquotedDotted = (
+      raw: string,
+    ): { table: string; column: string } | null => {
+      const trimmed = raw.trim();
+      let quoteChar: string | null = null;
+      let lastDotIdx = -1;
+      for (let i = 0; i < trimmed.length; i++) {
+        const ch = trimmed[i] ?? "";
+        if (quoteChar !== null) {
+          if (
+            (quoteChar === "[" && ch === "]") ||
+            (quoteChar !== "[" && ch === quoteChar)
+          ) {
+            if (quoteChar !== "[" && trimmed[i + 1] === quoteChar) {
+              i++;
+            } else {
+              quoteChar = null;
+            }
+          }
+        } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+          quoteChar = ch;
+        } else if (ch === ".") {
+          lastDotIdx = i;
+        }
+      }
+      if (lastDotIdx <= 0 || lastDotIdx >= trimmed.length - 1) return null;
+      const tablePart = trimmed.slice(0, lastDotIdx).trim();
+      const columnPart = trimmed.slice(lastDotIdx + 1).trim();
+      if (
+        tablePart === "" ||
+        columnPart === "" ||
+        /^(?:""|''|``|\[\])$/.test(tablePart) ||
+        /^(?:""|''|``|\[\])$/.test(columnPart)
+      ) {
+        return null;
+      }
+      return { table: tablePart, column: columnPart };
+    };
+    if (args.length >= 2 && typeof args[0] === "string") {
+      const split0 = splitUnquotedDotted(args[0]);
+      if (
+        split0 !== null &&
+        !["main", "temp"].includes(
+          split0.table
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+            .toLowerCase(),
+        ) &&
+        (isNumericLimitArg(args[1]) ||
+          Array.isArray(args[1]) ||
+          isRecord(args[1]) ||
+          isWhereString(args[1]))
+      ) {
+        args = [split0.table, split0.column, ...args.slice(1)];
+      }
+    }
     if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
@@ -9796,7 +9962,31 @@ function normalizeParams(
         cleanArg0 !== "" &&
         !isWhereString(args[0]) &&
         isNaN(Number(cleanArg0));
+      const split1 = splitUnquotedDotted(rawTbl);
       if (
+        (isKnownSchema || isCustomSchemaWithCol) &&
+        split1 !== null &&
+        !thirdIsCol &&
+        !thirdIsColRecord &&
+        cleanArg0 !== "" &&
+        !cleanArg0.includes(".") &&
+        !isWhereString(args[0]) &&
+        isNaN(Number(cleanArg0))
+      ) {
+        if (!isKnownSchema) {
+          Object.defineProperty(result, "_speculativeSchemaCombine", {
+            value: true,
+            enumerable: false,
+            configurable: true,
+          });
+        }
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(split1.table) ||
+          /^["'`[].*["'`\]]$/.test(split1.table)
+            ? `${cleanArg0}.${split1.table}`
+            : `"${cleanArg0}"."${split1.table.replace(/"/g, '""')}"`;
+        args = [combinedTbl, split1.column, ...args.slice(2)];
+      } else if (
         (isKnownSchema || isCustomSchemaWithCol || thirdIsColRecord) &&
         cleanArg0 !== "" &&
         !isWhereString(args[0]) &&

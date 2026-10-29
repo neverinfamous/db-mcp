@@ -158,8 +158,7 @@ export function resolveStatWhereAliases(raw: unknown): unknown {
     if (
       parsedTbl.schema !== undefined &&
       parsedTbl.schema !== "" &&
-      parsedTbl.schema.toLowerCase() !== cleanSchemaForTbl.toLowerCase() &&
-      !["main", "temp"].includes(parsedTbl.schema.toLowerCase())
+      parsedTbl.schema.toLowerCase() !== cleanSchemaForTbl.toLowerCase()
     ) {
       obj["table"] = `${schemaPartForTbl}.${quoteSingleIdentifier(unquoteIdentifier(rawTblForSchema))}`;
     }
@@ -492,6 +491,49 @@ export async function validateNumericColumn(
 // =============================================================================
 
 /**
+ * Split a `table.column` or `schema.table.column` reference at the last
+ * unquoted dot when both parts are non-empty and non-blank.
+ */
+export function splitDottedTableColumn(
+  raw: string,
+): { table: string; column: string } | null {
+  const trimmed = raw.trim();
+  let quoteChar: string | null = null;
+  let lastDotIdx = -1;
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i] ?? "";
+    if (quoteChar !== null) {
+      if (
+        (quoteChar === "[" && ch === "]") ||
+        (quoteChar !== "[" && ch === quoteChar)
+      ) {
+        if (quoteChar !== "[" && trimmed[i + 1] === quoteChar) {
+          i++;
+        } else {
+          quoteChar = null;
+        }
+      }
+    } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+      quoteChar = ch;
+    } else if (ch === ".") {
+      lastDotIdx = i;
+    }
+  }
+  if (lastDotIdx <= 0 || lastDotIdx >= trimmed.length - 1) return null;
+  const tablePart = trimmed.slice(0, lastDotIdx).trim();
+  const columnPart = trimmed.slice(lastDotIdx + 1).trim();
+  if (
+    tablePart === "" ||
+    columnPart === "" ||
+    /^(?:""|''|``|\[\])$/.test(tablePart) ||
+    /^(?:""|''|``|\[\])$/.test(columnPart)
+  ) {
+    return null;
+  }
+  return { table: tablePart, column: columnPart };
+}
+
+/**
  * Format a cell value for output, avoiding massive buffer or JSON bloat.
  */
 export function formatCellValue(val: unknown): unknown {
@@ -505,12 +547,18 @@ export function formatCellValue(val: unknown): unknown {
     return `<Binary Data: ${val.byteLength} bytes>`;
   }
   if (typeof val === 'string' && val.length > 256) {
-    return val.substring(0, 256) + '... (truncated)';
+    const endCode = val.charCodeAt(255);
+    const end = endCode >= 0xd800 && endCode <= 0xdbff ? 255 : 256;
+    return val.substring(0, end) + '... (truncated)';
   }
   if (typeof val === 'object' && val !== null) {
     try {
       const str = JSON.stringify(val);
-      if (str.length > 256) return str.substring(0, 256) + '... (truncated)';
+      if (str.length > 256) {
+        const endCode = str.charCodeAt(255);
+        const end = endCode >= 0xd800 && endCode <= 0xdbff ? 255 : 256;
+        return str.substring(0, end) + '... (truncated)';
+      }
       return val;
     } catch {
       /* ignore */
