@@ -207,8 +207,8 @@ export const StatsSummaryOutputSchema = z
           column: z.string(),
           count: z.number().optional(),
           avg: z.number().nullable().optional(),
-          min: z.number().nullable().optional(),
-          max: z.number().nullable().optional(),
+          min: ExactNumericSchema.nullable().optional(),
+          max: ExactNumericSchema.nullable().optional(),
           error: z.string().optional(),
         }),
       )

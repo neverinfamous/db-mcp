@@ -1799,6 +1799,78 @@ describe("Stats Tools", () => {
         expect(res.distinctValues).toBe(2);
         expect(res.distribution[0]).toEqual({ value: "a", frequency: 2 });
       }
+
+      // 7. Exact 64-bit integer min/max in statsSummary and dotted table.column forms
+      const sumBig = await sqlite.stats.statsSummary("freq_edge.big64");
+      expect(sumBig.success).toBe(true);
+      expect(sumBig.table).toBe("freq_edge");
+      expect(sumBig.summaries).toEqual([
+        {
+          column: "big64",
+          count: 4,
+          avg: expect.any(Number),
+          min: "-9007199254740993",
+          max: "9007199254740993",
+        },
+      ]);
+
+      for (const call of [
+        () => sqlite.stats.statsSummary({ table: "freq_edge.big64" }),
+        () => sqlite.stats.statsSummary({ column: "freq_edge.big64" }),
+        () => sqlite.stats.statsSummary(["freq_edge.big64"]),
+        () => sqlite.stats.statsSummary(new Set(["freq_edge.big64"])),
+        () => sqlite.stats.statsSummary(["freq_edge.big64"], "id >= 1"),
+        () => sqlite.stats.statsSummary("freq_edge.big64", "neg_zero"),
+      ]) {
+        const res = await call();
+        expect(res.success).toBe(true);
+        expect(res.summaries[0]?.column).toBe("big64");
+        expect(res.summaries[0]?.max).toBe("9007199254740993");
+      }
+
+      // Swapped (table, attachedSchema) when table also exists in main
+      await adapter.executeWriteQuery(
+        "CREATE TABLE aux_stat5.freq_edge (id INTEGER PRIMARY KEY, aux_price REAL)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO aux_stat5.freq_edge (aux_price) VALUES (42.5), (57.5)",
+      );
+      const sumShadowAttached = await sqlite.stats.statsSummary(
+        "freq_edge",
+        "aux_stat5",
+      );
+      expect(sumShadowAttached.success).toBe(true);
+      expect(sumShadowAttached.table).toBe("aux_stat5.freq_edge");
+      expect(
+        sumShadowAttached.summaries.some(
+          (s: { column: string }) => s.column === "aux_price",
+        ),
+      ).toBe(true);
+
+      // 8. 3-arg statsFrequency, statsDistinct, and statsTopN with dotted/qualified column and limit
+      await adapter.executeWriteQuery(
+        'CREATE TABLE dot_cols_tbl (id INTEGER PRIMARY KEY, "col.with.dots" TEXT, "num.with.dots" REAL)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO dot_cols_tbl ("col.with.dots", "num.with.dots") VALUES ('x', 10.5), ('x', 20.5), ('y', 30.5)`,
+      );
+
+      const freqQual3Arg = await sqlite.stats.statsFrequency(
+        "freq_edge",
+        "freq_edge.frequency",
+        1,
+      );
+      expect(freqQual3Arg.success).toBe(true);
+      expect(freqQual3Arg.distribution).toEqual([{ value: "beta", frequency: 2 }]);
+
+      const freqDotCol3Arg = await sqlite.stats.statsFrequency(
+        "dot_cols_tbl",
+        "col.with.dots",
+        1,
+      );
+      expect(freqDotCol3Arg.success).toBe(true);
+      expect(freqDotCol3Arg.column).toBe("col.with.dots");
+      expect(freqDotCol3Arg.distribution).toEqual([{ value: "x", frequency: 2 }]);
     });
   });
 });

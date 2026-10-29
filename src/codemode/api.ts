@@ -357,6 +357,16 @@ function normalizeParams(
         ) {
           return { checks: arg };
         }
+        if (
+          methodName === "statsSummary" ||
+          scopedKey === "stats.statsSummary" ||
+          methodName === "summary" ||
+          scopedKey === "stats.summary" ||
+          methodName === "describe" ||
+          scopedKey === "stats.describe"
+        ) {
+          return { columns: arg };
+        }
       }
       if (typeof paramMapping === "string") {
         return { [paramMapping]: arg };
@@ -953,6 +963,17 @@ function normalizeParams(
           ) {
             return { column: arg };
           }
+        }
+        if (
+          Array.isArray(arg) &&
+          (methodName === "statsSummary" ||
+            scopedKey === "stats.statsSummary" ||
+            methodName === "summary" ||
+            scopedKey === "stats.summary" ||
+            methodName === "describe" ||
+            scopedKey === "stats.describe")
+        ) {
+          return { columns: arg };
         }
         return { [paramMapping[0]]: arg };
       }
@@ -9707,6 +9728,12 @@ function normalizeParams(
       if (
         (isKnownSchema || isCustomSchemaWithCol) &&
         split1 !== null &&
+        (isKnownSchema ||
+          cleanArg0.toLowerCase() !==
+            split1.table
+              .replace(/^["'`[]|["'`\]]$/g, "")
+              .trim()
+              .toLowerCase()) &&
         !thirdIsCol &&
         !thirdIsColRecord &&
         cleanArg0 !== "" &&
@@ -9719,6 +9746,11 @@ function normalizeParams(
         if (!isKnownSchema) {
           Object.defineProperty(result, "_speculativeSchemaCombine", {
             value: true,
+            enumerable: false,
+            configurable: true,
+          });
+          Object.defineProperty(result, "_speculativeSplitCol", {
+            value: rawTbl,
             enumerable: false,
             configurable: true,
           });
@@ -9966,6 +9998,12 @@ function normalizeParams(
       if (
         (isKnownSchema || isCustomSchemaWithCol) &&
         split1 !== null &&
+        (isKnownSchema ||
+          cleanArg0.toLowerCase() !==
+            split1.table
+              .replace(/^["'`[]|["'`\]]$/g, "")
+              .trim()
+              .toLowerCase()) &&
         !thirdIsCol &&
         !thirdIsColRecord &&
         cleanArg0 !== "" &&
@@ -9976,6 +10014,11 @@ function normalizeParams(
         if (!isKnownSchema) {
           Object.defineProperty(result, "_speculativeSchemaCombine", {
             value: true,
+            enumerable: false,
+            configurable: true,
+          });
+          Object.defineProperty(result, "_speculativeSplitCol", {
+            value: rawTbl,
             enumerable: false,
             configurable: true,
           });
@@ -10150,6 +10193,11 @@ function normalizeParams(
       }
     }
     if (
+      args.length >= 2 &&
+      (isStringArray(args[0]) || isStringSet(args[0]))
+    ) {
+      effectiveParamMapping = ["columns", "conditions"];
+    } else if (
       args.length >= 2 &&
       ((Array.isArray(args[1]) && !isStringArray(args[1])) ||
         (isRecord(args[1]) && !isStringSet(args[1])) ||

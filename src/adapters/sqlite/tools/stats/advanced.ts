@@ -181,23 +181,32 @@ export function createDistinctValuesTool(
               params !== null &&
               Reflect.get(params, "_speculativeSchemaCombine") === true
             ) {
-              let partAExists = false;
+              let partACheck: { schema: string; table: string } | undefined;
               try {
-                await validateTableExists(adapter, partA);
-                partAExists = true;
+                partACheck = await validateTableExists(adapter, partA);
               } catch {
                 // ignore
               }
-              if (partAExists) {
-                DistinctValuesSchema.parse({
-                  ...(typeof aliasedParams === "object" &&
-                  aliasedParams !== null
-                    ? aliasedParams
-                    : {}),
-                  table: partA,
-                  column: partB,
-                  limit: columnName,
-                });
+              if (partACheck) {
+                const splitColOrig: unknown = Reflect.get(
+                  params,
+                  "_speculativeSplitCol",
+                );
+                if (typeof splitColOrig === "string") {
+                  recovered = partACheck;
+                  tableName = partA;
+                  columnName = splitColOrig;
+                } else {
+                  DistinctValuesSchema.parse({
+                    ...(typeof aliasedParams === "object" &&
+                    aliasedParams !== null
+                      ? aliasedParams
+                      : {}),
+                    table: partA,
+                    column: partB,
+                    limit: columnName,
+                  });
+                }
               }
             }
           }
@@ -325,7 +334,7 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
               // ignore
             }
             if (unsplitExists) {
-              DistinctValuesSchema.parse({
+              FrequencySchema.parse({
                 ...(typeof aliasedParams === "object" && aliasedParams !== null
                   ? aliasedParams
                   : {}),
@@ -389,23 +398,32 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
               params !== null &&
               Reflect.get(params, "_speculativeSchemaCombine") === true
             ) {
-              let partAExists = false;
+              let partACheck: { schema: string; table: string } | undefined;
               try {
-                await validateTableExists(adapter, partA);
-                partAExists = true;
+                partACheck = await validateTableExists(adapter, partA);
               } catch {
                 // ignore
               }
-              if (partAExists) {
-                DistinctValuesSchema.parse({
-                  ...(typeof aliasedParams === "object" &&
-                  aliasedParams !== null
-                    ? aliasedParams
-                    : {}),
-                  table: partA,
-                  column: partB,
-                  limit: columnName,
-                });
+              if (partACheck) {
+                const splitColOrig: unknown = Reflect.get(
+                  params,
+                  "_speculativeSplitCol",
+                );
+                if (typeof splitColOrig === "string") {
+                  recovered = partACheck;
+                  tableName = partA;
+                  columnName = splitColOrig;
+                } else {
+                  FrequencySchema.parse({
+                    ...(typeof aliasedParams === "object" &&
+                    aliasedParams !== null
+                      ? aliasedParams
+                      : {}),
+                    table: partA,
+                    column: partB,
+                    limit: columnName,
+                  });
+                }
               }
             }
           }

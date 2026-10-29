@@ -179,23 +179,32 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
               params !== null &&
               Reflect.get(params, "_speculativeSchemaCombine") === true
             ) {
-              let partAExists = false;
+              let partACheck: { schema: string; table: string } | undefined;
               try {
-                await validateTableExists(adapter, partA);
-                partAExists = true;
+                partACheck = await validateTableExists(adapter, partA);
               } catch {
                 // ignore
               }
-              if (partAExists) {
-                TopNSchema.parse({
-                  ...(typeof aliasedParams === "object" &&
-                  aliasedParams !== null
-                    ? aliasedParams
-                    : {}),
-                  table: partA,
-                  column: partB,
-                  n: columnName,
-                });
+              if (partACheck) {
+                const splitColOrig: unknown = Reflect.get(
+                  params,
+                  "_speculativeSplitCol",
+                );
+                if (typeof splitColOrig === "string") {
+                  recovered = partACheck;
+                  tableName = partA;
+                  columnName = splitColOrig;
+                } else {
+                  TopNSchema.parse({
+                    ...(typeof aliasedParams === "object" &&
+                    aliasedParams !== null
+                      ? aliasedParams
+                      : {}),
+                    table: partA,
+                    column: partB,
+                    n: columnName,
+                  });
+                }
               }
             }
           }
