@@ -24,6 +24,7 @@ import {
   validatePartitionByColumns,
   resolveSelectColumns,
   validateNumericColumn,
+  pickSafeWindowAlias,
 } from "./helpers.js";
 import {
   formatCellValue,
@@ -176,11 +177,16 @@ export function createRunningTotalTool(
             ),
           ),
         ];
+        const internalAlias = pickSafeWindowAlias(
+          "_mcp_running_total_",
+          projectedColumns,
+        );
+        const qInternalAlias = quoteSingleIdentifier(internalAlias);
 
         const buildQuery = (sumExpr: string): string => {
           let innerSql = `
                 SELECT ${columns},
-                    ${sumExpr} as _mcp_running_total_
+                    ${sumExpr} as ${qInternalAlias}
                 FROM ${safeTable}${whereFragment} ${outerOrderBy} LIMIT ${input.limit}`;
           if (input.offset !== undefined && input.offset > 0) {
             innerSql += ` OFFSET ${input.offset}`;
@@ -192,12 +198,12 @@ export function createRunningTotalTool(
                 return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
               })
               .concat([
-                'CASE WHEN typeof("_mcp_running_total_") = \'integer\' AND ("_mcp_running_total_" > 9007199254740991 OR "_mcp_running_total_" < -9007199254740991) THEN CAST("_mcp_running_total_" AS TEXT) ELSE "_mcp_running_total_" END AS "running_total"',
+                `CASE WHEN typeof(${qInternalAlias}) = 'integer' AND (${qInternalAlias} > 9007199254740991 OR ${qInternalAlias} < -9007199254740991) THEN CAST(${qInternalAlias} AS TEXT) ELSE ${qInternalAlias} END AS "running_total"`,
               ])
               .join(", ");
             return `SELECT ${outerCols} FROM (${innerSql})`;
           }
-          return innerSql.replace("as _mcp_running_total_", "as running_total");
+          return innerSql.replace(`as ${qInternalAlias}`, "as running_total");
         };
 
         const windowClause = `OVER (${partition} ORDER BY ${orderByExpr} ROWS UNBOUNDED PRECEDING)`;

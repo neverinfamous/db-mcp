@@ -711,6 +711,86 @@ describe("Statistics Hypothesis & Window RowNumber Edge Cases", () => {
       };
       expect(attLagPos5.success).toBe(true);
       expect(attLagPos5.rows[0]?.lead_value).toBe(300);
+
+      // 4. Attached DB, swapped (table, schema), dotted table.column, and _mcp_*_ internal alias collision in windowRowNumber & statsHypothesis
+      const attRnPos3 = (await statsApi["windowRowNumber"]?.(
+        "att_s8",
+        "sales_s8",
+        "revenue DESC",
+      )) as { success: boolean; rows: { id: number; row_number: number }[] };
+      expect(attRnPos3.success).toBe(true);
+      expect(attRnPos3.rows[0]?.id).toBe(3);
+
+      const attRnPos4 = (await statsApi["windowRowNumber"]?.(
+        "att_s8",
+        "sales_s8",
+        "revenue DESC",
+        "region",
+      )) as { success: boolean; rows: { id: number; row_number: number }[] };
+      expect(attRnPos4.success).toBe(true);
+      expect(attRnPos4.rows[0]?.id).toBe(1);
+
+      const swappedRn = (await statsApi["windowRowNumber"]?.(
+        "sales",
+        "main",
+        "price DESC",
+        { limit: 2 },
+      )) as { success: boolean; rows: { price: number; row_number: number }[] };
+      expect(swappedRn.success).toBe(true);
+      expect(swappedRn.rows[0]?.price).toBe(30.0);
+
+      const dottedRn = (await statsApi["windowRowNumber"]?.(
+        "sales.price DESC",
+        { limit: 2 },
+      )) as { success: boolean; rows: { price: number; row_number: number }[] };
+      expect(dottedRn.success).toBe(true);
+      expect(dottedRn.rows[0]?.price).toBe(30.0);
+
+      const swappedHyp = (await statsApi["statsHypothesis"]?.(
+        "sales",
+        "main",
+        "price",
+        "ttest_one",
+        20,
+      )) as { success: boolean; testType: string };
+      expect(swappedHyp.success).toBe(true);
+      expect(swappedHyp.testType).toBe("ttest_one");
+
+      const dottedHyp = (await statsApi["statsHypothesis"]?.(
+        "sales.price",
+        "ttest_one",
+        20,
+      )) as { success: boolean; testType: string };
+      expect(dottedHyp.success).toBe(true);
+      expect(dottedHyp.testType).toBe("ttest_one");
+
+      const attHyp = (await statsApi["statsHypothesis"]?.(
+        "att_s8",
+        "sales_s8",
+        "revenue",
+        "ttest_one",
+        500,
+      )) as { success: boolean; statistic: number };
+      expect(attHyp.success).toBe(true);
+      expect(attHyp.statistic).toBe(0);
+
+      await adapter.executeWriteQuery(
+        `CREATE TABLE mcp_alias_coll (id INTEGER PRIMARY KEY, "_mcp_row_number_" TEXT, "_mcp_rank_" TEXT, "_mcp_lag_value_" TEXT, "_mcp_running_total_" TEXT, "_mcp_moving_avg_" TEXT, val INTEGER)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO mcp_alias_coll VALUES (1, 'x', 'y', 'z', 'u', 'v', 10), (2, 'a', 'b', 'c', 'd', 'e', 20)`,
+      );
+      const collRn = (await statsApi["windowRowNumber"]?.({
+        table: "mcp_alias_coll",
+        orderBy: "val DESC",
+      })) as {
+        success: boolean;
+        rows: { id: number; _mcp_row_number_: string; row_number: number }[];
+      };
+      expect(collRn.success).toBe(true);
+      expect(collRn.rows[0]?.row_number).toBe(1);
+      expect(collRn.rows[0]?._mcp_row_number_).toBe("a");
+      expect(collRn.rows[1]?.row_number).toBe(2);
     } finally {
       adapter.getDatabase().exec("DETACH DATABASE att_s8");
     }

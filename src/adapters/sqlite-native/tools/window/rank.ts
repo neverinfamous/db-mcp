@@ -23,6 +23,7 @@ import {
   validateOrderByColumns,
   validatePartitionByColumns,
   resolveSelectColumns,
+  pickSafeWindowAlias,
 } from "./helpers.js";
 import {
   formatCellValue,
@@ -117,11 +118,15 @@ export function createRankTool(adapter: NativeSqliteAdapter): ToolDefinition {
           schema: tableCheck.schema ?? "",
           table: tableCheck.table,
         });
-        const internalAlias = `_mcp_${input.rankType}_`;
+        const internalAlias = pickSafeWindowAlias(
+          `_mcp_${input.rankType}_`,
+          projectedColumns,
+        );
+        const qInternalAlias = quoteSingleIdentifier(internalAlias);
 
         let sql = `
                 SELECT ${columns},
-                    ${rankFunc}() OVER (${partition} ORDER BY ${orderByExpr}) as ${internalAlias}
+                    ${rankFunc}() OVER (${partition} ORDER BY ${orderByExpr}) as ${qInternalAlias}
                 FROM ${safeTable}
             `;
 
@@ -184,9 +189,9 @@ export function createRankTool(adapter: NativeSqliteAdapter): ToolDefinition {
                   const qc = quoteSingleIdentifier(col);
                   return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
                 })
-                .concat([`${quoteSingleIdentifier(internalAlias)} AS ${quoteSingleIdentifier(input.rankType)}`])
+                .concat([`${qInternalAlias} AS ${quoteSingleIdentifier(input.rankType)}`])
                 .join(", ")} FROM (${sql})`
-            : sql.replace(`as ${internalAlias}`, `as ${input.rankType}`);
+            : sql.replace(`as ${qInternalAlias}`, `as ${input.rankType}`);
 
         const result = await adapter.executeReadQuery(finalSql, queryParams);
 

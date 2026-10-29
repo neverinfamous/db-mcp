@@ -6,6 +6,7 @@ import {
   formatStatTable,
   buildStatWhereClause,
   extractBareColumnName,
+  splitDottedTableColumn,
 } from "./helpers.js";
 import { quoteTableColumn } from "../core/convenience.js";
 
@@ -675,10 +676,110 @@ export function createWindowRowNumberTool(adapter: SqliteAdapter): ToolDefinitio
     annotations: readOnly("Window Row Number"),
     handler: async (params: unknown) => {
       try {
-        const aliasedParams = resolveAliases(params, { tableName: "table" });
+        const aliasedParams = resolveAliases(params, {
+          tableName: "table",
+          name: "table",
+          tbl: "table",
+          order: "orderBy",
+          sort: "orderBy",
+          sortBy: "orderBy",
+          orderColumn: "orderBy",
+          sortColumn: "orderBy",
+          column: "orderBy",
+          col: "orderBy",
+          columnName: "orderBy",
+          field: "orderBy",
+        });
+        let unsplitTableCandidate: string | undefined;
+        if (
+          typeof aliasedParams === "object" &&
+          aliasedParams !== null &&
+          !Array.isArray(aliasedParams)
+        ) {
+          const rec = aliasedParams as Record<string, unknown>;
+          if (typeof rec["table"] === "string" && rec["orderBy"] === undefined) {
+            const split = splitDottedTableColumn(rec["table"]);
+            if (split !== null) {
+              unsplitTableCandidate = rec["table"];
+              rec["table"] = split.table;
+              rec["orderBy"] = split.column;
+            }
+          } else if (
+            typeof rec["orderBy"] === "string" &&
+            rec["table"] === undefined
+          ) {
+            const split = splitDottedTableColumn(rec["orderBy"]);
+            if (split !== null) {
+              rec["table"] = split.table;
+              rec["orderBy"] = split.column;
+            }
+          }
+        }
         const input = WindowRowNumberSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
-        const tableCheck = await validateTableExists(adapter, input.table);
+        let tableCheck: { schema: string; table: string };
+        try {
+          tableCheck = await validateTableExists(adapter, input.table);
+        } catch (err: unknown) {
+          if (unsplitTableCandidate !== undefined) {
+            let unsplitExists = false;
+            try {
+              await validateTableExists(adapter, unsplitTableCandidate);
+              unsplitExists = true;
+            } catch {
+              // ignore
+            }
+            if (unsplitExists) {
+              throw new ValidationError(
+                "orderBy: Invalid input: expected string, received undefined",
+                "VALIDATION_ERROR",
+              );
+            }
+          }
+          const cleanSchemaCandidate = unquoteIdentifier(input.table.trim());
+          if (
+            !input.table.includes(".") &&
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
+            input.partitionBy !== undefined &&
+            input.partitionBy.trim() !== ""
+          ) {
+            const rawPartition = input.partitionBy;
+            const candidateFromPartition = `${cleanSchemaCandidate}.${rawPartition.trim()}`;
+            try {
+              tableCheck = await validateTableExists(
+                adapter,
+                candidateFromPartition,
+              );
+              input.table = candidateFromPartition;
+              input.partitionBy = undefined;
+            } catch {
+              const candidateFromOrder = `${cleanSchemaCandidate}.${input.orderBy.trim()}`;
+              try {
+                tableCheck = await validateTableExists(
+                  adapter,
+                  candidateFromOrder,
+                );
+                input.table = candidateFromOrder;
+                input.orderBy = rawPartition;
+                input.partitionBy = undefined;
+              } catch {
+                const swappedFromPartition = `${unquoteIdentifier(rawPartition.trim())}.${input.table.trim()}`;
+                try {
+                  tableCheck = await validateTableExists(
+                    adapter,
+                    swappedFromPartition,
+                  );
+                  input.table = swappedFromPartition;
+                  input.partitionBy = undefined;
+                } catch {
+                  throw err;
+                }
+              }
+            }
+          } else {
+            throw err;
+          }
+        }
 
         const table = formatStatTable(input.table, tableCheck);
         const partitionExpr = input.partitionBy

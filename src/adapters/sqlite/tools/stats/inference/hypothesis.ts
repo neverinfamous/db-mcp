@@ -5,6 +5,7 @@ import {
   formatStatTable,
   buildStatWhereClause,
   resolveStatWhereAliases,
+  splitDottedTableColumn,
 } from "../helpers.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type {
@@ -17,6 +18,7 @@ import {
   formatHandlerError,
   DbMcpError,
   ErrorCategory,
+  ValidationError,
 } from "../../../../../utils/errors/index.js";
 import { HypothesisSchema } from "../../../schemas/stats.js";
 import { StatsHypothesisOutputSchema } from "../../../schemas/stats.js";
@@ -83,9 +85,94 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
           typeof aliasedParams === "object" && aliasedParams !== null
             ? (aliasedParams as Record<string, unknown>)["expectedMean"]
             : undefined;
+        let unsplitTableCandidate: string | undefined;
+        if (
+          typeof aliasedParams === "object" &&
+          aliasedParams !== null &&
+          !Array.isArray(aliasedParams)
+        ) {
+          const rec = aliasedParams as Record<string, unknown>;
+          if (
+            typeof rec["table"] === "string" &&
+            rec["column"] === undefined &&
+            rec["columns"] === undefined &&
+            rec["cols"] === undefined
+          ) {
+            const split = splitDottedTableColumn(rec["table"]);
+            if (split !== null) {
+              unsplitTableCandidate = rec["table"];
+              rec["table"] = split.table;
+              rec["column"] = split.column;
+            }
+          } else if (
+            typeof rec["column"] === "string" &&
+            rec["table"] === undefined
+          ) {
+            const split = splitDottedTableColumn(rec["column"]);
+            if (split !== null) {
+              rec["table"] = split.table;
+              rec["column"] = split.column;
+            }
+          }
+        }
         const input = HypothesisSchema.parse(aliasedParams);
 
-        const tableCheck = await validateTableExists(adapter, input.table);
+        let tableCheck: Awaited<ReturnType<typeof validateTableExists>>;
+        try {
+          tableCheck = await validateTableExists(adapter, input.table);
+        } catch (err: unknown) {
+          if (unsplitTableCandidate !== undefined) {
+            let unsplitExists = false;
+            try {
+              await validateTableExists(adapter, unsplitTableCandidate);
+              unsplitExists = true;
+            } catch {
+              // ignore
+            }
+            if (unsplitExists) {
+              throw new ValidationError(
+                "column: Invalid input: expected string, received undefined",
+                "VALIDATION_ERROR",
+              );
+            }
+          }
+          if (input.table.includes(".")) {
+            const splitSwapped = splitDottedTableColumn(input.table);
+            if (splitSwapped) {
+              const swappedTable = `${splitSwapped.column}.${splitSwapped.table}`;
+              tableCheck = await validateTableExists(adapter, swappedTable);
+              input.table = swappedTable;
+            } else {
+              throw err;
+            }
+          } else if (
+            input.testType === "ttest_one" &&
+            (input.column2 !== undefined || input.groupColumn !== undefined)
+          ) {
+            const secondCol = input.column2 ?? input.groupColumn ?? "";
+            const combinedCandidate = `${input.table.trim()}.${input.column.trim()}`;
+            try {
+              tableCheck = await validateTableExists(adapter, combinedCandidate);
+              input.table = combinedCandidate;
+              input.column = secondCol;
+              input.column2 = undefined;
+              input.groupColumn = undefined;
+            } catch {
+              const swappedCandidate = `${input.column.trim()}.${input.table.trim()}`;
+              try {
+                tableCheck = await validateTableExists(adapter, swappedCandidate);
+                input.table = swappedCandidate;
+                input.column = secondCol;
+                input.column2 = undefined;
+                input.groupColumn = undefined;
+              } catch {
+                throw err;
+              }
+            }
+          } else {
+            throw err;
+          }
+        }
         const colsToValidate = [input.column];
         if (input.testType === "ttest_two" && input.column2) {
           colsToValidate.push(input.column2);

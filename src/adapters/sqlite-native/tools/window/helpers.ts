@@ -937,3 +937,18 @@ export async function validateNumericColumn(
     );
   }
 }
+
+export function pickSafeWindowAlias(
+  baseAlias: string,
+  projectedColumns?: string[],
+): string {
+  const usedLower = new Set(
+    (projectedColumns ?? []).map((c) => c.toLowerCase()),
+  );
+  let candidate = baseAlias;
+  let suffix = 2;
+  while (usedLower.has(candidate.toLowerCase())) {
+    candidate = `${baseAlias}${String(suffix++)}`;
+  }
+  return candidate;
+}

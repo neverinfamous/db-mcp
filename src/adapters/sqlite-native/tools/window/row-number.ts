@@ -8,9 +8,15 @@ import {
   getWhereClause,
   type WhereCondition,
 } from "../../../../utils/where-clause.js";
-import { formatHandlerError } from "../../../../utils/errors/index.js";
+import {
+  formatHandlerError,
+  ValidationError,
+} from "../../../../utils/errors/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier } from "../../../../utils/index.js";
+import {
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
 import { resolveAliases } from "../../../sqlite/types.js";
 import { WindowRowNumberOutputSchema } from "../../../sqlite/schemas/index.js";
 import { RowNumberSchema } from "./schemas.js";
@@ -20,10 +26,12 @@ import {
   validateOrderByColumns,
   validatePartitionByColumns,
   resolveSelectColumns,
+  pickSafeWindowAlias,
 } from "./helpers.js";
 import {
   formatCellValue,
   formatStatTable,
+  splitDottedTableColumn,
 } from "../../../sqlite/tools/stats/helpers.js";
 
 /**
@@ -44,9 +52,110 @@ export function createRowNumberTool(
     handler: async (params: unknown, _context: RequestContext) => {
       const queryParams: unknown[] = [];
       try {
-        const input = RowNumberSchema.parse(resolveAliases(params, { tableName: "table" }));
+        const aliasedParams = resolveAliases(params, {
+          tableName: "table",
+          name: "table",
+          tbl: "table",
+          order: "orderBy",
+          sort: "orderBy",
+          sortBy: "orderBy",
+          orderColumn: "orderBy",
+          sortColumn: "orderBy",
+          column: "orderBy",
+          col: "orderBy",
+          columnName: "orderBy",
+          field: "orderBy",
+        });
+        let unsplitTableCandidate: string | undefined;
+        if (
+          typeof aliasedParams === "object" &&
+          aliasedParams !== null &&
+          !Array.isArray(aliasedParams)
+        ) {
+          const rec = aliasedParams as Record<string, unknown>;
+          if (typeof rec["table"] === "string" && rec["orderBy"] === undefined) {
+            const split = splitDottedTableColumn(rec["table"]);
+            if (split !== null) {
+              unsplitTableCandidate = rec["table"];
+              rec["table"] = split.table;
+              rec["orderBy"] = split.column;
+            }
+          } else if (
+            typeof rec["orderBy"] === "string" &&
+            rec["table"] === undefined
+          ) {
+            const split = splitDottedTableColumn(rec["orderBy"]);
+            if (split !== null) {
+              rec["table"] = split.table;
+              rec["orderBy"] = split.column;
+            }
+          }
+        }
+        const input = RowNumberSchema.parse(aliasedParams);
 
-        const tableCheck = await validateWindowTableExists(adapter, input.table);
+        let tableCheck: { schema?: string; table: string };
+        try {
+          tableCheck = await validateWindowTableExists(adapter, input.table);
+        } catch (err: unknown) {
+          if (unsplitTableCandidate !== undefined) {
+            let unsplitExists = false;
+            try {
+              await validateWindowTableExists(adapter, unsplitTableCandidate);
+              unsplitExists = true;
+            } catch {
+              // ignore
+            }
+            if (unsplitExists) {
+              throw new ValidationError(
+                "orderBy: Invalid input: expected string, received undefined",
+                "VALIDATION_ERROR",
+              );
+            }
+          }
+          const cleanSchemaCandidate = unquoteIdentifier(input.table.trim());
+          if (
+            !input.table.includes(".") &&
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
+            input.partitionBy !== undefined &&
+            input.partitionBy.trim() !== ""
+          ) {
+            const rawPartition = input.partitionBy;
+            const candidateFromPartition = `${cleanSchemaCandidate}.${rawPartition.trim()}`;
+            try {
+              tableCheck = await validateWindowTableExists(
+                adapter,
+                candidateFromPartition,
+              );
+              input.table = candidateFromPartition;
+              input.partitionBy = undefined;
+            } catch {
+              const candidateFromOrder = `${cleanSchemaCandidate}.${input.orderBy.trim()}`;
+              try {
+                tableCheck = await validateWindowTableExists(
+                  adapter,
+                  candidateFromOrder,
+                );
+                input.table = candidateFromOrder;
+                input.orderBy = rawPartition;
+                input.partitionBy = undefined;
+              } catch {
+                const swappedFromPartition = `${unquoteIdentifier(rawPartition.trim())}.${input.table.trim()}`;
+                try {
+                  tableCheck = await validateWindowTableExists(
+                    adapter,
+                    swappedFromPartition,
+                  );
+                  input.table = swappedFromPartition;
+                  input.partitionBy = undefined;
+                } catch {
+                  throw err;
+                }
+              }
+            }
+          } else {
+            throw err;
+          }
+        }
         const orderByExpr = await validateOrderByColumns(
           adapter,
           input.table,
@@ -78,10 +187,15 @@ export function createRowNumberTool(
           schema: tableCheck.schema ?? "",
           table: tableCheck.table,
         });
+        const internalAlias = pickSafeWindowAlias(
+          "_mcp_row_number_",
+          projectedColumns,
+        );
+        const qInternalAlias = quoteSingleIdentifier(internalAlias);
 
         let sql = `
                 SELECT ${columns},
-                    ROW_NUMBER() OVER (${partition} ORDER BY ${orderByExpr}) as _mcp_row_number_
+                    ROW_NUMBER() OVER (${partition} ORDER BY ${orderByExpr}) as ${qInternalAlias}
                 FROM ${safeTable}
             `;
 
@@ -145,9 +259,9 @@ export function createRowNumberTool(
                   const qc = quoteSingleIdentifier(col);
                   return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
                 })
-                .concat(['"_mcp_row_number_" AS "row_number"'])
+                .concat([`${qInternalAlias} AS "row_number"`])
                 .join(", ")} FROM (${sql})`
-            : sql.replace("as _mcp_row_number_", "as row_number");
+            : sql.replace(`as ${qInternalAlias}`, "as row_number");
 
         const result = await adapter.executeReadQuery(finalSql, queryParams);
 

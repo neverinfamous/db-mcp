@@ -24,6 +24,7 @@ import {
   validatePartitionByColumns,
   resolveSelectColumns,
   validateNumericColumn,
+  pickSafeWindowAlias,
 } from "./helpers.js";
 import {
   formatCellValue,
@@ -188,11 +189,16 @@ export function createMovingAverageTool(
             ),
           ),
         ];
+        const internalAlias = pickSafeWindowAlias(
+          "_mcp_moving_avg_",
+          projectedColumns,
+        );
+        const qInternalAlias = quoteSingleIdentifier(internalAlias);
 
         const buildQuery = (avgExpr: string): string => {
           let innerSql = `
                 SELECT ${columns},
-                    ${avgExpr} as _mcp_moving_avg_
+                    ${avgExpr} as ${qInternalAlias}
                 FROM ${safeTable}${whereFragment} ${outerOrderBy} LIMIT ${input.limit}`;
           if (input.offset !== undefined && input.offset > 0) {
             innerSql += ` OFFSET ${input.offset}`;
@@ -203,11 +209,11 @@ export function createMovingAverageTool(
                 const qc = quoteSingleIdentifier(col);
                 return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
               })
-              .concat(['"_mcp_moving_avg_" AS "moving_avg"'])
+              .concat([`${qInternalAlias} AS "moving_avg"`])
               .join(", ");
             return `SELECT ${outerCols} FROM (${innerSql})`;
           }
-          return innerSql.replace("as _mcp_moving_avg_", "as moving_avg");
+          return innerSql.replace(`as ${qInternalAlias}`, "as moving_avg");
         };
 
         const windowClause = `OVER (${partition} ORDER BY ${orderByExpr} ${frameClause})`;

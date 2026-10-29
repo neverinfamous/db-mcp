@@ -10838,13 +10838,29 @@ function normalizeParams(
       return false;
     };
 
+    const detectedTest = args
+      .slice(1)
+      .map((a) => {
+        const direct = classifyHypothesisTest(a);
+        if (direct !== undefined) return direct;
+        if (isRecord(a)) {
+          return classifyHypothesisTest(
+            Reflect.get(a, "testType") ??
+              Reflect.get(a, "test") ??
+              Reflect.get(a, "type"),
+          );
+        }
+        return undefined;
+      })
+      .find((t) => t !== undefined);
+
     if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string"
     ) {
-      const cleanArg0 = args[0]
-        .trim()
+      const rawArg0 = args[0].trim();
+      const cleanArg0 = rawArg0
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim();
       const rawTbl = args[1].trim();
@@ -10865,8 +10881,38 @@ function normalizeParams(
             "cols" in args[2] ||
             "column1" in args[2] ||
             "col1" in args[2]));
+      const isMainOrTemp = ["main", "temp"].includes(cleanArg0.toLowerCase());
+      const isSwappedMainOrTemp =
+        !isMainOrTemp &&
+        ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !cleanArg0.includes(".");
+      const plainStrings = args.filter(
+        (a) =>
+          typeof a === "string" &&
+          classifyHypothesisTest(a) === undefined &&
+          !isNumericArg(a) &&
+          !isWhereString(a) &&
+          !isTwoColString(a),
+      );
+      const hasTwoColTuple = args.some(
+        (a) => isTwoColArrayOrSet(a) || isTwoColString(a),
+      );
+      const expectedTableAndColCount = hasTwoColTuple
+        ? 1
+        : detectedTest === "ttest_two" || detectedTest === "chi_square"
+          ? 3
+          : 2;
+      const isExtraLeadingSchema =
+        plainStrings.length > expectedTableAndColCount &&
+        cleanArg0 !== "" &&
+        !cleanArg0.includes(".") &&
+        !isWhereString(args[0]) &&
+        !isNumericArg(args[0]) &&
+        classifyHypothesisTest(args[0]) === undefined &&
+        !isWhereString(args[1]) &&
+        !isNumericArg(args[1]);
       if (
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        (isMainOrTemp || (isExtraLeadingSchema && !isSwappedMainOrTemp)) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !isSecondArgTestType &&
@@ -10878,24 +10924,20 @@ function normalizeParams(
             ? `${cleanArg0}.${rawTbl}`
             : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
+      } else if (
+        isSwappedMainOrTemp &&
+        cleanArg0 !== "" &&
+        !isSecondArgTestType &&
+        hasTestOrColAfter
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+          /^["'`[].*["'`\]]$/.test(rawArg0)
+            ? `${cleanArg1}.${rawArg0}`
+            : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
       }
     }
-
-    const detectedTest = args
-      .slice(1)
-      .map((a) => {
-        const direct = classifyHypothesisTest(a);
-        if (direct !== undefined) return direct;
-        if (isRecord(a)) {
-          return classifyHypothesisTest(
-            Reflect.get(a, "testType") ??
-              Reflect.get(a, "test") ??
-              Reflect.get(a, "type"),
-          );
-        }
-        return undefined;
-      })
-      .find((t) => t !== undefined);
     const dynamicMapping: string[] = ["table"];
     const secondColKey =
       detectedTest === "chi_square" ? "groupColumn" : "column2";
@@ -10988,17 +11030,85 @@ function normalizeParams(
       return /\S+\s+(?:asc|desc|nulls)\b/i.test(masked);
     };
 
+    const splitUnquotedDottedRowNum = (
+      raw: string,
+    ): { table: string; column: string } | null => {
+      const trimmed = raw.trim();
+      let quoteChar: string | null = null;
+      let lastDotIdx = -1;
+      for (let i = 0; i < trimmed.length; i++) {
+        const ch = trimmed[i] ?? "";
+        if (quoteChar !== null) {
+          if (
+            (quoteChar === "[" && ch === "]") ||
+            (quoteChar !== "[" && ch === quoteChar)
+          ) {
+            if (quoteChar !== "[" && trimmed[i + 1] === quoteChar) {
+              i++;
+            } else {
+              quoteChar = null;
+            }
+          }
+        } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+          quoteChar = ch;
+        } else if (ch === ".") {
+          lastDotIdx = i;
+        }
+      }
+      if (lastDotIdx <= 0 || lastDotIdx >= trimmed.length - 1) return null;
+      const tablePart = trimmed.slice(0, lastDotIdx).trim();
+      const columnPart = trimmed.slice(lastDotIdx + 1).trim();
+      if (
+        tablePart === "" ||
+        columnPart === "" ||
+        /^(?:""|''|``|\[\])$/.test(tablePart) ||
+        /^(?:""|''|``|\[\])$/.test(columnPart)
+      ) {
+        return null;
+      }
+      return { table: tablePart, column: columnPart };
+    };
+
+    if (args.length >= 1 && typeof args[0] === "string") {
+      const split0 = splitUnquotedDottedRowNum(args[0]);
+      if (
+        split0 !== null &&
+        !["main", "temp"].includes(
+          split0.table
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+            .toLowerCase(),
+        ) &&
+        (args.length === 1 ||
+          isDirectionOnly(args[1]) ||
+          isNumericArg(args[1]) ||
+          isStringArray(args[1]) ||
+          isWhereString(args[1]) ||
+          isRecord(args[1]) ||
+          hasOrderModifier(split0.column))
+      ) {
+        args = [split0.table, split0.column, ...args.slice(1)];
+      }
+    }
+
     if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string"
     ) {
-      const cleanArg0 = args[0]
-        .trim()
+      const rawArg0 = args[0].trim();
+      const cleanArg0 = rawArg0
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim();
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+      const isMainOrTemp = ["main", "temp"].includes(cleanArg0.toLowerCase());
+      const isSwappedMainOrTemp =
+        !isMainOrTemp &&
+        ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !cleanArg0.includes(".");
+      const isSchemaId =
+        cleanArg0 !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0);
       const hasOrderAt2 =
         typeof args[2] === "string" ||
         isStringArray(args[2]) ||
@@ -11011,8 +11121,23 @@ function normalizeParams(
             "sort_by" in args[2] ||
             "orderColumn" in args[2] ||
             "order_column" in args[2]));
+      const isCustomSchemaWithOrderAndPartition =
+        isSchemaId &&
+        args.length >= 4 &&
+        typeof args[2] === "string" &&
+        typeof args[3] === "string" &&
+        ((hasOrderModifier(args[2]) &&
+          !isDirectionOnly(args[3]) &&
+          !isNumericArg(args[3]) &&
+          !isWhereString(args[3]) &&
+          !args[3].includes(",") &&
+          !args[3].trim().startsWith("[")) ||
+          (hasOrderModifier(args[3]) &&
+            !isDirectionOnly(args[2]) &&
+            !isNumericArg(args[2]) &&
+            !isWhereString(args[2])));
       if (
-        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        (isMainOrTemp || isCustomSchemaWithOrderAndPartition) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !hasOrderModifier(args[1]) &&
@@ -11026,6 +11151,21 @@ function normalizeParams(
           /^["'`[].*["'`\]]$/.test(rawTbl)
             ? `${cleanArg0}.${rawTbl}`
             : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+      } else if (
+        isSwappedMainOrTemp &&
+        cleanArg0 !== "" &&
+        !hasOrderModifier(args[0]) &&
+        !isDirectionOnly(args[0]) &&
+        !isWhereString(args[0]) &&
+        !isNumericArg(args[0]) &&
+        hasOrderAt2
+      ) {
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+          /^["'`[].*["'`\]]$/.test(rawArg0)
+            ? `${cleanArg1}.${rawArg0}`
+            : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
       }
     }

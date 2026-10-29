@@ -23,6 +23,7 @@ import {
   validateOrderByColumns,
   validatePartitionByColumns,
   resolveSelectColumns,
+  pickSafeWindowAlias,
 } from "./helpers.js";
 import {
   formatCellValue,
@@ -159,11 +160,15 @@ export function createLagLeadTool(
           table: tableCheck.table,
         });
         const outAlias = `${normalizedDirection}_value`;
-        const internalAlias = `_mcp_${outAlias}_`;
+        const internalAlias = pickSafeWindowAlias(
+          `_mcp_${outAlias}_`,
+          projectedColumns,
+        );
+        const qInternal = quoteSingleIdentifier(internalAlias);
 
         let sql = `
                 SELECT ${columns},
-                    ${func}(${safeCol}, ${input.offset}${defaultVal}) OVER (${partition} ORDER BY ${orderByExpr}) as ${internalAlias}
+                    ${func}(${safeCol}, ${input.offset}${defaultVal}) OVER (${partition} ORDER BY ${orderByExpr}) as ${qInternal}
                 FROM ${safeTable}
             `;
 
@@ -219,7 +224,6 @@ export function createLagLeadTool(
             ),
           ),
         ];
-        const qInternal = quoteSingleIdentifier(internalAlias);
         const qOut = quoteSingleIdentifier(outAlias);
         const finalSql =
           (projectedColumns ?? []).length > 0
@@ -232,7 +236,7 @@ export function createLagLeadTool(
                   `CASE WHEN typeof(${qInternal}) = 'integer' AND (${qInternal} > 9007199254740991 OR ${qInternal} < -9007199254740991) THEN CAST(${qInternal} AS TEXT) ELSE ${qInternal} END AS ${qOut}`,
                 ])
                 .join(", ")} FROM (${sql})`
-            : sql.replace(`as ${internalAlias}`, `as ${outAlias}`);
+            : sql.replace(`as ${qInternal}`, `as ${outAlias}`);
 
         const result = await adapter.executeReadQuery(finalSql, queryParams);
 
