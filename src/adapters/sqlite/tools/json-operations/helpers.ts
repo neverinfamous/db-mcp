@@ -392,7 +392,12 @@ export async function resolveAttachedSchemaPositionalShift(
   }
   if (
     thirdKey === "outputFormat" &&
-    ["preserve", "text", "jsonb"].includes(cleanThird.toLowerCase())
+    ["preserve", "text", "jsonb"].includes(
+      cleanThird
+        .replace(/^["'`]|["'`]$/g, "")
+        .trim()
+        .toLowerCase(),
+    )
   ) {
     return params;
   }
@@ -434,7 +439,12 @@ export async function resolveAttachedSchemaPositionalShift(
         ? `${cleanSchema}.${cleanTbl}`
         : `"${cleanSchema.replace(/"/g, '""')}"."${cleanTbl.replace(/"/g, '""')}"`;
       next["column"] = rawThird;
-      if (thirdKey === "path" && typeof params["whereClause"] === "string") {
+      if (
+        (thirdKey === "path" ||
+          thirdKey === "outputFormat" ||
+          thirdKey === "sampleSize") &&
+        typeof params["whereClause"] === "string"
+      ) {
         const rawFourth = params["whereClause"].trim();
         const isFourthWhere =
           /[=<>!()]|--|\/\*|;|\b(?:is|in|like|glob|between|and|or|not|null)\b/i.test(
@@ -443,7 +453,7 @@ export async function resolveAttachedSchemaPositionalShift(
           rawFourth.startsWith("{") ||
           rawFourth.startsWith("[");
         if (!isFourthWhere) {
-          next["path"] = params["whereClause"];
+          next[thirdKey] = params["whereClause"];
           delete next["whereClause"];
         }
       }
@@ -625,7 +635,12 @@ export async function resolveDottedTableColumnParam(
   const isRawColOutputFormatStr =
     pathsTargetKey === "outputFormat" &&
     typeof rawCol === "string" &&
-    /^(?:preserve|text|jsonb)$/i.test(rawCol.trim());
+    /^(?:preserve|text|jsonb)$/i.test(
+      rawCol
+        .trim()
+        .replace(/^["'`]|["'`]$/g, "")
+        .trim(),
+    );
   if (
     typeof rawTable === "string" &&
     (rawCol === undefined ||

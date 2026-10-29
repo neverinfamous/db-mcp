@@ -14858,7 +14858,13 @@ function normalizeParams(
         ) {
           if (
             (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
-              (args.length >= 4 &&
+              ((args.length >= 5 ||
+                (args.length === 4 &&
+                  (typeof args[3] === "number" ||
+                    typeof args[3] === "bigint" ||
+                    (typeof args[3] === "string" &&
+                      args[3].trim() !== "" &&
+                      !isNaN(Number(args[3].trim())))))) &&
                 /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0))) &&
             cleanArg1 !== "" &&
             !["main", "temp"].includes(cleanArg1.toLowerCase())
@@ -14987,6 +14993,14 @@ function normalizeParams(
         /[=<>!()]|\b(?:is|in|like|glob|between|and|or|not|null)\b/i.test(t)
       );
     };
+    const isOutputFormatStr = (s: string): boolean =>
+      ["text", "jsonb", "preserve"].includes(
+        s
+          .trim()
+          .replace(/^["'`]|["'`]$/g, "")
+          .trim()
+          .toLowerCase(),
+      );
     if (
       args.length === 2 &&
       typeof args[0] === "string" &&
@@ -15023,12 +15037,15 @@ function normalizeParams(
           typeof args[2] === "string" &&
           args[2].trim() !== "" &&
           isNaN(Number(args[2].trim())) &&
-          !["text", "jsonb", "preserve"].includes(args[2].trim().toLowerCase()) &&
+          !isOutputFormatStr(args[2]) &&
           !isConditionStr(args[2])
         ) {
           if (
             (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
-              (args.length >= 4 &&
+              ((args.length >= 5 ||
+                (args.length === 4 &&
+                  typeof args[3] === "string" &&
+                  isOutputFormatStr(args[3]))) &&
                 /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0))) &&
             cleanArg1 !== "" &&
             !["main", "temp"].includes(cleanArg1.toLowerCase())
@@ -15096,9 +15113,7 @@ function normalizeParams(
           (typeof args[1] === "string" &&
             args[1].trim() !== "" &&
             (!isNaN(Number(args[1].trim())) ||
-              ["text", "jsonb", "preserve"].includes(
-                args[1].trim().toLowerCase(),
-              ) ||
+              isOutputFormatStr(args[1]) ||
               isConditionStr(args[1]))) ||
           args[1] instanceof Map ||
           Object.prototype.toString.call(args[1]) === "[object Map]" ||
@@ -15128,7 +15143,7 @@ function normalizeParams(
         const arg = args[i];
         if (
           typeof arg === "string" &&
-          ["text", "jsonb", "preserve"].includes(arg.trim().toLowerCase()) &&
+          isOutputFormatStr(arg) &&
           !dynamicMapping.includes("outputFormat")
         ) {
           dynamicMapping.push("outputFormat");
