@@ -252,6 +252,26 @@ describe("Vector Tools", () => {
       })) as { success: boolean; code?: string };
       expect(emptyCol.success).toBe(false);
       expect(emptyCol.code).toBe("INVALID_IDENTIFIER");
+
+      // Should infer dimensions even when 55+ corrupt/empty-array/non-numeric-JSON/invalid-BLOB rows precede valid vectors
+      await adapter.executeWriteQuery(
+        `CREATE TABLE corrupt_prefix_vecs (id INTEGER PRIMARY KEY, vector ANY)`,
+      );
+      const corruptInserts = Array.from({ length: 20 }, (_, i) => `(${i + 1}, '[]')`)
+        .concat(
+          Array.from({ length: 20 }, (_, i) => `(${i + 21}, '["a", "b"]')`),
+        )
+        .concat(Array.from({ length: 20 }, (_, i) => `(${i + 41}, X'0102')`))
+        .concat([`(61, '[10, 20, 30]')`])
+        .join(",");
+      await adapter.executeWriteQuery(
+        `INSERT INTO corrupt_prefix_vecs (id, vector) VALUES ${corruptInserts}`,
+      );
+      const afterCorruptDims = (await tools.get("sqlite_vector_dimensions")?.({
+        table: "corrupt_prefix_vecs",
+      })) as { success: boolean; dimensions: number | null };
+      expect(afterCorruptDims.success).toBe(true);
+      expect(afterCorruptDims.dimensions).toBe(3);
     });
   });
 
