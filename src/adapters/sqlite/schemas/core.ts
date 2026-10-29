@@ -450,6 +450,67 @@ const applySchemaToTable = (target: Record<string, unknown>): void => {
   }
 };
 
+const coerceRowRecord = (val: unknown): unknown => {
+  if (
+    val instanceof Map ||
+    Object.prototype.toString.call(val) === "[object Map]"
+  ) {
+    return Object.fromEntries(val as Iterable<[unknown, unknown]>);
+  }
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (isRecord(parsed)) return parsed;
+      } catch {
+        // Leave as original string for Zod validation error
+      }
+    }
+  }
+  return val;
+};
+
+const coerceBatchRows = (val: unknown): unknown => {
+  const unpacked = coerceSetToArray(val);
+  if (Array.isArray(unpacked)) {
+    return unpacked.map((item) => coerceRowRecord(item));
+  }
+  if (
+    unpacked instanceof Map ||
+    Object.prototype.toString.call(unpacked) === "[object Map]"
+  ) {
+    const entries = Array.from(
+      (unpacked as Map<unknown, unknown>).entries(),
+    );
+    if (entries.length > 0) {
+      return [Object.fromEntries(entries)];
+    }
+    return unpacked;
+  }
+  if (isRecord(unpacked) && Object.keys(unpacked).length > 0) {
+    return [unpacked];
+  }
+  if (typeof unpacked === "string") {
+    const trimmed = unpacked.trim();
+    if (
+      (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
+      (trimmed.startsWith("{") && trimmed.endsWith("}"))
+    ) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) return parsed;
+        if (isRecord(parsed) && Object.keys(parsed).length > 0) {
+          return [parsed];
+        }
+      } catch {
+        // Leave as original string for Zod validation error
+      }
+    }
+  }
+  return unpacked;
+};
+
 export const UpsertSchema = z.preprocess(
   (val) => {
     const resolved = resolveAliases(val, {
@@ -495,11 +556,10 @@ export const UpsertSchema = z.preprocess(
       .describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),
     data: z
-      .record(z.string(), z.unknown())
+      .preprocess(coerceRowRecord, z.record(z.string(), z.unknown()))
       .describe("Column-value pairs to insert"),
     values: z
-      .record(z.string(), z.unknown())
-      .optional()
+      .preprocess(coerceRowRecord, z.record(z.string(), z.unknown()).optional())
       .describe("Alias for data"),
     conflictColumns: z
       .preprocess(
@@ -600,11 +660,21 @@ export const BatchInsertSchema = z.preprocess(
       .describe("Table name"),
     tableName: z.string().optional().describe("Alias for table"),
     rows: z
-      .array(z.record(z.string(), z.unknown()))
+      .preprocess(
+        coerceBatchRows,
+        z.array(z.record(z.string(), z.unknown())),
+      )
       .describe("Array of row objects to insert"),
     onConflict: z
       .preprocess(
-        (val) => (typeof val === "string" ? val.trim().toUpperCase() : val),
+        (val) =>
+          typeof val === "string"
+            ? val
+                .trim()
+                .replace(/^([`"'])(.*)\1$/, "$2")
+                .trim()
+                .toUpperCase()
+            : val,
         z.enum(["ABORT", "FAIL", "IGNORE", "REPLACE", "ROLLBACK"]).optional(),
       )
       .describe(

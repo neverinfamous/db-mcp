@@ -21,7 +21,10 @@ import {
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "./convenience-schemas.js";
-import { getDatabaseSchemas } from "../schema/system-filters.js";
+import {
+  getDatabaseSchemas,
+  isSpatialiteSystemTable,
+} from "../schema/system-filters.js";
 
 import { parseTableReference, unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { normalizeBindValue as normalizeValue, getTableColumnMap, quoteWriteColumn, formatReturningColumn } from "./bind-values.js";
@@ -105,6 +108,39 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       const validationError = await validateConvenienceTableExists(adapter, input.table);
+      if (validationError && validationError.code !== "TABLE_NOT_FOUND") {
+        return { ...validationError, rowsAffected: 0 };
+      }
+
+      try {
+        const parsedRef = parseTableReference(input.table);
+        const candidateTable =
+          parsedRef.schema === ""
+            ? unquoteIdentifier(input.table)
+            : unquoteIdentifier(parsedRef.table);
+        const innerCandidate = unquoteIdentifier(
+          parseTableReference(candidateTable).table,
+        );
+        if (
+          [candidateTable, innerCandidate].some(
+            (c) =>
+              isSpatialiteSystemTable(c) || c.toLowerCase().startsWith("sqlite_"),
+          )
+        ) {
+          return {
+            ...formatHandlerError(
+              new ValidationError(
+                `Cannot modify system table '${input.table}'`,
+                "SYSTEM_TABLE_PROTECTED",
+              ),
+            ),
+            rowsAffected: 0,
+          };
+        }
+      } catch {
+        // Fall through to validationError or resolveConvenienceTableTarget
+      }
+
       if (validationError) return { ...validationError, rowsAffected: 0 };
 
       let target: { safeTable: string; schema: string; table: string };
@@ -114,7 +150,71 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
         return { ...formatHandlerError(error), rowsAffected: 0 };
       }
       const { safeTable, schema, table } = target;
+      if (
+        isSpatialiteSystemTable(table) ||
+        table.toLowerCase().startsWith("sqlite_")
+      ) {
+        return {
+          ...formatHandlerError(
+            new ValidationError(
+              `Cannot modify system table '${input.table}'`,
+              "SYSTEM_TABLE_PROTECTED",
+            ),
+          ),
+          rowsAffected: 0,
+        };
+      }
       const existingCols = await getTableColumnMap(adapter, table, schema);
+
+      if (
+        rawDataKeys.length === 1 &&
+        existingCols.size > 0 &&
+        /^(?:data|values|row|record|item)$/i.test(rawDataKeys[0] ?? "") &&
+        !existingCols.has((rawDataKeys[0] ?? "").toLowerCase())
+      ) {
+        const innerVal = input.data[rawDataKeys[0] ?? ""];
+        const unpackedInner: unknown =
+          innerVal instanceof Map ||
+          Object.prototype.toString.call(innerVal) === "[object Map]"
+            ? Object.fromEntries(innerVal as Iterable<[unknown, unknown]>)
+            : innerVal;
+        if (
+          typeof unpackedInner === "object" &&
+          unpackedInner !== null &&
+          !Array.isArray(unpackedInner) &&
+          !Buffer.isBuffer(unpackedInner) &&
+          !ArrayBuffer.isView(unpackedInner) &&
+          !(unpackedInner instanceof ArrayBuffer) &&
+          !(unpackedInner instanceof Date)
+        ) {
+          const innerEntries = Object.entries(
+            unpackedInner as Record<string, unknown>,
+          );
+          if (innerEntries.length > 0) {
+            rawDataKeys = innerEntries.map(([k]) => k);
+            const unwrappedData: Record<string, unknown> = {};
+            for (const [k, v] of innerEntries) {
+              if (v !== undefined) {
+                Object.defineProperty(unwrappedData, k, {
+                  value: v,
+                  enumerable: true,
+                  configurable: true,
+                  writable: true,
+                });
+              }
+            }
+            if (Object.keys(unwrappedData).length === 0) {
+              return {
+                ...formatHandlerError(
+                  new ValidationError("data (or values alias) is required"),
+                ),
+                rowsAffected: 0,
+              };
+            }
+            input = { ...input, data: unwrappedData };
+          }
+        }
+      }
 
       const rawColumns = Object.keys(input.data);
       const safeColumns: string[] = [];

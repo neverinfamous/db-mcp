@@ -1405,7 +1405,7 @@ function normalizeParams(
 
   // Array mapping — map positional args to named params
   const result: Record<string, unknown> = {};
-  const objectParams = new Set(["data", "value", "sets", "otherColumns", "mergeData", "metadata", "json", "filterPaths", "parameters", "params", "additionalData", "additionalColumns", "conditions", "baseline", "target", "indexes", "geometry1", "geometry2"]);
+  const objectParams = new Set(["data", "rows", "value", "sets", "otherColumns", "mergeData", "metadata", "json", "filterPaths", "parameters", "params", "additionalData", "additionalColumns", "conditions", "baseline", "target", "indexes", "geometry1", "geometry2"]);
 
   let effectiveParamMapping = paramMapping;
   if (isListTables) {
@@ -20744,16 +20744,35 @@ function normalizeParams(
       effectiveParamMapping = dynamicMapping;
     }
   } else if (methodName === "batchInsert" || scopedKey === "core.batchInsert") {
+    const isRowsArg = (v: unknown): boolean =>
+      Array.isArray(v) ||
+      isRecord(v) ||
+      v instanceof Set ||
+      Object.prototype.toString.call(v) === "[object Set]" ||
+      v instanceof Map ||
+      Object.prototype.toString.call(v) === "[object Map]";
     const hasLeadingSchema =
       args.length >= 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
-      (Array.isArray(args[2]) || isRecord(args[2]));
+      isRowsArg(args[2]);
     const thirdArg = hasLeadingSchema ? args[3] : args[2];
     const isSwappedSchema =
       hasLeadingSchema &&
-      ["main", "temp"].includes((args[1] as string).trim().toLowerCase()) &&
-      !["main", "temp"].includes((args[0] as string).trim().toLowerCase());
+      ["main", "temp"].includes(
+        (args[1] as string)
+          .trim()
+          .replace(/^([`"'])(.*)\1$/, "$2")
+          .trim()
+          .toLowerCase(),
+      ) &&
+      !["main", "temp"].includes(
+        (args[0] as string)
+          .trim()
+          .replace(/^([`"'])(.*)\1$/, "$2")
+          .trim()
+          .toLowerCase(),
+      );
     const prefix = hasLeadingSchema
       ? isSwappedSchema
         ? ["table", "schema"]
@@ -20761,7 +20780,12 @@ function normalizeParams(
       : ["table"];
     if (
       typeof thirdArg === "string" &&
-      /^(?:ABORT|FAIL|IGNORE|REPLACE|ROLLBACK)$/i.test(thirdArg.trim())
+      /^(?:ABORT|FAIL|IGNORE|REPLACE|ROLLBACK)$/i.test(
+        thirdArg
+          .trim()
+          .replace(/^([`"'])(.*)\1$/, "$2")
+          .trim(),
+      )
     ) {
       effectiveParamMapping = [...prefix, "rows", "onConflict", "returning"];
     } else if (hasLeadingSchema) {
@@ -20773,21 +20797,49 @@ function normalizeParams(
       ];
     }
   } else if (methodName === "upsert" || scopedKey === "core.upsert") {
-    const isBoolArg = (v: unknown): boolean =>
-      typeof v === "boolean" ||
-      (typeof v === "string" &&
-        ["true", "false"].includes(v.trim().toLowerCase()));
+    const isBoolArg = (v: unknown): boolean => {
+      if (typeof v === "boolean") return true;
+      if (typeof v === "string") {
+        const trimmed = v.trim();
+        const clean = trimmed
+          .replace(/^([`"'])(.*)\1$/, "$2")
+          .trim()
+          .toLowerCase();
+        if (clean === "true" || clean === "false") return true;
+        if (
+          trimmed === "*" ||
+          (trimmed.endsWith(".*") && !/["'`\]]\s*$/.test(trimmed))
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
     const isNumOrBigInt = (v: unknown): boolean =>
       typeof v === "number" || typeof v === "bigint";
     const hasLeadingSchema =
       args.length >= 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
-      isRecord(args[2]);
+      (isRecord(args[2]) ||
+        args[2] instanceof Map ||
+        Object.prototype.toString.call(args[2]) === "[object Map]");
     const isSwappedSchema =
       hasLeadingSchema &&
-      ["main", "temp"].includes((args[1] as string).trim().toLowerCase()) &&
-      !["main", "temp"].includes((args[0] as string).trim().toLowerCase());
+      ["main", "temp"].includes(
+        (args[1] as string)
+          .trim()
+          .replace(/^([`"'])(.*)\1$/, "$2")
+          .trim()
+          .toLowerCase(),
+      ) &&
+      !["main", "temp"].includes(
+        (args[0] as string)
+          .trim()
+          .replace(/^([`"'])(.*)\1$/, "$2")
+          .trim()
+          .toLowerCase(),
+      );
     const prefix = hasLeadingSchema
       ? isSwappedSchema
         ? ["table", "schema"]
@@ -21245,6 +21297,38 @@ function normalizeParams(
             "row_id" in arg)
         ) {
           break; // It contains tool options rather than update data
+        }
+      }
+      if (
+        key === "rows" &&
+        (methodName === "batchInsert" || scopedKey === "core.batchInsert")
+      ) {
+        const hasRowsArrayKey = [
+          "rows",
+          "data",
+          "values",
+          "items",
+          "records",
+        ].some((k) => {
+          if (!(k in arg)) return false;
+          const v: unknown = Reflect.get(arg, k);
+          return (
+            Array.isArray(v) ||
+            v instanceof Set ||
+            Object.prototype.toString.call(v) === "[object Set]"
+          );
+        });
+        const hasBatchOptKey =
+          "onConflict" in arg ||
+          "on_conflict" in arg ||
+          "conflictAction" in arg ||
+          "conflict_action" in arg ||
+          "returning" in arg ||
+          "rows" in arg ||
+          "items" in arg ||
+          "records" in arg;
+        if (hasRowsArrayKey || hasBatchOptKey) {
+          break; // It contains tool options rather than a single row object
         }
       }
       if (

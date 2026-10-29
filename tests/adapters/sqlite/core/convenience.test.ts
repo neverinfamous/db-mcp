@@ -207,6 +207,45 @@ describe("Core Tools - Convenience", () => {
       expect(resApiSchemaBatch.rows).toEqual([
         { id: 14, name: "ViaApiSchema" },
       ]);
+
+      // Set of rows, Map rows, single row object, JSON string rows, and positional single row object
+      const resSetMapBatch = (await api.core["batchInsert"]?.({
+        table: "batch_conflict",
+        rows: new Set([
+          new Map<string, unknown>([
+            ["id", 15],
+            ["name", "ViaSetMap"],
+            ["val", 150],
+          ]),
+        ]),
+        onConflict: "'IGNORE'",
+        returning: ["id", "name"],
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(resSetMapBatch.success).toBe(true);
+      expect(resSetMapBatch.rows).toEqual([{ id: 15, name: "ViaSetMap" }]);
+
+      const resPosSingleRow = (await api.core["batchInsert"]?.(
+        "batch_conflict",
+        { id: 16, name: "ViaPosSingle", val: 160 },
+      )) as { success: boolean; rowsAffected: number };
+      expect(resPosSingleRow.success).toBe(true);
+      expect(resPosSingleRow.rowsAffected).toBe(1);
+
+      // System table protection and quoted "*" in returning
+      const resSysBatch = (await tools.get("sqlite_batch_insert")?.({
+        table: "sqlite_sequence",
+        rows: [{ name: "x", seq: 1 }],
+      })) as { success: boolean; code?: string };
+      expect(resSysBatch.success).toBe(false);
+      expect(resSysBatch.code).toBe("SYSTEM_TABLE_PROTECTED");
+
+      const resQuotedStarBatch = (await tools.get("sqlite_batch_insert")?.({
+        table: "batch_conflict",
+        rows: [{ id: 17, name: "QuotedStar", val: 170 }],
+        returning: ['"*"'],
+      })) as { success: boolean; code?: string };
+      expect(resQuotedStarBatch.success).toBe(false);
+      expect(resQuotedStarBatch.code).toBe("COLUMN_NOT_FOUND");
     });
   });
 
@@ -588,6 +627,39 @@ describe("Core Tools - Convenience", () => {
       expect(resApiSchemaUpsert.rows).toEqual([
         { k1: "A", k2: "1", val1: "via_schema_api", val2: 66 },
       ]);
+
+      // Map data, wildcard returning shorthand, system table protection, and quoted "*" returning rejection
+      const resMapUpsert = (await api.core["upsert"]?.(
+        "upsert_comp_csv",
+        new Map<string, unknown>([
+          ["k1", "A"],
+          ["k2", "1"],
+          ["val1", "via_map"],
+          ["val2", 77],
+        ]),
+        ["k1", "k2"],
+        "*",
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(resMapUpsert.success).toBe(true);
+      expect(resMapUpsert.rows).toEqual([
+        { k1: "A", k2: "1", val1: "via_map", val2: 77 },
+      ]);
+
+      const resSysUpsert = (await tools.get("sqlite_upsert")?.({
+        table: "sqlite_sequence",
+        data: { name: "x", seq: 1 },
+      })) as { success: boolean; code?: string };
+      expect(resSysUpsert.success).toBe(false);
+      expect(resSysUpsert.code).toBe("SYSTEM_TABLE_PROTECTED");
+
+      const resQuotedStarUpsert = (await tools.get("sqlite_upsert")?.({
+        table: "upsert_comp_csv",
+        data: { k1: "A", k2: "1", val1: "qstar", val2: 88 },
+        conflictColumns: ["k1", "k2"],
+        returning: ['"*"'],
+      })) as { success: boolean; code?: string };
+      expect(resQuotedStarUpsert.success).toBe(false);
+      expect(resQuotedStarUpsert.code).toBe("COLUMN_NOT_FOUND");
     });
   });
 

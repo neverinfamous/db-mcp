@@ -183,7 +183,20 @@ export function quoteWriteColumn(
       return quoteSingleIdentifier(exactMatch);
     }
   }
-  return quoteTableColumn(colRef, resolvedTableName, resolvedSchema);
+  const tableQuoted = quoteTableColumn(
+    colRef,
+    resolvedTableName,
+    resolvedSchema,
+  );
+  if (existingColumns !== undefined) {
+    const bareMatch = existingColumns.get(
+      unquoteIdentifier(tableQuoted).toLowerCase(),
+    );
+    if (bareMatch !== undefined) {
+      return quoteSingleIdentifier(bareMatch);
+    }
+  }
+  return tableQuoted;
 }
 
 export function formatReturningColumn(
@@ -200,7 +213,11 @@ export function formatReturningColumn(
     existingColumns,
   );
   const unquoted = unquoteIdentifier(safeCol);
-  if (unquoted === "*" && !existingColumns?.has("*")) {
+  if (
+    unquoted === "*" &&
+    !/["'`\]]\s*$/.test(colRef.trim()) &&
+    !existingColumns?.has("*")
+  ) {
     return "*";
   }
   if (

@@ -19,7 +19,10 @@ import {
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "./convenience-schemas.js";
-import { getDatabaseSchemas } from "../schema/system-filters.js";
+import {
+  getDatabaseSchemas,
+  isSpatialiteSystemTable,
+} from "../schema/system-filters.js";
 
 import { parseTableReference, unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { normalizeBindValue as normalizeValue, getTableColumnMap, quoteWriteColumn, formatReturningColumn } from "./bind-values.js";
@@ -80,6 +83,39 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       const validationError = await validateConvenienceTableExists(adapter, input.table);
+      if (validationError && validationError.code !== "TABLE_NOT_FOUND") {
+        return { ...validationError, rowsAffected: 0 };
+      }
+
+      try {
+        const parsedRef = parseTableReference(input.table);
+        const candidateTable =
+          parsedRef.schema === ""
+            ? unquoteIdentifier(input.table)
+            : unquoteIdentifier(parsedRef.table);
+        const innerCandidate = unquoteIdentifier(
+          parseTableReference(candidateTable).table,
+        );
+        if (
+          [candidateTable, innerCandidate].some(
+            (c) =>
+              isSpatialiteSystemTable(c) || c.toLowerCase().startsWith("sqlite_"),
+          )
+        ) {
+          return {
+            ...formatHandlerError(
+              new ValidationError(
+                `Cannot modify system table '${input.table}'`,
+                "SYSTEM_TABLE_PROTECTED",
+              ),
+            ),
+            rowsAffected: 0,
+          };
+        }
+      } catch {
+        // Fall through to validationError or resolveConvenienceTableTarget
+      }
+
       if (validationError) return { ...validationError, rowsAffected: 0 };
 
       let target: { safeTable: string; schema: string; table: string };
@@ -89,6 +125,20 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
         return { ...formatHandlerError(error), rowsAffected: 0 };
       }
       const { safeTable, schema, table } = target;
+      if (
+        isSpatialiteSystemTable(table) ||
+        table.toLowerCase().startsWith("sqlite_")
+      ) {
+        return {
+          ...formatHandlerError(
+            new ValidationError(
+              `Cannot modify system table '${input.table}'`,
+              "SYSTEM_TABLE_PROTECTED",
+            ),
+          ),
+          rowsAffected: 0,
+        };
+      }
       const existingCols = await getTableColumnMap(adapter, table, schema);
 
       if (input.onConflict === "REPLACE") {
