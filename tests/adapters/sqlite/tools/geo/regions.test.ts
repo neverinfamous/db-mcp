@@ -358,6 +358,28 @@ describe("Geo Tools - Regions", () => {
       )) as { success: boolean; code: string };
       expect(floatLimitRes.success).toBe(false);
       expect(floatLimitRes.code).toBe("VALIDATION_ERROR");
+
+      const omittedTblBbox = (await api.geo.boundingBox(
+        "sized_stores.latitude",
+        "longitude",
+        new Set([40.0, 41.0, -75.0, -73.0]),
+        { alias: "main", limit: 1 },
+      )) as { success: boolean; rowCount: number };
+      expect(omittedTblBbox.success).toBe(true);
+      expect(omittedTblBbox.rowCount).toBe(1);
+
+      const swappedSchemaBbox = (await api.geo.boundingBox(
+        "sized_stores",
+        "main",
+        "latitude",
+        "longitude",
+        40.0,
+        41.0,
+        -75.0,
+        -73.0,
+      )) as { success: boolean; rowCount: number };
+      expect(swappedSchemaBbox.success).toBe(true);
+      expect(swappedSchemaBbox.rowCount).toBe(2);
     });
   });
 
@@ -707,6 +729,14 @@ describe("Geo Tools - Regions", () => {
       )) as { success: boolean; code: string };
       expect(invalidGridRes.success).toBe(false);
       expect(invalidGridRes.code).toBe("VALIDATION_ERROR");
+
+      const omittedTblCluster = (await api.geo.cluster(
+        "atlantic_stores.latitude",
+        "longitude",
+        { step: 1n, alias: "main" },
+      )) as { success: boolean; clusters: { pointCount: number }[] };
+      expect(omittedTblCluster.success).toBe(true);
+      expect(omittedTblCluster.clusters).toHaveLength(2);
     });
   });
 });

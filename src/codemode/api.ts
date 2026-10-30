@@ -14218,9 +14218,9 @@ function normalizeParams(
     const isNonNumericColStr = (val: unknown): boolean =>
       typeof val === "string" && val.trim() !== "" && !isNumericLikeStr(val);
     const isBoundsTupleOrObj = (val: unknown): boolean =>
-      (Array.isArray(val) &&
-        val.length === 4 &&
-        val.every(
+      ((Array.isArray(val) || isSetLike(val)) &&
+        Array.from(val as Iterable<unknown>).length === 4 &&
+        Array.from(val as Iterable<unknown>).every(
           (item) =>
             typeof item === "number" ||
             typeof item === "bigint" ||
@@ -14267,7 +14267,29 @@ function normalizeParams(
             .replace(/^["'`[]|["'`\]]$/g, "")
             .trim()
         : "";
+    const hasOmittedTable =
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      args[0].includes(".") &&
+      isNonNumericColStr(args[1]) &&
+      (typeof args[2] === "number" ||
+        typeof args[2] === "bigint" ||
+        (typeof args[2] === "string" && isNumericLikeStr(args[2])) ||
+        isBoundsTupleOrObj(args[2]));
+    const hasLeadingSchemaWithOmittedTable =
+      !hasOmittedTable &&
+      args.length >= 4 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      args[1].includes(".") &&
+      isNonNumericColStr(args[2]) &&
+      (typeof args[3] === "number" ||
+        typeof args[3] === "bigint" ||
+        (typeof args[3] === "string" && isNumericLikeStr(args[3])) ||
+        isBoundsTupleOrObj(args[3]));
     const hasLeadingSchema =
+      !hasOmittedTable &&
+      !hasLeadingSchemaWithOmittedTable &&
       args.length >= 2 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
@@ -14281,10 +14303,18 @@ function normalizeParams(
           isNonNumericColStr(args[3]) &&
           (args.length >= 8 ||
             (args.length >= 5 && isBoundsTupleOrObj(args[4])))));
-    const coordIdx = hasLeadingSchema ? 2 : 1;
+    const coordIdx = hasOmittedTable
+      ? 0
+      : hasLeadingSchemaWithOmittedTable
+        ? 1
+        : hasLeadingSchema
+          ? 2
+          : 1;
     const coordArg = args[coordIdx];
     const coordArr = toCoordPairArr(coordArg);
     const hasCoordTuple =
+      !hasOmittedTable &&
+      !hasLeadingSchemaWithOmittedTable &&
       coordArr !== null &&
       coordArr.length === 2 &&
       typeof coordArr[0] === "string" &&
@@ -14293,13 +14323,25 @@ function normalizeParams(
     const hasCompactBounds =
       args.length > boundsIdx && isBoundsTupleOrObj(args[boundsIdx]);
     const prefixBbox = [
-      ...(hasLeadingSchema ? ["schema", "table"] : ["table"]),
+      ...(hasOmittedTable
+        ? []
+        : hasLeadingSchemaWithOmittedTable
+          ? ["schema"]
+          : hasLeadingSchema
+            ? ["schema", "table"]
+            : ["table"]),
       ...(hasCoordTuple ? ["coordColumns"] : ["latColumn", "lonColumn"]),
     ];
     const baseBbox = hasCompactBounds
       ? [...prefixBbox, "bounds"]
       : [...prefixBbox, "minLat", "maxLat", "minLon", "maxLon"];
-    if (hasLeadingSchema || hasCoordTuple || hasCompactBounds) {
+    if (
+      hasOmittedTable ||
+      hasLeadingSchemaWithOmittedTable ||
+      hasLeadingSchema ||
+      hasCoordTuple ||
+      hasCompactBounds
+    ) {
       effectiveParamMapping = baseBbox;
     }
     if (args.length > baseBbox.length) {
@@ -14431,14 +14473,33 @@ function normalizeParams(
           .replace(/^["'`[]|["'`\]]$/g, "")
           .trim(),
       );
-    const isSqlCondHint = (val: unknown): boolean =>
-      typeof val === "string" &&
-      /[=<>!()]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(
-        val.replace(
-          /"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]/g,
-          " ",
-        ),
+    const isSqlCondStr = (s: string): boolean => {
+      const t = s.trim();
+      if (t.startsWith("{") || /^\[\s*(?:\{|\])/.test(t)) {
+        return true;
+      }
+      if (t.startsWith("[") && t.endsWith("]")) {
+        try {
+          const parsed: unknown = JSON.parse(t);
+          if (Array.isArray(parsed)) {
+            return (
+              parsed.length === 0 || parsed.some((item) => isRecord(item))
+            );
+          }
+        } catch {
+          // Fall through to unquoted SQL operator check
+        }
+      }
+      const unquoted = t.replace(
+        /"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]/g,
+        " ",
       );
+      return /[=<>!()]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(
+        unquoted,
+      );
+    };
+    const isSqlCondHint = (val: unknown): boolean =>
+      typeof val === "string" && isSqlCondStr(val);
     const unquotedArg0 =
       typeof args[0] === "string"
         ? args[0]
@@ -14446,7 +14507,37 @@ function normalizeParams(
             .replace(/^["'`[]|["'`\]]$/g, "")
             .trim()
         : "";
+    const hasOmittedTable =
+      args.length >= 2 &&
+      typeof args[0] === "string" &&
+      args[0].includes(".") &&
+      isNonNumericColStr(args[1]) &&
+      (args.length === 2 ||
+        typeof args[2] === "number" ||
+        typeof args[2] === "bigint" ||
+        (typeof args[2] === "string" &&
+          (isNumericLikeStr(args[2]) || isSqlCondStr(args[2]))) ||
+        Array.isArray(args[2]) ||
+        isSetLike(args[2]) ||
+        isRecord(args[2]));
+    const hasLeadingSchemaWithOmittedTable =
+      !hasOmittedTable &&
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      args[1].includes(".") &&
+      isNonNumericColStr(args[2]) &&
+      (args.length === 3 ||
+        typeof args[3] === "number" ||
+        typeof args[3] === "bigint" ||
+        (typeof args[3] === "string" &&
+          (isNumericLikeStr(args[3]) || isSqlCondStr(args[3]))) ||
+        Array.isArray(args[3]) ||
+        isSetLike(args[3]) ||
+        isRecord(args[3]));
     const hasLeadingSchema =
+      !hasOmittedTable &&
+      !hasLeadingSchemaWithOmittedTable &&
       args.length >= 2 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
@@ -14460,47 +14551,41 @@ function normalizeParams(
           isNonNumericColStr(args[3]) &&
           !isSqlCondHint(args[3]) &&
           !(args.length === 4 && isLatColHint(args[1]) && isLonColHint(args[2]))));
-    const coordIdx = hasLeadingSchema ? 2 : 1;
+    const coordIdx = hasOmittedTable
+      ? 0
+      : hasLeadingSchemaWithOmittedTable
+        ? 1
+        : hasLeadingSchema
+          ? 2
+          : 1;
     const coordArg = args[coordIdx];
     const coordArr = toCoordPairArr(coordArg);
     const hasCoordTuple =
+      !hasOmittedTable &&
+      !hasLeadingSchemaWithOmittedTable &&
       coordArr !== null &&
       coordArr.length === 2 &&
       typeof coordArr[0] === "string" &&
       typeof coordArr[1] === "string";
     const baseCluster = [
-      ...(hasLeadingSchema ? ["schema", "table"] : ["table"]),
+      ...(hasOmittedTable
+        ? []
+        : hasLeadingSchemaWithOmittedTable
+          ? ["schema"]
+          : hasLeadingSchema
+            ? ["schema", "table"]
+            : ["table"]),
       ...(hasCoordTuple ? ["coordColumns"] : ["latColumn", "lonColumn"]),
     ];
-    if (hasLeadingSchema || hasCoordTuple) {
+    if (
+      hasOmittedTable ||
+      hasLeadingSchemaWithOmittedTable ||
+      hasLeadingSchema ||
+      hasCoordTuple
+    ) {
       effectiveParamMapping = baseCluster;
     }
     if (args.length > baseCluster.length) {
-      const isSqlCondStr = (s: string): boolean => {
-        const t = s.trim();
-        if (t.startsWith("{") || /^\[\s*(?:\{|\])/.test(t)) {
-          return true;
-        }
-        if (t.startsWith("[") && t.endsWith("]")) {
-          try {
-            const parsed: unknown = JSON.parse(t);
-            if (Array.isArray(parsed)) {
-              return (
-                parsed.length === 0 || parsed.some((item) => isRecord(item))
-              );
-            }
-          } catch {
-            // Fall through to unquoted SQL operator check
-          }
-        }
-        const unquoted = t.replace(
-          /"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]/g,
-          " ",
-        );
-        return /[=<>!()]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(
-          unquoted,
-        );
-      };
       const dynamicMapping = [...baseCluster];
       const restKeys = ["gridSize", "limit", "conditions"];
       for (let i = baseCluster.length; i < args.length; i++) {
@@ -23782,6 +23867,10 @@ function normalizeParams(
                         "schema",
                         "database",
                         "db",
+                        "alias",
+                        ...(result["table"] === undefined
+                          ? ["table", "tableName", "tbl", "rel", "relation"]
+                          : []),
                         ...(result["limit"] === undefined
                           ? ["limit", "maxResults", "maxRows", "topK", "max"]
                           : []),
@@ -23834,6 +23923,11 @@ function normalizeParams(
                               "coordColumns",
                               "coordinates",
                               "coords",
+                              "lat",
+                              "latitude",
+                              "lon",
+                              "lng",
+                              "longitude",
                             ]
                           : []),
                       ])
@@ -23850,6 +23944,10 @@ function normalizeParams(
                         "schema",
                         "database",
                         "db",
+                        "alias",
+                        ...(result["table"] === undefined
+                          ? ["table", "tableName", "tbl", "rel", "relation"]
+                          : []),
                         ...(result["limit"] === undefined
                           ? [
                               "limit",
@@ -23875,6 +23973,7 @@ function normalizeParams(
                                 const v: unknown = Reflect.get(arg, k);
                                 return (
                                   typeof v === "number" ||
+                                  typeof v === "bigint" ||
                                   (typeof v === "string" &&
                                     /^\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\s*$/.test(
                                       v,
@@ -23897,6 +23996,11 @@ function normalizeParams(
                               "coordColumns",
                               "coordinates",
                               "coords",
+                              "lat",
+                              "latitude",
+                              "lon",
+                              "lng",
+                              "longitude",
                             ]
                           : []),
                       ])
@@ -23914,6 +24018,7 @@ function normalizeParams(
                         "schema",
                         "database",
                         "db",
+                        "alias",
                         ...(result["unit"] === undefined
                           ? ["unit", "units", "distanceUnit"]
                           : []),
@@ -25701,6 +25806,36 @@ function normalizeParams(
             delete options["collection"];
             delete options["collectionName"];
             delete options["collection_name"];
+          }
+        } else if (posCount === 1) {
+          const cleanPosTbl = result[primaryTableKey]
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim();
+          const optQualifiedCoordCol =
+            options["latColumn"] ??
+            options["lat_column"] ??
+            options["latCol"] ??
+            options["lat_col"] ??
+            options["latitudeColumn"] ??
+            options["latitude_column"] ??
+            options["lonColumn"] ??
+            options["lon_column"] ??
+            options["lonCol"] ??
+            options["lon_col"] ??
+            options["longitudeColumn"] ??
+            options["longitude_column"];
+          if (
+            /^(?:main|temp)$/i.test(cleanPosTbl) &&
+            typeof optQualifiedCoordCol === "string" &&
+            optQualifiedCoordCol.includes(".")
+          ) {
+            result["schema"] = result[primaryTableKey];
+            delete result["table"];
+            delete result["tableName"];
+            delete result["vtable"];
+            delete result["virtualTable"];
+            delete result["target"];
           }
         }
       }
