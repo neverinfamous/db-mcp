@@ -16,6 +16,7 @@ import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import {
   resolveSpatialColumn,
   resolveSpatialTable,
+  trySplitTableAndColumnShorthand,
   type ResolvedSpatialTable,
 } from "./identifiers.js";
 import {
@@ -54,7 +55,7 @@ async function tryResolveShiftedSchemaTable(
       return null;
     }
     const knownSchemas = new Set(["main", "temp", ...dbNames]);
-    if (dbNames.has(tableInfo.pragmaTable.toLowerCase())) {
+    if (knownSchemas.has(tableInfo.pragmaTable.toLowerCase())) {
       const checkRes = await adapter.executeReadQuery(
         "SELECT name FROM pragma_table_info(?, ?)",
         [geomColInfo.colName, tableInfo.pragmaTable],
@@ -262,6 +263,16 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
         let tableInfo: ResolvedSpatialTable;
         let geomColInfo: { sqlIdent: string; colName: string };
         try {
+          if (!rawGeometryColumnProvided) {
+            const splitShorthand = await trySplitTableAndColumnShorthand(
+              adapter,
+              input.tableName,
+            );
+            if (splitShorthand !== null) {
+              input.tableName = splitShorthand.table;
+              input.geometryColumn = splitShorthand.column;
+            }
+          }
           tableInfo = await resolveSpatialTable(adapter, input.tableName);
           geomColInfo = resolveSpatialColumn(
             input.geometryColumn,
@@ -539,10 +550,17 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
                     writeErr instanceof Error
                       ? writeErr.message
                       : String(writeErr);
+                  const isMissingTableOrCol =
+                    (writeErr instanceof ResourceNotFoundError &&
+                      (writeErr.code === "TABLE_NOT_FOUND" ||
+                        writeErr.code === "COLUMN_NOT_FOUND")) ||
+                    /no such table|has no column named|Table .* not found|Column .* not found/i.test(
+                      writeMsg,
+                    );
                   if (
                     idx === 0 &&
                     rawGeometryColumnProvided &&
-                    /no such table|has no column named/i.test(writeMsg)
+                    isMissingTableOrCol
                   ) {
                     const shifted = await tryResolveShiftedSchemaTable(
                       adapter,
@@ -717,10 +735,14 @@ export function createSpatialImportTool(adapter: NativeSqliteAdapter): ToolDefin
           } catch (writeErr: unknown) {
             const writeMsg =
               writeErr instanceof Error ? writeErr.message : String(writeErr);
-            if (
-              rawGeometryColumnProvided &&
-              /no such table|has no column named/i.test(writeMsg)
-            ) {
+            const isMissingTableOrCol =
+              (writeErr instanceof ResourceNotFoundError &&
+                (writeErr.code === "TABLE_NOT_FOUND" ||
+                  writeErr.code === "COLUMN_NOT_FOUND")) ||
+              /no such table|has no column named|Table .* not found|Column .* not found/i.test(
+                writeMsg,
+              );
+            if (rawGeometryColumnProvided && isMissingTableOrCol) {
               const shifted = await tryResolveShiftedSchemaTable(
                 adapter,
                 tableInfo,

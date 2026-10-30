@@ -136,27 +136,29 @@ export async function trySplitTableAndColumnShorthand(
     const clean1 = unquoteIdentifier(part1).trim();
     if (clean0 === "" || clean1 === "") return null;
 
-    if (clean0.toLowerCase() === "main" || clean0.toLowerCase() === "temp") {
-      // Check if part1 was a quoted "table.column" (e.g., produced by qualifyTableWithSchema)
-      if (clean1 !== part1 && clean1.includes(".") && !clean1.startsWith(".")) {
-        if (await literalTableExists(adapter, clean1, clean0)) {
-          return null;
-        }
-        const subRef = parseTableReference(clean1);
-        if (subRef.schema !== undefined && subRef.table !== "") {
-          const cols = await getSpatialTableColumnNames(
-            adapter,
-            subRef.schema,
-            clean0,
-          );
-          if (cols.length > 0) {
-            return {
-              table: `${clean0}.${subRef.schema}`,
-              column: subRef.table,
-            };
-          }
+    // Check if part1 was a quoted "table.column" (e.g., produced by qualifyTableWithSchema)
+    if (clean1 !== part1 && clean1.includes(".") && !clean1.startsWith(".")) {
+      if (await literalTableExists(adapter, clean1, clean0)) {
+        return null;
+      }
+      const subRef = parseTableReference(clean1);
+      if (subRef.schema !== undefined && subRef.table !== "") {
+        const cols = await getSpatialTableColumnNames(
+          adapter,
+          subRef.schema,
+          clean0,
+        );
+        if (cols.length > 0) {
+          return {
+            table: `${clean0}.${subRef.schema}`,
+            column: subRef.table,
+          };
         }
       }
+      return null;
+    }
+
+    if (clean0.toLowerCase() === "main" || clean0.toLowerCase() === "temp") {
       return null;
     }
 
