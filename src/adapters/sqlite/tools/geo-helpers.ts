@@ -432,17 +432,24 @@ export function resolveGeoDistanceAliases(params: unknown): unknown {
   });
   if (typeof aliased === "object" && aliased !== null && !Array.isArray(aliased)) {
     const rec = { ...(aliased as Record<string, unknown>) };
-    const extractPt = (pt: unknown): [unknown, unknown] | null => {
-      if (Array.isArray(pt) && pt.length >= 2) return [pt[0], pt[1]];
+    const isSetLike = (v: unknown): v is Iterable<unknown> =>
+      v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
+    const toTupleArray = (v: unknown): unknown[] | null => {
+      if (Array.isArray(v)) return v as unknown[];
+      if (isSetLike(v)) return Array.from(v);
       if (
-        ArrayBuffer.isView(pt) &&
-        !(pt instanceof DataView) &&
-        !(pt instanceof Uint8Array) &&
-        !(typeof Buffer !== "undefined" && Buffer.isBuffer(pt))
+        ArrayBuffer.isView(v) &&
+        !(v instanceof DataView) &&
+        !(v instanceof Uint8Array) &&
+        !(typeof Buffer !== "undefined" && Buffer.isBuffer(v))
       ) {
-        const arr = Array.from(pt as unknown as ArrayLike<unknown>);
-        if (arr.length >= 2) return [arr[0], arr[1]];
+        return Array.from(v as unknown as ArrayLike<unknown>);
       }
+      return null;
+    };
+    const extractPt = (pt: unknown): [unknown, unknown] | null => {
+      const arr = toTupleArray(pt);
+      if (arr !== null && arr.length >= 2) return [arr[0], arr[1]];
       if (typeof pt === "object" && pt !== null) {
         const p = pt as Record<string, unknown>;
         const lat = p["lat"] ?? p["latitude"];
@@ -451,6 +458,32 @@ export function resolveGeoDistanceAliases(params: unknown): unknown {
       }
       return null;
     };
+    const ptsCollection = toTupleArray(
+      rec["points"] ?? rec["coordinates"] ?? rec["coords"] ?? rec["pair"],
+    );
+    if (ptsCollection !== null) {
+      if (ptsCollection.length >= 2) {
+        const ep1 = extractPt(ptsCollection[0]);
+        const ep2 = extractPt(ptsCollection[1]);
+        if (ep1 && ep2) {
+          rec["lat1"] ??= ep1[0];
+          rec["lon1"] ??= ep1[1];
+          rec["lat2"] ??= ep2[0];
+          rec["lon2"] ??= ep2[1];
+          if (typeof ptsCollection[2] === "string") {
+            rec["unit"] ??= ptsCollection[2];
+          }
+        } else if (ptsCollection.length >= 4) {
+          rec["lat1"] ??= ptsCollection[0];
+          rec["lon1"] ??= ptsCollection[1];
+          rec["lat2"] ??= ptsCollection[2];
+          rec["lon2"] ??= ptsCollection[3];
+          if (typeof ptsCollection[4] === "string") {
+            rec["unit"] ??= ptsCollection[4];
+          }
+        }
+      }
+    }
     const p1 = extractPt(
       rec["point1"] ??
         rec["point_1"] ??
@@ -605,6 +638,7 @@ export function resolveGeoTableAliases(params: unknown): unknown {
 
     const toNumericTuple = (v: unknown): unknown[] | null => {
       if (Array.isArray(v)) return v as unknown[];
+      if (isSetLike(v)) return Array.from(v);
       if (
         ArrayBuffer.isView(v) &&
         !(v instanceof DataView) &&
@@ -615,6 +649,92 @@ export function resolveGeoTableAliases(params: unknown): unknown {
       }
       return null;
     };
+
+    const splitQualifiedColumn = (
+      colStr: string,
+    ): { derivedTable: string; derivedCol: string } | null => {
+      const trimmed = colStr.trim();
+      const parsed1 = parseTableReference(trimmed);
+      if (
+        parsed1.schema !== undefined &&
+        parsed1.schema.trim() !== "" &&
+        parsed1.table.trim() !== ""
+      ) {
+        const parsed2 = parseTableReference(parsed1.table.trim());
+        if (
+          parsed2.schema !== undefined &&
+          parsed2.schema.trim() !== "" &&
+          parsed2.table.trim() !== ""
+        ) {
+          return {
+            derivedTable: `${quoteSingleIdentifier(parsed1.schema.trim())}.${quoteSingleIdentifier(parsed2.schema.trim())}`,
+            derivedCol: parsed2.table.trim(),
+          };
+        }
+        return {
+          derivedTable: parsed1.schema.trim(),
+          derivedCol: parsed1.table.trim(),
+        };
+      }
+      return null;
+    };
+
+    if (
+      rec["table"] === undefined ||
+      (typeof rec["table"] === "string" && rec["table"].trim() === "")
+    ) {
+      if (typeof rec["latColumn"] === "string") {
+        const splitLat = splitQualifiedColumn(rec["latColumn"]);
+        if (splitLat !== null) {
+          rec["table"] = splitLat.derivedTable;
+          rec["latColumn"] = splitLat.derivedCol;
+        }
+      }
+      if (
+        (rec["table"] === undefined ||
+          (typeof rec["table"] === "string" && rec["table"].trim() === "")) &&
+        typeof rec["lonColumn"] === "string"
+      ) {
+        const splitLon = splitQualifiedColumn(rec["lonColumn"]);
+        if (splitLon !== null) {
+          rec["table"] = splitLon.derivedTable;
+          rec["lonColumn"] = splitLon.derivedCol;
+        }
+      }
+      if (
+        typeof schemaVal === "string" &&
+        typeof rec["table"] === "string" &&
+        rec["table"].trim() !== ""
+      ) {
+        const cleanSchema = unquoteIdentifier(schemaVal.trim()).trim();
+        const rawTable = rec["table"].trim();
+        const parsedTable = parseTableReference(rawTable);
+        if (cleanSchema === "") {
+          rec["table"] = `"".${rawTable}`;
+        } else if (
+          parsedTable.schema === undefined ||
+          parsedTable.schema === "" ||
+          parsedTable.schema.toLowerCase() !== cleanSchema.toLowerCase()
+        ) {
+          const innerTable =
+            parsedTable.schema?.toLowerCase() === cleanSchema.toLowerCase()
+              ? parsedTable.table
+              : unquoteIdentifier(rawTable);
+          rec["table"] = `${quoteSingleIdentifier(cleanSchema)}.${quoteSingleIdentifier(innerTable)}`;
+        }
+      }
+    } else if (
+      typeof rec["table"] === "string" &&
+      typeof rec["latColumn"] === "string" &&
+      rec["lonColumn"] === undefined
+    ) {
+      const splitTbl = splitQualifiedColumn(rec["table"]);
+      if (splitTbl !== null) {
+        rec["lonColumn"] = rec["latColumn"];
+        rec["latColumn"] = splitTbl.derivedCol;
+        rec["table"] = splitTbl.derivedTable;
+      }
+    }
 
     const centerPt = rec["center"] ?? rec["point"];
     if (centerPt !== undefined) {

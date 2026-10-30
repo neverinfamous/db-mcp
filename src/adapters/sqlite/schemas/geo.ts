@@ -92,7 +92,10 @@ const coerceNumber = (val: unknown): unknown => {
     return val;
   }
   if (typeof val === "string") {
-    const trimmed = val.trim();
+    const trimmed = val
+      .trim()
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .trim();
     if (trimmed === "") return undefined;
     if (!/^[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/.test(trimmed)) {
       return val;
@@ -138,7 +141,11 @@ const UNIT_ALIASES: Record<string, string> = {
 const coerceUnit = (val: unknown): unknown => {
   if (val === null || val === undefined) return undefined;
   if (typeof val === "string") {
-    const trimmed = val.trim().toLowerCase();
+    const trimmed = val
+      .trim()
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .trim()
+      .toLowerCase();
     if (trimmed === "") return undefined;
     return UNIT_ALIASES[trimmed] ?? trimmed;
   }

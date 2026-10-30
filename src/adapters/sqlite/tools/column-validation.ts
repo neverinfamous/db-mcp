@@ -126,6 +126,20 @@ export async function validateTableExists(
     }
   }
 
+  if ((!tableCheck.rows || tableCheck.rows.length === 0) && schema) {
+    // Fallback for swapped (table, schema) references (e.g. '"test_locations"."main"' or '"aux_tbl"."aux_db"')
+    let swappedMappedTable = schema;
+    if (swappedMappedTable.toLowerCase() === "sqlite_master") swappedMappedTable = "sqlite_schema";
+    if (swappedMappedTable.toLowerCase() === "sqlite_temp_master") swappedMappedTable = "sqlite_temp_schema";
+    const swappedCheck = await adapter.executeReadQuery(
+      "SELECT schema, name FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)",
+      [swappedMappedTable, table],
+    );
+    if (swappedCheck.rows && swappedCheck.rows.length > 0) {
+      tableCheck = swappedCheck;
+    }
+  }
+
   if (!tableCheck.rows || tableCheck.rows.length === 0) {
     throw new ResourceNotFoundError(
       `Table '${tableName}' does not exist`,

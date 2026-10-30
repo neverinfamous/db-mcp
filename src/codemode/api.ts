@@ -381,6 +381,27 @@ function normalizeParams(
         ) {
           return { columns: arg };
         }
+        if (
+          groupName === "geo" &&
+          (methodName === "distance" ||
+            methodName === "dist" ||
+            methodName === "geoDistance")
+        ) {
+          return { points: arg };
+        }
+      }
+      if (
+        arg !== null &&
+        groupName === "geo" &&
+        (methodName === "distance" ||
+          methodName === "dist" ||
+          methodName === "geoDistance") &&
+        ArrayBuffer.isView(arg) &&
+        !(arg instanceof DataView) &&
+        !(arg instanceof Uint8Array) &&
+        !(typeof Buffer !== "undefined" && Buffer.isBuffer(arg))
+      ) {
+        return { points: arg };
       }
       if (typeof paramMapping === "string") {
         const singleRes: Record<string, unknown> = { [paramMapping]: arg };
@@ -455,6 +476,15 @@ function normalizeParams(
       typeof arg === "boolean" ||
       Array.isArray(arg)
     ) {
+      if (
+        Array.isArray(arg) &&
+        groupName === "geo" &&
+        (methodName === "distance" ||
+          methodName === "dist" ||
+          methodName === "geoDistance")
+      ) {
+        return { points: arg };
+      }
       if (typeof paramMapping === "string") {
         const singleRes: Record<string, unknown> = { [paramMapping]: arg };
         applyMethodAliasDefaults(methodName, singleRes);
@@ -13866,6 +13896,13 @@ function normalizeParams(
     const extractPt = (pt: unknown): [unknown, unknown] | null => {
       if (Array.isArray(pt) && pt.length >= 2) return [pt[0], pt[1]];
       if (
+        pt instanceof Set ||
+        Object.prototype.toString.call(pt) === "[object Set]"
+      ) {
+        const arr = Array.from(pt as Iterable<unknown>);
+        if (arr.length >= 2) return [arr[0], arr[1]];
+      }
+      if (
         ArrayBuffer.isView(pt) &&
         !(pt instanceof DataView) &&
         !(pt instanceof Uint8Array) &&
@@ -13948,6 +13985,7 @@ function normalizeParams(
       typeof val === "string" && val.trim() !== "" && !isNumericLikeStr(val);
     const isCenterTuple = (val: unknown): boolean =>
       (Array.isArray(val) && val.length >= 2) ||
+      (isSetLike(val) && Array.from(val).length >= 2) ||
       (ArrayBuffer.isView(val) &&
         !(val instanceof DataView) &&
         !(val instanceof Uint8Array) &&
@@ -13982,7 +14020,29 @@ function normalizeParams(
             .replace(/^["'`[]|["'`\]]$/g, "")
             .trim()
         : "";
+    const hasOmittedTable =
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      args[0].includes(".") &&
+      isNonNumericColStr(args[1]) &&
+      (typeof args[2] === "number" ||
+        typeof args[2] === "bigint" ||
+        (typeof args[2] === "string" && isNumericLikeStr(args[2])) ||
+        isCenterTupleOrObj(args[2]));
+    const hasLeadingSchemaWithOmittedTable =
+      !hasOmittedTable &&
+      args.length >= 4 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      args[1].includes(".") &&
+      isNonNumericColStr(args[2]) &&
+      (typeof args[3] === "number" ||
+        typeof args[3] === "bigint" ||
+        (typeof args[3] === "string" && isNumericLikeStr(args[3])) ||
+        isCenterTupleOrObj(args[3]));
     const hasLeadingSchema =
+      !hasOmittedTable &&
+      !hasLeadingSchemaWithOmittedTable &&
       args.length >= 2 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
@@ -13996,10 +14056,18 @@ function normalizeParams(
           isNonNumericColStr(args[3]) &&
           (args.length >= 7 ||
             (args.length >= 5 && isCenterTupleOrObj(args[4])))));
-    const coordIdx = hasLeadingSchema ? 2 : 1;
+    const coordIdx = hasOmittedTable
+      ? 0
+      : hasLeadingSchemaWithOmittedTable
+        ? 1
+        : hasLeadingSchema
+          ? 2
+          : 1;
     const coordArg = args[coordIdx];
     const coordArr = toCoordPairArr(coordArg);
     const hasCoordTuple =
+      !hasOmittedTable &&
+      !hasLeadingSchemaWithOmittedTable &&
       coordArr !== null &&
       coordArr.length === 2 &&
       typeof coordArr[0] === "string" &&
@@ -14009,13 +14077,25 @@ function normalizeParams(
       (args.length >= centerIdx + 1 && isCenterTuple(args[centerIdx])) ||
       (args.length >= centerIdx + 2 && isCenterTupleOrObj(args[centerIdx]));
     const prefixNearby = [
-      ...(hasLeadingSchema ? ["schema", "table"] : ["table"]),
+      ...(hasOmittedTable
+        ? []
+        : hasLeadingSchemaWithOmittedTable
+          ? ["schema"]
+          : hasLeadingSchema
+            ? ["schema", "table"]
+            : ["table"]),
       ...(hasCoordTuple ? ["coordColumns"] : ["latColumn", "lonColumn"]),
     ];
     const baseNearby = hasCompactCenter
       ? [...prefixNearby, "center", "radius"]
       : [...prefixNearby, "centerLat", "centerLon", "radius"];
-    if (hasLeadingSchema || hasCoordTuple || hasCompactCenter) {
+    if (
+      hasOmittedTable ||
+      hasLeadingSchemaWithOmittedTable ||
+      hasLeadingSchema ||
+      hasCoordTuple ||
+      hasCompactCenter
+    ) {
       effectiveParamMapping = baseNearby;
     }
     if (args.length > baseNearby.length) {
@@ -14046,7 +14126,10 @@ function normalizeParams(
       };
       const isUnitStr = (s: string): boolean =>
         /^(?:km|kms|kilometer|kilometers|kilometre|kilometres|miles|mile|mi|meters|meter|metre|metres|m)$/i.test(
-          s.trim(),
+          s
+            .trim()
+            .replace(/^["'`]+|["'`]+$/g, "")
+            .trim(),
         );
       const dynamicMapping = [...baseNearby];
       const restKeys = ["unit", "limit", "returnColumns", "conditions"];
