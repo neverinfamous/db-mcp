@@ -1382,8 +1382,8 @@ export const DisableVersioningOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const CheckVersionSchema = z.preprocess(
-  (val) =>
-    preprocessFilterParams(val, {
+  (val) => {
+    const resolved = preprocessFilterParams(val, {
       id: "rowId",
       row_id: "rowId",
       id_column: "idColumn",
@@ -1391,7 +1391,12 @@ export const CheckVersionSchema = z.preprocess(
       columnName: "idColumn",
       pk: "idColumn",
       primaryKey: "idColumn",
-    }),
+    });
+    if (!isRecord(resolved)) return resolved;
+    const copy = { ...resolved };
+    inferTableFromQualifiedColumns(copy, ["idColumn"]);
+    return copy;
+  },
   z
     .object({
       table: z
@@ -1457,8 +1462,8 @@ export const CheckVersionOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const ConditionalUpdateSchema = z.preprocess(
-  (val) =>
-    preprocessFilterParams(val, {
+  (val) => {
+    const resolved = preprocessFilterParams(val, {
       values: "data",
       set: "data",
       updates: "data",
@@ -1470,7 +1475,12 @@ export const ConditionalUpdateSchema = z.preprocess(
       columnName: "idColumn",
       pk: "idColumn",
       primaryKey: "idColumn",
-    }),
+    });
+    if (!isRecord(resolved)) return resolved;
+    const copy = { ...resolved };
+    inferTableFromQualifiedColumns(copy, ["idColumn"]);
+    return copy;
+  },
   z
     .object({
       table: z

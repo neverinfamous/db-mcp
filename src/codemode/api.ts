@@ -13441,6 +13441,7 @@ function normalizeParams(
       ((v.trim().startsWith("{") && v.trim().endsWith("}")) ||
         (v.trim().startsWith("[") && v.trim().endsWith("]")) ||
         /[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    let combinedSchemaTable = false;
     if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
@@ -13481,9 +13482,42 @@ function normalizeParams(
             ? `${cleanArg0}.${rawTbl}`
             : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
+        combinedSchemaTable = true;
+      } else if (
+        ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        (args.length >= 4 || (args.length === 3 && isThirdArgConditions)) &&
+        cleanArg0 !== "" &&
+        !isConditionString(args[0]) &&
+        isNaN(Number(args[0].trim()))
+      ) {
+        const rawTbl0 = args[0].trim();
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl0) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl0)
+            ? `${cleanArg1}.${rawTbl0}`
+            : `"${cleanArg1}"."${rawTbl0.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+        combinedSchemaTable = true;
       }
     }
+    const hasCheckVersionOptionKey = (r: Record<string, unknown>): boolean =>
+      "rowId" in r ||
+      "row_id" in r ||
+      "idColumn" in r ||
+      "id_column" in r ||
+      "column" in r ||
+      "columnName" in r ||
+      "pk" in r ||
+      "primaryKey" in r ||
+      "conditions" in r ||
+      "condition" in r ||
+      "filter" in r ||
+      "where" in r ||
+      "whereClause" in r ||
+      "where_clause" in r;
     if (
+      !combinedSchemaTable &&
       args.length === 2 &&
       typeof args[0] === "string" &&
       isRecord(args[1]) &&
@@ -13491,8 +13525,17 @@ function normalizeParams(
       ("table" in args[1] ||
         "tableName" in args[1] ||
         "table_name" in args[1] ||
-        "name" in args[1] ||
-        "tbl" in args[1])
+        "tbl" in args[1] ||
+        ("name" in args[1] &&
+          (hasCheckVersionOptionKey(args[1]) ||
+            ("id" in args[1] &&
+              ["main", "temp"].includes(
+                args[0]
+                  .trim()
+                  .replace(/^["'`[]|["'`\]]$/g, "")
+                  .trim()
+                  .toLowerCase(),
+              )))))
     ) {
       effectiveParamMapping = ["schema"];
     } else if (
@@ -13530,6 +13573,7 @@ function normalizeParams(
           ((v.trim().startsWith("{") && v.trim().endsWith("}")) ||
             (v.trim().startsWith("[") && v.trim().endsWith("]")) ||
             /[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+        let combinedSchemaTable = false;
         if (
           args.length >= 3 &&
           typeof args[0] === "string" &&
@@ -13563,6 +13607,7 @@ function normalizeParams(
                 ? `${cleanArg0}.${rawTbl}`
                 : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
             args = [combinedTbl, ...args.slice(2)];
+            combinedSchemaTable = true;
           }
         }
     const isRowIdScalarArg = (v: unknown): boolean =>
@@ -13614,7 +13659,26 @@ function normalizeParams(
         ("column" in v || "field" in v || "col" in v) &&
         ("operator" in v || "op" in v));
 
+    const hasConditionalUpdateOptionKey = (
+      r: Record<string, unknown>,
+    ): boolean =>
+      "data" in r ||
+      "values" in r ||
+      "set" in r ||
+      "updates" in r ||
+      "expectedVersion" in r ||
+      "expected_version" in r ||
+      "version" in r ||
+      "rowId" in r ||
+      "row_id" in r ||
+      "conditions" in r ||
+      "condition" in r ||
+      "filter" in r ||
+      "where" in r ||
+      "whereClause" in r ||
+      "where_clause" in r;
     if (
+      !combinedSchemaTable &&
       args.length === 2 &&
       typeof args[0] === "string" &&
       isRecord(args[1]) &&
@@ -13622,8 +13686,8 @@ function normalizeParams(
       ("table" in args[1] ||
         "tableName" in args[1] ||
         "table_name" in args[1] ||
-        "name" in args[1] ||
-        "tbl" in args[1])
+        "tbl" in args[1] ||
+        ("name" in args[1] && hasConditionalUpdateOptionKey(args[1])))
     ) {
       effectiveParamMapping = ["schema"];
     } else if (args.length >= 4) {

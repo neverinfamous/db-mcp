@@ -86,6 +86,54 @@ async function preprocessVersioningParams(
           };
         }
       }
+    } else if (
+      typeof rec["table"] === "string" &&
+      rec["schema"] === undefined
+    ) {
+      const parsed = parseTableReference(rec["table"].trim());
+      if (
+        parsed.schema !== undefined &&
+        parsed.schema.trim() !== "" &&
+        parsed.table.trim() !== "" &&
+        parseTableReference(parsed.table.trim()).schema === undefined
+      ) {
+        const schemas = await getDatabaseSchemas(adapter).catch(() => [
+          "main",
+          "temp",
+        ]);
+        const firstPart = parsed.schema.trim();
+        const secondPart = parsed.table.trim();
+        const isFirstSchema = schemas.some(
+          (s) => s.toLowerCase() === firstPart.toLowerCase(),
+        );
+        const matchedSchema = !isFirstSchema
+          ? schemas.find((s) => s.toLowerCase() === secondPart.toLowerCase())
+          : undefined;
+        if (matchedSchema !== undefined) {
+          const directExists = await validateConvenienceTableExists(
+            adapter,
+            rec["table"],
+          );
+          if (directExists !== null) {
+            const isSimple =
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(matchedSchema) &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(firstPart);
+            const swappedTable = isSimple
+              ? `${matchedSchema}.${firstPart}`
+              : `"${matchedSchema.replace(/"/g, '""')}"."${firstPart.replace(/"/g, '""')}"`;
+            const swappedExists = await validateConvenienceTableExists(
+              adapter,
+              swappedTable,
+            );
+            if (swappedExists === null) {
+              normalized = {
+                ...rec,
+                table: swappedTable,
+              };
+            }
+          }
+        }
+      }
     }
   }
   return preprocessTableParams(normalized);
@@ -657,6 +705,137 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
             validationError = null;
           }
         }
+      } else if (
+        validationError === null &&
+        input.idColumn !== undefined &&
+        parseTableReference(input.table.trim()).schema === undefined
+      ) {
+        const rawSchemaCandidate = unquoteIdentifier(
+          input.idColumn.trim(),
+        ).trim();
+        const schemas = await getDatabaseSchemas(adapter).catch(() => [
+          "main",
+          "temp",
+        ]);
+        const matchedSchema = schemas.find(
+          (s) => s.toLowerCase() === rawSchemaCandidate.toLowerCase(),
+        );
+        if (matchedSchema !== undefined) {
+          const unquotedTbl = unquoteIdentifier(input.table.trim()).trim();
+          const isSimple =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(matchedSchema) &&
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(unquotedTbl);
+          const combinedTable = isSimple
+            ? `${matchedSchema}.${unquotedTbl}`
+            : `"${matchedSchema.replace(/"/g, '""')}"."${unquotedTbl.replace(/"/g, '""')}"`;
+          const recheck = await validateConvenienceTableExists(
+            adapter,
+            combinedTable,
+          );
+          if (recheck === null) {
+            const colCheck = await adapter
+              .executeReadQuery(
+                `SELECT 1 FROM pragma_table_xinfo(?, ?) WHERE hidden != 1 AND LOWER(name) = LOWER(?) LIMIT 1`,
+                [unquotedTbl, matchedSchema, rawSchemaCandidate],
+              )
+              .catch(() => ({ rows: [] }));
+            if ((colCheck.rows?.length ?? 0) === 0) {
+              const restInput: typeof input = {
+                ...input,
+                table: combinedTable,
+              };
+              delete restInput.idColumn;
+              const rowIdStr =
+                typeof input.rowId === "string" ? input.rowId.trim() : "";
+              const isCondStr =
+                rowIdStr !== "" &&
+                ((rowIdStr.startsWith("{") && rowIdStr.endsWith("}")) ||
+                  (rowIdStr.startsWith("[") && rowIdStr.endsWith("]")) ||
+                  /[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(
+                    rowIdStr,
+                  ));
+              if (isCondStr) {
+                try {
+                  input = CheckVersionSchema.parse({
+                    table: combinedTable,
+                    conditions: rowIdStr,
+                  });
+                } catch {
+                  input = restInput;
+                }
+              } else {
+                input = restInput;
+              }
+            }
+          }
+        }
+      } else if (
+        validationError?.code === "TABLE_NOT_FOUND" &&
+        input.idColumn === undefined &&
+        input.rowId !== undefined
+      ) {
+        const hasExplicitSchema =
+          typeof params === "object" &&
+          params !== null &&
+          ("schema" in params ||
+            "database" in params ||
+            "db" in params ||
+            "alias" in params);
+        const parsedRef = parseTableReference(input.table.trim());
+        if (
+          parsedRef.schema !== undefined &&
+          parsedRef.schema.trim() !== "" &&
+          parsedRef.table.trim() !== ""
+        ) {
+          const schemas = await getDatabaseSchemas(adapter).catch(() => [
+            "main",
+            "temp",
+          ]);
+          const matchedSchema = schemas.find(
+            (s) => s.toLowerCase() === parsedRef.schema?.trim().toLowerCase(),
+          );
+          if (matchedSchema === undefined && !hasExplicitSchema) {
+            const fallbackTableErr = await validateConvenienceTableExists(
+              adapter,
+              parsedRef.schema,
+            );
+            if (fallbackTableErr === null) {
+              input = {
+                ...input,
+                table: parsedRef.schema,
+                idColumn: parsedRef.table,
+              };
+              validationError = null;
+            }
+          } else if (matchedSchema !== undefined) {
+            const innerRef = parseTableReference(parsedRef.table.trim());
+            if (
+              innerRef.schema !== undefined &&
+              innerRef.schema.trim() !== "" &&
+              innerRef.table.trim() !== ""
+            ) {
+              const unquotedTbl = innerRef.schema.trim();
+              const isSimple =
+                /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(matchedSchema) &&
+                /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(unquotedTbl);
+              const candidateTable = isSimple
+                ? `${matchedSchema}.${unquotedTbl}`
+                : `"${matchedSchema.replace(/"/g, '""')}"."${unquotedTbl.replace(/"/g, '""')}"`;
+              const fallbackTableErr = await validateConvenienceTableExists(
+                adapter,
+                candidateTable,
+              );
+              if (fallbackTableErr === null) {
+                input = {
+                  ...input,
+                  table: candidateTable,
+                  idColumn: innerRef.table,
+                };
+                validationError = null;
+              }
+            }
+          }
+        }
       }
       if (validationError) return validationError;
 
@@ -982,6 +1161,50 @@ export function createConditionalUpdateTool(
           }
         }
       } else if (
+        validationError === null &&
+        input.idColumn !== undefined &&
+        parseTableReference(input.table.trim()).schema === undefined
+      ) {
+        const rawSchemaCandidate = unquoteIdentifier(
+          input.idColumn.trim(),
+        ).trim();
+        const schemas = await getDatabaseSchemas(adapter).catch(() => [
+          "main",
+          "temp",
+        ]);
+        const matchedSchema = schemas.find(
+          (s) => s.toLowerCase() === rawSchemaCandidate.toLowerCase(),
+        );
+        if (matchedSchema !== undefined) {
+          const unquotedTbl = unquoteIdentifier(input.table.trim()).trim();
+          const isSimple =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(matchedSchema) &&
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(unquotedTbl);
+          const combinedTable = isSimple
+            ? `${matchedSchema}.${unquotedTbl}`
+            : `"${matchedSchema.replace(/"/g, '""')}"."${unquotedTbl.replace(/"/g, '""')}"`;
+          const recheck = await validateConvenienceTableExists(
+            adapter,
+            combinedTable,
+          );
+          if (recheck === null) {
+            const colCheck = await adapter
+              .executeReadQuery(
+                `SELECT 1 FROM pragma_table_xinfo(?, ?) WHERE hidden != 1 AND LOWER(name) = LOWER(?) LIMIT 1`,
+                [unquotedTbl, matchedSchema, rawSchemaCandidate],
+              )
+              .catch(() => ({ rows: [] }));
+            if ((colCheck.rows?.length ?? 0) === 0) {
+              const restInput: typeof input = {
+                ...input,
+                table: combinedTable,
+              };
+              delete restInput.idColumn;
+              input = restInput;
+            }
+          }
+        }
+      } else if (
         validationError?.code === "TABLE_NOT_FOUND" &&
         input.idColumn === undefined &&
         input.rowId !== undefined
@@ -995,7 +1218,6 @@ export function createConditionalUpdateTool(
             "alias" in params);
         const parsedRef = parseTableReference(input.table.trim());
         if (
-          !hasExplicitSchema &&
           parsedRef.schema !== undefined &&
           parsedRef.schema.trim() !== "" &&
           parsedRef.table.trim() !== ""
@@ -1004,10 +1226,10 @@ export function createConditionalUpdateTool(
             "main",
             "temp",
           ]);
-          const isKnownSchema = schemas.some(
+          const matchedSchema = schemas.find(
             (s) => s.toLowerCase() === parsedRef.schema?.trim().toLowerCase(),
           );
-          if (!isKnownSchema) {
+          if (matchedSchema === undefined && !hasExplicitSchema) {
             const fallbackTableErr = await validateConvenienceTableExists(
               adapter,
               parsedRef.schema,
@@ -1019,6 +1241,33 @@ export function createConditionalUpdateTool(
                 idColumn: parsedRef.table,
               };
               validationError = null;
+            }
+          } else if (matchedSchema !== undefined) {
+            const innerRef = parseTableReference(parsedRef.table.trim());
+            if (
+              innerRef.schema !== undefined &&
+              innerRef.schema.trim() !== "" &&
+              innerRef.table.trim() !== ""
+            ) {
+              const unquotedTbl = innerRef.schema.trim();
+              const isSimple =
+                /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(matchedSchema) &&
+                /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(unquotedTbl);
+              const candidateTable = isSimple
+                ? `${matchedSchema}.${unquotedTbl}`
+                : `"${matchedSchema.replace(/"/g, '""')}"."${unquotedTbl.replace(/"/g, '""')}"`;
+              const fallbackTableErr = await validateConvenienceTableExists(
+                adapter,
+                candidateTable,
+              );
+              if (fallbackTableErr === null) {
+                input = {
+                  ...input,
+                  table: candidateTable,
+                  idColumn: innerRef.table,
+                };
+                validationError = null;
+              }
             }
           }
         }
