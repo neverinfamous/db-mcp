@@ -924,7 +924,11 @@ const DATE_UNIT_ALIASES: Record<string, string> = {
 
 const coerceDateUnit = (val: unknown): unknown => {
   if (typeof val === "string") {
-    const lower = val.trim().toLowerCase();
+    const lower = val
+      .trim()
+      .replace(/^([`"'])(.*)\1$/, "$2")
+      .trim()
+      .toLowerCase();
     return DATE_UNIT_ALIASES[lower] ?? lower;
   }
   return val;

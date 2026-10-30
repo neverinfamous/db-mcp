@@ -117,6 +117,85 @@ async function preprocessDateMathParams(
         }
       }
     }
+    if (rec["schema"] === undefined && typeof rec["table"] === "string") {
+      const rawTable = unquoteIdentifier(rec["table"].trim()).trim();
+      const rawColCandidate =
+        typeof rec["column"] === "string"
+          ? rec["column"]
+          : typeof rec["col"] === "string"
+            ? rec["col"]
+            : typeof rec["columnName"] === "string"
+              ? rec["columnName"]
+              : typeof rec["column_name"] === "string"
+                ? rec["column_name"]
+                : typeof rec["field"] === "string"
+                  ? rec["field"]
+                  : typeof rec["column1"] === "string"
+                    ? rec["column1"]
+                    : typeof rec["col1"] === "string"
+                      ? rec["col1"]
+                      : undefined;
+      if (
+        rawTable !== "" &&
+        typeof rawColCandidate === "string" &&
+        rawColCandidate.trim() !== ""
+      ) {
+        const schemas = await getDatabaseSchemas(adapter).catch(() => [
+          "main",
+          "temp",
+        ]);
+        const tableMatchesSchema =
+          parseTableReference(rec["table"].trim()).schema === undefined
+            ? schemas.find((s) => s.toLowerCase() === rawTable.toLowerCase())
+            : undefined;
+        if (
+          tableMatchesSchema !== undefined &&
+          rawColCandidate.includes(".") &&
+          !isDateLiteral(rawColCandidate)
+        ) {
+          const tblExists = await adapter
+            .executeReadQuery(
+              `SELECT 1 FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?) LIMIT 1`,
+              [rawTable],
+            )
+            .catch(() => ({ rows: [] }));
+          if ((tblExists.rows?.length ?? 0) === 0) {
+            const nextRec: Record<string, unknown> = {
+              ...rec,
+              schema: tableMatchesSchema,
+            };
+            delete nextRec["table"];
+            return nextRec;
+          }
+        }
+        const rawColUnquoted = unquoteIdentifier(rawColCandidate.trim()).trim();
+        const colMatchesSchema =
+          parseTableReference(rawColCandidate.trim()).schema === undefined
+            ? schemas.find(
+                (s) => s.toLowerCase() === rawColUnquoted.toLowerCase(),
+              )
+            : undefined;
+        if (
+          colMatchesSchema !== undefined &&
+          rec["table"].includes(".") &&
+          !isDateLiteral(rec["table"])
+        ) {
+          const directCheck = await validateConvenienceTableExists(
+            adapter,
+            rec["table"],
+          );
+          if (directCheck !== null) {
+            const nextRec: Record<string, unknown> = {
+              ...rec,
+              schema: colMatchesSchema,
+              column: rec["table"],
+            };
+            delete nextRec["table"];
+            return nextRec;
+          }
+        }
+      }
+    }
   }
   return params;
 }
@@ -232,8 +311,11 @@ function isWildcardSelectColumn(
   }
 }
 
-function formatSafe64BitSelectExpr(quotedCol: string): string {
-  return `CASE WHEN typeof(${quotedCol}) = 'integer' AND (${quotedCol} > 9007199254740991 OR ${quotedCol} < -9007199254740991) THEN CAST(${quotedCol} AS TEXT) ELSE ${quotedCol} END AS ${quotedCol}`;
+function formatSafe64BitSelectExpr(
+  quotedCol: string,
+  aliasCol = quotedCol,
+): string {
+  return `CASE WHEN typeof(${quotedCol}) = 'integer' AND (${quotedCol} > 9007199254740991 OR ${quotedCol} < -9007199254740991) THEN CAST(${quotedCol} AS TEXT) ELSE ${quotedCol} END AS ${aliasCol}`;
 }
 
 async function validateImplicitRowidSupported(
@@ -286,13 +368,6 @@ async function prepareDateMathContext(
   resolvedColMap: Map<string, string>;
 }> {
   const target = await resolveConvenienceTableTarget(adapter, table);
-  const needsColMeta =
-    (selectColumns !== undefined && selectColumns.length > 0) ||
-    (conditions !== undefined && conditions.length > 0);
-  const colMeta: TableColumnMetadata = needsColMeta
-    ? await fetchTableColumnMetadata(adapter, target.table, target.schema)
-    : { columnNames: [], lowerMap: new Map<string, string>() };
-
   const colsToValidate: string[] = [];
   const dottedRowidCandidates: string[] = [];
   const rowidRefCandidates: { raw: string; bare: string }[] = [];
@@ -300,10 +375,27 @@ async function prepareDateMathContext(
 
   for (const opCol of operandCols) {
     if (!isDateLiteral(opCol)) {
-      quoteTableColumn(opCol, target.table, target.schema);
-      colsToValidate.push(opCol);
+      const quotedOpCol = quoteTableColumn(opCol, target.table, target.schema);
+      const bareOpCol = unquoteIdentifier(quotedOpCol);
+      if (!/^(rowid|_rowid_|oid)$/i.test(bareOpCol)) {
+        colsToValidate.push(opCol);
+      } else {
+        rowidRefCandidates.push({ raw: opCol, bare: bareOpCol });
+        if (unquoteIdentifier(opCol.trim()).includes(".")) {
+          dottedRowidCandidates.push(opCol);
+        }
+      }
     }
   }
+
+  const needsColMeta =
+    (selectColumns !== undefined && selectColumns.length > 0) ||
+    (conditions !== undefined && conditions.length > 0) ||
+    rowidRefCandidates.length > 0 ||
+    dottedRowidCandidates.length > 0;
+  const colMeta: TableColumnMetadata = needsColMeta
+    ? await fetchTableColumnMetadata(adapter, target.table, target.schema)
+    : { columnNames: [], lowerMap: new Map<string, string>() };
 
   if (selectColumns && selectColumns.length > 0) {
     const extraCols = selectColumns.filter(
@@ -411,7 +503,10 @@ async function prepareDateMathContext(
           const resolvedSel = resolvedColMap.get(c);
           return resolvedSel !== undefined
             ? formatSafe64BitSelectExpr(quoteSingleIdentifier(resolvedSel))
-            : quoteTableColumn(c, target.table, target.schema);
+            : formatSafe64BitSelectExpr(
+                quoteTableColumn(c, target.table, target.schema),
+                '"rowid"',
+              );
         })
         .join(", ") + ", ";
   }

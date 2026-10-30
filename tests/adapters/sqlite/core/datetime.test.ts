@@ -814,6 +814,52 @@ describe("Core Tools - Datetime", () => {
       expect(inferredDiffPosRes.success).toBe(true);
       expect(inferredDiffPosRes.rows?.[0]?.["id"]).toBe(1);
       expect(inferredDiffPosRes.rows?.[0]?.["date_diff_result"]).toBe(43);
+
+      const schema2PartColRes = (await api.core["dateAdd"]?.(
+        "main",
+        "dt_edge.start_dt",
+        1,
+        "days",
+        "id",
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(schema2PartColRes.success).toBe(true);
+      expect(schema2PartColRes.rows?.[0]?.["id"]).toBe(1);
+      expect(schema2PartColRes.rows?.[0]?.["date_add_result"]).toBe(
+        "2024-02-29 17:00:00",
+      );
+
+      const schema4ArgOptsRes = (await api.core["dateAdd"]?.(
+        "main",
+        "dt_edge",
+        "start_dt",
+        {
+          amount: 1,
+          unit: '"days"',
+          conditions: { id: 1 },
+          selectColumns: ["id", "rowid"],
+        },
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(schema4ArgOptsRes.success).toBe(true);
+      expect(schema4ArgOptsRes.rows?.[0]?.["id"]).toBe(1);
+      expect(schema4ArgOptsRes.rows?.[0]?.["rowid"]).toBe(1);
+      expect(schema4ArgOptsRes.rows?.[0]?.["date_add_result"]).toBe(
+        "2024-02-29 17:00:00",
+      );
+
+      const rowidColRes = (await api.core["dateAdd"]?.({
+        table: "dt_edge",
+        column: "rowid",
+        amount: 1,
+        unit: "days",
+        conditions: { id: 1 },
+        selectColumns: ["id", "rowid"],
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(rowidColRes.success).toBe(true);
+      expect(rowidColRes.rows?.[0]?.["id"]).toBe(1);
+      expect(rowidColRes.rows?.[0]?.["rowid"]).toBe(1);
+      expect(rowidColRes.rows?.[0]?.["date_add_result"]).toBe(
+        "-4713-11-26 12:00:00",
+      );
     });
   });
 });

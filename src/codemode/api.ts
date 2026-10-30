@@ -13210,17 +13210,33 @@ function normalizeParams(
         typeof args[0] === "string" &&
         typeof args[1] === "string" &&
         (isDateAdd
-          ? args.length >= 5 &&
-            (typeof args[2] === "string" || arg2StringList?.length === 1) &&
-            isNumericAmountArg(args[3]) &&
-            typeof args[4] === "string"
+          ? (args.length >= 5 &&
+              (typeof args[2] === "string" || arg2StringList?.length === 1) &&
+              isNumericAmountArg(args[3]) &&
+              typeof args[4] === "string") ||
+            (args.length === 4 &&
+              (typeof args[2] === "string" || arg2StringList?.length === 1) &&
+              isRecord(args[3]) &&
+              !Array.isArray(args[3]) &&
+              ("amount" in args[3] || "unit" in args[3]))
           : (args.length >= 4 &&
               arg2StringList?.length === 2 &&
               typeof args[3] === "string") ||
+            (args.length === 4 &&
+              arg2StringList?.length === 2 &&
+              isRecord(args[3]) &&
+              !Array.isArray(args[3]) &&
+              "unit" in args[3]) ||
             (args.length >= 5 &&
               typeof args[2] === "string" &&
               typeof args[3] === "string" &&
-              isDateDiffUnitStr(args[4])));
+              isDateDiffUnitStr(args[4])) ||
+            (args.length === 5 &&
+              typeof args[2] === "string" &&
+              typeof args[3] === "string" &&
+              isRecord(args[4]) &&
+              !Array.isArray(args[4]) &&
+              "unit" in args[4]));
       const colStartIdx = hasOmittedTable ? 0 : hasLeadingSchema ? 2 : 1;
       const colStartList = toStringListArg(args[colStartIdx]);
       if (colStartList !== undefined && args[colStartIdx] instanceof Set) {
@@ -13290,6 +13306,14 @@ function normalizeParams(
         if (!isLikelyConditionString(trimmed)) {
           if (trimmed.includes(",")) return true;
           if (args.slice(idx + 1).some((later) => isConditionArg(later))) {
+            return true;
+          }
+          if (
+            !/^(?:true|false)$/i.test(trimmed) &&
+            /^(?:[a-zA-Z_][a-zA-Z0-9_]*|["'`[][^"'`\]]+["'`\]])(?:\.(?:[a-zA-Z_][a-zA-Z0-9_]*|\*|["'`[][^"'`\]]+["'`\]]))?$/.test(
+              trimmed,
+            )
+          ) {
             return true;
           }
         }
