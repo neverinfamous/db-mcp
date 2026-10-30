@@ -262,6 +262,36 @@ describe("codemode api", () => {
         expect.any(Object),
       );
 
+      await api.introspection.dependencyGraph(0n);
+      expect(depGraphTool.handler).toHaveBeenCalledWith(
+        { includeRowCounts: 0n },
+        expect.any(Object),
+      );
+
+      await api.introspection.dependencyGraph('"false"');
+      expect(depGraphTool.handler).toHaveBeenCalledWith(
+        { includeRowCounts: '"false"' },
+        expect.any(Object),
+      );
+
+      await api.introspection.dependencyGraph("main", "test_orders");
+      expect(depGraphTool.handler).toHaveBeenCalledWith(
+        { table: "test_orders" },
+        expect.any(Object),
+      );
+
+      await api.introspection.dependencyGraph("test_orders", "main");
+      expect(depGraphTool.handler).toHaveBeenCalledWith(
+        { table: "test_orders" },
+        expect.any(Object),
+      );
+
+      await api.introspection.dependencyGraph("main");
+      expect(depGraphTool.handler).toHaveBeenCalledWith(
+        { schema: "main" },
+        expect.any(Object),
+      );
+
       await api.introspection.topologicalSort("drop");
       expect(topoTool.handler).toHaveBeenCalledWith(
         { direction: "drop" },
@@ -277,6 +307,24 @@ describe("codemode api", () => {
       await api.introspection.topologicalSort("false", "drop");
       expect(topoTool.handler).toHaveBeenCalledWith(
         { excludeSystemTables: "false", direction: "drop" },
+        expect.any(Object),
+      );
+
+      await api.introspection.topologicalSort(1n);
+      expect(topoTool.handler).toHaveBeenCalledWith(
+        { excludeSystemTables: 1n },
+        expect.any(Object),
+      );
+
+      await api.introspection.topologicalSort('"true"', "drop");
+      expect(topoTool.handler).toHaveBeenCalledWith(
+        { excludeSystemTables: '"true"', direction: "drop" },
+        expect.any(Object),
+      );
+
+      await api.introspection.topologicalSort("main", "drop");
+      expect(topoTool.handler).toHaveBeenCalledWith(
+        { schema: "main", direction: "drop" },
         expect.any(Object),
       );
     });

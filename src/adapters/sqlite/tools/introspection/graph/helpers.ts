@@ -421,7 +421,7 @@ export function mapStrictAliases(
   }
   const preservesSchema = Object.values(aliasMap).includes("schema");
   if (!preservesSchema) {
-    const schemaKeys = ["schema", "database", "db"];
+    const schemaKeys = ["schema", "database", "db", "alias"];
     let rawSchema: unknown;
     for (const k of schemaKeys) {
       if (k in obj) {
@@ -438,7 +438,10 @@ export function mapStrictAliases(
         if (
           typeof obj["table"] === "string" &&
           obj["table"].trim() !== "" &&
-          !obj["table"].includes(".")
+          !obj["table"]
+            .trim()
+            .toLowerCase()
+            .startsWith(`${cleanSchema.toLowerCase()}.`)
         ) {
           obj["table"] = `${cleanSchema}.${obj["table"].trim()}`;
         }

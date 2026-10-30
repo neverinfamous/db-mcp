@@ -143,6 +143,24 @@ describe("Introspection Schema Tools", () => {
       };
       expect(bogusSchemaRes.success).toBe(false);
       expect(bogusSchemaRes.code).toBe("TABLE_NOT_FOUND");
+
+      const bogusSchemaDottedRes = (await tools.get("sqlite_dependency_graph")?.({
+        table: "org.child",
+        schema: "nonexistent_schema",
+      })) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(bogusSchemaDottedRes.success).toBe(false);
+      expect(bogusSchemaDottedRes.code).toBe("TABLE_NOT_FOUND");
+
+      const aliasMainRes = (await tools.get("sqlite_dependency_graph")?.({
+        table: "org.child",
+        alias: "main",
+      })) as {
+        success: boolean;
+      };
+      expect(aliasMainRes.success).toBe(true);
     });
 
     it("should identify root tables even when they have a self-referencing FK", async () => {

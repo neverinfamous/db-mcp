@@ -54,6 +54,8 @@ export function createDependencyGraphTool(
             tbl: "table",
             targetTable: "table",
             target_table: "table",
+            sourceTable: "table",
+            source_table: "table",
             name: "table",
             target: "table",
             excludeSystem: "excludeSystemTables",
@@ -62,7 +64,11 @@ export function createDependencyGraphTool(
             includeRows: "includeRowCounts",
             include_rows: "includeRowCounts",
             include_row_counts: "includeRowCounts",
+            rowCounts: "includeRowCounts",
+            row_counts: "includeRowCounts",
             nodes_only: "nodesOnly",
+            onlyNodes: "nodesOnly",
+            only_nodes: "nodesOnly",
           }),
         );
 
@@ -188,6 +194,9 @@ export function createTopologicalSortTool(
             exclude_system_tables: "excludeSystemTables",
             dir: "direction",
             order: "direction",
+            sortOrder: "direction",
+            sort_order: "direction",
+            mode: "direction",
           }),
         );
         const direction = input.direction ?? "create";

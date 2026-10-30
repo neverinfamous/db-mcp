@@ -693,28 +693,68 @@ function normalizeParams(
           return { compact: arg };
         }
         if (
-          (methodName === "dependencyGraph" ||
-            methodName === "deps" ||
-            scopedKey === "introspection.dependencyGraph" ||
-            scopedKey === "introspection.deps") &&
-          (typeof arg === "boolean" ||
-            typeof arg === "number" ||
-            (typeof arg === "string" &&
-              ["true", "false", "1", "0"].includes(arg.trim().toLowerCase())))
+          methodName === "dependencyGraph" ||
+          methodName === "deps" ||
+          scopedKey === "introspection.dependencyGraph" ||
+          scopedKey === "introspection.deps"
         ) {
-          return { includeRowCounts: arg };
+          if (
+            typeof arg === "boolean" ||
+            typeof arg === "number" ||
+            typeof arg === "bigint" ||
+            (typeof arg === "string" &&
+              ["true", "false", "1", "0"].includes(
+                arg
+                  .trim()
+                  .replace(/^["'`]|["'`]$/g, "")
+                  .trim()
+                  .toLowerCase(),
+              ))
+          ) {
+            return { includeRowCounts: arg };
+          }
+          if (
+            typeof arg === "string" &&
+            arg
+              .trim()
+              .replace(/^["'`[]|["'`\]]$/g, "")
+              .trim()
+              .toLowerCase() === "main"
+          ) {
+            return { schema: arg };
+          }
         }
         if (
-          (methodName === "topologicalSort" ||
-            methodName === "toposort" ||
-            scopedKey === "introspection.topologicalSort" ||
-            scopedKey === "introspection.toposort") &&
-          (typeof arg === "boolean" ||
-            typeof arg === "number" ||
-            (typeof arg === "string" &&
-              ["true", "false", "1", "0"].includes(arg.trim().toLowerCase())))
+          methodName === "topologicalSort" ||
+          methodName === "toposort" ||
+          scopedKey === "introspection.topologicalSort" ||
+          scopedKey === "introspection.toposort"
         ) {
-          return { excludeSystemTables: arg };
+          if (
+            typeof arg === "boolean" ||
+            typeof arg === "number" ||
+            typeof arg === "bigint" ||
+            (typeof arg === "string" &&
+              ["true", "false", "1", "0"].includes(
+                arg
+                  .trim()
+                  .replace(/^["'`]|["'`]$/g, "")
+                  .trim()
+                  .toLowerCase(),
+              ))
+          ) {
+            return { excludeSystemTables: arg };
+          }
+          if (
+            typeof arg === "string" &&
+            arg
+              .trim()
+              .replace(/^["'`[]|["'`\]]$/g, "")
+              .trim()
+              .toLowerCase() === "main"
+          ) {
+            return { schema: arg };
+          }
         }
         if (
           methodName === "constraintAnalysis" ||
@@ -21271,8 +21311,36 @@ function normalizeParams(
     const isBoolLike = (val: unknown): boolean =>
       typeof val === "boolean" ||
       typeof val === "number" ||
+      typeof val === "bigint" ||
       (typeof val === "string" &&
-        ["true", "false", "1", "0"].includes(val.trim().toLowerCase()));
+        ["true", "false", "1", "0"].includes(
+          val
+            .trim()
+            .replace(/^["'`]|["'`]$/g, "")
+            .trim()
+            .toLowerCase(),
+        ));
+    const stripSchemaQuotes = (s: string): string =>
+      s.trim().replace(/^["'`[]|["'`\]]$/g, "").trim();
+    if (
+      args.length >= 2 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      !isBoolLike(args[0]) &&
+      !isBoolLike(args[1])
+    ) {
+      const s0 = stripSchemaQuotes(args[0]);
+      const s1 = stripSchemaQuotes(args[1]);
+      const s0IsKnownSchema = ["main", "temp"].includes(s0.toLowerCase());
+      const s1IsKnownSchema = ["main", "temp"].includes(s1.toLowerCase());
+      const rawSchema = !s0IsKnownSchema && s1IsKnownSchema ? s1 : s0;
+      const rawTable = !s0IsKnownSchema && s1IsKnownSchema ? args[0] : args[1];
+      const combinedTable =
+        rawSchema === "" || rawSchema.toLowerCase() === "main"
+          ? rawTable
+          : `${rawSchema}.${rawTable}`;
+      args = [combinedTable, ...args.slice(2)];
+    }
     const boolKeys = [
       "includeRowCounts",
       "nodesOnly",
@@ -21295,6 +21363,13 @@ function normalizeParams(
           const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
           if (fallback !== undefined) dynamicMapping.push(fallback);
         }
+      } else if (
+        typeof arg === "string" &&
+        stripSchemaQuotes(arg).toLowerCase() === "main" &&
+        args.length > 1 &&
+        !dynamicMapping.includes("schema")
+      ) {
+        dynamicMapping.push("schema");
       } else if (typeof arg === "string" && !dynamicMapping.includes("table")) {
         dynamicMapping.push("table");
       } else if (
@@ -21317,13 +21392,39 @@ function normalizeParams(
     scopedKey === "introspection.topologicalSort" ||
     scopedKey === "introspection.toposort"
   ) {
-    if (
-      typeof args[0] === "boolean" ||
-      typeof args[0] === "number" ||
-      (typeof args[0] === "string" &&
-        ["true", "false", "1", "0"].includes(args[0].trim().toLowerCase()))
-    ) {
-      effectiveParamMapping = ["excludeSystemTables", "direction"];
+    const isBoolLike = (val: unknown): boolean =>
+      typeof val === "boolean" ||
+      typeof val === "number" ||
+      typeof val === "bigint" ||
+      (typeof val === "string" &&
+        ["true", "false", "1", "0"].includes(
+          val
+            .trim()
+            .replace(/^["'`]|["'`]$/g, "")
+            .trim()
+            .toLowerCase(),
+        ));
+    const isMainSchemaLike = (val: unknown): boolean =>
+      typeof val === "string" &&
+      val
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase() === "main";
+    const dynamicMapping: string[] = [];
+    for (const arg of args) {
+      if (isBoolLike(arg) && !dynamicMapping.includes("excludeSystemTables")) {
+        dynamicMapping.push("excludeSystemTables");
+      } else if (isMainSchemaLike(arg) && !dynamicMapping.includes("schema")) {
+        dynamicMapping.push("schema");
+      } else if (!dynamicMapping.includes("direction")) {
+        dynamicMapping.push("direction");
+      } else if (!dynamicMapping.includes("excludeSystemTables")) {
+        dynamicMapping.push("excludeSystemTables");
+      }
+    }
+    if (dynamicMapping.length > 0) {
+      effectiveParamMapping = dynamicMapping;
     }
   }
 
