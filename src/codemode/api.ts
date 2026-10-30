@@ -13095,6 +13095,29 @@ function normalizeParams(
     methodName === "diffDate" ||
     scopedKey === "core.diffDate"
   ) {
+    const isDateAdd =
+      methodName === "dateAdd" ||
+      scopedKey === "core.dateAdd" ||
+      methodName === "addDate" ||
+      scopedKey === "core.addDate";
+    const isQualifiedDateColRef = (s: string): boolean => {
+      const trimmed = s.trim();
+      if (!trimmed.includes(".")) return false;
+      if (trimmed.startsWith("'") && trimmed.endsWith("'")) return false;
+      if (/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(trimmed)) return false;
+      if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) return false;
+      return true;
+    };
+    const hasCol1InObj = (obj: Record<string, unknown>): boolean =>
+      "column1" in obj ||
+      "col1" in obj ||
+      "columnName1" in obj ||
+      "endColumn" in obj;
+    const hasCol2InObj = (obj: Record<string, unknown>): boolean =>
+      "column2" in obj ||
+      "col2" in obj ||
+      "columnName2" in obj ||
+      "startColumn" in obj;
     if (
       args.length === 2 &&
       typeof args[0] === "string" &&
@@ -13110,7 +13133,7 @@ function normalizeParams(
     } else if (
       args.length === 2 &&
       typeof args[0] === "string" &&
-      args[0].includes(".") &&
+      isQualifiedDateColRef(args[0]) &&
       isRecord(args[1]) &&
       !Array.isArray(args[1]) &&
       !(
@@ -13119,16 +13142,24 @@ function normalizeParams(
         "table_name" in args[1] ||
         "name" in args[1] ||
         "tbl" in args[1] ||
-        "column" in args[1] ||
-        "col" in args[1] ||
-        "columnName" in args[1] ||
-        "column_name" in args[1] ||
-        "field" in args[1] ||
-        "columns" in args[1]
+        "columns" in args[1] ||
+        (isDateAdd
+          ? "column" in args[1] ||
+            "col" in args[1] ||
+            "columnName" in args[1] ||
+            "column_name" in args[1] ||
+            "field" in args[1]
+          : hasCol1InObj(args[1]) && hasCol2InObj(args[1]))
       ) &&
-      ("amount" in args[1] || "unit" in args[1])
+      ("amount" in args[1] ||
+        "unit" in args[1] ||
+        (!isDateAdd && (hasCol1InObj(args[1]) || hasCol2InObj(args[1]))))
     ) {
-      effectiveParamMapping = ["column"];
+      effectiveParamMapping = isDateAdd
+        ? ["column"]
+        : hasCol1InObj(args[1])
+          ? ["column2"]
+          : ["column1"];
     } else if (
       args.length === 3 &&
       typeof args[0] === "string" &&
@@ -13149,27 +13180,27 @@ function normalizeParams(
     ) {
       effectiveParamMapping = ["schema", "table"];
     } else {
-      const isDateAdd =
-        methodName === "dateAdd" ||
-        scopedKey === "core.dateAdd" ||
-        methodName === "addDate" ||
-        scopedKey === "core.addDate";
+      const stripOuterQuotes = (s: string): string =>
+        s.trim().replace(/^([`"'])(.*)\1$/, "$2").trim();
       const isNumericAmountArg = (v: unknown): boolean =>
         typeof v === "number" ||
         typeof v === "bigint" ||
         (typeof v === "string" &&
-          v.trim() !== "" &&
-          /^-?\d+(?:\.\d+)?$/.test(v.trim()));
+          stripOuterQuotes(v) !== "" &&
+          /^[+-]?\d+(?:\.\d+)?$/.test(stripOuterQuotes(v)));
       const isDateDiffUnitStr = (v: unknown): boolean =>
         typeof v === "string" &&
         /^(?:days?|d|hours?|hrs?|h|minutes?|mins?|seconds?|secs?|s)$/i.test(
-          v.trim(),
+          stripOuterQuotes(v),
         );
+      const isSetInstance = (v: unknown): v is Iterable<unknown> =>
+        v instanceof Set ||
+        Object.prototype.toString.call(v) === "[object Set]";
       const toStringListArg = (v: unknown): string[] | undefined => {
         if (Array.isArray(v) && v.every((item) => typeof item === "string")) {
           return v;
         }
-        if (v instanceof Set) {
+        if (isSetInstance(v)) {
           const items = Array.from(v);
           if (items.every((item) => typeof item === "string")) {
             return items;
@@ -13178,30 +13209,52 @@ function normalizeParams(
         return undefined;
       };
       const arg0StringList = toStringListArg(args[0]);
-      if (arg0StringList !== undefined && args[0] instanceof Set) {
+      if (arg0StringList !== undefined && isSetInstance(args[0])) {
         args[0] = arg0StringList;
       }
       const hasOmittedTable = isDateAdd
-        ? args.length >= 3 &&
-          ((typeof args[0] === "string" && args[0].includes(".")) ||
-            (arg0StringList?.length === 1 &&
-              (arg0StringList[0]?.includes(".") ?? false))) &&
-          isNumericAmountArg(args[1]) &&
-          typeof args[2] === "string" &&
-          !(
-            args.length >= 4 &&
-            isNumericAmountArg(args[2]) &&
-            typeof args[3] === "string"
-          )
+        ? (args.length === 2 &&
+            arg0StringList?.length === 1 &&
+            isQualifiedDateColRef(arg0StringList[0] ?? "") &&
+            isRecord(args[1]) &&
+            !Array.isArray(args[1]) &&
+            ("amount" in args[1] || "unit" in args[1])) ||
+          (args.length >= 3 &&
+            ((typeof args[0] === "string" && isQualifiedDateColRef(args[0])) ||
+              (arg0StringList?.length === 1 &&
+                isQualifiedDateColRef(arg0StringList[0] ?? ""))) &&
+            isNumericAmountArg(args[1]) &&
+            (typeof args[2] === "string" ||
+              (args.length === 3 &&
+                isRecord(args[2]) &&
+                !Array.isArray(args[2]) &&
+                "unit" in args[2])) &&
+            !(
+              args.length >= 4 &&
+              isNumericAmountArg(args[2]) &&
+              typeof args[3] === "string"
+            ))
         : (args.length >= 2 &&
             arg0StringList?.length === 2 &&
-            arg0StringList.some((c) => c.includes(".")) &&
-            isDateDiffUnitStr(args[1])) ||
+            arg0StringList.some((c) => isQualifiedDateColRef(c)) &&
+            (isDateDiffUnitStr(args[1]) ||
+              (args.length === 2 &&
+                isRecord(args[1]) &&
+                !Array.isArray(args[1]) &&
+                "unit" in args[1]))) ||
           (args.length >= 3 &&
             typeof args[0] === "string" &&
             typeof args[1] === "string" &&
-            (args[0].includes(".") || args[1].includes(".")) &&
-            isDateDiffUnitStr(args[2]) &&
+            (isQualifiedDateColRef(args[0]) ||
+              isQualifiedDateColRef(args[1])) &&
+            (isDateDiffUnitStr(args[2]) ||
+              (args.length === 3 &&
+                isRecord(args[2]) &&
+                !Array.isArray(args[2]) &&
+                "unit" in args[2] &&
+                !hasCol1InObj(args[2]) &&
+                !hasCol2InObj(args[2]) &&
+                !("columns" in args[2]))) &&
             !(args.length >= 4 && isDateDiffUnitStr(args[3])));
 
       const arg2StringList = toStringListArg(args[2]);
@@ -13239,7 +13292,7 @@ function normalizeParams(
               "unit" in args[4]));
       const colStartIdx = hasOmittedTable ? 0 : hasLeadingSchema ? 2 : 1;
       const colStartList = toStringListArg(args[colStartIdx]);
-      if (colStartList !== undefined && args[colStartIdx] instanceof Set) {
+      if (colStartList !== undefined && isSetInstance(args[colStartIdx])) {
         args[colStartIdx] = colStartList;
       }
       const hasTupleColumns = !isDateAdd && colStartList?.length === 2;
@@ -13322,7 +13375,7 @@ function normalizeParams(
       for (let i = baseKeys.length; i < args.length; i++) {
         let arg = args[i];
         const argList = toStringListArg(arg);
-        if (argList !== undefined && arg instanceof Set) {
+        if (argList !== undefined && isSetInstance(arg)) {
           args[i] = argList;
           arg = argList;
         }
@@ -13330,8 +13383,8 @@ function normalizeParams(
           (typeof arg === "number" ||
             typeof arg === "bigint" ||
             (typeof arg === "string" &&
-              arg.trim() !== "" &&
-              /^-?\d+(?:\.\d+)?$/.test(arg.trim()))) &&
+              stripOuterQuotes(arg) !== "" &&
+              /^-?\d+(?:\.\d+)?$/.test(stripOuterQuotes(arg)))) &&
           !dynamicMapping.includes("limit")
         ) {
           dynamicMapping.push("limit");

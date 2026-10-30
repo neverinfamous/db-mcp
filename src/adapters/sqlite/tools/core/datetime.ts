@@ -119,27 +119,61 @@ async function preprocessDateMathParams(
     }
     if (rec["schema"] === undefined && typeof rec["table"] === "string") {
       const rawTable = unquoteIdentifier(rec["table"].trim()).trim();
-      const rawColCandidate =
+      const col1Key =
         typeof rec["column"] === "string"
-          ? rec["column"]
+          ? "column"
           : typeof rec["col"] === "string"
-            ? rec["col"]
+            ? "col"
             : typeof rec["columnName"] === "string"
-              ? rec["columnName"]
+              ? "columnName"
               : typeof rec["column_name"] === "string"
-                ? rec["column_name"]
+                ? "column_name"
                 : typeof rec["field"] === "string"
-                  ? rec["field"]
+                  ? "field"
                   : typeof rec["column1"] === "string"
-                    ? rec["column1"]
+                    ? "column1"
                     : typeof rec["col1"] === "string"
-                      ? rec["col1"]
-                      : undefined;
-      if (
-        rawTable !== "" &&
-        typeof rawColCandidate === "string" &&
-        rawColCandidate.trim() !== ""
-      ) {
+                      ? "col1"
+                      : typeof rec["columnName1"] === "string"
+                        ? "columnName1"
+                        : typeof rec["endColumn"] === "string"
+                          ? "endColumn"
+                          : undefined;
+      const col2Key =
+        typeof rec["column2"] === "string"
+          ? "column2"
+          : typeof rec["col2"] === "string"
+            ? "col2"
+            : typeof rec["columnName2"] === "string"
+              ? "columnName2"
+              : typeof rec["startColumn"] === "string"
+                ? "startColumn"
+                : undefined;
+      const rawColCandidate =
+        col1Key !== undefined && typeof rec[col1Key] === "string"
+          ? rec[col1Key]
+          : undefined;
+      const rawCol2Candidate =
+        col2Key !== undefined && typeof rec[col2Key] === "string"
+          ? rec[col2Key]
+          : undefined;
+      const rawTupleCols =
+        Array.isArray(rec["columns"]) ||
+        rec["columns"] instanceof Set ||
+        Object.prototype.toString.call(rec["columns"]) === "[object Set]"
+          ? Array.from(rec["columns"] as Iterable<unknown>).filter(
+              (item): item is string => typeof item === "string",
+            )
+          : [];
+      const allOperandCandidates = [
+        ...(rawColCandidate !== undefined ? [rawColCandidate] : []),
+        ...(rawCol2Candidate !== undefined ? [rawCol2Candidate] : []),
+        ...(col1Key === undefined &&
+        (rawTupleCols.length === 1 || rawTupleCols.length === 2)
+          ? rawTupleCols
+          : []),
+      ].filter((c) => c.trim() !== "");
+      if (rawTable !== "" && allOperandCandidates.length > 0) {
         const schemas = await getDatabaseSchemas(adapter).catch(() => [
           "main",
           "temp",
@@ -150,8 +184,9 @@ async function preprocessDateMathParams(
             : undefined;
         if (
           tableMatchesSchema !== undefined &&
-          rawColCandidate.includes(".") &&
-          !isDateLiteral(rawColCandidate)
+          allOperandCandidates.some(
+            (cand) => cand.includes(".") && !isDateLiteral(cand),
+          )
         ) {
           const tblExists = await adapter
             .executeReadQuery(
@@ -168,30 +203,48 @@ async function preprocessDateMathParams(
             return nextRec;
           }
         }
-        const rawColUnquoted = unquoteIdentifier(rawColCandidate.trim()).trim();
-        const colMatchesSchema =
-          parseTableReference(rawColCandidate.trim()).schema === undefined
-            ? schemas.find(
-                (s) => s.toLowerCase() === rawColUnquoted.toLowerCase(),
-              )
-            : undefined;
         if (
-          colMatchesSchema !== undefined &&
-          rec["table"].includes(".") &&
-          !isDateLiteral(rec["table"])
+          rawColCandidate !== undefined &&
+          rawColCandidate.trim() !== "" &&
+          col1Key !== undefined
         ) {
-          const directCheck = await validateConvenienceTableExists(
-            adapter,
-            rec["table"],
-          );
-          if (directCheck !== null) {
-            const nextRec: Record<string, unknown> = {
-              ...rec,
-              schema: colMatchesSchema,
-              column: rec["table"],
-            };
-            delete nextRec["table"];
-            return nextRec;
+          const rawColUnquoted = unquoteIdentifier(
+            rawColCandidate.trim(),
+          ).trim();
+          const colMatchesSchema =
+            parseTableReference(rawColCandidate.trim()).schema === undefined
+              ? schemas.find(
+                  (s) => s.toLowerCase() === rawColUnquoted.toLowerCase(),
+                )
+              : undefined;
+          if (
+            colMatchesSchema !== undefined &&
+            rec["table"].includes(".") &&
+            !isDateLiteral(rec["table"])
+          ) {
+            const directCheck = await validateConvenienceTableExists(
+              adapter,
+              rec["table"],
+            );
+            if (directCheck !== null) {
+              const isDiffOperand =
+                col1Key === "column1" ||
+                col1Key === "col1" ||
+                col1Key === "columnName1" ||
+                col1Key === "endColumn" ||
+                col2Key !== undefined;
+              const targetColKey = isDiffOperand ? "column1" : "column";
+              const nextRec: Record<string, unknown> = {
+                ...rec,
+                schema: colMatchesSchema,
+                [targetColKey]: rec["table"],
+              };
+              if (col1Key !== targetColKey) {
+                Reflect.deleteProperty(nextRec, col1Key);
+              }
+              delete nextRec["table"];
+              return nextRec;
+            }
           }
         }
       }

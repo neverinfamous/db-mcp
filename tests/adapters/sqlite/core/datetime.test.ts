@@ -860,6 +860,59 @@ describe("Core Tools - Datetime", () => {
       expect(rowidColRes.rows?.[0]?.["date_add_result"]).toBe(
         "-4713-11-26 12:00:00",
       );
+
+      // 5. dateDiff swapped ("table.col1", "schema"), schema-first with literal/tuple qualified columns, and omitted-table trailing options
+      const diffSwappedColSchema = (await api.core["dateDiff"]?.(
+        "dt_edge.end_dt",
+        "main",
+        "start_dt",
+        "'hours'",
+        { id: 1 },
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(diffSwappedColSchema.success).toBe(true);
+      expect(diffSwappedColSchema.rows?.[0]?.["date_diff_result"]).toBe(43);
+
+      const diffSchemaLiteralFirst = (await api.core["dateDiff"]?.(
+        "main",
+        "2024-03-01 12:00:00",
+        "dt_edge.start_dt",
+        "hours",
+        { id: 1 },
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(diffSchemaLiteralFirst.success).toBe(true);
+      expect(diffSchemaLiteralFirst.rows?.[0]?.["date_diff_result"]).toBe(43);
+
+      const diffSchemaTupleQualified = (await api.core["dateDiff"]?.(
+        "main",
+        ["dt_edge.end_dt", "2024-02-28 17:00:00"],
+        "hours",
+        { id: 1 },
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(diffSchemaTupleQualified.success).toBe(true);
+      expect(diffSchemaTupleQualified.rows?.[0]?.["date_diff_result"]).toBe(43);
+
+      const diffOmitted3ArgOpts = (await api.core["dateDiff"]?.(
+        "2024-03-01 12:00:00",
+        "dt_edge.start_dt",
+        { unit: '"hours"', conditions: { id: 1 }, selectColumns: ["id"] },
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(diffOmitted3ArgOpts.success).toBe(true);
+      expect(diffOmitted3ArgOpts.rows?.[0]?.["id"]).toBe(1);
+      expect(diffOmitted3ArgOpts.rows?.[0]?.["date_diff_result"]).toBe(43);
+
+      const diffOmittedTupleOpts = (await api.core["dateDiff"]?.(
+        ["dt_edge.end_dt", "start_dt"],
+        { unit: "'hours'", conditions: { id: 1 } },
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(diffOmittedTupleOpts.success).toBe(true);
+      expect(diffOmittedTupleOpts.rows?.[0]?.["date_diff_result"]).toBe(43);
+
+      const diffOmitted2ArgCol2Opts = (await api.core["dateDiff"]?.(
+        "dt_edge.end_dt",
+        { column2: "start_dt", unit: "hours", conditions: { id: 1 } },
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(diffOmitted2ArgCol2Opts.success).toBe(true);
+      expect(diffOmitted2ArgCol2Opts.rows?.[0]?.["date_diff_result"]).toBe(43);
     });
   });
 });
