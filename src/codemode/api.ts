@@ -13567,7 +13567,15 @@ function normalizeParams(
       ) {
         const isNumericVersionArg = (v: unknown): boolean =>
           typeof v === "number" ||
+          typeof v === "bigint" ||
           (typeof v === "string" && v.trim() !== "" && !isNaN(Number(v)));
+        const isMapArg = (v: unknown): boolean =>
+          v instanceof Map ||
+          Object.prototype.toString.call(v) === "[object Map]";
+        const isJsonObjStr = (v: unknown): boolean =>
+          typeof v === "string" &&
+          v.trim().startsWith("{") &&
+          v.trim().endsWith("}");
         const isConditionString = (v: unknown): boolean =>
           typeof v === "string" &&
           ((v.trim().startsWith("{") && v.trim().endsWith("}")) ||
@@ -13579,20 +13587,46 @@ function normalizeParams(
           typeof args[0] === "string" &&
           typeof args[1] === "string"
         ) {
-          const cleanArg0 = args[0]
-            .trim()
+          const rawArg0 = args[0].trim();
+          const cleanArg0 = rawArg0
             .replace(/^["'`[]|["'`\]]$/g, "")
             .trim();
           const rawTbl = args[1].trim();
           const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
           const isFiveArgSchemaCall =
-            args.length >= 5 &&
-            typeof args[4] !== "string" &&
-            (isRecord(args[2]) ||
-              Array.isArray(args[2]) ||
-              (isNumericVersionArg(args[2]) &&
-                (isRecord(args[3]) || Array.isArray(args[3]))));
-          if (
+            args.length >= 6 ||
+            (args.length >= 5 &&
+              (typeof args[4] !== "string" || isNumericVersionArg(args[4])) &&
+              (isRecord(args[2]) ||
+                isMapArg(args[2]) ||
+                Array.isArray(args[2]) ||
+                isConditionString(args[2]) ||
+                (isNumericVersionArg(args[2]) &&
+                  (isRecord(args[3]) ||
+                    isMapArg(args[3]) ||
+                    Array.isArray(args[3]) ||
+                    isConditionString(args[3])))));
+          const isSwappedBuiltinSchema =
+            ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+            !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+            cleanArg0 !== "" &&
+            !isConditionString(args[0]) &&
+            isNaN(Number(rawArg0)) &&
+            (args.length >= 5 ||
+              (args.length === 4 &&
+                (Array.isArray(args[2]) ||
+                  isConditionString(args[2]) ||
+                  Array.isArray(args[3]) ||
+                  isConditionString(args[3]))));
+          if (isSwappedBuiltinSchema) {
+            const combinedTbl =
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+              /^["'`[].*["'`\]]$/.test(rawArg0)
+                ? `${cleanArg1}.${rawArg0}`
+                : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
+            args = [combinedTbl, ...args.slice(2)];
+            combinedSchemaTable = true;
+          } else if (
             (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
               isFiveArgSchemaCall) &&
             cleanArg0 !== "" &&
@@ -13658,6 +13692,8 @@ function normalizeParams(
       (isRecord(v) &&
         ("column" in v || "field" in v || "col" in v) &&
         ("operator" in v || "op" in v));
+    const isDataObjectArg = (v: unknown): boolean =>
+      (isRecord(v) && !isExplicitCondArg(v)) || isMapArg(v);
 
     const hasConditionalUpdateOptionKey = (
       r: Record<string, unknown>,
@@ -13697,8 +13733,7 @@ function normalizeParams(
         (typeof v === "string" && v.trim() !== "");
       if (
         args.length >= 5 &&
-        isRecord(args[1]) &&
-        !isExplicitCondArg(args[1]) &&
+        isDataObjectArg(args[1]) &&
         isAnyScalarIdArg(args[2]) &&
         isAnyScalarIdArg(args[3]) &&
         isNumericVersionArg(args[4])
@@ -13711,8 +13746,7 @@ function normalizeParams(
         args.length >= 5 &&
         isAnyScalarIdArg(args[1]) &&
         isAnyScalarIdArg(args[2]) &&
-        isRecord(args[3]) &&
-        !isExplicitCondArg(args[3]) &&
+        isDataObjectArg(args[3]) &&
         isNumericVersionArg(args[4])
       ) {
         effectiveParamMapping =
@@ -13722,8 +13756,7 @@ function normalizeParams(
       } else if (
         isRowIdScalarArg(args[1]) &&
         isNumericVersionArg(args[3]) &&
-        isRecord(args[2]) &&
-        !isExplicitCondArg(args[2])
+        (isDataObjectArg(args[2]) || isJsonObjStr(args[2]))
       ) {
         effectiveParamMapping = [
           "table",
@@ -13735,8 +13768,7 @@ function normalizeParams(
       } else if (
         isRowIdScalarArg(args[1]) &&
         isNumericVersionArg(args[2]) &&
-        isRecord(args[3]) &&
-        !isExplicitCondArg(args[3])
+        (isDataObjectArg(args[3]) || isJsonObjStr(args[3]))
       ) {
         effectiveParamMapping = [
           "table",
@@ -13748,8 +13780,7 @@ function normalizeParams(
       } else if (
         isRowIdScalarArg(args[2]) &&
         isNumericVersionArg(args[3]) &&
-        isRecord(args[1]) &&
-        !isExplicitCondArg(args[1])
+        (isDataObjectArg(args[1]) || isJsonObjStr(args[1]))
       ) {
         effectiveParamMapping = [
           "table",
@@ -13759,8 +13790,7 @@ function normalizeParams(
           "idColumn",
         ];
       } else if (
-        isRecord(args[1]) &&
-        !isExplicitCondArg(args[1]) &&
+        (isDataObjectArg(args[1]) || isJsonObjStr(args[1])) &&
         isNumericVersionArg(args[2]) &&
         isRowIdScalarArg(args[3])
       ) {
@@ -13773,14 +13803,12 @@ function normalizeParams(
         ];
       } else if (
         isRowIdScalarArg(args[1]) &&
-        isRecord(args[2]) &&
-        !isExplicitCondArg(args[2]) &&
+        isDataObjectArg(args[2]) &&
         (!isNumericVersionArg(args[1]) || hasExpectedVersionKey(args[3]))
       ) {
         effectiveParamMapping = ["table", "rowId", "data", "conditions"];
       } else if (
-        isRecord(args[1]) &&
-        !isExplicitCondArg(args[1]) &&
+        isDataObjectArg(args[1]) &&
         isRowIdScalarArg(args[2]) &&
         (!isNumericVersionArg(args[2]) || hasExpectedVersionKey(args[3]))
       ) {
@@ -13793,12 +13821,14 @@ function normalizeParams(
             : ["table", "conditions", "expectedVersion", "data"];
       } else if (isNumericVersionArg(args[1])) {
         effectiveParamMapping =
-          isExplicitCondArg(args[2]) ||
+          (isExplicitCondArg(args[2]) &&
+            !(isJsonObjStr(args[2]) && isExplicitCondArg(args[3]))) ||
           (isIdLookupRecord(args[2]) && !isIdLookupRecord(args[3]))
             ? ["table", "expectedVersion", "conditions", "data"]
             : ["table", "expectedVersion", "data", "conditions"];
       } else if (
-        isExplicitCondArg(args[1]) ||
+        (isExplicitCondArg(args[1]) &&
+          !(isJsonObjStr(args[1]) && isExplicitCondArg(args[2]))) ||
         (isIdLookupRecord(args[1]) &&
           !isIdLookupRecord(args[2]) &&
           isNumericVersionArg(args[3]))
@@ -13812,7 +13842,7 @@ function normalizeParams(
       }
     } else if (
       args.length === 3 &&
-      (isExplicitCondArg(args[1]) ||
+      ((isExplicitCondArg(args[1]) && !isJsonObjStr(args[1])) ||
         (isRecord(args[1]) &&
           isRecord(args[2]) &&
           ("data" in args[2] ||

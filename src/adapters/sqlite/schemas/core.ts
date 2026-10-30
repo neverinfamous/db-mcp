@@ -1468,6 +1468,7 @@ export const ConditionalUpdateSchema = z.preprocess(
       set: "data",
       updates: "data",
       version: "expectedVersion",
+      expected_version: "expectedVersion",
       id: "rowId",
       row_id: "rowId",
       id_column: "idColumn",
@@ -1477,7 +1478,25 @@ export const ConditionalUpdateSchema = z.preprocess(
       primaryKey: "idColumn",
     });
     if (!isRecord(resolved)) return resolved;
-    const copy = { ...resolved };
+    const copy: Record<string, unknown> = { ...resolved };
+    if (copy["data"] !== undefined) {
+      copy["data"] = coerceRowRecord(copy["data"]);
+    }
+    if (copy["expectedVersion"] === undefined && isRecord(copy["data"])) {
+      const dataObj = { ...copy["data"] };
+      if ("expectedVersion" in dataObj && Object.keys(dataObj).length > 1) {
+        copy["expectedVersion"] = dataObj["expectedVersion"];
+        delete dataObj["expectedVersion"];
+        copy["data"] = dataObj;
+      } else if (
+        "expected_version" in dataObj &&
+        Object.keys(dataObj).length > 1
+      ) {
+        copy["expectedVersion"] = dataObj["expected_version"];
+        delete dataObj["expected_version"];
+        copy["data"] = dataObj;
+      }
+    }
     inferTableFromQualifiedColumns(copy, ["idColumn"]);
     return copy;
   },
@@ -1492,20 +1511,25 @@ export const ConditionalUpdateSchema = z.preprocess(
         .describe("Table name"),
       tableName: z.string().optional().describe("Alias for table"),
       data: z
-        .record(z.string(), z.unknown())
-        .refine(
-          (d) =>
-            !Object.keys(d).some(
-              (k) => unquoteIdentifier(k).trim().toLowerCase() === "_version",
-            ),
-          {
-            message:
-              "Cannot manually update _version column. It is managed automatically by OCC triggers.",
-          },
+        .preprocess(
+          coerceRowRecord,
+          z
+            .record(z.string(), z.unknown())
+            .refine(
+              (d) =>
+                !Object.keys(d).some(
+                  (k) =>
+                    unquoteIdentifier(k).trim().toLowerCase() === "_version",
+                ),
+              {
+                message:
+                  "Cannot manually update _version column. It is managed automatically by OCC triggers.",
+              },
+            )
+            .refine((d) => Object.values(d).some((v) => v !== undefined), {
+              message: "Update data cannot be empty",
+            }),
         )
-        .refine((d) => Object.values(d).some((v) => v !== undefined), {
-          message: "Update data cannot be empty",
-        })
         .describe("Column-value pairs to update"),
       conditions: OptionalWhereConditionsSchema.describe(
         "WHERE conditions to locate the row (e.g. id = 1)",

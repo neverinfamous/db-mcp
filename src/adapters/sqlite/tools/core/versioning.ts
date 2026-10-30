@@ -1156,7 +1156,29 @@ export function createConditionalUpdateTool(
               table: combinedTable,
             };
             delete restInput.idColumn;
-            input = restInput;
+            const rowIdStr =
+              typeof input.rowId === "string" ? input.rowId.trim() : "";
+            const isCondStr =
+              rowIdStr !== "" &&
+              ((rowIdStr.startsWith("{") && rowIdStr.endsWith("}")) ||
+                (rowIdStr.startsWith("[") && rowIdStr.endsWith("]")) ||
+                /[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(
+                  rowIdStr,
+                ));
+            if (isCondStr) {
+              try {
+                input = ConditionalUpdateSchema.parse({
+                  table: combinedTable,
+                  data: input.data,
+                  conditions: rowIdStr,
+                  expectedVersion: input.expectedVersion,
+                });
+              } catch {
+                input = restInput;
+              }
+            } else {
+              input = restInput;
+            }
             validationError = null;
           }
         }
@@ -1200,7 +1222,29 @@ export function createConditionalUpdateTool(
                 table: combinedTable,
               };
               delete restInput.idColumn;
-              input = restInput;
+              const rowIdStr =
+                typeof input.rowId === "string" ? input.rowId.trim() : "";
+              const isCondStr =
+                rowIdStr !== "" &&
+                ((rowIdStr.startsWith("{") && rowIdStr.endsWith("}")) ||
+                  (rowIdStr.startsWith("[") && rowIdStr.endsWith("]")) ||
+                  /[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(
+                    rowIdStr,
+                  ));
+              if (isCondStr) {
+                try {
+                  input = ConditionalUpdateSchema.parse({
+                    table: combinedTable,
+                    data: input.data,
+                    conditions: rowIdStr,
+                    expectedVersion: input.expectedVersion,
+                  });
+                } catch {
+                  input = restInput;
+                }
+              } else {
+                input = restInput;
+              }
             }
           }
         }
