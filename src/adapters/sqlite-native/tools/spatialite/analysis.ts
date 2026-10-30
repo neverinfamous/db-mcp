@@ -28,8 +28,7 @@ import { resolveAliases } from "../../../sqlite/types.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import {
   resolveFallbackRowIdExpr,
-  resolveSpatialColumn,
-  resolveSpatialTable,
+  resolveSpatialAnalysisTargets,
   type ResolvedSpatialTable,
 } from "./identifiers.js";
 import { ensureSpatialite } from "./loader.js";
@@ -131,6 +130,14 @@ export function createSpatialAnalysisTool(
             );
           }
         }
+        const rawGeometryColumnProvided =
+          isRecord(aliased) &&
+          typeof aliased["geometryColumn"] === "string" &&
+          aliased["geometryColumn"].trim() !== "";
+        const rawTargetGeometryColumnProvided =
+          isRecord(aliased) &&
+          typeof aliased["targetGeometryColumn"] === "string" &&
+          aliased["targetGeometryColumn"].trim() !== "";
         const input = SpatialAnalysisSchema.parse(aliased);
 
         ensureSpatialite(adapter);
@@ -159,25 +166,18 @@ export function createSpatialAnalysisTool(
         let tgtGeomColInfo: { sqlIdent: string; colName: string } | undefined;
 
         try {
-          srcTableInfo = await resolveSpatialTable(adapter, input.sourceTable);
-          if (input.targetTable !== undefined && input.targetTable !== "") {
-            tgtTableInfo = await resolveSpatialTable(adapter, input.targetTable);
-          }
-          geomColInfo = resolveSpatialColumn(
-            input.geometryColumn,
-            srcTableInfo.pragmaTable,
-            input.sourceTable,
-          );
-          if (
-            input.targetGeometryColumn !== undefined &&
-            input.targetGeometryColumn !== ""
-          ) {
-            tgtGeomColInfo = resolveSpatialColumn(
-              input.targetGeometryColumn,
-              (tgtTableInfo ?? srcTableInfo).pragmaTable,
-              input.targetTable ?? input.sourceTable,
-            );
-          }
+          ({
+            srcTableInfo,
+            tgtTableInfo,
+            geomColInfo,
+            tgtGeomColInfo,
+          } = await resolveSpatialAnalysisTargets(
+            adapter,
+            input,
+            analysisType,
+            rawGeometryColumnProvided,
+            rawTargetGeometryColumnProvided,
+          ));
         } catch (e) {
           return {
             success: false,

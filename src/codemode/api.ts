@@ -14912,20 +14912,46 @@ function normalizeParams(
       s === "spatial_extent";
     const clean0 = cleanAnalysisToken(args[0]);
     const clean1 = cleanAnalysisToken(args[1]);
+    const clean2 = cleanAnalysisToken(args[2]);
+    const quoteTblWithSchema = (schemaPrefix: string, rawTbl: string): string => {
+      const t = rawTbl.trim();
+      const quoted =
+        t.startsWith(".") ||
+        (t.includes(".") &&
+          !/^["'`[].*["'`\]]$/.test(t) &&
+          !/^(?:main|temp)\./i.test(t))
+          ? `"${t.replace(/"/g, '""')}"`
+          : t;
+      return `${schemaPrefix}.${quoted}`;
+    };
     if (
       args.length >= 3 &&
       (clean0 === "main" || clean0 === "temp") &&
       isValidAnalysisToken(clean1) &&
       typeof args[2] === "string"
     ) {
-      args = [args[1], `${clean0}.${args[2].trim()}`, ...args.slice(3)];
+      args = [args[1], quoteTblWithSchema(clean0, args[2]), ...args.slice(3)];
     } else if (
       args.length >= 3 &&
       isValidAnalysisToken(clean0) &&
       (clean1 === "main" || clean1 === "temp") &&
       typeof args[2] === "string"
     ) {
-      args = [args[0], `${clean1}.${args[2].trim()}`, ...args.slice(3)];
+      args = [args[0], quoteTblWithSchema(clean1, args[2]), ...args.slice(3)];
+    } else if (
+      args.length >= 3 &&
+      (clean0 === "main" || clean0 === "temp") &&
+      typeof args[1] === "string" &&
+      isValidAnalysisToken(clean2)
+    ) {
+      args = [args[2], quoteTblWithSchema(clean0, args[1]), ...args.slice(3)];
+    } else if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      (clean1 === "main" || clean1 === "temp") &&
+      isValidAnalysisToken(clean2)
+    ) {
+      args = [args[2], quoteTblWithSchema(clean1, args[0]), ...args.slice(3)];
     } else if (
       args.length >= 2 &&
       !isValidAnalysisToken(clean0) &&

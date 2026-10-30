@@ -339,6 +339,20 @@ describe("SpatiaLite Tools", () => {
       expect(bigIntRes.rows?.[0]?.["pos_big"]).toBe("9007199254740993");
       expect(bigIntRes.rows?.[0]?.["neg_big"]).toBe("-9007199254740993");
       expect(bigIntRes.rows?.[0]?.["safe_int"]).toBe(42);
+
+      // Safe-integer JS number binding for SpatiaLite C functions (MakePoint SRID) and JSON string params
+      const sridBindRes = (await tools.get("sqlite_spatialite_query")?.({
+        query:
+          "SELECT AsText(MakePoint(?, ?, ?)) AS wkt, SRID(MakePoint(?, ?, ?)) AS srid",
+        queryParams: "[-0.1276, 51.5072, 4326, -0.1276, 51.5072, 4326]",
+        maxResults: 5,
+      })) as {
+        success: boolean;
+        rows?: Record<string, unknown>[];
+      };
+      expect(sridBindRes.success).toBe(true);
+      expect(sridBindRes.rows?.[0]?.["wkt"]).toBe("POINT(-0.1276 51.5072)");
+      expect(sridBindRes.rows?.[0]?.["srid"]).toBe(4326);
     });
   });
 
@@ -452,6 +466,28 @@ describe("SpatiaLite Tools", () => {
       expect(resShadow.success).toBe(true);
       expect(resShadow.rowCount).toBe(2);
       expect(resShadow.results?.[0]?.["source_id"]).toBe(10);
+
+      // 2-part/3-part table.column shorthands and 3-arg positional (analysisType, sourceTable, geometryColumn)
+      const resShorthand = (await tools.get("sqlite_spatialite_analyze")?.({
+        analysisType: "spatial_extent",
+        sourceTable: "main.sp_shadow_rowid.geom",
+      })) as {
+        success: boolean;
+        results?: Record<string, unknown>[];
+      };
+      expect(resShorthand.success).toBe(true);
+      expect(resShorthand.results?.[0]?.["feature_count"]).toBe(2);
+
+      const resPositionalCol = (await tools.get("sqlite_spatialite_analyze")?.({
+        analysisType: "nearest_neighbor",
+        sourceTable: "sp_shadow_rowid",
+        targetTable: "geom",
+      })) as {
+        success: boolean;
+        rowCount?: number;
+      };
+      expect(resPositionalCol.success).toBe(true);
+      expect(resPositionalCol.rowCount).toBe(2);
     });
   });
 

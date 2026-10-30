@@ -68,7 +68,7 @@ const coerceBoolean = (val: unknown): unknown => {
 };
 
 /**
- * Coerce Set, Map, and numeric TypedArrays into bind parameter arrays/records.
+ * Coerce Set, Map, numeric TypedArrays, and JSON strings into bind parameter arrays/records.
  */
 const coerceBindParams = (val: unknown): unknown => {
   if (val === null) return undefined;
@@ -91,6 +91,25 @@ const coerceBindParams = (val: unknown): unknown => {
     !(val instanceof Uint8Array)
   ) {
     return Array.from(val as unknown as ArrayLike<unknown>);
+  }
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (
+      (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
+      (trimmed.startsWith("{") && trimmed.endsWith("}"))
+    ) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (
+          Array.isArray(parsed) ||
+          (typeof parsed === "object" && parsed !== null)
+        ) {
+          return parsed;
+        }
+      } catch {
+        // Leave as original string so Zod rejects invalid JSON string for params
+      }
+    }
   }
   return val;
 };

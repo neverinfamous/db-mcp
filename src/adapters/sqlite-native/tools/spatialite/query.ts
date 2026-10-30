@@ -60,7 +60,12 @@ export function createSpatialQueryTool(
           parameters: "params",
           values: "params",
           args: "params",
+          queryParams: "params",
+          query_params: "params",
           maxRows: "limit",
+          max_rows: "limit",
+          maxResults: "limit",
+          max_results: "limit",
         });
         const input = SpatialQuerySchema.parse(aliased);
 
@@ -104,7 +109,27 @@ export function createSpatialQueryTool(
           finalQuery = `SELECT * FROM (\n${finalQuery}\n) LIMIT ${input.limit}`;
         }
 
-        const result = await adapter.executeReadQuery(finalQuery, input.params);
+        // better-sqlite3 binds JS `number` via sqlite3_bind_double (SQLITE_FLOAT),
+        // which causes SpatiaLite C functions (MakePoint, GeomFromText, SetSRID, ST_PointN)
+        // that strictly check sqlite3_value_type == SQLITE_INTEGER for SRID/index args to return NULL.
+        // Coercing safe integer JS numbers to BigInt binds them as SQLITE_INTEGER while
+        // nativeExecuteRead's normalizeSafeIntegerRow converts safe integer outputs back to Number.
+        const coerceSpatialParam = (v: unknown): unknown =>
+          typeof v === "number" && Number.isSafeInteger(v)
+            ? BigInt(Object.is(v, -0) ? 0 : v)
+            : v;
+        const spatialParams = Array.isArray(input.params)
+          ? input.params.map(coerceSpatialParam)
+          : input.params !== undefined
+            ? Object.fromEntries(
+                Object.entries(input.params).map(([k, v]) => [
+                  k,
+                  coerceSpatialParam(v),
+                ]),
+              )
+            : undefined;
+
+        const result = await adapter.executeReadQuery(finalQuery, spatialParams);
         const rows =
           !isLimitable && Array.isArray(result.rows)
             ? result.rows.slice(0, input.limit)
