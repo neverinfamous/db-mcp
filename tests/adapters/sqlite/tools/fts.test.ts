@@ -1408,6 +1408,35 @@ describe("FTS Tools", () => {
       expect(derivedSearchOuterQuoted?.["success"]).toBe(true);
       expect(derivedSearchOuterQuoted?.["rowCount"]).toBeGreaterThan(0);
 
+      // ftsMatchInfo qualified table.column derivation and column validation
+      const derivedMatchPos = await textApi["ftsMatchInfo"]?.(
+        "articles_fts.title",
+        "SQLite",
+      );
+      expect(derivedMatchPos?.["success"]).toBe(true);
+      expect(derivedMatchPos?.["rowCount"]).toBeGreaterThan(0);
+
+      const derivedMatchOuterQuoted = await textApi["ftsMatchInfo"]?.(
+        '"main.articles_fts.title"',
+        "SQLite",
+      );
+      expect(derivedMatchOuterQuoted?.["success"]).toBe(true);
+      expect(derivedMatchOuterQuoted?.["rowCount"]).toBeGreaterThan(0);
+
+      const derivedMatchObj = await textApi["ftsMatchInfo"]?.({
+        column: "articles_fts.title",
+        query: "SQLite",
+      });
+      expect(derivedMatchObj?.["success"]).toBe(true);
+      expect(derivedMatchObj?.["rowCount"]).toBeGreaterThan(0);
+
+      const invalidColMatchObj = await textApi["ftsMatchInfo"]?.({
+        column: "articles_fts.nonexistent_col",
+        query: "SQLite",
+      });
+      expect(invalidColMatchObj?.["success"]).toBe(false);
+      expect(invalidColMatchObj?.["code"]).toBe("COLUMN_NOT_FOUND");
+
       // Literal dotted FTS5 table in temp schema should not be split into table+column by ftsHeadline
       await adapter.executeWriteQuery(
         `CREATE VIRTUAL TABLE temp."dot.fts_lit" USING fts5(title)`,
@@ -1429,7 +1458,7 @@ describe("FTS Tools", () => {
         `CREATE VIRTUAL TABLE aux_shadow_db.articles_fts USING fts5(title, body)`,
       );
       await adapter.executeWriteQuery(
-        `INSERT INTO aux_shadow_db.articles_fts VALUES ('AuxExclusiveTitle', 'AuxExclusiveBody')`,
+        `INSERT INTO aux_shadow_db.articles_fts VALUES ('AuxExclusiveTitle rank', 'AuxExclusiveBody title')`,
       );
       const swappedShadowSearch = await textApi["ftsSearch"]?.(
         "articles_fts",
@@ -1446,6 +1475,38 @@ describe("FTS Tools", () => {
       );
       expect(swappedShadowHeadline?.["success"]).toBe(true);
       expect(swappedShadowHeadline?.["rowCount"]).toBe(1);
+
+      const swappedShadowHeadlineWildcard = await textApi["ftsHeadline"]?.(
+        "articles_fts",
+        "aux_shadow_db",
+        "*",
+      );
+      expect(swappedShadowHeadlineWildcard?.["success"]).toBe(true);
+      expect(swappedShadowHeadlineWildcard?.["rowCount"]).toBe(1);
+
+      const swappedShadowHeadlineColNameQuery = await textApi["ftsHeadline"]?.(
+        "articles_fts",
+        "aux_shadow_db",
+        "title",
+      );
+      expect(swappedShadowHeadlineColNameQuery?.["success"]).toBe(true);
+      expect(swappedShadowHeadlineColNameQuery?.["rowCount"]).toBe(1);
+
+      const attachedQualColHeadline = await textApi["ftsHeadline"]?.(
+        "aux_shadow_db",
+        "articles_fts.body",
+        "AuxExclusiveBody",
+      );
+      expect(attachedQualColHeadline?.["success"]).toBe(true);
+      expect(attachedQualColHeadline?.["rowCount"]).toBe(1);
+
+      const swappedShadowMatchFormatQuery = await textApi["ftsMatchInfo"]?.(
+        "articles_fts",
+        "aux_shadow_db",
+        "rank",
+      );
+      expect(swappedShadowMatchFormatQuery?.["success"]).toBe(true);
+      expect(swappedShadowMatchFormatQuery?.["rowCount"]).toBe(1);
       await adapter.executeScript(`DETACH DATABASE aux_shadow_db`);
 
       // Quoted boolean and numeric strings in Code Mode positional arguments

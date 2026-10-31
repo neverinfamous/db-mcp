@@ -63,6 +63,117 @@ function splitUnquotedDots(ref: string): string[] {
   return parts;
 }
 
+function splitQualifiedTableColumn(
+  rawTable: string,
+): { candidateTable: string; candidateCol: string } | undefined {
+  const trimmedTbl = rawTable.trim();
+  let dotParts = splitUnquotedDots(trimmedTbl);
+  if (
+    dotParts.length === 1 &&
+    trimmedTbl.replace(/^["'`[]|["'`\]]$/g, "").trim() !== trimmedTbl
+  ) {
+    dotParts = splitUnquotedDots(
+      trimmedTbl.replace(/^["'`[]|["'`\]]$/g, "").trim(),
+    );
+  }
+  const candidateTable =
+    dotParts.length === 2 &&
+    dotParts[0] !== undefined &&
+    dotParts[0] !== "" &&
+    dotParts[1] !== undefined &&
+    dotParts[1] !== ""
+      ? dotParts[0]
+      : dotParts.length === 3 &&
+          dotParts[0] !== undefined &&
+          dotParts[0] !== "" &&
+          dotParts[1] !== undefined &&
+          dotParts[1] !== "" &&
+          dotParts[2] !== undefined &&
+          dotParts[2] !== ""
+        ? `${dotParts[0]}.${dotParts[1]}`
+        : undefined;
+  const candidateCol =
+    dotParts.length === 2
+      ? dotParts[1]
+      : dotParts.length === 3
+        ? dotParts[2]
+        : undefined;
+  if (candidateTable !== undefined && candidateCol !== undefined) {
+    return { candidateTable, candidateCol };
+  }
+  return undefined;
+}
+
+async function resolveFtsTableOrQualifiedColumn(
+  adapter: SqliteAdapter,
+  rawTable: string,
+  rawSchema: string | undefined,
+  allowSwappedPositional = false,
+): Promise<{
+  resolved: { schema: string; table: string; displayTable: string };
+  createSql: string;
+  derivedColumn?: string;
+}> {
+  try {
+    const resolved = await resolveFtsTableTarget(
+      adapter,
+      rawTable,
+      rawSchema,
+      allowSwappedPositional,
+    );
+    const createSql = await verifyFts5Table(
+      adapter,
+      resolved.displayTable,
+      resolved,
+    );
+    return { resolved, createSql };
+  } catch (err: unknown) {
+    if (err instanceof ResourceNotFoundError) {
+      const splitTable = splitQualifiedTableColumn(rawTable);
+      if (splitTable !== undefined) {
+        const resolved = await resolveFtsTableTarget(
+          adapter,
+          splitTable.candidateTable,
+          rawSchema,
+          allowSwappedPositional,
+        );
+        const createSql = await verifyFts5Table(
+          adapter,
+          resolved.displayTable,
+          resolved,
+        );
+        return {
+          resolved,
+          createSql,
+          derivedColumn: splitTable.candidateCol,
+        };
+      }
+      if (allowSwappedPositional && rawSchema !== undefined) {
+        const splitSchemaAsTable = splitQualifiedTableColumn(rawSchema);
+        if (splitSchemaAsTable !== undefined) {
+          const resolved = await resolveFtsTableTarget(
+            adapter,
+            splitSchemaAsTable.candidateTable,
+            rawTable,
+            true,
+          );
+          const createSql = await verifyFts5Table(
+            adapter,
+            resolved.displayTable,
+            resolved,
+          );
+          return {
+            resolved,
+            createSql,
+            derivedColumn: splitSchemaAsTable.candidateCol,
+          };
+        }
+      }
+    }
+    throw err;
+  }
+}
+
 function buildFtsSelectColumns(
   includeRowData: boolean,
   validColumns: string[],
@@ -148,6 +259,11 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
             input.schema,
             true,
           );
+          createSql = await verifyFts5Table(
+            adapter,
+            resolved.displayTable,
+            resolved,
+          );
         } catch (err: unknown) {
           // Support attached-DB 3-arg positional call: ftsSearch("attached_db", "fts_tbl", "query")
           // where Code Mode mapped (schema, table, query) -> (table, query, columns: query)
@@ -159,85 +275,57 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
                 ? input.columns[0]
                 : undefined;
           if (
-            err instanceof ResourceNotFoundError &&
             input.schema === undefined &&
             rawColsParam !== undefined &&
             rawColsParam.trim() !== ""
           ) {
-            let shiftedResolved: {
-              schema: string;
-              table: string;
-              displayTable: string;
-            };
             try {
-              shiftedResolved = await resolveFtsTableTarget(
+              const shiftedRes = await resolveFtsTableOrQualifiedColumn(
                 adapter,
                 input.query,
                 input.table,
                 true,
               );
+              const shiftedInput = FtsSearchSchema.parse({
+                ...input,
+                schema: shiftedRes.resolved.schema,
+                table: shiftedRes.resolved.table,
+                query: rawColsParam,
+                columns:
+                  shiftedRes.derivedColumn !== undefined
+                    ? [shiftedRes.derivedColumn]
+                    : undefined,
+              });
+              input.schema = shiftedInput.schema;
+              input.table = shiftedInput.table;
+              input.query = shiftedInput.query;
+              input.columns = shiftedInput.columns;
+              resolved = shiftedRes.resolved;
+              createSql = shiftedRes.createSql;
             } catch {
               throw err;
             }
-            const shiftedInput = FtsSearchSchema.parse({
-              ...input,
-              schema: input.table,
-              table: input.query,
-              query: rawColsParam,
-              columns: undefined,
-            });
-            input.schema = shiftedInput.schema;
-            input.table = shiftedInput.table;
-            input.query = shiftedInput.query;
-            input.columns = undefined;
-            resolved = shiftedResolved;
           } else if (
             err instanceof ResourceNotFoundError &&
             input.columns === undefined &&
             input.table.includes(".")
           ) {
-            const trimmedTbl = input.table.trim();
-            let dotParts = splitUnquotedDots(trimmedTbl);
-            if (
-              dotParts.length === 1 &&
-              trimmedTbl.replace(/^["'`[]|["'`\]]$/g, "").trim() !== trimmedTbl
-            ) {
-              dotParts = splitUnquotedDots(
-                trimmedTbl.replace(/^["'`[]|["'`\]]$/g, "").trim(),
-              );
-            }
-            const candidateTable =
-              dotParts.length === 2 &&
-              dotParts[0] !== undefined &&
-              dotParts[0] !== "" &&
-              dotParts[1] !== undefined &&
-              dotParts[1] !== ""
-                ? dotParts[0]
-                : dotParts.length === 3 &&
-                    dotParts[0] !== undefined &&
-                    dotParts[0] !== "" &&
-                    dotParts[1] !== undefined &&
-                    dotParts[1] !== "" &&
-                    dotParts[2] !== undefined &&
-                    dotParts[2] !== ""
-                  ? `${dotParts[0]}.${dotParts[1]}`
-                  : undefined;
-            const candidateCol =
-              dotParts.length === 2
-                ? dotParts[1]
-                : dotParts.length === 3
-                  ? dotParts[2]
-                  : undefined;
-            if (candidateTable !== undefined && candidateCol !== undefined) {
+            const split = splitQualifiedTableColumn(input.table);
+            if (split !== undefined) {
               try {
                 const derivedResolved = await resolveFtsTableTarget(
                   adapter,
-                  candidateTable,
+                  split.candidateTable,
                   input.schema,
                   true,
                 );
-                input.table = candidateTable;
-                input.columns = [candidateCol];
+                createSql = await verifyFts5Table(
+                  adapter,
+                  derivedResolved.displayTable,
+                  derivedResolved,
+                );
+                input.table = split.candidateTable;
+                input.columns = [split.candidateCol];
                 resolved = derivedResolved;
               } catch {
                 throw err;
@@ -250,11 +338,6 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
         rawTableName = resolved.displayTable;
-        createSql = await verifyFts5Table(
-          adapter,
-          resolved.displayTable,
-          resolved,
-        );
         let safeTableBaseName = quoteSingleIdentifier(resolved.table);
         let safeTable = resolved.schema
           ? `${quoteSingleIdentifier(resolved.schema)}.${safeTableBaseName}`
@@ -581,28 +664,43 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
           typeof params["table"] === "string" &&
           typeof params["query"] === "string" &&
           typeof params["format"] === "string" &&
-          params["format"].trim() !== "" &&
-          !/^(?:bm25|rank|summary|raw)$/i.test(
-            params["format"].trim().replace(/^["'`]|["'`]$/g, "").trim(),
-          )
+          params["format"].trim() !== ""
         ) {
-          try {
-            const shiftedTarget = await resolveFtsTableTarget(
-              adapter,
-              params["query"],
-              params["table"],
-              true,
-            );
-            const shifted: Record<string, unknown> = {
-              ...params,
-              schema: shiftedTarget.schema,
-              table: shiftedTarget.table,
-              query: params["format"],
-            };
-            Reflect.deleteProperty(shifted, "format");
-            effectiveParams = shifted;
-          } catch {
-            // Keep original params so normal validation error is reported
+          const isValidFormatKeyword = /^(?:bm25|rank|summary|raw)$/i.test(
+            params["format"].trim().replace(/^["'`]|["'`]$/g, "").trim(),
+          );
+          let shouldAttemptShift = !isValidFormatKeyword;
+          if (!shouldAttemptShift) {
+            const dbList = await adapter.executeReadQuery("PRAGMA database_list");
+            const cleanFirst = params["table"].trim().replace(/^["'`[]|["'`\]]$/g, "").trim().toLowerCase();
+            const cleanSecond = params["query"].trim().replace(/^["'`[]|["'`\]]$/g, "").trim().toLowerCase();
+            shouldAttemptShift = (dbList.rows ?? []).some((r) => {
+              const s = typeof r["name"] === "string" ? r["name"].toLowerCase() : "";
+              return s !== "" && (s === cleanFirst || s === cleanSecond);
+            });
+          }
+          if (shouldAttemptShift) {
+            try {
+              const shiftedRes = await resolveFtsTableOrQualifiedColumn(
+                adapter,
+                params["query"],
+                params["table"],
+                true,
+              );
+              const shifted: Record<string, unknown> = {
+                ...params,
+                schema: shiftedRes.resolved.schema,
+                table: shiftedRes.resolved.table,
+                query: params["format"],
+                ...(shiftedRes.derivedColumn !== undefined
+                  ? { columns: [shiftedRes.derivedColumn] }
+                  : {}),
+              };
+              Reflect.deleteProperty(shifted, "format");
+              effectiveParams = shifted;
+            } catch {
+              // Keep original params so normal validation error is reported
+            }
           }
         }
 
@@ -624,27 +722,63 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
             input.schema,
             true,
           );
+          createSql = await verifyFts5Table(
+            adapter,
+            resolved.displayTable,
+            resolved,
+          );
         } catch (err: unknown) {
           if (
-            err instanceof ResourceNotFoundError &&
             input.schema === undefined &&
             isPlainRecord(effectiveParams) &&
             typeof effectiveParams["format"] === "string" &&
             effectiveParams["format"].trim() !== ""
           ) {
             try {
-              const shiftedResolved = await resolveFtsTableTarget(
+              const shiftedRes = await resolveFtsTableOrQualifiedColumn(
                 adapter,
                 input.query,
                 input.table,
                 true,
               );
-              input.schema = shiftedResolved.schema;
-              input.table = shiftedResolved.table;
+              input.schema = shiftedRes.resolved.schema;
+              input.table = shiftedRes.resolved.table;
               input.query = effectiveParams["format"];
               input.format = "bm25";
-              resolved = shiftedResolved;
+              if (shiftedRes.derivedColumn !== undefined) {
+                input.columns = [shiftedRes.derivedColumn];
+              }
+              resolved = shiftedRes.resolved;
+              createSql = shiftedRes.createSql;
             } catch {
+              throw err;
+            }
+          } else if (
+            err instanceof ResourceNotFoundError &&
+            input.columns === undefined &&
+            input.table.includes(".")
+          ) {
+            const split = splitQualifiedTableColumn(input.table);
+            if (split !== undefined) {
+              try {
+                const derivedResolved = await resolveFtsTableTarget(
+                  adapter,
+                  split.candidateTable,
+                  input.schema,
+                  true,
+                );
+                createSql = await verifyFts5Table(
+                  adapter,
+                  derivedResolved.displayTable,
+                  derivedResolved,
+                );
+                input.table = split.candidateTable;
+                input.columns = [split.candidateCol];
+                resolved = derivedResolved;
+              } catch {
+                throw err;
+              }
+            } else {
               throw err;
             }
           } else {
@@ -652,11 +786,6 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
         rawTableName = resolved.displayTable;
-        createSql = await verifyFts5Table(
-          adapter,
-          resolved.displayTable,
-          resolved,
-        );
         const safeTableBaseName = quoteSingleIdentifier(resolved.table);
         const safeTable = resolved.schema ? `${quoteSingleIdentifier(resolved.schema)}.${safeTableBaseName}` : safeTableBaseName;
 
@@ -666,6 +795,58 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
 
         const colResultValidCols = await adapter.executeReadQuery(pragmaQueryValidCols, []);
         const validColumnsSearch = (colResultValidCols.rows ?? []).map((r) => String(r["name"]));
+
+        // Validate and resolve columns if specified
+        let canonicalColumns: string[] | undefined;
+        if (input.columns) {
+          if (input.columns.length === 0) {
+            return {
+              success: true,
+              rowCount: 0,
+              results: [],
+            };
+          }
+          const effectiveTableSchema = resolved.schema || "main";
+          let hasWildcardAll = false;
+          const resolvedCols: string[] = [];
+          for (const col of input.columns) {
+            if (
+              isFtsAllColumnsWildcard(
+                col,
+                validColumnsSearch,
+                resolved.table,
+                effectiveTableSchema,
+              )
+            ) {
+              hasWildcardAll = true;
+            } else {
+              resolvedCols.push(
+                resolveFtsColumn(
+                  col,
+                  validColumnsSearch,
+                  resolved.table,
+                  effectiveTableSchema,
+                ).bareCol,
+              );
+            }
+          }
+          if (!hasWildcardAll) {
+            canonicalColumns = resolvedCols;
+            if (
+              input.query.trim() !== "*" &&
+              /\bdetail\s*=\s*['"]?none['"]?(?:\s*,|\s*\))/i.test(createSql)
+            ) {
+              throw new ValidationError(
+                `FTS5 column queries are not supported on table '${resolved.displayTable}' because it was created with detail=none`,
+                "VALIDATION_ERROR",
+                {
+                  suggestion:
+                    "Omit the 'columns' filter or recreate the FTS5 table with detail='full' or detail='column'.",
+                },
+              );
+            }
+          }
+        }
 
         // Validate bm25Weights early (including empty array)
         if (input.bm25Weights !== undefined) {
@@ -715,6 +896,16 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
         const queryEscaped = sanitizedQuery.replace(/'/g, "''");
+        let matchExpr = `${safeTableBaseName} MATCH '${queryEscaped}'`;
+        if (canonicalColumns && canonicalColumns.length > 0) {
+          const sanitizedColumns = canonicalColumns.map((c) =>
+            quoteSingleIdentifier(c).replace(/'/g, "''"),
+          );
+          const colFilter = sanitizedColumns
+            .map((c) => `${c}:(${queryEscaped})`)
+            .join(" OR ");
+          matchExpr = `${safeTableBaseName} MATCH '${colFilter}'`;
+        }
 
         let rankExpr: string;
         if (input.format === "bm25") {
@@ -727,7 +918,7 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
           rankExpr = "rank";
         }
 
-        const sql = `SELECT ${selectCols}, ${rankExpr} as ${rankAlias} FROM ${safeTable} WHERE ${safeTableBaseName} MATCH '${queryEscaped}' ORDER BY ${rankExpr} LIMIT ${String(input.limit)}${offsetClause}`;
+        const sql = `SELECT ${selectCols}, ${rankExpr} as ${rankAlias} FROM ${safeTable} WHERE ${matchExpr} ORDER BY ${rankExpr} LIMIT ${String(input.limit)}${offsetClause}`;
         const result = await adapter.executeReadQuery(sql, queryParams);
         if (result.rows) {
           for (const row of result.rows) {
@@ -769,7 +960,49 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
       let rawTableName = "";
       let createSql = "";
       try {
-        const input = FtsHeadlineSchema.parse(params);
+        let input: ReturnType<typeof FtsHeadlineSchema.parse>;
+        try {
+          input = FtsHeadlineSchema.parse(params);
+        } catch (parseErr: unknown) {
+          if (
+            isPlainRecord(params) &&
+            params["schema"] === undefined &&
+            typeof params["table"] === "string" &&
+            typeof params["query"] === "string" &&
+            typeof params["column"] === "string"
+          ) {
+            try {
+              const shiftedRes = await resolveFtsTableOrQualifiedColumn(
+                adapter,
+                params["query"],
+                params["table"],
+                true,
+              );
+              const shifted: Record<string, unknown> = {
+                ...params,
+                schema: shiftedRes.resolved.schema,
+                table: shiftedRes.resolved.table,
+                query: params["column"],
+              };
+              if (
+                typeof params["startSel"] === "string" &&
+                params["stopSel"] === undefined
+              ) {
+                shifted["column"] = params["startSel"];
+                Reflect.deleteProperty(shifted, "startSel");
+              } else if (shiftedRes.derivedColumn !== undefined) {
+                shifted["column"] = shiftedRes.derivedColumn;
+              } else {
+                Reflect.deleteProperty(shifted, "column");
+              }
+              input = FtsHeadlineSchema.parse(shifted);
+            } catch {
+              throw parseErr;
+            }
+          } else {
+            throw parseErr;
+          }
+        }
         rawTableName = input.table;
         const queryParams: unknown[] = [];
 
@@ -787,24 +1020,28 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
             input.schema,
             true,
           );
+          createSql = await verifyFts5Table(
+            adapter,
+            resolved.displayTable,
+            resolved,
+          );
         } catch (err: unknown) {
           // Support attached-DB 3/4-arg positional call:
           // ftsHeadline("attached_db", "fts_tbl", "query", ["col"])
           if (
-            err instanceof ResourceNotFoundError &&
             input.schema === undefined &&
             typeof input.column === "string" &&
             input.column.trim() !== ""
           ) {
             try {
-              const shiftedResolved = await resolveFtsTableTarget(
+              const shiftedRes = await resolveFtsTableOrQualifiedColumn(
                 adapter,
                 input.query,
                 input.table,
                 true,
               );
-              input.schema = shiftedResolved.schema;
-              input.table = shiftedResolved.table;
+              input.schema = shiftedRes.resolved.schema;
+              input.table = shiftedRes.resolved.table;
               input.query = input.column;
               if (
                 isPlainRecord(params) &&
@@ -813,10 +1050,13 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
               ) {
                 input.column = params["startSel"];
                 input.startSel = "<b>";
+              } else if (shiftedRes.derivedColumn !== undefined) {
+                input.column = shiftedRes.derivedColumn;
               } else {
                 input.column = undefined;
               }
-              resolved = shiftedResolved;
+              resolved = shiftedRes.resolved;
+              createSql = shiftedRes.createSql;
             } catch {
               throw err;
             }
@@ -827,48 +1067,22 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
           ) {
             // Support 2-arg qualified table.column call:
             // ftsHeadline("fts_tbl.col", "query") or ftsHeadline("main.fts_tbl.col", "query")
-            const trimmedTbl = input.table.trim();
-            let dotParts = splitUnquotedDots(trimmedTbl);
-            if (
-              dotParts.length === 1 &&
-              trimmedTbl.replace(/^["'`[]|["'`\]]$/g, "").trim() !== trimmedTbl
-            ) {
-              dotParts = splitUnquotedDots(
-                trimmedTbl.replace(/^["'`[]|["'`\]]$/g, "").trim(),
-              );
-            }
-            const candidateTable =
-              dotParts.length === 2 &&
-              dotParts[0] !== undefined &&
-              dotParts[0] !== "" &&
-              dotParts[1] !== undefined &&
-              dotParts[1] !== ""
-                ? dotParts[0]
-                : dotParts.length === 3 &&
-                    dotParts[0] !== undefined &&
-                    dotParts[0] !== "" &&
-                    dotParts[1] !== undefined &&
-                    dotParts[1] !== "" &&
-                    dotParts[2] !== undefined &&
-                    dotParts[2] !== ""
-                  ? `${dotParts[0]}.${dotParts[1]}`
-                  : undefined;
-            const candidateCol =
-              dotParts.length === 2
-                ? dotParts[1]
-                : dotParts.length === 3
-                  ? dotParts[2]
-                  : undefined;
-            if (candidateTable !== undefined && candidateCol !== undefined) {
+            const split = splitQualifiedTableColumn(input.table);
+            if (split !== undefined) {
               try {
                 const derivedResolved = await resolveFtsTableTarget(
                   adapter,
-                  candidateTable,
+                  split.candidateTable,
                   input.schema,
                   true,
                 );
-                input.table = candidateTable;
-                input.column = candidateCol;
+                createSql = await verifyFts5Table(
+                  adapter,
+                  derivedResolved.displayTable,
+                  derivedResolved,
+                );
+                input.table = split.candidateTable;
+                input.column = split.candidateCol;
                 resolved = derivedResolved;
               } catch {
                 throw err;
@@ -881,11 +1095,6 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
         rawTableName = resolved.displayTable;
-        createSql = await verifyFts5Table(
-          adapter,
-          resolved.displayTable,
-          resolved,
-        );
         let safeTableBaseName = quoteSingleIdentifier(resolved.table);
         let safeTable = resolved.schema
           ? `${quoteSingleIdentifier(resolved.schema)}.${safeTableBaseName}`
@@ -907,6 +1116,66 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
         // Determine column index for highlight/snippet (default: 0, or '*' / 'table.*' for all-columns default)
         let columnIndex = 0;
         let snippetColumnIndex = -1;
+        if (input.column !== undefined && input.schema === undefined) {
+          const dbList = await adapter.executeReadQuery("PRAGMA database_list");
+          const cleanSecond = input.query
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+            .toLowerCase();
+          const isSecondKnownSchema = (dbList.rows ?? []).some((r) => {
+            const s =
+              typeof r["name"] === "string" ? r["name"].toLowerCase() : "";
+            return s !== "" && s === cleanSecond;
+          });
+          if (isSecondKnownSchema) {
+            try {
+              const swappedRes = await resolveFtsTableOrQualifiedColumn(
+                adapter,
+                input.table,
+                input.query,
+                true,
+              );
+              const swappedSafeBase = quoteSingleIdentifier(
+                swappedRes.resolved.table,
+              );
+              const swappedPragmaSchema = swappedRes.resolved.schema
+                ? `${quoteSingleIdentifier(swappedRes.resolved.schema)}.`
+                : "";
+              const swappedColRes = await adapter.executeReadQuery(
+                `PRAGMA ${swappedPragmaSchema}table_info(${swappedSafeBase})`,
+                [],
+              );
+              validColumnsSearch = (swappedColRes.rows ?? []).map((r) =>
+                String(r["name"]),
+              );
+              input.schema = swappedRes.resolved.schema;
+              input.table = swappedRes.resolved.table;
+              input.query = input.column;
+              resolved = swappedRes.resolved;
+              rawTableName = resolved.displayTable;
+              createSql = swappedRes.createSql;
+              safeTableBaseName = swappedSafeBase;
+              safeTable = resolved.schema
+                ? `${quoteSingleIdentifier(resolved.schema)}.${safeTableBaseName}`
+                : safeTableBaseName;
+              if (
+                isPlainRecord(params) &&
+                typeof params["startSel"] === "string" &&
+                params["stopSel"] === undefined
+              ) {
+                input.column = params["startSel"];
+                input.startSel = "<b>";
+              } else if (swappedRes.derivedColumn !== undefined) {
+                input.column = swappedRes.derivedColumn;
+              } else {
+                input.column = undefined;
+              }
+            } catch {
+              // Keep original resolution if swapped schema does not have FTS5 table
+            }
+          }
+        }
         if (
           input.column &&
           !isFtsAllColumnsWildcard(
@@ -930,30 +1199,24 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
               colErr instanceof ResourceNotFoundError &&
               input.schema === undefined
             ) {
-              let swappedResolved: {
-                schema: string;
-                table: string;
-                displayTable: string;
-              };
+              let swappedRes: Awaited<
+                ReturnType<typeof resolveFtsTableOrQualifiedColumn>
+              >;
               try {
-                swappedResolved = await resolveFtsTableTarget(
+                swappedRes = await resolveFtsTableOrQualifiedColumn(
                   adapter,
                   input.table,
                   input.query,
+                  true,
                 );
               } catch {
                 throw colErr;
               }
-              const swappedCreateSql = await verifyFts5Table(
-                adapter,
-                swappedResolved.displayTable,
-                swappedResolved,
-              );
               const swappedSafeBase = quoteSingleIdentifier(
-                swappedResolved.table,
+                swappedRes.resolved.table,
               );
-              const swappedPragmaSchema = swappedResolved.schema
-                ? `${quoteSingleIdentifier(swappedResolved.schema)}.`
+              const swappedPragmaSchema = swappedRes.resolved.schema
+                ? `${quoteSingleIdentifier(swappedRes.resolved.schema)}.`
                 : "";
               const swappedColRes = await adapter.executeReadQuery(
                 `PRAGMA ${swappedPragmaSchema}table_info(${swappedSafeBase})`,
@@ -962,12 +1225,12 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
               validColumnsSearch = (swappedColRes.rows ?? []).map((r) =>
                 String(r["name"]),
               );
-              input.schema = swappedResolved.schema;
-              input.table = swappedResolved.table;
+              input.schema = swappedRes.resolved.schema;
+              input.table = swappedRes.resolved.table;
               input.query = input.column;
-              resolved = swappedResolved;
+              resolved = swappedRes.resolved;
               rawTableName = resolved.displayTable;
-              createSql = swappedCreateSql;
+              createSql = swappedRes.createSql;
               safeTableBaseName = swappedSafeBase;
               safeTable = resolved.schema
                 ? `${quoteSingleIdentifier(resolved.schema)}.${safeTableBaseName}`
@@ -979,6 +1242,25 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
               ) {
                 input.column = params["startSel"];
                 input.startSel = "<b>";
+                if (
+                  !isFtsAllColumnsWildcard(
+                    input.column,
+                    validColumnsSearch,
+                    resolved.table,
+                    resolved.schema || "main",
+                  )
+                ) {
+                  const resolvedCol = resolveFtsColumn(
+                    input.column,
+                    validColumnsSearch,
+                    resolved.table,
+                    resolved.schema || "main",
+                  );
+                  columnIndex = resolvedCol.colIdx;
+                  snippetColumnIndex = resolvedCol.colIdx;
+                }
+              } else if (swappedRes.derivedColumn !== undefined) {
+                input.column = swappedRes.derivedColumn;
                 if (
                   !isFtsAllColumnsWildcard(
                     input.column,

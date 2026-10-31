@@ -885,6 +885,14 @@ export const FtsMatchInfoSchema = z.preprocess(
         "Query cannot be empty",
       )
       .describe("Full-text search query"),
+    columns: z
+      .array(
+        z
+          .string()
+          .refine((s) => s.trim().length > 0, "Column name cannot be empty"),
+      )
+      .optional()
+      .describe("Specific columns to search"),
     format: z.preprocess(
       coerceEnumValues(["bm25", "rank"]),
       z.enum(["bm25", "rank"]).optional().default("bm25")
