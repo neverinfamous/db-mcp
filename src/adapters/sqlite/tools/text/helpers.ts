@@ -400,7 +400,13 @@ function preprocessTextToolParams(
       }
     }
     if (candidateColRef?.includes(".")) {
-      const dotParts = splitUnquotedDots(candidateColRef);
+      let dotParts = splitUnquotedDots(candidateColRef);
+      const wasOuterQuotedCol =
+        dotParts.length === 1 &&
+        unquoteIdentifier(candidateColRef) !== candidateColRef;
+      if (wasOuterQuotedCol) {
+        dotParts = splitUnquotedDots(unquoteIdentifier(candidateColRef));
+      }
       if (
         dotParts.length === 2 &&
         dotParts[0] !== undefined &&
@@ -409,6 +415,9 @@ function preprocessTextToolParams(
         dotParts[1] !== ""
       ) {
         normalized["table"] = dotParts[0];
+        if (wasOuterQuotedCol && typeof normalized["column"] === "string") {
+          normalized["column"] = dotParts[1];
+        }
       } else if (
         dotParts.length === 3 &&
         dotParts[0] !== undefined &&
@@ -419,6 +428,9 @@ function preprocessTextToolParams(
         dotParts[2] !== ""
       ) {
         normalized["table"] = `${dotParts[0]}.${dotParts[1]}`;
+        if (wasOuterQuotedCol && typeof normalized["column"] === "string") {
+          normalized["column"] = dotParts[2];
+        }
       }
     }
   }
@@ -430,9 +442,16 @@ function preprocessTextToolParams(
     typeof normalized["table"] === "string" &&
     normalized["table"].includes(".")
   ) {
-    const tblDotParts = splitUnquotedDots(normalized["table"].trim()).filter(
-      (p) => p !== "",
-    );
+    const rawTableStr = normalized["table"].trim();
+    let tblDotParts = splitUnquotedDots(rawTableStr).filter((p) => p !== "");
+    if (
+      tblDotParts.length === 1 &&
+      unquoteIdentifier(rawTableStr) !== rawTableStr
+    ) {
+      tblDotParts = splitUnquotedDots(unquoteIdentifier(rawTableStr)).filter(
+        (p) => p !== "",
+      );
+    }
     if (
       tblDotParts.length === 2 &&
       tblDotParts[0] !== undefined &&
@@ -618,9 +637,16 @@ export function preprocessRegexParams(params: unknown): unknown {
     result["column"] !== undefined &&
     result["column"] !== null
   ) {
-    const dotParts = splitUnquotedDots(result["table"].trim()).filter(
-      (p) => p !== "",
-    );
+    const rawTblTrimmed = result["table"].trim();
+    let dotParts = splitUnquotedDots(rawTblTrimmed).filter((p) => p !== "");
+    if (
+      dotParts.length === 1 &&
+      unquoteIdentifier(rawTblTrimmed) !== rawTblTrimmed
+    ) {
+      dotParts = splitUnquotedDots(unquoteIdentifier(rawTblTrimmed)).filter(
+        (p) => p !== "",
+      );
+    }
     if (
       (dotParts.length === 2 || dotParts.length === 3) &&
       dotParts[0] &&
@@ -675,9 +701,16 @@ export function preprocessRegexParams(params: unknown): unknown {
 export function preprocessSplitParams(params: unknown): unknown {
   const result = preprocessTextToolParams(params, SPLIT_PARAM_ALIASES);
   if (isRecord(result) && typeof result["table"] === "string") {
-    const dotParts = splitUnquotedDots(result["table"].trim()).filter(
-      (p) => p !== "",
-    );
+    const rawTblTrimmed = result["table"].trim();
+    let dotParts = splitUnquotedDots(rawTblTrimmed).filter((p) => p !== "");
+    if (
+      dotParts.length === 1 &&
+      unquoteIdentifier(rawTblTrimmed) !== rawTblTrimmed
+    ) {
+      dotParts = splitUnquotedDots(unquoteIdentifier(rawTblTrimmed)).filter(
+        (p) => p !== "",
+      );
+    }
     const isQualifiedTableCol =
       (dotParts.length === 2 &&
         dotParts[0] !== undefined &&
@@ -760,9 +793,16 @@ export function preprocessConcatParams(params: unknown): unknown {
 export function preprocessReplaceParams(params: unknown): unknown {
   const result = preprocessTextToolParams(params, REPLACE_PARAM_ALIASES);
   if (isRecord(result) && typeof result["table"] === "string") {
-    const dotParts = splitUnquotedDots(result["table"].trim()).filter(
-      (p) => p !== "",
-    );
+    const rawTblTrimmed = result["table"].trim();
+    let dotParts = splitUnquotedDots(rawTblTrimmed).filter((p) => p !== "");
+    if (
+      dotParts.length === 1 &&
+      unquoteIdentifier(rawTblTrimmed) !== rawTblTrimmed
+    ) {
+      dotParts = splitUnquotedDots(unquoteIdentifier(rawTblTrimmed)).filter(
+        (p) => p !== "",
+      );
+    }
     const isQualifiedTableCol =
       (dotParts.length === 2 &&
         dotParts[0] !== undefined &&
@@ -812,9 +852,16 @@ export function preprocessReplaceParams(params: unknown): unknown {
 export function preprocessTrimParams(params: unknown): unknown {
   const result = preprocessTextToolParams(params, TRIM_PARAM_ALIASES);
   if (isRecord(result) && typeof result["table"] === "string") {
-    const dotParts = splitUnquotedDots(result["table"].trim()).filter(
-      (p) => p !== "",
-    );
+    const rawTblTrimmed = result["table"].trim();
+    let dotParts = splitUnquotedDots(rawTblTrimmed).filter((p) => p !== "");
+    if (
+      dotParts.length === 1 &&
+      unquoteIdentifier(rawTblTrimmed) !== rawTblTrimmed
+    ) {
+      dotParts = splitUnquotedDots(unquoteIdentifier(rawTblTrimmed)).filter(
+        (p) => p !== "",
+      );
+    }
     if (result["column"] === undefined || result["column"] === null) {
       if (
         dotParts.length === 2 &&
@@ -857,9 +904,16 @@ export function preprocessTrimParams(params: unknown): unknown {
 export function preprocessCaseParams(params: unknown): unknown {
   const result = preprocessTextToolParams(params, CASE_PARAM_ALIASES);
   if (isRecord(result) && typeof result["table"] === "string") {
-    const dotParts = splitUnquotedDots(result["table"].trim()).filter(
-      (p) => p !== "",
-    );
+    const rawTblTrimmed = result["table"].trim();
+    let dotParts = splitUnquotedDots(rawTblTrimmed).filter((p) => p !== "");
+    if (
+      dotParts.length === 1 &&
+      unquoteIdentifier(rawTblTrimmed) !== rawTblTrimmed
+    ) {
+      dotParts = splitUnquotedDots(unquoteIdentifier(rawTblTrimmed)).filter(
+        (p) => p !== "",
+      );
+    }
     const isQualifiedTableCol =
       (dotParts.length === 2 &&
         dotParts[0] !== undefined &&
@@ -900,9 +954,16 @@ export function preprocessCaseParams(params: unknown): unknown {
 export function preprocessSubstringParams(params: unknown): unknown {
   const result = preprocessTextToolParams(params, SUBSTRING_PARAM_ALIASES);
   if (isRecord(result) && typeof result["table"] === "string") {
-    const dotParts = splitUnquotedDots(result["table"].trim()).filter(
-      (p) => p !== "",
-    );
+    const rawTblTrimmed = result["table"].trim();
+    let dotParts = splitUnquotedDots(rawTblTrimmed).filter((p) => p !== "");
+    if (
+      dotParts.length === 1 &&
+      unquoteIdentifier(rawTblTrimmed) !== rawTblTrimmed
+    ) {
+      dotParts = splitUnquotedDots(unquoteIdentifier(rawTblTrimmed)).filter(
+        (p) => p !== "",
+      );
+    }
     const isQualifiedTableCol =
       (dotParts.length === 2 &&
         dotParts[0] !== undefined &&
@@ -946,9 +1007,16 @@ export function preprocessSubstringParams(params: unknown): unknown {
 export function preprocessFuzzyParams(params: unknown): unknown {
   const result = preprocessTextToolParams(params, FUZZY_PARAM_ALIASES);
   if (isRecord(result) && typeof result["table"] === "string") {
-    const dotParts = splitUnquotedDots(result["table"].trim()).filter(
-      (p) => p !== "",
-    );
+    const rawTblTrimmed = result["table"].trim();
+    let dotParts = splitUnquotedDots(rawTblTrimmed).filter((p) => p !== "");
+    if (
+      dotParts.length === 1 &&
+      unquoteIdentifier(rawTblTrimmed) !== rawTblTrimmed
+    ) {
+      dotParts = splitUnquotedDots(unquoteIdentifier(rawTblTrimmed)).filter(
+        (p) => p !== "",
+      );
+    }
     const isQualifiedTableCol =
       (dotParts.length === 2 &&
         dotParts[0] !== undefined &&
@@ -987,9 +1055,16 @@ export function preprocessFuzzyParams(params: unknown): unknown {
 export function preprocessPhoneticParams(params: unknown): unknown {
   const result = preprocessTextToolParams(params, PHONETIC_PARAM_ALIASES);
   if (isRecord(result) && typeof result["table"] === "string") {
-    const dotParts = splitUnquotedDots(result["table"].trim()).filter(
-      (p) => p !== "",
-    );
+    const rawTblTrimmed = result["table"].trim();
+    let dotParts = splitUnquotedDots(rawTblTrimmed).filter((p) => p !== "");
+    if (
+      dotParts.length === 1 &&
+      unquoteIdentifier(rawTblTrimmed) !== rawTblTrimmed
+    ) {
+      dotParts = splitUnquotedDots(unquoteIdentifier(rawTblTrimmed)).filter(
+        (p) => p !== "",
+      );
+    }
     const isQualifiedTableCol =
       (dotParts.length === 2 &&
         dotParts[0] !== undefined &&
@@ -1035,9 +1110,16 @@ export function preprocessNormalizeParams(params: unknown): unknown {
     typeof result["table"] === "string" &&
     typeof result["column"] === "string"
   ) {
-    const dotParts = splitUnquotedDots(result["table"].trim()).filter(
-      (p) => p !== "",
-    );
+    const rawTblTrimmed = result["table"].trim();
+    let dotParts = splitUnquotedDots(rawTblTrimmed).filter((p) => p !== "");
+    if (
+      dotParts.length === 1 &&
+      unquoteIdentifier(rawTblTrimmed) !== rawTblTrimmed
+    ) {
+      dotParts = splitUnquotedDots(unquoteIdentifier(rawTblTrimmed)).filter(
+        (p) => p !== "",
+      );
+    }
     if (dotParts.length === 2 && dotParts[0] && dotParts[1]) {
       result["mode"] = result["column"];
       result["table"] = dotParts[0];
@@ -1075,9 +1157,16 @@ export function preprocessValidateParams(params: unknown): unknown {
     result["column"] !== undefined &&
     result["column"] !== null
   ) {
-    const dotParts = splitUnquotedDots(result["table"].trim()).filter(
-      (p) => p !== "",
-    );
+    const rawTblTrimmed = result["table"].trim();
+    let dotParts = splitUnquotedDots(rawTblTrimmed).filter((p) => p !== "");
+    if (
+      dotParts.length === 1 &&
+      unquoteIdentifier(rawTblTrimmed) !== rawTblTrimmed
+    ) {
+      dotParts = splitUnquotedDots(unquoteIdentifier(rawTblTrimmed)).filter(
+        (p) => p !== "",
+      );
+    }
     if (
       (dotParts.length === 2 || dotParts.length === 3) &&
       dotParts[0] &&
@@ -2160,6 +2249,8 @@ export async function resolveTextValidateTableExists(
   input: {
     table: string;
     column: string;
+    pattern?: string | undefined;
+    flags?: string | undefined;
   },
 ): Promise<{ schema: string; table: string }> {
   try {
@@ -2179,6 +2270,27 @@ export async function resolveTextValidateTableExists(
           input.column = parsedCol.table;
           return tableCheck;
         }
+      } catch {
+        // Fall through
+      }
+    } else if (
+      parsedTbl.schema === undefined &&
+      typeof input.pattern === "string" &&
+      input.flags !== undefined
+    ) {
+      try {
+        const candidateTable = buildAttachedCandidateTable(
+          input.table,
+          input.column,
+        );
+        const tableCheck = await validateTableExists(adapter, candidateTable);
+        await validateColumnExists(adapter, candidateTable, input.pattern);
+        const shiftedPattern = input.flags;
+        input.table = candidateTable;
+        input.column = input.pattern;
+        input.pattern = shiftedPattern;
+        delete input.flags;
+        return tableCheck;
       } catch {
         // Fall through
       }
@@ -2218,6 +2330,32 @@ export async function resolveTextValidateTableExists(
         }
       } catch {
         // Fall through
+      }
+      if (typeof input.pattern === "string" && input.flags === undefined) {
+        const cleanedFlags = input.pattern
+          .trim()
+          .replace(/^["'`]+|["'`]+$/g, "")
+          .trim();
+        if (/^[gimsuy]+$/.test(cleanedFlags)) {
+          try {
+            const tableCheck = await validateTableExists(
+              adapter,
+              parsedTbl.schema,
+            );
+            await validateColumnExists(
+              adapter,
+              parsedTbl.schema,
+              parsedTbl.table,
+            );
+            input.flags = cleanedFlags;
+            input.pattern = input.column;
+            input.table = parsedTbl.schema;
+            input.column = parsedTbl.table;
+            return tableCheck;
+          } catch {
+            // Fall through
+          }
+        }
       }
     }
     throw err;

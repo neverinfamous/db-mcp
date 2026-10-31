@@ -4935,6 +4935,19 @@ function normalizeParams(
     const isRegExpValue = (v: unknown): boolean =>
       v instanceof RegExp ||
       Object.prototype.toString.call(v) === "[object RegExp]";
+    const isRegexFlagsArg = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const cleaned = v
+        .trim()
+        .replace(/^["'`]+|["'`]+$/g, "")
+        .trim();
+      return (
+        cleaned.length >= 1 &&
+        cleaned.length <= 6 &&
+        /^[gimsuy]+$/.test(cleaned) &&
+        new Set(cleaned).size === cleaned.length
+      );
+    };
     const cleanSchemaStr = (s: string): string =>
       s
         .trim()
@@ -5035,13 +5048,28 @@ function normalizeParams(
             !isWhereString(args[3]) &&
             !isBoolArg(args[3]) &&
             !isNumericArg(args[3]) &&
-            (typeof args[3] !== "string" ||
-              args.length >= 5 ||
-              !/^[gimsuy]*$/.test(args[3].trim())))));
-    const firstArgDotParts =
-      !hasLeadingSchema && typeof args[0] === "string"
-        ? splitUnquotedDotsLocal(args[0].trim()).filter((p) => p !== "")
-        : [];
+            (!isRegexFlagsArg(args[3]) ||
+              (args.length >= 5 && isRegexFlagsArg(args[4]))))));
+    const firstArgDotParts = (() => {
+      if (hasLeadingSchema || typeof args[0] !== "string") return [];
+      const trimmedFirst = args[0].trim();
+      const rawParts = splitUnquotedDotsLocal(trimmedFirst).filter(
+        (p) => p !== "",
+      );
+      if (
+        rawParts.length === 1 &&
+        trimmedFirst.includes(".") &&
+        ((trimmedFirst.startsWith('"') && trimmedFirst.endsWith('"')) ||
+          (trimmedFirst.startsWith("'") && trimmedFirst.endsWith("'")) ||
+          (trimmedFirst.startsWith("`") && trimmedFirst.endsWith("`")) ||
+          (trimmedFirst.startsWith("[") && trimmedFirst.endsWith("]")))
+      ) {
+        return splitUnquotedDotsLocal(trimmedFirst.slice(1, -1).trim()).filter(
+          (p) => p !== "",
+        );
+      }
+      return rawParts;
+    })();
     const hasTwoArgQualifiedCol =
       !hasLeadingSchema &&
       args.length >= 2 &&
@@ -5050,6 +5078,8 @@ function normalizeParams(
       (args.length === 2 ||
         firstArgDotParts.length >= 3 ||
         isRegExpValue(args[1]) ||
+        (!["main", "temp"].includes(cleanSchemaStr(firstArgDotParts[0] ?? "")) &&
+          (!isColIdentifier(args[1]) || isWhereString(args[2]))) ||
         (typeof args[2] !== "string" && !isRegExpValue(args[2])));
     const startIdx = hasSchemaTableOptionsOnly
       ? 2
@@ -25210,9 +25240,17 @@ function normalizeParams(
                                                 typeof v === "boolean" ||
                                                 v === 1 ||
                                                 v === 0 ||
+                                                v === 1n ||
+                                                v === 0n ||
                                                 (typeof v === "string" &&
                                                   /^(?:true|false|1|0)$/i.test(
-                                                    v.trim(),
+                                                    v
+                                                      .trim()
+                                                      .replace(
+                                                        /^["'`]+|["'`]+$/g,
+                                                        "",
+                                                      )
+                                                      .trim(),
                                                   ))
                                               );
                                             }))

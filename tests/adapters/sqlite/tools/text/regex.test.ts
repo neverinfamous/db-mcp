@@ -565,6 +565,63 @@ describe("Text Regex Tools", () => {
       expect(cmStrBool.success).toBe(true);
       expect(cmStrBool.rowCount).toBe(1);
       expect(cmStrBool.matches[0]?.["id"]).toBe(2);
+
+      // 4. Alphanumeric pattern with flags + trailing args, 2-part table.col with flags, and outer-quoted table.col derivation
+      const cmAlphaPattern = (await textApi["regexMatch"]?.(
+        "cond_tbl",
+        "email",
+        "vip",
+        "i",
+        false,
+      )) as { success: boolean; rowCount: number };
+      expect(cmAlphaPattern.success).toBe(true);
+      expect(cmAlphaPattern.rowCount).toBe(1);
+
+      const cmDottedFlags = (await textApi["regexMatch"]?.(
+        "cond_tbl.email",
+        "@example\\.com$",
+        "i",
+      )) as { success: boolean; rowCount: number };
+      expect(cmDottedFlags.success).toBe(true);
+      expect(cmDottedFlags.rowCount).toBe(2);
+
+      const cmDottedAlphaFlags = (await textApi["regexExtract"]?.(
+        "cond_tbl.email",
+        "vip",
+        "i",
+      )) as {
+        success: boolean;
+        rowCount: number;
+        matches: Record<string, unknown>[];
+      };
+      expect(cmDottedAlphaFlags.success).toBe(true);
+      expect(cmDottedAlphaFlags.rowCount).toBe(1);
+      expect(cmDottedAlphaFlags.matches[0]?.["extracted"]).toBe("VIP");
+
+      const cmOuterQuoted = (await textApi["regexMatch"]?.(
+        '"cond_tbl.email"',
+        "^vip@",
+        "i",
+      )) as { success: boolean; rowCount: number };
+      expect(cmOuterQuoted.success).toBe(true);
+      expect(cmOuterQuoted.rowCount).toBe(1);
+
+      const outerColRes = (await tools.get("sqlite_regex_match")?.({
+        column: '"main.cond_tbl.email"',
+        pattern: "^vip@",
+        flags: "i",
+      })) as { success: boolean; rowCount: number };
+      expect(outerColRes.success).toBe(true);
+      expect(outerColRes.rowCount).toBe(1);
+
+      const outerTblRes = (await tools.get("sqlite_regex_extract")?.({
+        table: '"cond_tbl.email"',
+        pattern: "@([a-z.]+)",
+        flags: "i",
+        groupIndex: 1,
+      })) as { success: boolean; rowCount: number };
+      expect(outerTblRes.success).toBe(true);
+      expect(outerTblRes.rowCount).toBe(2);
     });
   });
 });
