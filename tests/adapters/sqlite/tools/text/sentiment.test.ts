@@ -617,6 +617,63 @@ describe("Text Sentiment Tool", () => {
       expect(bigIntBoolStandalone?.["success"]).toBe(true);
       expect(bigIntBoolStandalone?.["matchedPositive"]).toContain("amazing");
 
+      // Outer-quoted 2-part/3-part column without table & omitted-column table="table.col"
+      const outerQuoted2PartOnly = await textApi["sentiment"]?.({
+        column: '"feedback.msg"',
+      });
+      expect(outerQuoted2PartOnly?.["success"]).toBe(true);
+      expect(outerQuoted2PartOnly?.["rowCount"]).toBe(3);
+
+      const outerQuoted3PartOnly = await textApi["sentiment"]?.({
+        column: '"main.feedback.msg"',
+      });
+      expect(outerQuoted3PartOnly?.["success"]).toBe(true);
+      expect(outerQuoted3PartOnly?.["rowCount"]).toBe(3);
+
+      const omittedColTable2Part = await textApi["sentiment"]?.({
+        table: "feedback.msg",
+      });
+      expect(omittedColTable2Part?.["success"]).toBe(true);
+      expect(omittedColTable2Part?.["rowCount"]).toBe(3);
+
+      const omittedColTable3Part = await textApi["sentiment"]?.({
+        table: "aux_sent.aux_fb.msg",
+      });
+      expect(omittedColTable3Part?.["success"]).toBe(true);
+      expect(omittedColTable3Part?.["rowCount"]).toBe(1);
+
+      // 2-arg positional (schema, "table.col") and swapped ("table.col", schema)
+      const schemaDottedCol = await textApi["sentiment"]?.("aux_sent", "aux_fb.msg");
+      expect(schemaDottedCol?.["success"]).toBe(true);
+      expect(schemaDottedCol?.["rowCount"]).toBe(1);
+
+      const swappedDottedCol = await textApi["sentiment"]?.("aux_fb.msg", "aux_sent");
+      expect(swappedDottedCol?.["success"]).toBe(true);
+      expect(swappedDottedCol?.["rowCount"]).toBe(1);
+
+      // 2-arg positional ("table.col", { limit }) & quoted boolean strings
+      const dottedColOpts = await textApi["sentiment"]?.("feedback.msg", {
+        limit: 2,
+      });
+      expect(dottedColOpts?.["success"]).toBe(true);
+      expect(dottedColOpts?.["rowCount"]).toBe(2);
+
+      const quotedBoolStandalone = await textApi["sentiment"]?.(
+        "amazing wonderful",
+        "'true'",
+      );
+      expect(quotedBoolStandalone?.["success"]).toBe(true);
+      expect(quotedBoolStandalone?.["matchedPositive"]).toContain("amazing");
+
+      const quotedBoolTableMode = await textApi["sentiment"]?.(
+        "feedback",
+        "msg",
+        "'true'",
+        2,
+      );
+      expect(quotedBoolTableMode?.["success"]).toBe(true);
+      expect(quotedBoolTableMode?.["rowCount"]).toBe(2);
+
       await adapter.executeScript(`DETACH DATABASE aux_sent`);
     });
   });

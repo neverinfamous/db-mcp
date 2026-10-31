@@ -648,7 +648,8 @@ async function createSyncTriggers(
   const ftsTableBaseName = targetTableBaseName ?? ftsParsed.table;
   const effectiveTSchema = tSchema !== undefined ? tSchema : (ftsParsed.schema ?? null);
   const schemaPrefix = effectiveTSchema ? `${effectiveTSchema}.` : "";
-  const safeSchemaPrefix = effectiveTSchema ? `${quoteSingleIdentifier(effectiveTSchema)}.` : "";
+  const sqlSchema = effectiveTSchema ?? "main";
+  const safeSchemaPrefix = `${quoteSingleIdentifier(sqlSchema)}.`;
   const safeFtsTableTriggerBody = quoteSingleIdentifier(ftsTableBaseName);
   const safeFtsTableCol = quoteSingleIdentifier(ftsTableBaseName);
 

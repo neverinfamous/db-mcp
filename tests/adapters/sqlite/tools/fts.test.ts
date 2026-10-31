@@ -1390,6 +1390,94 @@ describe("FTS Tools", () => {
       );
       expect(parenTermSearch?.["success"]).toBe(true);
       expect(parenTermSearch?.["rowCount"]).toBe(1);
+
+      // 7. ftsCreate prefix with JSON array string and TypedArray, quoted positional args,
+      // 3-arg (schema, table, { sourceTable, columns }), and main vs temp shadow trigger safety
+      const jsonPrefixRes = await textApi["ftsCreate"]?.({
+        tableName: "fts_json_prefix",
+        columns: ["title"],
+        prefix: "[2, 3]",
+      });
+      expect(jsonPrefixRes?.["success"]).toBe(true);
+
+      const typedPrefixRes = await textApi["ftsCreate"]?.({
+        tableName: "fts_typed_prefix",
+        columns: ["title"],
+        prefix: new Uint32Array([2, 3]),
+      });
+      expect(typedPrefixRes?.["success"]).toBe(true);
+
+      const quotedPosCreate = await textApi["ftsCreate"]?.(
+        "fts_quoted_pos",
+        ["title"],
+        "'porter'",
+        "'column'",
+        "'2 3'",
+        "'false'",
+      );
+      expect(quotedPosCreate?.["success"]).toBe(true);
+
+      // Shadowing temp table should not hijack triggers when tableName is unqualified and sourceTable is main.src
+      await adapter.executeWriteQuery(
+        `CREATE TABLE main.shadow_src (id INTEGER PRIMARY KEY, body TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO main.shadow_src VALUES (1, 'initial main row')`,
+      );
+
+      const schema3ArgCreate = await textApi["ftsCreate"]?.(
+        "main",
+        "fts_3arg_schema",
+        {
+          sourceTable: "shadow_src",
+          columns: ["body"],
+          createTriggers: false,
+        },
+      );
+      expect(schema3ArgCreate?.["success"]).toBe(true);
+      expect(schema3ArgCreate?.["triggersCreated"]).toBeUndefined();
+      const schema3Search = await textApi["ftsSearch"]?.("fts_3arg_schema", "initial");
+      expect(schema3Search?.["rowCount"]).toBe(1);
+
+      const swapped3ArgCreate = await textApi["ftsCreate"]?.(
+        "fts_3arg_swapped",
+        "main",
+        {
+          sourceTable: "shadow_src",
+          columns: ["body"],
+          createTriggers: false,
+        },
+      );
+      expect(swapped3ArgCreate?.["success"]).toBe(true);
+      expect(swapped3ArgCreate?.["triggersCreated"]).toBeUndefined();
+      const swapped3Search = await textApi["ftsSearch"]?.("fts_3arg_swapped", "initial");
+      expect(swapped3Search?.["rowCount"]).toBe(1);
+
+      await adapter.executeWriteQuery(
+        `CREATE TEMP TABLE shadow_src (id INTEGER PRIMARY KEY, body TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO temp.shadow_src VALUES (1, 'initial temp row')`,
+      );
+      const shadowFtsRes = await textApi["ftsCreate"]?.({
+        tableName: "shadow_fts",
+        sourceTable: "main.shadow_src",
+        columns: ["body"],
+        createTriggers: true,
+      });
+      expect(shadowFtsRes?.["success"]).toBe(true);
+      expect(Array.isArray(shadowFtsRes?.["triggersCreated"])).toBe(true);
+
+      await adapter.executeWriteQuery(
+        `INSERT INTO main.shadow_src VALUES (2, 'second main row')`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO temp.shadow_src VALUES (2, 'second temp row')`,
+      );
+      const shadowCheck = await adapter.executeReadQuery(
+        `SELECT COUNT(*) AS c FROM main.shadow_fts WHERE shadow_fts MATCH 'second'`,
+      );
+      expect(shadowCheck.rows?.[0]?.["c"]).toBe(1);
     });
   });
 });

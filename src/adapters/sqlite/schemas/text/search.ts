@@ -1326,13 +1326,13 @@ const resolveSentimentAliases = (val: unknown): unknown => {
       res["db"],
       res["alias"],
     );
-    let table = pickAliasValue(
+    const rawTable = pickAliasValue(
       res["table"],
       res["tableName"],
       res["name"],
       res["tbl"],
     );
-    let column = unwrapSingleColumnValue(
+    const rawColumn = unwrapSingleColumnValue(
       pickAliasValue(
         res["column"],
         res["columnName"],
@@ -1344,36 +1344,22 @@ const resolveSentimentAliases = (val: unknown): unknown => {
         res["fields"],
       ),
     );
-    if (
-      (table === undefined || (typeof table === "string" && table.trim() === "")) &&
-      res["text"] === undefined &&
-      typeof column === "string" &&
-      column.includes(".")
-    ) {
-      const dotParts = splitUnquotedDots(column.trim());
-      if (
-        dotParts.length === 2 &&
-        dotParts[0] !== undefined &&
-        dotParts[0] !== "" &&
-        dotParts[1] !== undefined &&
-        dotParts[1] !== ""
-      ) {
-        table = dotParts[0];
-        column = dotParts[1];
-      } else if (
-        dotParts.length === 3 &&
-        dotParts[0] !== undefined &&
-        dotParts[0] !== "" &&
-        dotParts[1] !== undefined &&
-        dotParts[1] !== "" &&
-        dotParts[2] !== undefined &&
-        dotParts[2] !== ""
-      ) {
-        table = `${dotParts[0]}.${dotParts[1]}`;
-        column = dotParts[2];
-      }
-    }
-    table = qualifyWithSchema(rawSchema, table);
+    const derived =
+      res["text"] === undefined
+        ? deriveTableFromQualifiedColumn(
+            typeof rawTable === "string" && rawTable.trim() === ""
+              ? undefined
+              : rawTable,
+            rawColumn,
+          )
+        : { table: rawTable, column: rawColumn };
+    const table = qualifyWithSchema(
+      rawSchema,
+      derived.table === undefined && rawTable !== undefined
+        ? rawTable
+        : derived.table,
+    );
+    const column = derived.column;
     const returnWords =
       res["returnWords"] ?? res["words"] ?? res["includeWords"] ?? res["matchedWords"];
     const limit = res["limit"] ?? res["maxResults"] ?? res["maxRows"] ?? res["topK"];

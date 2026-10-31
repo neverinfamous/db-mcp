@@ -480,8 +480,23 @@ export const FtsCreateSchema = z.preprocess(
           return Array.from(val as Iterable<unknown>).join(" ");
         }
         if (Array.isArray(val)) return val.join(" ");
+        if (isNumericTypedArray(val) || isBigIntTypedArray(val)) {
+          return Array.from(val as ArrayLike<unknown>).join(" ");
+        }
         if (typeof val === "string") {
-          return stripSurroundingQuotes(val).replace(/,/g, " ").trim();
+          const stripped = stripSurroundingQuotes(val);
+          if (stripped.startsWith("[") && stripped.endsWith("]")) {
+            try {
+              const parsed: unknown = JSON.parse(stripped);
+              if (Array.isArray(parsed)) {
+                return parsed.join(" ").trim();
+              }
+            } catch {
+              /* fall through */
+            }
+            return stripped.slice(1, -1).replace(/,/g, " ").trim();
+          }
+          return stripped.replace(/,/g, " ").trim();
         }
         return val;
       }, z.string().optional().describe("Prefix indexing parameter (e.g. '2 3' or [2, 3])")),

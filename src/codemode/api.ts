@@ -1663,6 +1663,11 @@ function normalizeParams(
     methodName === "textSentiment" ||
     scopedKey === "text.textSentiment"
   ) {
+    const stripSentQuotes = (s: string): string =>
+      s
+        .trim()
+        .replace(/^["'`]+|["'`]+$/g, "")
+        .trim();
     if (
       args.length >= 2 &&
       typeof args[0] === "string" &&
@@ -1672,7 +1677,7 @@ function normalizeParams(
         args[1] === 1n ||
         args[1] === 0n ||
         (typeof args[1] === "string" &&
-          /^(?:true|false|1|0)$/i.test(args[1].trim()) &&
+          /^(?:true|false|1|0)$/i.test(stripSentQuotes(args[1])) &&
           (args.length === 2 || /\s/.test(args[0].trim()))))
     ) {
       const result: Record<string, unknown> = {
@@ -1714,6 +1719,23 @@ function normalizeParams(
         "column_name" in args[1] ||
         "col" in args[1] ||
         "field" in args[1];
+      const hasTableModeOnlyOpt =
+        hasSchemaOpt ||
+        "limit" in args[1] ||
+        "maxResults" in args[1] ||
+        "max_results" in args[1] ||
+        "maxRows" in args[1] ||
+        "max_rows" in args[1] ||
+        "topK" in args[1] ||
+        "top_k" in args[1] ||
+        "offset" in args[1] ||
+        "skip" in args[1] ||
+        "conditions" in args[1] ||
+        "condition" in args[1] ||
+        "filter" in args[1] ||
+        "where" in args[1] ||
+        "whereClause" in args[1] ||
+        "where_clause" in args[1];
       if (hasTableOpt && !hasSchemaOpt) {
         const result: Record<string, unknown> = {
           schema: args[0],
@@ -1729,7 +1751,7 @@ function normalizeParams(
         applyConditionPolymorphism(result);
         return result;
       }
-      if (hasColumnOpt) {
+      if (hasColumnOpt || (hasTableModeOnlyOpt && args[0].includes("."))) {
         const result: Record<string, unknown> = {
           table: args[0],
         };
@@ -1774,7 +1796,7 @@ function normalizeParams(
         args.length >= 3 &&
         isSchemaIdentifier(args[0]) &&
         typeof args[2] === "string" &&
-        !/^(?:true|false|-?\d+)$/i.test(args[2].trim()) &&
+        !/^(?:true|false|-?\d+)$/i.test(stripSentQuotes(args[2])) &&
         !isWhereStr(args[2]);
       const hasSchemaTableOptionsOnly =
         !hasLeadingSchema &&
@@ -1833,14 +1855,15 @@ function normalizeParams(
           (typeof arg === "boolean" ||
             arg === 1n ||
             arg === 0n ||
-            (typeof arg === "string" && /^(?:true|false)$/i.test(arg.trim()))) &&
+            (typeof arg === "string" &&
+              /^(?:true|false)$/i.test(stripSentQuotes(arg)))) &&
           result["returnWords"] === undefined
         ) {
           result["returnWords"] = arg;
         } else if (
           typeof arg === "number" ||
           typeof arg === "bigint" ||
-          (typeof arg === "string" && /^-?\d+$/.test(arg.trim()))
+          (typeof arg === "string" && /^-?\d+$/.test(stripSentQuotes(arg)))
         ) {
           if (result["limit"] === undefined) {
             result["limit"] = arg;
@@ -4634,6 +4657,11 @@ function normalizeParams(
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim()
         .toLowerCase();
+    const stripFtsQuotes = (s: string): string =>
+      s
+        .trim()
+        .replace(/^["'`]+|["'`]+$/g, "")
+        .trim();
     const isSchemaIdentifier = (s: string): boolean => {
       const cleaned = cleanSchemaStr(s);
       return cleaned !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleaned);
@@ -4641,17 +4669,36 @@ function normalizeParams(
     const isFtsOptionKeyword = (v: unknown): boolean =>
       typeof v === "string" &&
       /^(?:unicode61|ascii|porter|trigram|full|column|none|true|false|\d+(?:[\s,]+\d+)*)$/i.test(
-        v.trim(),
+        stripFtsQuotes(v),
       );
     const isSetOrArray = (v: unknown): boolean =>
       Array.isArray(v) ||
       v instanceof Set ||
       Object.prototype.toString.call(v) === "[object Set]";
+    const hasThirdSourceTableOpt =
+      args.length === 3 &&
+      isRecord(args[2]) &&
+      !(
+        "schema" in args[2] ||
+        "database" in args[2] ||
+        "db" in args[2] ||
+        "alias" in args[2]
+      ) &&
+      ("sourceTable" in args[2] ||
+        "source_table" in args[2] ||
+        "contentTable" in args[2] ||
+        "content_table" in args[2] ||
+        "source" in args[2] ||
+        "content" in args[2]);
     const hasLeadingSchema =
       args.length >= 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
       (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
+        hasThirdSourceTableOpt ||
+        (args.length === 3 &&
+          isRecord(args[2]) &&
+          ["main", "temp"].includes(cleanSchemaStr(args[1]))) ||
         (args.length >= 4 &&
           isSchemaIdentifier(args[0]) &&
           typeof args[2] === "string" &&
@@ -4689,13 +4736,11 @@ function normalizeParams(
       typeof thirdArg === "boolean" ||
       typeof thirdArg === "number" ||
       typeof thirdArg === "bigint" ||
-      (typeof thirdArg === "string" &&
-        /^(?:unicode61|ascii|porter|trigram|full|column|none|true|false|\d+(?:[\s,]+\d+)*)$/i.test(
-          thirdArg.trim(),
-        ));
+      isFtsOptionKeyword(thirdArg);
     const isStandalonePositional =
       args.length >= 2 + schemaOffset &&
       (isSetOrArray(secondArg) ||
+        (hasLeadingSchema && isRecord(secondArg)) ||
         (typeof secondArg === "string" &&
           (args.length === 2 + schemaOffset ||
             secondArg.includes(",") ||
@@ -4721,7 +4766,8 @@ function normalizeParams(
       if (i === args.length - 1 && isRecord(arg)) {
         break;
       }
-      const trimmedStr = typeof arg === "string" ? arg.trim().toLowerCase() : "";
+      const trimmedStr =
+        typeof arg === "string" ? stripFtsQuotes(arg).toLowerCase() : "";
       if (
         (typeof arg === "boolean" ||
           trimmedStr === "true" ||

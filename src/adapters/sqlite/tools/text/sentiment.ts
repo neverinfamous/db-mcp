@@ -29,6 +29,7 @@ import {
 import {
   parseTableReference,
   quoteSingleIdentifier,
+  unquoteIdentifier,
 } from "../../../../utils/index.js";
 import { TextSentimentOutputSchema } from "../../schemas/text.js";
 import { TextSentimentSchema } from "../../schemas/text.js";
@@ -201,7 +202,7 @@ export function createTextSentimentTool(
         }
 
         let rawTable = parsed.table?.trim();
-        const rawColumn = parsed.column?.trim();
+        let rawColumn = parsed.column?.trim();
         if (!rawTable || !rawColumn) {
           throw new ValidationError(
             "Must provide either 'text' or both 'table' and 'column'",
@@ -213,8 +214,34 @@ export function createTextSentimentTool(
         try {
           tableCheck = await validateTableExists(adapter, rawTable);
         } catch (err: unknown) {
-          const parsedTbl = parseTableReference(rawTable);
-          if (parsedTbl.schema !== undefined && parsedTbl.schema !== "") {
+          let parsedTbl = parseTableReference(rawTable);
+          if (
+            parsedTbl.schema === undefined &&
+            rawTable.includes(".") &&
+            unquoteIdentifier(rawTable) !== rawTable
+          ) {
+            parsedTbl = parseTableReference(unquoteIdentifier(rawTable));
+          }
+          if (parsedTbl.schema === undefined && rawColumn.includes(".")) {
+            let parsedCol = parseTableReference(rawColumn);
+            if (
+              parsedCol.schema === undefined &&
+              unquoteIdentifier(rawColumn) !== rawColumn
+            ) {
+              parsedCol = parseTableReference(unquoteIdentifier(rawColumn));
+            }
+            if (parsedCol.schema !== undefined && parsedCol.table !== "") {
+              const candidateTable = buildAttachedCandidateTable(
+                rawTable,
+                parsedCol.schema,
+              );
+              tableCheck = await validateTableExists(adapter, candidateTable);
+              rawTable = candidateTable;
+              rawColumn = parsedCol.table;
+            } else {
+              throw err;
+            }
+          } else if (parsedTbl.schema !== undefined && parsedTbl.schema !== "") {
             const dbList = await adapter.executeReadQuery(
               "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
               [parsedTbl.table],
@@ -227,7 +254,25 @@ export function createTextSentimentTool(
               tableCheck = await validateTableExists(adapter, swappedTable);
               rawTable = swappedTable;
             } else {
-              throw err;
+              const cleanColSchema = unquoteIdentifier(rawColumn);
+              const dbListCol = await adapter.executeReadQuery(
+                "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
+                [cleanColSchema],
+              );
+              if (
+                (dbListCol.rows ?? []).length > 0 ||
+                ["main", "temp"].includes(cleanColSchema.toLowerCase())
+              ) {
+                const candidateTable = buildAttachedCandidateTable(
+                  cleanColSchema,
+                  parsedTbl.schema,
+                );
+                tableCheck = await validateTableExists(adapter, candidateTable);
+                rawTable = candidateTable;
+                rawColumn = parsedTbl.table;
+              } else {
+                throw err;
+              }
             }
           } else {
             throw err;
