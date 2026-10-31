@@ -115,29 +115,53 @@ export function createRowNumberTool(
           }
           const cleanSchemaCandidate = unquoteIdentifier(input.table.trim());
           if (input.table.includes(".")) {
-            const parsedFailed = parseTableReference(input.table);
+            let recoveredCheck: { schema?: string; table: string } | undefined;
+            const splitTbl = splitDottedTableColumn(input.table);
+            const cleanOrderSchema = unquoteIdentifier(input.orderBy.trim());
             if (
-              parsedFailed.schema !== undefined &&
-              parsedFailed.schema !== "" &&
-              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(parsedFailed.table)
+              splitTbl !== null &&
+              input.partitionBy === undefined &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanOrderSchema)
             ) {
-              const swappedTablePart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
-                parsedFailed.schema,
-              )
-                ? parsedFailed.schema
-                : quoteSingleIdentifier(parsedFailed.schema);
-              const swappedSchemaTable = `${parsedFailed.table}.${swappedTablePart}`;
+              const schemaTableCandidate = `${cleanOrderSchema}.${splitTbl.table}`;
               try {
-                tableCheck = await validateWindowTableExists(
+                recoveredCheck = await validateWindowTableExists(
                   adapter,
-                  swappedSchemaTable,
+                  schemaTableCandidate,
                 );
-                input.table = swappedSchemaTable;
+                input.table = schemaTableCandidate;
+                input.orderBy = splitTbl.column;
               } catch {
+                // fall through
+              }
+            }
+            if (recoveredCheck !== undefined) {
+              tableCheck = recoveredCheck;
+            } else {
+              const parsedFailed = parseTableReference(input.table);
+              if (
+                parsedFailed.schema !== undefined &&
+                parsedFailed.schema !== "" &&
+                /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(parsedFailed.table)
+              ) {
+                const swappedTablePart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
+                  parsedFailed.schema,
+                )
+                  ? parsedFailed.schema
+                  : quoteSingleIdentifier(parsedFailed.schema);
+                const swappedSchemaTable = `${parsedFailed.table}.${swappedTablePart}`;
+                try {
+                  tableCheck = await validateWindowTableExists(
+                    adapter,
+                    swappedSchemaTable,
+                  );
+                  input.table = swappedSchemaTable;
+                } catch {
+                  throw err;
+                }
+              } else {
                 throw err;
               }
-            } else {
-              throw err;
             }
           } else if (
             /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
@@ -176,6 +200,36 @@ export function createRowNumberTool(
                   throw err;
                 }
               }
+            }
+          } else if (
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
+            input.orderBy.includes(".")
+          ) {
+            const splitOrder = splitDottedTableColumn(input.orderBy);
+            if (splitOrder !== null) {
+              const candidateFromOrderSplit = `${cleanSchemaCandidate}.${splitOrder.table}`;
+              try {
+                tableCheck = await validateWindowTableExists(
+                  adapter,
+                  candidateFromOrderSplit,
+                );
+                input.table = candidateFromOrderSplit;
+                input.orderBy = splitOrder.column;
+              } catch {
+                const swappedFromOrderSplit = `${unquoteIdentifier(splitOrder.table)}.${input.table.trim()}`;
+                try {
+                  tableCheck = await validateWindowTableExists(
+                    adapter,
+                    swappedFromOrderSplit,
+                  );
+                  input.table = swappedFromOrderSplit;
+                  input.orderBy = splitOrder.column;
+                } catch {
+                  throw err;
+                }
+              }
+            } else {
+              throw err;
             }
           } else {
             throw err;

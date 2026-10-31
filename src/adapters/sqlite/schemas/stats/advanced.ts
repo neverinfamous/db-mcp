@@ -350,9 +350,53 @@ const TEST_TYPE_MAP: Record<string, string> = {
   "chi2": "chi_square",
 };
 
+const splitLastUnquotedDot = (
+  raw: string,
+): { table: string; column: string } | null => {
+  const trimmed = raw.trim();
+  let quoteChar: string | null = null;
+  let lastDotIdx = -1;
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i] ?? "";
+    if (quoteChar !== null) {
+      if (
+        (quoteChar === "[" && ch === "]") ||
+        (quoteChar !== "[" && ch === quoteChar)
+      ) {
+        if (quoteChar !== "[" && trimmed[i + 1] === quoteChar) {
+          i++;
+        } else {
+          quoteChar = null;
+        }
+      }
+    } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+      quoteChar = ch;
+    } else if (ch === ".") {
+      lastDotIdx = i;
+    }
+  }
+  if (lastDotIdx <= 0 || lastDotIdx >= trimmed.length - 1) return null;
+  const tablePart = trimmed.slice(0, lastDotIdx).trim();
+  const columnPart = trimmed.slice(lastDotIdx + 1).trim();
+  if (
+    tablePart === "" ||
+    columnPart === "" ||
+    /^(?:""|''|``|\[\])$/.test(tablePart) ||
+    /^(?:""|''|``|\[\])$/.test(columnPart)
+  ) {
+    return null;
+  }
+  return { table: tablePart, column: columnPart };
+};
+
 const coerceTestType = (val: unknown): unknown => {
   if (typeof val === "string") {
-    const normalized = val.trim().toLowerCase().replace(/[\s-]+/g, "_");
+    const normalized = val
+      .trim()
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .trim()
+      .toLowerCase()
+      .replace(/[\s-]+/g, "_");
     return TEST_TYPE_MAP[normalized] ?? val;
   }
   return val;
@@ -440,6 +484,17 @@ const resolveHypothesisAliases = (raw: unknown): unknown => {
   } else if (coercedType === "ttest_two") {
     if (obj["column2"] === undefined && obj["groupColumn"] !== undefined) {
       obj["column2"] = obj["groupColumn"];
+    }
+  }
+  if (
+    (obj["table"] === undefined ||
+      (typeof obj["table"] === "string" && obj["table"].trim() === "")) &&
+    typeof obj["column"] === "string"
+  ) {
+    const splitCol = splitLastUnquotedDot(obj["column"]);
+    if (splitCol !== null) {
+      obj["table"] = splitCol.table;
+      obj["column"] = splitCol.column;
     }
   }
   for (const k of ["column2", "groupColumn", "expectedMean", "whereClause", "conditions"]) {
@@ -857,6 +912,35 @@ const resolveWindowRowNumberAliases = (raw: unknown): unknown => {
   const dir = obj["direction"] ?? obj["orderDirection"] ?? obj["sortOrder"] ?? obj["dir"];
   obj["orderBy"] = appendOrderDirection(obj["orderBy"], dir);
   if (
+    (obj["table"] === undefined ||
+      (typeof obj["table"] === "string" && obj["table"].trim() === "")) &&
+    typeof obj["orderBy"] === "string"
+  ) {
+    const rawOrder = obj["orderBy"].trim();
+    const maskedOrder = rawOrder.replace(
+      /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+      (m) => "x".repeat(m.length),
+    );
+    const commaIdx = maskedOrder.indexOf(",");
+    if (commaIdx === -1) {
+      const splitOrder = splitLastUnquotedDot(rawOrder);
+      if (splitOrder !== null) {
+        obj["table"] = splitOrder.table;
+        obj["orderBy"] = splitOrder.column;
+      }
+    } else {
+      const firstClause = rawOrder.slice(0, commaIdx).trim();
+      const firstColOnly = firstClause.replace(
+        /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
+        "",
+      );
+      const splitFirst = splitLastUnquotedDot(firstColOnly);
+      if (splitFirst !== null) {
+        obj["table"] = splitFirst.table;
+      }
+    }
+  }
+  if (
     obj["partitionBy"] instanceof Set ||
     Object.prototype.toString.call(obj["partitionBy"]) === "[object Set]"
   ) {
@@ -889,6 +973,35 @@ const resolveWindowRankAliases = (raw: unknown): unknown => {
   if (obj["rankColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["rankColumn"];
   const dir = obj["direction"] ?? obj["orderDirection"] ?? obj["sortOrder"] ?? obj["dir"];
   obj["orderBy"] = appendOrderDirection(obj["orderBy"], dir);
+  if (
+    (obj["table"] === undefined ||
+      (typeof obj["table"] === "string" && obj["table"].trim() === "")) &&
+    typeof obj["orderBy"] === "string"
+  ) {
+    const rawOrder = obj["orderBy"].trim();
+    const maskedOrder = rawOrder.replace(
+      /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+      (m) => "x".repeat(m.length),
+    );
+    const commaIdx = maskedOrder.indexOf(",");
+    if (commaIdx === -1) {
+      const splitOrder = splitLastUnquotedDot(rawOrder);
+      if (splitOrder !== null) {
+        obj["table"] = splitOrder.table;
+        obj["orderBy"] = splitOrder.column;
+      }
+    } else {
+      const firstClause = rawOrder.slice(0, commaIdx).trim();
+      const firstColOnly = firstClause.replace(
+        /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
+        "",
+      );
+      const splitFirst = splitLastUnquotedDot(firstColOnly);
+      if (splitFirst !== null) {
+        obj["table"] = splitFirst.table;
+      }
+    }
+  }
   if (obj["type"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["type"];
   if (obj["method"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["method"];
   if (obj["function"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["function"];
@@ -1097,6 +1210,35 @@ const resolveNtileAliases = (raw: unknown): unknown => {
   if (obj["targetColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["targetColumn"];
   const dir = obj["direction"] ?? obj["orderDirection"] ?? obj["sortOrder"] ?? obj["dir"];
   obj["orderBy"] = appendOrderDirection(obj["orderBy"], dir);
+  if (
+    (obj["table"] === undefined ||
+      (typeof obj["table"] === "string" && obj["table"].trim() === "")) &&
+    typeof obj["orderBy"] === "string"
+  ) {
+    const rawOrder = obj["orderBy"].trim();
+    const maskedOrder = rawOrder.replace(
+      /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+      (m) => "x".repeat(m.length),
+    );
+    const commaIdx = maskedOrder.indexOf(",");
+    if (commaIdx === -1) {
+      const splitOrder = splitLastUnquotedDot(rawOrder);
+      if (splitOrder !== null) {
+        obj["table"] = splitOrder.table;
+        obj["orderBy"] = splitOrder.column;
+      }
+    } else {
+      const firstClause = rawOrder.slice(0, commaIdx).trim();
+      const firstColOnly = firstClause.replace(
+        /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
+        "",
+      );
+      const splitFirst = splitLastUnquotedDot(firstColOnly);
+      if (splitFirst !== null) {
+        obj["table"] = splitFirst.table;
+      }
+    }
+  }
   if (obj["buckets"] === null) obj["buckets"] = undefined;
   return obj;
 };

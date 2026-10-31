@@ -11752,6 +11752,8 @@ function normalizeParams(
       if (typeof v !== "string") return undefined;
       const s = v
         .trim()
+        .replace(/^["'`]+|["'`]+$/g, "")
+        .trim()
         .toLowerCase()
         .replace(/[\s-]+/g, "_");
       if (
@@ -11805,6 +11807,45 @@ function normalizeParams(
       return undefined;
     };
 
+    const splitUnquotedDottedHyp = (
+      raw: string,
+    ): { table: string; column: string } | null => {
+      const trimmed = raw.trim();
+      let quoteChar: string | null = null;
+      let lastDotIdx = -1;
+      for (let i = 0; i < trimmed.length; i++) {
+        const ch = trimmed[i] ?? "";
+        if (quoteChar !== null) {
+          if (
+            (quoteChar === "[" && ch === "]") ||
+            (quoteChar !== "[" && ch === quoteChar)
+          ) {
+            if (quoteChar !== "[" && trimmed[i + 1] === quoteChar) {
+              i++;
+            } else {
+              quoteChar = null;
+            }
+          }
+        } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+          quoteChar = ch;
+        } else if (ch === ".") {
+          lastDotIdx = i;
+        }
+      }
+      if (lastDotIdx <= 0 || lastDotIdx >= trimmed.length - 1) return null;
+      const tablePart = trimmed.slice(0, lastDotIdx).trim();
+      const columnPart = trimmed.slice(lastDotIdx + 1).trim();
+      if (
+        tablePart === "" ||
+        columnPart === "" ||
+        /^(?:""|''|``|\[\])$/.test(tablePart) ||
+        /^(?:""|''|``|\[\])$/.test(columnPart)
+      ) {
+        return null;
+      }
+      return { table: tablePart, column: columnPart };
+    };
+
     const isTwoColArrayOrSet = (v: unknown): boolean => {
       const arr =
         v instanceof Set || Object.prototype.toString.call(v) === "[object Set]"
@@ -11848,6 +11889,61 @@ function normalizeParams(
       }
       return false;
     };
+
+    const extractTableFromTwoCols = (v: unknown): string | null => {
+      let firstCol: string | undefined;
+      const arr =
+        v instanceof Set || Object.prototype.toString.call(v) === "[object Set]"
+          ? Array.from(v as Iterable<unknown>)
+          : v;
+      if (Array.isArray(arr) && typeof arr[0] === "string") {
+        firstCol = arr[0];
+      } else if (typeof v === "string") {
+        const trimmed = v.trim();
+        if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+          try {
+            const parsed: unknown = JSON.parse(trimmed);
+            if (Array.isArray(parsed) && typeof parsed[0] === "string") {
+              firstCol = parsed[0];
+            }
+          } catch {
+            // ignore
+          }
+        } else if (trimmed.includes(",")) {
+          firstCol = trimmed.split(",")[0]?.trim();
+        }
+      }
+      if (firstCol === undefined) return null;
+      const split = splitUnquotedDottedHyp(firstCol);
+      return split !== null ? split.table : null;
+    };
+
+    if (isTwoColArrayOrSet(args[0]) || isTwoColString(args[0])) {
+      const tblFromCols = extractTableFromTwoCols(args[0]);
+      if (tblFromCols !== null) {
+        const cleanArg1 =
+          typeof args[1] === "string"
+            ? args[1].replace(/^["'`[]|["'`\]]$/g, "").trim()
+            : "";
+        if (["main", "temp"].includes(cleanArg1.toLowerCase())) {
+          args = [`${cleanArg1}.${tblFromCols}`, args[0], ...args.slice(2)];
+        } else {
+          args = [tblFromCols, ...args];
+        }
+      }
+    } else if (
+      typeof args[0] === "string" &&
+      ["main", "temp"].includes(
+        args[0].replace(/^["'`[]|["'`\]]$/g, "").trim().toLowerCase(),
+      ) &&
+      (isTwoColArrayOrSet(args[1]) || isTwoColString(args[1]))
+    ) {
+      const tblFromCols = extractTableFromTwoCols(args[1]);
+      if (tblFromCols !== null) {
+        const cleanSchema = args[0].replace(/^["'`[]|["'`\]]$/g, "").trim();
+        args = [`${cleanSchema}.${tblFromCols}`, ...args.slice(1)];
+      }
+    }
 
     const detectedTest = args
       .slice(1)
@@ -11893,10 +11989,9 @@ function normalizeParams(
             "column1" in args[2] ||
             "col1" in args[2]));
       const isMainOrTemp = ["main", "temp"].includes(cleanArg0.toLowerCase());
-      const isSwappedMainOrTemp =
-        !isMainOrTemp &&
-        ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
-        !cleanArg0.includes(".");
+      const isArg1MainOrTemp =
+        !isMainOrTemp && ["main", "temp"].includes(cleanArg1.toLowerCase());
+      const isSwappedMainOrTemp = isArg1MainOrTemp && !cleanArg0.includes(".");
       const plainStrings = args.filter(
         (a) =>
           typeof a === "string" &&
@@ -11908,6 +12003,21 @@ function normalizeParams(
       const hasTwoColTuple = args.some(
         (a) => isTwoColArrayOrSet(a) || isTwoColString(a),
       );
+      const colsAfterArg1 = args
+        .slice(2)
+        .filter(
+          (a) =>
+            typeof a === "string" &&
+            classifyHypothesisTest(a) === undefined &&
+            !isNumericArg(a) &&
+            !isWhereString(a) &&
+            !isTwoColString(a),
+        ).length;
+      const neededColsAfterArg1 = hasTwoColTuple
+        ? 0
+        : detectedTest === "ttest_two" || detectedTest === "chi_square"
+          ? 2
+          : 1;
       const expectedTableAndColCount = hasTwoColTuple
         ? 1
         : detectedTest === "ttest_two" || detectedTest === "chi_square"
@@ -11929,24 +12039,40 @@ function normalizeParams(
         !isSecondArgTestType &&
         hasTestOrColAfter
       ) {
-        const combinedTbl =
-          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
-          /^["'`[].*["'`\]]$/.test(rawTbl)
-            ? `${cleanArg0}.${rawTbl}`
-            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
-        args = [combinedTbl, ...args.slice(2)];
+        const splitArg1 =
+          colsAfterArg1 < neededColsAfterArg1
+            ? splitUnquotedDottedHyp(rawTbl)
+            : null;
+        if (splitArg1 !== null) {
+          args = [`${cleanArg0}.${splitArg1.table}`, splitArg1.column, ...args.slice(2)];
+        } else {
+          const combinedTbl =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+            /^["'`[].*["'`\]]$/.test(rawTbl)
+              ? `${cleanArg0}.${rawTbl}`
+              : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+          args = [combinedTbl, ...args.slice(2)];
+        }
       } else if (
-        isSwappedMainOrTemp &&
+        isArg1MainOrTemp &&
         cleanArg0 !== "" &&
         !isSecondArgTestType &&
         hasTestOrColAfter
       ) {
-        const combinedTbl =
-          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
-          /^["'`[].*["'`\]]$/.test(rawArg0)
-            ? `${cleanArg1}.${rawArg0}`
-            : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
-        args = [combinedTbl, ...args.slice(2)];
+        const splitArg0 =
+          colsAfterArg1 < neededColsAfterArg1
+            ? splitUnquotedDottedHyp(rawArg0)
+            : null;
+        if (splitArg0 !== null) {
+          args = [`${cleanArg1}.${splitArg0.table}`, splitArg0.column, ...args.slice(2)];
+        } else if (isSwappedMainOrTemp) {
+          const combinedTbl =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+            /^["'`[].*["'`\]]$/.test(rawArg0)
+              ? `${cleanArg1}.${rawArg0}`
+              : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
+          args = [combinedTbl, ...args.slice(2)];
+        }
       }
     }
     const dynamicMapping: string[] = ["table"];
@@ -12080,8 +12206,62 @@ function normalizeParams(
       return { table: tablePart, column: columnPart };
     };
 
-    if (args.length >= 1 && typeof args[0] === "string") {
+    if (isStringArray(args[0])) {
+      const arr0 =
+        args[0] instanceof Set ||
+        Object.prototype.toString.call(args[0]) === "[object Set]"
+          ? Array.from(args[0] as Iterable<string>)
+          : (args[0] as string[]);
+      const firstColOnly = (arr0[0] ?? "")
+        .trim()
+        .replace(
+          /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
+          "",
+        );
+      const splitArr0 = splitUnquotedDottedRowNum(firstColOnly);
+      if (splitArr0 !== null) {
+        const cleanArg1 =
+          typeof args[1] === "string"
+            ? args[1].replace(/^["'`[]|["'`\]]$/g, "").trim()
+            : "";
+        if (["main", "temp"].includes(cleanArg1.toLowerCase())) {
+          args = [`${cleanArg1}.${splitArr0.table}`, args[0], ...args.slice(2)];
+        } else {
+          args = [splitArr0.table, ...args];
+        }
+      }
+    } else if (
+      typeof args[0] === "string" &&
+      ["main", "temp"].includes(
+        args[0].replace(/^["'`[]|["'`\]]$/g, "").trim().toLowerCase(),
+      ) &&
+      isStringArray(args[1])
+    ) {
+      const arr1 =
+        args[1] instanceof Set ||
+        Object.prototype.toString.call(args[1]) === "[object Set]"
+          ? Array.from(args[1] as Iterable<string>)
+          : (args[1] as string[]);
+      const firstColOnly = (arr1[0] ?? "")
+        .trim()
+        .replace(
+          /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
+          "",
+        );
+      const splitArr1 = splitUnquotedDottedRowNum(firstColOnly);
+      if (splitArr1 !== null) {
+        const cleanSchema = args[0].replace(/^["'`[]|["'`\]]$/g, "").trim();
+        args = [`${cleanSchema}.${splitArr1.table}`, ...args.slice(1)];
+      }
+    } else if (args.length >= 1 && typeof args[0] === "string") {
       const split0 = splitUnquotedDottedRowNum(args[0]);
+      const cleanArg0 = args[0]
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const cleanArg1 =
+        typeof args[1] === "string"
+          ? args[1].replace(/^["'`[]|["'`\]]$/g, "").trim()
+          : "";
       if (
         split0 !== null &&
         !["main", "temp"].includes(
@@ -12089,16 +12269,44 @@ function normalizeParams(
             .replace(/^["'`[]|["'`\]]$/g, "")
             .trim()
             .toLowerCase(),
-        ) &&
-        (args.length === 1 ||
+        )
+      ) {
+        if (["main", "temp"].includes(cleanArg1.toLowerCase())) {
+          args = [`${cleanArg1}.${split0.table}`, split0.column, ...args.slice(2)];
+        } else if (
+          args.length === 1 ||
           isDirectionOnly(args[1]) ||
           isNumericArg(args[1]) ||
           isStringArray(args[1]) ||
           isWhereString(args[1]) ||
           isRecord(args[1]) ||
-          hasOrderModifier(split0.column))
+          hasOrderModifier(split0.column)
+        ) {
+          args = [split0.table, split0.column, ...args.slice(1)];
+        }
+      } else if (
+        ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+        typeof args[1] === "string"
       ) {
-        args = [split0.table, split0.column, ...args.slice(1)];
+        const split1 = splitUnquotedDottedRowNum(args[1]);
+        if (
+          split1 !== null &&
+          !["main", "temp"].includes(
+            split1.table
+              .replace(/^["'`[]|["'`\]]$/g, "")
+              .trim()
+              .toLowerCase(),
+          ) &&
+          (args.length === 2 ||
+            isDirectionOnly(args[2]) ||
+            isNumericArg(args[2]) ||
+            isStringArray(args[2]) ||
+            isWhereString(args[2]) ||
+            isRecord(args[2]) ||
+            hasOrderModifier(split1.column))
+        ) {
+          args = [`${cleanArg0}.${split1.table}`, split1.column, ...args.slice(2)];
+        }
       }
     }
 

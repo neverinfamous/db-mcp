@@ -121,6 +121,22 @@ export async function validateWindowTableExists(
       }
     }
 
+    if ((!listCheck.rows || listCheck.rows.length === 0) && explicitSchema) {
+      // Fallback for swapped (table, schema) references (e.g. '"test_products"."main"' or '"aux_tbl"."aux_db"')
+      let swappedMappedTable = explicitSchema;
+      if (swappedMappedTable.toLowerCase() === "sqlite_master")
+        swappedMappedTable = "sqlite_schema";
+      if (swappedMappedTable.toLowerCase() === "sqlite_temp_master")
+        swappedMappedTable = "sqlite_temp_schema";
+      const swappedCheck = await adapter.executeReadQuery(
+        `SELECT schema, name FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)`,
+        [swappedMappedTable, candidateTable],
+      );
+      if (swappedCheck.rows && swappedCheck.rows.length > 0) {
+        listCheck = swappedCheck;
+      }
+    }
+
     if (listCheck.rows !== undefined && listCheck.rows.length > 0) {
       let resolvedRow = listCheck.rows[0];
       if (listCheck.rows.length > 1) {
@@ -174,11 +190,17 @@ export async function validateWindowTableExists(
     // Ignore error
   }
 
-  // Fallback: check sqlite_master
-  const checkMaster = await adapter.executeReadQuery(
-    `SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND (LOWER(name) = LOWER(?) OR LOWER(name) = LOWER(?)) LIMIT 1`,
-    [tableName, unquoted],
-  );
+  // Fallback: check sqlite_master (only check bare tableName when schema is un-scoped or 'main')
+  const checkMaster =
+    explicitSchema !== undefined && explicitSchema.toLowerCase() !== "main"
+      ? await adapter.executeReadQuery(
+          `SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND LOWER(name) = LOWER(?) LIMIT 1`,
+          [unquoted],
+        )
+      : await adapter.executeReadQuery(
+          `SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND (LOWER(name) = LOWER(?) OR LOWER(name) = LOWER(?)) LIMIT 1`,
+          [tableName, unquoted],
+        );
   const firstRow = checkMaster.rows?.[0];
   if (firstRow) {
     return { table: String(firstRow["name"]) };

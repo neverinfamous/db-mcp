@@ -139,9 +139,83 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
           if (input.table.includes(".")) {
             const splitSwapped = splitDottedTableColumn(input.table);
             if (splitSwapped) {
-              const swappedTable = `${splitSwapped.column}.${splitSwapped.table}`;
-              tableCheck = await validateTableExists(adapter, swappedTable);
-              input.table = swappedTable;
+              let recoveredCheck:
+                | Awaited<ReturnType<typeof validateTableExists>>
+                | undefined;
+              if (
+                (input.testType === "ttest_two" && !input.column2) ||
+                (input.testType === "chi_square" && !input.groupColumn)
+              ) {
+                try {
+                  recoveredCheck = await validateTableExists(
+                    adapter,
+                    splitSwapped.table,
+                  );
+                  if (input.testType === "ttest_two") {
+                    input.column2 = input.column;
+                  } else {
+                    input.groupColumn = input.column;
+                  }
+                  input.column = splitSwapped.column;
+                  input.table = splitSwapped.table;
+                } catch {
+                  // fall through
+                }
+              } else if (
+                input.testType === "ttest_one" &&
+                input.column2 === undefined &&
+                input.groupColumn === undefined
+              ) {
+                const schemaTableCandidate = `${input.column.trim()}.${splitSwapped.table}`;
+                try {
+                  recoveredCheck = await validateTableExists(
+                    adapter,
+                    schemaTableCandidate,
+                  );
+                  input.table = schemaTableCandidate;
+                  input.column = splitSwapped.column;
+                } catch {
+                  // fall through
+                }
+              }
+              if (recoveredCheck !== undefined) {
+                tableCheck = recoveredCheck;
+              } else {
+                const swappedTable = `${splitSwapped.column}.${splitSwapped.table}`;
+                try {
+                  tableCheck = await validateTableExists(adapter, swappedTable);
+                  input.table = swappedTable;
+                } catch {
+                  throw err;
+                }
+              }
+            } else {
+              throw err;
+            }
+          } else if (input.column.includes(".")) {
+            const splitCol = splitDottedTableColumn(input.column);
+            if (splitCol) {
+              const combinedCandidate = `${input.table.trim()}.${splitCol.table}`;
+              try {
+                tableCheck = await validateTableExists(
+                  adapter,
+                  combinedCandidate,
+                );
+                input.table = combinedCandidate;
+                input.column = splitCol.column;
+              } catch {
+                const swappedCandidate = `${splitCol.table}.${input.table.trim()}`;
+                try {
+                  tableCheck = await validateTableExists(
+                    adapter,
+                    swappedCandidate,
+                  );
+                  input.table = swappedCandidate;
+                  input.column = splitCol.column;
+                } catch {
+                  throw err;
+                }
+              }
             } else {
               throw err;
             }
@@ -228,16 +302,18 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
           const statsResult = await adapter.executeReadQuery(
             `WITH data AS (
                SELECT CAST(${safeColumn} AS REAL) as val,
-                      CASE WHEN typeof(${safeColumn}) = 'integer' THEN ${safeColumn} END as int_val
+                      CASE WHEN typeof(${safeColumn}) = 'integer' THEN ${safeColumn} END as int_val,
+                      CASE WHEN typeof(${safeColumn}) = 'real' THEN 1 END as is_real
                FROM ${safeTable}
                WHERE typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999${conditions}
              ),
              stats AS (
                SELECT COUNT(val) as n, AVG(val) as mean, MIN(val) as min_val, MAX(val) as max_val, MAX(ABS(val)) as max_abs,
-                      CAST(MIN(int_val) AS TEXT) as int_min, CAST(MAX(int_val) AS TEXT) as int_max
+                      CAST(MIN(int_val) AS TEXT) as int_min, CAST(MAX(int_val) AS TEXT) as int_max,
+                      COUNT(is_real) as real_count
                FROM data
              )
-             SELECT stats.n, stats.mean, stats.min_val, stats.max_val, stats.max_abs, stats.int_min, stats.int_max,
+             SELECT stats.n, stats.mean, stats.min_val, stats.max_val, stats.max_abs, stats.int_min, stats.int_max, stats.real_count,
                     SUM((data.val - stats.mean) * (data.val - stats.mean)) as sum_sq_diff
              FROM data CROSS JOIN stats`,
             [...whereParams],
@@ -272,12 +348,19 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
             /^-?\d+$/.test(row0["int_max"])
               ? row0["int_max"]
               : null;
-
-          if (
+          const realCount = Number(row0?.["real_count"] ?? 0);
+          const isConst =
             hasMinMax &&
-            minVal === maxVal &&
-            (intMin === null || intMin === intMax)
-          ) {
+            ((realCount === 0 && intMin !== null && intMin === intMax) ||
+              (intMin === null && minVal === maxVal) ||
+              (realCount > 0 &&
+                intMin !== null &&
+                intMin === intMax &&
+                minVal === maxVal &&
+                Number.isInteger(minVal) &&
+                BigInt(minVal).toString() === intMin));
+
+          if (isConst) {
             throw new DbMcpError(
               `Cannot compute t-statistic: stdDev=0.0000, n=${n}. ` +
                 `This may indicate zero variance, non-numeric data, or that column "${input.column}" does not exist.`,
@@ -307,7 +390,7 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
           let tStatistic: number;
 
           if (useIntShift && intMin !== null) {
-            const valExpr = `(CASE WHEN typeof(${safeColumn}) = 'integer' THEN CAST(${safeColumn} - CAST('${intMin}' AS INTEGER) AS REAL) ELSE CAST(${safeColumn} AS REAL) - CAST(CAST('${intMin}' AS INTEGER) AS REAL) END)`;
+            const valExpr = `(CASE WHEN typeof(${safeColumn}) = 'integer' THEN CAST(${safeColumn} - CAST('${intMin}' AS INTEGER) AS REAL) WHEN typeof(${safeColumn}) = 'real' AND ${safeColumn} >= -9223372036854774784.0 AND ${safeColumn} <= 9223372036854774784.0 THEN CAST(CAST(${safeColumn} AS INTEGER) - CAST('${intMin}' AS INTEGER) AS REAL) + (${safeColumn} - CAST(CAST(${safeColumn} AS INTEGER) AS REAL)) ELSE CAST(${safeColumn} AS REAL) - CAST(CAST('${intMin}' AS INTEGER) AS REAL) END)`;
             const intBase = Number(intMin);
             const shiftedStats = await adapter.executeReadQuery(
               `SELECT AVG(${valExpr}) as shifted_mean,
@@ -526,22 +609,26 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
                SELECT
                  CASE WHEN typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999 THEN CAST(${safeColumn} AS REAL) END as val1,
                  CASE WHEN typeof(${safeColumn}) = 'integer' THEN ${safeColumn} END as int_val1,
+                 CASE WHEN typeof(${safeColumn}) = 'real' AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999 THEN 1 END as is_real1,
                  CASE WHEN typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999 THEN CAST(${safeColumn2} AS REAL) END as val2,
-                 CASE WHEN typeof(${safeColumn2}) = 'integer' THEN ${safeColumn2} END as int_val2
+                 CASE WHEN typeof(${safeColumn2}) = 'integer' THEN ${safeColumn2} END as int_val2,
+                 CASE WHEN typeof(${safeColumn2}) = 'real' AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999 THEN 1 END as is_real2
                FROM ${safeTable} WHERE 1=1${conditions}
              ),
              stats AS (
                SELECT
                  COUNT(val1) as n1, AVG(val1) as mean1, MIN(val1) as min1, MAX(val1) as max1, MAX(ABS(val1)) as max_abs1,
                  CAST(MIN(int_val1) AS TEXT) as int_min1, CAST(MAX(int_val1) AS TEXT) as int_max1,
+                 COUNT(is_real1) as real_count1,
                  COUNT(val2) as n2, AVG(val2) as mean2, MIN(val2) as min2, MAX(val2) as max2, MAX(ABS(val2)) as max_abs2,
-                 CAST(MIN(int_val2) AS TEXT) as int_min2, CAST(MAX(int_val2) AS TEXT) as int_max2
+                 CAST(MIN(int_val2) AS TEXT) as int_min2, CAST(MAX(int_val2) AS TEXT) as int_max2,
+                 COUNT(is_real2) as real_count2
                FROM data
              )
              SELECT
-               stats.n1, stats.mean1, stats.min1, stats.max1, stats.max_abs1, stats.int_min1, stats.int_max1,
+               stats.n1, stats.mean1, stats.min1, stats.max1, stats.max_abs1, stats.int_min1, stats.int_max1, stats.real_count1,
                SUM((data.val1 - stats.mean1) * (data.val1 - stats.mean1)) as sum_sq_diff1,
-               stats.n2, stats.mean2, stats.min2, stats.max2, stats.max_abs2, stats.int_min2, stats.int_max2,
+               stats.n2, stats.mean2, stats.min2, stats.max2, stats.max_abs2, stats.int_min2, stats.int_max2, stats.real_count2,
                SUM((data.val2 - stats.mean2) * (data.val2 - stats.mean2)) as sum_sq_diff2
              FROM data CROSS JOIN stats`,
             [...whereParams],
@@ -578,6 +665,7 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
             /^-?\d+$/.test(row0["int_max1"])
               ? row0["int_max1"]
               : null;
+          const realCount1 = Number(row0?.["real_count1"] ?? 0);
 
           const rawMin2 = row0?.["min2"];
           const rawMax2 = row0?.["max2"];
@@ -598,15 +686,28 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
             /^-?\d+$/.test(row0["int_max2"])
               ? row0["int_max2"]
               : null;
+          const realCount2 = Number(row0?.["real_count2"] ?? 0);
 
           const isConst1 =
             hasMinMax1 &&
-            min1 === max1 &&
-            (intMin1 === null || intMin1 === intMax1);
+            ((realCount1 === 0 && intMin1 !== null && intMin1 === intMax1) ||
+              (intMin1 === null && min1 === max1) ||
+              (realCount1 > 0 &&
+                intMin1 !== null &&
+                intMin1 === intMax1 &&
+                min1 === max1 &&
+                Number.isInteger(min1) &&
+                BigInt(min1).toString() === intMin1));
           const isConst2 =
             hasMinMax2 &&
-            min2 === max2 &&
-            (intMin2 === null || intMin2 === intMax2);
+            ((realCount2 === 0 && intMin2 !== null && intMin2 === intMax2) ||
+              (intMin2 === null && min2 === max2) ||
+              (realCount2 > 0 &&
+                intMin2 !== null &&
+                intMin2 === intMax2 &&
+                min2 === max2 &&
+                Number.isInteger(min2) &&
+                BigInt(min2).toString() === intMin2));
 
           if (isConst1 && isConst2) {
             throw new DbMcpError(
@@ -668,11 +769,11 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
             const intBase2 = baseStr2 !== null ? Number(baseStr2) : 0;
             const val1Expr =
               baseStr1 !== null
-                ? `(CASE WHEN typeof(${safeColumn}) = 'integer' THEN CAST(${safeColumn} - CAST('${baseStr1}' AS INTEGER) AS REAL) ELSE CAST(${safeColumn} AS REAL) - CAST(CAST('${baseStr1}' AS INTEGER) AS REAL) END)`
+                ? `(CASE WHEN typeof(${safeColumn}) = 'integer' THEN CAST(${safeColumn} - CAST('${baseStr1}' AS INTEGER) AS REAL) WHEN typeof(${safeColumn}) = 'real' AND ${safeColumn} >= -9223372036854774784.0 AND ${safeColumn} <= 9223372036854774784.0 THEN CAST(CAST(${safeColumn} AS INTEGER) - CAST('${baseStr1}' AS INTEGER) AS REAL) + (${safeColumn} - CAST(CAST(${safeColumn} AS INTEGER) AS REAL)) ELSE CAST(${safeColumn} AS REAL) - CAST(CAST('${baseStr1}' AS INTEGER) AS REAL) END)`
                 : `CAST(${safeColumn} AS REAL)`;
             const val2Expr =
               baseStr2 !== null
-                ? `(CASE WHEN typeof(${safeColumn2}) = 'integer' THEN CAST(${safeColumn2} - CAST('${baseStr2}' AS INTEGER) AS REAL) ELSE CAST(${safeColumn2} AS REAL) - CAST(CAST('${baseStr2}' AS INTEGER) AS REAL) END)`
+                ? `(CASE WHEN typeof(${safeColumn2}) = 'integer' THEN CAST(${safeColumn2} - CAST('${baseStr2}' AS INTEGER) AS REAL) WHEN typeof(${safeColumn2}) = 'real' AND ${safeColumn2} >= -9223372036854774784.0 AND ${safeColumn2} <= 9223372036854774784.0 THEN CAST(CAST(${safeColumn2} AS INTEGER) - CAST('${baseStr2}' AS INTEGER) AS REAL) + (${safeColumn2} - CAST(CAST(${safeColumn2} AS INTEGER) AS REAL)) ELSE CAST(${safeColumn2} AS REAL) - CAST(CAST('${baseStr2}' AS INTEGER) AS REAL) END)`
                 : `CAST(${safeColumn2} AS REAL)`;
 
             const rawM1 = row0?.["mean1"];

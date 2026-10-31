@@ -104,6 +104,45 @@ const parseSelectColumnsString = (raw: string): unknown => {
   return [trimmed];
 };
 
+const splitLastUnquotedDot = (
+  raw: string,
+): { table: string; column: string } | null => {
+  const trimmed = raw.trim();
+  let quoteChar: string | null = null;
+  let lastDotIdx = -1;
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i] ?? "";
+    if (quoteChar !== null) {
+      if (
+        (quoteChar === "[" && ch === "]") ||
+        (quoteChar !== "[" && ch === quoteChar)
+      ) {
+        if (quoteChar !== "[" && trimmed[i + 1] === quoteChar) {
+          i++;
+        } else {
+          quoteChar = null;
+        }
+      }
+    } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+      quoteChar = ch;
+    } else if (ch === ".") {
+      lastDotIdx = i;
+    }
+  }
+  if (lastDotIdx <= 0 || lastDotIdx >= trimmed.length - 1) return null;
+  const tablePart = trimmed.slice(0, lastDotIdx).trim();
+  const columnPart = trimmed.slice(lastDotIdx + 1).trim();
+  if (
+    tablePart === "" ||
+    columnPart === "" ||
+    /^(?:""|''|``|\[\])$/.test(tablePart) ||
+    /^(?:""|''|``|\[\])$/.test(columnPart)
+  ) {
+    return null;
+  }
+  return { table: tablePart, column: columnPart };
+};
+
 const applySchemaQualification = (obj: Record<string, unknown>): void => {
   const schemaCandidate =
     obj["schema"] ?? obj["database"] ?? obj["db"] ?? obj["alias"];
@@ -225,6 +264,35 @@ const resolveRowNumberAliases = (raw: unknown): unknown => {
   }
   const dir = obj["direction"] ?? obj["orderDirection"] ?? obj["sortOrder"] ?? obj["dir"];
   obj["orderBy"] = appendOrderDirection(obj["orderBy"], dir);
+  if (
+    (obj["table"] === undefined ||
+      (typeof obj["table"] === "string" && obj["table"].trim() === "")) &&
+    typeof obj["orderBy"] === "string"
+  ) {
+    const rawOrder = obj["orderBy"].trim();
+    const maskedOrder = rawOrder.replace(
+      /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+      (m) => "x".repeat(m.length),
+    );
+    const commaIdx = maskedOrder.indexOf(",");
+    if (commaIdx === -1) {
+      const splitOrder = splitLastUnquotedDot(rawOrder);
+      if (splitOrder !== null) {
+        obj["table"] = splitOrder.table;
+        obj["orderBy"] = splitOrder.column;
+      }
+    } else {
+      const firstClause = rawOrder.slice(0, commaIdx).trim();
+      const firstColOnly = firstClause.replace(
+        /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
+        "",
+      );
+      const splitFirst = splitLastUnquotedDot(firstColOnly);
+      if (splitFirst !== null) {
+        obj["table"] = splitFirst.table;
+      }
+    }
+  }
   if (
     obj["partitionBy"] instanceof Set ||
     Object.prototype.toString.call(obj["partitionBy"]) === "[object Set]"
