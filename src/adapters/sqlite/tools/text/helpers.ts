@@ -1043,6 +1043,17 @@ export function preprocessFuzzyParams(params: unknown): unknown {
         result["search"] = result["column"];
         result["table"] = resolvedTable;
         result["column"] = resolvedCol;
+      } else if (
+        dotParts.length === 3 &&
+        typeof result["column"] === "string" &&
+        (typeof result["search"] === "number" ||
+          typeof result["search"] === "bigint") &&
+        (result["maxDistance"] === undefined || result["maxDistance"] === null)
+      ) {
+        result["maxDistance"] = result["search"];
+        result["search"] = result["column"];
+        result["table"] = resolvedTable;
+        result["column"] = resolvedCol;
       }
     }
   }
@@ -1088,6 +1099,19 @@ export function preprocessPhoneticParams(params: unknown): unknown {
         typeof result["column"] === "string" &&
         (result["search"] === undefined || result["search"] === null)
       ) {
+        result["search"] = result["column"];
+        result["table"] = resolvedTable;
+        result["column"] = resolvedCol;
+      } else if (
+        dotParts.length === 3 &&
+        typeof result["column"] === "string" &&
+        typeof result["search"] === "string" &&
+        /^['"`]?\s*(?:soundex|metaphone)\s*['"`]?$/i.test(
+          result["search"].trim(),
+        ) &&
+        (result["algorithm"] === undefined || result["algorithm"] === null)
+      ) {
+        result["algorithm"] = result["search"];
         result["search"] = result["column"];
         result["table"] = resolvedTable;
         result["column"] = resolvedCol;

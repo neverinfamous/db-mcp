@@ -483,7 +483,14 @@ const deriveTableFromQualifiedColumn = (
     typeof column === "string" &&
     column.includes(".")
   ) {
-    const dotParts = splitUnquotedDots(column.trim());
+    const trimmedCol = column.trim();
+    let dotParts = splitUnquotedDots(trimmedCol);
+    if (
+      dotParts.length === 1 &&
+      stripSurroundingQuotes(trimmedCol) !== trimmedCol
+    ) {
+      dotParts = splitUnquotedDots(stripSurroundingQuotes(trimmedCol).trim());
+    }
     if (
       dotParts.length === 2 &&
       dotParts[0] !== undefined &&
@@ -510,7 +517,14 @@ const deriveTableFromQualifiedColumn = (
     typeof rawTable === "string" &&
     rawTable.includes(".")
   ) {
-    const dotParts = splitUnquotedDots(rawTable.trim());
+    const trimmedTbl = rawTable.trim();
+    let dotParts = splitUnquotedDots(trimmedTbl);
+    if (
+      dotParts.length === 1 &&
+      stripSurroundingQuotes(trimmedTbl) !== trimmedTbl
+    ) {
+      dotParts = splitUnquotedDots(stripSurroundingQuotes(trimmedTbl).trim());
+    }
     if (
       dotParts.length === 2 &&
       dotParts[0] !== undefined &&

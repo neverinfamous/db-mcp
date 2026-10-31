@@ -813,6 +813,76 @@ describe("Text Search Tools", () => {
         expect(pDerived2Part.success).toBe(true);
         expect(pDerived2Part.matchCount).toBeGreaterThan(0);
         expect(pDerived2Part.matches[0]?.row).toBeDefined();
+
+        // Outer-quoted 2-part and 3-part qualified column & table positional/object calls
+        for (const call of [
+          () => fuzzyFn?.('"texts.name"', "Alice"),
+          () => fuzzyFn?.('"texts.name"', "Alice", 2),
+          () => fuzzyFn?.('"main.texts.name"', "Alice", 2),
+          () => fuzzyFn?.('"texts.name"', { search: "Alice", maxDistance: 2 }),
+          () => fuzzyFn?.("main", "texts", { column: "name", value: "Alice" }),
+          () => fuzzyFn?.("texts", { column: "name", value: "Alice" }),
+          () =>
+            tools.get("sqlite_fuzzy_match")?.({
+              column: '"texts.name"',
+              search: "Alice",
+            }),
+          () =>
+            tools.get("sqlite_fuzzy_match")?.({
+              table: '"texts.name"',
+              search: "Alice",
+            }),
+          () =>
+            tools.get("sqlite_fuzzy_match")?.({
+              table: '"main.texts.name"',
+              column: "Alice",
+              search: 2,
+            }),
+        ]) {
+          const res = (await call()) as {
+            success: boolean;
+            matchCount: number;
+          };
+          expect(res.success).toBe(true);
+          expect(res.matchCount).toBeGreaterThan(0);
+        }
+
+        for (const call of [
+          () => phoneticFn?.('"texts.name"', "Smyth"),
+          () => phoneticFn?.('"texts.name"', "Smyth", "soundex"),
+          () => phoneticFn?.('"main.texts.name"', "Smyth", "soundex"),
+          () =>
+            phoneticFn?.('"texts.name"', {
+              search: "Smyth",
+              algorithm: "soundex",
+            }),
+          () =>
+            phoneticFn?.("main", "texts", { column: "name", value: "Smyth" }),
+          () => phoneticFn?.("texts", { column: "name", value: "Smyth" }),
+          () =>
+            tools.get("sqlite_phonetic_match")?.({
+              column: '"texts.name"',
+              search: "Smyth",
+            }),
+          () =>
+            tools.get("sqlite_phonetic_match")?.({
+              table: '"texts.name"',
+              search: "Smyth",
+            }),
+          () =>
+            tools.get("sqlite_phonetic_match")?.({
+              table: '"main.texts.name"',
+              column: "Smyth",
+              search: "soundex",
+            }),
+        ]) {
+          const res = (await call()) as {
+            success: boolean;
+            matchCount: number;
+          };
+          expect(res.success).toBe(true);
+          expect(res.matchCount).toBeGreaterThan(0);
+        }
       } finally {
         await tools.get("sqlite_detach_database")?.({ alias: "text_att" });
       }

@@ -6821,10 +6821,26 @@ function normalizeParams(
             !isWhereString(args[3]) &&
             !isBooleanArg(args[3]) &&
             !isNumericArg(args[3]))));
-    const firstArgDotParts =
-      typeof args[0] === "string"
-        ? splitUnquotedDotsLocal(args[0].trim()).filter((p) => p !== "")
-        : [];
+    const firstArgDotParts = (() => {
+      if (hasLeadingSchema || typeof args[0] !== "string") return [];
+      const trimmedFirst = args[0].trim();
+      const rawParts = splitUnquotedDotsLocal(trimmedFirst).filter(
+        (p) => p !== "",
+      );
+      if (
+        rawParts.length === 1 &&
+        trimmedFirst.includes(".") &&
+        ((trimmedFirst.startsWith('"') && trimmedFirst.endsWith('"')) ||
+          (trimmedFirst.startsWith("'") && trimmedFirst.endsWith("'")) ||
+          (trimmedFirst.startsWith("`") && trimmedFirst.endsWith("`")) ||
+          (trimmedFirst.startsWith("[") && trimmedFirst.endsWith("]")))
+      ) {
+        return splitUnquotedDotsLocal(trimmedFirst.slice(1, -1).trim()).filter(
+          (p) => p !== "",
+        );
+      }
+      return rawParts;
+    })();
     const hasOneArgQualifiedCol =
       !hasLeadingSchema &&
       args.length >= 2 &&
@@ -7073,10 +7089,26 @@ function normalizeParams(
             !isNumericArg(args[3]) &&
             (!isAlgorithmStr(args[3]) ||
               (typeof args[4] === "string" && isAlgorithmStr(args[4]))))));
-    const firstArgDotParts =
-      typeof args[0] === "string"
-        ? splitUnquotedDotsLocal(args[0].trim()).filter((p) => p !== "")
-        : [];
+    const firstArgDotParts = (() => {
+      if (hasLeadingSchema || typeof args[0] !== "string") return [];
+      const trimmedFirst = args[0].trim();
+      const rawParts = splitUnquotedDotsLocal(trimmedFirst).filter(
+        (p) => p !== "",
+      );
+      if (
+        rawParts.length === 1 &&
+        trimmedFirst.includes(".") &&
+        ((trimmedFirst.startsWith('"') && trimmedFirst.endsWith('"')) ||
+          (trimmedFirst.startsWith("'") && trimmedFirst.endsWith("'")) ||
+          (trimmedFirst.startsWith("`") && trimmedFirst.endsWith("`")) ||
+          (trimmedFirst.startsWith("[") && trimmedFirst.endsWith("]")))
+      ) {
+        return splitUnquotedDotsLocal(trimmedFirst.slice(1, -1).trim()).filter(
+          (p) => p !== "",
+        );
+      }
+      return rawParts;
+    })();
     const hasOneArgQualifiedCol =
       !hasLeadingSchema &&
       args.length >= 2 &&
@@ -23903,7 +23935,19 @@ function normalizeParams(
                 methodName === "replace" ||
                 scopedKey === "text.replace" ||
                 methodName === "textReplace" ||
-                scopedKey === "text.textReplace"
+                scopedKey === "text.textReplace" ||
+                methodName === "fuzzyMatch" ||
+                scopedKey === "text.fuzzyMatch" ||
+                methodName === "fuzzy" ||
+                scopedKey === "text.fuzzy" ||
+                methodName === "phoneticMatch" ||
+                scopedKey === "text.phoneticMatch" ||
+                methodName === "phonetic" ||
+                scopedKey === "text.phonetic" ||
+                methodName === "advancedSearch" ||
+                scopedKey === "text.advancedSearch" ||
+                methodName === "multiSearch" ||
+                scopedKey === "text.multiSearch"
               )) &&
               ("value" in arg || "val" in arg))) &&
           Object.keys(arg).every((k) => allowedWhereCondKeys.has(k));
@@ -24878,8 +24922,12 @@ function normalizeParams(
                               methodName === "fuzzy" ||
                               scopedKey === "text.fuzzy"
                             ? new Set([
-                                ...(["tableName", "tbl"].filter(
+                                "tableName",
+                                "tbl",
+                                "name",
+                                ...(["table"].filter(
                                   () =>
+                                    result["table"] === undefined ||
                                     argKeys.length > 1 ||
                                     Reflect.get(arg, "table") ===
                                       result["table"],
@@ -24940,8 +24988,12 @@ function normalizeParams(
                                 methodName === "phonetic" ||
                                 scopedKey === "text.phonetic"
                               ? new Set([
-                                  ...(["tableName", "tbl"].filter(
+                                  "tableName",
+                                  "tbl",
+                                  "name",
+                                  ...(["table"].filter(
                                     () =>
+                                      result["table"] === undefined ||
                                       argKeys.length > 1 ||
                                       Reflect.get(arg, "table") ===
                                         result["table"],
