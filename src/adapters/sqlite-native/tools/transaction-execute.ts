@@ -28,10 +28,57 @@ const coerceBoolean = (val: unknown): unknown => {
   return val;
 };
 
-const hasNonEmptyStatements = (v: unknown): boolean =>
-  (Array.isArray(v) && v.length > 0) ||
-  (isSetInstance(v) && v.size > 0) ||
-  (typeof v === "string" && v.trim().length > 0);
+const hasNonEmptyStatements = (v: unknown): boolean => {
+  if (Array.isArray(v)) return v.length > 0;
+  if (isSetInstance(v)) return v.size > 0;
+  if (typeof v === "string") {
+    const trimmed = v.trim();
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return parsed.length > 0;
+        }
+      } catch {
+        // Not a valid JSON array
+      }
+    }
+    return trimmed.length > 0;
+  }
+  return false;
+};
+
+const parseStatementArrayInput = (val: unknown): unknown => {
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return parsed;
+        }
+      } catch {
+        // Treat as single SQL string
+      }
+    }
+    return [val];
+  }
+  if (Array.isArray(val)) return val as unknown[];
+  if (isSetInstance(val)) return Array.from(val);
+  if (val === undefined) return [];
+  return val;
+};
+
+function truncateStatementSnippet(statement: string, maxLen = 100): string {
+  if (statement.length <= maxLen) return statement;
+  let end = maxLen;
+  const high = statement.charCodeAt(end - 1);
+  const low = statement.charCodeAt(end);
+  if (high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff) {
+    end--;
+  }
+  return `${statement.substring(0, end)}...`;
+}
 
 const ExecuteInTransactionSchema = z.preprocess(
   (val) => {
@@ -78,19 +125,7 @@ const ExecuteInTransactionSchema = z.preprocess(
   z
     .object({
       statements: z
-        .preprocess(
-          (val) =>
-            typeof val === "string"
-              ? [val]
-              : Array.isArray(val)
-                ? (val as unknown[])
-                : isSetInstance(val)
-                  ? Array.from(val)
-                  : val === undefined
-                    ? []
-                    : val,
-          z.array(z.string()),
-        )
+        .preprocess(parseStatementArrayInput, z.array(z.string()))
         .describe("Array of SQL statements to execute in order"),
       rollbackOnError: z
         .preprocess(coerceBoolean, z.boolean().optional().default(true))
@@ -247,9 +282,7 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
           try {
             const result = await adapter.executeQuery(statement, queryParams);
             const statementResult: StatementResultItem = {
-              statement:
-                statement.substring(0, 100) +
-                (statement.length > 100 ? "..." : ""),
+              statement: truncateStatementSnippet(statement),
             };
 
             if (result.rows && result.rows.length > 0) {
@@ -285,9 +318,7 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
             const message =
               error instanceof Error ? error.message : String(error);
             results.push({
-              statement:
-                statement.substring(0, 100) +
-                (statement.length > 100 ? "..." : ""),
+              statement: truncateStatementSnippet(statement),
               error: message,
             });
 

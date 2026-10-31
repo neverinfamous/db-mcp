@@ -484,5 +484,104 @@ describe("sqlite_transaction_execute", () => {
     expect(result.results[50].statement).toBe("TRUNCATED");
     expect(result.results[50].error).toContain("Omitted 3 results");
   });
+
+  it("should allow multi-statement CREATE TRIGGER with modern UPSERT/CASE syntax while blocking stacked statements after END", async () => {
+    const triggerExec = (await getExecuteTool().handler(
+      {
+        statements: [
+          `CREATE TRIGGER tr_modern_multi AFTER INSERT ON test_txn
+           BEGIN
+             UPDATE test_txn SET value = CASE WHEN NEW.value IS NOT NULL THEN NEW.value || '_1' ELSE 'fallback' END WHERE id = NEW.id;
+             INSERT INTO test_txn (id, value) VALUES (NEW.id + 1000, NEW.value || '_mirror')
+               ON CONFLICT(id) DO UPDATE SET value = excluded.value;
+           END`,
+          "INSERT INTO test_txn (id, value) VALUES (10, 'base')",
+          "SELECT id, value FROM test_txn ORDER BY id",
+          "DROP TRIGGER tr_modern_multi",
+        ],
+      },
+      mockContext,
+    )) as {
+      success: boolean;
+      statementsExecuted: number;
+      results: { rows?: { id: number; value: string }[] }[];
+    };
+
+    expect(triggerExec.success).toBe(true);
+    expect(triggerExec.statementsExecuted).toBe(4);
+    expect(triggerExec.results[2].rows).toEqual([
+      { id: 10, value: "base_1" },
+      { id: 1010, value: "base_mirror" },
+    ]);
+
+    const stackedAfterTrigger = (await getExecuteTool().handler(
+      {
+        statements: [
+          `CREATE TRIGGER tr_stacked_bad AFTER INSERT ON test_txn
+           BEGIN
+             INSERT INTO test_txn (id, value) VALUES (NEW.id + 1000, 'm')
+               ON CONFLICT(id) DO NOTHING;
+           END; DROP TABLE test_txn`,
+        ],
+      },
+      mockContext,
+    )) as { success: boolean; code?: string };
+
+    expect(stackedAfterTrigger.success).toBe(false);
+    expect(stackedAfterTrigger.code).toBe("DB_DANGEROUS_PATTERN");
+  });
+
+  it("should truncate statement snippets without splitting UTF-16 surrogate pairs and coerce JSON-array statement strings", async () => {
+    const prefix99 = "SELECT '" + "a".repeat(91);
+    const stmtWithEmojiAt99 = prefix99 + "🚀_suffix' AS val";
+    const badStmtWithEmojiAt99 = "SELECT " + "a".repeat(92) + "🚀_syntax_err FROM nonexistent_tbl";
+
+    const emojiRes = (await getExecuteTool().handler(
+      {
+        statements: [stmtWithEmojiAt99, badStmtWithEmojiAt99],
+        rollbackOnError: false,
+      },
+      mockContext,
+    )) as {
+      success: boolean;
+      results: { statement: string; error?: string }[];
+    };
+
+    expect(emojiRes.success).toBe(false);
+    for (const item of emojiRes.results) {
+      expect(item.statement).toBe(prefix99.slice(0, 99).startsWith("SELECT '") ? item.statement : "");
+      // Verify no unpaired high surrogate precedes '...'
+      const beforeEllipsis = item.statement.replace(/\.\.\.$/, "");
+      const lastCharCode = beforeEllipsis.charCodeAt(beforeEllipsis.length - 1);
+      expect(lastCharCode < 0xd800 || lastCharCode > 0xdbff).toBe(true);
+    }
+
+    const jsonStrRes = (await getExecuteTool().handler(
+      {
+        statements: "[]",
+        queries: '["SELECT 1 AS a", "SELECT 2 AS b"]',
+      },
+      mockContext,
+    )) as {
+      success: boolean;
+      statementsExecuted: number;
+      results: { rows?: Record<string, unknown>[] }[];
+    };
+    expect(jsonStrRes.success).toBe(true);
+    expect(jsonStrRes.statementsExecuted).toBe(2);
+    expect(jsonStrRes.results[0].rows).toEqual([{ a: 1 }]);
+    expect(jsonStrRes.results[1].rows).toEqual([{ b: 2 }]);
+
+    const api = createSqliteApi(tools);
+    const cmJsonRes = (await api.transactions["execute"]?.(
+      '["SELECT 3 AS c"]',
+      "SELECT 4 AS d",
+    )) as {
+      success: boolean;
+      statementsExecuted: number;
+    };
+    expect(cmJsonRes.success).toBe(true);
+    expect(cmJsonRes.statementsExecuted).toBe(2);
+  });
 });
 

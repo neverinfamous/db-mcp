@@ -87,6 +87,33 @@ const PRAGMA_MATCH_PATTERN =
 // if they appear after a semicolon (stacked query)
 const MULTIPLE_STMT_PATTERN =
   /;\s*(?:INSERT|UPDATE|DELETE|DROP|CREATE|ALTER|REPLACE|UPSERT|PRAGMA|TRUNCATE|WITH|BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|ATTACH|DETACH|VACUUM|ANALYZE|REINDEX|SELECT|EXPLAIN|VALUES|LIMIT)\b/i;
+
+function isSingleCreateTriggerStatement(rootStmt: string): boolean {
+  if (!/^\s*CREATE\s+(?:TEMP(?:ORARY)?\s+)?TRIGGER\b/i.test(rootStmt)) {
+    return false;
+  }
+  if (
+    /;\s*(?:DROP|CREATE|ALTER|PRAGMA|TRUNCATE|BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|ATTACH|DETACH|VACUUM|ANALYZE|REINDEX|EXPLAIN)\b/i.test(
+      rootStmt,
+    )
+  ) {
+    return false;
+  }
+  let sqlWithoutCase = rootStmt.toUpperCase();
+  let previous = "";
+  while (sqlWithoutCase !== previous) {
+    previous = sqlWithoutCase;
+    sqlWithoutCase = sqlWithoutCase.replace(
+      /\bCASE\b(?:(?!\bCASE\b|(?<!(?:\b(?:CASE|WHEN|THEN|ELSE|AND|OR|NOT|IS|IN|LIKE|GLOB|BETWEEN)|[.(,=<>!+\-*/|%&~])\s*)\bEND\b)[^;])*?(?<!(?:\b(?:CASE|WHEN|THEN|ELSE|AND|OR|NOT|IS|IN|LIKE|GLOB|BETWEEN)|[.(,=<>!+\-*/|%&~])\s*)\bEND\b/g,
+      " __MCP_CASE__ ",
+    );
+  }
+  const strippedTrigger = sqlWithoutCase.replace(
+    /^\s*CREATE\s+(?:TEMP(?:ORARY)?\s+)?TRIGGER\b[\s\S]+?\bBEGIN\b[\s\S]+?(?:;|\bBEGIN)\s*END\b/,
+    "",
+  );
+  return strippedTrigger !== sqlWithoutCase && /^[;\s]*$/.test(strippedTrigger);
+}
 const SAFE_READ_PATTERN = /^\s*(?:SELECT|EXPLAIN|PRAGMA|VALUES)\b/i;
 const WRITE_MATCH_PATTERN = /^\s*(INSERT|UPDATE|DELETE|REPLACE|DROP|CREATE|ALTER|VACUUM|ANALYZE|TRUNCATE)\b/i;
 const DDL_PATTERN = /^\s*(?:BEGIN\s+)?(CREATE|DROP|ALTER|VACUUM|ANALYZE)\b/i;
@@ -377,7 +404,10 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
       );
     }
   } else if (parseError) {
-    if (MULTIPLE_STMT_PATTERN.test(rootStmt)) {
+    if (
+      !isSingleCreateTriggerStatement(rootStmt) &&
+      MULTIPLE_STMT_PATTERN.test(rootStmt)
+    ) {
       throw new ValidationError(
         "Multiple stacked statements are not allowed.",
         "DB_DANGEROUS_PATTERN",

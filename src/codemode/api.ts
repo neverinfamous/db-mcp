@@ -2024,6 +2024,18 @@ function normalizeParams(
         ) {
           result["rollbackOnError"] = a;
         } else if (typeof a === "string") {
+          const trimmedStmt = a.trim();
+          if (trimmedStmt.startsWith("[") && trimmedStmt.endsWith("]")) {
+            try {
+              const parsedStmts = JSON.parse(trimmedStmt) as unknown;
+              if (Array.isArray(parsedStmts)) {
+                stmts.push(...(parsedStmts as unknown[]));
+                continue;
+              }
+            } catch {
+              // Treat as single statement string
+            }
+          }
           stmts.push(a);
         } else if (Array.isArray(a)) {
           stmts.push(...(a as unknown[]));
