@@ -512,7 +512,10 @@ function resolveTextSplitAndConcatMapping(
             if (fallback !== undefined) dynamicMapping.push(fallback);
           }
         } else if (
-          (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+          (Array.isArray(arg) ||
+            isRecord(arg) ||
+            isSetOrMap(arg) ||
+            isWhereString(arg)) &&
           !dynamicMapping.includes("conditions")
         ) {
           dynamicMapping.push("conditions");
@@ -751,7 +754,10 @@ function resolveTextSplitAndConcatMapping(
             if (fallback !== undefined) dynamicMapping.push(fallback);
           }
         } else if (
-          (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+          (Array.isArray(arg) ||
+            isRecord(arg) ||
+            isSetOrMap(arg) ||
+            isWhereString(arg)) &&
           !dynamicMapping.includes("conditions")
         ) {
           dynamicMapping.push("conditions");
@@ -1517,35 +1523,49 @@ function normalizeParams(
             scopedKey === "text.toLowerCase") &&
           typeof arg === "string"
         ) {
-          const parts: string[] = [];
-          let current = "";
-          let quoteChar: string | null = null;
-          for (const ch of arg.trim()) {
-            if (quoteChar !== null) {
-              current += ch;
-              if (
-                (quoteChar === "[" && ch === "]") ||
-                (quoteChar !== "[" && ch === quoteChar)
+          const splitUnquotedDotsSingle = (s: string): string[] => {
+            const parts: string[] = [];
+            let current = "";
+            let quoteChar: string | null = null;
+            for (const ch of s) {
+              if (quoteChar !== null) {
+                current += ch;
+                if (
+                  (quoteChar === "[" && ch === "]") ||
+                  (quoteChar !== "[" && ch === quoteChar)
+                ) {
+                  quoteChar = null;
+                }
+              } else if (
+                ch === '"' ||
+                ch === "'" ||
+                ch === "`" ||
+                ch === "["
               ) {
-                quoteChar = null;
+                quoteChar = ch;
+                current += ch;
+              } else if (ch === ".") {
+                parts.push(current.trim());
+                current = "";
+              } else {
+                current += ch;
               }
-            } else if (
-              ch === '"' ||
-              ch === "'" ||
-              ch === "`" ||
-              ch === "["
-            ) {
-              quoteChar = ch;
-              current += ch;
-            } else if (ch === ".") {
-              parts.push(current.trim());
-              current = "";
-            } else {
-              current += ch;
             }
+            parts.push(current.trim());
+            return parts.filter((p) => p !== "");
+          };
+          const trimmedArg = arg.trim();
+          let dotParts = splitUnquotedDotsSingle(trimmedArg);
+          if (
+            dotParts.length === 1 &&
+            trimmedArg.includes(".") &&
+            ((trimmedArg.startsWith('"') && trimmedArg.endsWith('"')) ||
+              (trimmedArg.startsWith("'") && trimmedArg.endsWith("'")) ||
+              (trimmedArg.startsWith("`") && trimmedArg.endsWith("`")) ||
+              (trimmedArg.startsWith("[") && trimmedArg.endsWith("]")))
+          ) {
+            dotParts = splitUnquotedDotsSingle(trimmedArg.slice(1, -1).trim());
           }
-          parts.push(current.trim());
-          const dotParts = parts.filter((p) => p !== "");
           const firstClean = (dotParts[0] ?? "")
             .trim()
             .replace(/^["'`[]|["'`\]]$/g, "")
@@ -5616,7 +5636,10 @@ function normalizeParams(
             if (fallback !== undefined) dynamicMapping.push(fallback);
           }
         } else if (
-          (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+          (Array.isArray(arg) ||
+            isRecord(arg) ||
+            isSetOrMap(arg) ||
+            isWhereString(arg)) &&
           !dynamicMapping.includes("conditions")
         ) {
           dynamicMapping.push("conditions");
@@ -5751,7 +5774,20 @@ function normalizeParams(
     const hasSearchOrReplaceOpt = (v: unknown): boolean =>
       hasSearchOpt(v) || hasReplaceOpt(v);
     const isQualifiedColRef = (s: string): boolean => {
-      const parts = splitUnquotedDotsLocal(s.trim()).filter((p) => p !== "");
+      const trimmed = s.trim();
+      let parts = splitUnquotedDotsLocal(trimmed).filter((p) => p !== "");
+      if (
+        parts.length === 1 &&
+        trimmed.includes(".") &&
+        ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+          (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+          (trimmed.startsWith("`") && trimmed.endsWith("`")) ||
+          (trimmed.startsWith("[") && trimmed.endsWith("]")))
+      ) {
+        parts = splitUnquotedDotsLocal(trimmed.slice(1, -1).trim()).filter(
+          (p) => p !== "",
+        );
+      }
       return (
         (parts.length === 2 &&
           parts[0] !== undefined &&
@@ -6014,7 +6050,20 @@ function normalizeParams(
         "skip",
       ].some((k) => k in v);
     const isQualifiedColRef = (s: string): boolean => {
-      const parts = splitUnquotedDotsLocal(s.trim()).filter((p) => p !== "");
+      const trimmed = s.trim();
+      let parts = splitUnquotedDotsLocal(trimmed).filter((p) => p !== "");
+      if (
+        parts.length === 1 &&
+        trimmed.includes(".") &&
+        ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+          (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+          (trimmed.startsWith("`") && trimmed.endsWith("`")) ||
+          (trimmed.startsWith("[") && trimmed.endsWith("]")))
+      ) {
+        parts = splitUnquotedDotsLocal(trimmed.slice(1, -1).trim()).filter(
+          (p) => p !== "",
+        );
+      }
       return (
         (parts.length === 2 &&
           parts[0] !== undefined &&
@@ -6260,7 +6309,20 @@ function normalizeParams(
       typeof v === "string" &&
       splitUnquotedDotsLocal(v.trim()).filter((p) => p !== "").length === 1;
     const isQualifiedColRef = (s: string): boolean => {
-      const parts = splitUnquotedDotsLocal(s.trim()).filter((p) => p !== "");
+      const trimmed = s.trim();
+      let parts = splitUnquotedDotsLocal(trimmed).filter((p) => p !== "");
+      if (
+        parts.length === 1 &&
+        trimmed.includes(".") &&
+        ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+          (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+          (trimmed.startsWith("`") && trimmed.endsWith("`")) ||
+          (trimmed.startsWith("[") && trimmed.endsWith("]")))
+      ) {
+        parts = splitUnquotedDotsLocal(trimmed.slice(1, -1).trim()).filter(
+          (p) => p !== "",
+        );
+      }
       if (parts.length < 2) return false;
       if (
         parts.length === 2 &&
@@ -6355,7 +6417,10 @@ function normalizeParams(
             if (fallback !== undefined) dynamicMapping.push(fallback);
           }
         } else if (
-          (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+          (Array.isArray(arg) ||
+            isRecord(arg) ||
+            isSetOrMap(arg) ||
+            isWhereString(arg)) &&
           !dynamicMapping.includes("conditions")
         ) {
           dynamicMapping.push("conditions");
@@ -6491,7 +6556,20 @@ function normalizeParams(
       typeof v === "string" &&
       splitUnquotedDotsLocal(v.trim()).filter((p) => p !== "").length === 1;
     const isQualifiedColRef = (s: string): boolean => {
-      const parts = splitUnquotedDotsLocal(s.trim()).filter((p) => p !== "");
+      const trimmed = s.trim();
+      let parts = splitUnquotedDotsLocal(trimmed).filter((p) => p !== "");
+      if (
+        parts.length === 1 &&
+        trimmed.includes(".") &&
+        ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+          (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+          (trimmed.startsWith("`") && trimmed.endsWith("`")) ||
+          (trimmed.startsWith("[") && trimmed.endsWith("]")))
+      ) {
+        parts = splitUnquotedDotsLocal(trimmed.slice(1, -1).trim()).filter(
+          (p) => p !== "",
+        );
+      }
       if (parts.length < 2) return false;
       if (
         parts.length === 2 &&
@@ -6573,7 +6651,10 @@ function normalizeParams(
         ) {
           dynamicMapping.push("length");
         } else if (
-          (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+          (Array.isArray(arg) ||
+            isRecord(arg) ||
+            isSetOrMap(arg) ||
+            isWhereString(arg)) &&
           !dynamicMapping.includes("conditions")
         ) {
           dynamicMapping.push("conditions");
@@ -6814,7 +6895,10 @@ function normalizeParams(
         } else if (isBooleanArg(arg) && !dynamicMapping.includes("tokenize")) {
           dynamicMapping.push("tokenize");
         } else if (
-          (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+          (Array.isArray(arg) ||
+            isRecord(arg) ||
+            isSetOrMap(arg) ||
+            isWhereString(arg)) &&
           !dynamicMapping.includes("conditions")
         ) {
           dynamicMapping.push("conditions");
@@ -7072,7 +7156,10 @@ function normalizeParams(
             if (fallback !== undefined) dynamicMapping.push(fallback);
           }
         } else if (
-          (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+          (Array.isArray(arg) ||
+            isRecord(arg) ||
+            isSetOrMap(arg) ||
+            isWhereString(arg)) &&
           !dynamicMapping.includes("conditions")
         ) {
           dynamicMapping.push("conditions");
@@ -7310,7 +7397,10 @@ function normalizeParams(
             if (fallback !== undefined) dynamicMapping.push(fallback);
           }
         } else if (
-          (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+          (Array.isArray(arg) ||
+            isRecord(arg) ||
+            isSetOrMap(arg) ||
+            isWhereString(arg)) &&
           !dynamicMapping.includes("conditions")
         ) {
           dynamicMapping.push("conditions");
@@ -11717,7 +11807,10 @@ function normalizeParams(
             if (fallback !== undefined) dynamicMapping.push(fallback);
           }
         } else if (
-          (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+          (Array.isArray(arg) ||
+            isRecord(arg) ||
+            isSetOrMap(arg) ||
+            isWhereString(arg)) &&
           !dynamicMapping.includes("conditions")
         ) {
           dynamicMapping.push("conditions");

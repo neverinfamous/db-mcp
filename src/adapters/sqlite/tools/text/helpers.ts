@@ -2256,10 +2256,25 @@ export async function resolveTextValidateTableExists(
   try {
     return await validateTableExists(adapter, input.table);
   } catch (err: unknown) {
-    const parsedTbl = parseTableReference(input.table);
+    let parsedTbl = parseTableReference(input.table);
+    if (
+      parsedTbl.schema === undefined &&
+      input.table.includes(".") &&
+      unquoteIdentifier(input.table.trim()) !== input.table.trim()
+    ) {
+      parsedTbl = parseTableReference(unquoteIdentifier(input.table.trim()));
+    }
     if (parsedTbl.schema === undefined && input.column.includes(".")) {
       try {
-        const parsedCol = parseTableReference(input.column);
+        let parsedCol = parseTableReference(input.column);
+        if (
+          parsedCol.schema === undefined &&
+          unquoteIdentifier(input.column.trim()) !== input.column.trim()
+        ) {
+          parsedCol = parseTableReference(
+            unquoteIdentifier(input.column.trim()),
+          );
+        }
         if (parsedCol.schema !== undefined && parsedCol.table !== "") {
           const candidateTable = buildAttachedCandidateTable(
             input.table,

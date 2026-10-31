@@ -1046,6 +1046,98 @@ describe("Text Transform Tools", () => {
       };
       expect(auxCaseSwapped.success).toBe(true);
       expect(auxCaseSwapped.results[0]?.transformed).toBe("aux_case");
+
+      const auxCaseOuterQuotedCol = (await tools.get("sqlite_text_case")?.({
+        table: "aux_case",
+        column: '"items.label"',
+        mode: "upper",
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; transformed: string }[];
+      };
+      expect(auxCaseOuterQuotedCol.success).toBe(true);
+      expect(auxCaseOuterQuotedCol.results[0]?.transformed).toBe("AUX_CASE");
+
+      const auxCaseOuterQuotedSwapped = (await tools.get("sqlite_text_case")?.({
+        table: '"items.label"',
+        column: "aux_case",
+        mode: "lower",
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; transformed: string }[];
+      };
+      expect(auxCaseOuterQuotedSwapped.success).toBe(true);
+      expect(auxCaseOuterQuotedSwapped.results[0]?.transformed).toBe("aux_case");
+
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const textApi = api.text as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+      const cmUpper1ArgQuoted = (await textApi["upper"]?.(
+        '"texts.name"',
+      )) as {
+        success: boolean;
+        rowCount: number;
+        results: { transformed: string }[];
+      };
+      expect(cmUpper1ArgQuoted.success).toBe(true);
+      expect(cmUpper1ArgQuoted.results[0]?.transformed).toBe("ALICE SMITH");
+
+      const cmCase2PartQuoted = (await textApi["case"]?.(
+        '"texts.name"',
+        "upper",
+        2,
+      )) as {
+        success: boolean;
+        rowCount: number;
+        results: { transformed: string }[];
+      };
+      expect(cmCase2PartQuoted.success).toBe(true);
+      expect(cmCase2PartQuoted.rowCount).toBe(2);
+      expect(cmCase2PartQuoted.results[0]?.transformed).toBe("ALICE SMITH");
+
+      const cmCase3PartQuoted = (await textApi["case"]?.(
+        '"main.texts.name"',
+        "lower",
+        1,
+      )) as {
+        success: boolean;
+        rowCount: number;
+        results: { transformed: string }[];
+      };
+      expect(cmCase3PartQuoted.success).toBe(true);
+      expect(cmCase3PartQuoted.rowCount).toBe(1);
+      expect(cmCase3PartQuoted.results[0]?.transformed).toBe("alice smith");
+
+      const cmCaseSetBeforeMode = (await textApi["case"]?.(
+        "texts",
+        "name",
+        new Set([{ column: "id", operator: "=", value: 1 }]),
+        "upper",
+      )) as {
+        success: boolean;
+        rowCount: number;
+        results: { transformed: string }[];
+      };
+      expect(cmCaseSetBeforeMode.success).toBe(true);
+      expect(cmCaseSetBeforeMode.rowCount).toBe(1);
+      expect(cmCaseSetBeforeMode.results[0]?.transformed).toBe("ALICE SMITH");
+
+      const cmCaseMapBeforeMode = (await textApi["case"]?.(
+        "texts",
+        "name",
+        new Map([["id", 1]]),
+        "lower",
+      )) as {
+        success: boolean;
+        rowCount: number;
+        results: { transformed: string }[];
+      };
+      expect(cmCaseMapBeforeMode.success).toBe(true);
+      expect(cmCaseMapBeforeMode.rowCount).toBe(1);
+      expect(cmCaseMapBeforeMode.results[0]?.transformed).toBe("alice smith");
+
       await tools.get("sqlite_detach_database")?.({ alias: "aux_case" });
     });
   });
@@ -1195,6 +1287,82 @@ describe("Text Transform Tools", () => {
       };
       expect(auxSubSwapped.success).toBe(true);
       expect(auxSubSwapped.results[0]?.substring).toBe("AuX");
+
+      const auxSubOuterQuotedCol = (await tools.get("sqlite_text_substring")?.({
+        table: "aux_sub",
+        column: '"items.label"',
+        start: 5,
+        length: 3,
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; substring: string }[];
+      };
+      expect(auxSubOuterQuotedCol.success).toBe(true);
+      expect(auxSubOuterQuotedCol.results[0]?.substring).toBe("SuB");
+
+      const auxSubOuterQuotedSwapped = (await tools.get(
+        "sqlite_text_substring",
+      )?.({
+        table: '"items.label"',
+        column: "aux_sub",
+        start: 1,
+        length: 3,
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; substring: string }[];
+      };
+      expect(auxSubOuterQuotedSwapped.success).toBe(true);
+      expect(auxSubOuterQuotedSwapped.results[0]?.substring).toBe("AuX");
+
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const textApi = api.text as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+      const cmSub2PartQuoted = (await textApi["substring"]?.(
+        '"texts.email"',
+        1,
+        5,
+        2,
+      )) as {
+        success: boolean;
+        rowCount: number;
+        results: { substring: string }[];
+      };
+      expect(cmSub2PartQuoted.success).toBe(true);
+      expect(cmSub2PartQuoted.rowCount).toBe(2);
+      expect(cmSub2PartQuoted.results[0]?.substring).toBe("alice");
+
+      const cmSub3PartQuoted = (await textApi["substring"]?.(
+        '"main.texts.email"',
+        1,
+        5,
+        1,
+      )) as {
+        success: boolean;
+        rowCount: number;
+        results: { substring: string }[];
+      };
+      expect(cmSub3PartQuoted.success).toBe(true);
+      expect(cmSub3PartQuoted.rowCount).toBe(1);
+      expect(cmSub3PartQuoted.results[0]?.substring).toBe("alice");
+
+      const cmSubSetCond = (await textApi["substring"]?.(
+        "texts",
+        "email",
+        1,
+        5,
+        new Set([{ column: "id", operator: "=", value: 1 }]),
+        1,
+      )) as {
+        success: boolean;
+        rowCount: number;
+        results: { substring: string }[];
+      };
+      expect(cmSubSetCond.success).toBe(true);
+      expect(cmSubSetCond.rowCount).toBe(1);
+      expect(cmSubSetCond.results[0]?.substring).toBe("alice");
+
       await tools.get("sqlite_detach_database")?.({ alias: "aux_sub" });
     });
   });
