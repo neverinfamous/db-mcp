@@ -22036,15 +22036,32 @@ function normalizeParams(
       scopedKey === "vector.vectorNormalize") &&
     args.length >= 2
   ) {
-    const isSpreadNormalizeElem = (a: unknown): boolean =>
-      typeof a === "number" ||
-      (typeof a === "bigint" &&
+    const isSpreadNormalizeElem = (a: unknown): boolean => {
+      if (typeof a === "number") return true;
+      if (
+        typeof a === "bigint" &&
         a >= BigInt(Number.MIN_SAFE_INTEGER) &&
-        a <= BigInt(Number.MAX_SAFE_INTEGER)) ||
-      (typeof a === "string" &&
-        a.trim() !== "" &&
-        !/^0[xbo]/i.test(a.trim()) &&
-        Number.isFinite(Number(a.trim())));
+        a <= BigInt(Number.MAX_SAFE_INTEGER)
+      ) {
+        return true;
+      }
+      if (typeof a === "string") {
+        const t = a.trim();
+        const unquoted =
+          t.length >= 2 &&
+          ((t.startsWith('"') && t.endsWith('"')) ||
+            (t.startsWith("'") && t.endsWith("'")) ||
+            (t.startsWith("`") && t.endsWith("`")))
+            ? t.slice(1, -1).trim()
+            : t;
+        return (
+          unquoted !== "" &&
+          !/^0[xbo]/i.test(unquoted) &&
+          Number.isFinite(Number(unquoted))
+        );
+      }
+      return false;
+    };
     if (args.every(isSpreadNormalizeElem)) {
       args = [args];
     } else if (

@@ -173,8 +173,15 @@ const strictNum = (n: unknown): number => {
     return Number(n);
   }
   if (typeof n === "string") {
-    const trimmed = n.trim();
-    if (trimmed !== "" && !/^0[xbo]/i.test(trimmed)) return Number(trimmed);
+    const t = n.trim();
+    const unquoted =
+      t.length >= 2 &&
+      ((t.startsWith('"') && t.endsWith('"')) ||
+        (t.startsWith("'") && t.endsWith("'")) ||
+        (t.startsWith("`") && t.endsWith("`")))
+        ? t.slice(1, -1).trim()
+        : t;
+    if (unquoted !== "" && !/^0[xbo]/i.test(unquoted)) return Number(unquoted);
   }
   return NaN;
 };

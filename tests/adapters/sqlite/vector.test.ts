@@ -180,6 +180,22 @@ describe("Vector Tools", () => {
       expect(maxValRes.normalized[0]).toBeCloseTo(Math.SQRT1_2, 5);
       expect(maxValRes.normalized[1]).toBeCloseTo(Math.SQRT1_2, 5);
       expect(maxValRes.originalMagnitude).toBeUndefined();
+
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      } as never);
+      const spreadQuotedRes = (await api.vector["normalize"]?.(
+        '"3"',
+        "'4'",
+      )) as {
+        success: boolean;
+        normalized: number[];
+        originalMagnitude: number;
+      };
+      expect(spreadQuotedRes.success).toBe(true);
+      expect(spreadQuotedRes.normalized[0]).toBeCloseTo(0.6, 5);
+      expect(spreadQuotedRes.normalized[1]).toBeCloseTo(0.8, 5);
+      expect(spreadQuotedRes.originalMagnitude).toBe(5);
     });
   });
 
@@ -272,6 +288,30 @@ describe("Vector Tools", () => {
       })) as { success: boolean; dimensions: number | null };
       expect(afterCorruptDims.success).toBe(true);
       expect(afterCorruptDims.dimensions).toBe(3);
+
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      } as never);
+      const twoArgDotDims = (await api.vector["dimensions"]?.(
+        "main",
+        "dims.vec_tbl.vector",
+      )) as { success: boolean; dimensions: number | null };
+      expect(twoArgDotDims.success).toBe(true);
+      expect(twoArgDotDims.dimensions).toBe(4);
+
+      const missingColTwoArg = (await api.vector["dimensions"]?.(
+        "main",
+        "dims.vec_tbl.missing_col",
+      )) as {
+        success: boolean;
+        code?: string;
+        error?: string;
+        details?: { resourceName?: string };
+      };
+      expect(missingColTwoArg.success).toBe(false);
+      expect(missingColTwoArg.code).toBe("COLUMN_NOT_FOUND");
+      expect(missingColTwoArg.error).toContain("table 'dims.vec_tbl'");
+      expect(missingColTwoArg.details?.resourceName).toBe("missing_col");
     });
   });
 
