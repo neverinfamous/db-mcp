@@ -191,6 +191,60 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
             input.query = shiftedInput.query;
             input.columns = undefined;
             resolved = shiftedResolved;
+          } else if (
+            err instanceof ResourceNotFoundError &&
+            input.columns === undefined &&
+            input.table.includes(".")
+          ) {
+            const trimmedTbl = input.table.trim();
+            let dotParts = splitUnquotedDots(trimmedTbl);
+            if (
+              dotParts.length === 1 &&
+              trimmedTbl.replace(/^["'`[]|["'`\]]$/g, "").trim() !== trimmedTbl
+            ) {
+              dotParts = splitUnquotedDots(
+                trimmedTbl.replace(/^["'`[]|["'`\]]$/g, "").trim(),
+              );
+            }
+            const candidateTable =
+              dotParts.length === 2 &&
+              dotParts[0] !== undefined &&
+              dotParts[0] !== "" &&
+              dotParts[1] !== undefined &&
+              dotParts[1] !== ""
+                ? dotParts[0]
+                : dotParts.length === 3 &&
+                    dotParts[0] !== undefined &&
+                    dotParts[0] !== "" &&
+                    dotParts[1] !== undefined &&
+                    dotParts[1] !== "" &&
+                    dotParts[2] !== undefined &&
+                    dotParts[2] !== ""
+                  ? `${dotParts[0]}.${dotParts[1]}`
+                  : undefined;
+            const candidateCol =
+              dotParts.length === 2
+                ? dotParts[1]
+                : dotParts.length === 3
+                  ? dotParts[2]
+                  : undefined;
+            if (candidateTable !== undefined && candidateCol !== undefined) {
+              try {
+                const derivedResolved = await resolveFtsTableTarget(
+                  adapter,
+                  candidateTable,
+                  input.schema,
+                  true,
+                );
+                input.table = candidateTable;
+                input.columns = [candidateCol];
+                resolved = derivedResolved;
+              } catch {
+                throw err;
+              }
+            } else {
+              throw err;
+            }
           } else {
             throw err;
           }
@@ -201,18 +255,25 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
           resolved.displayTable,
           resolved,
         );
-        const safeTableBaseName = quoteSingleIdentifier(resolved.table);
-        const safeTable = resolved.schema ? `${quoteSingleIdentifier(resolved.schema)}.${safeTableBaseName}` : safeTableBaseName;
+        let safeTableBaseName = quoteSingleIdentifier(resolved.table);
+        let safeTable = resolved.schema
+          ? `${quoteSingleIdentifier(resolved.schema)}.${safeTableBaseName}`
+          : safeTableBaseName;
 
         // Fetch valid columns from FTS table schema once
-        const pragmaSchemaValid = resolved.schema ? `${quoteSingleIdentifier(resolved.schema)}.` : "";
+        const pragmaSchemaValid = resolved.schema
+          ? `${quoteSingleIdentifier(resolved.schema)}.`
+          : "";
         const pragmaQueryValidCols = `PRAGMA ${pragmaSchemaValid}table_info(${safeTableBaseName})`;
-        const colResultValidCols = await adapter.executeReadQuery(pragmaQueryValidCols, []);
-        const allCols = (colResultValidCols.rows ?? []).map((r, i) => ({
+        const colResultValidCols = await adapter.executeReadQuery(
+          pragmaQueryValidCols,
+          [],
+        );
+        let allCols = (colResultValidCols.rows ?? []).map((r, i) => ({
           name: String(r["name"]),
           index: i,
         }));
-        const validColumnsSearch = allCols.map((c) => c.name);
+        let validColumnsSearch = allCols.map((c) => c.name);
 
         // Validate and resolve columns if specified
         let canonicalColumns: string[] | undefined;
@@ -254,22 +315,53 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
                   input.schema === undefined &&
                   input.columns.length === 1
                 ) {
+                  let swappedResolved: {
+                    schema: string;
+                    table: string;
+                    displayTable: string;
+                  };
                   try {
-                    const swappedResolved = await resolveFtsTableTarget(
+                    swappedResolved = await resolveFtsTableTarget(
                       adapter,
                       input.table,
                       input.query,
                     );
-                    input.schema = swappedResolved.schema;
-                    input.table = swappedResolved.table;
-                    input.query = col;
-                    input.columns = undefined;
-                    resolved = swappedResolved;
-                    effectiveTableSchema = resolved.schema || "main";
-                    break;
                   } catch {
                     throw colErr;
                   }
+                  const swappedCreateSql = await verifyFts5Table(
+                    adapter,
+                    swappedResolved.displayTable,
+                    swappedResolved,
+                  );
+                  const swappedSafeBase = quoteSingleIdentifier(
+                    swappedResolved.table,
+                  );
+                  const swappedPragmaSchema = swappedResolved.schema
+                    ? `${quoteSingleIdentifier(swappedResolved.schema)}.`
+                    : "";
+                  const swappedColRes = await adapter.executeReadQuery(
+                    `PRAGMA ${swappedPragmaSchema}table_info(${swappedSafeBase})`,
+                    [],
+                  );
+                  allCols = (swappedColRes.rows ?? []).map((r, i) => ({
+                    name: String(r["name"]),
+                    index: i,
+                  }));
+                  validColumnsSearch = allCols.map((c) => c.name);
+                  input.schema = swappedResolved.schema;
+                  input.table = swappedResolved.table;
+                  input.query = col;
+                  input.columns = undefined;
+                  resolved = swappedResolved;
+                  rawTableName = resolved.displayTable;
+                  createSql = swappedCreateSql;
+                  safeTableBaseName = swappedSafeBase;
+                  safeTable = resolved.schema
+                    ? `${quoteSingleIdentifier(resolved.schema)}.${safeTableBaseName}`
+                    : safeTableBaseName;
+                  effectiveTableSchema = resolved.schema || "main";
+                  break;
                 }
                 throw colErr;
               }
@@ -735,7 +827,16 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
           ) {
             // Support 2-arg qualified table.column call:
             // ftsHeadline("fts_tbl.col", "query") or ftsHeadline("main.fts_tbl.col", "query")
-            const dotParts = splitUnquotedDots(input.table.trim());
+            const trimmedTbl = input.table.trim();
+            let dotParts = splitUnquotedDots(trimmedTbl);
+            if (
+              dotParts.length === 1 &&
+              trimmedTbl.replace(/^["'`[]|["'`\]]$/g, "").trim() !== trimmedTbl
+            ) {
+              dotParts = splitUnquotedDots(
+                trimmedTbl.replace(/^["'`[]|["'`\]]$/g, "").trim(),
+              );
+            }
             const candidateTable =
               dotParts.length === 2 &&
               dotParts[0] !== undefined &&
@@ -785,14 +886,23 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
           resolved.displayTable,
           resolved,
         );
-        const safeTableBaseName = quoteSingleIdentifier(resolved.table);
-        const safeTable = resolved.schema ? `${quoteSingleIdentifier(resolved.schema)}.${safeTableBaseName}` : safeTableBaseName;
+        let safeTableBaseName = quoteSingleIdentifier(resolved.table);
+        let safeTable = resolved.schema
+          ? `${quoteSingleIdentifier(resolved.schema)}.${safeTableBaseName}`
+          : safeTableBaseName;
 
         // Fetch valid columns for sanitizeFtsQuery
-        const pragmaSchemaValid = resolved.schema ? `${quoteSingleIdentifier(resolved.schema)}.` : "";
+        const pragmaSchemaValid = resolved.schema
+          ? `${quoteSingleIdentifier(resolved.schema)}.`
+          : "";
         const pragmaQueryValidCols = `PRAGMA ${pragmaSchemaValid}table_info(${safeTableBaseName})`;
-        const colResultValidCols = await adapter.executeReadQuery(pragmaQueryValidCols, []);
-        const validColumnsSearch = (colResultValidCols.rows ?? []).map((r) => String(r["name"]));
+        const colResultValidCols = await adapter.executeReadQuery(
+          pragmaQueryValidCols,
+          [],
+        );
+        let validColumnsSearch = (colResultValidCols.rows ?? []).map((r) =>
+          String(r["name"]),
+        );
 
         // Determine column index for highlight/snippet (default: 0, or '*' / 'table.*' for all-columns default)
         let columnIndex = 0;
@@ -820,45 +930,74 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
               colErr instanceof ResourceNotFoundError &&
               input.schema === undefined
             ) {
+              let swappedResolved: {
+                schema: string;
+                table: string;
+                displayTable: string;
+              };
               try {
-                const swappedResolved = await resolveFtsTableTarget(
+                swappedResolved = await resolveFtsTableTarget(
                   adapter,
                   input.table,
                   input.query,
                 );
-                input.schema = swappedResolved.schema;
-                input.table = swappedResolved.table;
-                input.query = input.column;
-                resolved = swappedResolved;
-                if (
-                  isPlainRecord(params) &&
-                  typeof params["startSel"] === "string" &&
-                  params["stopSel"] === undefined
-                ) {
-                  input.column = params["startSel"];
-                  input.startSel = "<b>";
-                  if (
-                    !isFtsAllColumnsWildcard(
-                      input.column,
-                      validColumnsSearch,
-                      resolved.table,
-                      resolved.schema || "main",
-                    )
-                  ) {
-                    const resolvedCol = resolveFtsColumn(
-                      input.column,
-                      validColumnsSearch,
-                      resolved.table,
-                      resolved.schema || "main",
-                    );
-                    columnIndex = resolvedCol.colIdx;
-                    snippetColumnIndex = resolvedCol.colIdx;
-                  }
-                } else {
-                  input.column = undefined;
-                }
               } catch {
                 throw colErr;
+              }
+              const swappedCreateSql = await verifyFts5Table(
+                adapter,
+                swappedResolved.displayTable,
+                swappedResolved,
+              );
+              const swappedSafeBase = quoteSingleIdentifier(
+                swappedResolved.table,
+              );
+              const swappedPragmaSchema = swappedResolved.schema
+                ? `${quoteSingleIdentifier(swappedResolved.schema)}.`
+                : "";
+              const swappedColRes = await adapter.executeReadQuery(
+                `PRAGMA ${swappedPragmaSchema}table_info(${swappedSafeBase})`,
+                [],
+              );
+              validColumnsSearch = (swappedColRes.rows ?? []).map((r) =>
+                String(r["name"]),
+              );
+              input.schema = swappedResolved.schema;
+              input.table = swappedResolved.table;
+              input.query = input.column;
+              resolved = swappedResolved;
+              rawTableName = resolved.displayTable;
+              createSql = swappedCreateSql;
+              safeTableBaseName = swappedSafeBase;
+              safeTable = resolved.schema
+                ? `${quoteSingleIdentifier(resolved.schema)}.${safeTableBaseName}`
+                : safeTableBaseName;
+              if (
+                isPlainRecord(params) &&
+                typeof params["startSel"] === "string" &&
+                params["stopSel"] === undefined
+              ) {
+                input.column = params["startSel"];
+                input.startSel = "<b>";
+                if (
+                  !isFtsAllColumnsWildcard(
+                    input.column,
+                    validColumnsSearch,
+                    resolved.table,
+                    resolved.schema || "main",
+                  )
+                ) {
+                  const resolvedCol = resolveFtsColumn(
+                    input.column,
+                    validColumnsSearch,
+                    resolved.table,
+                    resolved.schema || "main",
+                  );
+                  columnIndex = resolvedCol.colIdx;
+                  snippetColumnIndex = resolvedCol.colIdx;
+                }
+              } else {
+                input.column = undefined;
               }
             } else {
               throw colErr;

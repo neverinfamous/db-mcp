@@ -4984,10 +4984,13 @@ function normalizeParams(
             break;
           }
           const trimmedStr = typeof arg === "string" ? arg.trim() : "";
+          const unquotedStr = trimmedStr
+            .replace(/^["'`]+|["'`]+$/g, "")
+            .trim();
           const isBoolStr =
-            typeof arg === "string" && /^(?:true|false)$/i.test(trimmedStr);
+            typeof arg === "string" && /^(?:true|false)$/i.test(unquotedStr);
           const isNumericStr =
-            typeof arg === "string" && /^[+-]?\d+$/.test(trimmedStr);
+            typeof arg === "string" && /^[+-]?\d+$/.test(unquotedStr);
           const isSetOrArrayArg =
             Array.isArray(arg) ||
             arg instanceof Set ||
@@ -5131,14 +5134,17 @@ function normalizeParams(
             break;
           }
           const trimmedStr = typeof arg === "string" ? arg.trim() : "";
+          const unquotedStr = trimmedStr
+            .replace(/^["'`]+|["'`]+$/g, "")
+            .trim();
           const isWeightLikeStr =
             typeof arg === "string" &&
             (trimmedStr.startsWith("[") ||
               (trimmedStr.includes(",") && /^[+-]?\d/.test(trimmedStr)));
           const isBoolStr =
-            typeof arg === "string" && /^(?:true|false)$/i.test(trimmedStr);
+            typeof arg === "string" && /^(?:true|false)$/i.test(unquotedStr);
           const isNumericStr =
-            typeof arg === "string" && /^[+-]?\d+$/.test(trimmedStr);
+            typeof arg === "string" && /^[+-]?\d+$/.test(unquotedStr);
           const isTypedNumericArray =
             arg !== null &&
             typeof arg === "object" &&
@@ -5342,10 +5348,13 @@ function normalizeParams(
             break;
           }
           const trimmedStr = typeof arg === "string" ? arg.trim() : "";
+          const unquotedStr = trimmedStr
+            .replace(/^["'`]+|["'`]+$/g, "")
+            .trim();
           const isBoolStr =
-            typeof arg === "string" && /^(?:true|false)$/i.test(trimmedStr);
+            typeof arg === "string" && /^(?:true|false)$/i.test(unquotedStr);
           const isNumericStr =
-            typeof arg === "string" && /^[+-]?\d+$/.test(trimmedStr);
+            typeof arg === "string" && /^[+-]?\d+$/.test(unquotedStr);
           const isSetOrArrayArg =
             Array.isArray(arg) ||
             arg instanceof Set ||

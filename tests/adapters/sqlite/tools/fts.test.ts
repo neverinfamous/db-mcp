@@ -1365,7 +1365,7 @@ describe("FTS Tools", () => {
       expect(sparseCommaWeights?.["success"]).toBe(false);
       expect(sparseCommaWeights?.["code"]).toBe("VALIDATION_ERROR");
 
-      // 5. Qualified column table derivation in ftsHeadline (object and 2-arg positional)
+      // 5. Qualified column table derivation in ftsHeadline & ftsSearch (object, 2-arg positional, 3-part, outer-quoted)
       const derivedHeadlineObj = await textApi["ftsHeadline"]?.({
         column: "articles_fts.title",
         query: "SQLite",
@@ -1379,6 +1379,113 @@ describe("FTS Tools", () => {
       );
       expect(derivedHeadlinePos?.["success"]).toBe(true);
       expect(derivedHeadlinePos?.["rowCount"]).toBeGreaterThan(0);
+
+      const derivedHeadlineOuterQuoted = await textApi["ftsHeadline"]?.(
+        '"main.articles_fts.title"',
+        "SQLite",
+      );
+      expect(derivedHeadlineOuterQuoted?.["success"]).toBe(true);
+      expect(derivedHeadlineOuterQuoted?.["rowCount"]).toBeGreaterThan(0);
+
+      const derivedSearchObj = await textApi["ftsSearch"]?.({
+        columns: ["articles_fts.title"],
+        query: "SQLite",
+      });
+      expect(derivedSearchObj?.["success"]).toBe(true);
+      expect(derivedSearchObj?.["rowCount"]).toBeGreaterThan(0);
+
+      const derivedSearchPos = await textApi["ftsSearch"]?.(
+        "articles_fts.title",
+        "SQLite",
+      );
+      expect(derivedSearchPos?.["success"]).toBe(true);
+      expect(derivedSearchPos?.["rowCount"]).toBeGreaterThan(0);
+
+      const derivedSearchOuterQuoted = await textApi["ftsSearch"]?.(
+        '"main.articles_fts.title"',
+        "SQLite",
+      );
+      expect(derivedSearchOuterQuoted?.["success"]).toBe(true);
+      expect(derivedSearchOuterQuoted?.["rowCount"]).toBeGreaterThan(0);
+
+      // Literal dotted FTS5 table in temp schema should not be split into table+column by ftsHeadline
+      await adapter.executeWriteQuery(
+        `CREATE VIRTUAL TABLE temp."dot.fts_lit" USING fts5(title)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO temp."dot.fts_lit" VALUES ('dotted_literal_token')`,
+      );
+      const literalDotHeadline = await textApi["ftsHeadline"]?.({
+        schema: "temp",
+        table: "dot.fts_lit",
+        query: "dotted_literal_token",
+      });
+      expect(literalDotHeadline?.["success"]).toBe(true);
+      expect(literalDotHeadline?.["rowCount"]).toBe(1);
+
+      // Swapped (table, schema, query) when table exists in BOTH main and attached database
+      await adapter.executeScript(`ATTACH DATABASE ':memory:' AS aux_shadow_db`);
+      await adapter.executeWriteQuery(
+        `CREATE VIRTUAL TABLE aux_shadow_db.articles_fts USING fts5(title, body)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO aux_shadow_db.articles_fts VALUES ('AuxExclusiveTitle', 'AuxExclusiveBody')`,
+      );
+      const swappedShadowSearch = await textApi["ftsSearch"]?.(
+        "articles_fts",
+        "aux_shadow_db",
+        "AuxExclusiveTitle",
+      );
+      expect(swappedShadowSearch?.["success"]).toBe(true);
+      expect(swappedShadowSearch?.["rowCount"]).toBe(1);
+
+      const swappedShadowHeadline = await textApi["ftsHeadline"]?.(
+        "articles_fts",
+        "aux_shadow_db",
+        "AuxExclusiveTitle",
+      );
+      expect(swappedShadowHeadline?.["success"]).toBe(true);
+      expect(swappedShadowHeadline?.["rowCount"]).toBe(1);
+      await adapter.executeScript(`DETACH DATABASE aux_shadow_db`);
+
+      // Quoted boolean and numeric strings in Code Mode positional arguments
+      const quotedBoolSearch = await textApi["ftsSearch"]?.(
+        "articles_fts",
+        "SQLite",
+        ["title"],
+        '"10"',
+        '"0"',
+        '"true"',
+        '"true"',
+        '"false"',
+      );
+      expect(quotedBoolSearch?.["success"]).toBe(true);
+      expect(quotedBoolSearch?.["facets"]).toBeDefined();
+
+      const quotedBoolHeadline = await textApi["ftsHeadline"]?.(
+        "articles_fts",
+        "SQLite",
+        "title",
+        '"false"',
+      );
+      expect(quotedBoolHeadline?.["success"]).toBe(true);
+      expect(
+        (quotedBoolHeadline?.["results"] as Record<string, unknown>[])?.[0]?.[
+          "title"
+        ],
+      ).toBeUndefined();
+
+      const quotedBoolMatch = await textApi["ftsMatchInfo"]?.(
+        "articles_fts",
+        "SQLite",
+        '"false"',
+      );
+      expect(quotedBoolMatch?.["success"]).toBe(true);
+      expect(
+        (quotedBoolMatch?.["results"] as Record<string, unknown>[])?.[0]?.[
+          "title"
+        ],
+      ).toBeUndefined();
 
       // 6. Natural text queries with balanced parenthesized abbreviations adjacent to terms
       await adapter.executeWriteQuery(

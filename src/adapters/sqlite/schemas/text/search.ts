@@ -1549,9 +1549,17 @@ const resolveTableAlias = (val: unknown): unknown => {
       unwrapSingleColumnValue(normalized["columns"]),
       unwrapSingleColumnValue(normalized["cols"]),
     );
-    const derived = deriveTableFromQualifiedColumn(table, rawColumn);
-    const effectiveTable = derived.table;
-    const column = derived.column;
+    let effectiveTable = table;
+    let column = rawColumn;
+    if (
+      (effectiveTable === undefined || effectiveTable === null) &&
+      typeof rawColumn === "string" &&
+      rawColumn.includes(".")
+    ) {
+      const derived = deriveTableFromQualifiedColumn(undefined, rawColumn);
+      effectiveTable = derived.table;
+      column = derived.column;
+    }
     const startSel =
       normalized["startSel"] ??
       normalized["startMarker"] ??

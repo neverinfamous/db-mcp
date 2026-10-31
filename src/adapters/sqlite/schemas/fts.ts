@@ -268,6 +268,38 @@ const splitTopLevelCommaList = (input: string): string[] => {
   return parts;
 };
 
+const splitUnquotedDots = (ref: string): string[] => {
+  const parts: string[] = [];
+  let current = "";
+  let inQuote: string | null = null;
+  for (let i = 0; i < ref.length; i++) {
+    const ch = ref[i] ?? "";
+    if (inQuote !== null) {
+      current += ch;
+      if (inQuote === "[") {
+        if (ch === "]") inQuote = null;
+      } else if (ch === inQuote) {
+        if (ref[i + 1] === inQuote) {
+          current += ref[i + 1] ?? "";
+          i++;
+        } else {
+          inQuote = null;
+        }
+      }
+    } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+      inQuote = ch;
+      current += ch;
+    } else if (ch === ".") {
+      parts.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  parts.push(current.trim());
+  return parts;
+};
+
 const pickFtsAlias = (...vals: unknown[]): unknown => {
   for (const v of vals) {
     if (
@@ -653,6 +685,47 @@ const resolveTableAlias = (val: unknown): unknown => {
         columns = [rawColumns];
       }
     }
+    let effectiveTable = table;
+    if (
+      (effectiveTable === undefined || effectiveTable === null) &&
+      Array.isArray(columns) &&
+      columns.length > 0 &&
+      typeof columns[0] === "string" &&
+      columns[0].includes(".")
+    ) {
+      const firstCol = columns[0].trim();
+      let dotParts = splitUnquotedDots(firstCol);
+      const wasOuterQuoted =
+        dotParts.length === 1 && stripSurroundingQuotes(firstCol) !== firstCol;
+      if (wasOuterQuoted) {
+        dotParts = splitUnquotedDots(stripSurroundingQuotes(firstCol).trim());
+      }
+      if (
+        dotParts.length === 2 &&
+        dotParts[0] !== undefined &&
+        dotParts[0] !== "" &&
+        dotParts[1] !== undefined &&
+        dotParts[1] !== ""
+      ) {
+        effectiveTable = dotParts[0];
+        if (wasOuterQuoted && columns.length === 1) {
+          columns = [dotParts[1]];
+        }
+      } else if (
+        dotParts.length === 3 &&
+        dotParts[0] !== undefined &&
+        dotParts[0] !== "" &&
+        dotParts[1] !== undefined &&
+        dotParts[1] !== "" &&
+        dotParts[2] !== undefined &&
+        dotParts[2] !== ""
+      ) {
+        effectiveTable = `${dotParts[0]}.${dotParts[1]}`;
+        if (wasOuterQuoted && columns.length === 1) {
+          columns = [dotParts[2]];
+        }
+      }
+    }
     const schema = pickFtsAlias(
       normalized["schema"],
       normalized["database"],
@@ -689,7 +762,7 @@ const resolveTableAlias = (val: unknown): unknown => {
       normalized["columnWeights"];
 
     const res: Record<string, unknown> = { ...normalized };
-    if (table !== undefined) res["table"] = table;
+    if (effectiveTable !== undefined) res["table"] = effectiveTable;
     if (schema !== undefined) res["schema"] = schema;
     if (query !== undefined) res["query"] = query;
     if (columns !== undefined) res["columns"] = columns;
