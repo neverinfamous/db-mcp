@@ -516,7 +516,13 @@ function normalizeParams(
             arg === 1n ||
             arg === 0n ||
             (typeof arg === "string" &&
-              ["true", "false", "1", "0"].includes(arg.trim().toLowerCase()))
+              ["true", "false", "1", "0"].includes(
+                arg
+                  .trim()
+                  .replace(/^["'`]|["'`]$/g, "")
+                  .trim()
+                  .toLowerCase(),
+              ))
           ) {
             return { excludeSystemTriggers: arg };
           }
@@ -560,9 +566,19 @@ function normalizeParams(
           }
           if (
             typeof arg === "string" &&
-            ["true", "false", "1", "0"].includes(arg.trim().toLowerCase())
+            ["true", "false", "1", "0"].includes(
+              arg
+                .trim()
+                .replace(/^["'`]|["'`]$/g, "")
+                .trim()
+                .toLowerCase(),
+            )
           ) {
-            const lower = arg.trim().toLowerCase();
+            const lower = arg
+              .trim()
+              .replace(/^["'`]|["'`]$/g, "")
+              .trim()
+              .toLowerCase();
             return {
               excludeSystemIndexes: lower === "true" || lower === "1",
             };
@@ -1575,7 +1591,13 @@ function normalizeParams(
       val === 1n ||
       val === 0n ||
       (typeof val === "string" &&
-        ["true", "false", "1", "0"].includes(val.trim().toLowerCase()));
+        ["true", "false", "1", "0"].includes(
+          val
+            .trim()
+            .replace(/^["'`]|["'`]$/g, "")
+            .trim()
+            .toLowerCase(),
+        ));
     if (args.length === 1 && isBoolLike(args[0])) {
       effectiveParamMapping = ["excludeSystemIndexes", "table", "schema"];
     } else if (args.length >= 2) {
@@ -1663,7 +1685,13 @@ function normalizeParams(
       val === 1n ||
       val === 0n ||
       (typeof val === "string" &&
-        ["true", "false", "1", "0"].includes(val.trim().toLowerCase()));
+        ["true", "false", "1", "0"].includes(
+          val
+            .trim()
+            .replace(/^["'`]|["'`]$/g, "")
+            .trim()
+            .toLowerCase(),
+        ));
     if (args.length === 1 && isBoolLike(args[0])) {
       effectiveParamMapping = ["excludeSystemTriggers", "table", "schema"];
     } else if (args.length >= 2) {
@@ -1751,7 +1779,13 @@ function normalizeParams(
       val === 1n ||
       val === 0n ||
       (typeof val === "string" &&
-        ["true", "false", "1", "0"].includes(val.trim().toLowerCase()));
+        ["true", "false", "1", "0"].includes(
+          val
+            .trim()
+            .replace(/^["'`]|["'`]$/g, "")
+            .trim()
+            .toLowerCase(),
+        ));
     const stringArgs = args.filter(
       (a): a is string => typeof a === "string" && !isBoolLike(a),
     );
@@ -18722,7 +18756,13 @@ function normalizeParams(
       v === 1n ||
       v === 0n ||
       (typeof v === "string" &&
-        ["true", "false", "1", "0"].includes(v.trim().toLowerCase()));
+        ["true", "false", "1", "0"].includes(
+          v
+            .trim()
+            .replace(/^["'`]|["'`]$/g, "")
+            .trim()
+            .toLowerCase(),
+        ));
     const cleanStr = (v: unknown): string =>
       typeof v === "string"
         ? v
@@ -18845,7 +18885,13 @@ function normalizeParams(
       v === 1n ||
       v === 0n ||
       (typeof v === "string" &&
-        ["true", "false", "1", "0"].includes(v.trim().toLowerCase()));
+        ["true", "false", "1", "0"].includes(
+          v
+            .trim()
+            .replace(/^["'`]|["'`]$/g, "")
+            .trim()
+            .toLowerCase(),
+        ));
     const cleanStr = (v: unknown): string =>
       typeof v === "string"
         ? v
@@ -18966,7 +19012,13 @@ function normalizeParams(
       v === 1n ||
       v === 0n ||
       (typeof v === "string" &&
-        ["true", "false", "1", "0"].includes(v.trim().toLowerCase()));
+        ["true", "false", "1", "0"].includes(
+          v
+            .trim()
+            .replace(/^["'`]|["'`]$/g, "")
+            .trim()
+            .toLowerCase(),
+        ));
     const cleanStr = (v: unknown): string =>
       typeof v === "string"
         ? v

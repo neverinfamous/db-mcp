@@ -8,7 +8,11 @@ import { resolveAliasesMoved } from "../../types.js";
 
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
-    const trimmed = val.trim().toLowerCase();
+    const trimmed = val
+      .trim()
+      .replace(/^["'`]|["'`]$/g, "")
+      .trim()
+      .toLowerCase();
     if (trimmed === "true" || trimmed === "1") return true;
     if (trimmed === "false" || trimmed === "0") return false;
   }
@@ -240,14 +244,23 @@ export const GetIndexesSchema = z.preprocess(
       stripNullFields(rec, [
         "table",
         "tableName",
+        "name",
+        "tbl",
         "schema",
+        "database",
+        "db",
+        "alias",
         "excludeSystemIndexes",
+        "excludeSystem",
+        "includeSystemIndexes",
+        "includeSystem",
       ]);
       if (rec["excludeSystemIndexes"] === undefined) {
         const inc = rec["includeSystemIndexes"] ?? rec["includeSystem"];
-        const coerced = coerceBoolean(inc);
-        if (typeof coerced === "boolean") {
-          rec["excludeSystemIndexes"] = !coerced;
+        if (inc !== undefined) {
+          const coerced = coerceBoolean(inc);
+          rec["excludeSystemIndexes"] =
+            typeof coerced === "boolean" ? !coerced : coerced;
         }
       }
       return rec;
@@ -286,7 +299,18 @@ export const DropIndexSchema = z.preprocess(
       !Array.isArray(resolved)
     ) {
       const rec: Record<string, unknown> = { ...resolved };
-      stripNullFields(rec, ["name", "schema", "ifExists"]);
+      stripNullFields(rec, [
+        "name",
+        "index",
+        "index_name",
+        "schema",
+        "database",
+        "db",
+        "alias",
+        "ifExists",
+        "if_exists",
+        "ignoreMissing",
+      ]);
       return rec;
     }
     return resolved;

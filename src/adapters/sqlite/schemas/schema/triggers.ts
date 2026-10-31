@@ -4,7 +4,11 @@ import { resolveAliasesMoved } from "../../types.js";
 
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
-    const trimmed = val.trim().toLowerCase();
+    const trimmed = val
+      .trim()
+      .replace(/^["'`]|["'`]$/g, "")
+      .trim()
+      .toLowerCase();
     if (trimmed === "true" || trimmed === "1") return true;
     if (trimmed === "false" || trimmed === "0") return false;
   }
@@ -54,14 +58,23 @@ export const ListTriggersSchema = z.preprocess(
       stripNullFields(rec, [
         "table",
         "tableName",
+        "name",
+        "tbl",
         "schema",
+        "database",
+        "db",
+        "alias",
         "excludeSystemTriggers",
+        "excludeSystem",
+        "includeSystemTriggers",
+        "includeSystem",
       ]);
       if (rec["excludeSystemTriggers"] === undefined) {
         const inc = rec["includeSystemTriggers"] ?? rec["includeSystem"];
-        const coerced = coerceBoolean(inc);
-        if (typeof coerced === "boolean") {
-          rec["excludeSystemTriggers"] = !coerced;
+        if (inc !== undefined) {
+          const coerced = coerceBoolean(inc);
+          rec["excludeSystemTriggers"] =
+            typeof coerced === "boolean" ? !coerced : coerced;
         }
       }
       return rec;
