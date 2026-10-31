@@ -352,6 +352,90 @@ describe("Advanced & Hybrid Search Edge Cases", () => {
       )) as { success: boolean; matchCount: number };
       expect(hybAttSwapped5.success).toBe(true);
       expect(hybAttSwapped5.matchCount).toBe(2);
+
+      // Also create a shadowing main.att_docs table to verify ("table.col", "schema", ...) and swapped ("table", "schema", ...) target adv7_att
+      await adapter.executeWriteQuery(
+        `CREATE TABLE main.att_docs (id INTEGER PRIMARY KEY, title TEXT, vec TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO main.att_docs VALUES (99, 'Main Shadow Row', '[0.0, 0.0, 1.0]')`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO adv7_att.att_docs VALUES (3, 'Exact Technique Term', '[1.0, 0.0, 0.0]')`,
+      );
+
+      const advDottedColSchema = (await api.text["advancedSearch"]?.(
+        "att_docs.title",
+        "adv7_att",
+        "Laptop",
+      )) as {
+        success: boolean;
+        searchTerm: string;
+        matchCount: number;
+        matches: { rowid: number }[];
+      };
+      expect(advDottedColSchema.success).toBe(true);
+      expect(advDottedColSchema.searchTerm).toBe("Laptop");
+      expect(advDottedColSchema.matchCount).toBe(1);
+      expect(advDottedColSchema.matches[0]?.rowid).toBe(1);
+
+      const advSwappedTechniqueTerm = (await api.text["advancedSearch"]?.(
+        "att_docs",
+        "adv7_att",
+        "title",
+        "exact",
+      )) as {
+        success: boolean;
+        searchTerm: string;
+        matchCount: number;
+        matches: { rowid: number }[];
+      };
+      expect(advSwappedTechniqueTerm.success).toBe(true);
+      expect(advSwappedTechniqueTerm.searchTerm).toBe("exact");
+      expect(advSwappedTechniqueTerm.matchCount).toBe(1);
+      expect(advSwappedTechniqueTerm.matches[0]?.rowid).toBe(3);
+
+      const hybDottedColSchema4 = (await api.text["hybridSearch"]?.(
+        "att_docs.vec",
+        "adv7_att",
+        "Laptop",
+        [1.0, 0.0, 0.0],
+      )) as {
+        success: boolean;
+        query: string;
+        results: { rowid: number }[];
+      };
+      expect(hybDottedColSchema4.success).toBe(true);
+      expect(hybDottedColSchema4.query).toBe("Laptop");
+      expect(hybDottedColSchema4.results[0]?.rowid).toBe(1);
+
+      const hybDottedColSchema3 = (await api.text["hybridSearch"]?.(
+        "att_docs.vec",
+        "adv7_att",
+        [1.0, 0.0, 0.0],
+      )) as {
+        success: boolean;
+        query: string;
+        results: { rowid: number }[];
+      };
+      expect(hybDottedColSchema3.success).toBe(true);
+      expect(hybDottedColSchema3.query).toBe("");
+      expect(hybDottedColSchema3.results.some((r) => r.rowid === 99)).toBe(
+        false,
+      );
+
+      const hybSwappedShadow4 = (await api.text["hybridSearch"]?.(
+        "att_docs",
+        "adv7_att",
+        "Laptop",
+        [1.0, 0.0, 0.0],
+      )) as {
+        success: boolean;
+        results: { rowid: number }[];
+      };
+      expect(hybSwappedShadow4.success).toBe(true);
+      expect(hybSwappedShadow4.results[0]?.rowid).toBe(1);
+      expect(hybSwappedShadow4.results.some((r) => r.rowid === 99)).toBe(false);
     } finally {
       await tools.get("sqlite_detach_database")?.({ alias: "adv7_att" });
     }

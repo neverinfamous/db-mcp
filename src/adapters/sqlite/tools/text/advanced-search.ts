@@ -21,6 +21,7 @@ import { readOnly } from "../../../../utils/annotations.js";
 import {
   parseTableReference,
   quoteSingleIdentifier,
+  unquoteIdentifier,
 } from "../../../../utils/index.js";
 import {
   formatHandlerError,
@@ -87,8 +88,17 @@ export function createAdvancedSearchTool(
             buildAttachedCandidateTable(input.column, input.table),
           ]) {
             try {
-              await validateTableExists(adapter, candidateTable);
-              input.table = candidateTable;
+              const resolvedTbl = await validateTableExists(
+                adapter,
+                candidateTable,
+              );
+              input.table =
+                resolvedTbl.schema !== ""
+                  ? buildAttachedCandidateTable(
+                      resolvedTbl.schema,
+                      resolvedTbl.table,
+                    )
+                  : candidateTable;
               input.column = input.searchTerm;
               input.searchTerm = rawTechniquesParam;
               input.techniques = ["exact", "fuzzy", "phonetic"];
@@ -136,13 +146,27 @@ export function createAdvancedSearchTool(
                 const innerParsed = parsedTbl.table.includes(".")
                   ? parseTableReference(parsedTbl.table)
                   : undefined;
+                const cleanColSchema = unquoteIdentifier(input.column.trim());
+                const dbListCol =
+                  innerParsed === undefined && cleanColSchema !== ""
+                    ? await adapter.executeReadQuery(
+                        "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
+                        [cleanColSchema],
+                      )
+                    : { rows: [] };
+                const isColAttachedSchema = (dbListCol.rows ?? []).length > 0;
                 const candidateTableRef =
                   innerParsed?.schema !== undefined && innerParsed.schema !== ""
                     ? buildAttachedCandidateTable(
                         parsedTbl.schema,
                         innerParsed.schema,
                       )
-                    : parsedTbl.schema;
+                    : isColAttachedSchema
+                      ? buildAttachedCandidateTable(
+                          cleanColSchema,
+                          parsedTbl.schema,
+                        )
+                      : parsedTbl.schema;
                 const candidateColName =
                   innerParsed?.schema !== undefined && innerParsed.schema !== ""
                     ? innerParsed.table
@@ -162,6 +186,7 @@ export function createAdvancedSearchTool(
                   input.table = candidateTableRef;
                   input.column = candidateColName;
                   if (
+                    !isColAttachedSchema &&
                     prevCol.toLowerCase() !== candidateColName.toLowerCase()
                   ) {
                     input.searchTerm = prevCol;
@@ -212,7 +237,13 @@ export function createAdvancedSearchTool(
                   adapter,
                   candidateTable,
                 );
-                input.table = candidateTable;
+                input.table =
+                  resolvedCheck.schema !== ""
+                    ? buildAttachedCandidateTable(
+                        resolvedCheck.schema,
+                        resolvedCheck.table,
+                      )
+                    : candidateTable;
                 input.column = input.searchTerm;
                 input.searchTerm = rawTechniquesParam;
                 input.techniques = ["exact", "fuzzy", "phonetic"];
@@ -229,6 +260,42 @@ export function createAdvancedSearchTool(
             }
           } else {
             throw err;
+          }
+        }
+        if (
+          typeof rawTechniquesParam === "string" &&
+          parseTableReference(input.table).schema === undefined
+        ) {
+          const initialCols = await getTableColumnSet(adapter, tableCheck);
+          const cleanColSchema = unquoteIdentifier(input.column.trim());
+          if (
+            cleanColSchema !== "" &&
+            !initialCols.has(cleanColSchema.toLowerCase())
+          ) {
+            try {
+              const dbListCol = await adapter.executeReadQuery(
+                "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
+                [cleanColSchema],
+              );
+              if ((dbListCol.rows ?? []).length > 0) {
+                const swappedTable = buildAttachedCandidateTable(
+                  cleanColSchema,
+                  input.table,
+                );
+                const swappedCheck = await validateTableExists(
+                  adapter,
+                  swappedTable,
+                );
+                tableCheck = swappedCheck;
+                input.table = swappedTable;
+                input.column = input.searchTerm;
+                input.searchTerm = rawTechniquesParam;
+                input.techniques = ["exact", "fuzzy", "phonetic"];
+                techniques = ["exact", "fuzzy", "phonetic"];
+              }
+            } catch {
+              // Keep original tableCheck
+            }
           }
         }
         const resolvedCol = await validateColumnExists(

@@ -108,13 +108,31 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
                 const innerParsed = parsedTbl.table.includes(".")
                   ? parseTableReference(parsedTbl.table)
                   : undefined;
+                const cleanVecColSchema =
+                  rawVectorCol !== undefined
+                    ? unquoteIdentifier(rawVectorCol.trim())
+                    : "";
+                const dbListVecCol =
+                  innerParsed === undefined && cleanVecColSchema !== ""
+                    ? await adapter.executeReadQuery(
+                        "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
+                        [cleanVecColSchema],
+                      )
+                    : { rows: [] };
+                const isVecColAttachedSchema =
+                  (dbListVecCol.rows ?? []).length > 0;
                 const candidateTableRef =
                   innerParsed?.schema !== undefined && innerParsed.schema !== ""
                     ? buildAttachedCandidateTable(
                         parsedTbl.schema,
                         innerParsed.schema,
                       )
-                    : parsedTbl.schema;
+                    : isVecColAttachedSchema
+                      ? buildAttachedCandidateTable(
+                          cleanVecColSchema,
+                          parsedTbl.schema,
+                        )
+                      : parsedTbl.schema;
                 const candidateColName =
                   innerParsed?.schema !== undefined && innerParsed.schema !== ""
                     ? innerParsed.table
@@ -130,7 +148,11 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
                 if (candidateCols.has(candidateColName.toLowerCase())) {
                   tableCheck = candidateTblCheck;
                   input.table = candidateTableRef;
-                  if (rawVectorCol !== undefined && rawQuery.trim() === "") {
+                  if (
+                    !isVecColAttachedSchema &&
+                    rawVectorCol !== undefined &&
+                    rawQuery.trim() === ""
+                  ) {
                     rawQuery = rawVectorCol.replaceAll("\x00", "");
                   }
                   rawVectorCol = candidateColName;
@@ -166,7 +188,13 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
                     adapter,
                     candidateTable,
                   );
-                  input.table = candidateTable;
+                  input.table =
+                    resolvedCheck.schema !== ""
+                      ? buildAttachedCandidateTable(
+                          resolvedCheck.schema,
+                          resolvedCheck.table,
+                        )
+                      : candidateTable;
                   mergedSchemaTableFromVecCol = true;
                   break;
                 } catch {
@@ -190,7 +218,13 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
                   adapter,
                   candidateTable,
                 );
-                input.table = candidateTable;
+                input.table =
+                  resolvedCheck.schema !== ""
+                    ? buildAttachedCandidateTable(
+                        resolvedCheck.schema,
+                        resolvedCheck.table,
+                      )
+                    : candidateTable;
                 rawQuery = "";
                 break;
               } catch {
@@ -208,14 +242,12 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         let table = formatRegexTable(input.table, tableCheck);
-        const validColumns = await getTableColumnSet(adapter, tableCheck);
+        let validColumns = await getTableColumnSet(adapter, tableCheck);
 
         if (
           !mergedSchemaTableFromVecCol &&
           rawVectorCol !== undefined &&
           parseTableReference(input.table).schema === undefined &&
-          unquoteIdentifier(rawVectorCol).toLowerCase() ===
-            tableCheck.schema.toLowerCase() &&
           !validColumns.has(
             resolveBareColumnName(
               rawVectorCol,
@@ -225,12 +257,39 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
             ).toLowerCase(),
           )
         ) {
-          input.table = buildAttachedCandidateTable(
-            tableCheck.schema,
-            tableCheck.table,
-          );
-          table = formatRegexTable(input.table, tableCheck);
-          mergedSchemaTableFromVecCol = true;
+          const cleanVecSchema = unquoteIdentifier(rawVectorCol.trim());
+          if (cleanVecSchema.toLowerCase() === tableCheck.schema.toLowerCase()) {
+            input.table = buildAttachedCandidateTable(
+              tableCheck.schema,
+              tableCheck.table,
+            );
+            table = formatRegexTable(input.table, tableCheck);
+            mergedSchemaTableFromVecCol = true;
+          } else if (cleanVecSchema !== "") {
+            try {
+              const dbListVec = await adapter.executeReadQuery(
+                "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
+                [cleanVecSchema],
+              );
+              if ((dbListVec.rows ?? []).length > 0) {
+                const candidateTbl = buildAttachedCandidateTable(
+                  cleanVecSchema,
+                  tableCheck.table,
+                );
+                const resolvedTbl = await validateTableExists(
+                  adapter,
+                  candidateTbl,
+                );
+                tableCheck = resolvedTbl;
+                input.table = candidateTbl;
+                table = formatRegexTable(input.table, tableCheck);
+                validColumns = await getTableColumnSet(adapter, tableCheck);
+                mergedSchemaTableFromVecCol = true;
+              }
+            } catch {
+              // Keep original tableCheck
+            }
+          }
         }
 
         if (mergedSchemaTableFromVecCol) {
