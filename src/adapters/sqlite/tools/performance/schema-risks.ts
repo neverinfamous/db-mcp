@@ -31,10 +31,7 @@ import {
   isExcludedSystemOrShadowTable,
 } from "../introspection/diagnostics/helpers.js";
 
-const USER_TABLES_CTE = `WITH user_tables AS (
-  SELECT name FROM main.sqlite_master
-  WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_mcp\\_%' ESCAPE '\\' AND (sql IS NULL OR UPPER(sql) NOT LIKE '%VIRTUAL TABLE%')
-)`;
+const BASE_TABLES_WHERE = `type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_mcp\\_%' ESCAPE '\\'`;
 
 const isNonEmptyParam = (val: unknown): boolean => {
   if (val === undefined || val === null) return false;
@@ -88,7 +85,7 @@ export function createDetectSchemaRisksTool(
 
         // Get all user tables in main schema (excluding sqlite_* and internal _mcp_* metadata tables)
         const tablesResult = await adapter.executeReadQuery(
-          `${USER_TABLES_CTE} SELECT name FROM user_tables ORDER BY name`,
+          `SELECT name FROM main.sqlite_master WHERE ${BASE_TABLES_WHERE} ORDER BY name`,
         );
 
         interface TableRisk {
@@ -129,6 +126,16 @@ export function createDetectSchemaRisksTool(
           tablesToAnalyze.push(name);
         }
 
+        const excludedVtables = [...virtualTables, ...shadowTables];
+        const excludeVtableSql =
+          excludedVtables.length > 0
+            ? ` AND name NOT IN (${excludedVtables.map((n) => `'${n.replace(/'/g, "''")}'`).join(", ")})`
+            : "";
+        const userTablesCte = `WITH user_tables AS (
+  SELECT name FROM main.sqlite_master
+  WHERE ${BASE_TABLES_WHERE}${excludeVtableSql}
+)`;
+
         const fkMap = new Map<string, { fkId: number; fkSeq: number; from: string }[]>();
         const pushFk = (tName: string, fkId: number, fkSeq: number, from: string): void => {
           const arr = fkMap.get(tName) ?? [];
@@ -137,7 +144,7 @@ export function createDetectSchemaRisksTool(
         };
         try {
           const allFksResult = await adapter.executeReadQuery(
-            `${USER_TABLES_CTE}
+            `${userTablesCte}
              SELECT t.name as tableName, f."id" as fkId, f."seq" as fkSeq, f."from" as fromCol
              FROM user_tables t
              JOIN pragma_foreign_key_list(t.name, 'main') f
@@ -201,7 +208,7 @@ export function createDetectSchemaRisksTool(
         const pkColsByTable = new Map<string, string[]>(); // tableName -> ordered lowercase PK columns
         try {
           const colQuery = await adapter.executeReadQuery(
-            `${USER_TABLES_CTE}
+            `${userTablesCte}
              SELECT t.name as tableName, p.name as columnName, p.pk as pkSeq, p.hidden as hidden
              FROM user_tables t
              JOIN pragma_table_xinfo(t.name, 'main') p
@@ -235,7 +242,7 @@ export function createDetectSchemaRisksTool(
           origin === "c" || (origin === null && !idxName.startsWith("sqlite_autoindex_"));
         try {
           const idxQuery = await adapter.executeReadQuery(
-            `${USER_TABLES_CTE},
+            `${userTablesCte},
              all_indexes AS (
                SELECT t.name as tableName, i.name as indexName, i.origin as origin, i.partial as isPartial
                FROM user_tables t

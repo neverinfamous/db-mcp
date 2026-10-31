@@ -365,6 +365,33 @@ describe("Performance Part 3 Tools", () => {
       expect(victim?.foreignKeyCount).toBe(1);
       expect(victim?.unindexedForeignKeys).toEqual(["org_id", "dept_id"]);
     });
+
+    it("should not falsely exclude regular B-tree tables whose DDL contains 'virtual table' in string literals or comments", async () => {
+      await adapter.executeWriteQuery(`
+        CREATE TABLE btree_with_vtable_literal (
+          note TEXT DEFAULT 'not a virtual table',
+          org_id INTEGER,
+          dept_id INTEGER,
+          FOREIGN KEY (org_id, dept_id) REFERENCES parent_composite(org_id, dept_id)
+        )
+      `);
+      await adapter.executeWriteQuery(
+        "CREATE VIRTUAL TABLE real_vtable_fts USING fts5(content)",
+      );
+
+      const res = (await tools.get("sqlite_detect_schema_risks")?.({
+        includeZeroRisk: true,
+      })) as SchemaRisksResponse;
+
+      expect(res.success).toBe(true);
+      expect(res.tables.find((t) => t.name === "real_vtable_fts")).toBeUndefined();
+
+      const btreeTbl = res.tables.find((t) => t.name === "btree_with_vtable_literal");
+      expect(btreeTbl).toBeDefined();
+      expect(btreeTbl?.hasPrimaryKey).toBe(false);
+      expect(btreeTbl?.foreignKeyCount).toBe(1);
+      expect(btreeTbl?.unindexedForeignKeys).toEqual(["org_id", "dept_id"]);
+    });
   });
 
   describe("sqlite_detect_bloat_risk", () => {
