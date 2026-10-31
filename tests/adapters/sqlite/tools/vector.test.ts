@@ -2839,6 +2839,62 @@ describe("Vector Tools", () => {
         })) as { success: boolean; code: string };
         expect(cntMissingQualifiedWithDims.success).toBe(false);
         expect(cntMissingQualifiedWithDims.code).toBe("TABLE_NOT_FOUND");
+
+        // Quoted dimensions/idType, tuple additionalColumns, and redundant table. column prefix in createTable
+        const ctQuotedTuple = (await api.vector["createTable"]?.(
+          "quoted_tuple_vecs",
+          '"TEXT"',
+          '"3"',
+          [
+            ["title", "TEXT"],
+            ["score", "REAL"],
+            { name: "quoted_tuple_vecs.tag", type: "TEXT" },
+          ],
+        )) as { success: boolean };
+        expect(ctQuotedTuple.success).toBe(true);
+
+        // Map metadata in store
+        const stMapMeta = (await api.vector["store"]?.(
+          "quoted_tuple_vecs",
+          "m1",
+          [0.1, 0.2, 0.3],
+          new Map<string, unknown>([
+            ["title", "from_map"],
+            ["score", 1.5],
+            ["tag", "t1"],
+          ]),
+        )) as { success: boolean };
+        expect(stMapMeta.success).toBe(true);
+
+        // 3-arg (schema, table, optionsObj) and swapped (table, schema, optionsObj) in store
+        const st3ArgSchemaTbl = (await api.vector["store"]?.(
+          "temp",
+          "vec_swapped_temp_p1",
+          { id: 901, vector: [1, 0, 0] },
+        )) as { success: boolean };
+        expect(st3ArgSchemaTbl.success).toBe(true);
+
+        const st3ArgTblSchema = (await api.vector["store"]?.(
+          "vec_swapped_temp_p1",
+          "temp",
+          { id: 902, vector: [0, 1, 0] },
+        )) as { success: boolean };
+        expect(st3ArgTblSchema.success).toBe(true);
+
+        // 2-part "table.vectorColumn" and 3-part "schema.table.vectorColumn" in table parameter of store
+        const st2PartDotCol = (await api.vector["store"]?.(
+          "quoted_tuple_vecs.vector",
+          "m2",
+          [0.4, 0.5, 0.6],
+        )) as { success: boolean };
+        expect(st2PartDotCol.success).toBe(true);
+
+        const st3PartDotCol = (await api.vector["store"]?.(
+          "aux_vec_db.aux_id_emb_only.emb",
+          10,
+          [1, 0],
+        )) as { success: boolean };
+        expect(st3PartDotCol.success).toBe(true);
       } finally {
         await api.admin["detach"]?.("aux_vec_db");
       }

@@ -11,8 +11,21 @@ import {
   unquoteIdentifier,
 } from "../../../utils/identifiers.js";
 
-const isDecimalNumberString = (s: string): boolean => {
+const stripOuterQuotes = (s: string): string => {
   const trimmed = s.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+      (trimmed.startsWith("`") && trimmed.endsWith("`")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+};
+
+const isDecimalNumberString = (s: string): boolean => {
+  const trimmed = stripOuterQuotes(s);
   if (trimmed === "" || /^0[xbo]/i.test(trimmed)) return false;
   return Number.isFinite(Number(trimmed));
 };
@@ -26,7 +39,9 @@ const toNum = (v: unknown): unknown => {
     return Number(v);
   }
   const res =
-    typeof v === "string" && isDecimalNumberString(v) ? Number(v.trim()) : v;
+    typeof v === "string" && isDecimalNumberString(v)
+      ? Number(stripOuterQuotes(v))
+      : v;
   return typeof res === "number" && Object.is(res, -0) ? 0 : res;
 };
 
@@ -385,6 +400,16 @@ const coerceReturnColumns = (val: unknown): unknown => {
 
 const coerceVectorMetadata = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (
+    val instanceof Map ||
+    Object.prototype.toString.call(val) === "[object Map]"
+  ) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of (val as Map<unknown, unknown>).entries()) {
+      out[String(k)] = v;
+    }
+    return out;
+  }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
@@ -423,7 +448,7 @@ const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "string") {
     if (val.trim() === "") return undefined;
     if (!isDecimalNumberString(val)) return val;
-    const n = Number(val.trim());
+    const n = Number(stripOuterQuotes(val));
     return Object.is(n, -0) ? 0 : n;
   }
   return val;
@@ -1199,6 +1224,25 @@ const VectorAdditionalColumnItemSchema = z.preprocess(
       }
       return { name: trimmed, type: "TEXT" };
     }
+    if (
+      Array.isArray(raw) &&
+      raw.length >= 1 &&
+      raw.length <= 2 &&
+      typeof raw[0] === "string"
+    ) {
+      const firstElem = raw[0];
+      const secondElem: unknown = raw.length > 1 ? raw[1] : undefined;
+      if (
+        secondElem === undefined ||
+        secondElem === null ||
+        typeof secondElem === "string"
+      ) {
+        return {
+          name: firstElem,
+          ...(typeof secondElem === "string" ? { type: secondElem } : {}),
+        };
+      }
+    }
     if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
       const record: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
       if (!("name" in record) || record["name"] === undefined) {
@@ -1329,7 +1373,7 @@ export const VectorCreateTableSchema = z.preprocess(
         (val: unknown) => {
           if (val === null) return undefined;
           if (typeof val === "string") {
-            const upper = val.trim().toUpperCase();
+            const upper = stripOuterQuotes(val).toUpperCase();
             return upper === "INT" ? "INTEGER" : upper;
           }
           return val;

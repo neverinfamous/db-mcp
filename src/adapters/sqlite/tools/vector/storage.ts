@@ -517,7 +517,29 @@ export function createVectorCreateTableTool(
           ]);
           const seenCols = new Set<string>();
           for (const col of input.additionalColumns) {
-            const unquotedCol = unquoteIdentifier(col.name).trim();
+            const rawColTrimmed = col.name.trim();
+            let unquotedCol = unquoteIdentifier(rawColTrimmed).trim();
+            const colParsed = parseTableReference(rawColTrimmed);
+            if (colParsed.schema !== undefined) {
+              if (
+                colParsed.schema.toLowerCase() ===
+                  unqualifiedName.toLowerCase() &&
+                colParsed.table.trim() !== ""
+              ) {
+                unquotedCol = colParsed.table.trim();
+              } else if (
+                colParsed.schema.toLowerCase() === parsed.schema?.toLowerCase()
+              ) {
+                const subColParsed = parseTableReference(colParsed.table);
+                if (
+                  subColParsed.schema?.toLowerCase() ===
+                    unqualifiedName.toLowerCase() &&
+                  subColParsed.table.trim() !== ""
+                ) {
+                  unquotedCol = subColParsed.table.trim();
+                }
+              }
+            }
             if (unquotedCol === "") {
               throw new ValidationError(
                 `Invalid column name '${col.name}': column name cannot be empty or whitespace`,
@@ -677,11 +699,18 @@ export async function validateDimensions(
     rawVectorCol !== undefined && rawVectorCol.toLowerCase() !== "vector";
 
   // Safely check for dimensions column using PRAGMA table_xinfo (supports generated columns)
-  const pragmaResult = await adapter.executeReadQuery(
-    `PRAGMA ${schemaPrefix}table_xinfo(${quoteSingleIdentifier(table)})`
-  );
+  let pragmaResult:
+    | Awaited<ReturnType<typeof adapter.executeReadQuery>>
+    | undefined;
+  try {
+    pragmaResult = await adapter.executeReadQuery(
+      `PRAGMA ${schemaPrefix}table_xinfo(${quoteSingleIdentifier(table)})`,
+    );
+  } catch {
+    // Unknown schema or invalid pragma target — tableExists remains false
+  }
   
-  if (isPragmaTableInfoRows(pragmaResult.rows)) {
+  if (pragmaResult && isPragmaTableInfoRows(pragmaResult.rows)) {
     tableExists = true;
     const rawIdLower = rawIdCol.toLowerCase();
     const idColRow = pragmaResult.rows.find(
@@ -757,30 +786,36 @@ export async function validateDimensions(
 
   // Try DDL-based check first (works even on empty tables)
   let ddlSql: string | undefined;
-  if (schema && schema.toLowerCase() !== "main" && schema.toLowerCase() !== "temp") {
-    const ddlResult = await adapter.executeReadQuery(
-      `SELECT sql FROM ${quoteSingleIdentifier(schema)}.sqlite_master WHERE type='table' AND name COLLATE NOCASE = ?`,
-      [table],
-    );
-    ddlSql = rowStringOrNull(ddlResult.rows?.[0], "sql") ?? undefined;
-  } else if (schema?.toLowerCase() === "temp") {
-    const ddlResult = await adapter.executeReadQuery(
-      `SELECT sql FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ?`,
-      [table],
-    );
-    ddlSql = rowStringOrNull(ddlResult.rows?.[0], "sql") ?? undefined;
-  } else if (schema?.toLowerCase() === "main") {
-    const ddlResult = await adapter.executeReadQuery(
-      `SELECT sql FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ?`,
-      [table],
-    );
-    ddlSql = rowStringOrNull(ddlResult.rows?.[0], "sql") ?? undefined;
-  } else {
-    const ddlResult = await adapter.executeReadQuery(
-      `SELECT sql FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ? UNION ALL SELECT sql FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ?`,
-      [table, table],
-    );
-    ddlSql = rowStringOrNull(ddlResult.rows?.[0], "sql") ?? undefined;
+  if (tableExists) {
+    try {
+      if (schema && schema.toLowerCase() !== "main" && schema.toLowerCase() !== "temp") {
+        const ddlResult = await adapter.executeReadQuery(
+          `SELECT sql FROM ${quoteSingleIdentifier(schema)}.sqlite_master WHERE type='table' AND name COLLATE NOCASE = ?`,
+          [table],
+        );
+        ddlSql = rowStringOrNull(ddlResult.rows?.[0], "sql") ?? undefined;
+      } else if (schema?.toLowerCase() === "temp") {
+        const ddlResult = await adapter.executeReadQuery(
+          `SELECT sql FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ?`,
+          [table],
+        );
+        ddlSql = rowStringOrNull(ddlResult.rows?.[0], "sql") ?? undefined;
+      } else if (schema?.toLowerCase() === "main") {
+        const ddlResult = await adapter.executeReadQuery(
+          `SELECT sql FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ?`,
+          [table],
+        );
+        ddlSql = rowStringOrNull(ddlResult.rows?.[0], "sql") ?? undefined;
+      } else {
+        const ddlResult = await adapter.executeReadQuery(
+          `SELECT sql FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ? UNION ALL SELECT sql FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ?`,
+          [table, table],
+        );
+        ddlSql = rowStringOrNull(ddlResult.rows?.[0], "sql") ?? undefined;
+      }
+    } catch {
+      // Ignore DDL query errors if schema does not exist
+    }
   }
 
   if (ddlSql) {
@@ -954,8 +989,10 @@ export async function tryResolveSwappedAttachedStoreTarget(
   rawVectorCol: string;
 } | null> {
   if (
-    resolvedTable.schema !== undefined ||
-    (rawVectorCol.toLowerCase() === "vector" && rawIdCol.toLowerCase() === "id")
+    resolvedTable.schema === "" ||
+    (resolvedTable.schema === undefined &&
+      rawVectorCol.toLowerCase() === "vector" &&
+      rawIdCol.toLowerCase() === "id")
   ) {
     return null;
   }
@@ -964,52 +1001,97 @@ export async function tryResolveSwappedAttachedStoreTarget(
     const dbNames = (dbList.rows ?? [])
       .map((r) => (typeof r["name"] === "string" ? r["name"] : ""))
       .filter(Boolean);
-    let matchedSchema = dbNames.find(
-      (n) => n.toLowerCase() === resolvedTable.table.toLowerCase(),
-    );
+    let matchedSchema: string | undefined;
     let candidateTable = "";
     let remainingCol = "";
     let altPragma:
       | Awaited<ReturnType<typeof adapter.executeReadQuery>>
       | undefined;
 
-    if (matchedSchema !== undefined) {
-      candidateTable =
-        rawIdCol.toLowerCase() === "id" ? rawVectorCol : rawIdCol;
-      altPragma = await adapter.executeReadQuery(
-        `PRAGMA ${quoteSingleIdentifier(matchedSchema)}.table_xinfo(${quoteSingleIdentifier(candidateTable)})`,
+    if (resolvedTable.schema !== undefined) {
+      const schemaFromResolved = dbNames.find(
+        (n) => n.toLowerCase() === resolvedTable.schema?.toLowerCase(),
       );
-      if (altPragma.rows && altPragma.rows.length > 0) {
-        remainingCol =
-          rawIdCol.toLowerCase() === "id" ? "vector" : rawVectorCol;
-      } else if (rawVectorCol.toLowerCase() !== candidateTable.toLowerCase()) {
-        altPragma = await adapter.executeReadQuery(
-          `PRAGMA ${quoteSingleIdentifier(matchedSchema)}.table_xinfo(${quoteSingleIdentifier(rawVectorCol)})`,
-        );
-        if (altPragma.rows && altPragma.rows.length > 0) {
-          candidateTable = rawVectorCol;
-          remainingCol = rawIdCol;
+      if (schemaFromResolved !== undefined && resolvedTable.table.includes(".")) {
+        const subParsed = parseTableReference(resolvedTable.table);
+        if (
+          subParsed.schema !== undefined &&
+          subParsed.schema.trim() !== "" &&
+          subParsed.table.trim() !== ""
+        ) {
+          const checkPragma = await adapter.executeReadQuery(
+            `PRAGMA ${quoteSingleIdentifier(schemaFromResolved)}.table_xinfo(${quoteSingleIdentifier(subParsed.schema)})`,
+          );
+          if (checkPragma.rows && checkPragma.rows.length > 0) {
+            matchedSchema = schemaFromResolved;
+            candidateTable = subParsed.schema;
+            altPragma = checkPragma;
+            remainingCol = subParsed.table;
+          }
+        }
+      } else if (
+        schemaFromResolved === undefined &&
+        !resolvedTable.table.includes(".")
+      ) {
+        for (const searchSchema of ["temp", "main"]) {
+          const foundDb = dbNames.find(
+            (n) => n.toLowerCase() === searchSchema,
+          );
+          if (foundDb === undefined) continue;
+          const checkPragma = await adapter.executeReadQuery(
+            `PRAGMA ${quoteSingleIdentifier(foundDb)}.table_xinfo(${quoteSingleIdentifier(resolvedTable.schema)})`,
+          );
+          if (checkPragma.rows && checkPragma.rows.length > 0) {
+            matchedSchema = foundDb;
+            candidateTable = resolvedTable.schema;
+            altPragma = checkPragma;
+            remainingCol = resolvedTable.table;
+            break;
+          }
         }
       }
     } else {
-      const schemaFromId =
-        rawIdCol.toLowerCase() !== "id"
-          ? dbNames.find((n) => n.toLowerCase() === rawIdCol.toLowerCase())
-          : undefined;
-      const schemaFromVec =
-        rawVectorCol.toLowerCase() !== "vector"
-          ? dbNames.find((n) => n.toLowerCase() === rawVectorCol.toLowerCase())
-          : undefined;
-      const candidateSchema = schemaFromId ?? schemaFromVec;
-      if (candidateSchema !== undefined) {
-        const checkPragma = await adapter.executeReadQuery(
-          `PRAGMA ${quoteSingleIdentifier(candidateSchema)}.table_xinfo(${quoteSingleIdentifier(resolvedTable.table)})`,
+      matchedSchema = dbNames.find(
+        (n) => n.toLowerCase() === resolvedTable.table.toLowerCase(),
+      );
+      if (matchedSchema !== undefined) {
+        candidateTable =
+          rawIdCol.toLowerCase() === "id" ? rawVectorCol : rawIdCol;
+        altPragma = await adapter.executeReadQuery(
+          `PRAGMA ${quoteSingleIdentifier(matchedSchema)}.table_xinfo(${quoteSingleIdentifier(candidateTable)})`,
         );
-        if (checkPragma.rows && checkPragma.rows.length > 0) {
-          matchedSchema = candidateSchema;
-          candidateTable = resolvedTable.table;
-          altPragma = checkPragma;
-          remainingCol = schemaFromId !== undefined ? rawVectorCol : rawIdCol;
+        if (altPragma.rows && altPragma.rows.length > 0) {
+          remainingCol =
+            rawIdCol.toLowerCase() === "id" ? "vector" : rawVectorCol;
+        } else if (rawVectorCol.toLowerCase() !== candidateTable.toLowerCase()) {
+          altPragma = await adapter.executeReadQuery(
+            `PRAGMA ${quoteSingleIdentifier(matchedSchema)}.table_xinfo(${quoteSingleIdentifier(rawVectorCol)})`,
+          );
+          if (altPragma.rows && altPragma.rows.length > 0) {
+            candidateTable = rawVectorCol;
+            remainingCol = rawIdCol;
+          }
+        }
+      } else {
+        const schemaFromId =
+          rawIdCol.toLowerCase() !== "id"
+            ? dbNames.find((n) => n.toLowerCase() === rawIdCol.toLowerCase())
+            : undefined;
+        const schemaFromVec =
+          rawVectorCol.toLowerCase() !== "vector"
+            ? dbNames.find((n) => n.toLowerCase() === rawVectorCol.toLowerCase())
+            : undefined;
+        const candidateSchema = schemaFromId ?? schemaFromVec;
+        if (candidateSchema !== undefined) {
+          const checkPragma = await adapter.executeReadQuery(
+            `PRAGMA ${quoteSingleIdentifier(candidateSchema)}.table_xinfo(${quoteSingleIdentifier(resolvedTable.table)})`,
+          );
+          if (checkPragma.rows && checkPragma.rows.length > 0) {
+            matchedSchema = candidateSchema;
+            candidateTable = resolvedTable.table;
+            altPragma = checkPragma;
+            remainingCol = schemaFromId !== undefined ? rawVectorCol : rawIdCol;
+          }
         }
       }
     }
@@ -1026,9 +1108,21 @@ export async function tryResolveSwappedAttachedStoreTarget(
       schema: matchedSchema,
       table: candidateTable,
     };
-    let nextIdColName = "id";
+    const preservedIdCol =
+      rawIdCol.toLowerCase() !== "id" &&
+      rawIdCol.toLowerCase() !== matchedSchema.toLowerCase() &&
+      rawIdCol.toLowerCase() !== candidateTable.toLowerCase()
+        ? rawIdCol
+        : "id";
+    const preservedVecCol =
+      rawVectorCol.toLowerCase() !== "vector" &&
+      rawVectorCol.toLowerCase() !== matchedSchema.toLowerCase() &&
+      rawVectorCol.toLowerCase() !== candidateTable.toLowerCase()
+        ? rawVectorCol
+        : "vector";
+    let nextIdColName = preservedIdCol;
     let nextVecColName =
-      remainingCol.toLowerCase() === "id" ? "vector" : remainingCol;
+      remainingCol.toLowerCase() === "id" ? preservedVecCol : remainingCol;
     if (
       remainingCol.toLowerCase() !== "id" &&
       remainingCol.toLowerCase() !== "vector"
@@ -1056,10 +1150,12 @@ export async function tryResolveSwappedAttachedStoreTarget(
         colLower.endsWith("_id");
       if (
         (!requireVectorColumn && matchedRow !== undefined) ||
-        (isPkOrId && (hasVectorCol || !hasIdCol) && colLower !== "vector")
+        (isPkOrId &&
+          (hasVectorCol || !hasIdCol || preservedVecCol !== "vector") &&
+          colLower !== "vector")
       ) {
         nextIdColName = remainingCol;
-        nextVecColName = "vector";
+        nextVecColName = preservedVecCol;
       }
     }
     const targetVecExists =
