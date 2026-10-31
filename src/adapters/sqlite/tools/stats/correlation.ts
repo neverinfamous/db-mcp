@@ -6,6 +6,7 @@ import {
   buildStatWhereClause,
   extractBareColumnName,
   resolveStatWhereAliases,
+  splitDottedTableColumn,
 } from "./helpers.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -214,9 +215,139 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
           y: "column2",
         });
         aliasedParams = resolveStatWhereAliases(aliasedParams);
+        let unsplitTableCandidate: string | undefined;
+        if (
+          typeof aliasedParams === "object" &&
+          aliasedParams !== null &&
+          !Array.isArray(aliasedParams)
+        ) {
+          const rec = aliasedParams as Record<string, unknown>;
+          const hasTable =
+            typeof rec["table"] === "string" && rec["table"].trim() !== "";
+          if (!hasTable) {
+            if (
+              typeof rec["column1"] === "string" &&
+              rec["column1"].includes(".")
+            ) {
+              const split = splitDottedTableColumn(rec["column1"]);
+              if (split !== null) {
+                rec["table"] = split.table;
+                rec["column1"] = split.column;
+              }
+            } else if (
+              typeof rec["column2"] === "string" &&
+              rec["column2"].includes(".")
+            ) {
+              const split = splitDottedTableColumn(rec["column2"]);
+              if (split !== null) {
+                rec["table"] = split.table;
+                rec["column2"] = split.column;
+              }
+            }
+          } else if (
+            typeof rec["table"] === "string" &&
+            rec["column1"] === undefined &&
+            typeof rec["column2"] === "string"
+          ) {
+            const split = splitDottedTableColumn(rec["table"]);
+            if (split !== null) {
+              unsplitTableCandidate = rec["table"];
+              rec["table"] = split.table;
+              rec["column1"] = split.column;
+            }
+          } else if (
+            typeof rec["table"] === "string" &&
+            typeof rec["column1"] === "string" &&
+            rec["column2"] === undefined
+          ) {
+            const split = splitDottedTableColumn(rec["table"]);
+            if (
+              split !== null &&
+              !["main", "temp"].includes(
+                split.table
+                  .replace(/^["'`[]|["'`\]]$/g, "")
+                  .trim()
+                  .toLowerCase(),
+              )
+            ) {
+              unsplitTableCandidate = rec["table"];
+              rec["table"] = split.table;
+              rec["column2"] = rec["column1"];
+              rec["column1"] = split.column;
+            }
+          }
+        }
         const input = CorrelationSchema.parse(aliasedParams);
 
-        const tableCheck = await validateTableExists(adapter, input.table);
+        let tableCheck: { schema: string; table: string };
+        try {
+          tableCheck = await validateTableExists(adapter, input.table);
+        } catch (tableErr: unknown) {
+          if (unsplitTableCandidate !== undefined) {
+            let unsplitExists = false;
+            try {
+              await validateTableExists(adapter, unsplitTableCandidate);
+              unsplitExists = true;
+            } catch {
+              // ignore
+            }
+            if (unsplitExists) {
+              CorrelationSchema.parse({
+                ...(typeof aliasedParams === "object" && aliasedParams !== null
+                  ? aliasedParams
+                  : {}),
+                table: unsplitTableCandidate,
+                column2: undefined,
+              });
+            }
+          }
+          let recovered: { schema: string; table: string } | undefined;
+          if (!input.table.includes(".") && input.column1.includes(".")) {
+            const splitCol = splitDottedTableColumn(input.column1);
+            if (splitCol !== null) {
+              for (const candidate of [
+                `${input.table}.${splitCol.table}`,
+                `${splitCol.table}.${input.table}`,
+              ]) {
+                try {
+                  recovered = await validateTableExists(adapter, candidate);
+                  input.table = candidate;
+                  input.column1 = splitCol.column;
+                  break;
+                } catch {
+                  // ignore
+                }
+              }
+            }
+          }
+          if (!recovered && input.table.includes(".")) {
+            const dotIdx = input.table.indexOf(".");
+            const partA = input.table.slice(0, dotIdx);
+            const partB = input.table.slice(dotIdx + 1);
+            try {
+              recovered = await validateTableExists(
+                adapter,
+                `${partB}.${partA}`,
+              );
+              input.table = `${partB}.${partA}`;
+            } catch {
+              if (!input.column1.includes(".")) {
+                try {
+                  recovered = await validateTableExists(
+                    adapter,
+                    `${input.column1}.${partA}`,
+                  );
+                  input.table = `${input.column1}.${partA}`;
+                  input.column1 = partB;
+                } catch {
+                  // ignore
+                }
+              }
+            }
+          }
+          if (!recovered) throw tableErr;
+          tableCheck = recovered;
+        }
         const [resolvedCol1, resolvedCol2] = await validateColumnsExist(
           adapter,
           input.table,

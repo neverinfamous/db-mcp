@@ -5,6 +5,7 @@ import {
   formatStatTable,
   buildStatWhereClause,
   resolveStatWhereAliases,
+  splitDottedTableColumn,
 } from "./helpers.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -59,9 +60,102 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
           quantile: "percentiles",
         });
         aliasedParams = resolveStatWhereAliases(aliasedParams);
+        let unsplitTableCandidate: string | undefined;
+        if (
+          typeof aliasedParams === "object" &&
+          aliasedParams !== null &&
+          !Array.isArray(aliasedParams)
+        ) {
+          const rec = aliasedParams as Record<string, unknown>;
+          if (typeof rec["table"] === "string" && rec["column"] === undefined) {
+            const split = splitDottedTableColumn(rec["table"]);
+            if (split !== null) {
+              unsplitTableCandidate = rec["table"];
+              rec["table"] = split.table;
+              rec["column"] = split.column;
+            }
+          } else if (
+            typeof rec["column"] === "string" &&
+            rec["table"] === undefined
+          ) {
+            const split = splitDottedTableColumn(rec["column"]);
+            if (split !== null) {
+              rec["table"] = split.table;
+              rec["column"] = split.column;
+            }
+          }
+        }
         const input = PercentileSchema.parse(aliasedParams);
 
-        const tableCheck = await validateTableExists(adapter, input.table);
+        let tableCheck: { schema: string; table: string };
+        try {
+          tableCheck = await validateTableExists(adapter, input.table);
+        } catch (tableErr: unknown) {
+          if (unsplitTableCandidate !== undefined) {
+            let unsplitExists = false;
+            try {
+              await validateTableExists(adapter, unsplitTableCandidate);
+              unsplitExists = true;
+            } catch {
+              // ignore
+            }
+            if (unsplitExists) {
+              PercentileSchema.parse({
+                ...(typeof aliasedParams === "object" && aliasedParams !== null
+                  ? aliasedParams
+                  : {}),
+                table: unsplitTableCandidate,
+                column: undefined,
+              });
+            }
+          }
+          let recovered: { schema: string; table: string } | undefined;
+          if (!input.table.includes(".") && input.column.includes(".")) {
+            const splitCol = splitDottedTableColumn(input.column);
+            if (splitCol !== null) {
+              for (const candidate of [
+                `${input.table}.${splitCol.table}`,
+                `${splitCol.table}.${input.table}`,
+              ]) {
+                try {
+                  recovered = await validateTableExists(adapter, candidate);
+                  input.table = candidate;
+                  input.column = splitCol.column;
+                  break;
+                } catch {
+                  // ignore
+                }
+              }
+            }
+          }
+          if (!recovered && input.table.includes(".")) {
+            const dotIdx = input.table.indexOf(".");
+            const partA = input.table.slice(0, dotIdx);
+            const partB = input.table.slice(dotIdx + 1);
+            try {
+              recovered = await validateTableExists(
+                adapter,
+                `${partB}.${partA}`,
+              );
+              input.table = `${partB}.${partA}`;
+            } catch {
+              if (!input.column.includes(".")) {
+                try {
+                  recovered = await validateTableExists(
+                    adapter,
+                    `${input.column}.${partA}`,
+                  );
+                  input.table = `${input.column}.${partA}`;
+                  input.column = partB;
+                } catch {
+                  // ignore
+                }
+              }
+            }
+          }
+          if (!recovered) throw tableErr;
+          tableCheck = recovered;
+        }
         const resolvedCol = await validateColumnExists(
           adapter,
           input.table,

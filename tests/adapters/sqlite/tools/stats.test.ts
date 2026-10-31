@@ -1932,5 +1932,70 @@ describe("Statistics Tools", () => {
       expect(result.success).toBe(false);
       expect(result.code).toBe("COLUMN_NOT_FOUND");
     });
+
+    it("should resolve dotted table.column, schema-first, and swapped schema in percentile and correlation", async () => {
+      const pctFromTable = (await tools.get("sqlite_stats_percentile")?.({
+        table: "sales.price",
+        percentiles: [50],
+      })) as {
+        success: boolean;
+        percentiles: { percentile: number; value: number }[];
+      };
+      expect(pctFromTable.success).toBe(true);
+      expect(pctFromTable.percentiles[0]?.percentile).toBe(50);
+
+      const pctFromCol = (await tools.get("sqlite_stats_percentile")?.({
+        column: "sales.price",
+        percentiles: [50],
+      })) as {
+        success: boolean;
+        percentiles: { percentile: number; value: number }[];
+      };
+      expect(pctFromCol.success).toBe(true);
+      expect(pctFromCol.percentiles[0]?.percentile).toBe(50);
+
+      const pctSchemaFirst = (await tools.get("sqlite_stats_percentile")?.({
+        table: "main",
+        column: "sales.price",
+        percentiles: [50],
+      })) as { success: boolean };
+      expect(pctSchemaFirst.success).toBe(true);
+
+      const pctSwapped = (await tools.get("sqlite_stats_percentile")?.({
+        table: "sales.price",
+        column: "main",
+        percentiles: [50],
+      })) as { success: boolean };
+      expect(pctSwapped.success).toBe(true);
+
+      const corrFromCol1 = (await tools.get("sqlite_stats_correlation")?.({
+        column1: "sales.price",
+        column2: "quantity",
+      })) as { success: boolean; correlation: number | null };
+      expect(corrFromCol1.success).toBe(true);
+      expect(corrFromCol1.correlation).not.toBeNull();
+
+      const corrFromCols = (await tools.get("sqlite_stats_correlation")?.({
+        columns: ["sales.price", "quantity"],
+      })) as { success: boolean; correlation: number | null };
+      expect(corrFromCols.success).toBe(true);
+      expect(corrFromCols.correlation).toBe(corrFromCol1.correlation);
+
+      const corrSchemaFirst = (await tools.get("sqlite_stats_correlation")?.({
+        table: "main",
+        column1: "sales.price",
+        column2: "quantity",
+      })) as { success: boolean; correlation: number | null };
+      expect(corrSchemaFirst.success).toBe(true);
+      expect(corrSchemaFirst.correlation).toBe(corrFromCol1.correlation);
+
+      const corrSwapped = (await tools.get("sqlite_stats_correlation")?.({
+        table: "sales.main",
+        column1: "price",
+        column2: "quantity",
+      })) as { success: boolean; correlation: number | null };
+      expect(corrSwapped.success).toBe(true);
+      expect(corrSwapped.correlation).toBe(corrFromCol1.correlation);
+    });
   });
 });

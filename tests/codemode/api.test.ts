@@ -6264,5 +6264,84 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should normalize dotted table.column and swapped schema positional args for statsPercentile and statsCorrelation", async () => {
+      const pctTool: ToolDefinition = {
+        name: "sqlite_stats_percentile",
+        description: "Percentile",
+        group: "stats",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const corrTool: ToolDefinition = {
+        name: "sqlite_stats_correlation",
+        description: "Correlation",
+        group: "stats",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([pctTool, corrTool]);
+      const statsApi = api.stats as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      await statsApi["statsPercentile"]?.("sales.price", [25, 50, 75]);
+      expect(pctTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "sales",
+          column: "price",
+          percentiles: [25, 50, 75],
+        },
+        expect.any(Object),
+      );
+
+      await statsApi["statsPercentile"]?.("sales.price", 25, 50, 75);
+      expect(pctTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "sales",
+          column: "price",
+          percentiles: [25, 50, 75],
+        },
+        expect.any(Object),
+      );
+
+      await statsApi["statsPercentile"]?.("sales", "main", "price", [50]);
+      expect(pctTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "main.sales",
+          column: "price",
+          percentiles: [50],
+        },
+        expect.any(Object),
+      );
+
+      await statsApi["statsCorrelation"]?.("sales.price", "quantity");
+      expect(corrTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "sales",
+          column1: "price",
+          column2: "quantity",
+        },
+        expect.any(Object),
+      );
+
+      await statsApi["statsCorrelation"]?.("sales", "main", "price", "quantity");
+      expect(corrTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "main.sales",
+          column1: "price",
+          column2: "quantity",
+        },
+        expect.any(Object),
+      );
+
+      await statsApi["statsCorrelation"]?.("sales.price, quantity");
+      expect(corrTool.handler).toHaveBeenLastCalledWith(
+        {
+          columns: "sales.price, quantity",
+        },
+        expect.any(Object),
+      );
+    });
   });
 });
