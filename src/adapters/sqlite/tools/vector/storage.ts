@@ -26,7 +26,6 @@ import {
   quoteSingleIdentifier,
   validateColumnType,
   parseTableReference,
-  quoteIdentifier,
   sanitizeIdentifier,
   unquoteIdentifier,
   InvalidIdentifierError,
@@ -99,7 +98,7 @@ export async function resolveVectorTableTarget(
       };
     } catch {
       return {
-        safeTable: quoteIdentifier(trimmedTable),
+        safeTable: `${quoteSingleIdentifier(parsed.schema)}.${quoteSingleIdentifier(parsed.table)}`,
         schema: parsed.schema,
         table: parsed.table,
       };
@@ -361,52 +360,20 @@ export function createVectorCreateTableTool(
         }
 
         let parsed = parseTableReference(trimmedInputTable);
-        if (parsed.schema === "" || parsed.table.trim() === "") {
+        if (parsed.schema === "") {
+          if (/^(""|''|``|\[\])\./.test(trimmedInputTable)) {
+            throw new InvalidIdentifierError(
+              input.tableName,
+              "Schema or table name cannot be empty",
+            );
+          }
+          parsed = { table: rawUnquotedTable };
+        }
+        if (parsed.table.trim() === "") {
           throw new InvalidIdentifierError(
             input.tableName,
             "Schema or table name cannot be empty",
           );
-        }
-
-        const isQuotedPart = (part: string): boolean => {
-          const t = part.trim();
-          return (
-            t.length >= 2 &&
-            unquoteIdentifier(t) !== t &&
-            ((t.startsWith('"') && t.endsWith('"')) ||
-              (t.startsWith("'") && t.endsWith("'")) ||
-              (t.startsWith("`") && t.endsWith("`")) ||
-              (t.startsWith("[") && t.endsWith("]")))
-          );
-        };
-        const isSafePart = (rawPart: string, unquotedPart: string): boolean => {
-          if (
-            unquotedPart.includes("\x00") ||
-            /[;'"`\\]|--|\/\*|\*\//.test(unquotedPart)
-          ) {
-            return false;
-          }
-          if (isQuotedPart(rawPart)) {
-            quoteSingleIdentifier(unquotedPart);
-            return true;
-          }
-          return /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawPart.trim());
-        };
-
-        if (parsed.schema !== undefined) {
-          const dotIdx = trimmedInputTable.indexOf(".");
-          const rawSchemaPart =
-            dotIdx !== -1 ? trimmedInputTable.slice(0, dotIdx) : parsed.schema;
-          const rawTablePart =
-            dotIdx !== -1 ? trimmedInputTable.slice(dotIdx + 1) : parsed.table;
-          if (
-            !isSafePart(rawSchemaPart, parsed.schema) ||
-            !isSafePart(rawTablePart, parsed.table)
-          ) {
-            sanitizeIdentifier(trimmedInputTable);
-          }
-        } else if (!isSafePart(trimmedInputTable, rawUnquotedTable)) {
-          sanitizeIdentifier(trimmedInputTable);
         }
 
         const hasExplicitSchemaParam =
@@ -449,6 +416,56 @@ export function createVectorCreateTableTool(
               parsed = { table: rawUnquotedTable };
             }
           }
+        }
+
+        const isQuotedPart = (part: string): boolean => {
+          const t = part.trim();
+          return (
+            t.length >= 2 &&
+            unquoteIdentifier(t) !== t &&
+            ((t.startsWith('"') && t.endsWith('"')) ||
+              (t.startsWith("'") && t.endsWith("'")) ||
+              (t.startsWith("`") && t.endsWith("`")) ||
+              (t.startsWith("[") && t.endsWith("]")))
+          );
+        };
+        const isSafePart = (
+          rawPart: string,
+          unquotedPart: string,
+          allowDottedTable = false,
+        ): boolean => {
+          if (
+            unquotedPart.includes("\x00") ||
+            /[;'"`\\]|--|\/\*|\*\//.test(unquotedPart)
+          ) {
+            return false;
+          }
+          if (isQuotedPart(rawPart)) {
+            quoteSingleIdentifier(unquotedPart);
+            return true;
+          }
+          if (allowDottedTable) {
+            return /^\.?[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*$/.test(
+              rawPart.trim(),
+            );
+          }
+          return /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawPart.trim());
+        };
+
+        if (parsed.schema !== undefined) {
+          const dotIdx = trimmedInputTable.indexOf(".");
+          const rawSchemaPart =
+            dotIdx !== -1 ? trimmedInputTable.slice(0, dotIdx) : parsed.schema;
+          const rawTablePart =
+            dotIdx !== -1 ? trimmedInputTable.slice(dotIdx + 1) : parsed.table;
+          if (
+            !isSafePart(rawSchemaPart, parsed.schema, false) ||
+            !isSafePart(rawTablePart, parsed.table, true)
+          ) {
+            sanitizeIdentifier(trimmedInputTable);
+          }
+        } else if (!isSafePart(trimmedInputTable, rawUnquotedTable, true)) {
+          sanitizeIdentifier(trimmedInputTable);
         }
 
         const lowerTableName = parsed.table.toLowerCase();

@@ -20897,6 +20897,7 @@ function normalizeParams(
         "items",
         "rows",
         "vectors",
+        "data",
         "records",
         "entries",
         "batch",
@@ -21011,6 +21012,22 @@ function normalizeParams(
     }
 
     if (
+      args.length === 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      isRecord(args[2]) &&
+      !isBatchItemsCollection(args[2])
+    ) {
+      if (isSqliteSchemaName(args[0]) && !isSqliteSchemaName(args[1])) {
+        effectiveParamMapping = ["schema", "table"];
+      } else if (isSqliteSchemaName(args[1]) && !isSqliteSchemaName(args[0])) {
+        effectiveParamMapping = ["table", "schema"];
+      } else if (hasBothColsInOpts(args[2])) {
+        effectiveParamMapping = ["schema", "table"];
+      } else {
+        effectiveParamMapping = ["table", resolveColParam(args[1], args[2])];
+      }
+    } else if (
       args.length >= 2 &&
       args.length <= 3 &&
       isBatchItemsCollection(args[1])
@@ -21022,9 +21039,34 @@ function normalizeParams(
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
       isBatchItemsCollection(args[2]) &&
+      isSqliteSchemaName(args[1]) &&
+      !isSqliteSchemaName(args[0])
+    ) {
+      effectiveParamMapping = ["table", "schema", "items"];
+    } else if (
+      args.length >= 3 &&
+      args.length <= 4 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      isBatchItemsCollection(args[2]) &&
       (isSqliteSchemaName(args[0]) || hasBothColsInOpts(args[3]))
     ) {
       effectiveParamMapping = ["schema", "table", "items"];
+    } else if (
+      args.length >= 4 &&
+      args.length <= 5 &&
+      typeof args[0] === "string" &&
+      isSqliteSchemaName(args[1]) &&
+      !isSqliteSchemaName(args[0]) &&
+      typeof args[2] === "string" &&
+      isBatchItemsCollection(args[3])
+    ) {
+      effectiveParamMapping = [
+        "table",
+        "schema",
+        resolveColParam(args[2], args[4]),
+        "items",
+      ];
     } else if (
       args.length >= 4 &&
       args.length <= 5 &&
@@ -21130,6 +21172,7 @@ function normalizeParams(
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
       !isVectorArg(args[1]) &&
+      !isSqliteSchemaName(args[1]) &&
       ((args.length >= 3 && isSqliteSchemaName(args[0])) ||
         (args.length >= 4 &&
           isVectorArg(args[2]) &&
@@ -21138,7 +21181,18 @@ function normalizeParams(
           typeof args[2] === "string" &&
           !isVectorArg(args[2]) &&
           isVectorArg(args[3])));
-    const searchArgs = hasLeadingSchema ? args.slice(1) : args;
+    const hasSwappedSchema =
+      !hasLeadingSchema &&
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      !isSqliteSchemaName(args[0]) &&
+      !isVectorArg(args[0]) &&
+      isSqliteSchemaName(args[1]);
+    const searchArgs = hasLeadingSchema
+      ? args.slice(1)
+      : hasSwappedSchema
+        ? [args[0], ...args.slice(2)]
+        : args;
     const isStrList = (v: unknown): boolean => {
       const arr =
         Array.isArray(v)
@@ -21212,7 +21266,7 @@ function normalizeParams(
             (typeof arg === "string" && /^[+-]?\d+$/.test(arg.trim()));
           if (
             isIntLiteral &&
-            (numVal >= 1 || !hasPositiveIntTailArg) &&
+            (numVal >= 1 || (!hasPositiveIntTailArg && tailArgs.length === 1)) &&
             !mapping.includes("limit")
           ) {
             mapping.push("limit");
@@ -21309,9 +21363,21 @@ function normalizeParams(
         ["table", "vectorColumn", "queryVector"],
         searchArgs.slice(3),
       );
+    } else if (
+      searchArgs.length === 2 &&
+      typeof searchArgs[0] === "string" &&
+      isRecord(searchArgs[1])
+    ) {
+      effectiveParamMapping = ["table"];
     }
     if (hasLeadingSchema && effectiveParamMapping.length > 0) {
       effectiveParamMapping = ["schema", ...effectiveParamMapping];
+    } else if (hasSwappedSchema && effectiveParamMapping.length > 0) {
+      effectiveParamMapping = [
+        effectiveParamMapping[0] ?? "table",
+        "schema",
+        ...effectiveParamMapping.slice(1),
+      ];
     }
   }
 

@@ -2895,6 +2895,89 @@ describe("Vector Tools", () => {
           [1, 0],
         )) as { success: boolean };
         expect(st3PartDotCol.success).toBe(true);
+
+        // Multi-dot and leading-dot table creation, batchStore variadic/Map/3-arg options, search positional 0 minSimilarity, and sub-0.0001 tie-breaker
+        const ctMultiDot = (await api.vector["createTable"]?.({
+          tableName: "dot.vec.p2",
+          dimensions: 3,
+          additionalColumns: "label TEXT",
+        })) as { success: boolean };
+        expect(ctMultiDot.success).toBe(true);
+
+        const ctLeadingDot = (await api.vector["createTable"]?.({
+          tableName: ".lead_vec_p2",
+          dimensions: 2,
+          additionalColumns: "label TEXT",
+        })) as { success: boolean };
+        expect(ctLeadingDot.success).toBe(true);
+
+        const bsDotVariadic = (await api.vector["batchStore"]?.(
+          "dot.vec.p2",
+          { id: 1, vector: [1e-300, -1e-300, 0], metadata: { label: "tiny" } },
+          [2, [0, 0, 0], { label: "zero" }],
+        )) as { success: boolean; stored: number };
+        expect(bsDotVariadic.success).toBe(true);
+        expect(bsDotVariadic.stored).toBe(2);
+
+        const bsLeadMap = (await api.vector["batchStore"]?.(
+          ".lead_vec_p2",
+          new Map<number, unknown>([
+            [1, { vector: [1, 0], metadata: { label: "l1" } }],
+            [2, [0, 1]],
+          ]),
+        )) as { success: boolean; stored: number };
+        expect(bsLeadMap.success).toBe(true);
+        expect(bsLeadMap.stored).toBe(2);
+
+        const bs3ArgSchemaOpts = (await api.vector["batchStore"]?.(
+          "temp",
+          "vec_swapped_temp_p1",
+          { data: [{ id: 903, vector: [0, 0, 1] }] },
+        )) as { success: boolean; stored: number };
+        expect(bs3ArgSchemaOpts.success).toBe(true);
+        expect(bs3ArgSchemaOpts.stored).toBe(1);
+
+        const bs3ArgSwappedOpts = (await api.vector["batchStore"]?.(
+          "vec_swapped_temp_p1",
+          "temp",
+          { items: [{ id: 904, vector: [1, 1, 0] }] },
+        )) as { success: boolean; stored: number };
+        expect(bs3ArgSwappedOpts.success).toBe(true);
+        expect(bs3ArgSwappedOpts.stored).toBe(1);
+
+        const sTieBreaker = (await api.vector["search"]?.({
+          table: "dot.vec.p2",
+          queryVector: [0, 0, 0],
+          metric: "euclidean",
+        })) as {
+          success: boolean;
+          count: number;
+          rows: { id: number; _similarity: number; _distance: number }[];
+        };
+        expect(sTieBreaker.success).toBe(true);
+        expect(sTieBreaker.count).toBe(2);
+        expect(sTieBreaker.rows[0]?.id).toBe(2);
+        expect(sTieBreaker.rows[1]?.id).toBe(1);
+
+        const sLeadZeroMinSim = (await api.vector["search"]?.(
+          ".lead_vec_p2",
+          [1, 0],
+          "inner_product",
+          0,
+          { label: "l1" },
+        )) as { success: boolean; count: number; metric: string };
+        expect(sLeadZeroMinSim.success).toBe(true);
+        expect(sLeadZeroMinSim.count).toBe(1);
+        expect(sLeadZeroMinSim.metric).toBe("dot");
+
+        const sSwappedSchema = (await api.vector["search"]?.(
+          "vec_swapped_temp_p1",
+          "temp",
+          [1, 0, 0],
+          1,
+        )) as { success: boolean; count: number };
+        expect(sSwappedSchema.success).toBe(true);
+        expect(sSwappedSchema.count).toBe(1);
       } finally {
         await api.admin["detach"]?.("aux_vec_db");
       }

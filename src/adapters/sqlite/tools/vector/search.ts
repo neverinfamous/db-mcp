@@ -272,6 +272,10 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
         const scored: (Record<string, unknown> & { _similarity: number; _distance?: number })[] =
           [];
         const scoredRowIndices = new WeakMap<Record<string, unknown>, number>();
+        const scoredRawMetrics = new WeakMap<
+          Record<string, unknown>,
+          { similarity: number; distance: number }
+        >();
         const rows = result.rows ?? [];
 
         // Validate metric and select scoring function before the loop
@@ -343,6 +347,7 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
               _distance: roundedDistance,
             };
             scoredRowIndices.set(scoredItem, i);
+            scoredRawMetrics.set(scoredItem, { similarity, distance });
             scored.push(scoredItem);
           } catch {
             skipped++;
@@ -351,11 +356,23 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Sort by similarity (descending), with distance (ascending) as tie-breaker, and limit
         // Note: For euclidean, similarity = 1 / (1 + distance), so descending similarity orders by lowest distance first.
-        scored.sort(
-          (a, b) =>
+        scored.sort((a, b) => {
+          const roundedDiff =
             b._similarity - a._similarity ||
-            (a._distance ?? 0) - (b._distance ?? 0),
-        );
+            (a._distance ?? 0) - (b._distance ?? 0);
+          if (roundedDiff !== 0) {
+            return roundedDiff;
+          }
+          const rawA = scoredRawMetrics.get(a);
+          const rawB = scoredRawMetrics.get(b);
+          if (rawA && rawB) {
+            return (
+              rawB.similarity - rawA.similarity ||
+              rawA.distance - rawB.distance
+            );
+          }
+          return 0;
+        });
         const limited = scored.slice(0, input.limit);
 
         // Apply returnColumns and includeVector filtering
