@@ -59,7 +59,6 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
           n: "buckets",
           count: "buckets",
         });
-        aliasedParams = resolveStatWhereAliases(aliasedParams);
         if (
           typeof aliasedParams === "object" &&
           aliasedParams !== null &&
@@ -83,6 +82,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
         }
+        aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = HistogramSchema.parse(aliasedParams);
 
         let effectiveTable = input.table;
@@ -92,7 +92,25 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
           tableCheck = await validateTableExists(adapter, effectiveTable);
         } catch (tableErr: unknown) {
           let recovered: { schema: string; table: string } | undefined;
-          if (effectiveTable.includes(".")) {
+          if (!effectiveTable.includes(".") && effectiveColumn.includes(".")) {
+            const splitCol = splitDottedTableColumn(effectiveColumn);
+            if (splitCol !== null) {
+              for (const candidate of [
+                `${effectiveTable}.${splitCol.table}`,
+                `${splitCol.table}.${effectiveTable}`,
+              ]) {
+                try {
+                  recovered = await validateTableExists(adapter, candidate);
+                  effectiveTable = candidate;
+                  effectiveColumn = splitCol.column;
+                  break;
+                } catch {
+                  // ignore
+                }
+              }
+            }
+          }
+          if (!recovered && effectiveTable.includes(".")) {
             const dotIdx = effectiveTable.indexOf(".");
             const partA = effectiveTable.slice(0, dotIdx);
             const partB = effectiveTable.slice(dotIdx + 1);

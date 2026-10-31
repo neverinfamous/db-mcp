@@ -9730,9 +9730,10 @@ function normalizeParams(
         !isNumericLimit(args[2]) &&
         ((args.length >= 5 && isStatWord(args[4])) ||
           (isStatWord(args[3]) &&
-            /^(?:count|cnt)$/i.test(
-              args[3].trim().replace(/^["'`]+|["'`]+$/g, "").trim(),
-            )));
+            (rawTbl.includes(".") ||
+              /^(?:count|cnt)$/i.test(
+                args[3].trim().replace(/^["'`]+|["'`]+$/g, "").trim(),
+              ))));
       if (
         cleanArg0 !== "" &&
         !isWhereString(args[0]) &&
@@ -9750,7 +9751,7 @@ function normalizeParams(
         (isMainOrTemp || isAttachedSchemaPattern)
       ) {
         const combinedTbl =
-          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^[a-zA-Z_][a-zA-Z0-9_.]*$/.test(rawTbl) ||
           /^["'`[].*["'`\]]$/.test(rawTbl)
             ? `${cleanArg0}.${rawTbl}`
             : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
@@ -9767,7 +9768,7 @@ function normalizeParams(
         !isOrderDirWord(args[0])
       ) {
         const combinedTbl =
-          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+          /^[a-zA-Z_][a-zA-Z0-9_.]*$/.test(rawArg0) ||
           /^["'`[].*["'`\]]$/.test(rawArg0)
             ? `${cleanArg1}.${rawArg0}`
             : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
@@ -9794,14 +9795,17 @@ function normalizeParams(
         isStatWord(args[1]) &&
         (isPlainColArg(args[2]) || args[2] === "*" || args[2] === "1") &&
         isPlainColArg(args[3]);
+      const isStatAt1GroupAt2Only =
+        args.length >= 3 &&
+        !isStatAt1ColsAt2And3 &&
+        isStatWord(args[1]) &&
+        isPlainColArg(args[2]);
 
       const thirdIsOption =
         !isStatAt2GroupAt3 &&
         !isStatAt1ColsAt2And3 &&
-        ((typeof args[2] === "string" &&
-          /^(?:count|cnt)$/i.test(
-            args[2].trim().replace(/^["'`]+|["'`]+$/g, "").trim(),
-          )) ||
+        !isStatAt1GroupAt2Only &&
+        (isStatWord(args[2]) ||
           isOrderByWord(args[2]) ||
           isOrderDirWord(args[2]) ||
           isNumericLimit(args[2]) ||
@@ -9811,11 +9815,19 @@ function normalizeParams(
         ? ["table", "valueColumn", "stat", "groupByColumn"]
         : isStatAt1ColsAt2And3
           ? ["table", "stat", "valueColumn", "groupByColumn"]
-          : thirdIsOption
-            ? ["table", "groupByColumn"]
-            : ["table", "valueColumn", "groupByColumn"];
+          : isStatAt1GroupAt2Only
+            ? ["table", "stat", "groupByColumn"]
+            : thirdIsOption
+              ? ["table", "groupByColumn"]
+              : ["table", "valueColumn", "groupByColumn"];
       const startIdx =
-        isStatAt2GroupAt3 || isStatAt1ColsAt2And3 ? 4 : thirdIsOption ? 2 : 3;
+        isStatAt2GroupAt3 || isStatAt1ColsAt2And3
+          ? 4
+          : isStatAt1GroupAt2Only
+            ? 3
+            : thirdIsOption
+              ? 2
+              : 3;
       const fallbackOrder = [
         "stat",
         "conditions",

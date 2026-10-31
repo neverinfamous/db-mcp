@@ -120,7 +120,6 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
           valueColumn: "column",
           targetColumn: "column",
         });
-        aliasedParams = resolveStatWhereAliases(aliasedParams);
         if (
           typeof aliasedParams === "object" &&
           aliasedParams !== null &&
@@ -144,6 +143,7 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
         }
+        aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = BasicStatsSchema.parse(aliasedParams);
 
         let effectiveTable = input.table;
@@ -153,7 +153,25 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
           tableCheck = await validateTableExists(adapter, effectiveTable);
         } catch (tableErr: unknown) {
           let recovered: { schema: string; table: string } | undefined;
-          if (effectiveTable.includes(".")) {
+          if (!effectiveTable.includes(".") && effectiveColumn.includes(".")) {
+            const splitCol = splitDottedTableColumn(effectiveColumn);
+            if (splitCol !== null) {
+              for (const candidate of [
+                `${effectiveTable}.${splitCol.table}`,
+                `${splitCol.table}.${effectiveTable}`,
+              ]) {
+                try {
+                  recovered = await validateTableExists(adapter, candidate);
+                  effectiveTable = candidate;
+                  effectiveColumn = splitCol.column;
+                  break;
+                } catch {
+                  // ignore
+                }
+              }
+            }
+          }
+          if (!recovered && effectiveTable.includes(".")) {
             const dotIdx = effectiveTable.indexOf(".");
             const partA = effectiveTable.slice(0, dotIdx);
             const partB = effectiveTable.slice(dotIdx + 1);
@@ -598,6 +616,43 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
           n: "limit",
           top: "limit",
         });
+        if (
+          typeof aliasedParams === "object" &&
+          aliasedParams !== null &&
+          !Array.isArray(aliasedParams)
+        ) {
+          const rec = aliasedParams as Record<string, unknown>;
+          if (rec["table"] === undefined && rec["tableName"] === undefined) {
+            const valColCand = rec["valueColumn"] ?? rec["column"];
+            const grpColCand = rec["groupBy"] ?? rec["groupByColumn"];
+            if (typeof valColCand === "string" && valColCand.includes(".")) {
+              const split = splitDottedTableColumn(valColCand);
+              if (split !== null) {
+                rec["table"] = split.table;
+                if (rec["valueColumn"] !== undefined) {
+                  rec["valueColumn"] = split.column;
+                }
+                if (rec["column"] !== undefined) {
+                  rec["column"] = split.column;
+                }
+              }
+            } else if (
+              typeof grpColCand === "string" &&
+              grpColCand.includes(".")
+            ) {
+              const split = splitDottedTableColumn(grpColCand);
+              if (split !== null) {
+                rec["table"] = split.table;
+                if (rec["groupBy"] !== undefined) {
+                  rec["groupBy"] = split.column;
+                }
+                if (rec["groupByColumn"] !== undefined) {
+                  rec["groupByColumn"] = split.column;
+                }
+              }
+            }
+          }
+        }
         aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = GroupByStatsSchema.parse(aliasedParams);
 
@@ -642,7 +697,45 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
           tableCheck = await validateTableExists(adapter, effectiveTable);
         } catch (tableErr: unknown) {
           let recovered: { schema: string; table: string } | undefined;
-          if (effectiveTable.includes(".")) {
+          if (!effectiveTable.includes(".")) {
+            if (effectiveRawValueCol?.includes(".") === true) {
+              const splitVal = splitDottedTableColumn(effectiveRawValueCol);
+              if (splitVal !== null) {
+                for (const candidate of [
+                  `${effectiveTable}.${splitVal.table}`,
+                  `${splitVal.table}.${effectiveTable}`,
+                ]) {
+                  try {
+                    recovered = await validateTableExists(adapter, candidate);
+                    effectiveTable = candidate;
+                    effectiveRawValueCol = splitVal.column;
+                    break;
+                  } catch {
+                    // try next candidate
+                  }
+                }
+              }
+            }
+            if (!recovered && effectiveGroupByCol?.includes(".") === true) {
+              const splitGrp = splitDottedTableColumn(effectiveGroupByCol);
+              if (splitGrp !== null) {
+                for (const candidate of [
+                  `${effectiveTable}.${splitGrp.table}`,
+                  `${splitGrp.table}.${effectiveTable}`,
+                ]) {
+                  try {
+                    recovered = await validateTableExists(adapter, candidate);
+                    effectiveTable = candidate;
+                    effectiveGroupByCol = splitGrp.column;
+                    break;
+                  } catch {
+                    // try next candidate
+                  }
+                }
+              }
+            }
+          }
+          if (!recovered && effectiveTable.includes(".")) {
             const dotIdx = effectiveTable.indexOf(".");
             const swapped = `${effectiveTable.slice(dotIdx + 1)}.${effectiveTable.slice(0, dotIdx)}`;
             try {
@@ -662,6 +755,40 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
                     statType === "count"
                   ) {
                     effectiveGroupByCol = split.column;
+                  } else if (
+                    (effectiveRawValueCol === undefined ||
+                      effectiveRawValueCol === null) &&
+                    effectiveGroupByCol !== undefined &&
+                    effectiveGroupByCol !== null &&
+                    !effectiveGroupByCol.includes(".") &&
+                    !split.table.includes(".") &&
+                    statType === "count"
+                  ) {
+                    let isGrpColOnSplitTable = false;
+                    try {
+                      await validateColumnExists(
+                        adapter,
+                        split.table,
+                        effectiveGroupByCol,
+                      );
+                      isGrpColOnSplitTable = true;
+                    } catch {
+                      // not a column on split.table; check if it's a schema
+                    }
+                    if (isGrpColOnSplitTable) {
+                      effectiveRawValueCol = split.column;
+                    } else {
+                      try {
+                        recovered = await validateTableExists(
+                          adapter,
+                          `${effectiveGroupByCol}.${split.table}`,
+                        );
+                        effectiveTable = `${effectiveGroupByCol}.${split.table}`;
+                        effectiveGroupByCol = split.column;
+                      } catch {
+                        effectiveRawValueCol = split.column;
+                      }
+                    }
                   } else {
                     effectiveRawValueCol ??= split.column;
                   }
@@ -671,6 +798,7 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
               }
             }
           } else if (
+            !recovered &&
             effectiveRawValueCol !== undefined &&
             effectiveRawValueCol !== "*" &&
             effectiveRawValueCol !== "1" &&
