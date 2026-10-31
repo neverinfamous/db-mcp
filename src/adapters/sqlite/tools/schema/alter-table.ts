@@ -15,9 +15,11 @@ import { destructive } from "../../../../utils/annotations.js";
 import {
   parseTableReference,
   quoteSingleIdentifier,
-  unquoteIdentifier,
 } from "../../../../utils/index.js";
-import { validateAddColumnDefinition } from "./column-definition-validation.js";
+import {
+  enrichAlterTableError,
+  parseAddColumnDefinition,
+} from "./column-definition-validation.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -44,15 +46,6 @@ import {
   resolveAlterColumnInput,
   resolveAlterTableTarget,
 } from "./alter-table-helpers.js";
-
-/**
- * Matches SQLite schema re-validation errors raised during ALTER TABLE, e.g.
- * `error in trigger trg after drop column: no such column: NEW.col` or
- * `error in index "my idx" after drop column: no such column: "col"`.
- * Groups: 1 = object type, 2 = object name, 3 = " after drop column" marker, 4 = reason.
- */
-const DEPENDENT_OBJECT_ERROR_RE =
-  /error in (trigger|view|index) (.+?)( after drop column)?: (.*)/i;
 
 export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
   return {
@@ -83,8 +76,13 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
           input.operation,
         );
         actualTableName = target.actualTableName;
-        const { resolvedSchema, schemaPrefix, quotedTable, searchOrder } =
-          target;
+        const {
+          resolvedTableInput,
+          resolvedSchema,
+          schemaPrefix,
+          quotedTable,
+          searchOrder,
+        } = target;
 
         let message = "";
 
@@ -116,7 +114,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               existingCols.some((c) => c.toLowerCase() === colStr.toLowerCase())
             ) {
               throw new ConflictError(
-                `Column '${colStr}' already exists in table '${input.table}'`,
+                `Column '${colStr}' already exists in table '${resolvedTableInput}'`,
                 "COLUMN_EXISTS",
               );
             }
@@ -124,10 +122,11 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             // Validates the type plus any inline column constraints SQLite allows in
             // ADD COLUMN (NOT NULL, CHECK, COLLATE, REFERENCES, VIRTUAL generated).
             // PRIMARY KEY / UNIQUE / STORED generated columns are SQLITE_LIMITATION errors.
-            const safeType = validateAddColumnDefinition(input.type);
-            const isGenerated = /\b(?:GENERATED\s+ALWAYS\s+)?AS\s*\(/i.test(
-              safeType,
-            );
+            const {
+              definition: safeType,
+              hasInlineNotNull,
+              isGenerated,
+            } = parseAddColumnDefinition(input.type);
 
             if (isGenerated && input.defaultValue !== undefined) {
               throw new ValidationError(
@@ -136,7 +135,6 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               );
             }
 
-            const hasInlineNotNull = /\bNOT\s+NULL\b/i.test(input.type);
             const isNotNull = !input.nullable || hasInlineNotNull;
 
             // NOT NULL without default or with NULL default is not allowed (except on generated columns)
@@ -198,7 +196,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               parts.push(`DEFAULT ${formattedDefault}`);
             }
             sql = parts.join(" ");
-            message = `Column '${colStr}' added to table '${input.table}'`;
+            message = `Column '${colStr}' added to table '${resolvedTableInput}'`;
             break;
           }
 
@@ -236,7 +234,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             );
             if (!sourceCol) {
               throw new ResourceNotFoundError(
-                `Column '${renameColStr}' does not exist in table '${input.table}'`,
+                `Column '${renameColStr}' does not exist in table '${resolvedTableInput}'`,
                 "COLUMN_NOT_FOUND",
                 {
                   suggestion: suggestColumnName(renameColStr, colNames),
@@ -256,7 +254,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               )
             ) {
               throw new ConflictError(
-                `Column '${newNameStr}' already exists in table '${input.table}'`,
+                `Column '${newNameStr}' already exists in table '${resolvedTableInput}'`,
                 "COLUMN_EXISTS",
               );
             }
@@ -264,7 +262,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             const oldCol = quoteSingleIdentifier(sourceCol);
             const newCol = quoteSingleIdentifier(newNameStr);
             sql = `ALTER TABLE ${quotedTable} RENAME COLUMN ${oldCol} TO ${newCol}`;
-            message = `Column '${renameColStr}' renamed to '${newNameStr}' in table '${input.table}'`;
+            message = `Column '${renameColStr}' renamed to '${newNameStr}' in table '${resolvedTableInput}'`;
             break;
           }
 
@@ -291,7 +289,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             );
             if (!matchedDropCol) {
               throw new ResourceNotFoundError(
-                `Column '${dropColStr}' does not exist in table '${input.table}'`,
+                `Column '${dropColStr}' does not exist in table '${resolvedTableInput}'`,
                 "COLUMN_NOT_FOUND",
                 {
                   suggestion: suggestColumnName(dropColStr, dropColNames),
@@ -312,7 +310,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
 
             const dropCol = quoteSingleIdentifier(matchedDropCol);
             sql = `ALTER TABLE ${quotedTable} DROP COLUMN ${dropCol}`;
-            message = `Column '${dropColStr}' dropped from table '${input.table}'`;
+            message = `Column '${dropColStr}' dropped from table '${resolvedTableInput}'`;
             break;
           }
 
@@ -410,7 +408,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
 
             const newTable = quoteSingleIdentifier(newTableNameStr);
             sql = `ALTER TABLE ${quotedTable} RENAME TO ${newTable}`;
-            message = `Table '${input.table}' renamed to '${newTableNameStr}'`;
+            message = `Table '${resolvedTableInput}' renamed to '${newTableNameStr}'`;
             break;
           }
         }
@@ -426,73 +424,12 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
           sql,
         };
       } catch (error: unknown) {
-        const formatted = formatHandlerError(error);
-
-        if (sql !== "") {
-          let originalMsg = "";
-          if (error instanceof Error) {
-            originalMsg = error.message;
-            if ("cause" in error && error.cause instanceof Error) {
-              originalMsg = error.cause.message;
-            }
-          }
-
-          if (
-            formatted.code === "TABLE_NOT_FOUND" &&
-            typeof formatted.details?.["resourceName"] === "string"
-          ) {
-            const missingTable = formatted.details["resourceName"].replace(
-              /^main\./,
-              "",
-            );
-            if (missingTable.toLowerCase() !== actualTableName.toLowerCase()) {
-              formatted.error = `ALTER TABLE failed due to broken database schema. SQLite requires all views and triggers to be valid before altering tables, but it found a reference to missing table '${missingTable}'. Please drop or fix the broken view/trigger.`;
-              formatted.code = "SCHEMA_CORRUPTION";
-              formatted.suggestion = undefined;
-            }
-          } else if (
-            DEPENDENT_OBJECT_ERROR_RE.test(originalMsg) ||
-            DEPENDENT_OBJECT_ERROR_RE.test(formatted.error)
-          ) {
-            const match =
-              DEPENDENT_OBJECT_ERROR_RE.exec(originalMsg) ??
-              DEPENDENT_OBJECT_ERROR_RE.exec(formatted.error);
-            if (match) {
-              const type = match[1]?.toLowerCase();
-              const name = match[2];
-              const isAfterDrop = match[3] !== undefined;
-              const reason = match[4] ?? "";
-              const rawColRef =
-                /no such column:\s*(.+?)(?:\s+-\s+should this be\b|$)/i
-                  .exec(reason)?.[1]
-                  ?.trim();
-              let missingCol: string | undefined;
-              if (rawColRef !== undefined) {
-                let cur = rawColRef;
-                while (!isEntirelyQuotedIdentifier(cur)) {
-                  const parsedCol = parseTableReference(cur);
-                  if (parsedCol.schema === undefined) break;
-                  cur = parsedCol.table.trim();
-                }
-                missingCol = unquoteIdentifier(cur);
-              }
-              if (
-                isAfterDrop &&
-                droppedColTarget !== "" &&
-                missingCol?.toLowerCase() === droppedColTarget.toLowerCase()
-              ) {
-                formatted.error = `Cannot drop column '${droppedColTarget}' because ${type} '${name}' depends on it. Drop or update the ${type} first.`;
-                formatted.code = "DROP_COLUMN_FAILED";
-                formatted.suggestion = `Drop or recreate the dependent ${type} '${name}' before dropping column '${droppedColTarget}'.`;
-              } else if (type !== "index") {
-                formatted.error = `ALTER TABLE failed due to broken database schema. SQLite requires all views and triggers to be valid before altering tables, but it found a broken ${type} '${name}'. Please drop or fix the broken ${type}.`;
-                formatted.code = "SCHEMA_CORRUPTION";
-                formatted.suggestion = undefined;
-              }
-            }
-          }
-        }
-        return { ...formatted, sql: "" };
+        return enrichAlterTableError(
+          error,
+          sql,
+          actualTableName,
+          droppedColTarget,
+        );
       }
     },
   };

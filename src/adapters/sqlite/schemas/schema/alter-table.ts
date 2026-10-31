@@ -7,7 +7,11 @@ import { resolveAliasesMoved } from "../../types.js";
 
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
-    const lower = val.trim().toLowerCase();
+    const lower = val
+      .trim()
+      .replace(/^["'`]|["'`]$/g, "")
+      .trim()
+      .toLowerCase();
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
   }
@@ -24,7 +28,12 @@ const coerceBoolean = (val: unknown): unknown => {
 
 const normalizeOperation = (val: unknown): unknown => {
   if (typeof val === "string") {
-    const lower = val.trim().toLowerCase().replace(/[\s-]+/g, "_");
+    const lower = val
+      .trim()
+      .replace(/^["'`]|["'`]$/g, "")
+      .trim()
+      .toLowerCase()
+      .replace(/[\s-]+/g, "_");
     if (lower === "add" || lower === "add_col" || lower === "addcolumn")
       return "add_column";
     if (lower === "rename_col" || lower === "renamecolumn")

@@ -139,6 +139,11 @@ export async function formatDefaultValue(
   }
   if (typeof value === "boolean") return String(value);
   if (typeof value === "string") {
+    if (value.includes("\x00")) {
+      throw new ValidationError(
+        "Invalid defaultValue: cannot contain null bytes",
+      );
+    }
     const normalized = value.toUpperCase().trim();
     const isSpecialKeyword =
       /^(CURRENT_TIMESTAMP|CURRENT_DATE|CURRENT_TIME|NULL)$/.test(normalized);
@@ -173,17 +178,34 @@ export async function formatDefaultValue(
     value instanceof Date ||
     Object.prototype.toString.call(value) === "[object Date]"
   ) {
-    const time = (value as Date).getTime();
+    const time = Date.prototype.getTime.call(value);
     if (isNaN(time)) {
       throw new ValidationError("Invalid Date provided for defaultValue");
     }
     return `'${new Date(time).toISOString()}'`;
   }
-  return `'${JSON.stringify(value).replace(/'/g, "''")}'`;
+  const normalizedVal: unknown =
+    value instanceof Set ||
+    Object.prototype.toString.call(value) === "[object Set]"
+      ? Array.from(value as Iterable<unknown>)
+      : value instanceof Map ||
+          Object.prototype.toString.call(value) === "[object Map]"
+        ? Object.fromEntries(
+            value as Iterable<readonly [PropertyKey, unknown]>,
+          )
+        : value;
+  const jsonStr = JSON.stringify(normalizedVal) as string | undefined;
+  if (jsonStr === undefined || jsonStr.includes("\x00")) {
+    throw new ValidationError(
+      "Invalid defaultValue: cannot serialize value or contains null bytes",
+    );
+  }
+  return `'${jsonStr.replace(/'/g, "''")}'`;
 }
 
 export interface ResolvedAlterTarget {
   actualTableName: string;
+  resolvedTableInput: string;
   resolvedSchema: string | undefined;
   schemaPrefix: string;
   quotedTable: string;
@@ -212,7 +234,22 @@ export async function resolveAlterTableTarget(
             `SELECT 1 FROM ${quoteSingleIdentifier(swappedSchema)}.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
             [unquoteIdentifier(swappedTableCandidate)],
           );
-          if ((checkRes.rows?.length ?? 0) > 0) {
+          let shouldSwap = (checkRes.rows?.length ?? 0) > 0;
+          if (!shouldSwap) {
+            const unquotedTbl = unquoteIdentifier(rawTableInput);
+            const mainRes = await adapter.executeReadQuery(
+              "SELECT 1 FROM main.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?",
+              [unquotedTbl],
+            );
+            const tempRes = await adapter.executeReadQuery(
+              "SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?",
+              [unquotedTbl],
+            );
+            shouldSwap =
+              (mainRes.rows?.length ?? 0) === 0 &&
+              (tempRes.rows?.length ?? 0) === 0;
+          }
+          if (shouldSwap) {
             resolvedInputSchema = swappedSchema;
             rawTableInput = swappedTableCandidate;
             rawSchemaInput = swappedSchema;
@@ -274,29 +311,40 @@ export async function resolveAlterTableTarget(
     ? ["temp", ...dbs.filter((d) => d !== "temp")]
     : ["temp", ...dbs];
 
+  const lookupInSchema = async (
+    db: string,
+    candidate: string,
+  ): Promise<boolean> => {
+    const res = await adapter.executeReadQuery(
+      `SELECT name, type, sql FROM ${quoteSingleIdentifier(db)}.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
+      [candidate],
+    );
+    const row = res.rows?.[0];
+    if (row) {
+      resolvedSchema = db;
+      schemaPrefix = `${quoteSingleIdentifier(db)}.`;
+      actualTableName = rowString(row, "name");
+      resourceType = rowString(row, "type");
+      tableSql = rowString(row, "sql");
+      found = true;
+      return true;
+    }
+    return false;
+  };
+
   if (
     resolvedInputSchema !== undefined &&
     parsedSchema !== undefined &&
     parsedSchema.toLowerCase() !== resolvedInputSchema.toLowerCase()
   ) {
-    const literalRes = await adapter.executeReadQuery(
-      `SELECT name, type, sql FROM ${quoteSingleIdentifier(resolvedInputSchema)}.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
-      [rawUnquotedTable],
-    );
-    if (literalRes.rows && literalRes.rows.length > 0 && literalRes.rows[0]) {
-      const row = literalRes.rows[0];
-      resolvedSchema = resolvedInputSchema;
-      schemaPrefix = `${quoteSingleIdentifier(resolvedInputSchema)}.`;
-      actualTableName = rowString(row, "name");
-      resourceType = rowString(row, "type");
-      tableSql = rowString(row, "sql");
-      found = true;
-    } else if (
-      searchOrder.some((d) => d.toLowerCase() === parsedSchema.toLowerCase())
-    ) {
-      throw new ValidationError(
-        `Conflicting schema definitions: '${rawSchemaInput}' vs '${parsedSchema}'`,
-      );
+    if (!(await lookupInSchema(resolvedInputSchema, rawUnquotedTable))) {
+      if (
+        searchOrder.some((d) => d.toLowerCase() === parsedSchema.toLowerCase())
+      ) {
+        throw new ValidationError(
+          `Conflicting schema definitions: '${rawSchemaInput}' vs '${parsedSchema}'`,
+        );
+      }
     }
   }
 
@@ -317,20 +365,7 @@ export async function resolveAlterTableTarget(
           ? [baseTableName, rawUnquotedTable]
           : [baseTableName];
     for (const candidate of candidatesInMatched) {
-      const res = await adapter.executeReadQuery(
-        `SELECT name, type, sql FROM ${quoteSingleIdentifier(matchedDb)}.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
-        [candidate],
-      );
-      if (res.rows && res.rows.length > 0 && res.rows[0]) {
-        const row = res.rows[0];
-        resolvedSchema = matchedDb;
-        schemaPrefix = `${quoteSingleIdentifier(matchedDb)}.`;
-        actualTableName = rowString(row, "name");
-        resourceType = rowString(row, "type");
-        tableSql = rowString(row, "sql");
-        found = true;
-        break;
-      }
+      if (await lookupInSchema(matchedDb, candidate)) break;
     }
   }
 
@@ -340,20 +375,7 @@ export async function resolveAlterTableTarget(
     for (const candidate of candidateNames) {
       for (const db of searchOrder) {
         try {
-          const res = await adapter.executeReadQuery(
-            `SELECT name, type, sql FROM ${quoteSingleIdentifier(db)}.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
-            [candidate],
-          );
-          if (res.rows && res.rows.length > 0 && res.rows[0]) {
-            const row = res.rows[0];
-            resolvedSchema = db;
-            schemaPrefix = `${quoteSingleIdentifier(db)}.`;
-            actualTableName = rowString(row, "name");
-            resourceType = rowString(row, "type");
-            tableSql = rowString(row, "sql");
-            found = true;
-            break;
-          }
+          if (await lookupInSchema(db, candidate)) break;
         } catch {
           // Ignore if temp or attached db sqlite_master cannot be queried
         }
@@ -381,19 +403,7 @@ export async function resolveAlterTableTarget(
             `Conflicting schema definitions: '${rawSchemaInput}' vs '${parsedUnquoted.schema}'`,
           );
         }
-        const res = await adapter.executeReadQuery(
-          `SELECT name, type, sql FROM ${quoteSingleIdentifier(matchedQuotedDb)}.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
-          [parsedUnquoted.table],
-        );
-        if (res.rows && res.rows.length > 0 && res.rows[0]) {
-          const row = res.rows[0];
-          resolvedSchema = matchedQuotedDb;
-          schemaPrefix = `${quoteSingleIdentifier(matchedQuotedDb)}.`;
-          actualTableName = rowString(row, "name");
-          resourceType = rowString(row, "type");
-          tableSql = rowString(row, "sql");
-          found = true;
-        }
+        await lookupInSchema(matchedQuotedDb, parsedUnquoted.table);
       }
     }
   }
@@ -468,6 +478,7 @@ export async function resolveAlterTableTarget(
 
   return {
     actualTableName,
+    resolvedTableInput: rawTableInput,
     resolvedSchema,
     schemaPrefix,
     quotedTable,

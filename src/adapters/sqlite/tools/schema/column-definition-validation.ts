@@ -11,9 +11,17 @@
  * rejected while legitimate forms pass through verbatim.
  */
 
-import { ValidationError } from "../../../../utils/errors/index.js";
-import { validateColumnType } from "../../../../utils/index.js";
+import {
+  formatHandlerError,
+  ValidationError,
+} from "../../../../utils/errors/index.js";
+import {
+  parseTableReference,
+  unquoteIdentifier,
+  validateColumnType,
+} from "../../../../utils/index.js";
 import { validateSafeExpression } from "../../../../utils/validate-json-path.js";
+import { isEntirelyQuotedIdentifier } from "./system-filters.js";
 
 type Token =
   | { kind: "word"; value: string; upper: string }
@@ -182,13 +190,21 @@ function parseReferences(type: string, tokens: Token[], idx: number): number {
   }
 }
 
+export interface ParsedAddColumnDefinition {
+  definition: string;
+  hasInlineNotNull: boolean;
+  isGenerated: boolean;
+}
+
 /**
- * Validate an `add_column` type string (type name plus optional column constraints).
+ * Validate and inspect an `add_column` type string (type name plus optional column constraints).
  *
- * @returns the trimmed, validated definition to splice after the column name
+ * @returns the trimmed, validated definition along with top-level `NOT NULL` and `GENERATED` flags
  * @throws ValidationError (`INVALID_COLUMN_TYPE` / `INVALID_EXPRESSION` / `SQLITE_LIMITATION`)
  */
-export function validateAddColumnDefinition(rawType: string): string {
+export function parseAddColumnDefinition(
+  rawType: string,
+): ParsedAddColumnDefinition {
   const type = rawType.trim();
   if (type === "") throw typeError(rawType, "type cannot be empty");
   if (type.includes("\x00")) throw typeError(type, "null bytes are not allowed");
@@ -217,6 +233,9 @@ export function validateAddColumnDefinition(rawType: string): string {
     }
   }
 
+  let hasInlineNotNull = false;
+  let isGenerated = false;
+
   // 2. Column constraints
   while (idx < tokens.length) {
     const t = tokens[idx];
@@ -228,6 +247,7 @@ export function validateAddColumnDefinition(rawType: string): string {
         break;
       case "NOT":
         if (!expectWord(tokens, idx + 1, "NULL")) throw typeError(type, "NOT must be followed by NULL");
+        hasInlineNotNull = true;
         idx += 2;
         break;
       case "NULL":
@@ -264,6 +284,7 @@ export function validateAddColumnDefinition(rawType: string): string {
         const g = tokens[idx + 1];
         if (g?.kind !== "group") throw typeError(type, "AS must be followed by a parenthesized expression");
         validateSafeExpression(g.inner, "generated column expression");
+        isGenerated = true;
         idx += 2;
         if (expectWord(tokens, idx, "STORED")) {
           throw limitation("Cannot add a STORED generated column via ALTER TABLE (SQLite only allows VIRTUAL generated columns in ADD COLUMN). Use VIRTUAL or recreate the table.");
@@ -276,5 +297,114 @@ export function validateAddColumnDefinition(rawType: string): string {
     }
   }
 
-  return type;
+  return {
+    definition: type,
+    hasInlineNotNull,
+    isGenerated,
+  };
+}
+
+/**
+ * Validate an `add_column` type string (type name plus optional column constraints).
+ *
+ * @returns the trimmed, validated definition to splice after the column name
+ * @throws ValidationError (`INVALID_COLUMN_TYPE` / `INVALID_EXPRESSION` / `SQLITE_LIMITATION`)
+ */
+export function validateAddColumnDefinition(rawType: string): string {
+  return parseAddColumnDefinition(rawType).definition;
+}
+
+/**
+ * Matches SQLite schema re-validation errors raised during ALTER TABLE, e.g.
+ * `error in trigger trg after drop column: no such column: NEW.col` or
+ * `error in index "my idx" after drop column: no such column: "col"`.
+ * Groups: 1 = object type, 2 = object name, 3 = " after drop column" marker, 4 = reason.
+ */
+const DEPENDENT_OBJECT_ERROR_RE =
+  /error in (trigger|view|index) (.+?)( after drop column)?: (.*)/i;
+
+/**
+ * Format and enrich an error thrown during `sqlite_alter_table`, translating
+ * dependent trigger/view/index errors into `DROP_COLUMN_FAILED` or `SCHEMA_CORRUPTION`.
+ */
+export function enrichAlterTableError(
+  error: unknown,
+  sql: string,
+  actualTableName: string,
+  droppedColTarget: string,
+): ReturnType<typeof formatHandlerError> & { sql: string } {
+  const formatted = formatHandlerError(error);
+
+  if (sql !== "") {
+    let originalMsg = "";
+    if (error instanceof Error) {
+      originalMsg = error.message;
+      if ("cause" in error && error.cause instanceof Error) {
+        originalMsg = error.cause.message;
+      }
+    }
+
+    if (
+      formatted.code === "TABLE_NOT_FOUND" &&
+      typeof formatted.details?.["resourceName"] === "string"
+    ) {
+      const missingTable = formatted.details["resourceName"].replace(
+        /^main\./,
+        "",
+      );
+      if (missingTable.toLowerCase() !== actualTableName.toLowerCase()) {
+        formatted.error = `ALTER TABLE failed due to broken database schema. SQLite requires all views and triggers to be valid before altering tables, but it found a reference to missing table '${missingTable}'. Please drop or fix the broken view/trigger.`;
+        formatted.code = "SCHEMA_CORRUPTION";
+        formatted.suggestion = undefined;
+      }
+    } else if (
+      DEPENDENT_OBJECT_ERROR_RE.test(originalMsg) ||
+      DEPENDENT_OBJECT_ERROR_RE.test(formatted.error)
+    ) {
+      const match =
+        DEPENDENT_OBJECT_ERROR_RE.exec(originalMsg) ??
+        DEPENDENT_OBJECT_ERROR_RE.exec(formatted.error);
+      if (match) {
+        const type = match[1]?.toLowerCase();
+        const name = match[2];
+        const isAfterDrop = match[3] !== undefined;
+        const reason = match[4] ?? "";
+        const rawColRef =
+          /no such column:\s*(.+?)(?:\s+-\s+should this be\b|$)/i
+            .exec(reason)?.[1]
+            ?.trim();
+        let missingCol: string | undefined;
+        if (rawColRef !== undefined) {
+          let cur = rawColRef;
+          while (!isEntirelyQuotedIdentifier(cur)) {
+            if (
+              droppedColTarget !== "" &&
+              unquoteIdentifier(cur).toLowerCase() ===
+                droppedColTarget.toLowerCase()
+            ) {
+              break;
+            }
+            const parsedCol = parseTableReference(cur);
+            if (parsedCol.schema === undefined) break;
+            cur = parsedCol.table.trim();
+          }
+          missingCol = unquoteIdentifier(cur);
+        }
+        if (
+          isAfterDrop &&
+          droppedColTarget !== "" &&
+          missingCol?.toLowerCase() === droppedColTarget.toLowerCase()
+        ) {
+          formatted.error = `Cannot drop column '${droppedColTarget}' because ${type} '${name}' depends on it. Drop or update the ${type} first.`;
+          formatted.code = "DROP_COLUMN_FAILED";
+          formatted.suggestion = `Drop or recreate the dependent ${type} '${name}' before dropping column '${droppedColTarget}'.`;
+        } else if (type !== "index") {
+          formatted.error = `ALTER TABLE failed due to broken database schema. SQLite requires all views and triggers to be valid before altering tables, but it found a broken ${type} '${name}'. Please drop or fix the broken ${type}.`;
+          formatted.code = "SCHEMA_CORRUPTION";
+          formatted.suggestion = undefined;
+        }
+      }
+    }
+  }
+  return { ...formatted, sql: "" };
 }

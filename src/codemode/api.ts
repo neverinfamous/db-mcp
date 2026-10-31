@@ -1491,7 +1491,7 @@ function normalizeParams(
 
   // Array mapping — map positional args to named params
   const result: Record<string, unknown> = {};
-  const objectParams = new Set(["data", "rows", "value", "sets", "otherColumns", "mergeData", "metadata", "json", "filterPaths", "parameters", "params", "additionalData", "additionalColumns", "conditions", "baseline", "target", "indexes", "geometry1", "geometry2"]);
+  const objectParams = new Set(["data", "rows", "value", "sets", "otherColumns", "mergeData", "metadata", "json", "filterPaths", "parameters", "params", "additionalData", "additionalColumns", "conditions", "baseline", "target", "indexes", "geometry1", "geometry2", "defaultValue"]);
 
   let effectiveParamMapping = paramMapping;
   if (isListTables) {
@@ -2247,16 +2247,44 @@ function normalizeParams(
     ]);
     const normalizeOp = (v: unknown): string =>
       typeof v === "string"
-        ? v.trim().toLowerCase().replace(/[\s-]+/g, "_")
+        ? v
+            .trim()
+            .replace(/^["'`]|["'`]$/g, "")
+            .trim()
+            .toLowerCase()
+            .replace(/[\s-]+/g, "_")
         : "";
     const opAt1 = normalizeOp(args[1]);
     const opAt2 = normalizeOp(args[2]);
-    const isSchemaFirst = !validOps.has(opAt1) && validOps.has(opAt2);
-    const rawOp = isSchemaFirst ? opAt2 : opAt1;
-    const prefix = isSchemaFirst
-      ? ["schema", "table", "operation"]
+    const isSchemaAndTable = !validOps.has(opAt1) && validOps.has(opAt2);
+    const rawOp = isSchemaAndTable ? opAt2 : opAt1;
+    const cleanFirst =
+      typeof args[0] === "string"
+        ? args[0]
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+            .toLowerCase()
+        : "";
+    const cleanSecond =
+      typeof args[1] === "string"
+        ? args[1]
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+            .toLowerCase()
+        : "";
+    const isSwappedTableSchema =
+      isSchemaAndTable &&
+      (cleanSecond === "main" || cleanSecond === "temp") &&
+      cleanFirst !== "main" &&
+      cleanFirst !== "temp";
+    const prefix = isSchemaAndTable
+      ? isSwappedTableSchema
+        ? ["table", "schema", "operation"]
+        : ["schema", "table", "operation"]
       : ["table", "operation"];
-    const opArgsStart = isSchemaFirst ? 3 : 2;
+    const opArgsStart = isSchemaAndTable ? 3 : 2;
 
     if (
       rawOp === "add_column" ||
@@ -2266,15 +2294,25 @@ function normalizeParams(
     ) {
       const fourthArg = args[opArgsStart + 2];
       const fifthArg = args[opArgsStart + 3];
+      const cleanFourth =
+        typeof fourthArg === "string"
+          ? fourthArg
+              .trim()
+              .replace(/^["'`]|["'`]$/g, "")
+              .trim()
+              .toLowerCase()
+          : "";
       const isFourthBool =
         typeof fourthArg === "boolean" ||
-        (typeof fourthArg === "string" &&
-          ["true", "false"].includes(fourthArg.trim().toLowerCase())) ||
+        cleanFourth === "true" ||
+        cleanFourth === "false" ||
         (fifthArg !== undefined &&
           (fourthArg === 1 ||
             fourthArg === 0 ||
-            (typeof fourthArg === "string" &&
-              ["1", "0"].includes(fourthArg.trim()))));
+            fourthArg === 1n ||
+            fourthArg === 0n ||
+            cleanFourth === "1" ||
+            cleanFourth === "0"));
       effectiveParamMapping =
         fourthArg !== undefined && !isFourthBool
           ? [...prefix, "column", "type", "defaultValue", "schema"]
@@ -21845,6 +21883,24 @@ function normalizeParams(
           );
         if (!isSingleIndexObj) {
           break; // It contains tool options rather than a single index definition
+        }
+      }
+      if (key === "defaultValue") {
+        const alterTrailingOptKeys = new Set([
+          "nullable",
+          "notNull",
+          "not_null",
+          "defaultValue",
+          "default_value",
+          "default",
+          "schema",
+          "database",
+          "db",
+          "alias",
+        ]);
+        const argKeys = Object.keys(arg);
+        if (argKeys.some((k) => alterTrailingOptKeys.has(k))) {
+          break; // It contains alterTable options rather than a JSON defaultValue object
         }
       }
       if (key === "additionalColumns") {

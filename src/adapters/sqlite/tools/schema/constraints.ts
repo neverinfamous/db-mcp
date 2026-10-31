@@ -79,7 +79,22 @@ export function createListConstraintsTool(
                   `SELECT 1 FROM ${quoteSingleIdentifier(swappedSchema)}.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
                   [unquoteIdentifier(swappedTableCandidate)],
                 );
-                if ((checkRes.rows?.length ?? 0) > 0) {
+                let shouldSwap = (checkRes.rows?.length ?? 0) > 0;
+                if (!shouldSwap) {
+                  const unquotedTbl = unquoteIdentifier(input.table);
+                  const mainRes = await adapter.executeReadQuery(
+                    "SELECT 1 FROM main.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?",
+                    [unquotedTbl],
+                  );
+                  const tempRes = await adapter.executeReadQuery(
+                    "SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?",
+                    [unquotedTbl],
+                  );
+                  shouldSwap =
+                    (mainRes.rows?.length ?? 0) === 0 &&
+                    (tempRes.rows?.length ?? 0) === 0;
+                }
+                if (shouldSwap) {
                   resolvedInputSchema = swappedSchema;
                   input = {
                     ...input,
