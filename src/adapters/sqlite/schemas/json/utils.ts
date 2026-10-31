@@ -12,7 +12,7 @@ const coerceDecimalInteger = (val: unknown): unknown => {
     return Object.is(val, -0) ? 0 : val;
   }
   if (typeof val === "string") {
-    const trimmed = val.trim();
+    const trimmed = val.trim().replace(/^["'`]|["'`]$/g, "").trim();
     if (trimmed === "") return undefined;
     if (!/^-?\d+$/.test(trimmed)) return val;
     const num = Number(trimmed);
@@ -331,12 +331,18 @@ export const JsonNormalizeColumnSchema = z.object({
     .transform((v) => v ?? undefined)
     .describe("Deprecated: Use conditions instead"),
   outputFormat: z.preprocess(
-    (val) =>
-      val === null
-        ? undefined
-        : typeof val === "string"
-          ? val.trim().toLowerCase()
-          : val,
+    (val) => {
+      if (val === null) return undefined;
+      if (typeof val === "string") {
+        const cleaned = val
+          .trim()
+          .replace(/^["'`]|["'`]$/g, "")
+          .trim()
+          .toLowerCase();
+        return cleaned === "" ? undefined : cleaned;
+      }
+      return val;
+    },
     z
       .enum(["preserve", "text", "jsonb"])
       .optional()

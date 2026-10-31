@@ -81,8 +81,10 @@ export function normalizeJson(
             if (
               typeof val === "number" &&
               context?.source !== undefined &&
-              /^-?\d+$/.test(context.source) &&
-              !Number.isSafeInteger(val)
+              /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(context.source) &&
+              (!Number.isFinite(val) ||
+                String(val) !== context.source ||
+                !Number.isSafeInteger(val))
             ) {
               usedMarker = true;
               return `${marker}${context.source}__`;
@@ -120,7 +122,10 @@ export function normalizeJson(
     : JSON.stringify(normalized, null, 2);
 
   if (bigIntMarker !== undefined) {
-    const regex = new RegExp(`"${bigIntMarker}(-?\\d+)__"`, "g");
+    const regex = new RegExp(
+      `"${bigIntMarker}(-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)__"`,
+      "g",
+    );
     normalizedStr = normalizedStr.replace(regex, "$1");
   }
 

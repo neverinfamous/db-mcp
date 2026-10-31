@@ -17145,16 +17145,20 @@ function normalizeParams(
         typeof args[0] === "string" &&
         typeof args[1] === "string"
       ) {
-        const cleanArg0 = args[0]
-          .trim()
+        const rawArg0 = args[0].trim();
+        const cleanArg0 = rawArg0
           .replace(/^["'`[]|["'`\]]$/g, "")
           .trim();
         const rawTbl = args[1].trim();
         const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+        const cleanArg2Num =
+          typeof args[2] === "string"
+            ? args[2].trim().replace(/^["'`]|["'`]$/g, "").trim()
+            : "";
         if (
           typeof args[2] === "string" &&
-          args[2].trim() !== "" &&
-          isNaN(Number(args[2].trim())) &&
+          cleanArg2Num !== "" &&
+          isNaN(Number(cleanArg2Num)) &&
           !isConditionStr(args[2])
         ) {
           if (
@@ -17165,7 +17169,11 @@ function normalizeParams(
                     typeof args[3] === "bigint" ||
                     (typeof args[3] === "string" &&
                       args[3].trim() !== "" &&
-                      !isNaN(Number(args[3].trim())))))) &&
+                      !isNaN(
+                        Number(
+                          args[3].trim().replace(/^["'`]|["'`]$/g, "").trim(),
+                        ),
+                      ))))) &&
                 /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0))) &&
             cleanArg1 !== "" &&
             !["main", "temp"].includes(cleanArg1.toLowerCase())
@@ -17175,6 +17183,17 @@ function normalizeParams(
               /^["'`[].*["'`\]]$/.test(rawTbl)
                 ? `${cleanArg0}.${rawTbl}`
                 : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+            args = [combinedTbl, ...args.slice(2)];
+          } else if (
+            ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+            cleanArg0 !== "" &&
+            !["main", "temp"].includes(cleanArg0.toLowerCase())
+          ) {
+            const combinedTbl =
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+              /^["'`[].*["'`\]]$/.test(rawArg0)
+                ? `${cleanArg1}.${rawArg0}`
+                : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
             args = [combinedTbl, ...args.slice(2)];
           }
         } else if (
@@ -17201,15 +17220,23 @@ function normalizeParams(
           ) &&
           (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
             ["main", "temp"].includes(cleanArg0.toLowerCase())) &&
-          cleanArg1 !== "" &&
-          !["main", "temp"].includes(cleanArg1.toLowerCase())
+          cleanArg1 !== ""
         ) {
-          const combinedTbl =
-            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
-            /^["'`[].*["'`\]]$/.test(rawTbl)
-              ? `${cleanArg0}.${rawTbl}`
-              : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
-          args = [combinedTbl, ...args.slice(2)];
+          if (["main", "temp"].includes(cleanArg1.toLowerCase())) {
+            const combinedTbl =
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+              /^["'`[].*["'`\]]$/.test(rawArg0)
+                ? `${cleanArg1}.${rawArg0}`
+                : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
+            args = [combinedTbl, ...args.slice(2)];
+          } else {
+            const combinedTbl =
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+              /^["'`[].*["'`\]]$/.test(rawTbl)
+                ? `${cleanArg0}.${rawTbl}`
+                : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+            args = [combinedTbl, ...args.slice(2)];
+          }
         }
       }
       const arg0UnquotedDots =
@@ -17232,7 +17259,10 @@ function normalizeParams(
           typeof args[1] === "bigint" ||
           (typeof args[1] === "string" &&
             args[1].trim() !== "" &&
-            (!isNaN(Number(args[1].trim())) || isConditionStr(args[1]))) ||
+            (!isNaN(
+              Number(args[1].trim().replace(/^["'`]|["'`]$/g, "").trim()),
+            ) ||
+              isConditionStr(args[1]))) ||
           args[1] instanceof Map ||
           Object.prototype.toString.call(args[1]) === "[object Map]" ||
           ((Array.isArray(args[1]) ||
@@ -17259,12 +17289,17 @@ function normalizeParams(
       const restKeys = ["sampleSize", "conditions"];
       for (let i = isArg1NonColumn ? 1 : 2; i < args.length; i++) {
         const arg = args[i];
+        const unquotedArgNum =
+          typeof arg === "string"
+            ? arg.trim().replace(/^["'`]|["'`]$/g, "").trim()
+            : "";
         if (
           (typeof arg === "number" ||
             typeof arg === "bigint" ||
             (typeof arg === "string" &&
-              (arg.trim() !== "" &&
-                (!isNaN(Number(arg)) || !isConditionStr(arg))))) &&
+              arg.trim() !== "" &&
+              ((unquotedArgNum !== "" && !isNaN(Number(unquotedArgNum))) ||
+                !isConditionStr(arg)))) &&
           !dynamicMapping.includes("sampleSize")
         ) {
           dynamicMapping.push("sampleSize");
@@ -17342,16 +17377,20 @@ function normalizeParams(
         typeof args[0] === "string" &&
         typeof args[1] === "string"
       ) {
-        const cleanArg0 = args[0]
-          .trim()
+        const rawArg0 = args[0].trim();
+        const cleanArg0 = rawArg0
           .replace(/^["'`[]|["'`\]]$/g, "")
           .trim();
         const rawTbl = args[1].trim();
         const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+        const cleanArg2Num =
+          typeof args[2] === "string"
+            ? args[2].trim().replace(/^["'`]|["'`]$/g, "").trim()
+            : "";
         if (
           typeof args[2] === "string" &&
-          args[2].trim() !== "" &&
-          isNaN(Number(args[2].trim())) &&
+          cleanArg2Num !== "" &&
+          isNaN(Number(cleanArg2Num)) &&
           !isOutputFormatStr(args[2]) &&
           !isConditionStr(args[2])
         ) {
@@ -17359,8 +17398,17 @@ function normalizeParams(
             (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
               ((args.length >= 5 ||
                 (args.length === 4 &&
-                  typeof args[3] === "string" &&
-                  isOutputFormatStr(args[3]))) &&
+                  ((typeof args[3] === "string" &&
+                    isOutputFormatStr(args[3])) ||
+                    typeof args[3] === "number" ||
+                    typeof args[3] === "bigint" ||
+                    (typeof args[3] === "string" &&
+                      args[3].trim() !== "" &&
+                      !isNaN(
+                        Number(
+                          args[3].trim().replace(/^["'`]|["'`]$/g, "").trim(),
+                        ),
+                      ))))) &&
                 /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0))) &&
             cleanArg1 !== "" &&
             !["main", "temp"].includes(cleanArg1.toLowerCase())
@@ -17370,6 +17418,17 @@ function normalizeParams(
               /^["'`[].*["'`\]]$/.test(rawTbl)
                 ? `${cleanArg0}.${rawTbl}`
                 : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+            args = [combinedTbl, ...args.slice(2)];
+          } else if (
+            ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+            cleanArg0 !== "" &&
+            !["main", "temp"].includes(cleanArg0.toLowerCase())
+          ) {
+            const combinedTbl =
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+              /^["'`[].*["'`\]]$/.test(rawArg0)
+                ? `${cleanArg1}.${rawArg0}`
+                : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
             args = [combinedTbl, ...args.slice(2)];
           }
         } else if (
@@ -17396,15 +17455,23 @@ function normalizeParams(
           ) &&
           (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
             ["main", "temp"].includes(cleanArg0.toLowerCase())) &&
-          cleanArg1 !== "" &&
-          !["main", "temp"].includes(cleanArg1.toLowerCase())
+          cleanArg1 !== ""
         ) {
-          const combinedTbl =
-            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
-            /^["'`[].*["'`\]]$/.test(rawTbl)
-              ? `${cleanArg0}.${rawTbl}`
-              : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
-          args = [combinedTbl, ...args.slice(2)];
+          if (["main", "temp"].includes(cleanArg1.toLowerCase())) {
+            const combinedTbl =
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+              /^["'`[].*["'`\]]$/.test(rawArg0)
+                ? `${cleanArg1}.${rawArg0}`
+                : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
+            args = [combinedTbl, ...args.slice(2)];
+          } else {
+            const combinedTbl =
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+              /^["'`[].*["'`\]]$/.test(rawTbl)
+                ? `${cleanArg0}.${rawTbl}`
+                : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+            args = [combinedTbl, ...args.slice(2)];
+          }
         }
       }
       const arg0UnquotedDots =
@@ -17427,7 +17494,9 @@ function normalizeParams(
           typeof args[1] === "bigint" ||
           (typeof args[1] === "string" &&
             args[1].trim() !== "" &&
-            (!isNaN(Number(args[1].trim())) ||
+            (!isNaN(
+              Number(args[1].trim().replace(/^["'`]|["'`]$/g, "").trim()),
+            ) ||
               isOutputFormatStr(args[1]) ||
               isConditionStr(args[1]))) ||
           args[1] instanceof Map ||
@@ -17456,6 +17525,10 @@ function normalizeParams(
       const restKeys = ["outputFormat", "conditions", "expectedVersion"];
       for (let i = isArg1NonColumn ? 1 : 2; i < args.length; i++) {
         const arg = args[i];
+        const unquotedArgNum =
+          typeof arg === "string"
+            ? arg.trim().replace(/^["'`]|["'`]$/g, "").trim()
+            : "";
         if (
           typeof arg === "string" &&
           isOutputFormatStr(arg) &&
@@ -17466,8 +17539,8 @@ function normalizeParams(
           (typeof arg === "number" ||
             typeof arg === "bigint" ||
             (typeof arg === "string" &&
-              arg.trim() !== "" &&
-              !isNaN(Number(arg)))) &&
+              unquotedArgNum !== "" &&
+              !isNaN(Number(unquotedArgNum)))) &&
           !dynamicMapping.includes("expectedVersion")
         ) {
           dynamicMapping.push("expectedVersion");

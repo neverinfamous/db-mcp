@@ -147,6 +147,16 @@ describe("JSON Utilities", () => {
       expect(result.normalized).toBe('{"__proto__":{"a":1,"b":2},"z":1}');
       expect(result.wasModified).toBe(true);
     });
+
+    it("should preserve 64-bit integers, high-precision decimals, and extreme exponents", () => {
+      const result = normalizeJson(
+        '{"z":1,"big":9007199254740993,"dec":9007199254740993.5,"exp":1e500,"negExp":-1e500}',
+      );
+      expect(result.normalized).toBe(
+        '{"big":9007199254740993,"dec":9007199254740993.5,"exp":1e500,"negExp":-1e500,"z":1}',
+      );
+      expect(result.wasModified).toBe(true);
+    });
   });
 
   describe("JSONB Support Detection", () => {
