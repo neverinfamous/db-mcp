@@ -6,6 +6,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import {
   createTestAdapter,
   type TestAdapter,
@@ -367,6 +368,95 @@ describe("Text Transform Tools", () => {
       };
       expect(tblCommaListRes.success).toBe(true);
       expect(tblCommaListRes.rows[0]?.value).toBe("Alice Smith / alice@example.com");
+
+      // Code Mode positional edge cases for split and concat (outer-quoted 3-part, swapped table/schema, schema+[table.col], [table.col]+schema, CSV/JSON-array leading columns)
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      });
+      const textApi = api.createSandboxBindings()["text"] as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      const cmSplitOuterQuoted3Part = (await textApi["split"]?.(
+        '"temp.texts.email"',
+        "@",
+        1,
+      )) as {
+        success: boolean;
+        rowCount: number;
+        rows: { parts: string[] }[];
+      };
+      expect(cmSplitOuterQuoted3Part.success).toBe(true);
+      expect(cmSplitOuterQuoted3Part.rowCount).toBe(1);
+      expect(cmSplitOuterQuoted3Part.rows[0]?.parts).toEqual(["temp", "x.io"]);
+
+      const cmConcatSwappedVariadic = (await textApi["concat"]?.(
+        "texts",
+        "temp",
+        "name",
+        "email",
+        ":",
+        1,
+      )) as {
+        success: boolean;
+        rows: { value: string }[];
+      };
+      expect(cmConcatSwappedVariadic.success).toBe(true);
+      expect(cmConcatSwappedVariadic.rows[0]?.value).toBe("Temp User:temp@x.io");
+
+      const cmConcatSchemaDottedCols = (await textApi["concat"]?.(
+        "temp",
+        ["texts.name", "texts.email"],
+        "|",
+      )) as {
+        success: boolean;
+        rows: { value: string }[];
+      };
+      expect(cmConcatSchemaDottedCols.success).toBe(true);
+      expect(cmConcatSchemaDottedCols.rows[0]?.value).toBe("Temp User|temp@x.io");
+
+      const cmConcatDottedColsSchema = (await textApi["concat"]?.(
+        ["texts.name", "texts.email"],
+        "temp",
+        "|",
+        1,
+      )) as {
+        success: boolean;
+        rows: { value: string }[];
+      };
+      expect(cmConcatDottedColsSchema.success).toBe(true);
+      expect(cmConcatDottedColsSchema.rows[0]?.value).toBe("Temp User|temp@x.io");
+
+      const cmConcatOuterQuotedDottedCols = (await textApi["concat"]?.(
+        ['"temp.texts.name"', '"temp.texts.email"'],
+        "|",
+      )) as {
+        success: boolean;
+        rows: { value: string }[];
+      };
+      expect(cmConcatOuterQuotedDottedCols.success).toBe(true);
+      expect(cmConcatOuterQuotedDottedCols.rows[0]?.value).toBe("Temp User|temp@x.io");
+
+      const cmConcatCsvLeading = (await textApi["concat"]?.(
+        "temp.texts.name, temp.texts.email",
+        "|",
+      )) as {
+        success: boolean;
+        rows: { value: string }[];
+      };
+      expect(cmConcatCsvLeading.success).toBe(true);
+      expect(cmConcatCsvLeading.rows[0]?.value).toBe("Temp User|temp@x.io");
+
+      const cmConcatJsonLeading = (await textApi["concat"]?.(
+        '["temp.texts.name", "temp.texts.email"]',
+        "|",
+      )) as {
+        success: boolean;
+        rows: { value: string }[];
+      };
+      expect(cmConcatJsonLeading.success).toBe(true);
+      expect(cmConcatJsonLeading.rows[0]?.value).toBe("Temp User|temp@x.io");
     });
   });
 
