@@ -209,18 +209,21 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
             const indexName =
               rawIndexName === rawTable ? table : rawIndexName;
 
+            const isCoveringSearch =
+              usingClause !== undefined &&
+              /\bUSING\s+(?:AUTOMATIC\s+)?(?:PARTIAL\s+)?COVERING\s+INDEX\b/i.test(
+                usingClause,
+              );
+            if (isCoveringSearch) {
+              scanType = "covering_index";
+            }
+
             if (
               indexName !== undefined &&
               indexName !== "" &&
               !isSyntheticPlanTarget(indexName, safeQuery, localSyntheticTables, dynamicSyntheticTables)
             ) {
-              if (
-                usingClause !== undefined &&
-                /\bUSING\s+(?:AUTOMATIC\s+)?(?:PARTIAL\s+)?COVERING\s+INDEX\b/i.test(
-                  usingClause,
-                )
-              ) {
-                scanType = "covering_index";
+              if (isCoveringSearch) {
                 coveringIndexes.push(indexName);
               } else {
                 indexScans.push(indexName);

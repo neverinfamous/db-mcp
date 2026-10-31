@@ -2915,6 +2915,125 @@ function normalizeParams(
         ["true", "false", "1", "0"].includes(stripQuotes(v).toLowerCase()));
     const isKnownSchemaStr = (v: unknown): boolean =>
       typeof v === "string" && ["main", "temp"].includes(stripQuotes(v).toLowerCase());
+    const isQueryObj = (v: unknown): boolean =>
+      typeof v === "object" &&
+      v !== null &&
+      !Array.isArray(v) &&
+      ("sql" in v || "query" in v || "statement" in v);
+    const indexAuditOptKeys = new Set([
+      "table", "tableName", "table_name", "target", "name", "tbl",
+      "schema", "database", "db", "alias",
+      "excludeSystemTables", "excludeSystem", "exclude_system", "exclude_system_tables",
+      "minSeverity", "min_severity", "severity",
+      "recommendComposite", "recommend_composite",
+      "queriesToAnalyze", "queries_to_analyze", "queries",
+      "sql", "query", "statement",
+      "parameters", "params", "queryParams", "query_params", "values", "args",
+    ]);
+    const isBindParamsForSql = (sqlStr: string, candidate: unknown): boolean => {
+      if (candidate === null || candidate === undefined) return false;
+      if (
+        candidate instanceof Map ||
+        Object.prototype.toString.call(candidate) === "[object Map]"
+      ) {
+        return true;
+      }
+      if (
+        ArrayBuffer.isView(candidate) &&
+        !(candidate instanceof DataView) &&
+        !(typeof Buffer !== "undefined" && Buffer.isBuffer(candidate)) &&
+        !(candidate instanceof Uint8Array)
+      ) {
+        return true;
+      }
+      if (
+        Array.isArray(candidate) ||
+        candidate instanceof Set ||
+        Object.prototype.toString.call(candidate) === "[object Set]"
+      ) {
+        const items = Array.from(candidate as Iterable<unknown>);
+        return (
+          items.length === 0 ||
+          !items.every((el) => isSqlQueryLike(el) || isQueryObj(el))
+        );
+      }
+      if (
+        typeof candidate === "object" &&
+        !ArrayBuffer.isView(candidate) &&
+        !isBinaryOrDateValue(candidate) &&
+        !isQueryObj(candidate)
+      ) {
+        const keys = Object.keys(candidate);
+        if (keys.length === 0) return false;
+        const unquotedSql = sqlStr
+          .replace(/\/\*[\s\S]*?\*\/|--[^\r\n]*/g, " ")
+          .replace(/'(?:''|[^'])*'/g, "''");
+        const matchesPlaceholder = keys.some((k) =>
+          new RegExp(
+            `[:$@]${k.replace(/^[:$@]/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`,
+          ).test(unquotedSql),
+        );
+        const allOptKeys = keys.every((k) => indexAuditOptKeys.has(k));
+        return !allOptKeys || matchesPlaceholder;
+      }
+      return false;
+    };
+    const isQueryCollectionOrItem = (v: unknown): boolean =>
+      isSqlQueryLike(v) ||
+      isQueryObj(v) ||
+      Array.isArray(v) ||
+      v instanceof Set ||
+      Object.prototype.toString.call(v) === "[object Set]";
+
+    const pairedArgs: unknown[] = [];
+    for (let i = 0; i < args.length; i++) {
+      const curr = args[i];
+      if (
+        typeof curr === "string" &&
+        isSqlQueryLike(curr) &&
+        i + 1 < args.length &&
+        isBindParamsForSql(curr, args[i + 1])
+      ) {
+        pairedArgs.push([{ sql: curr, parameters: args[i + 1] }]);
+        i++;
+      } else {
+        pairedArgs.push(curr);
+      }
+    }
+    const queryArgIndices: number[] = [];
+    for (let i = 0; i < pairedArgs.length; i++) {
+      if (isQueryCollectionOrItem(pairedArgs[i])) {
+        queryArgIndices.push(i);
+      }
+    }
+    if (queryArgIndices.length > 1) {
+      const mergedQueries: unknown[] = [];
+      for (const idx of queryArgIndices) {
+        const qArg = pairedArgs[idx];
+        if (Array.isArray(qArg)) {
+          mergedQueries.push(...(qArg as unknown[]));
+        } else if (
+          qArg instanceof Set ||
+          Object.prototype.toString.call(qArg) === "[object Set]"
+        ) {
+          mergedQueries.push(...Array.from(qArg as Iterable<unknown>));
+        } else {
+          mergedQueries.push(qArg);
+        }
+      }
+      const firstQueryIdx = queryArgIndices[0];
+      const collapsedArgs: unknown[] = [];
+      for (let i = 0; i < pairedArgs.length; i++) {
+        if (i === firstQueryIdx) {
+          collapsedArgs.push(mergedQueries);
+        } else if (!queryArgIndices.includes(i)) {
+          collapsedArgs.push(pairedArgs[i]);
+        }
+      }
+      args = collapsedArgs;
+    } else {
+      args = pairedArgs;
+    }
     const nonSpecialStrings = args.filter(
       (a): a is string =>
         typeof a === "string" && !isSeverityLike(a) && !isSqlQueryLike(a) && !isBoolLike(a),

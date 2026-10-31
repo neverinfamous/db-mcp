@@ -84,8 +84,23 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
           const copy = { ...(params as Record<string, unknown>) };
           const singleSql = copy["query"] ?? copy["sql"] ?? copy["statement"];
           const singleParams = copy["queryParams"] ?? copy["query_params"] ?? copy["parameters"] ?? copy["params"] ?? copy["values"] ?? copy["args"];
-          if (singleSql !== undefined && singleSql !== null && copy["queriesToAnalyze"] === undefined && copy["queries_to_analyze"] === undefined && copy["queries"] === undefined) {
+          const existingQueriesKey =
+            copy["queriesToAnalyze"] !== undefined
+              ? "queriesToAnalyze"
+              : copy["queries_to_analyze"] !== undefined
+                ? "queries_to_analyze"
+                : copy["queries"] !== undefined
+                  ? "queries"
+                  : undefined;
+          if (singleSql !== undefined && singleSql !== null && existingQueriesKey === undefined) {
             copy["queriesToAnalyze"] = singleParams !== undefined && singleParams !== null && typeof singleSql === "string" ? [{ sql: singleSql, parameters: singleParams }] : singleSql;
+          } else if (singleParams !== undefined && singleParams !== null && existingQueriesKey !== undefined) {
+            const existingVal = copy[existingQueriesKey];
+            if (typeof existingVal === "string") {
+              copy[existingQueriesKey] = [{ sql: existingVal, parameters: singleParams }];
+            } else if (Array.isArray(existingVal) && existingVal.length === 1 && typeof existingVal[0] === "string") {
+              copy[existingQueriesKey] = [{ sql: existingVal[0], parameters: singleParams }];
+            }
           }
           for (const k of ["query", "sql", "statement", "queryParams", "query_params", "parameters", "params", "values", "args"]) Reflect.deleteProperty(copy, k);
           normalizedRaw = copy;

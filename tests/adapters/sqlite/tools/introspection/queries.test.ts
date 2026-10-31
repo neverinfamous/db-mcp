@@ -6,10 +6,8 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import {
-  createTestAdapter,
-  type TestAdapter,
-} from "../../../../utils/test-adapter.js";
+import { createTestAdapter, type TestAdapter } from "../../../../utils/test-adapter.js";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
 
 describe("Introspection Query Tools", () => {
   let adapter: TestAdapter;
@@ -17,49 +15,26 @@ describe("Introspection Query Tools", () => {
 
   beforeEach(async () => {
     adapter = createTestAdapter();
-    await adapter.connect({
-      type: "sqlite",
-      connectionString: ":memory:",
-    });
+    await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
 
     tools = new Map();
     const toolDefs = adapter.getToolDefinitions();
     const context = { scopes: ["read", "write", "admin"] };
-
     for (const tool of toolDefs) {
       tools.set(tool.name, (params) => tool.handler(params, context as never));
     }
 
-    // Enable foreign keys (required for PRAGMA foreign_key_list)
     await adapter.executeWriteQuery("PRAGMA foreign_keys = ON");
-
-    // Set up schema with FK relationships for introspection
+    await adapter.executeWriteQuery("CREATE TABLE departments (id INTEGER PRIMARY KEY, name TEXT NOT NULL)");
     await adapter.executeWriteQuery(
-      "CREATE TABLE departments (id INTEGER PRIMARY KEY, name TEXT NOT NULL)",
+      `CREATE TABLE employees (id INTEGER PRIMARY KEY, name TEXT NOT NULL, dept_id INTEGER REFERENCES departments(id) ON DELETE CASCADE)`,
     );
     await adapter.executeWriteQuery(
-      `CREATE TABLE employees (
-        id INTEGER PRIMARY KEY,
-        name TEXT NOT NULL,
-        dept_id INTEGER REFERENCES departments(id) ON DELETE CASCADE
-      )`,
+      `CREATE TABLE projects (id INTEGER PRIMARY KEY, title TEXT NOT NULL, lead_id INTEGER REFERENCES employees(id) ON DELETE SET NULL)`,
     );
-    await adapter.executeWriteQuery(
-      `CREATE TABLE projects (
-        id INTEGER PRIMARY KEY,
-        title TEXT NOT NULL,
-        lead_id INTEGER REFERENCES employees(id) ON DELETE SET NULL
-      )`,
-    );
-    await adapter.executeWriteQuery(
-      "INSERT INTO departments (id, name) VALUES (1, 'Engineering'), (2, 'Marketing')",
-    );
-    await adapter.executeWriteQuery(
-      "INSERT INTO employees (id, name, dept_id) VALUES (1, 'Alice', 1), (2, 'Bob', 2)",
-    );
-    await adapter.executeWriteQuery(
-      "INSERT INTO projects (id, title, lead_id) VALUES (1, 'Alpha', 1)",
-    );
+    await adapter.executeWriteQuery("INSERT INTO departments (id, name) VALUES (1, 'Engineering'), (2, 'Marketing')");
+    await adapter.executeWriteQuery("INSERT INTO employees (id, name, dept_id) VALUES (1, 'Alice', 1), (2, 'Bob', 2)");
+    await adapter.executeWriteQuery("INSERT INTO projects (id, title, lead_id) VALUES (1, 'Alpha', 1)");
   });
 
   afterEach(async () => {
@@ -344,6 +319,22 @@ describe("Introspection Query Tools", () => {
         table: "main",
       })) as { success: boolean };
       expect(singleSchemaFallbackRes.success).toBe(true);
+
+      const topLevelParamsAudit = (await tools.get("sqlite_index_audit")?.({
+        queriesToAnalyze: "SELECT * FROM employees WHERE dept_id = ?",
+        parameters: [1],
+      })) as { success: boolean; summary: { missingComposite: number } };
+      expect(topLevelParamsAudit.success).toBe(true);
+      expect(topLevelParamsAudit.summary.missingComposite).toBeGreaterThanOrEqual(1);
+
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const auditFn = api.introspection["indexAudit"] as (...a: unknown[]) => Promise<{ success: boolean; summary: { missingComposite: number } }>;
+      const cmPaired = await auditFn("SELECT * FROM employees WHERE dept_id = ?", [1]);
+      expect(cmPaired.success).toBe(true);
+      expect(cmPaired.summary.missingComposite).toBeGreaterThanOrEqual(1);
+      const cmMulti = await auditFn("SELECT * FROM employees WHERE dept_id = 1", "SELECT * FROM projects WHERE lead_id = 1");
+      expect(cmMulti.success).toBe(true);
+      expect(cmMulti.summary.missingComposite).toBeGreaterThanOrEqual(2);
     });
   });
 
@@ -459,16 +450,11 @@ describe("Introspection Query Tools", () => {
 
     it("should resolve table aliases in comma-joins after post-alias NOT INDEXED / INDEXED BY and not misclassify table names containing scan", async () => {
       await adapter.executeWriteQuery(`CREATE INDEX idx_emp_dept_comma ON employees(dept_id)`);
-
       const result = (await tools.get("sqlite_query_plan")?.({
         sql: null,
         query: "SELECT * FROM departments d NOT INDEXED, employees e INDEXED BY idx_emp_dept_comma WHERE e.dept_id = d.id",
         parameters: null,
-      })) as {
-        success: boolean;
-        plan: { detail: string; table?: string }[];
-      };
-
+      })) as { success: boolean; plan: { detail: string; table?: string }[] };
       expect(result.success).toBe(true);
       const tables = result.plan.map((p) => p.table).filter(Boolean);
       expect(tables).toContain("departments");
@@ -504,6 +490,18 @@ describe("Introspection Query Tools", () => {
         parameters: new Map([["name", "Alice"]]),
       })) as { success: boolean };
       expect(mapParamsPlan.success).toBe(true);
+
+      const synthAutoCover = (await tools.get("sqlite_query_plan")?.({
+        sql: "SELECT * FROM projects p JOIN (SELECT title, COUNT(*) AS cnt FROM projects GROUP BY title) sub ON p.title = sub.title",
+      })) as {
+        success: boolean;
+        plan: { detail: string; scanType?: string; table?: string }[];
+        analysis: { coveringIndexes: string[] };
+      };
+      expect(synthAutoCover.success).toBe(true);
+      const subSearchStep = synthAutoCover.plan.find((p) => p.table === "sub" && /AUTOMATIC COVERING INDEX/i.test(p.detail));
+      expect(subSearchStep?.scanType).toBe("covering_index");
+      expect(synthAutoCover.analysis.coveringIndexes).not.toContain("sub");
     });
   });
 });
