@@ -175,7 +175,22 @@ export function createLagLeadTool(
                 );
                 input.table = swappedSchemaTable;
               } catch {
-                throw err;
+                const cleanColSchema = unquoteIdentifier(input.column.trim());
+                if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanColSchema)) {
+                  const colSchemaTable = `${cleanColSchema}.${swappedTablePart}`;
+                  try {
+                    tableCheck = await validateWindowTableExists(
+                      adapter,
+                      colSchemaTable,
+                    );
+                    input.table = colSchemaTable;
+                    input.column = parsedFailed.table;
+                  } catch {
+                    throw err;
+                  }
+                } else {
+                  throw err;
+                }
               }
             } else {
               throw err;

@@ -246,6 +246,13 @@ async function getWindowColumnList(
   let hint: string | undefined;
   let projectedColumns: string[] | undefined;
 
+  const describeTarget =
+    resolvedTableName !== undefined
+      ? resolvedSchema
+        ? `${quoteSingleIdentifier(resolvedSchema)}.${quoteSingleIdentifier(resolvedTableName)}`
+        : quoteSingleIdentifier(resolvedTableName)
+      : table;
+
   if (selectColumns && selectColumns.length > 0) {
     const sanitizedCols: string[] = [];
     const projected: string[] = [];
@@ -299,7 +306,7 @@ async function getWindowColumnList(
       }
     }
     if (hasWildcard && resolvedTableName !== undefined) {
-      const tableInfo = await adapter.describeTable(table);
+      const tableInfo = await adapter.describeTable(describeTarget);
       for (const c of tableInfo.columns ?? []) {
         if (c.name !== "") addProjectedCol(c.name);
       }
@@ -308,7 +315,7 @@ async function getWindowColumnList(
     if (projected.length > 0) projectedColumns = projected;
   } else {
     // Auto-limit: exclude TEXT/BLOB columns likely to hold long content
-    const tableInfo = await adapter.describeTable(table);
+    const tableInfo = await adapter.describeTable(describeTarget);
     const TEXT_TYPES = new Set(["text", "blob", "clob", "varchar", "nvarchar", "char", "json", "jsonb"]);
     const LONG_CONTENT_PATTERNS = ["description", "body", "bio", "content", "notes", "summary", "comment", "details", "html", "markdown", "text", "message", "payload", "raw", "data", "log", "blob", "doc", "json", "jsonb", "embedding", "vector", "metadata"];
     const cols = tableInfo.columns ?? [];
@@ -468,7 +475,22 @@ export function createWindowRankTool(
                 );
                 input.table = swappedSchemaTable;
               } catch {
-                throw err;
+                const cleanOrderSchema = unquoteIdentifier(input.orderBy.trim());
+                if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanOrderSchema)) {
+                  const orderSchemaTable = `${cleanOrderSchema}.${swappedTablePart}`;
+                  try {
+                    tableCheck = await validateTableExists(
+                      adapter,
+                      orderSchemaTable,
+                    );
+                    input.table = orderSchemaTable;
+                    input.orderBy = parsedFailed.table;
+                  } catch {
+                    throw err;
+                  }
+                } else {
+                  throw err;
+                }
               }
             } else {
               throw err;
@@ -836,7 +858,22 @@ export function createWindowLagLeadTool(
                 );
                 input.table = swappedSchemaTable;
               } catch {
-                throw err;
+                const cleanColSchema = unquoteIdentifier(input.column.trim());
+                if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanColSchema)) {
+                  const colSchemaTable = `${cleanColSchema}.${swappedTablePart}`;
+                  try {
+                    tableCheck = await validateTableExists(
+                      adapter,
+                      colSchemaTable,
+                    );
+                    input.table = colSchemaTable;
+                    input.column = parsedFailed.table;
+                  } catch {
+                    throw err;
+                  }
+                } else {
+                  throw err;
+                }
               }
             } else {
               throw err;
@@ -1117,7 +1154,22 @@ export function createWindowRowNumberTool(adapter: SqliteAdapter): ToolDefinitio
                 );
                 input.table = swappedSchemaTable;
               } catch {
-                throw err;
+                const cleanOrderSchema = unquoteIdentifier(input.orderBy.trim());
+                if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanOrderSchema)) {
+                  const orderSchemaTable = `${cleanOrderSchema}.${swappedTablePart}`;
+                  try {
+                    tableCheck = await validateTableExists(
+                      adapter,
+                      orderSchemaTable,
+                    );
+                    input.table = orderSchemaTable;
+                    input.orderBy = parsedFailed.table;
+                  } catch {
+                    throw err;
+                  }
+                } else {
+                  throw err;
+                }
               }
             } else {
               throw err;
@@ -2173,7 +2225,22 @@ export function createWindowNtileTool(adapter: SqliteAdapter): ToolDefinition {
                 );
                 input.table = swappedSchemaTable;
               } catch {
-                throw err;
+                const cleanOrderSchema = unquoteIdentifier(input.orderBy.trim());
+                if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanOrderSchema)) {
+                  const orderSchemaTable = `${cleanOrderSchema}.${swappedTablePart}`;
+                  try {
+                    tableCheck = await validateTableExists(
+                      adapter,
+                      orderSchemaTable,
+                    );
+                    input.table = orderSchemaTable;
+                    input.orderBy = parsedFailed.table;
+                  } catch {
+                    throw err;
+                  }
+                } else {
+                  throw err;
+                }
               }
             } else {
               throw err;

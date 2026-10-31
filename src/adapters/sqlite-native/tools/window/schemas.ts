@@ -193,6 +193,53 @@ const appendOrderDirection = (orderBy: unknown, dir: unknown): unknown => {
     : `${trimmedOrder} ${upperDir}`;
 };
 
+const deriveTableFromOrderBy = (obj: Record<string, unknown>): void => {
+  if (
+    (obj["table"] === undefined ||
+      (typeof obj["table"] === "string" && obj["table"].trim() === "")) &&
+    typeof obj["orderBy"] === "string"
+  ) {
+    const rawOrder = obj["orderBy"].trim();
+    const maskedOrder = rawOrder.replace(
+      /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+      (m) => "x".repeat(m.length),
+    );
+    const commaIdx = maskedOrder.indexOf(",");
+    if (commaIdx === -1) {
+      const splitOrder = splitLastUnquotedDot(rawOrder);
+      if (splitOrder !== null) {
+        obj["table"] = splitOrder.table;
+        obj["orderBy"] = splitOrder.column;
+      }
+    } else {
+      const firstClause = rawOrder.slice(0, commaIdx).trim();
+      const firstColOnly = firstClause.replace(
+        /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
+        "",
+      );
+      const splitFirst = splitLastUnquotedDot(firstColOnly);
+      if (splitFirst !== null) {
+        obj["table"] = splitFirst.table;
+      }
+    }
+  }
+};
+
+const deriveTableFromColumnOrOrderBy = (obj: Record<string, unknown>): void => {
+  if (
+    (obj["table"] === undefined ||
+      (typeof obj["table"] === "string" && obj["table"].trim() === "")) &&
+    typeof obj["column"] === "string"
+  ) {
+    const splitCol = splitLastUnquotedDot(obj["column"]);
+    if (splitCol !== null) {
+      obj["table"] = splitCol.table;
+      obj["column"] = splitCol.column;
+    }
+  }
+  deriveTableFromOrderBy(obj);
+};
+
 const resolveRowNumberAliases = (raw: unknown): unknown => {
   if (typeof raw !== "object" || raw === null) return raw;
   const obj = { ...(raw as Record<string, unknown>) };
@@ -264,35 +311,7 @@ const resolveRowNumberAliases = (raw: unknown): unknown => {
   }
   const dir = obj["direction"] ?? obj["orderDirection"] ?? obj["sortOrder"] ?? obj["dir"];
   obj["orderBy"] = appendOrderDirection(obj["orderBy"], dir);
-  if (
-    (obj["table"] === undefined ||
-      (typeof obj["table"] === "string" && obj["table"].trim() === "")) &&
-    typeof obj["orderBy"] === "string"
-  ) {
-    const rawOrder = obj["orderBy"].trim();
-    const maskedOrder = rawOrder.replace(
-      /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
-      (m) => "x".repeat(m.length),
-    );
-    const commaIdx = maskedOrder.indexOf(",");
-    if (commaIdx === -1) {
-      const splitOrder = splitLastUnquotedDot(rawOrder);
-      if (splitOrder !== null) {
-        obj["table"] = splitOrder.table;
-        obj["orderBy"] = splitOrder.column;
-      }
-    } else {
-      const firstClause = rawOrder.slice(0, commaIdx).trim();
-      const firstColOnly = firstClause.replace(
-        /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
-        "",
-      );
-      const splitFirst = splitLastUnquotedDot(firstColOnly);
-      if (splitFirst !== null) {
-        obj["table"] = splitFirst.table;
-      }
-    }
-  }
+  deriveTableFromOrderBy(obj);
   if (
     obj["partitionBy"] instanceof Set ||
     Object.prototype.toString.call(obj["partitionBy"]) === "[object Set]"
@@ -314,6 +333,7 @@ const resolveRowNumberAliases = (raw: unknown): unknown => {
   for (const k of ["partitionBy", "selectColumns", "whereClause", "conditions", "limit", "offset"]) {
     if (obj[k] === null) obj[k] = undefined;
   }
+  deriveTableFromColumnOrOrderBy(obj);
   applySchemaQualification(obj);
   return obj;
 };
@@ -327,6 +347,8 @@ const resolveRankAliases = (raw: unknown): unknown => {
   if (obj["rankColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["rankColumn"];
   const dir = obj["direction"] ?? obj["orderDirection"] ?? obj["sortOrder"] ?? obj["dir"];
   obj["orderBy"] = appendOrderDirection(obj["orderBy"], dir);
+  deriveTableFromOrderBy(obj);
+  applySchemaQualification(obj);
   if (obj["type"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["type"];
   if (obj["method"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["method"];
   if (obj["function"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["function"];
@@ -454,6 +476,7 @@ const resolveLagLeadAliases = (raw: unknown): unknown => {
   for (const k of ["partitionBy", "selectColumns", "whereClause", "conditions", "limit", "offset", "pageOffset", "direction"]) {
     if (obj[k] === null) obj[k] = undefined;
   }
+  deriveTableFromColumnOrOrderBy(obj);
   applySchemaQualification(obj);
   return obj;
 };
@@ -715,6 +738,7 @@ const resolveRunningTotalAliases = (raw: unknown): unknown => {
   for (const k of ["partitionBy", "selectColumns", "whereClause", "conditions", "limit", "offset"]) {
     if (obj[k] === null) obj[k] = undefined;
   }
+  deriveTableFromColumnOrOrderBy(obj);
   applySchemaQualification(obj);
   return obj;
 };
@@ -849,6 +873,8 @@ const resolveNtileAliases = (raw: unknown): unknown => {
   if (obj["targetColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["targetColumn"];
   const dir = obj["direction"] ?? obj["orderDirection"] ?? obj["sortOrder"] ?? obj["dir"];
   obj["orderBy"] = appendOrderDirection(obj["orderBy"], dir);
+  deriveTableFromOrderBy(obj);
+  applySchemaQualification(obj);
   if (obj["buckets"] === null) obj["buckets"] = undefined;
   return obj;
 };

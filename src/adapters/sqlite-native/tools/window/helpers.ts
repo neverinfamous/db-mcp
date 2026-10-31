@@ -22,6 +22,7 @@ const VALID_ORDER_MODIFIERS =
  * Returns the original string for non-numeric strings so Zod validation fails.
  */
 export const coerceNumber = (val: unknown): unknown => {
+  if (val === null) return undefined;
   if (typeof val === "bigint") {
     if (
       val >= BigInt(Number.MIN_SAFE_INTEGER) &&
@@ -35,7 +36,10 @@ export const coerceNumber = (val: unknown): unknown => {
     return Object.is(val, -0) ? 0 : val;
   }
   if (typeof val === "string") {
-    const trimmed = val.trim();
+    const trimmed = val
+      .trim()
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .trim();
     if (trimmed === "") return undefined;
     if (/^0[xbo]/i.test(trimmed)) return val;
     const num = Number(trimmed);

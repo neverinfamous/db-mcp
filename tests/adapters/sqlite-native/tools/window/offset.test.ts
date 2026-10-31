@@ -471,6 +471,107 @@ describe("Window Function Tools - Offset", () => {
             expect(lSwapExt4.success).toBe(true);
             expect(lSwapExt4.rows[1]?.lag_value).toBe(100);
 
+            // 4b. Schema + dotted table.col positional calls, dotted orderBy table derivation, and quoted numeric strings
+            const rSchemaDot1 = (await statsApi["windowRank"]?.(
+              "main",
+              "test_products.price DESC",
+            )) as { success: boolean; rows: { price: number; rank: number }[] };
+            expect(rSchemaDot1.success).toBe(true);
+            expect(rSchemaDot1.rows[0]?.price).toBe(1299.99);
+
+            const rSchemaDot2 = (await statsApi["windowRank"]?.(
+              "test_products.price DESC",
+              "main",
+            )) as { success: boolean; rows: { price: number; rank: number }[] };
+            expect(rSchemaDot2.success).toBe(true);
+            expect(rSchemaDot2.rows[0]?.price).toBe(1299.99);
+
+            const rExtDot1 = (await statsApi["windowRank"]?.(
+              "extdb",
+              "ext_sales.rev DESC",
+            )) as { success: boolean; rows: { rev: number; rank: number }[] };
+            expect(rExtDot1.success).toBe(true);
+            expect(rExtDot1.rows[0]?.rev).toBe(200);
+
+            const rExtDot2 = (await statsApi["windowRank"]?.(
+              "ext_sales.rev DESC",
+              "extdb",
+            )) as { success: boolean; rows: { rev: number; rank: number }[] };
+            expect(rExtDot2.success).toBe(true);
+            expect(rExtDot2.rows[0]?.rev).toBe(200);
+
+            const lSchemaDot1 = (await statsApi["windowLagLead"]?.(
+              "main",
+              "test_products.price",
+              "id ASC",
+            )) as {
+              success: boolean;
+              rows: { id: number; lag_value: number | null }[];
+            };
+            expect(lSchemaDot1.success).toBe(true);
+            expect(lSchemaDot1.rows[1]?.lag_value).toBe(1299.99);
+
+            const lSchemaDot2 = (await statsApi["windowLagLead"]?.(
+              "test_products.price",
+              "main",
+              "id ASC",
+            )) as {
+              success: boolean;
+              rows: { id: number; lag_value: number | null }[];
+            };
+            expect(lSchemaDot2.success).toBe(true);
+            expect(lSchemaDot2.rows[1]?.lag_value).toBe(1299.99);
+
+            const lExtDot1 = (await statsApi["windowLagLead"]?.(
+              "extdb",
+              "ext_sales.rev",
+              "id ASC",
+            )) as {
+              success: boolean;
+              rows: { id: number; lag_value: number | null }[];
+            };
+            expect(lExtDot1.success).toBe(true);
+            expect(lExtDot1.rows[1]?.lag_value).toBe(100);
+
+            const lExtDot2 = (await statsApi["windowLagLead"]?.(
+              "ext_sales.rev",
+              "extdb",
+              "id ASC",
+            )) as {
+              success: boolean;
+              rows: { id: number; lag_value: number | null }[];
+            };
+            expect(lExtDot2.success).toBe(true);
+            expect(lExtDot2.rows[1]?.lag_value).toBe(100);
+
+            const lDottedOrderOnly = (await statsApi["windowLagLead"]?.({
+              column: "price",
+              orderBy: "test_products.id ASC",
+              limit: '"2"',
+              offset: "'1'",
+              pageOffset: '"1"',
+            })) as {
+              success: boolean;
+              rows: { id: number; lag_value: number | null }[];
+            };
+            expect(lDottedOrderOnly.success).toBe(true);
+            expect(lDottedOrderOnly.rows).toHaveLength(2);
+            expect(lDottedOrderOnly.rows[0]?.id).toBe(2);
+            expect(lDottedOrderOnly.rows[0]?.lag_value).toBe(1299.99);
+
+            const rQuotedNumAndSchemaValCol = (await statsApi["windowRank"]?.({
+              schema: "main",
+              valueColumn: "test_products.price DESC",
+              limit: '"2"',
+              offset: "'1'",
+            })) as {
+              success: boolean;
+              rows: { id: number; price: number; rank: number }[];
+            };
+            expect(rQuotedNumAndSchemaValCol.success).toBe(true);
+            expect(rQuotedNumAndSchemaValCol.rows).toHaveLength(2);
+            expect(rQuotedNumAndSchemaValCol.rows[0]?.price).toBe(89.99);
+
             // 5. Dotted table.column and swapped schema in windowRunningTotal & windowMovingAvg
             const rtDotObj1 = (await statsApi["windowRunningTotal"]?.({
               table: "test_products.price",

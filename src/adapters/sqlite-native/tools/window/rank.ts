@@ -142,7 +142,22 @@ export function createRankTool(adapter: NativeSqliteAdapter): ToolDefinition {
                 );
                 input.table = swappedSchemaTable;
               } catch {
-                throw err;
+                const cleanOrderSchema = unquoteIdentifier(input.orderBy.trim());
+                if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanOrderSchema)) {
+                  const orderSchemaTable = `${cleanOrderSchema}.${swappedTablePart}`;
+                  try {
+                    tableCheck = await validateWindowTableExists(
+                      adapter,
+                      orderSchemaTable,
+                    );
+                    input.table = orderSchemaTable;
+                    input.orderBy = parsedFailed.table;
+                  } catch {
+                    throw err;
+                  }
+                } else {
+                  throw err;
+                }
               }
             } else {
               throw err;
