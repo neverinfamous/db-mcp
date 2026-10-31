@@ -1526,11 +1526,41 @@ export function createJsonCollectionTool(
                   idColumn: shiftedIdCol,
                   dataColumn: "data",
                 };
+              } else if (unwrappedParams["dataColumn"] === undefined) {
+                const candidateSchemaUnquoted = unquoteIdentifier(
+                  unwrappedParams["idColumn"].trim(),
+                ).trim();
+                const isCandidateSchema =
+                  candidateSchemaUnquoted.toLowerCase() === "main" ||
+                  candidateSchemaUnquoted.toLowerCase() === "temp" ||
+                  (dbListResult.rows ?? []).some(
+                    (r) =>
+                      typeof r["name"] === "string" &&
+                      r["name"].toLowerCase() ===
+                        candidateSchemaUnquoted.toLowerCase(),
+                  );
+                if (isCandidateSchema && candidateSchemaUnquoted !== "") {
+                  quoteSingleIdentifier(candidateSchemaUnquoted);
+                  resolvedSchema = candidateSchemaUnquoted;
+                  actualTableName = rawUnquoted;
+                  input = {
+                    ...input,
+                    tableName: `${candidateSchemaUnquoted}.${rawUnquoted}`,
+                    idColumn: "id",
+                  };
+                }
               }
             } catch (err: unknown) {
               if (err instanceof ValidationError) throw err;
             }
           }
+        }
+
+        if (actualTableName.toLowerCase().startsWith("sqlite_")) {
+          throw new ValidationError(
+            `Object name reserved for internal use: '${actualTableName}'`,
+            "VALIDATION_ERROR",
+          );
         }
 
         const safeTableName = resolvedSchema
@@ -1704,7 +1734,7 @@ export function createJsonCollectionTool(
           for (const idx of input.indexes) {
             validateJsonPath(idx.path);
             const unquotedPath = idx.path.replace(
-              /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'/g,
+              /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'|\["(?:[^"\\]|\\.)*"\]|\['(?:[^'\\]|\\.)*'\]/g,
               "",
             );
             if (unquotedPath.includes("[*]")) {
@@ -1795,6 +1825,12 @@ export function createJsonCollectionTool(
               throw new ValidationError(
                 "Invalid identifier: must be a non-empty string",
                 "INVALID_IDENTIFIER",
+              );
+            }
+            if (explicitName?.toLowerCase().startsWith("sqlite_")) {
+              throw new ValidationError(
+                `Object name reserved for internal use: '${explicitName}'`,
+                "VALIDATION_ERROR",
               );
             }
             let indexName =

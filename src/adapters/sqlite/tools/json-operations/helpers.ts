@@ -765,10 +765,22 @@ export async function resolveDottedTableColumnParam(
       isRawColOutputFormatStr ||
       typeof rawCol === "number" ||
       typeof rawCol === "bigint" ||
-      (typeof rawCol === "string" && /^-?\d+$/.test(rawCol.trim())) ||
+      (typeof rawCol === "string" &&
+        /^-?\d+$/.test(
+          rawCol
+            .trim()
+            .replace(/^["'`]|["'`]$/g, "")
+            .trim(),
+        )) ||
       pathsTargetKey === "value")
   ) {
-    const split = splitLastUnquotedDot(rawTable.trim());
+    const trimmedRawTable = rawTable.trim();
+    const unquotedRawTable = unquoteIdentifier(trimmedRawTable);
+    const split =
+      splitLastUnquotedDot(trimmedRawTable) ??
+      (unquotedRawTable !== trimmedRawTable
+        ? splitLastUnquotedDot(unquotedRawTable)
+        : null);
     if (split !== null) {
       const directExists = await validateConvenienceTableExists(
         adapter,
@@ -941,7 +953,13 @@ export async function resolveDottedTableColumnParam(
           } else if (
             rawCol !== undefined &&
             rawCol !== null &&
-            (typeof rawCol !== "string" || /^-?\d+$/.test(rawCol.trim()))
+            (typeof rawCol !== "string" ||
+              /^-?\d+$/.test(
+                rawCol
+                  .trim()
+                  .replace(/^["'`]|["'`]$/g, "")
+                  .trim(),
+              ))
           ) {
             if (pathsTargetKey === "sampleSize") {
               if (params["sampleSize"] === undefined) {
@@ -1005,6 +1023,45 @@ export async function resolveDottedTableColumnParam(
             ...params,
             table: combinedTable,
             column: colSplit.suffix,
+          };
+        }
+      }
+    }
+  } else if (
+    typeof rawTable === "string" &&
+    typeof rawCol === "string" &&
+    splitLastUnquotedDot(rawCol.trim()) === null
+  ) {
+    const trimmedRawTable = rawTable.trim();
+    const unquotedRawTable = unquoteIdentifier(trimmedRawTable);
+    const tblSplit =
+      splitLastUnquotedDot(trimmedRawTable) ??
+      (unquotedRawTable !== trimmedRawTable
+        ? splitLastUnquotedDot(unquotedRawTable)
+        : null);
+    if (tblSplit !== null) {
+      const directExists = await validateConvenienceTableExists(
+        adapter,
+        rawTable,
+      );
+      if (directExists !== null) {
+        const cleanSchema = unquoteIdentifier(rawCol.trim()).trim();
+        const cleanTbl = unquoteIdentifier(tblSplit.prefix).trim();
+        const isSimple =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchema) &&
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanTbl);
+        const combinedTable = isSimple
+          ? `${cleanSchema}.${cleanTbl}`
+          : `"${cleanSchema.replace(/"/g, '""')}"."${cleanTbl.replace(/"/g, '""')}"`;
+        const combinedExists = await validateConvenienceTableExists(
+          adapter,
+          combinedTable,
+        );
+        if (combinedExists === null) {
+          return {
+            ...params,
+            table: combinedTable,
+            column: tblSplit.suffix,
           };
         }
       }

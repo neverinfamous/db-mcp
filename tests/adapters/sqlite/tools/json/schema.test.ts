@@ -629,6 +629,69 @@ describe("JSON Schema Tools", () => {
         });
         expect(cmAuxAnalyze3.success).toBe(true);
         expect(cmAuxAnalyze3.schema.properties["b"]?.type).toBe("number");
+
+        // 9. Swapped (table, schema), (schema, "table.column"), ("table.column", schema), outer-quoted '"schema.table.column"', quoted boolean timestamps, whitespace-padded index paths, and reserved sqlite_ names
+        const cmAnalyzeSchemaDot = await analyzeFn("main", "documents.data", 2);
+        expect(cmAnalyzeSchemaDot.success).toBe(true);
+
+        const cmAnalyzeSwappedDot = await analyzeFn("documents.data", "main");
+        expect(cmAnalyzeSwappedDot.success).toBe(true);
+
+        const cmAnalyzeSwapped3 = await analyzeFn("documents", "main", "data");
+        expect(cmAnalyzeSwapped3.success).toBe(true);
+
+        const cmAnalyzeSchemaColDot = await analyzeFn("main", {
+          column: "documents.data",
+          sampleSize: '"2"',
+        });
+        expect(cmAnalyzeSchemaColDot.success).toBe(true);
+
+        const cmAnalyzeOuterQuoted = await analyzeFn(
+          '"main.documents.data"',
+          '"2"',
+        );
+        expect(cmAnalyzeOuterQuoted.success).toBe(true);
+
+        const cmSwappedTempColl = await createCollFn(
+          "swapped_temp_coll",
+          "temp",
+          '"false"',
+          [
+            "  $.padded_a  ",
+            { path: '  $."key[*]name"[0]  ', name: "  idx_padded_b  " },
+          ],
+        );
+        expect(cmSwappedTempColl.success).toBe(true);
+        expect(cmSwappedTempColl.indexCount).toBe(2);
+        expect(cmSwappedTempColl.sql[0]).toContain('"temp"."swapped_temp_coll"');
+        expect(cmSwappedTempColl.sql[0]).not.toContain("created_at");
+        expect(cmSwappedTempColl.sql[2]).toContain('"idx_padded_b"');
+
+        const cmSwappedAuxColl = await createCollFn(
+          "swapped_aux_coll",
+          "aux_mem",
+        );
+        expect(cmSwappedAuxColl.success).toBe(true);
+        expect(cmSwappedAuxColl.sql[0]).toContain(
+          '"aux_mem"."swapped_aux_coll"',
+        );
+
+        const reservedTblRes = (await tools.get(
+          "sqlite_create_json_collection",
+        )?.({
+          tableName: "sqlite_reserved_coll",
+        })) as { success: boolean; code: string };
+        expect(reservedTblRes.success).toBe(false);
+        expect(reservedTblRes.code).toBe("VALIDATION_ERROR");
+
+        const reservedIdxRes = (await tools.get(
+          "sqlite_create_json_collection",
+        )?.({
+          tableName: "valid_coll_for_res_idx",
+          indexes: [{ path: "$.a", name: "sqlite_reserved_idx" }],
+        })) as { success: boolean; code: string };
+        expect(reservedIdxRes.success).toBe(false);
+        expect(reservedIdxRes.code).toBe("VALIDATION_ERROR");
       } finally {
         await adapter.executeScript("DETACH DATABASE aux_mem;");
       }

@@ -14,11 +14,11 @@ const coerceNumber = (val: unknown): unknown => {
     return Object.is(val, -0) ? 0 : val;
   }
   if (typeof val === "string") {
-    const trimmed = val.trim();
+    const trimmed = val.trim().replace(/^["'`]|["'`]$/g, "").trim();
     if (trimmed === "") return undefined;
     if (!/^-?\d+(\.\d+)?$/.test(trimmed)) return val;
     const num = Number(trimmed);
-    return isNaN(num) ? val : num;
+    return isNaN(num) ? val : Object.is(num, -0) ? 0 : num;
   }
   return val;
 };
@@ -31,7 +31,7 @@ const coerceBoolean = (val: unknown): unknown => {
   if (val === 1 || val === 1n) return true;
   if (val === 0 || val === 0n) return false;
   if (typeof val === "string") {
-    const lower = val.trim().toLowerCase();
+    const lower = val.trim().replace(/^["'`]|["'`]$/g, "").trim().toLowerCase();
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
     if (lower === "") return undefined;
@@ -248,7 +248,7 @@ const coerceCollectionIndexes = (val: unknown): unknown => {
     }
   }
   if (typeof val === "string") {
-    const trimmed = val.trim();
+    const trimmed = val.trim().replace(/^["'`]|["'`]$/g, "").trim();
     if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
       try {
         const parsed: unknown = JSON.parse(trimmed);
@@ -322,7 +322,7 @@ export const CreateJsonCollectionSchema = z
         z
           .array(
             z.object({
-              path: z.string().describe("JSON path to index (e.g., $.name)"),
+              path: z.string().transform((v) => (v.trim().startsWith("$") ? v.trim() : v)).describe("JSON path to index (e.g., $.name)"),
               name: z
                 .string()
                 .min(1, "Index name cannot be empty")
@@ -330,7 +330,7 @@ export const CreateJsonCollectionSchema = z
                   message: "Index name cannot be empty",
                 })
                 .optional()
-                .describe("Index name (auto-generated if omitted)"),
+                .describe("Index name (auto-generated if omitted)").transform((n) => n?.trim()),
             }),
           )
           .optional(),

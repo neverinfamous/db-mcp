@@ -17094,7 +17094,21 @@ function normalizeParams(
         "tbl" in args[1] ||
         "collection" in args[1] ||
         "collectionName" in args[1] ||
-        "collection_name" in args[1]) &&
+        "collection_name" in args[1] ||
+        [
+          "column",
+          "columnName",
+          "column_name",
+          "col",
+          "field",
+          "jsonColumn",
+          "json_column",
+          "dataColumn",
+          "data_column",
+        ].some((k) => {
+          const v: unknown = isRecord(args[1]) ? Reflect.get(args[1], k) : undefined;
+          return typeof v === "string" && v.includes(".");
+        })) &&
       !(
         "schema" in args[1] ||
         "database" in args[1] ||
@@ -17277,7 +17291,21 @@ function normalizeParams(
         "tbl" in args[1] ||
         "collection" in args[1] ||
         "collectionName" in args[1] ||
-        "collection_name" in args[1]) &&
+        "collection_name" in args[1] ||
+        [
+          "column",
+          "columnName",
+          "column_name",
+          "col",
+          "field",
+          "jsonColumn",
+          "json_column",
+          "dataColumn",
+          "data_column",
+        ].some((k) => {
+          const v: unknown = isRecord(args[1]) ? Reflect.get(args[1], k) : undefined;
+          return typeof v === "string" && v.includes(".");
+        })) &&
       !(
         "schema" in args[1] ||
         "database" in args[1] ||
@@ -17466,7 +17494,21 @@ function normalizeParams(
         "tbl" in args[1] ||
         "collection" in args[1] ||
         "collectionName" in args[1] ||
-        "collection_name" in args[1]) &&
+        "collection_name" in args[1] ||
+        [
+          "column",
+          "columnName",
+          "column_name",
+          "col",
+          "field",
+          "jsonColumn",
+          "json_column",
+          "dataColumn",
+          "data_column",
+        ].some((k) => {
+          const v: unknown = isRecord(args[1]) ? Reflect.get(args[1], k) : undefined;
+          return typeof v === "string" && v.includes(".");
+        })) &&
       !(
         "schema" in args[1] ||
         "database" in args[1] ||
@@ -17626,7 +17668,21 @@ function normalizeParams(
         "tbl" in args[1] ||
         "collection" in args[1] ||
         "collectionName" in args[1] ||
-        "collection_name" in args[1]) &&
+        "collection_name" in args[1] ||
+        [
+          "column",
+          "columnName",
+          "column_name",
+          "col",
+          "field",
+          "jsonColumn",
+          "json_column",
+          "dataColumn",
+          "data_column",
+        ].some((k) => {
+          const v: unknown = isRecord(args[1]) ? Reflect.get(args[1], k) : undefined;
+          return typeof v === "string" && v.includes(".");
+        })) &&
       !(
         "schema" in args[1] ||
         "database" in args[1] ||
@@ -17663,6 +17719,18 @@ function normalizeParams(
               ? `${cleanArg0}.${rawTbl}`
               : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
           args = [combinedTbl, ...args.slice(2)];
+        } else if (
+          ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          cleanArg0 !== "" &&
+          !["main", "temp"].includes(cleanArg0.toLowerCase())
+        ) {
+          const rawArg0 = args[0].trim();
+          const combinedTbl =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+            /^["'`[].*["'`\]]$/.test(rawArg0)
+              ? `${cleanArg1}.${rawArg0}`
+              : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
+          args = [combinedTbl, ...args.slice(2)];
         }
       } else if (
         args.length === 3 &&
@@ -17693,7 +17761,7 @@ function normalizeParams(
           "collectionName" in args[2] ||
           "collection_name" in args[2]
         ) &&
-        (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+        (((["main", "temp"].includes(cleanArg0.toLowerCase()) ||
           (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
             ("column" in args[2] ||
               "columnName" in args[2] ||
@@ -17702,14 +17770,22 @@ function normalizeParams(
               "json_column" in args[2] ||
               "dataColumn" in args[2] ||
               "data_column" in args[2]))) &&
-        cleanArg1 !== "" &&
-        !["main", "temp"].includes(cleanArg1.toLowerCase())
+          cleanArg1 !== "" &&
+          !["main", "temp"].includes(cleanArg1.toLowerCase())) ||
+          (["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+            cleanArg0 !== "" &&
+            !["main", "temp"].includes(cleanArg0.toLowerCase())))
       ) {
+        const isSwapped =
+          ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          !["main", "temp"].includes(cleanArg0.toLowerCase());
+        const schemaPart = isSwapped ? cleanArg1 : cleanArg0;
+        const tblPart = isSwapped ? args[0].trim() : rawTbl;
         const combinedTbl =
-          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
-          /^["'`[].*["'`\]]$/.test(rawTbl)
-            ? `${cleanArg0}.${rawTbl}`
-            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(tblPart) ||
+          /^["'`[].*["'`\]]$/.test(tblPart)
+            ? `${schemaPart}.${tblPart}`
+            : `"${schemaPart}"."${tblPart.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
       }
     }
@@ -17832,6 +17908,18 @@ function normalizeParams(
               ? `${cleanArg0}.${rawTbl}`
               : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
           args = [combinedTbl, ...args.slice(2)];
+        } else if (
+          ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          cleanArg0 !== "" &&
+          !["main", "temp"].includes(cleanArg0.toLowerCase())
+        ) {
+          const rawArg0 = args[0].trim();
+          const combinedTbl =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+            /^["'`[].*["'`\]]$/.test(rawArg0)
+              ? `${cleanArg1}.${rawArg0}`
+              : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
+          args = [combinedTbl, ...args.slice(2)];
         }
       }
       const dynamicMapping: string[] = ["tableName"];
@@ -17845,7 +17933,13 @@ function normalizeParams(
           arg === 1n ||
           arg === 0n ||
           (typeof arg === "string" &&
-            ["true", "false", "1", "0"].includes(arg.trim().toLowerCase()));
+            ["true", "false", "1", "0"].includes(
+              arg
+                .trim()
+                .replace(/^["'`]|["'`]$/g, "")
+                .trim()
+                .toLowerCase(),
+            ));
         if (isBoolLike && !dynamicMapping.includes("timestamps")) {
           dynamicMapping.push("timestamps");
         } else if (
