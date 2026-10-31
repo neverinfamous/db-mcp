@@ -601,20 +601,49 @@ function preprocessTextToolParams(
   }
 
   if (Array.isArray(normalized["conditions"])) {
-    normalized["conditions"] = normalized["conditions"].map((item: unknown) => {
-      if (!isRecord(item)) return item;
-      const copy: Record<string, unknown> = { ...item };
-      if (copy["column"] === undefined) {
-        copy["column"] = copy["field"] ?? copy["col"];
-      }
-      if (copy["operator"] === undefined && copy["op"] !== undefined) {
-        copy["operator"] = copy["op"];
-      }
-      if (copy["value"] === undefined && copy["val"] !== undefined) {
-        copy["value"] = copy["val"];
-      }
-      return copy;
-    });
+    normalized["conditions"] = normalized["conditions"].flatMap(
+      (item: unknown) => {
+        if (!isRecord(item)) return [item];
+        const hasExplicitCondField =
+          "column" in item ||
+          "field" in item ||
+          "col" in item ||
+          "operator" in item ||
+          "op" in item ||
+          "value" in item ||
+          "val" in item;
+        if (!hasExplicitCondField && Object.keys(item).length > 0) {
+          return Object.entries(item).map(([column, value]) => {
+            const normalizedVal =
+              value instanceof Set ||
+              Object.prototype.toString.call(value) === "[object Set]"
+                ? Array.from(value as Iterable<unknown>)
+                : value;
+            return {
+              column,
+              operator:
+                normalizedVal === null
+                  ? "IS"
+                  : Array.isArray(normalizedVal)
+                    ? "IN"
+                    : "=",
+              value: normalizedVal,
+            };
+          });
+        }
+        const copy: Record<string, unknown> = { ...item };
+        if (copy["column"] === undefined) {
+          copy["column"] = copy["field"] ?? copy["col"];
+        }
+        if (copy["operator"] === undefined && copy["op"] !== undefined) {
+          copy["operator"] = copy["op"];
+        }
+        if (copy["value"] === undefined && copy["val"] !== undefined) {
+          copy["value"] = copy["val"];
+        }
+        return [copy];
+      },
+    );
   }
 
   return normalized;
@@ -1130,7 +1159,9 @@ export function preprocessNormalizeParams(params: unknown): unknown {
     isRecord(result) &&
     (result["mode"] === undefined ||
       result["mode"] === null ||
-      (typeof result["mode"] === "string" && result["mode"].trim() === "")) &&
+      (typeof result["mode"] === "string" && result["mode"].trim() === "") ||
+      typeof result["mode"] === "number" ||
+      typeof result["mode"] === "bigint") &&
     typeof result["table"] === "string" &&
     typeof result["column"] === "string"
   ) {
@@ -1144,19 +1175,23 @@ export function preprocessNormalizeParams(params: unknown): unknown {
         (p) => p !== "",
       );
     }
-    if (dotParts.length === 2 && dotParts[0] && dotParts[1]) {
-      result["mode"] = result["column"];
-      result["table"] = dotParts[0];
-      result["column"] = dotParts[1];
-    } else if (
-      dotParts.length === 3 &&
+    if (
+      (dotParts.length === 2 || dotParts.length === 3) &&
       dotParts[0] &&
-      dotParts[1] &&
-      dotParts[2]
+      dotParts[1]
     ) {
+      if (
+        (typeof result["mode"] === "number" ||
+          typeof result["mode"] === "bigint") &&
+        (result["limit"] === undefined || result["limit"] === null)
+      ) {
+        result["limit"] = result["mode"];
+      }
       result["mode"] = result["column"];
-      result["table"] = `${dotParts[0]}.${dotParts[1]}`;
-      result["column"] = dotParts[2];
+      result["table"] =
+        dotParts.length === 2 ? dotParts[0] : `${dotParts[0]}.${dotParts[1]}`;
+      result["column"] =
+        dotParts.length === 2 ? dotParts[1] : (dotParts[2] ?? "");
     }
   }
   return result;
@@ -1172,7 +1207,9 @@ export function preprocessValidateParams(params: unknown): unknown {
     (result["pattern"] === undefined ||
       result["pattern"] === null ||
       (typeof result["pattern"] === "string" &&
-        result["pattern"].trim() === "")) &&
+        result["pattern"].trim() === "") ||
+      typeof result["pattern"] === "number" ||
+      typeof result["pattern"] === "bigint") &&
     (result["customPattern"] === undefined ||
       result["customPattern"] === null ||
       (typeof result["customPattern"] === "string" &&
@@ -1196,6 +1233,13 @@ export function preprocessValidateParams(params: unknown): unknown {
       dotParts[0] &&
       dotParts[1]
     ) {
+      if (
+        (typeof result["pattern"] === "number" ||
+          typeof result["pattern"] === "bigint") &&
+        (result["limit"] === undefined || result["limit"] === null)
+      ) {
+        result["limit"] = result["pattern"];
+      }
       const shiftedPattern = result["column"];
       result["table"] =
         dotParts.length === 2

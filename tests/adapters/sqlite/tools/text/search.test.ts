@@ -1172,6 +1172,38 @@ describe("Text Search Tools", () => {
         expect(normArrayAliasAndMapWhere.success).toBe(true);
         expect(normArrayAliasAndMapWhere.rowCount).toBe(1);
         expect(normArrayAliasAndMapWhere.rows[0]?.normalized).toBe("café");
+
+        for (const call of [
+          () => normalizeFn?.('"norm_precision.txt"', "nfc", 2),
+          () => normalizeFn?.('"main.norm_precision.txt"', "nfc", 2),
+          () =>
+            normalizeFn?.(
+              "norm_precision.txt",
+              "nfc",
+              new Set([{ id: 2 }]),
+              1,
+            ),
+          () =>
+            normalizeFn?.(
+              "norm_precision.txt",
+              "nfc",
+              new Map([["id", 2]]),
+              1,
+            ),
+          () =>
+            tools.get("sqlite_text_normalize")?.({
+              table: '"main.norm_precision.txt"',
+              column: "nfc",
+              mode: 2,
+            }),
+        ]) {
+          const res = (await call()) as {
+            success: boolean;
+            rowCount: number;
+          };
+          expect(res.success).toBe(true);
+          expect(res.rowCount).toBeGreaterThan(0);
+        }
       } finally {
         await tools.get("sqlite_detach_database")?.({ alias: "norm_att" });
       }
@@ -1534,6 +1566,41 @@ describe("Text Search Tools", () => {
         expect(valArrayAliasAndQuotedFlags.success).toBe(true);
         expect(valArrayAliasAndQuotedFlags.totalRows).toBe(1);
         expect(valArrayAliasAndQuotedFlags.validCount).toBe(1);
+
+        for (const call of [
+          () => validateFn?.('"texts.email"', "email", 2),
+          () => validateFn?.('"main.texts.email"', "email", 2),
+          () =>
+            validateFn?.(
+              "texts",
+              "email",
+              "email",
+              undefined,
+              new Set([{ id: 1 }]),
+            ),
+          () =>
+            validateFn?.(
+              "texts",
+              "email",
+              "email",
+              undefined,
+              new Map([["id", 1]]),
+            ),
+          () =>
+            tools.get("sqlite_text_validate")?.({
+              table: '"main.texts.email"',
+              column: "email",
+              pattern: 2,
+            }),
+        ]) {
+          const res = (await call()) as {
+            success: boolean;
+            totalRows: number;
+            validCount: number;
+          };
+          expect(res.success).toBe(true);
+          expect(res.validCount).toBe(res.totalRows);
+        }
       } finally {
         await tools.get("sqlite_detach_database")?.({ alias: "val_att" });
       }

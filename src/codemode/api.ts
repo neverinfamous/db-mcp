@@ -7364,10 +7364,27 @@ function normalizeParams(
           ? typeof args[3] === "string"
           : isSchemaIdentifier(args[0]) &&
             isNormalizeModeStr(args[3])));
+    const firstArgQualifiedParts = (() => {
+      if (hasLeadingSchema || typeof args[0] !== "string") return [];
+      const trimmedFirst = args[0].trim();
+      if (
+        firstArgDotParts.length === 1 &&
+        trimmedFirst.includes(".") &&
+        ((trimmedFirst.startsWith('"') && trimmedFirst.endsWith('"')) ||
+          (trimmedFirst.startsWith("'") && trimmedFirst.endsWith("'")) ||
+          (trimmedFirst.startsWith("`") && trimmedFirst.endsWith("`")) ||
+          (trimmedFirst.startsWith("[") && trimmedFirst.endsWith("]")))
+      ) {
+        return splitUnquotedDotsLocal(trimmedFirst.slice(1, -1).trim()).filter(
+          (p) => p !== "",
+        );
+      }
+      return firstArgDotParts;
+    })();
     const hasOneArgQualifiedCol =
       !hasLeadingSchema &&
       args.length >= 2 &&
-      firstArgDotParts.length >= 2 &&
+      firstArgQualifiedParts.length >= 2 &&
       ((args.length === 2 &&
         (isNormalizeModeStr(args[1]) ||
           (isRecord(args[1]) &&
@@ -7375,11 +7392,13 @@ function normalizeParams(
             hasNormalizeModeOpt(args[1])))) ||
         (args.length >= 3 &&
           isNormalizeModeStr(args[1]) &&
-          (firstArgDotParts.length >= 3 ||
+          !isNormalizeModeStr(args[2]) &&
+          (firstArgQualifiedParts.length >= 3 ||
             isNumericArg(args[2]) ||
             isWhereString(args[2]) ||
             Array.isArray(args[2]) ||
             isRecord(args[2]) ||
+            isSetOrMap(args[2]) ||
             args[2] === undefined ||
             args[2] === null)));
     const hasPositionalMode = hasOneArgQualifiedCol
@@ -7630,10 +7649,27 @@ function normalizeParams(
                     args[4].trim() !== "" &&
                     !isNumericArg(args[4]) &&
                     !isWhereString(args[4])))))));
+    const firstArgQualifiedParts = (() => {
+      if (hasLeadingSchema || typeof args[0] !== "string") return [];
+      const trimmedFirst = args[0].trim();
+      if (
+        firstArgDotParts.length === 1 &&
+        trimmedFirst.includes(".") &&
+        ((trimmedFirst.startsWith('"') && trimmedFirst.endsWith('"')) ||
+          (trimmedFirst.startsWith("'") && trimmedFirst.endsWith("'")) ||
+          (trimmedFirst.startsWith("`") && trimmedFirst.endsWith("`")) ||
+          (trimmedFirst.startsWith("[") && trimmedFirst.endsWith("]")))
+      ) {
+        return splitUnquotedDotsLocal(trimmedFirst.slice(1, -1).trim()).filter(
+          (p) => p !== "",
+        );
+      }
+      return firstArgDotParts;
+    })();
     const hasOneArgQualifiedCol =
       !hasLeadingSchema &&
       args.length >= 2 &&
-      firstArgDotParts.length >= 2 &&
+      firstArgQualifiedParts.length >= 2 &&
       ((args.length === 2 &&
         (isValidatePatternVal(args[1]) ||
           (isRecord(args[1]) &&
@@ -7641,7 +7677,13 @@ function normalizeParams(
             !hasColumnOpt(args[1]) &&
             hasValidatePatternOpt(args[1])))) ||
         (args.length >= 3 &&
-          (isValidatePatternVal(args[1]) ||
+          ((isValidatePatternVal(args[1]) &&
+            !(
+              firstArgDotParts.length === 1 &&
+              typeof args[1] === "string" &&
+              !isCustomKeywordStr(args[1]) &&
+              isValidatePatternVal(args[2])
+            )) ||
             ((args[1] === undefined ||
               args[1] === null ||
               (typeof args[1] === "string" && args[1].trim() === "")) &&
@@ -7736,6 +7778,7 @@ function normalizeParams(
                 (a) =>
                   Array.isArray(a) ||
                   (isRecord(a) && !isRegExpValue(a)) ||
+                  isSetOrMap(a) ||
                   isWhereString(a),
               );
           if (hasLaterCondition && !dynamicMapping.includes("customPattern")) {
@@ -7767,6 +7810,7 @@ function normalizeParams(
         } else if (
           (Array.isArray(arg) ||
             (isRecord(arg) && !isRegExpValue(arg)) ||
+            isSetOrMap(arg) ||
             isWhereString(arg)) &&
           !dynamicMapping.includes("conditions")
         ) {
