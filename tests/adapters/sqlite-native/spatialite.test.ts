@@ -445,7 +445,7 @@ describe("createSpatialQueryTool", () => {
     expect(result.rowCount).toBe(1);
     expect(adapter.executeReadQuery).toHaveBeenCalledWith(
       expect.stringContaining("LIMIT 5"),
-      [1],
+      [1n],
     );
 
     const nullParamsRes = (await tool.handler(

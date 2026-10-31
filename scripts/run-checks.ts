@@ -31,7 +31,7 @@ let success = true
 
 if (!target || target === 'lint') {
     console.log('Running lint...')
-    const passed = runCommand('pnpm', ['exec', 'eslint', '.'])
+    const passed = runCommand('pnpm', ['exec', 'eslint', '.', '--cache'])
     lintOk = passed
     if (!passed) success = false
 }

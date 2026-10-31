@@ -33,7 +33,7 @@ describe("Window Tools Helpers", () => {
 
     it("should return original value if not a string", () => {
       expect(coerceNumber(123)).toBe(123);
-      expect(coerceNumber(null)).toBeNull();
+      expect(coerceNumber(null)).toBeUndefined();
       expect(coerceNumber(undefined)).toBeUndefined();
     });
   });

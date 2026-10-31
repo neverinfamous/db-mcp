@@ -311,7 +311,14 @@ export async function validateConvenienceTableExists(
         `SELECT 1 FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?) LIMIT 1`,
         [swappedMappedTable, table],
       );
-      if (swappedResult.rows && swappedResult.rows.length > 0) {
+      if (
+        swappedResult.rows?.some(
+          (r) =>
+            r["schema"] === undefined ||
+            (typeof r["schema"] === "string" &&
+              r["schema"].toLowerCase() === table.toLowerCase()),
+        )
+      ) {
         return null;
       }
     }

@@ -2068,11 +2068,35 @@ function normalizeParams(
     }
   }
 
-  // Array mapping — map positional args to named params
-  const result: Record<string, unknown> = {};
-  const objectParams = new Set(["data", "rows", "value", "sets", "otherColumns", "mergeData", "metadata", "json", "filterPaths", "parameters", "params", "additionalData", "additionalColumns", "conditions", "baseline", "target", "indexes", "geometry1", "geometry2", "defaultValue"]);
+  return normalizeArrayParamMapping(
+    methodName,
+    args,
+    groupName,
+    scopedKey,
+    paramMapping,
+    isListTables,
+    isCreateIndex,
+    isListViews,
+    isListVirtualTables,
+    preserveFilter,
+  );
+}
 
-  let effectiveParamMapping = paramMapping;
+interface PositionalNormalizationState {
+  args: unknown[];
+  effectiveParamMapping: string[];
+  result: Record<string, unknown>;
+}
+
+function normalizePositionalPhase1(
+  state: PositionalNormalizationState,
+  methodName: string,
+  scopedKey: string | undefined,
+  groupName: string | undefined,
+  isListTables: boolean,
+  isCreateIndex: boolean,
+): Record<string, unknown> | undefined {
+  let { args, effectiveParamMapping } = state;
   if (isListTables) {
     const restKeys = [
       "search",
@@ -5049,6 +5073,18 @@ function normalizeParams(
       }
     }
   }
+  state.args = args;
+  state.effectiveParamMapping = effectiveParamMapping;
+  return undefined;
+}
+
+function normalizePositionalPhase2(
+  state: PositionalNormalizationState,
+  methodName: string,
+  scopedKey: string | undefined,
+  groupName: string | undefined,
+): void {
+  let { args, effectiveParamMapping } = state;
   if (
     methodName === "ftsMatchInfo" ||
     scopedKey === "text.ftsMatchInfo" ||
@@ -6749,6 +6785,17 @@ function normalizeParams(
       effectiveParamMapping = dynamicMapping;
     }
   }
+  state.args = args;
+  state.effectiveParamMapping = effectiveParamMapping;
+}
+
+function normalizePositionalPhase3(
+  state: PositionalNormalizationState,
+  methodName: string,
+  scopedKey: string | undefined,
+  groupName: string | undefined,
+): void {
+  let { args, effectiveParamMapping } = state;
   if (
     methodName === "fuzzyMatch" ||
     scopedKey === "text.fuzzyMatch" ||
@@ -8676,7 +8723,18 @@ function normalizeParams(
     }
     effectiveParamMapping = dynamicMapping;
   }
+  state.args = args;
+  state.effectiveParamMapping = effectiveParamMapping;
+}
 
+function normalizePositionalPhase4(
+  state: PositionalNormalizationState,
+  methodName: string,
+  scopedKey: string | undefined,
+  groupName: string | undefined,
+): Record<string, unknown> | undefined {
+  const { result } = state;
+  let { args, effectiveParamMapping } = state;
   if (
     methodName === "windowLagLead" ||
     scopedKey === "stats.windowLagLead" ||
@@ -10793,7 +10851,18 @@ function normalizeParams(
       effectiveParamMapping = ["table", "column", "conditions", "percentiles"];
     }
   }
+  state.args = args;
+  state.effectiveParamMapping = effectiveParamMapping;
+  return undefined;
+}
 
+function normalizePositionalPhase5(
+  state: PositionalNormalizationState,
+  methodName: string,
+  scopedKey: string | undefined,
+): void {
+  const { result } = state;
+  let { args, effectiveParamMapping } = state;
   if (
     methodName === "statsCorrelation" ||
     scopedKey === "stats.statsCorrelation" ||
@@ -13465,7 +13534,17 @@ function normalizeParams(
     }
     effectiveParamMapping = dynamicMapping;
   }
+  state.args = args;
+  state.effectiveParamMapping = effectiveParamMapping;
+}
 
+function normalizePositionalPhase6(
+  state: PositionalNormalizationState,
+  methodName: string,
+  scopedKey: string | undefined,
+  groupName: string | undefined,
+): Record<string, unknown> | undefined {
+  let { args, effectiveParamMapping } = state;
   if (
     methodName === "windowMovingAvg" ||
     scopedKey === "stats.windowMovingAvg" ||
@@ -15240,7 +15319,14 @@ function normalizeParams(
               (isRecord(args[2]) ||
                 isMapArg(args[2]) ||
                 Array.isArray(args[2]) ||
-                isConditionString(args[2]) ||
+                (isConditionString(args[2]) &&
+                  !(
+                    (isRecord(args[3]) || isMapArg(args[3])) &&
+                    isNumericVersionArg(args[4]) &&
+                    typeof args[2] === "string" &&
+                    !args[2].trim().startsWith("{") &&
+                    !args[2].trim().startsWith("[")
+                  )) ||
                 (isNumericVersionArg(args[2]) &&
                   (isRecord(args[3]) ||
                     isMapArg(args[3]) ||
@@ -15561,7 +15647,18 @@ function normalizeParams(
       return { ...camelCopyRecord(args[0]), ...camelCopyRecord(args[1]) };
     }
   }
+  state.args = args;
+  state.effectiveParamMapping = effectiveParamMapping;
+  return undefined;
+}
 
+function normalizePositionalPhase7(
+  state: PositionalNormalizationState,
+  methodName: string,
+  scopedKey: string | undefined,
+  groupName: string | undefined,
+): void {
+  let { args, effectiveParamMapping } = state;
   if (
     methodName === "nearby" ||
     scopedKey === "geo.nearby" ||
@@ -17975,7 +18072,18 @@ function normalizeParams(
       effectiveParamMapping = ["schema"];
     }
   }
+  state.args = args;
+  state.effectiveParamMapping = effectiveParamMapping;
+}
 
+function normalizePositionalPhase8(
+  state: PositionalNormalizationState,
+  methodName: string,
+  scopedKey: string | undefined,
+  groupName: string | undefined,
+  isListViews: boolean,
+): void {
+  let { args, effectiveParamMapping } = state;
   if (
     methodName === "set" ||
     methodName === "put" ||
@@ -20546,7 +20654,18 @@ function normalizeParams(
       }
     }
   }
+  state.args = args;
+  state.effectiveParamMapping = effectiveParamMapping;
+}
 
+function normalizePositionalPhase9(
+  state: PositionalNormalizationState,
+  methodName: string,
+  scopedKey: string | undefined,
+  groupName: string | undefined,
+  isListVirtualTables: boolean,
+): void {
+  let { args, effectiveParamMapping } = state;
   if (
     methodName === "describeTable" ||
     scopedKey === "schema.describeTable" ||
@@ -22871,6 +22990,93 @@ function normalizeParams(
       effectiveParamMapping = dynamicMapping;
     }
   }
+  state.args = args;
+  state.effectiveParamMapping = effectiveParamMapping;
+}
+
+function normalizeArrayParamMapping(
+  methodName: string,
+  initialArgs: unknown[],
+  groupName: string | undefined,
+  scopedKey: string | undefined,
+  paramMapping: string[],
+  isListTables: boolean,
+  isCreateIndex: boolean,
+  isListViews: boolean,
+  isListVirtualTables: boolean,
+  preserveFilter: boolean,
+): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  const posState: PositionalNormalizationState = {
+    args: initialArgs,
+    effectiveParamMapping: paramMapping,
+    result,
+  };
+  const early1 = normalizePositionalPhase1(
+    posState,
+    methodName,
+    scopedKey,
+    groupName,
+    isListTables,
+    isCreateIndex,
+  );
+  if (early1 !== undefined) return early1;
+  normalizePositionalPhase2(posState, methodName, scopedKey, groupName);
+  normalizePositionalPhase3(posState, methodName, scopedKey, groupName);
+  const early4 = normalizePositionalPhase4(
+    posState,
+    methodName,
+    scopedKey,
+    groupName,
+  );
+  if (early4 !== undefined) return early4;
+  normalizePositionalPhase5(posState, methodName, scopedKey);
+  const early6 = normalizePositionalPhase6(
+    posState,
+    methodName,
+    scopedKey,
+    groupName,
+  );
+  if (early6 !== undefined) return early6;
+  normalizePositionalPhase7(posState, methodName, scopedKey, groupName);
+  normalizePositionalPhase8(
+    posState,
+    methodName,
+    scopedKey,
+    groupName,
+    isListViews,
+  );
+  normalizePositionalPhase9(
+    posState,
+    methodName,
+    scopedKey,
+    groupName,
+    isListVirtualTables,
+  );
+
+  const { args, effectiveParamMapping } = posState;
+  const objectParams = new Set([
+    "data",
+    "rows",
+    "value",
+    "sets",
+    "otherColumns",
+    "mergeData",
+    "metadata",
+    "json",
+    "filterPaths",
+    "parameters",
+    "params",
+    "additionalData",
+    "additionalColumns",
+    "conditions",
+    "baseline",
+    "target",
+    "indexes",
+    "geometry1",
+    "geometry2",
+    "defaultValue",
+  ]);
 
   let posCount = 0;
   for (let i = 0; i < effectiveParamMapping.length && i < args.length; i++) {
@@ -23729,9 +23935,374 @@ function normalizeParams(
           Object.keys(arg).every((k) => allowedWhereCondKeys.has(k));
         if (!isWhereCond) {
           const argKeys = Object.keys(arg);
-          const conditionOptionKeys =
-            methodName === "exists" || scopedKey === "core.exists"
-              ? new Set([
+          const conditionOptionKeys = getConditionOptionKeys(
+            methodName,
+            scopedKey,
+            groupName,
+            result,
+            arg,
+            argKeys,
+          );
+          if (
+            argKeys.length > 0 &&
+            argKeys.every((k) =>
+              conditionOptionKeys.has(
+                k.replace(/_([a-z])/g, (_, letter: string) =>
+                  letter.toUpperCase(),
+                ),
+              ),
+            )
+          ) {
+            break; // It contains tool options rather than a condition map
+          }
+        }
+      }
+      if (key === "params" || key === "parameters") {
+        const argKeys = Object.keys(arg);
+        const queryOptionKeys = new Set([
+          "limit",
+          "maxRows",
+          "max_rows",
+          "maxResults",
+          "max_results",
+          "cursor",
+          "stream",
+          "chunkSize",
+          "chunk_size",
+          "expectedVersion",
+          "expected_version",
+          "version",
+          "params",
+          "parameters",
+          "queryParams",
+          "query_params",
+          "values",
+          "args",
+          "query",
+          "sql",
+          "statement",
+        ]);
+        const rawSqlStr = typeof args[0] === "string" ? args[0] : "";
+        const unquotedSqlStr = rawSqlStr.replace(
+          /'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|\/\*[\s\S]*?\*\/|--[^\r\n]*/g,
+          " ",
+        );
+        const wrappedParamKeys = [
+          "params",
+          "parameters",
+          "queryParams",
+          "query_params",
+          "values",
+          "args",
+        ] as const;
+        const hasWrappedParams = wrappedParamKeys.some((wk) => {
+          if (!(wk in arg)) return false;
+          const val: unknown = Reflect.get(arg, wk);
+          const isSetOrMapOrTypedArray =
+            val instanceof Set ||
+            val instanceof Map ||
+            (ArrayBuffer.isView(val) &&
+              !(val instanceof DataView) &&
+              !(typeof Buffer !== "undefined" && Buffer.isBuffer(val)) &&
+              !(val instanceof Uint8Array)) ||
+            /^\[object (?:Set|Map|(?:BigInt|BigUint|Int|Uint|Float)(?:8|16|32|64)(?:Clamped)?Array)\]$/.test(
+              Object.prototype.toString.call(val),
+            );
+          const isJsonParamsStr =
+            typeof val === "string" &&
+            /^(\[[\s\S]*\]|\{[\s\S]*\})$/.test(val.trim());
+          if (
+            !Array.isArray(val) &&
+            !isRecord(val) &&
+            !isSetOrMapOrTypedArray &&
+            !isJsonParamsStr
+          ) {
+            return false;
+          }
+          if (new RegExp(`[:$@]${wk}\\b`).test(unquotedSqlStr)) {
+            if (
+              val instanceof Map ||
+              Object.prototype.toString.call(val) === "[object Map]"
+            ) {
+              const mapVal = val as Map<unknown, unknown>;
+              return (
+                mapVal.has(wk) ||
+                mapVal.has(`:${wk}`) ||
+                mapVal.has(`$${wk}`) ||
+                mapVal.has(`@${wk}`)
+              );
+            }
+            return (
+              isRecord(val) &&
+              (wk in val ||
+                `:${wk}` in val ||
+                `$${wk}` in val ||
+                `@${wk}` in val)
+            );
+          }
+          return true;
+        });
+        if (
+          argKeys.length > 0 &&
+          argKeys.every((k) => queryOptionKeys.has(k)) &&
+          (hasWrappedParams ||
+            argKeys.every(
+              (k) =>
+                !new RegExp(`[:$@]${k.replace(/^[:$@]/, "")}\\b`).test(
+                  unquotedSqlStr,
+                ),
+            ))
+        ) {
+          break; // It contains tool options rather than named SQL bind parameters
+        }
+      }
+    }
+
+    if (key !== undefined) {
+      if (
+        (key === "paths" || key === "selectPaths") &&
+        typeof arg === "string" &&
+        effectiveParamMapping.filter((k) => k === key).length > 1
+      ) {
+        if (Array.isArray(result[key])) {
+          (result[key] as unknown[]).push(arg);
+        } else {
+          result[key] = [arg];
+        }
+      } else if (
+        key === "ids" &&
+        effectiveParamMapping.filter((k) => k === "ids").length > 1
+      ) {
+        const expandIdsArg = (v: unknown): unknown[] => {
+          if (Array.isArray(v)) {
+            return (v as unknown[]).flatMap(expandIdsArg);
+          }
+          if (
+            v instanceof Set ||
+            Object.prototype.toString.call(v) === "[object Set]"
+          ) {
+            return Array.from(v as Iterable<unknown>).flatMap(expandIdsArg);
+          }
+          if (
+            ArrayBuffer.isView(v) &&
+            !(v instanceof DataView) &&
+            !(typeof Buffer !== "undefined" && Buffer.isBuffer(v))
+          ) {
+            return Array.from(v as unknown as ArrayLike<unknown>);
+          }
+          return [v];
+        };
+        if (Array.isArray(result["ids"])) {
+          result["ids"].push(...expandIdsArg(arg));
+        } else {
+          result["ids"] = expandIdsArg(arg);
+        }
+      } else {
+        result[key] = arg;
+      }
+      posCount++;
+    }
+  }
+
+  // Merge trailing options object
+  if (args.length > posCount) {
+    const lastArg = args[args.length - 1];
+    if (
+      typeof lastArg === "object" &&
+      lastArg !== null &&
+      !Array.isArray(lastArg) &&
+      !ArrayBuffer.isView(lastArg) &&
+      !isBinaryOrDateValue(lastArg)
+    ) {
+      const options: Record<string, unknown> = { ...lastArg };
+      const restOptions: Record<string, unknown> = {};
+      const mappedKeys = effectiveParamMapping.slice(0, posCount);
+      const primaryTableKey =
+        mappedKeys[0] === "table" || mappedKeys[0] === "tableName"
+          ? mappedKeys[0]
+          : undefined;
+      if (
+        posCount >= 1 &&
+        primaryTableKey !== undefined &&
+        typeof result[primaryTableKey] === "string" &&
+        result["schema"] === undefined &&
+        options["schema"] === undefined &&
+        options["database"] === undefined &&
+        options["db"] === undefined &&
+        options["alias"] === undefined
+      ) {
+        const optTableVal =
+          options["table"] ??
+          options["tableName"] ??
+          options["table_name"] ??
+          options["tbl"] ??
+          options["vtable"] ??
+          options["virtualTable"] ??
+          options["virtual_table"] ??
+          options["target"] ??
+          options["collection"] ??
+          options["collectionName"] ??
+          options["collection_name"] ??
+          (Object.keys(options).length > 1 ? options["name"] : undefined);
+        if (typeof optTableVal === "string" && optTableVal.trim() !== "") {
+          const cleanPosTbl = result[primaryTableKey]
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim();
+          const cleanOptTbl = optTableVal
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim();
+          if (
+            cleanPosTbl !== "" &&
+            cleanOptTbl !== "" &&
+            cleanPosTbl.toLowerCase() !== cleanOptTbl.toLowerCase()
+          ) {
+            result["schema"] = result[primaryTableKey];
+            result[primaryTableKey] = optTableVal;
+            delete options["table"];
+            delete options["tableName"];
+            delete options["table_name"];
+            delete options["tbl"];
+            delete options["vtable"];
+            delete options["virtualTable"];
+            delete options["virtual_table"];
+            delete options["target"];
+            delete options["collection"];
+            delete options["collectionName"];
+            delete options["collection_name"];
+          }
+        } else if (posCount === 1) {
+          const cleanPosTbl = result[primaryTableKey]
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim();
+          const optQualifiedCoordCol =
+            options["latColumn"] ??
+            options["lat_column"] ??
+            options["latCol"] ??
+            options["lat_col"] ??
+            options["latitudeColumn"] ??
+            options["latitude_column"] ??
+            options["lonColumn"] ??
+            options["lon_column"] ??
+            options["lonCol"] ??
+            options["lon_col"] ??
+            options["longitudeColumn"] ??
+            options["longitude_column"];
+          if (
+            /^(?:main|temp)$/i.test(cleanPosTbl) &&
+            typeof optQualifiedCoordCol === "string" &&
+            optQualifiedCoordCol.includes(".")
+          ) {
+            result["schema"] = result[primaryTableKey];
+            delete result["table"];
+            delete result["tableName"];
+            delete result["vtable"];
+            delete result["virtualTable"];
+            delete result["target"];
+          }
+        }
+      }
+      for (const [key, value] of Object.entries(options)) {
+        const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
+          letter.toUpperCase(),
+        );
+        if (
+          !mappedKeys.includes(camelKey) ||
+          ((result[camelKey] === undefined || result[camelKey] === null) &&
+            value !== undefined &&
+            value !== null) ||
+          (camelKey === "pattern" &&
+            (value instanceof RegExp ||
+              Object.prototype.toString.call(value) === "[object RegExp]"))
+        ) {
+          if (
+            restOptions[camelKey] === undefined ||
+            (restOptions[camelKey] === null &&
+              value !== null &&
+              value !== undefined) ||
+            (key === camelKey && value !== null && value !== undefined)
+          ) {
+            restOptions[camelKey] = value;
+          }
+        }
+      }
+      Object.assign(result, restOptions);
+    }
+  }
+
+  if (
+    (groupName === "json" &&
+      (methodName === "diff" ||
+        methodName === "compare" ||
+        methodName === "jsonDiff")) ||
+    scopedKey === "json.diff" ||
+    scopedKey === "json.compare" ||
+    scopedKey === "json.jsonDiff" ||
+    (groupName === undefined &&
+      (methodName === "diff" ||
+        methodName === "compare" ||
+        methodName === "jsonDiff"))
+  ) {
+    let pathsArr: unknown =
+      result["paths"] ?? result["jsonPaths"] ?? result["comparePaths"];
+    if (
+      pathsArr instanceof Set ||
+      Object.prototype.toString.call(pathsArr) === "[object Set]"
+    ) {
+      pathsArr = Array.from(pathsArr as Iterable<unknown>);
+    }
+    if (typeof pathsArr === "string") {
+      const trimmedPaths = pathsArr.trim();
+      if (trimmedPaths.startsWith("[")) {
+        try {
+          pathsArr = JSON.parse(trimmedPaths);
+        } catch {
+          // Leave as-is for Zod validation to report
+        }
+      } else if (trimmedPaths.includes(",")) {
+        const parts = splitTopLevelCommaPaths(trimmedPaths).filter(
+          (s) => s.length > 0,
+        );
+        if (parts.length === 2) {
+          pathsArr = parts;
+        }
+      }
+    }
+    if (
+      Array.isArray(pathsArr) &&
+      pathsArr.length === 2 &&
+      typeof pathsArr[0] === "string" &&
+      typeof pathsArr[1] === "string"
+    ) {
+      result["path1"] ??= pathsArr[0];
+      result["path2"] ??= pathsArr[1];
+      delete result["paths"];
+      delete result["jsonPaths"];
+      delete result["comparePaths"];
+    }
+  }
+
+  // Handle polymorphism for conditions vs whereClause
+  if (!preserveFilter) {
+    applyConditionPolymorphism(result);
+  }
+  applyMethodAliasDefaults(methodName, result);
+
+  return result;
+}
+
+function getConditionOptionKeys(
+  methodName: string,
+  scopedKey: string | undefined,
+  groupName: string | undefined,
+  result: Record<string, unknown>,
+  arg: object,
+  argKeys: string[],
+): Set<string> {
+            if (methodName === "exists" || scopedKey === "core.exists")
+              return new Set([
                   "conditions",
                   "condition",
                   "filter",
@@ -23746,13 +24317,15 @@ function normalizeParams(
                   "table_name",
                   "name",
                   "tbl",
-                ])
-              : (methodName === "count" && groupName !== "vector") ||
-                  scopedKey === "core.count" ||
-                  scopedKey === "stats.count" ||
-                  methodName === "statsCount" ||
-                  scopedKey === "stats.statsCount"
-                ? new Set([
+                ]);
+            if (
+              (methodName === "count" && groupName !== "vector") ||
+              scopedKey === "core.count" ||
+              scopedKey === "stats.count" ||
+              methodName === "statsCount" ||
+              scopedKey === "stats.statsCount"
+            )
+              return new Set([
                     "conditions",
                     "condition",
                     "filter",
@@ -23781,14 +24354,16 @@ function normalizeParams(
                         ]
                       : []),
                     ...(result["distinct"] === undefined ? ["distinct"] : []),
-                  ])
-                : methodName === "statsBasic" ||
-                    scopedKey === "stats.statsBasic" ||
-                    methodName === "basic" ||
-                    scopedKey === "stats.basic" ||
-                    methodName === "average" ||
-                    scopedKey === "stats.average"
-                  ? new Set([
+                  ]);
+            if (
+              methodName === "statsBasic" ||
+              scopedKey === "stats.statsBasic" ||
+              methodName === "basic" ||
+              scopedKey === "stats.basic" ||
+              methodName === "average" ||
+              scopedKey === "stats.average"
+            )
+              return new Set([
                       "conditions",
                       "condition",
                       "filter",
@@ -23816,12 +24391,14 @@ function normalizeParams(
                             "target_column",
                           ]
                         : []),
-                    ])
-                  : (groupName === "vector" && methodName === "count") ||
-                    scopedKey === "vector.count" ||
-                    methodName === "vectorCount" ||
-                    scopedKey === "vector.vectorCount"
-                  ? new Set([
+                    ]);
+            if (
+              (groupName === "vector" && methodName === "count") ||
+              scopedKey === "vector.count" ||
+              methodName === "vectorCount" ||
+              scopedKey === "vector.vectorCount"
+            )
+              return new Set([
                       "tableName",
                       "table_name",
                       "tbl",
@@ -23857,13 +24434,15 @@ function normalizeParams(
                       "vec_column",
                       "column",
                       "col",
-                    ])
-                  : (groupName === "vector" && methodName === "stats") ||
-                      scopedKey === "vector.stats" ||
-                      methodName === "vectorStats" ||
-                      scopedKey === "vector.vectorStats" ||
-                      (groupName !== "monitoring" && methodName === "stats")
-                    ? new Set([
+                    ]);
+            if (
+              (groupName === "vector" && methodName === "stats") ||
+              scopedKey === "vector.stats" ||
+              methodName === "vectorStats" ||
+              scopedKey === "vector.vectorStats" ||
+              (groupName !== "monitoring" && methodName === "stats")
+            )
+              return new Set([
                         "tableName",
                         "table_name",
                         "tbl",
@@ -23902,17 +24481,19 @@ function normalizeParams(
                         "vec_column",
                         "column",
                         "col",
-                      ])
-                    : (groupName === "vector" &&
-                        (methodName === "search" ||
-                          methodName === "find" ||
-                          methodName === "query")) ||
-                      scopedKey === "vector.search" ||
-                      scopedKey === "vector.find" ||
-                      scopedKey === "vector.query" ||
-                      methodName === "vectorSearch" ||
-                      scopedKey === "vector.vectorSearch"
-                    ? new Set([
+                      ]);
+            if (
+              (groupName === "vector" &&
+                (methodName === "search" ||
+                  methodName === "find" ||
+                  methodName === "query")) ||
+              scopedKey === "vector.search" ||
+              scopedKey === "vector.find" ||
+              scopedKey === "vector.query" ||
+              methodName === "vectorSearch" ||
+              scopedKey === "vector.vectorSearch"
+            )
+              return new Set([
                         "conditions",
                         "condition",
                         "filter",
@@ -23975,12 +24556,14 @@ function normalizeParams(
                               Number.isFinite(Number(v.trim())))
                           );
                         })),
-                      ])
-                    : methodName === "checkVersion" ||
-                    scopedKey === "core.checkVersion" ||
-                    methodName === "conditionalUpdate" ||
-                    scopedKey === "core.conditionalUpdate"
-                  ? new Set([
+                      ]);
+            if (
+              methodName === "checkVersion" ||
+              scopedKey === "core.checkVersion" ||
+              methodName === "conditionalUpdate" ||
+              scopedKey === "core.conditionalUpdate"
+            )
+              return new Set([
                       "conditions",
                       "condition",
                       "filter",
@@ -24021,16 +24604,18 @@ function normalizeParams(
                       "primaryKey" in arg
                         ? ["id"]
                         : []),
-                    ])
-                  : methodName === "dateAdd" ||
-                      scopedKey === "core.dateAdd" ||
-                      methodName === "addDate" ||
-                      scopedKey === "core.addDate" ||
-                      methodName === "dateDiff" ||
-                      scopedKey === "core.dateDiff" ||
-                      methodName === "diffDate" ||
-                      scopedKey === "core.diffDate"
-                    ? new Set([
+                    ]);
+            if (
+              methodName === "dateAdd" ||
+              scopedKey === "core.dateAdd" ||
+              methodName === "addDate" ||
+              scopedKey === "core.addDate" ||
+              methodName === "dateDiff" ||
+              scopedKey === "core.dateDiff" ||
+              methodName === "diffDate" ||
+              scopedKey === "core.diffDate"
+            )
+              return new Set([
                         "conditions",
                         "condition",
                         "filter",
@@ -24085,34 +24670,36 @@ function normalizeParams(
                               "amount",
                               "unit",
                             ]),
-                      ])
-                  : methodName === "set" ||
-                      methodName === "put" ||
-                      scopedKey === "json.set" ||
-                      scopedKey === "json.put" ||
-                      methodName === "remove" ||
-                      scopedKey === "json.remove" ||
-                      (groupName === "json" && methodName === "delete") ||
-                      scopedKey === "json.delete" ||
-                      (groupName === "json" && methodName === "update") ||
-                      scopedKey === "json.update" ||
-                      methodName === "arrayAppend" ||
-                      methodName === "append" ||
-                      methodName === "push" ||
-                      scopedKey === "json.arrayAppend" ||
-                      scopedKey === "json.append" ||
-                      scopedKey === "json.push" ||
-                      methodName === "jsonbConvert" ||
-                      scopedKey === "json.jsonbConvert" ||
-                      methodName === "convert" ||
-                      scopedKey === "json.convert" ||
-                      methodName === "toJsonb" ||
-                      scopedKey === "json.toJsonb" ||
-                      methodName === "replace" ||
-                      scopedKey === "text.replace" ||
-                      methodName === "textReplace" ||
-                      scopedKey === "text.textReplace"
-                    ? new Set([
+                      ]);
+            if (
+              methodName === "set" ||
+              methodName === "put" ||
+              scopedKey === "json.set" ||
+              scopedKey === "json.put" ||
+              methodName === "remove" ||
+              scopedKey === "json.remove" ||
+              (groupName === "json" && methodName === "delete") ||
+              scopedKey === "json.delete" ||
+              (groupName === "json" && methodName === "update") ||
+              scopedKey === "json.update" ||
+              methodName === "arrayAppend" ||
+              methodName === "append" ||
+              methodName === "push" ||
+              scopedKey === "json.arrayAppend" ||
+              scopedKey === "json.append" ||
+              scopedKey === "json.push" ||
+              methodName === "jsonbConvert" ||
+              scopedKey === "json.jsonbConvert" ||
+              methodName === "convert" ||
+              scopedKey === "json.convert" ||
+              methodName === "toJsonb" ||
+              scopedKey === "json.toJsonb" ||
+              methodName === "replace" ||
+              scopedKey === "text.replace" ||
+              methodName === "textReplace" ||
+              scopedKey === "text.textReplace"
+            )
+              return new Set([
                         "tableName",
                         "tbl",
                         ...(["table"].filter(
@@ -24267,16 +24854,18 @@ function normalizeParams(
                               "paths",
                             ]
                           : []),
-                      ])
-                    : methodName === "select" ||
-                        scopedKey === "json.select" ||
-                        (groupName === "json" &&
-                          (methodName === "query" ||
-                            methodName === "find" ||
-                            methodName === "filter" ||
-                            methodName === "search")) ||
-                        scopedKey === "json.query"
-                      ? new Set([
+                      ]);
+            if (
+              methodName === "select" ||
+              scopedKey === "json.select" ||
+              (groupName === "json" &&
+                (methodName === "query" ||
+                  methodName === "find" ||
+                  methodName === "filter" ||
+                  methodName === "search")) ||
+              scopedKey === "json.query"
+            )
+              return new Set([
                           "conditions",
                           "condition",
                           "filter",
@@ -24308,12 +24897,14 @@ function normalizeParams(
                           ...(result["filterPaths"] !== undefined
                             ? []
                             : ["filterPaths", "filters"]),
-                        ])
-                    : methodName === "groupArray" ||
-                        scopedKey === "json.groupArray" ||
-                        methodName === "groupObject" ||
-                        scopedKey === "json.groupObject"
-                      ? new Set([
+                        ]);
+            if (
+              methodName === "groupArray" ||
+              scopedKey === "json.groupArray" ||
+              methodName === "groupObject" ||
+              scopedKey === "json.groupObject"
+            )
+              return new Set([
                           "conditions",
                           "condition",
                           "filter",
@@ -24371,20 +24962,22 @@ function normalizeParams(
                                 "value",
                               ]
                             : []),
-                        ])
-                    : methodName === "type" ||
-                        scopedKey === "json.type" ||
-                        methodName === "arrayLength" ||
-                        scopedKey === "json.arrayLength" ||
-                        methodName === "extract" ||
-                        scopedKey === "json.extract" ||
-                        methodName === "get" ||
-                        scopedKey === "json.get" ||
-                        methodName === "keys" ||
-                        scopedKey === "json.keys" ||
-                        methodName === "each" ||
-                        scopedKey === "json.each"
-                      ? new Set([
+                        ]);
+            if (
+              methodName === "type" ||
+              scopedKey === "json.type" ||
+              methodName === "arrayLength" ||
+              scopedKey === "json.arrayLength" ||
+              methodName === "extract" ||
+              scopedKey === "json.extract" ||
+              methodName === "get" ||
+              scopedKey === "json.get" ||
+              methodName === "keys" ||
+              scopedKey === "json.keys" ||
+              methodName === "each" ||
+              scopedKey === "json.each"
+            )
+              return new Set([
                           "conditions",
                           "condition",
                           "filter",
@@ -24427,14 +25020,16 @@ function normalizeParams(
                                   argKeys.length > 1
                                 );
                               })),
-                        ])
-                    : methodName === "diff" ||
-                        scopedKey === "json.diff" ||
-                        methodName === "compare" ||
-                        scopedKey === "json.compare" ||
-                        methodName === "jsonDiff" ||
-                        scopedKey === "json.jsonDiff"
-                      ? new Set([
+                        ]);
+            if (
+              methodName === "diff" ||
+              scopedKey === "json.diff" ||
+              methodName === "compare" ||
+              scopedKey === "json.compare" ||
+              methodName === "jsonDiff" ||
+              scopedKey === "json.jsonDiff"
+            )
+              return new Set([
                           "conditions",
                           "condition",
                           "filter",
@@ -24488,12 +25083,14 @@ function normalizeParams(
                                   argKeys.length > 1
                                 );
                               })),
-                        ])
-                    : methodName === "trim" ||
-                        scopedKey === "text.trim" ||
-                        methodName === "textTrim" ||
-                        scopedKey === "text.textTrim"
-                      ? new Set([
+                        ]);
+            if (
+              methodName === "trim" ||
+              scopedKey === "text.trim" ||
+              methodName === "textTrim" ||
+              scopedKey === "text.textTrim"
+            )
+              return new Set([
                           "tableName",
                           "tbl",
                           ...(["table"].filter(
@@ -24558,24 +25155,26 @@ function normalizeParams(
                           ...(result["characters"] !== undefined
                             ? []
                             : ["characters", "chars", "char", "trimChars"]),
-                        ])
-                      : methodName === "case" ||
-                          scopedKey === "text.case" ||
-                          methodName === "textCase" ||
-                          scopedKey === "text.textCase" ||
-                          methodName === "upper" ||
-                          scopedKey === "text.upper" ||
-                          methodName === "uppercase" ||
-                          scopedKey === "text.uppercase" ||
-                          methodName === "toUpperCase" ||
-                          scopedKey === "text.toUpperCase" ||
-                          methodName === "lower" ||
-                          scopedKey === "text.lower" ||
-                          methodName === "lowercase" ||
-                          scopedKey === "text.lowercase" ||
-                          methodName === "toLowerCase" ||
-                          scopedKey === "text.toLowerCase"
-                        ? new Set([
+                        ]);
+            if (
+              methodName === "case" ||
+              scopedKey === "text.case" ||
+              methodName === "textCase" ||
+              scopedKey === "text.textCase" ||
+              methodName === "upper" ||
+              scopedKey === "text.upper" ||
+              methodName === "uppercase" ||
+              scopedKey === "text.uppercase" ||
+              methodName === "toUpperCase" ||
+              scopedKey === "text.toUpperCase" ||
+              methodName === "lower" ||
+              scopedKey === "text.lower" ||
+              methodName === "lowercase" ||
+              scopedKey === "text.lowercase" ||
+              methodName === "toLowerCase" ||
+              scopedKey === "text.toLowerCase"
+            )
+              return new Set([
                             "tableName",
                             "tbl",
                             ...(["table"].filter(
@@ -24636,16 +25235,18 @@ function normalizeParams(
                                   "direction",
                                 ]
                               : []),
-                          ])
-                        : methodName === "substring" ||
-                            scopedKey === "text.substring" ||
-                            methodName === "textSubstring" ||
-                            scopedKey === "text.textSubstring" ||
-                            methodName === "substr" ||
-                            scopedKey === "text.substr" ||
-                            methodName === "textSubstr" ||
-                            scopedKey === "text.textSubstr"
-                          ? new Set([
+                          ]);
+            if (
+              methodName === "substring" ||
+              scopedKey === "text.substring" ||
+              methodName === "textSubstring" ||
+              scopedKey === "text.textSubstring" ||
+              methodName === "substr" ||
+              scopedKey === "text.substr" ||
+              methodName === "textSubstr" ||
+              scopedKey === "text.textSubstr"
+            )
+              return new Set([
                                 "tableName",
                                 "tbl",
                                 ...(["table"].filter(
@@ -24712,12 +25313,14 @@ function normalizeParams(
                                         : []),
                                     ]
                                   : []),
-                              ])
-                          : methodName === "fuzzyMatch" ||
-                              scopedKey === "text.fuzzyMatch" ||
-                              methodName === "fuzzy" ||
-                              scopedKey === "text.fuzzy"
-                            ? new Set([
+                              ]);
+            if (
+              methodName === "fuzzyMatch" ||
+              scopedKey === "text.fuzzyMatch" ||
+              methodName === "fuzzy" ||
+              scopedKey === "text.fuzzy"
+            )
+              return new Set([
                                 "tableName",
                                 "tbl",
                                 "name",
@@ -24778,12 +25381,14 @@ function normalizeParams(
                                 ...(result["tokenize"] === undefined
                                   ? ["tokenize", "tokenized", "splitWords"]
                                   : []),
-                              ])
-                            : methodName === "phoneticMatch" ||
-                                scopedKey === "text.phoneticMatch" ||
-                                methodName === "phonetic" ||
-                                scopedKey === "text.phonetic"
-                              ? new Set([
+                              ]);
+            if (
+              methodName === "phoneticMatch" ||
+              scopedKey === "text.phoneticMatch" ||
+              methodName === "phonetic" ||
+              scopedKey === "text.phonetic"
+            )
+              return new Set([
                                   "tableName",
                                   "tbl",
                                   "name",
@@ -24860,15 +25465,16 @@ function normalizeParams(
                                         })),
                                       ]
                                     : []),
-                                ])
-                              : methodName === "advancedSearch" ||
-                                  scopedKey === "text.advancedSearch" ||
-                                  (groupName === "text" &&
-                                    methodName === "search") ||
-                                  scopedKey === "text.search" ||
-                                  methodName === "multiSearch" ||
-                                  scopedKey === "text.multiSearch"
-                                ? new Set([
+                                ]);
+            if (
+              methodName === "advancedSearch" ||
+              scopedKey === "text.advancedSearch" ||
+              (groupName === "text" && methodName === "search") ||
+              scopedKey === "text.search" ||
+              methodName === "multiSearch" ||
+              scopedKey === "text.multiSearch"
+            )
+              return new Set([
                                     "conditions",
                                     "condition",
                                     "filter",
@@ -24934,16 +25540,18 @@ function normalizeParams(
                                           "returnFacets",
                                         ]
                                       : []),
-                                  ])
-                                : methodName === "hybridSearch" ||
-                                    scopedKey === "text.hybridSearch" ||
-                                    methodName === "hybrid" ||
-                                    scopedKey === "text.hybrid" ||
-                                    methodName === "rrfSearch" ||
-                                    scopedKey === "text.rrfSearch" ||
-                                    methodName === "rrf" ||
-                                    scopedKey === "text.rrf"
-                                  ? new Set([
+                                  ]);
+            if (
+              methodName === "hybridSearch" ||
+              scopedKey === "text.hybridSearch" ||
+              methodName === "hybrid" ||
+              scopedKey === "text.hybrid" ||
+              methodName === "rrfSearch" ||
+              scopedKey === "text.rrfSearch" ||
+              methodName === "rrf" ||
+              scopedKey === "text.rrf"
+            )
+              return new Set([
                                       "conditions",
                                       "condition",
                                       "filter",
@@ -25013,16 +25621,18 @@ function normalizeParams(
                                             "similarityMetric",
                                           ]
                                         : []),
-                                    ])
-                                  : (methodName === "normalize" ||
-                                      methodName === "textNormalize" ||
-                                      scopedKey === "text.normalize" ||
-                                      scopedKey === "text.textNormalize") &&
-                                    groupName !== "vector" &&
-                                    groupName !== "json" &&
-                                    scopedKey !== "vector.normalize" &&
-                                    scopedKey !== "json.normalize"
-                                ? new Set([
+                                    ]);
+            if (
+              (methodName === "normalize" ||
+                methodName === "textNormalize" ||
+                scopedKey === "text.normalize" ||
+                scopedKey === "text.textNormalize") &&
+              groupName !== "vector" &&
+              groupName !== "json" &&
+              scopedKey !== "vector.normalize" &&
+              scopedKey !== "json.normalize"
+            )
+              return new Set([
                                     ...(["tableName", "tbl"].filter(
                                       () =>
                                         argKeys.length > 1 ||
@@ -25078,14 +25688,16 @@ function normalizeParams(
                                         )
                                       );
                                     })),
-                                  ])
-                                : (methodName === "validate" ||
-                                      methodName === "textValidate" ||
-                                      scopedKey === "text.validate" ||
-                                      scopedKey === "text.textValidate") &&
-                                    groupName !== "json" &&
-                                    scopedKey !== "json.validate"
-                                  ? new Set([
+                                  ]);
+            if (
+              (methodName === "validate" ||
+                methodName === "textValidate" ||
+                scopedKey === "text.validate" ||
+                scopedKey === "text.textValidate") &&
+              groupName !== "json" &&
+              scopedKey !== "json.validate"
+            )
+              return new Set([
                                       ...(["tableName", "tbl"].filter(
                                         () =>
                                           argKeys.length > 1 ||
@@ -25175,19 +25787,20 @@ function normalizeParams(
                                             ))
                                         );
                                       })),
-                                    ])
-                                  : methodName === "regexExtract" ||
-                                      scopedKey === "text.regexExtract" ||
-                                      (groupName === "text" &&
-                                        methodName === "extract") ||
-                                      scopedKey === "text.extract" ||
-                                      methodName === "regexMatch" ||
-                                      scopedKey === "text.regexMatch" ||
-                                      methodName === "match" ||
-                                      scopedKey === "text.match" ||
-                                      methodName === "regex" ||
-                                      scopedKey === "text.regex"
-                                    ? new Set([
+                                    ]);
+            if (
+              methodName === "regexExtract" ||
+              scopedKey === "text.regexExtract" ||
+              (groupName === "text" && methodName === "extract") ||
+              scopedKey === "text.extract" ||
+              methodName === "regexMatch" ||
+              scopedKey === "text.regexMatch" ||
+              methodName === "match" ||
+              scopedKey === "text.match" ||
+              methodName === "regex" ||
+              scopedKey === "text.regex"
+            )
+              return new Set([
                                         "conditions",
                                         "condition",
                                         "filter",
@@ -25284,12 +25897,14 @@ function normalizeParams(
                                               );
                                             }))
                                           : []),
-                                      ])
-                                    : methodName === "split" ||
-                                        scopedKey === "text.split" ||
-                                        methodName === "textSplit" ||
-                                        scopedKey === "text.textSplit"
-                                      ? new Set([
+                                      ]);
+            if (
+              methodName === "split" ||
+              scopedKey === "text.split" ||
+              methodName === "textSplit" ||
+              scopedKey === "text.textSplit"
+            )
+              return new Set([
                                           "conditions",
                                           "condition",
                                           "filter",
@@ -25325,12 +25940,14 @@ function normalizeParams(
                                           ...(result["column"] === undefined
                                             ? ["column", "columnName", "col", "field"]
                                             : []),
-                                        ])
-                                      : methodName === "concat" ||
-                                          scopedKey === "text.concat" ||
-                                          methodName === "textConcat" ||
-                                          scopedKey === "text.textConcat"
-                                        ? new Set([
+                                        ]);
+            if (
+              methodName === "concat" ||
+              scopedKey === "text.concat" ||
+              methodName === "textConcat" ||
+              scopedKey === "text.textConcat"
+            )
+              return new Set([
                                             "conditions",
                                             "condition",
                                             "filter",
@@ -25373,16 +25990,18 @@ function normalizeParams(
                                                   "field",
                                                 ]
                                               : []),
-                                          ])
-                                        : methodName === "storageInfo" ||
-                        scopedKey === "json.storageInfo" ||
-                        (groupName === "json" && methodName === "storage") ||
-                        scopedKey === "json.storage" ||
-                        methodName === "securityScan" ||
-                        scopedKey === "json.securityScan" ||
-                        (groupName === "json" && methodName === "scan") ||
-                        scopedKey === "json.scan"
-                      ? new Set([
+                                          ]);
+            if (
+              methodName === "storageInfo" ||
+              scopedKey === "json.storageInfo" ||
+              (groupName === "json" && methodName === "storage") ||
+              scopedKey === "json.storage" ||
+              methodName === "securityScan" ||
+              scopedKey === "json.securityScan" ||
+              (groupName === "json" && methodName === "scan") ||
+              scopedKey === "json.scan"
+            )
+              return new Set([
                           "conditions",
                           "condition",
                           "filter",
@@ -25416,13 +26035,14 @@ function normalizeParams(
                               argKeys.length > 1
                             );
                           })),
-                        ])
-                      : methodName === "normalizeColumn" ||
-                          scopedKey === "json.normalizeColumn" ||
-                          (groupName === "json" &&
-                            methodName === "normalize") ||
-                          scopedKey === "json.normalize"
-                        ? new Set([
+                        ]);
+            if (
+              methodName === "normalizeColumn" ||
+              scopedKey === "json.normalizeColumn" ||
+              (groupName === "json" && methodName === "normalize") ||
+              scopedKey === "json.normalize"
+            )
+              return new Set([
                             "conditions",
                             "condition",
                             "filter",
@@ -25465,12 +26085,14 @@ function normalizeParams(
                                 argKeys.length > 1
                               );
                             })),
-                          ])
-                        : methodName === "merge" ||
-                            methodName === "patch" ||
-                            scopedKey === "json.merge" ||
-                            scopedKey === "json.patch"
-                          ? new Set([
+                          ]);
+            if (
+              methodName === "merge" ||
+              methodName === "patch" ||
+              scopedKey === "json.merge" ||
+              scopedKey === "json.patch"
+            )
+              return new Set([
                               "conditions",
                               "condition",
                               "filter",
@@ -25497,14 +26119,16 @@ function normalizeParams(
                                   );
                                 },
                               )),
-                            ])
-                          : methodName === "boundingBox" ||
-                      methodName === "bbox" ||
-                      methodName === "geoBoundingBox" ||
-                      scopedKey === "geo.boundingBox" ||
-                      scopedKey === "geo.bbox" ||
-                      scopedKey === "geo.geoBoundingBox"
-                    ? new Set([
+                            ]);
+            if (
+              methodName === "boundingBox" ||
+              methodName === "bbox" ||
+              methodName === "geoBoundingBox" ||
+              scopedKey === "geo.boundingBox" ||
+              scopedKey === "geo.bbox" ||
+              scopedKey === "geo.geoBoundingBox"
+            )
+              return new Set([
                         "conditions",
                         "condition",
                         "filter",
@@ -25576,12 +26200,14 @@ function normalizeParams(
                               "longitude",
                             ]
                           : []),
-                      ])
-                    : methodName === "cluster" ||
+                      ]);
+                    if (
+                      methodName === "cluster" ||
                       methodName === "geoCluster" ||
                       scopedKey === "geo.cluster" ||
                       scopedKey === "geo.geoCluster"
-                    ? new Set([
+                    )
+                      return new Set([
                         "conditions",
                         "condition",
                         "filter",
@@ -25649,13 +26275,15 @@ function normalizeParams(
                               "longitude",
                             ]
                           : []),
-                      ])
-                    : groupName === "geo" ||
+                      ]);
+                    if (
+                      groupName === "geo" ||
                       methodName === "nearby" ||
                       methodName === "near" ||
                       methodName === "geoNearby" ||
                       methodName === "withinRadius"
-                    ? new Set([
+                    )
+                      return new Set([
                         "conditions",
                         "condition",
                         "filter",
@@ -25720,12 +26348,14 @@ function normalizeParams(
                               "coords",
                             ]
                           : []),
-                      ])
-                    : methodName === "statsGroupBy" ||
+                      ]);
+                    if (
+                      methodName === "statsGroupBy" ||
                       scopedKey === "stats.statsGroupBy" ||
                       methodName === "groupBy" ||
                       scopedKey === "stats.groupBy"
-                    ? new Set([
+                    )
+                      return new Set([
                         "conditions",
                         "condition",
                         "filter",
@@ -25788,12 +26418,14 @@ function normalizeParams(
                         ...(result["limit"] === undefined
                           ? ["limit", "n", "top", "max"]
                           : []),
-                      ])
-                    : methodName === "statsHistogram" ||
+                      ]);
+                    if (
+                      methodName === "statsHistogram" ||
                       scopedKey === "stats.statsHistogram" ||
                       methodName === "histogram" ||
                       scopedKey === "stats.histogram"
-                    ? new Set([
+                    )
+                      return new Set([
                         "conditions",
                         "condition",
                         "filter",
@@ -25833,14 +26465,16 @@ function normalizeParams(
                               "targetColumn",
                             ]
                           : []),
-                      ])
-                    : methodName === "statsPercentile" ||
+                      ]);
+                    if (
+                      methodName === "statsPercentile" ||
                       scopedKey === "stats.statsPercentile" ||
                       methodName === "percentile" ||
                       scopedKey === "stats.percentile" ||
                       methodName === "percentiles" ||
                       scopedKey === "stats.percentiles"
-                    ? new Set([
+                    )
+                      return new Set([
                         "conditions",
                         "condition",
                         "filter",
@@ -25873,8 +26507,9 @@ function normalizeParams(
                         "database",
                         "db",
                         "alias",
-                      ])
-                    : methodName === "statsCorrelation" ||
+                      ]);
+                    if (
+                      methodName === "statsCorrelation" ||
                       scopedKey === "stats.statsCorrelation" ||
                       methodName === "correlation" ||
                       scopedKey === "stats.correlation" ||
@@ -25882,7 +26517,8 @@ function normalizeParams(
                       scopedKey === "stats.correlate" ||
                       methodName === "corr" ||
                       scopedKey === "stats.corr"
-                    ? new Set([
+                    )
+                      return new Set([
                         "conditions",
                         "condition",
                         "filter",
@@ -25922,14 +26558,16 @@ function normalizeParams(
                         "database",
                         "db",
                         "alias",
-                      ])
-                    : methodName === "statsTopN" ||
+                      ]);
+                    if (
+                      methodName === "statsTopN" ||
                       scopedKey === "stats.statsTopN" ||
                       methodName === "topN" ||
                       scopedKey === "stats.topN" ||
                       methodName === "top" ||
                       scopedKey === "stats.top"
-                    ? new Set([
+                    )
+                      return new Set([
                         "conditions",
                         "condition",
                         "filter",
@@ -25966,8 +26604,9 @@ function normalizeParams(
                         ...(result["selectColumns"] === undefined
                           ? ["columns", "select", "cols", "fields"]
                           : []),
-                      ])
-                    : methodName === "statsDistinct" ||
+                      ]);
+                    if (
+                      methodName === "statsDistinct" ||
                       scopedKey === "stats.statsDistinct" ||
                       methodName === "distinct" ||
                       scopedKey === "stats.distinct" ||
@@ -25979,7 +26618,8 @@ function normalizeParams(
                       scopedKey === "stats.frequency" ||
                       methodName === "freq" ||
                       scopedKey === "stats.freq"
-                    ? new Set([
+                    )
+                      return new Set([
                         "conditions",
                         "condition",
                         "filter",
@@ -26009,14 +26649,16 @@ function normalizeParams(
                         ...(result["limit"] === undefined
                           ? ["limit", "n", "top", "count", "max"]
                           : []),
-                      ])
-                    : methodName === "statsSummary" ||
+                      ]);
+                    if (
+                      methodName === "statsSummary" ||
                       scopedKey === "stats.statsSummary" ||
                       methodName === "summary" ||
                       scopedKey === "stats.summary" ||
                       methodName === "describe" ||
                       scopedKey === "stats.describe"
-                    ? new Set([
+                    )
+                      return new Set([
                         "conditions",
                         "condition",
                         "filter",
@@ -26047,14 +26689,16 @@ function normalizeParams(
                               "select",
                             ]
                           : []),
-                      ])
-                    : methodName === "statsOutliers" ||
+                      ]);
+                    if (
+                      methodName === "statsOutliers" ||
                       scopedKey === "stats.statsOutliers" ||
                       methodName === "outliers" ||
                       scopedKey === "stats.outliers" ||
                       methodName === "outlier" ||
                       scopedKey === "stats.outlier"
-                    ? new Set([
+                    )
+                      return new Set([
                         "conditions",
                         "condition",
                         "filter",
@@ -26091,8 +26735,9 @@ function normalizeParams(
                         result["limit"] === undefined
                           ? ["max", "n", "top", "count"]
                           : []),
-                      ])
-                    : methodName === "detectQueryAnomalies" ||
+                      ]);
+                    if (
+                      methodName === "detectQueryAnomalies" ||
                       methodName === "anomalies" ||
                       methodName === "detectAnomalies" ||
                       methodName === "queryAnomalies" ||
@@ -26103,7 +26748,8 @@ function normalizeParams(
                       scopedKey === "performance.queryAnomalies" ||
                       scopedKey === "stats.statsDetectAnomalies" ||
                       scopedKey === "stats.detectAnomalies"
-                    ? new Set([
+                    )
+                      return new Set([
                         "conditions",
                         "condition",
                         "filter",
@@ -26156,14 +26802,16 @@ function normalizeParams(
                               "maxAnomalies",
                             ]
                           : []),
-                      ])
-                    : methodName === "statsRegression" ||
+                      ]);
+                    if (
+                      methodName === "statsRegression" ||
                       scopedKey === "stats.statsRegression" ||
                       methodName === "regression" ||
                       scopedKey === "stats.regression" ||
                       methodName === "regress" ||
                       scopedKey === "stats.regress"
-                    ? new Set([
+                    )
+                      return new Set([
                         "conditions",
                         "condition",
                         "filter",
@@ -26219,8 +26867,9 @@ function normalizeParams(
                         "table_name",
                         "tbl",
                         ...(argKeys.length > 1 ? ["name"] : []),
-                      ])
-                    : methodName === "windowRank" ||
+                      ]);
+                    if (
+                      methodName === "windowRank" ||
                       scopedKey === "stats.windowRank" ||
                       methodName === "rank" ||
                       scopedKey === "stats.rank" ||
@@ -26236,7 +26885,8 @@ function normalizeParams(
                       scopedKey === "stats.cumeDist" ||
                       methodName === "windowCumeDist" ||
                       scopedKey === "stats.windowCumeDist"
-                    ? new Set([
+                    )
+                      return new Set([
                         "conditions",
                         "condition",
                         "filter",
@@ -26307,8 +26957,9 @@ function normalizeParams(
                             );
                           },
                         )),
-                      ])
-                    : methodName === "windowLagLead" ||
+                      ]);
+                    if (
+                      methodName === "windowLagLead" ||
                       scopedKey === "stats.windowLagLead" ||
                       methodName === "lagLead" ||
                       scopedKey === "stats.lagLead" ||
@@ -26320,7 +26971,8 @@ function normalizeParams(
                       scopedKey === "stats.windowLag" ||
                       methodName === "windowLead" ||
                       scopedKey === "stats.windowLead"
-                    ? new Set([
+                    )
+                      return new Set([
                         "conditions",
                         "condition",
                         "filter",
@@ -26405,8 +27057,9 @@ function normalizeParams(
                             );
                           },
                         )),
-                      ])
-                    : methodName === "windowRunningTotal" ||
+                      ]);
+                    if (
+                      methodName === "windowRunningTotal" ||
                       scopedKey === "stats.windowRunningTotal" ||
                       methodName === "runningTotal" ||
                       scopedKey === "stats.runningTotal" ||
@@ -26416,7 +27069,8 @@ function normalizeParams(
                       scopedKey === "stats.cumsum" ||
                       methodName === "runningSum" ||
                       scopedKey === "stats.runningSum"
-                    ? new Set([
+                    )
+                      return new Set([
                         "conditions",
                         "condition",
                         "filter",
@@ -26488,8 +27142,9 @@ function normalizeParams(
                             /^(?:asc|desc)$/i.test(v.trim())
                           );
                         })),
-                      ])
-                    : methodName === "windowMovingAvg" ||
+                      ]);
+                    if (
+                      methodName === "windowMovingAvg" ||
                       scopedKey === "stats.windowMovingAvg" ||
                       methodName === "windowMovingAverage" ||
                       scopedKey === "stats.windowMovingAverage" ||
@@ -26501,7 +27156,8 @@ function normalizeParams(
                       scopedKey === "stats.rollingAvg" ||
                       methodName === "rollingAverage" ||
                       scopedKey === "stats.rollingAverage"
-                    ? new Set([
+                    )
+                      return new Set([
                         "conditions",
                         "condition",
                         "filter",
@@ -26621,14 +27277,16 @@ function normalizeParams(
                             /^(?:asc|desc)$/i.test(v.trim())
                           );
                         })),
-                      ])
-                    : methodName === "statsHypothesis" ||
+                      ]);
+                    if (
+                      methodName === "statsHypothesis" ||
                       scopedKey === "stats.statsHypothesis" ||
                       methodName === "hypothesis" ||
                       scopedKey === "stats.hypothesis" ||
                       methodName === "ttest" ||
                       scopedKey === "stats.ttest"
-                    ? new Set([
+                    )
+                      return new Set([
                         "conditions",
                         "condition",
                         "filter",
@@ -26664,12 +27322,14 @@ function normalizeParams(
                         "groupBy",
                         "groupByColumn",
                         "groupField",
-                      ])
-                    : methodName === "windowRowNumber" ||
+                      ]);
+                    if (
+                      methodName === "windowRowNumber" ||
                       scopedKey === "stats.windowRowNumber" ||
                       methodName === "rowNumber" ||
                       scopedKey === "stats.rowNumber"
-                    ? new Set([
+                    )
+                      return new Set([
                         "conditions",
                         "condition",
                         "filter",
@@ -26731,12 +27391,14 @@ function normalizeParams(
                             /^(?:asc|desc)$/i.test(v.trim())
                           );
                         })),
-                      ])
-                    : methodName === "windowNtile" ||
+                      ]);
+                    if (
+                      methodName === "windowNtile" ||
                       scopedKey === "stats.windowNtile" ||
                       methodName === "ntile" ||
                       scopedKey === "stats.ntile"
-                    ? new Set([
+                    )
+                      return new Set([
                         "conditions",
                         "condition",
                         "filter",
@@ -26818,12 +27480,14 @@ function normalizeParams(
                             /^(?:asc|desc)$/i.test(v.trim())
                           );
                         })),
-                      ])
-                    : methodName === "statsSample" ||
+                      ]);
+                    if (
+                      methodName === "statsSample" ||
                       scopedKey === "stats.statsSample" ||
                       methodName === "sample" ||
                       scopedKey === "stats.sample"
-                    ? new Set([
+                    )
+                      return new Set([
                         "conditions",
                         "condition",
                         "filter",
@@ -26933,12 +27597,14 @@ function normalizeParams(
                               "field",
                             ]
                           : []),
-                      ])
-                    : methodName === "split" ||
+                      ]);
+                    if (
+                      methodName === "split" ||
                       scopedKey === "text.split" ||
                       methodName === "textSplit" ||
                       scopedKey === "text.textSplit"
-                    ? new Set([
+                    )
+                      return new Set([
                         "conditions",
                         "condition",
                         "filter",
@@ -26972,12 +27638,14 @@ function normalizeParams(
                         ...(result["delimiter"] === undefined
                           ? ["delimiter", "delim", "sep", "separator"]
                           : []),
-                      ])
-                    : methodName === "concat" ||
+                      ]);
+                    if (
+                      methodName === "concat" ||
                       scopedKey === "text.concat" ||
                       methodName === "textConcat" ||
                       scopedKey === "text.textConcat"
-                    ? new Set([
+                    )
+                      return new Set([
                         "conditions",
                         "condition",
                         "filter",
@@ -27016,8 +27684,8 @@ function normalizeParams(
                         ...(result["separator"] === undefined
                           ? ["separator", "sep", "delim", "delimiter"]
                           : []),
-                      ])
-                    : new Set([
+                      ]);
+                    return new Set([
                     "conditions",
                     "condition",
                     "filter",
@@ -27304,354 +27972,6 @@ function normalizeParams(
                     "vector",
                     "includeVector",
                   ]);
-          if (
-            argKeys.length > 0 &&
-            argKeys.every((k) =>
-              conditionOptionKeys.has(
-                k.replace(/_([a-z])/g, (_, letter: string) =>
-                  letter.toUpperCase(),
-                ),
-              ),
-            )
-          ) {
-            break; // It contains tool options rather than a condition map
-          }
-        }
-      }
-      if (key === "params" || key === "parameters") {
-        const argKeys = Object.keys(arg);
-        const queryOptionKeys = new Set([
-          "limit",
-          "maxRows",
-          "max_rows",
-          "maxResults",
-          "max_results",
-          "cursor",
-          "stream",
-          "chunkSize",
-          "chunk_size",
-          "expectedVersion",
-          "expected_version",
-          "version",
-          "params",
-          "parameters",
-          "queryParams",
-          "query_params",
-          "values",
-          "args",
-          "query",
-          "sql",
-          "statement",
-        ]);
-        const rawSqlStr = typeof args[0] === "string" ? args[0] : "";
-        const unquotedSqlStr = rawSqlStr.replace(
-          /'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|\/\*[\s\S]*?\*\/|--[^\r\n]*/g,
-          " ",
-        );
-        const wrappedParamKeys = [
-          "params",
-          "parameters",
-          "queryParams",
-          "query_params",
-          "values",
-          "args",
-        ] as const;
-        const hasWrappedParams = wrappedParamKeys.some((wk) => {
-          if (!(wk in arg)) return false;
-          const val: unknown = Reflect.get(arg, wk);
-          const isSetOrMapOrTypedArray =
-            val instanceof Set ||
-            val instanceof Map ||
-            (ArrayBuffer.isView(val) &&
-              !(val instanceof DataView) &&
-              !(typeof Buffer !== "undefined" && Buffer.isBuffer(val)) &&
-              !(val instanceof Uint8Array)) ||
-            /^\[object (?:Set|Map|(?:BigInt|BigUint|Int|Uint|Float)(?:8|16|32|64)(?:Clamped)?Array)\]$/.test(
-              Object.prototype.toString.call(val),
-            );
-          const isJsonParamsStr =
-            typeof val === "string" &&
-            /^(\[[\s\S]*\]|\{[\s\S]*\})$/.test(val.trim());
-          if (
-            !Array.isArray(val) &&
-            !isRecord(val) &&
-            !isSetOrMapOrTypedArray &&
-            !isJsonParamsStr
-          ) {
-            return false;
-          }
-          if (new RegExp(`[:$@]${wk}\\b`).test(unquotedSqlStr)) {
-            if (
-              val instanceof Map ||
-              Object.prototype.toString.call(val) === "[object Map]"
-            ) {
-              const mapVal = val as Map<unknown, unknown>;
-              return (
-                mapVal.has(wk) ||
-                mapVal.has(`:${wk}`) ||
-                mapVal.has(`$${wk}`) ||
-                mapVal.has(`@${wk}`)
-              );
-            }
-            return (
-              isRecord(val) &&
-              (wk in val ||
-                `:${wk}` in val ||
-                `$${wk}` in val ||
-                `@${wk}` in val)
-            );
-          }
-          return true;
-        });
-        if (
-          argKeys.length > 0 &&
-          argKeys.every((k) => queryOptionKeys.has(k)) &&
-          (hasWrappedParams ||
-            argKeys.every(
-              (k) =>
-                !new RegExp(`[:$@]${k.replace(/^[:$@]/, "")}\\b`).test(
-                  unquotedSqlStr,
-                ),
-            ))
-        ) {
-          break; // It contains tool options rather than named SQL bind parameters
-        }
-      }
-    }
-    
-    if (key !== undefined) {
-      if (
-        (key === "paths" || key === "selectPaths") &&
-        typeof arg === "string" &&
-        effectiveParamMapping.filter((k) => k === key).length > 1
-      ) {
-        if (Array.isArray(result[key])) {
-          (result[key] as unknown[]).push(arg);
-        } else {
-          result[key] = [arg];
-        }
-      } else if (
-        key === "ids" &&
-        effectiveParamMapping.filter((k) => k === "ids").length > 1
-      ) {
-        const expandIdsArg = (v: unknown): unknown[] => {
-          if (Array.isArray(v)) {
-            return (v as unknown[]).flatMap(expandIdsArg);
-          }
-          if (
-            v instanceof Set ||
-            Object.prototype.toString.call(v) === "[object Set]"
-          ) {
-            return Array.from(v as Iterable<unknown>).flatMap(expandIdsArg);
-          }
-          if (
-            ArrayBuffer.isView(v) &&
-            !(v instanceof DataView) &&
-            !(typeof Buffer !== "undefined" && Buffer.isBuffer(v))
-          ) {
-            return Array.from(v as unknown as ArrayLike<unknown>);
-          }
-          return [v];
-        };
-        if (Array.isArray(result["ids"])) {
-          result["ids"].push(...expandIdsArg(arg));
-        } else {
-          result["ids"] = expandIdsArg(arg);
-        }
-      } else {
-        result[key] = arg;
-      }
-      posCount++;
-    }
-  }
-
-  // Merge trailing options object
-  if (args.length > posCount) {
-    const lastArg = args[args.length - 1];
-    if (
-      typeof lastArg === "object" &&
-      lastArg !== null &&
-      !Array.isArray(lastArg) &&
-      !ArrayBuffer.isView(lastArg) &&
-      !isBinaryOrDateValue(lastArg)
-    ) {
-      const options: Record<string, unknown> = { ...lastArg };
-      const restOptions: Record<string, unknown> = {};
-      const mappedKeys = effectiveParamMapping.slice(0, posCount);
-      const primaryTableKey =
-        mappedKeys[0] === "table" || mappedKeys[0] === "tableName"
-          ? mappedKeys[0]
-          : undefined;
-      if (
-        posCount >= 1 &&
-        primaryTableKey !== undefined &&
-        typeof result[primaryTableKey] === "string" &&
-        result["schema"] === undefined &&
-        options["schema"] === undefined &&
-        options["database"] === undefined &&
-        options["db"] === undefined &&
-        options["alias"] === undefined
-      ) {
-        const optTableVal =
-          options["table"] ??
-          options["tableName"] ??
-          options["table_name"] ??
-          options["tbl"] ??
-          options["vtable"] ??
-          options["virtualTable"] ??
-          options["virtual_table"] ??
-          options["target"] ??
-          options["collection"] ??
-          options["collectionName"] ??
-          options["collection_name"] ??
-          (Object.keys(options).length > 1 ? options["name"] : undefined);
-        if (typeof optTableVal === "string" && optTableVal.trim() !== "") {
-          const cleanPosTbl = result[primaryTableKey]
-            .trim()
-            .replace(/^["'`[]|["'`\]]$/g, "")
-            .trim();
-          const cleanOptTbl = optTableVal
-            .trim()
-            .replace(/^["'`[]|["'`\]]$/g, "")
-            .trim();
-          if (
-            cleanPosTbl !== "" &&
-            cleanOptTbl !== "" &&
-            cleanPosTbl.toLowerCase() !== cleanOptTbl.toLowerCase()
-          ) {
-            result["schema"] = result[primaryTableKey];
-            result[primaryTableKey] = optTableVal;
-            delete options["table"];
-            delete options["tableName"];
-            delete options["table_name"];
-            delete options["tbl"];
-            delete options["vtable"];
-            delete options["virtualTable"];
-            delete options["virtual_table"];
-            delete options["target"];
-            delete options["collection"];
-            delete options["collectionName"];
-            delete options["collection_name"];
-          }
-        } else if (posCount === 1) {
-          const cleanPosTbl = result[primaryTableKey]
-            .trim()
-            .replace(/^["'`[]|["'`\]]$/g, "")
-            .trim();
-          const optQualifiedCoordCol =
-            options["latColumn"] ??
-            options["lat_column"] ??
-            options["latCol"] ??
-            options["lat_col"] ??
-            options["latitudeColumn"] ??
-            options["latitude_column"] ??
-            options["lonColumn"] ??
-            options["lon_column"] ??
-            options["lonCol"] ??
-            options["lon_col"] ??
-            options["longitudeColumn"] ??
-            options["longitude_column"];
-          if (
-            /^(?:main|temp)$/i.test(cleanPosTbl) &&
-            typeof optQualifiedCoordCol === "string" &&
-            optQualifiedCoordCol.includes(".")
-          ) {
-            result["schema"] = result[primaryTableKey];
-            delete result["table"];
-            delete result["tableName"];
-            delete result["vtable"];
-            delete result["virtualTable"];
-            delete result["target"];
-          }
-        }
-      }
-      for (const [key, value] of Object.entries(options)) {
-        const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
-          letter.toUpperCase(),
-        );
-        if (
-          !mappedKeys.includes(camelKey) ||
-          ((result[camelKey] === undefined || result[camelKey] === null) &&
-            value !== undefined &&
-            value !== null) ||
-          (camelKey === "pattern" &&
-            (value instanceof RegExp ||
-              Object.prototype.toString.call(value) === "[object RegExp]"))
-        ) {
-          if (
-            restOptions[camelKey] === undefined ||
-            (restOptions[camelKey] === null &&
-              value !== null &&
-              value !== undefined) ||
-            (key === camelKey && value !== null && value !== undefined)
-          ) {
-            restOptions[camelKey] = value;
-          }
-        }
-      }
-      Object.assign(result, restOptions);
-    }
-  }
-
-  if (
-    (groupName === "json" &&
-      (methodName === "diff" ||
-        methodName === "compare" ||
-        methodName === "jsonDiff")) ||
-    scopedKey === "json.diff" ||
-    scopedKey === "json.compare" ||
-    scopedKey === "json.jsonDiff" ||
-    (groupName === undefined &&
-      (methodName === "diff" ||
-        methodName === "compare" ||
-        methodName === "jsonDiff"))
-  ) {
-    let pathsArr: unknown =
-      result["paths"] ?? result["jsonPaths"] ?? result["comparePaths"];
-    if (
-      pathsArr instanceof Set ||
-      Object.prototype.toString.call(pathsArr) === "[object Set]"
-    ) {
-      pathsArr = Array.from(pathsArr as Iterable<unknown>);
-    }
-    if (typeof pathsArr === "string") {
-      const trimmedPaths = pathsArr.trim();
-      if (trimmedPaths.startsWith("[")) {
-        try {
-          pathsArr = JSON.parse(trimmedPaths);
-        } catch {
-          // Leave as-is for Zod validation to report
-        }
-      } else if (trimmedPaths.includes(",")) {
-        const parts = splitTopLevelCommaPaths(trimmedPaths).filter(
-          (s) => s.length > 0,
-        );
-        if (parts.length === 2) {
-          pathsArr = parts;
-        }
-      }
-    }
-    if (
-      Array.isArray(pathsArr) &&
-      pathsArr.length === 2 &&
-      typeof pathsArr[0] === "string" &&
-      typeof pathsArr[1] === "string"
-    ) {
-      result["path1"] ??= pathsArr[0];
-      result["path2"] ??= pathsArr[1];
-      delete result["paths"];
-      delete result["jsonPaths"];
-      delete result["comparePaths"];
-    }
-  }
-
-  // Handle polymorphism for conditions vs whereClause
-  if (!preserveFilter) {
-    applyConditionPolymorphism(result);
-  }
-  applyMethodAliasDefaults(methodName, result);
-
-  return result;
 }
 
 // =============================================================================
