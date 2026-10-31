@@ -196,6 +196,13 @@ function applyConditionPolymorphism(target: Record<string, unknown>): void {
   }
 }
 
+function isSetOrMap(val: unknown): boolean {
+  if (val === null || typeof val !== "object") return false;
+  if (val instanceof Set || val instanceof Map) return true;
+  const tag = Object.prototype.toString.call(val);
+  return tag === "[object Set]" || tag === "[object Map]";
+}
+
 function isBinaryOrDateValue(val: unknown): boolean {
   if (val === null || typeof val !== "object") return false;
   if (
@@ -6086,7 +6093,10 @@ function normalizeParams(
             if (fallback !== undefined) dynamicMapping.push(fallback);
           }
         } else if (
-          (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
+          (Array.isArray(arg) ||
+            isRecord(arg) ||
+            isSetOrMap(arg) ||
+            isWhereString(arg)) &&
           !dynamicMapping.includes("conditions")
         ) {
           dynamicMapping.push("conditions");

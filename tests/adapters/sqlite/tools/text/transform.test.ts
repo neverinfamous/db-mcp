@@ -883,6 +883,37 @@ describe("Text Transform Tools", () => {
       };
       expect(trim3PartModeShift.success).toBe(true);
       expect(trim3PartModeShift.results[0]?.trimmed).toBe("  aux_val");
+
+      const trim2PartTableColModeShift = (await tools.get(
+        "sqlite_text_trim",
+      )?.({
+        table: "texts.description",
+        column: "left",
+        conditions: { id: 5 },
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; trimmed: string }[];
+      };
+      expect(trim2PartTableColModeShift.success).toBe(true);
+      expect(trim2PartTableColModeShift.results[0]?.trimmed).toBe(
+        "Needs Trimming  ",
+      );
+
+      const trim2PartTableColModeAndCharsShift = (await tools.get(
+        "sqlite_text_trim",
+      )?.({
+        table: "texts.name",
+        column: "left",
+        mode: "A",
+        conditions: { id: 1 },
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; trimmed: string }[];
+      };
+      expect(trim2PartTableColModeAndCharsShift.success).toBe(true);
+      expect(trim2PartTableColModeAndCharsShift.results[0]?.trimmed).toBe(
+        "lice Smith",
+      );
     });
   });
 

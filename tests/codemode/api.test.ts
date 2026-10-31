@@ -6343,5 +6343,48 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should map Set and Map positional conditions in text.trim", async () => {
+      const trimTool: ToolDefinition = {
+        name: "sqlite_text_trim",
+        description: "Trim",
+        group: "text",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([trimTool]);
+      const textApi = api.text as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      await textApi["trim"]?.(
+        "users",
+        "name",
+        new Map([["id", 1]]),
+      );
+      expect(trimTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "users",
+          column: "name",
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+        },
+        expect.any(Object),
+      );
+
+      await textApi["trim"]?.(
+        "users",
+        "name",
+        new Set([{ column: "id", operator: "=", value: 2 }]),
+      );
+      expect(trimTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "users",
+          column: "name",
+          conditions: [{ column: "id", operator: "=", value: 2 }],
+        },
+        expect.any(Object),
+      );
+    });
   });
 });

@@ -432,10 +432,41 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
         const tryShiftSchemaTable = async (): Promise<
           { schema: string; table: string } | undefined
         > => {
-          if (
-            input.mode === undefined ||
-            parseTableReference(effectiveTable).schema !== undefined
-          ) {
+          const parsedTable = parseTableReference(effectiveTable);
+          if (parsedTable.schema !== undefined) {
+            const candidateMode = normalizeTrimModeString(effectiveColumn);
+            if (
+              VALID_TRIM_MODES.includes(
+                candidateMode as (typeof VALID_TRIM_MODES)[number],
+              )
+            ) {
+              try {
+                const resolved = await validateTableExists(
+                  adapter,
+                  parsedTable.schema,
+                );
+                effectiveTable = parsedTable.schema;
+                effectiveColumn = parsedTable.table;
+                normalizedMode = candidateMode;
+                if (
+                  input.mode !== undefined &&
+                  effectiveCharacters === undefined &&
+                  !VALID_TRIM_MODES.includes(
+                    normalizeTrimModeString(
+                      input.mode,
+                    ) as (typeof VALID_TRIM_MODES)[number],
+                  )
+                ) {
+                  effectiveCharacters = input.mode;
+                }
+                return resolved;
+              } catch {
+                return undefined;
+              }
+            }
+            return undefined;
+          }
+          if (input.mode === undefined) {
             return undefined;
           }
           const candidateTable = buildAttachedCandidateTable(
