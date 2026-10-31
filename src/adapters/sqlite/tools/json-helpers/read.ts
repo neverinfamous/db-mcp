@@ -297,7 +297,7 @@ function appendFilterPathCondition(
         }
       }
     } else {
-      const jsonStr = serializeJson(value);
+      const jsonStr = serializeJson(value, { allowBigIntLiterals: true });
       conditions.push(
         `CASE WHEN ${isValidExpr} THEN (CASE WHEN json_type(${safeColumn}, ?) IN ('object', 'array') THEN json(json_extract(${safeColumn}, ?)) ELSE NULL END) = json(?) ELSE 0 END`,
       );
@@ -378,14 +378,14 @@ function appendFilterPathCondition(
         }
       }
     } else {
-      const jsonStr = serializeJson(value);
+      const jsonStr = serializeJson(value, { allowBigIntLiterals: true });
       conditions.push(
         `CASE WHEN ${isValidExpr} THEN (CASE WHEN json_type(${safeColumn}, ?) IN ('object', 'array') THEN json(json_extract(${safeColumn}, ?)) ELSE NULL END) = json(?) ELSE 0 END`,
       );
       queryParams.push(path, path, jsonStr);
     }
   } else {
-    const jsonStr = serializeJson(value);
+    const jsonStr = serializeJson(value, { allowBigIntLiterals: true });
     conditions.push(
       `CASE WHEN ${isValidExpr} THEN (CASE WHEN json_type(${safeColumn}, ?) IN ('object', 'array') THEN json(json_extract(${safeColumn}, ?)) ELSE NULL END) = json(?) ELSE 0 END`,
     );
@@ -433,33 +433,37 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
       let input: JsonSelectInput;
 
       try {
+        const selectAliasMap = {
+          tableName: "table",
+          name: "table",
+          tbl: "table",
+          columnName: "column",
+          col: "column",
+          field: "column",
+          jsonColumn: "column",
+          dataColumn: "column",
+          path: "paths",
+          selectPaths: "paths",
+          selectPath: "paths",
+          jsonPath: "paths",
+          jsonPaths: "paths",
+          keys: "paths",
+          condition: "conditions",
+          filter: "conditions",
+          where: "whereClause",
+          maxResults: "limit",
+          maxRows: "limit",
+          topK: "limit",
+          skip: "offset",
+          pageOffset: "offset",
+        } as const;
         let aliasedParams: unknown = preprocessTableParams(
           unwrapSingleStringFields(
-            resolveConditionsPolymorphism(
-              resolveAliases(params, {
-                tableName: "table",
-                name: "table",
-                tbl: "table",
-                columnName: "column",
-                col: "column",
-                field: "column",
-                jsonColumn: "column",
-                dataColumn: "column",
-                path: "paths",
-                selectPaths: "paths",
-                selectPath: "paths",
-                jsonPath: "paths",
-                jsonPaths: "paths",
-                keys: "paths",
-                condition: "conditions",
-                filter: "conditions",
-                where: "whereClause",
-                maxResults: "limit",
-                maxRows: "limit",
-                topK: "limit",
-                skip: "offset",
-                pageOffset: "offset",
-              }),
+            resolveAliases(
+              resolveConditionsPolymorphism(
+                resolveAliases(params, selectAliasMap),
+              ),
+              selectAliasMap,
             ),
             ["table"],
           ),
@@ -646,34 +650,38 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input: JsonQueryInput;
       try {
+        const queryAliasMap = {
+          tableName: "table",
+          name: "table",
+          tbl: "table",
+          columnName: "column",
+          col: "column",
+          field: "column",
+          jsonColumn: "column",
+          dataColumn: "column",
+          filters: "filterPaths",
+          paths: "selectPaths",
+          path: "selectPaths",
+          selectPath: "selectPaths",
+          jsonPath: "selectPaths",
+          jsonPaths: "selectPaths",
+          keys: "selectPaths",
+          condition: "conditions",
+          filter: "conditions",
+          where: "whereClause",
+          maxResults: "limit",
+          maxRows: "limit",
+          topK: "limit",
+          skip: "offset",
+          pageOffset: "offset",
+        } as const;
         let aliasedParams: unknown = preprocessTableParams(
           unwrapSingleStringFields(
-            resolveConditionsPolymorphism(
-              resolveAliases(params, {
-                tableName: "table",
-                name: "table",
-                tbl: "table",
-                columnName: "column",
-                col: "column",
-                field: "column",
-                jsonColumn: "column",
-                dataColumn: "column",
-                filters: "filterPaths",
-                paths: "selectPaths",
-                path: "selectPaths",
-                selectPath: "selectPaths",
-                jsonPath: "selectPaths",
-                jsonPaths: "selectPaths",
-                keys: "selectPaths",
-                condition: "conditions",
-                filter: "conditions",
-                where: "whereClause",
-                maxResults: "limit",
-                maxRows: "limit",
-                topK: "limit",
-                skip: "offset",
-                pageOffset: "offset",
-              }),
+            resolveAliases(
+              resolveConditionsPolymorphism(
+                resolveAliases(params, queryAliasMap),
+              ),
+              queryAliasMap,
             ),
             ["table"],
           ),

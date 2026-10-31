@@ -94,14 +94,27 @@ export function isDateObject(value: unknown): value is Date {
 /**
  * Safely serialize data to JSON, converting TypedArrays and Buffers to standard arrays.
  */
-export function serializeJson(data: unknown): string {
+export function serializeJson(
+  data: unknown,
+  options?: { allowBigIntLiterals?: boolean },
+): string {
   if (data === undefined || typeof data === "function" || typeof data === "symbol") {
     throw new ValidationError("Cannot serialize undefined, function, or symbol to JSON", "VALIDATION_ERROR", {
       suggestion: "Use null instead of undefined for JSON values."
     });
   }
   try {
+    const convertedCollections = new WeakMap<object, unknown>();
     const serialized = JSON.stringify(data, function (this: unknown, key: string, value: unknown) {
+      if (options?.allowBigIntLiterals === true && key.includes("\x00")) {
+        throw new ValidationError(
+          "JSON path cannot contain null bytes",
+          "INVALID_JSON_PATH",
+          {
+            suggestion: "Remove null bytes (\\x00) from the JSON path.",
+          },
+        );
+      }
       const originalValue: unknown =
         typeof this === "object" && this !== null ? Reflect.get(this, key) : value;
 
@@ -111,6 +124,22 @@ export function serializeJson(data: unknown): string {
         });
       }
 
+      if (options?.allowBigIntLiterals === true && typeof originalValue === "bigint") {
+        if (
+          originalValue < -9223372036854775808n ||
+          originalValue > 9223372036854775807n
+        ) {
+          throw new ValidationError(
+            `BigInt value (${originalValue.toString()}) exceeds SQLite 64-bit signed integer range`,
+            "VALIDATION_ERROR",
+            {
+              suggestion: "Provide a 64-bit signed integer within range.",
+            },
+          );
+        }
+        return `__SQLITE_BIGINT_LITERAL_${originalValue.toString()}__`;
+      }
+
       if (isDateObject(originalValue) && isNaN(originalValue.getTime())) {
         throw new ValidationError("Invalid Date object in JSON", "VALIDATION_ERROR", {
           suggestion: "Ensure all Date objects are valid before serialization."
@@ -118,21 +147,33 @@ export function serializeJson(data: unknown): string {
       }
 
       if (originalValue !== null && typeof originalValue === "object") {
+        const cached = convertedCollections.get(originalValue);
+        if (cached !== undefined) {
+          return cached;
+        }
         // Handle Set (including cross-realm instances)
         if (
           originalValue instanceof Set ||
           Object.prototype.toString.call(originalValue) === "[object Set]"
         ) {
-          return Array.from(originalValue as Iterable<unknown>);
+          const arr: unknown[] = [];
+          convertedCollections.set(originalValue, arr);
+          for (const item of originalValue as Iterable<unknown>) {
+            arr.push(item);
+          }
+          return arr;
         }
         // Handle Map (including cross-realm instances)
         if (
           originalValue instanceof Map ||
           Object.prototype.toString.call(originalValue) === "[object Map]"
         ) {
-          return Object.fromEntries(
-            originalValue as Iterable<[string, unknown]>,
-          );
+          const obj: Record<string, unknown> = {};
+          convertedCollections.set(originalValue, obj);
+          for (const [k, v] of originalValue as Iterable<[unknown, unknown]>) {
+            obj[String(k)] = v;
+          }
+          return obj;
         }
         // Handle raw ArrayBuffer (including cross-realm instances)
         if (isArrayBuffer(originalValue)) {
@@ -151,6 +192,12 @@ export function serializeJson(data: unknown): string {
       throw new ValidationError("Value cannot be serialized to JSON", "VALIDATION_ERROR", {
         suggestion: "Provide a JSON-serializable value."
       });
+    }
+    if (options?.allowBigIntLiterals === true) {
+      return serialized.replace(
+        /"__SQLITE_BIGINT_LITERAL_(-?\d+)__"/g,
+        "$1",
+      );
     }
     return serialized;
   } catch (error) {

@@ -131,9 +131,120 @@ export function findInvalidJsonJsValue(val: unknown): string | null {
   return null;
 }
 
+const TRAILING_COLUMN_OPTIONS_KEYS = new Set([
+  "table",
+  "tableName",
+  "table_name",
+  "name",
+  "tbl",
+  "schema",
+  "database",
+  "db",
+  "alias",
+  "column",
+  "columnName",
+  "column_name",
+  "col",
+  "field",
+  "jsonColumn",
+  "json_column",
+  "dataColumn",
+  "data_column",
+  "path",
+  "paths",
+  "selectPaths",
+  "select_paths",
+  "selectPath",
+  "select_path",
+  "jsonPath",
+  "json_path",
+  "jsonPaths",
+  "json_paths",
+  "keys",
+  "filterPaths",
+  "filter_paths",
+  "filters",
+  "conditions",
+  "condition",
+  "filter",
+  "where",
+  "whereClause",
+  "where_clause",
+  "limit",
+  "maxResults",
+  "max_results",
+  "maxRows",
+  "max_rows",
+  "topK",
+  "top_k",
+  "offset",
+  "skip",
+  "pageOffset",
+  "page_offset",
+  "outputFormat",
+  "output_format",
+  "targetFormat",
+  "target_format",
+  "format",
+  "mode",
+  "sampleSize",
+  "sample_size",
+  "sample",
+  "expectedVersion",
+  "expected_version",
+  "version",
+]);
+
+const COLUMN_OPTION_KEY_NAMES = [
+  "column",
+  "columnName",
+  "column_name",
+  "col",
+  "field",
+  "jsonColumn",
+  "json_column",
+  "dataColumn",
+  "data_column",
+] as const;
+
 export function resolveConditionsPolymorphism(params: unknown): unknown {
   if (!isRecord(params)) return params;
   const target: Record<string, unknown> = { ...params };
+  if (
+    target["column"] === undefined &&
+    isRecord(target["conditions"]) &&
+    !(
+      "operator" in target["conditions"] ||
+      "op" in target["conditions"] ||
+      "value" in target["conditions"] ||
+      "val" in target["conditions"]
+    )
+  ) {
+    const condObj = target["conditions"];
+    const condKeys = Object.keys(condObj);
+    if (
+      condKeys.length > 0 &&
+      COLUMN_OPTION_KEY_NAMES.some((k) => k in condObj) &&
+      condKeys.every((k) => TRAILING_COLUMN_OPTIONS_KEYS.has(k))
+    ) {
+      delete target["conditions"];
+      for (const [k, v] of Object.entries(condObj)) {
+        if (
+          k === "table" ||
+          k === "tableName" ||
+          k === "table_name" ||
+          k === "name" ||
+          k === "tbl"
+        ) {
+          if (target["table"] === undefined) {
+            target[k] = v;
+          }
+        } else if (target[k] === undefined) {
+          target[k] = v;
+        }
+      }
+    }
+  }
   if (target["whereClause"] === null) {
     delete target["whereClause"];
   }
@@ -664,15 +775,35 @@ export async function resolveDottedTableColumnParam(
         rawTable,
       );
       if (directExists !== null) {
-        const prefixExists = await validateConvenienceTableExists(
+        let resolvedPrefix = split.prefix;
+        let resolvedSuffix = split.suffix;
+        let prefixExists = await validateConvenienceTableExists(
           adapter,
-          split.prefix,
+          resolvedPrefix,
         );
+        if (prefixExists !== null) {
+          const unquotedSuffix = unquoteIdentifier(split.suffix.trim());
+          if (unquotedSuffix !== split.suffix.trim()) {
+            const innerSplit = splitLastUnquotedDot(unquotedSuffix);
+            if (innerSplit !== null) {
+              const candidatePrefix = `${split.prefix}.${innerSplit.prefix}`;
+              const candidateExists = await validateConvenienceTableExists(
+                adapter,
+                candidatePrefix,
+              );
+              if (candidateExists === null) {
+                resolvedPrefix = candidatePrefix;
+                resolvedSuffix = innerSplit.suffix;
+                prefixExists = null;
+              }
+            }
+          }
+        }
         if (prefixExists === null) {
           const nextParams: Record<string, unknown> = {
             ...params,
-            table: split.prefix,
-            column: split.suffix,
+            table: resolvedPrefix,
+            column: resolvedSuffix,
           };
           if (isRawColSetsPayload) {
             if (params["sets"] === undefined) {
