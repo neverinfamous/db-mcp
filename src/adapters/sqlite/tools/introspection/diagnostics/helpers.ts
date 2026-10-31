@@ -84,7 +84,7 @@ export function isExplainableQuery(safeQuery: string): boolean {
 /**
  * Strip SQL comments and mask single-quoted string literals (and optionally quoted identifiers).
  */
-function maskSqlLiterals(sql: string, maskIdentifiers: boolean): string {
+export function maskSqlLiterals(sql: string, maskIdentifiers: boolean): string {
   const withoutComments = stripSqlComments(sql);
   let out = "";
   let i = 0;
@@ -186,10 +186,11 @@ export function isSyntheticPlanTarget(
     return true;
   }
   const escaped = targetTable.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const maskedSql = maskSqlLiterals(sql, false);
   const isExplicitInSql = new RegExp(
     `\\b(?:FROM|JOIN|UPDATE|INTO)\\s+(?:["'\`[]?[A-Za-z0-9_]+["'\`\\]]?\\s*\\.\\s*)?["'\`[]?${escaped}["'\`\\]]?(?=[\\s,;)]|$)`,
     "i",
-  ).test(sql);
+  ).test(maskedSql);
   return !isExplicitInSql;
 }
 

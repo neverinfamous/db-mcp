@@ -27,6 +27,25 @@ const coerceBindParams = (val: unknown): unknown => {
   ) {
     return Array.from(val as unknown as ArrayLike<unknown>);
   }
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (
+      (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
+      (trimmed.startsWith("{") && trimmed.endsWith("}"))
+    ) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (
+          Array.isArray(parsed) ||
+          (typeof parsed === "object" && parsed !== null)
+        ) {
+          return parsed;
+        }
+      } catch {
+        // Leave as original string so Zod rejects invalid JSON string for parameters
+      }
+    }
+  }
   return val;
 };
 

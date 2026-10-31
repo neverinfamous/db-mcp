@@ -10,14 +10,31 @@ import {
   QueryCostSchema,
 } from "../../schemas/performance.js";
 import {
-  SYNTHETIC_TABLES,
   stripLeadingExplainAndComments,
   isExplainableQuery,
+  maskSqlLiterals,
   collectLocalSyntheticTables,
+  isSyntheticPlanTarget,
   extractExplainTargetAndIndex,
   resolveTableAliasFromSql,
 } from "../introspection/diagnostics/helpers.js";
 import { mapStrictAliases } from "../introspection/graph/helpers.js";
+
+function truncateQuerySurrogateSafe(
+  str: string,
+  maxLen: number,
+  suffix = "",
+): string {
+  if (str.length <= maxLen) return str;
+  let end = maxLen;
+  if (end > 0) {
+    const code = str.charCodeAt(end - 1);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      end--;
+    }
+  }
+  return str.slice(0, end) + suffix;
+}
 
 function cleanAndNormalizeExplainSql(rawSql: string): string {
   const stripped = stripLeadingExplainAndComments(rawSql);
@@ -66,7 +83,7 @@ export function createExplainQueryTool(adapter: SqliteAdapter): ToolDefinition {
         if (!isExplainableQuery(cleanSql)) {
           return formatHandlerError(
             new ValidationError(
-              `Only SELECT, WITH, UPDATE, DELETE, INSERT, REPLACE, and VALUES queries can be explained. Received: ${cleanSql.substring(0, 20)}`,
+              `Only SELECT, WITH, UPDATE, DELETE, INSERT, REPLACE, and VALUES queries can be explained. Received: ${truncateQuerySurrogateSafe(cleanSql, 20)}`,
             ),
           );
         }
@@ -79,10 +96,7 @@ export function createExplainQueryTool(adapter: SqliteAdapter): ToolDefinition {
 
         return {
           success: true,
-          query:
-            input.query.length > 1000
-              ? input.query.slice(0, 1000) + "..."
-              : input.query,
+          query: truncateQuerySurrogateSafe(input.query, 1000, "..."),
           plan: result.rows ?? [],
         };
       } catch (error: unknown) {
@@ -118,7 +132,7 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
         if (!isExplainableQuery(cleanSql)) {
           return formatHandlerError(
             new ValidationError(
-              `Only SELECT, WITH, UPDATE, DELETE, INSERT, REPLACE, and VALUES queries can be analyzed for cost. Received: ${cleanSql.substring(0, 20)}`,
+              `Only SELECT, WITH, UPDATE, DELETE, INSERT, REPLACE, and VALUES queries can be analyzed for cost. Received: ${truncateQuerySurrogateSafe(cleanSql, 20)}`,
             ),
           );
         }
@@ -134,9 +148,10 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
           planRows,
           false,
         );
+        const maskedSql = maskSqlLiterals(cleanSql, false);
         const hasConstantRowTableInSql =
           /\b(?:FROM|JOIN|UPDATE|INTO)\s+(?:["'`[]?[A-Za-z0-9_]+["'`\]]?\s*\.\s*)?["'`[]?constant\s+row["'`\]]?/i.test(
-            cleanSql,
+            maskedSql,
           );
 
         // Heuristic for cost based on operations:
@@ -164,20 +179,12 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
                   )
                 : undefined;
             const targetTable = resolvedTable ?? rawTable;
-            const targetUpper = targetTable?.toUpperCase();
-            const isExplicitStaticSyntheticTableInSql =
-              targetTable !== undefined &&
-              targetUpper !== undefined &&
-              SYNTHETIC_TABLES.has(targetUpper) &&
-              !dynamicSyntheticTables.has(targetUpper) &&
-              new RegExp(
-                `\\b(?:FROM|JOIN|UPDATE|INTO)\\s+(?:["'\`[]?[A-Za-z0-9_]+["'\`\\]]?\\s*\\.\\s*)?["'\`[]?${targetTable.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["'\`\\]]?(?=[\\s,;)]|$)`,
-                "i",
-              ).test(cleanSql);
-            const isSyntheticTarget =
-              targetUpper !== undefined &&
-              localSyntheticTables.has(targetUpper) &&
-              !isExplicitStaticSyntheticTableInSql;
+            const isSyntheticTarget = isSyntheticPlanTarget(
+              targetTable,
+              cleanSql,
+              localSyntheticTables,
+              dynamicSyntheticTables,
+            );
 
             if (valuesMatch?.[1] !== undefined) {
               cost += Math.min(50, Math.max(1, Number(valuesMatch[1])));
@@ -255,10 +262,7 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
 
         return {
           success: true,
-          query:
-            input.query.length > 1000
-              ? input.query.slice(0, 1000) + "..."
-              : input.query,
+          query: truncateQuerySurrogateSafe(input.query, 1000, "..."),
           estimatedRows: 0, // SQLite explain doesn't return estimated rows by default
           cost,
           plan: planRows,

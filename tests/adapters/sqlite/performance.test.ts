@@ -9,6 +9,7 @@ import {
   createTestAdapter,
   type TestAdapter,
 } from "../../utils/test-adapter.js";
+import { createSqliteApi } from "../../../src/codemode/api.js";
 
 describe("Performance Tools", () => {
   let adapter: TestAdapter;
@@ -364,6 +365,68 @@ describe("Performance Tools", () => {
       expect(bigIntErr.success).toBe(false);
       expect(bigIntErr.code).toBe("VALIDATION_ERROR");
       expect(bigIntErr.category).toBe("validation");
+
+      // 7. String literals/comments containing 'FROM constant row' should remain cost 1
+      const litConstRes = (await tools.get("sqlite_query_cost")?.({
+        query: "SELECT 'FROM constant row'",
+      })) as { success: boolean; cost: number };
+      const commentConstRes = (await tools.get("sqlite_query_cost")?.({
+        query: "SELECT 1 -- FROM constant row",
+      })) as { success: boolean; cost: number };
+      expect(litConstRes.success).toBe(true);
+      expect(litConstRes.cost).toBe(1);
+      expect(commentConstRes.success).toBe(true);
+      expect(commentConstRes.cost).toBe(1);
+
+      // 8. Surrogate-safe 1000-char query truncation and JSON-string parameters
+      const emojiQuery =
+        "SELECT '" + "a".repeat(991) + "🚀' FROM items WHERE id = ?";
+      const emojiExplain = (await tools.get("sqlite_explain_query")?.({
+        query: emojiQuery,
+        parameters: "[1]",
+      })) as { success: boolean; query: string };
+      const emojiCost = (await tools.get("sqlite_query_cost")?.({
+        query: emojiQuery.replace("?", ":id"),
+        params: '{"id": 1}',
+      })) as { success: boolean; query: string };
+      expect(emojiExplain.success).toBe(true);
+      expect(emojiExplain.query).toBe(
+        "SELECT '" + "a".repeat(991) + "...",
+      );
+      expect(emojiCost.success).toBe(true);
+      expect(emojiCost.query).toBe("SELECT '" + "a".repeat(991) + "...");
+
+      // 9. Code Mode positional parameter disambiguation with comment-like string literals and quoted identifiers
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const explainFn = api.performance["explainQuery"] as (
+        ...args: unknown[]
+      ) => Promise<{ success: boolean }>;
+      const costFn = api.performance["queryCost"] as (
+        ...args: unknown[]
+      ) => Promise<{ success: boolean; cost: number }>;
+
+      const cmQuotedIdent = await explainFn(
+        'SELECT 1 AS ":params" FROM items WHERE id = ?',
+        { params: [1] },
+      );
+      const cmDashLiteral = await costFn(
+        "SELECT '--' AS c FROM items WHERE id = :params",
+        { params: 1 },
+      );
+      const cmBlockLiteral = await costFn(
+        "SELECT '/*' AS a FROM items WHERE id = :values AND category = '*/'",
+        { values: 1 },
+      );
+      const cmJsonOpts = await explainFn(
+        "SELECT * FROM items WHERE id = ?",
+        { params: "[1]" },
+      );
+      expect(cmQuotedIdent.success).toBe(true);
+      expect(cmDashLiteral.success).toBe(true);
+      expect(cmDashLiteral.cost).toBe(1);
+      expect(cmBlockLiteral.success).toBe(true);
+      expect(cmBlockLiteral.cost).toBe(1);
+      expect(cmJsonOpts.success).toBe(true);
     });
   });
 });

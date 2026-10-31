@@ -2965,9 +2965,10 @@ function normalizeParams(
       ) {
         const keys = Object.keys(candidate);
         if (keys.length === 0) return false;
-        const unquotedSql = sqlStr
-          .replace(/\/\*[\s\S]*?\*\/|--[^\r\n]*/g, " ")
-          .replace(/'(?:''|[^'])*'/g, "''");
+        const unquotedSql = sqlStr.replace(
+          /'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|\/\*[\s\S]*?\*\/|--[^\r\n]*/g,
+          " ",
+        );
         const matchesPlaceholder = keys.some((k) =>
           new RegExp(
             `[:$@]${k.replace(/^[:$@]/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`,
@@ -26070,9 +26071,10 @@ function normalizeParams(
           "statement",
         ]);
         const rawSqlStr = typeof args[0] === "string" ? args[0] : "";
-        const unquotedSqlStr = rawSqlStr
-          .replace(/\/\*[\s\S]*?\*\/|--[^\r\n]*/g, " ")
-          .replace(/'(?:''|[^'])*'/g, "''");
+        const unquotedSqlStr = rawSqlStr.replace(
+          /'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|\/\*[\s\S]*?\*\/|--[^\r\n]*/g,
+          " ",
+        );
         const wrappedParamKeys = [
           "params",
           "parameters",
@@ -26094,7 +26096,15 @@ function normalizeParams(
             /^\[object (?:Set|Map|(?:BigInt|BigUint|Int|Uint|Float)(?:8|16|32|64)(?:Clamped)?Array)\]$/.test(
               Object.prototype.toString.call(val),
             );
-          if (!Array.isArray(val) && !isRecord(val) && !isSetOrMapOrTypedArray) {
+          const isJsonParamsStr =
+            typeof val === "string" &&
+            /^(\[[\s\S]*\]|\{[\s\S]*\})$/.test(val.trim());
+          if (
+            !Array.isArray(val) &&
+            !isRecord(val) &&
+            !isSetOrMapOrTypedArray &&
+            !isJsonParamsStr
+          ) {
             return false;
           }
           if (new RegExp(`[:$@]${wk}\\b`).test(unquotedSqlStr)) {
