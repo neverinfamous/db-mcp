@@ -4924,13 +4924,14 @@ function normalizeParams(
             .trim()
             .toLowerCase(),
         ));
-    const isNumericArg = (v: unknown): boolean =>
-      typeof v === "number" ||
-      typeof v === "bigint" ||
-      (typeof v === "string" &&
-        v.trim() !== "" &&
-        !/^0[xbo]/i.test(v.trim()) &&
-        Number.isFinite(Number(v.trim())));
+    const isNumericArg = (v: unknown): boolean => {
+      if (typeof v === "number" || typeof v === "bigint") return true;
+      if (typeof v === "string") {
+        const s = v.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+        return s !== "" && !/^0[xbo]/i.test(s) && Number.isFinite(Number(s));
+      }
+      return false;
+    };
     const isRegExpValue = (v: unknown): boolean =>
       v instanceof RegExp ||
       Object.prototype.toString.call(v) === "[object RegExp]";
@@ -5209,13 +5210,14 @@ function normalizeParams(
             .trim()
             .toLowerCase(),
         ));
-    const isNumericArg = (v: unknown): boolean =>
-      typeof v === "number" ||
-      typeof v === "bigint" ||
-      (typeof v === "string" &&
-        v.trim() !== "" &&
-        !/^0[xbo]/i.test(v.trim()) &&
-        Number.isFinite(Number(v.trim())));
+    const isNumericArg = (v: unknown): boolean => {
+      if (typeof v === "number" || typeof v === "bigint") return true;
+      if (typeof v === "string") {
+        const s = v.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+        return s !== "" && !/^0[xbo]/i.test(s) && Number.isFinite(Number(s));
+      }
+      return false;
+    };
     const hasColumnOpt = (v: unknown): boolean =>
       isRecord(v) &&
       !isBinaryOrDateValue(v) &&
@@ -5368,13 +5370,14 @@ function normalizeParams(
       typeof v === "string" &&
       ((v.trim().startsWith("{") && v.trim().endsWith("}")) ||
         (v.trim().startsWith("[") && v.trim().endsWith("]")));
-    const isNumericArg = (v: unknown): boolean =>
-      typeof v === "number" ||
-      typeof v === "bigint" ||
-      (typeof v === "string" &&
-        v.trim() !== "" &&
-        !/^0[xbo]/i.test(v.trim()) &&
-        Number.isFinite(Number(v.trim())));
+    const isNumericArg = (v: unknown): boolean => {
+      if (typeof v === "number" || typeof v === "bigint") return true;
+      if (typeof v === "string") {
+        const s = v.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+        return s !== "" && !/^0[xbo]/i.test(s) && Number.isFinite(Number(s));
+      }
+      return false;
+    };
     const isColIdentifier = (v: unknown): v is string =>
       typeof v === "string" &&
       /^(?:[a-zA-Z_][a-zA-Z0-9_.]*[a-zA-Z0-9]|[a-zA-Z]|"[^"]+"|'[^']+'|`[^`]+`|\[[^\]]+\])$/.test(
@@ -5590,13 +5593,14 @@ function normalizeParams(
         )
       );
     };
-    const isNumericArg = (v: unknown): boolean =>
-      typeof v === "number" ||
-      typeof v === "bigint" ||
-      (typeof v === "string" &&
-        v.trim() !== "" &&
-        !/^0[xbo]/i.test(v.trim()) &&
-        Number.isFinite(Number(v.trim())));
+    const isNumericArg = (v: unknown): boolean => {
+      if (typeof v === "number" || typeof v === "bigint") return true;
+      if (typeof v === "string") {
+        const s = v.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+        return s !== "" && !/^0[xbo]/i.test(s) && Number.isFinite(Number(s));
+      }
+      return false;
+    };
     const hasColumnOpt = (v: unknown): boolean =>
       isRecord(v) &&
       !isBinaryOrDateValue(v) &&
@@ -5829,13 +5833,14 @@ function normalizeParams(
           .toLowerCase()
           .replace(/[\s-]+/g, "_"),
       );
-    const isNumericArg = (v: unknown): boolean =>
-      typeof v === "number" ||
-      typeof v === "bigint" ||
-      (typeof v === "string" &&
-        v.trim() !== "" &&
-        !/^0[xbo]/i.test(v.trim()) &&
-        Number.isFinite(Number(v.trim())));
+    const isNumericArg = (v: unknown): boolean => {
+      if (typeof v === "number" || typeof v === "bigint") return true;
+      if (typeof v === "string") {
+        const s = v.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+        return s !== "" && !/^0[xbo]/i.test(s) && Number.isFinite(Number(s));
+      }
+      return false;
+    };
     const isWhereString = (v: unknown): boolean => {
       if (typeof v !== "string") return false;
       const trimmed = v.trim();
@@ -6087,13 +6092,14 @@ function normalizeParams(
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim()
         .toLowerCase();
-    const isNumericArg = (v: unknown): boolean =>
-      typeof v === "number" ||
-      typeof v === "bigint" ||
-      (typeof v === "string" &&
-        v.trim() !== "" &&
-        !/^0[xbo]/i.test(v.trim()) &&
-        Number.isFinite(Number(v.trim())));
+    const isNumericArg = (v: unknown): boolean => {
+      if (typeof v === "number" || typeof v === "bigint") return true;
+      if (typeof v === "string") {
+        const s = v.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+        return s !== "" && !/^0[xbo]/i.test(s) && Number.isFinite(Number(s));
+      }
+      return false;
+    };
     const isSchemaIdentifier = (s: string): boolean => {
       const cleaned = cleanSchemaStr(s);
       return cleaned !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleaned);
@@ -6328,13 +6334,14 @@ function normalizeParams(
         )
       );
     };
-    const isNumericArg = (v: unknown): boolean =>
-      typeof v === "number" ||
-      typeof v === "bigint" ||
-      (typeof v === "string" &&
-        v.trim() !== "" &&
-        !/^0[xbo]/i.test(v.trim()) &&
-        Number.isFinite(Number(v.trim())));
+    const isNumericArg = (v: unknown): boolean => {
+      if (typeof v === "number" || typeof v === "bigint") return true;
+      if (typeof v === "string") {
+        const s = v.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+        return s !== "" && !/^0[xbo]/i.test(s) && Number.isFinite(Number(s));
+      }
+      return false;
+    };
     const isSchemaIdentifier = (s: string): boolean => {
       const cleaned = cleanSchemaStr(s);
       return cleaned !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleaned);
@@ -6537,13 +6544,14 @@ function normalizeParams(
         )
       );
     };
-    const isNumericArg = (v: unknown): boolean =>
-      typeof v === "number" ||
-      typeof v === "bigint" ||
-      (typeof v === "string" &&
-        v.trim() !== "" &&
-        !/^0[xbo]/i.test(v.trim()) &&
-        Number.isFinite(Number(v.trim())));
+    const isNumericArg = (v: unknown): boolean => {
+      if (typeof v === "number" || typeof v === "bigint") return true;
+      if (typeof v === "string") {
+        const s = v.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+        return s !== "" && !/^0[xbo]/i.test(s) && Number.isFinite(Number(s));
+      }
+      return false;
+    };
     const isBooleanArg = (v: unknown): boolean =>
       typeof v === "boolean" ||
       (typeof v === "string" && /^(true|false)$/i.test(v.trim()));
@@ -6779,13 +6787,14 @@ function normalizeParams(
         )
       );
     };
-    const isNumericArg = (v: unknown): boolean =>
-      typeof v === "number" ||
-      typeof v === "bigint" ||
-      (typeof v === "string" &&
-        v.trim() !== "" &&
-        !/^0[xbo]/i.test(v.trim()) &&
-        Number.isFinite(Number(v.trim())));
+    const isNumericArg = (v: unknown): boolean => {
+      if (typeof v === "number" || typeof v === "bigint") return true;
+      if (typeof v === "string") {
+        const s = v.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+        return s !== "" && !/^0[xbo]/i.test(s) && Number.isFinite(Number(s));
+      }
+      return false;
+    };
     const isBooleanArg = (v: unknown): boolean =>
       typeof v === "boolean" ||
       (typeof v === "string" && /^(true|false)$/i.test(v.trim()));
@@ -7919,13 +7928,14 @@ function normalizeParams(
       typeof v === "string" &&
       !/[;]|--|\/\*/.test(v) &&
       (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
-    const isNumericArg = (v: unknown): boolean =>
-      typeof v === "number" ||
-      typeof v === "bigint" ||
-      (typeof v === "string" &&
-        v.trim() !== "" &&
-        !/^0[xbo]/i.test(v.trim()) &&
-        Number.isFinite(Number(v.trim())));
+    const isNumericArg = (v: unknown): boolean => {
+      if (typeof v === "number" || typeof v === "bigint") return true;
+      if (typeof v === "string") {
+        const s = v.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+        return s !== "" && !/^0[xbo]/i.test(s) && Number.isFinite(Number(s));
+      }
+      return false;
+    };
     const isStringArray = (v: unknown): boolean =>
       (Array.isArray(v) &&
         v.length > 0 &&
@@ -8334,13 +8344,14 @@ function normalizeParams(
       typeof v === "string" &&
       !/[;]|--|\/\*/.test(v) &&
       (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
-    const isNumericArg = (v: unknown): boolean =>
-      typeof v === "number" ||
-      typeof v === "bigint" ||
-      (typeof v === "string" &&
-        v.trim() !== "" &&
-        !/^0[xbo]/i.test(v.trim()) &&
-        Number.isFinite(Number(v.trim())));
+    const isNumericArg = (v: unknown): boolean => {
+      if (typeof v === "number" || typeof v === "bigint") return true;
+      if (typeof v === "string") {
+        const s = v.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+        return s !== "" && !/^0[xbo]/i.test(s) && Number.isFinite(Number(s));
+      }
+      return false;
+    };
     const isStringArray = (v: unknown): boolean =>
       (Array.isArray(v) &&
         v.length > 0 &&
@@ -8841,13 +8852,14 @@ function normalizeParams(
         /[=<>!]|\b(is|in|like|glob|between|and|or|not|null)\b/i.test(v)
       );
     };
-    const isNumericArg = (v: unknown): boolean =>
-      typeof v === "number" ||
-      typeof v === "bigint" ||
-      (typeof v === "string" &&
-        v.trim() !== "" &&
-        !/^0[xbo]/i.test(v.trim()) &&
-        Number.isFinite(Number(v.trim())));
+    const isNumericArg = (v: unknown): boolean => {
+      if (typeof v === "number" || typeof v === "bigint") return true;
+      if (typeof v === "string") {
+        const s = v.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+        return s !== "" && !/^0[xbo]/i.test(s) && Number.isFinite(Number(s));
+      }
+      return false;
+    };
     const isBooleanArg = (v: unknown): boolean =>
       typeof v === "boolean" ||
       (typeof v === "string" && /^(true|false)$/i.test(v.trim()));
@@ -10631,13 +10643,14 @@ function normalizeParams(
           .trim()
           .toLowerCase(),
       );
-    const isNumericArg = (v: unknown): boolean =>
-      typeof v === "number" ||
-      typeof v === "bigint" ||
-      (typeof v === "string" &&
-        v.trim() !== "" &&
-        !/^0[xbo]/i.test(v.trim()) &&
-        Number.isFinite(Number(v.trim())));
+    const isNumericArg = (v: unknown): boolean => {
+      if (typeof v === "number" || typeof v === "bigint") return true;
+      if (typeof v === "string") {
+        const s = v.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+        return s !== "" && !/^0[xbo]/i.test(s) && Number.isFinite(Number(s));
+      }
+      return false;
+    };
     const isStringArray = (v: unknown): boolean =>
       Array.isArray(v) && v.length > 0 && v.every((item) => typeof item === "string");
     const isStringSet = (v: unknown): boolean => {
@@ -11917,13 +11930,14 @@ function normalizeParams(
       typeof v === "string" &&
       !/[;]|--|\/\*/.test(v) &&
       (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
-    const isNumericArg = (v: unknown): boolean =>
-      typeof v === "number" ||
-      typeof v === "bigint" ||
-      (typeof v === "string" &&
-        v.trim() !== "" &&
-        !/^0[xbo]/i.test(v.trim()) &&
-        Number.isFinite(Number(v.trim())));
+    const isNumericArg = (v: unknown): boolean => {
+      if (typeof v === "number" || typeof v === "bigint") return true;
+      if (typeof v === "string") {
+        const s = v.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+        return s !== "" && !/^0[xbo]/i.test(s) && Number.isFinite(Number(s));
+      }
+      return false;
+    };
     const classifyHypothesisTest = (
       v: unknown,
     ): "ttest_one" | "ttest_two" | "chi_square" | undefined => {
@@ -12317,13 +12331,14 @@ function normalizeParams(
       typeof v === "string" &&
       !/[;]|--|\/\*/.test(v) &&
       (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
-    const isNumericArg = (v: unknown): boolean =>
-      typeof v === "number" ||
-      typeof v === "bigint" ||
-      (typeof v === "string" &&
-        v.trim() !== "" &&
-        !/^0[xbo]/i.test(v.trim()) &&
-        Number.isFinite(Number(v.trim())));
+    const isNumericArg = (v: unknown): boolean => {
+      if (typeof v === "number" || typeof v === "bigint") return true;
+      if (typeof v === "string") {
+        const s = v.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+        return s !== "" && !/^0[xbo]/i.test(s) && Number.isFinite(Number(s));
+      }
+      return false;
+    };
     const isStringArray = (v: unknown): boolean =>
       (Array.isArray(v) &&
         v.length > 0 &&
@@ -12677,13 +12692,14 @@ function normalizeParams(
       typeof v === "string" &&
       !/[;]|--|\/\*/.test(v) &&
       (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
-    const isNumericArg = (v: unknown): boolean =>
-      typeof v === "number" ||
-      typeof v === "bigint" ||
-      (typeof v === "string" &&
-        v.trim() !== "" &&
-        !/^0[xbo]/i.test(v.trim()) &&
-        Number.isFinite(Number(v.trim())));
+    const isNumericArg = (v: unknown): boolean => {
+      if (typeof v === "number" || typeof v === "bigint") return true;
+      if (typeof v === "string") {
+        const s = v.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+        return s !== "" && !/^0[xbo]/i.test(s) && Number.isFinite(Number(s));
+      }
+      return false;
+    };
     const isStringArray = (v: unknown): boolean =>
       (Array.isArray(v) &&
         v.length > 0 &&
@@ -12755,6 +12771,13 @@ function normalizeParams(
     let didSplitDottedRunningTotalArg0 = false;
     if (args.length >= 1 && typeof args[0] === "string") {
       const split0 = splitUnquotedDottedRunningTotal(args[0]);
+      const cleanArg0 = args[0]
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const cleanArg1 =
+        typeof args[1] === "string"
+          ? args[1].replace(/^["'`[]|["'`\]]$/g, "").trim()
+          : "";
       if (split0 !== null) {
         const cleanSplit0Table = split0.table
           .replace(/^["'`[]|["'`\]]$/g, "")
@@ -12790,6 +12813,19 @@ function normalizeParams(
             "sortColumn" in args[2] ||
             "sort_column" in args[2]);
         if (
+          !["main", "temp"].includes(cleanSplit0Table) &&
+          ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          args.length >= 3
+        ) {
+          const rawTbl = split0.table.trim();
+          const combinedTbl =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+            /^["'`[].*["'`\]]$/.test(rawTbl)
+              ? `${cleanArg1}.${rawTbl}`
+              : `"${cleanArg1}"."${rawTbl.replace(/"/g, '""')}"`;
+          args = [combinedTbl, split0.column, ...args.slice(2)];
+          didSplitDottedRunningTotalArg0 = true;
+        } else if (
           isThreePart ||
           (!["main", "temp"].includes(cleanSplit0Table) &&
             (args.length === 1 ||
@@ -12803,6 +12839,68 @@ function normalizeParams(
                   (isRecord(args[2]) && !hasOrderKeyInArg2)))))
         ) {
           args = [split0.table, split0.column, ...args.slice(1)];
+          didSplitDottedRunningTotalArg0 = true;
+        }
+      } else if (typeof args[1] === "string") {
+        const split1 = splitUnquotedDottedRunningTotal(args[1]);
+        if (split1 !== null) {
+          const cleanSplit1Table = split1.table
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim();
+          if (args.length === 2 && hasOrderModifier(split1.column)) {
+            args = [split1.table, args[0], split1.column];
+            didSplitDottedRunningTotalArg0 = true;
+          } else if (
+            cleanArg0 !== "" &&
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+            cleanArg0.toLowerCase() !== cleanSplit1Table.toLowerCase() &&
+            !isDirectionOnly(args[0]) &&
+            !isNumericArg(args[0]) &&
+            !isWhereString(args[0]) &&
+            !hasOrderModifier(args[0]) &&
+            (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+              (args.length >= 3 && !hasOrderModifier(split1.column)))
+          ) {
+            const rawTbl = split1.table.trim();
+            const combinedTbl =
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+              /^["'`[].*["'`\]]$/.test(rawTbl)
+                ? `${cleanArg0}.${rawTbl}`
+                : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+            args = [combinedTbl, split1.column, ...args.slice(2)];
+            didSplitDottedRunningTotalArg0 = true;
+          }
+        } else if (
+          args.length >= 3 &&
+          ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+          typeof args[2] === "string"
+        ) {
+          const split2 = splitUnquotedDottedRunningTotal(args[2]);
+          if (split2 !== null && hasOrderModifier(split2.column)) {
+            args = [
+              `${cleanArg0}.${split2.table}`,
+              args[1],
+              split2.column,
+              ...args.slice(3),
+            ];
+            didSplitDottedRunningTotalArg0 = true;
+          }
+        }
+      } else if (args.length >= 2 && isStringArray(args[1])) {
+        const arr1 =
+          args[1] instanceof Set ||
+          Object.prototype.toString.call(args[1]) === "[object Set]"
+            ? Array.from(args[1] as Iterable<string>)
+            : (args[1] as string[]);
+        const firstColOnly = (arr1[0] ?? "")
+          .trim()
+          .replace(
+            /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
+            "",
+          );
+        const splitArr1 = splitUnquotedDottedRunningTotal(firstColOnly);
+        if (splitArr1 !== null) {
+          args = [splitArr1.table, args[0], ...args.slice(1)];
           didSplitDottedRunningTotalArg0 = true;
         }
       }
@@ -12945,7 +13043,8 @@ function normalizeParams(
       ((typeof args[3] === "string" &&
         !isNumericArg(args[3]) &&
         !isWhereString(args[3]) &&
-        hasOrderModifier(args[3])) ||
+        (hasOrderModifier(args[3]) ||
+          (isSingleColArg(args[3]) && isDirectionOnly(args[4])))) ||
         (args.length === 4 && hasOrderByOption));
 
     const dynamicMapping: string[] = isSwappedPartitionOrder
@@ -13031,13 +13130,14 @@ function normalizeParams(
       typeof v === "string" &&
       !/[;]|--|\/\*/.test(v) &&
       (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
-    const isNumericArg = (v: unknown): boolean =>
-      typeof v === "number" ||
-      typeof v === "bigint" ||
-      (typeof v === "string" &&
-        v.trim() !== "" &&
-        !/^0[xbo]/i.test(v.trim()) &&
-        Number.isFinite(Number(v.trim())));
+    const isNumericArg = (v: unknown): boolean => {
+      if (typeof v === "number" || typeof v === "bigint") return true;
+      if (typeof v === "string") {
+        const s = v.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+        return s !== "" && !/^0[xbo]/i.test(s) && Number.isFinite(Number(s));
+      }
+      return false;
+    };
     const isStringArray = (v: unknown): boolean =>
       (Array.isArray(v) &&
         v.length > 0 &&
@@ -13109,6 +13209,13 @@ function normalizeParams(
     let didSplitDottedMovingAvgArg0 = false;
     if (args.length >= 1 && typeof args[0] === "string") {
       const split0 = splitUnquotedDottedMovingAvg(args[0]);
+      const cleanArg0 = args[0]
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const cleanArg1 =
+        typeof args[1] === "string"
+          ? args[1].replace(/^["'`[]|["'`\]]$/g, "").trim()
+          : "";
       if (split0 !== null) {
         const cleanSplit0Table = split0.table
           .replace(/^["'`[]|["'`\]]$/g, "")
@@ -13144,6 +13251,19 @@ function normalizeParams(
             "sortColumn" in args[2] ||
             "sort_column" in args[2]);
         if (
+          !["main", "temp"].includes(cleanSplit0Table) &&
+          ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          args.length >= 3
+        ) {
+          const rawTbl = split0.table.trim();
+          const combinedTbl =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+            /^["'`[].*["'`\]]$/.test(rawTbl)
+              ? `${cleanArg1}.${rawTbl}`
+              : `"${cleanArg1}"."${rawTbl.replace(/"/g, '""')}"`;
+          args = [combinedTbl, split0.column, ...args.slice(2)];
+          didSplitDottedMovingAvgArg0 = true;
+        } else if (
           isThreePart ||
           (!["main", "temp"].includes(cleanSplit0Table) &&
             (args.length === 1 ||
@@ -13160,6 +13280,68 @@ function normalizeParams(
                   (isRecord(args[2]) && !hasOrderKeyInArg2)))))
         ) {
           args = [split0.table, split0.column, ...args.slice(1)];
+          didSplitDottedMovingAvgArg0 = true;
+        }
+      } else if (typeof args[1] === "string") {
+        const split1 = splitUnquotedDottedMovingAvg(args[1]);
+        if (split1 !== null) {
+          const cleanSplit1Table = split1.table
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim();
+          if (args.length === 2 && hasOrderModifier(split1.column)) {
+            args = [split1.table, args[0], split1.column];
+            didSplitDottedMovingAvgArg0 = true;
+          } else if (
+            cleanArg0 !== "" &&
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+            cleanArg0.toLowerCase() !== cleanSplit1Table.toLowerCase() &&
+            !isDirectionOnly(args[0]) &&
+            !isNumericArg(args[0]) &&
+            !isWhereString(args[0]) &&
+            !hasOrderModifier(args[0]) &&
+            (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+              (args.length >= 3 && !hasOrderModifier(split1.column)))
+          ) {
+            const rawTbl = split1.table.trim();
+            const combinedTbl =
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+              /^["'`[].*["'`\]]$/.test(rawTbl)
+                ? `${cleanArg0}.${rawTbl}`
+                : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+            args = [combinedTbl, split1.column, ...args.slice(2)];
+            didSplitDottedMovingAvgArg0 = true;
+          }
+        } else if (
+          args.length >= 3 &&
+          ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+          typeof args[2] === "string"
+        ) {
+          const split2 = splitUnquotedDottedMovingAvg(args[2]);
+          if (split2 !== null && hasOrderModifier(split2.column)) {
+            args = [
+              `${cleanArg0}.${split2.table}`,
+              args[1],
+              split2.column,
+              ...args.slice(3),
+            ];
+            didSplitDottedMovingAvgArg0 = true;
+          }
+        }
+      } else if (args.length >= 2 && isStringArray(args[1])) {
+        const arr1 =
+          args[1] instanceof Set ||
+          Object.prototype.toString.call(args[1]) === "[object Set]"
+            ? Array.from(args[1] as Iterable<string>)
+            : (args[1] as string[]);
+        const firstColOnly = (arr1[0] ?? "")
+          .trim()
+          .replace(
+            /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
+            "",
+          );
+        const splitArr1 = splitUnquotedDottedMovingAvg(firstColOnly);
+        if (splitArr1 !== null) {
+          args = [splitArr1.table, args[0], ...args.slice(1)];
           didSplitDottedMovingAvgArg0 = true;
         }
       }
@@ -13310,7 +13492,8 @@ function normalizeParams(
         ((typeof args[4] === "string" &&
           !isNumericArg(args[4]) &&
           !isWhereString(args[4]) &&
-          hasOrderModifier(args[4])) ||
+          (hasOrderModifier(args[4]) ||
+            (isSingleColArg(args[4]) && isDirectionOnly(args[5])))) ||
           (args.length === 5 && hasOrderByOptionAt(4)));
       dynamicMapping = isSwappedAfterWindowSize
         ? ["table", "column", "windowSize", "partitionBy", "orderBy"]
@@ -13326,7 +13509,8 @@ function normalizeParams(
         ((typeof args[3] === "string" &&
           !isNumericArg(args[3]) &&
           !isWhereString(args[3]) &&
-          hasOrderModifier(args[3])) ||
+          (hasOrderModifier(args[3]) ||
+            (isSingleColArg(args[3]) && isDirectionOnly(args[4])))) ||
           (args.length === 4 && hasOrderByOptionAt(3)));
       const isPartitionWindowSizeOrder =
         args.length >= 5 &&
@@ -13339,7 +13523,8 @@ function normalizeParams(
         ((typeof args[4] === "string" &&
           !isNumericArg(args[4]) &&
           !isWhereString(args[4]) &&
-          hasOrderModifier(args[4])) ||
+          (hasOrderModifier(args[4]) ||
+            (isSingleColArg(args[4]) && isDirectionOnly(args[5])))) ||
           (args.length === 5 && hasOrderByOptionAt(4)));
       dynamicMapping = isPartitionWindowSizeOrder
         ? ["table", "column", "partitionBy", "windowSize", "orderBy"]
@@ -13423,13 +13608,14 @@ function normalizeParams(
       typeof v === "string" &&
       !/[;]|--|\/\*/.test(v) &&
       (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
-    const isNumericArg = (v: unknown): boolean =>
-      typeof v === "number" ||
-      typeof v === "bigint" ||
-      (typeof v === "string" &&
-        v.trim() !== "" &&
-        !/^0[xbo]/i.test(v.trim()) &&
-        Number.isFinite(Number(v.trim())));
+    const isNumericArg = (v: unknown): boolean => {
+      if (typeof v === "number" || typeof v === "bigint") return true;
+      if (typeof v === "string") {
+        const s = v.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+        return s !== "" && !/^0[xbo]/i.test(s) && Number.isFinite(Number(s));
+      }
+      return false;
+    };
     const isStringArray = (v: unknown): boolean =>
       (Array.isArray(v) &&
         v.length > 0 &&
@@ -13804,13 +13990,14 @@ function normalizeParams(
       typeof v === "string" &&
       !/[;]|--|\/\*/.test(v) &&
       (/[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
-    const isNumericArg = (v: unknown): boolean =>
-      typeof v === "number" ||
-      typeof v === "bigint" ||
-      (typeof v === "string" &&
-        v.trim() !== "" &&
-        !/^0[xbo]/i.test(v.trim()) &&
-        Number.isFinite(Number(v.trim())));
+    const isNumericArg = (v: unknown): boolean => {
+      if (typeof v === "number" || typeof v === "bigint") return true;
+      if (typeof v === "string") {
+        const s = v.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+        return s !== "" && !/^0[xbo]/i.test(s) && Number.isFinite(Number(s));
+      }
+      return false;
+    };
     const isStringArray = (v: unknown): boolean =>
       (Array.isArray(v) &&
         v.length > 0 &&
@@ -21279,13 +21466,14 @@ function normalizeParams(
     methodName === "vectorCount" ||
     scopedKey === "vector.vectorCount"
   ) {
-    const isNumericArg = (v: unknown): boolean =>
-      typeof v === "number" ||
-      typeof v === "bigint" ||
-      (typeof v === "string" &&
-        v.trim() !== "" &&
-        !/^0[xbo]/i.test(v.trim()) &&
-        Number.isFinite(Number(v.trim())));
+    const isNumericArg = (v: unknown): boolean => {
+      if (typeof v === "number" || typeof v === "bigint") return true;
+      if (typeof v === "string") {
+        const s = v.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+        return s !== "" && !/^0[xbo]/i.test(s) && Number.isFinite(Number(s));
+      }
+      return false;
+    };
     const isWhereString = (v: unknown): boolean => {
       if (typeof v !== "string") return false;
       const trimmed = v.trim();
@@ -21404,13 +21592,14 @@ function normalizeParams(
     scopedKey === "vector.vectorStats" ||
     (groupName !== "monitoring" && methodName === "stats")
   ) {
-    const isNumericArg = (v: unknown): boolean =>
-      typeof v === "number" ||
-      typeof v === "bigint" ||
-      (typeof v === "string" &&
-        v.trim() !== "" &&
-        !/^0[xbo]/i.test(v.trim()) &&
-        Number.isFinite(Number(v.trim())));
+    const isNumericArg = (v: unknown): boolean => {
+      if (typeof v === "number" || typeof v === "bigint") return true;
+      if (typeof v === "string") {
+        const s = v.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+        return s !== "" && !/^0[xbo]/i.test(s) && Number.isFinite(Number(s));
+      }
+      return false;
+    };
     const isWhereString = (v: unknown): boolean => {
       if (typeof v !== "string") return false;
       const trimmed = v.trim();
@@ -25844,6 +26033,11 @@ function normalizeParams(
                         "database",
                         "db",
                         "alias",
+                        "table",
+                        "tableName",
+                        "table_name",
+                        "tbl",
+                        ...(argKeys.length > 1 ? ["name"] : []),
                         "orderDirection",
                         "sortOrder",
                         "dir",
@@ -25923,6 +26117,11 @@ function normalizeParams(
                         "database",
                         "db",
                         "alias",
+                        "table",
+                        "tableName",
+                        "table_name",
+                        "tbl",
+                        ...(argKeys.length > 1 ? ["name"] : []),
                         "orderDirection",
                         "sortOrder",
                         "dir",
@@ -26014,6 +26213,11 @@ function normalizeParams(
                         "database",
                         "db",
                         "alias",
+                        "table",
+                        "tableName",
+                        "table_name",
+                        "tbl",
+                        ...(argKeys.length > 1 ? ["name"] : []),
                         "orderDirection",
                         "sortOrder",
                         "dir",
@@ -26094,6 +26298,11 @@ function normalizeParams(
                         "database",
                         "db",
                         "alias",
+                        "table",
+                        "tableName",
+                        "table_name",
+                        "tbl",
+                        ...(argKeys.length > 1 ? ["name"] : []),
                         "orderDirection",
                         "sortOrder",
                         "dir",
@@ -26166,7 +26375,7 @@ function normalizeParams(
                                 typeof v === "number" ||
                                 typeof v === "bigint" ||
                                 (typeof v === "string" &&
-                                  /^\s*[-+]?\d+\s*$/.test(v))
+                                  /^\s*['"`]?\s*[-+]?\d+\s*['"`]?\s*$/.test(v))
                               );
                             })
                           : []),
@@ -26177,7 +26386,7 @@ function normalizeParams(
                                 typeof v === "number" ||
                                 typeof v === "bigint" ||
                                 (typeof v === "string" &&
-                                  /^\s*[-+]?\d+\s*$/.test(v))
+                                  /^\s*['"`]?\s*[-+]?\d+\s*['"`]?\s*$/.test(v))
                               );
                             })
                           : []),
@@ -26188,7 +26397,7 @@ function normalizeParams(
                                 typeof v === "number" ||
                                 typeof v === "bigint" ||
                                 (typeof v === "string" &&
-                                  /^\s*[-+]?\d+\s*$/.test(v))
+                                  /^\s*['"`]?\s*[-+]?\d+\s*['"`]?\s*$/.test(v))
                               );
                             })
                           : []),
@@ -26257,6 +26466,11 @@ function normalizeParams(
                         "database",
                         "db",
                         "alias",
+                        "table",
+                        "tableName",
+                        "table_name",
+                        "tbl",
+                        ...(argKeys.length > 1 ? ["name"] : []),
                         "orderDirection",
                         "sortOrder",
                         "dir",
@@ -26319,6 +26533,11 @@ function normalizeParams(
                         "database",
                         "db",
                         "alias",
+                        "table",
+                        "tableName",
+                        "table_name",
+                        "tbl",
+                        ...(argKeys.length > 1 ? ["name"] : []),
                         "orderDirection",
                         "sortOrder",
                         "dir",

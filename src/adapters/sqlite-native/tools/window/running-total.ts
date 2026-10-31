@@ -165,7 +165,21 @@ export function createRunningTotalTool(
                 input.table = swappedSchemaTable;
                 recovered = true;
               } catch {
-                // fall through to dotted table.column check
+                const cleanColSchema = unquoteIdentifier(input.column.trim());
+                if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanColSchema)) {
+                  const colSchemaTable = `${cleanColSchema}.${swappedTablePart}`;
+                  try {
+                    tableCheck = await validateWindowTableExists(
+                      adapter,
+                      colSchemaTable,
+                    );
+                    input.table = colSchemaTable;
+                    input.column = parsedFailed.table;
+                    recovered = true;
+                  } catch {
+                    // fall through to dotted table.column check
+                  }
+                }
               }
             }
             if (!recovered && input.partitionBy === undefined) {
@@ -215,6 +229,26 @@ export function createRunningTotalTool(
               }
             }
             if (!recovered) {
+              throw err;
+            }
+          } else if (
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
+            input.column.includes(".")
+          ) {
+            const splitCol = splitDottedTableColumn(input.column);
+            if (splitCol !== null) {
+              const candidateTable = `${cleanSchemaCandidate}.${splitCol.table.trim()}`;
+              try {
+                tableCheck = await validateWindowTableExists(
+                  adapter,
+                  candidateTable,
+                );
+                input.table = candidateTable;
+                input.column = splitCol.column;
+              } catch {
+                throw err;
+              }
+            } else {
               throw err;
             }
           } else if (

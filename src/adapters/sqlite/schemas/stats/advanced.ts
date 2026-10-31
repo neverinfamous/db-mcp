@@ -841,11 +841,13 @@ const coerceRankType = (val: unknown): unknown => {
 };
 
 const deriveTableFromOrderBy = (obj: Record<string, unknown>): void => {
-  if (
-    (obj["table"] === undefined ||
-      (typeof obj["table"] === "string" && obj["table"].trim() === "")) &&
-    typeof obj["orderBy"] === "string"
-  ) {
+  const isMissingTable =
+    obj["table"] === undefined ||
+    (typeof obj["table"] === "string" && obj["table"].trim() === "");
+  const isSchemaOnlyTable =
+    typeof obj["table"] === "string" &&
+    /^(?:main|temp)$/i.test(unquoteIdentifier(obj["table"].trim()));
+  if ((isMissingTable || isSchemaOnlyTable) && typeof obj["orderBy"] === "string") {
     const rawOrder = obj["orderBy"].trim();
     const maskedOrder = rawOrder.replace(
       /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
@@ -854,7 +856,14 @@ const deriveTableFromOrderBy = (obj: Record<string, unknown>): void => {
     const commaIdx = maskedOrder.indexOf(",");
     if (commaIdx === -1) {
       const splitOrder = splitLastUnquotedDot(rawOrder);
-      if (splitOrder !== null) {
+      if (
+        splitOrder !== null &&
+        (!isSchemaOnlyTable ||
+          !/^(?:main|temp)$/i.test(unquoteIdentifier(splitOrder.table.trim())))
+      ) {
+        if (isSchemaOnlyTable && obj["schema"] === undefined) {
+          obj["schema"] = obj["table"];
+        }
         obj["table"] = splitOrder.table;
         obj["orderBy"] = splitOrder.column;
       }
@@ -865,7 +874,14 @@ const deriveTableFromOrderBy = (obj: Record<string, unknown>): void => {
         "",
       );
       const splitFirst = splitLastUnquotedDot(firstColOnly);
-      if (splitFirst !== null) {
+      if (
+        splitFirst !== null &&
+        (!isSchemaOnlyTable ||
+          !/^(?:main|temp)$/i.test(unquoteIdentifier(splitFirst.table.trim())))
+      ) {
+        if (isSchemaOnlyTable && obj["schema"] === undefined) {
+          obj["schema"] = obj["table"];
+        }
         obj["table"] = splitFirst.table;
       }
     }
@@ -873,13 +889,22 @@ const deriveTableFromOrderBy = (obj: Record<string, unknown>): void => {
 };
 
 const deriveTableFromColumnOrOrderBy = (obj: Record<string, unknown>): void => {
-  if (
-    (obj["table"] === undefined ||
-      (typeof obj["table"] === "string" && obj["table"].trim() === "")) &&
-    typeof obj["column"] === "string"
-  ) {
+  const isMissingTable =
+    obj["table"] === undefined ||
+    (typeof obj["table"] === "string" && obj["table"].trim() === "");
+  const isSchemaOnlyTable =
+    typeof obj["table"] === "string" &&
+    /^(?:main|temp)$/i.test(unquoteIdentifier(obj["table"].trim()));
+  if ((isMissingTable || isSchemaOnlyTable) && typeof obj["column"] === "string") {
     const splitCol = splitLastUnquotedDot(obj["column"]);
-    if (splitCol !== null) {
+    if (
+      splitCol !== null &&
+      (!isSchemaOnlyTable ||
+        !/^(?:main|temp)$/i.test(unquoteIdentifier(splitCol.table.trim())))
+    ) {
+      if (isSchemaOnlyTable && obj["schema"] === undefined) {
+        obj["schema"] = obj["table"];
+      }
       obj["table"] = splitCol.table;
       obj["column"] = splitCol.column;
     }

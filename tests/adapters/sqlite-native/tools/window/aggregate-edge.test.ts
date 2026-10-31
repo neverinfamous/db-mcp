@@ -6,6 +6,10 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { getWindowTools } from "../../../../../src/adapters/sqlite-native/tools/window/index.js";
 import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
+import {
+  WindowRunningTotalSchema,
+  WindowMovingAvgSchema,
+} from "../../../../../src/adapters/sqlite/schemas/index.js";
 import type {
   RequestContext,
   ToolDefinition,
@@ -242,8 +246,250 @@ describe("Window Function Tools - Aggregate Edge Cases", () => {
       expect(attMaPos6.success).toBe(true);
       const eastMa = attMaPos6.rows.filter((r) => r.region === "East");
       expect(eastMa[1]?.moving_avg).toBe(400);
+
+      // 5. Attached DB dotted table.column + schema combinations
+      const attRtDotSchema = (await sqlite.stats["windowRunningTotal"]?.(
+        "sales_s9.revenue",
+        "att_s9",
+        "id ASC",
+      )) as {
+        success: boolean;
+        rows: { id: number; running_total: number }[];
+      };
+      expect(attRtDotSchema.success).toBe(true);
+      expect(attRtDotSchema.rows[1]?.running_total).toBe(800);
+
+      const attMaDotSchema = (await sqlite.stats["windowMovingAvg"]?.(
+        "sales_s9.revenue",
+        "att_s9",
+        "id ASC",
+        2,
+      )) as {
+        success: boolean;
+        rows: { id: number; moving_avg: number }[];
+      };
+      expect(attMaDotSchema.success).toBe(true);
+      expect(attMaDotSchema.rows[1]?.moving_avg).toBe(400);
+
+      const attRtSchemaDotColObj = (await sqlite.stats["windowRunningTotal"]?.(
+        "att_s9",
+        { column: "sales_s9.revenue", orderBy: "id ASC" },
+      )) as {
+        success: boolean;
+        rows: { id: number; running_total: number }[];
+      };
+      expect(attRtSchemaDotColObj.success).toBe(true);
+      expect(attRtSchemaDotColObj.rows[1]?.running_total).toBe(800);
     } finally {
       adapter.getDatabase().exec("DETACH DATABASE att_s9");
     }
+
+    // 6. Schema + dotted table.column, swapped partition+order+direction, omitted-table dotted orderBy, and quoted numbers
+    const rtSchemaDotCol = (await sqlite.stats["windowRunningTotal"]?.(
+      "main",
+      "p9_edge.val",
+      "id",
+      3,
+    )) as { success: boolean; rowCount: number; rows: { running_total: number }[] };
+    expect(rtSchemaDotCol.success).toBe(true);
+    expect(rtSchemaDotCol.rowCount).toBe(3);
+    expect(rtSchemaDotCol.rows[1]?.running_total).toBe(300);
+
+    const maSchemaDotCol = (await sqlite.stats["windowMovingAvg"]?.(
+      "main",
+      "p9_edge.val",
+      "id",
+      2,
+      3,
+    )) as { success: boolean; rowCount: number; rows: { moving_avg: number }[] };
+    expect(maSchemaDotCol.success).toBe(true);
+    expect(maSchemaDotCol.rowCount).toBe(3);
+    expect(maSchemaDotCol.rows[1]?.moving_avg).toBe(150);
+
+    const rtDotColSchema = (await sqlite.stats["windowRunningTotal"]?.(
+      "p9_edge.val",
+      "main",
+      "id",
+      3,
+    )) as { success: boolean; rowCount: number; rows: { running_total: number }[] };
+    expect(rtDotColSchema.success).toBe(true);
+    expect(rtDotColSchema.rows[1]?.running_total).toBe(300);
+
+    const maDotColSchema = (await sqlite.stats["windowMovingAvg"]?.(
+      "p9_edge.val",
+      "main",
+      "id",
+      2,
+      3,
+    )) as { success: boolean; rowCount: number; rows: { moving_avg: number }[] };
+    expect(maDotColSchema.success).toBe(true);
+    expect(maDotColSchema.rows[1]?.moving_avg).toBe(150);
+
+    const rtSchemaDotColObj = (await sqlite.stats["windowRunningTotal"]?.(
+      "main",
+      "p9_edge.val",
+      { orderBy: "id", limit: 3 },
+    )) as { success: boolean; rowCount: number };
+    expect(rtSchemaDotColObj.success).toBe(true);
+    expect(rtSchemaDotColObj.rowCount).toBe(3);
+
+    const maSchemaDotColObj = (await sqlite.stats["windowMovingAvg"]?.(
+      "main",
+      "p9_edge.val",
+      { orderBy: "id", windowSize: 2, limit: 3 },
+    )) as { success: boolean; rowCount: number };
+    expect(maSchemaDotColObj.success).toBe(true);
+    expect(maSchemaDotColObj.rowCount).toBe(3);
+
+    const rtDotColSchemaObj = (await sqlite.stats["windowRunningTotal"]?.(
+      "p9_edge.val",
+      "main",
+      { orderBy: "id", limit: 3 },
+    )) as { success: boolean; rowCount: number };
+    expect(rtDotColSchemaObj.success).toBe(true);
+    expect(rtDotColSchemaObj.rowCount).toBe(3);
+
+    const maDotColSchemaObj = (await sqlite.stats["windowMovingAvg"]?.(
+      "p9_edge.val",
+      "main",
+      { orderBy: "id", windowSize: 2, limit: 3 },
+    )) as { success: boolean; rowCount: number };
+    expect(maDotColSchemaObj.success).toBe(true);
+    expect(maDotColSchemaObj.rowCount).toBe(3);
+
+    const rtSchemaPosObj = (await sqlite.stats["windowRunningTotal"]?.(
+      "main",
+      { table: "p9_edge", column: "val", orderBy: "id", limit: 3 },
+    )) as { success: boolean; rowCount: number };
+    expect(rtSchemaPosObj.success).toBe(true);
+    expect(rtSchemaPosObj.rowCount).toBe(3);
+
+    const maSchemaPosObj = (await sqlite.stats["windowMovingAvg"]?.(
+      "main",
+      { table: "p9_edge", column: "val", orderBy: "id", windowSize: 2, limit: 3 },
+    )) as { success: boolean; rowCount: number };
+    expect(maSchemaPosObj.success).toBe(true);
+    expect(maSchemaPosObj.rowCount).toBe(3);
+
+    const rtSchemaPosDottedColObj = (await sqlite.stats["windowRunningTotal"]?.(
+      "main",
+      { column: "p9_edge.val", orderBy: "id", limit: 3 },
+    )) as { success: boolean; rowCount: number };
+    expect(rtSchemaPosDottedColObj.success).toBe(true);
+    expect(rtSchemaPosDottedColObj.rowCount).toBe(3);
+
+    const maSchemaPosDottedColObj = (await sqlite.stats["windowMovingAvg"]?.(
+      "main",
+      { column: "p9_edge.val", orderBy: "id", windowSize: 2, limit: 3 },
+    )) as { success: boolean; rowCount: number };
+    expect(maSchemaPosDottedColObj.success).toBe(true);
+    expect(maSchemaPosDottedColObj.rowCount).toBe(3);
+
+    const rtOmittedTblDottedOrder = (await sqlite.stats["windowRunningTotal"]?.({
+      column: "val",
+      orderBy: "p9_edge.id DESC",
+      limit: "'2'",
+      offset: '"1"',
+    })) as { success: boolean; rowCount: number; rows: { id: number }[] };
+    expect(rtOmittedTblDottedOrder.success).toBe(true);
+    expect(rtOmittedTblDottedOrder.rowCount).toBe(2);
+    expect(rtOmittedTblDottedOrder.rows[0]?.id).toBe(3);
+
+    const maOmittedTblDottedOrder = (await sqlite.stats["windowMovingAvg"]?.({
+      column: "val",
+      orderBy: "p9_edge.id DESC",
+      windowSize: "'2'",
+      preceding: '"1"',
+      following: "`0`",
+      limit: "'2'",
+      offset: '"1"',
+    })) as { success: boolean; rowCount: number; rows: { id: number }[] };
+    expect(maOmittedTblDottedOrder.success).toBe(true);
+    expect(maOmittedTblDottedOrder.rowCount).toBe(2);
+    expect(maOmittedTblDottedOrder.rows[0]?.id).toBe(3);
+
+    const rtSwappedPartOrderDir = (await sqlite.stats["windowRunningTotal"]?.(
+      "p9_edge",
+      "val",
+      '"desc"',
+      "id",
+      "DESC",
+      4,
+    )) as { success: boolean; rows: { id: number; running_total: number }[] };
+    expect(rtSwappedPartOrderDir.success).toBe(true);
+    expect(rtSwappedPartOrderDir.rows[0]?.id).toBe(2);
+    expect(rtSwappedPartOrderDir.rows[0]?.running_total).toBe(200);
+
+    const maSwappedPartOrderDir = (await sqlite.stats["windowMovingAvg"]?.(
+      "p9_edge",
+      "val",
+      '"desc"',
+      "id",
+      "DESC",
+      2,
+      4,
+    )) as { success: boolean; rows: { id: number; moving_avg: number }[] };
+    expect(maSwappedPartOrderDir.success).toBe(true);
+    expect(maSwappedPartOrderDir.rows[0]?.id).toBe(2);
+    expect(maSwappedPartOrderDir.rows[1]?.moving_avg).toBe(150);
+
+    const rtDotOrderPart = (await sqlite.stats["windowRunningTotal"]?.(
+      "p9_edge.val",
+      "id",
+      '"desc"',
+      4,
+    )) as { success: boolean; valueColumn: string; rows: { running_total: number }[] };
+    expect(rtDotOrderPart.success).toBe(true);
+    expect(rtDotOrderPart.valueColumn).toBe("val");
+    expect(rtDotOrderPart.rows[1]?.running_total).toBe(300);
+
+    const maDotOrderWinPart = (await sqlite.stats["windowMovingAvg"]?.(
+      "p9_edge.val",
+      "id",
+      2,
+      '"desc"',
+      4,
+    )) as { success: boolean; valueColumn: string; rows: { moving_avg: number }[] };
+    expect(maDotOrderWinPart.success).toBe(true);
+    expect(maDotOrderWinPart.valueColumn).toBe("val");
+    expect(maDotOrderWinPart.rows[1]?.moving_avg).toBe(150);
+
+    const maDotOrderPartWin = (await sqlite.stats["windowMovingAvg"]?.(
+      "p9_edge.val",
+      "id",
+      '"desc"',
+      2,
+      4,
+    )) as { success: boolean; valueColumn: string; rows: { moving_avg: number }[] };
+    expect(maDotOrderPartWin.success).toBe(true);
+    expect(maDotOrderPartWin.valueColumn).toBe("val");
+    expect(maDotOrderPartWin.rows[1]?.moving_avg).toBe(150);
+
+    // 7. WASM schema parity for schema-only table + dotted column/orderBy and quoted numbers
+    const wasmRtParsed = WindowRunningTotalSchema.parse({
+      table: "main",
+      column: "p9_edge.val",
+      orderBy: "id",
+      limit: "'3'",
+      offset: '"1"',
+    });
+    expect(wasmRtParsed.table).toBe("main.p9_edge");
+    expect(wasmRtParsed.column).toBe("val");
+    expect(wasmRtParsed.limit).toBe(3);
+    expect(wasmRtParsed.offset).toBe(1);
+
+    const wasmMaParsed = WindowMovingAvgSchema.parse({
+      table: "main",
+      column: "val",
+      orderBy: "p9_edge.id DESC",
+      windowSize: "'3'",
+      preceding: '"1"',
+      following: "`0`",
+    });
+    expect(wasmMaParsed.table).toBe("main.p9_edge");
+    expect(wasmMaParsed.orderBy).toBe("id DESC");
+    expect(wasmMaParsed.windowSize).toBe(3);
+    expect(wasmMaParsed.preceding).toBe(1);
+    expect(wasmMaParsed.following).toBe(0);
   });
 });

@@ -1515,7 +1515,21 @@ export function createWindowRunningTotalTool(adapter: SqliteAdapter): ToolDefini
                 input.table = swappedSchemaTable;
                 recovered = true;
               } catch {
-                // fall through
+                const cleanColSchema = unquoteIdentifier(input.column.trim());
+                if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanColSchema)) {
+                  const colSchemaTable = `${cleanColSchema}.${swappedTablePart}`;
+                  try {
+                    tableCheck = await validateTableExists(
+                      adapter,
+                      colSchemaTable,
+                    );
+                    input.table = colSchemaTable;
+                    input.column = parsedFailed.table;
+                    recovered = true;
+                  } catch {
+                    // fall through
+                  }
+                }
               }
             }
             if (!recovered && input.partitionBy === undefined) {
@@ -1565,6 +1579,23 @@ export function createWindowRunningTotalTool(adapter: SqliteAdapter): ToolDefini
               }
             }
             if (!recovered) {
+              throw err;
+            }
+          } else if (
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
+            input.column.includes(".")
+          ) {
+            const splitCol = splitDottedTableColumn(input.column);
+            if (splitCol !== null) {
+              const candidateTable = `${cleanSchemaCandidate}.${splitCol.table.trim()}`;
+              try {
+                tableCheck = await validateTableExists(adapter, candidateTable);
+                input.table = candidateTable;
+                input.column = splitCol.column;
+              } catch {
+                throw err;
+              }
+            } else {
               throw err;
             }
           } else if (
@@ -1884,7 +1915,21 @@ export function createWindowMovingAvgTool(adapter: SqliteAdapter): ToolDefinitio
                 input.table = swappedSchemaTable;
                 recovered = true;
               } catch {
-                // fall through
+                const cleanColSchema = unquoteIdentifier(input.column.trim());
+                if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanColSchema)) {
+                  const colSchemaTable = `${cleanColSchema}.${swappedTablePart}`;
+                  try {
+                    tableCheck = await validateTableExists(
+                      adapter,
+                      colSchemaTable,
+                    );
+                    input.table = colSchemaTable;
+                    input.column = parsedFailed.table;
+                    recovered = true;
+                  } catch {
+                    // fall through
+                  }
+                }
               }
             }
             if (!recovered && input.partitionBy === undefined) {
@@ -1934,6 +1979,23 @@ export function createWindowMovingAvgTool(adapter: SqliteAdapter): ToolDefinitio
               }
             }
             if (!recovered) {
+              throw err;
+            }
+          } else if (
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
+            input.column.includes(".")
+          ) {
+            const splitCol = splitDottedTableColumn(input.column);
+            if (splitCol !== null) {
+              const candidateTable = `${cleanSchemaCandidate}.${splitCol.table.trim()}`;
+              try {
+                tableCheck = await validateTableExists(adapter, candidateTable);
+                input.table = candidateTable;
+                input.column = splitCol.column;
+              } catch {
+                throw err;
+              }
+            } else {
               throw err;
             }
           } else if (
