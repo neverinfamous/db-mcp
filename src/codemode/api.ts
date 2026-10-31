@@ -13698,6 +13698,70 @@ function normalizeParams(
       return { table: tablePart, column: columnPart };
     };
 
+    if (args.length >= 2 && isNumericArg(args[0])) {
+      if (
+        args.length === 2 &&
+        isRecord(args[1]) &&
+        !isBinaryOrDateValue(args[1])
+      ) {
+        args = [{ buckets: args[0], ...args[1] }];
+      } else if (
+        args.length >= 3 &&
+        typeof args[1] === "string" &&
+        !isNumericArg(args[1]) &&
+        typeof args[2] === "string" &&
+        !isNumericArg(args[2]) &&
+        !isWhereString(args[2]) &&
+        !isDirectionOnly(args[2])
+      ) {
+        args = [args[1], args[2], args[0], ...args.slice(3)];
+      } else if (typeof args[1] === "string" || isStringArray(args[1])) {
+        args = [args[1], args[0], ...args.slice(2)];
+      }
+    }
+
+    if (
+      args.length >= 2 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string"
+    ) {
+      const clean0 = args[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const clean1 = args[1]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      if (["main", "temp"].includes(clean0.toLowerCase())) {
+        const split1 = splitUnquotedDottedNtile(args[1]);
+        if (
+          split1 !== null &&
+          !["main", "temp"].includes(
+            split1.table
+              .replace(/^["'`[]|["'`\]]$/g, "")
+              .trim()
+              .toLowerCase(),
+          )
+        ) {
+          args = [`${clean0}.${split1.table}`, split1.column, ...args.slice(2)];
+        }
+      } else if (["main", "temp"].includes(clean1.toLowerCase())) {
+        const split0 = splitUnquotedDottedNtile(args[0]);
+        if (
+          split0 !== null &&
+          !["main", "temp"].includes(
+            split0.table
+              .replace(/^["'`[]|["'`\]]$/g, "")
+              .trim()
+              .toLowerCase(),
+          )
+        ) {
+          args = [`${clean1}.${split0.table}`, split0.column, ...args.slice(2)];
+        }
+      }
+    }
+
     if (args.length >= 1 && typeof args[0] === "string") {
       const split0 = splitUnquotedDottedNtile(args[0]);
       if (
@@ -14009,8 +14073,82 @@ function normalizeParams(
     const isSamplingMethod = (v: unknown): boolean =>
       typeof v === "string" &&
       /^(random|systematic|stratified|bernoulli|reservoir)(?:[_-\s]*sampling)?$/i.test(
-        v.trim(),
+        v.trim().replace(/^["'`]+|["'`]+$/g, "").trim(),
       );
+    if (args.length >= 2 && isNumericArg(args[0])) {
+      if (
+        args.length === 2 &&
+        isRecord(args[1]) &&
+        !isBinaryOrDateValue(args[1])
+      ) {
+        const raw0 =
+          typeof args[0] === "string"
+            ? args[0].trim().replace(/^["'`]+|["'`]+$/g, "").trim()
+            : args[0];
+        const num0 = Number(raw0);
+        const key0 =
+          num0 > 0 && num0 < 1 && !Number.isInteger(num0)
+            ? "fraction"
+            : "sampleSize";
+        args = [{ [key0]: args[0], ...args[1] }];
+      } else if (
+        args.length >= 3 &&
+        typeof args[1] === "string" &&
+        typeof args[2] === "string" &&
+        (["main", "temp"].includes(
+          args[1]
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+            .toLowerCase(),
+        ) ||
+          ["main", "temp"].includes(
+            args[2]
+              .trim()
+              .replace(/^["'`[]|["'`\]]$/g, "")
+              .trim()
+              .toLowerCase(),
+          ))
+      ) {
+        args = [args[1], args[2], args[0], ...args.slice(3)];
+      } else if (typeof args[1] === "string" && !isNumericArg(args[1])) {
+        args = [args[1], args[0], ...args.slice(2)];
+      }
+    } else if (args.length >= 2 && isSamplingMethod(args[0])) {
+      if (
+        args.length === 2 &&
+        isRecord(args[1]) &&
+        !isBinaryOrDateValue(args[1])
+      ) {
+        args = [{ method: args[0], ...args[1] }];
+      } else if (
+        args.length >= 3 &&
+        typeof args[1] === "string" &&
+        typeof args[2] === "string" &&
+        (["main", "temp"].includes(
+          args[1]
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+            .toLowerCase(),
+        ) ||
+          ["main", "temp"].includes(
+            args[2]
+              .trim()
+              .replace(/^["'`[]|["'`\]]$/g, "")
+              .trim()
+              .toLowerCase(),
+          ))
+      ) {
+        args = [args[1], args[2], args[0], ...args.slice(3)];
+      } else if (
+        typeof args[1] === "string" &&
+        !isSamplingMethod(args[1]) &&
+        !isNumericArg(args[1])
+      ) {
+        args = [args[1], args[0], ...args.slice(2)];
+      }
+    }
     if (
       args.length >= 2 &&
       typeof args[0] === "string" &&
@@ -14026,11 +14164,13 @@ function normalizeParams(
       const isSwappedStrataMethod3Arg =
         args.length === 3 &&
         typeof args[2] === "string" &&
-        /^stratified(?:[_-\s]*sampling)?$/i.test(args[2].trim());
+        /^stratified(?:[_-\s]*sampling)?$/i.test(
+          args[2].trim().replace(/^["'`]+|["'`]+$/g, "").trim(),
+        );
       const isSwappedMainOrTemp =
         !isKnownSchema &&
         ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
-        !cleanArg0.includes(".") &&
+        !/^(?:main|temp)\./i.test(cleanArg0) &&
         !isSwappedStrataMethod3Arg;
       const isCustomSchemaSample =
         args.length >= 3 &&
@@ -14056,8 +14196,9 @@ function normalizeParams(
         !/[,[\]*]/.test(args[1])
       ) {
         const combinedTbl =
-          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
-          /^["'`[].*["'`\]]$/.test(rawTbl)
+          /^[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*$/.test(
+            rawTbl,
+          ) || /^["'`[].*["'`\]]$/.test(rawTbl)
             ? `${cleanArg0}.${rawTbl}`
             : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
@@ -14070,8 +14211,9 @@ function normalizeParams(
         !/[,[\]*]/.test(args[0])
       ) {
         const combinedTbl =
-          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
-          /^["'`[].*["'`\]]$/.test(rawArg0)
+          /^[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*$/.test(
+            rawArg0,
+          ) || /^["'`[].*["'`\]]$/.test(rawArg0)
             ? `${cleanArg1}.${rawArg0}`
             : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
@@ -14115,7 +14257,9 @@ function normalizeParams(
       );
     const hasStratifiedMethod = args.slice(1).some((a) => {
       if (typeof a === "string") {
-        return /^stratified(?:[_-\s]*sampling)?$/i.test(a.trim());
+        return /^stratified(?:[_-\s]*sampling)?$/i.test(
+          a.trim().replace(/^["'`]+|["'`]+$/g, "").trim(),
+        );
       }
       if (isRecord(a)) {
         const m =
@@ -14130,7 +14274,9 @@ function normalizeParams(
           a["algorithm"];
         return (
           typeof m === "string" &&
-          /^stratified(?:[_-\s]*sampling)?$/i.test(m.trim())
+          /^stratified(?:[_-\s]*sampling)?$/i.test(
+            m.trim().replace(/^["'`]+|["'`]+$/g, "").trim(),
+          )
         );
       }
       return false;
@@ -26620,10 +26766,16 @@ function normalizeParams(
                         "database",
                         "db",
                         "alias",
+                        "table",
+                        "tableName",
+                        "table_name",
+                        "tbl",
+                        ...(argKeys.length > 1 ? ["name"] : []),
                         "sampleSize",
                         "samplingMethod",
                         "sampleMethod",
                         "strataColumn",
+                        "strataCol",
                         "strata",
                         "stratum",
                         "stratifyBy",
@@ -26684,17 +26836,35 @@ function normalizeParams(
                                 return (
                                   typeof v === "string" &&
                                   /^(?:random|systematic|stratified|bernoulli|reservoir)(?:[_-\s]*sampling)?$/i.test(
-                                    v.trim(),
+                                    v
+                                      .trim()
+                                      .replace(/^["'`]+|["'`]+$/g, "")
+                                      .trim(),
                                   )
                                 );
                               },
                             )
                           : []),
                         ...(result["strataColumn"] === undefined
-                          ? ["partition"]
+                          ? [
+                              "partition",
+                              "column",
+                              "col",
+                              "columnName",
+                              "field",
+                              "targetColumn",
+                            ]
                           : []),
                         ...(result["selectColumns"] === undefined
-                          ? ["columns", "select", "cols", "fields"]
+                          ? [
+                              "columns",
+                              "select",
+                              "cols",
+                              "fields",
+                              "column",
+                              "col",
+                              "field",
+                            ]
                           : []),
                       ])
                     : methodName === "split" ||

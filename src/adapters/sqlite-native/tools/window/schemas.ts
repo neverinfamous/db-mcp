@@ -893,6 +893,24 @@ const resolveNtileAliases = (raw: unknown): unknown => {
     copy["buckets"] = copy["n"];
     delete copy["n"];
   }
+  const isNumericTableVal =
+    typeof copy["table"] === "number" ||
+    typeof copy["table"] === "bigint" ||
+    (typeof copy["table"] === "string" &&
+      /^\s*["'`]?\s*[-+]?\d+\s*["'`]?\s*$/.test(copy["table"]));
+  if (isNumericTableVal) {
+    if (copy["buckets"] === undefined) {
+      copy["buckets"] = copy["table"];
+      delete copy["table"];
+    } else if (
+      typeof copy["buckets"] === "string" &&
+      !/^\s*["'`]?\s*[-+]?\d+\s*["'`]?\s*$/.test(copy["buckets"])
+    ) {
+      const tmp = copy["table"];
+      copy["table"] = copy["buckets"];
+      copy["buckets"] = tmp;
+    }
+  }
   const obj = resolveRowNumberAliases(copy) as Record<string, unknown>;
   if (obj["valueColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["valueColumn"];
   if (obj["targetColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["targetColumn"];

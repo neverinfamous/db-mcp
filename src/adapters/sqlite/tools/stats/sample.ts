@@ -62,12 +62,18 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
             rec["strata"] ??
             rec["stratum"] ??
             rec["stratifyBy"] ??
+            rec["strataCol"] ??
             rec["groupBy"] ??
             rec["groupByColumn"] ??
             rec["groupColumn"] ??
             rec["partitionBy"] ??
             rec["partition"] ??
-            rec["partitionColumn"];
+            rec["partitionColumn"] ??
+            rec["column"] ??
+            rec["col"] ??
+            rec["columnName"] ??
+            rec["field"] ??
+            rec["targetColumn"];
           if (
             tableCandidate === undefined &&
             typeof strataCandidate === "string"

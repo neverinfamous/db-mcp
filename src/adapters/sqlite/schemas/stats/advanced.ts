@@ -553,7 +553,12 @@ const SAMPLING_METHOD_MAP: Record<string, string> = {
 
 const coerceSamplingMethod = (val: unknown): unknown => {
   if (typeof val === "string") {
-    const normalized = val.trim().toLowerCase().replace(/[\s-]+/g, "_");
+    const normalized = val
+      .trim()
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .trim()
+      .toLowerCase()
+      .replace(/[\s-]+/g, "_");
     return SAMPLING_METHOD_MAP[normalized] ?? val;
   }
   return val;
@@ -645,6 +650,67 @@ const resolveSampleAliases = (raw: unknown): unknown => {
   if (obj["partitionBy"] !== undefined && obj["strataColumn"] === undefined) obj["strataColumn"] = obj["partitionBy"];
   if (obj["partition"] !== undefined && obj["strataColumn"] === undefined) obj["strataColumn"] = obj["partition"];
   if (obj["partitionColumn"] !== undefined && obj["strataColumn"] === undefined) obj["strataColumn"] = obj["partitionColumn"];
+  if (obj["strataCol"] !== undefined && obj["strataColumn"] === undefined) obj["strataColumn"] = obj["strataCol"];
+  for (const colKey of ["column", "col", "columnName", "field", "targetColumn"] as const) {
+    if (obj[colKey] !== undefined) {
+      if (
+        typeof obj[colKey] === "string" &&
+        obj["strataColumn"] === undefined &&
+        (coerceSamplingMethod(obj["method"]) === "stratified" ||
+          (!obj[colKey].includes(",") && !obj[colKey].includes("*")))
+      ) {
+        obj["strataColumn"] = obj[colKey];
+      } else if (obj["selectColumns"] === undefined) {
+        obj["selectColumns"] = obj[colKey];
+      }
+    }
+  }
+  if (
+    (typeof obj["table"] === "number" ||
+      typeof obj["table"] === "bigint" ||
+      (typeof obj["table"] === "string" &&
+        /^\s*\d+(?:\.\d+)?\s*$/.test(obj["table"]))) &&
+    typeof obj["sampleSize"] === "string" &&
+    !/^\s*\d+(?:\.\d+)?\s*$/.test(obj["sampleSize"])
+  ) {
+    const tmp = obj["table"];
+    obj["table"] = obj["sampleSize"];
+    obj["sampleSize"] = tmp;
+  }
+  if (
+    typeof obj["table"] === "string" &&
+    typeof coerceSamplingMethod(obj["table"]) === "string" &&
+    (coerceSamplingMethod(obj["table"]) as string) in SAMPLING_METHOD_MAP &&
+    typeof obj["method"] === "string" &&
+    !((coerceSamplingMethod(obj["method"]) as string) in SAMPLING_METHOD_MAP)
+  ) {
+    const tmp = obj["table"];
+    obj["table"] = obj["method"];
+    obj["method"] = tmp;
+  }
+  const isMissingSampleTable =
+    obj["table"] === undefined ||
+    (typeof obj["table"] === "string" && obj["table"].trim() === "");
+  const isSchemaOnlySampleTable =
+    typeof obj["table"] === "string" &&
+    /^(?:main|temp)$/i.test(unquoteIdentifier(obj["table"].trim()));
+  if (
+    (isMissingSampleTable || isSchemaOnlySampleTable) &&
+    typeof obj["strataColumn"] === "string"
+  ) {
+    const splitStrata = splitLastUnquotedDot(obj["strataColumn"]);
+    if (
+      splitStrata !== null &&
+      (!isSchemaOnlySampleTable ||
+        !/^(?:main|temp)$/i.test(unquoteIdentifier(splitStrata.table.trim())))
+    ) {
+      if (isSchemaOnlySampleTable && obj["schema"] === undefined) {
+        obj["schema"] = obj["table"];
+      }
+      obj["table"] = splitStrata.table;
+      obj["strataColumn"] = splitStrata.column;
+    }
+  }
   if (obj["ratio"] !== undefined && obj["fraction"] === undefined) obj["fraction"] = obj["ratio"];
   if (obj["rate"] !== undefined && obj["fraction"] === undefined) obj["fraction"] = obj["rate"];
   if (obj["probability"] !== undefined && obj["fraction"] === undefined) obj["fraction"] = obj["probability"];
@@ -1223,6 +1289,24 @@ const resolveNtileAliases = (raw: unknown): unknown => {
   if (copy["n"] !== undefined && copy["buckets"] === undefined) {
     copy["buckets"] = copy["n"];
     delete copy["n"];
+  }
+  const isNumericTableVal =
+    typeof copy["table"] === "number" ||
+    typeof copy["table"] === "bigint" ||
+    (typeof copy["table"] === "string" &&
+      /^\s*["'`]?\s*[-+]?\d+\s*["'`]?\s*$/.test(copy["table"]));
+  if (isNumericTableVal) {
+    if (copy["buckets"] === undefined) {
+      copy["buckets"] = copy["table"];
+      delete copy["table"];
+    } else if (
+      typeof copy["buckets"] === "string" &&
+      !/^\s*["'`]?\s*[-+]?\d+\s*["'`]?\s*$/.test(copy["buckets"])
+    ) {
+      const tmp = copy["table"];
+      copy["table"] = copy["buckets"];
+      copy["buckets"] = tmp;
+    }
   }
   const obj = resolveWindowRowNumberAliases(copy) as Record<string, unknown>;
   if (obj["valueColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["valueColumn"];
