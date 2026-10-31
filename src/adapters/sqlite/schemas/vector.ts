@@ -674,23 +674,37 @@ const applyVectorTableScope = (val: unknown): unknown => {
     return val;
   }
   const record = { ...(val as Record<string, unknown>) };
-  if (record["table"] === undefined && record["tableName"] === undefined) {
+  if (
+    (record["table"] === undefined || record["table"] === null) &&
+    (record["tableName"] === undefined || record["tableName"] === null)
+  ) {
     for (const colKey of ["idColumn", "vectorColumn"] as const) {
       const colVal = record[colKey];
       if (typeof colVal === "string" && colVal.includes(".")) {
-        const colParsed = parseTableReference(colVal.trim());
+        const rawTrimmed = colVal.trim();
+        let colParsed = parseTableReference(rawTrimmed);
+        const wasOuterQuoted =
+          colParsed.schema === undefined && colParsed.table.includes(".");
+        if (wasOuterQuoted) {
+          colParsed = parseTableReference(colParsed.table);
+        }
         if (
           colParsed.schema !== undefined &&
           colParsed.schema.trim() !== "" &&
           colParsed.table.trim() !== ""
         ) {
           const subParsed = parseTableReference(colParsed.table);
-          record["table"] =
+          const isThreePart =
             subParsed.schema !== undefined &&
             subParsed.schema.trim() !== "" &&
-            subParsed.table.trim() !== ""
-              ? `${colParsed.schema}.${subParsed.schema}`
-              : colParsed.schema;
+            subParsed.table.trim() !== "";
+          record["table"] = isThreePart
+            ? `${colParsed.schema}.${subParsed.schema}`
+            : colParsed.schema;
+          delete record["tableName"];
+          if (wasOuterQuoted) {
+            record[colKey] = isThreePart ? subParsed.table : colParsed.table;
+          }
           break;
         }
       }

@@ -29,6 +29,7 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import {
+  parseTableReference,
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
@@ -70,40 +71,141 @@ async function resolveVectorMetadataTarget(
   let resolvedTable = await resolveVectorTableTarget(adapter, tableInput);
   if (vectorColumnInput === undefined) {
     let pragmaRows: Record<string, unknown>[] | undefined;
-    if (resolvedTable.schema !== undefined) {
-      const schemaPrefix = `${quoteSingleIdentifier(resolvedTable.schema)}.`;
+    if (
+      resolvedTable.schema !== undefined ||
+      resolvedTable.table.includes(".")
+    ) {
+      const schemaPrefix =
+        resolvedTable.schema !== undefined
+          ? `${quoteSingleIdentifier(resolvedTable.schema)}.`
+          : "";
       try {
         const pragmaResult = await adapter.executeReadQuery(
           `PRAGMA ${schemaPrefix}table_xinfo(${quoteSingleIdentifier(resolvedTable.table)})`,
         );
         pragmaRows = pragmaResult.rows;
       } catch {
-        const originalSchema = resolvedTable.schema;
-        const originalTable = resolvedTable.table;
-        try {
-          const dbList = await adapter.executeReadQuery("PRAGMA database_list");
-          const dbNames = (dbList.rows ?? [])
-            .map((r) => (typeof r["name"] === "string" ? r["name"] : ""))
-            .filter(Boolean);
-          const schemaFromTable = dbNames.find(
-            (n) => n.toLowerCase() === originalTable.toLowerCase(),
-          );
-          if (schemaFromTable !== undefined) {
-            const candidateTable = originalSchema;
-            const altPragma = await adapter.executeReadQuery(
-              `PRAGMA ${quoteSingleIdentifier(schemaFromTable)}.table_xinfo(${quoteSingleIdentifier(candidateTable)})`,
-            );
-            if (altPragma.rows && altPragma.rows.length > 0) {
-              resolvedTable = {
-                safeTable: `${quoteSingleIdentifier(schemaFromTable)}.${quoteSingleIdentifier(candidateTable)}`,
-                schema: schemaFromTable,
-                table: candidateTable,
-              };
-              pragmaRows = altPragma.rows;
-            }
+        // Fall through to fallback resolution below
+      }
+      if (!pragmaRows || pragmaRows.length === 0) {
+        let originalSchema = resolvedTable.schema;
+        let originalTable = resolvedTable.table;
+        if (originalSchema === undefined && originalTable.includes(".")) {
+          const splitOuter = parseTableReference(originalTable);
+          if (
+            splitOuter.schema !== undefined &&
+            splitOuter.schema.trim() !== "" &&
+            splitOuter.table.trim() !== ""
+          ) {
+            originalSchema = splitOuter.schema;
+            originalTable = splitOuter.table;
           }
-        } catch {
-          // Fall through to let downstream query report TABLE_NOT_FOUND
+        }
+        if (originalSchema !== undefined) {
+          try {
+            const dbList =
+              await adapter.executeReadQuery("PRAGMA database_list");
+            const dbNames = (dbList.rows ?? [])
+              .map((r) => (typeof r["name"] === "string" ? r["name"] : ""))
+              .filter(Boolean);
+            const schemaFromResolved = dbNames.find(
+              (n) => n.toLowerCase() === originalSchema.toLowerCase(),
+            );
+            const schemaFromTable = dbNames.find(
+              (n) => n.toLowerCase() === originalTable.toLowerCase(),
+            );
+            if (schemaFromTable !== undefined) {
+              const candidateTable = originalSchema;
+              const altPragma = await adapter.executeReadQuery(
+                `PRAGMA ${quoteSingleIdentifier(schemaFromTable)}.table_xinfo(${quoteSingleIdentifier(candidateTable)})`,
+              );
+              if (altPragma.rows && altPragma.rows.length > 0) {
+                resolvedTable = {
+                  safeTable: `${quoteSingleIdentifier(schemaFromTable)}.${quoteSingleIdentifier(candidateTable)}`,
+                  schema: schemaFromTable,
+                  table: candidateTable,
+                };
+                pragmaRows = altPragma.rows;
+              }
+            }
+            if (
+              (!pragmaRows || pragmaRows.length === 0) &&
+              schemaFromResolved !== undefined &&
+              originalTable.includes(".")
+            ) {
+              let subParsed = parseTableReference(originalTable);
+              if (
+                subParsed.schema === undefined &&
+                subParsed.table.includes(".")
+              ) {
+                subParsed = parseTableReference(subParsed.table);
+              }
+              if (
+                subParsed.schema !== undefined &&
+                subParsed.schema.trim() !== "" &&
+                subParsed.table.trim() !== ""
+              ) {
+                const altPragma = await adapter.executeReadQuery(
+                  `PRAGMA ${quoteSingleIdentifier(schemaFromResolved)}.table_xinfo(${quoteSingleIdentifier(subParsed.schema)})`,
+                );
+                if (altPragma.rows && altPragma.rows.length > 0) {
+                  resolvedTable = {
+                    safeTable: `${quoteSingleIdentifier(schemaFromResolved)}.${quoteSingleIdentifier(subParsed.schema)}`,
+                    schema: schemaFromResolved,
+                    table: subParsed.schema,
+                  };
+                  pragmaRows = altPragma.rows;
+                  const extractedVc = await resolveVectorColumn(
+                    adapter,
+                    resolvedTable,
+                    subParsed.table,
+                  );
+                  return {
+                    resolvedTable,
+                    vectorColumn: extractedVc,
+                    rawVectorCol: unquoteIdentifier(extractedVc),
+                    pragmaRows,
+                  };
+                }
+              }
+            }
+            if (
+              (!pragmaRows || pragmaRows.length === 0) &&
+              schemaFromResolved === undefined &&
+              !originalTable.includes(".")
+            ) {
+              for (const searchSchema of ["temp", "main"]) {
+                const foundDb = dbNames.find(
+                  (n) => n.toLowerCase() === searchSchema,
+                );
+                if (foundDb === undefined) continue;
+                const altPragma = await adapter.executeReadQuery(
+                  `PRAGMA ${quoteSingleIdentifier(foundDb)}.table_xinfo(${quoteSingleIdentifier(originalSchema)})`,
+                );
+                if (altPragma.rows && altPragma.rows.length > 0) {
+                  resolvedTable = {
+                    safeTable: `${quoteSingleIdentifier(foundDb)}.${quoteSingleIdentifier(originalSchema)}`,
+                    schema: foundDb,
+                    table: originalSchema,
+                  };
+                  pragmaRows = altPragma.rows;
+                  const extractedVc = await resolveVectorColumn(
+                    adapter,
+                    resolvedTable,
+                    originalTable,
+                  );
+                  return {
+                    resolvedTable,
+                    vectorColumn: extractedVc,
+                    rawVectorCol: unquoteIdentifier(extractedVc),
+                    pragmaRows,
+                  };
+                }
+              }
+            }
+          } catch {
+            // Fall through to let downstream query report TABLE_NOT_FOUND
+          }
         }
       }
     }
@@ -132,14 +234,35 @@ async function resolveVectorMetadataTarget(
       `PRAGMA ${schemaPrefix}table_xinfo(${quoteSingleIdentifier(resolvedTable.table)})`,
     );
   } catch {
-    if (resolvedTable.schema !== undefined) {
-      const originalSchema = resolvedTable.schema;
-      const originalTable = resolvedTable.table;
+    // Fall through to fallback resolution below
+  }
+
+  if (
+    (!pragmaResult?.rows || pragmaResult.rows.length === 0) &&
+    (resolvedTable.schema !== undefined || resolvedTable.table.includes("."))
+  ) {
+    let originalSchema = resolvedTable.schema;
+    let originalTable = resolvedTable.table;
+    if (originalSchema === undefined && originalTable.includes(".")) {
+      const splitOuter = parseTableReference(originalTable);
+      if (
+        splitOuter.schema !== undefined &&
+        splitOuter.schema.trim() !== "" &&
+        splitOuter.table.trim() !== ""
+      ) {
+        originalSchema = splitOuter.schema;
+        originalTable = splitOuter.table;
+      }
+    }
+    if (originalSchema !== undefined) {
       try {
         const dbList = await adapter.executeReadQuery("PRAGMA database_list");
         const dbNames = (dbList.rows ?? [])
           .map((r) => (typeof r["name"] === "string" ? r["name"] : ""))
           .filter(Boolean);
+        const schemaFromResolved = dbNames.find(
+          (n) => n.toLowerCase() === originalSchema.toLowerCase(),
+        );
         const schemaFromTable = dbNames.find(
           (n) => n.toLowerCase() === originalTable.toLowerCase(),
         );
@@ -169,7 +292,10 @@ async function resolveVectorMetadataTarget(
             rawVectorCol = unquoteIdentifier(vc);
           }
         }
-        if (pragmaResult === undefined && schemaFromVecCol !== undefined) {
+        if (
+          (!pragmaResult?.rows || pragmaResult.rows.length === 0) &&
+          schemaFromVecCol !== undefined
+        ) {
           const candidateTable = originalSchema;
           const candidateCol = originalTable;
           const altPragma = await adapter.executeReadQuery(
@@ -188,6 +314,84 @@ async function resolveVectorMetadataTarget(
               candidateCol,
             );
             rawVectorCol = unquoteIdentifier(vc);
+          }
+        }
+        if (
+          (!pragmaResult?.rows || pragmaResult.rows.length === 0) &&
+          schemaFromResolved !== undefined &&
+          originalTable.includes(".")
+        ) {
+          let subParsed = parseTableReference(originalTable);
+          if (
+            subParsed.schema === undefined &&
+            subParsed.table.includes(".")
+          ) {
+            subParsed = parseTableReference(subParsed.table);
+          }
+          if (
+            subParsed.schema !== undefined &&
+            subParsed.schema.trim() !== "" &&
+            subParsed.table.trim() !== ""
+          ) {
+            const altPragma = await adapter.executeReadQuery(
+              `PRAGMA ${quoteSingleIdentifier(schemaFromResolved)}.table_xinfo(${quoteSingleIdentifier(subParsed.schema)})`,
+            );
+            if (altPragma.rows && altPragma.rows.length > 0) {
+              resolvedTable = {
+                safeTable: `${quoteSingleIdentifier(schemaFromResolved)}.${quoteSingleIdentifier(subParsed.schema)}`,
+                schema: schemaFromResolved,
+                table: subParsed.schema,
+              };
+              pragmaResult = altPragma;
+              const colToResolve =
+                defaultColWhenSwapped === undefined ||
+                rawVectorCol?.toLowerCase() ===
+                  defaultColWhenSwapped.toLowerCase()
+                  ? subParsed.table
+                  : vectorColumnInput;
+              vc = await resolveVectorColumn(
+                adapter,
+                resolvedTable,
+                colToResolve,
+              );
+              rawVectorCol = unquoteIdentifier(vc);
+            }
+          }
+        }
+        if (
+          (!pragmaResult?.rows || pragmaResult.rows.length === 0) &&
+          schemaFromResolved === undefined &&
+          !originalTable.includes(".")
+        ) {
+          for (const searchSchema of ["temp", "main"]) {
+            const foundDb = dbNames.find(
+              (n) => n.toLowerCase() === searchSchema,
+            );
+            if (foundDb === undefined) continue;
+            const altPragma = await adapter.executeReadQuery(
+              `PRAGMA ${quoteSingleIdentifier(foundDb)}.table_xinfo(${quoteSingleIdentifier(originalSchema)})`,
+            );
+            if (altPragma.rows && altPragma.rows.length > 0) {
+              resolvedTable = {
+                safeTable: `${quoteSingleIdentifier(foundDb)}.${quoteSingleIdentifier(originalSchema)}`,
+                schema: foundDb,
+                table: originalSchema,
+              };
+              pragmaResult = altPragma;
+              const colToResolve =
+                defaultColWhenSwapped === undefined ||
+                rawVectorCol?.toLowerCase() ===
+                  defaultColWhenSwapped.toLowerCase()
+                  ? originalTable
+                  : vectorColumnInput;
+              vc = await resolveVectorColumn(
+                adapter,
+                resolvedTable,
+                colToResolve,
+              );
+              rawVectorCol = unquoteIdentifier(vc);
+              break;
+            }
           }
         }
       } catch {
@@ -226,6 +430,37 @@ async function resolveVectorMetadataTarget(
             defaultColWhenSwapped !== undefined
               ? quoteSingleIdentifier(defaultColWhenSwapped)
               : undefined;
+        } else if (vectorColumnInput.includes(".")) {
+          let parsedCol = parseTableReference(vectorColumnInput.trim());
+          if (
+            parsedCol.schema === undefined &&
+            parsedCol.table.includes(".")
+          ) {
+            parsedCol = parseTableReference(parsedCol.table);
+          }
+          if (
+            parsedCol.schema !== undefined &&
+            parsedCol.schema.trim() !== "" &&
+            parsedCol.table.trim() !== ""
+          ) {
+            const dotPragma = await adapter.executeReadQuery(
+              `PRAGMA ${quoteSingleIdentifier(matchedSchema)}.table_xinfo(${quoteSingleIdentifier(parsedCol.schema)})`,
+            );
+            if (dotPragma.rows && dotPragma.rows.length > 0) {
+              resolvedTable = {
+                safeTable: `${quoteSingleIdentifier(matchedSchema)}.${quoteSingleIdentifier(parsedCol.schema)}`,
+                schema: matchedSchema,
+                table: parsedCol.schema,
+              };
+              pragmaResult = dotPragma;
+              vc = await resolveVectorColumn(
+                adapter,
+                resolvedTable,
+                parsedCol.table,
+              );
+              rawVectorCol = unquoteIdentifier(vc);
+            }
+          }
         }
       }
     } catch {
@@ -257,19 +492,7 @@ async function resolveVectorMetadataTarget(
           const altPragma = await adapter.executeReadQuery(
             `PRAGMA ${quoteSingleIdentifier(matchedSchema)}.table_xinfo(${quoteSingleIdentifier(resolvedTable.table)})`,
           );
-          const hasDefaultVec = (altPragma.rows ?? []).some(
-            (r: unknown) =>
-              typeof r === "object" &&
-              r !== null &&
-              "name" in r &&
-              typeof r.name === "string" &&
-              r.name.toLowerCase() === "vector",
-          );
-          if (
-            altPragma.rows &&
-            altPragma.rows.length > 0 &&
-            (defaultColWhenSwapped === undefined || hasDefaultVec)
-          ) {
+          if (altPragma.rows && altPragma.rows.length > 0) {
             resolvedTable = {
               safeTable: `${quoteSingleIdentifier(matchedSchema)}.${quoteSingleIdentifier(resolvedTable.table)}`,
               schema: matchedSchema,

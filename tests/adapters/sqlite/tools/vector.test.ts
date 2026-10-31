@@ -3097,6 +3097,142 @@ describe("Vector Tools", () => {
         })) as { success: boolean; deleted: number };
         expect(delSchemaInTable2Part.success).toBe(true);
         expect(delSchemaInTable2Part.deleted).toBe(0);
+
+        // Part 4: vector.count and vector.stats edge cases
+        await adapter.executeQuery(`
+          CREATE TABLE p4_custom_vecs (
+            id INTEGER PRIMARY KEY,
+            category TEXT,
+            emb_data TEXT,
+            dimensions INTEGER DEFAULT 3
+          )
+        `);
+        await adapter.executeWriteQuery(
+          `INSERT INTO p4_custom_vecs (id, category, emb_data, dimensions) VALUES
+           (1, 'catA', '[3, 4, 0]', 3),
+           (2, 'catA', '[0, 6, 8]', 3),
+           (3, 'catB', '[1, 2, 3, 4]', 4)`,
+        );
+
+        // 1. 2-part "table.vectorColumn" and 3-part "schema.table.vectorColumn" in count, stats, and dimensions
+        const cnt2PartDotCol = (await api.vector["count"]?.(
+          "p4_custom_vecs.emb_data",
+          3,
+        )) as { success: boolean; count: number };
+        expect(cnt2PartDotCol.success).toBe(true);
+        expect(cnt2PartDotCol.count).toBe(2);
+
+        const cnt3PartDotCol = (await api.vector["count"]?.(
+          "main.p4_custom_vecs.emb_data",
+          4,
+        )) as { success: boolean; count: number };
+        expect(cnt3PartDotCol.success).toBe(true);
+        expect(cnt3PartDotCol.count).toBe(1);
+
+        const st2PartDotColStats = (await api.vector["stats"]?.(
+          "p4_custom_vecs.emb_data",
+          { category: "catA" },
+        )) as {
+          success: boolean;
+          sampleSize: number;
+          dimensions: number;
+          magnitudeStats: { min: number; max: number; avg: number };
+        };
+        expect(st2PartDotColStats.success).toBe(true);
+        expect(st2PartDotColStats.sampleSize).toBe(2);
+        expect(st2PartDotColStats.dimensions).toBe(3);
+        expect(st2PartDotColStats.magnitudeStats.min).toBeCloseTo(5);
+        expect(st2PartDotColStats.magnitudeStats.max).toBeCloseTo(10);
+
+        const st3PartDotColStats = (await api.vector["stats"]?.(
+          "aux_vec_db.aux_id_emb_only.emb",
+        )) as { success: boolean; sampleSize: number; dimensions: number };
+        expect(st3PartDotColStats.success).toBe(true);
+        expect(st3PartDotColStats.sampleSize).toBe(2);
+        expect(st3PartDotColStats.dimensions).toBe(2);
+
+        const dims2PartDotCol = (await api.vector["dimensions"]?.(
+          "p4_custom_vecs.emb_data",
+        )) as { success: boolean; dimensions: number | null };
+        expect(dims2PartDotCol.success).toBe(true);
+        expect(dims2PartDotCol.dimensions).toBeNull(); // mixed 3D and 4D
+
+        // 2. Omitted or null table with 2-part/3-part or outer-quoted vectorColumn, and table="main" + 2-part vectorColumn
+        const cntOmittedTbl = (await api.vector["count"]?.({
+          table: null,
+          vectorColumn: '"p4_custom_vecs.emb_data"',
+          dimensions: 3,
+        })) as { success: boolean; count: number };
+        expect(cntOmittedTbl.success).toBe(true);
+        expect(cntOmittedTbl.count).toBe(2);
+
+        const stSchemaInTbl2Part = (await api.vector["stats"]?.({
+          table: "main",
+          vectorColumn: "p4_custom_vecs.emb_data",
+          conditions: { category: "catA" },
+        })) as { success: boolean; sampleSize: number };
+        expect(stSchemaInTbl2Part.success).toBe(true);
+        expect(stSchemaInTbl2Part.sampleSize).toBe(2);
+
+        // 3. Positional Set/Map conditions, redundant vectorColumn in trailing options, vecCol/sample_size aliases, and 4-arg (schema, table, dims/sampleSize, conditions)
+        const cntPosMap = (await api.vector["count"]?.(
+          "p4_custom_vecs",
+          "emb_data",
+          new Map([["category", "catA"]]),
+        )) as { success: boolean; count: number };
+        expect(cntPosMap.success).toBe(true);
+        expect(cntPosMap.count).toBe(2);
+
+        const stPosSet = (await api.vector["stats"]?.(
+          "p4_custom_vecs",
+          "emb_data",
+          new Set([{ column: "category", operator: "=", value: "catA" }]),
+        )) as { success: boolean; sampleSize: number };
+        expect(stPosSet.success).toBe(true);
+        expect(stPosSet.sampleSize).toBe(2);
+
+        const stRedundantVecColOpt = (await api.vector["stats"]?.(
+          "p4_custom_vecs",
+          "emb_data",
+          {
+            vectorColumn: "emb_data",
+            sample_size: 1,
+            conditions: { category: "catA" },
+          },
+        )) as { success: boolean; sampleSize: number; dimensions: number };
+        expect(stRedundantVecColOpt.success).toBe(true);
+        expect(stRedundantVecColOpt.sampleSize).toBe(1);
+        expect(stRedundantVecColOpt.dimensions).toBe(3);
+
+        const cntRedundantVecColOpt = (await api.vector["count"]?.(
+          "p4_custom_vecs",
+          "emb_data",
+          {
+            vecCol: "emb_data",
+            dims: 3,
+          },
+        )) as { success: boolean; count: number };
+        expect(cntRedundantVecColOpt.success).toBe(true);
+        expect(cntRedundantVecColOpt.count).toBe(2);
+
+        const cntSchemaTblDimsCond = (await api.vector["count"]?.(
+          "main",
+          "p4_custom_vecs",
+          3,
+          { category: "catA" },
+        )) as { success: boolean; count: number };
+        expect(cntSchemaTblDimsCond.success).toBe(true);
+        expect(cntSchemaTblDimsCond.count).toBe(2);
+
+        const stSwappedSchemaSampleCond = (await api.vector["stats"]?.(
+          "aux_vecs",
+          "aux_vec_db",
+          1,
+          "id >= 1",
+        )) as { success: boolean; sampleSize: number; dimensions: number };
+        expect(stSwappedSchemaSampleCond.success).toBe(true);
+        expect(stSwappedSchemaSampleCond.sampleSize).toBe(1);
+        expect(stSwappedSchemaSampleCond.dimensions).toBe(3);
       } finally {
         await api.admin["detach"]?.("aux_vec_db");
       }
