@@ -11077,7 +11077,8 @@ function normalizeParams(
         (isKnownSchema || isCustomSchemaWithCols) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
-        !isWhereString(args[1])
+        !isWhereString(args[1]) &&
+        (!rawTbl.includes(".") || /^["'`[].*["'`\]]$/.test(rawTbl))
       ) {
         const combinedTbl =
           /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
@@ -11102,7 +11103,10 @@ function normalizeParams(
       args.length >= 2 &&
       (isStringArray(args[0]) || isStringSet(args[0]))
     ) {
-      effectiveParamMapping = ["columns", "conditions"];
+      effectiveParamMapping =
+        typeof args[1] === "string" && !isWhereString(args[1])
+          ? ["columns", "table", "conditions"]
+          : ["columns", "conditions"];
     } else if (
       args.length >= 2 &&
       ((Array.isArray(args[1]) && !isStringArray(args[1])) ||

@@ -61,7 +61,6 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
           returnColumns: "columns",
           select: "columns",
         });
-        aliasedParams = resolveStatWhereAliases(aliasedParams);
         if (
           typeof aliasedParams === "object" &&
           aliasedParams !== null &&
@@ -74,38 +73,17 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
             rec["columns"] !== undefined &&
             rec["columns"] !== null
           ) {
-            const rawCols = rec["columns"];
-            const colCandidates: unknown[] = Array.isArray(rawCols)
-              ? rawCols
-              : rawCols instanceof Set ||
-                  Object.prototype.toString.call(rawCols) === "[object Set]"
-                ? Array.from(rawCols as Iterable<unknown>)
-                : typeof rawCols === "string"
-                  ? rawCols.trim().startsWith("[") &&
-                    rawCols.trim().endsWith("]")
-                    ? ((): unknown[] => {
-                        try {
-                          const p: unknown = JSON.parse(rawCols.trim());
-                          return Array.isArray(p)
-                            ? (p as unknown[])
-                            : [rawCols.trim()];
-                        } catch {
-                          return rawCols.split(",");
-                        }
-                      })()
-                    : rawCols.split(",")
-                  : [];
-            for (const item of colCandidates) {
-              if (typeof item === "string") {
-                const split = splitDottedTableColumn(item);
-                if (split !== null) {
-                  rec["table"] = split.table;
-                  break;
-                }
+            const parsedCols = SummaryStatsSchema.shape.columns.safeParse(rec["columns"]);
+            for (const item of parsedCols.data ?? []) {
+              const split = splitDottedTableColumn(item);
+              if (split !== null) {
+                rec["table"] = split.table;
+                break;
               }
             }
           }
         }
+        aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = SummaryStatsSchema.parse(aliasedParams);
 
         let tableName = input.table ?? input.tableName;
@@ -118,51 +96,101 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
           tableCheck = await validateTableExists(adapter, tableName);
         } catch (tableErr: unknown) {
           let recovered: { schema: string; table: string } | undefined;
-          if (tableName.includes(".")) {
+          if (
+            effectiveColumns === undefined &&
+            (tableName.includes(",") ||
+              (tableName.trim().startsWith("[") && tableName.trim().endsWith("]")))
+          ) {
+            const parsedCols = SummaryStatsSchema.shape.columns.safeParse(tableName);
+            for (const item of parsedCols.data ?? []) {
+              const splitItem = splitDottedTableColumn(item);
+              if (splitItem !== null) {
+                try {
+                  recovered = await validateTableExists(adapter, splitItem.table);
+                  tableName = splitItem.table;
+                  effectiveColumns = parsedCols.data;
+                } catch {
+                  // ignore
+                }
+                break;
+              }
+            }
+          }
+          if (!recovered && tableName.includes(".")) {
             const dotIdx = tableName.indexOf(".");
-            const partA = tableName.slice(0, dotIdx);
-            const partB = tableName.slice(dotIdx + 1);
+            const swapped = `${tableName.slice(dotIdx + 1)}.${tableName.slice(0, dotIdx)}`;
             try {
-              recovered = await validateTableExists(adapter, `${partB}.${partA}`);
-              tableName = `${partB}.${partA}`;
+              recovered = await validateTableExists(adapter, swapped);
+              tableName = swapped;
             } catch {
               // ignore
             }
-            if (!recovered) {
-              const split = splitDottedTableColumn(tableName);
-              if (split !== null) {
+            const split = !recovered ? splitDottedTableColumn(tableName) : null;
+            if (split !== null) {
+              if (effectiveColumns === undefined) {
+                try {
+                  recovered = await validateTableExists(adapter, split.table);
+                  tableName = split.table;
+                  effectiveColumns = [split.column];
+                } catch {
+                  // ignore
+                }
+              } else {
                 try {
                   const splitTableCheck = await validateTableExists(adapter, split.table);
-                  if (effectiveColumns === undefined) {
-                    recovered = splitTableCheck;
-                    tableName = split.table;
-                    effectiveColumns = [split.column];
-                  } else {
-                    await validateColumnsExist(adapter, split.table, [split.column]);
-                    recovered = splitTableCheck;
-                    tableName = split.table;
-                    effectiveColumns = [split.column, ...effectiveColumns];
+                  await validateColumnsExist(adapter, split.table, [
+                    split.column,
+                    ...effectiveColumns.filter((c) => c !== "*"),
+                  ]);
+                  recovered = splitTableCheck;
+                  tableName = split.table;
+                  effectiveColumns = [split.column, ...effectiveColumns];
+                } catch {
+                  const firstCol = effectiveColumns[0];
+                  const restCols = effectiveColumns.slice(1);
+                  if (firstCol !== undefined && !firstCol.includes(".") && !split.table.includes(".")) {
+                    try {
+                      const schemaTable = `${firstCol}.${split.table}`;
+                      const schemaTableCheck = await validateTableExists(adapter, schemaTable);
+                      await validateColumnsExist(adapter, schemaTable, [
+                        split.column,
+                        ...restCols.filter((c) => c !== "*"),
+                      ]);
+                      recovered = schemaTableCheck;
+                      tableName = schemaTable;
+                      effectiveColumns = [split.column, ...restCols];
+                    } catch {
+                      // ignore
+                    }
                   }
+                }
+              }
+            }
+          } else if (!recovered && effectiveColumns !== undefined && effectiveColumns.length >= 1) {
+            const firstCol = effectiveColumns[0];
+            const restCols = effectiveColumns.length > 1 ? effectiveColumns.slice(1) : undefined;
+            if (firstCol !== undefined && !firstCol.includes(".")) {
+              for (const candidate of [`${tableName}.${firstCol}`, `${firstCol}.${tableName}`]) {
+                try {
+                  recovered = await validateTableExists(adapter, candidate);
+                  tableName = candidate;
+                  effectiveColumns = restCols;
+                  break;
                 } catch {
                   // ignore
                 }
               }
-            }
-          } else if (effectiveColumns !== undefined && effectiveColumns.length >= 1) {
-            const firstCol = effectiveColumns[0];
-            const restCols = effectiveColumns.length > 1 ? effectiveColumns.slice(1) : undefined;
-            if (firstCol !== undefined && !firstCol.includes(".")) {
-              try {
-                recovered = await validateTableExists(adapter, `${tableName}.${firstCol}`);
-                tableName = `${tableName}.${firstCol}`;
-                effectiveColumns = restCols;
-              } catch {
-                try {
-                  recovered = await validateTableExists(adapter, `${firstCol}.${tableName}`);
-                  tableName = `${firstCol}.${tableName}`;
-                  effectiveColumns = restCols;
-                } catch {
-                  // ignore
+            } else if (firstCol !== undefined) {
+              const splitCol = splitDottedTableColumn(firstCol);
+              if (splitCol !== null && !splitCol.table.includes(".")) {
+                for (const candidate of [`${tableName}.${splitCol.table}`, `${splitCol.table}.${tableName}`]) {
+                  try {
+                    recovered = await validateTableExists(adapter, candidate);
+                    tableName = candidate;
+                    break;
+                  } catch {
+                    // ignore
+                  }
                 }
               }
             }
@@ -338,33 +366,13 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
           error?: string;
         }[] = [];
 
-        const validColumns: {
-          index: number;
-          outputName: string;
-          sqlCol: string;
-          type: string;
-          hidden: number;
-        }[] = [];
-        for (const [index, col] of resolvedCols.entries()) {
-          if (isNumericType(col.type) && !(isFtsTable && col.hidden === 1)) {
-            validColumns.push({
-              index,
-              outputName: col.outputName,
-              sqlCol: col.sqlCol,
-              type: col.type,
-              hidden: col.hidden,
-            });
-          }
-        }
+        const validColumns = resolvedCols
+          .map((col, index) => ({ ...col, index }))
+          .filter((col) => isNumericType(col.type) && !(isFtsTable && col.hidden === 1));
 
         const numericResults = new Map<
           number,
-          {
-            count: number;
-            avg: number | null;
-            min: number | string | null;
-            max: number | string | null;
-          }
+          { count: number; avg: number | null; min: number | string | null; max: number | string | null }
         >();
 
         if (validColumns.length > 0) {
@@ -381,21 +389,18 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
             return `COUNT(CASE WHEN ${numCheck} THEN 1 END) as cnt_${i}, COUNT(CASE WHEN typeof(${qc}) IN ('text', 'blob') THEN 1 END) as nonnum_${i}, CASE WHEN ABS(AVG(${finiteExpr})) < 9e999 THEN AVG(${finiteExpr}) ELSE AVG(${scaledExpr}) * 4294967296.0 END as avg_${i}, ${exactIntExpr(`MIN(${finiteExpr})`)} as min_${i}, ${exactIntExpr(`MAX(${finiteExpr})`)} as max_${i}`;
           });
 
-          let sql = `SELECT ${selectParts.join(", ")} FROM ${table}`;
-          if (whereSql !== "") {
-            sql += ` WHERE ${whereSql}`;
-          }
-
+          const sql = `SELECT ${selectParts.join(", ")} FROM ${table}${whereSql !== "" ? ` WHERE ${whereSql}` : ""}`;
           const result = await adapter.executeReadQuery(sql, queryParams);
           const row = result.rows?.[0] ?? {};
 
           const zeroDynamicIndices: number[] = [];
           if (whereSql !== "") {
             for (const [i, col] of validColumns.entries()) {
-              const count = Number(row[`cnt_${i}`] ?? 0);
-              const nonnumCount = Number(row[`nonnum_${i}`] ?? 0);
-              const isDynamicType = col.type === "" || col.type === "any";
-              if (isDynamicType && count === 0 && nonnumCount === 0) {
+              if (
+                (col.type === "" || col.type === "any") &&
+                Number(row[`cnt_${i}`] ?? 0) === 0 &&
+                Number(row[`nonnum_${i}`] ?? 0) === 0
+              ) {
                 zeroDynamicIndices.push(i);
               }
             }
@@ -404,15 +409,12 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
           let unfilteredRow: Record<string, unknown> = {};
           if (zeroDynamicIndices.length > 0) {
             const unfilteredParts = zeroDynamicIndices.map((i) => {
-              const col = validColumns[i];
-              const qc = quoteSingleIdentifier(col?.sqlCol ?? "");
+              const qc = quoteSingleIdentifier(validColumns[i]?.sqlCol ?? "");
               const numCheck = `typeof(${qc}) IN ('integer', 'real') AND ${qc} > -9e999 AND ${qc} < 9e999`;
               return `COUNT(CASE WHEN ${numCheck} THEN 1 END) as ucnt_${i}, COUNT(CASE WHEN typeof(${qc}) IN ('text', 'blob') THEN 1 END) as unonnum_${i}`;
             });
             try {
-              const uRes = await adapter.executeReadQuery(
-                `SELECT ${unfilteredParts.join(", ")} FROM ${table}`,
-              );
+              const uRes = await adapter.executeReadQuery(`SELECT ${unfilteredParts.join(", ")} FROM ${table}`);
               unfilteredRow = uRes.rows?.[0] ?? {};
             } catch {
               unfilteredRow = {};
@@ -427,20 +429,14 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
           const toExactNumericOrNull = (val: unknown): number | string | null => {
             if (val === null || val === undefined) return null;
-            if (typeof val === "bigint") {
-              return val > maxSafeBig || val < -maxSafeBig
-                ? val.toString()
-                : Number(val) === 0
-                  ? 0
-                  : Number(val);
-            }
-            if (typeof val === "string" && /^-?\d+$/.test(val.trim())) {
-              const big = BigInt(val.trim());
-              return big > maxSafeBig || big < -maxSafeBig
-                ? big.toString()
-                : Number(big) === 0
-                  ? 0
-                  : Number(big);
+            const big =
+              typeof val === "bigint"
+                ? val
+                : typeof val === "string" && /^-?\d+$/.test(val.trim())
+                  ? BigInt(val.trim())
+                  : null;
+            if (big !== null) {
+              return big > maxSafeBig || big < -maxSafeBig ? big.toString() : Number(big) === 0 ? 0 : Number(big);
             }
             return toNumberOrNull(val);
           };
