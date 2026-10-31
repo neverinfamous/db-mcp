@@ -240,22 +240,77 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           type: "degree",
         });
         aliasedParams = resolveStatWhereAliases(aliasedParams);
+        let unsplitTableCandidate: string | undefined;
         if (
           typeof aliasedParams === "object" &&
           aliasedParams !== null &&
           !Array.isArray(aliasedParams)
         ) {
           const rec = aliasedParams as Record<string, unknown>;
+          if (
+            typeof rec["table"] === "string" &&
+            rec["xColumn"] === undefined &&
+            rec["yColumn"] === undefined
+          ) {
+            const parsedFromTable = parseRegressionColumns(rec["table"]);
+            if (parsedFromTable !== null && parsedFromTable.length === 2) {
+              unsplitTableCandidate = rec["table"];
+              rec["table"] = undefined;
+              rec["xColumn"] = parsedFromTable[0];
+              rec["yColumn"] = parsedFromTable[1];
+            }
+          }
           const hasTable =
             typeof rec["table"] === "string" && rec["table"].trim() !== "";
-          if (
-            !hasTable &&
-            typeof rec["xColumn"] === "string" &&
-            rec["xColumn"].includes(".")
+          if (!hasTable) {
+            if (
+              typeof rec["xColumn"] === "string" &&
+              rec["xColumn"].includes(".")
+            ) {
+              const split = splitDottedTableColumn(rec["xColumn"]);
+              if (split) {
+                rec["table"] = split.table;
+                rec["xColumn"] = split.column;
+              }
+            } else if (
+              typeof rec["yColumn"] === "string" &&
+              rec["yColumn"].includes(".")
+            ) {
+              const split = splitDottedTableColumn(rec["yColumn"]);
+              if (split) {
+                rec["table"] = split.table;
+                rec["yColumn"] = split.column;
+              }
+            }
+          } else if (
+            typeof rec["table"] === "string" &&
+            rec["xColumn"] === undefined &&
+            typeof rec["yColumn"] === "string"
           ) {
-            const split = splitDottedTableColumn(rec["xColumn"]);
-            if (split) {
+            const split = splitDottedTableColumn(rec["table"]);
+            if (split !== null) {
+              unsplitTableCandidate = rec["table"];
               rec["table"] = split.table;
+              rec["xColumn"] = split.column;
+            }
+          } else if (
+            typeof rec["table"] === "string" &&
+            typeof rec["xColumn"] === "string" &&
+            rec["yColumn"] === undefined
+          ) {
+            const split = splitDottedTableColumn(rec["table"]);
+            if (
+              split !== null &&
+              !["main", "temp"].includes(
+                split.table
+                  .replace(/^["'`[]|["'`\]]$/g, "")
+                  .trim()
+                  .toLowerCase(),
+              )
+            ) {
+              unsplitTableCandidate = rec["table"];
+              rec["table"] = split.table;
+              rec["yColumn"] = rec["xColumn"];
               rec["xColumn"] = split.column;
             }
           }
@@ -273,18 +328,91 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
         try {
           tableCheck = await validateTableExists(adapter, input.table);
         } catch (err) {
-          if (input.table.includes(".")) {
-            const splitSwapped = splitDottedTableColumn(input.table);
-            if (splitSwapped) {
-              const swappedTable = `${splitSwapped.column}.${splitSwapped.table}`;
-              tableCheck = await validateTableExists(adapter, swappedTable);
-              input.table = swappedTable;
-            } else {
-              throw err;
+          if (unsplitTableCandidate !== undefined) {
+            let unsplitExists = false;
+            try {
+              await validateTableExists(adapter, unsplitTableCandidate);
+              unsplitExists = true;
+            } catch {
+              // ignore
             }
-          } else {
-            throw err;
+            if (unsplitExists) {
+              RegressionSchema.parse({
+                ...(typeof aliasedParams === "object" && aliasedParams !== null
+                  ? aliasedParams
+                  : {}),
+                table: unsplitTableCandidate,
+                yColumn: undefined,
+              });
+            }
           }
+          let recovered:
+            | Awaited<ReturnType<typeof validateTableExists>>
+            | undefined;
+          if (!input.table.includes(".") && input.xColumn.includes(".")) {
+            const splitCol = splitDottedTableColumn(input.xColumn);
+            if (splitCol !== null) {
+              for (const candidate of [
+                `${input.table}.${splitCol.table}`,
+                `${splitCol.table}.${input.table}`,
+              ]) {
+                try {
+                  recovered = await validateTableExists(adapter, candidate);
+                  input.table = candidate;
+                  input.xColumn = splitCol.column;
+                  break;
+                } catch {
+                  // ignore
+                }
+              }
+            }
+          }
+          if (!recovered && input.table.includes(".")) {
+            const splitSwapped = splitDottedTableColumn(input.table);
+            const dotIdx = input.table.indexOf(".");
+            const partA =
+              splitSwapped !== null
+                ? splitSwapped.table
+                : input.table.slice(0, dotIdx);
+            const partB =
+              splitSwapped !== null
+                ? splitSwapped.column
+                : input.table.slice(dotIdx + 1);
+            try {
+              recovered = await validateTableExists(
+                adapter,
+                `${partB}.${partA}`,
+              );
+              input.table = `${partB}.${partA}`;
+            } catch {
+              if (!input.xColumn.includes(".")) {
+                try {
+                  recovered = await validateTableExists(
+                    adapter,
+                    `${input.xColumn}.${partA}`,
+                  );
+                  input.table = `${input.xColumn}.${partA}`;
+                  input.xColumn = partB;
+                } catch {
+                  if (!input.yColumn.includes(".")) {
+                    try {
+                      recovered = await validateTableExists(
+                        adapter,
+                        `${input.yColumn}.${partA}`,
+                      );
+                      input.table = `${input.yColumn}.${partA}`;
+                      input.yColumn = input.xColumn;
+                      input.xColumn = partB;
+                    } catch {
+                      // ignore
+                    }
+                  }
+                }
+              }
+            }
+          }
+          if (!recovered) throw err;
+          tableCheck = recovered;
         }
         const [resolvedXCol, resolvedYCol] = await validateColumnsExist(
           adapter,

@@ -315,9 +315,16 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
           if (!recovered && input.table.includes(".")) {
+            const splitSwapped = splitDottedTableColumn(input.table);
             const dotIdx = input.table.indexOf(".");
-            const partA = input.table.slice(0, dotIdx);
-            const partB = input.table.slice(dotIdx + 1);
+            const partA =
+              splitSwapped !== null
+                ? splitSwapped.table
+                : input.table.slice(0, dotIdx);
+            const partB =
+              splitSwapped !== null
+                ? splitSwapped.column
+                : input.table.slice(dotIdx + 1);
             try {
               recovered = await validateTableExists(
                 adapter,
@@ -325,7 +332,18 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
               );
               input.table = `${partB}.${partA}`;
             } catch {
-              // ignore
+              if (!input.column.includes(".")) {
+                try {
+                  recovered = await validateTableExists(
+                    adapter,
+                    `${input.column}.${partA}`,
+                  );
+                  input.table = `${input.column}.${partA}`;
+                  input.column = partB;
+                } catch {
+                  // ignore
+                }
+              }
             }
           }
           if (!recovered) throw tableErr;

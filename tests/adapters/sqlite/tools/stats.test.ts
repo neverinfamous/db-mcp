@@ -1108,6 +1108,18 @@ describe("Statistics Tools", () => {
       })) as { success: boolean; code: string };
       expect(badCond.success).toBe(false);
       expect(badCond.code).toBe("COLUMN_NOT_FOUND");
+
+      // Swapped ("table.column", "schema") recovery
+      const swappedSchemaRes = (await tools.get("sqlite_stats_outliers")?.({
+        table: "sales.price",
+        column: "main",
+        method: "iqr",
+      })) as {
+        success: boolean;
+        outliers: { value: number; rowid?: number }[];
+      };
+      expect(swappedSchemaRes.success).toBe(true);
+      expect(swappedSchemaRes.outliers.length).toBeGreaterThan(0);
     });
   });
 
@@ -1246,6 +1258,54 @@ describe("Statistics Tools", () => {
       })) as { success: boolean; code: string };
       expect(badCond.success).toBe(false);
       expect(badCond.code).toBe("COLUMN_NOT_FOUND");
+
+      // Dotted table.column recovery, schema-first recovery, swapped schema recovery, and original TABLE_NOT_FOUND preservation
+      const regDottedY = (await tools.get("sqlite_stats_regression")?.({
+        xColumn: "quantity",
+        yColumn: "sales.price",
+      })) as { success: boolean; sampleSize: number };
+      expect(regDottedY.success).toBe(true);
+      expect(regDottedY.sampleSize).toBe(10);
+
+      const regDottedTableAndY = (await tools.get("sqlite_stats_regression")?.({
+        table: "sales.quantity",
+        xColumn: "price",
+      })) as { success: boolean; sampleSize: number };
+      expect(regDottedTableAndY.success).toBe(true);
+      expect(regDottedTableAndY.sampleSize).toBe(10);
+
+      const regSchemaFirst = (await tools.get("sqlite_stats_regression")?.({
+        table: "main",
+        xColumn: "sales.quantity",
+        yColumn: "price",
+      })) as { success: boolean; sampleSize: number };
+      expect(regSchemaFirst.success).toBe(true);
+      expect(regSchemaFirst.sampleSize).toBe(10);
+
+      const regDottedSchemaCol = (await tools.get("sqlite_stats_regression")?.({
+        table: "sales.quantity",
+        xColumn: "main",
+        yColumn: "price",
+      })) as { success: boolean; sampleSize: number };
+      expect(regDottedSchemaCol.success).toBe(true);
+      expect(regDottedSchemaCol.sampleSize).toBe(10);
+
+      const regDottedColSchema = (await tools.get("sqlite_stats_regression")?.({
+        table: "sales.quantity",
+        xColumn: "price",
+        yColumn: "main",
+      })) as { success: boolean; sampleSize: number };
+      expect(regDottedColSchema.success).toBe(true);
+      expect(regDottedColSchema.sampleSize).toBe(10);
+
+      const regNonexistentDotted = (await tools.get("sqlite_stats_regression")?.({
+        table: "main.nonexistent_table",
+        xColumn: "quantity",
+        yColumn: "price",
+      })) as { success: boolean; code: string; error: string };
+      expect(regNonexistentDotted.success).toBe(false);
+      expect(regNonexistentDotted.code).toBe("TABLE_NOT_FOUND");
+      expect(regNonexistentDotted.error).toContain("main.nonexistent_table");
     });
   });
 

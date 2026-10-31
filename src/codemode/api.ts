@@ -11246,6 +11246,31 @@ function normalizeParams(
       ) {
         args = [split0.table, split0.column, ...args.slice(1)];
       } else if (
+        split0 !== null &&
+        args.length >= 3 &&
+        typeof args[1] === "string" &&
+        !isMethodString(args[1]) &&
+        !isNumericArg(args[1]) &&
+        !isWhereString(args[1]) &&
+        (isMethodString(args[2]) ||
+          isNumericArg(args[2]) ||
+          isWhereString(args[2]) ||
+          Array.isArray(args[2]) ||
+          isRecord(args[2]))
+      ) {
+        const cleanArg1 = args[1]
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim();
+        if (cleanArg1 !== "" && !cleanArg1.includes(".")) {
+          const combinedTbl =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(split0.table) ||
+            /^["'`[].*["'`\]]$/.test(split0.table)
+              ? `${cleanArg1}.${split0.table}`
+              : `"${cleanArg1}"."${split0.table.replace(/"/g, '""')}"`;
+          args = [combinedTbl, split0.column, ...args.slice(2)];
+        }
+      } else if (
         typeof args[1] === "string" &&
         !isMethodString(args[1]) &&
         !isNumericArg(args[1]) &&
@@ -11284,8 +11309,7 @@ function normalizeParams(
     if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
-      typeof args[1] === "string" &&
-      typeof args[2] === "string"
+      typeof args[1] === "string"
     ) {
       const rawArg0 = args[0].trim();
       const cleanArg0 = rawArg0
@@ -11298,6 +11322,29 @@ function normalizeParams(
         !isKnownSchema &&
         ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !cleanArg0.includes(".");
+      const thirdIsColRecord =
+        isRecord(args[2]) &&
+        !(
+          "operator" in args[2] ||
+          "op" in args[2] ||
+          "value" in args[2] ||
+          "val" in args[2] ||
+          "values" in args[2]
+        ) &&
+        ("column" in args[2] ||
+          "columnName" in args[2] ||
+          "column_name" in args[2] ||
+          "col" in args[2] ||
+          "field" in args[2] ||
+          "valueColumn" in args[2] ||
+          "value_column" in args[2] ||
+          "targetColumn" in args[2] ||
+          "target_column" in args[2]);
+      const thirdIsCol =
+        typeof args[2] === "string" &&
+        !isMethodString(args[2]) &&
+        !isNumericArg(args[2]) &&
+        !isWhereString(args[2]);
       const is4ArgSchema =
         args.length >= 4 &&
         cleanArg0 !== "" &&
@@ -11308,13 +11355,17 @@ function normalizeParams(
           isRecord(args[3]) ||
           Array.isArray(args[3]));
       if (
-        (isKnownSchema || is4ArgSchema) &&
+        (isKnownSchema || is4ArgSchema || thirdIsColRecord) &&
+        cleanArg0 !== "" &&
+        !isWhereString(args[0]) &&
+        !isMethodString(args[0]) &&
+        !isNumericArg(args[0]) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !isWhereString(args[1]) &&
-        !isMethodString(args[2]) &&
-        !isNumericArg(args[2]) &&
-        !isWhereString(args[2])
+        !isMethodString(args[1]) &&
+        !isNumericArg(args[1]) &&
+        (thirdIsCol || thirdIsColRecord)
       ) {
         const combinedTbl =
           /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
@@ -11326,9 +11377,9 @@ function normalizeParams(
         isSwappedMainOrTemp &&
         cleanArg0 !== "" &&
         !isWhereString(args[0]) &&
-        !isMethodString(args[2]) &&
-        !isNumericArg(args[2]) &&
-        !isWhereString(args[2])
+        !isMethodString(args[0]) &&
+        !isNumericArg(args[0]) &&
+        (thirdIsCol || thirdIsColRecord)
       ) {
         const combinedTbl =
           /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
@@ -11546,6 +11597,39 @@ function normalizeParams(
         !cleanArg0.includes(".");
       const isTupleAt2 =
         isTwoColArrayOrSet(args[2]) || isTwoColString(args[2]);
+      const thirdIsColsRecord =
+        isRecord(args[2]) &&
+        !(
+          "operator" in args[2] ||
+          "op" in args[2] ||
+          "value" in args[2] ||
+          "val" in args[2] ||
+          "values" in args[2]
+        ) &&
+        ("xColumn" in args[2] ||
+          "yColumn" in args[2] ||
+          "x" in args[2] ||
+          "y" in args[2] ||
+          "xColumnName" in args[2] ||
+          "yColumnName" in args[2] ||
+          "column1" in args[2] ||
+          "column2" in args[2] ||
+          "col1" in args[2] ||
+          "col2" in args[2] ||
+          "columnName1" in args[2] ||
+          "columnName2" in args[2] ||
+          "field1" in args[2] ||
+          "field2" in args[2] ||
+          "columnX" in args[2] ||
+          "columnY" in args[2] ||
+          "colX" in args[2] ||
+          "colY" in args[2] ||
+          "column1Name" in args[2] ||
+          "column2Name" in args[2] ||
+          "targetColumn1" in args[2] ||
+          "targetColumn2" in args[2] ||
+          "columns" in args[2] ||
+          "cols" in args[2]);
       const isTwoColsAt2And3 =
         args.length >= 4 &&
         typeof args[2] === "string" &&
@@ -11563,7 +11647,7 @@ function normalizeParams(
         !isWhereString(args[0]) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
-        (isTupleAt2 || isTwoColsAt2And3)
+        (isTupleAt2 || isTwoColsAt2And3 || thirdIsColsRecord)
       ) {
         const combinedTbl =
           /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
@@ -11575,7 +11659,7 @@ function normalizeParams(
         isSwappedMainOrTemp &&
         cleanArg0 !== "" &&
         !isWhereString(args[0]) &&
-        (isTupleAt2 || isTwoColsAt2And3)
+        (isTupleAt2 || isTwoColsAt2And3 || thirdIsColsRecord)
       ) {
         const combinedTbl =
           /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
@@ -11585,7 +11669,11 @@ function normalizeParams(
         args = [combinedTbl, ...args.slice(2)];
       }
     }
+    const isColsAt0 =
+      args.length >= 2 &&
+      (isTwoColArrayOrSet(args[0]) || isTwoColString(args[0]));
     const isColsTuple =
+      !isColsAt0 &&
       args.length >= 2 &&
       (isTwoColArrayOrSet(args[1]) ||
         (isTwoColString(args[1]) &&
@@ -11595,11 +11683,15 @@ function normalizeParams(
             isRecord(args[2]) ||
             Array.isArray(args[2]) ||
             isWhereString(args[2]))));
-    const dynamicMapping: string[] = isColsTuple
-      ? ["table", "columns"]
-      : ["table", "xColumn", "yColumn"];
-    const startIdx = isColsTuple ? 2 : 3;
-    const restKeys = ["degree", "conditions"];
+    const dynamicMapping: string[] = isColsAt0
+      ? ["columns"]
+      : isColsTuple
+        ? ["table", "columns"]
+        : ["table", "xColumn", "yColumn"];
+    const startIdx = isColsAt0 ? 1 : isColsTuple ? 2 : 3;
+    const restKeys = isColsAt0
+      ? ["table", "degree", "conditions"]
+      : ["degree", "conditions"];
     for (let i = startIdx; i < args.length; i++) {
       const arg = args[i];
       if (
@@ -11607,6 +11699,15 @@ function normalizeParams(
         !dynamicMapping.includes("degree")
       ) {
         dynamicMapping.push("degree");
+      } else if (
+        isColsAt0 &&
+        typeof arg === "string" &&
+        !isWhereString(arg) &&
+        !isNumericArg(arg) &&
+        !isDegreeString(arg) &&
+        !dynamicMapping.includes("table")
+      ) {
+        dynamicMapping.push("table");
       } else if (
         (Array.isArray(arg) ||
           (isRecord(arg) && !isBinaryOrDateValue(arg)) ||
@@ -25175,6 +25276,11 @@ function normalizeParams(
                         "database",
                         "db",
                         "alias",
+                        "table",
+                        "tableName",
+                        "table_name",
+                        "tbl",
+                        ...(argKeys.length > 1 ? ["name"] : []),
                         "limit",
                         "maxOutliers",
                         "maxResults",
@@ -25304,6 +25410,14 @@ function normalizeParams(
                               "columnName2",
                               "field1",
                               "field2",
+                              "columnX",
+                              "columnY",
+                              "colX",
+                              "colY",
+                              "column1Name",
+                              "column2Name",
+                              "targetColumn1",
+                              "targetColumn2",
                               "columns",
                               "cols",
                             ]
@@ -25312,6 +25426,11 @@ function normalizeParams(
                         "database",
                         "db",
                         "alias",
+                        "table",
+                        "tableName",
+                        "table_name",
+                        "tbl",
+                        ...(argKeys.length > 1 ? ["name"] : []),
                       ])
                     : methodName === "windowRank" ||
                       scopedKey === "stats.windowRank" ||

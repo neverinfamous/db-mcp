@@ -469,6 +469,87 @@ describe("sqlite_execute_code handler - readonly guards", () => {
     expect(blockedOpt.success).toBe(false);
     expect(blockedOpt.code).toBe("CODEMODE_READONLY_VIOLATION");
   });
+
+  it("should normalize positional arguments for statsOutliers and statsRegression across dotted, schema-qualified, and trailing options signatures", async () => {
+    const outliersHandler = vi.fn().mockResolvedValue({ success: true });
+    const outliersTool: ToolDefinition = {
+      name: "sqlite_stats_outliers",
+      description: "Outliers",
+      group: "stats",
+      handler: outliersHandler,
+    };
+
+    const regressionHandler = vi.fn().mockResolvedValue({ success: true });
+    const regressionTool: ToolDefinition = {
+      name: "sqlite_stats_regression",
+      description: "Regression",
+      group: "stats",
+      handler: regressionHandler,
+    };
+
+    const api = createSqliteApi([outliersTool, regressionTool]);
+    const statsGroup = api.stats as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+
+    // statsOutliers: ("table.column", "schema", "method")
+    await statsGroup["statsOutliers"]?.("sales.price", "main", "iqr");
+    expect(outliersHandler).toHaveBeenLastCalledWith(
+      { table: "main.sales", column: "price", method: "iqr" },
+      expect.any(Object),
+    );
+
+    // statsOutliers: ("schema", "table", { column, method })
+    await statsGroup["statsOutliers"]?.("main", "sales", {
+      column: "price",
+      method: "zscore",
+    });
+    expect(outliersHandler).toHaveBeenLastCalledWith(
+      { table: "main.sales", column: "price", method: "zscore" },
+      expect.any(Object),
+    );
+
+    // statsOutliers: ("table", "schema", { column, method })
+    await statsGroup["statsOutliers"]?.("sales", "main", {
+      column: "price",
+      method: "iqr",
+    });
+    expect(outliersHandler).toHaveBeenLastCalledWith(
+      { table: "main.sales", column: "price", method: "iqr" },
+      expect.any(Object),
+    );
+
+    // statsRegression: (["table.col1", "table.col2"], "schema")
+    await statsGroup["statsRegression"]?.(
+      ["sales.quantity", "sales.price"],
+      "main",
+    );
+    expect(regressionHandler).toHaveBeenLastCalledWith(
+      { columns: ["sales.quantity", "sales.price"], table: "main" },
+      expect.any(Object),
+    );
+
+    // statsRegression: ("schema", "table", { xColumn, yColumn })
+    await statsGroup["statsRegression"]?.("main", "sales", {
+      xColumn: "quantity",
+      yColumn: "price",
+    });
+    expect(regressionHandler).toHaveBeenLastCalledWith(
+      { table: "main.sales", xColumn: "quantity", yColumn: "price" },
+      expect.any(Object),
+    );
+
+    // statsRegression: ("table", "schema", { xColumn, yColumn })
+    await statsGroup["statsRegression"]?.("sales", "main", {
+      xColumn: "quantity",
+      yColumn: "price",
+    });
+    expect(regressionHandler).toHaveBeenLastCalledWith(
+      { table: "main.sales", xColumn: "quantity", yColumn: "price" },
+      expect.any(Object),
+    );
+  });
 });
 
 // =============================================================================
