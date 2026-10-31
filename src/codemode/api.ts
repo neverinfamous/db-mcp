@@ -15369,12 +15369,19 @@ function normalizeParams(
           !/^(?:true|false|-?\d+)$/i.test(rawCol) &&
           !isWhereLikeCol
         ) {
-          const combinedTbl =
-            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
-            /^["'`[].*["'`\]]$/.test(rawTbl)
-              ? `${cleanArg0}.${rawTbl}`
-              : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
-          args = [combinedTbl, ...args.slice(2)];
+          if (/^[a-zA-Z_][a-zA-Z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl)) {
+            const dotIdx = rawTbl.indexOf(".");
+            const tblPart = rawTbl.slice(0, dotIdx);
+            const colPart = rawTbl.slice(dotIdx + 1);
+            args = [`${cleanArg0}.${tblPart}`, colPart, ...args.slice(2)];
+          } else {
+            const combinedTbl =
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+              /^["'`[].*["'`\]]$/.test(rawTbl)
+                ? `${cleanArg0}.${rawTbl}`
+                : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+            args = [combinedTbl, ...args.slice(2)];
+          }
         }
       } else if (
         args.length === 3 &&
@@ -15597,12 +15604,19 @@ function normalizeParams(
           !/^(?:true|false|-?\d+)$/i.test(rawCol) &&
           !isWhereLikeCol
         ) {
-          const combinedTbl =
-            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
-            /^["'`[].*["'`\]]$/.test(rawTbl)
-              ? `${cleanArg0}.${rawTbl}`
-              : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
-          args = [combinedTbl, ...args.slice(2)];
+          if (/^[a-zA-Z_][a-zA-Z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl)) {
+            const dotIdx = rawTbl.indexOf(".");
+            const tblPart = rawTbl.slice(0, dotIdx);
+            const colPart = rawTbl.slice(dotIdx + 1);
+            args = [`${cleanArg0}.${tblPart}`, colPart, ...args.slice(2)];
+          } else {
+            const combinedTbl =
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+              /^["'`[].*["'`\]]$/.test(rawTbl)
+                ? `${cleanArg0}.${rawTbl}`
+                : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+            args = [combinedTbl, ...args.slice(2)];
+          }
         }
       } else if (
         args.length === 3 &&
@@ -15939,21 +15953,25 @@ function normalizeParams(
           !rawCol.startsWith("[") &&
           !rawCol.startsWith("{")
         ) {
-          const combinedTbl =
-            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
-            /^["'`[].*["'`\]]$/.test(rawTbl)
-              ? `${cleanArg0}.${rawTbl}`
-              : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
-          args = [combinedTbl, ...args.slice(2)];
+          if (/^[a-zA-Z_][a-zA-Z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl)) {
+            const dotIdx = rawTbl.indexOf(".");
+            const tblPart = rawTbl.slice(0, dotIdx);
+            const colPart = rawTbl.slice(dotIdx + 1);
+            args = [`${cleanArg0}.${tblPart}`, colPart, ...args.slice(2)];
+          } else {
+            const combinedTbl =
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+              /^["'`[].*["'`\]]$/.test(rawTbl)
+                ? `${cleanArg0}.${rawTbl}`
+                : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+            args = [combinedTbl, ...args.slice(2)];
+          }
         }
       } else if (
         args.length === 3 &&
         isRecord(args[2]) &&
         !(
-          ("operator" in args[2] ||
-            "op" in args[2] ||
-            "value" in args[2] ||
-            "val" in args[2]) &&
+          ("operator" in args[2] || "op" in args[2] || "val" in args[2]) &&
           !Object.keys(args[2]).some((k) => k.trim().startsWith("$"))
         ) &&
         ("column" in args[2] ||
@@ -16860,21 +16878,25 @@ function normalizeParams(
           !rawCol.startsWith("[") &&
           !rawCol.startsWith("{")
         ) {
-          const combinedTbl =
-            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
-            /^["'`[].*["'`\]]$/.test(rawTbl)
-              ? `${cleanArg0}.${rawTbl}`
-              : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
-          args = [combinedTbl, ...args.slice(2)];
+          if (/^[a-zA-Z_][a-zA-Z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl)) {
+            const dotIdx = rawTbl.indexOf(".");
+            const tblPart = rawTbl.slice(0, dotIdx);
+            const colPart = rawTbl.slice(dotIdx + 1);
+            args = [`${cleanArg0}.${tblPart}`, colPart, ...args.slice(2)];
+          } else {
+            const combinedTbl =
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+              /^["'`[].*["'`\]]$/.test(rawTbl)
+                ? `${cleanArg0}.${rawTbl}`
+                : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+            args = [combinedTbl, ...args.slice(2)];
+          }
         }
       } else if (
         args.length === 3 &&
         isRecord(args[2]) &&
         !(
-          ("operator" in args[2] ||
-            "op" in args[2] ||
-            "value" in args[2] ||
-            "val" in args[2]) &&
+          ("operator" in args[2] || "op" in args[2] || "val" in args[2]) &&
           !Object.keys(args[2]).some((k) => k.trim().startsWith("$"))
         ) &&
         ("column" in args[2] ||
@@ -22240,6 +22262,15 @@ function normalizeParams(
         }
         const hasPathAlready = result["path"] !== undefined;
         const allowedValueOptionKeys = new Set([
+          "column",
+          "columnName",
+          "column_name",
+          "col",
+          "field",
+          "jsonColumn",
+          "json_column",
+          "dataColumn",
+          "data_column",
           "value",
           "newValue",
           "new_value",

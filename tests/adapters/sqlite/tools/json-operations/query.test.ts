@@ -12,6 +12,7 @@ import {
   createJsonGroupArrayTool,
   createJsonGroupObjectTool,
 } from "../../../../../src/adapters/sqlite/tools/json-operations/query.js";
+import { createJsonArrayAppendTool } from "../../../../../src/adapters/sqlite/tools/json-operations/crud.js";
 
 const ctx = { timestamp: new Date(), requestId: "test" };
 
@@ -210,6 +211,72 @@ describe("createJsonKeysTool", () => {
       expect.any(String),
       [1, "$.meta", 100, 0],
     );
+  });
+
+  it("should resolve swapped (table, schema, column) and reversed table.schema", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation(
+      (sql: string, params?: unknown[]) => {
+        if (sql.includes("pragma_database_list")) {
+          return Promise.resolve({ rows: [{ name: "aux" }] });
+        }
+        if (sql.includes("pragma_table_list")) {
+          const first = params?.[0];
+          const second = params?.[1];
+          if (first === "aux" && second === "aux_docs") {
+            return Promise.resolve({ rows: [{ 1: 1, type: "table" }] });
+          }
+          return Promise.resolve({ rows: [] });
+        }
+        if (
+          sql.includes("pragma_table_info") ||
+          sql.includes("pragma_table_xinfo")
+        ) {
+          if (params?.[params.length - 1] === "_version") {
+            return Promise.resolve({ rows: [] });
+          }
+          return Promise.resolve({ rows: [{ name: "data", type: "TEXT" }] });
+        }
+        return Promise.resolve({ rows: [{ key: "k1" }] });
+      },
+    );
+    const tool = createJsonKeysTool(adapter);
+
+    const res1 = (await tool.handler(
+      { table: "aux_docs", column: "aux", path: "data" },
+      ctx,
+    )) as Record<string, unknown>;
+    expect(res1["success"]).toBe(true);
+    expect(res1["keys"]).toEqual(["k1"]);
+
+    const res2 = (await tool.handler(
+      { table: "aux_docs.aux", column: "data", path: "$.nested" },
+      ctx,
+    )) as Record<string, unknown>;
+    expect(res2["success"]).toBe(true);
+    expect(res2["keys"]).toEqual(["k1"]);
+
+    adapter.executeWriteQuery.mockResolvedValue({ rowsAffected: 1 });
+    const appendTool = createJsonArrayAppendTool(adapter);
+    for (const input of [
+      { table: "aux", column: "aux_docs.data", value: 100 },
+      { table: "aux_docs.data", column: "aux", value: 101 },
+      { table: "aux_docs", column: "aux", path: "data", value: 102 },
+      {
+        table: "aux.aux_docs",
+        conditions: {
+          column: "data",
+          path: "$.items",
+          value: "v1",
+        },
+      },
+    ]) {
+      const appendRes = (await appendTool.handler(input, ctx)) as Record<
+        string,
+        unknown
+      >;
+      expect(appendRes["success"]).toBe(true);
+    }
   });
 });
 

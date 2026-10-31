@@ -193,6 +193,22 @@ const TRAILING_COLUMN_OPTIONS_KEYS = new Set([
   "expectedVersion",
   "expected_version",
   "version",
+  "arrayPath",
+  "array_path",
+  "targetPath",
+  "target_path",
+  "objectPath",
+  "object_path",
+  "value",
+  "newValue",
+  "new_value",
+  "data",
+  "item",
+  "element",
+  "sets",
+  "set",
+  "updates",
+  "entries",
 ]);
 
 const COLUMN_OPTION_KEY_NAMES = [
@@ -207,6 +223,23 @@ const COLUMN_OPTION_KEY_NAMES = [
   "data_column",
 ] as const;
 
+const WHERE_CONDITION_ONLY_KEYS = new Set([
+  "column",
+  "col",
+  "field",
+  "columnName",
+  "column_name",
+  "operator",
+  "op",
+  "value",
+  "val",
+  "values",
+  "isExpression",
+  "is_expression",
+  "rawExpression",
+  "raw_expression",
+]);
+
 export function resolveConditionsPolymorphism(params: unknown): unknown {
   if (!isRecord(params)) return params;
   const target: Record<string, unknown> = { ...params };
@@ -216,8 +249,11 @@ export function resolveConditionsPolymorphism(params: unknown): unknown {
     !(
       "operator" in target["conditions"] ||
       "op" in target["conditions"] ||
-      "value" in target["conditions"] ||
-      "val" in target["conditions"]
+      "val" in target["conditions"] ||
+      ("value" in target["conditions"] &&
+        Object.keys(target["conditions"]).every((k) =>
+          WHERE_CONDITION_ONLY_KEYS.has(k),
+        ))
     )
   ) {
     const condObj = target["conditions"];
@@ -497,7 +533,7 @@ export async function resolveAttachedSchemaPositionalShift(
     cleanTbl === "" ||
     cleanThird === "" ||
     rawTable.includes(".") ||
-    ["main", "temp"].includes(cleanSchema.toLowerCase())
+    rawCol.includes(".")
   ) {
     return params;
   }
@@ -530,25 +566,40 @@ export async function resolveAttachedSchemaPositionalShift(
   }
   try {
     const dbRes = await adapter.executeReadQuery(
-      `SELECT name FROM pragma_database_list WHERE LOWER(name) = LOWER(?) AND LOWER(name) NOT IN ('main', 'temp') LIMIT 1`,
-      [cleanSchema],
+      `SELECT name FROM pragma_database_list WHERE (LOWER(name) = LOWER(?) OR LOWER(name) = LOWER(?)) AND LOWER(name) NOT IN ('main', 'temp')`,
+      [cleanSchema, cleanTbl],
     );
-    const hasAttachedSchema =
-      dbRes.rows?.some(
-        (r) =>
-          typeof r["name"] === "string" &&
-          r["name"].toLowerCase() === cleanSchema.toLowerCase(),
-      ) ?? false;
-    if (hasAttachedSchema) {
+    const attachedNames = new Set(
+      (dbRes.rows ?? [])
+        .map((r) =>
+          typeof r["name"] === "string" ? r["name"].toLowerCase() : "",
+        )
+        .filter((n) => n !== ""),
+    );
+    const isFirstSchema = attachedNames.has(cleanSchema.toLowerCase());
+    const isSecondSchema =
+      !isFirstSchema &&
+      (attachedNames.has(cleanTbl.toLowerCase()) ||
+        ["main", "temp"].includes(cleanTbl.toLowerCase()));
+    if (isFirstSchema || isSecondSchema) {
+      const resolvedSchema = isFirstSchema ? cleanSchema : cleanTbl;
+      const resolvedTbl = isFirstSchema ? cleanTbl : cleanSchema;
+      const isSimple =
+        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(resolvedSchema) &&
+        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(resolvedTbl);
+      const combinedTable = isSimple
+        ? `${resolvedSchema}.${resolvedTbl}`
+        : `"${resolvedSchema.replace(/"/g, '""')}"."${resolvedTbl.replace(/"/g, '""')}"`;
+      if (
+        isSecondSchema &&
+        (await validateConvenienceTableExists(adapter, combinedTable)) !== null
+      ) {
+        return params;
+      }
       const next: Record<string, unknown> = Object.fromEntries(
         Object.entries(params).filter(([k]) => k !== thirdKey),
       );
-      const isSimple =
-        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchema) &&
-        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanTbl);
-      next["table"] = isSimple
-        ? `${cleanSchema}.${cleanTbl}`
-        : `"${cleanSchema.replace(/"/g, '""')}"."${cleanTbl.replace(/"/g, '""')}"`;
+      next["table"] = combinedTable;
       next["column"] = rawThird;
       if (
         (thirdKey === "path" ||
@@ -811,7 +862,21 @@ export async function resolveDottedTableColumnParam(
             }
           }
         }
-        if (prefixExists === null) {
+        const isSwappedMainOrPathSchema =
+          pathsTargetKey === "value" &&
+          typeof rawCol === "string" &&
+          !rawCol.trim().startsWith("$") &&
+          splitLastUnquotedDot(rawCol.trim()) === null &&
+          ((typeof params["path"] === "string" &&
+            params["path"].trim().startsWith("$") &&
+            params["value"] !== undefined) ||
+            (["main", "temp"].includes(
+              unquoteIdentifier(rawCol.trim()).trim().toLowerCase(),
+            ) &&
+              params["value"] !== undefined &&
+              !isRecord(params["value"]) &&
+              !Array.isArray(params["value"])));
+        if (prefixExists === null && !isSwappedMainOrPathSchema) {
           const nextParams: Record<string, unknown> = {
             ...params,
             table: resolvedPrefix,
@@ -994,7 +1059,8 @@ export async function resolveDottedTableColumnParam(
         }
       }
     }
-  } else if (
+  }
+  if (
     typeof rawTable === "string" &&
     typeof rawCol === "string" &&
     splitLastUnquotedDot(rawTable.trim()) === null
@@ -1027,7 +1093,8 @@ export async function resolveDottedTableColumnParam(
         }
       }
     }
-  } else if (
+  }
+  if (
     typeof rawTable === "string" &&
     typeof rawCol === "string" &&
     splitLastUnquotedDot(rawCol.trim()) === null
@@ -1064,9 +1131,32 @@ export async function resolveDottedTableColumnParam(
             column: tblSplit.suffix,
           };
         }
+        if (!rawCol.trim().startsWith("$")) {
+          const revSchema = unquoteIdentifier(tblSplit.suffix).trim();
+          const revTbl = cleanTbl;
+          if (revSchema !== "" && revTbl !== "") {
+            const isRevSimple =
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(revSchema) &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(revTbl);
+            const reversedTable = isRevSimple
+              ? `${revSchema}.${revTbl}`
+              : `"${revSchema.replace(/"/g, '""')}"."${revTbl.replace(/"/g, '""')}"`;
+            const reversedExists = await validateConvenienceTableExists(
+              adapter,
+              reversedTable,
+            );
+            if (reversedExists === null) {
+              return {
+                ...params,
+                table: reversedTable,
+              };
+            }
+          }
+        }
       }
     }
-  } else if (rawTable === undefined && typeof rawCol === "string") {
+  }
+  if (rawTable === undefined && typeof rawCol === "string") {
     const split = splitLastUnquotedDot(rawCol.trim());
     if (split !== null) {
       const candidateParams = preprocessTableParams({
