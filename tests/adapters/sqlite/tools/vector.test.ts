@@ -2978,6 +2978,125 @@ describe("Vector Tools", () => {
         )) as { success: boolean; count: number };
         expect(sSwappedSchema.success).toBe(true);
         expect(sSwappedSchema.count).toBe(1);
+
+        // Part 3: vector.get and vector.delete edge cases
+        await adapter.executeQuery(`
+          CREATE TABLE p3_custom_vecs (
+            doc_key TEXT PRIMARY KEY,
+            custom_code TEXT,
+            emb_data TEXT
+          )
+        `);
+        await adapter.executeWriteQuery(
+          `INSERT INTO p3_custom_vecs (doc_key, custom_code, emb_data) VALUES
+           ('k1', 'c1', '[0.1, 0.2, 0.3]'),
+           ('k2', 'c2', '[0.4, 0.5, 0.6]'),
+           ('k3', 'c3', '[0.7, 0.8, 0.9]'),
+           ('k4', 'c4', '[1.0, 0.0, 0.0]'),
+           ('k5', 'c5', '[0.0, 1.0, 0.0]')`,
+        );
+
+        // 1. table omitted or set to schema ("main") with 2-part/3-part qualified columns in get & delete
+        const getOmittedTable2Part = (await api.vector["get"]?.({
+          idColumn: "p3_custom_vecs.doc_key",
+          vectorColumn: "p3_custom_vecs.emb_data",
+          id: "k1",
+        })) as { success: boolean; id: string; vector: number[] };
+        expect(getOmittedTable2Part.success).toBe(true);
+        expect(getOmittedTable2Part.id).toBe("k1");
+        expect(getOmittedTable2Part.vector).toEqual([0.1, 0.2, 0.3]);
+
+        const getSchemaInTable2Part = (await api.vector["get"]?.({
+          table: "main",
+          idColumn: "p3_custom_vecs.doc_key",
+          vectorColumn: "p3_custom_vecs.emb_data",
+          id: "k1",
+        })) as { success: boolean; id: string };
+        expect(getSchemaInTable2Part.success).toBe(true);
+        expect(getSchemaInTable2Part.id).toBe("k1");
+
+        const getTableHasVecCol = (await api.vector["get"]?.({
+          table: "p3_custom_vecs.emb_data",
+          idColumn: "doc_key",
+          id: "k1",
+        })) as { success: boolean; id: string };
+        expect(getTableHasVecCol.success).toBe(true);
+
+        const getSwappedSchema4Arg = (await api.vector["get"]?.(
+          "p3_custom_vecs",
+          "main",
+          "doc_key",
+          "emb_data",
+          "k1",
+        )) as { success: boolean; id: string };
+        expect(getSwappedSchema4Arg.success).toBe(true);
+
+        const getTrailingUndef = (await api.vector["get"]?.(
+          "vec_swapped_temp_p1",
+          901,
+          undefined,
+        )) as { success: boolean; id: number };
+        expect(getTrailingUndef.success).toBe(true);
+        expect(getTrailingUndef.id).toBe(901);
+
+        // 2. delete with Uint8Array, swapped schema, custom idColumn + variadic string IDs, and undefined placeholders
+        const delUint8 = (await api.vector["delete"]?.(
+          "vec_swapped_temp_p1",
+          new Uint8Array([1, 2]),
+        )) as { success: boolean; deleted: number };
+        expect(delUint8.success).toBe(true);
+
+        const delUndefIdColVariadic = (await api.vector["delete"]?.(
+          "vec_swapped_temp_p1",
+          undefined,
+          901,
+          902,
+        )) as { success: boolean; deleted: number };
+        expect(delUndefIdColVariadic.success).toBe(true);
+        expect(delUndefIdColVariadic.deleted).toBe(2);
+
+        const delTrailingNull = (await api.vector["delete"]?.(
+          "vec_swapped_temp_p1",
+          [903],
+          null,
+        )) as { success: boolean; deleted: number };
+        expect(delTrailingNull.success).toBe(true);
+        expect(delTrailingNull.deleted).toBe(1);
+
+        const delSwappedSchema4Arg = (await api.vector["delete"]?.(
+          "p3_custom_vecs",
+          "main",
+          "doc_key",
+          "k1",
+        )) as { success: boolean; deleted: number };
+        expect(delSwappedSchema4Arg.success).toBe(true);
+        expect(delSwappedSchema4Arg.deleted).toBe(1);
+
+        const delCustomKeyColVariadicStr = (await api.vector["delete"]?.(
+          "p3_custom_vecs",
+          "doc_key",
+          "k2",
+          "k3",
+        )) as { success: boolean; deleted: number };
+        expect(delCustomKeyColVariadicStr.success).toBe(true);
+        expect(delCustomKeyColVariadicStr.deleted).toBe(2);
+
+        const delArbitraryColVariadicStr = (await api.vector["delete"]?.(
+          "p3_custom_vecs",
+          "custom_code",
+          "c4",
+          "c5",
+        )) as { success: boolean; deleted: number };
+        expect(delArbitraryColVariadicStr.success).toBe(true);
+        expect(delArbitraryColVariadicStr.deleted).toBe(2);
+
+        const delSchemaInTable2Part = (await api.vector["delete"]?.({
+          table: "main",
+          idColumn: "p3_custom_vecs.doc_key",
+          ids: ["non_existent"],
+        })) as { success: boolean; deleted: number };
+        expect(delSchemaInTable2Part.success).toBe(true);
+        expect(delSchemaInTable2Part.deleted).toBe(0);
       } finally {
         await api.admin["detach"]?.("aux_vec_db");
       }

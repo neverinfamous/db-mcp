@@ -21424,6 +21424,12 @@ function normalizeParams(
       "pk" in opts ||
       "primaryKey" in opts ||
       "primary_key" in opts;
+    while (
+      args.length > 2 &&
+      (args[args.length - 1] === undefined || args[args.length - 1] === null)
+    ) {
+      args = args.slice(0, -1);
+    }
     const lastOptArg =
       args.length > 0 && isPlainOptionsObj(args[args.length - 1])
         ? (args[args.length - 1] as Record<string, unknown>)
@@ -21440,9 +21446,17 @@ function normalizeParams(
       args.length >= 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
-      (isSqliteSchemaName(args[0]) || posArgsCount + optProvidedCount >= 5)
+      (isSqliteSchemaName(args[0]) ||
+        isSqliteSchemaName(args[1]) ||
+        posArgsCount + optProvidedCount >= 5)
     ) {
-      args = [`${args[0].trim()}.${args[1].trim()}`, ...args.slice(2)];
+      const arg0Trimmed = args[0].trim();
+      const arg1Trimmed = args[1].trim();
+      const swappedSchema =
+        isSqliteSchemaName(arg1Trimmed) && !isSqliteSchemaName(arg0Trimmed);
+      const firstPart = swappedSchema ? arg1Trimmed : arg0Trimmed;
+      const secondPart = swappedSchema ? arg0Trimmed : arg1Trimmed;
+      args = [`${firstPart}.${secondPart}`, ...args.slice(2)];
     }
 
     const isIdColName = (v: unknown): boolean => {
@@ -21456,8 +21470,17 @@ function normalizeParams(
         colLower === "rowid" ||
         colLower === "_rowid_" ||
         colLower === "oid" ||
+        colLower === "pk" ||
+        colLower === "key" ||
+        colLower === "uuid" ||
         colLower.endsWith(".id") ||
-        colLower.endsWith("_id")
+        colLower.endsWith("_id") ||
+        colLower.endsWith(".pk") ||
+        colLower.endsWith("_pk") ||
+        colLower.endsWith(".key") ||
+        colLower.endsWith("_key") ||
+        colLower.endsWith(".uuid") ||
+        colLower.endsWith("_uuid")
       );
     };
     const isVecColName = (v: unknown): boolean => {
@@ -21598,15 +21621,28 @@ function normalizeParams(
     methodName === "vectorDelete" ||
     scopedKey === "vector.vectorDelete"
   ) {
+    while (
+      args.length > 2 &&
+      (args[args.length - 1] === undefined || args[args.length - 1] === null)
+    ) {
+      args = args.slice(0, -1);
+    }
     const isSqliteSchemaName = (v: unknown): v is string =>
       typeof v === "string" &&
       /^(?:main|temp)$/i.test(v.trim().replace(/^["'`[]|["'`\]]$/g, ""));
     if (
       args.length >= 3 &&
-      isSqliteSchemaName(args[0]) &&
-      typeof args[1] === "string"
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      (isSqliteSchemaName(args[0]) || isSqliteSchemaName(args[1]))
     ) {
-      args = [`${args[0].trim()}.${args[1].trim()}`, ...args.slice(2)];
+      const arg0Trimmed = args[0].trim();
+      const arg1Trimmed = args[1].trim();
+      const swappedSchema =
+        isSqliteSchemaName(arg1Trimmed) && !isSqliteSchemaName(arg0Trimmed);
+      const firstPart = swappedSchema ? arg1Trimmed : arg0Trimmed;
+      const secondPart = swappedSchema ? arg0Trimmed : arg1Trimmed;
+      args = [`${firstPart}.${secondPart}`, ...args.slice(2)];
     }
 
     const isPlainOptionsObj = (v: unknown): v is Record<string, unknown> =>
@@ -21626,8 +21662,17 @@ function normalizeParams(
         colLower === "rowid" ||
         colLower === "_rowid_" ||
         colLower === "oid" ||
+        colLower === "pk" ||
+        colLower === "key" ||
+        colLower === "uuid" ||
         colLower.endsWith(".id") ||
-        colLower.endsWith("_id")
+        colLower.endsWith("_id") ||
+        colLower.endsWith(".pk") ||
+        colLower.endsWith("_pk") ||
+        colLower.endsWith(".key") ||
+        colLower.endsWith("_key") ||
+        colLower.endsWith(".uuid") ||
+        colLower.endsWith("_uuid")
       );
     };
     const isExplicitIdCollection = (v: unknown): boolean =>
@@ -21731,6 +21776,18 @@ function normalizeParams(
         "table",
         ...Array.from({ length: args.length - 1 }, () => "ids"),
       ];
+    } else if (
+      args.length >= 4 &&
+      (args[1] === undefined || args[1] === null)
+    ) {
+      effectiveParamMapping =
+        args.length === 4 && isPlainOptionsObj(args[3])
+          ? ["table", "idColumn", "ids"]
+          : [
+              "table",
+              "idColumn",
+              ...Array.from({ length: args.length - 2 }, () => "ids"),
+            ];
     } else if (args.length >= 4 && typeof args[1] === "string") {
       const lastArg = args[args.length - 1];
       const lastOpts = isPlainOptionsObj(lastArg) ? lastArg : undefined;
@@ -27569,8 +27626,7 @@ function normalizeParams(
           if (
             ArrayBuffer.isView(v) &&
             !(v instanceof DataView) &&
-            !(typeof Buffer !== "undefined" && Buffer.isBuffer(v)) &&
-            !(v instanceof Uint8Array)
+            !(typeof Buffer !== "undefined" && Buffer.isBuffer(v))
           ) {
             return Array.from(v as unknown as ArrayLike<unknown>);
           }

@@ -267,6 +267,27 @@ const toSafeIdNum = (v: unknown): unknown => {
   return Object.is(num, -0) ? 0 : num;
 };
 
+const isUint8IdView = (v: unknown): v is Uint8Array =>
+  v instanceof Uint8Array ||
+  Object.prototype.toString.call(v) === "[object Uint8Array]";
+
+const coerceUint8DeleteIds = (bytes: Uint8Array): unknown[] => {
+  if (bytes.byteLength >= 2) {
+    try {
+      const str = new TextDecoder().decode(bytes).trim();
+      if (str.startsWith("[") && str.endsWith("]")) {
+        const parsed = coerceDeleteIds(str);
+        if (Array.isArray(parsed)) {
+          return parsed as unknown[];
+        }
+      }
+    } catch {
+      /* fall through to byte elements */
+    }
+  }
+  return Array.from(bytes).map(coerceVectorId);
+};
+
 const flattenDeleteIdItem = (item: unknown, out: unknown[]): void => {
   if (Array.isArray(item)) {
     for (const sub of item as unknown[]) {
@@ -280,6 +301,12 @@ const flattenDeleteIdItem = (item: unknown, out: unknown[]): void => {
   ) {
     for (const sub of item as Iterable<unknown>) {
       flattenDeleteIdItem(sub, out);
+    }
+    return;
+  }
+  if (isUint8IdView(item)) {
+    for (const sub of coerceUint8DeleteIds(item)) {
+      out.push(sub);
     }
     return;
   }
@@ -309,6 +336,9 @@ const coerceDeleteIds = (val: unknown): unknown => {
       flattenDeleteIdItem(item, flattened);
     }
     return flattened;
+  }
+  if (isUint8IdView(val)) {
+    return coerceUint8DeleteIds(val);
   }
   if (isNumericTypedArray(val) || isBigIntTypedArray(val)) {
     return Array.from(val as ArrayLike<unknown>).map(coerceVectorId);
@@ -644,6 +674,28 @@ const applyVectorTableScope = (val: unknown): unknown => {
     return val;
   }
   const record = { ...(val as Record<string, unknown>) };
+  if (record["table"] === undefined && record["tableName"] === undefined) {
+    for (const colKey of ["idColumn", "vectorColumn"] as const) {
+      const colVal = record[colKey];
+      if (typeof colVal === "string" && colVal.includes(".")) {
+        const colParsed = parseTableReference(colVal.trim());
+        if (
+          colParsed.schema !== undefined &&
+          colParsed.schema.trim() !== "" &&
+          colParsed.table.trim() !== ""
+        ) {
+          const subParsed = parseTableReference(colParsed.table);
+          record["table"] =
+            subParsed.schema !== undefined &&
+            subParsed.schema.trim() !== "" &&
+            subParsed.table.trim() !== ""
+              ? `${colParsed.schema}.${subParsed.schema}`
+              : colParsed.schema;
+          break;
+        }
+      }
+    }
+  }
   if (typeof record["schema"] === "string") {
     const rawSchemaTrimmed = record["schema"].trim();
     for (const targetKey of ["table", "tableName"] as const) {

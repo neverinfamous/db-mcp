@@ -1089,6 +1089,51 @@ export async function tryResolveSwappedAttachedStoreTarget(
             remainingCol = rawIdCol;
           }
         }
+        if (
+          (!altPragma?.rows || altPragma.rows.length === 0) &&
+          (rawIdCol.includes(".") || rawVectorCol.includes("."))
+        ) {
+          for (const colCandidate of [rawIdCol, rawVectorCol]) {
+            if (!colCandidate.includes(".")) continue;
+            const parsedCol = parseTableReference(colCandidate.trim());
+            if (
+              parsedCol.schema !== undefined &&
+              parsedCol.schema.trim() !== "" &&
+              parsedCol.table.trim() !== ""
+            ) {
+              const checkPragma = await adapter.executeReadQuery(
+                `PRAGMA ${quoteSingleIdentifier(matchedSchema)}.table_xinfo(${quoteSingleIdentifier(parsedCol.schema)})`,
+              );
+              if (checkPragma.rows && checkPragma.rows.length > 0) {
+                candidateTable = parsedCol.schema;
+                altPragma = checkPragma;
+                if (rawIdCol.includes(".")) {
+                  const pId = parseTableReference(rawIdCol.trim());
+                  if (
+                    pId.schema?.toLowerCase() ===
+                      candidateTable.toLowerCase() &&
+                    pId.table.trim() !== ""
+                  ) {
+                    rawIdCol = pId.table;
+                  }
+                }
+                if (rawVectorCol.includes(".")) {
+                  const pVec = parseTableReference(rawVectorCol.trim());
+                  if (
+                    pVec.schema?.toLowerCase() ===
+                      candidateTable.toLowerCase() &&
+                    pVec.table.trim() !== ""
+                  ) {
+                    rawVectorCol = pVec.table;
+                  }
+                }
+                remainingCol =
+                  rawIdCol.toLowerCase() !== "id" ? rawIdCol : rawVectorCol;
+                break;
+              }
+            }
+          }
+        }
       } else {
         const schemaFromId =
           rawIdCol.toLowerCase() !== "id"
@@ -2030,100 +2075,166 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
-        const expandedIds: (string | number)[] = [];
-        const unsafeIntStrings: string[] = [];
-        const seenIds = new Set<string>();
-        const seenUnsafeInts = new Set<string>();
-        const minInt64 = -9223372036854775808n;
-        const maxInt64 = 9223372036854775807n;
-        for (const id of input.ids) {
-          if (typeof id === "number" && !Number.isFinite(id)) {
-            throw new ValidationError(
-              "ids must contain only finite numbers or strings",
-              "VALIDATION_ERROR",
+        const buildExpandedDeleteParams = (
+          idsList: (string | number)[],
+        ): {
+          expandedIds: (string | number)[];
+          unsafeIntStrings: string[];
+          sqlParams: string[];
+        } => {
+          const expIds: (string | number)[] = [];
+          const unsafeInts: string[] = [];
+          const seenIds = new Set<string>();
+          const seenUnsafeInts = new Set<string>();
+          const minInt64 = -9223372036854775808n;
+          const maxInt64 = 9223372036854775807n;
+          for (const id of idsList) {
+            if (typeof id === "number" && !Number.isFinite(id)) {
+              throw new ValidationError(
+                "ids must contain only finite numbers or strings",
+                "VALIDATION_ERROR",
+              );
+            }
+            const key = `${typeof id}:${String(id)}`;
+            if (!seenIds.has(key)) {
+              seenIds.add(key);
+              expIds.push(id);
+            }
+            if (typeof id === "number") {
+              const strId = String(id);
+              const strKey = `string:${strId}`;
+              if (!seenIds.has(strKey)) {
+                seenIds.add(strKey);
+                expIds.push(strId);
+              }
+              if (Number.isInteger(id)) {
+                const floatStrId = `${String(id)}.0`;
+                const floatKey = `string:${floatStrId}`;
+                if (!seenIds.has(floatKey)) {
+                  seenIds.add(floatKey);
+                  expIds.push(floatStrId);
+                }
+              }
+            } else if (typeof id === "string") {
+              const trimmedId = id.trim();
+              if (
+                trimmedId !== "" &&
+                !/^0[xbo]/i.test(trimmedId) &&
+                Number.isFinite(Number(trimmedId))
+              ) {
+                const isIntegerLiteral = /^[+-]?\d+$/.test(trimmedId);
+                const numId = Number(trimmedId);
+                if (!isIntegerLiteral || Number.isSafeInteger(numId)) {
+                  const numKey = `number:${String(numId)}`;
+                  if (!seenIds.has(numKey)) {
+                    seenIds.add(numKey);
+                    expIds.push(numId);
+                  }
+                  const strId = String(numId);
+                  const strKey = `string:${strId}`;
+                  if (!seenIds.has(strKey)) {
+                    seenIds.add(strKey);
+                    expIds.push(strId);
+                  }
+                  if (Number.isInteger(numId)) {
+                    const floatStrId = `${strId}.0`;
+                    const floatKey = `string:${floatStrId}`;
+                    if (!seenIds.has(floatKey)) {
+                      seenIds.add(floatKey);
+                      expIds.push(floatStrId);
+                    }
+                  }
+                } else {
+                  try {
+                    const bigVal = BigInt(trimmedId);
+                    if (bigVal >= minInt64 && bigVal <= maxInt64) {
+                      const canonicalInt = bigVal.toString();
+                      const canonicalKey = `string:${canonicalInt}`;
+                      if (!seenIds.has(canonicalKey)) {
+                        seenIds.add(canonicalKey);
+                        expIds.push(canonicalInt);
+                      }
+                      if (!seenUnsafeInts.has(canonicalInt)) {
+                        seenUnsafeInts.add(canonicalInt);
+                        unsafeInts.push(canonicalInt);
+                      }
+                    }
+                  } catch {
+                    // Not a valid BigInt
+                  }
+                }
+              }
+            }
+          }
+          return {
+            expandedIds: expIds,
+            unsafeIntStrings: unsafeInts,
+            sqlParams:
+              unsafeInts.length > 0
+                ? [JSON.stringify(expIds), JSON.stringify(unsafeInts)]
+                : [JSON.stringify(expIds)],
+          };
+        };
+
+        let { expandedIds, unsafeIntStrings, sqlParams } =
+          buildExpandedDeleteParams(input.ids);
+
+        const tryResolveLeadingIdColFromIds = async (): Promise<boolean> => {
+          if (
+            rawIdCol.toLowerCase() !== "id" ||
+            input.ids.length < 2 ||
+            typeof input.ids[0] !== "string"
+          ) {
+            return false;
+          }
+          const candidateColInput = input.ids[0].trim();
+          if (candidateColInput === "") return false;
+          try {
+            const schemaPrefix = resolvedTable.schema
+              ? `${quoteSingleIdentifier(resolvedTable.schema)}.`
+              : "";
+            const pragma = await adapter.executeReadQuery(
+              `PRAGMA ${schemaPrefix}table_xinfo(${quoteSingleIdentifier(resolvedTable.table)})`,
             );
-          }
-          const key = `${typeof id}:${String(id)}`;
-          if (!seenIds.has(key)) {
-            seenIds.add(key);
-            expandedIds.push(id);
-          }
-          if (typeof id === "number") {
-            const strId = String(id);
-            const strKey = `string:${strId}`;
-            if (!seenIds.has(strKey)) {
-              seenIds.add(strKey);
-              expandedIds.push(strId);
-            }
-            if (Number.isInteger(id)) {
-              const floatStrId = `${String(id)}.0`;
-              const floatKey = `string:${floatStrId}`;
-              if (!seenIds.has(floatKey)) {
-                seenIds.add(floatKey);
-                expandedIds.push(floatStrId);
-              }
-            }
-          } else if (typeof id === "string") {
-            const trimmedId = id.trim();
+            if (!pragma.rows || pragma.rows.length === 0) return false;
+            const cols = pragma.rows
+              .map((r) => (typeof r["name"] === "string" ? r["name"] : ""))
+              .filter(Boolean);
+            const quotedCandidate = await resolveVectorColumn(
+              adapter,
+              resolvedTable,
+              candidateColInput,
+            );
+            const rawCandidate = unquoteIdentifier(quotedCandidate);
+            const rawCandidateLower = rawCandidate.toLowerCase();
             if (
-              trimmedId !== "" &&
-              !/^0[xbo]/i.test(trimmedId) &&
-              Number.isFinite(Number(trimmedId))
+              rawCandidateLower === "id" ||
+              rawCandidateLower === "vector" ||
+              rawCandidateLower === "dimensions"
             ) {
-              const isIntegerLiteral = /^[+-]?\d+$/.test(trimmedId);
-              const numId = Number(trimmedId);
-              if (!isIntegerLiteral || Number.isSafeInteger(numId)) {
-                const numKey = `number:${String(numId)}`;
-                if (!seenIds.has(numKey)) {
-                  seenIds.add(numKey);
-                  expandedIds.push(numId);
-                }
-                const strId = String(numId);
-                const strKey = `string:${strId}`;
-                if (!seenIds.has(strKey)) {
-                  seenIds.add(strKey);
-                  expandedIds.push(strId);
-                }
-                if (Number.isInteger(numId)) {
-                  const floatStrId = `${strId}.0`;
-                  const floatKey = `string:${floatStrId}`;
-                  if (!seenIds.has(floatKey)) {
-                    seenIds.add(floatKey);
-                    expandedIds.push(floatStrId);
-                  }
-                }
-              } else {
-                try {
-                  const bigVal = BigInt(trimmedId);
-                  if (bigVal >= minInt64 && bigVal <= maxInt64) {
-                    const canonicalInt = bigVal.toString();
-                    const canonicalKey = `string:${canonicalInt}`;
-                    if (!seenIds.has(canonicalKey)) {
-                      seenIds.add(canonicalKey);
-                      expandedIds.push(canonicalInt);
-                    }
-                    if (!seenUnsafeInts.has(canonicalInt)) {
-                      seenUnsafeInts.add(canonicalInt);
-                      unsafeIntStrings.push(canonicalInt);
-                    }
-                  }
-                } catch {
-                  // Not a valid BigInt
-                }
-              }
+              return false;
             }
+            const colExists =
+              cols.some((c) => c.toLowerCase() === rawCandidateLower) ||
+              ["rowid", "_rowid_", "oid"].includes(rawCandidateLower);
+            if (!colExists) return false;
+            idColumn = quotedCandidate;
+            rawIdCol = rawCandidate;
+            const rebuilt = buildExpandedDeleteParams(input.ids.slice(1));
+            expandedIds = rebuilt.expandedIds;
+            unsafeIntStrings = rebuilt.unsafeIntStrings;
+            sqlParams = rebuilt.sqlParams;
+            return true;
+          } catch {
+            return false;
           }
-        }
+        };
 
         // Parameterized to prevent SQL injection, using json_each to bypass variables limit
         const buildDeleteSql = (): string =>
           unsafeIntStrings.length > 0
             ? `DELETE FROM ${table} WHERE ${idColumn} IN (SELECT value FROM json_each(?) UNION ALL SELECT CAST(value AS INTEGER) FROM json_each(?))`
             : `DELETE FROM ${table} WHERE ${idColumn} IN (SELECT value FROM json_each(?))`;
-        const sqlParams =
-          unsafeIntStrings.length > 0
-            ? [JSON.stringify(expandedIds), JSON.stringify(unsafeIntStrings)]
-            : [JSON.stringify(expandedIds)];
         let result;
         try {
           if (
@@ -2137,7 +2248,7 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
           }
           result = await adapter.executeWriteQuery(buildDeleteSql(), sqlParams);
         } catch (error: unknown) {
-          if (await tryResolveAttachedSwap()) {
+          if ((await tryResolveAttachedSwap()) || (await tryResolveLeadingIdColFromIds())) {
             if (
               expandedIds.some(
                 (v) =>
@@ -2155,8 +2266,17 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
         if (result.rowsAffected === 0) {
           try {
             await verifyIdColumnExists();
+            if (await tryResolveLeadingIdColFromIds()) {
+              result = await adapter.executeWriteQuery(
+                buildDeleteSql(),
+                sqlParams,
+              );
+            }
           } catch (error: unknown) {
-            if (await tryResolveAttachedSwap()) {
+            if (
+              (await tryResolveAttachedSwap()) ||
+              (await tryResolveLeadingIdColFromIds())
+            ) {
               await verifyIdColumnExists();
               result = await adapter.executeWriteQuery(
                 buildDeleteSql(),
