@@ -4437,43 +4437,78 @@ function normalizePositionalPhase1(
     (methodName === "vacuumInto" ||
       scopedKey === "admin.vacuumInto" ||
       methodName === "compact" ||
-      scopedKey === "admin.compact") &&
-    args.length >= 2 &&
-    typeof args[0] === "string" &&
-    !args[0].includes("/") &&
-    !args[0].includes("\\") &&
-    !/\.(db|sqlite|sqlite3)$/i.test(args[0].trim())
+      scopedKey === "admin.compact" ||
+      methodName === "dump" ||
+      scopedKey === "admin.dump" ||
+      methodName === "sqlDump" ||
+      scopedKey === "admin.sqlDump" ||
+      methodName === "exportSql" ||
+      scopedKey === "admin.exportSql" ||
+      methodName === "exportDump" ||
+      scopedKey === "admin.exportDump") &&
+    args.length >= 2
   ) {
     if (
-      typeof args[1] === "string" &&
-      (args[1].includes("/") ||
-        args[1].includes("\\") ||
-        /\.(db|sqlite|sqlite3)$/i.test(args[1].trim()) ||
-        (!args[0].includes(".") && args[1].includes(".")))
+      (args[0] === undefined || args[0] === null) &&
+      typeof args[1] === "string"
     ) {
-      effectiveParamMapping = ["schema", "outputPath"];
-    } else if (isRecord(args[1])) {
-      const arg1 = args[1];
-      const hasSchemaKey = ["schema", "database", "db", "alias"].some(
-        (k) => arg1[k] !== undefined && arg1[k] !== null,
-      );
-      const hasOutputPathKey = [
-        "outputPath",
-        "output_path",
-        "targetPath",
-        "target_path",
-        "backupPath",
-        "backup_path",
-        "filePath",
-        "file_path",
-        "filepath",
-        "path",
-        "file",
-        "destination",
-        "dest",
-      ].some((k) => arg1[k] !== undefined && arg1[k] !== null);
-      if (!hasSchemaKey && hasOutputPathKey) {
-        effectiveParamMapping = ["schema", "outputPath"];
+      args = [args[1], ...args.slice(2)];
+    } else if (isRecord(args[0]) && typeof args[1] === "string") {
+      args = [args[1], args[0], ...args.slice(2)];
+    }
+    if (typeof args[0] === "string") {
+      const arg0Unquoted = args[0]
+        .trim()
+        .replace(/^(['"`])(.*)\1$/, "$2")
+        .trim();
+      if (
+        !arg0Unquoted.includes("/") &&
+        !arg0Unquoted.includes("\\") &&
+        !/\.(db|sqlite|sqlite3|sql)$/i.test(arg0Unquoted)
+      ) {
+        if (typeof args[1] === "string") {
+          const arg1Unquoted = args[1]
+            .trim()
+            .replace(/^(['"`])(.*)\1$/, "$2")
+            .trim();
+          if (
+            arg1Unquoted.includes("/") ||
+            arg1Unquoted.includes("\\") ||
+            /\.(db|sqlite|sqlite3|sql)$/i.test(arg1Unquoted) ||
+            (!arg0Unquoted.includes(".") && arg1Unquoted.includes("."))
+          ) {
+            effectiveParamMapping = ["schema", "outputPath"];
+          }
+        } else if (isRecord(args[1])) {
+          const arg1 = args[1];
+          const hasSchemaKey = ["schema", "database", "db", "alias"].some(
+            (k) => arg1[k] !== undefined && arg1[k] !== null,
+          );
+          const hasOutputPathKey = [
+            "outputPath",
+            "output_path",
+            "targetPath",
+            "target_path",
+            "backupPath",
+            "backup_path",
+            "dumpPath",
+            "dump_path",
+            "sqlPath",
+            "sql_path",
+            "exportPath",
+            "export_path",
+            "filePath",
+            "file_path",
+            "filepath",
+            "path",
+            "file",
+            "destination",
+            "dest",
+          ].some((k) => arg1[k] !== undefined && arg1[k] !== null);
+          if (!hasSchemaKey && hasOutputPathKey) {
+            effectiveParamMapping = ["schema", "outputPath"];
+          }
+        }
       }
     }
   }

@@ -450,5 +450,23 @@ describe("Admin Tools - Backup Create & Vacuum Into", () => {
       expect(tempRes.error).toContain("Cannot vacuum the temp database");
       expect(fs.existsSync(vacuumTarget)).toBe(false);
     });
+
+    it("should unwrap balanced outer quotes on outputPath and ignore blank optional alias fields when canonical fields are provided", async () => {
+      const res = (await tools.get("sqlite_vacuum_into")?.({
+        outputPath: `"${vacuumTarget}"`,
+        targetPath: "",
+        schema: "main",
+        database: "",
+      })) as { success: boolean; outputPath?: string };
+      expect(res.success).toBe(true);
+      expect(res.outputPath).toBe(vacuumTarget);
+      expect(fs.existsSync(vacuumTarget)).toBe(true);
+
+      const emptyQuotedPath = (await tools.get("sqlite_vacuum_into")?.({
+        outputPath: '""',
+      })) as { success: boolean; code?: string };
+      expect(emptyQuotedPath.success).toBe(false);
+      expect(emptyQuotedPath.code).toBe("VALIDATION_ERROR");
+    });
   });
 });

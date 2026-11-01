@@ -290,5 +290,76 @@ describe("Admin Tools - Dump", () => {
       expect(insertIdx).toBeGreaterThan(-1);
       expect(triggerIdx).toBeGreaterThan(insertIdx);
     });
+
+    it("should unwrap balanced outer quotes on outputPath, ignore blank alias fields, preserve FTS5 rowids, and support schema dumping", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE ext_src (id INTEGER PRIMARY KEY, body TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO ext_src (id, body) VALUES (10, 'ten doc'), (25, 'twentyfive doc')",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE VIRTUAL TABLE ext_fts USING fts5(body, content='ext_src', content_rowid='id')",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO ext_fts (rowid, body) VALUES (10, 'ten doc'), (25, 'twentyfive doc')",
+      );
+
+      const res = (await tools.get("sqlite_dump")?.({
+        outputPath: `"${dumpTarget}"`,
+        targetPath: "",
+        filePath: "",
+        schema: "main",
+        database: "",
+      })) as { success: boolean; path?: string };
+      expect(res.success).toBe(true);
+      expect(res.path).toBe(dumpTarget);
+
+      const dumpContent = fs.readFileSync(dumpTarget, "utf8");
+      expect(dumpContent).toContain(
+        `INSERT INTO "ext_fts" ("rowid", "body") VALUES (10, 'ten doc'), (25, 'twentyfive doc');`,
+      );
+
+      // Verify schema error handling (unquoted dot and nonexistent schema)
+      fs.unlinkSync(dumpTarget);
+
+      const badDotSchema = (await tools.get("sqlite_dump")?.({
+        outputPath: dumpTarget,
+        schema: "main.sub",
+      })) as { success: boolean; code?: string };
+      expect(badDotSchema.success).toBe(false);
+      expect(badDotSchema.code).toBe("VALIDATION_ERROR");
+
+      const missingSchema = (await tools.get("sqlite_dump")?.({
+        outputPath: dumpTarget,
+        schema: "nonexistent_attached",
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceName?: string };
+      };
+      expect(missingSchema.success).toBe(false);
+      expect(missingSchema.code).toBe("DATABASE_NOT_FOUND");
+      expect(missingSchema.details?.resourceName).toBe("nonexistent_attached");
+
+      // Verify dumping from temp schema
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TABLE temp_only_dump (id INTEGER PRIMARY KEY, label TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO temp.temp_only_dump VALUES (42, 'from_temp')",
+      );
+      const tempDumpRes = (await tools.get("sqlite_dump")?.({
+        outputPath: dumpTarget,
+        schema: "temp",
+      })) as { success: boolean };
+      expect(tempDumpRes.success).toBe(true);
+      const tempDumpContent = fs.readFileSync(dumpTarget, "utf8");
+      expect(tempDumpContent).toContain("CREATE TABLE temp_only_dump");
+      expect(tempDumpContent).toContain(
+        `INSERT INTO "temp_only_dump" ("id", "label") VALUES (42, 'from_temp');`,
+      );
+      expect(tempDumpContent).not.toContain('INSERT INTO "test_data"');
+    });
   });
 });

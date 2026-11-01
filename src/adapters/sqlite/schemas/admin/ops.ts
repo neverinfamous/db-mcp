@@ -49,35 +49,14 @@ export const AnalyzeSchema = z.preprocess(
   (val) =>
     stripNullOptionalFields(
       resolveAliasesMoved(val ?? {}, {
-        tableName: "table",
-        tbl: "table",
-        target: "table",
-        index: "table",
-        indexName: "table",
-        name: "table",
-        database: "schema",
-        db: "schema",
-        alias: "schema",
+        tableName: "table", tbl: "table", target: "table", index: "table", indexName: "table", name: "table",
+        database: "schema", db: "schema", alias: "schema",
       }),
-      [
-        "table",
-        "tableName",
-        "tbl",
-        "target",
-        "index",
-        "indexName",
-        "name",
-        "schema",
-        "database",
-        "db",
-        "alias",
-      ],
+      ["table", "tableName", "tbl", "target", "index", "indexName", "name", "schema", "database", "db", "alias"],
     ),
   z
     .object({
-      table: analyzeTableField
-        .optional()
-        .describe("Specific table or index to analyze (default: all)"),
+      table: analyzeTableField.optional().describe("Specific table or index to analyze (default: all)"),
       tableName: analyzeTableField.optional().describe("Alias for table"),
       tbl: analyzeTableField.optional().describe("Alias for table"),
       target: analyzeTableField.optional().describe("Alias for table"),
@@ -86,9 +65,7 @@ export const AnalyzeSchema = z.preprocess(
       name: analyzeTableField.optional().describe("Alias for table"),
       schema: analyzeSchemaField
         .optional()
-        .describe(
-          "Specific schema to analyze within (e.g., 'main', 'temp', or an attached database name).",
-        ),
+        .describe("Specific schema to analyze within (e.g., 'main', 'temp', or an attached database name)."),
       database: analyzeSchemaField.optional().describe("Alias for schema"),
       db: analyzeSchemaField.optional().describe("Alias for schema"),
       alias: analyzeSchemaField.optional().describe("Alias for schema"),
@@ -100,39 +77,15 @@ export const OptimizeSchema = z.preprocess(
   (val) =>
     stripNullOptionalFields(
       resolveAliasesMoved(val ?? {}, {
-        tableName: "table",
-        table_name: "table",
-        tbl: "table",
-        target: "table",
-        index: "table",
-        indexName: "table",
-        index_name: "table",
-        name: "table",
-        database: "schema",
-        db: "schema",
-        alias: "schema",
+        tableName: "table", table_name: "table", tbl: "table", target: "table",
+        index: "table", indexName: "table", index_name: "table", name: "table",
+        database: "schema", db: "schema", alias: "schema",
       }),
-      [
-        "table",
-        "tableName",
-        "tbl",
-        "target",
-        "index",
-        "indexName",
-        "name",
-        "schema",
-        "database",
-        "db",
-        "alias",
-        "reindex",
-        "analyze",
-      ],
+      ["table", "tableName", "tbl", "target", "index", "indexName", "name", "schema", "database", "db", "alias", "reindex", "analyze"],
     ),
   z
     .object({
-      table: analyzeTableField
-        .optional()
-        .describe("Specific table or index to optimize"),
+      table: analyzeTableField.optional().describe("Specific table or index to optimize"),
       tableName: analyzeTableField.optional().describe("Alias for table"),
       tbl: analyzeTableField.optional().describe("Alias for table"),
       target: analyzeTableField.optional().describe("Alias for table"),
@@ -141,18 +94,12 @@ export const OptimizeSchema = z.preprocess(
       name: analyzeTableField.optional().describe("Alias for table"),
       schema: analyzeSchemaField
         .optional()
-        .describe(
-          "Specific schema to optimize within (e.g., 'main', 'temp', or an attached database name).",
-        ),
+        .describe("Specific schema to optimize within (e.g., 'main', 'temp', or an attached database name)."),
       database: analyzeSchemaField.optional().describe("Alias for schema"),
       db: analyzeSchemaField.optional().describe("Alias for schema"),
       alias: analyzeSchemaField.optional().describe("Alias for schema"),
-      reindex: z
-        .preprocess(coerceBoolean, z.boolean().optional().default(false))
-        .describe("Whether to reindex the database or table"),
-      analyze: z
-        .preprocess(coerceBoolean, z.boolean().optional().default(true))
-        .describe("Whether to run ANALYZE"),
+      reindex: z.preprocess(coerceBoolean, z.boolean().optional().default(false)).describe("Whether to reindex the database or table"),
+      analyze: z.preprocess(coerceBoolean, z.boolean().optional().default(true)).describe("Whether to run ANALYZE"),
     })
     .strict(),
 );
@@ -166,71 +113,95 @@ const vacuumSchemaField = z
 export const VacuumSchema = z.preprocess(
   (val) =>
     stripNullOptionalFields(
-      resolveAliasesMoved(val ?? {}, {
-        database: "schema",
-        alias: "schema",
-        db: "schema",
-      }),
+      resolveAliasesMoved(val ?? {}, { database: "schema", alias: "schema", db: "schema" }),
       ["schema", "database", "alias", "db", "analyze"],
     ),
   z
     .object({
-      schema: vacuumSchemaField
-        .optional()
-        .describe(
-          "Specific schema to vacuum (e.g., 'main' or an attached database name). Defaults to main.",
-        ),
+      schema: vacuumSchemaField.optional().describe("Specific schema to vacuum (e.g., 'main' or an attached database name). Defaults to main."),
       database: vacuumSchemaField.optional().describe("Alias for schema"),
       alias: vacuumSchemaField.optional().describe("Alias for schema"),
       db: vacuumSchemaField.optional().describe("Alias for schema"),
-      analyze: z
-        .preprocess(coerceBoolean, z.boolean().optional().default(true))
-        .describe("Run ANALYZE after VACUUM"),
+      analyze: z.preprocess(coerceBoolean, z.boolean().optional().default(true)).describe("Run ANALYZE after VACUUM"),
     })
     .strict(),
 );
 
-const vacuumPathField = z
-  .string()
-  .trim()
-  .min(1, "Output path cannot be empty")
-  .max(1024, "Path exceeds maximum allowed length of 1024 characters");
+const unwrapPathQuotes = (val: unknown): unknown => {
+  if (typeof val !== "string") return val;
+  const trimmed = val.trim();
+  const hasBalancedQuotes =
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"') && !trimmed.slice(1, -1).includes('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'") && !trimmed.slice(1, -1).includes("'")) ||
+      (trimmed.startsWith("`") && trimmed.endsWith("`") && !trimmed.slice(1, -1).includes("`")));
+  return hasBalancedQuotes ? trimmed.slice(1, -1).trim() : trimmed;
+};
+
+const vacuumPathField = z.preprocess(
+  unwrapPathQuotes,
+  z.string().trim().min(1, "Output path cannot be empty").max(1024, "Path exceeds maximum allowed length of 1024 characters"),
+);
+
+const VACUUM_INTO_PATH_ALIASES = [
+  "output_path", "targetPath", "target_path", "backupPath", "backup_path",
+  "filePath", "file_path", "filepath", "path", "file", "destination", "dest",
+] as const;
+const VACUUM_SCHEMA_ALIASES = ["database", "alias", "db"] as const;
 
 export const VacuumIntoCopySchema = z.preprocess(
-  (val) =>
-    stripNullOptionalFields(
-      resolveAliasesMoved(val, {
-        output_path: "outputPath",
-        targetPath: "outputPath",
-        target_path: "outputPath",
-        backupPath: "outputPath",
-        backup_path: "outputPath",
-        filePath: "outputPath",
-        file_path: "outputPath",
-        filepath: "outputPath",
-        path: "outputPath",
-        file: "outputPath",
-        destination: "outputPath",
-        dest: "outputPath",
-        database: "schema",
-        alias: "schema",
-        db: "schema",
-      }),
-      [
-        "schema",
-        "database",
-        "alias",
-        "db",
-        "targetPath",
-        "backupPath",
-        "filePath",
-        "filepath",
-        "path",
-        "file",
-        "destination",
-        "dest",
-      ],
-    ),
+  (val) => {
+    const resolved = resolveAliasesMoved(val, {
+      output_path: "outputPath",
+      targetPath: "outputPath",
+      target_path: "outputPath",
+      backupPath: "outputPath",
+      backup_path: "outputPath",
+      filePath: "outputPath",
+      file_path: "outputPath",
+      filepath: "outputPath",
+      path: "outputPath",
+      file: "outputPath",
+      destination: "outputPath",
+      dest: "outputPath",
+      database: "schema",
+      alias: "schema",
+      db: "schema",
+    });
+    if (!isRecord(resolved)) return resolved;
+    const copy: Record<string, unknown> = { ...resolved };
+    if (copy["schema"] === null) {
+      copy["schema"] = undefined;
+    }
+    const hasValidOutputPath =
+      typeof copy["outputPath"] === "string" &&
+      String(unwrapPathQuotes(copy["outputPath"])).length > 0;
+    for (const k of VACUUM_INTO_PATH_ALIASES) {
+      const v = copy[k];
+      if (
+        v === null ||
+        v === undefined ||
+        (hasValidOutputPath &&
+          typeof v === "string" &&
+          String(unwrapPathQuotes(v)).length === 0)
+      ) {
+        Reflect.deleteProperty(copy, k);
+      }
+    }
+    const hasValidSchema =
+      typeof copy["schema"] === "string" && copy["schema"].trim().length > 0;
+    for (const k of VACUUM_SCHEMA_ALIASES) {
+      const v = copy[k];
+      if (
+        v === null ||
+        v === undefined ||
+        (hasValidSchema && typeof v === "string" && v.trim().length === 0)
+      ) {
+        Reflect.deleteProperty(copy, k);
+      }
+    }
+    return copy;
+  },
   z
     .object({
       schema: vacuumSchemaField

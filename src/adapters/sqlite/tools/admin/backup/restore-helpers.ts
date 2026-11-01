@@ -421,15 +421,20 @@ export interface DumpTableColumnMaps {
 export async function collectDumpTableMetadata(
   adapter: SqliteAdapter,
   tables: { name: string; isWithoutRowid: boolean }[],
+  schema = "main",
 ): Promise<DumpTableColumnMaps> {
   const pkColumnsByTable = new Map<string, string[]>();
   const allColumnsByTable = new Map<string, string[]>();
   const allColNamesLowerByTable = new Map<string, Set<string>>();
+  const quotedSchema = quoteSingleIdentifier(schema);
+  const isMain = schema.toLowerCase() === "main";
+  const runMeta = (sql: string): ReturnType<typeof adapter.executeQuery> =>
+    isMain ? adapter.executeReadQuery(sql) : adapter.executeQuery(sql);
 
   for (const t of tables) {
     try {
-      const xinfo = await adapter.executeReadQuery(
-        `PRAGMA main.table_xinfo(${quoteSingleIdentifier(t.name)})`,
+      const xinfo = await runMeta(
+        `PRAGMA ${quotedSchema}.table_xinfo(${quoteSingleIdentifier(t.name)})`,
       );
       const xRows = xinfo.rows ?? [];
       const cols: string[] = [];
@@ -438,14 +443,9 @@ export async function collectDumpTableMetadata(
       for (const r of xRows) {
         const colName = rowString(r, "name");
         lowerCols.add(colName.toLowerCase());
-        const hidden = Number(r["hidden"] ?? 0);
-        if (hidden === 0) {
-          cols.push(colName);
-        }
+        if (Number(r["hidden"] ?? 0) === 0) cols.push(colName);
         const pk = Number(r["pk"] ?? 0);
-        if (pk > 0) {
-          pks.push({ name: colName, pk });
-        }
+        if (pk > 0) pks.push({ name: colName, pk });
       }
       allColumnsByTable.set(t.name, cols);
       allColNamesLowerByTable.set(t.name, lowerCols);
@@ -453,8 +453,8 @@ export async function collectDumpTableMetadata(
       pkColumnsByTable.set(t.name, pks.map((c) => c.name));
     } catch {
       try {
-        const ti = await adapter.executeReadQuery(
-          `PRAGMA main.table_info(${quoteIdentifier(t.name)})`,
+        const ti = await runMeta(
+          `PRAGMA ${quotedSchema}.table_info(${quoteIdentifier(t.name)})`,
         );
         const tRows = ti.rows ?? [];
         const cols: string[] = [];
@@ -465,9 +465,7 @@ export async function collectDumpTableMetadata(
           cols.push(colName);
           lowerCols.add(colName.toLowerCase());
           const pk = Number(r["pk"] ?? 0);
-          if (pk > 0) {
-            pks.push({ name: colName, pk });
-          }
+          if (pk > 0) pks.push({ name: colName, pk });
         }
         allColumnsByTable.set(t.name, cols);
         allColNamesLowerByTable.set(t.name, lowerCols);

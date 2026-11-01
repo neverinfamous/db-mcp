@@ -4,25 +4,55 @@ import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
 
+const unwrapPathQuotes = (val: unknown): unknown => {
+  if (typeof val !== "string") return val;
+  const trimmed = val.trim();
+  const hasBalancedQuotes =
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') &&
+      trimmed.endsWith('"') &&
+      !trimmed.slice(1, -1).includes('"')) ||
+      (trimmed.startsWith("'") &&
+        trimmed.endsWith("'") &&
+        !trimmed.slice(1, -1).includes("'")) ||
+      (trimmed.startsWith("`") &&
+        trimmed.endsWith("`") &&
+        !trimmed.slice(1, -1).includes("`")));
+  return hasBalancedQuotes ? trimmed.slice(1, -1).trim() : trimmed;
+};
+
 const stripNullAliasFields = (
   val: unknown,
   keys: readonly string[],
+  canonicalKey?: string,
 ): unknown => {
   if (!isRecord(val)) return val;
+  const hasValidCanonical =
+    canonicalKey !== undefined &&
+    typeof val[canonicalKey] === "string" &&
+    String(unwrapPathQuotes(val[canonicalKey])).length > 0;
   const copy: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(val)) {
-    if (!(keys.includes(k) && (v === null || v === undefined))) {
+    const isNullOrUndefined = v === null || v === undefined;
+    const isBlankWhenCanonicalPresent =
+      hasValidCanonical &&
+      typeof v === "string" &&
+      String(unwrapPathQuotes(v)).length === 0;
+    if (!(keys.includes(k) && (isNullOrUndefined || isBlankWhenCanonicalPresent))) {
       copy[k] = v;
     }
   }
   return copy;
 };
 
-const backupPathField = z
-  .string()
-  .trim()
-  .min(1, "Target path cannot be empty")
-  .max(1024, "Path exceeds maximum allowed length of 1024 characters");
+const backupPathField = z.preprocess(
+  unwrapPathQuotes,
+  z
+    .string()
+    .trim()
+    .min(1, "Target path cannot be empty")
+    .max(1024, "Path exceeds maximum allowed length of 1024 characters"),
+);
 
 export const BackupSchema = z.preprocess(
   (val) =>
@@ -37,16 +67,8 @@ export const BackupSchema = z.preprocess(
         destination: "targetPath",
         dest: "targetPath",
       }),
-      [
-        "backupPath",
-        "outputPath",
-        "filePath",
-        "filepath",
-        "path",
-        "file",
-        "destination",
-        "dest",
-      ],
+      ["backupPath", "outputPath", "filePath", "filepath", "path", "file", "destination", "dest"],
+      "targetPath",
     ),
   z
     .object({
@@ -81,11 +103,14 @@ const coerceBoolean = (val: unknown): unknown => {
   return val;
 };
 
-const restorePathField = z
-  .string()
-  .trim()
-  .min(1, "Source path cannot be empty")
-  .max(1024, "Path exceeds maximum allowed length of 1024 characters");
+const restorePathField = z.preprocess(
+  unwrapPathQuotes,
+  z
+    .string()
+    .trim()
+    .min(1, "Source path cannot be empty")
+    .max(1024, "Path exceeds maximum allowed length of 1024 characters"),
+);
 
 export const RestoreSchema = z.preprocess(
   (val) =>
@@ -102,18 +127,8 @@ export const RestoreSchema = z.preprocess(
         from: "sourcePath",
         backup: "sourcePath",
       }),
-      [
-        "backupPath",
-        "targetPath",
-        "outputPath",
-        "filePath",
-        "filepath",
-        "path",
-        "file",
-        "source",
-        "from",
-        "backup",
-      ],
+      ["backupPath", "targetPath", "outputPath", "filePath", "filepath", "path", "file", "source", "from", "backup"],
+      "sourcePath",
     ),
   z
     .object({
@@ -142,11 +157,14 @@ export const RestoreSchema = z.preprocess(
     .strict(),
 );
 
-const verifyPathField = z
-  .string()
-  .trim()
-  .min(1, "Backup path cannot be empty")
-  .max(1024, "Path exceeds maximum allowed length of 1024 characters");
+const verifyPathField = z.preprocess(
+  unwrapPathQuotes,
+  z
+    .string()
+    .trim()
+    .min(1, "Backup path cannot be empty")
+    .max(1024, "Path exceeds maximum allowed length of 1024 characters"),
+);
 
 export const VerifyBackupSchema = z.preprocess(
   (val) =>
@@ -162,17 +180,8 @@ export const VerifyBackupSchema = z.preprocess(
         source: "backupPath",
         backup: "backupPath",
       }),
-      [
-        "sourcePath",
-        "targetPath",
-        "outputPath",
-        "filePath",
-        "filepath",
-        "path",
-        "file",
-        "source",
-        "backup",
-      ],
+      ["sourcePath", "targetPath", "outputPath", "filePath", "filepath", "path", "file", "source", "backup"],
+      "backupPath",
     ),
   z
     .object({
@@ -196,23 +205,11 @@ const attachPathFieldSchema = z.preprocess(
       if (val === "") return "";
       const trimmed = val.trim();
       if (trimmed === "") return " ";
-      const hasBalancedQuotes =
-        trimmed.length >= 2 &&
-        ((trimmed.startsWith('"') &&
-          trimmed.endsWith('"') &&
-          !trimmed.slice(1, -1).includes('"')) ||
-          (trimmed.startsWith("'") &&
-            trimmed.endsWith("'") &&
-            !trimmed.slice(1, -1).includes("'")) ||
-          (trimmed.startsWith("`") &&
-            trimmed.endsWith("`") &&
-            !trimmed.slice(1, -1).includes("`")));
-      const unquoted = hasBalancedQuotes ? trimmed.slice(1, -1) : trimmed;
-      if (unquoted === "") return "";
-      const unquotedTrimmed = unquoted.trim();
-      if (unquotedTrimmed === "") return " ";
-      if (unquotedTrimmed.toLowerCase() === ":memory:") return ":memory:";
-      return unquotedTrimmed;
+      const unquoted = String(unwrapPathQuotes(trimmed));
+      if (unquoted === "" && (trimmed === '""' || trimmed === "''" || trimmed === "``")) return "";
+      if (unquoted === "") return " ";
+      if (unquoted.toLowerCase() === ":memory:") return ":memory:";
+      return unquoted;
     }
     return val;
   },
@@ -239,23 +236,8 @@ const attachedAliasFieldSchema = z.preprocess(
     ),
 );
 
-const ATTACH_PATH_ALIASES = [
-  "filePath",
-  "file_path",
-  "path",
-  "file",
-  "targetPath",
-  "target_path",
-  "sourcePath",
-  "source_path",
-] as const;
-const ATTACH_SCHEMA_ALIASES = [
-  "schema",
-  "database",
-  "db",
-  "name",
-  "target",
-] as const;
+const ATTACH_PATH_ALIASES = ["filePath", "file_path", "path", "file", "targetPath", "target_path", "sourcePath", "source_path"] as const;
+const ATTACH_SCHEMA_ALIASES = ["schema", "database", "db", "name", "target"] as const;
 
 export const AttachDatabaseSchema = z.preprocess(
   (val) =>
@@ -341,15 +323,31 @@ export const DetachDatabaseSchema = z.preprocess(
     .strict(),
 );
 
-const dumpPathField = z
+const dumpPathField = z.preprocess(
+  unwrapPathQuotes,
+  z
+    .string()
+    .trim()
+    .min(1, "Output path cannot be empty")
+    .max(1024, "Path exceeds maximum allowed length of 1024 characters"),
+);
+
+const dumpSchemaField = z
   .string()
   .trim()
-  .min(1, "Output path cannot be empty")
-  .max(1024, "Path exceeds maximum allowed length of 1024 characters");
+  .min(1, "Schema cannot be empty")
+  .max(100, "Schema name exceeds maximum allowed length of 100 characters");
+
+const DUMP_PATH_ALIASES = [
+  "output_path", "targetPath", "target_path", "backupPath", "backup_path",
+  "dumpPath", "dump_path", "sqlPath", "sql_path", "exportPath", "export_path",
+  "filePath", "file_path", "filepath", "path", "file", "destination", "dest",
+] as const;
+const DUMP_SCHEMA_ALIASES = ["database", "alias", "db"] as const;
 
 export const SqlDumpSchema = z.preprocess(
-  (val) =>
-    stripNullAliasFields(
+  (val) => {
+    const resolved = stripNullAliasFields(
       resolveAliasesMoved(val, {
         output_path: "outputPath",
         targetPath: "outputPath",
@@ -369,23 +367,34 @@ export const SqlDumpSchema = z.preprocess(
         file: "outputPath",
         destination: "outputPath",
         dest: "outputPath",
+        database: "schema",
+        alias: "schema",
+        db: "schema",
       }),
-      [
-        "targetPath",
-        "backupPath",
-        "dumpPath",
-        "sqlPath",
-        "exportPath",
-        "filePath",
-        "filepath",
-        "path",
-        "file",
-        "destination",
-        "dest",
-      ],
-    ),
+      DUMP_PATH_ALIASES,
+      "outputPath",
+    );
+    if (!isRecord(resolved)) return resolved;
+    const copy = stripNullAliasFields(
+      resolved,
+      DUMP_SCHEMA_ALIASES,
+      "schema",
+    );
+    if (isRecord(copy) && copy["schema"] === null) {
+      copy["schema"] = undefined;
+    }
+    return copy;
+  },
   z
     .object({
+      schema: dumpSchemaField
+        .optional()
+        .describe(
+          "Specific schema to dump (e.g., 'main', 'temp', or an attached database name). Defaults to main.",
+        ),
+      database: dumpSchemaField.optional().describe("Alias for schema"),
+      alias: dumpSchemaField.optional().describe("Alias for schema"),
+      db: dumpSchemaField.optional().describe("Alias for schema"),
       outputPath: dumpPathField.describe(
         "Absolute path where the SQL text dump file will be written (e.g. '/path/to/dump.sql')",
       ),
