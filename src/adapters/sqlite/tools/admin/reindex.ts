@@ -38,6 +38,7 @@ export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
       let resolvedTargetInput: string | undefined;
       try {
         const input = ReindexSchema.parse(params);
+        resolvedTargetInput = input.target;
         const start = Date.now();
 
         if (input.schema !== undefined) {

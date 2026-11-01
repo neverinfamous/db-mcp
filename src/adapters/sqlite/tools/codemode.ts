@@ -590,6 +590,26 @@ function wrapReadonlyGuards(
       const originalMethod = groupApi[methodName] as
         | ((...args: unknown[]) => Promise<unknown>)
         | undefined;
+      const extractWalActionFromObj = (obj: object): unknown => {
+        const rawAction = "action" in obj ? obj.action : undefined;
+        const rawOp = "operation" in obj ? obj.operation : undefined;
+        if (
+          rawAction !== undefined &&
+          rawAction !== null &&
+          !(
+            typeof rawAction === "string" &&
+            rawAction.trim() === "" &&
+            rawOp !== undefined &&
+            rawOp !== null
+          )
+        ) {
+          return rawAction;
+        }
+        if (rawOp !== undefined && rawOp !== null) {
+          return rawOp;
+        }
+        return rawAction;
+      };
       guard = (...args: unknown[]) => {
         let action: unknown = undefined;
         if (args.length > 0) {
@@ -602,10 +622,20 @@ function wrapReadonlyGuards(
               .toLowerCase();
             if (
               !["status", "enable", "disable", "checkpoint"].includes(norm0) &&
-              args.length >= 2 &&
-              typeof args[1] === "string"
+              args.length >= 2
             ) {
-              action = args[1];
+              const arg1 = args[1];
+              if (typeof arg1 === "string") {
+                action = arg1;
+              } else if (
+                typeof arg1 === "object" &&
+                arg1 !== null &&
+                !Array.isArray(arg1)
+              ) {
+                action = extractWalActionFromObj(arg1) ?? arg0;
+              } else {
+                action = arg0;
+              }
             } else {
               action = arg0;
             }
@@ -614,11 +644,7 @@ function wrapReadonlyGuards(
             arg0 !== null &&
             !Array.isArray(arg0)
           ) {
-            if ("action" in arg0 && arg0.action !== undefined) {
-              action = arg0.action;
-            } else if ("operation" in arg0 && arg0.operation !== undefined) {
-              action = arg0.operation;
-            }
+            action = extractWalActionFromObj(arg0);
           }
         }
         const normalizedAction =

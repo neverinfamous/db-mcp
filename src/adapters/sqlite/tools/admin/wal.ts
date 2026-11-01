@@ -41,6 +41,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
     requiredScopes: ["admin"],
     annotations: admin("WAL Management"),
     handler: async (params: unknown, _context: RequestContext) => {
+      let resolvedSchema: string | undefined;
       try {
         const start = Date.now();
         let normalizedParams = params;
@@ -50,30 +51,43 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
           !Array.isArray(params)
         ) {
           const rawAction =
-            "action" in params && typeof params.action === "string"
+            "action" in params &&
+            typeof params.action === "string" &&
+            params.action.trim() !== ""
               ? params.action
-              : "operation" in params && typeof params.operation === "string"
+              : "operation" in params &&
+                  typeof params.operation === "string" &&
+                  params.operation.trim() !== ""
                 ? params.operation
                 : undefined;
+          const hasNonEmptyStr = (obj: object, key: string): boolean => {
+            if (!(key in obj)) return false;
+            const v: unknown = Reflect.get(obj, key);
+            return typeof v === "string" ? v.trim() !== "" : v !== undefined && v !== null;
+          };
           const hasExplicitSchema =
-            ("schema" in params &&
-              params.schema !== undefined &&
-              params.schema !== null) ||
-            ("database" in params &&
-              params.database !== undefined &&
-              params.database !== null) ||
-            ("db" in params && params.db !== undefined && params.db !== null) ||
-            ("alias" in params &&
-              params.alias !== undefined &&
-              params.alias !== null);
+            hasNonEmptyStr(params, "schema") ||
+            hasNonEmptyStr(params, "database") ||
+            hasNonEmptyStr(params, "db") ||
+            hasNonEmptyStr(params, "alias");
           const hasCheckpointMode =
             "checkpointMode" in params &&
-            typeof params.checkpointMode === "string";
+            typeof params.checkpointMode === "string" &&
+            params.checkpointMode.trim() !== "";
+          const hasSnakeCheckpointMode =
+            !hasCheckpointMode &&
+            "checkpoint_mode" in params &&
+            typeof params.checkpoint_mode === "string" &&
+            params.checkpoint_mode.trim() !== "";
           const rawMode = hasCheckpointMode
             ? params.checkpointMode
-            : "mode" in params && typeof params.mode === "string"
-              ? params.mode
-              : undefined;
+            : hasSnakeCheckpointMode
+              ? params.checkpoint_mode
+              : "mode" in params &&
+                  typeof params.mode === "string" &&
+                  params.mode.trim() !== ""
+                ? params.mode
+                : undefined;
           if (
             rawAction !== undefined &&
             unquoteIdentifier(rawAction.trim()).trim().toLowerCase() ===
@@ -94,6 +108,8 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
                 const clone: Record<string, unknown> = { ...params };
                 if (hasCheckpointMode) {
                   delete clone["checkpointMode"];
+                } else if (hasSnakeCheckpointMode) {
+                  delete clone["checkpoint_mode"];
                 } else {
                   delete clone["mode"];
                 }
@@ -109,6 +125,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
           input.schema !== undefined
             ? validateAdminSchemaIdentifier(input.schema)
             : undefined;
+        resolvedSchema = cleanSchema;
         const prefix =
           cleanSchema !== undefined
             ? `${quoteSingleIdentifier(cleanSchema)}.`
@@ -305,25 +322,28 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
         }
       } catch (error: unknown) {
         const response = formatHandlerError(error);
+        const pickNonEmptyStr = (obj: object, key: string): string | undefined => {
+          if (!(key in obj)) return undefined;
+          const v: unknown = Reflect.get(obj, key);
+          return typeof v === "string" && v.trim() !== "" ? v : undefined;
+        };
         const rawSchema =
-          typeof params === "object" && params !== null
-            ? "schema" in params && typeof params.schema === "string"
-              ? params.schema
-              : "database" in params && typeof params.database === "string"
-                ? params.database
-                : "db" in params && typeof params.db === "string"
-                  ? params.db
-                  : "alias" in params && typeof params.alias === "string"
-                    ? params.alias
-                    : undefined
-            : undefined;
+          resolvedSchema ??
+          (typeof params === "object" && params !== null
+            ? pickNonEmptyStr(params, "schema") ??
+              pickNonEmptyStr(params, "database") ??
+              pickNonEmptyStr(params, "db") ??
+              pickNonEmptyStr(params, "alias")
+            : undefined);
         if (response.category === "resource") {
           if (rawSchema !== undefined) {
             const clean = unquoteIdentifier(rawSchema).trim();
-            response.details = {
-              ...response.details,
-              resourceName: clean || rawSchema,
-            };
+            if (clean !== "") {
+              response.details = {
+                ...response.details,
+                resourceName: clean,
+              };
+            }
           } else if (response.details?.["resourceName"] === "unknown") {
             response.details = {
               ...response.details,

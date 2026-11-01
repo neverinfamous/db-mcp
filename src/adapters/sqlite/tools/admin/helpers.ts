@@ -700,43 +700,35 @@ export function enrichAdminResourceError(
     return;
   }
 
+  const pickNonEmptyStr = (obj: object, key: string): string | undefined => {
+    if (!(key in obj)) return undefined;
+    const v: unknown = Reflect.get(obj, key);
+    return typeof v === "string" && v.trim() !== "" ? v : undefined;
+  };
+
   const target =
     resolvedTargetInput ??
     (typeof params === "object" && params !== null
-      ? "tableName" in params && typeof params.tableName === "string"
-        ? params.tableName
-        : "table" in params && typeof params.table === "string"
-          ? params.table
-          : "target" in params && typeof params.target === "string"
-            ? params.target
-            : "index" in params && typeof params.index === "string"
-              ? params.index
-              : "indexName" in params && typeof params.indexName === "string"
-                ? params.indexName
-                : "name" in params && typeof params.name === "string"
-                  ? params.name
-                  : "collation" in params &&
-                      typeof params.collation === "string"
-                    ? params.collation
-                    : "pragma" in params && typeof params.pragma === "string"
-                      ? params.pragma
-                      : "setting" in params &&
-                          typeof params.setting === "string"
-                        ? params.setting
-                        : undefined
+      ? pickNonEmptyStr(params, "tableName") ??
+        pickNonEmptyStr(params, "table_name") ??
+        pickNonEmptyStr(params, "table") ??
+        pickNonEmptyStr(params, "tbl") ??
+        pickNonEmptyStr(params, "target") ??
+        pickNonEmptyStr(params, "index") ??
+        pickNonEmptyStr(params, "indexName") ??
+        pickNonEmptyStr(params, "index_name") ??
+        pickNonEmptyStr(params, "name") ??
+        pickNonEmptyStr(params, "collation") ??
+        pickNonEmptyStr(params, "pragma") ??
+        pickNonEmptyStr(params, "setting")
       : undefined);
 
   const schemaParam =
     typeof params === "object" && params !== null
-      ? "schema" in params && typeof params.schema === "string"
-        ? params.schema
-        : "database" in params && typeof params.database === "string"
-          ? params.database
-          : "db" in params && typeof params.db === "string"
-            ? params.db
-            : "alias" in params && typeof params.alias === "string"
-              ? params.alias
-              : undefined
+      ? pickNonEmptyStr(params, "schema") ??
+        pickNonEmptyStr(params, "database") ??
+        pickNonEmptyStr(params, "db") ??
+        pickNonEmptyStr(params, "alias")
       : undefined;
 
   if (
