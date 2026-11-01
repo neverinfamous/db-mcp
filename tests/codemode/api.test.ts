@@ -5379,6 +5379,51 @@ describe("codemode api", () => {
         { filepath: ":memory:", alias: "analytics" },
         expect.any(Object),
       );
+
+      await adminApi["attachDatabase"]?.(
+        { filepath: ":memory:" },
+        "analytics",
+      );
+      expect(attachTool.handler).toHaveBeenLastCalledWith(
+        { filepath: ":memory:", alias: "analytics" },
+        expect.any(Object),
+      );
+
+      await adminApi["attach"]?.({ alias: "analytics" }, ":memory:");
+      expect(attachTool.handler).toHaveBeenLastCalledWith(
+        { alias: "analytics", filepath: ":memory:" },
+        expect.any(Object),
+      );
+
+      await adminApi["attachDatabase"]?.("analytics", "''");
+      expect(attachTool.handler).toHaveBeenLastCalledWith(
+        { filepath: "''", alias: "analytics" },
+        expect.any(Object),
+      );
+
+      const detachTool: ToolDefinition = {
+        name: "sqlite_detach_database",
+        description: "Detach database",
+        group: "admin",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const apiWithDetach = createSqliteApi([attachTool, detachTool]);
+      const detachAdminApi = apiWithDetach.admin as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      await detachAdminApi["detachDatabase"]?.(":memory:", "analytics");
+      expect(detachTool.handler).toHaveBeenLastCalledWith(
+        { alias: "analytics" },
+        expect.any(Object),
+      );
+
+      await detachAdminApi["detach"]?.({ filepath: ":memory:" }, "analytics");
+      expect(detachTool.handler).toHaveBeenLastCalledWith(
+        { alias: "analytics" },
+        expect.any(Object),
+      );
     });
 
     it("should normalize schema-first and trailing options for json.insert and json.update", async () => {

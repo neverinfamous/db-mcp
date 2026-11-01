@@ -2036,6 +2036,43 @@ function normalizeParams(
 
   if (typeof paramMapping === "string") {
     const result: Record<string, unknown> = { [paramMapping]: args[0] };
+    if (
+      (methodName === "detachDatabase" ||
+        scopedKey === "admin.detachDatabase" ||
+        methodName === "detach" ||
+        scopedKey === "admin.detach") &&
+      args.length >= 2
+    ) {
+      if (isRecord(args[0]) && typeof args[1] === "string") {
+        const arg0 = args[0];
+        const hasAliasKey = [
+          "alias",
+          "schema",
+          "database",
+          "db",
+          "name",
+          "target",
+        ].some((k) => arg0[k] !== undefined && arg0[k] !== null);
+        if (!hasAliasKey) {
+          result[paramMapping] = args[1];
+        }
+      } else if (typeof args[0] === "string" && typeof args[1] === "string") {
+        const cleanArg0 = args[0]
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim();
+        const cleanArg1 = args[1]
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim();
+        if (
+          !/^[a-zA-Z_]\w*$/.test(cleanArg0) &&
+          /^[a-zA-Z_]\w*$/.test(cleanArg1)
+        ) {
+          result[paramMapping] = args[1];
+        }
+      }
+    }
     const isSetValue = (v: unknown): v is Iterable<unknown> =>
       v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
     if (
@@ -4337,48 +4374,62 @@ function normalizePositionalPhase1(
       scopedKey === "admin.attachDatabase" ||
       methodName === "attach" ||
       scopedKey === "admin.attach") &&
-    args.length >= 2 &&
-    typeof args[0] === "string" &&
-    /^[a-zA-Z_]\w*$/.test(
-      args[0]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim(),
-    )
+    args.length >= 2
   ) {
+    if (isRecord(args[0]) && typeof args[1] === "string") {
+      args = [args[1], args[0], ...args.slice(2)];
+    }
     if (
-      typeof args[1] === "string" &&
-      (args[1].trim() === "" ||
-        args[1].trim().toLowerCase() === ":memory:" ||
-        args[1].includes("/") ||
-        args[1].includes("\\") ||
-        args[1].includes(".") ||
-        args[1].includes(":"))
+      typeof args[0] === "string" &&
+      /^[a-zA-Z_]\w*$/.test(
+        args[0]
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim(),
+      )
     ) {
-      effectiveParamMapping = ["alias", "filepath"];
-    } else if (isRecord(args[1])) {
-      const arg1 = args[1];
-      const hasAliasKey = [
-        "alias",
-        "schema",
-        "database",
-        "db",
-        "name",
-        "target",
-      ].some((k) => arg1[k] !== undefined && arg1[k] !== null);
-      const hasFilepathKey = [
-        "filepath",
-        "filePath",
-        "file_path",
-        "path",
-        "file",
-        "targetPath",
-        "target_path",
-        "sourcePath",
-        "source_path",
-      ].some((k) => arg1[k] !== undefined && arg1[k] !== null);
-      if (!hasAliasKey && hasFilepathKey) {
+      const stripArg1Quotes =
+        typeof args[1] === "string"
+          ? args[1]
+              .trim()
+              .replace(/^(['"`])(.*)\1$/, "$2")
+              .trim()
+          : "";
+      if (
+        typeof args[1] === "string" &&
+        (args[1].trim() === "" ||
+          stripArg1Quotes === "" ||
+          stripArg1Quotes.toLowerCase() === ":memory:" ||
+          args[1].includes("/") ||
+          args[1].includes("\\") ||
+          args[1].includes(".") ||
+          args[1].includes(":"))
+      ) {
         effectiveParamMapping = ["alias", "filepath"];
+      } else if (isRecord(args[1])) {
+        const arg1 = args[1];
+        const hasAliasKey = [
+          "alias",
+          "schema",
+          "database",
+          "db",
+          "name",
+          "target",
+        ].some((k) => arg1[k] !== undefined && arg1[k] !== null);
+        const hasFilepathKey = [
+          "filepath",
+          "filePath",
+          "file_path",
+          "path",
+          "file",
+          "targetPath",
+          "target_path",
+          "sourcePath",
+          "source_path",
+        ].some((k) => arg1[k] !== undefined && arg1[k] !== null);
+        if (!hasAliasKey && hasFilepathKey) {
+          effectiveParamMapping = ["alias", "filepath"];
+        }
       }
     }
   }

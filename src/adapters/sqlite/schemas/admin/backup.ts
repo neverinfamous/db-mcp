@@ -11,7 +11,7 @@ const stripNullAliasFields = (
   if (!isRecord(val)) return val;
   const copy: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(val)) {
-    if (!(keys.includes(k) && v === null)) {
+    if (!(keys.includes(k) && (v === null || v === undefined))) {
       copy[k] = v;
     }
   }
@@ -193,16 +193,37 @@ export const VerifyBackupSchema = z.preprocess(
 const attachPathFieldSchema = z.preprocess(
   (val) => {
     if (typeof val === "string") {
+      if (val === "") return "";
       const trimmed = val.trim();
-      if (trimmed.toLowerCase() === ":memory:") return ":memory:";
-      return trimmed;
+      if (trimmed === "") return " ";
+      const hasBalancedQuotes =
+        trimmed.length >= 2 &&
+        ((trimmed.startsWith('"') &&
+          trimmed.endsWith('"') &&
+          !trimmed.slice(1, -1).includes('"')) ||
+          (trimmed.startsWith("'") &&
+            trimmed.endsWith("'") &&
+            !trimmed.slice(1, -1).includes("'")) ||
+          (trimmed.startsWith("`") &&
+            trimmed.endsWith("`") &&
+            !trimmed.slice(1, -1).includes("`")));
+      const unquoted = hasBalancedQuotes ? trimmed.slice(1, -1) : trimmed;
+      if (unquoted === "") return "";
+      const unquotedTrimmed = unquoted.trim();
+      if (unquotedTrimmed === "") return " ";
+      if (unquotedTrimmed.toLowerCase() === ":memory:") return ":memory:";
+      return unquotedTrimmed;
     }
     return val;
   },
   z
     .string()
-    .trim()
-    .max(1024, "Path exceeds maximum allowed length of 1024 characters"),
+    .max(1024, "Path exceeds maximum allowed length of 1024 characters")
+    .refine(
+      (s) => s === "" || s.trim().length > 0,
+      "Database filepath cannot be whitespace-only (use '' for an unnamed temporary database or ':memory:' for in-memory)",
+    )
+    .transform((s) => s.trim()),
 );
 
 const attachedAliasFieldSchema = z.preprocess(
@@ -217,6 +238,24 @@ const attachedAliasFieldSchema = z.preprocess(
       "Alias must start with a letter or underscore and contain only alphanumeric characters",
     ),
 );
+
+const ATTACH_PATH_ALIASES = [
+  "filePath",
+  "file_path",
+  "path",
+  "file",
+  "targetPath",
+  "target_path",
+  "sourcePath",
+  "source_path",
+] as const;
+const ATTACH_SCHEMA_ALIASES = [
+  "schema",
+  "database",
+  "db",
+  "name",
+  "target",
+] as const;
 
 export const AttachDatabaseSchema = z.preprocess(
   (val) =>
@@ -236,21 +275,7 @@ export const AttachDatabaseSchema = z.preprocess(
         name: "alias",
         target: "alias",
       }),
-      [
-        "filePath",
-        "file_path",
-        "path",
-        "file",
-        "targetPath",
-        "target_path",
-        "sourcePath",
-        "source_path",
-        "schema",
-        "database",
-        "db",
-        "name",
-        "target",
-      ],
+      [...ATTACH_PATH_ALIASES, ...ATTACH_SCHEMA_ALIASES],
     ),
   z
     .object({
@@ -258,35 +283,28 @@ export const AttachDatabaseSchema = z.preprocess(
         "Path to the database file to attach (use '' for unnamed temporary database, or ':memory:' for in-memory)",
       ),
       filePath: attachPathFieldSchema.optional().describe("Alias for filepath"),
+      file_path: attachPathFieldSchema.optional().describe("Alias for filepath"),
       path: attachPathFieldSchema.optional().describe("Alias for filepath"),
       file: attachPathFieldSchema.optional().describe("Alias for filepath"),
-      targetPath: attachPathFieldSchema
-        .optional()
-        .describe("Alias for filepath"),
-      sourcePath: attachPathFieldSchema
-        .optional()
-        .describe("Alias for filepath"),
+      targetPath: attachPathFieldSchema.optional().describe("Alias for filepath"),
+      target_path: attachPathFieldSchema.optional().describe("Alias for filepath"),
+      sourcePath: attachPathFieldSchema.optional().describe("Alias for filepath"),
+      source_path: attachPathFieldSchema.optional().describe("Alias for filepath"),
       alias: attachedAliasFieldSchema.describe(
         "Schema alias for the attached database (e.g., 'analytics')",
       ),
-      schema: attachedAliasFieldSchema
-        .optional()
-        .describe("Alias for alias"),
-      database: attachedAliasFieldSchema
-        .optional()
-        .describe("Alias for alias"),
+      schema: attachedAliasFieldSchema.optional().describe("Alias for alias"),
+      database: attachedAliasFieldSchema.optional().describe("Alias for alias"),
       db: attachedAliasFieldSchema.optional().describe("Alias for alias"),
-      name: attachedAliasFieldSchema
-        .optional()
-        .describe("Alias for alias"),
+      name: attachedAliasFieldSchema.optional().describe("Alias for alias"),
       target: attachedAliasFieldSchema.optional().describe("Alias for alias"),
     })
     .strict(),
 );
 
 export const DetachDatabaseSchema = z.preprocess(
-  (val) =>
-    stripNullAliasFields(
+  (val) => {
+    const resolved = stripNullAliasFields(
       resolveAliasesMoved(val, {
         schema: "alias",
         database: "alias",
@@ -294,23 +312,30 @@ export const DetachDatabaseSchema = z.preprocess(
         name: "alias",
         target: "alias",
       }),
-      ["schema", "database", "db", "name", "target"],
-    ),
+      [...ATTACH_SCHEMA_ALIASES],
+    );
+    if (!isRecord(resolved)) return resolved;
+    const copy: Record<string, unknown> = { ...resolved };
+    for (const k of ["filepath", ...ATTACH_PATH_ALIASES]) {
+      if (
+        copy["alias"] !== undefined ||
+        copy[k] === null ||
+        copy[k] === undefined
+      ) {
+        Reflect.deleteProperty(copy, k);
+      }
+    }
+    return copy;
+  },
   z
     .object({
       alias: attachedAliasFieldSchema.describe(
         "Schema alias of the database to detach (cannot be 'main' or 'temp')",
       ),
-      schema: attachedAliasFieldSchema
-        .optional()
-        .describe("Alias for alias"),
-      database: attachedAliasFieldSchema
-        .optional()
-        .describe("Alias for alias"),
+      schema: attachedAliasFieldSchema.optional().describe("Alias for alias"),
+      database: attachedAliasFieldSchema.optional().describe("Alias for alias"),
       db: attachedAliasFieldSchema.optional().describe("Alias for alias"),
-      name: attachedAliasFieldSchema
-        .optional()
-        .describe("Alias for alias"),
+      name: attachedAliasFieldSchema.optional().describe("Alias for alias"),
       target: attachedAliasFieldSchema.optional().describe("Alias for alias"),
     })
     .strict(),

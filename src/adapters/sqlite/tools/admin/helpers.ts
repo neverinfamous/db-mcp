@@ -693,7 +693,12 @@ export function enrichAdminResourceError(
   params: unknown,
   resolvedTargetInput?: string,
 ): void {
-  if (response.category !== "resource") return;
+  if (
+    response.category !== "resource" &&
+    response.code !== "DATABASE_ALREADY_ATTACHED"
+  ) {
+    return;
+  }
 
   const target =
     resolvedTargetInput ??
@@ -743,10 +748,10 @@ export function enrichAdminResourceError(
   ) {
     const dbResource =
       schemaParam !== undefined
-        ? unquoteIdentifier(schemaParam).trim()
+        ? unquoteIdentifier(schemaParam.trim()).trim()
         : target !== undefined
-          ? parseTableReference(target).schema ||
-            unquoteIdentifier(target).trim()
+          ? parseTableReference(target.trim()).schema?.trim() ||
+            unquoteIdentifier(target.trim()).trim()
           : undefined;
     if (
       dbResource !== undefined &&
@@ -761,7 +766,11 @@ export function enrichAdminResourceError(
         resourceName: dbResource,
       };
     }
-  } else if (target !== undefined) {
+  } else if (
+    target !== undefined &&
+    response.code !== "FILE_NOT_FOUND" &&
+    response.details?.["resourceType"] !== "file"
+  ) {
     response.details = {
       ...response.details,
       resourceName: target,

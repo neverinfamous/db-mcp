@@ -1294,13 +1294,27 @@ describe("Admin Tools", () => {
       expect(resultMain.error).toContain("reserved schema");
     });
 
-    it("should support parameter aliases, whitespace-trimmed, and outer-quoted aliases for :memory: attach/detach", async () => {
+    it("should support parameter aliases, whitespace-trimmed, and outer-quoted aliases and filepaths for :memory: and temp attach/detach", async () => {
       const attachRes = (await tools.get("sqlite_attach_database")?.({
         filePath: ":memory:",
         schema: "  mem_test  ",
       })) as { success: boolean; alias?: string };
       expect(attachRes.success).toBe(true);
       expect(attachRes.alias).toBe("mem_test");
+
+      // Duplicate attach should enrich DATABASE_ALREADY_ATTACHED resourceName
+      const dupRes = (await tools.get("sqlite_attach_database")?.({
+        filepath: ":memory:",
+        alias: "mem_test",
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceType?: string; resourceName?: string };
+      };
+      expect(dupRes.success).toBe(false);
+      expect(dupRes.code).toBe("DATABASE_ALREADY_ATTACHED");
+      expect(dupRes.details?.resourceType).toBe("database");
+      expect(dupRes.details?.resourceName).toBe("mem_test");
 
       const detachRes = (await tools.get("sqlite_detach_database")?.({
         database: "  mem_test  ",
@@ -1309,17 +1323,39 @@ describe("Admin Tools", () => {
       expect(detachRes.alias).toBe("mem_test");
 
       const quotedAttachRes = (await tools.get("sqlite_attach_database")?.({
-        targetPath: ":memory:",
+        targetPath: "':memory:'",
         db: '"quoted_mem"',
       })) as { success: boolean; alias?: string };
       expect(quotedAttachRes.success).toBe(true);
       expect(quotedAttachRes.alias).toBe("quoted_mem");
 
+      // DetachDatabaseSchema should accept shared { filepath, alias } config object
       const quotedDetachRes = (await tools.get("sqlite_detach_database")?.({
+        filepath: ":memory:",
         target: "[quoted_mem]",
       })) as { success: boolean; alias?: string };
       expect(quotedDetachRes.success).toBe(true);
       expect(quotedDetachRes.alias).toBe("quoted_mem");
+
+      // Outer-quoted empty string ("''") should attach an unnamed temporary database
+      const quotedTempAttachRes = (await tools.get("sqlite_attach_database")?.({
+        filepath: "''",
+        alias: "temp_quoted_db",
+      })) as { success: boolean; alias?: string };
+      expect(quotedTempAttachRes.success).toBe(true);
+      expect(quotedTempAttachRes.alias).toBe("temp_quoted_db");
+
+      await tools.get("sqlite_detach_database")?.({
+        alias: "temp_quoted_db",
+      });
+
+      // Whitespace-only filepath ("   ") should fail validation instead of attaching unnamed temp DB
+      const whitespaceFilepathRes = (await tools.get("sqlite_attach_database")?.({
+        filepath: "   ",
+        alias: "ws_db",
+      })) as { success: boolean; code?: string };
+      expect(whitespaceFilepathRes.success).toBe(false);
+      expect(whitespaceFilepathRes.code).toBe("VALIDATION_ERROR");
 
       const fileAliasAttachRes = (await tools.get("sqlite_attach_database")?.({
         file: ":memory:",
@@ -1336,7 +1372,7 @@ describe("Admin Tools", () => {
       expect(fileAliasDetachRes.alias).toBe("file_alias_mem");
     });
 
-    it("should reject non-database file extensions (.sql, .csv) and non-existent database files", async () => {
+    it("should reject non-database file extensions (.sql, .csv) and non-existent database files without overwriting file resourceName", async () => {
       const origGetAllowedIoRoots = adapter.getAllowedIoRoots.bind(adapter);
       adapter.getAllowedIoRoots = () => [process.cwd()];
       try {
@@ -1349,18 +1385,27 @@ describe("Admin Tools", () => {
 
         const missingRes = (await tools.get("sqlite_attach_database")?.({
           filepath: "nonexistent_attach_target_xyz.db",
-          alias: "missing_db",
-        })) as { success: boolean; code?: string; error?: string };
+          name: "missing_db",
+        })) as {
+          success: boolean;
+          code?: string;
+          error?: string;
+          details?: { resourceType?: string; resourceName?: string };
+        };
         expect(missingRes.success).toBe(false);
         expect(missingRes.code).toBe("FILE_NOT_FOUND");
+        expect(missingRes.details?.resourceType).toBe("file");
+        expect(missingRes.details?.resourceName).toContain(
+          "nonexistent_attach_target_xyz.db",
+        );
       } finally {
         adapter.getAllowedIoRoots = origGetAllowedIoRoots;
       }
     });
 
-    it("should return DATABASE_NOT_FOUND with alias as resourceName when detaching unknown database", async () => {
+    it("should return DATABASE_NOT_FOUND with unquoted alias as resourceName when detaching unknown database", async () => {
       const res = (await tools.get("sqlite_detach_database")?.({
-        alias: "ghost_db",
+        alias: '  "ghost_db"  ',
       })) as {
         success: boolean;
         code?: string;
