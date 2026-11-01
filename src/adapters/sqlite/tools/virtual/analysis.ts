@@ -29,6 +29,7 @@ import {
 import { DbStatSchema, type DbStatInput } from "../../schemas/virtual.js";
 import { rowString, rowNumber, rowStringOrNull } from "../../../../utils/row-accessors.js";
 import {
+  checkAdminObjectExistsInDb,
   getAttachedDatabaseNames,
   validateAdminSchemaIdentifier,
 } from "../admin/helpers.js";
@@ -49,10 +50,22 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         input = DbStatSchema.parse(params);
         if (input.table !== undefined) {
+          const trimmedTarget = input.table.trim();
+          const isTargetQuoted =
+            (trimmedTarget.startsWith('"') && trimmedTarget.endsWith('"')) ||
+            (trimmedTarget.startsWith("'") && trimmedTarget.endsWith("'")) ||
+            (trimmedTarget.startsWith("`") && trimmedTarget.endsWith("`")) ||
+            (trimmedTarget.startsWith("[") && trimmedTarget.endsWith("]"));
+          if (!isTargetQuoted && /^\.+$/.test(trimmedTarget)) {
+            quoteSingleIdentifier("");
+          }
           const rawUnquoted = unquoteIdentifier(input.table);
           quoteSingleIdentifier(rawUnquoted);
           const parsed = parseTableReference(input.table);
           if (parsed.schema !== undefined) {
+            if (!isTargetQuoted && /^\.+$/.test(parsed.table.trim())) {
+              quoteSingleIdentifier("");
+            }
             quoteSingleIdentifier(parsed.table);
             if (
               parsed.schema !== "" ||
@@ -93,6 +106,12 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
       let effectiveTableInput = input.table;
 
       if (typeof input.table === "string") {
+        let trimmedTarget = input.table.trim();
+        let isTargetQuoted =
+          (trimmedTarget.startsWith('"') && trimmedTarget.endsWith('"')) ||
+          (trimmedTarget.startsWith("'") && trimmedTarget.endsWith("'")) ||
+          (trimmedTarget.startsWith("`") && trimmedTarget.endsWith("`")) ||
+          (trimmedTarget.startsWith("[") && trimmedTarget.endsWith("]"));
         let unquotedRaw = unquoteIdentifier(input.table);
         let parsed = parseTableReference(input.table);
         let resolvedFromExactCheck = false;
@@ -106,26 +125,51 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           if (matchedSchemaDb !== undefined) {
             dbName = normalizeDbName(matchedSchemaDb);
           } else {
-            const targetAsDb = attachedDbs.find(
+            const targetLower = unquotedRaw.trim().toLowerCase();
+            let targetAsDb = attachedDbs.find(
               (d) =>
                 d.toLowerCase() === unquotedRaw.trim().toLowerCase() &&
                 d.toLowerCase() !== "main" &&
                 d.toLowerCase() !== "temp",
             );
+            if (
+              targetAsDb === undefined &&
+              (targetLower === "main" || targetLower === "temp") &&
+              normalizedSchema !== "" &&
+              (await checkAdminObjectExistsInDb(
+                adapter,
+                targetLower,
+                normalizedSchema,
+              ))
+            ) {
+              targetAsDb = targetLower;
+            }
             if (targetAsDb !== undefined) {
               const swappedTable = input.schema ?? normalizedSchema;
               effectiveTableInput = swappedTable;
               normalizedSchema = targetAsDb;
               dbName = normalizeDbName(targetAsDb);
               unquotedRaw = unquoteIdentifier(swappedTable);
+              trimmedTarget = swappedTable.trim();
+              isTargetQuoted =
+                (trimmedTarget.startsWith('"') && trimmedTarget.endsWith('"')) ||
+                (trimmedTarget.startsWith("'") && trimmedTarget.endsWith("'")) ||
+                (trimmedTarget.startsWith("`") && trimmedTarget.endsWith("`")) ||
+                (trimmedTarget.startsWith("[") && trimmedTarget.endsWith("]"));
               parsed = parseTableReference(swappedTable);
               try {
+                if (!isTargetQuoted && /^\.+$/.test(trimmedTarget)) {
+                  quoteSingleIdentifier("");
+                }
                 quoteSingleIdentifier(unquotedRaw);
                 if (parsed.schema !== undefined) {
+                  if (!isTargetQuoted && /^\.+$/.test(parsed.table.trim())) {
+                    quoteSingleIdentifier("");
+                  }
                   quoteSingleIdentifier(parsed.table);
                   if (
                     parsed.schema !== "" ||
-                    /^(""|''|``|\[\])\./.test(swappedTable.trim())
+                    /^(""|''|``|\[\])\./.test(trimmedTarget)
                   ) {
                     quoteSingleIdentifier(parsed.schema);
                   }
@@ -259,6 +303,55 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         if (tableName !== undefined) {
+          if (
+            !resolvedFromExactCheck &&
+            isTargetQuoted &&
+            parsed.schema === undefined
+          ) {
+            const parsedUnquoted = parseTableReference(unquotedRaw);
+            if (
+              parsedUnquoted.schema !== undefined &&
+              parsedUnquoted.schema !== "" &&
+              parsedUnquoted.table.trim() !== "" &&
+              !/^\.+$/.test(parsedUnquoted.table.trim())
+            ) {
+              if (normalizedSchema !== undefined) {
+                if (
+                  parsedUnquoted.schema.toLowerCase() ===
+                    dbName.toLowerCase() &&
+                  !(await checkAdminObjectExistsInDb(
+                    adapter,
+                    dbName,
+                    unquotedRaw,
+                  ))
+                ) {
+                  try {
+                    quoteSingleIdentifier(parsedUnquoted.table.trim());
+                  } catch (error: unknown) {
+                    return formatHandlerError(error);
+                  }
+                  tableName = parsedUnquoted.table;
+                  effectiveTableInput = parsedUnquoted.table;
+                }
+              } else {
+                const attachedDbs = await getAttachedDatabaseNames(adapter);
+                const matchedQuotedDb = attachedDbs.find(
+                  (d) =>
+                    d.toLowerCase() === parsedUnquoted.schema?.toLowerCase(),
+                );
+                if (matchedQuotedDb !== undefined) {
+                  try {
+                    quoteSingleIdentifier(parsedUnquoted.table.trim());
+                  } catch (error: unknown) {
+                    return formatHandlerError(error);
+                  }
+                  dbName = normalizeDbName(matchedQuotedDb);
+                  tableName = parsedUnquoted.table;
+                  effectiveTableInput = unquotedRaw;
+                }
+              }
+            }
+          }
           const lowerTable = tableName.toLowerCase();
           if (
             lowerTable === "sqlite_temp_master" ||

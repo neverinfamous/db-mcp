@@ -496,12 +496,25 @@ export async function resolveAdminTarget(
       (n) => n.toLowerCase() === candidateSchemaClean.toLowerCase(),
     );
     if (matchedDb === undefined) {
-      const targetAsDb = dbNames.find(
+      const targetLower = rawUnquotedTarget.trim().toLowerCase();
+      let targetAsDb = dbNames.find(
         (n) =>
-          n.toLowerCase() === rawUnquotedTarget.trim().toLowerCase() &&
+          n.toLowerCase() === targetLower &&
           n.toLowerCase() !== "main" &&
           n.toLowerCase() !== "temp",
       );
+      if (
+        targetAsDb === undefined &&
+        (targetLower === "main" || targetLower === "temp") &&
+        candidateSchemaClean !== "" &&
+        (await checkAdminObjectExistsInDb(
+          adapter,
+          targetLower,
+          candidateSchemaClean,
+        ))
+      ) {
+        targetAsDb = targetLower;
+      }
       if (targetAsDb !== undefined) {
         return resolveAdminTarget(adapter, schemaInput, targetAsDb);
       }
