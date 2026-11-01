@@ -188,9 +188,7 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
           .replace(/^["'`[]|["'`\]]$/g, "")
           .trim()
           .toLowerCase();
-        const normalizedOp = rawOp.startsWith("st_")
-          ? rawOp.slice(3)
-          : rawOp;
+        const normalizedOp = rawOp.replace(/^st[_-]/, "");
 
         // Handler-level enum validation (schema uses z.string() to avoid SDK raw MCP errors)
         if (

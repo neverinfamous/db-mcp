@@ -8107,7 +8107,7 @@ function normalizePositionalPhase3(
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim()
         .toLowerCase();
-      return s.startsWith("st_") ? s.slice(3) : s;
+      return s.replace(/^st[_-]/, "");
     };
     const knownTransformOps = [
       "buffer",

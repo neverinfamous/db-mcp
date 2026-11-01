@@ -10,10 +10,7 @@
  * Analysis, transform, and import tools are in analysis.ts.
  */
 
-import type {
-  ToolDefinition,
-  RequestContext,
-} from "../../../../types/index.js";
+import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import {
   formatHandlerError,
@@ -27,18 +24,12 @@ import {
   parseTableReference,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
-import {
-  SpatialIndexSchema,
-  VALID_INDEX_ACTIONS,
-} from "./schemas.js";
-import {
-  ensureSpatialite,
-} from "./loader.js";
-import {
-  SpatialiteIndexOutputSchema,
-} from "../../../sqlite/schemas/index.js";
+import { SpatialIndexSchema, VALID_INDEX_ACTIONS } from "./schemas.js";
+import { ensureSpatialite } from "./loader.js";
+import { SpatialiteIndexOutputSchema } from "../../../sqlite/schemas/index.js";
 import { resolveAliases } from "../../../sqlite/types.js";
 import { isRecord } from "../../../../utils/type-guards.js";
+import { trySplitTableAndColumnShorthand } from "./identifiers.js";
 
 function normalizeSpatialTableName(raw: string): string {
   let trimmed = raw.trim().replace(/\s*\.\s*/g, ".");
@@ -133,16 +124,8 @@ export function createSpatialIndexTool(
             aliased["alias"];
           if (typeof rawSchema === "string") {
             const trimmedSchema = rawSchema.trim();
-            if (trimmedSchema === "") {
-              throw new ValidationError(
-                `Invalid identifier: schema cannot be empty.`,
-                "VALIDATION_ERROR",
-              );
-            }
-            const normSchema = unquoteIdentifier(trimmedSchema)
-              .trim()
-              .toLowerCase();
-            if (normSchema === "") {
+            const normSchema = unquoteIdentifier(trimmedSchema).trim().toLowerCase();
+            if (trimmedSchema === "" || normSchema === "") {
               throw new ValidationError(
                 `Invalid identifier: schema cannot be empty.`,
                 "VALIDATION_ERROR",
@@ -156,11 +139,33 @@ export function createSpatialIndexTool(
             }
           }
         }
+        const rawGeometryColumnProvided =
+          isRecord(aliased) &&
+          typeof aliased["geometryColumn"] === "string" &&
+          aliased["geometryColumn"].trim() !== "";
         const input = SpatialIndexSchema.parse(aliased);
 
         ensureSpatialite(adapter);
 
-        const tableName = normalizeSpatialTableName(input.tableName);
+        let rawTableInput = input.tableName;
+        let rawGeomColInput = input.geometryColumn;
+        const shorthandSplit = await trySplitTableAndColumnShorthand(
+          adapter,
+          rawTableInput,
+        );
+        if (
+          shorthandSplit !== null &&
+          (!rawGeometryColumnProvided ||
+            normalizeSpatialColumnName(
+              rawGeomColInput,
+              normalizeSpatialTableName(shorthandSplit.table),
+            ).toLowerCase() === shorthandSplit.column.toLowerCase())
+        ) {
+          rawTableInput = shorthandSplit.table;
+          rawGeomColInput = shorthandSplit.column;
+        }
+
+        const tableName = normalizeSpatialTableName(rawTableInput);
         const parsedTableRef = parseTableReference(tableName);
         if (
           parsedTableRef.schema !== undefined &&
@@ -172,7 +177,7 @@ export function createSpatialIndexTool(
           );
         }
         const geometryColumn = normalizeSpatialColumnName(
-          input.geometryColumn,
+          rawGeomColInput,
           tableName,
         );
 
