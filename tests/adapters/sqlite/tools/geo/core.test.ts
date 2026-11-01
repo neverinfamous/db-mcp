@@ -250,5 +250,74 @@ describe("Geo Tools - Core", () => {
       expect(wildcardRes.results[0]).toHaveProperty("id");
       expect(wildcardRes.results[0]).toHaveProperty("name", "Times Square");
     });
+
+    it("should support 2-arg points collection + unit/options in geo.distance", async () => {
+      const api = new SqliteApi(tools, mockContext);
+
+      const nestedRes = (await api.geo.distance(
+        [
+          [40.7128, -74.006],
+          [34.0522, -118.2437],
+        ],
+        "miles",
+      )) as { success: boolean; distance: number; unit: string };
+      expect(nestedRes.success).toBe(true);
+      expect(nestedRes.unit).toBe("miles");
+      expect(nestedRes.distance).toBeCloseTo(2445.71, 2);
+
+      const flatRes = (await api.geo.distance(
+        [40.7128, -74.006, 34.0522, -118.2437],
+        "miles",
+      )) as { success: boolean; distance: number; unit: string };
+      expect(flatRes.success).toBe(true);
+      expect(flatRes.unit).toBe("miles");
+      expect(flatRes.distance).toBeCloseTo(2445.71, 2);
+
+      const objPairRes = (await api.geo.distance(
+        [
+          { lat: 40.7128, lon: -74.006 },
+          { lat: 34.0522, lon: -118.2437 },
+        ],
+        { unit: "miles" },
+      )) as { success: boolean; distance: number; unit: string };
+      expect(objPairRes.success).toBe(true);
+      expect(objPairRes.unit).toBe("miles");
+      expect(objPairRes.distance).toBeCloseTo(2445.71, 2);
+    });
+
+    it("should resolve outer-quoted table.column, swapped (table.latCol, schema, lonCol), and missing lonColumn on schema-prefixed table", async () => {
+      const api = new SqliteApi(tools, mockContext);
+
+      const outerQuotedRes = (await api.geo.nearby(
+        '"locations.latitude"',
+        "longitude",
+        40.758,
+        -73.985,
+        10,
+      )) as { success: boolean; rowCount: number };
+      expect(outerQuotedRes.success).toBe(true);
+      expect(outerQuotedRes.rowCount).toBeGreaterThan(0);
+
+      const swappedSchemaRes = (await api.geo.nearby(
+        "locations.latitude",
+        "main",
+        "longitude",
+        40.758,
+        -73.985,
+        10,
+      )) as { success: boolean; rowCount: number };
+      expect(swappedSchemaRes.success).toBe(true);
+      expect(swappedSchemaRes.rowCount).toBeGreaterThan(0);
+
+      const missingLonRes = (await api.geo.nearby({
+        table: "main.locations",
+        latColumn: "latitude",
+        centerLat: 40.758,
+        centerLon: -73.985,
+        radius: 10,
+      })) as { success: boolean; code: string };
+      expect(missingLonRes.success).toBe(false);
+      expect(missingLonRes.code).toBe("VALIDATION_ERROR");
+    });
   });
 });

@@ -16125,23 +16125,35 @@ function normalizePositionalPhase6(
       methodName === "geoDistance") &&
     args.length >= 2
   ) {
-    const extractPt = (pt: unknown): [unknown, unknown] | null => {
-      if (Array.isArray(pt) && pt.length >= 2) return [pt[0], pt[1]];
+    const toPointCollectionArr = (v: unknown): unknown[] | null => {
+      if (Array.isArray(v)) return v as unknown[];
       if (
-        pt instanceof Set ||
-        Object.prototype.toString.call(pt) === "[object Set]"
+        v instanceof Set ||
+        Object.prototype.toString.call(v) === "[object Set]"
       ) {
-        const arr = Array.from(pt as Iterable<unknown>);
-        if (arr.length >= 2) return [arr[0], arr[1]];
+        return Array.from(v as Iterable<unknown>);
       }
       if (
-        ArrayBuffer.isView(pt) &&
-        !(pt instanceof DataView) &&
-        !(pt instanceof Uint8Array) &&
-        !(typeof Buffer !== "undefined" && Buffer.isBuffer(pt))
+        ArrayBuffer.isView(v) &&
+        !(v instanceof DataView) &&
+        !(v instanceof Uint8Array) &&
+        !(typeof Buffer !== "undefined" && Buffer.isBuffer(v))
       ) {
-        const arr = Array.from(pt as unknown as ArrayLike<unknown>);
-        if (arr.length >= 2) return [arr[0], arr[1]];
+        return Array.from(v as unknown as ArrayLike<unknown>);
+      }
+      return null;
+    };
+    const isScalarCoord = (v: unknown): boolean =>
+      typeof v === "number" || typeof v === "bigint" || typeof v === "string";
+    const extractPt = (pt: unknown): [unknown, unknown] | null => {
+      const arr = toPointCollectionArr(pt);
+      if (
+        arr !== null &&
+        arr.length === 2 &&
+        isScalarCoord(arr[0]) &&
+        isScalarCoord(arr[1])
+      ) {
+        return [arr[0], arr[1]];
       }
       if (isRecord(pt)) {
         const lat = pt["lat"] ?? pt["latitude"];
@@ -16160,6 +16172,28 @@ function normalizePositionalPhase6(
       }
       return out;
     };
+    const coll0 = toPointCollectionArr(args[0]);
+    if (
+      args.length === 2 &&
+      coll0 !== null &&
+      ((coll0.length >= 2 &&
+        extractPt(coll0[0]) !== null &&
+        extractPt(coll0[1]) !== null) ||
+        (coll0.length >= 4 &&
+          isScalarCoord(coll0[0]) &&
+          isScalarCoord(coll0[1]) &&
+          isScalarCoord(coll0[2]) &&
+          isScalarCoord(coll0[3]))) &&
+      (typeof args[1] === "string" || isRecord(args[1]))
+    ) {
+      const out: Record<string, unknown> = { points: args[0] };
+      if (typeof args[1] === "string") {
+        out["unit"] = args[1];
+      } else if (isRecord(args[1])) {
+        Object.assign(out, camelCopyRecord(args[1]));
+      }
+      return out;
+    }
     const pt1 = extractPt(args[0]);
     const pt2 = extractPt(args[1]);
     if (pt1 && pt2) {
@@ -16267,6 +16301,7 @@ function normalizePositionalPhase7(
       args.length >= 3 &&
       typeof args[0] === "string" &&
       args[0].includes(".") &&
+      !/^(?:main|temp)\.[^.]+$/i.test(unquotedArg0) &&
       isNonNumericColStr(args[1]) &&
       (typeof args[2] === "number" ||
         typeof args[2] === "bigint" ||
@@ -16514,6 +16549,7 @@ function normalizePositionalPhase7(
       args.length >= 3 &&
       typeof args[0] === "string" &&
       args[0].includes(".") &&
+      !/^(?:main|temp)\.[^.]+$/i.test(unquotedArg0) &&
       isNonNumericColStr(args[1]) &&
       (typeof args[2] === "number" ||
         typeof args[2] === "bigint" ||
@@ -16754,6 +16790,7 @@ function normalizePositionalPhase7(
       args.length >= 2 &&
       typeof args[0] === "string" &&
       args[0].includes(".") &&
+      !/^(?:main|temp)\.[^.]+$/i.test(unquotedArg0) &&
       isNonNumericColStr(args[1]) &&
       (args.length === 2 ||
         typeof args[2] === "number" ||

@@ -7,6 +7,7 @@
 
 import type { SqliteAdapter } from "../sqlite-adapter.js";
 import { resolveAliases } from "../types.js";
+import { splitQuotedCommaColumns } from "../schemas/geo.js";
 import {
   InvalidIdentifierError,
   parseTableReference,
@@ -173,7 +174,44 @@ export async function resolveGeoTableAndColumns(
     for (const col of conditionColumns) validateGeoIdentifierSyntax(col, "column");
   }
 
-  const tableCheck = await validateTableExists(adapter, tableName);
+  let tableCheck: { schema: string; table: string };
+  try {
+    tableCheck = await validateTableExists(adapter, tableName);
+  } catch (err: unknown) {
+    if (
+      err instanceof ResourceNotFoundError &&
+      tableName.includes(".") &&
+      !latColumn.includes(".")
+    ) {
+      const unquotedTbl = unquoteIdentifier(tableName.trim()).trim();
+      const parsedTbl = parseTableReference(
+        parseTableReference(tableName.trim()).schema !== undefined
+          ? tableName.trim()
+          : unquotedTbl,
+      );
+      const candSchema = unquoteIdentifier(latColumn.trim()).trim();
+      if (
+        parsedTbl.schema !== undefined &&
+        parsedTbl.schema.trim() !== "" &&
+        parsedTbl.table.trim() !== "" &&
+        candSchema !== ""
+      ) {
+        try {
+          tableCheck = await validateTableExists(
+            adapter,
+            `${quoteSingleIdentifier(candSchema)}.${quoteSingleIdentifier(parsedTbl.schema.trim())}`,
+          );
+          latColumn = parsedTbl.table.trim();
+        } catch {
+          throw err;
+        }
+      } else {
+        throw err;
+      }
+    } else {
+      throw err;
+    }
+  }
   const schema = tableCheck.schema;
   const resolvedTable = tableCheck.table;
 
@@ -585,10 +623,7 @@ export function resolveGeoTableAliases(params: unknown): unknown {
           // leave as-is
         }
       } else if (trimmedCoords.includes(",")) {
-        coordCols = trimmedCoords
-          .split(",")
-          .map((s) => s.trim())
-          .filter((s) => s !== "");
+        coordCols = splitQuotedCommaColumns(trimmedCoords);
       }
     }
     if (
@@ -654,13 +689,25 @@ export function resolveGeoTableAliases(params: unknown): unknown {
       colStr: string,
     ): { derivedTable: string; derivedCol: string } | null => {
       const trimmed = colStr.trim();
-      const parsed1 = parseTableReference(trimmed);
+      let parsed1 = parseTableReference(trimmed);
+      if (parsed1.schema === undefined && trimmed.includes(".")) {
+        const unquoted = unquoteIdentifier(trimmed).trim();
+        if (unquoted !== trimmed && unquoted.includes(".")) {
+          parsed1 = parseTableReference(unquoted);
+        }
+      }
       if (
         parsed1.schema !== undefined &&
         parsed1.schema.trim() !== "" &&
         parsed1.table.trim() !== ""
       ) {
-        const parsed2 = parseTableReference(parsed1.table.trim());
+        let parsed2 = parseTableReference(parsed1.table.trim());
+        if (parsed2.schema === undefined && parsed1.table.includes(".")) {
+          const unquoted2 = unquoteIdentifier(parsed1.table.trim()).trim();
+          if (unquoted2 !== parsed1.table.trim() && unquoted2.includes(".")) {
+            parsed2 = parseTableReference(unquoted2);
+          }
+        }
         if (
           parsed2.schema !== undefined &&
           parsed2.schema.trim() !== "" &&
@@ -729,7 +776,10 @@ export function resolveGeoTableAliases(params: unknown): unknown {
       rec["lonColumn"] === undefined
     ) {
       const splitTbl = splitQualifiedColumn(rec["table"]);
-      if (splitTbl !== null) {
+      if (
+        splitTbl !== null &&
+        !/^(?:main|temp)$/i.test(unquoteIdentifier(splitTbl.derivedTable).trim())
+      ) {
         rec["lonColumn"] = rec["latColumn"];
         rec["latColumn"] = splitTbl.derivedCol;
         rec["table"] = splitTbl.derivedTable;

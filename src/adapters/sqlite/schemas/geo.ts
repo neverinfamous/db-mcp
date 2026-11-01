@@ -156,7 +156,7 @@ const coerceUnit = (val: unknown): unknown => {
  * Split a comma-separated column list while preserving commas inside
  * SQLite identifier quotes ("...", '...', `...`, [...]).
  */
-function splitQuotedCommaColumns(input: string): string[] {
+export function splitQuotedCommaColumns(input: string): string[] {
   const parts: string[] = [];
   let current = "";
   let inQuote: '"' | "'" | "`" | "]" | null = null;
