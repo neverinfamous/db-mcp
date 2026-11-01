@@ -17279,6 +17279,15 @@ function normalizePositionalPhase7(
     ) {
       args = [args[2], quoteTblWithSchema(clean1, args[0]), ...args.slice(3)];
     } else if (
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      !isValidAnalysisToken(clean0) &&
+      !isValidAnalysisToken(clean1) &&
+      isValidAnalysisToken(clean2)
+    ) {
+      args = [args[2], args[0], args[1], ...args.slice(3)];
+    } else if (
       args.length >= 2 &&
       !isValidAnalysisToken(clean0) &&
       isValidAnalysisToken(clean1) &&
@@ -17291,7 +17300,7 @@ function normalizePositionalPhase7(
     const isPip = analysisArg === "point_in_polygon";
     const dynamicMapping: string[] = ["analysisType", "sourceTable"];
     const stringKeys = isExtent
-      ? ["geometryColumn"]
+      ? ["geometryColumn", "targetGeometryColumn"]
       : ["targetTable", "geometryColumn", "targetGeometryColumn"];
     const boolKeys =
       isPip || isExtent
