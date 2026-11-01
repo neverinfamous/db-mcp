@@ -19895,8 +19895,8 @@ function normalizePositionalPhase8(
       typeof args[1] === "string" &&
       isRecord(args[2])
     ) {
-      const cleanArg0 = args[0]
-        .trim()
+      const rawArg0 = args[0].trim();
+      const cleanArg0 = rawArg0
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim();
       const rawTbl = args[1].trim();
@@ -19905,21 +19905,33 @@ function normalizePositionalPhase8(
         "column",
         "col",
         "columnName",
+        "column_name",
         "jsonColumn",
+        "json_column",
         "dataColumn",
+        "data_column",
         "field",
       ].some((k) => args[2] !== null && typeof args[2] === "object" && k in args[2]);
       if (
         hasColKey &&
-        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+        (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1)) &&
+        cleanArg0 !== "" &&
         cleanArg1 !== "" &&
+        cleanArg0.toLowerCase() !== cleanArg1.toLowerCase() &&
+        !rawArg0.startsWith("$") &&
         !rawTbl.startsWith("$")
       ) {
+        const isSwappedBuiltin =
+          ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          !["main", "temp"].includes(cleanArg0.toLowerCase());
+        const schemaPart = isSwappedBuiltin ? cleanArg1 : cleanArg0;
+        const tblPart = isSwappedBuiltin ? rawArg0 : rawTbl;
         const combinedTbl =
-          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
-          /^["'`[].*["'`\]]$/.test(rawTbl)
-            ? `${cleanArg0}.${rawTbl}`
-            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(tblPart) ||
+          /^["'`[].*["'`\]]$/.test(tblPart)
+            ? `${schemaPart}.${tblPart}`
+            : `"${schemaPart}"."${tblPart.replace(/"/g, '""')}"`;
         args = [combinedTbl, args[2]];
       }
     } else if (
@@ -19928,15 +19940,16 @@ function normalizePositionalPhase8(
       typeof args[1] === "string" &&
       typeof args[2] === "string"
     ) {
-      const cleanArg0 = args[0]
-        .trim()
+      const rawArg0 = args[0].trim();
+      const cleanArg0 = rawArg0
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim();
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
       const rawCol = args[2].trim();
       const isAttachedSchemaWithPaths =
-        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+        (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1)) &&
         ((args.length >= 5 &&
           typeof args[3] === "string" &&
           args[3].trim().startsWith("$") &&
@@ -19950,18 +19963,26 @@ function normalizePositionalPhase8(
             (args[3].trim().startsWith("[") || args[3].includes(","))));
       if (
         (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+          ["main", "temp"].includes(cleanArg1.toLowerCase()) ||
           isAttachedSchemaWithPaths) &&
+        cleanArg0 !== "" &&
         cleanArg1 !== "" &&
-        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+        cleanArg0.toLowerCase() !== cleanArg1.toLowerCase() &&
+        !rawArg0.startsWith("$") &&
         !rawTbl.startsWith("$") &&
         !rawCol.startsWith("$") &&
         !rawCol.startsWith("[")
       ) {
+        const isSwappedBuiltin =
+          ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          !["main", "temp"].includes(cleanArg0.toLowerCase());
+        const schemaPart = isSwappedBuiltin ? cleanArg1 : cleanArg0;
+        const tblPart = isSwappedBuiltin ? rawArg0 : rawTbl;
         const combinedTbl =
-          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
-          /^["'`[].*["'`\]]$/.test(rawTbl)
-            ? `${cleanArg0}.${rawTbl}`
-            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(tblPart) ||
+          /^["'`[].*["'`\]]$/.test(tblPart)
+            ? `${schemaPart}.${tblPart}`
+            : `"${schemaPart}"."${tblPart.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
       }
     }
@@ -20012,21 +20033,46 @@ function normalizePositionalPhase8(
       args[1].trim().startsWith("$") &&
       typeof args[2] === "string" &&
       args[2].trim().startsWith("$");
+    const isArg1Path1AndArg2Opts =
+      isDottedTableCol &&
+      !isArg1PathsTuple &&
+      !isArg1AndArg2Paths &&
+      args.length === 3 &&
+      typeof args[1] === "string" &&
+      args[1].trim().startsWith("$") &&
+      isRecord(args[2]);
     const isPathsTuple =
-      !isArg1PathsTuple && !isArg1AndArg2Paths && isPathsTupleCandidate(args[2]);
+      !isArg1PathsTuple &&
+      !isArg1AndArg2Paths &&
+      !isArg1Path1AndArg2Opts &&
+      isPathsTupleCandidate(args[2]);
     const dynamicMapping: string[] = isArg1PathsTuple
       ? ["table", "paths"]
-      : isArg1AndArg2Paths
-        ? ["table", "path1", "path2"]
-        : isPathsTuple
-          ? ["table", "column", "paths"]
-          : ["table", "column", "path1", "path2"];
-    const startIdx = isArg1PathsTuple
-      ? 2
-      : isArg1AndArg2Paths || isPathsTuple
-        ? 3
-        : 4;
+      : isArg1Path1AndArg2Opts
+        ? ["table", "path1"]
+        : isArg1AndArg2Paths
+          ? ["table", "path1", "path2"]
+          : isPathsTuple
+            ? ["table", "column", "paths"]
+            : ["table", "column", "path1", "path2"];
+    const startIdx =
+      isArg1PathsTuple || isArg1Path1AndArg2Opts
+        ? 2
+        : isArg1AndArg2Paths || isPathsTuple
+          ? 3
+          : 4;
     const restKeys = ["conditions", "limit", "onlyDifferences", "offset"];
+    const isNumLikeVal = (v: unknown): boolean =>
+      typeof v === "number" ||
+      typeof v === "bigint" ||
+      (typeof v === "string" && /^-?\d+$/.test(v.trim()));
+    const isNumericBoolVal = (v: unknown): boolean =>
+      v === 0 ||
+      v === 1 ||
+      v === 0n ||
+      v === 1n ||
+      (typeof v === "string" &&
+        /^[01]$/.test(v.trim().replace(/^["'`]|["'`]$/g, "").trim()));
     for (let i = startIdx; i < args.length; i++) {
       const arg = args[i];
       const isBoolLike =
@@ -20035,15 +20081,21 @@ function normalizePositionalPhase8(
           /^(?:true|false)$/i.test(
             arg.trim().replace(/^["'`]|["'`]$/g, "").trim(),
           ));
-      const isNumLike =
-        typeof arg === "number" ||
-        typeof arg === "bigint" ||
-        (typeof arg === "string" && /^-?\d+$/.test(arg.trim()));
+      const isNumLike = isNumLikeVal(arg);
       if (isBoolLike && !dynamicMapping.includes("onlyDifferences")) {
         dynamicMapping.push("onlyDifferences");
       } else if (isNumLike) {
         if (!dynamicMapping.includes("limit")) {
           dynamicMapping.push("limit");
+        } else if (
+          !dynamicMapping.includes("onlyDifferences") &&
+          isNumericBoolVal(arg) &&
+          (dynamicMapping.includes("offset") ||
+            (dynamicMapping.includes("conditions") &&
+              i + 1 < args.length &&
+              isNumLikeVal(args[i + 1])))
+        ) {
+          dynamicMapping.push("onlyDifferences");
         } else if (!dynamicMapping.includes("offset")) {
           dynamicMapping.push("offset");
         } else {
@@ -24465,7 +24517,11 @@ function normalizeArrayParamMapping(
         methodName === "jsonDiff"))
   ) {
     let pathsArr: unknown =
-      result["paths"] ?? result["jsonPaths"] ?? result["comparePaths"];
+      result["paths"] ??
+      result["jsonPaths"] ??
+      result["comparePaths"] ??
+      result["path"] ??
+      result["jsonPath"];
     if (
       pathsArr instanceof Set ||
       Object.prototype.toString.call(pathsArr) === "[object Set]"
@@ -24500,6 +24556,8 @@ function normalizeArrayParamMapping(
       delete result["paths"];
       delete result["jsonPaths"];
       delete result["comparePaths"];
+      delete result["path"];
+      delete result["jsonPath"];
     }
   }
 
@@ -25286,6 +25344,8 @@ function getConditionOptionKeys(
                                 "pathB",
                                 "p1",
                                 "p2",
+                                "path",
+                                "jsonPath",
                                 "paths",
                                 "jsonPaths",
                                 "comparePaths",

@@ -312,6 +312,8 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
               toPath: "path2",
               pathB: "path2",
               p2: "path2",
+              path: "paths",
+              jsonPath: "paths",
               jsonPaths: "paths",
               comparePaths: "paths",
               condition: "conditions",

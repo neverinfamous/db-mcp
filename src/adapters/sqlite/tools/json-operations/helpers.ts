@@ -952,6 +952,11 @@ export async function resolveDottedTableColumnParam(
             ) {
               nextParams["path1"] = rawCol;
               nextParams["path2"] = params["path1"];
+            } else if (
+              params["path1"] === undefined &&
+              params["path2"] !== undefined
+            ) {
+              nextParams["path1"] = rawCol;
             } else if (params["path"] === undefined) {
               nextParams["path"] = rawCol;
             } else if (params["value"] === undefined) {
