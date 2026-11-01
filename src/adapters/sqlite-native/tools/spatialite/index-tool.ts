@@ -30,6 +30,7 @@ import { SpatialiteIndexOutputSchema } from "../../../sqlite/schemas/index.js";
 import { resolveAliases } from "../../../sqlite/types.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { trySplitTableAndColumnShorthand } from "./identifiers.js";
+import { getKnownSchemas } from "./analysis-targets.js";
 
 function normalizeSpatialTableName(raw: string): string {
   let trimmed = raw.trim().replace(/\s*\.\s*/g, ".");
@@ -149,37 +150,37 @@ export function createSpatialIndexTool(
 
         let rawTableInput = input.tableName;
         let rawGeomColInput = input.geometryColumn;
-        const shorthandSplit = await trySplitTableAndColumnShorthand(
-          adapter,
-          rawTableInput,
-        );
+        const shorthandSplit = await trySplitTableAndColumnShorthand(adapter, rawTableInput);
         if (
           shorthandSplit !== null &&
           (!rawGeometryColumnProvided ||
-            normalizeSpatialColumnName(
-              rawGeomColInput,
-              normalizeSpatialTableName(shorthandSplit.table),
-            ).toLowerCase() === shorthandSplit.column.toLowerCase())
+            normalizeSpatialColumnName(rawGeomColInput, normalizeSpatialTableName(shorthandSplit.table)).toLowerCase() === shorthandSplit.column.toLowerCase())
         ) {
           rawTableInput = shorthandSplit.table;
           rawGeomColInput = shorthandSplit.column;
         }
 
-        const tableName = normalizeSpatialTableName(rawTableInput);
+        let tableName = normalizeSpatialTableName(rawTableInput);
         const parsedTableRef = parseTableReference(tableName);
-        if (
-          parsedTableRef.schema !== undefined &&
-          parsedTableRef.schema.toLowerCase() !== "main"
-        ) {
-          throw new ValidationError(
-            `Invalid identifier "${tableName}": SpatiaLite spatial indexes are only supported in the 'main' schema.`,
-            "VALIDATION_ERROR",
-          );
+        if (parsedTableRef.schema !== undefined && parsedTableRef.schema.toLowerCase() !== "main") {
+          const knownSchemas = await getKnownSchemas(adapter);
+          if (
+            !knownSchemas.includes(parsedTableRef.schema.toLowerCase()) &&
+            parsedTableRef.table.trim() !== "" &&
+            !parsedTableRef.table.includes(".") &&
+            (!rawGeometryColumnProvided ||
+              normalizeSpatialColumnName(rawGeomColInput, parsedTableRef.schema).toLowerCase() === parsedTableRef.table.toLowerCase())
+          ) {
+            tableName = parsedTableRef.schema;
+            rawGeomColInput = parsedTableRef.table;
+          } else {
+            throw new ValidationError(
+              `Invalid identifier "${tableName}": SpatiaLite spatial indexes are only supported in the 'main' schema.`,
+              "VALIDATION_ERROR",
+            );
+          }
         }
-        const geometryColumn = normalizeSpatialColumnName(
-          rawGeomColInput,
-          tableName,
-        );
+        const geometryColumn = normalizeSpatialColumnName(rawGeomColInput, tableName);
 
         // Validate names
         // Use canonical identifier validation (CWE-89 remediation)

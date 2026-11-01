@@ -175,7 +175,7 @@ export async function trySplitTableAndColumnShorthand(
             !(await literalTableExists(adapter, `${c1}.${c2}`, c0))
           ) {
             const cols = await getSpatialTableColumnNames(adapter, c1, c0);
-            if (cols.includes(c2.toLowerCase())) {
+            if (cols.length > 0) {
               return {
                 table: `${c0}.${quoteIfDotted(c1)}`,
                 column: quoteIfDotted(c2),
@@ -203,7 +203,7 @@ export async function trySplitTableAndColumnShorthand(
               mainCols.length > 0
                 ? mainCols
                 : await getSpatialTableColumnNames(adapter, c0, "temp");
-            if (cols.includes(c1.toLowerCase())) {
+            if (cols.length > 0) {
               return {
                 table: quoteIfDotted(c0),
                 column: quoteIfDotted(c1),

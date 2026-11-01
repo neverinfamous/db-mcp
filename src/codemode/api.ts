@@ -8533,7 +8533,10 @@ function normalizePositionalPhase3(
         return Number.isFinite(v) && !Number.isInteger(v);
       }
       if (typeof v === "string") {
-        const trimmed = v.trim();
+        const trimmed = v
+          .trim()
+          .replace(/^["'`]+|["'`]+$/g, "")
+          .trim();
         if (!/^[-+]?(?:\d+\.\d*|\.\d+)(?:[eE][-+]?\d+)?$/.test(trimmed)) {
           return false;
         }
@@ -8542,6 +8545,27 @@ function normalizePositionalPhase3(
       }
       return false;
     };
+    const lastArg = args.length >= 2 ? args[args.length - 1] : undefined;
+    const isLastArgGeoJson =
+      isRecord(lastArg) &&
+      ("coordinates" in lastArg ||
+        "geometries" in lastArg ||
+        "features" in lastArg ||
+        ("type" in lastArg &&
+          typeof lastArg["type"] === "string" &&
+          /^(point|linestring|polygon|multipoint|multilinestring|multipolygon|geometrycollection|feature|featurecollection)$/i.test(
+            lastArg["type"].trim(),
+          )));
+    const normOpLastObj =
+      isRecord(lastArg) && !isLastArgGeoJson
+        ? normalizeTransformOp(
+            lastArg["operation"] ??
+              lastArg["op"] ??
+              lastArg["type"] ??
+              lastArg["action"] ??
+              lastArg["mode"],
+          )
+        : "";
     const fourthArgIsSimplifyTolerance =
       args.length === 4 &&
       (normOp0 === "buffer" || normOp1 === "buffer") &&
@@ -8576,6 +8600,23 @@ function normalizePositionalPhase3(
       ["intersection", "union", "difference"].includes(normOp2)
     ) {
       effectiveParamMapping = ["geometry1", "geometry2", "operation", "srid"];
+    } else if (
+      !knownTransformOps.includes(normOp0) &&
+      knownTransformOps.includes(normOpLastObj)
+    ) {
+      if (
+        args.length >= 3 &&
+        ["intersection", "union", "difference"].includes(normOpLastObj)
+      ) {
+        effectiveParamMapping = ["geometry1", "geometry2", "operation", "srid"];
+      } else {
+        effectiveParamMapping = [
+          "geometry1",
+          "distance",
+          "srid",
+          "simplifyTolerance",
+        ];
+      }
     } else if (["intersection", "union", "difference"].includes(normOp0)) {
       effectiveParamMapping = ["operation", "geometry1", "geometry2", "srid"];
     } else if (["centroid", "envelope"].includes(normOp0)) {
@@ -8604,17 +8645,17 @@ function normalizePositionalPhase3(
           .trim()
           .toLowerCase(),
       );
-    const isSchemaPrefix = (v: unknown): v is string =>
+    const cleanSchemaPrefix = (v: string): string =>
+      v
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+    const isSchemaPrefix = (v: unknown): boolean =>
       typeof v === "string" &&
-      ["main", "temp"].includes(
-        v
-          .trim()
-          .replace(/^["'`[]|["'`\]]$/g, "")
-          .trim()
-          .toLowerCase(),
-      );
+      ["main", "temp"].includes(cleanSchemaPrefix(v).toLowerCase());
     if (
       args.length >= 3 &&
+      typeof args[0] === "string" &&
       isSchemaPrefix(args[0]) &&
       isIndexAction(args[1]) &&
       typeof args[2] === "string" &&
@@ -8622,11 +8663,25 @@ function normalizePositionalPhase3(
     ) {
       args = [
         args[1],
-        `${args[0].trim()}.${args[2].trim()}`,
+        `${cleanSchemaPrefix(args[0])}.${args[2].trim()}`,
+        ...args.slice(3),
+      ];
+    } else if (
+      args.length >= 3 &&
+      isIndexAction(args[0]) &&
+      typeof args[1] === "string" &&
+      isSchemaPrefix(args[1]) &&
+      typeof args[2] === "string" &&
+      !isIndexAction(args[2])
+    ) {
+      args = [
+        args[0],
+        `${cleanSchemaPrefix(args[1])}.${args[2].trim()}`,
         ...args.slice(3),
       ];
     } else if (
       args.length >= 2 &&
+      typeof args[0] === "string" &&
       isSchemaPrefix(args[0]) &&
       typeof args[1] === "string" &&
       !isIndexAction(args[1]) &&
@@ -8635,13 +8690,22 @@ function normalizePositionalPhase3(
           args[1].trim().toLowerCase(),
         ))
     ) {
-      args = [`${args[0].trim()}.${args[1].trim()}`, ...args.slice(2)];
+      args = [`${cleanSchemaPrefix(args[0])}.${args[1].trim()}`, ...args.slice(2)];
+    } else if (
+      args.length >= 2 &&
+      typeof args[0] === "string" &&
+      !isIndexAction(args[0]) &&
+      !isSchemaPrefix(args[0]) &&
+      typeof args[1] === "string" &&
+      isSchemaPrefix(args[1])
+    ) {
+      args = [`${cleanSchemaPrefix(args[1])}.${args[0].trim()}`, ...args.slice(2)];
     }
     if (
       args.length >= 2 &&
       isIndexAction(args[0]) &&
-      typeof args[1] === "string" &&
-      !isIndexAction(args[1])
+      ((typeof args[1] === "string" && !isIndexAction(args[1])) ||
+        isRecord(args[1]))
     ) {
       effectiveParamMapping = ["action", "tableName", "geometryColumn"];
     } else if (args.length >= 2 && isIndexAction(args[1])) {

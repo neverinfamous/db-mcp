@@ -548,6 +548,22 @@ describe("SpatiaLite Tools", () => {
       })) as { success: boolean; indexed?: boolean };
       expect(r3.success).toBe(true);
       expect(r3.indexed).toBe(false);
+
+      // Outer-quoted shorthand with nonexistent column on existing table should return COLUMN_NOT_FOUND
+      const r4 = (await tools.get("sqlite_spatialite_index")?.({
+        tableName: '"idx_qual_tbl.nonexistent_col"',
+        action: "check",
+      })) as { success: boolean; code?: string };
+      expect(r4.success).toBe(false);
+      expect(r4.code).toBe("COLUMN_NOT_FOUND");
+
+      // Unregistered table.column shorthand on nonexistent table should return TABLE_NOT_FOUND
+      const r5 = (await tools.get("sqlite_spatialite_index")?.({
+        tableName: "nonexistent_idx_tbl.geom",
+        action: "check",
+      })) as { success: boolean; code?: string };
+      expect(r5.success).toBe(false);
+      expect(r5.code).toBe("TABLE_NOT_FOUND");
     });
   });
 

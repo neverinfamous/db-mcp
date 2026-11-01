@@ -6487,5 +6487,101 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should normalize spatialiteIndex and spatialiteTransform positional and trailing options signatures", async () => {
+      const idxTool: ToolDefinition = {
+        name: "sqlite_spatialite_index",
+        description: "Spatialite index",
+        group: "geo",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const txTool: ToolDefinition = {
+        name: "sqlite_spatialite_transform",
+        description: "Spatialite transform",
+        group: "geo",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([idxTool, txTool]);
+      const geoApi = api.geo as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      await geoApi["spatialiteIndex"]?.("check", {
+        tableName: "places",
+        geometryColumn: "geom",
+      });
+      expect(idxTool.handler).toHaveBeenLastCalledWith(
+        {
+          action: "check",
+          tableName: "places",
+          geometryColumn: "geom",
+        },
+        expect.any(Object),
+      );
+
+      await geoApi["spatialiteIndex"]?.("check", "main", "places", "geom");
+      expect(idxTool.handler).toHaveBeenLastCalledWith(
+        {
+          action: "check",
+          tableName: "main.places",
+          geometryColumn: "geom",
+        },
+        expect.any(Object),
+      );
+
+      await geoApi["spatialiteIndex"]?.("places", "main", "check");
+      expect(idxTool.handler).toHaveBeenLastCalledWith(
+        {
+          tableName: "main.places",
+          action: "check",
+        },
+        expect.any(Object),
+      );
+
+      await geoApi["spatialiteTransform"]?.("POINT(0 0)", {
+        operation: "buffer",
+        distance: 1,
+      });
+      expect(txTool.handler).toHaveBeenLastCalledWith(
+        {
+          geometry1: "POINT(0 0)",
+          operation: "buffer",
+          distance: 1,
+        },
+        expect.any(Object),
+      );
+
+      await geoApi["spatialiteTransform"]?.(
+        "POLYGON((0 0,0 2,2 2,2 0,0 0))",
+        "POLYGON((1 1,1 3,3 3,3 1,1 1))",
+        { op: "intersection" },
+      );
+      expect(txTool.handler).toHaveBeenLastCalledWith(
+        {
+          geometry1: "POLYGON((0 0,0 2,2 2,2 0,0 0))",
+          geometry2: "POLYGON((1 1,1 3,3 3,3 1,1 1))",
+          op: "intersection",
+        },
+        expect.any(Object),
+      );
+
+      await geoApi["spatialiteTransform"]?.(
+        "buffer",
+        "POINT(0 0)",
+        1,
+        "'0.05'",
+      );
+      expect(txTool.handler).toHaveBeenLastCalledWith(
+        {
+          operation: "buffer",
+          geometry1: "POINT(0 0)",
+          distance: 1,
+          simplifyTolerance: "'0.05'",
+        },
+        expect.any(Object),
+      );
+    });
   });
 });

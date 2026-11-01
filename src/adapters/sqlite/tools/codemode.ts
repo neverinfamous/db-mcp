@@ -677,13 +677,27 @@ function wrapReadonlyGuards(
         | ((...args: unknown[]) => Promise<unknown>)
         | undefined;
       const extractActionProp = (obj: object): unknown => {
-        if ("action" in obj && obj.action !== undefined) return obj.action;
-        if ("operation" in obj && obj.operation !== undefined) return obj.operation;
-        if ("op" in obj && obj.op !== undefined) return obj.op;
-        if ("act" in obj && obj.act !== undefined) return obj.act;
-        if ("mode" in obj && obj.mode !== undefined) return obj.mode;
-        if ("type" in obj && obj.type !== undefined) return obj.type;
-        return undefined;
+        const keys = [
+          "action",
+          "operation",
+          "op",
+          "act",
+          "mode",
+          "type",
+        ] as const;
+        let fallback: unknown = undefined;
+        for (const k of keys) {
+          if (k in obj) {
+            const val: unknown = Reflect.get(obj, k);
+            if (val !== undefined && val !== null) {
+              if (typeof val !== "string" || val.trim() !== "") {
+                return val;
+              }
+              if (fallback === undefined) fallback = val;
+            }
+          }
+        }
+        return fallback;
       };
       const normalizeActionStr = (val: unknown): string | undefined => {
         if (typeof val !== "string") return undefined;
