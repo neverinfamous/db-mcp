@@ -864,5 +864,114 @@ describe("Statistics GroupBy & Histogram Edge Cases", () => {
     })) as { success: boolean; buckets: { count: number }[] };
     expect(histAux2Opts.success).toBe(true);
     expect(histAux2Opts.buckets.reduce((s, b) => s + b.count, 0)).toBe(3);
+
+    // Dotted table.column with condition object/Map/Set/WHERE/limit/sort and keyword-named columns
+    await adapter.executeWriteQuery(
+      "CREATE TABLE orders_kw (id INTEGER PRIMARY KEY, total REAL, count INTEGER, status TEXT, \"group\" TEXT)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO orders_kw (id, total, count, status, \"group\") VALUES (1, 50, 2, 'shipped', 'G1'), (2, 150, 4, 'shipped', 'G1'), (3, 75, 1, 'pending', 'G2')",
+    );
+
+    const gbTotalCol = (await statsApi["statsGroupBy"]?.(
+      "orders_kw",
+      "total",
+      "status",
+      "sum",
+    )) as { success: boolean; results: Record<string, unknown>[] };
+    expect(gbTotalCol.success).toBe(true);
+    expect(
+      gbTotalCol.results.find((r) => r["status"] === "shipped")?.[
+        "_mcp_stat_value"
+      ],
+    ).toBe(200);
+
+    const gbCountCol = (await statsApi["statsGroupBy"]?.(
+      "orders_kw",
+      "count",
+      "group",
+      "sum",
+    )) as { success: boolean; results: Record<string, unknown>[] };
+    expect(gbCountCol.success).toBe(true);
+    expect(
+      gbCountCol.results.find((r) => r["group"] === "G1")?.["_mcp_stat_value"],
+    ).toBe(6);
+
+    const gbTotal3Arg = (await statsApi["statsGroupBy"]?.(
+      "orders_kw",
+      "total",
+      "status",
+    )) as { success: boolean; statistic: string; rowCount: number };
+    expect(gbTotal3Arg.success).toBe(true);
+    expect(gbTotal3Arg.statistic).toBe("count");
+    expect(gbTotal3Arg.rowCount).toBe(2);
+
+    const gbDottedCondObj = (await statsApi["statsGroupBy"]?.(
+      "sales.category",
+      { category: "Fruit" },
+    )) as { success: boolean; rowCount: number };
+    expect(gbDottedCondObj.success).toBe(true);
+    expect(gbDottedCondObj.rowCount).toBe(1);
+
+    const gbDottedBadCondObj = (await statsApi["statsGroupBy"]?.(
+      "sales.category",
+      { nonexistent_col: 1 },
+    )) as { success: boolean; code: string };
+    expect(gbDottedBadCondObj.success).toBe(false);
+    expect(gbDottedBadCondObj.code).toBe("COLUMN_NOT_FOUND");
+
+    const gbDottedWhereLimit = (await statsApi["statsGroupBy"]?.(
+      "sales.category",
+      "price > 1.0",
+      1,
+    )) as { success: boolean; rowCount: number };
+    expect(gbDottedWhereLimit.success).toBe(true);
+    expect(gbDottedWhereLimit.rowCount).toBe(1);
+
+    const gbDottedDir = (await statsApi["statsGroupBy"]?.(
+      "sales.category",
+      "asc",
+    )) as { success: boolean; results: Record<string, unknown>[] };
+    expect(gbDottedDir.success).toBe(true);
+    expect(gbDottedDir.results[0]?.["category"]).toBe("Dairy");
+
+    const gbOuterQuoted = (await statsApi["statsGroupBy"]?.(
+      '"sales.category"',
+    )) as { success: boolean; rowCount: number };
+    expect(gbOuterQuoted.success).toBe(true);
+    expect(gbOuterQuoted.rowCount).toBe(3);
+
+    const gbDottedWithSchema = (await statsApi["statsGroupBy"]?.({
+      table: "sales.category",
+      schema: "main",
+    })) as { success: boolean; rowCount: number };
+    expect(gbDottedWithSchema.success).toBe(true);
+    expect(gbDottedWithSchema.rowCount).toBe(3);
+
+    const histDottedCondBuckets = (await statsApi["statsHistogram"]?.(
+      "sales.price",
+      { category: "Fruit" },
+      2,
+    )) as { success: boolean; column: string; buckets: { count: number }[] };
+    expect(histDottedCondBuckets.success).toBe(true);
+    expect(histDottedCondBuckets.column).toBe("price");
+    expect(
+      histDottedCondBuckets.buckets.reduce((s, b) => s + b.count, 0),
+    ).toBe(3);
+
+    const histDottedBadCond = (await statsApi["statsHistogram"]?.(
+      "sales.price",
+      { nonexistent_col: 1 },
+    )) as { success: boolean; code: string };
+    expect(histDottedBadCond.success).toBe(false);
+    expect(histDottedBadCond.code).toBe("COLUMN_NOT_FOUND");
+
+    const histOuterQuoted = (await statsApi["statsHistogram"]?.(
+      '"sales.price"',
+      2,
+    )) as { success: boolean; column: string; buckets: { count: number }[] };
+    expect(histOuterQuoted.success).toBe(true);
+    expect(histOuterQuoted.column).toBe("price");
+    expect(histOuterQuoted.buckets.reduce((s, b) => s + b.count, 0)).toBe(5);
   });
 });

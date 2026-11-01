@@ -10516,6 +10516,11 @@ function normalizePositionalPhase4(
       /^(?:sum|avg|mean|average|min|minimum|max|maximum|count|cnt|total)$/i.test(
         v.trim().replace(/^["'`]+|["'`]+$/g, "").trim(),
       );
+    const isCountStatWord = (v: unknown): boolean =>
+      typeof v === "string" &&
+      /^(?:count|cnt)$/i.test(
+        v.trim().replace(/^["'`]+|["'`]+$/g, "").trim(),
+      );
     const isOrderByWord = (v: unknown): boolean =>
       typeof v === "string" &&
       /^(?:value|group)$/i.test(
@@ -10532,6 +10537,7 @@ function normalizePositionalPhase4(
       (typeof v === "string" && /^\s*-?\d+\s*$/.test(v));
     const isCondArg = (v: unknown): boolean =>
       Array.isArray(v) ||
+      isSetOrMap(v) ||
       isWhereString(v) ||
       isUnsafeWhereString(v) ||
       (isRecord(v) && !hasGroupOption(v));
@@ -10609,9 +10615,18 @@ function normalizePositionalPhase4(
       }
     }
 
-    if (args.length === 2 && typeof args[1] === "string") {
-      effectiveParamMapping = ["table", "groupByColumn"];
-    } else if (args.length >= 3 && typeof args[1] === "string") {
+    const hasDottedArg0 =
+      typeof args[0] === "string" && args[0].includes(".");
+
+    if (args.length === 2) {
+      if (hasDottedArg0 && isNumericLimit(args[1])) {
+        effectiveParamMapping = ["table", "limit"];
+      } else if (hasDottedArg0 && isCondArg(args[1])) {
+        effectiveParamMapping = ["table", "conditions"];
+      } else if (typeof args[1] === "string") {
+        effectiveParamMapping = ["table", "groupByColumn"];
+      }
+    } else if (args.length >= 3) {
       const isPlainColArg = (v: unknown): boolean =>
         typeof v === "string" &&
         v.trim() !== "" &&
@@ -10621,40 +10636,95 @@ function normalizePositionalPhase4(
         !isOrderByWord(v) &&
         !isOrderDirWord(v) &&
         !isNumericLimit(v);
+      const isColOrKeywordArg = (v: unknown): boolean =>
+        typeof v === "string" &&
+        v.trim() !== "" &&
+        !isWhereString(v) &&
+        !isUnsafeWhereString(v) &&
+        !isOrderDirWord(v) &&
+        !isNumericLimit(v);
+      const isDottedTableAndGroupAt0 =
+        hasDottedArg0 &&
+        (typeof args[1] !== "string" ||
+          isWhereString(args[1]) ||
+          isUnsafeWhereString(args[1]) ||
+          isNumericLimit(args[1]) ||
+          isOrderDirWord(args[1]) ||
+          (isOrderByWord(args[1]) &&
+            (isOrderDirWord(args[2]) ||
+              isNumericLimit(args[2]) ||
+              isCondArg(args[2]))) ||
+          (isCountStatWord(args[1]) &&
+            (isOrderByWord(args[2]) ||
+              isOrderDirWord(args[2]) ||
+              isNumericLimit(args[2]) ||
+              isCondArg(args[2]))));
+      const hasCanonicalStatAt3 =
+        !isDottedTableAndGroupAt0 &&
+        args.length >= 4 &&
+        typeof args[1] === "string" &&
+        typeof args[2] === "string" &&
+        isStatWord(args[3]) &&
+        !isStatWord(args[2]);
       const isStatAt2GroupAt3 =
-        args.length >= 4 && isStatWord(args[2]) && isPlainColArg(args[3]);
+        !isDottedTableAndGroupAt0 &&
+        !hasCanonicalStatAt3 &&
+        args.length >= 4 &&
+        typeof args[1] === "string" &&
+        isStatWord(args[2]) &&
+        (isPlainColArg(args[3]) ||
+          (!hasDottedArg0 &&
+            !isCountStatWord(args[2]) &&
+            isColOrKeywordArg(args[3])));
       const isStatAt1ColsAt2And3 =
+        !isDottedTableAndGroupAt0 &&
+        !hasCanonicalStatAt3 &&
         args.length >= 4 &&
         isStatWord(args[1]) &&
-        (isPlainColArg(args[2]) || args[2] === "*" || args[2] === "1") &&
-        isPlainColArg(args[3]);
+        (isPlainColArg(args[2]) ||
+          args[2] === "*" ||
+          args[2] === "1" ||
+          (isColOrKeywordArg(args[2]) && isPlainColArg(args[3]))) &&
+        (isPlainColArg(args[3]) ||
+          (!hasDottedArg0 &&
+            !isCountStatWord(args[1]) &&
+            isColOrKeywordArg(args[3])));
       const isStatAt1GroupAt2Only =
+        !isDottedTableAndGroupAt0 &&
+        !hasCanonicalStatAt3 &&
         args.length >= 3 &&
         !isStatAt1ColsAt2And3 &&
         isStatWord(args[1]) &&
+        (hasDottedArg0 || isCountStatWord(args[1])) &&
         isPlainColArg(args[2]);
 
       const thirdIsOption =
+        !isDottedTableAndGroupAt0 &&
+        !hasCanonicalStatAt3 &&
         !isStatAt2GroupAt3 &&
         !isStatAt1ColsAt2And3 &&
         !isStatAt1GroupAt2Only &&
+        typeof args[1] === "string" &&
         (isStatWord(args[2]) ||
           isOrderByWord(args[2]) ||
           isOrderDirWord(args[2]) ||
           isNumericLimit(args[2]) ||
           isCondArg(args[2]));
 
-      const mapping: string[] = isStatAt2GroupAt3
-        ? ["table", "valueColumn", "stat", "groupByColumn"]
-        : isStatAt1ColsAt2And3
-          ? ["table", "stat", "valueColumn", "groupByColumn"]
-          : isStatAt1GroupAt2Only
-            ? ["table", "stat", "groupByColumn"]
-            : thirdIsOption
-              ? ["table", "groupByColumn"]
-              : ["table", "valueColumn", "groupByColumn"];
-      const startIdx =
-        isStatAt2GroupAt3 || isStatAt1ColsAt2And3
+      const mapping: string[] = isDottedTableAndGroupAt0
+        ? ["table"]
+        : isStatAt2GroupAt3
+          ? ["table", "valueColumn", "stat", "groupByColumn"]
+          : isStatAt1ColsAt2And3
+            ? ["table", "stat", "valueColumn", "groupByColumn"]
+            : isStatAt1GroupAt2Only
+              ? ["table", "stat", "groupByColumn"]
+              : thirdIsOption
+                ? ["table", "groupByColumn"]
+                : ["table", "valueColumn", "groupByColumn"];
+      const startIdx = isDottedTableAndGroupAt0
+        ? 1
+        : isStatAt2GroupAt3 || isStatAt1ColsAt2And3
           ? 4
           : isStatAt1GroupAt2Only
             ? 3
@@ -10796,18 +10866,23 @@ function normalizePositionalPhase4(
       (isBucketNum(args[1]) ||
         isWhereString(args[1]) ||
         isUnsafeWhereString(args[1]) ||
-        Array.isArray(args[1]))
+        Array.isArray(args[1]) ||
+        isRecord(args[1]) ||
+        isSetOrMap(args[1]))
     ) {
       effectiveParamMapping =
         isWhereString(args[1]) ||
         isUnsafeWhereString(args[1]) ||
-        Array.isArray(args[1])
+        Array.isArray(args[1]) ||
+        isRecord(args[1]) ||
+        isSetOrMap(args[1])
           ? ["table", "conditions", "buckets"]
           : ["table", "buckets", "conditions"];
     } else if (
       args.length >= 3 &&
       (Array.isArray(args[2]) ||
         isRecord(args[2]) ||
+        isSetOrMap(args[2]) ||
         isWhereString(args[2]) ||
         isUnsafeWhereString(args[2]))
     ) {

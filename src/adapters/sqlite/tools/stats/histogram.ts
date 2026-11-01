@@ -14,7 +14,10 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier } from "../../../../utils/index.js";
+import {
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -59,6 +62,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
           n: "buckets",
           count: "buckets",
         });
+        let unsplitTableOrColumnInput: string | undefined;
         if (
           typeof aliasedParams === "object" &&
           aliasedParams !== null &&
@@ -66,8 +70,11 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
         ) {
           const rec = aliasedParams as Record<string, unknown>;
           if (typeof rec["table"] === "string" && rec["column"] === undefined) {
-            const split = splitDottedTableColumn(rec["table"]);
+            const split =
+              splitDottedTableColumn(rec["table"]) ??
+              splitDottedTableColumn(unquoteIdentifier(rec["table"]));
             if (split !== null) {
+              unsplitTableOrColumnInput = rec["table"];
               rec["table"] = split.table;
               rec["column"] = split.column;
             }
@@ -75,8 +82,11 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
             typeof rec["column"] === "string" &&
             rec["table"] === undefined
           ) {
-            const split = splitDottedTableColumn(rec["column"]);
+            const split =
+              splitDottedTableColumn(rec["column"]) ??
+              splitDottedTableColumn(unquoteIdentifier(rec["column"]));
             if (split !== null) {
+              unsplitTableOrColumnInput = rec["column"];
               rec["table"] = split.table;
               rec["column"] = split.column;
             }
@@ -91,6 +101,20 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
         try {
           tableCheck = await validateTableExists(adapter, effectiveTable);
         } catch (tableErr: unknown) {
+          if (unsplitTableOrColumnInput !== undefined) {
+            let unsplitTableExists = false;
+            try {
+              await validateTableExists(adapter, unsplitTableOrColumnInput);
+              unsplitTableExists = true;
+            } catch {
+              // ignore
+            }
+            if (unsplitTableExists) {
+              throw new ValidationError(
+                "column: Invalid input: expected string, received undefined",
+              );
+            }
+          }
           let recovered: { schema: string; table: string } | undefined;
           if (!effectiveTable.includes(".") && effectiveColumn.includes(".")) {
             const splitCol = splitDottedTableColumn(effectiveColumn);
@@ -203,7 +227,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
         if (rowCount === 0 || rawMin === null || rawMin === undefined) {
           return {
             success: true,
-            column: effectiveColumn,
+            column: resolvedCol,
             range: { min: 0, max: 0 },
             bucketSize: 0,
             buckets: [],
@@ -237,7 +261,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
           // Uniform data: all values are the same — single bucket with actual count
           return {
             success: true,
-            column: effectiveColumn,
+            column: resolvedCol,
             range: { min: minVal, max: maxVal },
             bucketSize: 0,
             buckets: [
@@ -295,7 +319,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
 
         return {
           success: true,
-          column: effectiveColumn,
+          column: resolvedCol,
           range: { min: minVal, max: maxVal },
           bucketSize,
           buckets,

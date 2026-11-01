@@ -25,7 +25,10 @@ import type {
 } from "../../../../types/index.js";
 import { resolveAliasesMoved } from "../../types.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier } from "../../../../utils/index.js";
+import {
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -626,7 +629,9 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
             const valColCand = rec["valueColumn"] ?? rec["column"];
             const grpColCand = rec["groupBy"] ?? rec["groupByColumn"];
             if (typeof valColCand === "string" && valColCand.includes(".")) {
-              const split = splitDottedTableColumn(valColCand);
+              const split =
+                splitDottedTableColumn(valColCand) ??
+                splitDottedTableColumn(unquoteIdentifier(valColCand));
               if (split !== null) {
                 rec["table"] = split.table;
                 if (rec["valueColumn"] !== undefined) {
@@ -640,7 +645,9 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
               typeof grpColCand === "string" &&
               grpColCand.includes(".")
             ) {
-              const split = splitDottedTableColumn(grpColCand);
+              const split =
+                splitDottedTableColumn(grpColCand) ??
+                splitDottedTableColumn(unquoteIdentifier(grpColCand));
               if (split !== null) {
                 rec["table"] = split.table;
                 if (rec["groupBy"] !== undefined) {
@@ -692,6 +699,8 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
         let effectiveTable = tableName;
         let effectiveRawValueCol = rawValueCol;
         let effectiveGroupByCol = groupByCol;
+        let effectiveOrderBy = input.orderBy;
+        let effectiveOrderDirection = input.orderDirection;
         let tableCheck: { schema: string; table: string };
         try {
           tableCheck = await validateTableExists(adapter, effectiveTable);
@@ -742,10 +751,33 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
               recovered = await validateTableExists(adapter, swapped);
               effectiveTable = swapped;
             } catch {
-              const split = splitDottedTableColumn(effectiveTable);
+              let split =
+                splitDottedTableColumn(effectiveTable) ??
+                splitDottedTableColumn(unquoteIdentifier(effectiveTable));
               if (split !== null) {
                 try {
                   recovered = await validateTableExists(adapter, split.table);
+                } catch {
+                  const innerSplit = splitDottedTableColumn(
+                    unquoteIdentifier(split.column),
+                  );
+                  if (innerSplit !== null) {
+                    const combinedTable = `${split.table}.${innerSplit.table}`;
+                    try {
+                      recovered = await validateTableExists(
+                        adapter,
+                        combinedTable,
+                      );
+                      split = {
+                        table: combinedTable,
+                        column: innerSplit.column,
+                      };
+                    } catch {
+                      // ignore
+                    }
+                  }
+                }
+                if (recovered) {
                   effectiveTable = split.table;
                   if (
                     (effectiveGroupByCol === undefined ||
@@ -786,14 +818,39 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
                         effectiveTable = `${effectiveGroupByCol}.${split.table}`;
                         effectiveGroupByCol = split.column;
                       } catch {
-                        effectiveRawValueCol = split.column;
+                        const cleanGrpOpt = unquoteIdentifier(
+                          effectiveGroupByCol.trim(),
+                        ).toLowerCase();
+                        if (
+                          /^(?:asc|desc|ascending|descending)$/.test(
+                            cleanGrpOpt,
+                          )
+                        ) {
+                          effectiveOrderDirection = cleanGrpOpt.startsWith(
+                            "asc",
+                          )
+                            ? "asc"
+                            : "desc";
+                          effectiveGroupByCol = split.column;
+                        } else if (
+                          cleanGrpOpt === "value" ||
+                          cleanGrpOpt === "group"
+                        ) {
+                          effectiveOrderBy = cleanGrpOpt;
+                          effectiveGroupByCol = split.column;
+                        } else if (
+                          cleanGrpOpt === "count" ||
+                          cleanGrpOpt === "cnt"
+                        ) {
+                          effectiveGroupByCol = split.column;
+                        } else {
+                          effectiveRawValueCol = split.column;
+                        }
                       }
                     }
                   } else {
                     effectiveRawValueCol ??= split.column;
                   }
-                } catch {
-                  // ignore
                 }
               }
             }
@@ -966,9 +1023,10 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
             tableCheck.table,
             input,
           );
-        const orderDirection = input.orderDirection === "asc" ? "ASC" : "DESC";
+        const orderDirection =
+          effectiveOrderDirection === "asc" ? "ASC" : "DESC";
         const orderClause =
-          input.orderBy === "value"
+          effectiveOrderBy === "value"
             ? `${aggSqlAlias} ${orderDirection} NULLS LAST`
             : `${groupByColumn} ${orderDirection}`;
 
