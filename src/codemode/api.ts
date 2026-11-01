@@ -7101,6 +7101,11 @@ function normalizePositionalPhase3(
       !hasColumnOpt(args[3]) &&
       hasSearchOpt(args[3]) &&
       (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1]));
+    const isSwappedKnownSchema =
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      ["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+      !["main", "temp"].includes(cleanSchemaStr(args[0]));
     const hasLeadingSchema =
       hasSchemaTableOptionsOnly ||
       hasSchemaTableColOptionsOnly ||
@@ -7109,12 +7114,8 @@ function normalizePositionalPhase3(
         isSinglePartIdentifier(args[1]) &&
         typeof args[2] === "string" &&
         typeof args[3] === "string" &&
-        (((["main", "temp"].includes(cleanSchemaStr(args[0])) ||
-          ["main", "temp"].includes(cleanSchemaStr(args[1]))) &&
-          (args.length >= 5 ||
-            (!isWhereString(args[3]) &&
-              !isBooleanArg(args[3]) &&
-              !isNumericArg(args[3])))) ||
+        (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
+          ["main", "temp"].includes(cleanSchemaStr(args[1])) ||
           (args.length >= 5 &&
             (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
             !isWhereString(args[3]) &&
@@ -7181,11 +7182,17 @@ function normalizePositionalPhase3(
 
     if (hasLeadingSchema || hasOneArgQualifiedCol || args.length >= 4) {
       const dynamicMapping: string[] = hasSchemaTableOptionsOnly
-        ? ["schema", "table"]
+        ? isSwappedKnownSchema
+          ? ["table", "schema"]
+          : ["schema", "table"]
         : hasSchemaTableColOptionsOnly
-          ? ["schema", "table", "column"]
+          ? isSwappedKnownSchema
+            ? ["table", "schema", "column"]
+            : ["schema", "table", "column"]
           : hasLeadingSchema
-            ? ["schema", "table", "column", "search"]
+            ? isSwappedKnownSchema
+              ? ["table", "schema", "column", "search"]
+              : ["schema", "table", "column", "search"]
             : hasOneArgQualifiedCol
               ? hasPositionalSearch
                 ? ["column", "search"]
@@ -7366,6 +7373,11 @@ function normalizePositionalPhase3(
       !hasColumnOpt(args[3]) &&
       hasSearchOpt(args[3]) &&
       (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1]));
+    const isSwappedKnownSchema =
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      ["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+      !["main", "temp"].includes(cleanSchemaStr(args[0]));
     const hasLeadingSchema =
       hasSchemaTableOptionsOnly ||
       hasSchemaTableColOptionsOnly ||
@@ -7374,13 +7386,8 @@ function normalizePositionalPhase3(
         isSinglePartIdentifier(args[1]) &&
         typeof args[2] === "string" &&
         typeof args[3] === "string" &&
-        (((["main", "temp"].includes(cleanSchemaStr(args[0])) ||
-          ["main", "temp"].includes(cleanSchemaStr(args[1]))) &&
-          (args.length >= 5 ||
-            (!isWhereString(args[3]) &&
-              !isBooleanArg(args[3]) &&
-              !isNumericArg(args[3]) &&
-              !isAlgorithmStr(args[3])))) ||
+        (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
+          ["main", "temp"].includes(cleanSchemaStr(args[1])) ||
           (args.length >= 5 &&
             (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
             !isWhereString(args[3]) &&
@@ -7450,11 +7457,17 @@ function normalizePositionalPhase3(
 
     if (hasLeadingSchema || hasOneArgQualifiedCol || args.length >= 4) {
       const dynamicMapping: string[] = hasSchemaTableOptionsOnly
-        ? ["schema", "table"]
+        ? isSwappedKnownSchema
+          ? ["table", "schema"]
+          : ["schema", "table"]
         : hasSchemaTableColOptionsOnly
-          ? ["schema", "table", "column"]
+          ? isSwappedKnownSchema
+            ? ["table", "schema", "column"]
+            : ["schema", "table", "column"]
           : hasLeadingSchema
-            ? ["schema", "table", "column", "search"]
+            ? isSwappedKnownSchema
+              ? ["table", "schema", "column", "search"]
+              : ["schema", "table", "column", "search"]
             : hasOneArgQualifiedCol
               ? hasPositionalSearch
                 ? ["column", "search"]

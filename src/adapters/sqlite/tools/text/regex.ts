@@ -309,7 +309,12 @@ async function runChunkedRegexOperation(
             }
             delete cleanRow["__mcp_regex_col__"];
           }
-          if (cleanRow["__mcp_rowid__"] !== undefined) {
+          if (cleanRow["__mcp_internal_rowid_99__"] !== undefined) {
+            if (cleanRow["rowid"] === undefined) {
+              cleanRow["rowid"] = cleanRow["__mcp_internal_rowid_99__"];
+            }
+            delete cleanRow["__mcp_internal_rowid_99__"];
+          } else if (cleanRow["__mcp_rowid__"] !== undefined) {
             if (cleanRow["rowid"] === undefined) {
               cleanRow["rowid"] = cleanRow["__mcp_rowid__"];
             }

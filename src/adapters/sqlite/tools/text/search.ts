@@ -11,6 +11,7 @@ import {
   buildRegexWhereClause,
   sanitizeCleanRow,
   truncateSurrogateSafe,
+  extractShiftedSearchFallback,
   resolveSearchTableExists,
   resolvePhoneticAlgorithm,
 } from "./helpers.js";
@@ -92,10 +93,15 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       const queryParams: unknown[] = [];
       try {
+        const shiftedKind = "fuzzy" as const;
         const input = FuzzyMatchSchema.parse(preprocessFuzzyParams(params));
 
         // Validate table, column, and WHERE conditions before checking empty search
-        const tableCheck = await resolveSearchTableExists(adapter, input);
+        const tableCheck = await resolveSearchTableExists(
+          adapter,
+          input,
+          extractShiftedSearchFallback(params, shiftedKind),
+        );
         const resolvedCol = await validateColumnExists(
           adapter,
           input.table,
@@ -293,6 +299,7 @@ export function createPhoneticMatchTool(
         );
         const queryParams: unknown[] = [];
 
+        const shiftedKind = "phonetic" as const;
         const algorithm = await resolvePhoneticAlgorithm(adapter, input);
 
         // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
@@ -307,7 +314,11 @@ export function createPhoneticMatchTool(
         }
 
         // Validate table, column, and WHERE conditions
-        const tableCheck = await resolveSearchTableExists(adapter, input);
+        const tableCheck = await resolveSearchTableExists(
+          adapter,
+          input,
+          extractShiftedSearchFallback(params, shiftedKind),
+        );
         const resolvedCol = await validateColumnExists(
           adapter,
           input.table,
@@ -423,6 +434,7 @@ export function createPhoneticMatchTool(
                   if (
                     (k !== "__mcp_rowid__" ||
                       existingColumns.has("__mcp_rowid__")) &&
+                    k !== "__mcp_internal_rowid_99__" &&
                     k !== phoneticValAlias
                   ) {
                     cleanRow[k] = typeof v === "bigint" ? v.toString() : v;

@@ -1530,7 +1530,10 @@ export function extractRowId(
   row: Record<string, unknown>,
   fallbackIndex: number,
 ): number | string {
-  const rawRowid = row["__mcp_rowid__"] ?? row["__rowid"];
+  const rawRowid =
+    row["__mcp_internal_rowid_99__"] ??
+    row["__mcp_rowid__"] ??
+    row["__rowid"];
   if (typeof rawRowid === "number") {
     return rawRowid;
   }
@@ -1582,14 +1585,21 @@ export async function buildRegexSelectSql(
     pkCols[0]["type"].trim().toUpperCase() === "INTEGER";
 
   const userNonPkCols = new Set<string>();
+  let hasUserMcpRowidCol = false;
   for (const r of tableRows) {
     if (typeof r["name"] === "string") {
+      if (r["name"].toLowerCase() === "__mcp_rowid__") {
+        hasUserMcpRowidCol = true;
+      }
       const isIntPk = isSingleIntPk && Number(r["pk"]) === 1;
       if (!isIntPk) {
         userNonPkCols.add(r["name"].toLowerCase());
       }
     }
   }
+  const outRowidAlias = hasUserMcpRowidCol
+    ? "__mcp_internal_rowid_99__"
+    : "__mcp_rowid__";
 
   const formatPkExpr = (): string => {
     const formatPkCol = (c: Record<string, unknown> | undefined): string => {
@@ -1627,7 +1637,7 @@ export async function buildRegexSelectSql(
   );
   if (unshadowedAlias === undefined) {
     if (pkCols.length > 0) {
-      return `SELECT ${formatPkExpr()} as __mcp_rowid__, ${effectiveSelectCols} FROM ${tableSql}`;
+      return `SELECT ${formatPkExpr()} as ${outRowidAlias}, ${effectiveSelectCols} FROM ${tableSql}`;
     }
     return `SELECT ${effectiveSelectCols} FROM ${tableSql}`;
   }
@@ -1638,7 +1648,7 @@ export async function buildRegexSelectSql(
     await adapter.executeReadQuery(
       `SELECT ${rowidAlias} FROM ${tableSql} LIMIT 1`,
     );
-    return `SELECT ${rowidExpr} as __mcp_rowid__, ${effectiveSelectCols} FROM ${tableSql}`;
+    return `SELECT ${rowidExpr} as ${outRowidAlias}, ${effectiveSelectCols} FROM ${tableSql}`;
   } catch (err: unknown) {
     const isRowidError =
       (err instanceof Error &&
@@ -1658,7 +1668,7 @@ export async function buildRegexSelectSql(
     }
 
     if (pkCols.length > 0) {
-      return `SELECT ${formatPkExpr()} as __mcp_rowid__, ${effectiveSelectCols} FROM ${tableSql}`;
+      return `SELECT ${formatPkExpr()} as ${outRowidAlias}, ${effectiveSelectCols} FROM ${tableSql}`;
     }
     return `SELECT ${effectiveSelectCols} FROM ${tableSql}`;
   }
@@ -2073,24 +2083,147 @@ export function buildAttachedCandidateTable(
     : `${quoteSingleIdentifier(sTrimmed)}.${quoteSingleIdentifier(tTrimmed)}`;
 }
 
+export interface ShiftedSearchFallback {
+  candidate: string;
+  field: "maxDistance" | "tokenize" | "limit" | "includeRowData";
+}
+
+function isPrimitiveSearchCandidate(
+  v: unknown,
+): v is string | number | bigint | boolean {
+  return (
+    typeof v === "string" ||
+    typeof v === "number" ||
+    typeof v === "bigint" ||
+    typeof v === "boolean"
+  );
+}
+
+export function extractShiftedSearchFallback(
+  params: unknown,
+  toolKind: "fuzzy" | "phonetic",
+): ShiftedSearchFallback | undefined {
+  if (!isRecord(params)) return undefined;
+  const hasWhere =
+    params["conditions"] !== undefined ||
+    params["whereClause"] !== undefined ||
+    params["where"] !== undefined ||
+    params["filter"] !== undefined ||
+    params["condition"] !== undefined;
+  if (hasWhere) return undefined;
+  if (toolKind === "fuzzy") {
+    const rawDist = params["maxDistance"];
+    if (
+      isPrimitiveSearchCandidate(rawDist) &&
+      params["tokenize"] === undefined &&
+      params["limit"] === undefined &&
+      params["offset"] === undefined
+    ) {
+      return {
+        candidate: String(rawDist),
+        field: "maxDistance",
+      };
+    }
+    const rawTok = params["tokenize"];
+    if (
+      isPrimitiveSearchCandidate(rawTok) &&
+      params["maxDistance"] === undefined &&
+      params["limit"] === undefined &&
+      params["offset"] === undefined
+    ) {
+      return {
+        candidate: String(rawTok),
+        field: "tokenize",
+      };
+    }
+  } else {
+    if (params["algorithm"] !== undefined || params["algo"] !== undefined) {
+      return undefined;
+    }
+    const rawLim = params["limit"];
+    if (
+      isPrimitiveSearchCandidate(rawLim) &&
+      params["offset"] === undefined &&
+      params["includeRowData"] === undefined
+    ) {
+      return {
+        candidate: String(rawLim),
+        field: "limit",
+      };
+    }
+    const rawInc = params["includeRowData"];
+    if (
+      isPrimitiveSearchCandidate(rawInc) &&
+      params["limit"] === undefined &&
+      params["offset"] === undefined
+    ) {
+      return {
+        candidate: String(rawInc),
+        field: "includeRowData",
+      };
+    }
+  }
+  return undefined;
+}
+
 export async function resolveSearchTableExists(
   adapter: SqliteAdapter,
   input: {
     table: string;
     column: string;
     search: string;
+    maxDistance?: number | undefined;
+    tokenize?: boolean | undefined;
+    limit?: number | undefined;
+    includeRowData?: boolean | undefined;
     algorithm?: string | undefined;
     conditions?: unknown;
     whereClause?: string | undefined;
   },
+  shiftedFallback?: ShiftedSearchFallback,
 ): Promise<{ schema: string; table: string }> {
+  const applyShiftedFourArg = (resolvedTable: string): void => {
+    input.table = resolvedTable;
+    input.column = input.search;
+    if (input.whereClause !== undefined && input.conditions === undefined) {
+      input.search = input.whereClause;
+      delete input.whereClause;
+      if (input.algorithm !== undefined) {
+        input.algorithm = "soundex";
+      }
+      return;
+    }
+    if (shiftedFallback !== undefined) {
+      input.search = shiftedFallback.candidate;
+      if (shiftedFallback.field === "maxDistance") {
+        input.maxDistance = 3;
+      } else if (shiftedFallback.field === "tokenize") {
+        input.tokenize = true;
+      } else if (shiftedFallback.field === "limit") {
+        input.limit = 10;
+      } else {
+        input.includeRowData = false;
+      }
+      if (input.algorithm !== undefined) {
+        input.algorithm = "soundex";
+      }
+      return;
+    }
+    if (input.algorithm !== undefined) {
+      input.search = input.algorithm;
+      input.algorithm = "soundex";
+    }
+  };
+  const canShiftFourArg =
+    (input.whereClause !== undefined && input.conditions === undefined) ||
+    shiftedFallback !== undefined ||
+    input.algorithm !== undefined;
+
   try {
     const tableCheck = await validateTableExists(adapter, input.table);
     if (
       parseTableReference(input.table).schema === undefined &&
-      input.whereClause !== undefined &&
-      input.conditions === undefined &&
-      input.algorithm === undefined
+      canShiftFourArg
     ) {
       const existingCols = await getTableColumnSet(adapter, tableCheck);
       const cleanColSchema = unquoteIdentifier(input.column.trim());
@@ -2109,10 +2242,7 @@ export async function resolveSearchTableExists(
               adapter,
               swappedTable,
             );
-            input.table = swappedTable;
-            input.column = input.search;
-            input.search = input.whereClause;
-            delete input.whereClause;
+            applyShiftedFourArg(swappedTable);
             return swappedCheck;
           }
         } catch {
@@ -2144,22 +2274,14 @@ export async function resolveSearchTableExists(
           // Fall through
         }
       }
-      if (
-        input.whereClause !== undefined &&
-        input.conditions === undefined &&
-        input.algorithm === undefined
-      ) {
-        const shiftedWhere = input.whereClause;
+      if (canShiftFourArg) {
         try {
           const candidateTable = buildAttachedCandidateTable(
             input.table,
             input.column,
           );
           const tableCheck = await validateTableExists(adapter, candidateTable);
-          input.table = candidateTable;
-          input.column = input.search;
-          input.search = shiftedWhere;
-          delete input.whereClause;
+          applyShiftedFourArg(candidateTable);
           return tableCheck;
         } catch {
           try {
@@ -2177,49 +2299,7 @@ export async function resolveSearchTableExists(
                 adapter,
                 swappedTable,
               );
-              input.table = swappedTable;
-              input.column = input.search;
-              input.search = shiftedWhere;
-              delete input.whereClause;
-              return tableCheck;
-            }
-          } catch {
-            // Fall through
-          }
-        }
-      }
-      if (input.algorithm !== undefined) {
-        try {
-          const candidateTable = buildAttachedCandidateTable(
-            input.table,
-            input.column,
-          );
-          const tableCheck = await validateTableExists(adapter, candidateTable);
-          input.table = candidateTable;
-          input.column = input.search;
-          input.search = input.algorithm;
-          input.algorithm = "soundex";
-          return tableCheck;
-        } catch {
-          try {
-            const cleanColSchema = unquoteIdentifier(input.column.trim());
-            const dbListCol = await adapter.executeReadQuery(
-              "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
-              [cleanColSchema],
-            );
-            if ((dbListCol.rows ?? []).length > 0) {
-              const swappedTable = buildAttachedCandidateTable(
-                cleanColSchema,
-                input.table,
-              );
-              const tableCheck = await validateTableExists(
-                adapter,
-                swappedTable,
-              );
-              input.table = swappedTable;
-              input.column = input.search;
-              input.search = input.algorithm;
-              input.algorithm = "soundex";
+              applyShiftedFourArg(swappedTable);
               return tableCheck;
             }
           } catch {
