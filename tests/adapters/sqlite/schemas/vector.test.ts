@@ -291,6 +291,44 @@ describe("Vector Schemas Coercion", () => {
       ids: [1, 2],
     });
     expect(delIdCol.idColumn).toBe("doc_id");
+
+    // VectorGetSchema: single-element array/Set/Uint8Array/TypedArray coercion and ids/rowIds/vectorIds aliases
+    expect(
+      VectorGetSchema.parse({
+        table: "test_embeddings",
+        ids: [42],
+      }).id,
+    ).toBe(42);
+    expect(
+      VectorGetSchema.parse({
+        table: "test_embeddings",
+        rowIds: new Set(["doc_alpha"]),
+      }).id,
+    ).toBe("doc_alpha");
+    expect(
+      VectorGetSchema.parse({
+        table: "test_embeddings",
+        vectorIds: new Uint8Array([9]),
+      }).id,
+    ).toBe(9);
+    expect(
+      VectorGetSchema.parse({
+        table: "test_embeddings",
+        id: new Int32Array([15]),
+      }).id,
+    ).toBe(15);
+    expect(
+      VectorGetSchema.safeParse({
+        table: "test_embeddings",
+        id: [],
+      }).success,
+    ).toBe(false);
+    expect(
+      VectorGetSchema.safeParse({
+        table: "test_embeddings",
+        id: [1, 2],
+      }).success,
+    ).toBe(false);
   });
 });
 

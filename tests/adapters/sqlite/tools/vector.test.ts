@@ -1010,6 +1010,57 @@ describe("Vector Tools", () => {
       )) as { success: boolean; deleted: number };
       expect(cmDelColVariadic.success).toBe(true);
       expect(cmDelColVariadic.deleted).toBe(2);
+
+      // 5. Code Mode positional vector.get with string IDs and non-heuristic custom column names
+      await adapter.executeQuery(
+        "CREATE TABLE cm_str_vecs (doc_id TEXT PRIMARY KEY, Embedding TEXT, features TEXT, vid INTEGER, vector TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO cm_str_vecs VALUES ('csv_row', '[1.25, 2.5]', '[9, 8]', 10, '[3, 4]')",
+      );
+
+      // 4-arg (table, idColumn, stringId, vectorColumn)
+      const cmGet4StrMid = (await api.vector["get"]?.(
+        "cm_str_vecs",
+        "doc_id",
+        "csv_row",
+        "Embedding",
+      )) as { success: boolean; id: string; vector: number[] };
+      expect(cmGet4StrMid.success).toBe(true);
+      expect(cmGet4StrMid.id).toBe("csv_row");
+      expect(cmGet4StrMid.vector).toEqual([1.25, 2.5]);
+
+      // 4-arg (table, stringId, idColumn, vectorColumn)
+      const cmGet4StrFirst = (await api.vector["get"]?.(
+        "cm_str_vecs",
+        "csv_row",
+        "doc_id",
+        "Embedding",
+      )) as { success: boolean; id: string; vector: number[] };
+      expect(cmGet4StrFirst.success).toBe(true);
+      expect(cmGet4StrFirst.id).toBe("csv_row");
+      expect(cmGet4StrFirst.vector).toEqual([1.25, 2.5]);
+
+      // 4-arg with non-heuristic vectorColumn ("features") and string ID in position 2
+      const cmGet4CustomCols = (await api.vector["get"]?.(
+        "cm_str_vecs",
+        "doc_id",
+        "csv_row",
+        "features",
+      )) as { success: boolean; id: string; vector: number[] };
+      expect(cmGet4CustomCols.success).toBe(true);
+      expect(cmGet4CustomCols.id).toBe("csv_row");
+      expect(cmGet4CustomCols.vector).toEqual([9, 8]);
+
+      // 3-arg (table, nonHeuristicIdColumn, numericId) where table has default "vector" column
+      const cmGet3CustomIdCol = (await api.vector["get"]?.(
+        "cm_str_vecs",
+        "vid",
+        10,
+      )) as { success: boolean; id: number; vector: number[] };
+      expect(cmGet3CustomIdCol.success).toBe(true);
+      expect(cmGet3CustomIdCol.id).toBe(10);
+      expect(cmGet3CustomIdCol.vector).toEqual([3, 4]);
     });
   });
 

@@ -22257,9 +22257,13 @@ function normalizePositionalPhase9(
         typeof args[2] === "string" &&
         !isIdColName(args[1]) &&
         !isVecColName(args[1]) &&
-        isVecColName(args[2])
+        (isVecColName(args[2]) || isIdColName(args[2]))
       ) {
-        effectiveParamMapping = ["table", "id", "vectorColumn"];
+        effectiveParamMapping = [
+          "table",
+          "id",
+          isIdColName(args[2]) ? "idColumn" : "vectorColumn",
+        ];
       } else {
         effectiveParamMapping = [
           "table",
@@ -22277,11 +22281,19 @@ function normalizePositionalPhase9(
         typeof args[1] === "string" &&
         typeof args[2] === "string"
       ) {
-        const swappedCols = !isIdColName(args[1]) && isIdColName(args[2]);
+        const swappedCols =
+          isVecColName(args[1]) || (!isIdColName(args[1]) && isIdColName(args[2]));
         effectiveParamMapping = swappedCols
           ? ["table", "vectorColumn", "idColumn"]
           : ["table", "idColumn", "vectorColumn"];
-      } else if (isNumericOrBigIntId(args[1]) && typeof args[2] === "string") {
+      } else if (
+        (isNumericOrBigIntId(args[1]) ||
+          (typeof args[1] === "string" &&
+            !isIdColName(args[1]) &&
+            !isVecColName(args[1]) &&
+            (isIdColName(args[2]) || isVecColName(args[2])))) &&
+        typeof args[2] === "string"
+      ) {
         const colParam = hasVecColInOpts
           ? "idColumn"
           : hasIdColInOpts
@@ -22306,7 +22318,8 @@ function normalizePositionalPhase9(
         typeof args[2] === "string" &&
         typeof args[3] === "string"
       ) {
-        const swappedCols = !isIdColName(args[2]) && isIdColName(args[3]);
+        const swappedCols =
+          isVecColName(args[2]) || (!isIdColName(args[2]) && isIdColName(args[3]));
         effectiveParamMapping = swappedCols
           ? ["table", "id", "vectorColumn", "idColumn"]
           : ["table", "id", "idColumn", "vectorColumn"];
@@ -22315,15 +22328,43 @@ function normalizePositionalPhase9(
         isNumericOrBigIntId(args[2]) &&
         typeof args[3] === "string"
       ) {
-        const swappedCols = !isIdColName(args[1]) && isIdColName(args[3]);
+        const swappedCols =
+          isVecColName(args[1]) || (!isIdColName(args[1]) && isIdColName(args[3]));
         effectiveParamMapping = swappedCols
           ? ["table", "vectorColumn", "id", "idColumn"]
           : ["table", "idColumn", "id", "vectorColumn"];
       } else if (
         typeof args[1] === "string" &&
         typeof args[2] === "string" &&
+        typeof args[3] === "string" &&
         !isIdColName(args[1]) &&
-        isIdColName(args[2])
+        !isVecColName(args[1]) &&
+        (isIdColName(args[2]) || isVecColName(args[2])) &&
+        (isIdColName(args[3]) || isVecColName(args[3]))
+      ) {
+        const swappedCols =
+          isVecColName(args[2]) || (!isIdColName(args[2]) && isIdColName(args[3]));
+        effectiveParamMapping = swappedCols
+          ? ["table", "id", "vectorColumn", "idColumn"]
+          : ["table", "id", "idColumn", "vectorColumn"];
+      } else if (
+        typeof args[1] === "string" &&
+        typeof args[2] === "string" &&
+        typeof args[3] === "string" &&
+        !isIdColName(args[2]) &&
+        !isVecColName(args[2]) &&
+        (isIdColName(args[1]) || isVecColName(args[1])) &&
+        (isIdColName(args[3]) || isVecColName(args[3]))
+      ) {
+        const swappedCols =
+          isVecColName(args[1]) || (!isIdColName(args[1]) && isIdColName(args[3]));
+        effectiveParamMapping = swappedCols
+          ? ["table", "vectorColumn", "id", "idColumn"]
+          : ["table", "idColumn", "id", "vectorColumn"];
+      } else if (
+        typeof args[1] === "string" &&
+        typeof args[2] === "string" &&
+        (isVecColName(args[1]) || (!isIdColName(args[1]) && isIdColName(args[2])))
       ) {
         effectiveParamMapping = ["table", "vectorColumn", "idColumn", "id"];
       }

@@ -608,31 +608,32 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         };
 
         let matchedByCastInt = false;
-        let matchedParam: string | number = input.id;
+        let lookupId: string | number = input.id;
+        let matchedParam: string | number = lookupId;
         const runGetLookup = async (): Promise<
           Awaited<ReturnType<typeof adapter.executeReadQuery>>
         > => {
           matchedByCastInt = false;
-          matchedParam = input.id;
-          let res = await adapter.executeReadQuery(sql, [input.id]);
+          matchedParam = lookupId;
+          let res = await adapter.executeReadQuery(sql, [lookupId]);
           if (
             (!res.rows || res.rows.length === 0) &&
-            typeof input.id === "number"
+            typeof lookupId === "number"
           ) {
-            matchedParam = String(input.id);
+            matchedParam = String(lookupId);
             res = await adapter.executeReadQuery(sql, [matchedParam]);
             if (
               (!res.rows || res.rows.length === 0) &&
-              Number.isInteger(input.id)
+              Number.isInteger(lookupId)
             ) {
-              matchedParam = `${String(input.id)}.0`;
+              matchedParam = `${String(lookupId)}.0`;
               res = await adapter.executeReadQuery(sql, [matchedParam]);
             }
           } else if (
             (!res.rows || res.rows.length === 0) &&
-            typeof input.id === "string"
+            typeof lookupId === "string"
           ) {
-            const trimmedId = input.id.trim();
+            const trimmedId = lookupId.trim();
             if (
               trimmedId !== "" &&
               !/^0[xbo]/i.test(trimmedId) &&
@@ -646,7 +647,7 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
                 const canonicalStr = String(numId);
                 if (
                   (!res.rows || res.rows.length === 0) &&
-                  canonicalStr !== input.id
+                  canonicalStr !== lookupId
                 ) {
                   matchedParam = canonicalStr;
                   res = await adapter.executeReadQuery(sql, [canonicalStr]);
@@ -656,7 +657,7 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
                   Number.isInteger(numId)
                 ) {
                   const floatStr = `${canonicalStr}.0`;
-                  if (floatStr !== input.id) {
+                  if (floatStr !== lookupId) {
                     matchedParam = floatStr;
                     res = await adapter.executeReadQuery(sql, [floatStr]);
                   }
@@ -669,7 +670,7 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
                     bigVal <= 9223372036854775807n
                   ) {
                     const canonicalInt = bigVal.toString();
-                    if (canonicalInt !== input.id) {
+                    if (canonicalInt !== lookupId) {
                       matchedParam = canonicalInt;
                       res = await adapter.executeReadQuery(sql, [
                         canonicalInt,
@@ -717,6 +718,82 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
           return true;
         };
 
+        const tryApplyCustomGetColumns = async (): Promise<boolean> => {
+          const canRemapDefaultId =
+            rawIdCol.toLowerCase() === "id" &&
+            rawVectorCol.toLowerCase() !== "vector";
+          const canRemapStringId = typeof lookupId === "string";
+          if (!canRemapDefaultId && !canRemapStringId) {
+            return false;
+          }
+          try {
+            const schemaPrefix = resolvedTable.schema
+              ? `${quoteSingleIdentifier(resolvedTable.schema)}.`
+              : "";
+            const pragma = await adapter.executeReadQuery(
+              `PRAGMA ${schemaPrefix}table_xinfo(${quoteSingleIdentifier(resolvedTable.table)})`,
+            );
+            if (
+              !pragma.rows ||
+              pragma.rows.length === 0 ||
+              pragma.rows[0]?.["name"] === undefined
+            ) {
+              return false;
+            }
+            const cols = pragma.rows.map((r) => String(r["name"]));
+            const hasCol = (name: string): boolean =>
+              cols.some((c) => c.toLowerCase() === name.toLowerCase());
+            const findCol = (name: string): string =>
+              cols.find((c) => c.toLowerCase() === name.toLowerCase()) ?? name;
+
+            if (
+              canRemapDefaultId &&
+              !hasCol(rawIdCol) &&
+              hasCol(rawVectorCol) &&
+              hasCol("vector")
+            ) {
+              rawIdCol = findCol(rawVectorCol);
+              rawVectorCol = findCol("vector");
+              idColumn = quoteSingleIdentifier(rawIdCol);
+              vectorColumn = quoteSingleIdentifier(rawVectorCol);
+              sql = `SELECT *, ${getVectorSelectExpression(vectorColumn)} as ${vectorAlias} FROM ${table} WHERE ${idColumn} = ? LIMIT 1`;
+              return true;
+            }
+
+            if (typeof lookupId === "string") {
+              if (
+                hasCol(rawIdCol) &&
+                !hasCol(rawVectorCol) &&
+                hasCol(lookupId) &&
+                lookupId.toLowerCase() !== rawIdCol.toLowerCase()
+              ) {
+                const nextId = rawVectorCol;
+                rawVectorCol = findCol(lookupId);
+                vectorColumn = quoteSingleIdentifier(rawVectorCol);
+                lookupId = nextId;
+                sql = `SELECT *, ${getVectorSelectExpression(vectorColumn)} as ${vectorAlias} FROM ${table} WHERE ${idColumn} = ? LIMIT 1`;
+                return true;
+              }
+              if (
+                !hasCol(rawIdCol) &&
+                hasCol(rawVectorCol) &&
+                hasCol(lookupId) &&
+                lookupId.toLowerCase() !== rawVectorCol.toLowerCase()
+              ) {
+                const nextId = rawIdCol;
+                rawIdCol = findCol(lookupId);
+                idColumn = quoteSingleIdentifier(rawIdCol);
+                lookupId = nextId;
+                sql = `SELECT *, ${getVectorSelectExpression(vectorColumn)} as ${vectorAlias} FROM ${table} WHERE ${idColumn} = ? LIMIT 1`;
+                return true;
+              }
+            }
+          } catch {
+            // Ignore pragma errors
+          }
+          return false;
+        };
+
         let result: Awaited<ReturnType<typeof adapter.executeReadQuery>>;
         try {
           result = await runGetLookup();
@@ -732,13 +809,21 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
               (k) =>
                 k !== vectorAlias && k.toLowerCase() === rawIdCol.toLowerCase(),
             );
-          if (resolvedTable.schema === undefined && missingExpectedCols) {
-            if (await tryApplySwappedTarget()) {
+          if (missingExpectedCols) {
+            if (
+              resolvedTable.schema === undefined &&
+              (await tryApplySwappedTarget())
+            ) {
+              result = await runGetLookup();
+            } else if (await tryApplyCustomGetColumns()) {
               result = await runGetLookup();
             }
           }
         } catch (error: unknown) {
-          if (await tryApplySwappedTarget()) {
+          const recovered =
+            (await tryApplySwappedTarget()) ||
+            (await tryApplyCustomGetColumns());
+          if (recovered) {
             try {
               result = await runGetLookup();
             } catch (retryError: unknown) {
@@ -774,12 +859,12 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (!result.rows || result.rows.length === 0) {
           await checkColumnsExist();
-          throw new ResourceNotFoundError("Vector not found", "VECTOR_NOT_FOUND", { resourceType: "vector", resourceName: String(input.id) });
+          throw new ResourceNotFoundError("Vector not found", "VECTOR_NOT_FOUND", { resourceType: "vector", resourceName: String(lookupId) });
         }
 
         const row = result.rows[0];
         if (!row) {
-          throw new ResourceNotFoundError("Vector not found", "VECTOR_NOT_FOUND", { resourceType: "vector", resourceName: String(input.id) });
+          throw new ResourceNotFoundError("Vector not found", "VECTOR_NOT_FOUND", { resourceType: "vector", resourceName: String(lookupId) });
         }
 
         const hasIdKey = Object.keys(row).some(
@@ -789,7 +874,7 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         if (
           !hasIdKey &&
           (!["rowid", "_rowid_", "oid"].includes(rawIdCol.toLowerCase()) ||
-            String(input.id).toLowerCase() === rawIdCol.toLowerCase())
+            String(lookupId).toLowerCase() === rawIdCol.toLowerCase())
         ) {
           await checkColumnsExist();
         }
@@ -803,7 +888,7 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         if (!hasVectorKey || rawVector === undefined || rawVector === null) {
           const availableCols = Object.keys(row).filter(k => k !== vectorAlias).join(", ");
           throw new ValidationError(
-            `Column '${input.vectorColumn}' not found or contains NULL. Available columns: ${availableCols}`
+            `Column '${rawVectorCol}' not found or contains NULL. Available columns: ${availableCols}`
           );
         }
         const vectorData = parseVector(rawVector);
@@ -858,7 +943,7 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
 
         return {
           success: true,
-          id: input.id,
+          id: lookupId,
           dimensions: vectorData.length,
           vector: vectorData,
           metadata,

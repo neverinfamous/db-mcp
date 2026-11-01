@@ -319,6 +319,25 @@ const flattenDeleteIdItem = (item: unknown, out: unknown[]): void => {
   out.push(coerceVectorId(item));
 };
 
+const coerceGetVectorId = (val: unknown): unknown => {
+  if (
+    Array.isArray(val) ||
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]" ||
+    isUint8IdView(val) ||
+    isNumericTypedArray(val) ||
+    isBigIntTypedArray(val)
+  ) {
+    const flattened: unknown[] = [];
+    flattenDeleteIdItem(val, flattened);
+    if (flattened.length === 1) {
+      return flattened[0];
+    }
+    return val;
+  }
+  return coerceVectorId(val);
+};
+
 const coerceDeleteIds = (val: unknown): unknown => {
   if (Array.isArray(val)) {
     const flattened: unknown[] = [];
@@ -1850,10 +1869,15 @@ export const VectorGetSchema = z.preprocess(
         vec_column: "vectorColumn",
         column: "vectorColumn",
         col: "vectorColumn",
+        ids: "id",
         rowId: "id",
         row_id: "id",
+        rowIds: "id",
+        row_ids: "id",
         vectorId: "id",
         vector_id: "id",
+        vectorIds: "id",
+        vector_ids: "id",
       }),
     ),
   z.object({
@@ -1875,7 +1899,7 @@ export const VectorGetSchema = z.preprocess(
         .describe("Vector column name (default: 'vector')"),
     ),
     id: z.preprocess(
-      coerceVectorId,
+      coerceGetVectorId,
       z.union([z.string(), z.number()]).describe("Row identifier"),
     ),
   }),
