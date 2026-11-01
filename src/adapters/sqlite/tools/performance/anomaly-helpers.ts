@@ -16,6 +16,7 @@ import { isRecord } from "../../../../utils/type-guards.js";
 import type { WhereCondition } from "../../schemas/where.js";
 import {
   extractBareColumnName,
+  splitDottedTableColumn,
   validateColumnExists,
   isNumericType,
   validateNumericColumn,
@@ -77,8 +78,45 @@ export async function resolveAnomalyTargetInput(
   let effectiveTable = tableInput;
   let effectiveColumn = columnInput;
   if (schemaInput !== undefined) {
-    const { validatedSchema, matchedTable } =
-      await resolveValidatedSchemaAndTable(adapter, schemaInput, effectiveTable);
+    let validatedSchema: string;
+    let matchedTable: string | undefined;
+    try {
+      const res = await resolveValidatedSchemaAndTable(
+        adapter,
+        schemaInput,
+        effectiveTable,
+      );
+      validatedSchema = res.validatedSchema;
+      matchedTable = res.matchedTable;
+    } catch (err: unknown) {
+      if (effectiveColumn === undefined) {
+        const rawUnq = unquoteIdentifier(effectiveTable);
+        const split =
+          splitDottedTableColumn(effectiveTable) ??
+          (rawUnq !== effectiveTable.trim()
+            ? splitDottedTableColumn(rawUnq)
+            : null);
+        if (split !== null) {
+          try {
+            const splitRes = await resolveValidatedSchemaAndTable(
+              adapter,
+              schemaInput,
+              split.table,
+            );
+            validatedSchema = splitRes.validatedSchema;
+            matchedTable = splitRes.matchedTable;
+            effectiveTable = split.table;
+            effectiveColumn = split.column;
+          } catch {
+            throw err;
+          }
+        } else {
+          throw err;
+        }
+      } else {
+        throw err;
+      }
+    }
     const resolvedTable = matchedTable ?? unquoteIdentifier(effectiveTable);
     const safeTable = `${quoteSingleIdentifier(validatedSchema)}.${quoteSingleIdentifier(resolvedTable)}`;
     return {
@@ -99,15 +137,13 @@ export async function resolveAnomalyTargetInput(
     adapter,
     effectiveTable,
   );
-  if (
-    tableValidationErr !== null &&
-    effectiveColumn !== undefined &&
-    !effectiveTable.trim().includes(".")
-  ) {
+  if (tableValidationErr !== null && effectiveColumn !== undefined) {
     const dbNames = await getAttachedDatabaseNames(adapter);
-    const matchedDb = dbNames.find(
-      (name) => name.toLowerCase() === rawTableUnquoted.trim().toLowerCase(),
-    );
+    const matchedDb = !effectiveTable.trim().includes(".")
+      ? dbNames.find(
+          (name) => name.toLowerCase() === rawTableUnquoted.trim().toLowerCase(),
+        )
+      : undefined;
     if (matchedDb !== undefined) {
       const candidateTable = `${quoteSingleIdentifier(matchedDb)}.${quoteSingleIdentifier(unquoteIdentifier(effectiveColumn))}`;
       const candErr = await validateConvenienceTableExists(
@@ -118,6 +154,21 @@ export async function resolveAnomalyTargetInput(
         effectiveTable = candidateTable;
         effectiveColumn = undefined;
         tableValidationErr = null;
+      } else {
+        const rawColUnq = unquoteIdentifier(effectiveColumn);
+        const splitCol =
+          splitDottedTableColumn(effectiveColumn) ??
+          (rawColUnq !== effectiveColumn.trim()
+            ? splitDottedTableColumn(rawColUnq)
+            : null);
+        if (splitCol !== null) {
+          const candTbl2 = `${quoteSingleIdentifier(matchedDb)}.${quoteSingleIdentifier(unquoteIdentifier(splitCol.table))}`;
+          if ((await validateConvenienceTableExists(adapter, candTbl2)) === null) {
+            effectiveTable = candTbl2;
+            effectiveColumn = splitCol.column;
+            tableValidationErr = null;
+          }
+        }
       }
     } else if (!effectiveColumn.includes(".") && !effectiveColumn.includes(",")) {
       const rawColUnquoted = unquoteIdentifier(effectiveColumn).trim();
@@ -134,6 +185,20 @@ export async function resolveAnomalyTargetInput(
           effectiveTable = candidateTable;
           effectiveColumn = undefined;
           tableValidationErr = null;
+        } else {
+          const splitTbl =
+            splitDottedTableColumn(effectiveTable) ??
+            (rawTableUnquoted !== effectiveTable.trim()
+              ? splitDottedTableColumn(rawTableUnquoted)
+              : null);
+          if (splitTbl !== null) {
+            const candTbl2 = `${quoteSingleIdentifier(swappedDb)}.${quoteSingleIdentifier(unquoteIdentifier(splitTbl.table))}`;
+            if ((await validateConvenienceTableExists(adapter, candTbl2)) === null) {
+              effectiveTable = candTbl2;
+              effectiveColumn = splitTbl.column;
+              tableValidationErr = null;
+            }
+          }
         }
       }
     }
@@ -141,7 +206,6 @@ export async function resolveAnomalyTargetInput(
   if (
     tableValidationErr === null &&
     effectiveColumn !== undefined &&
-    !effectiveTable.trim().includes(".") &&
     !effectiveColumn.includes(".") &&
     !effectiveColumn.includes(",") &&
     effectiveColumn.trim() !== "*"
@@ -190,6 +254,24 @@ export async function resolveAnomalyTargetInput(
     if (unquotedErr === null) {
       effectiveTable = rawTableUnquoted;
       tableValidationErr = null;
+    }
+  }
+  if (tableValidationErr !== null && effectiveColumn === undefined) {
+    const split =
+      splitDottedTableColumn(effectiveTable) ??
+      (rawTableUnquoted !== effectiveTable.trim()
+        ? splitDottedTableColumn(rawTableUnquoted)
+        : null);
+    if (split !== null) {
+      const splitErr = await validateConvenienceTableExists(
+        adapter,
+        split.table,
+      );
+      if (splitErr === null) {
+        effectiveTable = split.table;
+        effectiveColumn = split.column;
+        tableValidationErr = null;
+      }
     }
   }
   if (tableValidationErr !== null) {
@@ -294,7 +376,8 @@ export function preprocessDetectAnomaliesInput(params: unknown): unknown {
   }
   const pickAlias = (primaryKey: string, aliasKeys: string[]): void => {
     const cur = normalized[primaryKey];
-    const isEmptyStr = typeof cur === "string" && cur.trim() === "";
+    const isEmptyStr =
+      typeof cur === "string" && unquoteIdentifier(cur).trim() === "";
     if (cur === undefined || cur === null || isEmptyStr) {
       const nonEmpty = aliasKeys
         .map((k) => normalized[k])
@@ -302,7 +385,7 @@ export function preprocessDetectAnomaliesInput(params: unknown): unknown {
           (v) =>
             v !== undefined &&
             v !== null &&
-            !(typeof v === "string" && v.trim() === ""),
+            !(typeof v === "string" && unquoteIdentifier(v).trim() === ""),
         );
       if (nonEmpty !== undefined) {
         normalized[primaryKey] = nonEmpty;
@@ -392,6 +475,35 @@ export function preprocessDetectAnomaliesInput(params: unknown): unknown {
         }
       } catch {
         // Keep as literal string column
+      }
+    }
+  }
+  const hasExplicitTable =
+    typeof normalized["table"] === "string" &&
+    unquoteIdentifier(normalized["table"]).trim() !== "";
+  if (!hasExplicitTable && normalized["table"] === undefined) {
+    if (typeof normalized["column"] === "string") {
+      const rawCol = normalized["column"].trim();
+      const unqCol = unquoteIdentifier(rawCol);
+      const split =
+        splitDottedTableColumn(rawCol) ??
+        (unqCol !== rawCol ? splitDottedTableColumn(unqCol) : null);
+      if (split !== null) {
+        normalized["table"] = split.table;
+        normalized["column"] = split.column;
+      }
+    } else if (
+      Array.isArray(normalized["columns"]) &&
+      normalized["columns"].length > 0 &&
+      typeof normalized["columns"][0] === "string"
+    ) {
+      const firstCol = normalized["columns"][0].trim();
+      const unqFirst = unquoteIdentifier(firstCol);
+      const split =
+        splitDottedTableColumn(firstCol) ??
+        (unqFirst !== firstCol ? splitDottedTableColumn(unqFirst) : null);
+      if (split !== null) {
+        normalized["table"] = split.table;
       }
     }
   }

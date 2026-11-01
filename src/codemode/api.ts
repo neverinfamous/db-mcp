@@ -872,7 +872,18 @@ function normalizeParams(
           methodName === "concat" ||
           scopedKey === "text.concat" ||
           methodName === "textConcat" ||
-          scopedKey === "text.textConcat"
+          scopedKey === "text.textConcat" ||
+          methodName === "detectQueryAnomalies" ||
+          methodName === "anomalies" ||
+          methodName === "detectAnomalies" ||
+          methodName === "queryAnomalies" ||
+          methodName === "statsDetectAnomalies" ||
+          scopedKey === "performance.detectQueryAnomalies" ||
+          scopedKey === "performance.anomalies" ||
+          scopedKey === "performance.detectAnomalies" ||
+          scopedKey === "performance.queryAnomalies" ||
+          scopedKey === "stats.statsDetectAnomalies" ||
+          scopedKey === "stats.detectAnomalies"
         ) {
           return { columns: arg };
         }
@@ -979,6 +990,22 @@ function normalizeParams(
           methodName === "geoDistance")
       ) {
         return { points: arg };
+      }
+      if (
+        Array.isArray(arg) &&
+        (methodName === "detectQueryAnomalies" ||
+          methodName === "anomalies" ||
+          methodName === "detectAnomalies" ||
+          methodName === "queryAnomalies" ||
+          methodName === "statsDetectAnomalies" ||
+          scopedKey === "performance.detectQueryAnomalies" ||
+          scopedKey === "performance.anomalies" ||
+          scopedKey === "performance.detectAnomalies" ||
+          scopedKey === "performance.queryAnomalies" ||
+          scopedKey === "stats.statsDetectAnomalies" ||
+          scopedKey === "stats.detectAnomalies")
+      ) {
+        return { columns: arg };
       }
       if (typeof paramMapping === "string") {
         const singleRes: Record<string, unknown> = { [paramMapping]: arg };
@@ -20147,8 +20174,31 @@ function normalizePositionalPhase8(
       typeof val === "string"
         ? val.trim().replace(/^["'`[]|["'`\]]$/g, "").trim()
         : "";
-    const isConditionStr = (val: string): boolean =>
-      /[=<>!]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(val);
+    const isEntirelyQuotedStr = (val: string): boolean => {
+      const t = val.trim();
+      if (t.length < 2) return false;
+      if (t.startsWith("{") && t.endsWith("}")) return false;
+      if (t.startsWith("[") && t.endsWith("]")) {
+        try {
+          if (Array.isArray(JSON.parse(t))) return false;
+        } catch {
+          // Bracket-quoted identifier
+        }
+        return true;
+      }
+      const q = t[0];
+      return (q === '"' || q === "'" || q === "`") && t.endsWith(q);
+    };
+    const isConditionStr = (val: string): boolean => {
+      const t = val.trim();
+      if (t.startsWith("{") && t.endsWith("}")) return true;
+      if (isEntirelyQuotedStr(t)) return false;
+      return (
+        /[=<>!]|\s+(?:is|in|like|glob|between|and|or|not)(?:\s+|\()|^not(?:\s+|\()/i.test(
+          t,
+        )
+      );
+    };
     const isNumStr = (val: string): boolean =>
       val.trim() !== "" && Number.isFinite(Number(val.trim()));
     const isStringSetOrArray = (val: unknown): boolean => {
@@ -20170,7 +20220,7 @@ function normalizePositionalPhase8(
     const arg2 = args[2];
     const arg2IndicatesColumnAfterSchemaTable =
       args.length >= 3 &&
-      !clean0.includes(".") &&
+      (!clean0.includes(".") || !clean1.includes(".")) &&
       !clean0.includes(",") &&
       !clean1.includes(",") &&
       !isNumStr(clean0) &&
@@ -20234,7 +20284,11 @@ function normalizePositionalPhase8(
         Number.isFinite(Number(unquotedArgStr)) &&
         (dynamicMapping.includes("column") ||
           dynamicMapping.includes("columns") ||
-          dynamicMapping.includes("threshold"));
+          dynamicMapping.includes("threshold") ||
+          /^[+-]?\d+\.\d+$/.test(unquotedArgStr) ||
+          (i === startIdx &&
+            i + 1 < args.length &&
+            isNumStr(cleanStrArg(args[i + 1]))));
       if (typeof arg === "number" || typeof arg === "bigint" || isNumericStr) {
         if (!dynamicMapping.includes("threshold")) {
           dynamicMapping.push("threshold");
@@ -20255,7 +20309,7 @@ function normalizePositionalPhase8(
         !dynamicMapping.includes("column") &&
         !dynamicMapping.includes("columns") &&
         !dynamicMapping.includes("threshold") &&
-        !/[=<>!]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(arg)
+        !isConditionStr(arg)
       ) {
         dynamicMapping.push("column");
       } else if (!dynamicMapping.includes("conditions")) {

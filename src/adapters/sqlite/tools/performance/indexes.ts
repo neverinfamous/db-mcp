@@ -210,9 +210,10 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
           primary: string | undefined,
           ...aliases: (string | undefined)[]
         ): string | undefined => {
-          if (primary !== undefined && primary.trim() !== "") return primary;
+          if (primary !== undefined && unquoteIdentifier(primary).trim() !== "")
+            return primary;
           const nonEmptyAlias = aliases.find(
-            (a) => a !== undefined && a.trim() !== "",
+            (a) => a !== undefined && unquoteIdentifier(a).trim() !== "",
           );
           if (nonEmptyAlias !== undefined) return nonEmptyAlias;
           return primary ?? aliases.find((a) => a !== undefined);

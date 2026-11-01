@@ -418,52 +418,22 @@ describe("Performance Part 2 Tools", () => {
       expect(csvRes.totalColumnsAnalyzed).toBe(2);
     });
 
-    it(
-      "should disambiguate Code Mode positional arguments, option aliases, and condition maps for detectQueryAnomalies",
-      async () => {
-      const res1 = (await api.performance["detectQueryAnomalies"]?.("sales", 1.5, 5)) as {
-        success: boolean;
-        totalAnomalies: number;
-      };
-      expect(res1.success).toBe(true);
-      expect(res1.totalAnomalies).toBeGreaterThan(0);
+    it("should disambiguate Code Mode positional arguments, option aliases, and condition maps for detectQueryAnomalies", async () => {
+      const res1 = (await api.performance["detectQueryAnomalies"]?.("sales", 1.5, 5)) as { success: boolean; totalAnomalies: number };
+      expect(res1.success && res1.totalAnomalies > 0).toBe(true);
+      const res2 = (await api.performance["anomalies"]?.("sales", ["price", "quantity"], 1.5, 5)) as { success: boolean; totalColumnsAnalyzed: number };
+      expect(res2.success && res2.totalColumnsAnalyzed === 2).toBe(true);
+      const res3 = (await api.performance["detectQueryAnomalies"]?.("sales", "price", "1.5", "5")) as { success: boolean; totalColumnsAnalyzed: number };
+      expect(res3.success && res3.totalColumnsAnalyzed === 1).toBe(true);
+      const resAlias = (await api.performance["detectQueryAnomalies"]?.("sales", { zScore: 1.5, topK: 2 })) as { success: boolean; totalAnomalies: number };
+      expect(resAlias.success && resAlias.totalAnomalies > 0).toBe(true);
 
-      const res2 = (await api.performance["anomalies"]?.("sales", ["price", "quantity"], 1.5, 5)) as {
-        success: boolean;
-        totalColumnsAnalyzed: number;
-      };
-      expect(res2.success).toBe(true);
-      expect(res2.totalColumnsAnalyzed).toBe(2);
-
-      const res3 = (await api.performance["detectQueryAnomalies"]?.("sales", "price", "1.5", "5")) as {
-        success: boolean;
-        totalColumnsAnalyzed: number;
-      };
-      expect(res3.success).toBe(true);
-      expect(res3.totalColumnsAnalyzed).toBe(1);
-
-      const resAlias = (await api.performance["detectQueryAnomalies"]?.("sales", {
-        zScore: 1.5,
-        topK: 2,
-      })) as { success: boolean; totalAnomalies: number };
-      expect(resAlias.success).toBe(true);
-      expect(resAlias.totalAnomalies).toBeGreaterThan(0);
-
-      await adapter.executeWriteQuery(
-        "CREATE TEMP TABLE val_cond_t (id INTEGER PRIMARY KEY, value REAL, score REAL)",
-      );
-      await adapter.executeWriteQuery(
-        "INSERT INTO temp.val_cond_t VALUES (1,10,5),(2,10,5),(3,10,5),(4,10,5),(5,10,5),(6,10,5),(7,10,5),(8,10,5),(9,10,5),(10,20,999)",
-      );
-      const resValCond = (await api.performance["detectQueryAnomalies"]?.(
-        "temp.val_cond_t",
-        "score",
-        1.5,
-        5,
-        { value: 10 },
-      )) as { success: boolean; totalAnomalies: number };
-      expect(resValCond.success).toBe(true);
-      expect(resValCond.totalAnomalies).toBe(0);
+      await adapter.executeWriteQuery("CREATE TEMP TABLE val_cond_t (id INTEGER PRIMARY KEY, value REAL, score REAL, \"is-valid\" REAL)");
+      await adapter.executeWriteQuery("INSERT INTO temp.val_cond_t VALUES (1,10,5,1),(2,10,5,1),(3,10,5,1),(4,10,5,1),(5,10,5,1),(6,10,5,1),(7,10,5,1),(8,10,5,1),(9,10,5,1),(10,20,999,500)");
+      const resValCond = (await api.performance["detectQueryAnomalies"]?.("temp.val_cond_t", "score", 1.5, 5, { value: 10 })) as { success: boolean; totalAnomalies: number };
+      expect(resValCond.success && resValCond.totalAnomalies === 0).toBe(true);
+      const resHyphenCol = (await api.performance["detectQueryAnomalies"]?.("temp.val_cond_t", "is-valid")) as { success: boolean; totalAnomalies: number; anomalies: { column: string }[] };
+      expect(resHyphenCol.success && resHyphenCol.totalAnomalies === 1 && resHyphenCol.anomalies[0]?.column === "is-valid").toBe(true);
 
       const resSchemaPos = (await api.performance["detectQueryAnomalies"]?.("main", "sales", 1.5)) as { success: boolean; totalAnomalies: number };
       expect(resSchemaPos.success && resSchemaPos.totalAnomalies > 0).toBe(true);
@@ -473,8 +443,13 @@ describe("Performance Part 2 Tools", () => {
       await tools.get("sqlite_attach_database")?.({ path: ":memory:", alias: "aux_anom" });
       await adapter.executeWriteQuery("CREATE TABLE aux_anom.aux_items (id INTEGER PRIMARY KEY, price REAL, qty INTEGER)");
       await adapter.executeWriteQuery("INSERT INTO aux_anom.aux_items VALUES (1,10,5),(2,10,5),(3,10,5),(4,10,5),(5,10,5),(6,10,5),(7,10,5),(8,10,5),(9,10,5),(10,500,100)");
+      await adapter.executeWriteQuery('CREATE TABLE aux_anom."dot.aux" (id INTEGER PRIMARY KEY, val REAL)');
+      await adapter.executeWriteQuery('INSERT INTO aux_anom."dot.aux" VALUES (1,10),(2,10),(3,10),(4,10),(5,10),(6,10),(7,10),(8,10),(9,10),(10,500)');
       const auxColStr = (await api.performance["detectQueryAnomalies"]?.("aux_anom", "aux_items", "price")) as { success: boolean; totalColumnsAnalyzed: number; totalAnomalies: number };
       expect(auxColStr.success && auxColStr.totalColumnsAnalyzed === 1 && auxColStr.totalAnomalies === 1).toBe(true);
+      const auxDotSwap2 = (await api.performance["detectQueryAnomalies"]?.("dot.aux", "aux_anom")) as { success: boolean; totalColumnsAnalyzed: number; totalAnomalies: number };
+      const auxDotSwap3 = (await api.performance["detectQueryAnomalies"]?.("dot.aux", "aux_anom", "val")) as { success: boolean; totalColumnsAnalyzed: number; totalAnomalies: number };
+      expect(auxDotSwap2.success && auxDotSwap2.totalColumnsAnalyzed === 2 && auxDotSwap3.success && auxDotSwap3.totalColumnsAnalyzed === 1).toBe(true);
       const auxColArr = (await api.performance["detectQueryAnomalies"]?.("aux_anom", "aux_items", ["price"])) as { success: boolean; totalColumnsAnalyzed: number };
       expect(auxColArr.success && auxColArr.totalColumnsAnalyzed === 1).toBe(true);
       const auxColSet = (await api.performance["detectQueryAnomalies"]?.("aux_anom", "aux_items", new Set(["price"]))) as { success: boolean; totalColumnsAnalyzed: number };
@@ -488,10 +463,15 @@ describe("Performance Part 2 Tools", () => {
       const swapMainCol = (await api.performance["detectQueryAnomalies"]?.("sales", "main", "price")) as { success: boolean; totalColumnsAnalyzed: number };
       const swapMainArr = (await api.performance["detectQueryAnomalies"]?.("sales", "main", ["price"])) as { success: boolean; totalColumnsAnalyzed: number };
       const swapMainObj = (await api.performance["detectQueryAnomalies"]?.("sales", "main", { column: "price", threshold: '"1.5"' })) as { success: boolean; totalColumnsAnalyzed: number };
-      const quotedBoolHit = (await api.performance["indexHitRate"]?.({ table: "sales", excludeSystemIndexes: '"true"' })) as { success: boolean };
+      const quotedBoolHit = (await api.performance["indexHitRate"]?.({ table: '""', tableName: "sales", excludeSystemIndexes: '"true"' })) as { success: boolean };
+      const shorthand2Part = (await api.performance["detectQueryAnomalies"]?.("sales.price")) as { success: boolean; totalColumnsAnalyzed: number; totalAnomalies: number };
+      const shorthand3Part = (await api.performance["detectQueryAnomalies"]?.("main.sales.price")) as { success: boolean; totalColumnsAnalyzed: number; totalAnomalies: number };
+      const shorthandSchema2 = (await api.performance["detectQueryAnomalies"]?.("main", "sales.price")) as { success: boolean; totalColumnsAnalyzed: number };
+      const shorthandSwap2 = (await api.performance["detectQueryAnomalies"]?.("sales.price", "main")) as { success: boolean; totalColumnsAnalyzed: number };
+      const shorthandOmitTbl = (await api.performance["detectQueryAnomalies"]?.({ column: "sales.price" })) as { success: boolean; totalColumnsAnalyzed: number };
+      const shorthandArr1 = (await api.performance["detectQueryAnomalies"]?.(["sales.price", "sales.quantity"])) as { success: boolean; totalColumnsAnalyzed: number };
       expect(swapMainCol.totalColumnsAnalyzed === 1 && swapMainArr.totalColumnsAnalyzed === 1 && swapMainObj.totalColumnsAnalyzed === 1 && quotedBoolHit.success).toBe(true);
-    },
-    60000,
-  );
+      expect(shorthand2Part.totalColumnsAnalyzed === 1 && shorthand3Part.totalColumnsAnalyzed === 1 && shorthandSchema2.totalColumnsAnalyzed === 1 && shorthandSwap2.totalColumnsAnalyzed === 1 && shorthandOmitTbl.totalColumnsAnalyzed === 1 && shorthandArr1.totalColumnsAnalyzed === 2).toBe(true);
+    }, 60000);
   });
 });
