@@ -1647,5 +1647,120 @@ describe("FTS Tools", () => {
       );
       expect(shadowCheck.rows?.[0]?.["c"]).toBe(1);
     });
+
+    it("should handle columnsize=0 in ftsHeadline/ftsSearch, fields/columnNames aliases in ftsHeadline, and positional columns in ftsMatchInfo", async () => {
+      const { createSqliteApi } = await import(
+        "../../../../src/codemode/api.js"
+      );
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      } as never);
+      const textApi = api.createSandboxBindings()["text"] as Record<
+        string,
+        (...args: unknown[]) => Promise<Record<string, unknown>>
+      >;
+
+      await textApi["ftsCreate"]?.({
+        tableName: "articles_fts",
+        columns: ["title", "body"],
+      });
+      await adapter.executeWriteQuery(
+        `INSERT INTO articles_fts VALUES ('SQLite Guide', 'Introduction to SQLite and FTS5 full text search')`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO articles_fts VALUES ('Database Tips', 'SQLite optimization and indexing')`,
+      );
+
+      // 1. columnsize=0 contentless FTS5 table should not crash snippet() with SQLITE_CORRUPT_VTAB
+      await adapter.executeWriteQuery(
+        `CREATE VIRTUAL TABLE temp.cs0_fts USING fts5(title, body, content='', columnsize=0)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO temp.cs0_fts(rowid, title, body) VALUES (1, 'Contentless Title', 'Contentless body database')`,
+      );
+
+      const cs0Headline = await textApi["ftsHeadline"]?.(
+        "cs0_fts",
+        "database",
+        "body",
+      );
+      expect(cs0Headline?.["success"]).toBe(true);
+      expect(cs0Headline?.["rowCount"]).toBe(1);
+      const cs0Rows = cs0Headline?.["results"] as Record<string, unknown>[];
+      expect(cs0Rows[0]?.["headline"]).toBeNull();
+      expect(cs0Rows[0]?.["snippet"]).toBeNull();
+
+      const cs0Search = await textApi["ftsSearch"]?.({
+        table: "cs0_fts",
+        query: "database",
+        highlight: true,
+      });
+      expect(cs0Search?.["success"]).toBe(true);
+      expect(cs0Search?.["rowCount"]).toBe(1);
+      const cs0SearchRows = cs0Search?.["results"] as Record<string, unknown>[];
+      expect(cs0SearchRows[0]?.["snippet"]).toBeNull();
+
+      // 2. ftsHeadline fields and columnNames aliases + 6-arg quoted snippetWords
+      const hlFields = await textApi["ftsHeadline"]?.({
+        table: "articles_fts",
+        query: "SQLite",
+        fields: ["body"],
+      });
+      expect(hlFields?.["success"]).toBe(true);
+      expect(
+        String(
+          (hlFields?.["results"] as Record<string, unknown>[])[0]?.["headline"],
+        ),
+      ).toContain("<b>SQLite</b>");
+
+      const hlColNames = await textApi["ftsHeadline"]?.({
+        table: "articles_fts",
+        query: "SQLite",
+        columnNames: new Set(["body"]),
+      });
+      expect(hlColNames?.["success"]).toBe(true);
+      expect(
+        String(
+          (hlColNames?.["results"] as Record<string, unknown>[])[0]?.[
+            "headline"
+          ],
+        ),
+      ).toContain("<b>SQLite</b>");
+
+      const hlQuotedWords = await textApi["ftsHeadline"]?.(
+        "articles_fts",
+        "SQLite",
+        "body",
+        "[",
+        "]",
+        '"8"',
+      );
+      expect(hlQuotedWords?.["success"]).toBe(true);
+      expect(
+        String(
+          (hlQuotedWords?.["results"] as Record<string, unknown>[])[0]?.[
+            "headline"
+          ],
+        ),
+      ).toContain("[SQLite]");
+
+      // 3. ftsMatchInfo positional columns array/Set/JSON string and Uint8Array weights
+      const miPosCols = await textApi["ftsMatchInfo"]?.(
+        "articles_fts",
+        "Guide",
+        ["title"],
+      );
+      expect(miPosCols?.["success"]).toBe(true);
+      expect(miPosCols?.["rowCount"]).toBe(1);
+
+      const miPosSetAndTypedWeights = await textApi["ftsMatchInfo"]?.(
+        "articles_fts",
+        "SQLite",
+        new Set(["title", "body"]),
+        new Uint8Array([10, 1]),
+      );
+      expect(miPosSetAndTypedWeights?.["success"]).toBe(true);
+      expect(miPosSetAndTypedWeights?.["rowCount"]).toBe(2);
+    });
   });
 });

@@ -5454,8 +5454,44 @@ function normalizePositionalPhase2(
               /^\[object (?:BigInt|BigUint|Int|Uint|Float)(?:8|16|32|64)(?:Clamped)?Array\]$/.test(
                 Object.prototype.toString.call(arg),
               ));
+          let collectionItems: unknown[] | undefined;
+          if (Array.isArray(arg)) {
+            collectionItems = arg;
+          } else if (
+            arg instanceof Set ||
+            Object.prototype.toString.call(arg) === "[object Set]"
+          ) {
+            collectionItems = Array.from(arg as Iterable<unknown>);
+          } else if (
+            typeof arg === "string" &&
+            trimmedStr.startsWith("[") &&
+            trimmedStr.endsWith("]")
+          ) {
+            try {
+              const parsed: unknown = JSON.parse(trimmedStr);
+              if (Array.isArray(parsed)) {
+                collectionItems = parsed;
+              }
+            } catch {
+              // ignore non-JSON bracket strings
+            }
+          }
+          const isStringColumnCollection =
+            collectionItems !== undefined &&
+            collectionItems.length > 0 &&
+            collectionItems.every(
+              (item) =>
+                typeof item === "string" &&
+                item.trim() !== "" &&
+                Number.isNaN(Number(item.trim())),
+            );
 
           if (
+            isStringColumnCollection &&
+            !dynamicMapping.includes("columns")
+          ) {
+            dynamicMapping.push("columns");
+          } else if (
             (Array.isArray(arg) ||
               isTypedNumericArray ||
               arg instanceof Set ||
@@ -5593,15 +5629,20 @@ function normalizePositionalPhase2(
             "col" in fourthArg ||
             "cols" in fourthArg ||
             "field" in fourthArg ||
+            "fields" in fourthArg ||
             "columnName" in fourthArg ||
-            "column_name" in fourthArg);
+            "column_name" in fourthArg ||
+            "columnNames" in fourthArg ||
+            "column_names" in fourthArg);
+        const cleanSixth = sixthStr.replace(/^["'`]+|["'`]+$/g, "").trim();
         const hasFourTrailingStrings =
           args.length >= 6 &&
           typeof fourthArg === "string" &&
           typeof fifthArg === "string" &&
           typeof sixthArg === "string" &&
-          !/^(?:true|false)$/i.test(sixthStr) &&
-          !/^[+-]?\d+$/.test(sixthStr);
+          !isHeadlineMarker(fourthStr, fifthStr) &&
+          !/^(?:true|false)$/i.test(cleanSixth) &&
+          !/^[+-]?\d+$/.test(cleanSixth);
         const hasShiftedMarkers =
           args.length >= 5 &&
           typeof fourthArg === "string" &&

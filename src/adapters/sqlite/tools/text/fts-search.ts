@@ -499,8 +499,12 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
           input.includeRowData,
           validColumnsSearch,
         );
+        const isColumnSizeZero =
+          /\bcolumnsize\s*=\s*['"]?0['"]?(?:\s*,|\s*\))/i.test(createSql);
         if (input.highlight) {
-          selectClause += `, snippet(${safeTableBaseName}, -1, '<b>', '</b>', '...', 15) as snippet`;
+          selectClause += isColumnSizeZero
+            ? `, NULL as snippet`
+            : `, snippet(${safeTableBaseName}, -1, '<b>', '</b>', '...', 15) as snippet`;
         }
 
         const buildEmptyFacets = (): Record<string, number> | undefined => {
@@ -1305,8 +1309,14 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
         );
 
         // Build SELECT with highlight() and snippet()
+        // When columnsize=0 (contentless FTS5 without docsize shadow table), SQLite's snippet()
+        // throws SQLITE_CORRUPT_VTAB ('database disk image is malformed'); return NULL instead.
+        const isColumnSizeZero =
+          /\bcolumnsize\s*=\s*['"]?0['"]?(?:\s*,|\s*\))/i.test(createSql);
         const highlightExpr = `highlight(${safeTableBaseName}, ${String(columnIndex)}, '${startSel}', '${stopSel}')`;
-        const snippetExpr = `snippet(${safeTableBaseName}, ${String(snippetColumnIndex)}, '${startSel}', '${stopSel}', '...', ${String(input.snippetWords)})`;
+        const snippetExpr = isColumnSizeZero
+          ? "NULL"
+          : `snippet(${safeTableBaseName}, ${String(snippetColumnIndex)}, '${startSel}', '${stopSel}', '...', ${String(input.snippetWords)})`;
         const selectCols = `${baseCols}, ${highlightExpr} as headline, ${snippetExpr} as snippet, rank`;
 
         // Handle wildcard query — return all rows without MATCH

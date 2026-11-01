@@ -1445,7 +1445,9 @@ const FTS_HEADLINE_OPTIONAL_NULLABLE_KEYS = new Set([
   "col",
   "field",
   "columns",
+  "columnNames",
   "cols",
+  "fields",
   "startSel",
   "startMarker",
   "openTag",
@@ -1547,7 +1549,9 @@ const resolveTableAlias = (val: unknown): unknown => {
       unwrapSingleColumnValue(normalized["col"]),
       unwrapSingleColumnValue(normalized["field"]),
       unwrapSingleColumnValue(normalized["columns"]),
+      unwrapSingleColumnValue(normalized["columnNames"]),
       unwrapSingleColumnValue(normalized["cols"]),
+      unwrapSingleColumnValue(normalized["fields"]),
     );
     let effectiveTable = table;
     let column = rawColumn;
