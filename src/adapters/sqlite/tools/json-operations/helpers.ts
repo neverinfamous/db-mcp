@@ -68,10 +68,17 @@ export function toBinaryOrStringInput(
 }
 
 export function findInvalidJsonJsValue(val: unknown): string | null {
-  const seen = new WeakSet();
-  const stack: unknown[] = [val];
+  const ancestors = new WeakSet();
+  const visited = new WeakSet();
+  const stack: { node: unknown; exiting?: object }[] = [{ node: val }];
   while (stack.length > 0) {
-    const current = stack.pop();
+    const frame = stack.pop();
+    if (frame === undefined) continue;
+    if (frame.exiting !== undefined) {
+      ancestors.delete(frame.exiting);
+      continue;
+    }
+    const current = frame.node;
     if (typeof current === "number" && !Number.isFinite(current)) {
       return "Invalid JSON: NaN and Infinity are not valid JSON values";
     }
@@ -92,38 +99,50 @@ export function findInvalidJsonJsValue(val: unknown): string | null {
       if (toBinaryOrStringInput(current) !== undefined) {
         continue;
       }
-      if (seen.has(current)) {
+      const objTag = Object.prototype.toString.call(current);
+      if (
+        current instanceof Error ||
+        objTag === "[object Error]" ||
+        current instanceof RegExp ||
+        objTag === "[object RegExp]" ||
+        objTag === "[object WeakMap]" ||
+        objTag === "[object WeakSet]" ||
+        objTag === "[object Promise]"
+      ) {
+        const typeLabel = objTag.slice(8, -1);
+        return `Invalid JSON: ${typeLabel} is not a valid JSON value`;
+      }
+      if (ancestors.has(current)) {
+        return "Invalid JSON: Circular reference detected in JSON structure";
+      }
+      if (visited.has(current)) {
         continue;
       }
-      seen.add(current);
+      visited.add(current);
+      ancestors.add(current);
+      stack.push({ node: null, exiting: current });
       if (Array.isArray(current)) {
         for (let i = current.length - 1; i >= 0; i--) {
-          stack.push(current[i]);
+          stack.push({ node: current[i] });
         }
-      } else if (
-        current instanceof Set ||
-        Object.prototype.toString.call(current) === "[object Set]"
-      ) {
+      } else if (current instanceof Set || objTag === "[object Set]") {
         const items = Array.from(current as Iterable<unknown>);
         for (let i = items.length - 1; i >= 0; i--) {
-          stack.push(items[i]);
+          stack.push({ node: items[i] });
         }
-      } else if (
-        current instanceof Map ||
-        Object.prototype.toString.call(current) === "[object Map]"
-      ) {
+      } else if (current instanceof Map || objTag === "[object Map]") {
         const entries = Array.from(current as Iterable<[unknown, unknown]>);
         for (let i = entries.length - 1; i >= 0; i--) {
           const entry = entries[i];
           if (entry !== undefined) {
-            stack.push(entry[1]);
-            stack.push(entry[0]);
+            stack.push({ node: entry[1] });
+            stack.push({ node: entry[0] });
           }
         }
       } else if (isRecord(current)) {
         const values = Object.values(current);
         for (let i = values.length - 1; i >= 0; i--) {
-          stack.push(values[i]);
+          stack.push({ node: values[i] });
         }
       }
     }
@@ -895,7 +914,19 @@ export async function resolveDottedTableColumnParam(
             !rawCol.trim().startsWith("{") &&
             splitLastUnquotedDot(rawCol.trim()) === null &&
             params["mergeData"] !== undefined);
-        if (prefixExists === null && !isSwappedMainOrPathSchema) {
+        const isUnquotedDottedTableColumnFallback =
+          splitLastUnquotedDot(trimmedRawTable) !== null &&
+          (rawCol === undefined ||
+            rawCol === null ||
+            (typeof rawCol === "string" && rawCol.trim().startsWith("$")) ||
+            isRawColPathsLike) &&
+          !/^(?:main|temp)$/i.test(
+            unquoteIdentifier(resolvedPrefix.trim()).trim(),
+          );
+        if (
+          (prefixExists === null || isUnquotedDottedTableColumnFallback) &&
+          !isSwappedMainOrPathSchema
+        ) {
           const nextParams: Record<string, unknown> = {
             ...params,
             table: resolvedPrefix,

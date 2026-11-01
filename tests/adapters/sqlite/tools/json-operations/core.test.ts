@@ -205,6 +205,44 @@ describe("JSON Operations Tools - Core", () => {
       expect(bigIntRes.success).toBe(true);
       expect(bigIntRes.valid).toBe(false);
       expect(bigIntRes.message).toContain("bigint");
+
+      const circularObj: Record<string, unknown> = { a: 1 };
+      circularObj["self"] = circularObj;
+      const circularRes = (await api.json["valid"]?.(circularObj)) as {
+        success: boolean;
+        valid: boolean;
+        message: string;
+      };
+      expect(circularRes.success).toBe(true);
+      expect(circularRes.valid).toBe(false);
+      expect(circularRes.message).toContain("Circular reference");
+
+      const errorRes = (await api.json["valid"]?.(new Error("boom"))) as {
+        success: boolean;
+        valid: boolean;
+        message: string;
+      };
+      expect(errorRes.success).toBe(true);
+      expect(errorRes.valid).toBe(false);
+      expect(errorRes.message).toContain("Error");
+
+      const regexRes = (await api.json["valid"]?.(/abc/g)) as {
+        success: boolean;
+        valid: boolean;
+        message: string;
+      };
+      expect(regexRes.success).toBe(true);
+      expect(regexRes.valid).toBe(false);
+      expect(regexRes.message).toContain("RegExp");
+
+      const extraOptInvalidRes = (await api.json["valid"]?.("{invalid_json}", {
+        someOpt: true,
+      })) as {
+        success: boolean;
+        valid: boolean;
+      };
+      expect(extraOptInvalidRes.success).toBe(true);
+      expect(extraOptInvalidRes.valid).toBe(false);
     });
   });
 
@@ -459,6 +497,39 @@ describe("JSON Operations Tools - Core", () => {
       };
       expect(cmOmittedPath.success).toBe(true);
       expect(cmOmittedPath.values[0]?.["name"]).toBe("Alice");
+
+      const cmSwappedSchema = (await api.json["extract"]?.(
+        "json_docs",
+        "main",
+        "data",
+        "$.name",
+        "id = 1",
+      )) as {
+        success: boolean;
+        values: unknown[];
+      };
+      expect(cmSwappedSchema.success).toBe(true);
+      expect(cmSwappedSchema.values).toEqual(["Alice"]);
+
+      const cmSwappedSchemaOpts = (await api.json["extract"]?.(
+        "json_docs",
+        "main",
+        { column: "data", path: "$.name", conditions: { id: 1 } },
+      )) as {
+        success: boolean;
+        values: unknown[];
+      };
+      expect(cmSwappedSchemaOpts.success).toBe(true);
+      expect(cmSwappedSchemaOpts.values).toEqual(["Alice"]);
+
+      const cmNonExistentDotted = (await api.json["extract"]?.(
+        "no_such_table.data",
+      )) as {
+        success: boolean;
+        code: string;
+      };
+      expect(cmNonExistentDotted.success).toBe(false);
+      expect(cmNonExistentDotted.code).toBe("TABLE_NOT_FOUND");
     });
   });
 

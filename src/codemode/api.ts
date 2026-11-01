@@ -940,31 +940,35 @@ function normalizeParams(
         }
       }
       if (
-        (methodName === "valid" ||
-          scopedKey === "json.valid" ||
-          methodName === "pretty" ||
-          scopedKey === "json.pretty" ||
-          methodName === "format" ||
-          scopedKey === "json.format" ||
-          methodName === "prettyPrint" ||
-          scopedKey === "json.prettyPrint") &&
-        Object.keys(normalized).length > 0
+        methodName === "valid" ||
+        scopedKey === "json.valid" ||
+        methodName === "pretty" ||
+        scopedKey === "json.pretty" ||
+        methodName === "format" ||
+        scopedKey === "json.format" ||
+        methodName === "prettyPrint" ||
+        scopedKey === "json.prettyPrint"
       ) {
-        const jsonOptionKeys = new Set([
-          "json",
-          "data",
-          "value",
-          "text",
-          "str",
-          "input",
-          "doc",
-          "document",
-        ]);
-        if (
-          Object.keys(normalized).length > 1 ||
-          !Object.keys(normalized).some((k) => jsonOptionKeys.has(k))
-        ) {
+        if (Object.prototype.toString.call(arg) !== "[object Object]") {
           return { json: arg };
+        }
+        if (Object.keys(normalized).length > 0) {
+          const jsonOptionKeys = new Set([
+            "json",
+            "data",
+            "value",
+            "text",
+            "str",
+            "input",
+            "doc",
+            "document",
+          ]);
+          if (
+            Object.keys(normalized).length > 1 ||
+            !Object.keys(normalized).some((k) => jsonOptionKeys.has(k))
+          ) {
+            return { json: arg };
+          }
         }
       }
       if (!preserveFilter) {
@@ -2116,7 +2120,7 @@ function normalizeParams(
             letter.toUpperCase(),
           );
           if (
-            camelKey !== paramMapping ||
+            (paramMapping !== "json" && camelKey !== paramMapping) ||
             result[paramMapping] === undefined ||
             result[paramMapping] === null
           ) {
@@ -17972,6 +17976,24 @@ function normalizePositionalPhase7(
                 : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
             args = [combinedTbl, ...args.slice(2)];
           }
+        } else if (
+          ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          cleanArg0 !== "" &&
+          !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+          !args[0].trim().startsWith("$") &&
+          !rawCol.startsWith("$") &&
+          !rawCol.startsWith("[") &&
+          !rawCol.startsWith("{") &&
+          !/^(?:true|false|-?\d+)$/i.test(rawCol) &&
+          !isWhereLikeCol
+        ) {
+          const rawArg0 = args[0].trim();
+          const combinedTbl =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+            /^["'`[].*["'`\]]$/.test(rawArg0)
+              ? `${cleanArg1}.${rawArg0}`
+              : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
+          args = [combinedTbl, ...args.slice(2)];
         }
       } else if (
         args.length === 3 &&
@@ -17999,7 +18021,7 @@ function normalizePositionalPhase7(
           "name" in args[2] ||
           "tbl" in args[2]
         ) &&
-        (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+        (((["main", "temp"].includes(cleanArg0.toLowerCase()) ||
           (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
             ("column" in args[2] ||
               "columnName" in args[2] ||
@@ -18008,15 +18030,24 @@ function normalizePositionalPhase7(
               "json_column" in args[2] ||
               "dataColumn" in args[2] ||
               "data_column" in args[2]))) &&
-        cleanArg1 !== "" &&
-        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
-        !rawTbl.startsWith("$")
+          cleanArg1 !== "" &&
+          !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          !rawTbl.startsWith("$")) ||
+          (["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+            cleanArg0 !== "" &&
+            !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+            !args[0].trim().startsWith("$")))
       ) {
+        const isSwapped =
+          ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          !["main", "temp"].includes(cleanArg0.toLowerCase());
+        const schemaPart = isSwapped ? cleanArg1 : cleanArg0;
+        const tblPart = isSwapped ? args[0].trim() : rawTbl;
         const combinedTbl =
-          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
-          /^["'`[].*["'`\]]$/.test(rawTbl)
-            ? `${cleanArg0}.${rawTbl}`
-            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(tblPart) ||
+          /^["'`[].*["'`\]]$/.test(tblPart)
+            ? `${schemaPart}.${tblPart}`
+            : `"${schemaPart}"."${tblPart.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
       }
     }

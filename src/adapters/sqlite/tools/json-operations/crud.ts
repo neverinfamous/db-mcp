@@ -78,6 +78,13 @@ const JSON_INPUT_OPTION_KEYS = new Set([
 
 function normalizeSingleJsonInputParam(params: unknown): unknown {
   if (
+    typeof params === "object" &&
+    params !== null &&
+    Object.prototype.toString.call(params) !== "[object Object]"
+  ) {
+    return { json: params };
+  }
+  if (
     isRecord(params) &&
     toBinaryOrStringInput(params) === undefined &&
     Object.keys(params).length > 1
