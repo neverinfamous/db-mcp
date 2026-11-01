@@ -780,6 +780,50 @@ describe("Introspection Schema Tools", () => {
       expect(nullSectionsSnap.snapshot.views).toBeDefined();
       expect(nullSectionsSnap.snapshot.indexes).toBeDefined();
       expect(nullSectionsSnap.snapshot.triggers).toBeDefined();
+
+      // User tables named amcp_* or sqlite3_* should NOT be excluded by unescaped _ LIKE wildcards
+      await adapter.executeWriteQuery(
+        `CREATE TABLE amcp_orders (id INTEGER PRIMARY KEY, note TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TABLE sqlite3_logs (id INTEGER PRIMARY KEY, order_id INTEGER REFERENCES amcp_orders(id) ON DELETE CASCADE)`,
+      );
+
+      const wildcardSnap = (await tools.get("sqlite_schema_snapshot")?.({
+        section: "table",
+        excludeSystemTables: true,
+      })) as {
+        success: boolean;
+        snapshot: {
+          tables: { name: string }[];
+          views?: unknown[];
+        };
+      };
+      expect(wildcardSnap.success).toBe(true);
+      expect(wildcardSnap.snapshot.views).toBeUndefined();
+      expect(
+        wildcardSnap.snapshot.tables.some((t) => t.name === "amcp_orders"),
+      ).toBe(true);
+      expect(
+        wildcardSnap.snapshot.tables.some((t) => t.name === "sqlite3_logs"),
+      ).toBe(true);
+
+      const wildcardCascade = (await tools.get("sqlite_cascade_simulator")?.({
+        table: "main",
+        schema: "amcp_orders",
+        operation: "DELETE FROM",
+      })) as {
+        success: boolean;
+        sourceTable: string;
+        operation: string;
+        affectedTables: { table: string; action: string }[];
+      };
+      expect(wildcardCascade.success).toBe(true);
+      expect(wildcardCascade.sourceTable).toBe("amcp_orders");
+      expect(wildcardCascade.operation).toBe("DELETE");
+      expect(
+        wildcardCascade.affectedTables.some((t) => t.table === "sqlite3_logs"),
+      ).toBe(true);
     });
   });
 

@@ -85,7 +85,7 @@ export async function buildForeignKeyGraph(
     tableNames = await (getRawFn as () => Promise<string[]>).call(sm);
   } else {
     const tablesResult = await adapter.executeReadQuery(
-      `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%' ORDER BY name`,
+      `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_mcp\\_%' ESCAPE '\\' ORDER BY name`,
     );
     tableNames = (tablesResult.rows ?? []).map((r) => rowString(r, "name"));
   }
@@ -180,7 +180,7 @@ export async function buildForeignKeyGraph(
          fk."from" as fromColumn, fk."to" as toColumn, fk.on_delete as onDelete, fk.on_update as onUpdate
        FROM sqlite_master m
        JOIN pragma_foreign_key_list(m.name, 'main') fk
-       WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%'
+       WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\'
        ORDER BY m.name, fk.id, fk.seq`,
     );
     const groupedBatchedFks = new Map<string, ForeignKeyInfo>();
@@ -435,15 +435,21 @@ export function mapStrictAliases(
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim();
       if (cleanSchema !== "" && cleanSchema.toLowerCase() !== "main") {
-        if (
-          typeof obj["table"] === "string" &&
-          obj["table"].trim() !== "" &&
-          !obj["table"]
-            .trim()
-            .toLowerCase()
-            .startsWith(`${cleanSchema.toLowerCase()}.`)
-        ) {
-          obj["table"] = `${cleanSchema}.${obj["table"].trim()}`;
+        if (typeof obj["table"] === "string" && obj["table"].trim() !== "") {
+          const cleanTable = unquoteIdentifier(obj["table"].trim()).trim();
+          if (
+            cleanTable.toLowerCase() === "main" &&
+            cleanSchema.toLowerCase() !== "temp"
+          ) {
+            obj["table"] = rawSchema.trim();
+          } else if (
+            !obj["table"]
+              .trim()
+              .toLowerCase()
+              .startsWith(`${cleanSchema.toLowerCase()}.`)
+          ) {
+            obj["table"] = `${cleanSchema}.${obj["table"].trim()}`;
+          }
         }
       }
     }

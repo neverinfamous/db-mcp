@@ -138,7 +138,7 @@ export class SchemaManager {
     }
 
     const result = await this.executor.executeReadQuery(
-      `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%' ORDER BY name`,
+      `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_mcp\\_%' ESCAPE '\\' ORDER BY name`,
     );
 
     const rows = result.rows ?? [];
@@ -172,7 +172,7 @@ export class SchemaManager {
     if (cached) return cached;
 
     const rawTablesResult = await this.executor.executeReadQuery(
-      `SELECT name, type, sql FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY name`
+      `SELECT name, type, sql FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name`
     );
 
     const tableMap = new Map<string, TableInfo>();

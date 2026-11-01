@@ -1185,11 +1185,13 @@ function normalizeParams(
           return { schema: arg };
         }
         if (
-          (methodName === "schemaSnapshot" ||
-            methodName === "snapshot" ||
-            scopedKey === "introspection.schemaSnapshot" ||
-            scopedKey === "introspection.snapshot") &&
-          (typeof arg === "boolean" ||
+          methodName === "schemaSnapshot" ||
+          methodName === "snapshot" ||
+          scopedKey === "introspection.schemaSnapshot" ||
+          scopedKey === "introspection.snapshot"
+        ) {
+          if (
+            typeof arg === "boolean" ||
             typeof arg === "number" ||
             typeof arg === "bigint" ||
             (typeof arg === "string" &&
@@ -1199,9 +1201,20 @@ function normalizeParams(
                   .replace(/^["'`]|["'`]$/g, "")
                   .trim()
                   .toLowerCase(),
-              )))
-        ) {
-          return { compact: arg };
+              ))
+          ) {
+            return { compact: arg };
+          }
+          if (
+            typeof arg === "string" &&
+            arg
+              .trim()
+              .replace(/^["'`[]|["'`\]]$/g, "")
+              .trim()
+              .toLowerCase() === "main"
+          ) {
+            return { schema: arg };
+          }
         }
         if (
           methodName === "dependencyGraph" ||
@@ -3236,6 +3249,7 @@ function normalizePositionalPhase1(
     const snapshotResult: Record<string, unknown> = {};
     const sectionStrings: string[] = [];
     const boolKeys = ["compact", "excludeSystemTables"];
+    let boolIdx = 0;
     const isBoolLike = (val: unknown): boolean =>
       typeof val === "boolean" ||
       typeof val === "number" ||
@@ -3250,13 +3264,37 @@ function normalizePositionalPhase1(
         ));
     for (let i = 0; i < args.length; i++) {
       const a = args[i];
-      if (isBoolLike(a)) {
-        const nextBool = boolKeys.find((k) => snapshotResult[k] === undefined);
+      if (a === undefined || a === null) {
+        if (
+          i > 0 ||
+          snapshotResult["sections"] !== undefined ||
+          sectionStrings.length > 0
+        ) {
+          boolIdx++;
+        }
+      } else if (isBoolLike(a)) {
+        while (
+          boolIdx < boolKeys.length &&
+          snapshotResult[boolKeys[boolIdx] ?? ""] !== undefined
+        ) {
+          boolIdx++;
+        }
+        const nextBool = boolKeys[boolIdx];
         if (nextBool !== undefined) {
           snapshotResult[nextBool] = a;
+          boolIdx++;
         }
       } else if (typeof a === "string") {
-        sectionStrings.push(a);
+        const cleanStr = a
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim()
+          .toLowerCase();
+        if (cleanStr === "main" && snapshotResult["schema"] === undefined) {
+          snapshotResult["schema"] = a;
+        } else {
+          sectionStrings.push(a);
+        }
       } else if (
         (Array.isArray(a) ||
           a instanceof Set ||
@@ -3791,12 +3829,24 @@ function normalizePositionalPhase1(
   ) {
     const isOpLike = (v: unknown): boolean =>
       typeof v === "string" &&
-      ["delete", "drop", "truncate", "update"].includes(
+      [
+        "delete",
+        "delete from",
+        "del",
+        "remove",
+        "drop",
+        "drop table",
+        "truncate",
+        "trunc",
+        "update",
+        "upd",
+      ].includes(
         v
           .trim()
           .replace(/^["'`]|["'`]$/g, "")
           .trim()
-          .toLowerCase(),
+          .toLowerCase()
+          .replace(/\s+/g, " "),
       );
     const isBoolLike = (v: unknown): boolean =>
       typeof v === "boolean" ||
@@ -3812,27 +3862,94 @@ function normalizePositionalPhase1(
         ));
     const stripSchemaQuotes = (s: string): string =>
       s.trim().replace(/^["'`[]|["'`\]]$/g, "").trim();
-    if (
-      args.length >= 2 &&
-      typeof args[0] === "string" &&
-      ["main", "temp"].includes(stripSchemaQuotes(args[0]).toLowerCase()) &&
-      typeof args[1] === "string" &&
-      !isOpLike(args[1]) &&
-      !isBoolLike(args[1])
-    ) {
-      const cleanSchema = stripSchemaQuotes(args[0]);
-      const combinedTable =
-        cleanSchema.toLowerCase() === "main"
-          ? args[1]
-          : `${cleanSchema}.${args[1]}`;
-      args = [combinedTable, ...args.slice(2)];
+    const isBuiltinSchemaArg = (v: unknown): v is string =>
+      typeof v === "string" &&
+      ["main", "temp"].includes(stripSchemaQuotes(v).toLowerCase());
+    const isTableStringArg = (v: unknown): v is string =>
+      typeof v === "string" &&
+      !isOpLike(v) &&
+      !isBoolLike(v) &&
+      !isBuiltinSchemaArg(v);
+    const combineSchemaAndTable = (schemaArg: string, tblArg: string): string => {
+      const cleanSchema = stripSchemaQuotes(schemaArg);
+      return cleanSchema.toLowerCase() === "main"
+        ? tblArg
+        : `${cleanSchema}.${tblArg}`;
+    };
+    if (args.length >= 2) {
+      if (isBuiltinSchemaArg(args[0]) && isTableStringArg(args[1])) {
+        args = [combineSchemaAndTable(args[0], args[1]), ...args.slice(2)];
+      } else if (isTableStringArg(args[0]) && isBuiltinSchemaArg(args[1])) {
+        args = [combineSchemaAndTable(args[1], args[0]), ...args.slice(2)];
+      } else if (
+        args.length >= 3 &&
+        isBuiltinSchemaArg(args[0]) &&
+        isOpLike(args[1]) &&
+        isTableStringArg(args[2])
+      ) {
+        args = [
+          args[1],
+          combineSchemaAndTable(args[0], args[2]),
+          ...args.slice(3),
+        ];
+      } else if (
+        args.length >= 3 &&
+        isOpLike(args[0]) &&
+        isBuiltinSchemaArg(args[1]) &&
+        isTableStringArg(args[2])
+      ) {
+        args = [
+          args[0],
+          combineSchemaAndTable(args[1], args[2]),
+          ...args.slice(3),
+        ];
+      } else if (
+        args.length >= 3 &&
+        isOpLike(args[0]) &&
+        isTableStringArg(args[1]) &&
+        isBuiltinSchemaArg(args[2])
+      ) {
+        args = [
+          args[0],
+          combineSchemaAndTable(args[2], args[1]),
+          ...args.slice(3),
+        ];
+      } else if (
+        args.length >= 3 &&
+        isTableStringArg(args[0]) &&
+        isOpLike(args[1]) &&
+        isBuiltinSchemaArg(args[2])
+      ) {
+        args = [
+          combineSchemaAndTable(args[2], args[0]),
+          args[1],
+          ...args.slice(3),
+        ];
+      }
     }
+    const lastCascadeArg = args[args.length - 1];
+    const hasTableInTrailingOpts =
+      args.length >= 2 &&
+      isRecord(lastCascadeArg) &&
+      [
+        "table",
+        "tableName",
+        "table_name",
+        "tbl",
+        "targetTable",
+        "target_table",
+        "sourceTable",
+        "source_table",
+        "name",
+        "target",
+      ].some((k) => typeof lastCascadeArg[k] === "string" && lastCascadeArg[k].trim() !== "");
     const isSwappedOpTable =
       args.length >= 2 &&
       isOpLike(args[0]) &&
-      typeof args[1] === "string" &&
-      !isOpLike(args[1]) &&
-      !isBoolLike(args[1]);
+      ((typeof args[1] === "string" &&
+        !isOpLike(args[1]) &&
+        !isBoolLike(args[1])) ||
+        hasTableInTrailingOpts);
     const dynamicMapping: string[] = [];
     const boolKeys = ["compact", "excludeSystemTables", "includeEstimatedRows"];
     const defaultRest = [
@@ -3844,11 +3961,25 @@ function normalizePositionalPhase1(
     ];
     for (let i = 0; i < args.length; i++) {
       const arg = args[i];
+      if (i === args.length - 1 && isRecord(arg)) {
+        break;
+      }
       if (i === 0 && isSwappedOpTable) {
         dynamicMapping.push("operation");
-      } else if (i === 1 && isSwappedOpTable) {
+      } else if (i === 1 && isSwappedOpTable && typeof arg === "string") {
         dynamicMapping.push("table");
       } else if (isBoolLike(arg)) {
+        const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
+        if (nextBool !== undefined) {
+          dynamicMapping.push(nextBool);
+        } else {
+          const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      } else if (
+        (arg === undefined || arg === null) &&
+        dynamicMapping.some((k) => boolKeys.includes(k))
+      ) {
         const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
         if (nextBool !== undefined) {
           dynamicMapping.push(nextBool);

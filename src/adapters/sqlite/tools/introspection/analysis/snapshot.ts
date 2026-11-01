@@ -111,7 +111,7 @@ export async function captureSchemaSnapshot(
 
   if (sections.includes("tables")) {
     const tablesResult = await adapter.executeReadQuery(
-      `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%' ORDER BY name`,
+      `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_mcp\\_%' ESCAPE '\\' ORDER BY name`,
     );
     let tablesList = (tablesResult.rows ?? []).map((r) => rowString(r, "name"));
 

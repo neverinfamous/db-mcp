@@ -174,8 +174,21 @@ export const ConstraintAnalysisOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-const unquoteSectionItem = (s: string): string =>
-  s.trim().replace(/^["'`]|["'`]$/g, "").trim().toLowerCase();
+const SECTION_ALIAS_MAP: Record<string, string> = {
+  table: "tables",
+  view: "views",
+  index: "indexes",
+  indices: "indexes",
+  trigger: "triggers",
+};
+
+const unquoteSectionItem = (s: string): string => {
+  const raw = s.trim().replace(/^["'`]|["'`]$/g, "").trim().toLowerCase();
+  return SECTION_ALIAS_MAP[raw] ?? raw;
+};
+
+const unwrapWildcardSections = (arr: unknown[]): unknown =>
+  arr.length > 0 && arr.every((x) => x === "all" || x === "*") ? undefined : arr;
 
 const normalizeSections = (val: unknown): unknown => {
   if (val === null) return undefined;
@@ -203,12 +216,12 @@ const normalizeSections = (val: unknown): unknown => {
         .split(",")
         .map(unquoteSectionItem)
         .filter((s) => s.length > 0);
-      return parts.length > 0 ? parts : [trimmed];
+      return unwrapWildcardSections(parts.length > 0 ? parts : [trimmed]);
     }
-    return [trimmed];
+    return unwrapWildcardSections([trimmed]);
   }
   if (Array.isArray(val)) {
-    return val.flatMap((item: unknown) => {
+    const mapped = val.flatMap((item: unknown) => {
       if (typeof item === "string") {
         const rawTrimmed = item.trim();
         if (rawTrimmed.startsWith("[") && rawTrimmed.endsWith("]")) {
@@ -216,7 +229,11 @@ const normalizeSections = (val: unknown): unknown => {
             const parsed: unknown = JSON.parse(rawTrimmed);
             if (Array.isArray(parsed)) {
               const nested = normalizeSections(parsed);
-              return Array.isArray(nested) ? (nested as unknown[]) : [nested];
+              return Array.isArray(nested)
+                ? (nested as unknown[])
+                : nested === undefined
+                  ? ["all"]
+                  : [nested];
             }
           } catch {
             // Fall through
@@ -234,6 +251,7 @@ const normalizeSections = (val: unknown): unknown => {
       }
       return [item];
     });
+    return unwrapWildcardSections(mapped);
   }
   return val;
 };

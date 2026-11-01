@@ -183,16 +183,23 @@ export const CascadeSimulatorSchema = z
       .describe("Table name to simulate deletion from"),
     operation: z
       .preprocess(
-        (val) =>
-          val === null
-            ? undefined
-            : typeof val === "string"
-              ? val
-                  .trim()
-                  .replace(/^["'`]|["'`]$/g, "")
-                  .trim()
-                  .toUpperCase()
-              : val,
+        (val) => {
+          if (val === null) return undefined;
+          if (typeof val === "string") {
+            const upper = val
+              .trim()
+              .replace(/^["'`]|["'`]$/g, "")
+              .trim()
+              .toUpperCase()
+              .replace(/\s+/g, " ");
+            if (upper === "DROP TABLE") return "DROP";
+            if (upper === "DELETE FROM" || upper === "DEL" || upper === "REMOVE") return "DELETE";
+            if (upper === "TRUNC") return "TRUNCATE";
+            if (upper === "UPD") return "UPDATE";
+            return upper;
+          }
+          return val;
+        },
         z.enum(["DELETE", "DROP", "TRUNCATE", "UPDATE"]).optional(),
       )
       .optional()
