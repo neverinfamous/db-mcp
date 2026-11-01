@@ -1971,6 +1971,20 @@ describe("codemode api", () => {
         },
         expect.any(Object),
       );
+
+      // constraintAnalysis("main") -> { schema: "main" }
+      await introApi["constraintAnalysis"]?.("main");
+      expect(constraintsTool.handler).toHaveBeenCalledWith(
+        { schema: "main" },
+        expect.any(Object),
+      );
+
+      // constraintAnalysis("main", ["missing_pk"]) -> { schema: "main", checks: ["missing_pk"] }
+      await introApi["constraintAnalysis"]?.("main", ["missing_pk"]);
+      expect(constraintsTool.handler).toHaveBeenCalledWith(
+        { schema: "main", checks: ["missing_pk"] },
+        expect.any(Object),
+      );
     });
 
     it("should handle json.insert and json.update positional arguments and object disambiguation", async () => {

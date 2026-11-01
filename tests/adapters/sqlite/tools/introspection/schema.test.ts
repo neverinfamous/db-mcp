@@ -1025,6 +1025,31 @@ describe("Introspection Schema Tools", () => {
       expect(
         checkFallbackRes.findings.every((f) => f.type === "unindexed_fk"),
       ).toBe(true);
+
+      // Wildcard table fallback ("all" / "*") and user tables starting with "sqlite" + non-underscore
+      await adapter.executeWriteQuery(
+        `CREATE TABLE sqlite3_orders (
+          id INTEGER PRIMARY KEY,
+          dept_id INTEGER NOT NULL REFERENCES departments(id)
+        )`,
+      );
+      const sqlite3FkRes = (await tools.get("sqlite_constraint_analysis")?.({
+        table: "sqlite3_orders",
+      })) as {
+        success: boolean;
+        findings: { type: string; table: string }[];
+      };
+      expect(sqlite3FkRes.success).toBe(true);
+      expect(sqlite3FkRes.findings.map((f) => f.type)).toEqual(["unindexed_fk"]);
+
+      const wildcardTableRes = (await tools.get("sqlite_constraint_analysis")?.({
+        table: "all",
+      })) as {
+        success: boolean;
+        findings: { type: string }[];
+      };
+      expect(wildcardTableRes.success).toBe(true);
+      expect(wildcardTableRes.findings.length).toBeGreaterThan(0);
     });
   });
 

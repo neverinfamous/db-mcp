@@ -106,16 +106,22 @@ export function createConstraintAnalysisTool(
                 .filter((s) => s.length > 0);
             }
             if (
-              input.checks === undefined &&
               candidateParts.length > 0 &&
-              candidateParts.every((p) => validChecks.has(p))
+              candidateParts.every(
+                (p) => validChecks.has(p) || p === "all" || p === "*",
+              )
             ) {
-              input.checks = candidateParts as (
-                | "missing_pk"
-                | "missing_not_null"
-                | "unindexed_fk"
-                | "missing_fk"
-              )[];
+              const nonWildcardParts = candidateParts.filter(
+                (p) => p !== "all" && p !== "*",
+              );
+              if (input.checks === undefined && nonWildcardParts.length > 0) {
+                input.checks = nonWildcardParts as (
+                  | "missing_pk"
+                  | "missing_not_null"
+                  | "unindexed_fk"
+                  | "missing_fk"
+                )[];
+              }
               input.table = undefined;
             } else {
               return resolved.response;
@@ -216,7 +222,7 @@ export function createConstraintAnalysisTool(
           try {
             const allFksResult = await adapter.executeReadQuery(
               `WITH user_tables AS (
-                 SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+                 SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_mcp\\_%' ESCAPE '\\'
                )
                SELECT t.name as tableName, f.id as fkId, f."table" as referencedTable, f."from" as fromCol, f.seq as seq 
                FROM user_tables t 
@@ -258,7 +264,7 @@ export function createConstraintAnalysisTool(
               `SELECT m.name as indexName, m.tbl_name as tableName, m.sql as indexSql, p.name as columnName, p.seqno as seqno
                FROM sqlite_master m
                JOIN pragma_index_info(m.name, 'main') p
-               WHERE m.type = 'index' AND m.tbl_name NOT LIKE 'sqlite_%'
+               WHERE m.type = 'index' AND m.tbl_name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND m.tbl_name NOT LIKE '\\_mcp\\_%' ESCAPE '\\'
                ORDER BY m.name, p.seqno`
             );
             const byIndex = new Map<string, { tableKey: string; cols: (string | null)[] }>();
@@ -286,7 +292,7 @@ export function createConstraintAnalysisTool(
           } catch {
             try {
               const idxListResult = await adapter.executeReadQuery(
-                `SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name NOT LIKE 'sqlite_%'`,
+                `SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND tbl_name NOT LIKE '\\_mcp\\_%' ESCAPE '\\'`,
               );
               for (const idxRow of idxListResult.rows ?? []) {
                 if (isPartialIndexSql(rowStringOrNull(idxRow, "sql"))) continue;

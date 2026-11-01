@@ -328,6 +328,46 @@ describe("Introspection Tools - Schema Diff", () => {
       expect(nameOnlyRes.sections.tables.modified).toHaveLength(0);
       expect(nameOnlyRes.summary.totalChanges).toBe(0);
       expect(nameOnlyRes.summary.severity).toBe("none");
+
+      // Should accept TableInfo/IndexInfo/TriggerInfo metadata fields from schema tools while rejecting unknown keys
+      const schemaToolSnapshotRes = (await tools.get("sqlite_schema_diff")?.({
+        baseline: {
+          tables: [
+            {
+              name: '"users"',
+              type: "table",
+              strict: false,
+              withoutRowid: false,
+              columnCount: 3,
+            },
+          ],
+          indexes: [
+            {
+              name: "idx_users_name",
+              tableName: "users",
+              unique: false,
+              partial: false,
+              columns: ["name"],
+              sql: "CREATE INDEX idx_users_name ON users(name)",
+            },
+          ],
+          triggers: [
+            {
+              name: "trig_users",
+              tableName: "users",
+              timing: "AFTER",
+              event: "INSERT",
+              sql: "CREATE TRIGGER trig_users AFTER INSERT ON users BEGIN SELECT 1; END",
+            },
+          ],
+        },
+        target: "current",
+      })) as {
+        success: boolean;
+        summary: { totalChanges: number; severity: string };
+      };
+      expect(schemaToolSnapshotRes.success).toBe(true);
+      expect(schemaToolSnapshotRes.summary.totalChanges).toBe(0);
     });
   });
 });

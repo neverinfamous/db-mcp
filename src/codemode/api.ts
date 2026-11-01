@@ -1306,6 +1306,16 @@ function normalizeParams(
           if (Array.isArray(arg)) {
             return { checks: arg };
           }
+          if (
+            typeof arg === "string" &&
+            arg
+              .trim()
+              .replace(/^["'`[]|["'`\]]$/g, "")
+              .trim()
+              .toLowerCase() === "main"
+          ) {
+            return { schema: arg };
+          }
         }
         if (
           (methodName === "storageAnalysis" ||
@@ -3369,6 +3379,8 @@ function normalizePositionalPhase1(
       "missing_not_null",
       "unindexed_fk",
       "missing_fk",
+      "all",
+      "*",
     ]);
     const unquoteCheckToken = (s: string): string =>
       s
@@ -3437,6 +3449,9 @@ function normalizePositionalPhase1(
     const hasSchemaAndTablePair =
       nonCheckStrings.length >= 2 &&
       nonCheckStrings.some((s) => ["main", "temp"].includes(cleanSchemaStr(s)));
+    const hasSingleMainSchemaStr =
+      nonCheckStrings.length === 1 &&
+      cleanSchemaStr(nonCheckStrings[0] ?? "") === "main";
     const firstNonCheckStrIsSchema =
       hasSchemaAndTablePair &&
       nonCheckStrings[0] !== undefined &&
@@ -3460,6 +3475,8 @@ function normalizePositionalPhase1(
       } else if (typeof arg === "string") {
         if (isCheckListString(arg) && !dynamicMapping.includes("checks")) {
           dynamicMapping.push("checks");
+        } else if (hasSingleMainSchemaStr && !dynamicMapping.includes("schema")) {
+          dynamicMapping.push("schema");
         } else if (hasSchemaAndTablePair) {
           if (firstNonCheckStrIsSchema) {
             if (!dynamicMapping.includes("schema")) {
