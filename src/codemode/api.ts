@@ -22981,7 +22981,13 @@ function normalizePositionalPhase9(
       v === 1n ||
       v === 0n ||
       (typeof v === "string" &&
-        ["true", "false", "1", "0"].includes(v.trim().toLowerCase()));
+        ["true", "false", "1", "0"].includes(
+          v
+            .trim()
+            .replace(/^["'`]|["'`]$/g, "")
+            .trim()
+            .toLowerCase(),
+        ));
     const cleanStr = (v: unknown): string =>
       typeof v === "string"
         ? v
