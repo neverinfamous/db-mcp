@@ -3780,6 +3780,40 @@ function normalizePositionalPhase1(
     }
   }
   if (
+    (methodName === "queryPlan" ||
+      methodName === "plan" ||
+      methodName === "explain" ||
+      scopedKey === "introspection.queryPlan" ||
+      scopedKey === "introspection.plan" ||
+      scopedKey === "introspection.explain" ||
+      methodName === "explainQuery" ||
+      scopedKey === "performance.explainQuery" ||
+      scopedKey === "performance.explain" ||
+      methodName === "queryCost" ||
+      scopedKey === "performance.queryCost" ||
+      scopedKey === "performance.cost") &&
+    args.length >= 2 &&
+    typeof args[0] === "string"
+  ) {
+    const isScalarBindVal = (v: unknown): boolean =>
+      typeof v === "number" ||
+      typeof v === "bigint" ||
+      typeof v === "boolean" ||
+      v instanceof Uint8Array ||
+      (typeof Buffer !== "undefined" && Buffer.isBuffer(v)) ||
+      (typeof v === "string" && !/^(\[[\s\S]*\]|\{[\s\S]*\})$/.test(v.trim()));
+    if (isScalarBindVal(args[1])) {
+      const lastArg = args[args.length - 1];
+      const hasTrailingOpts =
+        args.length >= 3 &&
+        isRecord(lastArg) &&
+        !isBinaryOrDateValue(lastArg);
+      args = hasTrailingOpts
+        ? [args[0], args.slice(1, -1), lastArg]
+        : [args[0], args.slice(1)];
+    }
+  }
+  if (
     methodName === "indexAudit" ||
     methodName === "audit" ||
     scopedKey === "introspection.indexAudit" ||
@@ -3823,6 +3857,12 @@ function normalizePositionalPhase1(
     ]);
     const isBindParamsForSql = (sqlStr: string, candidate: unknown): boolean => {
       if (candidate === null || candidate === undefined) return false;
+      if (
+        typeof candidate === "string" &&
+        /^(\[[\s\S]*\]|\{[\s\S]*\})$/.test(candidate.trim())
+      ) {
+        return true;
+      }
       if (
         candidate instanceof Map ||
         Object.prototype.toString.call(candidate) === "[object Map]"
@@ -3870,6 +3910,16 @@ function normalizePositionalPhase1(
       }
       return false;
     };
+    const isScalarQMarkArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      typeof v === "bigint" ||
+      v instanceof Uint8Array ||
+      (typeof Buffer !== "undefined" && Buffer.isBuffer(v)) ||
+      (typeof v === "string" &&
+        !isSqlQueryLike(v) &&
+        !isSeverityLike(v) &&
+        !isKnownSchemaStr(v) &&
+        !isBoolLike(v));
     const isQueryCollectionOrItem = (v: unknown): boolean =>
       isSqlQueryLike(v) ||
       isQueryObj(v) ||
@@ -3883,14 +3933,34 @@ function normalizePositionalPhase1(
       if (
         typeof curr === "string" &&
         isSqlQueryLike(curr) &&
-        i + 1 < args.length &&
-        isBindParamsForSql(curr, args[i + 1])
+        i + 1 < args.length
       ) {
-        pairedArgs.push([{ sql: curr, parameters: args[i + 1] }]);
-        i++;
-      } else {
-        pairedArgs.push(curr);
+        if (isBindParamsForSql(curr, args[i + 1])) {
+          pairedArgs.push([{ sql: curr, parameters: args[i + 1] }]);
+          i++;
+          continue;
+        }
+        const unquotedCurr = curr.replace(
+          /'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|\/\*[\s\S]*?\*\/|--[^\r\n]*/g,
+          " ",
+        );
+        const qMarks = unquotedCurr.match(/\?(?:\d+)?/g);
+        const qMarkCount = qMarks ? qMarks.length : 0;
+        if (qMarkCount > 0 && isScalarQMarkArg(args[i + 1])) {
+          const scalarParams: unknown[] = [];
+          while (
+            scalarParams.length < qMarkCount &&
+            i + 1 < args.length &&
+            isScalarQMarkArg(args[i + 1])
+          ) {
+            scalarParams.push(args[i + 1]);
+            i++;
+          }
+          pairedArgs.push([{ sql: curr, parameters: scalarParams }]);
+          continue;
+        }
       }
+      pairedArgs.push(curr);
     }
     const queryArgIndices: number[] = [];
     for (let i = 0; i < pairedArgs.length; i++) {

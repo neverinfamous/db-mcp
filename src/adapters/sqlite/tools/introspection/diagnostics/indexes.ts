@@ -82,9 +82,12 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
         let normalizedRaw = params;
         if (typeof params === "object" && params !== null && !Array.isArray(params)) {
           const copy = { ...(params as Record<string, unknown>) };
-          const singleSql = copy["query"] ?? copy["sql"] ?? copy["statement"];
+          const singleSql =
+            [copy["query"], copy["sql"], copy["statement"]].find(
+              (v): v is string => typeof v === "string" && v.trim() !== "",
+            ) ?? copy["query"] ?? copy["sql"] ?? copy["statement"];
           const singleParams = copy["queryParams"] ?? copy["query_params"] ?? copy["parameters"] ?? copy["params"] ?? copy["values"] ?? copy["args"];
-          const existingQueriesKey =
+          const rawQueriesKey =
             copy["queriesToAnalyze"] !== undefined
               ? "queriesToAnalyze"
               : copy["queries_to_analyze"] !== undefined
@@ -92,8 +95,16 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
                 : copy["queries"] !== undefined
                   ? "queries"
                   : undefined;
+          const rawQueriesVal = rawQueriesKey !== undefined ? copy[rawQueriesKey] : undefined;
+          const existingQueriesKey =
+            rawQueriesVal !== undefined &&
+            rawQueriesVal !== null &&
+            !(Array.isArray(rawQueriesVal) && rawQueriesVal.length === 0)
+              ? rawQueriesKey
+              : undefined;
           if (singleSql !== undefined && singleSql !== null && existingQueriesKey === undefined) {
             copy["queriesToAnalyze"] = singleParams !== undefined && singleParams !== null && typeof singleSql === "string" ? [{ sql: singleSql, parameters: singleParams }] : singleSql;
+            for (const k of ["queries_to_analyze", "queries"]) Reflect.deleteProperty(copy, k);
           } else if (singleParams !== undefined && singleParams !== null && existingQueriesKey !== undefined) {
             const existingVal = copy[existingQueriesKey];
             if (typeof existingVal === "string") {
@@ -316,6 +327,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
               if (shorter.name === longer.name || longer.isPartial) continue;
               const lColls = collationsByIdx.get(longer.name) ?? [];
               const isPrefix =
+                shorter.columns.length > 0 &&
                 shorter.columns.length <= longer.columns.length &&
                 shorter.columns.every((col, k) => {
                   const lCol = longer.columns[k];
@@ -335,21 +347,18 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Check 2: Missing FK indexes
-        let tableFilter = `SELECT name, sql FROM ${schemaPrefix}sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%' AND (sql IS NULL OR UPPER(LTRIM(sql)) NOT LIKE 'CREATE VIRTUAL TABLE%')`;
+        let tableFilter = `SELECT name, sql FROM ${schemaPrefix}sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_mcp\\_%' ESCAPE '\\' AND (sql IS NULL OR UPPER(LTRIM(sql)) NOT LIKE 'CREATE VIRTUAL TABLE%')`;
         if (targetTable !== undefined) {
           tableFilter += ` AND name = '${targetTable.replace(/'/g, "''")}'`;
         }
         const tableList = await adapter.executeReadQuery(tableFilter);
 
+        const pksByTable = new Map<string, string[]>();
+        const fksByTableAndId = new Map<string, Map<number, string[]>>();
         try {
-          const pkFilter = `WITH user_tables AS (${tableFilter})
-            SELECT t.name as tableName, i.name as colName, i.pk as pkSeq
-            FROM user_tables t
-            JOIN pragma_table_info(t.name, '${schemaParamEscaped}') i
-            WHERE i.pk > 0
-            ORDER BY t.name, i.pk`;
-          const pkResult = await adapter.executeReadQuery(pkFilter);
-          const pksByTable = new Map<string, string[]>();
+          const pkResult = await adapter.executeReadQuery(
+            `WITH user_tables AS (${tableFilter}) SELECT t.name as tableName, i.name as colName FROM user_tables t JOIN pragma_table_info(t.name, '${schemaParamEscaped}') i WHERE i.pk > 0 ORDER BY t.name, i.pk`,
+          );
           for (const pkRow of pkResult.rows ?? []) {
             const tableName = rowString(pkRow, "tableName");
             const existing = pksByTable.get(tableName) ?? [];
@@ -357,57 +366,77 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
             pksByTable.set(tableName, existing);
           }
 
-          const fkFilter = `WITH user_tables AS (${tableFilter})
-            SELECT t.name as tableName, f.id as fkId, f.seq as seq, f."from" as fromCol
-            FROM user_tables t
-            JOIN pragma_foreign_key_list(t.name, '${schemaParamEscaped}') f
-            ORDER BY t.name, f.id, f.seq`;
-          const fkResult = await adapter.executeReadQuery(fkFilter);
-          const fksByTableAndId = new Map<string, Map<number, string[]>>();
-
+          const fkResult = await adapter.executeReadQuery(
+            `WITH user_tables AS (${tableFilter}) SELECT t.name as tableName, f.id as fkId, f."from" as fromCol FROM user_tables t JOIN pragma_foreign_key_list(t.name, '${schemaParamEscaped}') f ORDER BY t.name, f.id, f.seq`,
+          );
           for (const row of fkResult.rows ?? []) {
             const tableName = rowString(row, "tableName");
             if (!shouldIncludeTable(tableName)) continue;
             const fkId = Number(row["fkId"]);
-            const fromCol = rowString(row, "fromCol");
             const tableFks = fksByTableAndId.get(tableName) ?? new Map<number, string[]>();
             const cols = tableFks.get(fkId) ?? [];
-            cols.push(fromCol);
+            cols.push(rowString(row, "fromCol"));
             tableFks.set(fkId, cols);
             fksByTableAndId.set(tableName, tableFks);
           }
-
-          for (const [tableName, tableFks] of fksByTableAndId) {
-            const tableIdxs = byTable.get(tableName) ?? byTableLower.get(tableName.toLowerCase()) ?? [];
-            const pkCols = pksByTable.get(tableName) ?? [];
-
-            for (const [fkId, cols] of tableFks) {
-              if (pkCols.length >= cols.length) {
-                const pkPrefixLower = pkCols.slice(0, cols.length).map((c) => c.toLowerCase());
-                if (cols.every((c) => pkPrefixLower.includes(c.toLowerCase()))) continue;
+        } catch {
+          pksByTable.clear();
+          fksByTableAndId.clear();
+          for (const tRow of tableList.rows ?? []) {
+            const tableName = rowString(tRow, "name");
+            if (!shouldIncludeTable(tableName)) continue;
+            try {
+              const qTbl = quoteSingleIdentifier(tableName);
+              const fkRes = await adapter.executeReadQuery(`PRAGMA ${schemaPrefix}foreign_key_list(${qTbl})`);
+              if ((fkRes.rows ?? []).length === 0) continue;
+              const pkRes = await adapter.executeReadQuery(`PRAGMA ${schemaPrefix}table_info(${qTbl})`);
+              const pks = (pkRes.rows ?? [])
+                .filter((r) => Number(r["pk"] ?? 0) > 0)
+                .sort((a, b) => Number(a["pk"] ?? 0) - Number(b["pk"] ?? 0))
+                .map((r) => rowString(r, "name"));
+              pksByTable.set(tableName, pks);
+              const tableFks = new Map<number, string[]>();
+              for (const r of fkRes.rows ?? []) {
+                const fkId = Number(r["id"] ?? 0);
+                const cols = tableFks.get(fkId) ?? [];
+                cols.push(rowString(r, "from"));
+                tableFks.set(fkId, cols);
               }
+              fksByTableAndId.set(tableName, tableFks);
+            } catch { /* Ignore */ }
+          }
+        }
 
-              const hasIndex = tableIdxs.some((idx) => {
-                if (idx.isPartial || idx.columns.length < cols.length) return false;
-                for (let k = 0; k < cols.length; k++) {
-                  if (idx.isExpression[k] === true) return false;
-                }
-                const prefixLower = idx.columns.slice(0, cols.length).map((c) => c.toLowerCase());
-                return cols.every((c) => prefixLower.includes(c.toLowerCase()));
+        for (const [tableName, tableFks] of fksByTableAndId) {
+          const tableIdxs = byTable.get(tableName) ?? byTableLower.get(tableName.toLowerCase()) ?? [];
+          const pkCols = pksByTable.get(tableName) ?? [];
+
+          for (const [fkId, cols] of tableFks) {
+            if (pkCols.length >= cols.length) {
+              const pkPrefixLower = pkCols.slice(0, cols.length).map((c) => c.toLowerCase());
+              if (cols.every((c) => pkPrefixLower.includes(c.toLowerCase()))) continue;
+            }
+
+            const hasIndex = tableIdxs.some((idx) => {
+              if (idx.isPartial || idx.columns.length < cols.length) return false;
+              for (let k = 0; k < cols.length; k++) {
+                if (idx.isExpression[k] === true) return false;
+              }
+              const prefixLower = idx.columns.slice(0, cols.length).map((c) => c.toLowerCase());
+              return cols.every((c) => prefixLower.includes(c.toLowerCase()));
+            });
+
+            if (!hasIndex) {
+              const quotedCols = cols.map((c) => quoteSingleIdentifier(c)).join(", ");
+              const idxName = cols.length === 1 ? `idx_${tableName}_${cols[0] ?? ""}` : `idx_${tableName}_fk_${fkId}`;
+              findings.push({
+                type: "missing_fk_index", severity: "warning", table: tableName,
+                column: cols.length === 1 ? (cols[0] ?? "") : cols.join(", "),
+                suggestion: `CREATE INDEX ${quoteSingleIdentifier(idxName)} ON ${quoteSingleIdentifier(tableName)}(${quotedCols})`,
               });
-
-              if (!hasIndex) {
-                const quotedCols = cols.map((c) => quoteSingleIdentifier(c)).join(", ");
-                const idxName = cols.length === 1 ? `idx_${tableName}_${cols[0] ?? ""}` : `idx_${tableName}_fk_${fkId}`;
-                findings.push({
-                  type: "missing_fk_index", severity: "warning", table: tableName,
-                  column: cols.length === 1 ? (cols[0] ?? "") : cols.join(", "),
-                  suggestion: `CREATE INDEX ${quoteSingleIdentifier(idxName)} ON ${quoteSingleIdentifier(tableName)}(${quotedCols})`,
-                });
-              }
             }
           }
-        } catch { /* Ignore if PRAGMA fails */ }
+        }
 
         // Check 3: Large tables without secondary indexes
         const unindexedTables: string[] = [];

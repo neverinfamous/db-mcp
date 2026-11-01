@@ -20,22 +20,12 @@ const coerceNumber = (val: unknown): unknown => {
 const coerceBoolean = (val: unknown): unknown => {
   if (val === null) return undefined;
   if (typeof val === "string") {
-    const lower = val
-      .trim()
-      .replace(/^["'`]|["'`]$/g, "")
-      .trim()
-      .toLowerCase();
+    const lower = val.trim().replace(/^["'`]|["'`]$/g, "").trim().toLowerCase();
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
   }
-  if (typeof val === "number") {
-    if (val === 1) return true;
-    if (val === 0) return false;
-  }
-  if (typeof val === "bigint") {
-    if (val === 1n) return true;
-    if (val === 0n) return false;
-  }
+  if (val === 1 || val === 1n) return true;
+  if (val === 0 || val === 0n) return false;
   return val;
 };
 export const MigrationRisksOutputSchema = z
@@ -208,16 +198,10 @@ export type StorageAnalysisInput = z.infer<typeof StorageAnalysisSchema>;
 
 const coerceBindParams = (val: unknown): unknown => {
   if (val === null) return undefined;
-  if (
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
+  if (val instanceof Set || Object.prototype.toString.call(val) === "[object Set]") {
     return Array.from(val as Iterable<unknown>);
   }
-  if (
-    val instanceof Map ||
-    Object.prototype.toString.call(val) === "[object Map]"
-  ) {
+  if (val instanceof Map || Object.prototype.toString.call(val) === "[object Map]") {
     return Object.fromEntries(val as Iterable<[unknown, unknown]>);
   }
   if (
@@ -227,6 +211,22 @@ const coerceBindParams = (val: unknown): unknown => {
     !(val instanceof Uint8Array)
   ) {
     return Array.from(val as unknown as ArrayLike<unknown>);
+  }
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (
+      (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
+      (trimmed.startsWith("{") && trimmed.endsWith("}"))
+    ) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (Array.isArray(parsed) || (typeof parsed === "object" && parsed !== null)) {
+          return parsed;
+        }
+      } catch {
+        // Leave as original string so Zod rejects invalid JSON string for parameters
+      }
+    }
   }
   return val;
 };
@@ -261,21 +261,18 @@ export type QueryPlanInput = z.infer<typeof QueryPlanSchema>;
 const coerceLowerEnum = (val: unknown): unknown => {
   if (val === null) return undefined;
   return typeof val === "string"
-    ? val
-        .trim()
-        .replace(/^["'`]|["'`]$/g, "")
-        .trim()
-        .toLowerCase()
+    ? val.trim().replace(/^["'`]|["'`]$/g, "").trim().toLowerCase()
     : val;
 };
 
 const coerceQueryItem = (item: unknown): unknown => {
   if (typeof item === "object" && item !== null && !Array.isArray(item)) {
     const obj: Record<string, unknown> = { ...item };
-    if (obj["sql"] === undefined || obj["sql"] === null) {
-      if (typeof obj["query"] === "string") {
+    const sqlEmpty = typeof obj["sql"] === "string" && obj["sql"].trim() === "";
+    if (obj["sql"] === undefined || obj["sql"] === null || sqlEmpty) {
+      if (typeof obj["query"] === "string" && (!sqlEmpty || obj["query"].trim() !== "")) {
         obj["sql"] = obj["query"];
-      } else if (typeof obj["statement"] === "string") {
+      } else if (typeof obj["statement"] === "string" && (!sqlEmpty || obj["statement"].trim() !== "")) {
         obj["sql"] = obj["statement"];
       }
     }
@@ -283,11 +280,7 @@ const coerceQueryItem = (item: unknown): unknown => {
     Reflect.deleteProperty(obj, "statement");
     if (obj["parameters"] === undefined || obj["parameters"] === null) {
       const altParams =
-        obj["params"] ??
-        obj["queryParams"] ??
-        obj["query_params"] ??
-        obj["values"] ??
-        obj["args"];
+        obj["params"] ?? obj["queryParams"] ?? obj["query_params"] ?? obj["values"] ?? obj["args"];
       if (altParams !== undefined && altParams !== null) {
         obj["parameters"] = altParams;
       } else {

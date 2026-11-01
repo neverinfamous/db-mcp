@@ -30,6 +30,18 @@ import {
 // Tool Creator
 // =============================================================================
 
+function truncateQuerySurrogateSafe(str: string, maxLen: number): string {
+  if (str.length <= maxLen) return str;
+  let end = maxLen;
+  if (end > 0) {
+    const code = str.charCodeAt(end - 1);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      end--;
+    }
+  }
+  return str.slice(0, end);
+}
+
 export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
   return {
     name: "sqlite_query_plan",
@@ -44,6 +56,9 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const mappedParams = mapStrictAliases(params, {
           statement: "sql",
+          q: "sql",
+          sqlQuery: "sql",
+          sql_query: "sql",
           params: "parameters",
           queryParams: "parameters",
           query_params: "parameters",
@@ -71,7 +86,7 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
             success: false,
             error:
               "Only SELECT, WITH, UPDATE, DELETE, INSERT, REPLACE, and VALUES queries can be analyzed. Received: " +
-              safeQuery.substring(0, 20),
+              truncateQuerySurrogateSafe(safeQuery, 20),
             code: "VALIDATION_ERROR",
             category: "validation",
             recoverable: false,

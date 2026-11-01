@@ -295,41 +295,38 @@ describe("Introspection Query Tools", () => {
 
       await adapter.executeWriteQuery(`CREATE TABLE "table using index" (id INTEGER PRIMARY KEY, val TEXT)`);
       const quotedKeywordsAudit = (await tools.get("sqlite_index_audit")?.({
-        table: '"table using index"',
-        minSeverity: "'warning'",
-        recommendComposite: true,
+        table: '"table using index"', minSeverity: "'warning'", recommendComposite: true,
         queriesToAnalyze: new Set([`SELECT * FROM main."table using index" WHERE val = 'x'`]),
       })) as { success: boolean; summary: { missingComposite: number } };
       expect(quotedKeywordsAudit.success).toBe(true);
       expect(quotedKeywordsAudit.summary.missingComposite).toBe(1);
 
-      const badSchemaRes = (await tools.get("sqlite_index_audit")?.({
-        schema: "nonexistent_schema_xyz",
-      })) as { success: boolean; code?: string };
+      const badSchemaRes = (await tools.get("sqlite_index_audit")?.({ schema: "nonexistent_schema_xyz" })) as { success: boolean; code?: string };
       expect(badSchemaRes.success).toBe(false);
       expect(badSchemaRes.code).toBe("DATABASE_NOT_FOUND");
 
-      const swappedSchemaRes = (await tools.get("sqlite_index_audit")?.({
-        schema: "employees",
-        table: "main",
-      })) as { success: boolean };
+      const swappedSchemaRes = (await tools.get("sqlite_index_audit")?.({ schema: "employees", table: "main" })) as { success: boolean };
       expect(swappedSchemaRes.success).toBe(true);
 
-      const singleSchemaFallbackRes = (await tools.get("sqlite_index_audit")?.({
-        table: "main",
-      })) as { success: boolean };
+      const singleSchemaFallbackRes = (await tools.get("sqlite_index_audit")?.({ table: "main" })) as { success: boolean };
       expect(singleSchemaFallbackRes.success).toBe(true);
 
       const topLevelParamsAudit = (await tools.get("sqlite_index_audit")?.({
-        queriesToAnalyze: "SELECT * FROM employees WHERE dept_id = ?",
-        parameters: [1],
+        queriesToAnalyze: null, query: "", sql: "SELECT * FROM employees WHERE dept_id = ?", parameters: "[1]",
       })) as { success: boolean; summary: { missingComposite: number } };
       expect(topLevelParamsAudit.success).toBe(true);
       expect(topLevelParamsAudit.summary.missingComposite).toBeGreaterThanOrEqual(1);
 
+      await adapter.executeWriteQuery(`CREATE TABLE sqlite3_child (id INTEGER PRIMARY KEY, dept_id INTEGER REFERENCES departments(id))`);
+      await adapter.executeWriteQuery(`CREATE TABLE amcp_orders (id INTEGER PRIMARY KEY, dept_id INTEGER REFERENCES departments(id))`);
+      const wildcardFkRes = (await tools.get("sqlite_index_audit")?.({ table: "sqlite3_child" })) as { success: boolean; summary: { missingFk: number } };
+      expect(wildcardFkRes.summary.missingFk).toBe(1);
+      const amcpFkRes = (await tools.get("sqlite_index_audit")?.({ table: "amcp_orders" })) as { success: boolean; summary: { missingFk: number } };
+      expect(amcpFkRes.summary.missingFk).toBe(1);
+
       const api = createSqliteApi(adapter.getToolDefinitions());
       const auditFn = api.introspection["indexAudit"] as (...a: unknown[]) => Promise<{ success: boolean; summary: { missingComposite: number } }>;
-      const cmPaired = await auditFn("SELECT * FROM employees WHERE dept_id = ?", [1]);
+      const cmPaired = await auditFn("SELECT * FROM employees WHERE dept_id = ?", 1);
       expect(cmPaired.success).toBe(true);
       expect(cmPaired.summary.missingComposite).toBeGreaterThanOrEqual(1);
       const cmMulti = await auditFn("SELECT * FROM employees WHERE dept_id = 1", "SELECT * FROM projects WHERE lead_id = 1");
@@ -485,11 +482,26 @@ describe("Introspection Query Tools", () => {
       expect(weirdPlan.analysis.fullScans).toContain("table using index");
 
       const mapParamsPlan = (await tools.get("sqlite_query_plan")?.({
-        sql: "   ",
-        query: "SELECT * FROM employees WHERE name = :name",
-        parameters: new Map([["name", "Alice"]]),
+        sql: "   ", query: "SELECT * FROM employees WHERE name = :name", parameters: new Map([["name", "Alice"]]),
       })) as { success: boolean };
       expect(mapParamsPlan.success).toBe(true);
+
+      const jsonStrParamsPlan = (await tools.get("sqlite_query_plan")?.({
+        q: "SELECT * FROM employees WHERE id = ?", parameters: "[1]",
+      })) as { success: boolean };
+      expect(jsonStrParamsPlan.success).toBe(true);
+
+      const surrogateErrPlan = (await tools.get("sqlite_query_plan")?.({
+        sql: "DROP TABLE test_use🚀rs",
+      })) as { success: boolean; error: string };
+      expect(surrogateErrPlan.success).toBe(false);
+      expect(surrogateErrPlan.error).toContain("Received: DROP TABLE test_use");
+      expect(surrogateErrPlan.error.endsWith("\ud83d")).toBe(false);
+
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const planFn = api.introspection["queryPlan"] as (...a: unknown[]) => Promise<{ success: boolean }>;
+      const cmScalarPlan = await planFn("SELECT * FROM employees WHERE id = ? AND name = ?", 1, "Alice");
+      expect(cmScalarPlan.success).toBe(true);
 
       const synthAutoCover = (await tools.get("sqlite_query_plan")?.({
         sql: "SELECT * FROM projects p JOIN (SELECT title, COUNT(*) AS cnt FROM projects GROUP BY title) sub ON p.title = sub.title",
