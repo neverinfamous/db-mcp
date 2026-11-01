@@ -7705,6 +7705,9 @@ function normalizePositionalPhase3(
         (args.length >= 3 &&
           isNormalizeModeStr(args[1]) &&
           !isNormalizeModeStr(args[2]) &&
+          !(
+            firstArgQualifiedParts.length === 2 && hasNormalizeModeOpt(args[2])
+          ) &&
           (firstArgQualifiedParts.length >= 3 ||
             isNumericArg(args[2]) ||
             isWhereString(args[2]) ||
@@ -7991,10 +7994,20 @@ function normalizePositionalPhase3(
         (args.length >= 3 &&
           ((isValidatePatternVal(args[1]) &&
             !(
-              firstArgDotParts.length === 1 &&
+              firstArgQualifiedParts.length === 2 &&
               typeof args[1] === "string" &&
               !isCustomKeywordStr(args[1]) &&
-              isValidatePatternVal(args[2])
+              (isValidatePatternVal(args[2]) ||
+                hasValidatePatternOpt(args[2]) ||
+                ((args[2] === undefined ||
+                  args[2] === null ||
+                  (typeof args[2] === "string" && args[2].trim() === "")) &&
+                  args.length >= 4 &&
+                  (isRegExpValue(args[3]) ||
+                    (typeof args[3] === "string" &&
+                      args[3].trim() !== "" &&
+                      !isNumericArg(args[3]) &&
+                      !isWhereString(args[3])))))
             )) ||
             ((args[1] === undefined ||
               args[1] === null ||

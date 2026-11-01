@@ -440,6 +440,7 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
             validCount++;
           } else {
             const hasRowid =
+              row["__mcp_internal_rowid_99__"] !== undefined ||
               row["__mcp_rowid__"] !== undefined ||
               row["__rowid"] !== undefined;
             if (hasRowid) {
