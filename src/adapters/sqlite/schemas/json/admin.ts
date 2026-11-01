@@ -141,7 +141,10 @@ export const JsonSecurityScanOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 export const JsonValidatePathSchema = z.object({
-  path: z.string().describe("JSON path to validate"),
+  path: z
+    .string()
+    .transform((v) => (v.trim().startsWith("$") ? v.trim() : v))
+    .describe("JSON path to validate"),
 });
 
 export const ValidateJsonSchema = z.object({

@@ -203,6 +203,18 @@ const TRAILING_COLUMN_OPTIONS_KEYS = new Set([
   "newValue",
   "new_value",
   "data",
+  "mergeData",
+  "merge_data",
+  "patch",
+  "values",
+  "object",
+  "json",
+  "doc",
+  "document",
+  "deep",
+  "deepMerge",
+  "deep_merge",
+  "recursive",
   "item",
   "element",
   "sets",
@@ -666,6 +678,7 @@ export async function resolveDottedTableColumnParam(
     | "selectPaths"
     | "sets"
     | "value"
+    | "mergeData"
     | "sampleSize"
     | "expectedVersion"
     | "outputFormat" = "path",
@@ -823,7 +836,8 @@ export async function resolveDottedTableColumnParam(
             .replace(/^["'`]|["'`]$/g, "")
             .trim(),
         )) ||
-      pathsTargetKey === "value")
+      pathsTargetKey === "value" ||
+      pathsTargetKey === "mergeData")
   ) {
     const trimmedRawTable = rawTable.trim();
     const unquotedRawTable = unquoteIdentifier(trimmedRawTable);
@@ -863,19 +877,24 @@ export async function resolveDottedTableColumnParam(
           }
         }
         const isSwappedMainOrPathSchema =
-          pathsTargetKey === "value" &&
-          typeof rawCol === "string" &&
-          !rawCol.trim().startsWith("$") &&
-          splitLastUnquotedDot(rawCol.trim()) === null &&
-          ((typeof params["path"] === "string" &&
-            params["path"].trim().startsWith("$") &&
-            params["value"] !== undefined) ||
-            (["main", "temp"].includes(
-              unquoteIdentifier(rawCol.trim()).trim().toLowerCase(),
-            ) &&
-              params["value"] !== undefined &&
-              !isRecord(params["value"]) &&
-              !Array.isArray(params["value"])));
+          (pathsTargetKey === "value" &&
+            typeof rawCol === "string" &&
+            !rawCol.trim().startsWith("$") &&
+            splitLastUnquotedDot(rawCol.trim()) === null &&
+            ((typeof params["path"] === "string" &&
+              params["path"].trim().startsWith("$") &&
+              params["value"] !== undefined) ||
+              (["main", "temp"].includes(
+                unquoteIdentifier(rawCol.trim()).trim().toLowerCase(),
+              ) &&
+                params["value"] !== undefined &&
+                !isRecord(params["value"]) &&
+                !Array.isArray(params["value"])))) ||
+          (pathsTargetKey === "mergeData" &&
+            typeof rawCol === "string" &&
+            !rawCol.trim().startsWith("{") &&
+            splitLastUnquotedDot(rawCol.trim()) === null &&
+            params["mergeData"] !== undefined);
         if (prefixExists === null && !isSwappedMainOrPathSchema) {
           const nextParams: Record<string, unknown> = {
             ...params,
@@ -984,6 +1003,33 @@ export async function resolveDottedTableColumnParam(
                 nextParams["conditions"] = shiftedAfterVal;
               }
             }
+          } else if (pathsTargetKey === "mergeData" && rawCol !== undefined) {
+            const shiftedAfterMerge = params["mergeData"];
+            nextParams["mergeData"] = rawCol;
+            if (shiftedAfterMerge !== undefined) {
+              if (typeof shiftedAfterMerge === "boolean") {
+                if (params["deep"] === undefined) {
+                  nextParams["deep"] = shiftedAfterMerge;
+                }
+              } else if (
+                typeof shiftedAfterMerge === "number" ||
+                typeof shiftedAfterMerge === "bigint" ||
+                (typeof shiftedAfterMerge === "string" &&
+                  /^\s*-?\d+\s*$/.test(shiftedAfterMerge))
+              ) {
+                if (params["expectedVersion"] === undefined) {
+                  nextParams["expectedVersion"] = shiftedAfterMerge;
+                }
+              } else if (
+                params["conditions"] === undefined &&
+                params["whereClause"] === undefined
+              ) {
+                nextParams["conditions"] = shiftedAfterMerge;
+              } else if (params["expectedVersion"] === undefined) {
+                nextParams["expectedVersion"] = params["conditions"];
+                nextParams["conditions"] = shiftedAfterMerge;
+              }
+            }
           } else if (isRawColPathsLike) {
             const targetKey =
               pathsTargetKey === "selectPaths"
@@ -1046,6 +1092,7 @@ export async function resolveDottedTableColumnParam(
           }
           const resolvedNext =
             pathsTargetKey === "value" ||
+            pathsTargetKey === "mergeData" ||
             nextParams["conditions"] !== params["conditions"] ||
             nextParams["whereClause"] !== params["whereClause"]
               ? (resolveConditionsPolymorphism(nextParams) as Record<

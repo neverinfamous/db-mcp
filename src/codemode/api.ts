@@ -18087,23 +18087,44 @@ function normalizePositionalPhase7(
       if (args.length >= 4 && typeof args[2] === "string") {
         const rawCol = args[2].trim();
         const cleanCol = rawCol.replace(/^["'`[]|["'`\]]$/g, "").trim();
+        const hasValidFourthMergeArg =
+          isRecord(args[3]) ||
+          args[3] instanceof Map ||
+          Object.prototype.toString.call(args[3]) === "[object Map]" ||
+          (typeof args[3] === "string" &&
+            args[3].trim().startsWith("{") &&
+            args[3].trim().endsWith("}"));
         const isSchemaPrefix =
           (["main", "temp"].includes(cleanArg0.toLowerCase()) &&
             !rawCol.startsWith("{") &&
             !rawCol.startsWith("[") &&
             !/invalid|bad|err|malformed|not[-_]?json/i.test(rawCol)) ||
           (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
-            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanCol) &&
+            cleanCol !== "" &&
             !/^(?:true|false|null|-?\d+(?:\.\d+)?)$/i.test(rawCol) &&
             !rawCol.startsWith("{") &&
             !rawCol.startsWith("[") &&
-            !rawCol.startsWith('"') &&
+            !rawCol.startsWith("$") &&
             !/invalid|bad|err|malformed|not[-_]?json/i.test(rawCol) &&
-            (isRecord(args[3]) ||
-              (typeof args[3] === "string" &&
-                args[3].trim().startsWith("{") &&
-                args[3].trim().endsWith("}"))));
-        if (
+            hasValidFourthMergeArg);
+        const isSwappedMainPrefix =
+          ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+          cleanArg0 !== "" &&
+          !args[0].trim().startsWith("$") &&
+          !rawCol.startsWith("{") &&
+          !rawCol.startsWith("[") &&
+          !/invalid|bad|err|malformed|not[-_]?json/i.test(rawCol) &&
+          hasValidFourthMergeArg;
+        if (isSwappedMainPrefix) {
+          const rawArg0 = args[0].trim();
+          const combinedTbl =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+            /^["'`[].*["'`\]]$/.test(rawArg0)
+              ? `${cleanArg1}.${rawArg0}`
+              : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
+          args = [combinedTbl, ...args.slice(2)];
+        } else if (
           isSchemaPrefix &&
           cleanArg1 !== "" &&
           !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
@@ -18152,35 +18173,83 @@ function normalizePositionalPhase7(
           "name" in args[2] ||
           "tbl" in args[2]
         ) &&
-        (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
-          (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
-            ("column" in args[2] ||
-              "columnName" in args[2] ||
-              "column_name" in args[2] ||
-              "jsonColumn" in args[2] ||
-              "json_column" in args[2] ||
-              "dataColumn" in args[2] ||
-              "data_column" in args[2]))) &&
-        cleanArg1 !== "" &&
-        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
-        !rawTbl.startsWith("$")
+        (((["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0)) &&
+          cleanArg1 !== "" &&
+          !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          !rawTbl.startsWith("$")) ||
+          (["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+            !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+            cleanArg0 !== "" &&
+            !args[0].trim().startsWith("$")))
       ) {
+        const isSwappedMainOpt =
+          ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          !["main", "temp"].includes(cleanArg0.toLowerCase());
+        const schemaPart = isSwappedMainOpt ? cleanArg1 : cleanArg0;
+        const tblPart = isSwappedMainOpt ? args[0].trim() : rawTbl;
         const combinedTbl =
-          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
-          /^["'`[].*["'`\]]$/.test(rawTbl)
-            ? `${cleanArg0}.${rawTbl}`
-            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(tblPart) ||
+          /^["'`[].*["'`\]]$/.test(tblPart)
+            ? `${schemaPart}.${tblPart}`
+            : `"${schemaPart}"."${tblPart.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
       }
     }
-    const dynamicMapping: string[] = ["table", "column", "mergeData"];
+    const arg0UnquotedDots =
+      typeof args[0] === "string"
+        ? args[0]
+            .trim()
+            .replace(/"[^"]*"|'[^']*'|`[^`]*`|\[[^\]]*\]/g, "x")
+            .split(".")
+        : [];
+    const isArg0DottedTableCol =
+      arg0UnquotedDots.length >= 3 ||
+      (arg0UnquotedDots.length === 2 &&
+        !["main", "temp"].includes((arg0UnquotedDots[0] ?? "").toLowerCase()));
+    const isArg1MergeDataPayload =
+      args.length >= 2 &&
+      ((typeof args[1] === "string" &&
+        args[1].trim().startsWith("{") &&
+        args[1].trim().endsWith("}")) ||
+        args[1] instanceof Map ||
+        Object.prototype.toString.call(args[1]) === "[object Map]" ||
+        (isRecord(args[1]) &&
+          !(
+            "column" in args[1] ||
+            "columnName" in args[1] ||
+            "column_name" in args[1] ||
+            "col" in args[1] ||
+            "field" in args[1] ||
+            "jsonColumn" in args[1] ||
+            "json_column" in args[1] ||
+            "dataColumn" in args[1] ||
+            "data_column" in args[1] ||
+            "table" in args[1] ||
+            "tableName" in args[1] ||
+            "table_name" in args[1] ||
+            "name" in args[1] ||
+            "tbl" in args[1]
+          )));
+    const dynamicMapping: string[] =
+      isArg0DottedTableCol && isArg1MergeDataPayload
+        ? ["table", "mergeData"]
+        : ["table", "column", "mergeData"];
     const restKeys = ["conditions", "deep", "expectedVersion"];
-    for (let i = 3; i < args.length; i++) {
+    const startIdx = isArg0DottedTableCol && isArg1MergeDataPayload ? 2 : 3;
+    for (let i = startIdx; i < args.length; i++) {
       const arg = args[i];
+      const unquotedStrArg =
+        typeof arg === "string"
+          ? arg
+              .trim()
+              .replace(/^["'`]|["'`]$/g, "")
+              .trim()
+          : "";
       if (
         (typeof arg === "boolean" ||
           (typeof arg === "string" &&
-            ["true", "false"].includes(arg.trim().toLowerCase()))) &&
+            ["true", "false"].includes(unquotedStrArg.toLowerCase()))) &&
         !dynamicMapping.includes("deep")
       ) {
         dynamicMapping.push("deep");
@@ -18188,8 +18257,8 @@ function normalizePositionalPhase7(
         (typeof arg === "number" ||
           typeof arg === "bigint" ||
           (typeof arg === "string" &&
-            arg.trim() !== "" &&
-            !isNaN(Number(arg)))) &&
+            unquotedStrArg !== "" &&
+            !isNaN(Number(unquotedStrArg)))) &&
         !dynamicMapping.includes("expectedVersion")
       ) {
         dynamicMapping.push("expectedVersion");
@@ -23750,6 +23819,8 @@ function normalizeArrayParamMapping(
           const v: unknown = Reflect.get(arg, k);
           return (
             isRecord(v) ||
+            v instanceof Map ||
+            Object.prototype.toString.call(v) === "[object Map]" ||
             (typeof v === "string" &&
               v.trim().startsWith("{") &&
               v.trim().endsWith("}"))

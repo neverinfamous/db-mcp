@@ -54,6 +54,7 @@ import { normalizeBindValue } from "../core/bind-values.js";
 import { serializeJson } from "./helpers.js";
 import {
   isRowidAlias,
+  resolveConditionsPolymorphism,
   resolveDottedTableColumnParam,
   unwrapSinglePathParam,
   unwrapSingleStringFields,
@@ -952,29 +953,12 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
           ),
           ["table", "column"],
         );
-        if (isRecord(aliasedParams)) {
-          const target: Record<string, unknown> = { ...aliasedParams };
-          if (typeof target["conditions"] === "string") {
-            try {
-              const parsed = JSON.parse(target["conditions"]) as unknown;
-              if (!Array.isArray(parsed) && !isRecord(parsed)) {
-                target["whereClause"] = target["conditions"];
-                delete target["conditions"];
-              }
-            } catch {
-              target["whereClause"] = target["conditions"];
-              delete target["conditions"];
-            }
-          } else if (
-            target["whereClause"] !== undefined &&
-            (Array.isArray(target["whereClause"]) ||
-              isRecord(target["whereClause"]))
-          ) {
-            target["conditions"] = target["whereClause"];
-            delete target["whereClause"];
-          }
-          aliasedParams = target;
-        }
+        aliasedParams = await resolveDottedTableColumnParam(
+          adapter,
+          aliasedParams,
+          "mergeData",
+        );
+        aliasedParams = resolveConditionsPolymorphism(aliasedParams);
         input = JsonMergeSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);

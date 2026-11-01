@@ -106,6 +106,12 @@ export const JsonMergeSchema = z.object({
     .describe("JSON column name"),
   mergeData: z
     .preprocess((val) => {
+      if (
+        val instanceof Map ||
+        Object.prototype.toString.call(val) === "[object Map]"
+      ) {
+        return Object.fromEntries(val as Iterable<[string, unknown]>);
+      }
       if (typeof val === "string") {
         try {
           const parsed = JSON.parse(val) as unknown;
