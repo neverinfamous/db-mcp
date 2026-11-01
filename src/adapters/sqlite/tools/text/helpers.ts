@@ -228,7 +228,9 @@ function preprocessTextToolParams(
         (cur === null && normalized[alias] !== null) ||
         (Array.isArray(cur) && cur.length === 0 && canonical === "columns") ||
         (typeof cur === "string" &&
-          cur.trim() === "" &&
+          (canonical === "search" && aliasMap === REPLACE_PARAM_ALIASES
+            ? cur.length === 0
+            : cur.trim() === "") &&
           (canonical === "table" ||
             canonical === "column" ||
             canonical === "columns" ||
@@ -248,7 +250,17 @@ function preprocessTextToolParams(
             canonical === "maxInvalid"))) &&
       normalized[alias] !== undefined &&
       normalized[alias] !== null &&
-      !(typeof normalized[alias] === "string" && normalized[alias].trim() === "")
+      !(
+        typeof normalized[alias] === "string" &&
+        (canonical === "replacement" ||
+        canonical === "separator" ||
+        canonical === "characters"
+          ? false
+          : canonical === "delimiter" ||
+              (canonical === "search" && aliasMap === REPLACE_PARAM_ALIASES)
+            ? normalized[alias].length === 0
+            : normalized[alias].trim() === "")
+      )
     ) {
       normalized[canonical] = normalized[alias];
     }
@@ -915,6 +927,9 @@ export function preprocessTrimParams(params: unknown): unknown {
       dotParts[1] &&
       dotParts[2] &&
       typeof result["column"] === "string" &&
+      /^['"`]?\s*(?:both|left|right|ltrim|rtrim|trim|start|end|leading|trailing|trim[\s_-]*(?:start|end|left|right)|all|sides)\s*['"`]?$/i.test(
+        result["column"].trim(),
+      ) &&
       (result["mode"] === undefined ||
         result["mode"] === null ||
         (typeof result["mode"] === "string" && result["mode"].trim() === ""))

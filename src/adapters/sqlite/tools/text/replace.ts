@@ -18,6 +18,7 @@ import { write } from "../../../../utils/annotations.js";
 import {
   quoteSingleIdentifier,
   parseTableReference,
+  unquoteIdentifier,
 } from "../../../../utils/identifiers.js";
 import {
   formatHandlerError,
@@ -66,21 +67,36 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
           let parsedTbl: ReturnType<typeof parseTableReference> | undefined;
           try {
             parsedTbl = parseTableReference(tableStr);
+            if (
+              parsedTbl.schema === undefined &&
+              unquoteIdentifier(tableStr.trim()) !== tableStr.trim()
+            ) {
+              const innerTbl = parseTableReference(
+                unquoteIdentifier(tableStr.trim()),
+              );
+              if (innerTbl.schema !== undefined && innerTbl.schema !== "") {
+                parsedTbl = innerTbl;
+              }
+            }
           } catch {
             // Ignore parse error and rethrow original validation error
           }
+          const cleanedVer = replaceStr
+            .trim()
+            .replace(/^["'`]+|["'`]+$/g, "")
+            .trim();
           if (
             parsedTbl?.schema !== undefined &&
             expectedVersion === undefined &&
-            /^-?\d+$/.test(replaceStr.trim()) &&
-            Number.isSafeInteger(Number(replaceStr.trim()))
+            /^[+-]?\d+$/.test(cleanedVer) &&
+            Number.isSafeInteger(Number(cleanedVer))
           ) {
             try {
               const fallbackCheck = await validateTableExists(
                 adapter,
                 parsedTbl.schema,
               );
-              expectedVersion = Number(replaceStr.trim());
+              expectedVersion = Number(cleanedVer);
               replaceStr = searchStr;
               searchStr = columnStr;
               columnStr = parsedTbl.table;
