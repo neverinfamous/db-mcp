@@ -3479,7 +3479,11 @@ function normalizePositionalPhase1(
       scopedKey === "introspection.diff") &&
     args.length >= 3
   ) {
-    const dynamicMapping: string[] = ["baseline", "target"];
+    const diffResult: Record<string, unknown> = {
+      baseline: args[0],
+      target: args[1],
+    };
+    const sectionStrings: string[] = [];
     for (let i = 2; i < args.length; i++) {
       const arg = args[i];
       if (
@@ -3494,20 +3498,34 @@ function normalizePositionalPhase1(
                 .trim()
                 .toLowerCase(),
             ))) &&
-        !dynamicMapping.includes("excludeSystemTables")
+        diffResult["excludeSystemTables"] === undefined
       ) {
-        dynamicMapping.push("excludeSystemTables");
+        diffResult["excludeSystemTables"] = arg;
+      } else if (typeof arg === "string") {
+        sectionStrings.push(arg);
       } else if (
         (Array.isArray(arg) ||
-          typeof arg === "string" ||
           arg instanceof Set ||
           Object.prototype.toString.call(arg) === "[object Set]") &&
-        !dynamicMapping.includes("sections")
+        diffResult["sections"] === undefined
       ) {
-        dynamicMapping.push("sections");
+        diffResult["sections"] = arg;
+      } else if (i === args.length - 1 && isRecord(arg)) {
+        for (const [k, v] of Object.entries(arg)) {
+          const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>
+            letter.toUpperCase(),
+          );
+          if (diffResult[camelKey] === undefined) {
+            diffResult[camelKey] = v;
+          }
+        }
       }
     }
-    effectiveParamMapping = dynamicMapping;
+    if (sectionStrings.length > 0 && diffResult["sections"] === undefined) {
+      diffResult["sections"] =
+        sectionStrings.length === 1 ? sectionStrings[0] : sectionStrings;
+    }
+    return diffResult;
   }
   if (
     methodName === "constraintAnalysis" ||

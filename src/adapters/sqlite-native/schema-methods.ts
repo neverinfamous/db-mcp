@@ -81,7 +81,7 @@ export async function listTables(
            p.pk
          FROM sqlite_master m
          LEFT JOIN pragma_table_info(m.name) p
-         WHERE m.name IN (${placeholders})
+         WHERE m.type IN ('table', 'view') AND m.name IN (${placeholders})
          ORDER BY m.name, p.cid`,
          safeTables
       );
@@ -143,7 +143,7 @@ export async function listTables(
            p.pk
          FROM sqlite_master m
          LEFT JOIN pragma_table_info(m.name) p
-         WHERE m.name IN (${placeholders})
+         WHERE m.type IN ('table', 'view') AND m.name IN (${placeholders})
          ORDER BY m.name, p.cid`,
          vBatch
       );

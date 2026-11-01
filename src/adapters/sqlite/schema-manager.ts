@@ -263,7 +263,7 @@ export class SchemaManager {
                p.hidden
              FROM sqlite_master m
              LEFT JOIN pragma_table_xinfo(m.name, 'main') p
-             WHERE m.name IN (${placeholders})
+             WHERE m.type IN ('table', 'view') AND m.name IN (${placeholders})
              ORDER BY m.name, p.cid`,
              sBatch
           );
@@ -339,7 +339,7 @@ export class SchemaManager {
              p.hidden
            FROM sqlite_master m
            LEFT JOIN pragma_table_xinfo(m.name, 'main') p
-           WHERE m.name IN (${placeholders})
+           WHERE m.type IN ('table', 'view') AND m.name IN (${placeholders})
            ORDER BY m.name, p.cid`,
            vBatch
         );

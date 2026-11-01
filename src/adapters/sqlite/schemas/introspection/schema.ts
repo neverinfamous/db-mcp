@@ -481,6 +481,17 @@ const normalizeDiffEndpoint = (val: unknown): unknown => {
   if (resolved !== null && resolved !== undefined && typeof resolved === "object") {
     if ("snapshot" in resolved) return resolved["snapshot" as keyof typeof resolved];
     if (Array.isArray(resolved)) return resolved.length === 0 ? {} : { tables: resolved };
+    const obj: Record<string, unknown> = { ...resolved };
+    const hasSnapshotSection =
+      Array.isArray(obj["tables"]) ||
+      Array.isArray(obj["views"]) ||
+      Array.isArray(obj["indexes"]) ||
+      Array.isArray(obj["triggers"]);
+    if (hasSnapshotSection) {
+      if (typeof obj["success"] === "boolean") delete obj["success"];
+      if (typeof obj["count"] === "number") delete obj["count"];
+      return obj;
+    }
   }
   return resolved;
 };
