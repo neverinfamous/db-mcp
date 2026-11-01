@@ -11223,6 +11223,7 @@ function normalizePositionalPhase5(
     if (
       args.length >= 2 &&
       typeof args[0] === "string" &&
+      !isTwoColString(args[0]) &&
       typeof args[1] === "string" &&
       !isTwoColString(args[1]) &&
       !isWhereString(args[1])
@@ -11247,6 +11248,7 @@ function normalizePositionalPhase5(
     if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
+      !isTwoColString(args[0]) &&
       typeof args[1] === "string" &&
       !isTwoColString(args[1]) &&
       !isWhereString(args[1])
@@ -11293,7 +11295,17 @@ function normalizePositionalPhase5(
         args = [combinedTbl, ...args.slice(2)];
       }
     }
-    if (
+    const isColsAt0 =
+      args.length >= 1 &&
+      (isTwoColArrayOrSet(args[0]) || isTwoColString(args[0]));
+    if (isColsAt0) {
+      effectiveParamMapping =
+        args.length >= 2 &&
+        typeof args[1] === "string" &&
+        !isWhereString(args[1])
+          ? ["columns", "table", "conditions"]
+          : ["columns", "conditions"];
+    } else if (
       args.length >= 2 &&
       (isTwoColArrayOrSet(args[1]) ||
         (isTwoColString(args[1]) &&

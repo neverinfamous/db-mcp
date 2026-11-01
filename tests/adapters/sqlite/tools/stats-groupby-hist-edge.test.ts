@@ -558,6 +558,71 @@ describe("Statistics GroupBy & Histogram Edge Cases", () => {
     expect(corrMixedIntReal.success).toBe(true);
     expect(corrMixedIntReal.correlation).toBe(-1);
 
+    const pctSchemaDottedCol = (await statsApi["statsPercentile"]?.({
+      schema: "aux_stats",
+      column: "aux_sales.x",
+      percentiles: [50],
+    })) as { success: boolean; column: string; count: number };
+    expect(pctSchemaDottedCol.success).toBe(true);
+    expect(pctSchemaDottedCol.column).toBe("x");
+    expect(pctSchemaDottedCol.count).toBe(3);
+
+    const corrSchemaDottedCols = (await statsApi["statsCorrelation"]?.({
+      schema: "aux_stats",
+      column1: "aux_sales.x",
+      column2: "aux_sales.y",
+    })) as {
+      success: boolean;
+      column1: string;
+      column2: string;
+      correlation: number | null;
+    };
+    expect(corrSchemaDottedCols.success).toBe(true);
+    expect(corrSchemaDottedCols.column1).toBe("x");
+    expect(corrSchemaDottedCols.column2).toBe("y");
+    expect(corrSchemaDottedCols.correlation).toBe(1);
+
+    const corrColsAt0WithSchema = (await statsApi["statsCorrelation"]?.(
+      ["aux_sales.x", "aux_sales.y"],
+      "aux_stats",
+    )) as {
+      success: boolean;
+      column1: string;
+      column2: string;
+      correlation: number | null;
+    };
+    expect(corrColsAt0WithSchema.success).toBe(true);
+    expect(corrColsAt0WithSchema.column1).toBe("x");
+    expect(corrColsAt0WithSchema.column2).toBe("y");
+    expect(corrColsAt0WithSchema.correlation).toBe(1);
+
+    const corrColsAt0Col2Qualified = (await statsApi["statsCorrelation"]?.(
+      ["x", "aux_sales.y"],
+      "aux_stats",
+    )) as {
+      success: boolean;
+      column1: string;
+      column2: string;
+      correlation: number | null;
+    };
+    expect(corrColsAt0Col2Qualified.success).toBe(true);
+    expect(corrColsAt0Col2Qualified.column1).toBe("x");
+    expect(corrColsAt0Col2Qualified.column2).toBe("y");
+    expect(corrColsAt0Col2Qualified.correlation).toBe(1);
+
+    const corrSingleArgCsv = (await statsApi["statsCorrelation"]?.(
+      "aux_stats.aux_sales.x, y",
+    )) as {
+      success: boolean;
+      column1: string;
+      column2: string;
+      correlation: number | null;
+    };
+    expect(corrSingleArgCsv.success).toBe(true);
+    expect(corrSingleArgCsv.column1).toBe("x");
+    expect(corrSingleArgCsv.column2).toBe("y");
+    expect(corrSingleArgCsv.correlation).toBe(1);
+
     // Schema-first, swapped stat, BigInt/string limit, and trailing schema/targetColumn/group options
     const gbMain5 = (await statsApi["statsGroupBy"]?.(
       "main",

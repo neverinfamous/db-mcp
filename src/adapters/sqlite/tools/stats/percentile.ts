@@ -59,7 +59,6 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
           quantiles: "percentiles",
           quantile: "percentiles",
         });
-        aliasedParams = resolveStatWhereAliases(aliasedParams);
         let unsplitTableCandidate: string | undefined;
         if (
           typeof aliasedParams === "object" &&
@@ -85,6 +84,7 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
         }
+        aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = PercentileSchema.parse(aliasedParams);
 
         let tableCheck: { schema: string; table: string };
@@ -188,7 +188,7 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
         if (count === 0) {
           return {
             success: true,
-            column: input.column,
+            column: resolvedCol,
             count: 0,
             percentiles: input.percentiles.map((p) => ({
               percentile: p === 0 ? 0 : p,
@@ -241,7 +241,7 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
 
         return {
           success: true,
-          column: input.column,
+          column: resolvedCol,
           count: count,
           percentiles,
         };

@@ -214,7 +214,6 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
           yColumn: "column2",
           y: "column2",
         });
-        aliasedParams = resolveStatWhereAliases(aliasedParams);
         let unsplitTableCandidate: string | undefined;
         if (
           typeof aliasedParams === "object" &&
@@ -222,6 +221,19 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
           !Array.isArray(aliasedParams)
         ) {
           const rec = aliasedParams as Record<string, unknown>;
+          if (
+            typeof rec["table"] === "string" &&
+            rec["column1"] === undefined &&
+            rec["column2"] === undefined
+          ) {
+            const parsedFromTable = parseCorrelationColumns(rec["table"]);
+            if (parsedFromTable !== null && parsedFromTable.length === 2) {
+              unsplitTableCandidate = rec["table"];
+              rec["table"] = undefined;
+              rec["column1"] = parsedFromTable[0];
+              rec["column2"] = parsedFromTable[1];
+            }
+          }
           const hasTable =
             typeof rec["table"] === "string" && rec["table"].trim() !== "";
           if (!hasTable) {
@@ -277,6 +289,7 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
         }
+        aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = CorrelationSchema.parse(aliasedParams);
 
         let tableCheck: { schema: string; table: string };
@@ -313,6 +326,24 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
                   recovered = await validateTableExists(adapter, candidate);
                   input.table = candidate;
                   input.column1 = splitCol.column;
+                  break;
+                } catch {
+                  // ignore
+                }
+              }
+            }
+          }
+          if (!recovered && !input.table.includes(".") && input.column2.includes(".")) {
+            const splitCol = splitDottedTableColumn(input.column2);
+            if (splitCol !== null) {
+              for (const candidate of [
+                `${input.table}.${splitCol.table}`,
+                `${splitCol.table}.${input.table}`,
+              ]) {
+                try {
+                  recovered = await validateTableExists(adapter, candidate);
+                  input.table = candidate;
+                  input.column2 = splitCol.column;
                   break;
                 } catch {
                   // ignore
@@ -407,8 +438,8 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
           const sampleCount = avgRow ? Number(avgRow["n"]) : 0;
           return {
             success: true,
-            column1: input.column1,
-            column2: input.column2,
+            column1: bareCol1,
+            column2: bareCol2,
             n: sampleCount,
             sampleSize: sampleCount,
             correlation: null,
@@ -476,8 +507,8 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
         if (isConstX || isConstY) {
           return {
             success: true,
-            column1: input.column1,
-            column2: input.column2,
+            column1: bareCol1,
+            column2: bareCol2,
             n,
             sampleSize: n,
             correlation: null,
@@ -634,8 +665,8 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
 
         return {
           success: true,
-          column1: input.column1,
-          column2: input.column2,
+          column1: bareCol1,
+          column2: bareCol2,
           n,
           sampleSize: n,
           correlation: roundedCorrelation,
