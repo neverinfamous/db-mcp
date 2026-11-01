@@ -17684,12 +17684,15 @@ function normalizePositionalPhase7(
           );
         const isSchemaPrefix =
           ["main", "temp"].includes(cleanArg0.toLowerCase()) ||
-          (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+          ["main", "temp"].includes(cleanArg1.toLowerCase()) ||
+          ((/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1)) &&
             /^[a-zA-Z_][a-zA-Z0-9_.-]*$/.test(cleanCol));
         if (
           isSchemaPrefix &&
+          cleanArg0 !== "" &&
           cleanArg1 !== "" &&
-          !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          !args[0].trim().startsWith("$") &&
           !rawTbl.startsWith("$") &&
           !rawCol.startsWith("$") &&
           !rawCol.startsWith("[") &&
@@ -17697,7 +17700,23 @@ function normalizePositionalPhase7(
           !/^(?:true|false|-?\d+)$/i.test(rawCol) &&
           !isWhereLikeCol
         ) {
-          if (/^[a-zA-Z_][a-zA-Z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl)) {
+          const isSwappedSchema =
+            (["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+              !["main", "temp"].includes(cleanArg0.toLowerCase())) ||
+            (!["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+              !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1));
+          if (isSwappedSchema) {
+            const rawArg0 = args[0].trim();
+            const combinedTbl =
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+              /^["'`[].*["'`\]]$/.test(rawArg0)
+                ? `${cleanArg1}.${rawArg0}`
+                : `"${cleanArg1}"."${cleanArg0.replace(/"/g, '""')}"`;
+            args = [combinedTbl, ...args.slice(2)];
+          } else if (
+            /^[a-zA-Z_][a-zA-Z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl)
+          ) {
             const dotIdx = rawTbl.indexOf(".");
             const tblPart = rawTbl.slice(0, dotIdx);
             const colPart = rawTbl.slice(dotIdx + 1);
@@ -17732,20 +17751,28 @@ function normalizePositionalPhase7(
           "tbl" in args[2]
         ) &&
         (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
-          (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
-            ("column" in args[2] ||
-              "columnName" in args[2] ||
-              "column_name" in args[2] ||
-              "jsonColumn" in args[2] ||
-              "json_column" in args[2] ||
-              "dataColumn" in args[2] ||
-              "data_column" in args[2]))) &&
+          ["main", "temp"].includes(cleanArg1.toLowerCase()) ||
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1)) &&
+        cleanArg0 !== "" &&
         cleanArg1 !== "" &&
+        !args[0].trim().startsWith("$") &&
         !rawTbl.startsWith("$")
       ) {
-        const combinedTbl =
-          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
-          /^["'`[].*["'`\]]$/.test(rawTbl)
+        const isSwappedSchema =
+          (["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+            !["main", "temp"].includes(cleanArg0.toLowerCase())) ||
+          (!["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+            !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1));
+        const rawArg0 = args[0].trim();
+        const combinedTbl = isSwappedSchema
+          ? /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+            /^["'`[].*["'`\]]$/.test(rawArg0)
+            ? `${cleanArg1}.${rawArg0}`
+            : `"${cleanArg1}"."${cleanArg0.replace(/"/g, '""')}"`
+          : /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+              /^["'`[].*["'`\]]$/.test(rawTbl)
             ? `${cleanArg0}.${rawTbl}`
             : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
@@ -25849,6 +25876,16 @@ function getConditionOptionKeys(
               scopedKey === "json.query"
             )
               return new Set([
+                          "tableName",
+                          "table_name",
+                          "tbl",
+                          ...(["table"].filter(
+                            () =>
+                              result["table"] === undefined ||
+                              argKeys.length > 1 ||
+                              Reflect.get(arg, "table") === result["table"],
+                          )),
+                          ...(argKeys.length > 1 ? ["name"] : []),
                           "conditions",
                           "condition",
                           "filter",
@@ -25865,6 +25902,19 @@ function getConditionOptionKeys(
                           "database",
                           "db",
                           "alias",
+                          ...(result["column"] === undefined
+                            ? [
+                                "column",
+                                "columnName",
+                                "column_name",
+                                "col",
+                                "field",
+                                "jsonColumn",
+                                "json_column",
+                                "dataColumn",
+                                "data_column",
+                              ]
+                            : []),
                           ...(result["paths"] !== undefined ||
                           result["selectPaths"] !== undefined
                             ? []
