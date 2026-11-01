@@ -45,6 +45,10 @@ export default defineConfig({
           name: "unit",
           isolate: false,
           exclude: [...BASE_EXCLUDE, ...ISOLATED_MOCK_TESTS],
+          benchmark: {
+            include: [],
+            exclude: ["**/*"],
+          },
         },
       },
       {
@@ -54,6 +58,10 @@ export default defineConfig({
           isolate: true,
           include: ISOLATED_MOCK_TESTS,
           exclude: BASE_EXCLUDE,
+          benchmark: {
+            include: ["tests/benchmarks/**/*.bench.ts"],
+            suppressExportGetterWarnings: true,
+          },
         },
       },
     ],
@@ -65,6 +73,7 @@ export default defineConfig({
     },
     benchmark: {
       include: ["tests/benchmarks/**/*.bench.ts"],
+      suppressExportGetterWarnings: true,
     },
     testTimeout: 30000,
     hookTimeout: 30000,

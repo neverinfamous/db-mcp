@@ -7,7 +7,7 @@
  * Run: npm run bench
  */
 
-import { describe, bench, vi } from "vitest";
+import { test, vi } from "vitest";
 import {
   validateIdentifier,
   sanitizeIdentifier,
@@ -95,42 +95,21 @@ function validateSql(sql: string, isReadOnly: boolean): void {
 // ---------------------------------------------------------------------------
 // 1. Identifier Sanitization
 // ---------------------------------------------------------------------------
-describe("Identifier Sanitization", () => {
-  bench(
-    'validateIdentifier("users")',
-    () => {
+test("Identifier Sanitization", async ({ bench }) => {
+  await bench.compare(
+    bench('validateIdentifier("users")', () => {
       validateIdentifier("users");
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    'sanitizeIdentifier("user_profiles")',
-    () => {
+    }),
+    bench('sanitizeIdentifier("user_profiles")', () => {
       sanitizeIdentifier("user_profiles");
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    'quoteIdentifier("outer") — reserved keyword',
-    () => {
+    }),
+    bench('quoteIdentifier("outer") — reserved keyword', () => {
       quoteIdentifier("outer");
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    'sanitizeTableName("users")',
-    () => {
+    }),
+    bench('sanitizeTableName("users")', () => {
       sanitizeTableName("users");
-    },
-    { iterations: 5000, warmupIterations: 50 },
-  );
-
-  bench(
-    "createColumnList(10 columns)",
-    () => {
+    }),
+    bench("createColumnList(10 columns)", () => {
       createColumnList([
         "id",
         "name",
@@ -143,13 +122,8 @@ describe("Identifier Sanitization", () => {
         "avatar",
         "score",
       ]);
-    },
-    { iterations: 3000, warmupIterations: 30 },
-  );
-
-  bench(
-    "needsQuoting() x6 identifiers",
-    () => {
+    }),
+    bench("needsQuoting() x6 identifiers", () => {
       const ids = [
         "users",
         "UserProfile",
@@ -159,90 +133,63 @@ describe("Identifier Sanitization", () => {
         "create",
       ];
       for (const id of ids) needsQuoting(id);
-    },
-    { iterations: 5000, warmupIterations: 50 },
+    }),
+    { iterations: 3000, warmupIterations: 30, time: 100, warmupTime: 20 },
   );
 });
 
 // ---------------------------------------------------------------------------
 // 2. WHERE Clause Validation
 // ---------------------------------------------------------------------------
-describe("WHERE Clause Validation", () => {
-  bench(
-    "sanitizeWhereClause(simple)",
-    () => {
+test("WHERE Clause Validation", async ({ bench }) => {
+  await bench.compare(
+    bench("sanitizeWhereClause(simple)", () => {
       sanitizeWhereClause("price > 10");
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "sanitizeWhereClause(complex, ~110 chars)",
-    () => {
+    }),
+    bench("sanitizeWhereClause(complex, ~110 chars)", () => {
       sanitizeWhereClause(
         "status = 'active' AND created_at > '2025-01-01' AND (role = 'admin' OR role = 'moderator') AND deleted_at IS NULL",
       );
-    },
-    { iterations: 5000, warmupIterations: 50 },
-  );
-
-  bench(
-    "sanitizeWhereClause()",
-    () => {
+    }),
+    bench("sanitizeWhereClause()", () => {
       sanitizeWhereClause("id = 1 AND active = 1");
-    },
-    { iterations: 5000, warmupIterations: 50 },
-  );
-
-  bench(
-    "sanitizeWhereClause(blocked — early rejection)",
-    () => {
+    }),
+    bench("sanitizeWhereClause(blocked — early rejection)", () => {
       try {
         sanitizeWhereClause("1=1; DROP TABLE users;--");
       } catch {
         // Expected
       }
-    },
-    { iterations: 5000, warmupIterations: 50 },
+    }),
+    { iterations: 5000, warmupIterations: 50, time: 100, warmupTime: 20 },
   );
 });
 
 // ---------------------------------------------------------------------------
 // 3. SQL Query Validation
 // ---------------------------------------------------------------------------
-describe("SQL Query Validation", () => {
-  bench(
-    "validateQuery(simple SELECT)",
-    () => {
+test("SQL Query Validation", async ({ bench }) => {
+  await bench.compare(
+    bench("validateQuery(simple SELECT)", () => {
       validateSql("SELECT * FROM users WHERE id = ?", true);
-    },
-    { iterations: 5000, warmupIterations: 50 },
-  );
-
-  bench(
-    "validateQuery(complex SELECT, ~160 chars)",
-    () => {
+    }),
+    bench("validateQuery(complex SELECT, ~160 chars)", () => {
       validateSql(
         "SELECT u.id, u.name, (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id) as order_count FROM users u WHERE u.active = 1 ORDER BY u.created_at DESC LIMIT 50",
         true,
       );
-    },
-    { iterations: 3000, warmupIterations: 30 },
-  );
-
-  bench(
-    "validateQuery(INSERT, write mode)",
-    () => {
+    }),
+    bench("validateQuery(INSERT, write mode)", () => {
       validateSql("INSERT INTO users (name, email) VALUES (?, ?)", false);
-    },
-    { iterations: 5000, warmupIterations: 50 },
+    }),
+    { iterations: 3000, warmupIterations: 30, time: 100, warmupTime: 20 },
   );
 });
 
 // ---------------------------------------------------------------------------
 // 4. Metadata Cache Operations
 // ---------------------------------------------------------------------------
-describe("Metadata Cache Operations", () => {
+test("Metadata Cache Operations", async ({ bench }) => {
   const cache = new Map<string, { data: unknown; timestamp: number }>();
   const TTL_MS = 30000;
   cache.set("schema", {
@@ -254,24 +201,18 @@ describe("Metadata Cache Operations", () => {
     timestamp: Date.now(),
   });
 
-  bench(
-    "cache hit + miss pattern",
-    () => {
+  await bench.compare(
+    bench("cache hit + miss pattern", () => {
       const entry = cache.get("schema");
       if (entry && Date.now() - entry.timestamp <= TTL_MS) {
         void entry.data;
       }
       cache.get("nonexistent");
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "cache set + delete pattern",
-    () => {
+    }),
+    bench("cache set + delete pattern", () => {
       cache.set("key", { data: "value", timestamp: Date.now() });
       cache.delete("key");
-    },
-    { iterations: 10000, warmupIterations: 100 },
+    }),
+    { iterations: 10000, warmupIterations: 100, time: 100, warmupTime: 20 },
   );
 });

@@ -8,7 +8,7 @@
  * Run: npm run bench
  */
 
-import { describe, bench, vi } from "vitest";
+import { test, vi } from "vitest";
 import { z } from "zod";
 
 // Suppress logger output
@@ -71,7 +71,7 @@ const ListTablesSchema = z
     includeSystem: z.boolean().optional().default(false),
   })
   .optional()
-  .default({});
+  .default({ includeSystem: false });
 
 const DescribeTableSchema = z.object({
   table: z.string().min(1),
@@ -169,63 +169,36 @@ const LargeBatchSchema = z.object({
 // ---------------------------------------------------------------------------
 // 1. Simple Schema Parsing
 // ---------------------------------------------------------------------------
-describe("Simple Schema Parsing", () => {
-  bench(
-    "ReadQuerySchema.parse(simple)",
-    () => {
+test("Simple Schema Parsing", async ({ bench }) => {
+  await bench.compare(
+    bench("ReadQuerySchema.parse(simple)", () => {
       ReadQuerySchema.parse(simpleReadPayload);
-    },
-    { iterations: 5000, warmupIterations: 100 },
-  );
-
-  bench(
-    "WriteQuerySchema.parse(simple)",
-    () => {
+    }),
+    bench("WriteQuerySchema.parse(simple)", () => {
       WriteQuerySchema.parse(simpleWritePayload);
-    },
-    { iterations: 5000, warmupIterations: 50 },
-  );
-
-  bench(
-    "ListTablesSchema.parse(undefined → default)",
-    () => {
+    }),
+    bench("ListTablesSchema.parse(undefined → default)", () => {
       ListTablesSchema.parse(undefined);
-    },
-    { iterations: 5000, warmupIterations: 50 },
-  );
-
-  bench(
-    "DescribeTableSchema.parse(simple)",
-    () => {
+    }),
+    bench("DescribeTableSchema.parse(simple)", () => {
       DescribeTableSchema.parse(describePayload);
-    },
-    { iterations: 5000, warmupIterations: 50 },
+    }),
+    { iterations: 5000, warmupIterations: 50, time: 100, warmupTime: 20 },
   );
 });
 
 // ---------------------------------------------------------------------------
 // 2. Complex Schema Parsing (nested objects, arrays)
 // ---------------------------------------------------------------------------
-describe("Complex Schema Parsing", () => {
-  bench(
-    "CreateTableSchema.parse(6 columns + defaults)",
-    () => {
+test("Complex Schema Parsing", async ({ bench }) => {
+  await bench.compare(
+    bench("CreateTableSchema.parse(6 columns + defaults)", () => {
       CreateTableSchema.parse(createTablePayload);
-    },
-    { iterations: 1000, warmupIterations: 50 },
-  );
-
-  bench(
-    "CreateIndexSchema.parse(2 columns, unique)",
-    () => {
+    }),
+    bench("CreateIndexSchema.parse(2 columns, unique)", () => {
       CreateIndexSchema.parse(createIndexPayload);
-    },
-    { iterations: 3000, warmupIterations: 30 },
-  );
-
-  bench(
-    "MigrationApplySchema.parse(full payload)",
-    () => {
+    }),
+    bench("MigrationApplySchema.parse(full payload)", () => {
       MigrationApplySchema.parse({
         version: "1.0.0",
         migrationSql: "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT)",
@@ -234,76 +207,50 @@ describe("Complex Schema Parsing", () => {
         sourceSystem: "agent",
         appliedBy: "antigravity",
       });
-    },
-    { iterations: 3000, warmupIterations: 50 },
-  );
-
-  bench(
-    "MigrationRollbackSchema.parse(by version + dryRun)",
-    () => {
+    }),
+    bench("MigrationRollbackSchema.parse(by version + dryRun)", () => {
       MigrationRollbackSchema.parse({ version: "1.0.0", dryRun: true });
-    },
-    { iterations: 5000, warmupIterations: 100 },
+    }),
+    { iterations: 1000, warmupIterations: 30, time: 100, warmupTime: 20 },
   );
 });
 
 // ---------------------------------------------------------------------------
 // 3. Large Payload Parsing
 // ---------------------------------------------------------------------------
-describe("Large Payload Parsing", () => {
-  bench(
-    "LargeBatchSchema.parse(100 statements)",
-    () => {
-      LargeBatchSchema.parse({ statements: largeBatchStatements });
-    },
-    { iterations: 200, warmupIterations: 20 },
-  );
+test("Large Payload Parsing", async ({ bench }) => {
+  await bench("LargeBatchSchema.parse(100 statements)", () => {
+    LargeBatchSchema.parse({ statements: largeBatchStatements });
+  }).run({ iterations: 200, warmupIterations: 20, time: 100, warmupTime: 20 });
 });
 
 // ---------------------------------------------------------------------------
 // 4. Validation Failure (Rejection Speed)
 // ---------------------------------------------------------------------------
-describe("Validation Failure Paths", () => {
-  bench(
-    "ReadQuerySchema.parse(missing sql — safeParse)",
-    () => {
+test("Validation Failure Paths", async ({ bench }) => {
+  await bench.compare(
+    bench("ReadQuerySchema.parse(missing sql — safeParse)", () => {
       ReadQuerySchema.safeParse({});
-    },
-    { iterations: 5000, warmupIterations: 50 },
-  );
-
-  bench(
-    "CreateTableSchema.parse(empty columns — safeParse)",
-    () => {
+    }),
+    bench("CreateTableSchema.parse(empty columns — safeParse)", () => {
       CreateTableSchema.safeParse({ table: "test", columns: [] });
-    },
-    { iterations: 3000, warmupIterations: 30 },
-  );
-
-  bench(
-    "CreateIndexSchema.parse(missing all required — safeParse)",
-    () => {
+    }),
+    bench("CreateIndexSchema.parse(missing all required — safeParse)", () => {
       CreateIndexSchema.safeParse({});
-    },
-    { iterations: 3000, warmupIterations: 30 },
-  );
-
-  bench(
-    "WriteQuerySchema.parse(wrong param types — safeParse)",
-    () => {
+    }),
+    bench("WriteQuerySchema.parse(wrong param types — safeParse)", () => {
       WriteQuerySchema.safeParse({ sql: 123, params: "not-an-array" });
-    },
-    { iterations: 3000, warmupIterations: 30 },
+    }),
+    { iterations: 3000, warmupIterations: 30, time: 100, warmupTime: 20 },
   );
 });
 
 // ---------------------------------------------------------------------------
 // 5. JSON Schema Conversion (Registration-time)
 // ---------------------------------------------------------------------------
-describe("JSON Schema Conversion", () => {
-  bench(
-    "ReadQuerySchema → shape extraction",
-    () => {
+test("JSON Schema Conversion", async ({ bench }) => {
+  await bench.compare(
+    bench("ReadQuerySchema → shape extraction", () => {
       const shape = ReadQuerySchema.shape;
       const keys = Object.keys(shape);
       const properties: Record<string, { type: string }> = {};
@@ -315,13 +262,8 @@ describe("JSON Schema Conversion", () => {
         properties,
         required: [],
       });
-    },
-    { iterations: 5000, warmupIterations: 50 },
-  );
-
-  bench(
-    "CreateTableSchema → shape extraction",
-    () => {
+    }),
+    bench("CreateTableSchema → shape extraction", () => {
       const shape = CreateTableSchema.shape;
       const keys = Object.keys(shape);
       const properties: Record<string, { type: string }> = {};
@@ -333,15 +275,15 @@ describe("JSON Schema Conversion", () => {
         properties,
         required: [],
       });
-    },
-    { iterations: 3000, warmupIterations: 30 },
+    }),
+    { iterations: 3000, warmupIterations: 30, time: 100, warmupTime: 20 },
   );
 });
 
 // ---------------------------------------------------------------------------
 // 6. Raw Zod Overhead Baseline
 // ---------------------------------------------------------------------------
-describe("Raw Zod Overhead Baseline", () => {
+test("Raw Zod Overhead Baseline", async ({ bench }) => {
   const trivialSchema = z.object({ x: z.number() });
   const mediumSchema = z.object({
     a: z.string(),
@@ -351,17 +293,11 @@ describe("Raw Zod Overhead Baseline", () => {
     e: z.object({ f: z.string(), g: z.number() }).optional(),
   });
 
-  bench(
-    "trivial z.object({x: z.number()}).parse()",
-    () => {
+  await bench.compare(
+    bench("trivial z.object({x: z.number()}).parse()", () => {
       trivialSchema.parse({ x: 42 });
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "medium schema (5 fields, nested object)",
-    () => {
+    }),
+    bench("medium schema (5 fields, nested object)", () => {
       mediumSchema.parse({
         a: "hello",
         b: 42,
@@ -369,7 +305,7 @@ describe("Raw Zod Overhead Baseline", () => {
         d: ["a", "b"],
         e: { f: "nested", g: 1 },
       });
-    },
-    { iterations: 5000, warmupIterations: 50 },
+    }),
+    { iterations: 5000, warmupIterations: 50, time: 100, warmupTime: 20 },
   );
 });

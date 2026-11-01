@@ -8,7 +8,7 @@
  * Run: npm run bench
  */
 
-import { describe, bench, vi } from "vitest";
+import { test, vi } from "vitest";
 
 // Suppress logger output
 vi.mock("../../src/utils/logger/index.js", () => ({
@@ -95,46 +95,34 @@ const COLUMN_INFO = [
 // ---------------------------------------------------------------------------
 // 1. PRAGMA Operations
 // ---------------------------------------------------------------------------
-describe("PRAGMA Operations", () => {
-  bench(
-    "PRAGMA lookup (Map.get)",
-    () => {
+test("PRAGMA Operations", async ({ bench }) => {
+  await bench.compare(
+    bench("PRAGMA lookup (Map.get)", () => {
       PRAGMA_MAP.get("journal_mode");
       PRAGMA_MAP.get("foreign_keys");
       PRAGMA_MAP.get("busy_timeout");
-    },
-    { iterations: 50000, warmupIterations: 500 },
-  );
-
-  bench(
-    "PRAGMA full scan (10 settings)",
-    () => {
+    }),
+    bench("PRAGMA full scan (10 settings)", () => {
       const settings: Record<string, unknown> = {};
       for (const [key, value] of PRAGMA_MAP) {
         settings[key] = value;
       }
       void settings;
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "PRAGMA result serialization",
-    () => {
+    }),
+    bench("PRAGMA result serialization", () => {
       const result = Object.fromEntries(PRAGMA_MAP);
       void JSON.stringify(result);
-    },
-    { iterations: 5000, warmupIterations: 50 },
+    }),
+    { iterations: 5000, warmupIterations: 50, time: 100, warmupTime: 20 },
   );
 });
 
 // ---------------------------------------------------------------------------
 // 2. Table Listing & Metadata
 // ---------------------------------------------------------------------------
-describe("Table Listing & Metadata", () => {
-  bench(
-    "filter user tables (exclude sqlite_%)",
-    () => {
+test("Table Listing & Metadata", async ({ bench }) => {
+  await bench.compare(
+    bench("filter user tables (exclude sqlite_%)", () => {
       const allTables = [
         ...TABLE_METADATA,
         {
@@ -150,13 +138,8 @@ describe("Table Listing & Metadata", () => {
       ];
       const userTables = allTables.filter((t) => !t.name.startsWith("sqlite_"));
       void userTables.length;
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "column info extraction (6 columns)",
-    () => {
+    }),
+    bench("column info extraction (6 columns)", () => {
       const columns = COLUMN_INFO.map((col) => ({
         name: col.name,
         type: col.type,
@@ -164,28 +147,23 @@ describe("Table Listing & Metadata", () => {
         primaryKey: col.pk === 1,
       }));
       void columns;
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "generate CREATE TABLE DDL from column info",
-    () => {
+    }),
+    bench("generate CREATE TABLE DDL from column info", () => {
       const parts = COLUMN_INFO.map(
         (col) =>
           `"${col.name}" ${col.type}${col.pk ? " PRIMARY KEY" : ""}${col.notnull ? " NOT NULL" : ""}`,
       );
       const ddl = `CREATE TABLE "users" (${parts.join(", ")})`;
       void ddl;
-    },
-    { iterations: 5000, warmupIterations: 50 },
+    }),
+    { iterations: 5000, warmupIterations: 50, time: 100, warmupTime: 20 },
   );
 });
 
 // ---------------------------------------------------------------------------
 // 3. Query Result Processing
 // ---------------------------------------------------------------------------
-describe("Query Result Processing", () => {
+test("Query Result Processing", async ({ bench }) => {
   // Simulated query results of various sizes
   const smallResult = {
     columns: ["id", "name", "email"],
@@ -206,25 +184,14 @@ describe("Query Result Processing", () => {
     ]),
   };
 
-  bench(
-    "small result → JSON serialization (2 rows)",
-    () => {
+  await bench.compare(
+    bench("small result → JSON serialization (2 rows)", () => {
       void JSON.stringify(smallResult);
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "medium result → JSON serialization (100 rows)",
-    () => {
+    }),
+    bench("medium result → JSON serialization (100 rows)", () => {
       void JSON.stringify(mediumResult);
-    },
-    { iterations: 1000, warmupIterations: 10 },
-  );
-
-  bench(
-    "result → column-keyed objects (2 rows)",
-    () => {
+    }),
+    bench("result → column-keyed objects (2 rows)", () => {
       const objects = smallResult.rows.map((row) => {
         const obj: Record<string, unknown> = {};
         for (let i = 0; i < smallResult.columns.length; i++) {
@@ -236,13 +203,8 @@ describe("Query Result Processing", () => {
         return obj;
       });
       void objects;
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "result → column-keyed objects (100 rows)",
-    () => {
+    }),
+    bench("result → column-keyed objects (100 rows)", () => {
       const objects = mediumResult.rows.map((row) => {
         const obj: Record<string, unknown> = {};
         for (let i = 0; i < mediumResult.columns.length; i++) {
@@ -254,15 +216,15 @@ describe("Query Result Processing", () => {
         return obj;
       });
       void objects;
-    },
-    { iterations: 500, warmupIterations: 10 },
+    }),
+    { iterations: 500, warmupIterations: 10, time: 100, warmupTime: 20 },
   );
 });
 
 // ---------------------------------------------------------------------------
 // 4. JSON Path Validation (SQLite JSON operations)
 // ---------------------------------------------------------------------------
-describe("JSON Path Validation", () => {
+test("JSON Path Validation", async ({ bench }) => {
   const validPaths = [
     "$.name",
     "$.address.city",
@@ -271,39 +233,23 @@ describe("JSON Path Validation", () => {
   ];
   const invalidPaths = ["name", "..invalid", "$[", "$."];
 
-  bench(
-    "validate JSON path (4 valid paths)",
-    () => {
+  await bench.compare(
+    bench("validate JSON path (4 valid paths)", () => {
       for (const path of validPaths) {
         const isValid = path.startsWith("$") && !/[;'"\\]/.test(path);
         void isValid;
       }
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "validate JSON path (4 invalid paths)",
-    () => {
+    }),
+    bench("validate JSON path (4 invalid paths)", () => {
       for (const path of invalidPaths) {
         const isValid = path.startsWith("$") && !/[;'"\\]/.test(path);
         void isValid;
       }
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "JSON.parse() small payload",
-    () => {
+    }),
+    bench("JSON.parse() small payload", () => {
       void JSON.parse('{"name":"Alice","age":30,"active":true}');
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "JSON.parse() medium payload (100 items)",
-    () => {
+    }),
+    bench("JSON.parse() medium payload (100 items)", () => {
       const json = JSON.stringify(
         Array.from({ length: 100 }, (_, i) => ({
           id: i,
@@ -312,15 +258,15 @@ describe("JSON Path Validation", () => {
         })),
       );
       void JSON.parse(json);
-    },
-    { iterations: 1000, warmupIterations: 10 },
+    }),
+    { iterations: 1000, warmupIterations: 10, time: 100, warmupTime: 20 },
   );
 });
 
 // ---------------------------------------------------------------------------
 // 5. Schema Cache Operations
 // ---------------------------------------------------------------------------
-describe("Schema Cache Operations", () => {
+test("Schema Cache Operations", async ({ bench }) => {
   const schemaCache = new Map<
     string,
     { data: unknown; timestamp: number; version: number }
@@ -339,33 +285,22 @@ describe("Schema Cache Operations", () => {
     version: 1,
   });
 
-  bench(
-    "cache check (hit + freshness validation)",
-    () => {
+  await bench.compare(
+    bench("cache check (hit + freshness validation)", () => {
       const entry = schemaCache.get("tables");
       if (entry && Date.now() - entry.timestamp < CACHE_TTL) {
         void entry.data;
       }
-    },
-    { iterations: 50000, warmupIterations: 500 },
-  );
-
-  bench(
-    "cache invalidation (delete pattern)",
-    () => {
+    }),
+    bench("cache invalidation (delete pattern)", () => {
       schemaCache.set("temp", {
         data: null,
         timestamp: Date.now(),
         version: 1,
       });
       schemaCache.delete("temp");
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "cache full refresh (8 tables)",
-    () => {
+    }),
+    bench("cache full refresh (8 tables)", () => {
       for (const table of TABLE_METADATA) {
         schemaCache.set(`columns:${table.name}`, {
           data: COLUMN_INFO,
@@ -373,7 +308,7 @@ describe("Schema Cache Operations", () => {
           version: schemaCache.get(`columns:${table.name}`)?.version ?? 0 + 1,
         });
       }
-    },
-    { iterations: 3000, warmupIterations: 30 },
+    }),
+    { iterations: 3000, warmupIterations: 30, time: 100, warmupTime: 20 },
   );
 });

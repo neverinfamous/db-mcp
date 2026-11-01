@@ -8,7 +8,7 @@
  * Run: npm run bench
  */
 
-import { describe, bench, vi } from "vitest";
+import { test, vi } from "vitest";
 import type { ToolDefinition } from "../../src/types/index.js";
 
 // Suppress logger output
@@ -109,54 +109,37 @@ for (const name of toolNames) {
 // ---------------------------------------------------------------------------
 // 1. Tool Lookup by Name
 // ---------------------------------------------------------------------------
-describe("Tool Lookup by Name", () => {
-  bench(
-    "Map.get() single — sqlite_read_query",
-    () => {
+test("Tool Lookup by Name", async ({ bench }) => {
+  await bench.compare(
+    bench("Map.get() single — sqlite_read_query", () => {
       handlerMap.get("sqlite_read_query");
-    },
-    { iterations: 50000, warmupIterations: 500 },
-  );
-
-  bench(
-    "Map.get() x25 tools (full registry scan)",
-    () => {
+    }),
+    bench("Map.get() x25 tools (full registry scan)", () => {
       for (const name of toolNames) {
         handlerMap.get(name);
       }
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "Map.has() unknown tool",
-    () => {
+    }),
+    bench("Map.has() unknown tool", () => {
       handlerMap.has("sqlite_nonexistent_tool");
-    },
-    { iterations: 50000, warmupIterations: 500 },
-  );
-
-  bench(
-    "toolRegistry.get() → definition access",
-    () => {
+    }),
+    bench("toolRegistry.get() → definition access", () => {
       const def = toolRegistry.get("sqlite_read_query");
       if (def) {
         void def.name;
         void def.group;
         void def.inputSchema;
       }
-    },
-    { iterations: 30000, warmupIterations: 300 },
+    }),
+    { iterations: 10000, warmupIterations: 100, time: 100, warmupTime: 20 },
   );
 });
 
 // ---------------------------------------------------------------------------
 // 2. Error Response Construction
 // ---------------------------------------------------------------------------
-describe("Error Response Construction", () => {
-  bench(
-    "Structured error (simple)",
-    () => {
+test("Error Response Construction", async ({ bench }) => {
+  await bench.compare(
+    bench("Structured error (simple)", () => {
       const error = {
         content: [
           {
@@ -170,13 +153,8 @@ describe("Error Response Construction", () => {
         ],
       };
       void error;
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "Structured error (with context)",
-    () => {
+    }),
+    bench("Structured error (with context)", () => {
       const error = {
         content: [
           {
@@ -196,13 +174,8 @@ describe("Error Response Construction", () => {
         ],
       };
       void error;
-    },
-    { iterations: 5000, warmupIterations: 50 },
-  );
-
-  bench(
-    "Error.message extraction + stack flattening",
-    () => {
+    }),
+    bench("Error.message extraction + stack flattening", () => {
       try {
         throw new Error("Test error for benchmarking");
       } catch (e) {
@@ -210,18 +183,17 @@ describe("Error Response Construction", () => {
         const flat = (err.stack ?? "").replace(/\n/g, " → ");
         void flat;
       }
-    },
-    { iterations: 5000, warmupIterations: 50 },
+    }),
+    { iterations: 5000, warmupIterations: 50, time: 100, warmupTime: 20 },
   );
 });
 
 // ---------------------------------------------------------------------------
 // 3. Progress Notification Overhead
 // ---------------------------------------------------------------------------
-describe("Progress Notification Overhead", () => {
-  bench(
-    "construct progress payload",
-    () => {
+test("Progress Notification Overhead", async ({ bench }) => {
+  await bench.compare(
+    bench("construct progress payload", () => {
       const progress = {
         progressToken: "token-123",
         progress: 42,
@@ -229,13 +201,8 @@ describe("Progress Notification Overhead", () => {
         message: "Processing row 42 of 100",
       };
       void JSON.stringify(progress);
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "10 incremental progress updates",
-    () => {
+    }),
+    bench("10 incremental progress updates", () => {
       for (let i = 0; i < 10; i++) {
         void JSON.stringify({
           progressToken: "token-123",
@@ -244,37 +211,31 @@ describe("Progress Notification Overhead", () => {
           message: `Step ${String(i + 1)} of 10`,
         });
       }
-    },
-    { iterations: 5000, warmupIterations: 50 },
+    }),
+    { iterations: 5000, warmupIterations: 50, time: 100, warmupTime: 20 },
   );
 });
 
 // ---------------------------------------------------------------------------
 // 4. Full Handler Wrapper Pipeline (Simulated)
 // ---------------------------------------------------------------------------
-describe("Handler Wrapper Pipeline", () => {
-  bench(
-    "lookup → handler → serialize (sync simulation)",
-    () => {
+test("Handler Wrapper Pipeline", async ({ bench }) => {
+  await bench.compare(
+    bench("lookup → handler → serialize (sync simulation)", () => {
       const handler = handlerMap.get("sqlite_read_query");
       if (handler) {
         const result = handler();
         void JSON.stringify(result);
       }
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "tool definition list generation (Array.from registry)",
-    () => {
+    }),
+    bench("tool definition list generation (Array.from registry)", () => {
       const definitions = Array.from(toolRegistry.values()).map((def) => ({
         name: def.name,
         description: def.description,
         inputSchema: def.inputSchema,
       }));
       void definitions.length;
-    },
-    { iterations: 3000, warmupIterations: 30 },
+    }),
+    { iterations: 3000, warmupIterations: 30, time: 100, warmupTime: 20 },
   );
 });

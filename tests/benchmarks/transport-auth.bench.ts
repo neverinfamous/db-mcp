@@ -7,7 +7,7 @@
  * Run: npm run bench
  */
 
-import { describe, bench, vi } from "vitest";
+import { test, vi } from "vitest";
 import { extractBearerToken } from "../../src/auth/middleware/index.js";
 import {
   TokenMissingError,
@@ -74,138 +74,67 @@ const validScopes = ["read", "write", "admin", "db:mydb", "table:mydb:users"];
 // ---------------------------------------------------------------------------
 // 1. Token Extraction
 // ---------------------------------------------------------------------------
-describe("Token Extraction", () => {
+test("Token Extraction", async ({ bench }) => {
   const validHeader =
     "Bearer eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwiYXVkIjoiZGItbWNwLWNsaWVudCIsImlzcyI6Imh0dHA6Ly9sb2NhbGhvc3Q6ODA4MC9yZWFsbXMvZGItbWNwIiwic2NvcGUiOiJyZWFkIHdyaXRlIGFkbWluIn0.signature";
 
-  bench(
-    "extractBearerToken(valid)",
-    () => {
+  await bench.compare(
+    bench("extractBearerToken(valid)", () => {
       extractBearerToken(validHeader);
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "extractBearerToken(undefined)",
-    () => {
+    }),
+    bench("extractBearerToken(undefined)", () => {
       extractBearerToken(undefined);
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "extractBearerToken(Basic — malformed)",
-    () => {
+    }),
+    bench("extractBearerToken(Basic — malformed)", () => {
       extractBearerToken("Basic dXNlcjpwYXNz");
-    },
-    { iterations: 10000, warmupIterations: 100 },
+    }),
+    { iterations: 10000, warmupIterations: 100, time: 100, warmupTime: 20 },
   );
 });
 
 // ---------------------------------------------------------------------------
 // 2. Scope Checking
 // ---------------------------------------------------------------------------
-describe("Scope Checking", () => {
-  bench(
-    "hasReadScope()",
-    () => {
+test("Scope Checking", async ({ bench }) => {
+  await bench.compare(
+    bench("hasReadScope()", () => {
       hasReadScope(validScopes);
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "hasWriteScope()",
-    () => {
+    }),
+    bench("hasWriteScope()", () => {
       hasWriteScope(validScopes);
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "hasAdminScope()",
-    () => {
+    }),
+    bench("hasAdminScope()", () => {
       hasAdminScope(validScopes);
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    'scopeGrantsToolAccess("admin", "read_query")',
-    () => {
+    }),
+    bench('scopeGrantsToolAccess("admin", "read_query")', () => {
       scopeGrantsToolAccess("admin", "read_query");
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "scopesGrantToolAccess(5 scopes, tool)",
-    () => {
+    }),
+    bench("scopesGrantToolAccess(5 scopes, tool)", () => {
       scopesGrantToolAccess(validScopes, "read_query");
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "isValidScope() x5 patterns",
-    () => {
+    }),
+    bench("isValidScope() x5 patterns", () => {
       isValidScope("read");
       isValidScope("write");
       isValidScope("admin");
       isValidScope("db:mydb");
       isValidScope("table:mydb:users");
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "getRequiredScopeForTool() x3",
-    () => {
+    }),
+    bench("getRequiredScopeForTool() x3", () => {
       getRequiredScopeForTool("read_query");
       getRequiredScopeForTool("write_query");
       getRequiredScopeForTool("vacuum_database");
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "getAccessibleTools(admin scopes)",
-    () => {
+    }),
+    bench("getAccessibleTools(admin scopes)", () => {
       getAccessibleTools(["admin"]);
-    },
-    { iterations: 1000, warmupIterations: 10 },
+    }),
+    { iterations: 1000, warmupIterations: 10, time: 100, warmupTime: 20 },
   );
 });
 
 // ---------------------------------------------------------------------------
 // 3. Error Construction & Formatting
 // ---------------------------------------------------------------------------
-describe("Error Construction & Formatting", () => {
-  bench(
-    "TokenMissingError creation",
-    () => {
-      void new TokenMissingError();
-    },
-    { iterations: 5000, warmupIterations: 50 },
-  );
-
-  bench(
-    "InvalidTokenError creation",
-    () => {
-      void new InvalidTokenError("Token expired");
-    },
-    { iterations: 5000, warmupIterations: 50 },
-  );
-
-  bench(
-    "InsufficientScopeError creation",
-    () => {
-      void new InsufficientScopeError(["admin"], ["read"]);
-    },
-    { iterations: 5000, warmupIterations: 50 },
-  );
-
+test("Error Construction & Formatting", async ({ bench }) => {
   const errors = [
     new TokenMissingError(),
     new InvalidTokenError("Token expired"),
@@ -213,34 +142,36 @@ describe("Error Construction & Formatting", () => {
     new Error("Generic error"),
   ];
 
-  bench(
-    "isOAuthError() x4 error types",
-    () => {
+  await bench.compare(
+    bench("TokenMissingError creation", () => {
+      void new TokenMissingError();
+    }),
+    bench("InvalidTokenError creation", () => {
+      void new InvalidTokenError("Token expired");
+    }),
+    bench("InsufficientScopeError creation", () => {
+      void new InsufficientScopeError(["admin"], ["read"]);
+    }),
+    bench("isOAuthError() x4 error types", () => {
       for (const err of errors) isOAuthError(err);
-    },
-    { iterations: 5000, warmupIterations: 50 },
-  );
-
-  bench(
-    "getWWWAuthenticateHeader()",
-    () => {
+    }),
+    bench("getWWWAuthenticateHeader()", () => {
       for (const err of errors) {
         if (isOAuthError(err)) {
           getWWWAuthenticateHeader(err);
         }
       }
-    },
-    { iterations: 5000, warmupIterations: 50 },
+    }),
+    { iterations: 5000, warmupIterations: 50, time: 100, warmupTime: 20 },
   );
 });
 
 // ---------------------------------------------------------------------------
 // 4. Rate Limiting
 // ---------------------------------------------------------------------------
-describe("HTTP Rate Limiting", () => {
-  bench(
-    "rate limit check (single IP)",
-    () => {
+test("HTTP Rate Limiting", async ({ bench }) => {
+  await bench.compare(
+    bench("rate limit check (single IP)", () => {
       const rateLimitMap = new Map<
         string,
         { count: number; resetTime: number }
@@ -256,13 +187,8 @@ describe("HTTP Rate Limiting", () => {
       } else {
         existing.count++;
       }
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "rate limit check (100 unique IPs, random access)",
-    () => {
+    }),
+    bench("rate limit check (100 unique IPs, random access)", () => {
       const rateLimitMap = new Map<
         string,
         { count: number; resetTime: number }
@@ -281,7 +207,7 @@ describe("HTTP Rate Limiting", () => {
       if (entry && entry.count < maxRequests) {
         entry.count++;
       }
-    },
-    { iterations: 10000, warmupIterations: 100 },
+    }),
+    { iterations: 10000, warmupIterations: 100, time: 100, warmupTime: 20 },
   );
 });

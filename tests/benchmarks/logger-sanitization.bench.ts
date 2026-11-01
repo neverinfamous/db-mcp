@@ -8,7 +8,7 @@
  * Run: npm run bench
  */
 
-import { describe, bench, vi, beforeAll } from "vitest";
+import { test, vi, beforeAll } from "vitest";
 
 // We need to NOT mock the logger here — we want to benchmark the real Logger.
 // Instead, suppress console.error output to avoid noise.
@@ -80,120 +80,85 @@ const nestedContext = {
 // ---------------------------------------------------------------------------
 // 1. Log Call Overhead (includes all sanitization)
 // ---------------------------------------------------------------------------
-describe("Log Call Overhead", () => {
+test("Log Call Overhead", async ({ bench }) => {
   // Set to info level so debug calls are filtered pre-sanitization
   logger.setLevel("info");
 
-  bench(
-    "logger.info(short message, no context)",
-    () => {
+  await bench.compare(
+    bench("logger.info(short message, no context)", () => {
       logger.info(shortMessage);
-    },
-    { iterations: 5000, warmupIterations: 50 },
-  );
-
-  bench(
-    "logger.info(short message, simple context)",
-    () => {
+    }),
+    bench("logger.info(short message, simple context)", () => {
       logger.info(shortMessage, simpleContext);
-    },
-    { iterations: 5000, warmupIterations: 50 },
-  );
-
-  bench(
-    "logger.info(long message — 1KB)",
-    () => {
+    }),
+    bench("logger.info(long message — 1KB)", () => {
       logger.info(longMessage);
-    },
-    { iterations: 3000, warmupIterations: 30 },
-  );
-
-  bench(
-    "logger.debug(filtered — below minLevel)",
-    () => {
+    }),
+    bench("logger.debug(filtered — below minLevel)", () => {
       logger.debug("This message should be filtered before sanitization");
-    },
-    { iterations: 50000, warmupIterations: 500 },
+    }),
+    { iterations: 3000, warmupIterations: 30, time: 100, warmupTime: 20 },
   );
 });
 
 // ---------------------------------------------------------------------------
 // 2. Message Sanitization (exercised through logger.info)
 // ---------------------------------------------------------------------------
-describe("Message Sanitization", () => {
-  bench(
-    "message with control characters",
-    () => {
+test("Message Sanitization", async ({ bench }) => {
+  await bench.compare(
+    bench("message with control characters", () => {
       logger.info(controlCharMessage);
-    },
-    { iterations: 3000, warmupIterations: 30 },
-  );
-
-  bench(
-    'message with no special chars ("clean" path)',
-    () => {
+    }),
+    bench('message with no special chars ("clean" path)', () => {
       logger.info("Clean message without any special characters at all");
-    },
-    { iterations: 5000, warmupIterations: 50 },
+    }),
+    { iterations: 3000, warmupIterations: 30, time: 100, warmupTime: 20 },
   );
 });
 
 // ---------------------------------------------------------------------------
 // 3. Stack Trace Processing (exercised through logger.error)
 // ---------------------------------------------------------------------------
-describe("Stack Trace Processing", () => {
-  bench(
-    "logger.error(with stack trace)",
-    () => {
+test("Stack Trace Processing", async ({ bench }) => {
+  await bench.compare(
+    bench("logger.error(with stack trace)", () => {
       logger.error("Database locked", {
         module: "ADAPTER",
         code: "SQLITE_BUSY",
         stack: stackTrace,
       });
-    },
-    { iterations: 2000, warmupIterations: 20 },
-  );
-
-  bench(
-    "logger.error(without stack trace)",
-    () => {
+    }),
+    bench("logger.error(without stack trace)", () => {
       logger.error("Generic error", {
         module: "ADAPTER",
         code: "QUERY_FAILED",
       });
-    },
-    { iterations: 3000, warmupIterations: 30 },
+    }),
+    { iterations: 2000, warmupIterations: 20, time: 100, warmupTime: 20 },
   );
 });
 
 // ---------------------------------------------------------------------------
 // 4. Sensitive Data Redaction
 // ---------------------------------------------------------------------------
-describe("Sensitive Data Redaction", () => {
-  bench(
-    "context with 8+ sensitive fields (deep nested)",
-    () => {
+test("Sensitive Data Redaction", async ({ bench }) => {
+  await bench.compare(
+    bench("context with 8+ sensitive fields (deep nested)", () => {
       logger.info("Auth operation", sensitiveContext);
-    },
-    { iterations: 1000, warmupIterations: 10 },
-  );
-
-  bench(
-    "context with nested safe objects",
-    () => {
+    }),
+    bench("context with nested safe objects", () => {
       logger.info("Batch operation", nestedContext);
-    },
-    { iterations: 3000, warmupIterations: 30 },
+    }),
+    { iterations: 1000, warmupIterations: 10, time: 100, warmupTime: 20 },
   );
 });
 
 // ---------------------------------------------------------------------------
 // 5. High-Frequency Logging
 // ---------------------------------------------------------------------------
-describe("High-Frequency Logging", () => {
-  bench(
-    "100 sequential log calls",
-    () => {
+test("High-Frequency Logging", async ({ bench }) => {
+  await bench.compare(
+    bench("100 sequential log calls", () => {
       for (let i = 0; i < 100; i++) {
         logger.info(`Processing item ${String(i)}`, {
           module: "TOOLS",
@@ -201,17 +166,12 @@ describe("High-Frequency Logging", () => {
           entityId: `item-${String(i)}`,
         });
       }
-    },
-    { iterations: 100, warmupIterations: 5 },
-  );
-
-  bench(
-    "100 filtered debug calls (no-op path)",
-    () => {
+    }),
+    bench("100 filtered debug calls (no-op path)", () => {
       for (let i = 0; i < 100; i++) {
         logger.debug(`Debug item ${String(i)}`);
       }
-    },
-    { iterations: 5000, warmupIterations: 50 },
+    }),
+    { iterations: 100, warmupIterations: 5, time: 100, warmupTime: 20 },
   );
 });

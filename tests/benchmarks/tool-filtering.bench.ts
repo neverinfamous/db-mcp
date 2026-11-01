@@ -6,7 +6,7 @@
  * Run: npm run bench
  */
 
-import { describe, bench, vi } from "vitest";
+import { test, vi } from "vitest";
 import {
   parseToolFilter,
   getAllToolNames,
@@ -63,131 +63,81 @@ vi.mock("../../src/utils/logger/index.js", () => ({
 // ---------------------------------------------------------------------------
 // 1. Filter Parsing
 // ---------------------------------------------------------------------------
-describe("parseToolFilter()", () => {
-  bench(
-    "no filter (all tools)",
-    () => {
+test("parseToolFilter()", async ({ bench }) => {
+  await bench.compare(
+    bench("no filter (all tools)", () => {
       parseToolFilter(undefined);
-    },
-    { iterations: 2000, warmupIterations: 20 },
-  );
-
-  bench(
-    'simple shortcut ("starter")',
-    () => {
+    }),
+    bench('simple shortcut ("starter")', () => {
       parseToolFilter("starter");
-    },
-    { iterations: 2000, warmupIterations: 20 },
-  );
-
-  bench(
-    "complex filter expression",
-    () => {
+    }),
+    bench("complex filter expression", () => {
       parseToolFilter(
         "starter,+text,+vector,-sqlite_drop_table,-sqlite_truncate",
       );
-    },
-    { iterations: 2000, warmupIterations: 20 },
-  );
-
-  bench(
-    'codemode-only filter ("codemode")',
-    () => {
+    }),
+    bench('codemode-only filter ("codemode")', () => {
       parseToolFilter("codemode");
-    },
-    { iterations: 2000, warmupIterations: 20 },
-  );
-
-  bench(
-    "exclusion-mode filter (-vector,-geo,...)",
-    () => {
+    }),
+    bench("exclusion-mode filter (-vector,-geo,...)", () => {
       parseToolFilter("-vector,-geo,-fts5,-virtual");
-    },
-    { iterations: 2000, warmupIterations: 20 },
+    }),
+    { iterations: 2000, warmupIterations: 20, time: 100, warmupTime: 20 },
   );
 });
 
 // ---------------------------------------------------------------------------
 // 2. Lookup Operations
 // ---------------------------------------------------------------------------
-describe("Lookup Operations", () => {
+test("Lookup Operations", async ({ bench }) => {
   // Prime caches before benchmarks
   getAllToolNames();
-
-  bench(
-    "getAllToolNames() (cached)",
-    () => {
-      getAllToolNames();
-    },
-    { iterations: 5000, warmupIterations: 50 },
-  );
-
-  bench(
-    "getAllToolNames() (cold, fresh parse)",
-    () => {
-      // Parse from scratch to simulate cold path
-      parseToolFilter(undefined);
-    },
-    { iterations: 500, warmupIterations: 10 },
-  );
-
-  // Prime the cache
   getToolGroup("sqlite_read_query");
 
-  bench(
-    "getToolGroup() x4 lookups",
-    () => {
+  await bench.compare(
+    bench("getAllToolNames() (cached)", () => {
+      getAllToolNames();
+    }),
+    bench("getAllToolNames() (cold, fresh parse)", () => {
+      // Parse from scratch to simulate cold path
+      parseToolFilter(undefined);
+    }),
+    bench("getToolGroup() x4 lookups", () => {
       getToolGroup("sqlite_read_query");
       getToolGroup("sqlite_json_extract");
       getToolGroup("sqlite_vec_search");
       getToolGroup("sqlite_execute_code");
-    },
-    { iterations: 5000, warmupIterations: 50 },
+    }),
+    { iterations: 500, warmupIterations: 10, time: 100, warmupTime: 20 },
   );
 });
 
 // ---------------------------------------------------------------------------
 // 3. Filter Summary & Catalog
 // ---------------------------------------------------------------------------
-describe("Filter Summary", () => {
+test("Filter Summary", async ({ bench }) => {
   const config = parseToolFilter("starter");
 
-  bench(
-    "getFilterSummary() for starter",
-    () => {
+  await bench.compare(
+    bench("getFilterSummary() for starter", () => {
       getFilterSummary(config);
-    },
-    { iterations: 1000, warmupIterations: 10 },
-  );
-
-  bench(
-    "getToolGroupInfo() catalog (inline)",
-    () => {
+    }),
+    bench("getToolGroupInfo() catalog (inline)", () => {
       Object.entries(TOOL_GROUPS).map(([group, tools]) => ({
         group: group as ToolGroup,
         count: tools.length,
         tools,
       }));
-    },
-    { iterations: 2000, warmupIterations: 20 },
-  );
-
-  bench(
-    "getMetaGroupInfo() catalog",
-    () => {
+    }),
+    bench("getMetaGroupInfo() catalog", () => {
       getMetaGroupInfo();
-    },
-    { iterations: 2000, warmupIterations: 20 },
-  );
-
-  bench(
-    "META_GROUPS catalog (inline)",
-    () => {
+    }),
+    bench("META_GROUPS catalog (inline)", () => {
       Object.entries(META_GROUPS).map(([metaGroup, groups]) => ({
         metaGroup: metaGroup as MetaGroup,
         groups,
       }));
-    },
-    { iterations: 2000, warmupIterations: 20 },
+    }),
+    { iterations: 1000, warmupIterations: 10, time: 100, warmupTime: 20 },
   );
 });

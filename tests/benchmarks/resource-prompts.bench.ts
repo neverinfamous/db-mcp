@@ -7,7 +7,7 @@
  * Run: npm run bench
  */
 
-import { describe, bench, vi } from "vitest";
+import { test, vi } from "vitest";
 
 // Suppress logger output
 vi.mock("../../src/utils/logger/index.js", () => ({
@@ -68,54 +68,37 @@ const resourceTemplates = [
 // ---------------------------------------------------------------------------
 // 1. Resource URI Matching
 // ---------------------------------------------------------------------------
-describe("Resource URI Matching", () => {
+test("Resource URI Matching", async ({ bench }) => {
   const resourceMap = new Map<string, (typeof resourceTemplates)[0]>();
   for (const template of resourceTemplates) {
     resourceMap.set(template.uriTemplate, template);
   }
 
-  bench(
-    "Map.get() single URI match",
-    () => {
+  await bench.compare(
+    bench("Map.get() single URI match", () => {
       resourceMap.get("sqlite://schema");
-    },
-    { iterations: 50000, warmupIterations: 500 },
-  );
-
-  bench(
-    "Map.get() miss (unknown URI)",
-    () => {
+    }),
+    bench("Map.get() miss (unknown URI)", () => {
       resourceMap.get("sqlite://nonexistent");
-    },
-    { iterations: 50000, warmupIterations: 500 },
-  );
-
-  bench(
-    "scan all resource templates (Array.find())",
-    () => {
+    }),
+    bench("scan all resource templates (Array.find())", () => {
       const targetUri = "sqlite://triggers";
       resourceTemplates.find((t) => t.uriTemplate === targetUri);
-    },
-    { iterations: 30000, warmupIterations: 300 },
-  );
-
-  bench(
-    "list all resources (Array.map → URIs)",
-    () => {
+    }),
+    bench("list all resources (Array.map → URIs)", () => {
       const uris = resourceTemplates.map((t) => t.uriTemplate);
       void uris.length;
-    },
-    { iterations: 10000, warmupIterations: 100 },
+    }),
+    { iterations: 10000, warmupIterations: 100, time: 100, warmupTime: 20 },
   );
 });
 
 // ---------------------------------------------------------------------------
 // 2. Resource Content Assembly
 // ---------------------------------------------------------------------------
-describe("Resource Content Assembly", () => {
-  bench(
-    "build schema resource content (simulated)",
-    () => {
+test("Resource Content Assembly", async ({ bench }) => {
+  await bench.compare(
+    bench("build schema resource content (simulated)", () => {
       const tables = [
         "users",
         "orders",
@@ -135,13 +118,8 @@ describe("Resource Content Assembly", () => {
         ],
       }));
       void JSON.stringify(schema);
-    },
-    { iterations: 5000, warmupIterations: 50 },
-  );
-
-  bench(
-    "build capabilities resource content",
-    () => {
+    }),
+    bench("build capabilities resource content", () => {
       const capabilities = {
         serverName: "db-mcp",
         version: "1.0.2",
@@ -153,18 +131,17 @@ describe("Resource Content Assembly", () => {
         features: ["codemode", "tool-filtering", "oauth"],
       };
       void JSON.stringify(capabilities);
-    },
-    { iterations: 10000, warmupIterations: 100 },
+    }),
+    { iterations: 5000, warmupIterations: 50, time: 100, warmupTime: 20 },
   );
 });
 
 // ---------------------------------------------------------------------------
 // 3. Prompt Message Assembly
 // ---------------------------------------------------------------------------
-describe("Prompt Message Assembly", () => {
-  bench(
-    "build prompt messages array (3 messages)",
-    () => {
+test("Prompt Message Assembly", async ({ bench }) => {
+  await bench.compare(
+    bench("build prompt messages array (3 messages)", () => {
       const messages = [
         {
           role: "user" as const,
@@ -189,13 +166,8 @@ describe("Prompt Message Assembly", () => {
         },
       ];
       void JSON.stringify(messages);
-    },
-    { iterations: 5000, warmupIterations: 50 },
-  );
-
-  bench(
-    "prompt argument schema parse (simple)",
-    () => {
+    }),
+    bench("prompt argument schema parse (simple)", () => {
       // Simulate what prompt handlers do: validate arguments
       const args: Record<string, string | undefined> = {
         topic: "full-text search",
@@ -208,15 +180,15 @@ describe("Prompt Message Assembly", () => {
         }
       }
       void validated;
-    },
-    { iterations: 10000, warmupIterations: 100 },
+    }),
+    { iterations: 5000, warmupIterations: 50, time: 100, warmupTime: 20 },
   );
 });
 
 // ---------------------------------------------------------------------------
 // 4. Tool Index Generation (Lazy Hydration)
 // ---------------------------------------------------------------------------
-describe("Tool Index Generation", () => {
+test("Tool Index Generation", async ({ bench }) => {
   const toolIndex = [
     { name: "sqlite_read_query", group: "core", desc: "Execute read-only SQL" },
     { name: "sqlite_write_query", group: "core", desc: "Execute write SQL" },
@@ -229,19 +201,13 @@ describe("Tool Index Generation", () => {
     { name: "sqlite_execute_code", group: "codemode", desc: "Execute code" },
   ];
 
-  bench(
-    "compact tool index (9 tools → JSON)",
-    () => {
+  await bench.compare(
+    bench("compact tool index (9 tools → JSON)", () => {
       void JSON.stringify(
         toolIndex.map((t) => `${t.name} (${t.group}): ${t.desc}`),
       );
-    },
-    { iterations: 5000, warmupIterations: 50 },
-  );
-
-  bench(
-    "tool index grouped by group",
-    () => {
+    }),
+    bench("tool index grouped by group", () => {
       const grouped = new Map<string, typeof toolIndex>();
       for (const tool of toolIndex) {
         const group = grouped.get(tool.group) ?? [];
@@ -249,7 +215,7 @@ describe("Tool Index Generation", () => {
         grouped.set(tool.group, group);
       }
       void grouped.size;
-    },
-    { iterations: 5000, warmupIterations: 50 },
+    }),
+    { iterations: 5000, warmupIterations: 50, time: 100, warmupTime: 20 },
   );
 });
