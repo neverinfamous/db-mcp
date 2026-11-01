@@ -16289,7 +16289,22 @@ function normalizePositionalPhase7(
         "coordinates" in val ||
         "coords" in val ||
         "lat" in val ||
-        "latitude" in val);
+        "latitude" in val ||
+        (typeof args[1] === "string" &&
+          args[1].includes(".") &&
+          ("lonColumn" in val ||
+            "lon_column" in val ||
+            "lonCol" in val ||
+            "lon_col" in val ||
+            "lngCol" in val ||
+            "lng_col" in val ||
+            "lngColumn" in val ||
+            "lng_column" in val ||
+            "longitudeColumn" in val ||
+            "longitude_column" in val ||
+            "lon" in val ||
+            "lng" in val ||
+            "longitude" in val)));
     const unquotedArg0 =
       typeof args[0] === "string"
         ? args[0]
@@ -16429,7 +16444,7 @@ function normalizePositionalPhase7(
         ) {
           dynamicMapping.push("returnColumns");
         } else if (
-          (Array.isArray(arg) || isRecord(arg)) &&
+          (Array.isArray(arg) || isRecord(arg) || isSetOrMap(arg)) &&
           !dynamicMapping.includes("conditions")
         ) {
           dynamicMapping.push("conditions");
@@ -16537,7 +16552,22 @@ function normalizePositionalPhase7(
         "coordinates" in val ||
         "coords" in val ||
         "lat" in val ||
-        "latitude" in val);
+        "latitude" in val ||
+        (typeof args[1] === "string" &&
+          args[1].includes(".") &&
+          ("lonColumn" in val ||
+            "lon_column" in val ||
+            "lonCol" in val ||
+            "lon_col" in val ||
+            "lngCol" in val ||
+            "lng_col" in val ||
+            "lngColumn" in val ||
+            "lng_column" in val ||
+            "longitudeColumn" in val ||
+            "longitude_column" in val ||
+            "lon" in val ||
+            "lng" in val ||
+            "longitude" in val)));
     const unquotedArg0 =
       typeof args[0] === "string"
         ? args[0]
@@ -16671,7 +16701,7 @@ function normalizePositionalPhase7(
         ) {
           dynamicMapping.push("returnColumns");
         } else if (
-          (Array.isArray(arg) || isRecord(arg)) &&
+          (Array.isArray(arg) || isRecord(arg) || isSetOrMap(arg)) &&
           !dynamicMapping.includes("conditions")
         ) {
           dynamicMapping.push("conditions");
@@ -16735,7 +16765,22 @@ function normalizePositionalPhase7(
         "coordinates" in val ||
         "coords" in val ||
         "lat" in val ||
-        "latitude" in val);
+        "latitude" in val ||
+        (typeof args[1] === "string" &&
+          args[1].includes(".") &&
+          ("lonColumn" in val ||
+            "lon_column" in val ||
+            "lonCol" in val ||
+            "lon_col" in val ||
+            "lngCol" in val ||
+            "lng_col" in val ||
+            "lngColumn" in val ||
+            "lng_column" in val ||
+            "longitudeColumn" in val ||
+            "longitude_column" in val ||
+            "lon" in val ||
+            "lng" in val ||
+            "longitude" in val)));
     const isLatColHint = (val: unknown): boolean =>
       typeof val === "string" &&
       /^(?:lat|latitude|lat_col|lat_column|latitude_col|latitude_column|y)$/i.test(
@@ -16798,7 +16843,7 @@ function normalizePositionalPhase7(
         (typeof args[2] === "string" &&
           (isNumericLikeStr(args[2]) || isSqlCondStr(args[2]))) ||
         Array.isArray(args[2]) ||
-        isSetLike(args[2]) ||
+        isSetOrMap(args[2]) ||
         isRecord(args[2]));
     const hasLeadingSchemaWithOmittedTable =
       !hasOmittedTable &&
@@ -16813,7 +16858,7 @@ function normalizePositionalPhase7(
         (typeof args[3] === "string" &&
           (isNumericLikeStr(args[3]) || isSqlCondStr(args[3]))) ||
         Array.isArray(args[3]) ||
-        isSetLike(args[3]) ||
+        isSetOrMap(args[3]) ||
         isRecord(args[3]));
     const hasLeadingSchema =
       !hasOmittedTable &&
@@ -16885,6 +16930,7 @@ function normalizePositionalPhase7(
         } else if (
           (Array.isArray(arg) ||
             isRecord(arg) ||
+            isSetOrMap(arg) ||
             (typeof arg === "string" && isSqlCondStr(arg))) &&
           !dynamicMapping.includes("conditions")
         ) {

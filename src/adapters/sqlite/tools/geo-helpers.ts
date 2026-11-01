@@ -201,6 +201,7 @@ export async function resolveGeoTableAndColumns(
             adapter,
             `${quoteSingleIdentifier(candSchema)}.${quoteSingleIdentifier(parsedTbl.schema.trim())}`,
           );
+          tableName = parsedTbl.schema.trim();
           latColumn = parsedTbl.table.trim();
         } catch {
           throw err;
@@ -781,6 +782,19 @@ export function resolveGeoTableAliases(params: unknown): unknown {
         !/^(?:main|temp)$/i.test(unquoteIdentifier(splitTbl.derivedTable).trim())
       ) {
         rec["lonColumn"] = rec["latColumn"];
+        rec["latColumn"] = splitTbl.derivedCol;
+        rec["table"] = splitTbl.derivedTable;
+      }
+    } else if (
+      typeof rec["table"] === "string" &&
+      rec["latColumn"] === undefined &&
+      typeof rec["lonColumn"] === "string"
+    ) {
+      const splitTbl = splitQualifiedColumn(rec["table"]);
+      if (
+        splitTbl !== null &&
+        !/^(?:main|temp)$/i.test(unquoteIdentifier(splitTbl.derivedTable).trim())
+      ) {
         rec["latColumn"] = splitTbl.derivedCol;
         rec["table"] = splitTbl.derivedTable;
       }
