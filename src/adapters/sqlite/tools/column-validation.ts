@@ -302,11 +302,7 @@ export async function validateColumnExists(
   }
 
   const unquotedCol = unquoteIdentifier(columnName);
-  if (
-    colParsed.schema === undefined ||
-    colParsed.schema === "" ||
-    table.includes(".")
-  ) {
+  if (colParsed.schema === undefined || colParsed.schema === "") {
     const exactParams: unknown[] = schema ? [table, schema, unquotedCol] : [table, unquotedCol];
     const exactResult = await adapter.executeReadQuery(pragmaQuery, exactParams);
     if (exactResult.rows && exactResult.rows.length > 0) {
@@ -463,9 +459,7 @@ export async function validateColumnsExist(
     }
 
     const preferExactLiteral =
-      colParsed.schema === undefined ||
-      colParsed.schema === "" ||
-      table.includes(".");
+      colParsed.schema === undefined || colParsed.schema === "";
     if (preferExactLiteral && existingColumns.has(unquoted)) {
       resolvedColumns.push(existingColumns.get(unquoted) ?? rawUnquoted);
       continue;
