@@ -271,16 +271,22 @@ export async function restoreSystemTables(
      AND name IN ('sqlite_sequence', 'sqlite_stat1', 'sqlite_stat4')`,
   );
 
-  for (const row of systemTablesResult.rows ?? []) {
+  const sysRows = systemTablesResult.rows ?? [];
+  const hasStatTable = sysRows.some((r) => {
+    const name = rowString(r, "name");
+    return name === "sqlite_stat1" || name === "sqlite_stat4";
+  });
+  if (hasStatTable) {
+    await adapter
+      .rawQuery("ANALYZE main", undefined)
+      .catch(() => {
+        /* ignore */
+      });
+  }
+
+  for (const row of sysRows) {
     const sysTable = rowString(row, "name");
     try {
-      if (sysTable === "sqlite_stat1" || sysTable === "sqlite_stat4") {
-        await adapter
-          .rawQuery("ANALYZE main", undefined)
-          .catch(() => {
-            /* ignore */
-          });
-      }
       await adapter.executeScript(
         `DELETE FROM main.${sysTable};\nINSERT INTO main.${sysTable} SELECT * FROM ${alias}.${sysTable};`,
       );

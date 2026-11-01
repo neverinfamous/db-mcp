@@ -600,6 +600,14 @@ describe("restore - successful flow", () => {
           ],
         });
       }
+      if (sql.includes("sqlite_sequence") && sql.includes("sqlite_stat1")) {
+        return Promise.resolve({
+          rows: [
+            { name: "sqlite_stat1", sql: "CREATE TABLE sqlite_stat1(tbl,idx,stat)" },
+            { name: "sqlite_stat4", sql: "CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)" },
+          ],
+        });
+      }
       if (sql.includes("type='trigger'")) {
         return Promise.resolve({
           rows: [
@@ -620,6 +628,10 @@ describe("restore - successful flow", () => {
     )) as any;
     expect(result.success).toBe(true);
     expect(result.skippedTables).toBeUndefined();
+    const analyzeCalls = adapter.rawQuery.mock.calls.filter(
+      (c: unknown[]) => c[0] === "ANALYZE main",
+    );
+    expect(analyzeCalls).toHaveLength(1);
     expect(adapter.rawQuery).toHaveBeenCalledWith(
       expect.stringContaining('INSERT INTO main."fts_unquoted_ext_data"'),
       undefined,
