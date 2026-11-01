@@ -15,6 +15,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-Strict-blue.svg)](https://github.com/neverinfamous/db-mcp)
 [![CI](https://github.com/neverinfamous/db-mcp/actions/workflows/gatekeeper.yml/badge.svg)](https://github.com/neverinfamous/db-mcp/actions/workflows/gatekeeper.yml)
 ![E2E](https://img.shields.io/badge/E2E-1192%20passing%20%C2%B7%200%20skipped-blue.svg)
+[![Benchmarks](https://img.shields.io/badge/Benchmarks-44_passed-brightgreen.svg)](https://github.com/neverinfamous/db-mcp/wiki/Performance-Tuning)
 [![Coverage](https://img.shields.io/badge/Coverage-80.55%25-yellowgreen.svg)](https://github.com/neverinfamous/db-mcp)
 
 **[Wiki](https://github.com/neverinfamous/db-mcp/wiki)** • **[Changelog](CHANGELOG.md)**
@@ -647,13 +648,13 @@ You can provide the key via the `--encryption-key` CLI flag or the `DB_ENCRYPTIO
 
 Performance benchmarks measure framework overhead on critical hot paths using [Vitest bench](https://vitest.dev/guide/features.html#benchmarking) (tinybench). The suite validates that framework plumbing stays negligible relative to actual database I/O:
 
-- **Tool dispatch:** 6–14M ops/sec — Map-based lookup is effectively zero-cost
-- **Auth scope checks:** 4–8M ops/sec — OAuth middleware adds no measurable latency
-- **Identifier validation:** 4–7M ops/sec — SQL sanitization is near-instant
-- **Schema cache hits:** 3–6M ops/sec — metadata lookups avoid redundant queries
-- **Debug log (filtered):** 5–11M ops/sec — disabled log levels are true no-ops
-- **Code Mode security:** ~0.2–1.3M validations/sec for typical code, blocked patterns rejected in 1-2 µs
-- **Sandbox execution:** ~0.5–4.9K executions/sec — trivial code round-trips through V8 isolate in 0.2-1.5 ms
+- **Tool dispatch:** ~10.3–10.6M ops/sec — Map-based lookup is effectively zero-cost (~0.1 µs)
+- **Auth scope checks:** ~7.6–9.3M ops/sec — OAuth scope evaluation adds no measurable latency (~0.1–0.2 µs)
+- **Identifier validation:** ~3.5–8.8M ops/sec — SQL identifier sanitization and quoting is near-instant (~0.1–0.3 µs)
+- **Schema cache hits:** ~4.8–6.0M ops/sec — metadata and schema cache lookups avoid redundant queries (~0.2 µs)
+- **Debug log (filtered):** ~10.1M ops/sec — disabled log levels are true no-ops (~0.1 µs)
+- **Code Mode security:** ~355K validations/sec for typical short code (~2.9 µs), with blocked patterns rejected in ~0.6 µs (~1.71M ops/sec)
+- **Sandbox execution:** ~208–413 executions/sec — trivial code round-trips through the isolated worker/V8 sandbox in ~2.5–2.7 ms (~5.2 ms with full 9-group API bindings)
 
 ```bash
 pnpm run bench            # Run all benchmarks
