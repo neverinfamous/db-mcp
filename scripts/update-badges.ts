@@ -50,10 +50,9 @@ function updateBadges() {
     /!\[Coverage\]\(https:\/\/img\.shields\.io\/badge\/Coverage-[0-9.]+.*?\.svg\)/g;
   const newCovBadge = `![Coverage](https://img.shields.io/badge/Coverage-${linesPct}%25-${coverageColor}.svg)`;
 
-  // [![Tests](https://img.shields.io/badge/Tests-1192%20passed-brightgreen.svg)]
-  const e2eRegex =
-    /!\[Tests\]\(https:\/\/img\.shields\.io\/badge\/Tests-[a-zA-Z0-9%.-]+.*?\.svg\)/g;
-  const newE2eBadge = `![Tests](https://img.shields.io/badge/Tests-${e2ePassing}%20passed-brightgreen.svg)`;
+  // ![E2E](https://img.shields.io/badge/E2E-1192%20passing%20%C2%B7%200%20skipped-blue.svg)
+  const e2eRegex = /!\[E2E\]\(https:\/\/img\.shields\.io\/badge\/E2E-[^)]+\)/g;
+  const newE2eBadge = `![E2E](https://img.shields.io/badge/E2E-${e2ePassing}%20passing%20%C2%B7%20${e2eSkipped}%20skipped-blue.svg)`;
 
   const filesToUpdate = ["README.md", "DOCKER_README.md"];
 
