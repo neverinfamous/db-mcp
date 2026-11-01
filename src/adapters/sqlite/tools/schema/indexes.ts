@@ -383,7 +383,21 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
           new ValidationError(`Cannot create index on system table '${input.table}'`, "SYSTEM_TABLE_PROTECTED"),
         );
       }
-      if (actualIndexName.toLowerCase().startsWith("sqlite_")) {
+      const parsedActualIdx = parseTableReference(actualIndexName);
+      const hasOuterQuotedSchemaReservedPrefix =
+        parsedActualIdx.schema !== undefined &&
+        parsedActualIdx.schema !== "" &&
+        unquoteIdentifier(parsedActualIdx.table.trim())
+          .trim()
+          .toLowerCase()
+          .startsWith("sqlite_") &&
+        (await getDatabaseSchemas(adapter)).some(
+          (s) => s.toLowerCase() === parsedActualIdx.schema?.toLowerCase(),
+        );
+      if (
+        actualIndexName.toLowerCase().startsWith("sqlite_") ||
+        hasOuterQuotedSchemaReservedPrefix
+      ) {
         return formatHandlerError(
           new ValidationError(
             "Names starting with 'sqlite_' are reserved for internal SQLite use. Choose a different name.",

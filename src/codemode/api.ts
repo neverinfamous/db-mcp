@@ -2517,7 +2517,14 @@ function normalizePositionalPhase1(
       );
     };
     const isBoolStr = (s: string): boolean =>
-      ["true", "false"].includes(stripOuterQuotes(s).toLowerCase());
+      ["true", "false", "1", "0"].includes(stripOuterQuotes(s).toLowerCase());
+    const isBoolArg = (v: unknown): boolean =>
+      typeof v === "boolean" ||
+      v === 1 ||
+      v === 0 ||
+      v === 1n ||
+      v === 0n ||
+      (typeof v === "string" && isBoolStr(v));
     const isKnownSchemaStr = (s: string): boolean =>
       ["main", "temp"].includes(stripOuterQuotes(s).toLowerCase());
     const isWhereLikeStr = (s: string): boolean =>
@@ -2530,6 +2537,7 @@ function normalizePositionalPhase1(
       typeof args[1] === "string" &&
       typeof args[2] === "string" &&
       (Array.isArray(args[3]) ||
+        isSetOrMap(args[3]) ||
         (typeof args[3] === "string" &&
           !isBoolStr(args[3]) &&
           !isKnownSchemaStr(args[3]) &&
@@ -2547,6 +2555,7 @@ function normalizePositionalPhase1(
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
       (Array.isArray(args[2]) ||
+        isSetOrMap(args[2]) ||
         (typeof args[2] === "string" && isColumnListOrExpr(args[2]))) &&
       typeof args[3] === "string" &&
       !isBoolStr(args[3]) &&
@@ -2562,6 +2571,7 @@ function normalizePositionalPhase1(
         typeof args[0] === "string" &&
         typeof args[1] === "string" &&
         (Array.isArray(args[2]) ||
+          isSetOrMap(args[2]) ||
           (typeof args[2] === "string" &&
             ((isIndexLike(args[0]) && !isIndexLike(args[2])) ||
               (isColumnListOrExpr(args[2]) && !isColumnListOrExpr(args[0])))));
@@ -2576,7 +2586,7 @@ function normalizePositionalPhase1(
         const arg = args[i];
         const cleanStr =
           typeof arg === "string" ? stripOuterQuotes(arg).toLowerCase() : "";
-        if (typeof arg === "boolean" || cleanStr === "true" || cleanStr === "false") {
+        if (isBoolArg(arg)) {
           const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
           if (nextBool !== undefined) {
             dynamicMapping.push(nextBool);

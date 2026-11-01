@@ -396,6 +396,66 @@ describe("Schema stress-test fixes", () => {
       expect(emptyWhere.success).toBe(false);
       expect(emptyWhere.code).toBe("INVALID_EXPRESSION");
     });
+
+    it("rejects non-deterministic localtime/utc modifiers, 1-arg strftime, parenthesized ('now'), and outer-quoted reserved sqlite_ index names, and coerces Set columns", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE idx_det_tbl (id INTEGER PRIMARY KEY, created_at TEXT, score INTEGER)",
+      );
+
+      for (const badExpr of [
+        "datetime(created_at, 'localtime')",
+        "datetime(created_at, 'utc')",
+        "strftime('%Y-%m-%d')",
+        "date(('now'))",
+        "datetime(created_at, ('localtime'))",
+      ]) {
+        const res = await call("sqlite_create_index", {
+          indexName: "idx_bad_det",
+          table: "idx_det_tbl",
+          columns: [badExpr],
+        });
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("NON_DETERMINISTIC_FUNCTION");
+      }
+
+      const badWhereLt = await call("sqlite_create_index", {
+        indexName: "idx_bad_where_lt",
+        table: "idx_det_tbl",
+        columns: ["score"],
+        condition: "datetime(created_at, 'localtime') > '2025-01-01'",
+      });
+      expect(badWhereLt.success).toBe(false);
+      expect(badWhereLt.code).toBe("NON_DETERMINISTIC_FUNCTION");
+
+      const outerQuotedReserved = await call("sqlite_create_index", {
+        indexName: '"main.sqlite_reserved_idx"',
+        table: "idx_det_tbl",
+        columns: ["score"],
+      });
+      expect(outerQuotedReserved.success).toBe(false);
+      expect(outerQuotedReserved.code).toBe("RESERVED_NAME");
+
+      const setColsRes = await call("sqlite_create_index", {
+        indexName: "idx_set_cols_ok",
+        table: "idx_det_tbl",
+        columns: new Set(["score", "created_at"]),
+      });
+      expect(setColsRes.success).toBe(true);
+      expect(setColsRes.sql).toContain('("score", "created_at")');
+
+      const api = createSqliteApi(adapter.getToolDefinitions()) as {
+        schema: { createIndex: (...args: unknown[]) => Promise<ToolResult> };
+      };
+      const posSetRes = await api.schema.createIndex(
+        "idx_pos_set_ok",
+        "idx_det_tbl",
+        new Set(["score"]),
+        1n,
+        1n,
+      );
+      expect(posSetRes.success).toBe(true);
+      expect(posSetRes.sql).toContain("CREATE UNIQUE INDEX IF NOT EXISTS");
+    });
   });
 
   describe("createTrigger and dropTrigger edge cases", () => {

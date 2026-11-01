@@ -148,6 +148,12 @@ const splitTopLevelCommaColumns = (str: string): string[] => {
 };
 
 const coerceColumns = (val: unknown): unknown => {
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    return Array.from(val as Iterable<unknown>);
+  }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed.startsWith("[") && trimmed.endsWith("]")) {

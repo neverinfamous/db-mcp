@@ -28,7 +28,40 @@ const ZERO_ARG_NOW_FUNCTIONS = new Set([
   "datetime",
   "julianday",
   "unixepoch",
+  "strftime",
 ]);
+
+/**
+ * String literal arguments/modifiers that SQLite's `date.c` marks as
+ * non-deterministic at evaluation time (`non-deterministic use of %s() in %s`).
+ */
+const NON_DETERMINISTIC_DATE_ARGS = new Set([
+  "'now'",
+  "'localtime'",
+  "'utc'",
+]);
+
+function unwrapOuterParens(arg: string): string {
+  let s = arg.trim();
+  while (s.startsWith("(") && s.endsWith(")")) {
+    let depth = 0;
+    let balanced = true;
+    for (let i = 0; i < s.length - 1; i++) {
+      const ch = s.charAt(i);
+      if (ch === "(") depth++;
+      else if (ch === ")") {
+        depth--;
+        if (depth === 0) {
+          balanced = false;
+          break;
+        }
+      }
+    }
+    if (!balanced || depth !== 1) break;
+    s = s.slice(1, -1).trim();
+  }
+  return s;
+}
 
 /**
  * Build two position-aligned views of the expression:
@@ -115,8 +148,14 @@ export function findTimeDependentUsage(expr: string): string | null {
     if (args.length === 0 && ZERO_ARG_NOW_FUNCTIONS.has(fnName)) {
       return `${fnName}()`;
     }
-    if (args.some((a) => a.toLowerCase() === "'now'")) {
-      return `${fnName}('now')`;
+    if (fnName === "strftime" && args.length === 1) {
+      return `strftime(${args[0]})`;
+    }
+    for (const rawArg of args) {
+      const unwrapped = unwrapOuterParens(rawArg).toLowerCase();
+      if (NON_DETERMINISTIC_DATE_ARGS.has(unwrapped)) {
+        return `${fnName}(${unwrapped})`;
+      }
     }
   }
   return null;

@@ -121,7 +121,7 @@ const ERROR_SUGGESTIONS: {
     category: ErrorCategory.VALIDATION,
   },
   {
-    pattern: /non-deterministic functions prohibited in (?:index expressions|partial index)/i,
+    pattern: /non-deterministic functions prohibited in (?:index expressions|partial index)|non-deterministic use of \w+\(\) in /i,
     suggestion:
       "Cannot use non-deterministic functions (like random() or datetime('now')) in index expressions or partial index WHERE clauses.",
     category: ErrorCategory.VALIDATION,
