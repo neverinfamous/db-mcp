@@ -86,6 +86,7 @@ const NUMERIC_TYPED_ARRAY_TAGS = new Set([
   "[object Float32Array]",
   "[object Float64Array]",
   "[object Int8Array]",
+  "[object Uint8Array]",
   "[object Uint8ClampedArray]",
   "[object Int16Array]",
   "[object Uint16Array]",
@@ -94,11 +95,14 @@ const NUMERIC_TYPED_ARRAY_TAGS = new Set([
 ]);
 
 const isNumericTypedArray = (val: unknown): val is ArrayLike<number> => {
-  if (val === null || typeof val !== "object") return false;
+  if (val === null || typeof val !== "object" || Buffer.isBuffer(val)) {
+    return false;
+  }
   if (
     val instanceof Float32Array ||
     val instanceof Float64Array ||
     val instanceof Int8Array ||
+    val instanceof Uint8Array ||
     val instanceof Uint8ClampedArray ||
     val instanceof Int16Array ||
     val instanceof Uint16Array ||
@@ -331,6 +335,7 @@ const FTS_CREATE_OPTIONAL_NULLABLE_KEYS = new Set([
   "column",
   "col",
   "field",
+  "fields",
   "tokenizer",
   "tokenize",
   "prefix",
@@ -384,6 +389,7 @@ const resolveFtsCreateAliases = (val: unknown): unknown => {
       normalized["column"],
       normalized["col"],
       normalized["field"],
+      normalized["fields"],
     );
     let columns: unknown =
       rawColumns instanceof Set ||
@@ -590,6 +596,7 @@ const FTS_TABLE_OPTIONAL_NULLABLE_KEYS = new Set([
   "column",
   "col",
   "field",
+  "fields",
   "limit",
   "maxResults",
   "maxRows",
@@ -653,6 +660,7 @@ const resolveTableAlias = (val: unknown): unknown => {
       normalized["column"],
       normalized["col"],
       normalized["field"],
+      normalized["fields"],
     );
     let columns: unknown =
       rawColumns instanceof Set ||

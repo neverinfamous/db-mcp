@@ -674,6 +674,63 @@ describe("Text Sentiment Tool", () => {
       expect(quotedBoolTableMode?.["success"]).toBe(true);
       expect(quotedBoolTableMode?.["rowCount"]).toBe(2);
 
+      // Set and Map positional conditions & qualified table.column 2-arg/multi-arg variants
+      const setCondSent = await textApi["sentiment"]?.(
+        "feedback",
+        "msg",
+        new Set([{ column: "id", operator: "=", value: 1 }]),
+      );
+      expect(setCondSent?.["success"]).toBe(true);
+      expect(setCondSent?.["rowCount"]).toBe(1);
+
+      const mapCondSent = await textApi["sentiment"]?.(
+        "feedback",
+        "msg",
+        new Map([["id", 2]]),
+      );
+      expect(mapCondSent?.["success"]).toBe(true);
+      expect(mapCondSent?.["rowCount"]).toBe(1);
+
+      const qualifiedReturnWords = await textApi["sentiment"]?.(
+        "aux_sent.aux_fb.msg",
+        { returnWords: true },
+      );
+      expect(qualifiedReturnWords?.["success"]).toBe(true);
+      expect(qualifiedReturnWords?.["rowCount"]).toBe(1);
+
+      const qualifiedWhereObj = await textApi["sentiment"]?.("feedback.msg", {
+        column: "id",
+        operator: "=",
+        value: 1,
+      });
+      expect(qualifiedWhereObj?.["success"]).toBe(true);
+      expect(qualifiedWhereObj?.["rowCount"]).toBe(1);
+
+      const qualifiedCondMap = await textApi["sentiment"]?.("feedback.msg", {
+        id: 1,
+      });
+      expect(qualifiedCondMap?.["success"]).toBe(true);
+      expect(qualifiedCondMap?.["rowCount"]).toBe(1);
+
+      const qualifiedLimit = await textApi["sentiment"]?.("feedback.msg", 2);
+      expect(qualifiedLimit?.["success"]).toBe(true);
+      expect(qualifiedLimit?.["rowCount"]).toBe(2);
+
+      const qualifiedWhereStr = await textApi["sentiment"]?.(
+        "feedback.msg",
+        "id = 1",
+      );
+      expect(qualifiedWhereStr?.["success"]).toBe(true);
+      expect(qualifiedWhereStr?.["rowCount"]).toBe(1);
+
+      const fieldsUint8Fts = await textApi["ftsCreate"]?.({
+        tbl: "fields_u8_fts",
+        fields: '["title","body"]',
+        prefix: new Uint8Array([2, 3]),
+        columnsize: "true",
+      });
+      expect(fieldsUint8Fts?.["success"]).toBe(true);
+
       await adapter.executeScript(`DETACH DATABASE aux_sent`);
     });
   });
