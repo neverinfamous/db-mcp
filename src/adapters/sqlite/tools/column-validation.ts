@@ -305,7 +305,7 @@ export async function validateColumnExists(
   if (
     colParsed.schema === undefined ||
     colParsed.schema === "" ||
-    unquotedCol.toLowerCase() !== colNameToCheck.toLowerCase()
+    table.includes(".")
   ) {
     const exactParams: unknown[] = schema ? [table, schema, unquotedCol] : [table, unquotedCol];
     const exactResult = await adapter.executeReadQuery(pragmaQuery, exactParams);
@@ -462,12 +462,20 @@ export async function validateColumnsExist(
       }
     }
 
-    if (existingColumns.has(unquoted)) {
+    const preferExactLiteral =
+      colParsed.schema === undefined ||
+      colParsed.schema === "" ||
+      table.includes(".");
+    if (preferExactLiteral && existingColumns.has(unquoted)) {
       resolvedColumns.push(existingColumns.get(unquoted) ?? rawUnquoted);
       continue;
     }
     if (existingColumns.has(candidateLower)) {
       resolvedColumns.push(existingColumns.get(candidateLower) ?? colNameToCheck);
+      continue;
+    }
+    if (existingColumns.has(unquoted)) {
+      resolvedColumns.push(existingColumns.get(unquoted) ?? rawUnquoted);
       continue;
     }
     if (existingColumns.has(colLower)) {

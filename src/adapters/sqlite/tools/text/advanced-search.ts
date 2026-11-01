@@ -71,6 +71,21 @@ export function createAdvancedSearchTool(
           typeof params === "object" && params !== null
             ? Reflect.get(params, "techniques")
             : undefined;
+        const rawShiftedSearchParam: string | undefined =
+          typeof rawTechniquesParam === "string"
+            ? rawTechniquesParam
+            : typeof params === "object" && params !== null
+              ? typeof Reflect.get(params, "fuzzyThreshold") === "string"
+                ? String(Reflect.get(params, "fuzzyThreshold"))
+                : typeof Reflect.get(params, "limit") === "string"
+                  ? String(Reflect.get(params, "limit"))
+                  : typeof Reflect.get(params, "includeFacets") === "string"
+                    ? String(Reflect.get(params, "includeFacets"))
+                    : typeof Reflect.get(params, "whereClause") === "string" &&
+                        Reflect.get(params, "conditions") === undefined
+                      ? String(Reflect.get(params, "whereClause"))
+                      : undefined
+              : undefined;
         const input = AdvancedSearchSchema.parse(params);
 
         if (
@@ -226,7 +241,7 @@ export function createAdvancedSearchTool(
             } else {
               throw err;
             }
-          } else if (typeof rawTechniquesParam === "string") {
+          } else if (typeof rawShiftedSearchParam === "string") {
             let resolvedCheck: { schema: string; table: string } | undefined;
             for (const candidateTable of [
               buildAttachedCandidateTable(input.table, input.column),
@@ -245,9 +260,16 @@ export function createAdvancedSearchTool(
                       )
                     : candidateTable;
                 input.column = input.searchTerm;
-                input.searchTerm = rawTechniquesParam;
-                input.techniques = ["exact", "fuzzy", "phonetic"];
-                techniques = ["exact", "fuzzy", "phonetic"];
+                input.searchTerm = rawShiftedSearchParam;
+                if (typeof rawTechniquesParam === "string") {
+                  input.techniques = ["exact", "fuzzy", "phonetic"];
+                  techniques = ["exact", "fuzzy", "phonetic"];
+                } else if (
+                  input.whereClause === rawShiftedSearchParam &&
+                  input.conditions === undefined
+                ) {
+                  input.whereClause = undefined;
+                }
                 break;
               } catch {
                 // Try next candidate

@@ -440,4 +440,117 @@ describe("Advanced & Hybrid Search Edge Cases", () => {
       await tools.get("sqlite_detach_database")?.({ alias: "adv7_att" });
     }
   });
+
+  it("should handle 2-part dotted/attached tables with numeric/boolean/natural-language searchTerms in advancedSearch and FTS5 boolean queries in positional hybridSearch", async () => {
+    await adapter.executeWriteQuery(
+      `CREATE TABLE "adv.items" (id INTEGER PRIMARY KEY, col TEXT, big_val TEXT, vec TEXT)`,
+    );
+    await adapter.executeWriteQuery(
+      `INSERT INTO "adv.items" VALUES
+        (1, 'Phonetic, Smythe and Schmidt!', '9007199254741111', '[1.0, 0.0, 0.0]'),
+        (2, 'machine and learning', '42', '[0.0, 1.0, 0.0]'),
+        (3, 'true story!', '100', '[0.0, 0.0, 1.0]')`,
+    );
+    await adapter.executeWriteQuery(
+      `CREATE VIRTUAL TABLE "adv.items_fts" USING fts5(col, content='adv.items', content_rowid='id')`,
+    );
+    await adapter.executeWriteQuery(
+      `INSERT INTO "adv.items_fts"(rowid, col) SELECT id, col FROM "adv.items"`,
+    );
+
+    const api = createSqliteApi(adapter.getToolDefinitions());
+
+    // 1. 64-bit integer string searchTerm with techniques array on dotted table
+    const t1 = (await api.text["advancedSearch"]?.(
+      "adv.items",
+      "big_val",
+      "9007199254741111",
+      ["exact"],
+    )) as { success: boolean; matchCount: number; matches: { rowid: number }[] };
+    expect(t1.success).toBe(true);
+    expect(t1.matchCount).toBe(1);
+    expect(t1.matches[0]?.rowid).toBe(1);
+
+    // 2. Multi-word phrase with punctuation & 'and'/'!' on dotted table
+    const t2 = (await api.text["advancedSearch"]?.(
+      "adv.items",
+      "col",
+      "Phonetic, Smythe & Schmidt!",
+      ["fuzzy"],
+      0.6,
+    )) as { success: boolean; matchCount: number };
+    expect(t2.success).toBe(true);
+    expect(t2.matchCount).toBe(1);
+
+    // 3. 3-arg natural-language searchTerm containing 'and' or '!' on dotted table
+    const t3 = (await api.text["advancedSearch"]?.(
+      "adv.items",
+      "col",
+      "machine and learning",
+    )) as { success: boolean; matchCount: number; matches: { rowid: number }[] };
+    expect(t3.success).toBe(true);
+    expect(t3.matchCount).toBeGreaterThanOrEqual(1);
+    expect(t3.matches[0]?.rowid).toBe(2);
+
+    const t4 = (await api.text["advancedSearch"]?.(
+      "adv.items",
+      "col",
+      "story!",
+    )) as { success: boolean; matchCount: number };
+    expect(t4.success).toBe(true);
+    expect(t4.matchCount).toBeGreaterThanOrEqual(1);
+
+    // 4. Small integer string searchTerm with techniques array or float fuzzyThreshold on dotted table
+    const t5 = (await api.text["advancedSearch"]?.(
+      "adv.items",
+      "big_val",
+      "42",
+      ["exact"],
+    )) as { success: boolean; matchCount: number; matches: { rowid: number }[] };
+    expect(t5.success).toBe(true);
+    expect(t5.matchCount).toBe(1);
+    expect(t5.matches[0]?.rowid).toBe(2);
+
+    const t6 = (await api.text["advancedSearch"]?.(
+      "adv.items",
+      "big_val",
+      "42",
+      0.5,
+    )) as { success: boolean; matchCount: number; matches: { rowid: number }[] };
+    expect(t6.success).toBe(true);
+    expect(t6.matchCount).toBe(1);
+    expect(t6.matches[0]?.rowid).toBe(2);
+
+    // 5. Boolean string searchTerm with techniques array on dotted table
+    const t8 = (await api.text["advancedSearch"]?.(
+      "adv.items",
+      "col",
+      "true",
+      ["exact"],
+    )) as { success: boolean; matchCount: number; matches: { rowid: number }[] };
+    expect(t8.success).toBe(true);
+    expect(t8.matchCount).toBe(1);
+    expect(t8.matches[0]?.rowid).toBe(3);
+
+    // 6. Positional hybridSearch with FTS5 boolean operators (OR, AND, !)
+    const hOr = (await api.text["hybridSearch"]?.(
+      "adv.items",
+      "vec",
+      "Smythe OR machine",
+      [1.0, 0.0, 0.0],
+    )) as { success: boolean; query: string; matchCount: number };
+    expect(hOr.success).toBe(true);
+    expect(hOr.query).toBe("Smythe OR machine");
+    expect(hOr.matchCount).toBeGreaterThanOrEqual(2);
+
+    const hAndBang = (await api.text["hybridSearch"]?.(
+      "adv.items",
+      "vec",
+      "machine AND learning!",
+      [0.0, 1.0, 0.0],
+    )) as { success: boolean; query: string; matchCount: number };
+    expect(hAndBang.success).toBe(true);
+    expect(hAndBang.query).toBe("machine AND learning!");
+    expect(hAndBang.matchCount).toBeGreaterThanOrEqual(1);
+  });
 });

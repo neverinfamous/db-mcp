@@ -9469,7 +9469,9 @@ function normalizePositionalPhase4(
       }
       return (
         !/[;]|--|\/\*/.test(v) &&
-        /[=<>!]|\b(is|in|like|glob|between|and|or|not|null)\b/i.test(v)
+        (/(?:[a-zA-Z0-9_"'\])\s]\s*(?:!=|<>|<=|>=|=|<|>)\s*[a-zA-Z0-9_"'\s(?+-])|\b(?:is\s+(?:not\s+)?(?:null|true|false)\b|(?:not\s+)?in\s*\(|(?:not\s+)?between\s+\S+\s+and\s+\S|(?:not\s+)?(?:like|glob)\s+['"`?])/i.test(
+          v,
+        ))
       );
     };
     const isNumericArg = (v: unknown): boolean => {
@@ -9497,6 +9499,11 @@ function normalizePositionalPhase4(
         trimmed,
       );
     };
+    const isTechniquesLikeArg = (v: unknown): boolean =>
+      isTechniquesString(v) ||
+      v instanceof Set ||
+      Object.prototype.toString.call(v) === "[object Set]" ||
+      (Array.isArray(v) && !(v.length > 0 && isRecord(v[0])));
     const hasColumnOpt = (v: unknown): boolean =>
       isRecord(v) &&
       ("column" in v ||
@@ -9624,12 +9631,40 @@ function normalizePositionalPhase4(
         (args.length >= 3 &&
           (firstArgDotParts.length >= 3 ||
             (typeof args[1] === "string" &&
+              !(args.length >= 4 && isTechniquesLikeArg(args[3])) &&
               (isTechniquesString(args[2]) ||
-                (args.length > 3
-                  ? isNumericArg(args[2]) || isBooleanArg(args[2])
-                  : typeof args[2] === "number" ||
-                    typeof args[2] === "bigint" ||
-                    typeof args[2] === "boolean") ||
+                typeof args[2] === "number" ||
+                typeof args[2] === "bigint" ||
+                typeof args[2] === "boolean" ||
+                (args.length > 3 &&
+                  typeof args[2] === "string" &&
+                  (isBooleanArg(args[2]) ||
+                    (isNumericArg(args[2]) &&
+                      (() => {
+                        const n2 = Number(
+                          args[2]
+                            .trim()
+                            .replace(/^["'`]+|["'`]+$/g, "")
+                            .trim(),
+                        );
+                        if (n2 < 0 || n2 > 1000) return false;
+                        if (
+                          n2 > 1 &&
+                          isNumericArg(args[3]) &&
+                          (() => {
+                            const n3 = Number(
+                              String(args[3])
+                                .trim()
+                                .replace(/^["'`]+|["'`]+$/g, "")
+                                .trim(),
+                            );
+                            return n3 > 0 && n3 < 1;
+                          })()
+                        ) {
+                          return false;
+                        }
+                        return true;
+                      })()))) ||
                 isWhereString(args[2]) ||
                 Array.isArray(args[2]) ||
                 args[2] instanceof Set ||
@@ -9795,7 +9830,12 @@ function normalizePositionalPhase4(
       ) {
         return true;
       }
-      return /[=<>!]|\b(is|in|like|glob|between|and|or|not|null)\b/i.test(v);
+      return (
+        !/[;]|--|\/\*/.test(v) &&
+        (/(?:[a-zA-Z0-9_"'\])\s]\s*(?:!=|<>|<=|>=|=|<|>)\s*[a-zA-Z0-9_"'\s(?+-])|\b(?:is\s+(?:not\s+)?(?:null|true|false)\b|(?:not\s+)?in\s*\(|(?:not\s+)?between\s+\S+\s+and\s+\S|(?:not\s+)?(?:like|glob)\s+['"`?])/i.test(
+          v,
+        ))
+      );
     };
 
     const isNumericStringArg = (v: unknown): boolean =>
@@ -10034,7 +10074,9 @@ function normalizePositionalPhase4(
         } else if (
           isSqlConditionLikeArg(arg) &&
           !assignedConditions &&
-          (assignedQuery || assignedVectorColumn)
+          (assignedQuery ||
+            (assignedVectorColumn &&
+              !args.slice(i + 1).some(isVectorLikeArg)))
         ) {
           markHybridAssigned("conditions");
         } else if (
