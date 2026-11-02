@@ -229,25 +229,95 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
         } catch (error: unknown) {
           return formatHandlerError(error);
         }
-      } else if (
-        input.condition !== undefined &&
-        /^[A-Za-z_][A-Za-z0-9_]*$/.test(
-          unquoteIdentifier(input.condition.trim()).trim(),
-        )
-      ) {
-        try {
-          const condAsSchema = await resolveExplicitSchema(
-            adapter,
-            input.condition,
-          );
-          await resolveScopedTableRef(adapter, input.table, condAsSchema);
-          explicitSchema = condAsSchema;
-          delete input.condition;
-          input.schema = condAsSchema;
-        } catch {
-          // Not a valid attached schema for this table; keep as WHERE condition
+      } else if (input.condition !== undefined) {
+        const rawInputCondition = input.condition;
+        const cleanCond = unquoteIdentifier(rawInputCondition.trim()).trim();
+        if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(cleanCond)) {
+          try {
+            const condAsSchema = await resolveExplicitSchema(
+              adapter,
+              rawInputCondition,
+            );
+            const tableCands = [
+              input.table,
+              input.indexName,
+              ...(input.columns.length === 1 && input.columns[0] !== undefined
+                ? [input.columns[0]]
+                : []),
+            ];
+            let matchedTable = false;
+            for (const cand of tableCands) {
+              try {
+                await resolveScopedTableRef(adapter, cand, condAsSchema);
+                matchedTable = true;
+                break;
+              } catch {
+                // continue
+              }
+            }
+            if (matchedTable) {
+              explicitSchema = condAsSchema;
+              delete input.condition;
+              input.schema = condAsSchema;
+            }
+          } catch {
+            // Not a valid attached schema; check leading schema fallback below
+          }
+        }
+        if (
+          explicitSchema === undefined &&
+          input.columns.length === 1 &&
+          input.columns[0] !== undefined &&
+          !/[=<>!]|\s+(?:is|in|like|glob|between|and|or|not)\b/i.test(
+            rawInputCondition.trim(),
+          )
+        ) {
+          let tableExistsDirect = false;
+          try {
+            await resolveScopedTableRef(adapter, input.table, undefined);
+            tableExistsDirect = true;
+          } catch {
+            // Not an existing table
+          }
+          if (!tableExistsDirect) {
+            try {
+              const tblAsSchema = await resolveExplicitSchema(
+                adapter,
+                input.table,
+              );
+              const prevCol0 = input.columns[0];
+              explicitSchema = tblAsSchema;
+              input = {
+                ...input,
+                schema: tblAsSchema,
+                table: input.indexName,
+                indexName: prevCol0,
+                columns: [rawInputCondition],
+              };
+              delete input.condition;
+            } catch {
+              // Keep as normal condition
+            }
+          }
         }
       }
+
+      const isCandidateTableColumn = (
+        rawCand: string,
+        colsLower: Set<string>,
+        tblName: string,
+        schemaName: string,
+      ): boolean => {
+        try {
+          const fmt = formatIndexColumn(rawCand, colsLower, tblName, schemaName);
+          return (
+            fmt.columnName !== undefined &&
+            colsLower.has(fmt.columnName.toLowerCase())
+          );
+        } catch {
+          return false;
+        }
+      };
 
       const resolveIndexNameAndSchema = async (
         idxInput: string,
@@ -299,8 +369,11 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
           let recoveredResolved:
             | { schema: string; table: string; tableRefToValidate: string }
             | undefined = undefined;
-          if (
+          const canRecoverSwap =
             tblErr instanceof ResourceNotFoundError &&
+            tblErr.code !== "DATABASE_NOT_FOUND";
+          if (
+            canRecoverSwap &&
             input.columns.length === 1 &&
             firstCol !== undefined
           ) {
@@ -311,8 +384,30 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
                 firstCol,
                 explicitSchema,
               );
-              const swappedIndexName = input.table;
-              const swappedCol = input.indexName;
+              const { tableColumnsLower: swappedCols } =
+                await loadIndexTableMetadata(
+                  adapter,
+                  swappedResolved.schema,
+                  swappedResolved.table,
+                  swappedResolved.tableRefToValidate,
+                  undefined,
+                );
+              const tblIsCol = isCandidateTableColumn(
+                input.table,
+                swappedCols,
+                swappedResolved.table,
+                swappedResolved.schema,
+              );
+              const idxIsCol = isCandidateTableColumn(
+                input.indexName,
+                swappedCols,
+                swappedResolved.table,
+                swappedResolved.schema,
+              );
+              const swappedIndexName =
+                tblIsCol && !idxIsCol ? input.indexName : input.table;
+              const swappedCol =
+                tblIsCol && !idxIsCol ? input.table : input.indexName;
               const swappedIdxResolved = await resolveIndexNameAndSchema(
                 swappedIndexName,
               );
@@ -329,10 +424,7 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
               // Fall through to check (indexName, table) swap
             }
           }
-          if (
-            recoveredResolved === undefined &&
-            tblErr instanceof ResourceNotFoundError
-          ) {
+          if (recoveredResolved === undefined && canRecoverSwap) {
             try {
               validateTargetIdentifier(input.indexName, "Table");
               const swappedTblResolved = await resolveScopedTableRef(
@@ -340,7 +432,34 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
                 input.indexName,
                 explicitSchema,
               );
-              const swappedIndexName = input.table;
+              let swappedIndexName = input.table;
+              let swappedColumns = input.columns;
+              if (input.columns.length === 1 && firstCol !== undefined) {
+                const { tableColumnsLower: swappedCols } =
+                  await loadIndexTableMetadata(
+                    adapter,
+                    swappedTblResolved.schema,
+                    swappedTblResolved.table,
+                    swappedTblResolved.tableRefToValidate,
+                    undefined,
+                  );
+                const tblIsCol = isCandidateTableColumn(
+                  input.table,
+                  swappedCols,
+                  swappedTblResolved.table,
+                  swappedTblResolved.schema,
+                );
+                const col0IsCol = isCandidateTableColumn(
+                  firstCol,
+                  swappedCols,
+                  swappedTblResolved.table,
+                  swappedTblResolved.schema,
+                );
+                if (tblIsCol && !col0IsCol) {
+                  swappedIndexName = firstCol;
+                  swappedColumns = [input.table];
+                }
+              }
               const swappedTableName = input.indexName;
               const swappedIdxResolved = await resolveIndexNameAndSchema(
                 swappedIndexName,
@@ -351,6 +470,7 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
                 ...input,
                 indexName: swappedIndexName,
                 table: swappedTableName,
+                columns: swappedColumns,
               };
               recoveredResolved = swappedTblResolved;
             } catch {
@@ -365,6 +485,46 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
         targetSchema = resolved.schema;
         actualTableName = resolved.table;
         tableRefToValidate = resolved.tableRefToValidate;
+
+        if (
+          input.columns.length === 1 &&
+          input.columns[0] !== undefined &&
+          !input.columns[0].includes("(")
+        ) {
+          const { tableColumnsLower: initialCols } =
+            await loadIndexTableMetadata(
+              adapter,
+              targetSchema,
+              actualTableName,
+              tableRefToValidate,
+              indexSchema,
+            );
+          const col0Valid = isCandidateTableColumn(
+            input.columns[0],
+            initialCols,
+            actualTableName,
+            targetSchema,
+          );
+          const idxValidCol = isCandidateTableColumn(
+            input.indexName,
+            initialCols,
+            actualTableName,
+            targetSchema,
+          );
+          if (!col0Valid && idxValidCol) {
+            const swappedIdxName = input.columns[0];
+            const swappedColName = input.indexName;
+            const swappedIdxResolved =
+              await resolveIndexNameAndSchema(swappedIdxName);
+            actualIndexName = swappedIdxResolved.actualIndexName;
+            indexSchema = swappedIdxResolved.indexSchema;
+            input = {
+              ...input,
+              indexName: swappedIdxName,
+              columns: [swappedColName],
+            };
+          }
+        }
 
         if (indexSchema !== undefined && indexSchema.toLowerCase() !== targetSchema.toLowerCase()) {
           return formatHandlerError(

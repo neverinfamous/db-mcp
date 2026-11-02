@@ -2696,7 +2696,19 @@ function normalizePositionalPhase1(
     ) {
       baseMapping = ["schema", "table", "columns", "indexName"];
     } else {
+      const isTableIndexCols =
+        args.length >= 3 &&
+        typeof args[0] === "string" &&
+        typeof args[1] === "string" &&
+        !isIndexLike(args[0]) &&
+        isIndexLike(args[1]) &&
+        (Array.isArray(args[2]) ||
+          isSetOrMap(args[2]) ||
+          (typeof args[2] === "string" &&
+            !isBoolStr(args[2]) &&
+            !isIndexLike(args[2])));
       const isIndexFirst =
+        !isTableIndexCols &&
         args.length >= 3 &&
         typeof args[0] === "string" &&
         typeof args[1] === "string" &&
@@ -2705,9 +2717,11 @@ function normalizePositionalPhase1(
           (typeof args[2] === "string" &&
             ((isIndexLike(args[0]) && !isIndexLike(args[2])) ||
               (isColumnListOrExpr(args[2]) && !isColumnListOrExpr(args[0])))));
-      baseMapping = isIndexFirst
-        ? ["indexName", "table", "columns"]
-        : ["table", "columns", "indexName"];
+      baseMapping = isTableIndexCols
+        ? ["table", "indexName", "columns"]
+        : isIndexFirst
+          ? ["indexName", "table", "columns"]
+          : ["table", "columns", "indexName"];
     }
     if (args.length > baseMapping.length) {
       const dynamicMapping = [...baseMapping];
