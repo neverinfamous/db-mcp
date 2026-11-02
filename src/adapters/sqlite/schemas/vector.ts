@@ -847,12 +847,15 @@ const normalizeVectorWhereFields = (val: unknown): unknown => {
 const normalizeVectorMetric = (val: unknown): unknown => {
   if (val === null) return undefined;
   if (typeof val === "string") {
-    const trimmed = val.trim();
-    const unquoted =
-      (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-      (trimmed.startsWith("'") && trimmed.endsWith("'"))
-        ? trimmed.slice(1, -1).trim()
-        : trimmed;
+    let unquoted = stripOuterQuotes(val);
+    while (
+      unquoted.length >= 2 &&
+      ((unquoted.startsWith('"') && unquoted.endsWith('"')) ||
+        (unquoted.startsWith("'") && unquoted.endsWith("'")) ||
+        (unquoted.startsWith("`") && unquoted.endsWith("`")))
+    ) {
+      unquoted = stripOuterQuotes(unquoted);
+    }
     const lower = unquoted.toLowerCase().replace(/[\s-]+/g, "_");
     if (
       lower === "cosine" ||
@@ -860,7 +863,15 @@ const normalizeVectorMetric = (val: unknown): unknown => {
       lower === "cosine_similarity" ||
       lower === "cosinesimilarity" ||
       lower === "cosine_distance" ||
-      lower === "cosinedistance"
+      lower === "cosinedistance" ||
+      lower === "cos_sim" ||
+      lower === "cossim" ||
+      lower === "cos_dist" ||
+      lower === "cosdist" ||
+      lower === "cosine_sim" ||
+      lower === "cosinesim" ||
+      lower === "cosine_dist" ||
+      lower === "cosinedist"
     ) {
       return "cosine";
     }
@@ -871,8 +882,13 @@ const normalizeVectorMetric = (val: unknown): unknown => {
       lower === "l2norm" ||
       lower === "l2_distance" ||
       lower === "l2distance" ||
+      lower === "l2_dist" ||
+      lower === "l2dist" ||
       lower === "euclidean_distance" ||
-      lower === "euclideandistance"
+      lower === "euclideandistance" ||
+      lower === "euclid" ||
+      lower === "euclidean_norm" ||
+      lower === "euclideannorm"
     ) {
       return "euclidean";
     }
@@ -882,7 +898,10 @@ const normalizeVectorMetric = (val: unknown): unknown => {
       lower === "dotproduct" ||
       lower === "inner_product" ||
       lower === "innerproduct" ||
-      lower === "ip"
+      lower === "ip" ||
+      lower === "scalar_product" ||
+      lower === "scalarproduct" ||
+      lower === "scalar"
     ) {
       return "dot";
     }
@@ -890,6 +909,9 @@ const normalizeVectorMetric = (val: unknown): unknown => {
   }
   return val;
 };
+
+const isMapInstance = (v: unknown): v is Map<unknown, unknown> =>
+  v instanceof Map || Object.prototype.toString.call(v) === "[object Map]";
 
 const isVectorLikeValue = (v: unknown): boolean =>
   Array.isArray(v) ||
@@ -900,10 +922,41 @@ const isVectorLikeValue = (v: unknown): boolean =>
   isBinaryBufferOrView(v) ||
   (typeof v === "string" && (v.trim().startsWith("[") || v.includes(",")));
 
+const extractWrappedVector = (v: unknown): unknown => {
+  if (
+    typeof v !== "object" ||
+    v === null ||
+    Array.isArray(v) ||
+    isVectorLikeValue(v) ||
+    isMapInstance(v)
+  ) {
+    return undefined;
+  }
+  const rec = v as Record<string, unknown>;
+  const hasDistanceAlias = Object.keys(rec).some(
+    (k) =>
+      k === "vector1" ||
+      k === "vector2" ||
+      k === "vectors" ||
+      k in VECTOR_DISTANCE_ALIASES,
+  );
+  if (hasDistanceAlias) return undefined;
+  for (const key of ["vector", "vec", "embedding", "values", "normalized"]) {
+    if (isVectorLikeValue(rec[key])) {
+      return rec[key];
+    }
+  }
+  return undefined;
+};
+
+const isVectorOrWrappedVector = (v: unknown): boolean =>
+  isVectorLikeValue(v) || extractWrappedVector(v) !== undefined;
+
 const isMetricLikeString = (v: unknown): v is string =>
   typeof v === "string" &&
   v.trim() !== "" &&
   !v.trim().startsWith("[") &&
+  !v.trim().startsWith("{") &&
   !v.includes(",") &&
   !isDecimalNumberString(v);
 
@@ -924,10 +977,13 @@ const extractVectorPairTuple = (v: unknown): [unknown, unknown] | undefined => {
   if (
     Array.isArray(candidate) &&
     candidate.length === 2 &&
-    isVectorLikeValue(candidate[0]) &&
-    isVectorLikeValue(candidate[1])
+    isVectorOrWrappedVector(candidate[0]) &&
+    isVectorOrWrappedVector(candidate[1])
   ) {
-    return [candidate[0], candidate[1]];
+    return [
+      extractWrappedVector(candidate[0]) ?? candidate[0],
+      extractWrappedVector(candidate[1]) ?? candidate[1],
+    ];
   }
   return undefined;
 };
@@ -1008,15 +1064,98 @@ const VECTOR_DISTANCE_ALIASES: Record<string, string> = {
   measure: "metric",
 };
 
+const coerceDistanceOptionsRecord = (
+  v: unknown,
+): Record<string, unknown> | undefined => {
+  let candidate: unknown = v;
+  if (isMapInstance(v)) {
+    candidate = Object.fromEntries(v as Iterable<[unknown, unknown]>);
+  } else if (
+    typeof v === "string" &&
+    v.trim().startsWith("{") &&
+    v.trim().endsWith("}")
+  ) {
+    try {
+      candidate = JSON.parse(v.trim());
+    } catch {
+      return undefined;
+    }
+  }
+  if (
+    typeof candidate !== "object" ||
+    candidate === null ||
+    Array.isArray(candidate) ||
+    isVectorOrWrappedVector(candidate) ||
+    extractVectorPairTuple(candidate) !== undefined
+  ) {
+    return undefined;
+  }
+  const resolved = resolveAliases(
+    candidate,
+    VECTOR_DISTANCE_ALIASES,
+  ) as Record<string, unknown>;
+  if (
+    resolved["vector1"] !== undefined ||
+    resolved["vector2"] !== undefined ||
+    resolved["vectors"] !== undefined ||
+    resolved["metric"] !== undefined ||
+    Object.keys(candidate).length === 0
+  ) {
+    return resolved;
+  }
+  return undefined;
+};
+
+const mergeDistanceOptionsWithPositional = (
+  optionsResolved: Record<string, unknown>,
+  positionalArgs: unknown[],
+): Record<string, unknown> => {
+  const merged: Record<string, unknown> = { ...optionsResolved };
+  for (const rem of positionalArgs) {
+    if (rem === undefined) continue;
+    if (isMetricLikeString(rem) && merged["metric"] === undefined) {
+      merged["metric"] = rem;
+    } else if (
+      extractVectorPairTuple(rem) !== undefined &&
+      merged["vector1"] === undefined &&
+      merged["vector2"] === undefined &&
+      merged["vectors"] === undefined
+    ) {
+      merged["vectors"] = rem;
+    } else if (merged["vector1"] === undefined) {
+      merged["vector1"] = rem;
+    } else if (merged["vector2"] === undefined) {
+      merged["vector2"] = rem;
+    } else if (merged["metric"] === undefined) {
+      merged["metric"] = rem;
+    }
+  }
+  return merged;
+};
+
 const normalizeVectorDistanceInput = (val: unknown): unknown => {
   const directTuple = extractVectorPairTuple(val);
   if (directTuple !== undefined) {
     return { vector1: directTuple[0], vector2: directTuple[1] };
   }
-  if (typeof val !== "object" || val === null || Array.isArray(val)) {
-    return val;
+  let rootVal: unknown = val;
+  if (isMapInstance(rootVal)) {
+    rootVal = Object.fromEntries(rootVal as Iterable<[unknown, unknown]>);
+  } else if (
+    typeof rootVal === "string" &&
+    rootVal.trim().startsWith("{") &&
+    rootVal.trim().endsWith("}")
+  ) {
+    try {
+      rootVal = JSON.parse(rootVal.trim());
+    } catch {
+      return val;
+    }
   }
-  const rawObj = { ...(val as Record<string, unknown>) };
+  if (typeof rootVal !== "object" || rootVal === null || Array.isArray(rootVal)) {
+    return rootVal;
+  }
+  const rawObj = { ...(rootVal as Record<string, unknown>) };
   if (isMetricLikeString(rawObj["vector1"]) && rawObj["metric"] === undefined) {
     const hasAltVectorKey = Object.entries(VECTOR_DISTANCE_ALIASES).some(
       ([aliasKey, targetKey]) =>
@@ -1034,43 +1173,22 @@ const normalizeVectorDistanceInput = (val: unknown): unknown => {
     unknown
   >;
 
-  // Handle Code Mode (optionsObj, metricStr) or (metricStr, optionsObj) pattern
-  if (
-    typeof obj["vector1"] === "object" &&
-    obj["vector1"] !== null &&
-    !isVectorLikeValue(obj["vector1"]) &&
-    (obj["vector2"] === undefined || isMetricLikeString(obj["vector2"]))
-  ) {
-    const innerResolved = resolveAliases(
-      obj["vector1"],
-      VECTOR_DISTANCE_ALIASES,
-    ) as Record<string, unknown>;
-    const outerMetric = isMetricLikeString(obj["vector2"])
-      ? obj["vector2"]
-      : obj["metric"];
-    obj = {
-      ...innerResolved,
-      ...(outerMetric !== undefined && innerResolved["metric"] === undefined
-        ? { metric: outerMetric }
-        : {}),
-    };
-  } else if (
-    isMetricLikeString(obj["vector1"]) &&
-    typeof obj["vector2"] === "object" &&
-    obj["vector2"] !== null &&
-    !isVectorLikeValue(obj["vector2"])
-  ) {
-    const innerResolved = resolveAliases(
+  // Handle Code Mode options object mixed with positional args in any slot
+  const v1Opts = coerceDistanceOptionsRecord(obj["vector1"]);
+  const v2Opts =
+    v1Opts === undefined
+      ? coerceDistanceOptionsRecord(obj["vector2"])
+      : undefined;
+  if (v1Opts !== undefined) {
+    obj = mergeDistanceOptionsWithPositional(v1Opts, [
       obj["vector2"],
-      VECTOR_DISTANCE_ALIASES,
-    ) as Record<string, unknown>;
-    const outerMetric = obj["metric"] ?? obj["vector1"];
-    obj = {
-      ...innerResolved,
-      ...(outerMetric !== undefined && innerResolved["metric"] === undefined
-        ? { metric: outerMetric }
-        : {}),
-    };
+      obj["metric"],
+    ]);
+  } else if (v2Opts !== undefined) {
+    obj = mergeDistanceOptionsWithPositional(v2Opts, [
+      obj["vector1"],
+      obj["metric"],
+    ]);
   }
 
   const v1Tuple =
@@ -1110,21 +1228,30 @@ const normalizeVectorDistanceInput = (val: unknown): unknown => {
 
   if (
     isMetricLikeString(obj["vector1"]) &&
-    isVectorLikeValue(obj["vector2"]) &&
-    isVectorLikeValue(obj["metric"])
+    isVectorOrWrappedVector(obj["vector2"]) &&
+    isVectorOrWrappedVector(obj["metric"])
   ) {
     const metricVal = obj["vector1"];
     obj["vector1"] = obj["vector2"];
     obj["vector2"] = obj["metric"];
     obj["metric"] = metricVal;
   } else if (
-    isVectorLikeValue(obj["vector1"]) &&
+    isVectorOrWrappedVector(obj["vector1"]) &&
     isMetricLikeString(obj["vector2"]) &&
-    isVectorLikeValue(obj["metric"])
+    isVectorOrWrappedVector(obj["metric"])
   ) {
     const metricVal = obj["vector2"];
     obj["vector2"] = obj["metric"];
     obj["metric"] = metricVal;
+  }
+
+  const wrapped1 = extractWrappedVector(obj["vector1"]);
+  if (wrapped1 !== undefined) {
+    obj["vector1"] = wrapped1;
+  }
+  const wrapped2 = extractWrappedVector(obj["vector2"]);
+  if (wrapped2 !== undefined) {
+    obj["vector2"] = wrapped2;
   }
 
   return obj;
