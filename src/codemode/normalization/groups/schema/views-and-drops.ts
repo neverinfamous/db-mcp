@@ -295,12 +295,20 @@ export function normalizeSchemaViewsAndCreateTable(
         : ["schema", "table", "columns"]
       : ["table", "columns"];
     const startIdx = isTwoStringsBeforeCols ? 3 : 2;
+    const isBoolStr = (v: string): boolean =>
+      ["true", "false", "1", "0"].includes(
+        v
+          .trim()
+          .replace(/^["'`]|["'`]$/g, "")
+          .trim()
+          .toLowerCase(),
+      );
     let boolIdx = 0;
     for (let i = startIdx; i < args.length; i++) {
       const arg = args[i];
       if (
         typeof arg === "string" &&
-        !["true", "false", "1", "0"].includes(arg.trim().toLowerCase()) &&
+        !isBoolStr(arg) &&
         !dynamicMapping.includes("schema")
       ) {
         dynamicMapping.push("schema");

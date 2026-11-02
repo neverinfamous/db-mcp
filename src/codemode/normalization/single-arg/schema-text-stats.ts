@@ -86,7 +86,12 @@ export function normalizeSingleArgSchemaTextStats(
       typeof arg === "bigint" ||
       (typeof arg === "string" &&
         arg.trim() !== "" &&
-        /^-?\d+$/.test(arg.trim()))
+        /^-?\d+$/.test(
+          arg
+            .trim()
+            .replace(/^["'`]|["'`]$/g, "")
+            .trim(),
+        ))
     ) {
       return { limit: arg };
     }

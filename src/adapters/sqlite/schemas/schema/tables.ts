@@ -478,14 +478,28 @@ export const DropTableSchema = z.preprocess(
 
 const coerceDecimalNumber = (val: unknown): unknown => {
   if (typeof val === "bigint") {
-    return Number(val);
+    if (
+      val >= BigInt(Number.MIN_SAFE_INTEGER) &&
+      val <= BigInt(Number.MAX_SAFE_INTEGER)
+    ) {
+      return Number(val);
+    }
+    return val;
+  }
+  if (typeof val === "number") {
+    return Object.is(val, -0) ? 0 : val;
   }
   if (typeof val === "string") {
-    const trimmed = val.trim();
+    const trimmed = val
+      .trim()
+      .replace(/^["'`]|["'`]$/g, "")
+      .trim();
     if (trimmed === "") return val;
     if (/^[+-]?0[xbo]/i.test(trimmed)) return val;
-    const num = Number(trimmed);
-    return isNaN(num) ? val : num;
+    if (/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(trimmed)) {
+      const num = Number(trimmed);
+      return Object.is(num, -0) ? 0 : num;
+    }
   }
   return val;
 };
@@ -514,6 +528,8 @@ export const ListTablesSchema = z.preprocess(
       const rec: Record<string, unknown> = { ...resolved };
       stripNullFields(rec, [
         "excludeSystemTables",
+        "includeSystemTables",
+        "includeSystem",
         "limit",
         "offset",
         "search",
@@ -521,9 +537,10 @@ export const ListTablesSchema = z.preprocess(
       ]);
       if (rec["excludeSystemTables"] === undefined) {
         const inc = rec["includeSystemTables"] ?? rec["includeSystem"];
-        const coerced = coerceBoolean(inc);
-        if (typeof coerced === "boolean") {
-          rec["excludeSystemTables"] = !coerced;
+        if (inc !== undefined) {
+          const coerced = coerceBoolean(inc);
+          rec["excludeSystemTables"] =
+            typeof coerced === "boolean" ? !coerced : coerced;
         }
       }
       return rec;

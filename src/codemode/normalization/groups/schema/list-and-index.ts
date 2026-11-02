@@ -19,9 +19,30 @@ export function normalizeSchemaListTablesIndexesTriggers(
       "offset",
       "schema",
     ];
+    const lastArg = args[args.length - 1];
+    const trailingOpts =
+      args.length >= 2 && isRecord(lastArg) ? lastArg : undefined;
+    const posArgs = trailingOpts !== undefined ? args.slice(0, -1) : args;
+    const hasSchemaKey =
+      trailingOpts !== undefined &&
+      ("schema" in trailingOpts ||
+        "database" in trailingOpts ||
+        "db" in trailingOpts ||
+        "alias" in trailingOpts);
+    const hasSearchKey =
+      trailingOpts !== undefined &&
+      ("search" in trailingOpts ||
+        "pattern" in trailingOpts ||
+        "filter" in trailingOpts ||
+        "like" in trailingOpts ||
+        "query" in trailingOpts ||
+        "name" in trailingOpts ||
+        "table" in trailingOpts ||
+        "tableName" in trailingOpts ||
+        "tbl" in trailingOpts);
     const dynamicMapping: string[] = [];
-    for (let i = 0; i < args.length; i++) {
-      const arg = args[i];
+    for (let i = 0; i < posArgs.length; i++) {
+      const arg = posArgs[i];
       if (arg === undefined) {
         const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
         if (fallback !== undefined) dynamicMapping.push(fallback);
@@ -42,7 +63,12 @@ export function normalizeSchemaListTablesIndexesTriggers(
         typeof arg === "bigint" ||
         (typeof arg === "string" &&
           arg.trim() !== "" &&
-          /^-?\d+$/.test(arg.trim()));
+          /^-?\d+$/.test(
+            arg
+              .trim()
+              .replace(/^["'`]|["'`]$/g, "")
+              .trim(),
+          ));
       if (isBoolLike && !dynamicMapping.includes("excludeSystemTables")) {
         dynamicMapping.push("excludeSystemTables");
       } else if (isNumLike && !dynamicMapping.includes("limit")) {
@@ -55,7 +81,7 @@ export function normalizeSchemaListTablesIndexesTriggers(
           .replace(/^["'`[]|["'`\]]$/g, "")
           .trim()
           .toLowerCase();
-        const nextStrArg = args
+        const nextStrArg = posArgs
           .slice(i + 1)
           .find(
             (a): a is string =>
@@ -67,7 +93,12 @@ export function normalizeSchemaListTablesIndexesTriggers(
                   .trim()
                   .toLowerCase(),
               ) &&
-              !/^-?\d+$/.test(a.trim()),
+              !/^-?\d+$/.test(
+                a
+                  .trim()
+                  .replace(/^["'`]|["'`]$/g, "")
+                  .trim(),
+              ),
           );
         const thisHasMultiWildcard = arg.includes("%") || arg.includes("*");
         const nextHasMultiWildcard =
@@ -81,7 +112,10 @@ export function normalizeSchemaListTablesIndexesTriggers(
           (cleaned === "main" ||
             cleaned === "temp" ||
             (!thisHasMultiWildcard && nextHasMultiWildcard) ||
-            (!thisHasAnyWildcard && nextHasAnyWildcard)) &&
+            (!thisHasAnyWildcard && nextHasAnyWildcard) ||
+            (trailingOpts !== undefined &&
+              !hasSchemaKey &&
+              hasSearchKey)) &&
           !dynamicMapping.includes("schema")
         ) {
           dynamicMapping.push("schema");
