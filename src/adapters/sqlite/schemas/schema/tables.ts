@@ -206,6 +206,20 @@ export const CreateTableSchema = z.preprocess(
         "strict",
         "withoutRowid",
       ]);
+      for (const arrayKey of [
+        "columns",
+        "foreignKeys",
+        "checkConstraints",
+        "primaryKey",
+      ]) {
+        const fieldVal = rec[arrayKey];
+        if (
+          fieldVal instanceof Set ||
+          Object.prototype.toString.call(fieldVal) === "[object Set]"
+        ) {
+          rec[arrayKey] = Array.from(fieldVal as Iterable<unknown>);
+        }
+      }
       stripBlankTableAliases(rec);
       return rec;
     }

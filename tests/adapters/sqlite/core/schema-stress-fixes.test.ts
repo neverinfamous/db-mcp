@@ -618,4 +618,78 @@ describe("Schema stress-test fixes", () => {
       expect(quotedStar.success).toBe(true);
     });
   });
+
+  describe("createTable and listTables advanced stress edge cases", () => {
+    it("serializes Set/Map defaultValue, coerces Set collections, recovers swapped (table, schema), and blocks outer-quoted sqlite_ names", async () => {
+      const parentRes = await call("sqlite_create_table", {
+        table: "parent_ref",
+        columns: [{ name: "id", type: "INTEGER", primaryKey: true }],
+      });
+      expect(parentRes.success).toBe(true);
+
+      const createRes = await call("sqlite_create_table", {
+        table: "temp",
+        schema: "sqlitex_child",
+        columns: new Set([
+          { name: "id", type: "INTEGER" },
+          { name: "pid", type: "INTEGER" },
+          { name: "tags", type: "TEXT", defaultValue: new Set(["a", "b"]) },
+          { name: "meta", type: "TEXT", defaultValue: new Map([["k", 1]]) },
+        ]),
+        primaryKey: new Set(["id", "pid"]),
+        checkConstraints: new Set(["id > 0"]),
+        foreignKeys: new Set([
+          { column: "pid", targetTable: "parent_ref", targetColumn: "id" },
+        ]),
+      });
+      expect(createRes.success).toBe(true);
+      expect(createRes.sql).toContain('"temp"."sqlitex_child"');
+      expect(createRes.sql).toContain(`DEFAULT '["a","b"]'`);
+      expect(createRes.sql).toContain(`DEFAULT '{"k":1}'`);
+
+      // Non-main schema list_tables must escape '_' in 'sqlite\_%' so 'sqlitex_child' is returned
+      const listTemp = (await call("sqlite_list_tables", {
+        schema: "temp",
+        search: "sqlitex_%",
+      })) as ToolResult & { count?: number; tables?: { name: string }[] };
+      expect(listTemp.success).toBe(true);
+      expect(listTemp.count).toBe(1);
+      expect(listTemp.tables?.[0]?.name).toBe("sqlitex_child");
+
+      // Outer-quoted schema.sqlite_* must still be blocked
+      const outerQuotedSys = await call("sqlite_create_table", {
+        table: '"main.sqlite_sneaky"',
+        columns: [{ name: "id", type: "INTEGER" }],
+      });
+      expect(outerQuotedSys.success).toBe(false);
+      expect(outerQuotedSys.code).toBe("VALIDATION_ERROR");
+    });
+
+    it("supports BigInt limit/offset and quoted boolean in Code Mode listTables and table-then-schema createTable", async () => {
+      const api = createSqliteApi(adapter.getToolDefinitions()) as {
+        schema: {
+          createTable: (...args: unknown[]) => Promise<ToolResult>;
+          listTables: (...args: unknown[]) => Promise<ToolResult & { count?: number; tables?: { name: string }[] }>;
+        };
+      };
+
+      const created = await api.schema.createTable(
+        "cm_temp_tbl",
+        "temp",
+        new Set([{ name: "id", type: "INTEGER", primaryKey: true }]),
+      );
+      expect(created.success).toBe(true);
+      expect(created.sql).toContain('"temp"."cm_temp_tbl"');
+
+      const byBigIntLimit = await api.schema.listTables(5n);
+      expect(byBigIntLimit.success).toBe(true);
+
+      const byQuotedBool = await api.schema.listTables('"false"');
+      expect(byQuotedBool.success).toBe(true);
+
+      const multiPos = await api.schema.listTables("cm_temp_%", 5n, 0n, '"true"', "temp");
+      expect(multiPos.success).toBe(true);
+      expect(multiPos.count).toBe(1);
+    });
+  });
 });

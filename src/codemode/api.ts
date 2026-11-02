@@ -1490,12 +1490,19 @@ function normalizeParams(
           if (
             typeof arg === "boolean" ||
             (typeof arg === "string" &&
-              ["true", "false"].includes(arg.trim().toLowerCase()))
+              ["true", "false"].includes(
+                arg
+                  .trim()
+                  .replace(/^["'`]|["'`]$/g, "")
+                  .trim()
+                  .toLowerCase(),
+              ))
           ) {
             return { excludeSystemTables: arg };
           }
           if (
             typeof arg === "number" ||
+            typeof arg === "bigint" ||
             (typeof arg === "string" &&
               arg.trim() !== "" &&
               /^-?\d+$/.test(arg.trim()))
@@ -2276,9 +2283,16 @@ function normalizePositionalPhase1(
       const isBoolLike =
         typeof arg === "boolean" ||
         (typeof arg === "string" &&
-          ["true", "false"].includes(arg.trim().toLowerCase()));
+          ["true", "false"].includes(
+            arg
+              .trim()
+              .replace(/^["'`]|["'`]$/g, "")
+              .trim()
+              .toLowerCase(),
+          ));
       const isNumLike =
         typeof arg === "number" ||
+        typeof arg === "bigint" ||
         (typeof arg === "string" &&
           arg.trim() !== "" &&
           /^-?\d+$/.test(arg.trim()));
@@ -2299,7 +2313,13 @@ function normalizePositionalPhase1(
           .find(
             (a): a is string =>
               typeof a === "string" &&
-              !["true", "false"].includes(a.trim().toLowerCase()) &&
+              !["true", "false"].includes(
+                a
+                  .trim()
+                  .replace(/^["'`]|["'`]$/g, "")
+                  .trim()
+                  .toLowerCase(),
+              ) &&
               !/^-?\d+$/.test(a.trim()),
           );
         const thisHasMultiWildcard = arg.includes("%") || arg.includes("*");
@@ -21508,23 +21528,49 @@ function normalizePositionalPhase8(
 
   if (
     (methodName === "createTable" ||
+      methodName === "create" ||
       scopedKey === "schema.createTable" ||
-      scopedKey === "core.createTable") &&
+      scopedKey === "schema.create" ||
+      scopedKey === "core.createTable" ||
+      scopedKey === "core.create") &&
     groupName !== "vector" &&
     scopedKey !== "vector.createTable" &&
     groupName !== "geo" &&
     scopedKey !== "geo.createTable"
   ) {
-    const isSchemaFirst =
+    const isTwoStringsBeforeCols =
       args.length >= 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
-      (Array.isArray(args[2]) || isRecord(args[2]));
+      (Array.isArray(args[2]) || isRecord(args[2]) || isSetOrMap(args[2]));
+    const cleanFirst =
+      typeof args[0] === "string"
+        ? args[0]
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+            .toLowerCase()
+        : "";
+    const cleanSecond =
+      typeof args[1] === "string"
+        ? args[1]
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+            .toLowerCase()
+        : "";
+    const isTableThenSchema =
+      isTwoStringsBeforeCols &&
+      (cleanSecond === "main" || cleanSecond === "temp") &&
+      cleanFirst !== "main" &&
+      cleanFirst !== "temp";
     const boolKeys = ["ifNotExists", "strict", "withoutRowid", "temporary"];
-    const dynamicMapping: string[] = isSchemaFirst
-      ? ["schema", "table", "columns"]
+    const dynamicMapping: string[] = isTwoStringsBeforeCols
+      ? isTableThenSchema
+        ? ["table", "schema", "columns"]
+        : ["schema", "table", "columns"]
       : ["table", "columns"];
-    const startIdx = isSchemaFirst ? 3 : 2;
+    const startIdx = isTwoStringsBeforeCols ? 3 : 2;
     let boolIdx = 0;
     for (let i = startIdx; i < args.length; i++) {
       const arg = args[i];
@@ -21541,7 +21587,7 @@ function normalizePositionalPhase8(
         dynamicMapping.push("schema");
       }
     }
-    if (isSchemaFirst || args.length > 2) {
+    if (isTwoStringsBeforeCols || args.length > 2) {
       effectiveParamMapping = dynamicMapping;
     }
   }

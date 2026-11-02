@@ -224,7 +224,32 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
       let explicitSchema: string | undefined;
       if (input.schema !== undefined) {
         try {
-          explicitSchema = await resolveExplicitSchema(adapter, input.schema);
+          try {
+            explicitSchema = await resolveExplicitSchema(adapter, input.schema);
+          } catch (err: unknown) {
+            if (
+              err instanceof ResourceNotFoundError &&
+              parseTableReference(input.table).schema === undefined
+            ) {
+              try {
+                const swappedSchema = await resolveExplicitSchema(
+                  adapter,
+                  input.table,
+                );
+                const originalSchema = input.schema;
+                explicitSchema = swappedSchema;
+                input = {
+                  ...input,
+                  schema: swappedSchema,
+                  table: originalSchema,
+                };
+              } catch {
+                throw err;
+              }
+            } else {
+              throw err;
+            }
+          }
           if (input.temporary && explicitSchema.toLowerCase() !== "temp") {
             throw new ValidationError(
               `Conflicting schema definitions: cannot specify temporary: true with schema '${input.schema}'`,
@@ -365,7 +390,13 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        if (parsed.table.toLowerCase().startsWith("sqlite_")) {
+        if (
+          parsed.table.toLowerCase().startsWith("sqlite_") ||
+          unquoteIdentifier(parseTableReference(parsed.table).table)
+            .trim()
+            .toLowerCase()
+            .startsWith("sqlite_")
+        ) {
           throw new ValidationError(
             `Invalid table name '${input.table}': Table names starting with 'sqlite_' are reserved for internal use`,
           );
@@ -629,7 +660,23 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
               }
               defaultVal = `'${new Date(time).toISOString()}'`;
             } else {
-              const jsonStr = JSON.stringify(col.defaultValue) as string | undefined;
+              let toSerialize: unknown = col.defaultValue;
+              if (
+                col.defaultValue instanceof Set ||
+                Object.prototype.toString.call(col.defaultValue) ===
+                  "[object Set]"
+              ) {
+                toSerialize = Array.from(col.defaultValue as Iterable<unknown>);
+              } else if (
+                col.defaultValue instanceof Map ||
+                Object.prototype.toString.call(col.defaultValue) ===
+                  "[object Map]"
+              ) {
+                toSerialize = Object.fromEntries(
+                  col.defaultValue as Iterable<readonly [PropertyKey, unknown]>,
+                );
+              }
+              const jsonStr = JSON.stringify(toSerialize) as string | undefined;
               if (jsonStr === undefined || jsonStr.includes("\x00")) {
                 throw new ValidationError(
                   `Invalid defaultValue for column '${col.name}': cannot serialize value or contains null bytes`,
@@ -1002,7 +1049,7 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
             ? "sqlite_temp_master"
             : `${quoteSingleIdentifier(explicitSchema)}.sqlite_master`;
         const rawRes = await adapter.executeQuery(
-          `SELECT name, type, sql FROM ${masterTable} WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY name`,
+          `SELECT name, type, sql FROM ${masterTable} WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name`,
         );
         const rawRows = rawRes.rows ?? [];
         const ftsTables = new Set<string>();
