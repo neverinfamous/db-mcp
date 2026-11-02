@@ -171,7 +171,12 @@ export function serializeJson(
           const obj: Record<string, unknown> = {};
           convertedCollections.set(originalValue, obj);
           for (const [k, v] of originalValue as Iterable<[unknown, unknown]>) {
-            obj[String(k)] = v;
+            Object.defineProperty(obj, String(k), {
+              value: v,
+              enumerable: true,
+              configurable: true,
+              writable: true,
+            });
           }
           return obj;
         }
