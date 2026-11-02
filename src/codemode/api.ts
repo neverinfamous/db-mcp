@@ -3902,7 +3902,9 @@ function normalizePositionalPhase1(
       methodName === "explainQuery" ||
       scopedKey === "performance.explainQuery" ||
       scopedKey === "performance.explain" ||
+      scopedKey === "performance.plan" ||
       methodName === "queryCost" ||
+      methodName === "cost" ||
       scopedKey === "performance.queryCost" ||
       scopedKey === "performance.cost") &&
     args.length >= 2 &&
@@ -3912,7 +3914,11 @@ function normalizePositionalPhase1(
       typeof v === "number" ||
       typeof v === "bigint" ||
       typeof v === "boolean" ||
+      (v === null && args.length >= 3) ||
+      v instanceof Date ||
+      Object.prototype.toString.call(v) === "[object Date]" ||
       v instanceof Uint8Array ||
+      Object.prototype.toString.call(v) === "[object Uint8Array]" ||
       (typeof Buffer !== "undefined" && Buffer.isBuffer(v)) ||
       (typeof v === "string" && !/^(\[[\s\S]*\]|\{[\s\S]*\})$/.test(v.trim()));
     if (isScalarBindVal(args[1])) {
@@ -25281,6 +25287,9 @@ function normalizeArrayParamMapping(
           "query",
           "sql",
           "statement",
+          "q",
+          "sqlQuery",
+          "sql_query",
         ]);
         const rawSqlStr = typeof args[0] === "string" ? args[0] : "";
         const unquotedSqlStr = rawSqlStr.replace(

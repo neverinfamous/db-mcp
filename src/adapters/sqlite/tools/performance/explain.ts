@@ -46,6 +46,9 @@ function cleanAndNormalizeExplainSql(rawSql: string): string {
 
 function normalizeExplainParams(params: unknown): unknown {
   const mapped = mapStrictAliases(params, {
+    q: "query",
+    sqlQuery: "query",
+    sql_query: "query",
     values: "parameters",
     args: "parameters",
     queryParams: "parameters",
@@ -234,9 +237,9 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
             ) {
               cost += 1;
             } else if (
-              usingLower.includes("using automatic covering index") ||
-              usingLower.includes("using automatic partial covering index") ||
-              usingLower.includes("using automatic index")
+              /\busing\s+automatic\s+(?:partial\s+)?(?:covering\s+)?index\b/.test(
+                usingLower,
+              )
             ) {
               cost += 300; // Transient index built on the fly
             } else if (

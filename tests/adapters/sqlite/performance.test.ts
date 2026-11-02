@@ -421,12 +421,30 @@ describe("Performance Tools", () => {
         "SELECT * FROM items WHERE id = ?",
         { params: "[1]" },
       );
+      const cmVariadicExplain = await explainFn(
+        "SELECT * FROM items WHERE category = ? AND val > ?",
+        "A",
+        10,
+      );
+      const cmVariadicCost = await costFn(
+        "SELECT * FROM items WHERE id = ?",
+        1,
+      );
+      const cmAliasQ = await explainFn({ q: "SELECT 1" });
+      const cmAliasSqlQuery = await costFn({ sqlQuery: "SELECT 1" });
+      const cmAliasSqlQuerySnake = await explainFn({ sql_query: "SELECT 1" });
       expect(cmQuotedIdent.success).toBe(true);
       expect(cmDashLiteral.success).toBe(true);
       expect(cmDashLiteral.cost).toBe(1);
       expect(cmBlockLiteral.success).toBe(true);
       expect(cmBlockLiteral.cost).toBe(1);
       expect(cmJsonOpts.success).toBe(true);
+      expect(cmVariadicExplain.success).toBe(true);
+      expect(cmVariadicCost.success).toBe(true);
+      expect(cmVariadicCost.cost).toBe(1);
+      expect(cmAliasQ.success).toBe(true);
+      expect(cmAliasSqlQuery.success).toBe(true);
+      expect(cmAliasSqlQuerySnake.success).toBe(true);
     });
   });
 });
