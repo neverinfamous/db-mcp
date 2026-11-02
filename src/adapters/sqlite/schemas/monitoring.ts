@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../utils/errors/error-response-fields.js";
-import { resolveAliases } from "../types.js";
+import { unquoteIdentifier } from "../../../utils/identifiers.js";
+import { isRecord } from "../../../utils/type-guards.js";
+import { resolveAliasesMoved } from "../types.js";
 
 // =============================================================================
 // Input Schemas
@@ -20,11 +22,43 @@ const monitoringDatabaseField = z
   .min(1, "Database name cannot be empty")
   .max(100, "Database name exceeds maximum allowed length of 100 characters");
 
-const monitoringDatabaseAliases = {
+const monitoringDatabaseAliases: Record<string, string> = {
   schema: "database",
   alias: "database",
   db: "database",
   name: "database",
+};
+
+const MONITORING_DB_KEYS = [
+  "database",
+  "schema",
+  "alias",
+  "db",
+  "name",
+] as const;
+
+const isBlankMonitoringDbString = (val: unknown): boolean => {
+  if (typeof val !== "string") return false;
+  const trimmed = val.trim();
+  if (trimmed === "") return true;
+  return unquoteIdentifier(trimmed).trim() === "";
+};
+
+const preprocessMonitoringDatabaseParams = (val: unknown): unknown => {
+  const raw = val ?? {};
+  if (!isRecord(raw)) return raw;
+  const copy: Record<string, unknown> = { ...raw };
+  const hasNonBlankDb = MONITORING_DB_KEYS.some(
+    (k) => typeof copy[k] === "string" && !isBlankMonitoringDbString(copy[k]),
+  );
+  if (hasNonBlankDb) {
+    for (const k of MONITORING_DB_KEYS) {
+      if (copy[k] === null || isBlankMonitoringDbString(copy[k])) {
+        Reflect.deleteProperty(copy, k);
+      }
+    }
+  }
+  return resolveAliasesMoved(copy, monitoringDatabaseAliases);
 };
 
 const monitoringDatabaseObjectSchema = z
@@ -50,17 +84,17 @@ const monitoringDatabaseObjectSchema = z
   .strict();
 
 export const WalSizeSchema = z.preprocess(
-  (val) => resolveAliases(val ?? {}, monitoringDatabaseAliases),
+  preprocessMonitoringDatabaseParams,
   monitoringDatabaseObjectSchema,
 );
 
 export const MemoryUsageSchema = z.preprocess(
-  (val) => resolveAliases(val ?? {}, monitoringDatabaseAliases),
+  preprocessMonitoringDatabaseParams,
   monitoringDatabaseObjectSchema,
 );
 
 export const DatabaseStatsSchema = z.preprocess(
-  (val) => resolveAliases(val ?? {}, monitoringDatabaseAliases),
+  preprocessMonitoringDatabaseParams,
   monitoringDatabaseObjectSchema,
 );
 
@@ -72,7 +106,7 @@ const pragmaCompileOptionsFilterField = z
     "Filter pattern cannot contain null bytes",
   );
 
-const pragmaCompileOptionsAliases = {
+const pragmaCompileOptionsAliases: Record<string, string> = {
   pattern: "filter",
   search: "filter",
   query: "filter",
@@ -110,7 +144,7 @@ const pragmaCompileOptionsObjectSchema = z
   .strict();
 
 export const PragmaCompileOptionsSchema = z.preprocess(
-  (val) => resolveAliases(val ?? {}, pragmaCompileOptionsAliases),
+  (val) => resolveAliasesMoved(val ?? {}, pragmaCompileOptionsAliases),
   pragmaCompileOptionsObjectSchema,
 );
 

@@ -175,7 +175,13 @@ export function normalizeParams(
           if (
             (paramMapping !== "json" && camelKey !== paramMapping) ||
             result[paramMapping] === undefined ||
-            result[paramMapping] === null
+            result[paramMapping] === null ||
+            (paramMapping !== "json" &&
+              typeof result[paramMapping] === "string" &&
+              result[paramMapping]
+                .trim()
+                .replace(/^["'`[]|["'`\]]$/g, "")
+                .trim() === "")
           ) {
             restOptions[camelKey] = value;
           }

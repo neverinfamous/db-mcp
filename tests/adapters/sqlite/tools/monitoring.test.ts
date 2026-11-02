@@ -115,6 +115,9 @@ describe("Monitoring Tools", () => {
         { database: null },
         { database: null, schema: "main" },
         { database: "main", schema: null },
+        { database: "main", schema: "", alias: "   " },
+        { database: "", schema: "main" },
+        { database: '""', schema: "main" },
         { database: "  main  " },
         { database: '"main"' },
         { database: "'main'" },
@@ -143,6 +146,8 @@ describe("Monitoring Tools", () => {
         () => mon["walSize"]?.("main"),
         () => mon["walSize"]?.('"temp"'),
         () => mon["walSize"]?.({ schema: "main" }),
+        () => mon["walSize"]?.("", { database: "main" }),
+        () => mon["walSize"]?.('""', { schema: "main" }),
       ]) {
         const res = (await call()) as {
           success: boolean;
@@ -207,6 +212,17 @@ describe("Monitoring Tools", () => {
       expect(notFound.category).toBe("resource");
       expect(notFound.details?.resourceType).toBe("database");
       expect(notFound.details?.resourceName).toBe("nonexistent_wal_db");
+
+      const wrongAliasType = (await tools.get("sqlite_wal_size")?.({
+        schema: 123,
+      })) as {
+        success: boolean;
+        error?: string;
+        code?: string;
+      };
+      expect(wrongAliasType.success).toBe(false);
+      expect(wrongAliasType.code).toBe("VALIDATION_ERROR");
+      expect(wrongAliasType.error).not.toContain("schema:");
     });
   });
 
