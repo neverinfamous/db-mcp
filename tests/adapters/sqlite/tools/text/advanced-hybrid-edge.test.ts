@@ -187,7 +187,7 @@ describe("Advanced & Hybrid Search Edge Cases", () => {
     expect(hybInt32.results[0]?.rowid).toBe(2);
     expect(hybInt32.results[0]?.vectorSimilarity).toBeCloseTo(1.0);
 
-    // Code Mode 2-arg ("prod_items.name", "Laptop") and 3-arg ("prod_items.name", "Laptop", new Set(["exact"]))
+    // Code Mode 2-arg ("prod_items.name", "Laptop"), outer-quoted 2-part/3-part, and 3-arg ("prod_items.name", "Laptop", new Set(["exact"]))
     const api = createSqliteApi(adapter.getToolDefinitions());
     const adv2Arg = (await api.text["advancedSearch"]?.(
       "prod_items.name",
@@ -195,6 +195,38 @@ describe("Advanced & Hybrid Search Edge Cases", () => {
     )) as { success: boolean; matchCount: number };
     expect(adv2Arg.success).toBe(true);
     expect(adv2Arg.matchCount).toBe(1);
+
+    const advOuter2Arg = (await api.text["advancedSearch"]?.(
+      '"prod_items.name"',
+      "Laptop",
+    )) as { success: boolean; matchCount: number };
+    expect(advOuter2Arg.success).toBe(true);
+    expect(advOuter2Arg.matchCount).toBe(1);
+
+    const advOuter3Part2Arg = (await api.text["advancedSearch"]?.(
+      '"main.prod_items.name"',
+      "Laptop",
+    )) as { success: boolean; matchCount: number };
+    expect(advOuter3Part2Arg.success).toBe(true);
+    expect(advOuter3Part2Arg.matchCount).toBe(1);
+
+    const advJsonColStr = (await tools.get("sqlite_advanced_search")?.({
+      table: "prod_items",
+      column: '["name"]',
+      searchTerm: "Laptop",
+    })) as { success: boolean; matchCount: number };
+    expect(advJsonColStr.success).toBe(true);
+    expect(advJsonColStr.matchCount).toBe(1);
+
+    const advSchemaBoolTerm = (await api.text["advancedSearch"]?.(
+      "main",
+      "prod_items",
+      "name",
+      "true",
+    )) as { success: boolean; searchTerm: string; facets?: unknown };
+    expect(advSchemaBoolTerm.success).toBe(true);
+    expect(advSchemaBoolTerm.searchTerm).toBe("true");
+    expect(advSchemaBoolTerm.facets).toBeUndefined();
 
     const adv3ArgSet = (await api.text["advancedSearch"]?.(
       "prod_items.name",
@@ -210,6 +242,33 @@ describe("Advanced & Hybrid Search Edge Cases", () => {
     )) as { success: boolean; results: { rowid: number }[] };
     expect(hybQualifiedFirstArg.success).toBe(true);
     expect(hybQualifiedFirstArg.results[0]?.rowid).toBe(1);
+
+    const hybOuter2Part = (await api.text["hybridSearch"]?.(
+      '"prod_items.embedding"',
+      [1.0, 0.0, 0.0],
+    )) as { success: boolean; results: { rowid: number }[] };
+    expect(hybOuter2Part.success).toBe(true);
+    expect(hybOuter2Part.results[0]?.rowid).toBe(1);
+
+    const hybOuter3Part = (await api.text["hybridSearch"]?.(
+      '"main.prod_items.embedding"',
+      [1.0, 0.0, 0.0],
+    )) as { success: boolean; results: { rowid: number }[] };
+    expect(hybOuter3Part.success).toBe(true);
+    expect(hybOuter3Part.results[0]?.rowid).toBe(1);
+
+    const hybNegZero = (await tools.get("sqlite_hybrid_search")?.({
+      table: "prod_items",
+      vectorColumn: '["embedding"]',
+      queryVector: [-0.00001, 0.0, 0.0],
+      metric: "dot",
+    })) as {
+      success: boolean;
+      results: { rowid: number; vectorSimilarity: number }[];
+    };
+    expect(hybNegZero.success).toBe(true);
+    expect(Object.is(hybNegZero.results[0]?.vectorSimilarity, -0)).toBe(false);
+    expect(hybNegZero.results[0]?.vectorSimilarity).toBe(0);
   });
 
   it("should reject sparse CSV queryVector and invalid metric with structured VALIDATION_ERROR", async () => {

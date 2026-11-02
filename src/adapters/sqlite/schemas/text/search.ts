@@ -470,6 +470,22 @@ const unwrapSingleColumnValue = (rawCol: unknown): unknown => {
     typeof rawCol[0] === "string"
   ) {
     return rawCol[0];
+  } else if (typeof rawCol === "string") {
+    const trimmed = rawCol.trim();
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (
+          Array.isArray(parsed) &&
+          parsed.length === 1 &&
+          typeof parsed[0] === "string"
+        ) {
+          return parsed[0];
+        }
+      } catch {
+        // Preserve bracket-quoted identifier (e.g., "[col]")
+      }
+    }
   }
   return rawCol;
 };

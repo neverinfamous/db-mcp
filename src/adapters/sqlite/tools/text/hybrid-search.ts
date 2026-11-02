@@ -90,7 +90,18 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
         try {
           tableCheck = await validateTableExists(adapter, input.table);
         } catch (err: unknown) {
-          const parsedTbl = parseTableReference(input.table);
+          let parsedTbl = parseTableReference(input.table);
+          if (
+            parsedTbl.schema === undefined &&
+            unquoteIdentifier(input.table.trim()) !== input.table.trim()
+          ) {
+            const innerTbl = parseTableReference(
+              unquoteIdentifier(input.table.trim()),
+            );
+            if (innerTbl.schema !== undefined && innerTbl.schema !== "") {
+              parsedTbl = innerTbl;
+            }
+          }
           if (parsedTbl.schema !== undefined && parsedTbl.schema !== "") {
             const dbList = await adapter.executeReadQuery(
               "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
@@ -785,17 +796,21 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
         const sortedCombined = Array.from(combined.values())
           .sort((a, b) => b.rrfScore - a.rrfScore)
           .slice(offset, offset + input.limit)
-          .map((r) => ({
-            rowid: r.id,
-            rrfScore: Math.round(r.rrfScore * 10000) / 10000,
-            ftsRank: r.ftsRank,
-            vectorSimilarity:
+          .map((r) => {
+            const rawSim =
               r.vectorSimilarity !== null
                 ? Math.abs(r.vectorSimilarity) < 1e290
                   ? Math.round(r.vectorSimilarity * 10000) / 10000
                   : r.vectorSimilarity
-                : null,
-          }));
+                : null;
+            return {
+              rowid: r.id,
+              rrfScore: Math.round(r.rrfScore * 10000) / 10000,
+              ftsRank: r.ftsRank,
+              vectorSimilarity:
+                rawSim !== null && Object.is(rawSim, -0) ? 0 : rawSim,
+            };
+          });
 
         const response: Record<string, unknown> = {
           success: true,

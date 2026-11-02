@@ -71,21 +71,33 @@ export function createAdvancedSearchTool(
           typeof params === "object" && params !== null
             ? Reflect.get(params, "techniques")
             : undefined;
-        const rawShiftedSearchParam: string | undefined =
+        const shiftedSearchSource:
+          | "techniques"
+          | "fuzzyThreshold"
+          | "limit"
+          | "includeFacets"
+          | "whereClause"
+          | undefined =
           typeof rawTechniquesParam === "string"
-            ? rawTechniquesParam
+            ? "techniques"
             : typeof params === "object" && params !== null
               ? typeof Reflect.get(params, "fuzzyThreshold") === "string"
-                ? String(Reflect.get(params, "fuzzyThreshold"))
+                ? "fuzzyThreshold"
                 : typeof Reflect.get(params, "limit") === "string"
-                  ? String(Reflect.get(params, "limit"))
+                  ? "limit"
                   : typeof Reflect.get(params, "includeFacets") === "string"
-                    ? String(Reflect.get(params, "includeFacets"))
+                    ? "includeFacets"
                     : typeof Reflect.get(params, "whereClause") === "string" &&
                         Reflect.get(params, "conditions") === undefined
-                      ? String(Reflect.get(params, "whereClause"))
+                      ? "whereClause"
                       : undefined
               : undefined;
+        const rawShiftedSearchParam: string | undefined =
+          shiftedSearchSource !== undefined &&
+          typeof params === "object" &&
+          params !== null
+            ? String(Reflect.get(params, shiftedSearchSource))
+            : undefined;
         const input = AdvancedSearchSchema.parse(params);
 
         if (
@@ -143,7 +155,18 @@ export function createAdvancedSearchTool(
         try {
           tableCheck = await validateTableExists(adapter, input.table);
         } catch (err: unknown) {
-          const parsedTbl = parseTableReference(input.table);
+          let parsedTbl = parseTableReference(input.table);
+          if (
+            parsedTbl.schema === undefined &&
+            unquoteIdentifier(input.table.trim()) !== input.table.trim()
+          ) {
+            const innerTbl = parseTableReference(
+              unquoteIdentifier(input.table.trim()),
+            );
+            if (innerTbl.schema !== undefined && innerTbl.schema !== "") {
+              parsedTbl = innerTbl;
+            }
+          }
           if (parsedTbl.schema !== undefined && parsedTbl.schema !== "") {
             const dbList = await adapter.executeReadQuery(
               "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
@@ -261,11 +284,17 @@ export function createAdvancedSearchTool(
                     : candidateTable;
                 input.column = input.searchTerm;
                 input.searchTerm = rawShiftedSearchParam;
-                if (typeof rawTechniquesParam === "string") {
+                if (shiftedSearchSource === "techniques") {
                   input.techniques = ["exact", "fuzzy", "phonetic"];
                   techniques = ["exact", "fuzzy", "phonetic"];
+                } else if (shiftedSearchSource === "fuzzyThreshold") {
+                  input.fuzzyThreshold = 0.6;
+                } else if (shiftedSearchSource === "limit") {
+                  input.limit = 100;
+                } else if (shiftedSearchSource === "includeFacets") {
+                  input.includeFacets = false;
                 } else if (
-                  input.whereClause === rawShiftedSearchParam &&
+                  shiftedSearchSource === "whereClause" &&
                   input.conditions === undefined
                 ) {
                   input.whereClause = undefined;

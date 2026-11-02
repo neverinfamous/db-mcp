@@ -10222,10 +10222,30 @@ function normalizePositionalPhase4(
       }
     }
 
-    const firstArgDotParts =
-      typeof args[0] === "string"
-        ? splitUnquotedDotsAdv(args[0].trim()).filter((p) => p !== "")
+    const rawFirstAdvArg = typeof args[0] === "string" ? args[0].trim() : "";
+    let firstArgDotParts =
+      rawFirstAdvArg !== ""
+        ? splitUnquotedDotsAdv(rawFirstAdvArg).filter((p) => p !== "")
         : [];
+    if (
+      firstArgDotParts.length === 1 &&
+      rawFirstAdvArg.includes(".") &&
+      ((rawFirstAdvArg.startsWith('"') && rawFirstAdvArg.endsWith('"')) ||
+        (rawFirstAdvArg.startsWith("'") && rawFirstAdvArg.endsWith("'")) ||
+        (rawFirstAdvArg.startsWith("`") && rawFirstAdvArg.endsWith("`")) ||
+        (rawFirstAdvArg.startsWith("[") && rawFirstAdvArg.endsWith("]")))
+    ) {
+      const innerParts = splitUnquotedDotsAdv(
+        rawFirstAdvArg.slice(1, -1).trim(),
+      ).filter((p) => p !== "");
+      if (
+        innerParts.length >= 3 ||
+        (innerParts.length === 2 &&
+          (args.length === 2 || typeof args[2] !== "string"))
+      ) {
+        firstArgDotParts = innerParts;
+      }
+    }
     const isTwoPartMainOrTemp =
       firstArgDotParts.length === 2 &&
       ["main", "temp"].includes(
