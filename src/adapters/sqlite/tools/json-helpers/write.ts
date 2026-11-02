@@ -525,27 +525,29 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         let aliasedParams = unwrapSingleStringFields(
           preprocessTableParams(
-            resolveAliases(params, {
-              tableName: "table",
-              name: "table",
-              tbl: "table",
-              columnName: "column",
-              col: "column",
-              field: "column",
-              jsonColumn: "column",
-              dataColumn: "column",
-              jsonPath: "path",
-              paths: "path",
-              targetPath: "path",
-              objectPath: "path",
-              arrayPath: "path",
-              newValue: "value",
-              data: "value",
-              condition: "conditions",
-              filter: "conditions",
-              where: "whereClause",
-              version: "expectedVersion",
-            }),
+            resolveConditionsPolymorphism(
+              resolveAliases(params, {
+                tableName: "table",
+                name: "table",
+                tbl: "table",
+                columnName: "column",
+                col: "column",
+                field: "column",
+                jsonColumn: "column",
+                dataColumn: "column",
+                jsonPath: "path",
+                paths: "path",
+                targetPath: "path",
+                objectPath: "path",
+                arrayPath: "path",
+                newValue: "value",
+                data: "value",
+                condition: "conditions",
+                filter: "conditions",
+                where: "whereClause",
+                version: "expectedVersion",
+              }),
+            ),
           ),
           ["table", "column"],
         );
@@ -554,29 +556,7 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
           adapter,
           aliasedParams,
         );
-        if (isRecord(aliasedParams)) {
-          const target: Record<string, unknown> = { ...aliasedParams };
-          if (typeof target["conditions"] === "string") {
-            try {
-              const parsed = JSON.parse(target["conditions"]) as unknown;
-              if (!Array.isArray(parsed) && !isRecord(parsed)) {
-                target["whereClause"] = target["conditions"];
-                delete target["conditions"];
-              }
-            } catch {
-              target["whereClause"] = target["conditions"];
-              delete target["conditions"];
-            }
-          } else if (
-            target["whereClause"] !== undefined &&
-            (Array.isArray(target["whereClause"]) ||
-              isRecord(target["whereClause"]))
-          ) {
-            target["conditions"] = target["whereClause"];
-            delete target["whereClause"];
-          }
-          aliasedParams = target;
-        }
+        aliasedParams = resolveConditionsPolymorphism(aliasedParams);
         input = JsonUpdateSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);

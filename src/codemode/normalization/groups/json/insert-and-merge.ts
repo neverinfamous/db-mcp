@@ -32,18 +32,33 @@ export function normalizeJsonInsertAndMerge(
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
       if (args.length >= 4 && typeof args[2] === "string") {
         const rawCol = args[2].trim();
+        const isValidColIdent =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
+            rawCol.replace(/^["'`[]|["'`\]]$/g, "").trim(),
+          ) &&
+          !/^(?:true|false|null|-?\d+(?:\.\d+)?)$/i.test(rawCol) &&
+          !rawCol.startsWith("{") &&
+          !rawCol.startsWith("[") &&
+          !rawCol.startsWith('"');
         const isSchemaPrefix =
           ["main", "temp"].includes(cleanArg0.toLowerCase()) ||
           (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
-            (args.length >= 5 ||
-              (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
-                rawCol.replace(/^["'`[]|["'`\]]$/g, "").trim(),
-              ) &&
-                !/^(?:true|false|null|-?\d+(?:\.\d+)?)$/i.test(rawCol) &&
-                !rawCol.startsWith("{") &&
-                !rawCol.startsWith("[") &&
-                !rawCol.startsWith('"'))));
-        if (
+            (args.length >= 5 || isValidColIdent));
+        const isSwappedMainPrefix =
+          ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+          cleanArg0 !== "" &&
+          !args[0].trim().startsWith("$") &&
+          (args.length >= 5 || isValidColIdent);
+        if (isSwappedMainPrefix) {
+          const rawArg0 = args[0].trim();
+          const combinedTbl =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+            /^["'`[].*["'`\]]$/.test(rawArg0)
+              ? `${cleanArg1}.${rawArg0}`
+              : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
+          args = [combinedTbl, ...args.slice(2)];
+        } else if (
           isSchemaPrefix &&
           cleanArg1 !== "" &&
           !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
@@ -115,7 +130,7 @@ export function normalizeJsonInsertAndMerge(
             "alias",
           ]).has(k),
         ) &&
-        (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+        (((["main", "temp"].includes(cleanArg0.toLowerCase()) ||
           (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
             ("column" in args[2] ||
               "columnName" in args[2] ||
@@ -124,15 +139,24 @@ export function normalizeJsonInsertAndMerge(
               "json_column" in args[2] ||
               "dataColumn" in args[2] ||
               "data_column" in args[2]))) &&
-        cleanArg1 !== "" &&
-        !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
-        !rawTbl.startsWith("$")
+          cleanArg1 !== "" &&
+          !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          !rawTbl.startsWith("$")) ||
+          (["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+            !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+            cleanArg0 !== "" &&
+            !args[0].trim().startsWith("$")))
       ) {
+        const isSwappedMainOpt =
+          ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          !["main", "temp"].includes(cleanArg0.toLowerCase());
+        const schemaPart = isSwappedMainOpt ? cleanArg1 : cleanArg0;
+        const tblPart = isSwappedMainOpt ? args[0].trim() : rawTbl;
         const combinedTbl =
-          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
-          /^["'`[].*["'`\]]$/.test(rawTbl)
-            ? `${cleanArg0}.${rawTbl}`
-            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(tblPart) ||
+          /^["'`[].*["'`\]]$/.test(tblPart)
+            ? `${schemaPart}.${tblPart}`
+            : `"${schemaPart}"."${tblPart.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
       }
     }

@@ -54,6 +54,7 @@ function decodeSerializedBuffer(data: unknown): Buffer {
 
 function stringifyObject(value: object): string {
   try {
+    const convertedCollections = new WeakMap<object, unknown>();
     return JSON.stringify(
       value,
       function (this: unknown, key: string, val: unknown) {
@@ -68,6 +69,33 @@ function stringifyObject(value: object): string {
         }
         if (isDate(orig) && isNaN(orig.getTime())) {
           throw new ValidationError("Invalid Date provided to normalizeValue");
+        }
+        if (orig !== null && typeof orig === "object") {
+          const cached = convertedCollections.get(orig);
+          if (cached !== undefined) {
+            return cached;
+          }
+          if (orig instanceof Set || toStringTag(orig) === "[object Set]") {
+            const arr: unknown[] = [];
+            convertedCollections.set(orig, arr);
+            for (const item of orig as Iterable<unknown>) {
+              arr.push(item);
+            }
+            return arr;
+          }
+          if (orig instanceof Map || toStringTag(orig) === "[object Map]") {
+            const obj: Record<string, unknown> = {};
+            convertedCollections.set(orig, obj);
+            for (const [k, v] of orig as Iterable<[unknown, unknown]>) {
+              Object.defineProperty(obj, String(k), {
+                value: v,
+                enumerable: true,
+                configurable: true,
+                writable: true,
+              });
+            }
+            return obj;
+          }
         }
         return val;
       },
