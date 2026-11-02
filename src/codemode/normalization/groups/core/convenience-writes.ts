@@ -32,7 +32,13 @@ export function normalizeCoreTruncate(
         args[0] === 1n ||
         args[0] === 0n ||
         (typeof args[0] === "string" &&
-          ["true", "false", "1", "0"].includes(args[0].trim().toLowerCase()))) &&
+          ["true", "false", "1", "0"].includes(
+            args[0]
+              .trim()
+              .replace(/^["'`[]|["'`\]]$/g, "")
+              .trim()
+              .toLowerCase(),
+          ))) &&
       typeof args[1] === "string"
     ) {
       if (typeof args[2] === "string") {
@@ -65,7 +71,13 @@ export function normalizeCoreTruncate(
         args[1] === 1n ||
         args[1] === 0n ||
         (typeof args[1] === "string" &&
-          ["true", "false", "1", "0"].includes(args[1].trim().toLowerCase()))) &&
+          ["true", "false", "1", "0"].includes(
+            args[1]
+              .trim()
+              .replace(/^["'`[]|["'`\]]$/g, "")
+              .trim()
+              .toLowerCase(),
+          ))) &&
       typeof args[2] === "string"
     ) {
       const firstLower = args[0]

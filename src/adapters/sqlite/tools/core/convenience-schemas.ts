@@ -386,7 +386,7 @@ export function preprocessTableParams(input: unknown): unknown {
   ) {
     const rawRecord = resolved as Record<string, unknown>;
     let record = rawRecord;
-    for (const k of ["schema", "table"] as const) {
+    for (const k of ["schema", "table", "tableName"] as const) {
       const val =
         record[k] instanceof Set ||
         Object.prototype.toString.call(record[k]) === "[object Set]"
@@ -438,6 +438,7 @@ export function preprocessTableParams(input: unknown): unknown {
         };
       }
     }
+    return record;
   }
   return resolved;
 }

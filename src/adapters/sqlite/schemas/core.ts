@@ -689,6 +689,23 @@ export const BatchInsertSchema = z.preprocess(
   }),
 );
 
+const unwrapSingleStringIdentifiers = (
+  target: Record<string, unknown>,
+  keys: readonly string[],
+): void => {
+  for (const k of keys) {
+    const raw = target[k];
+    const unpacked = coerceSetToArray(raw);
+    if (
+      Array.isArray(unpacked) &&
+      unpacked.length === 1 &&
+      typeof unpacked[0] === "string"
+    ) {
+      target[k] = unpacked[0];
+    }
+  }
+};
+
 const preprocessFilterParams = (
   val: unknown,
   extraAliases?: Record<string, string>,
@@ -709,7 +726,18 @@ const preprocessFilterParams = (
   const resolved = resolveAliases(val, aliases);
   if (isRecord(resolved)) {
     const target: Record<string, unknown> = { ...resolved };
+    unwrapSingleStringIdentifiers(target, [
+      "table",
+      "tableName",
+      "schema",
+      "column",
+      "columnName",
+      "column1",
+      "column2",
+      "idColumn",
+    ]);
     if (target["column"] === null) delete target["column"];
+    if (target["columnName"] === null) delete target["columnName"];
     if (target["distinct"] === null) delete target["distinct"];
     if (target["conditions"] === null) delete target["conditions"];
     if (target["whereClause"] === null) delete target["whereClause"];
@@ -869,6 +897,7 @@ export const TruncateSchema = z.preprocess(
     });
     if (isRecord(resolved)) {
       const target: Record<string, unknown> = { ...resolved };
+      unwrapSingleStringIdentifiers(target, ["table", "tableName", "schema"]);
       if (target["restartIdentity"] === null) delete target["restartIdentity"];
       if (target["resetIdentity"] === null) delete target["resetIdentity"];
       if (target["schema"] === null) delete target["schema"];
@@ -1050,7 +1079,22 @@ const inferTableFromQualifiedColumns = (
     ) {
       continue;
     }
-    const dotParts = splitUnquotedDots(trimmed);
+    let dotParts = splitUnquotedDots(trimmed);
+    if (
+      dotParts.length === 1 &&
+      ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+        (trimmed.startsWith("`") && trimmed.endsWith("`")) ||
+        (trimmed.startsWith("[") && trimmed.endsWith("]")))
+    ) {
+      const inner = unquoteIdentifier(trimmed).trim();
+      if (
+        inner.includes(".") &&
+        !NUMERIC_LITERAL_REGEX.test(inner) &&
+        !ISO_DATE_PREFIX_REGEX.test(inner)
+      ) {
+        dotParts = splitUnquotedDots(inner);
+      }
+    }
     if (
       dotParts.length === 2 &&
       dotParts[0] !== undefined &&
