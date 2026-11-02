@@ -3266,7 +3266,8 @@ function normalizePositionalPhase1(
         const isSchemaPrefix =
           ["main", "temp"].includes(cleanArg0.toLowerCase()) ||
           (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
-            /^[a-zA-Z_][a-zA-Z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl));
+            /^[a-zA-Z_][a-zA-Z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) &&
+            !isAggStr(args[2]));
         if (
           isSchemaPrefix &&
           cleanArg1 !== "" &&
@@ -3297,7 +3298,8 @@ function normalizePositionalPhase1(
             (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1) &&
               /^[a-zA-Z_][a-zA-Z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_]*$/.test(
                 args[0].trim(),
-              ))) &&
+              ) &&
+              !isAggStr(args[2]))) &&
           cleanArg0 !== "" &&
           !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
           !args[0].trim().startsWith("$") &&
@@ -3662,7 +3664,7 @@ function normalizePositionalPhase1(
   }
   if (
     (methodName === "schemaDiff" ||
-      methodName === "diff" ||
+      (methodName === "diff" && groupName !== "json") ||
       scopedKey === "introspection.schemaDiff" ||
       scopedKey === "introspection.diff") &&
     args.length >= 3

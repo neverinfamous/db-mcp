@@ -684,7 +684,8 @@ async function resolveGroupObjectTableAndColumns(
       if (
         rawKeyCol !== undefined &&
         (rawValCol !== undefined || params["aggregateFunction"] !== undefined) &&
-        params["groupByColumn"] === undefined
+        params["groupByColumn"] === undefined &&
+        (params["aggregateFunction"] === undefined || rawValCol !== undefined)
       ) {
         return {
           ...params,
