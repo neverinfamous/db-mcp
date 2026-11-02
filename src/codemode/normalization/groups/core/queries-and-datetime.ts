@@ -211,19 +211,62 @@ export function normalizeCoreExistsAndDateTime(
       typeof args[1] === "string" &&
       isRecord(args[2]) &&
       !Array.isArray(args[2]) &&
-      ("column" in args[2] ||
-        "col" in args[2] ||
-        "columnName" in args[2] ||
-        "column_name" in args[2] ||
-        "field" in args[2] ||
-        "column1" in args[2] ||
-        "col1" in args[2] ||
-        "columnName1" in args[2] ||
-        "endColumn" in args[2] ||
-        "startColumn" in args[2] ||
-        "columns" in args[2])
+      (isDateAdd
+        ? "column" in args[2] ||
+          "col" in args[2] ||
+          "columnName" in args[2] ||
+          "column_name" in args[2] ||
+          "field" in args[2] ||
+          "columns" in args[2]
+        : (hasCol1InObj(args[2]) && hasCol2InObj(args[2])) ||
+          "columns" in args[2])
     ) {
       effectiveParamMapping = ["schema", "table"];
+    } else if (
+      !isDateAdd &&
+      args.length === 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      isRecord(args[2]) &&
+      !Array.isArray(args[2]) &&
+      !(
+        "table" in args[2] ||
+        "tableName" in args[2] ||
+        "table_name" in args[2] ||
+        "name" in args[2] ||
+        "tbl" in args[2] ||
+        "columns" in args[2]
+      ) &&
+      ((hasCol1InObj(args[2]) && !hasCol2InObj(args[2])) ||
+        (hasCol2InObj(args[2]) && !hasCol1InObj(args[2])))
+    ) {
+      const missingColKey = hasCol1InObj(args[2]) ? "column2" : "column1";
+      const isArg0SchemaWithQualCol1 =
+        isQualifiedDateColRef(args[1]) && !isQualifiedDateColRef(args[0]);
+      effectiveParamMapping = isArg0SchemaWithQualCol1
+        ? ["schema", missingColKey]
+        : ["table", missingColKey];
+    } else if (
+      !isDateAdd &&
+      args.length === 4 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string" &&
+      isRecord(args[3]) &&
+      !Array.isArray(args[3]) &&
+      !(
+        "table" in args[3] ||
+        "tableName" in args[3] ||
+        "table_name" in args[3] ||
+        "name" in args[3] ||
+        "tbl" in args[3] ||
+        "columns" in args[3]
+      ) &&
+      ((hasCol1InObj(args[3]) && !hasCol2InObj(args[3])) ||
+        (hasCol2InObj(args[3]) && !hasCol1InObj(args[3])))
+    ) {
+      const missingColKey = hasCol1InObj(args[3]) ? "column2" : "column1";
+      effectiveParamMapping = ["schema", "table", missingColKey];
     } else {
       const stripOuterQuotes = (s: string): string =>
         s.trim().replace(/^([`"'])(.*)\1$/, "$2").trim();
@@ -241,7 +284,73 @@ export function normalizeCoreExistsAndDateTime(
       const isSetInstance = (v: unknown): v is Iterable<unknown> =>
         v instanceof Set ||
         Object.prototype.toString.call(v) === "[object Set]";
-      const toStringListArg = (v: unknown): string[] | undefined => {
+      const parseTwoElementColumnListStr = (s: string): string[] | undefined => {
+        const trimmed = s.trim();
+        if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+          try {
+            const parsed: unknown = JSON.parse(trimmed);
+            if (
+              Array.isArray(parsed) &&
+              parsed.length === 2 &&
+              parsed.every((item): item is string => typeof item === "string")
+            ) {
+              return parsed;
+            }
+          } catch {
+            // fall through
+          }
+        }
+        if (trimmed.includes(",")) {
+          const parts: string[] = [];
+          let current = "";
+          let quoteChar: string | null = null;
+          let bracketDepth = 0;
+          let hasUnquotedComma = false;
+          for (let i = 0; i < trimmed.length; i++) {
+            const ch = trimmed[i] ?? "";
+            if (quoteChar !== null) {
+              current += ch;
+              if (ch === quoteChar) {
+                if (trimmed[i + 1] === quoteChar) {
+                  current += trimmed[i + 1] ?? "";
+                  i++;
+                } else {
+                  quoteChar = null;
+                }
+              }
+              continue;
+            }
+            if (ch === '"' || ch === "'" || ch === "`") {
+              quoteChar = ch;
+              current += ch;
+            } else if (ch === "[") {
+              bracketDepth++;
+              current += ch;
+            } else if (ch === "]" && bracketDepth > 0) {
+              bracketDepth--;
+              current += ch;
+            } else if (ch === "," && bracketDepth === 0) {
+              hasUnquotedComma = true;
+              parts.push(current.trim());
+              current = "";
+            } else {
+              current += ch;
+            }
+          }
+          if (hasUnquotedComma && quoteChar === null && bracketDepth === 0) {
+            parts.push(current.trim());
+            if (parts.length === 2 && parts[0] !== "" && parts[1] !== "") {
+              return parts;
+            }
+          }
+        }
+        return undefined;
+      };
+      const toStringListArg = (
+        v: unknown,
+        nextArg?: unknown,
+        nextNextArg?: unknown,
+      ): string[] | undefined => {
         if (Array.isArray(v) && v.every((item) => typeof item === "string")) {
           return v;
         }
@@ -251,9 +360,20 @@ export function normalizeCoreExistsAndDateTime(
             return items;
           }
         }
+        if (
+          !isDateAdd &&
+          typeof v === "string" &&
+          (isDateDiffUnitStr(nextArg) ||
+            (isRecord(nextArg) &&
+              !Array.isArray(nextArg) &&
+              "unit" in nextArg)) &&
+          !isDateDiffUnitStr(nextNextArg)
+        ) {
+          return parseTwoElementColumnListStr(v);
+        }
         return undefined;
       };
-      const arg0StringList = toStringListArg(args[0]);
+      const arg0StringList = toStringListArg(args[0], args[1], args[2]);
       if (arg0StringList !== undefined && isSetInstance(args[0])) {
         args[0] = arg0StringList;
       }
@@ -302,7 +422,7 @@ export function normalizeCoreExistsAndDateTime(
                 !("columns" in args[2]))) &&
             !(args.length >= 4 && isDateDiffUnitStr(args[3])));
 
-      const arg2StringList = toStringListArg(args[2]);
+      const arg2StringList = toStringListArg(args[2], args[3], args[4]);
       const hasLeadingSchema =
         !hasOmittedTable &&
         typeof args[0] === "string" &&
@@ -336,8 +456,16 @@ export function normalizeCoreExistsAndDateTime(
               !Array.isArray(args[4]) &&
               "unit" in args[4]));
       const colStartIdx = hasOmittedTable ? 0 : hasLeadingSchema ? 2 : 1;
-      const colStartList = toStringListArg(args[colStartIdx]);
-      if (colStartList !== undefined && isSetInstance(args[colStartIdx])) {
+      const colStartList = toStringListArg(
+        args[colStartIdx],
+        args[colStartIdx + 1],
+        args[colStartIdx + 2],
+      );
+      if (
+        colStartList !== undefined &&
+        (isSetInstance(args[colStartIdx]) ||
+          typeof args[colStartIdx] === "string")
+      ) {
         args[colStartIdx] = colStartList;
       }
       const hasTupleColumns = !isDateAdd && colStartList?.length === 2;

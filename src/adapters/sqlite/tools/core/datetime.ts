@@ -164,7 +164,33 @@ async function preprocessDateMathParams(
           ? Array.from(rec["columns"] as Iterable<unknown>).filter(
               (item): item is string => typeof item === "string",
             )
-          : [];
+          : typeof rec["columns"] === "string"
+            ? (() => {
+                const trimmedCols = rec["columns"].trim();
+                if (
+                  trimmedCols.startsWith("[") &&
+                  trimmedCols.endsWith("]")
+                ) {
+                  try {
+                    const parsedCols: unknown = JSON.parse(trimmedCols);
+                    if (Array.isArray(parsedCols)) {
+                      return parsedCols.filter(
+                        (item): item is string => typeof item === "string",
+                      );
+                    }
+                  } catch {
+                    // fall through
+                  }
+                }
+                if (trimmedCols.includes(",")) {
+                  return trimmedCols
+                    .split(",")
+                    .map((s) => s.trim())
+                    .filter(Boolean);
+                }
+                return trimmedCols !== "" ? [trimmedCols] : [];
+              })()
+            : [];
       const allOperandCandidates = [
         ...(rawColCandidate !== undefined ? [rawColCandidate] : []),
         ...(rawCol2Candidate !== undefined ? [rawCol2Candidate] : []),

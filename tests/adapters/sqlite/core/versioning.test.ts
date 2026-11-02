@@ -1656,6 +1656,12 @@ describe("Core Tools - Versioning", () => {
         expect(enAuxOuterQuoted.success).toBe(true);
         expect(enAuxOuterQuoted.alreadyEnabled).toBe(true);
 
+        const enAuxSetPair = (await api.core["enableVersioning"]?.(
+          new Set(["aux_ver", "items"]),
+        )) as { success: boolean; alreadyEnabled?: boolean };
+        expect(enAuxSetPair.success).toBe(true);
+        expect(enAuxSetPair.alreadyEnabled).toBe(true);
+
         const enDotOnlyErr = (await api.core["enableVersioning"]?.(
           "...",
         )) as { success: boolean; code?: string };

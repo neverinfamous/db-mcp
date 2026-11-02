@@ -411,17 +411,10 @@ const applySchemaToTable = (target: Record<string, unknown>): void => {
     const rawSchema = unquoteIdentifier(rawSchemaTrimmed);
     const rawTable = unquoteIdentifier(rawTableTrimmed);
     if (
-      rawSchema.trim() === "" ||
-      /^\.+$/.test(rawSchema.trim()) ||
-      parseTableReference(rawSchemaTrimmed).schema !== undefined
-    ) {
-      target["table"] = `"".${rawTableTrimmed}`;
-      return;
-    }
-    if (
       /^(?:main|temp)$/i.test(rawTable.trim()) &&
       !/^(?:main|temp)$/i.test(rawSchema.trim()) &&
-      parseTableReference(rawSchemaTrimmed).schema === undefined
+      rawSchema.trim() !== "" &&
+      !/^\.+$/.test(rawSchema.trim())
     ) {
       const swappedSchema = rawTable.trim();
       const swappedTable = rawSchema.trim();
@@ -431,6 +424,14 @@ const applySchemaToTable = (target: Record<string, unknown>): void => {
       target["table"] = isSimple
         ? `${swappedSchema}.${swappedTable}`
         : `"${swappedSchema.replace(/"/g, '""')}"."${swappedTable.replace(/"/g, '""')}"`;
+      return;
+    }
+    if (
+      rawSchema.trim() === "" ||
+      /^\.+$/.test(rawSchema.trim()) ||
+      parseTableReference(rawSchemaTrimmed).schema !== undefined
+    ) {
+      target["table"] = `"".${rawTableTrimmed}`;
       return;
     }
     const parsed = parseTableReference(rawTableTrimmed);
@@ -532,6 +533,7 @@ export const UpsertSchema = z.preprocess(
     });
     if (isRecord(resolved)) {
       const target: Record<string, unknown> = { ...resolved };
+      unwrapSingleStringIdentifiers(target, ["table", "tableName", "schema"]);
       if (target["tableName"] === null) delete target["tableName"];
       if (target["values"] === null) delete target["values"];
       if (target["conflictColumns"] === null) delete target["conflictColumns"];
@@ -641,6 +643,7 @@ export const BatchInsertSchema = z.preprocess(
     });
     if (isRecord(resolved)) {
       const target: Record<string, unknown> = { ...resolved };
+      unwrapSingleStringIdentifiers(target, ["table", "tableName", "schema"]);
       if (target["tableName"] === null) delete target["tableName"];
       if (target["onConflict"] === null) delete target["onConflict"];
       if (target["returning"] === null) delete target["returning"];
@@ -1137,7 +1140,7 @@ export const DateAddSchema = z.preprocess(
     if (!isRecord(resolved)) return resolved;
     const copy = { ...resolved };
     if (copy["columns"] !== undefined) {
-      copy["columns"] = coerceSetToArray(copy["columns"]);
+      copy["columns"] = coerceSelectColumns(copy["columns"]);
     }
     let consumedColumnsAsOperand = false;
     if (
@@ -1241,7 +1244,7 @@ export const DateDiffSchema = z.preprocess(
     if (!isRecord(resolved)) return resolved;
     const copy = { ...resolved };
     if (copy["columns"] !== undefined) {
-      copy["columns"] = coerceSetToArray(copy["columns"]);
+      copy["columns"] = coerceSelectColumns(copy["columns"]);
     }
     let consumedColumnsAsOperands = false;
     if (
@@ -1351,6 +1354,18 @@ export const EnableVersioningSchema = z.preprocess(
     });
     if (isRecord(resolved)) {
       const target: Record<string, unknown> = { ...resolved };
+      const unpackedTable = coerceSetToArray(target["table"]);
+      if (
+        target["schema"] === undefined &&
+        Array.isArray(unpackedTable) &&
+        unpackedTable.length === 2 &&
+        typeof unpackedTable[0] === "string" &&
+        typeof unpackedTable[1] === "string"
+      ) {
+        target["schema"] = unpackedTable[0];
+        target["table"] = unpackedTable[1];
+      }
+      unwrapSingleStringIdentifiers(target, ["table", "tableName", "schema"]);
       if (target["schema"] === null) delete target["schema"];
       if (target["tableName"] === null) delete target["tableName"];
       applySchemaToTable(target);
@@ -1394,6 +1409,18 @@ export const DisableVersioningSchema = z.preprocess(
     });
     if (isRecord(resolved)) {
       const target: Record<string, unknown> = { ...resolved };
+      const unpackedTable = coerceSetToArray(target["table"]);
+      if (
+        target["schema"] === undefined &&
+        Array.isArray(unpackedTable) &&
+        unpackedTable.length === 2 &&
+        typeof unpackedTable[0] === "string" &&
+        typeof unpackedTable[1] === "string"
+      ) {
+        target["schema"] = unpackedTable[0];
+        target["table"] = unpackedTable[1];
+      }
+      unwrapSingleStringIdentifiers(target, ["table", "tableName", "schema"]);
       if (target["ifExists"] === null) delete target["ifExists"];
       if (target["if_exists"] === null) delete target["if_exists"];
       if (target["ignoreMissing"] === null) delete target["ignoreMissing"];

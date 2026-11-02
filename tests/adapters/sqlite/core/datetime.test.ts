@@ -913,6 +913,59 @@ describe("Core Tools - Datetime", () => {
       )) as { success: boolean; rows?: Record<string, unknown>[] };
       expect(diffOmitted2ArgCol2Opts.success).toBe(true);
       expect(diffOmitted2ArgCol2Opts.rows?.[0]?.["date_diff_result"]).toBe(43);
+
+      // 6. CSV/JSON columns tuple string and 3-arg/4-arg partial-column options object in dateDiff
+      const diffCsvColumnsObj = (await api.core["dateDiff"]?.({
+        table: "dt_edge",
+        columns: "end_dt, start_dt",
+        unit: "hours",
+        conditions: { id: 1 },
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(diffCsvColumnsObj.success).toBe(true);
+      expect(diffCsvColumnsObj.rows?.[0]?.["date_diff_result"]).toBe(43);
+
+      const diffPosCsvTuple = (await api.core["dateDiff"]?.(
+        "dt_edge",
+        "end_dt, start_dt",
+        "hours",
+        { id: 1 },
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(diffPosCsvTuple.success).toBe(true);
+      expect(diffPosCsvTuple.rows?.[0]?.["date_diff_result"]).toBe(43);
+
+      const diffPosJsonTuple = (await api.core["dateDiff"]?.(
+        "dt_edge",
+        '["end_dt", "start_dt"]',
+        "hours",
+        { id: 1 },
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(diffPosJsonTuple.success).toBe(true);
+      expect(diffPosJsonTuple.rows?.[0]?.["date_diff_result"]).toBe(43);
+
+      const diff3ArgStartColOpts = (await api.core["dateDiff"]?.(
+        "dt_edge",
+        "end_dt",
+        { startColumn: "start_dt", unit: "hours", conditions: { id: 1 } },
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(diff3ArgStartColOpts.success).toBe(true);
+      expect(diff3ArgStartColOpts.rows?.[0]?.["date_diff_result"]).toBe(43);
+
+      const diff3ArgCol1Opts = (await api.core["dateDiff"]?.(
+        "dt_edge",
+        "start_dt",
+        { column1: "end_dt", unit: "hours", conditions: { id: 1 } },
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(diff3ArgCol1Opts.success).toBe(true);
+      expect(diff3ArgCol1Opts.rows?.[0]?.["date_diff_result"]).toBe(43);
+
+      const diff4ArgSchemaCol1Opts = (await api.core["dateDiff"]?.(
+        "main",
+        "dt_edge",
+        "end_dt",
+        { column2: "start_dt", unit: "hours", conditions: { id: 1 } },
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(diff4ArgSchemaCol1Opts.success).toBe(true);
+      expect(diff4ArgSchemaCol1Opts.rows?.[0]?.["date_diff_result"]).toBe(43);
     });
   });
 });

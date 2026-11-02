@@ -51,15 +51,33 @@ async function preprocessVersioningParams(
 ): Promise<unknown> {
   let normalized = params;
   if (typeof params === "object" && params !== null && !Array.isArray(params)) {
-    const rec = resolveAliases(params, {
-      tableName: "table",
-      table_name: "table",
-      name: "table",
-      tbl: "table",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-    }) as Record<string, unknown>;
+    const rec = {
+      ...(resolveAliases(params, {
+        tableName: "table",
+        table_name: "table",
+        name: "table",
+        tbl: "table",
+        database: "schema",
+        db: "schema",
+        alias: "schema",
+      }) as Record<string, unknown>),
+    };
+    const unpackedTbl =
+      rec["table"] instanceof Set ||
+      Object.prototype.toString.call(rec["table"]) === "[object Set]"
+        ? Array.from(rec["table"] as Iterable<unknown>)
+        : rec["table"];
+    if (
+      rec["schema"] === undefined &&
+      Array.isArray(unpackedTbl) &&
+      unpackedTbl.length === 2 &&
+      typeof unpackedTbl[0] === "string" &&
+      typeof unpackedTbl[1] === "string"
+    ) {
+      rec["schema"] = unpackedTbl[0];
+      rec["table"] = unpackedTbl[1];
+      normalized = rec;
+    }
     if (typeof rec["table"] === "string" && typeof rec["schema"] === "string") {
       const rawSchema = unquoteIdentifier(rec["schema"].trim()).trim();
       const rawTable = unquoteIdentifier(rec["table"].trim()).trim();
