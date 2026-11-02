@@ -102,7 +102,7 @@ export function createRankTool(adapter: NativeSqliteAdapter): ToolDefinition {
         }
         const input = RankSchema.parse(aliasedParams);
 
-        let tableCheck: { schema?: string; table: string };
+        let tableCheck: { schema?: string; table: string } | undefined;
         try {
           tableCheck = await validateWindowTableExists(adapter, input.table);
         } catch (err: unknown) {
@@ -123,6 +123,7 @@ export function createRankTool(adapter: NativeSqliteAdapter): ToolDefinition {
           }
           const cleanSchemaCandidate = unquoteIdentifier(input.table.trim());
           if (input.table.includes(".")) {
+            let resolvedDotted = false;
             const parsedFailed = parseTableReference(input.table);
             if (
               parsedFailed.schema !== undefined &&
@@ -141,6 +142,7 @@ export function createRankTool(adapter: NativeSqliteAdapter): ToolDefinition {
                   swappedSchemaTable,
                 );
                 input.table = swappedSchemaTable;
+                resolvedDotted = true;
               } catch {
                 const cleanOrderSchema = unquoteIdentifier(input.orderBy.trim());
                 if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanOrderSchema)) {
@@ -152,14 +154,58 @@ export function createRankTool(adapter: NativeSqliteAdapter): ToolDefinition {
                     );
                     input.table = orderSchemaTable;
                     input.orderBy = parsedFailed.table;
+                    resolvedDotted = true;
                   } catch {
-                    throw err;
+                    // fall through to splitDottedTableColumn check
                   }
-                } else {
-                  throw err;
                 }
               }
-            } else {
+            }
+            if (!resolvedDotted) {
+              const splitTbl = splitDottedTableColumn(input.table);
+              if (splitTbl !== null) {
+                let resolvedSplitTable: string | undefined;
+                try {
+                  tableCheck = await validateWindowTableExists(
+                    adapter,
+                    splitTbl.table,
+                  );
+                  resolvedSplitTable = splitTbl.table;
+                } catch {
+                  if (splitTbl.table.includes(".")) {
+                    const parsedSub = parseTableReference(splitTbl.table);
+                    if (
+                      parsedSub.schema !== undefined &&
+                      parsedSub.schema !== "" &&
+                      /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(parsedSub.table)
+                    ) {
+                      const swappedSubPart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
+                        parsedSub.schema,
+                      )
+                        ? parsedSub.schema
+                        : quoteSingleIdentifier(parsedSub.schema);
+                      const swappedSub = `${parsedSub.table}.${swappedSubPart}`;
+                      try {
+                        tableCheck = await validateWindowTableExists(
+                          adapter,
+                          swappedSub,
+                        );
+                        resolvedSplitTable = swappedSub;
+                      } catch {
+                        // ignore
+                      }
+                    }
+                  }
+                }
+                if (resolvedSplitTable !== undefined && tableCheck !== undefined) {
+                  input.partitionBy ??= input.orderBy;
+                  input.orderBy = splitTbl.column;
+                  input.table = resolvedSplitTable;
+                  resolvedDotted = true;
+                }
+              }
+            }
+            if (!resolvedDotted || tableCheck === undefined) {
               throw err;
             }
           } else if (

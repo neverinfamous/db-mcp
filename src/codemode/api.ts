@@ -9605,7 +9605,6 @@ function normalizePositionalPhase4(
           .replace(/^["'`[]|["'`\]]$/g, "")
           .trim()
           .toLowerCase();
-        const isThreePart = splitUnquotedDottedLagLead(split0.table) !== null;
         const hasColKeyInArg1 =
           isRecord(args[1]) &&
           ("column" in args[1] ||
@@ -9643,18 +9642,17 @@ function normalizePositionalPhase4(
           args = [combinedTbl, split0.column, ...args.slice(2)];
           didSplitDottedLagLeadArg0 = true;
         } else if (
-          isThreePart ||
-          (!["main", "temp"].includes(cleanSplit0Table) &&
-            (args.length === 1 ||
-              (args.length === 2 && !hasColKeyInArg1) ||
-              (args.length >= 3 &&
-                (hasOrderModifier(args[1]) ||
-                  isDirectionArg(args[2]) ||
-                  isOrderDirectionOnly(args[2]) ||
-                  isNumericArg(args[2]) ||
-                  isWhereString(args[2]) ||
-                  isStringArray(args[2]) ||
-                  (isRecord(args[2]) && !hasOrderKeyInArg2)))))
+          !["main", "temp"].includes(cleanSplit0Table) &&
+          (args.length === 1 ||
+            (args.length === 2 && !hasColKeyInArg1) ||
+            (args.length >= 3 &&
+              (hasOrderModifier(args[1]) ||
+                isDirectionArg(args[2]) ||
+                isOrderDirectionOnly(args[2]) ||
+                isNumericArg(args[2]) ||
+                isWhereString(args[2]) ||
+                isStringArray(args[2]) ||
+                (isRecord(args[2]) && !hasOrderKeyInArg2))))
         ) {
           args = [split0.table, split0.column, ...args.slice(1)];
           didSplitDottedLagLeadArg0 = true;
@@ -9665,8 +9663,12 @@ function normalizePositionalPhase4(
           const cleanSplit1Table = split1.table
             .replace(/^["'`[]|["'`\]]$/g, "")
             .trim();
-          if (args.length === 2 && hasOrderModifier(split1.column)) {
-            args = [split1.table, args[0], split1.column];
+          if (
+            hasOrderModifier(split1.column) &&
+            (args.length === 2 ||
+              !["main", "temp"].includes(cleanArg0.toLowerCase()))
+          ) {
+            args = [split1.table, args[0], split1.column, ...args.slice(2)];
             didSplitDottedLagLeadArg0 = true;
           } else if (
             cleanArg0 !== "" &&

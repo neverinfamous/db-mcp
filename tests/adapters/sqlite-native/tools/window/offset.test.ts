@@ -701,6 +701,112 @@ describe("Window Function Tools - Offset", () => {
             expect(maSwapExt.success).toBe(true);
             expect(maSwapExt.rows[0]?.moving_avg).toBe(100);
             expect(maSwapExt.rows[1]?.moving_avg).toBe(150);
+
+            // 6. Advanced dotted & multi-arg edge cases for windowRank and windowLagLead
+            // (a) windowLagLead 2nd-arg dotted table.orderBy with 3+ positional args
+            const lOrderDot3Args = (await statsApi["windowLagLead"]?.(
+              "price",
+              "test_products.id DESC",
+              1,
+            )) as {
+              success: boolean;
+              offset: number;
+              rows: { id: number; lag_value: number | null }[];
+            };
+            expect(lOrderDot3Args.success).toBe(true);
+            expect(lOrderDot3Args.offset).toBe(1);
+            expect(lOrderDot3Args.rows[0]?.id).toBe(4);
+
+            // (b) windowLagLead unquoted 3-part dotted table names with explicit column and orderBy
+            await inst.executeWriteQuery(
+              'CREATE TABLE "dot.test" ("id" INTEGER PRIMARY KEY, "my.col" INTEGER)',
+            );
+            await inst.executeWriteQuery(
+              'INSERT INTO "dot.test" VALUES (1, 10), (2, 20)',
+            );
+            await inst.executeWriteQuery(
+              'CREATE TABLE "win.dot.tbl" ("id" INTEGER PRIMARY KEY, "score" INTEGER)',
+            );
+            await inst.executeWriteQuery(
+              'INSERT INTO "win.dot.tbl" VALUES (1, 50), (2, 75)',
+            );
+            const lMainDotTbl = (await statsApi["windowLagLead"]?.(
+              "main.dot.test",
+              "my.col",
+              "id ASC",
+            )) as {
+              success: boolean;
+              rows: { id: number; lag_value: number | null }[];
+            };
+            expect(lMainDotTbl.success).toBe(true);
+            expect(lMainDotTbl.rows[1]?.lag_value).toBe(10);
+
+            const lMultiDotTbl = (await statsApi["windowLagLead"]?.(
+              "win.dot.tbl",
+              "score",
+              "id ASC",
+            )) as {
+              success: boolean;
+              rows: { id: number; lag_value: number | null }[];
+            };
+            expect(lMultiDotTbl.success).toBe(true);
+            expect(lMultiDotTbl.rows[1]?.lag_value).toBe(50);
+
+            // (c) windowRank 2-arg dotted table.orderBy + partitionBy without order modifier
+            const rDotPart1 = (await statsApi["windowRank"]?.(
+              "test_products.price",
+              "category",
+            )) as {
+              success: boolean;
+              rows: { category: string; price: number; rank: number }[];
+            };
+            expect(rDotPart1.success).toBe(true);
+            expect(rDotPart1.rows.length).toBeGreaterThan(0);
+
+            const rDotPart2 = (await statsApi["windowRank"]?.(
+              "main.test_products.price",
+              "category",
+            )) as {
+              success: boolean;
+              rows: { category: string; price: number; rank: number }[];
+            };
+            expect(rDotPart2.success).toBe(true);
+            expect(rDotPart2.rows.length).toBeGreaterThan(0);
+
+            // (d) windowLagLead 3-arg dotted table.column + orderBy (without modifier) + partitionBy
+            const lDotPart1 = (await statsApi["windowLagLead"]?.(
+              "test_products.price",
+              "id",
+              "category",
+            )) as {
+              success: boolean;
+              rows: { id: number; category: string; lag_value: number | null }[];
+            };
+            expect(lDotPart1.success).toBe(true);
+            expect(lDotPart1.rows.length).toBeGreaterThan(0);
+
+            // (e) windowLagLead swapped 8-arg call with defaultValue and partitionBy
+            const lSwap8Args = (await statsApi["windowLagLead"]?.(
+              "ext_sales",
+              "extdb",
+              "rev",
+              "id ASC",
+              "lead",
+              1,
+              0,
+              "dept",
+            )) as {
+              success: boolean;
+              direction: string;
+              rows: { id: number; dept: string; rev: number; lead_value: number | null }[];
+            };
+            expect(lSwap8Args.success).toBe(true);
+            expect(lSwap8Args.direction).toBe("lead");
+            expect(lSwap8Args.rows[0]).toHaveProperty("id");
+            expect(lSwap8Args.rows[0]).toHaveProperty("dept");
+            expect(lSwap8Args.rows[0]).toHaveProperty("rev");
+            expect(lSwap8Args.rows[0]?.lead_value).toBe(200);
+            expect(lSwap8Args.rows[1]?.lead_value).toBe(0);
           } finally {
             if (inst instanceof NativeSqliteAdapter) {
               await inst.executeScript("DETACH DATABASE extdb");
