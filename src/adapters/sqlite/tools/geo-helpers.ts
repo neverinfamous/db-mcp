@@ -204,7 +204,16 @@ export async function resolveGeoTableAndColumns(
           tableName = parsedTbl.schema.trim();
           latColumn = parsedTbl.table.trim();
         } catch {
-          throw err;
+          try {
+            tableCheck = await validateTableExists(
+              adapter,
+              quoteSingleIdentifier(parsedTbl.schema.trim()),
+            );
+            tableName = parsedTbl.schema.trim();
+            latColumn = `${parsedTbl.table.trim()}.${candSchema}`;
+          } catch {
+            throw err;
+          }
         }
       } else {
         throw err;
