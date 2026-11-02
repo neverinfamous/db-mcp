@@ -17,6 +17,8 @@ import { resolveAliasesMoved } from "../../types.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import {
   quoteSingleIdentifier,
+  unquoteIdentifier,
+
 } from "../../../../utils/index.js";
 import {
   formatHandlerError,
@@ -67,7 +69,9 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
         ) {
           const rec = aliasedParams as Record<string, unknown>;
           if (typeof rec["table"] === "string" && rec["column"] === undefined) {
-            const split = splitDottedTableColumn(rec["table"]);
+            const split =
+              splitDottedTableColumn(rec["table"]) ??
+              splitDottedTableColumn(unquoteIdentifier(rec["table"]));
             if (split !== null) {
               unsplitTableCandidate = rec["table"];
               rec["table"] = split.table;
@@ -77,7 +81,9 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
             typeof rec["column"] === "string" &&
             rec["table"] === undefined
           ) {
-            const split = splitDottedTableColumn(rec["column"]);
+            const split =
+              splitDottedTableColumn(rec["column"]) ??
+              splitDottedTableColumn(unquoteIdentifier(rec["column"]));
             if (split !== null) {
               rec["table"] = split.table;
               rec["column"] = split.column;
@@ -111,7 +117,9 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
           }
           let recovered: { schema: string; table: string } | undefined;
           if (!input.table.includes(".") && input.column.includes(".")) {
-            const splitCol = splitDottedTableColumn(input.column);
+            const splitCol =
+              splitDottedTableColumn(input.column) ??
+              splitDottedTableColumn(unquoteIdentifier(input.column));
             if (splitCol !== null) {
               for (const candidate of [
                 `${input.table}.${splitCol.table}`,
@@ -129,9 +137,12 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
           if (!recovered && input.table.includes(".")) {
+            const splitTbl =
+              splitDottedTableColumn(input.table) ??
+              splitDottedTableColumn(unquoteIdentifier(input.table));
             const dotIdx = input.table.indexOf(".");
-            const partA = input.table.slice(0, dotIdx);
-            const partB = input.table.slice(dotIdx + 1);
+            const partA = splitTbl?.table ?? input.table.slice(0, dotIdx);
+            const partB = splitTbl?.column ?? input.table.slice(dotIdx + 1);
             try {
               recovered = await validateTableExists(
                 adapter,

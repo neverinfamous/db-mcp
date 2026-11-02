@@ -11596,7 +11596,22 @@ function normalizePositionalPhase4(
     };
 
     if (args.length >= 2 && typeof args[0] === "string") {
-      const split0 = splitUnquotedDottedPct(args[0]);
+      const stripOuterPctQuotes = (s: string): string => {
+        const t = s.trim();
+        if (
+          t.length >= 2 &&
+          ((t.startsWith('"') && t.endsWith('"')) ||
+            (t.startsWith("'") && t.endsWith("'")) ||
+            (t.startsWith("`") && t.endsWith("`")) ||
+            (t.startsWith("[") && t.endsWith("]")))
+        ) {
+          return t.slice(1, -1).trim();
+        }
+        return t;
+      };
+      const split0 =
+        splitUnquotedDottedPct(args[0]) ??
+        splitUnquotedDottedPct(stripOuterPctQuotes(args[0]));
       if (
         split0 !== null &&
         !["main", "temp"].includes(
@@ -11827,7 +11842,22 @@ function normalizePositionalPhase5(
       !isTwoColString(args[1]) &&
       !isWhereString(args[1])
     ) {
-      const split0 = splitUnquotedDottedCorr(args[0]);
+      const stripOuterCorrQuotes = (s: string): string => {
+        const t = s.trim();
+        if (
+          t.length >= 2 &&
+          ((t.startsWith('"') && t.endsWith('"')) ||
+            (t.startsWith("'") && t.endsWith("'")) ||
+            (t.startsWith("`") && t.endsWith("`")) ||
+            (t.startsWith("[") && t.endsWith("]")))
+        ) {
+          return t.slice(1, -1).trim();
+        }
+        return t;
+      };
+      const split0 =
+        splitUnquotedDottedCorr(args[0]) ??
+        splitUnquotedDottedCorr(stripOuterCorrQuotes(args[0]));
       if (
         split0 !== null &&
         !["main", "temp"].includes(

@@ -18,6 +18,8 @@ import { resolveAliasesMoved } from "../../types.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import {
   quoteSingleIdentifier,
+  unquoteIdentifier,
+
 } from "../../../../utils/index.js";
 import {
   formatHandlerError,
@@ -241,7 +243,9 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
               typeof rec["column1"] === "string" &&
               rec["column1"].includes(".")
             ) {
-              const split = splitDottedTableColumn(rec["column1"]);
+              const split =
+                splitDottedTableColumn(rec["column1"]) ??
+                splitDottedTableColumn(unquoteIdentifier(rec["column1"]));
               if (split !== null) {
                 rec["table"] = split.table;
                 rec["column1"] = split.column;
@@ -250,7 +254,9 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
               typeof rec["column2"] === "string" &&
               rec["column2"].includes(".")
             ) {
-              const split = splitDottedTableColumn(rec["column2"]);
+              const split =
+                splitDottedTableColumn(rec["column2"]) ??
+                splitDottedTableColumn(unquoteIdentifier(rec["column2"]));
               if (split !== null) {
                 rec["table"] = split.table;
                 rec["column2"] = split.column;
@@ -261,7 +267,9 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
             rec["column1"] === undefined &&
             typeof rec["column2"] === "string"
           ) {
-            const split = splitDottedTableColumn(rec["table"]);
+            const split =
+              splitDottedTableColumn(rec["table"]) ??
+              splitDottedTableColumn(unquoteIdentifier(rec["table"]));
             if (split !== null) {
               unsplitTableCandidate = rec["table"];
               rec["table"] = split.table;
@@ -272,7 +280,9 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
             typeof rec["column1"] === "string" &&
             rec["column2"] === undefined
           ) {
-            const split = splitDottedTableColumn(rec["table"]);
+            const split =
+              splitDottedTableColumn(rec["table"]) ??
+              splitDottedTableColumn(unquoteIdentifier(rec["table"]));
             if (
               split !== null &&
               !["main", "temp"].includes(
@@ -316,7 +326,9 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
           }
           let recovered: { schema: string; table: string } | undefined;
           if (!input.table.includes(".") && input.column1.includes(".")) {
-            const splitCol = splitDottedTableColumn(input.column1);
+            const splitCol =
+              splitDottedTableColumn(input.column1) ??
+              splitDottedTableColumn(unquoteIdentifier(input.column1));
             if (splitCol !== null) {
               for (const candidate of [
                 `${input.table}.${splitCol.table}`,
@@ -334,7 +346,9 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
           if (!recovered && !input.table.includes(".") && input.column2.includes(".")) {
-            const splitCol = splitDottedTableColumn(input.column2);
+            const splitCol =
+              splitDottedTableColumn(input.column2) ??
+              splitDottedTableColumn(unquoteIdentifier(input.column2));
             if (splitCol !== null) {
               for (const candidate of [
                 `${input.table}.${splitCol.table}`,
@@ -352,9 +366,12 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
           if (!recovered && input.table.includes(".")) {
+            const splitTbl =
+              splitDottedTableColumn(input.table) ??
+              splitDottedTableColumn(unquoteIdentifier(input.table));
             const dotIdx = input.table.indexOf(".");
-            const partA = input.table.slice(0, dotIdx);
-            const partB = input.table.slice(dotIdx + 1);
+            const partA = splitTbl?.table ?? input.table.slice(0, dotIdx);
+            const partB = splitTbl?.column ?? input.table.slice(dotIdx + 1);
             try {
               recovered = await validateTableExists(
                 adapter,
