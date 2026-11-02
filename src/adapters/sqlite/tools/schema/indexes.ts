@@ -266,8 +266,7 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
         }
         if (
           explicitSchema === undefined &&
-          input.columns.length === 1 &&
-          input.columns[0] !== undefined &&
+          input.columns.length >= 1 &&
           !/[=<>!]|\s+(?:is|in|like|glob|between|and|or|not)\b/i.test(
             rawInputCondition.trim(),
           )
@@ -286,14 +285,27 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
                 input.table,
               );
               const prevCol0 = input.columns[0];
+              const col0IsExpr =
+                prevCol0 !== undefined &&
+                !isEntirelyQuotedIdentifier(prevCol0.trim()) &&
+                /[(),]|\s+(?:ASC|DESC|COLLATE)\b/i.test(prevCol0.trim());
               explicitSchema = tblAsSchema;
-              input = {
-                ...input,
-                schema: tblAsSchema,
-                table: input.indexName,
-                indexName: prevCol0,
-                columns: [rawInputCondition],
-              };
+              if (input.columns.length > 1 || col0IsExpr || prevCol0 === undefined) {
+                input = {
+                  ...input,
+                  schema: tblAsSchema,
+                  table: input.indexName,
+                  indexName: rawInputCondition,
+                };
+              } else {
+                input = {
+                  ...input,
+                  schema: tblAsSchema,
+                  table: input.indexName,
+                  indexName: prevCol0,
+                  columns: [rawInputCondition],
+                };
+              }
               delete input.condition;
             } catch {
               // Keep as normal condition
@@ -302,12 +314,28 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
         }
       }
 
+      const reparseSwappedColumns = (rawCol: string): string[] => {
+        const parsed = CreateIndexSchema.safeParse({
+          indexName: "idx",
+          table: "tbl",
+          columns: rawCol,
+        });
+        return parsed.success ? parsed.data.columns : [rawCol];
+      };
+
       const isCandidateTableColumn = (
         rawCand: string,
         colsLower: Set<string>,
         tblName: string,
         schemaName: string,
       ): boolean => {
+        const trimmedCand = rawCand.trim();
+        if (
+          !isEntirelyQuotedIdentifier(trimmedCand) &&
+          /[(),]|\s+(?:ASC|DESC|COLLATE)\b/i.test(trimmedCand)
+        ) {
+          return true;
+        }
         try {
           const fmt = formatIndexColumn(rawCand, colsLower, tblName, schemaName);
           return (
@@ -417,7 +445,7 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
                 ...input,
                 indexName: swappedIndexName,
                 table: firstCol,
-                columns: [swappedCol],
+                columns: reparseSwappedColumns(swappedCol),
               };
               recoveredResolved = swappedResolved;
             } catch {
@@ -457,7 +485,7 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
                 );
                 if (tblIsCol && !col0IsCol) {
                   swappedIndexName = firstCol;
-                  swappedColumns = [input.table];
+                  swappedColumns = reparseSwappedColumns(input.table);
                 }
               }
               const swappedTableName = input.indexName;
@@ -521,7 +549,7 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
             input = {
               ...input,
               indexName: swappedIdxName,
-              columns: [swappedColName],
+              columns: reparseSwappedColumns(swappedColName),
             };
           }
         }

@@ -181,8 +181,11 @@ export const CreateIndexSchema = z.preprocess(
   (val) => {
     const resolved = resolveAliasesMoved(val, {
       tableName: "table",
+      table_name: "table",
+      tbl: "table",
       name: "indexName",
       index: "indexName",
+      index_name: "indexName",
       cols: "columns",
       col: "columns",
       column: "columns",
@@ -190,6 +193,7 @@ export const CreateIndexSchema = z.preprocess(
       whereClause: "condition",
       filter: "condition",
       conditions: "condition",
+      if_not_exists: "ifNotExists",
       database: "schema",
       db: "schema",
       alias: "schema",
@@ -209,6 +213,22 @@ export const CreateIndexSchema = z.preprocess(
         "condition",
         "where",
       ]);
+      if (
+        typeof rec["table"] === "string" &&
+        rec["table"].trim() !== "" &&
+        typeof rec["tableName"] === "string" &&
+        rec["tableName"].trim() === ""
+      ) {
+        rec["tableName"] = undefined;
+      }
+      if (
+        typeof rec["indexName"] === "string" &&
+        rec["indexName"].trim() !== "" &&
+        typeof rec["name"] === "string" &&
+        rec["name"].trim() === ""
+      ) {
+        rec["name"] = undefined;
+      }
       return rec;
     }
     return resolved;
@@ -234,9 +254,12 @@ export const GetIndexesSchema = z.preprocess(
   (val) => {
     const resolved = resolveAliasesMoved(val, {
       tableName: "table",
+      table_name: "table",
       name: "table",
       tbl: "table",
       excludeSystem: "excludeSystemIndexes",
+      exclude_system: "excludeSystemIndexes",
+      exclude_system_indexes: "excludeSystemIndexes",
       database: "schema",
       db: "schema",
       alias: "schema",
@@ -260,9 +283,23 @@ export const GetIndexesSchema = z.preprocess(
         "excludeSystem",
         "includeSystemIndexes",
         "includeSystem",
+        "include_system_indexes",
+        "include_system",
       ]);
+      if (
+        typeof rec["table"] === "string" &&
+        rec["table"].trim() !== "" &&
+        typeof rec["tableName"] === "string" &&
+        rec["tableName"].trim() === ""
+      ) {
+        rec["tableName"] = undefined;
+      }
       if (rec["excludeSystemIndexes"] === undefined) {
-        const inc = rec["includeSystemIndexes"] ?? rec["includeSystem"];
+        const inc =
+          rec["includeSystemIndexes"] ??
+          rec["includeSystem"] ??
+          rec["include_system_indexes"] ??
+          rec["include_system"];
         if (inc !== undefined) {
           const coerced = coerceBoolean(inc);
           rec["excludeSystemIndexes"] =
