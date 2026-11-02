@@ -12437,6 +12437,7 @@ function normalizePositionalPhase5(
         (isNumericLimitArg(args[1]) ||
           Array.isArray(args[1]) ||
           isRecord(args[1]) ||
+          isSetOrMap(args[1]) ||
           isWhereString(args[1]))
       ) {
         args = [split0.table, split0.column, ...args.slice(1)];
@@ -12564,7 +12565,10 @@ function normalizePositionalPhase5(
     }
     if (
       args.length >= 3 &&
-      (Array.isArray(args[2]) || isRecord(args[2]) || isWhereString(args[2]))
+      (Array.isArray(args[2]) ||
+        isRecord(args[2]) ||
+        isSetOrMap(args[2]) ||
+        isWhereString(args[2]))
     ) {
       effectiveParamMapping = ["table", "column", "conditions", "limit"];
     }
@@ -12699,6 +12703,7 @@ function normalizePositionalPhase5(
       args.length >= 2 &&
       ((Array.isArray(args[1]) && !isStringArray(args[1])) ||
         (isRecord(args[1]) && !isStringSet(args[1])) ||
+        (isSetOrMap(args[1]) && !isStringSet(args[1])) ||
         isWhereString(args[1]))
     ) {
       effectiveParamMapping = ["table", "conditions", "columns"];

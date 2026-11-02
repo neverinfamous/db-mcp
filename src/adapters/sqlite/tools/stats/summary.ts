@@ -21,7 +21,10 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier } from "../../../../utils/index.js";
+import {
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -75,7 +78,9 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
           ) {
             const parsedCols = SummaryStatsSchema.shape.columns.safeParse(rec["columns"]);
             for (const item of parsedCols.data ?? []) {
-              const split = splitDottedTableColumn(item);
+              const split =
+                splitDottedTableColumn(item) ??
+                splitDottedTableColumn(unquoteIdentifier(item));
               if (split !== null) {
                 rec["table"] = split.table;
                 break;
@@ -103,7 +108,9 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
           ) {
             const parsedCols = SummaryStatsSchema.shape.columns.safeParse(tableName);
             for (const item of parsedCols.data ?? []) {
-              const splitItem = splitDottedTableColumn(item);
+              const splitItem =
+                splitDottedTableColumn(item) ??
+                splitDottedTableColumn(unquoteIdentifier(item));
               if (splitItem !== null) {
                 try {
                   recovered = await validateTableExists(adapter, splitItem.table);
@@ -125,7 +132,10 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
             } catch {
               // ignore
             }
-            const split = !recovered ? splitDottedTableColumn(tableName) : null;
+            const split = !recovered
+              ? (splitDottedTableColumn(tableName) ??
+                splitDottedTableColumn(unquoteIdentifier(tableName)))
+              : null;
             if (split !== null) {
               if (effectiveColumns === undefined) {
                 try {
@@ -181,7 +191,9 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
                 }
               }
             } else if (firstCol !== undefined) {
-              const splitCol = splitDottedTableColumn(firstCol);
+              const splitCol =
+                splitDottedTableColumn(firstCol) ??
+                splitDottedTableColumn(unquoteIdentifier(firstCol));
               if (splitCol !== null && !splitCol.table.includes(".")) {
                 for (const candidate of [`${tableName}.${splitCol.table}`, `${splitCol.table}.${tableName}`]) {
                   try {
