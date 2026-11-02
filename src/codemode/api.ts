@@ -2918,7 +2918,7 @@ function normalizePositionalPhase1(
           typeof posArgs[2] === "string" &&
           !isTimingStr(posArgs[2]) &&
           !isEventStr(posArgs[2])) ||
-          (posArgs.length >= 6 &&
+          ((posArgs.length >= 6 || (trailingOpts !== undefined && hasBodyKey)) &&
             isTimingStr(posArgs[3]) &&
             isEventStr(posArgs[4])));
       const isSwappedNameSchema =
@@ -2929,7 +2929,9 @@ function normalizePositionalPhase1(
       const isTimingThird =
         !isSchemaFirst && posArgs.length >= 5 && isTimingStr(posArgs[2]);
       const isSchemaFirstTimingFourth =
-        isSchemaFirst && posArgs.length >= 6 && isTimingStr(posArgs[3]);
+        isSchemaFirst &&
+        (posArgs.length >= 6 || (trailingOpts !== undefined && hasBodyKey)) &&
+        isTimingStr(posArgs[3]);
       baseTriggerMapping = isSchemaFirstTimingFourth
         ? isSwappedNameSchema
           ? ["name", "schema", "table", "timing", "event", "body"]

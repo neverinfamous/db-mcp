@@ -480,7 +480,13 @@ export function createCreateTriggerTool(
                 input.name,
               );
               const swappedTriggerName = input.schema;
-              await resolveScopedTableRef(adapter, input.table, swappedSchema);
+              await resolveScopedTableRef(
+                adapter,
+                input.table,
+                !input.temporary && swappedSchema.toLowerCase() !== "temp"
+                  ? swappedSchema
+                  : undefined,
+              );
               explicitSchema = swappedSchema;
               input = {
                 ...input,
@@ -1157,12 +1163,6 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
           ? parsed.schema
           : null;
 
-      if (isSpatialiteSystemTrigger(actualTriggerName) || isSpatialiteSystemTrigger(rawUnquotedTrigger)) {
-        return formatHandlerError(
-          new ValidationError(`Cannot drop system trigger '${input.name}'`, "SYSTEM_TRIGGER_PROTECTED"),
-        );
-      }
-
       const schemas = await getDatabaseSchemas(adapter);
       const isKnownSchema = (s: string): boolean =>
         schemas.some((k) => k.toLowerCase() === s.toLowerCase());
@@ -1218,17 +1218,6 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
                   ? parsed.schema
                   : null;
               rawSchema = triggerAsSchema;
-              if (
-                isSpatialiteSystemTrigger(actualTriggerName) ||
-                isSpatialiteSystemTrigger(rawUnquotedTrigger)
-              ) {
-                return formatHandlerError(
-                  new ValidationError(
-                    `Cannot drop system trigger '${input.name}'`,
-                    "SYSTEM_TRIGGER_PROTECTED",
-                  ),
-                );
-              }
             }
           }
         }
@@ -1259,6 +1248,12 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
         } else {
           return formatHandlerError(databaseNotFoundError(schemaPrefix));
         }
+      }
+
+      if (isSpatialiteSystemTrigger(actualTriggerName) || isSpatialiteSystemTrigger(rawUnquotedTrigger)) {
+        return formatHandlerError(
+          new ValidationError(`Cannot drop system trigger '${input.name}'`, "SYSTEM_TRIGGER_PROTECTED"),
+        );
       }
 
       if (

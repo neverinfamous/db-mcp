@@ -113,7 +113,7 @@ const PSEUDO_REF_REGEX =
  * and `CAST(x AS new)` cannot disable pseudo-row validation.
  */
 const PSEUDO_ALIAS_REGEX =
-  /(?:\b(?:FROM|JOIN)\s+(?:"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[^\s,()]+)\s+(?:AS\s+)?|\)\s*(?:AS\s+)?)(NEW|OLD)\b|\b(NEW|OLD)\s+AS\s*\(/giu;
+  /(?:\b(?:FROM|JOIN)\s+(?:"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[^\s,()]+)(?:\s*\.\s*(?:"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[^\s,()]+))?\s+(?:AS\s+)?|\)\s*(?:AS\s+)?)(NEW|OLD)\b|\b(NEW|OLD)(?:\s*\([^)]*\))?\s+AS\s+(?:(?:NOT\s+)?MATERIALIZED\s+)?\(/giu;
 
 /**
  * Extract `NEW.<col>` / `OLD.<col>` references from trigger SQL, ignoring

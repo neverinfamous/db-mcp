@@ -569,6 +569,21 @@ describe("Schema stress-test fixes", () => {
       expect(trail4.success).toBe(true);
       expect(trail4.sql).toContain('"aux_pos"."tr_aux_trail4"');
 
+      const trail5 = await api.schema.createTrigger(
+        "aux_pos",
+        "tr_aux_trail5",
+        "items",
+        "AFTER",
+        "DELETE",
+        {
+          body: "SELECT OLD.id;",
+          whenClause: "OLD.id > 0",
+        },
+      );
+      expect(trail5.success).toBe(true);
+      expect(trail5.sql).toContain('"aux_pos"."tr_aux_trail5"');
+      expect(trail5.sql).toContain("WHEN OLD.id > 0");
+
       // Swapped (name, schema, table, event, body) recovery and string columns + whenClause
       const swapped = await api.schema.createTrigger(
         "tr_aux_swapped",
@@ -584,6 +599,36 @@ describe("Schema stress-test fixes", () => {
       expect(swapped.sql).toContain('"aux_pos"."tr_aux_swapped"');
       expect(swapped.sql).toContain('UPDATE OF "id", "val"');
       expect(swapped.sql).toContain("WHEN NEW.val != OLD.val");
+    });
+
+    it("recovers swapped temp schema/name on main tables, shadows CTE column lists, and prioritizes DATABASE_NOT_FOUND on dropTrigger", async () => {
+      await adapter.executeWriteQuery("CREATE TABLE main_tr_tbl (id INTEGER, val TEXT)");
+
+      const swappedTemp = await call("sqlite_create_trigger", {
+        name: "temp",
+        schema: "tr_swapped_temp_main",
+        table: "main_tr_tbl",
+        timing: "AFTER",
+        event: "INSERT",
+        body: "WITH new(cte_col) AS NOT MATERIALIZED (SELECT 1) SELECT new.cte_col;",
+      });
+      expect(swappedTemp.success).toBe(true);
+      expect(swappedTemp.sql).toContain('"temp"."tr_swapped_temp_main"');
+
+      const unknownDbSysPrefix = await call("sqlite_drop_trigger", {
+        name: "ghost_db.ggi_sys_tr",
+        ifExists: true,
+      });
+      expect(unknownDbSysPrefix.success).toBe(false);
+      expect(unknownDbSysPrefix.code).toBe("DATABASE_NOT_FOUND");
+
+      const unknownExplicitSchemaSysPrefix = await call("sqlite_drop_trigger", {
+        name: "ggi_sys_tr",
+        schema: "ghost_db",
+        ifExists: true,
+      });
+      expect(unknownExplicitSchemaSysPrefix.success).toBe(false);
+      expect(unknownExplicitSchemaSysPrefix.code).toBe("DATABASE_NOT_FOUND");
     });
 
     it("rejects unquoted NEW.* and OLD.* wildcards in trigger body and WHEN clause with INVALID_TRIGGER_REFERENCE", async () => {
