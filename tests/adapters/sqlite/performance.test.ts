@@ -433,6 +433,27 @@ describe("Performance Tools", () => {
       const cmAliasQ = await explainFn({ q: "SELECT 1" });
       const cmAliasSqlQuery = await costFn({ sqlQuery: "SELECT 1" });
       const cmAliasSqlQuerySnake = await explainFn({ sql_query: "SELECT 1" });
+      const cmNullBind = await explainFn(
+        "SELECT * FROM items WHERE category IS ?",
+        null,
+      );
+      const cmNullNoPlaceholder = await explainFn(
+        "SELECT * FROM items WHERE id = 1",
+        null,
+      );
+      const cmBracketStr = await explainFn(
+        "SELECT * FROM items WHERE category = ?",
+        "[tag]",
+      );
+      const cmJsonObjStrForQMark = await costFn(
+        "SELECT * FROM items WHERE category = ?",
+        '{"role":"admin"}',
+      );
+      const cmVariadicBracketStr = await explainFn(
+        "SELECT * FROM items WHERE category = ? AND val > ?",
+        "[1]",
+        10,
+      );
       expect(cmQuotedIdent.success).toBe(true);
       expect(cmDashLiteral.success).toBe(true);
       expect(cmDashLiteral.cost).toBe(1);
@@ -445,6 +466,11 @@ describe("Performance Tools", () => {
       expect(cmAliasQ.success).toBe(true);
       expect(cmAliasSqlQuery.success).toBe(true);
       expect(cmAliasSqlQuerySnake.success).toBe(true);
+      expect(cmNullBind.success).toBe(true);
+      expect(cmNullNoPlaceholder.success).toBe(true);
+      expect(cmBracketStr.success).toBe(true);
+      expect(cmJsonObjStrForQMark.success).toBe(true);
+      expect(cmVariadicBracketStr.success).toBe(true);
     });
   });
 });

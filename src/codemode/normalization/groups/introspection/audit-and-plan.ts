@@ -27,23 +27,45 @@ export function normalizeIntrospectionAuditAndPlan(
     args.length >= 2 &&
     typeof args[0] === "string"
   ) {
+    const unquotedSql = args[0].replace(
+      /'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|\/\*[\s\S]*?\*\/|--[^\r\n]*/g,
+      " ",
+    );
+    const hasUnquotedQMark = /\?(?:\d+)?/.test(unquotedSql);
+    const hasNamedPlaceholder = /[:$@][A-Za-z_][A-Za-z0-9_]*/.test(unquotedSql);
+    const lastArg = args[args.length - 1];
+    const hasTrailingOpts =
+      args.length >= 3 &&
+      isRecord(lastArg) &&
+      !isBinaryOrDateValue(lastArg);
+    const bindArgsCount = hasTrailingOpts ? args.length - 2 : args.length - 1;
+    const isScalarStringBindVal = (s: string): boolean => {
+      if (bindArgsCount >= 2) return true;
+      const trimmed = s.trim();
+      if (!/^(\[[\s\S]*\]|\{[\s\S]*\})$/.test(trimmed)) return true;
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) return false;
+        if (typeof parsed === "object" && parsed !== null) {
+          return hasUnquotedQMark && !hasNamedPlaceholder;
+        }
+        return true;
+      } catch {
+        return hasUnquotedQMark;
+      }
+    };
     const isScalarBindVal = (v: unknown): boolean =>
       typeof v === "number" ||
       typeof v === "bigint" ||
       typeof v === "boolean" ||
-      (v === null && args.length >= 3) ||
+      (v === null && (args.length >= 3 || hasUnquotedQMark)) ||
       v instanceof Date ||
       Object.prototype.toString.call(v) === "[object Date]" ||
       v instanceof Uint8Array ||
       Object.prototype.toString.call(v) === "[object Uint8Array]" ||
       (typeof Buffer !== "undefined" && Buffer.isBuffer(v)) ||
-      (typeof v === "string" && !/^(\[[\s\S]*\]|\{[\s\S]*\})$/.test(v.trim()));
+      (typeof v === "string" && isScalarStringBindVal(v));
     if (isScalarBindVal(args[1])) {
-      const lastArg = args[args.length - 1];
-      const hasTrailingOpts =
-        args.length >= 3 &&
-        isRecord(lastArg) &&
-        !isBinaryOrDateValue(lastArg);
       args = hasTrailingOpts
         ? [args[0], args.slice(1, -1), lastArg]
         : [args[0], args.slice(1)];
