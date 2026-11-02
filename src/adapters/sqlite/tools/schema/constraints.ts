@@ -25,7 +25,6 @@ import {
   databaseNotFoundError,
   dottedNameSuggestion,
   isEntirelyQuotedIdentifier,
-  resolveExplicitSchema,
   validateTargetIdentifier,
 } from "./system-filters.js";
 import {
@@ -37,6 +36,7 @@ import {
   collectUniqueIndexes,
   groupForeignKeys,
   parseCheckConstraints,
+  resolveSwappedSchemaAndTable,
 } from "./constraints-helpers.js";
 
 export function createListConstraintsTool(
@@ -62,55 +62,17 @@ export function createListConstraintsTool(
       try {
         let resolvedInputSchema: string | undefined;
         if (input.schema !== undefined) {
-          try {
-            resolvedInputSchema = await resolveExplicitSchema(
-              adapter,
-              input.schema,
-            );
-          } catch (error: unknown) {
-            if (error instanceof ResourceNotFoundError) {
-              try {
-                const swappedSchema = await resolveExplicitSchema(
-                  adapter,
-                  input.table,
-                );
-                const swappedTableCandidate = input.schema;
-                const checkRes = await adapter.executeReadQuery(
-                  `SELECT 1 FROM ${quoteSingleIdentifier(swappedSchema)}.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
-                  [unquoteIdentifier(swappedTableCandidate)],
-                );
-                let shouldSwap = (checkRes.rows?.length ?? 0) > 0;
-                if (!shouldSwap) {
-                  const unquotedTbl = unquoteIdentifier(input.table);
-                  const mainRes = await adapter.executeReadQuery(
-                    "SELECT 1 FROM main.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?",
-                    [unquotedTbl],
-                  );
-                  const tempRes = await adapter.executeReadQuery(
-                    "SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?",
-                    [unquotedTbl],
-                  );
-                  shouldSwap =
-                    (mainRes.rows?.length ?? 0) === 0 &&
-                    (tempRes.rows?.length ?? 0) === 0;
-                }
-                if (shouldSwap) {
-                  resolvedInputSchema = swappedSchema;
-                  input = {
-                    ...input,
-                    table: swappedTableCandidate,
-                    schema: swappedSchema,
-                  };
-                } else {
-                  throw error;
-                }
-              } catch {
-                throw error;
-              }
-            } else {
-              throw error;
-            }
-          }
+          const resolved = await resolveSwappedSchemaAndTable(
+            adapter,
+            input.schema,
+            input.table,
+          );
+          resolvedInputSchema = resolved.resolvedInputSchema;
+          input = {
+            ...input,
+            table: resolved.tableInput,
+            schema: resolved.schemaInput,
+          };
         }
 
         try {

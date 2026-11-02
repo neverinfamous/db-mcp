@@ -319,6 +319,16 @@ export function normalizeSchemaTriggerAndAlter(
         : "";
     const opAt1 = normalizeOp(args[1]);
     const opAt2 = normalizeOp(args[2]);
+    const hasTrailingOpObj =
+      args.length === 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      !validOps.has(opAt1) &&
+      isRecord(args[2]) &&
+      !Array.isArray(args[2]) &&
+      !ArrayBuffer.isView(args[2]) &&
+      !isBinaryOrDateValue(args[2]) &&
+      ("operation" in args[2] || "op" in args[2] || "action" in args[2]);
     const isSchemaAndTable = !validOps.has(opAt1) && validOps.has(opAt2);
     const rawOp = isSchemaAndTable ? opAt2 : opAt1;
     const cleanFirst =
@@ -338,7 +348,7 @@ export function normalizeSchemaTriggerAndAlter(
             .toLowerCase()
         : "";
     const isSwappedTableSchema =
-      isSchemaAndTable &&
+      (isSchemaAndTable || hasTrailingOpObj) &&
       (cleanSecond === "main" || cleanSecond === "temp") &&
       cleanFirst !== "main" &&
       cleanFirst !== "temp";
@@ -347,9 +357,14 @@ export function normalizeSchemaTriggerAndAlter(
         ? ["table", "schema", "operation"]
         : ["schema", "table", "operation"]
       : ["table", "operation"];
+    const trailingSchema = isSchemaAndTable ? [] : ["schema"];
     const opArgsStart = isSchemaAndTable ? 3 : 2;
 
-    if (
+    if (hasTrailingOpObj) {
+      effectiveParamMapping = isSwappedTableSchema
+        ? ["table", "schema"]
+        : ["schema", "table"];
+    } else if (
       rawOp === "add_column" ||
       rawOp === "add" ||
       rawOp === "add_col" ||
@@ -378,28 +393,35 @@ export function normalizeSchemaTriggerAndAlter(
             cleanFourth === "0"));
       effectiveParamMapping =
         fourthArg !== undefined && !isFourthBool
-          ? [...prefix, "column", "type", "defaultValue", "schema"]
-          : [...prefix, "column", "type", "nullable", "defaultValue", "schema"];
+          ? [...prefix, "column", "type", "defaultValue", ...trailingSchema]
+          : [
+              ...prefix,
+              "column",
+              "type",
+              "nullable",
+              "defaultValue",
+              ...trailingSchema,
+            ];
     } else if (
       rawOp === "rename_table" ||
       rawOp === "rename" ||
       rawOp === "rename_tbl" ||
       rawOp === "renametable"
     ) {
-      effectiveParamMapping = [...prefix, "newName", "schema"];
+      effectiveParamMapping = [...prefix, "newName", ...trailingSchema];
     } else if (
       rawOp === "rename_column" ||
       rawOp === "rename_col" ||
       rawOp === "renamecolumn"
     ) {
-      effectiveParamMapping = [...prefix, "column", "newName", "schema"];
+      effectiveParamMapping = [...prefix, "column", "newName", ...trailingSchema];
     } else if (
       rawOp === "drop_column" ||
       rawOp === "drop" ||
       rawOp === "drop_col" ||
       rawOp === "dropcolumn"
     ) {
-      effectiveParamMapping = [...prefix, "column", "schema"];
+      effectiveParamMapping = [...prefix, "column", ...trailingSchema];
     }
   }
   state.args = args;

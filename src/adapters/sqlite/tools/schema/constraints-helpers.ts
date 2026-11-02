@@ -8,9 +8,107 @@
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
-import { quoteSingleIdentifier } from "../../../../utils/index.js";
+import {
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
+import { ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import { SQLITE_PRAGMA_INDEX_UNIQUE } from "../../../../constants/sqlite-pragmas.js";
 import { rowNumber, rowString, rowStringOrNull } from "../../../../utils/row-accessors.js";
+import { resolveExplicitSchema } from "./system-filters.js";
+
+export async function resolveSwappedSchemaAndTable(
+  adapter: SqliteAdapter,
+  rawSchemaInput: string,
+  rawTableInput: string,
+): Promise<{
+  resolvedInputSchema: string;
+  tableInput: string;
+  schemaInput: string;
+}> {
+  try {
+    const resolvedInputSchema = await resolveExplicitSchema(
+      adapter,
+      rawSchemaInput,
+    );
+    return {
+      resolvedInputSchema,
+      tableInput: rawTableInput,
+      schemaInput: rawSchemaInput,
+    };
+  } catch (error: unknown) {
+    if (error instanceof ResourceNotFoundError) {
+      try {
+        const swappedSchema = await resolveExplicitSchema(
+          adapter,
+          rawTableInput,
+        );
+        const swappedTableCandidate = rawSchemaInput;
+        const checkRes = await adapter.executeReadQuery(
+          `SELECT 1 FROM ${quoteSingleIdentifier(swappedSchema)}.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
+          [unquoteIdentifier(swappedTableCandidate)],
+        );
+        let shouldSwap = (checkRes.rows?.length ?? 0) > 0;
+        if (!shouldSwap) {
+          const unquotedTbl = unquoteIdentifier(rawTableInput);
+          const mainRes = await adapter.executeReadQuery(
+            "SELECT 1 FROM main.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?",
+            [unquotedTbl],
+          );
+          const tempRes = await adapter.executeReadQuery(
+            "SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?",
+            [unquotedTbl],
+          );
+          shouldSwap =
+            (mainRes.rows?.length ?? 0) === 0 &&
+            (tempRes.rows?.length ?? 0) === 0;
+        }
+        if (shouldSwap) {
+          return {
+            resolvedInputSchema: swappedSchema,
+            tableInput: swappedTableCandidate,
+            schemaInput: swappedSchema,
+          };
+        }
+        throw error;
+      } catch (swappedErr: unknown) {
+        if (swappedErr instanceof ResourceNotFoundError) {
+          try {
+            const unquotedSchemaAsTbl = unquoteIdentifier(rawSchemaInput);
+            const unquotedTbl = unquoteIdentifier(rawTableInput);
+            const sMain = await adapter.executeReadQuery(
+              "SELECT 1 FROM main.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?",
+              [unquotedSchemaAsTbl],
+            );
+            const sTemp = await adapter.executeReadQuery(
+              "SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?",
+              [unquotedSchemaAsTbl],
+            );
+            const tMain = await adapter.executeReadQuery(
+              "SELECT 1 FROM main.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?",
+              [unquotedTbl],
+            );
+            const tTemp = await adapter.executeReadQuery(
+              "SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?",
+              [unquotedTbl],
+            );
+            const schemaArgIsKnownTbl =
+              (sMain.rows?.length ?? 0) > 0 || (sTemp.rows?.length ?? 0) > 0;
+            const tableArgIsKnownTbl =
+              (tMain.rows?.length ?? 0) > 0 || (tTemp.rows?.length ?? 0) > 0;
+            if (schemaArgIsKnownTbl && !tableArgIsKnownTbl) {
+              throw swappedErr;
+            }
+          } catch (innerErr: unknown) {
+            if (innerErr === swappedErr) throw swappedErr;
+          }
+        }
+        throw error;
+      }
+    }
+    throw error;
+  }
+}
 
 /** Origin of an index as reported by `PRAGMA index_list`. */
 export type IndexOrigin = "c" | "u" | "pk";

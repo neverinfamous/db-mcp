@@ -20,10 +20,10 @@ import {
   dottedNameSuggestion,
   isEntirelyQuotedIdentifier,
   isSpatialiteSystemTable,
-  resolveExplicitSchema,
   stripRedundantColumnQualifier,
   validateTargetIdentifier,
 } from "./system-filters.js";
+import { resolveSwappedSchemaAndTable } from "./constraints-helpers.js";
 import { validateQuery } from "../../../query-validation.js";
 import { isArrayBuffer } from "../../../../utils/type-guards.js";
 import { rowNumber, rowString } from "../../../../utils/row-accessors.js";
@@ -220,49 +220,14 @@ export async function resolveAlterTableTarget(
 ): Promise<ResolvedAlterTarget> {
   let resolvedInputSchema: string | undefined;
   if (rawSchemaInput !== undefined) {
-    try {
-      resolvedInputSchema = await resolveExplicitSchema(adapter, rawSchemaInput);
-    } catch (error: unknown) {
-      if (error instanceof ResourceNotFoundError) {
-        try {
-          const swappedSchema = await resolveExplicitSchema(
-            adapter,
-            rawTableInput,
-          );
-          const swappedTableCandidate = rawSchemaInput;
-          const checkRes = await adapter.executeReadQuery(
-            `SELECT 1 FROM ${quoteSingleIdentifier(swappedSchema)}.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
-            [unquoteIdentifier(swappedTableCandidate)],
-          );
-          let shouldSwap = (checkRes.rows?.length ?? 0) > 0;
-          if (!shouldSwap) {
-            const unquotedTbl = unquoteIdentifier(rawTableInput);
-            const mainRes = await adapter.executeReadQuery(
-              "SELECT 1 FROM main.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?",
-              [unquotedTbl],
-            );
-            const tempRes = await adapter.executeReadQuery(
-              "SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?",
-              [unquotedTbl],
-            );
-            shouldSwap =
-              (mainRes.rows?.length ?? 0) === 0 &&
-              (tempRes.rows?.length ?? 0) === 0;
-          }
-          if (shouldSwap) {
-            resolvedInputSchema = swappedSchema;
-            rawTableInput = swappedTableCandidate;
-            rawSchemaInput = swappedSchema;
-          } else {
-            throw error;
-          }
-        } catch {
-          throw error;
-        }
-      } else {
-        throw error;
-      }
-    }
+    const resolved = await resolveSwappedSchemaAndTable(
+      adapter,
+      rawSchemaInput,
+      rawTableInput,
+    );
+    resolvedInputSchema = resolved.resolvedInputSchema;
+    rawTableInput = resolved.tableInput;
+    rawSchemaInput = resolved.schemaInput;
   }
 
   try {
