@@ -123,6 +123,7 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
           valueColumn: "column",
           targetColumn: "column",
         });
+        let unsplitTableOrColumnInput: string | undefined;
         if (
           typeof aliasedParams === "object" &&
           aliasedParams !== null &&
@@ -130,8 +131,11 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
         ) {
           const rec = aliasedParams as Record<string, unknown>;
           if (typeof rec["table"] === "string" && rec["column"] === undefined) {
-            const split = splitDottedTableColumn(rec["table"]);
+            const split =
+              splitDottedTableColumn(rec["table"]) ??
+              splitDottedTableColumn(unquoteIdentifier(rec["table"]));
             if (split !== null) {
+              unsplitTableOrColumnInput = rec["table"];
               rec["table"] = split.table;
               rec["column"] = split.column;
             }
@@ -139,8 +143,11 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
             typeof rec["column"] === "string" &&
             rec["table"] === undefined
           ) {
-            const split = splitDottedTableColumn(rec["column"]);
+            const split =
+              splitDottedTableColumn(rec["column"]) ??
+              splitDottedTableColumn(unquoteIdentifier(rec["column"]));
             if (split !== null) {
+              unsplitTableOrColumnInput = rec["column"];
               rec["table"] = split.table;
               rec["column"] = split.column;
             }
@@ -155,9 +162,25 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
         try {
           tableCheck = await validateTableExists(adapter, effectiveTable);
         } catch (tableErr: unknown) {
+          if (unsplitTableOrColumnInput !== undefined) {
+            let unsplitTableExists = false;
+            try {
+              await validateTableExists(adapter, unsplitTableOrColumnInput);
+              unsplitTableExists = true;
+            } catch {
+              // ignore
+            }
+            if (unsplitTableExists) {
+              throw new ValidationError(
+                "column: Invalid input: expected string, received undefined",
+              );
+            }
+          }
           let recovered: { schema: string; table: string } | undefined;
           if (!effectiveTable.includes(".") && effectiveColumn.includes(".")) {
-            const splitCol = splitDottedTableColumn(effectiveColumn);
+            const splitCol =
+              splitDottedTableColumn(effectiveColumn) ??
+              splitDottedTableColumn(unquoteIdentifier(effectiveColumn));
             if (splitCol !== null) {
               for (const candidate of [
                 `${effectiveTable}.${splitCol.table}`,
@@ -175,9 +198,13 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
           if (!recovered && effectiveTable.includes(".")) {
+            const splitTbl =
+              splitDottedTableColumn(effectiveTable) ??
+              splitDottedTableColumn(unquoteIdentifier(effectiveTable));
             const dotIdx = effectiveTable.indexOf(".");
-            const partA = effectiveTable.slice(0, dotIdx);
-            const partB = effectiveTable.slice(dotIdx + 1);
+            const partA = splitTbl?.table ?? effectiveTable.slice(0, dotIdx);
+            const partB =
+              splitTbl?.column ?? effectiveTable.slice(dotIdx + 1);
             try {
               recovered = await validateTableExists(
                 adapter,
@@ -329,7 +356,7 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
         return {
           success: true,
-          column: effectiveColumn,
+          column: resolvedCol,
           stats: {
             count: countVal,
             sum: sumVal,
@@ -370,7 +397,6 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
           valueColumn: "column",
           targetColumn: "column",
         });
-        aliasedParams = resolveStatWhereAliases(aliasedParams);
         if (
           typeof aliasedParams === "object" &&
           aliasedParams !== null &&
@@ -381,13 +407,16 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
             typeof rec["column"] === "string" &&
             rec["table"] === undefined
           ) {
-            const split = splitDottedTableColumn(rec["column"]);
+            const split =
+              splitDottedTableColumn(rec["column"]) ??
+              splitDottedTableColumn(unquoteIdentifier(rec["column"]));
             if (split !== null) {
               rec["table"] = split.table;
               rec["column"] = split.column;
             }
           }
         }
+        aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = StatsCountSchema.parse(aliasedParams);
 
         let effectiveTable = input.table;
@@ -403,9 +432,10 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
             normalizedInputCol !== "1" &&
             !effectiveTable.includes(".")
           ) {
+            const initialCol = normalizedInputCol;
             for (const candidate of [
-              `${effectiveTable}.${normalizedInputCol}`,
-              `${normalizedInputCol}.${effectiveTable}`,
+              `${effectiveTable}.${initialCol}`,
+              `${initialCol}.${effectiveTable}`,
             ]) {
               try {
                 recovered = await validateTableExists(adapter, candidate);
@@ -416,10 +446,45 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
                 // try next candidate
               }
             }
+            if (!recovered && initialCol.includes(".")) {
+              const splitCol =
+                splitDottedTableColumn(initialCol) ??
+                splitDottedTableColumn(unquoteIdentifier(initialCol));
+              if (splitCol !== null) {
+                for (const candidate of [
+                  `${effectiveTable}.${splitCol.table}`,
+                  `${splitCol.table}.${effectiveTable}`,
+                ]) {
+                  try {
+                    const candTbl = await validateTableExists(
+                      adapter,
+                      candidate,
+                    );
+                    if (splitCol.column !== "*" && splitCol.column !== "1") {
+                      await validateColumnExists(
+                        adapter,
+                        candidate,
+                        splitCol.column,
+                      );
+                    }
+                    recovered = candTbl;
+                    effectiveTable = candidate;
+                    normalizedInputCol = splitCol.column;
+                    break;
+                  } catch {
+                    // ignore
+                  }
+                }
+              }
+            }
           } else if (effectiveTable.includes(".")) {
+            const splitTbl =
+              splitDottedTableColumn(effectiveTable) ??
+              splitDottedTableColumn(unquoteIdentifier(effectiveTable));
             const dotIdx = effectiveTable.indexOf(".");
-            const partA = effectiveTable.slice(0, dotIdx);
-            const partB = effectiveTable.slice(dotIdx + 1);
+            const partA = splitTbl?.table ?? effectiveTable.slice(0, dotIdx);
+            const partB =
+              splitTbl?.column ?? effectiveTable.slice(dotIdx + 1);
             const swapped = `${partB}.${partA}`;
             try {
               recovered = await validateTableExists(adapter, swapped);
@@ -467,25 +532,48 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
               }
             }
             if (!recovered && normalizedInputCol === undefined) {
-              const split = splitDottedTableColumn(effectiveTable);
+              let split =
+                splitDottedTableColumn(effectiveTable) ??
+                splitDottedTableColumn(unquoteIdentifier(effectiveTable));
               if (split !== null) {
+                let candTbl: { schema: string; table: string } | undefined;
                 try {
-                  const candTbl = await validateTableExists(
-                    adapter,
-                    split.table,
-                  );
-                  if (split.column !== "*" && split.column !== "1") {
-                    await validateColumnExists(
-                      adapter,
-                      split.table,
-                      split.column,
-                    );
-                  }
-                  recovered = candTbl;
-                  effectiveTable = split.table;
-                  normalizedInputCol = split.column;
+                  candTbl = await validateTableExists(adapter, split.table);
                 } catch {
-                  // ignore
+                  const innerSplit = splitDottedTableColumn(
+                    unquoteIdentifier(split.column),
+                  );
+                  if (innerSplit !== null) {
+                    const combinedTable = `${split.table}.${innerSplit.table}`;
+                    try {
+                      candTbl = await validateTableExists(
+                        adapter,
+                        combinedTable,
+                      );
+                      split = {
+                        table: combinedTable,
+                        column: innerSplit.column,
+                      };
+                    } catch {
+                      // ignore
+                    }
+                  }
+                }
+                if (candTbl !== undefined) {
+                  try {
+                    if (split.column !== "*" && split.column !== "1") {
+                      await validateColumnExists(
+                        adapter,
+                        split.table,
+                        split.column,
+                      );
+                    }
+                    recovered = candTbl;
+                    effectiveTable = split.table;
+                    normalizedInputCol = split.column;
+                  } catch {
+                    // ignore
+                  }
                 }
               }
             }

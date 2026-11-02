@@ -1043,6 +1043,72 @@ describe("Statistics Basic & Count Edge Cases", () => {
     )) as { success: boolean; code: string };
     expect(basicInvalidWhere.success).toBe(false);
     expect(basicInvalidWhere.code).toBe("VALIDATION_ERROR");
+
+    const basicOuterQuoted2Part = (await statsApi["statsBasic"]?.(
+      '"sales.price"',
+    )) as { success: boolean; column: string; stats: { count: number; sum: number } };
+    expect(basicOuterQuoted2Part.success).toBe(true);
+    expect(basicOuterQuoted2Part.column).toBe("price");
+    expect(basicOuterQuoted2Part.stats.count).toBe(5);
+    expect(basicOuterQuoted2Part.stats.sum).toBe(6.5);
+
+    const basicOuterQuoted3Part = (await statsApi["statsBasic"]?.(
+      '"main.sales.price"',
+    )) as { success: boolean; column: string; stats: { count: number } };
+    expect(basicOuterQuoted3Part.success).toBe(true);
+    expect(basicOuterQuoted3Part.column).toBe("price");
+    expect(basicOuterQuoted3Part.stats.count).toBe(5);
+
+    const basicSchemaOuterQuoted = (await statsApi["statsBasic"]?.(
+      "main",
+      '"sales.price"',
+    )) as { success: boolean; column: string; stats: { count: number } };
+    expect(basicSchemaOuterQuoted.success).toBe(true);
+    expect(basicSchemaOuterQuoted.column).toBe("price");
+    expect(basicSchemaOuterQuoted.stats.count).toBe(5);
+
+    const basicSwappedOuterQuoted = (await statsApi["statsBasic"]?.(
+      '"sales.price"',
+      "main",
+    )) as { success: boolean; column: string; stats: { count: number } };
+    expect(basicSwappedOuterQuoted.success).toBe(true);
+    expect(basicSwappedOuterQuoted.column).toBe("price");
+    expect(basicSwappedOuterQuoted.stats.count).toBe(5);
+
+    const countOuterQuoted2PartDistinct = (await statsApi["statsCount"]?.(
+      '"sales.category"',
+      true,
+    )) as { success: boolean; count: number; distinct: boolean };
+    expect(countOuterQuoted2PartDistinct.success).toBe(true);
+    expect(countOuterQuoted2PartDistinct.count).toBe(3);
+    expect(countOuterQuoted2PartDistinct.distinct).toBe(true);
+
+    const countSchemaDotted = (await statsApi["statsCount"]?.(
+      "main",
+      "sales.category",
+      true,
+    )) as { success: boolean; count: number; distinct: boolean };
+    expect(countSchemaDotted.success).toBe(true);
+    expect(countSchemaDotted.count).toBe(3);
+    expect(countSchemaDotted.distinct).toBe(true);
+
+    const countSwappedOuterQuoted = (await statsApi["statsCount"]?.(
+      '"sales.category"',
+      "main",
+      true,
+    )) as { success: boolean; count: number; distinct: boolean };
+    expect(countSwappedOuterQuoted.success).toBe(true);
+    expect(countSwappedOuterQuoted.count).toBe(3);
+    expect(countSwappedOuterQuoted.distinct).toBe(true);
+
+    const countColOnlyWithSchema = (await tools.get("sqlite_stats_count")?.({
+      column: '"sales.category"',
+      schema: "main",
+      distinct: true,
+    })) as { success: boolean; count: number; distinct: boolean };
+    expect(countColOnlyWithSchema.success).toBe(true);
+    expect(countColOnlyWithSchema.count).toBe(3);
+    expect(countColOnlyWithSchema.distinct).toBe(true);
   });
 });
 
