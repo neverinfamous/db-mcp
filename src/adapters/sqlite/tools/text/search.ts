@@ -300,7 +300,8 @@ export function createPhoneticMatchTool(
         const queryParams: unknown[] = [];
 
         const shiftedKind = "phonetic" as const;
-        const algorithm = await resolvePhoneticAlgorithm(adapter, input);
+        const tableBeforeAlgo = input.table;
+        let algorithm = await resolvePhoneticAlgorithm(adapter, input);
 
         // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
         if (
@@ -317,8 +318,15 @@ export function createPhoneticMatchTool(
         const tableCheck = await resolveSearchTableExists(
           adapter,
           input,
-          extractShiftedSearchFallback(params, shiftedKind),
+          input.table === tableBeforeAlgo
+            ? extractShiftedSearchFallback(params, shiftedKind)
+            : undefined,
         );
+        algorithm = input.algorithm
+          .trim()
+          .replace(/^["'`]|["'`]$/g, "")
+          .trim()
+          .toLowerCase();
         const resolvedCol = await validateColumnExists(
           adapter,
           input.table,

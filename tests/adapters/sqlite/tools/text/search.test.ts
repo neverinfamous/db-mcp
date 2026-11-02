@@ -2394,6 +2394,125 @@ describe("Text Search Tools", () => {
       })) as { success: boolean; matchCount: number };
       expect(advDottedSchema.success).toBe(true);
       expect(advDottedSchema.matchCount).toBe(1);
+
+      // Dotted table 3-arg & 4-arg positional calls with numeric, boolean, where-like, and algorithm search terms
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.table" VALUES (2, '1'), (3, 'true'), (4, 'a = 1'), (5, 'soundex')`,
+      );
+      const fzDotNum = (await api.text["fuzzyMatch"]?.(
+        "dot.table",
+        "name",
+        "1",
+      )) as { success: boolean; matchCount: number };
+      expect(fzDotNum.success).toBe(true);
+      expect(fzDotNum.matchCount).toBeGreaterThanOrEqual(1);
+
+      const fzDotRowid = (await api.text["fuzzyMatch"]?.(
+        "dot.table",
+        "rowid",
+        "1",
+      )) as { success: boolean; matchCount: number };
+      expect(fzDotRowid.success).toBe(true);
+      expect(fzDotRowid.matchCount).toBeGreaterThanOrEqual(1);
+
+      const fzDotBool = (await api.text["fuzzyMatch"]?.(
+        "dot.table",
+        "name",
+        "true",
+      )) as { success: boolean; matchCount: number };
+      expect(fzDotBool.success).toBe(true);
+      expect(fzDotBool.matchCount).toBeGreaterThanOrEqual(1);
+
+      const fzDotWhere = (await api.text["fuzzyMatch"]?.(
+        "dot.table",
+        "name",
+        "a = 1",
+      )) as { success: boolean; matchCount: number };
+      expect(fzDotWhere.success).toBe(true);
+      expect(fzDotWhere.matchCount).toBeGreaterThanOrEqual(1);
+
+      const phDotAlgo = (await api.text["phoneticMatch"]?.(
+        "dot.table",
+        "name",
+        "soundex",
+      )) as { success: boolean; matchCount: number; searchCode: string };
+      expect(phDotAlgo.success).toBe(true);
+      expect(phDotAlgo.matchCount).toBe(1);
+      expect(phDotAlgo.searchCode).toBe("S532");
+
+      const phDotAlgo4 = (await api.text["phoneticMatch"]?.(
+        "dot.table",
+        "name",
+        "soundex",
+        "metaphone",
+      )) as { success: boolean; matchCount: number; searchCode: string };
+      expect(phDotAlgo4.success).toBe(true);
+      expect(phDotAlgo4.matchCount).toBe(1);
+      expect(phDotAlgo4.searchCode).toBe("SNTKS");
+
+      // Attached DB 5-arg & 6-arg positional calls with numeric and boolean search terms
+      await tools.get("sqlite_attach_database")?.({
+        path: ":memory:",
+        alias: "text_att5",
+      });
+      try {
+        await adapter.executeWriteQuery(
+          `CREATE TABLE text_att5.att_docs (id INTEGER PRIMARY KEY, payload TEXT)`,
+        );
+        await adapter.executeWriteQuery(
+          `INSERT INTO text_att5.att_docs VALUES (1, '100'), (2, 'true'), (3, 'soundex')`,
+        );
+
+        const fzAtt5Num = (await api.text["fuzzyMatch"]?.(
+          "text_att5",
+          "att_docs",
+          "payload",
+          "100",
+          1,
+          false,
+        )) as { success: boolean; matchCount: number; tokenized: boolean };
+        expect(fzAtt5Num.success).toBe(true);
+        expect(fzAtt5Num.matchCount).toBe(1);
+        expect(fzAtt5Num.tokenized).toBe(false);
+
+        const fzAtt5Bool = (await api.text["fuzzyMatch"]?.(
+          "text_att5",
+          "att_docs",
+          "payload",
+          "true",
+          1,
+        )) as { success: boolean; matchCount: number };
+        expect(fzAtt5Bool.success).toBe(true);
+        expect(fzAtt5Bool.matchCount).toBe(1);
+
+        const phAtt5Bool = (await api.text["phoneticMatch"]?.(
+          "text_att5",
+          "att_docs",
+          "payload",
+          "true",
+          true,
+        )) as {
+          success: boolean;
+          matchCount: number;
+          matches: { row?: Record<string, unknown> }[];
+        };
+        expect(phAtt5Bool.success).toBe(true);
+        expect(phAtt5Bool.matchCount).toBe(1);
+        expect(phAtt5Bool.matches[0]?.row).toBeDefined();
+
+        const phAtt5NumAlgo = (await api.text["phoneticMatch"]?.(
+          "text_att5",
+          "att_docs",
+          "payload",
+          "100",
+          "metaphone",
+        )) as { success: boolean; matchCount: number; searchCode: string };
+        expect(phAtt5NumAlgo.success).toBe(true);
+        expect(phAtt5NumAlgo.matchCount).toBe(0);
+        expect(phAtt5NumAlgo.searchCode).toBe("");
+      } finally {
+        await tools.get("sqlite_detach_database")?.({ alias: "text_att5" });
+      }
     });
   });
 });

@@ -2087,7 +2087,14 @@ export function buildAttachedCandidateTable(
 
 export interface ShiftedSearchFallback {
   candidate: string;
-  field: "maxDistance" | "tokenize" | "limit" | "includeRowData";
+  field:
+    | "maxDistance"
+    | "tokenize"
+    | "limit"
+    | "includeRowData"
+    | "algorithm";
+  secondNumber?: number | undefined;
+  thirdNumber?: number | undefined;
 }
 
 function isPrimitiveSearchCandidate(
@@ -2113,57 +2120,116 @@ export function extractShiftedSearchFallback(
     params["filter"] !== undefined ||
     params["condition"] !== undefined;
   if (hasWhere) return undefined;
+  const keys = Object.keys(params);
+  const parseNumOpt = (v: unknown): number | undefined => {
+    if (typeof v === "number") return Number.isFinite(v) ? v : undefined;
+    if (typeof v === "bigint") return Number(v);
+    if (typeof v === "string" && v.trim() !== "") {
+      const n = Number(v.trim());
+      return Number.isFinite(n) ? n : undefined;
+    }
+    return undefined;
+  };
   if (toolKind === "fuzzy") {
     const rawDist = params["maxDistance"];
-    if (
-      isPrimitiveSearchCandidate(rawDist) &&
-      params["tokenize"] === undefined &&
-      params["limit"] === undefined &&
-      params["offset"] === undefined
-    ) {
-      return {
-        candidate: String(rawDist),
-        field: "maxDistance",
-      };
-    }
     const rawTok = params["tokenize"];
+    const distIdx = keys.indexOf("maxDistance");
+    const tokIdx = keys.indexOf("tokenize");
     if (
       isPrimitiveSearchCandidate(rawTok) &&
-      params["maxDistance"] === undefined &&
       params["limit"] === undefined &&
-      params["offset"] === undefined
+      params["offset"] === undefined &&
+      (distIdx === -1 || (tokIdx !== -1 && tokIdx < distIdx))
     ) {
       return {
         candidate: String(rawTok),
         field: "tokenize",
       };
     }
-  } else {
-    if (params["algorithm"] !== undefined || params["algo"] !== undefined) {
-      return undefined;
-    }
-    const rawLim = params["limit"];
-    if (
-      isPrimitiveSearchCandidate(rawLim) &&
-      params["offset"] === undefined &&
-      params["includeRowData"] === undefined
-    ) {
+    if (isPrimitiveSearchCandidate(rawDist)) {
+      const parsedLim = parseNumOpt(params["limit"]);
+      const parsedOff = parseNumOpt(params["offset"]);
       return {
-        candidate: String(rawLim),
-        field: "limit",
+        candidate: String(rawDist),
+        field: "maxDistance",
+        ...(parsedLim !== undefined ? { secondNumber: parsedLim } : {}),
+        ...(parsedOff !== undefined ? { thirdNumber: parsedOff } : {}),
       };
     }
+  } else {
+    const rawLim = params["limit"];
     const rawInc = params["includeRowData"];
+    const rawAlgo =
+      params["algorithm"] ??
+      params["algo"] ??
+      params["method"] ??
+      params["phoneticAlgorithm"] ??
+      params["type"] ??
+      params["mode"];
+    const limIdx = keys.indexOf("limit");
+    const incIdx = keys.indexOf("includeRowData");
+    const algoIdx = keys.findIndex((k) =>
+      [
+        "algorithm",
+        "algo",
+        "method",
+        "phoneticAlgorithm",
+        "type",
+        "mode",
+      ].includes(k),
+    );
+    const candidates: {
+      idx: number;
+      fb: ShiftedSearchFallback;
+    }[] = [];
+    if (limIdx !== -1 && isPrimitiveSearchCandidate(rawLim)) {
+      const parsedOff = parseNumOpt(params["offset"]);
+      candidates.push({
+        idx: limIdx,
+        fb: {
+          candidate: String(rawLim),
+          field: "limit",
+          ...(parsedOff !== undefined && parsedOff >= 1
+            ? { secondNumber: parsedOff }
+            : {}),
+        },
+      });
+    }
     if (
+      incIdx !== -1 &&
       isPrimitiveSearchCandidate(rawInc) &&
-      params["limit"] === undefined &&
       params["offset"] === undefined
     ) {
-      return {
-        candidate: String(rawInc),
-        field: "includeRowData",
-      };
+      candidates.push({
+        idx: incIdx,
+        fb: {
+          candidate: String(rawInc),
+          field: "includeRowData",
+        },
+      });
     }
+    if (algoIdx !== -1 && typeof rawAlgo === "string") {
+      const cleanedAlgo = rawAlgo
+        .trim()
+        .replace(/^["'`]|["'`]$/g, "")
+        .trim()
+        .toLowerCase();
+      if (
+        VALID_PHONETIC_ALGORITHMS.includes(
+          cleanedAlgo as (typeof VALID_PHONETIC_ALGORITHMS)[number],
+        )
+      ) {
+        candidates.push({
+          idx: algoIdx,
+          fb: {
+            candidate: rawAlgo,
+            field: "algorithm",
+          },
+        });
+      }
+    }
+    candidates.sort((a, b) => a.idx - b.idx);
+    return candidates[0]?.fb;
   }
   return undefined;
 }
@@ -2177,6 +2243,7 @@ export async function resolveSearchTableExists(
     maxDistance?: number | undefined;
     tokenize?: boolean | undefined;
     limit?: number | undefined;
+    offset?: number | undefined;
     includeRowData?: boolean | undefined;
     algorithm?: string | undefined;
     conditions?: unknown;
@@ -2190,7 +2257,12 @@ export async function resolveSearchTableExists(
     if (input.whereClause !== undefined && input.conditions === undefined) {
       input.search = input.whereClause;
       delete input.whereClause;
-      if (input.algorithm !== undefined) {
+      if (
+        input.algorithm !== undefined &&
+        !VALID_PHONETIC_ALGORITHMS.includes(
+          input.algorithm as (typeof VALID_PHONETIC_ALGORITHMS)[number],
+        )
+      ) {
         input.algorithm = "soundex";
       }
       return;
@@ -2198,28 +2270,32 @@ export async function resolveSearchTableExists(
     if (shiftedFallback !== undefined) {
       input.search = shiftedFallback.candidate;
       if (shiftedFallback.field === "maxDistance") {
-        input.maxDistance = 3;
+        input.maxDistance = shiftedFallback.secondNumber ?? 3;
+        input.limit = shiftedFallback.thirdNumber ?? 10;
+        delete input.offset;
       } else if (shiftedFallback.field === "tokenize") {
         input.tokenize = true;
       } else if (shiftedFallback.field === "limit") {
-        input.limit = 10;
-      } else {
+        input.limit = shiftedFallback.secondNumber ?? 100;
+        delete input.offset;
+      } else if (shiftedFallback.field === "includeRowData") {
         input.includeRowData = false;
-      }
-      if (input.algorithm !== undefined) {
+      } else {
         input.algorithm = "soundex";
       }
-      return;
-    }
-    if (input.algorithm !== undefined) {
-      input.search = input.algorithm;
-      input.algorithm = "soundex";
+      if (
+        input.algorithm !== undefined &&
+        !VALID_PHONETIC_ALGORITHMS.includes(
+          input.algorithm as (typeof VALID_PHONETIC_ALGORITHMS)[number],
+        )
+      ) {
+        input.algorithm = "soundex";
+      }
     }
   };
   const canShiftFourArg =
     (input.whereClause !== undefined && input.conditions === undefined) ||
-    shiftedFallback !== undefined ||
-    input.algorithm !== undefined;
+    shiftedFallback !== undefined;
 
   try {
     const tableCheck = await validateTableExists(adapter, input.table);
@@ -2277,17 +2353,33 @@ export async function resolveSearchTableExists(
         }
       }
       if (canShiftFourArg) {
+        const parsedCol = input.column.includes(".")
+          ? parseTableReference(input.column)
+          : undefined;
+        const effectiveCol =
+          parsedCol?.schema !== undefined &&
+          parsedCol.table !== "" &&
+          parsedCol.schema.toLowerCase() ===
+            unquoteIdentifier(input.table.trim()).toLowerCase()
+            ? parsedCol.table
+            : input.column;
         try {
           const candidateTable = buildAttachedCandidateTable(
             input.table,
-            input.column,
+            effectiveCol,
           );
           const tableCheck = await validateTableExists(adapter, candidateTable);
-          applyShiftedFourArg(candidateTable);
+          const resolvedRef = tableCheck.table.includes(".")
+            ? tableCheck.schema !== "" &&
+              !["main", "temp"].includes(tableCheck.schema.toLowerCase())
+              ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
+              : quoteSingleIdentifier(tableCheck.table)
+            : candidateTable;
+          applyShiftedFourArg(resolvedRef);
           return tableCheck;
         } catch {
           try {
-            const cleanColSchema = unquoteIdentifier(input.column.trim());
+            const cleanColSchema = unquoteIdentifier(effectiveCol.trim());
             const dbListCol = await adapter.executeReadQuery(
               "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
               [cleanColSchema],
@@ -2371,20 +2463,35 @@ export async function resolvePhoneticAlgorithm(
     ) &&
     parseTableReference(input.table).schema === undefined
   ) {
+    const parsedCol = input.column.includes(".")
+      ? parseTableReference(input.column)
+      : undefined;
+    const effectiveCol =
+      parsedCol?.schema !== undefined &&
+      parsedCol.table !== "" &&
+      parsedCol.schema.toLowerCase() ===
+        unquoteIdentifier(input.table.trim()).toLowerCase()
+        ? parsedCol.table
+        : input.column;
     try {
       const candidateTable = buildAttachedCandidateTable(
         input.table,
-        input.column,
+        effectiveCol,
       );
-      await validateTableExists(adapter, candidateTable);
-      input.table = candidateTable;
+      const tableCheck = await validateTableExists(adapter, candidateTable);
+      input.table = tableCheck.table.includes(".")
+        ? tableCheck.schema !== "" &&
+          !["main", "temp"].includes(tableCheck.schema.toLowerCase())
+          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
+          : quoteSingleIdentifier(tableCheck.table)
+        : candidateTable;
       input.column = input.search;
       input.search = input.algorithm;
       input.algorithm = "soundex";
       return "soundex";
     } catch {
       try {
-        const cleanColSchema = unquoteIdentifier(input.column.trim());
+        const cleanColSchema = unquoteIdentifier(effectiveCol.trim());
         const dbListCol = await adapter.executeReadQuery(
           "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
           [cleanColSchema],

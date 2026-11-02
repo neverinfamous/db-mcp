@@ -7664,7 +7664,8 @@ function normalizePositionalPhase3(
           (args.length >= 5 &&
             (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
             !isWhereString(args[3]) &&
-            !isBooleanArg(args[3]) &&
+            (!isBooleanArg(args[3]) ||
+              args.slice(4).some((v) => isBooleanArg(v))) &&
             !isNumericArg(args[3]))));
     const firstArgDotParts = (() => {
       if (hasLeadingSchema || typeof args[0] !== "string") return [];
@@ -7699,7 +7700,8 @@ function normalizePositionalPhase3(
           (firstArgDotParts.length >= 3 ||
             (typeof args[1] === "string" &&
               (isNumericArg(args[2]) ||
-                isBooleanArg(args[2]) ||
+                (isBooleanArg(args[2]) &&
+                  !args.slice(3).some((v) => isBooleanArg(v))) ||
                 isWhereString(args[2]) ||
                 Array.isArray(args[2]) ||
                 (isRecord(args[2]) &&
@@ -7936,7 +7938,8 @@ function normalizePositionalPhase3(
           (args.length >= 5 &&
             (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
             !isWhereString(args[3]) &&
-            !isBooleanArg(args[3]) &&
+            (!isBooleanArg(args[3]) ||
+              args.slice(4).some((v) => isBooleanArg(v))) &&
             !isNumericArg(args[3]) &&
             (!isAlgorithmStr(args[3]) ||
               (typeof args[4] === "string" && isAlgorithmStr(args[4]))))));
@@ -7972,9 +7975,11 @@ function normalizePositionalPhase3(
         (args.length >= 3 &&
           (firstArgDotParts.length >= 3 ||
             (typeof args[1] === "string" &&
-              (isAlgorithmStr(args[2]) ||
+              ((isAlgorithmStr(args[2]) &&
+                !(typeof args[3] === "string" && isAlgorithmStr(args[3]))) ||
                 isNumericArg(args[2]) ||
-                isBooleanArg(args[2]) ||
+                (isBooleanArg(args[2]) &&
+                  !args.slice(3).some((v) => isBooleanArg(v))) ||
                 isWhereString(args[2]) ||
                 Array.isArray(args[2]) ||
                 (isRecord(args[2]) &&
