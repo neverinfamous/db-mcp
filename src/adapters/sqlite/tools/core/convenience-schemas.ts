@@ -386,6 +386,22 @@ export function preprocessTableParams(input: unknown): unknown {
   ) {
     const rawRecord = resolved as Record<string, unknown>;
     let record = rawRecord;
+    const unpackedTbl =
+      record["table"] instanceof Set ||
+      Object.prototype.toString.call(record["table"]) === "[object Set]"
+        ? Array.from(record["table"] as Iterable<unknown>)
+        : record["table"];
+    if (
+      record["schema"] === undefined &&
+      Array.isArray(unpackedTbl) &&
+      unpackedTbl.length === 2 &&
+      typeof unpackedTbl[0] === "string" &&
+      typeof unpackedTbl[1] === "string"
+    ) {
+      if (record === rawRecord) record = { ...rawRecord };
+      record["schema"] = unpackedTbl[0];
+      record["table"] = unpackedTbl[1];
+    }
     for (const k of ["schema", "table", "tableName"] as const) {
       const val =
         record[k] instanceof Set ||
@@ -396,6 +412,13 @@ export function preprocessTableParams(input: unknown): unknown {
         if (record === rawRecord) record = { ...rawRecord };
         record[k] = val[0];
       }
+    }
+    if (
+      record["tableName"] !== undefined &&
+      typeof record["tableName"] !== "string"
+    ) {
+      if (record === rawRecord) record = { ...rawRecord };
+      delete record["tableName"];
     }
     if (
       typeof record["schema"] === "string" &&

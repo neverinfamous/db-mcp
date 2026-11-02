@@ -9,6 +9,30 @@ export function normalizeCoreVersioning(
 ): Record<string, unknown> | undefined {
   let { args, effectiveParamMapping } = state;
   if (
+    methodName === "enableVersioning" ||
+    scopedKey === "core.enableVersioning" ||
+    methodName === "disableVersioning" ||
+    scopedKey === "core.disableVersioning" ||
+    methodName === "checkVersion" ||
+    scopedKey === "core.checkVersion" ||
+    methodName === "conditionalUpdate" ||
+    scopedKey === "core.conditionalUpdate"
+  ) {
+    const unpackedArg0 =
+      args[0] instanceof Set ||
+      Object.prototype.toString.call(args[0]) === "[object Set]"
+        ? Array.from(args[0] as Iterable<unknown>)
+        : args[0];
+    if (
+      args.length >= 2 &&
+      Array.isArray(unpackedArg0) &&
+      (unpackedArg0.length === 1 || unpackedArg0.length === 2) &&
+      unpackedArg0.every((el) => typeof el === "string")
+    ) {
+      args = [...unpackedArg0, ...args.slice(1)];
+    }
+  }
+  if (
     methodName === "disableVersioning" ||
     scopedKey === "core.disableVersioning"
   ) {
@@ -266,6 +290,10 @@ export function normalizeCoreVersioning(
     const hasExpectedVersionKey = (v: unknown): boolean =>
       isRecord(v) &&
       ("expectedVersion" in v || "expected_version" in v || "version" in v);
+    const isDataAndVersionOptionsRecord = (v: unknown): boolean =>
+      isRecord(v) &&
+      ("data" in v || "values" in v || "set" in v || "updates" in v) &&
+      hasExpectedVersionKey(v);
     const isIdLookupRecord = (v: unknown): boolean => {
       if (!isRecord(v) || isCondOptionRecord(v)) return false;
       const keys = Object.keys(v);
@@ -286,7 +314,10 @@ export function normalizeCoreVersioning(
         ("column" in v || "field" in v || "col" in v) &&
         ("operator" in v || "op" in v));
     const isDataObjectArg = (v: unknown): boolean =>
-      (isRecord(v) && !isExplicitCondArg(v)) || isMapArg(v);
+      (isRecord(v) &&
+        !isExplicitCondArg(v) &&
+        !isDataAndVersionOptionsRecord(v)) ||
+      isMapArg(v);
 
     const hasConditionalUpdateOptionKey = (
       r: Record<string, unknown>,
@@ -395,11 +426,80 @@ export function normalizeCoreVersioning(
           "idColumn",
         ];
       } else if (
+        args.length === 4 &&
+        typeof args[0] === "string" &&
+        typeof args[1] === "string" &&
+        !isConditionString(args[1]) &&
+        isNaN(Number(args[1].trim())) &&
+        isRowIdScalarArg(args[2]) &&
+        isDataAndVersionOptionsRecord(args[3])
+      ) {
+        effectiveParamMapping = ["table", "idColumn", "rowId", "data"];
+      } else if (
+        args.length === 4 &&
+        typeof args[0] === "string" &&
+        typeof args[1] === "string" &&
+        !isConditionString(args[1]) &&
+        isNaN(Number(args[1].trim())) &&
+        isExplicitCondArg(args[2]) &&
+        isDataAndVersionOptionsRecord(args[3])
+      ) {
+        const cleanArg0 = args[0]
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim();
+        const rawTbl = args[1].trim();
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl)
+            ? `${cleanArg0}.${rawTbl}`
+            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+        args = [combinedTbl, ...args.slice(2)];
+        effectiveParamMapping = ["table", "conditions", "data"];
+      } else if (
         isRowIdScalarArg(args[1]) &&
         isDataObjectArg(args[2]) &&
         (!isNumericVersionArg(args[1]) || hasExpectedVersionKey(args[3]))
       ) {
-        effectiveParamMapping = ["table", "rowId", "data", "conditions"];
+        if (
+          args.length === 4 &&
+          typeof args[0] === "string" &&
+          typeof args[1] === "string" &&
+          isNaN(Number(args[1].trim())) &&
+          isRecord(args[3])
+        ) {
+          if (
+            "rowId" in args[3] ||
+            "row_id" in args[3] ||
+            "id" in args[3]
+          ) {
+            effectiveParamMapping = ["table", "idColumn", "data", "conditions"];
+          } else if (
+            "conditions" in args[3] ||
+            "condition" in args[3] ||
+            "filter" in args[3] ||
+            "where" in args[3] ||
+            "whereClause" in args[3] ||
+            "where_clause" in args[3]
+          ) {
+            const cleanArg0 = args[0]
+              .trim()
+              .replace(/^["'`[]|["'`\]]$/g, "")
+              .trim();
+            const rawTbl = args[1].trim();
+            const combinedTbl =
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+              /^["'`[].*["'`\]]$/.test(rawTbl)
+                ? `${cleanArg0}.${rawTbl}`
+                : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+            args = [combinedTbl, ...args.slice(2)];
+            effectiveParamMapping = ["table", "data", "conditions"];
+          } else {
+            effectiveParamMapping = ["table", "rowId", "data", "conditions"];
+          }
+        } else {
+          effectiveParamMapping = ["table", "rowId", "data", "conditions"];
+        }
       } else if (
         isDataObjectArg(args[1]) &&
         isRowIdScalarArg(args[2]) &&
@@ -419,6 +519,26 @@ export function normalizeCoreVersioning(
           (isIdLookupRecord(args[2]) && !isIdLookupRecord(args[3]))
             ? ["table", "expectedVersion", "conditions", "data"]
             : ["table", "expectedVersion", "data", "conditions"];
+      } else if (
+        (isDataObjectArg(args[2]) || isJsonObjStr(args[2])) &&
+        isNumericVersionArg(args[3]) &&
+        typeof args[1] === "string" &&
+        args[1].trim() !== "" &&
+        !args[1].trim().startsWith("{") &&
+        !args[1].trim().startsWith("[") &&
+        args.length === 4
+      ) {
+        effectiveParamMapping = ["table", "rowId", "data", "expectedVersion"];
+      } else if (
+        (isDataObjectArg(args[1]) || isJsonObjStr(args[1])) &&
+        isNumericVersionArg(args[3]) &&
+        typeof args[2] === "string" &&
+        args[2].trim() !== "" &&
+        !args[2].trim().startsWith("{") &&
+        !args[2].trim().startsWith("[") &&
+        args.length === 4
+      ) {
+        effectiveParamMapping = ["table", "data", "rowId", "expectedVersion"];
       } else if (
         (isExplicitCondArg(args[1]) &&
           !(isJsonObjStr(args[1]) && isExplicitCondArg(args[2]))) ||
@@ -445,7 +565,48 @@ export function normalizeCoreVersioning(
     ) {
       effectiveParamMapping = ["table", "conditions", "data"];
     } else if (args.length === 3 && isRowIdScalarArg(args[1])) {
-      effectiveParamMapping = ["table", "rowId", "data"];
+      if (
+        typeof args[0] === "string" &&
+        typeof args[1] === "string" &&
+        isNaN(Number(args[1].trim())) &&
+        isRecord(args[2]) &&
+        ("rowId" in args[2] ||
+          "row_id" in args[2] ||
+          "id" in args[2] ||
+          "conditions" in args[2] ||
+          "condition" in args[2] ||
+          "filter" in args[2] ||
+          "where" in args[2] ||
+          "whereClause" in args[2] ||
+          "where_clause" in args[2])
+      ) {
+        if (
+          ("rowId" in args[2] || "row_id" in args[2] || "id" in args[2]) &&
+          !(
+            "idColumn" in args[2] ||
+            "id_column" in args[2] ||
+            "pk" in args[2] ||
+            "primaryKey" in args[2]
+          )
+        ) {
+          effectiveParamMapping = ["table", "idColumn", "data"];
+        } else {
+          const cleanArg0 = args[0]
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim();
+          const rawTbl = args[1].trim();
+          const combinedTbl =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+            /^["'`[].*["'`\]]$/.test(rawTbl)
+              ? `${cleanArg0}.${rawTbl}`
+              : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+          args = [combinedTbl, args[2]];
+          effectiveParamMapping = ["table", "data"];
+        }
+      } else {
+        effectiveParamMapping = ["table", "rowId", "data"];
+      }
     }
   }
   state.args = args;

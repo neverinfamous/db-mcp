@@ -43,6 +43,8 @@ import {
   CheckVersionOutputSchema,
   ConditionalUpdateSchema,
   ConditionalUpdateOutputSchema,
+  type CheckVersionInput,
+  type ConditionalUpdateInput,
 } from "../../schemas/core.js";
 
 async function preprocessVersioningParams(
@@ -76,6 +78,9 @@ async function preprocessVersioningParams(
     ) {
       rec["schema"] = unpackedTbl[0];
       rec["table"] = unpackedTbl[1];
+      if (rec["tableName"] !== undefined && typeof rec["tableName"] !== "string") {
+        delete rec["tableName"];
+      }
       normalized = rec;
     }
     if (typeof rec["table"] === "string" && typeof rec["schema"] === "string") {
@@ -128,11 +133,13 @@ async function preprocessVersioningParams(
           ? schemas.find((s) => s.toLowerCase() === secondPart.toLowerCase())
           : undefined;
         if (matchedSchema !== undefined) {
-          const directExists = await validateConvenienceTableExists(
-            adapter,
-            rec["table"],
-          );
-          if (directExists !== null) {
+          const literalCheck = await adapter
+            .executeReadQuery(
+              `SELECT 1 FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?) LIMIT 1`,
+              [unquoteIdentifier(rec["table"].trim())],
+            )
+            .catch(() => ({ rows: [] }));
+          if ((literalCheck.rows?.length ?? 0) === 0) {
             const isSimple =
               /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(matchedSchema) &&
               /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(firstPart);
@@ -655,7 +662,7 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
     requiredScopes: ["read"],
     annotations: readOnly("Check Version"),
     handler: async (params: unknown, _context: RequestContext) => {
-      let input;
+      let input: CheckVersionInput;
       try {
         input = CheckVersionSchema.parse(
           await preprocessVersioningParams(adapter, params),
@@ -674,6 +681,9 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
         parseTableReference(input.table.trim()).schema === undefined
       ) {
         const rawSchemaCandidate = unquoteIdentifier(input.table.trim()).trim();
+        const rawSwappedSchemaCandidate = unquoteIdentifier(
+          input.idColumn.trim(),
+        ).trim();
         const schemas = await getDatabaseSchemas(adapter).catch(() => [
           "main",
           "temp",
@@ -681,14 +691,25 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
         const matchedSchema = schemas.find(
           (s) => s.toLowerCase() === rawSchemaCandidate.toLowerCase(),
         );
-        if (matchedSchema !== undefined) {
-          const unquotedTbl = unquoteIdentifier(input.idColumn.trim()).trim();
+        const swappedSchema =
+          matchedSchema === undefined
+            ? schemas.find(
+                (s) =>
+                  s.toLowerCase() === rawSwappedSchemaCandidate.toLowerCase(),
+              )
+            : undefined;
+        const resolvedSchema = matchedSchema ?? swappedSchema;
+        const unquotedTbl =
+          matchedSchema !== undefined
+            ? unquoteIdentifier(input.idColumn.trim()).trim()
+            : rawSchemaCandidate;
+        if (resolvedSchema !== undefined) {
           const isSimple =
-            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(matchedSchema) &&
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(resolvedSchema) &&
             /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(unquotedTbl);
           const combinedTable = isSimple
-            ? `${matchedSchema}.${unquotedTbl}`
-            : `"${matchedSchema.replace(/"/g, '""')}"."${unquotedTbl.replace(/"/g, '""')}"`;
+            ? `${resolvedSchema}.${unquotedTbl}`
+            : `"${resolvedSchema.replace(/"/g, '""')}"."${unquotedTbl.replace(/"/g, '""')}"`;
           const recheck = await validateConvenienceTableExists(
             adapter,
             combinedTable,
@@ -790,7 +811,7 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
       } else if (
         validationError?.code === "TABLE_NOT_FOUND" &&
         input.idColumn === undefined &&
-        input.rowId !== undefined
+        (input.rowId !== undefined || input.whereClause !== undefined)
       ) {
         const hasExplicitSchema =
           typeof params === "object" &&
@@ -799,12 +820,41 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
             "database" in params ||
             "db" in params ||
             "alias" in params);
-        const parsedRef = parseTableReference(input.table.trim());
+        let parsedRef = parseTableReference(input.table.trim());
+        if (parsedRef.schema === undefined || parsedRef.schema.trim() === "") {
+          const unquotedRaw = unquoteIdentifier(input.table.trim()).trim();
+          if (unquotedRaw !== input.table.trim()) {
+            parsedRef = parseTableReference(unquotedRaw);
+          }
+        }
         if (
           parsedRef.schema !== undefined &&
           parsedRef.schema.trim() !== "" &&
-          parsedRef.table.trim() !== ""
+          parsedRef.table.trim() !== "" &&
+          (input.rowId !== undefined || input.whereClause !== undefined)
         ) {
+          const resolveGuessedTableAndIdCol = (
+            resolvedTable: string,
+            resolvedIdCol: string,
+          ): void => {
+            if (input.rowId !== undefined) {
+              input = {
+                ...input,
+                table: resolvedTable,
+                idColumn: resolvedIdCol,
+              };
+            } else {
+              const restInput: typeof input = {
+                ...input,
+                table: resolvedTable,
+                idColumn: resolvedIdCol,
+                rowId: input.whereClause,
+              };
+              delete restInput.whereClause;
+              input = restInput;
+            }
+            validationError = null;
+          };
           const schemas = await getDatabaseSchemas(adapter).catch(() => [
             "main",
             "temp",
@@ -818,12 +868,28 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
               parsedRef.schema,
             );
             if (fallbackTableErr === null) {
-              input = {
-                ...input,
-                table: parsedRef.schema,
-                idColumn: parsedRef.table,
-              };
-              validationError = null;
+              resolveGuessedTableAndIdCol(parsedRef.schema, parsedRef.table);
+            } else {
+              const innerRef = parseTableReference(parsedRef.table.trim());
+              if (
+                innerRef.schema !== undefined &&
+                innerRef.schema.trim() !== "" &&
+                innerRef.table.trim() !== ""
+              ) {
+                const dottedTableCandidate = quoteSingleIdentifier(
+                  `${parsedRef.schema.trim()}.${innerRef.schema.trim()}`,
+                );
+                const dottedErr = await validateConvenienceTableExists(
+                  adapter,
+                  dottedTableCandidate,
+                );
+                if (dottedErr === null) {
+                  resolveGuessedTableAndIdCol(
+                    dottedTableCandidate,
+                    innerRef.table,
+                  );
+                }
+              }
             }
           } else if (matchedSchema !== undefined) {
             const innerRef = parseTableReference(parsedRef.table.trim());
@@ -844,12 +910,7 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
                 candidateTable,
               );
               if (fallbackTableErr === null) {
-                input = {
-                  ...input,
-                  table: candidateTable,
-                  idColumn: innerRef.table,
-                };
-                validationError = null;
+                resolveGuessedTableAndIdCol(candidateTable, innerRef.table);
               }
             }
           }
@@ -1133,7 +1194,7 @@ export function createConditionalUpdateTool(
     requiredScopes: ["write"],
     annotations: write("Conditional Update"),
     handler: async (params: unknown, _context: RequestContext) => {
-      let input;
+      let input: ConditionalUpdateInput;
       try {
         input = ConditionalUpdateSchema.parse(
           await preprocessVersioningParams(adapter, params),
@@ -1149,6 +1210,9 @@ export function createConditionalUpdateTool(
         parseTableReference(input.table.trim()).schema === undefined
       ) {
         const rawSchemaCandidate = unquoteIdentifier(input.table.trim()).trim();
+        const rawSwappedSchemaCandidate = unquoteIdentifier(
+          input.idColumn.trim(),
+        ).trim();
         const schemas = await getDatabaseSchemas(adapter).catch(() => [
           "main",
           "temp",
@@ -1156,14 +1220,25 @@ export function createConditionalUpdateTool(
         const matchedSchema = schemas.find(
           (s) => s.toLowerCase() === rawSchemaCandidate.toLowerCase(),
         );
-        if (matchedSchema !== undefined) {
-          const unquotedTbl = unquoteIdentifier(input.idColumn.trim()).trim();
+        const swappedSchema =
+          matchedSchema === undefined
+            ? schemas.find(
+                (s) =>
+                  s.toLowerCase() === rawSwappedSchemaCandidate.toLowerCase(),
+              )
+            : undefined;
+        const resolvedSchema = matchedSchema ?? swappedSchema;
+        const unquotedTbl =
+          matchedSchema !== undefined
+            ? unquoteIdentifier(input.idColumn.trim()).trim()
+            : rawSchemaCandidate;
+        if (resolvedSchema !== undefined) {
           const isSimple =
-            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(matchedSchema) &&
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(resolvedSchema) &&
             /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(unquotedTbl);
           const combinedTable = isSimple
-            ? `${matchedSchema}.${unquotedTbl}`
-            : `"${matchedSchema.replace(/"/g, '""')}"."${unquotedTbl.replace(/"/g, '""')}"`;
+            ? `${resolvedSchema}.${unquotedTbl}`
+            : `"${resolvedSchema.replace(/"/g, '""')}"."${unquotedTbl.replace(/"/g, '""')}"`;
           const recheck = await validateConvenienceTableExists(
             adapter,
             combinedTable,
@@ -1269,7 +1344,7 @@ export function createConditionalUpdateTool(
       } else if (
         validationError?.code === "TABLE_NOT_FOUND" &&
         input.idColumn === undefined &&
-        input.rowId !== undefined
+        (input.rowId !== undefined || input.whereClause !== undefined)
       ) {
         const hasExplicitSchema =
           typeof params === "object" &&
@@ -1278,12 +1353,41 @@ export function createConditionalUpdateTool(
             "database" in params ||
             "db" in params ||
             "alias" in params);
-        const parsedRef = parseTableReference(input.table.trim());
+        let parsedRef = parseTableReference(input.table.trim());
+        if (parsedRef.schema === undefined || parsedRef.schema.trim() === "") {
+          const unquotedRaw = unquoteIdentifier(input.table.trim()).trim();
+          if (unquotedRaw !== input.table.trim()) {
+            parsedRef = parseTableReference(unquotedRaw);
+          }
+        }
         if (
           parsedRef.schema !== undefined &&
           parsedRef.schema.trim() !== "" &&
-          parsedRef.table.trim() !== ""
+          parsedRef.table.trim() !== "" &&
+          (input.rowId !== undefined || input.whereClause !== undefined)
         ) {
+          const resolveGuessedTableAndIdCol = (
+            resolvedTable: string,
+            resolvedIdCol: string,
+          ): void => {
+            if (input.rowId !== undefined) {
+              input = {
+                ...input,
+                table: resolvedTable,
+                idColumn: resolvedIdCol,
+              };
+            } else {
+              const restInput: typeof input = {
+                ...input,
+                table: resolvedTable,
+                idColumn: resolvedIdCol,
+                rowId: input.whereClause,
+              };
+              delete restInput.whereClause;
+              input = restInput;
+            }
+            validationError = null;
+          };
           const schemas = await getDatabaseSchemas(adapter).catch(() => [
             "main",
             "temp",
@@ -1297,12 +1401,28 @@ export function createConditionalUpdateTool(
               parsedRef.schema,
             );
             if (fallbackTableErr === null) {
-              input = {
-                ...input,
-                table: parsedRef.schema,
-                idColumn: parsedRef.table,
-              };
-              validationError = null;
+              resolveGuessedTableAndIdCol(parsedRef.schema, parsedRef.table);
+            } else {
+              const innerRef = parseTableReference(parsedRef.table.trim());
+              if (
+                innerRef.schema !== undefined &&
+                innerRef.schema.trim() !== "" &&
+                innerRef.table.trim() !== ""
+              ) {
+                const dottedTableCandidate = quoteSingleIdentifier(
+                  `${parsedRef.schema.trim()}.${innerRef.schema.trim()}`,
+                );
+                const dottedErr = await validateConvenienceTableExists(
+                  adapter,
+                  dottedTableCandidate,
+                );
+                if (dottedErr === null) {
+                  resolveGuessedTableAndIdCol(
+                    dottedTableCandidate,
+                    innerRef.table,
+                  );
+                }
+              }
             }
           } else if (matchedSchema !== undefined) {
             const innerRef = parseTableReference(parsedRef.table.trim());
@@ -1323,12 +1443,7 @@ export function createConditionalUpdateTool(
                 candidateTable,
               );
               if (fallbackTableErr === null) {
-                input = {
-                  ...input,
-                  table: candidateTable,
-                  idColumn: innerRef.table,
-                };
-                validationError = null;
+                resolveGuessedTableAndIdCol(candidateTable, innerRef.table);
               }
             }
           }

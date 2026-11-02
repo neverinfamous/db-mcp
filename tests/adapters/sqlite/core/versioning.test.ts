@@ -1667,6 +1667,83 @@ describe("Core Tools - Versioning", () => {
         )) as { success: boolean; code?: string };
         expect(enDotOnlyErr.success).toBe(false);
         expect(enDotOnlyErr.code).toBe("INVALID_IDENTIFIER");
+
+        // Attached-DB 3-arg and 4-arg positional disambiguation + Set pair + swapped table.schema
+        await adapter.executeWriteQuery("INSERT INTO aux_ver.items (id, name) VALUES (10, 'aux_ten')");
+        const cuAux3Arg = (await api.core["conditionalUpdate"]?.(
+          "aux_ver",
+          "items",
+          { rowId: 10, data: { name: "aux_ten_v2" }, expectedVersion: 1 },
+        )) as { success: boolean; currentVersion?: number };
+        expect(cuAux3Arg.success).toBe(true);
+        expect(cuAux3Arg.currentVersion).toBe(2);
+
+        const cuAux3ArgSwapped = (await api.core["conditionalUpdate"]?.(
+          "items",
+          "aux_ver",
+          { rowId: 10, data: { name: "aux_ten_v3" }, expectedVersion: 2 },
+        )) as { success: boolean; currentVersion?: number };
+        expect(cuAux3ArgSwapped.success).toBe(true);
+        expect(cuAux3ArgSwapped.currentVersion).toBe(3);
+
+        const cuAux4ArgRowIdOpts = (await api.core["conditionalUpdate"]?.(
+          "aux_ver",
+          "items",
+          10,
+          { data: { name: "aux_ten_v4" }, expectedVersion: 3 },
+        )) as { success: boolean; currentVersion?: number };
+        expect(cuAux4ArgRowIdOpts.success).toBe(true);
+        expect(cuAux4ArgRowIdOpts.currentVersion).toBe(4);
+
+        const cuAux4ArgDataOpts = (await api.core["conditionalUpdate"]?.(
+          "aux_ver",
+          "items",
+          { name: "aux_ten_v5" },
+          { rowId: 10, expectedVersion: 4 },
+        )) as { success: boolean; currentVersion?: number };
+        expect(cuAux4ArgDataOpts.success).toBe(true);
+        expect(cuAux4ArgDataOpts.currentVersion).toBe(5);
+
+        const cuAuxSetPair = (await api.core["conditionalUpdate"]?.(
+          new Set(["aux_ver", "items"]),
+          10,
+          { name: "aux_ten_v6" },
+          5,
+        )) as { success: boolean; currentVersion?: number };
+        expect(cuAuxSetPair.success).toBe(true);
+        expect(cuAuxSetPair.currentVersion).toBe(6);
+
+        const cuAuxSwappedConflict = (await api.core["conditionalUpdate"]?.(
+          "items.aux_ver",
+          10,
+          { name: "stale" },
+          1,
+        )) as {
+          success: boolean;
+          code?: string;
+          details?: { table?: string };
+        };
+        expect(cuAuxSwappedConflict.success).toBe(false);
+        expect(cuAuxSwappedConflict.code).toBe("CONFLICT_ERROR");
+        expect(cuAuxSwappedConflict.details?.table).toBe("aux_ver.items");
+
+        const cuOuterQuotedTblCol = (await api.core["conditionalUpdate"]?.(
+          '"op_str_pk.code"',
+          "a = b",
+          { val: "eq_row_v6" },
+          7,
+        )) as { success: boolean; currentVersion?: number };
+        expect(cuOuterQuotedTblCol.success).toBe(true);
+        expect(cuOuterQuotedTblCol.currentVersion).toBe(8);
+
+        const cuOuterQuotedSchemaTblCol = (await api.core["conditionalUpdate"]?.(
+          '"main.op_str_pk.code"',
+          "a = b",
+          { val: "eq_row_v7" },
+          8,
+        )) as { success: boolean; currentVersion?: number };
+        expect(cuOuterQuotedSchemaTblCol.success).toBe(true);
+        expect(cuOuterQuotedSchemaTblCol.currentVersion).toBe(9);
       } finally {
         await adapter.executeScript("DETACH DATABASE aux_ver");
       }

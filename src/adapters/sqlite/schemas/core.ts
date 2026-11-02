@@ -729,6 +729,17 @@ const preprocessFilterParams = (
   const resolved = resolveAliases(val, aliases);
   if (isRecord(resolved)) {
     const target: Record<string, unknown> = { ...resolved };
+    const unpackedTable = coerceSetToArray(target["table"]);
+    if (
+      target["schema"] === undefined &&
+      Array.isArray(unpackedTable) &&
+      unpackedTable.length === 2 &&
+      typeof unpackedTable[0] === "string" &&
+      typeof unpackedTable[1] === "string"
+    ) {
+      target["schema"] = unpackedTable[0];
+      target["table"] = unpackedTable[1];
+    }
     unwrapSingleStringIdentifiers(target, [
       "table",
       "tableName",
@@ -739,6 +750,9 @@ const preprocessFilterParams = (
       "column2",
       "idColumn",
     ]);
+    if (target["tableName"] !== undefined && typeof target["tableName"] !== "string") {
+      delete target["tableName"];
+    }
     if (target["column"] === null) delete target["column"];
     if (target["columnName"] === null) delete target["columnName"];
     if (target["distinct"] === null) delete target["distinct"];
@@ -1366,6 +1380,9 @@ export const EnableVersioningSchema = z.preprocess(
         target["table"] = unpackedTable[1];
       }
       unwrapSingleStringIdentifiers(target, ["table", "tableName", "schema"]);
+      if (target["tableName"] !== undefined && typeof target["tableName"] !== "string") {
+        delete target["tableName"];
+      }
       if (target["schema"] === null) delete target["schema"];
       if (target["tableName"] === null) delete target["tableName"];
       applySchemaToTable(target);
@@ -1421,6 +1438,9 @@ export const DisableVersioningSchema = z.preprocess(
         target["table"] = unpackedTable[1];
       }
       unwrapSingleStringIdentifiers(target, ["table", "tableName", "schema"]);
+      if (target["tableName"] !== undefined && typeof target["tableName"] !== "string") {
+        delete target["tableName"];
+      }
       if (target["ifExists"] === null) delete target["ifExists"];
       if (target["if_exists"] === null) delete target["if_exists"];
       if (target["ignoreMissing"] === null) delete target["ignoreMissing"];
