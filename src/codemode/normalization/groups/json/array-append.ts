@@ -188,7 +188,18 @@ export function normalizeJsonArrayAppend(
           (typeof args[4] === "string" &&
             args[4].trim() !== "" &&
             /^-?\d+$/.test(args[4].trim())) ||
-          isRecord(args[4])));
+          (isRecord(args[4]) &&
+            ("expectedVersion" in args[4] ||
+              "expected_version" in args[4] ||
+              "version" in args[4] ||
+              "schema" in args[4] ||
+              "database" in args[4] ||
+              "db" in args[4] ||
+              "alias" in args[4] ||
+              "path" in args[4] ||
+              "jsonPath" in args[4] ||
+              "arrayPath" in args[4] ||
+              "targetPath" in args[4]))));
     const isInvalidPathLikeArg2 =
       typeof args[2] === "string" &&
       /invalid|bad|err|malformed/i.test(args[2]);

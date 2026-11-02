@@ -112,7 +112,7 @@ export function applyConditionPolymorphism(
     ) {
       target["conditions"] = [cond];
     } else {
-      target["conditions"] = Object.entries(cond).map(([column, value]) => {
+      const mappedConditions = Object.entries(cond).map(([column, value]) => {
         if (
           isRecord(value) &&
           !isSetOrMap(value) &&
@@ -148,6 +148,12 @@ export function applyConditionPolymorphism(
           value: normalizedVal,
         };
       });
+      Object.defineProperty(mappedConditions, "_rawConditionMap", {
+        value: cond,
+        enumerable: false,
+        configurable: true,
+      });
+      target["conditions"] = mappedConditions;
     }
   }
 }

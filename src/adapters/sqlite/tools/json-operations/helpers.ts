@@ -548,7 +548,12 @@ export async function resolveAttachedSchemaPositionalShift(
   if (!isRecord(params)) return params;
   const rawTable = params["table"];
   const rawCol = params["column"];
-  const rawThird = params[thirdKey];
+  const shiftedFromValue =
+    thirdKey === "path" &&
+    params["path"] === undefined &&
+    typeof params["value"] === "string" &&
+    (params["conditions"] !== undefined || params["whereClause"] !== undefined);
+  const rawThird = shiftedFromValue ? params["value"] : params[thirdKey];
   if (
     typeof rawTable !== "string" ||
     typeof rawCol !== "string" ||
@@ -622,10 +627,29 @@ export async function resolveAttachedSchemaPositionalShift(
         ? `${resolvedSchema}.${resolvedTbl}`
         : `"${resolvedSchema.replace(/"/g, '""')}"."${resolvedTbl.replace(/"/g, '""')}"`;
       if (
-        isSecondSchema &&
+        (isSecondSchema || shiftedFromValue) &&
         (await validateConvenienceTableExists(adapter, combinedTable)) !== null
       ) {
         return params;
+      }
+      if (shiftedFromValue) {
+        const next: Record<string, unknown> = { ...params };
+        next["table"] = combinedTable;
+        next["column"] = rawThird;
+        if (params["conditions"] !== undefined) {
+          const rawCondMap: unknown =
+            typeof params["conditions"] === "object" &&
+            params["conditions"] !== null
+              ? Reflect.get(params["conditions"], "_rawConditionMap")
+              : undefined;
+          next["value"] =
+            rawCondMap !== undefined ? rawCondMap : params["conditions"];
+          delete next["conditions"];
+        } else if (params["whereClause"] !== undefined) {
+          next["value"] = params["whereClause"];
+          delete next["whereClause"];
+        }
+        return next;
       }
       const next: Record<string, unknown> = Object.fromEntries(
         Object.entries(params).filter(([k]) => k !== thirdKey),
