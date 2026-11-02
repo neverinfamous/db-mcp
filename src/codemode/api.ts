@@ -5769,9 +5769,11 @@ function normalizePositionalPhase2(
           /^(?:true|false)$/i.test(cleanThird) ||
           /^[+-]?\d+$/.test(cleanThird);
         const fourthArg = args[3];
+        const isFirstSimpleIdent = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanFirst);
+        const isSecondSimpleIdent = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSecond);
         const isAttachedFourPlusArgs =
           args.length >= 4 &&
-          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanFirst) &&
+          (isFirstSimpleIdent || isSecondSimpleIdent) &&
           !isThirdWeightOrBoolOrNum &&
           (!(args.length === 4 && isRecord(fourthArg)) ||
             !(
@@ -5803,7 +5805,7 @@ function normalizePositionalPhase2(
             isFourthFormatOrPlainStr ||
             !/^(?:bm25|rank|summary|raw)$/i.test(cleanThird));
         const dynamicMapping: string[] = hasLeadingSchema
-          ? isSwappedKnownSchema
+          ? isSwappedKnownSchema || (!isFirstSimpleIdent && isSecondSimpleIdent)
             ? ["table", "schema", "query"]
             : ["schema", "table", "query"]
           : ["table", "query"];
@@ -6042,13 +6044,15 @@ function normalizePositionalPhase2(
             fifthStr,
             typeof sixthArg === "string" ? sixthStr : undefined,
           );
+        const isFirstSimpleIdent = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanFirst);
+        const isSecondSimpleIdent = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSecond);
         const isSwappedKnownSchema =
           ["main", "temp"].includes(cleanSecond) &&
           !["main", "temp"].includes(cleanFirst);
         const hasLeadingSchema =
           (["main", "temp"].includes(cleanFirst) ||
             isSwappedKnownSchema ||
-            (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanFirst) &&
+            ((isFirstSimpleIdent || isSecondSimpleIdent) &&
               (isFourthColumnsArg ||
                 isFourthOptionsWithCol ||
                 hasFourTrailingStrings ||
@@ -6056,7 +6060,7 @@ function normalizePositionalPhase2(
           secondStr.length > 0 &&
           thirdStr.length > 0;
         const dynamicMapping: string[] = hasLeadingSchema
-          ? isSwappedKnownSchema
+          ? isSwappedKnownSchema || (!isFirstSimpleIdent && isSecondSimpleIdent)
             ? ["table", "schema", "query"]
             : ["schema", "table", "query"]
           : ["table", "query"];

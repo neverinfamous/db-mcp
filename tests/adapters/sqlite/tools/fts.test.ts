@@ -1761,6 +1761,144 @@ describe("FTS Tools", () => {
       );
       expect(miPosSetAndTypedWeights?.["success"]).toBe(true);
       expect(miPosSetAndTypedWeights?.["rowCount"]).toBe(2);
+
+      // 4. Attached-DB swapped (table.col | dotted_table, schema, ...) in ftsMatchInfo, ftsHeadline, ftsSearch
+      await adapter.executeScript(`ATTACH DATABASE ':memory:' AS aux_p10`);
+      try {
+        await textApi["ftsCreate"]?.({
+          schema: "aux_p10",
+          tableName: "aux_fts",
+          columns: ["title", "body"],
+        });
+        await adapter.executeWriteQuery(
+          `INSERT INTO aux_p10.aux_fts VALUES ('Aux SQLite Title', 'Aux SQLite Body')`,
+        );
+
+        await textApi["ftsCreate"]?.({
+          schema: "aux_p10",
+          tableName: "dot.fts",
+          columns: ["title", "body"],
+        });
+        await adapter.executeWriteQuery(
+          `INSERT INTO aux_p10."dot.fts" VALUES ('Dot SQLite Title', 'Dot SQLite Body')`,
+        );
+
+        // Swapped 4-arg (table.col, schema, query, format) in ftsMatchInfo
+        const miSwappedDotColRank = await textApi["ftsMatchInfo"]?.(
+          "aux_fts.title",
+          "aux_p10",
+          "SQLite",
+          "rank",
+        );
+        expect(miSwappedDotColRank?.["success"]).toBe(true);
+        expect(miSwappedDotColRank?.["rowCount"]).toBe(1);
+
+        // Swapped 4-arg (dotted_table, schema, query, format) in ftsMatchInfo
+        const miSwappedDottedTblRank = await textApi["ftsMatchInfo"]?.(
+          "dot.fts",
+          "aux_p10",
+          "SQLite",
+          "rank",
+        );
+        expect(miSwappedDottedTblRank?.["success"]).toBe(true);
+        expect(miSwappedDottedTblRank?.["rowCount"]).toBe(1);
+
+        // Swapped 6-arg (dotted_table, schema, query, col, startSel, stopSel) in ftsHeadline
+        const hlSwappedDottedColMarkers = await textApi["ftsHeadline"]?.(
+          "dot.fts",
+          "aux_p10",
+          "SQLite",
+          "body",
+          "**",
+          "**",
+        );
+        expect(hlSwappedDottedColMarkers?.["success"]).toBe(true);
+        expect(
+          String(
+            (hlSwappedDottedColMarkers?.["results"] as Record<string, unknown>[])[0]?.[
+              "headline"
+            ],
+          ),
+        ).toContain("**SQLite** Body");
+
+        const hlSwappedDottedColArrMarkers = await textApi["ftsHeadline"]?.(
+          "dot.fts",
+          "aux_p10",
+          "SQLite",
+          ["body"],
+          "**",
+          "**",
+        );
+        expect(hlSwappedDottedColArrMarkers?.["success"]).toBe(true);
+        expect(
+          String(
+            (
+              hlSwappedDottedColArrMarkers?.["results"] as Record<
+                string,
+                unknown
+              >[]
+            )[0]?.["headline"],
+          ),
+        ).toContain("**SQLite** Body");
+
+        // Swapped 3-arg (table.col, schema, { query }) in ftsMatchInfo, ftsHeadline, ftsSearch
+        const miSwappedOpts = await textApi["ftsMatchInfo"]?.(
+          "aux_fts.title",
+          "aux_p10",
+          { query: "Body" },
+        );
+        expect(miSwappedOpts?.["success"]).toBe(true);
+        expect(miSwappedOpts?.["rowCount"]).toBe(0);
+
+        const hlSwappedOpts = await textApi["ftsHeadline"]?.(
+          "aux_fts.body",
+          "aux_p10",
+          { query: "SQLite" },
+        );
+        expect(hlSwappedOpts?.["success"]).toBe(true);
+        expect(
+          String(
+            (hlSwappedOpts?.["results"] as Record<string, unknown>[])[0]?.[
+              "headline"
+            ],
+          ),
+        ).toContain("<b>SQLite</b> Body");
+
+        const fsSwappedOpts = await textApi["ftsSearch"]?.(
+          "aux_fts.title",
+          "aux_p10",
+          { query: "Body" },
+        );
+        expect(fsSwappedOpts?.["success"]).toBe(true);
+        expect(fsSwappedOpts?.["rowCount"]).toBe(0);
+
+        // Shadowed FTS5 table in main and aux_p10 with ftsSearch(table, schema, "*" | "title")
+        await textApi["ftsCreate"]?.({
+          schema: "aux_p10",
+          tableName: "articles_fts",
+          columns: ["title", "body"],
+        });
+        await adapter.executeWriteQuery(
+          `INSERT INTO aux_p10.articles_fts VALUES ('Aux title match', 'Aux body')`,
+        );
+        const fsShadowWild = await textApi["ftsSearch"]?.(
+          "articles_fts",
+          "aux_p10",
+          "*",
+        );
+        expect(fsShadowWild?.["success"]).toBe(true);
+        expect(fsShadowWild?.["rowCount"]).toBe(1);
+
+        const fsShadowColTerm = await textApi["ftsSearch"]?.(
+          "articles_fts",
+          "aux_p10",
+          "title",
+        );
+        expect(fsShadowColTerm?.["success"]).toBe(true);
+        expect(fsShadowColTerm?.["rowCount"]).toBe(1);
+      } finally {
+        await adapter.executeScript(`DETACH DATABASE aux_p10`);
+      }
     });
   });
 });
