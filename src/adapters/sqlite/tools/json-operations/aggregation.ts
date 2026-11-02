@@ -39,6 +39,7 @@ import {
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
+import { validateColumnExists } from "../column-validation.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import {
   resolveConditionsPolymorphism,
@@ -198,13 +199,43 @@ function isWhereLikeSqlString(val: string): boolean {
   const trimmed = val.trim();
   if (/^\s*case\b[\s\S]*\bend\s*$/i.test(trimmed)) return false;
   if (trimmed.startsWith("{") || trimmed.startsWith("[")) return true;
-  const unquoted = trimmed.replace(
-    /'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]/g,
-    " ",
-  );
+  const unquoted = trimmed
+    .replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]/g, " ")
+    .replace(/->>?/g, " ");
   return /[=<>!;]|--|\/\*|\s+(?:is|in|like|glob|between|and|or|not)\s+|^\s*not\s+/i.test(
     unquoted,
   );
+}
+
+async function isKnownSchemaName(
+  adapter: SqliteAdapter,
+  candidate: string,
+): Promise<boolean> {
+  const clean = unquoteIdentifier(candidate.trim()).trim().toLowerCase();
+  if (clean === "") return false;
+  if (clean === "main" || clean === "temp") return true;
+  try {
+    const dbRes = await adapter.executeReadQuery(
+      "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?) LIMIT 1",
+      [clean],
+    );
+    return (dbRes.rows?.length ?? 0) > 0;
+  } catch {
+    return false;
+  }
+}
+
+async function isActualTableColumn(
+  adapter: SqliteAdapter,
+  tableRef: string,
+  colCandidate: string,
+): Promise<boolean> {
+  try {
+    await validateColumnExists(adapter, tableRef, colCandidate);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function resolveGroupArrayTableAndColumns(
@@ -213,32 +244,171 @@ async function resolveGroupArrayTableAndColumns(
 ): Promise<unknown> {
   if (!isRecord(params)) return params;
   const rawTable = params["table"];
-  if (typeof rawTable !== "string" || rawTable.trim() === "") return params;
+  if (typeof rawTable !== "string" || rawTable.trim() === "") {
+    const rawVC = params["valueColumn"];
+    if (typeof rawVC === "string" && rawVC.trim() !== "") {
+      const trimmedVC = rawVC.trim();
+      const unquotedVC = unquoteIdentifier(trimmedVC);
+      const vcSplit =
+        splitLastUnquotedDotInRef(trimmedVC) ??
+        (unquotedVC !== trimmedVC
+          ? splitLastUnquotedDotInRef(unquotedVC)
+          : null);
+      if (vcSplit !== null) {
+        const candidateParams = preprocessTableParams({
+          ...params,
+          table: vcSplit.prefix,
+          valueColumn: vcSplit.suffix,
+        });
+        const candidateTable =
+          isRecord(candidateParams) &&
+          typeof candidateParams["table"] === "string"
+            ? candidateParams["table"]
+            : vcSplit.prefix;
+        if (
+          (await validateConvenienceTableExists(adapter, candidateTable)) ===
+          null
+        ) {
+          return candidateParams;
+        }
+      }
+    }
+    return params;
+  }
 
+  const trimmedRawTable = rawTable.trim();
+  const unquotedRawTable = unquoteIdentifier(trimmedRawTable);
   const directExists = await validateConvenienceTableExists(adapter, rawTable);
-  if (directExists === null) return params;
+  if (directExists === null) {
+    const rawValCol = params["valueColumn"];
+    if (
+      typeof rawValCol === "string" &&
+      rawValCol.trim() !== "" &&
+      params["groupByColumn"] !== undefined &&
+      splitLastUnquotedDotInRef(trimmedRawTable) === null &&
+      (await isKnownSchemaName(adapter, rawValCol))
+    ) {
+      const swappedTable = formatSchemaTableCombo(rawValCol, rawTable);
+      if (
+        (await validateConvenienceTableExists(adapter, swappedTable)) ===
+          null &&
+        !(await isActualTableColumn(adapter, rawTable, rawValCol))
+      ) {
+        const next: Record<string, unknown> = {
+          ...params,
+          table: swappedTable,
+          valueColumn: params["groupByColumn"],
+        };
+        if (
+          typeof params["whereClause"] === "string" &&
+          params["conditions"] === undefined &&
+          !isWhereLikeSqlString(params["whereClause"])
+        ) {
+          next["groupByColumn"] = params["whereClause"];
+          delete next["whereClause"];
+        } else {
+          delete next["groupByColumn"];
+        }
+        return next;
+      }
+    }
+    return params;
+  }
 
-  const split = splitLastUnquotedDotInRef(rawTable.trim());
+  const split =
+    splitLastUnquotedDotInRef(trimmedRawTable) ??
+    (unquotedRawTable !== trimmedRawTable
+      ? splitLastUnquotedDotInRef(unquotedRawTable)
+      : null);
   if (split !== null) {
-    const prefixExists = await validateConvenienceTableExists(
+    let resolvedPrefix = split.prefix;
+    let resolvedSuffix = split.suffix;
+    let prefixExists = await validateConvenienceTableExists(
       adapter,
-      split.prefix,
+      resolvedPrefix,
     );
+    if (prefixExists !== null) {
+      const unquotedSuffix = unquoteIdentifier(split.suffix.trim());
+      if (unquotedSuffix !== split.suffix.trim()) {
+        const innerSplit = splitLastUnquotedDotInRef(unquotedSuffix);
+        if (innerSplit !== null) {
+          const candidatePrefix = `${split.prefix}.${innerSplit.prefix}`;
+          if (
+            (await validateConvenienceTableExists(adapter, candidatePrefix)) ===
+            null
+          ) {
+            resolvedPrefix = candidatePrefix;
+            resolvedSuffix = innerSplit.suffix;
+            prefixExists = null;
+          }
+        }
+      }
+    }
     if (prefixExists === null) {
-      if (params["valueColumn"] === undefined) {
+      const rawValCol = params["valueColumn"];
+      if (
+        typeof rawValCol === "string" &&
+        rawValCol.trim() !== "" &&
+        splitLastUnquotedDotInRef(resolvedPrefix) === null &&
+        (await isKnownSchemaName(adapter, rawValCol))
+      ) {
+        const schemaQualifiedPrefix = formatSchemaTableCombo(
+          rawValCol,
+          resolvedPrefix,
+        );
+        if (
+          (await validateConvenienceTableExists(
+            adapter,
+            schemaQualifiedPrefix,
+          )) === null &&
+          (params["groupByColumn"] !== undefined ||
+            !(await isActualTableColumn(adapter, resolvedPrefix, rawValCol)))
+        ) {
+          return {
+            ...params,
+            table: schemaQualifiedPrefix,
+            valueColumn: resolvedSuffix,
+          };
+        }
+      }
+      if (rawValCol === undefined) {
         return {
           ...params,
-          table: split.prefix,
-          valueColumn: split.suffix,
+          table: resolvedPrefix,
+          valueColumn: resolvedSuffix,
         };
       }
       if (params["groupByColumn"] === undefined) {
-        return {
+        const next: Record<string, unknown> = {
           ...params,
-          table: split.prefix,
-          valueColumn: split.suffix,
-          groupByColumn: params["valueColumn"],
+          table: resolvedPrefix,
+          valueColumn: resolvedSuffix,
         };
+        if (typeof rawValCol === "boolean") {
+          next["allowExpressions"] ??= rawValCol;
+        } else if (
+          typeof rawValCol === "number" ||
+          typeof rawValCol === "bigint"
+        ) {
+          if (params["limit"] === undefined) {
+            next["limit"] = rawValCol;
+          } else if (params["offset"] === undefined) {
+            next["offset"] = params["limit"];
+            next["limit"] = rawValCol;
+          }
+        } else if (isRecord(rawValCol) || Array.isArray(rawValCol)) {
+          next["conditions"] ??= rawValCol;
+          return resolveConditionsPolymorphism(next);
+        } else if (
+          typeof rawValCol === "string" &&
+          isWhereLikeSqlString(rawValCol)
+        ) {
+          next["whereClause"] ??= rawValCol;
+          return resolveConditionsPolymorphism(next);
+        } else {
+          next["groupByColumn"] = rawValCol;
+        }
+        return next;
       }
     }
     return params;

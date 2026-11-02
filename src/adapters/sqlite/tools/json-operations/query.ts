@@ -291,7 +291,51 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
             : ` LIMIT ${input.limit}`;
 
         const safeEachValueExpr = `CASE WHEN je.type = 'integer' AND (je.value > 9007199254740991 OR je.value < -9007199254740991) THEN COALESCE(t.${safeColumn} -> je.fullkey, CAST(je.value AS TEXT)) ELSE je.value END as value`;
-        const innerRowidSelectExpr = `CASE WHEN typeof(rowid) = 'integer' THEN rowid WHEN typeof(_rowid_) = 'integer' THEN _rowid_ WHEN typeof(oid) = 'integer' THEN oid ELSE null END as __mcp_rowid__`;
+        let innerRowidSelectExpr = `CASE WHEN typeof(rowid) = 'integer' THEN rowid WHEN typeof(_rowid_) = 'integer' THEN _rowid_ WHEN typeof(oid) = 'integer' THEN oid ELSE null END as __mcp_rowid__`;
+        try {
+          const tableSchema = resolvedTarget.schema || "main";
+          const tblMetaRes = await adapter.executeReadQuery(
+            "SELECT type, wr FROM pragma_table_list WHERE LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?) LIMIT 1",
+            [resolvedTarget.table, tableSchema],
+          );
+          const tblMeta = tblMetaRes.rows?.[0];
+          const tblType = tblMeta?.["type"];
+          const isWithoutRowid = Number(tblMeta?.["wr"] ?? 0) === 1;
+          if (tblType === "view" || isWithoutRowid) {
+            innerRowidSelectExpr = `null as __mcp_rowid__`;
+          } else if (tblType === "table") {
+            const xinfoRes = await adapter.executeReadQuery(
+              "SELECT name, type, pk, hidden FROM pragma_table_xinfo(?, ?)",
+              [resolvedTarget.table, tableSchema],
+            );
+            const visibleCols = (xinfoRes.rows ?? []).filter(
+              (r) => Number(r["hidden"] ?? 0) !== 1 && typeof r["name"] === "string",
+            );
+            const colNamesLower = new Set(
+              visibleCols.map((r) => String(r["name"]).toLowerCase()),
+            );
+            const unshadowedAlias = (
+              ["_rowid_", "rowid", "oid"] as const
+            ).find((alias) => !colNamesLower.has(alias));
+            if (unshadowedAlias !== undefined) {
+              innerRowidSelectExpr = `CASE WHEN typeof(${unshadowedAlias}) = 'integer' THEN ${unshadowedAlias} ELSE null END as __mcp_rowid__`;
+            } else {
+              const pkCols = visibleCols.filter((r) => Number(r["pk"] ?? 0) > 0);
+              const singleIntPk =
+                pkCols.length === 1 &&
+                typeof pkCols[0]?.["type"] === "string" &&
+                pkCols[0]["type"].trim().toUpperCase() === "INTEGER"
+                  ? String(pkCols[0]["name"])
+                  : undefined;
+              innerRowidSelectExpr =
+                singleIntPk !== undefined
+                  ? `CASE WHEN typeof("${singleIntPk.replace(/"/g, '""')}") = 'integer' THEN "${singleIntPk.replace(/"/g, '""')}" ELSE null END as __mcp_rowid__`
+                  : `null as __mcp_rowid__`;
+            }
+          }
+        } catch {
+          // Fall back to default innerRowidSelectExpr
+        }
         const outerRowidSelectExpr = `CASE WHEN typeof(t.__mcp_rowid__) = 'integer' AND (t.__mcp_rowid__ > 9007199254740991 OR t.__mcp_rowid__ < -9007199254740991) THEN CAST(t.__mcp_rowid__ AS TEXT) ELSE t.__mcp_rowid__ END as row_id`;
 
         // Use table alias and CROSS JOIN to avoid ambiguity with json_each() output columns
