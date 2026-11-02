@@ -3860,11 +3860,28 @@ function normalizePositionalPhase1(
       const u = unquoteStr(v);
       return u !== "" && !isBoolArg(v) && /^-?\d+$/.test(u);
     };
+    const isZeroArg = (v: unknown): boolean =>
+      v === 0 || v === 0n || unquoteStr(v) === "0";
+    const isOneArg = (v: unknown): boolean =>
+      v === 1 || v === 1n || unquoteStr(v) === "1";
+    const isZeroOrOneArg = (v: unknown): boolean =>
+      isZeroArg(v) || isOneArg(v);
+    const hasNonBoolNumArg = args.some(
+      (a) => isNumArg(a) && !isZeroOrOneArg(a),
+    );
+    const hasPositiveNumArg = args.some(
+      (a) => isNumArg(a) && !isZeroArg(a),
+    );
     for (let i = 0; i < args.length; i++) {
       const arg = args[i];
-      if (isNumArg(arg) && !dynamicMapping.includes("limit")) {
+      const treatNumericAsBool =
+        isZeroOrOneArg(arg) &&
+        (dynamicMapping.includes("limit") ||
+          hasNonBoolNumArg ||
+          (isZeroArg(arg) && hasPositiveNumArg));
+      if (isNumArg(arg) && !treatNumericAsBool && !dynamicMapping.includes("limit")) {
         dynamicMapping.push("limit");
-      } else if (isBoolArg(arg)) {
+      } else if (isBoolArg(arg) || treatNumericAsBool) {
         const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
         if (nextBool !== undefined) {
           dynamicMapping.push(nextBool);
