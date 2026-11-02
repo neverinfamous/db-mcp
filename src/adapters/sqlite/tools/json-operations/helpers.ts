@@ -918,6 +918,35 @@ export async function resolveDottedTableColumnParam(
               }
             }
           }
+          if (prefixExists !== null) {
+            const prefixSplit = splitLastUnquotedDot(split.prefix);
+            if (prefixSplit !== null) {
+              const candidateTable = prefixSplit.prefix;
+              const candidateColumn = `${unquoteIdentifier(prefixSplit.suffix)}.${unquoteIdentifier(split.suffix)}`;
+              const candidateTableExists = await validateConvenienceTableExists(
+                adapter,
+                candidateTable,
+              );
+              if (candidateTableExists === null) {
+                try {
+                  const matchedCol = await validateColumnExists(
+                    adapter,
+                    candidateTable,
+                    quoteSingleIdentifier(candidateColumn),
+                  );
+                  if (
+                    matchedCol.toLowerCase() === candidateColumn.toLowerCase()
+                  ) {
+                    resolvedPrefix = candidateTable;
+                    resolvedSuffix = quoteSingleIdentifier(matchedCol);
+                    prefixExists = null;
+                  }
+                } catch {
+                  // Ignore if dotted column does not exist on candidateTable
+                }
+              }
+            }
+          }
         }
         const isSwappedMainOrPathSchema =
           (pathsTargetKey === "value" &&
