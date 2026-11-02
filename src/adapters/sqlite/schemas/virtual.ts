@@ -487,31 +487,79 @@ const vtableNameField = z
   .min(1, "Table name cannot be empty")
   .max(100, "Table name exceeds maximum allowed length of 100 characters");
 
+const vtableTableAliasKeys = [
+  "table_name",
+  "table",
+  "tbl",
+  "name",
+  "vtable",
+  "virtualTable",
+  "virtual_table",
+  "target",
+] as const;
+
+const stripBlankVtableOptionalAliases = (
+  val: unknown,
+  tableAliasKeys: readonly string[] = vtableTableAliasKeys,
+  primaryTableKey = "tableName",
+): unknown => {
+  if (!isRecord(val)) return val;
+  const copy: Record<string, unknown> = { ...val };
+  const allTableKeys = [primaryTableKey, ...tableAliasKeys];
+  const hasValidTable = allTableKeys.some(
+    (k) => typeof copy[k] === "string" && copy[k].trim() !== "",
+  );
+  if (hasValidTable) {
+    for (const k of tableAliasKeys) {
+      if (typeof copy[k] === "string" && copy[k].trim() === "") {
+        Reflect.deleteProperty(copy, k);
+      }
+    }
+  }
+  const hasValidSchema = ["schema", "database", "db", "alias"].some(
+    (k) => typeof copy[k] === "string" && copy[k].trim() !== "",
+  );
+  if (hasValidSchema || (hasValidTable && copy["schema"] === undefined)) {
+    for (const k of ["database", "db", "alias"]) {
+      if (typeof copy[k] === "string" && copy[k].trim() === "") {
+        Reflect.deleteProperty(copy, k);
+      }
+    }
+  }
+  return copy;
+};
+
 export const VirtualTableInfoSchema = z.preprocess(
   (val) =>
     stripNullOptionalFields(
-      resolveAliasesMoved(val, {
-        table_name: "tableName",
-        table: "tableName",
-        tbl: "tableName",
-        name: "tableName",
-        vtable: "tableName",
-        virtualTable: "tableName",
-        virtual_table: "tableName",
-        target: "tableName",
-        database: "schema",
-        db: "schema",
-        alias: "schema",
-      }),
+      resolveAliasesMoved(
+        stripBlankVtableOptionalAliases(
+          stripNullOptionalFields(val, [
+            "tableName",
+            ...vtableTableAliasKeys,
+            "schema",
+            "database",
+            "db",
+            "alias",
+          ]),
+        ),
+        {
+          table_name: "tableName",
+          table: "tableName",
+          tbl: "tableName",
+          name: "tableName",
+          vtable: "tableName",
+          virtualTable: "tableName",
+          virtual_table: "tableName",
+          target: "tableName",
+          database: "schema",
+          db: "schema",
+          alias: "schema",
+        },
+      ),
       [
-        "table_name",
-        "table",
-        "tbl",
-        "name",
-        "vtable",
-        "virtualTable",
-        "virtual_table",
-        "target",
+        "tableName",
+        ...vtableTableAliasKeys,
         "schema",
         "database",
         "db",
@@ -540,31 +588,41 @@ export const VirtualTableInfoSchema = z.preprocess(
 export const DropVirtualTableSchema = z.preprocess(
   (val) =>
     stripNullOptionalFields(
-      resolveAliasesMoved(val, {
-        table_name: "tableName",
-        table: "tableName",
-        tbl: "tableName",
-        name: "tableName",
-        vtable: "tableName",
-        virtualTable: "tableName",
-        virtual_table: "tableName",
-        target: "tableName",
-        database: "schema",
-        db: "schema",
-        alias: "schema",
-        if_exists: "ifExists",
-        ignoreMissing: "ifExists",
-        ignore_missing: "ifExists",
-      }),
+      resolveAliasesMoved(
+        stripBlankVtableOptionalAliases(
+          stripNullOptionalFields(val, [
+            "tableName",
+            ...vtableTableAliasKeys,
+            "schema",
+            "database",
+            "db",
+            "alias",
+            "ifExists",
+            "if_exists",
+            "ignoreMissing",
+            "ignore_missing",
+          ]),
+        ),
+        {
+          table_name: "tableName",
+          table: "tableName",
+          tbl: "tableName",
+          name: "tableName",
+          vtable: "tableName",
+          virtualTable: "tableName",
+          virtual_table: "tableName",
+          target: "tableName",
+          database: "schema",
+          db: "schema",
+          alias: "schema",
+          if_exists: "ifExists",
+          ignoreMissing: "ifExists",
+          ignore_missing: "ifExists",
+        },
+      ),
       [
-        "table_name",
-        "table",
-        "tbl",
-        "name",
-        "vtable",
-        "virtualTable",
-        "virtual_table",
-        "target",
+        "tableName",
+        ...vtableTableAliasKeys,
         "schema",
         "database",
         "db",

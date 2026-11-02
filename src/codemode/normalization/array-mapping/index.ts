@@ -189,15 +189,19 @@ export function normalizeArrayParamMapping(
         mappedKeys[0] === "table" || mappedKeys[0] === "tableName"
           ? mappedKeys[0]
           : undefined;
+      const isUnsetSchemaOpt = (v: unknown): boolean =>
+        v === undefined ||
+        v === null ||
+        (typeof v === "string" && v.trim() === "");
       if (
         posCount >= 1 &&
         primaryTableKey !== undefined &&
         typeof result[primaryTableKey] === "string" &&
         result["schema"] === undefined &&
-        options["schema"] === undefined &&
-        options["database"] === undefined &&
-        options["db"] === undefined &&
-        options["alias"] === undefined
+        isUnsetSchemaOpt(options["schema"]) &&
+        isUnsetSchemaOpt(options["database"]) &&
+        isUnsetSchemaOpt(options["db"]) &&
+        isUnsetSchemaOpt(options["alias"])
       ) {
         const optTableVal =
           options["table"] ??

@@ -1,6 +1,19 @@
 import type { PositionalNormalizationState } from "../../types.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 
+const hasDefinedNonBlankKey = (
+  obj: Record<string, unknown>,
+  keys: readonly string[],
+): boolean =>
+  keys.some((k) => {
+    const v = obj[k];
+    return (
+      v !== undefined &&
+      v !== null &&
+      (typeof v !== "string" || v.trim() !== "")
+    );
+  });
+
 export function normalizeAdminVirtualTables(
   state: PositionalNormalizationState,
   methodName: string,
@@ -42,22 +55,24 @@ export function normalizeAdminVirtualTables(
         effectiveParamMapping = ["schema", "pattern"];
       }
     } else if (isRecord(args[1])) {
-      const hasSchemaKey =
-        "schema" in args[1] ||
-        "database" in args[1] ||
-        "db" in args[1] ||
-        "alias" in args[1];
-      const hasPatternKey =
-        "pattern" in args[1] ||
-        "filter" in args[1] ||
-        "like" in args[1] ||
-        "query" in args[1] ||
-        "search" in args[1] ||
-        "name" in args[1] ||
-        "tableName" in args[1] ||
-        "table" in args[1] ||
-        "where" in args[1] ||
-        "whereClause" in args[1];
+      const hasSchemaKey = hasDefinedNonBlankKey(args[1], [
+        "schema",
+        "database",
+        "db",
+        "alias",
+      ]);
+      const hasPatternKey = hasDefinedNonBlankKey(args[1], [
+        "pattern",
+        "filter",
+        "like",
+        "query",
+        "search",
+        "name",
+        "tableName",
+        "table",
+        "where",
+        "whereClause",
+      ]);
       if (
         !hasSchemaKey &&
         (firstLower === "main" || firstLower === "temp" || hasPatternKey)
@@ -95,21 +110,23 @@ export function normalizeAdminVirtualTables(
         effectiveParamMapping = ["schema", "tableName"];
       }
     } else if (isRecord(args[1])) {
-      const hasSchemaKey =
-        "schema" in args[1] ||
-        "database" in args[1] ||
-        "db" in args[1] ||
-        "alias" in args[1];
-      const hasTableKey =
-        "tableName" in args[1] ||
-        "table_name" in args[1] ||
-        "table" in args[1] ||
-        "tbl" in args[1] ||
-        "name" in args[1] ||
-        "vtable" in args[1] ||
-        "virtualTable" in args[1] ||
-        "virtual_table" in args[1] ||
-        "target" in args[1];
+      const hasSchemaKey = hasDefinedNonBlankKey(args[1], [
+        "schema",
+        "database",
+        "db",
+        "alias",
+      ]);
+      const hasTableKey = hasDefinedNonBlankKey(args[1], [
+        "tableName",
+        "table_name",
+        "table",
+        "tbl",
+        "name",
+        "vtable",
+        "virtualTable",
+        "virtual_table",
+        "target",
+      ]);
       if (
         !hasSchemaKey &&
         (firstLower === "main" || firstLower === "temp" || hasTableKey)
@@ -157,27 +174,33 @@ export function normalizeAdminVirtualTables(
     const posArgs = trailingOpts !== undefined ? args.slice(0, -1) : args;
     const hasSchemaKey =
       trailingOpts !== undefined &&
-      ("schema" in trailingOpts ||
-        "database" in trailingOpts ||
-        "db" in trailingOpts ||
-        "alias" in trailingOpts);
+      hasDefinedNonBlankKey(trailingOpts, [
+        "schema",
+        "database",
+        "db",
+        "alias",
+      ]);
     const hasTableKey =
       trailingOpts !== undefined &&
-      ("tableName" in trailingOpts ||
-        "table_name" in trailingOpts ||
-        "table" in trailingOpts ||
-        "tbl" in trailingOpts ||
-        "name" in trailingOpts ||
-        "vtable" in trailingOpts ||
-        "virtualTable" in trailingOpts ||
-        "virtual_table" in trailingOpts ||
-        "target" in trailingOpts);
+      hasDefinedNonBlankKey(trailingOpts, [
+        "tableName",
+        "table_name",
+        "table",
+        "tbl",
+        "name",
+        "vtable",
+        "virtualTable",
+        "virtual_table",
+        "target",
+      ]);
     const hasIfExistsKey =
       trailingOpts !== undefined &&
-      ("ifExists" in trailingOpts ||
-        "if_exists" in trailingOpts ||
-        "ignoreMissing" in trailingOpts ||
-        "ignore_missing" in trailingOpts);
+      hasDefinedNonBlankKey(trailingOpts, [
+        "ifExists",
+        "if_exists",
+        "ignoreMissing",
+        "ignore_missing",
+      ]);
 
     if (posArgs.length >= 3) {
       if (
@@ -295,21 +318,26 @@ export function normalizeAdminSeriesTable(
 
     const hasTableKey =
       trailingOpts !== undefined &&
-      ("tableName" in trailingOpts ||
-        "table_name" in trailingOpts ||
-        "table" in trailingOpts ||
-        "name" in trailingOpts ||
-        "tbl" in trailingOpts ||
-        "vtable" in trailingOpts ||
-        "virtualTable" in trailingOpts ||
-        "virtual_table" in trailingOpts);
+      hasDefinedNonBlankKey(trailingOpts, [
+        "tableName",
+        "table_name",
+        "table",
+        "name",
+        "tbl",
+        "vtable",
+        "virtualTable",
+        "virtual_table",
+      ]);
     const hasSchemaKey =
       trailingOpts !== undefined &&
-      ("schema" in trailingOpts ||
-        "schemaName" in trailingOpts ||
-        "schema_name" in trailingOpts ||
-        "database" in trailingOpts ||
-        "db" in trailingOpts);
+      hasDefinedNonBlankKey(trailingOpts, [
+        "schema",
+        "schemaName",
+        "schema_name",
+        "database",
+        "db",
+        "alias",
+      ]);
 
     if (posArgs.length >= 1) {
       const dynamicMapping: string[] = [];
