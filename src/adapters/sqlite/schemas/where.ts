@@ -186,6 +186,32 @@ export const normalizeConditions = (val: unknown): unknown => {
       return [normalized];
     }
     return Object.entries(normalized).map(([column, value]) => {
+      if (
+        typeof value === "object" &&
+        value !== null &&
+        !Array.isArray(value) &&
+        !(value instanceof Set) &&
+        Object.prototype.toString.call(value) !== "[object Set]" &&
+        !(value instanceof Map) &&
+        Object.prototype.toString.call(value) !== "[object Map]" &&
+        !Buffer.isBuffer(value) &&
+        !(value instanceof Uint8Array) &&
+        !(value instanceof Date) &&
+        ("operator" in value || "op" in value)
+      ) {
+        const valKeys = Object.keys(value);
+        if (
+          valKeys.length > 0 &&
+          valKeys.every((k) =>
+            ["operator", "op", "value", "val", "isExpression"].includes(k),
+          )
+        ) {
+          return normalizeConditionItem({
+            column,
+            ...(value as Record<string, unknown>),
+          });
+        }
+      }
       const normalizedVal =
         value instanceof Set ||
         Object.prototype.toString.call(value) === "[object Set]"

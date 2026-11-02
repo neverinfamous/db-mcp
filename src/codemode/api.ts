@@ -176,6 +176,25 @@ function applyConditionPolymorphism(target: Record<string, unknown>): void {
       target["conditions"] = [cond];
     } else {
       target["conditions"] = Object.entries(cond).map(([column, value]) => {
+        if (
+          isRecord(value) &&
+          !isSetOrMap(value) &&
+          !isBinaryOrDateValue(value) &&
+          ("operator" in value || "op" in value)
+        ) {
+          const valKeys = Object.keys(value);
+          if (
+            valKeys.length > 0 &&
+            valKeys.every((k) =>
+              ["operator", "op", "value", "val", "isExpression"].includes(k),
+            )
+          ) {
+            return {
+              column,
+              ...value,
+            };
+          }
+        }
         const normalizedVal =
           value instanceof Set ||
           Object.prototype.toString.call(value) === "[object Set]"
@@ -12069,8 +12088,32 @@ function normalizePositionalPhase5(
       return { table: tablePart, column: columnPart };
     };
 
+    const stripOuterQuotes = (raw: string): string => {
+      const t = raw.trim();
+      if (
+        t.length >= 2 &&
+        ((t.startsWith('"') &&
+          t.endsWith('"') &&
+          !t.slice(1, -1).includes('"')) ||
+          (t.startsWith("'") &&
+            t.endsWith("'") &&
+            !t.slice(1, -1).includes("'")) ||
+          (t.startsWith("`") &&
+            t.endsWith("`") &&
+            !t.slice(1, -1).includes("`")) ||
+          (t.startsWith("[") &&
+            t.endsWith("]") &&
+            !t.slice(1, -1).includes("]")))
+      ) {
+        return t.slice(1, -1).trim();
+      }
+      return t;
+    };
+
     if (args.length >= 2 && typeof args[0] === "string") {
-      const split0 = splitUnquotedDotted(args[0]);
+      const split0 =
+        splitUnquotedDotted(args[0]) ??
+        splitUnquotedDotted(stripOuterQuotes(args[0]));
       if (
         split0 !== null &&
         !["main", "temp"].includes(
@@ -12081,10 +12124,20 @@ function normalizePositionalPhase5(
         ) &&
         (isNumericArg(args[1]) ||
           (isDirectionString(args[1]) &&
-            !(args.length >= 3 && isDirectionString(args[2]))) ||
+            !args.slice(2).some((a) => isDirectionString(a))) ||
           isSelectColsArg(args[1]) ||
           isCondArg(args[1]))
       ) {
+        if (typeof args[1] === "string" && isDirectionString(args[1])) {
+          Object.defineProperty(result, "_speculativeDotSplit", {
+            value: {
+              table: args[0],
+              column: args[1],
+            },
+            enumerable: false,
+            configurable: true,
+          });
+        }
         args = [split0.table, split0.column, ...args.slice(1)];
       }
     }
@@ -12348,8 +12401,31 @@ function normalizePositionalPhase5(
       }
       return { table: tablePart, column: columnPart };
     };
+    const stripOuterQuotesDist = (raw: string): string => {
+      const t = raw.trim();
+      if (
+        t.length >= 2 &&
+        ((t.startsWith('"') &&
+          t.endsWith('"') &&
+          !t.slice(1, -1).includes('"')) ||
+          (t.startsWith("'") &&
+            t.endsWith("'") &&
+            !t.slice(1, -1).includes("'")) ||
+          (t.startsWith("`") &&
+            t.endsWith("`") &&
+            !t.slice(1, -1).includes("`")) ||
+          (t.startsWith("[") &&
+            t.endsWith("]") &&
+            !t.slice(1, -1).includes("]")))
+      ) {
+        return t.slice(1, -1).trim();
+      }
+      return t;
+    };
     if (args.length >= 2 && typeof args[0] === "string") {
-      const split0 = splitUnquotedDotted(args[0]);
+      const split0 =
+        splitUnquotedDotted(args[0]) ??
+        splitUnquotedDotted(stripOuterQuotesDist(args[0]));
       if (
         split0 !== null &&
         !["main", "temp"].includes(
@@ -28069,6 +28145,11 @@ function getConditionOptionKeys(
                         "database",
                         "db",
                         "alias",
+                        "table",
+                        "tableName",
+                        "table_name",
+                        "tbl",
+                        ...(argKeys.length > 1 ? ["name"] : []),
                         ...(result["column"] === undefined
                           ? [
                               "column",

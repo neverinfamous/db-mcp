@@ -17,7 +17,7 @@ import type {
 } from "../../../../types/index.js";
 import { resolveAliasesMoved } from "../../types.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier } from "../../../../utils/index.js";
+import { quoteSingleIdentifier, unquoteIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -76,7 +76,9 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
         ) {
           const rec = aliasedParams as Record<string, unknown>;
           if (typeof rec["table"] === "string" && rec["column"] === undefined) {
-            const split = splitDottedTableColumn(rec["table"]);
+            const split =
+              splitDottedTableColumn(rec["table"]) ??
+              splitDottedTableColumn(unquoteIdentifier(rec["table"]));
             if (split !== null) {
               unsplitTableCandidate = rec["table"];
               rec["table"] = split.table;
@@ -86,8 +88,11 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
             typeof rec["column"] === "string" &&
             rec["table"] === undefined
           ) {
-            const split = splitDottedTableColumn(rec["column"]);
+            const split =
+              splitDottedTableColumn(rec["column"]) ??
+              splitDottedTableColumn(unquoteIdentifier(rec["column"]));
             if (split !== null) {
+              unsplitTableCandidate = rec["column"];
               rec["table"] = split.table;
               rec["column"] = split.column;
             }
@@ -125,27 +130,34 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
           let recovered: { schema: string; table: string } | undefined;
-          if (!tableName.includes(".") && columnName.includes(".")) {
+          const specDot: unknown =
+            typeof params === "object" && params !== null
+              ? Reflect.get(params, "_speculativeDotSplit")
+              : undefined;
+          if (typeof specDot === "object" && specDot !== null) {
+            const origTbl: unknown = Reflect.get(specDot, "table");
+            const origCol: unknown = Reflect.get(specDot, "column");
+            const origDir: unknown = Reflect.get(specDot, "orderDirection");
+            if (typeof origTbl === "string" && typeof origCol === "string") {
+              try {
+                recovered = await validateTableExists(adapter, origTbl);
+                tableName = origTbl;
+                columnName = origCol;
+                input.orderDirection = origDir === "asc" ? "asc" : "desc";
+                input.direction = undefined;
+              } catch { /* ignore */ }
+            }
+          }
+          if (!recovered && !tableName.includes(".") && columnName.includes(".")) {
             const splitCol = splitDottedTableColumn(columnName);
             if (splitCol !== null) {
-              try {
-                recovered = await validateTableExists(
-                  adapter,
-                  `${tableName}.${splitCol.table}`,
-                );
-                tableName = `${tableName}.${splitCol.table}`;
-                columnName = splitCol.column;
-              } catch {
+              for (const cand of [`${tableName}.${splitCol.table}`, `${splitCol.table}.${tableName}`]) {
                 try {
-                  recovered = await validateTableExists(
-                    adapter,
-                    `${splitCol.table}.${tableName}`,
-                  );
-                  tableName = `${splitCol.table}.${tableName}`;
+                  recovered = await validateTableExists(adapter, cand);
+                  tableName = cand;
                   columnName = splitCol.column;
-                } catch {
-                  // ignore
-                }
+                  break;
+                } catch { /* ignore */ }
               }
             }
           }
@@ -154,23 +166,15 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
             const partA = tableName.slice(0, dotIdx);
             const partB = tableName.slice(dotIdx + 1);
             try {
-              recovered = await validateTableExists(
-                adapter,
-                `${partB}.${partA}`,
-              );
+              recovered = await validateTableExists(adapter, `${partB}.${partA}`);
               tableName = `${partB}.${partA}`;
             } catch {
               if (!columnName.includes(".")) {
                 try {
-                  recovered = await validateTableExists(
-                    adapter,
-                    `${columnName}.${partA}`,
-                  );
+                  recovered = await validateTableExists(adapter, `${columnName}.${partA}`);
                   tableName = `${columnName}.${partA}`;
                   columnName = partB;
-                } catch {
-                  // ignore
-                }
+                } catch { /* ignore */ }
               }
             }
             if (
@@ -461,7 +465,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
 
         const response: Record<string, unknown> = {
           success: true,
-          column: columnName,
+          column: rawRankColName,
           direction: input.direction ?? input.orderDirection,
           count: result.rows?.length ?? 0,
           rows: result.rows?.map(row => {

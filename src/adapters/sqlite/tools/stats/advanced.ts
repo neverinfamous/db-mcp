@@ -20,7 +20,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier } from "../../../../utils/index.js";
+import { quoteSingleIdentifier, unquoteIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -78,7 +78,9 @@ export function createDistinctValuesTool(
         ) {
           const rec = aliasedParams as Record<string, unknown>;
           if (typeof rec["table"] === "string" && rec["column"] === undefined) {
-            const split = splitDottedTableColumn(rec["table"]);
+            const split =
+              splitDottedTableColumn(rec["table"]) ??
+              splitDottedTableColumn(unquoteIdentifier(rec["table"]));
             if (split !== null) {
               unsplitTableCandidate = rec["table"];
               rec["table"] = split.table;
@@ -88,8 +90,11 @@ export function createDistinctValuesTool(
             typeof rec["column"] === "string" &&
             rec["table"] === undefined
           ) {
-            const split = splitDottedTableColumn(rec["column"]);
+            const split =
+              splitDottedTableColumn(rec["column"]) ??
+              splitDottedTableColumn(unquoteIdentifier(rec["column"]));
             if (split !== null) {
+              unsplitTableCandidate = rec["column"];
               rec["table"] = split.table;
               rec["column"] = split.column;
             }
@@ -244,7 +249,7 @@ export function createDistinctValuesTool(
 
         return {
           success: true,
-          column: columnName,
+          column: rawColName,
           distinctCount: distinctCount,
           values: rawValues,
         };
@@ -293,7 +298,9 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
         ) {
           const rec = aliasedParams as Record<string, unknown>;
           if (typeof rec["table"] === "string" && rec["column"] === undefined) {
-            const split = splitDottedTableColumn(rec["table"]);
+            const split =
+              splitDottedTableColumn(rec["table"]) ??
+              splitDottedTableColumn(unquoteIdentifier(rec["table"]));
             if (split !== null) {
               unsplitTableCandidate = rec["table"];
               rec["table"] = split.table;
@@ -303,8 +310,11 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
             typeof rec["column"] === "string" &&
             rec["table"] === undefined
           ) {
-            const split = splitDottedTableColumn(rec["column"]);
+            const split =
+              splitDottedTableColumn(rec["column"]) ??
+              splitDottedTableColumn(unquoteIdentifier(rec["column"]));
             if (split !== null) {
+              unsplitTableCandidate = rec["column"];
               rec["table"] = split.table;
               rec["column"] = split.column;
             }
@@ -464,7 +474,7 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
 
         return {
           success: true,
-          column: columnName,
+          column: rawColName,
           distinctValues: distinctValues,
           distribution: result.rows?.map((r) => ({
             value: formatCellValue(r["_mcp_val"]),

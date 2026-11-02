@@ -542,6 +542,38 @@ describe("Stats Tools", () => {
       expect(descColSwapped.success).toBe(true);
       expect(descColSwapped.count).toBe(2);
 
+      // Dotted table with column named "desc", outer-quoted 2-part, and nested condition operator map
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.topn_desc" (id INTEGER PRIMARY KEY, "desc" INTEGER)',
+      );
+      await adapter.executeWriteQuery(
+        'INSERT INTO "dot.topn_desc" VALUES (1, 10), (2, 20)',
+      );
+      const dotDesc2Arg = await sqlite.stats.statsTopN(
+        "dot.topn_desc",
+        "desc",
+      );
+      expect(dotDesc2Arg.success).toBe(true);
+      expect(dotDesc2Arg.rows[0]?.["desc"]).toBe(20);
+
+      const dotDescMultiArg = await sqlite.stats.statsTopN(
+        "dot.topn_desc",
+        "desc",
+        2,
+        "asc",
+        ["id", "desc"],
+      );
+      expect(dotDescMultiArg.success).toBe(true);
+      expect(dotDescMultiArg.rows[0]?.["desc"]).toBe(10);
+
+      const outerQuotedTopN = await sqlite.stats.statsTopN(
+        '"sales.amount"',
+        2,
+        { amount: { operator: ">", value: 100 } },
+      );
+      expect(outerQuotedTopN.success).toBe(true);
+      expect(outerQuotedTopN.count).toBe(2);
+
       // Conflicting explicit schema with main.sales should fail with TABLE_NOT_FOUND
       const conflictSchema = (await sqlite.stats.statsTopN({
         table: "main.sales",
@@ -759,6 +791,14 @@ describe("Stats Tools", () => {
       const surrRes = await sqlite.stats.statsDistinct("dist_surrogate.txt");
       expect(surrRes.success).toBe(true);
       expect(surrRes.values).toEqual(["a".repeat(255) + "... (truncated)"]);
+
+      const outerQuotedDist = await sqlite.stats.statsDistinct(
+        '"sales.category"',
+        5,
+        { amount: { operator: ">", value: 200 } },
+      );
+      expect(outerQuotedDist.success).toBe(true);
+      expect(outerQuotedDist.distinctCount).toBe(1);
     });
   });
 
