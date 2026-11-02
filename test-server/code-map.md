@@ -2,7 +2,7 @@
 
 > **Agent-optimized navigation reference.** Read this before searching the codebase. Covers directory layout, handler→tool mapping, type/schema locations, error hierarchy, and key constants.
 >
-> Last updated: October 31, 2026
+> Last updated: November 2, 2026
 
 ---
 
@@ -144,8 +144,16 @@ src/
 │   ├── auto-return.ts              # Last-expression auto-return transform (IIFE helper)
 │   ├── worker-sandbox.ts           # Worker thread sandbox (MessagePort RPC bridge)
 │   ├── worker-script.ts            # Worker thread entry point (isolated-vm restrictions)
-│   ├── api.ts                      # sqlite.* API bridge (exposes tools to sandbox)
+│   ├── api.ts                      # sqlite.* API bridge (SqliteApi, createSqliteApi, toolNameToMethodName)
 │   ├── api-constants.ts            # API bridge constants and JSON-RPC codes
+│   ├── normalization/              # Positional & named parameter normalization (split from api.ts)
+│   │   ├── index.ts                # normalizeParams() entry point
+│   │   ├── types.ts                # PositionalNormalizationState & normalizer signatures
+│   │   ├── primitives.ts           # applyConditionPolymorphism, isSetOrMap, isBinaryOrDateValue, applyMethodAliasDefaults
+│   │   ├── single-arg/             # Single-argument (args.length === 1) normalization
+│   │   ├── array-mapping/          # Phase runner, trailing options vs object-param disambiguation, options merge
+│   │   ├── condition-options/      # getConditionOptionKeys() per-group allowed trailing option key sets
+│   │   └── groups/                 # Per-group positional normalizers (schema, core, introspection, admin, text, stats, window, geo, json, vector)
 │   ├── security.ts                 # Code validation (blocked patterns, injection prevention)
 │   ├── types.ts                    # Sandbox TypeScript types
 │   └── index.ts                    # Barrel

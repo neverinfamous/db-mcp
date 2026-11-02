@@ -1,0 +1,255 @@
+/**
+ * db-mcp - Single-Argument Normalization Entrypoint
+ *
+ * Extracted from normalizeArgs single-arg branch (L851–1745).
+ */
+
+import { ValidationError } from "../../../utils/errors/index.js";
+import {
+  applyConditionPolymorphism,
+  isBinaryOrDateValue,
+  applyMethodAliasDefaults,
+} from "../primitives.js";
+import { normalizeSingleArgAdminIntrospection } from "./admin-introspection.js";
+import { normalizeSingleArgSchemaTextStats } from "./schema-text-stats.js";
+
+export function normalizeSingleArg(
+  arg: unknown,
+  methodName: string,
+  scopedKey: string | undefined,
+  groupName: string | undefined,
+  paramMapping: string | string[] | undefined,
+  preserveFilter: boolean,
+  isListTables: boolean,
+  isListViews: boolean,
+  isListVirtualTables: boolean,
+): unknown {
+  if (arg === null || isBinaryOrDateValue(arg)) {
+    if (
+      arg !== null &&
+      (arg instanceof Set ||
+        Object.prototype.toString.call(arg) === "[object Set]")
+    ) {
+      if (
+        methodName === "indexAudit" ||
+        methodName === "audit" ||
+        scopedKey === "introspection.indexAudit" ||
+        scopedKey === "introspection.audit" ||
+        scopedKey === "introspection.indexes"
+      ) {
+        return { recommendComposite: true, queriesToAnalyze: arg };
+      }
+      if (
+        methodName === "constraintAnalysis" ||
+        (methodName === "constraints" &&
+          groupName !== "schema" &&
+          groupName !== "core") ||
+        scopedKey === "introspection.constraintAnalysis" ||
+        scopedKey === "introspection.constraints"
+      ) {
+        return { checks: arg };
+      }
+      if (
+        methodName === "statsSummary" ||
+        scopedKey === "stats.statsSummary" ||
+        methodName === "summary" ||
+        scopedKey === "stats.summary" ||
+        methodName === "describe" ||
+        scopedKey === "stats.describe" ||
+        methodName === "statsCorrelation" ||
+        scopedKey === "stats.statsCorrelation" ||
+        methodName === "correlation" ||
+        scopedKey === "stats.correlation" ||
+        methodName === "correlate" ||
+        scopedKey === "stats.correlate" ||
+        methodName === "corr" ||
+        scopedKey === "stats.corr" ||
+        methodName === "statsRegression" ||
+        scopedKey === "stats.statsRegression" ||
+        methodName === "regression" ||
+        scopedKey === "stats.regression" ||
+        methodName === "regress" ||
+        scopedKey === "stats.regress" ||
+        methodName === "concat" ||
+        scopedKey === "text.concat" ||
+        methodName === "textConcat" ||
+        scopedKey === "text.textConcat" ||
+        methodName === "detectQueryAnomalies" ||
+        methodName === "anomalies" ||
+        methodName === "detectAnomalies" ||
+        methodName === "queryAnomalies" ||
+        methodName === "statsDetectAnomalies" ||
+        scopedKey === "performance.detectQueryAnomalies" ||
+        scopedKey === "performance.anomalies" ||
+        scopedKey === "performance.detectAnomalies" ||
+        scopedKey === "performance.queryAnomalies" ||
+        scopedKey === "stats.statsDetectAnomalies" ||
+        scopedKey === "stats.detectAnomalies"
+      ) {
+        return { columns: arg };
+      }
+      if (
+        groupName === "geo" &&
+        (methodName === "distance" ||
+          methodName === "dist" ||
+          methodName === "geoDistance")
+      ) {
+        return { points: arg };
+      }
+    }
+    if (
+      arg !== null &&
+      groupName === "geo" &&
+      (methodName === "distance" ||
+        methodName === "dist" ||
+        methodName === "geoDistance") &&
+      ArrayBuffer.isView(arg) &&
+      !(arg instanceof DataView) &&
+      !(arg instanceof Uint8Array) &&
+      !(typeof Buffer !== "undefined" && Buffer.isBuffer(arg))
+    ) {
+      return { points: arg };
+    }
+    if (typeof paramMapping === "string") {
+      const singleRes: Record<string, unknown> = { [paramMapping]: arg };
+      applyMethodAliasDefaults(methodName, singleRes);
+      return singleRes;
+    }
+    if (Array.isArray(paramMapping) && paramMapping[0] !== undefined) {
+      const singleRes: Record<string, unknown> = { [paramMapping[0]]: arg };
+      applyMethodAliasDefaults(methodName, singleRes);
+      return singleRes;
+    }
+    throw new ValidationError(
+      `Positional arguments are not supported for method: ${methodName}. Please use an options object.`,
+    );
+  }
+
+  // Object arg — pass through and normalize keys
+  if (typeof arg === "object" && arg !== null && !Array.isArray(arg)) {
+    const normalized: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(arg)) {
+      const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
+        letter.toUpperCase(),
+      );
+      if (
+        normalized[camelKey] === undefined ||
+        (normalized[camelKey] === null &&
+          value !== null &&
+          value !== undefined) ||
+        (key === camelKey && value !== null && value !== undefined)
+      ) {
+        normalized[camelKey] = value;
+      }
+    }
+    if (
+      methodName === "valid" ||
+      scopedKey === "json.valid" ||
+      methodName === "pretty" ||
+      scopedKey === "json.pretty" ||
+      methodName === "format" ||
+      scopedKey === "json.format" ||
+      methodName === "prettyPrint" ||
+      scopedKey === "json.prettyPrint"
+    ) {
+      if (Object.prototype.toString.call(arg) !== "[object Object]") {
+        return { json: arg };
+      }
+      if (Object.keys(normalized).length > 0) {
+        const jsonOptionKeys = new Set([
+          "json",
+          "data",
+          "value",
+          "text",
+          "str",
+          "input",
+          "doc",
+          "document",
+        ]);
+        if (
+          Object.keys(normalized).length > 1 ||
+          !Object.keys(normalized).some((k) => jsonOptionKeys.has(k))
+        ) {
+          return { json: arg };
+        }
+      }
+    }
+    if (!preserveFilter) {
+      applyConditionPolymorphism(normalized);
+    }
+    applyMethodAliasDefaults(methodName, normalized);
+    return normalized;
+  }
+
+  // Primitive or array arg — use positional mapping
+  if (
+    typeof arg === "string" ||
+    typeof arg === "number" ||
+    typeof arg === "bigint" ||
+    typeof arg === "boolean" ||
+    Array.isArray(arg)
+  ) {
+    if (
+      Array.isArray(arg) &&
+      groupName === "geo" &&
+      (methodName === "distance" ||
+        methodName === "dist" ||
+        methodName === "geoDistance")
+    ) {
+      return { points: arg };
+    }
+    if (
+      Array.isArray(arg) &&
+      (methodName === "detectQueryAnomalies" ||
+        methodName === "anomalies" ||
+        methodName === "detectAnomalies" ||
+        methodName === "queryAnomalies" ||
+        methodName === "statsDetectAnomalies" ||
+        scopedKey === "performance.detectQueryAnomalies" ||
+        scopedKey === "performance.anomalies" ||
+        scopedKey === "performance.detectAnomalies" ||
+        scopedKey === "performance.queryAnomalies" ||
+        scopedKey === "stats.statsDetectAnomalies" ||
+        scopedKey === "stats.detectAnomalies")
+    ) {
+      return { columns: arg };
+    }
+    if (typeof paramMapping === "string") {
+      const singleRes: Record<string, unknown> = { [paramMapping]: arg };
+      applyMethodAliasDefaults(methodName, singleRes);
+      return singleRes;
+    }
+    if (Array.isArray(paramMapping) && paramMapping[0] !== undefined) {
+      const adminRes = normalizeSingleArgAdminIntrospection(
+        arg,
+        methodName,
+        scopedKey,
+        groupName,
+      );
+      if (adminRes !== undefined) {
+        return adminRes;
+      }
+      const schemaTextStatsRes = normalizeSingleArgSchemaTextStats(
+        arg,
+        methodName,
+        scopedKey,
+        groupName,
+        isListTables,
+        isListViews,
+        isListVirtualTables,
+      );
+      if (schemaTextStatsRes !== undefined) {
+        return schemaTextStatsRes;
+      }
+      const singleRes: Record<string, unknown> = { [paramMapping[0]]: arg };
+      applyMethodAliasDefaults(methodName, singleRes);
+      return singleRes;
+    }
+
+    throw new ValidationError(
+      `Positional arguments are not supported for method: ${methodName}. Please use an options object.`,
+    );
+  }
+
+  return arg;
+}

@@ -1,0 +1,293 @@
+import type { PositionalNormalizationState } from "../../types.js";
+import { isRecord } from "../../../../utils/type-guards.js";
+
+export function normalizeAdminCheckAndWal(
+  state: PositionalNormalizationState,
+  methodName: string,
+  scopedKey: string | undefined,
+  _groupName?: string,
+): Record<string, unknown> | undefined {
+  const { args } = state;
+  let { effectiveParamMapping } = state;
+  if (
+    methodName === "integrityCheck" ||
+    methodName === "check" ||
+    scopedKey === "admin.integrityCheck" ||
+    scopedKey === "admin.check"
+  ) {
+    const stripQuotes = (s: string): string =>
+      s.trim().replace(/^["'`[]|["'`\]]$/g, "").trim();
+    const stringArgs = args.filter(
+      (a): a is string =>
+        typeof a === "string" && !/^-?\d+$/.test(a.trim()),
+    );
+    const cleanStr0 = stringArgs[0] !== undefined ? stripQuotes(stringArgs[0]) : "";
+    const cleanStr1 = stringArgs[1] !== undefined ? stripQuotes(stringArgs[1]) : "";
+    const str0IsSchema = ["main", "temp"].includes(cleanStr0.toLowerCase());
+    const str1IsSchema = ["main", "temp"].includes(cleanStr1.toLowerCase());
+    const trailingOpts =
+      args.length >= 2 && isRecord(args[args.length - 1])
+        ? args[args.length - 1]
+        : undefined;
+    const optsHasSchema =
+      isRecord(trailingOpts) &&
+      ("schema" in trailingOpts ||
+        "database" in trailingOpts ||
+        "db" in trailingOpts ||
+        "alias" in trailingOpts);
+    const optsHasTarget =
+      isRecord(trailingOpts) &&
+      ("table" in trailingOpts ||
+        "tableName" in trailingOpts ||
+        "table_name" in trailingOpts ||
+        "target" in trailingOpts ||
+        "name" in trailingOpts ||
+        "tbl" in trailingOpts);
+    const singleStrIsSchema =
+      stringArgs.length === 1 &&
+      ((str0IsSchema && !(optsHasSchema && !optsHasTarget)) ||
+        (optsHasTarget && !optsHasSchema));
+    const firstStrIsSchema =
+      stringArgs.length >= 2 &&
+      ((str0IsSchema && !str1IsSchema) ||
+        (!str1IsSchema && !cleanStr0.includes(".") && cleanStr1.includes(".")));
+
+    const dynamicMapping: string[] = [];
+    const defaultRest = ["tableName", "maxErrors", "schema"];
+    for (const arg of args) {
+      if (
+        (typeof arg === "number" ||
+          typeof arg === "bigint" ||
+          (typeof arg === "string" && /^-?\d+$/.test(arg.trim()))) &&
+        !dynamicMapping.includes("maxErrors")
+      ) {
+        dynamicMapping.push("maxErrors");
+      } else if (typeof arg === "string") {
+        if (singleStrIsSchema && !dynamicMapping.includes("schema")) {
+          dynamicMapping.push("schema");
+        } else if (firstStrIsSchema) {
+          if (!dynamicMapping.includes("schema")) {
+            dynamicMapping.push("schema");
+          } else if (!dynamicMapping.includes("tableName")) {
+            dynamicMapping.push("tableName");
+          }
+        } else {
+          if (!dynamicMapping.includes("tableName")) {
+            dynamicMapping.push("tableName");
+          } else if (!dynamicMapping.includes("schema")) {
+            dynamicMapping.push("schema");
+          }
+        }
+      } else {
+        const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      }
+    }
+    if (dynamicMapping.length > 0) {
+      effectiveParamMapping = dynamicMapping;
+    }
+  }
+  if (methodName === "optimize" || scopedKey === "admin.optimize") {
+    const stripQuotes = (s: string): string =>
+      s.trim().replace(/^["'`[]|["'`\]]$/g, "").trim();
+    const isBoolLike = (val: unknown): boolean =>
+      typeof val === "boolean" ||
+      val === 1 ||
+      val === 0 ||
+      val === 1n ||
+      val === 0n ||
+      (typeof val === "string" &&
+        ["true", "false", "1", "0"].includes(val.trim().toLowerCase()));
+    const stringArgs = args.filter(
+      (a): a is string => typeof a === "string" && !isBoolLike(a),
+    );
+    const cleanStr0 = stringArgs[0] !== undefined ? stripQuotes(stringArgs[0]) : "";
+    const cleanStr1 = stringArgs[1] !== undefined ? stripQuotes(stringArgs[1]) : "";
+    const str0IsSchema = ["main", "temp"].includes(cleanStr0.toLowerCase());
+    const str1IsSchema = ["main", "temp"].includes(cleanStr1.toLowerCase());
+    const trailingOpts =
+      args.length >= 2 && isRecord(args[args.length - 1])
+        ? args[args.length - 1]
+        : undefined;
+    const optsHasSchema =
+      isRecord(trailingOpts) &&
+      ("schema" in trailingOpts ||
+        "database" in trailingOpts ||
+        "db" in trailingOpts ||
+        "alias" in trailingOpts);
+    const optsHasTarget =
+      isRecord(trailingOpts) &&
+      ("table" in trailingOpts ||
+        "tableName" in trailingOpts ||
+        "table_name" in trailingOpts ||
+        "target" in trailingOpts ||
+        "index" in trailingOpts ||
+        "indexName" in trailingOpts ||
+        "index_name" in trailingOpts ||
+        "name" in trailingOpts ||
+        "tbl" in trailingOpts);
+    const singleStrIsSchema =
+      stringArgs.length === 1 &&
+      ((str0IsSchema && !(optsHasSchema && !optsHasTarget)) ||
+        (optsHasTarget && !optsHasSchema));
+    const firstStrIsSchema =
+      stringArgs.length >= 2 &&
+      ((str0IsSchema && !str1IsSchema) ||
+        (!str1IsSchema && !cleanStr0.includes(".") && cleanStr1.includes(".")));
+
+    const dynamicMapping: string[] = [];
+    const boolKeys = ["reindex", "analyze"];
+    const defaultRest = ["table", "reindex", "analyze", "schema"];
+    for (const arg of args) {
+      if (isBoolLike(arg)) {
+        const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
+        if (nextBool !== undefined) {
+          dynamicMapping.push(nextBool);
+        } else {
+          const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      } else if (typeof arg === "string") {
+        if (singleStrIsSchema && !dynamicMapping.includes("schema")) {
+          dynamicMapping.push("schema");
+        } else if (firstStrIsSchema) {
+          if (!dynamicMapping.includes("schema")) {
+            dynamicMapping.push("schema");
+          } else if (!dynamicMapping.includes("table")) {
+            dynamicMapping.push("table");
+          }
+        } else {
+          if (!dynamicMapping.includes("table")) {
+            dynamicMapping.push("table");
+          } else if (!dynamicMapping.includes("schema")) {
+            dynamicMapping.push("schema");
+          }
+        }
+      } else {
+        const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) dynamicMapping.push(fallback);
+      }
+    }
+    if (dynamicMapping.length > 0) {
+      effectiveParamMapping = dynamicMapping;
+    }
+  }
+  if (methodName === "wal" || scopedKey === "admin.wal") {
+    const stripQuotes = (s: string): string =>
+      s.trim().replace(/^["'`[]|["'`\]]$/g, "").trim();
+    const validActions = ["status", "enable", "disable", "checkpoint"];
+    const actionArg =
+      typeof args[0] === "string" ? stripQuotes(args[0]).toLowerCase() : "";
+    const secondActionArg =
+      args.length >= 2 && typeof args[1] === "string"
+        ? stripQuotes(args[1]).toLowerCase()
+        : "";
+    const validModes = ["PASSIVE", "FULL", "RESTART", "TRUNCATE"];
+    const secondArg =
+      args.length >= 2 && typeof args[1] === "string"
+        ? stripQuotes(args[1]).toUpperCase()
+        : "";
+    const thirdArg =
+      args.length >= 3 && typeof args[2] === "string"
+        ? stripQuotes(args[2]).toUpperCase()
+        : "";
+    const secondObjHasActionWithoutSchema =
+      args.length >= 2 &&
+      isRecord(args[1]) &&
+      ("action" in args[1] || "operation" in args[1]) &&
+      !(
+        "schema" in args[1] ||
+        "database" in args[1] ||
+        "db" in args[1] ||
+        "alias" in args[1]
+      );
+    const thirdObjHasNoSchema =
+      args.length >= 3 &&
+      isRecord(args[2]) &&
+      !(
+        "schema" in args[2] ||
+        "database" in args[2] ||
+        "db" in args[2] ||
+        "alias" in args[2]
+      );
+    if (
+      !validActions.includes(actionArg) &&
+      (validActions.includes(secondActionArg) ||
+        secondObjHasActionWithoutSchema)
+    ) {
+      effectiveParamMapping = ["schema", "action", "checkpointMode"];
+    } else if (
+      actionArg === "status" ||
+      actionArg === "enable" ||
+      actionArg === "disable"
+    ) {
+      if (
+        args.length >= 3 &&
+        (args[1] === undefined || validModes.includes(secondArg))
+      ) {
+        effectiveParamMapping = ["action", "checkpointMode", "schema"];
+      } else if (
+        args.length >= 3 &&
+        validModes.includes(thirdArg) &&
+        !validModes.includes(secondArg)
+      ) {
+        effectiveParamMapping = ["action", "schema", "checkpointMode"];
+      } else {
+        effectiveParamMapping = ["action", "schema"];
+      }
+    } else if (actionArg === "checkpoint" && args.length >= 2) {
+      if (
+        !validModes.includes(secondArg) &&
+        (validModes.includes(thirdArg) ||
+          thirdObjHasNoSchema ||
+          secondArg === "MAIN" ||
+          secondArg === "TEMP")
+      ) {
+        effectiveParamMapping = ["action", "schema", "checkpointMode"];
+      }
+    }
+  }
+  state.args = args;
+  state.effectiveParamMapping = effectiveParamMapping;
+  return undefined;
+}
+
+export function normalizeAdminRestore(
+  state: PositionalNormalizationState,
+  methodName: string,
+  scopedKey: string | undefined,
+  _groupName?: string,
+): Record<string, unknown> | undefined {
+  const { args } = state;
+  let { effectiveParamMapping } = state;
+  if (
+    (methodName === "vacuum" || scopedKey === "admin.vacuum") &&
+    (typeof args[0] === "boolean" ||
+      typeof args[0] === "number" ||
+      typeof args[0] === "bigint" ||
+      (typeof args[0] === "string" &&
+        ["true", "false", "1", "0"].includes(args[0].trim().toLowerCase())))
+  ) {
+    effectiveParamMapping = ["analyze", "schema"];
+  }
+
+  if (
+    (methodName === "restore" ||
+      methodName === "load" ||
+      scopedKey === "admin.restore" ||
+      scopedKey === "admin.load") &&
+    (typeof args[0] === "boolean" ||
+      args[0] === 1 ||
+      args[0] === 0 ||
+      args[0] === 1n ||
+      args[0] === 0n ||
+      (typeof args[0] === "string" &&
+        ["true", "false", "1", "0"].includes(args[0].trim().toLowerCase()))) &&
+    (typeof args[1] === "string" || isRecord(args[1]))
+  ) {
+    effectiveParamMapping = ["allowTriggers", "sourcePath"];
+  }
+  state.args = args;
+  state.effectiveParamMapping = effectiveParamMapping;
+  return undefined;
+}
