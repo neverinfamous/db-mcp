@@ -212,6 +212,39 @@ const dbStatOptionalKeys = [
 export const DbStatSchema = z.preprocess(
   (val) => {
     const stripped = stripNullOptionalFields(val ?? {}, dbStatOptionalKeys);
+    if (isRecord(stripped)) {
+      if (stripped["table_name"] === undefined) {
+        delete stripped["table_name"];
+      }
+      const tableKeys = [
+        "table",
+        "tableName",
+        "table_name",
+        "tbl",
+        "target",
+        "name",
+      ];
+      const hasValidTable = tableKeys.some(
+        (k) => typeof stripped[k] === "string" && stripped[k].trim() !== "",
+      );
+      if (hasValidTable) {
+        for (const k of ["tableName", "table_name", "tbl", "target", "name"]) {
+          if (typeof stripped[k] === "string" && stripped[k].trim() === "") {
+            Reflect.deleteProperty(stripped, k);
+          }
+        }
+      }
+      const hasValidSchema = ["schema", "database", "db", "alias"].some(
+        (k) => typeof stripped[k] === "string" && stripped[k].trim() !== "",
+      );
+      if (hasValidSchema || (hasValidTable && stripped["schema"] === undefined)) {
+        for (const k of ["database", "db", "alias"]) {
+          if (typeof stripped[k] === "string" && stripped[k].trim() === "") {
+            Reflect.deleteProperty(stripped, k);
+          }
+        }
+      }
+    }
     const resolved = resolveAliasesMoved(stripped, {
       tableName: "table",
       table_name: "table",

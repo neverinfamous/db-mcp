@@ -1184,6 +1184,18 @@ describe("Admin Tools", () => {
         expect(swappedRes.success).toBe(true);
         expect(swappedRes.table).toBe("dot.ti");
         expect(swappedRes.columns.map((c) => c.name)).toEqual(["id", "ext_col"]);
+
+        const swappedMissingRes = (await tools.get("sqlite_pragma_table_info")?.({
+          table: "aux_ti",
+          schema: "missing_in_aux",
+        })) as {
+          success: boolean;
+          code?: string;
+          details?: { resourceName?: string };
+        };
+        expect(swappedMissingRes.success).toBe(false);
+        expect(swappedMissingRes.code).toBe("TABLE_NOT_FOUND");
+        expect(swappedMissingRes.details?.resourceName).toBe("missing_in_aux");
       } finally {
         await tools.get("sqlite_detach_database")?.({ alias: "aux_ti" });
       }
@@ -1193,12 +1205,33 @@ describe("Admin Tools", () => {
       )?.({
         tbl: ".lead_ti",
         schema: null,
+        table_name: null,
+        tableName: "",
+        db: "   ",
       })) as { success: boolean; columns: { name: string }[] };
       expect(tblAliasNullSchemaRes.success).toBe(true);
       expect(tblAliasNullSchemaRes.columns.map((c) => c.name)).toEqual([
         "id",
         "label",
       ]);
+
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        timestamp: new Date(),
+        requestId: "test-dbstat-cm",
+        scopes: ["read", "write", "admin"],
+      }).createSandboxBindings() as {
+        admin: {
+          dbstat: (...args: unknown[]) => Promise<{
+            success: boolean;
+            summarized?: boolean;
+            stats?: Record<string, unknown>[];
+            objects?: { name: string }[];
+          }>;
+        };
+      };
+      const cmQuotedBoolNum = await api.admin.dbstat(".lead_ti", '"false"', '"5"');
+      expect(cmQuotedBoolNum.success).toBe(true);
+      expect(Array.isArray(cmQuotedBoolNum.stats)).toBe(true);
     });
   });
 

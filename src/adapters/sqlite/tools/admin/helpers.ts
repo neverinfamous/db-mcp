@@ -803,9 +803,25 @@ export function enrichAdminResourceError(
     response.code !== "FILE_NOT_FOUND" &&
     response.details?.["resourceType"] !== "file"
   ) {
+    const existingResource =
+      typeof response.details?.["resourceName"] === "string"
+        ? response.details["resourceName"]
+        : undefined;
+    const unquotedSchema =
+      schemaParam !== undefined
+        ? unquoteIdentifier(schemaParam.trim()).trim()
+        : undefined;
+    const isSwappedSchemaTarget =
+      resolvedTargetInput === undefined &&
+      existingResource !== undefined &&
+      schemaParam !== undefined &&
+      unquotedSchema !== undefined &&
+      (existingResource === schemaParam.trim() ||
+        existingResource === unquotedSchema ||
+        existingResource.toLowerCase().endsWith(`.${unquotedSchema.toLowerCase()}`));
     response.details = {
       ...response.details,
-      resourceName: target,
+      resourceName: isSwappedSchemaTarget ? schemaParam.trim() : target,
     };
   }
 }

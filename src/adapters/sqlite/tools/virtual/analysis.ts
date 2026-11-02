@@ -29,6 +29,7 @@ import {
 import { DbStatSchema, type DbStatInput } from "../../schemas/virtual.js";
 import { rowString, rowNumber, rowStringOrNull } from "../../../../utils/row-accessors.js";
 import {
+  buildAdminSchemaSearchOrder,
   checkAdminObjectExistsInDb,
   getAttachedDatabaseNames,
   validateAdminSchemaIdentifier,
@@ -56,14 +57,24 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             (trimmedTarget.startsWith("'") && trimmedTarget.endsWith("'")) ||
             (trimmedTarget.startsWith("`") && trimmedTarget.endsWith("`")) ||
             (trimmedTarget.startsWith("[") && trimmedTarget.endsWith("]"));
-          if (!isTargetQuoted && /^\.+$/.test(trimmedTarget)) {
+          if (
+            (!isTargetQuoted && /^\.+$/.test(trimmedTarget)) ||
+            unquoteIdentifier(trimmedTarget).trim() === "" ||
+            /^(""|''|``|\[\]|\s*["'`[][\s]*["'`\]])\./.test(trimmedTarget)
+          ) {
             quoteSingleIdentifier("");
           }
           const rawUnquoted = unquoteIdentifier(input.table);
           quoteSingleIdentifier(rawUnquoted);
           const parsed = parseTableReference(input.table);
           if (parsed.schema !== undefined) {
-            if (!isTargetQuoted && /^\.+$/.test(parsed.table.trim())) {
+            if (
+              (!isTargetQuoted && /^\.+$/.test(parsed.table.trim())) ||
+              parsed.table.trim() === "" ||
+              (parsed.schema !== undefined &&
+                parsed.schema !== "" &&
+                parsed.schema.trim() === "")
+            ) {
               quoteSingleIdentifier("");
             }
             quoteSingleIdentifier(parsed.table);
@@ -158,32 +169,94 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
                 (trimmedTarget.startsWith("[") && trimmedTarget.endsWith("]"));
               parsed = parseTableReference(swappedTable);
               try {
-                if (!isTargetQuoted && /^\.+$/.test(trimmedTarget)) {
+                if (
+                  (!isTargetQuoted && /^\.+$/.test(trimmedTarget)) ||
+                  unquotedRaw.trim() === ""
+                ) {
                   quoteSingleIdentifier("");
                 }
-                quoteSingleIdentifier(unquotedRaw);
+                quoteSingleIdentifier(unquotedRaw.trim());
                 if (parsed.schema !== undefined) {
-                  if (!isTargetQuoted && /^\.+$/.test(parsed.table.trim())) {
+                  if (
+                    (!isTargetQuoted && /^\.+$/.test(parsed.table.trim())) ||
+                    parsed.table.trim() === ""
+                  ) {
                     quoteSingleIdentifier("");
                   }
-                  quoteSingleIdentifier(parsed.table);
+                  quoteSingleIdentifier(parsed.table.trim());
                   if (
                     parsed.schema !== "" ||
-                    /^(""|''|``|\[\])\./.test(trimmedTarget)
+                    /^(""|''|``|\[\]|\s*["'`[][\s]*["'`\]])\./.test(
+                      trimmedTarget,
+                    )
                   ) {
-                    quoteSingleIdentifier(parsed.schema);
+                    quoteSingleIdentifier(parsed.schema.trim());
                   }
                 }
               } catch (error: unknown) {
                 return formatHandlerError(error);
               }
             } else {
-              try {
-                normalizedSchema = validateAdminSchemaIdentifier(
-                  input.schema ?? normalizedSchema,
-                );
-              } catch (error: unknown) {
-                return formatHandlerError(error);
+              const searchOrder = buildAdminSchemaSearchOrder(attachedDbs);
+              let schemaParamExistsAsTable = false;
+              let targetExistsAsTable = false;
+              if (normalizedSchema !== "") {
+                for (const sName of searchOrder) {
+                  if (
+                    !schemaParamExistsAsTable &&
+                    (await checkAdminObjectExistsInDb(
+                      adapter,
+                      sName,
+                      normalizedSchema,
+                    ))
+                  ) {
+                    schemaParamExistsAsTable = true;
+                  }
+                  if (
+                    !targetExistsAsTable &&
+                    unquotedRaw.trim() !== "" &&
+                    (await checkAdminObjectExistsInDb(
+                      adapter,
+                      sName,
+                      unquotedRaw.trim(),
+                    ))
+                  ) {
+                    targetExistsAsTable = true;
+                  }
+                }
+              }
+              if (schemaParamExistsAsTable && !targetExistsAsTable) {
+                try {
+                  const validatedSwappedSchema = validateAdminSchemaIdentifier(
+                    input.table,
+                  );
+                  const swappedTable = input.schema ?? normalizedSchema;
+                  effectiveTableInput = swappedTable;
+                  normalizedSchema = validatedSwappedSchema;
+                  dbName = normalizeDbName(validatedSwappedSchema);
+                  unquotedRaw = unquoteIdentifier(swappedTable);
+                  trimmedTarget = swappedTable.trim();
+                  isTargetQuoted =
+                    (trimmedTarget.startsWith('"') &&
+                      trimmedTarget.endsWith('"')) ||
+                    (trimmedTarget.startsWith("'") &&
+                      trimmedTarget.endsWith("'")) ||
+                    (trimmedTarget.startsWith("`") &&
+                      trimmedTarget.endsWith("`")) ||
+                    (trimmedTarget.startsWith("[") &&
+                      trimmedTarget.endsWith("]"));
+                  parsed = parseTableReference(swappedTable);
+                } catch (error: unknown) {
+                  return formatHandlerError(error);
+                }
+              } else {
+                try {
+                  normalizedSchema = validateAdminSchemaIdentifier(
+                    input.schema ?? normalizedSchema,
+                  );
+                } catch (error: unknown) {
+                  return formatHandlerError(error);
+                }
               }
             }
           }

@@ -159,29 +159,70 @@ export const PragmaSettingsSchema = z.preprocess(
 );
 
 export const PragmaTableInfoSchema = z.preprocess(
-  (val) =>
-    stripNullOptionalFields(
-      resolveAliasesMoved(val, {
-        tableName: "table",
-        table_name: "table",
-        tbl: "table",
-        target: "table",
-        name: "table",
-        database: "schema",
-        db: "schema",
-        alias: "schema",
-      }),
-      [
+  (val) => {
+    const preStripped = stripNullOptionalFields(val, [
+      "tableName",
+      "table_name",
+      "tbl",
+      "target",
+      "name",
+      "schema",
+      "database",
+      "db",
+      "alias",
+    ]);
+    if (isRecord(preStripped)) {
+      if (preStripped["table_name"] === undefined) {
+        Reflect.deleteProperty(preStripped, "table_name");
+      }
+      const tableKeys = [
+        "table",
         "tableName",
+        "table_name",
         "tbl",
         "target",
         "name",
-        "schema",
-        "database",
-        "db",
-        "alias",
-      ],
-    ),
+      ];
+      const hasValidTable = tableKeys.some(
+        (k) =>
+          typeof preStripped[k] === "string" && preStripped[k].trim() !== "",
+      );
+      if (hasValidTable) {
+        for (const k of ["tableName", "table_name", "tbl", "target", "name"]) {
+          if (
+            typeof preStripped[k] === "string" &&
+            preStripped[k].trim() === ""
+          ) {
+            Reflect.deleteProperty(preStripped, k);
+          }
+        }
+      }
+      const hasValidSchema = ["schema", "database", "db", "alias"].some(
+        (k) =>
+          typeof preStripped[k] === "string" && preStripped[k].trim() !== "",
+      );
+      if (hasValidSchema || (hasValidTable && preStripped["schema"] === undefined)) {
+        for (const k of ["database", "db", "alias"]) {
+          if (
+            typeof preStripped[k] === "string" &&
+            preStripped[k].trim() === ""
+          ) {
+            Reflect.deleteProperty(preStripped, k);
+          }
+        }
+      }
+    }
+    return resolveAliasesMoved(preStripped, {
+      tableName: "table",
+      table_name: "table",
+      tbl: "table",
+      target: "table",
+      name: "table",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
+    });
+  },
   z
     .object({
       table: pragmaTableField.describe(

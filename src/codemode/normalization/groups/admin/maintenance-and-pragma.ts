@@ -122,10 +122,27 @@ export function normalizeAdminDbstatAndReindex(
       "excludeSystemTables",
       "schema",
     ];
+    const stripQuotes = (s: string): string =>
+      s
+        .trim()
+        .replace(/^["'`]|["'`]$/g, "")
+        .trim();
     const isBoolStr = (s: string): boolean =>
-      ["true", "false"].includes(s.trim().toLowerCase());
+      ["true", "false"].includes(stripQuotes(s).toLowerCase());
     const isNumStr = (s: string): boolean =>
-      s.trim() !== "" && !isBoolStr(s) && /^-?\d+$/.test(s.trim());
+      stripQuotes(s) !== "" && !isBoolStr(s) && /^-?\d+$/.test(stripQuotes(s));
+    const isBinaryBoolVal = (val: unknown): boolean =>
+      val === 0 ||
+      val === 1 ||
+      val === 0n ||
+      val === 1n ||
+      (typeof val === "string" && ["0", "1"].includes(stripQuotes(val)));
+    const numericLikeArgs = args.filter(
+      (a) =>
+        typeof a === "number" ||
+        typeof a === "bigint" ||
+        (typeof a === "string" && isNumStr(a)),
+    );
     const cleanSchemaStr = (s: string): string =>
       s
         .trim()
@@ -170,7 +187,11 @@ export function normalizeAdminDbstatAndReindex(
     for (const arg of args) {
       if (
         typeof arg === "boolean" ||
-        (typeof arg === "string" && isBoolStr(arg))
+        (typeof arg === "string" && isBoolStr(arg)) ||
+        (isBinaryBoolVal(arg) &&
+          (dynamicMapping.includes("limit") ||
+            (!dynamicMapping.includes("summarize") &&
+              numericLikeArgs.length >= 2)))
       ) {
         const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
         if (nextBool !== undefined) {

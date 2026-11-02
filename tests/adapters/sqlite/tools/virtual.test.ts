@@ -463,6 +463,8 @@ describe("Virtual Table Tools", () => {
 
       const nullAndBigIntRes = (await tools.get("sqlite_dbstat")?.({
         tbl: ".lead_temp_stat",
+        tableName: "",
+        db: "  ",
         schema: null,
         summarize: 1n,
         limit: 5n,
@@ -475,6 +477,25 @@ describe("Virtual Table Tools", () => {
       expect(nullAndBigIntRes.success).toBe(true);
       expect(nullAndBigIntRes.summarized).toBe(true);
       expect(nullAndBigIntRes.objects?.[0]?.name).toBe(".lead_temp_stat");
+
+      const quotedWsTableRes = (await tools.get("sqlite_dbstat")?.({
+        table: '"   "',
+      })) as { success: boolean; code?: string };
+      expect(quotedWsTableRes.success).toBe(false);
+      expect(quotedWsTableRes.code).toBe("INVALID_IDENTIFIER");
+
+      const quotedWsSchemaPrefixRes = (await tools.get("sqlite_dbstat")?.({
+        table: '"   ".items',
+      })) as { success: boolean; code?: string };
+      expect(quotedWsSchemaPrefixRes.success).toBe(false);
+      expect(quotedWsSchemaPrefixRes.code).toBe("INVALID_IDENTIFIER");
+
+      await expect(
+        tools.get("sqlite_dbstat")?.({
+          table: "no_such_db",
+          schema: "items",
+        }),
+      ).rejects.toThrow("Table 'no_such_db.items' not found");
     });
   });
 
