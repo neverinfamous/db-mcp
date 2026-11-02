@@ -497,44 +497,69 @@ export function createWindowRankTool(
             if (!resolvedDotted) {
               const splitTbl = splitDottedTableColumn(input.table);
               if (splitTbl !== null) {
-                let resolvedSplitTable: string | undefined;
-                try {
-                  tableCheck = await validateTableExists(
-                    adapter,
-                    splitTbl.table,
-                  );
-                  resolvedSplitTable = splitTbl.table;
-                } catch {
-                  if (splitTbl.table.includes(".")) {
-                    const parsedSub = parseTableReference(splitTbl.table);
-                    if (
-                      parsedSub.schema !== undefined &&
-                      parsedSub.schema !== "" &&
-                      /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(parsedSub.table)
-                    ) {
-                      const swappedSubPart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
-                        parsedSub.schema,
-                      )
-                        ? parsedSub.schema
-                        : quoteSingleIdentifier(parsedSub.schema);
-                      const swappedSub = `${parsedSub.table}.${swappedSubPart}`;
-                      try {
-                        tableCheck = await validateTableExists(
-                          adapter,
-                          swappedSub,
-                        );
-                        resolvedSplitTable = swappedSub;
-                      } catch {
-                        // ignore
+                const cleanOrderSchema = unquoteIdentifier(
+                  input.orderBy.trim(),
+                );
+                if (
+                  input.partitionBy === undefined &&
+                  /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanOrderSchema)
+                ) {
+                  const schemaTableCandidate = `${cleanOrderSchema}.${splitTbl.table}`;
+                  try {
+                    tableCheck = await validateTableExists(
+                      adapter,
+                      schemaTableCandidate,
+                    );
+                    input.table = schemaTableCandidate;
+                    input.orderBy = splitTbl.column;
+                    resolvedDotted = true;
+                  } catch {
+                    // fall through
+                  }
+                }
+                if (!resolvedDotted) {
+                  let resolvedSplitTable: string | undefined;
+                  try {
+                    tableCheck = await validateTableExists(
+                      adapter,
+                      splitTbl.table,
+                    );
+                    resolvedSplitTable = splitTbl.table;
+                  } catch {
+                    if (splitTbl.table.includes(".")) {
+                      const parsedSub = parseTableReference(splitTbl.table);
+                      if (
+                        parsedSub.schema !== undefined &&
+                        parsedSub.schema !== "" &&
+                        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(parsedSub.table)
+                      ) {
+                        const swappedSubPart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
+                          parsedSub.schema,
+                        )
+                          ? parsedSub.schema
+                          : quoteSingleIdentifier(parsedSub.schema);
+                        const swappedSub = `${parsedSub.table}.${swappedSubPart}`;
+                        try {
+                          tableCheck = await validateTableExists(
+                            adapter,
+                            swappedSub,
+                          );
+                          resolvedSplitTable = swappedSub;
+                        } catch {
+                          // ignore
+                        }
                       }
                     }
                   }
-                }
-                if (resolvedSplitTable !== undefined && tableCheck !== undefined) {
-                  input.partitionBy ??= input.orderBy;
-                  input.orderBy = splitTbl.column;
-                  input.table = resolvedSplitTable;
-                  resolvedDotted = true;
+                  if (
+                    resolvedSplitTable !== undefined &&
+                    tableCheck !== undefined
+                  ) {
+                    input.partitionBy ??= input.orderBy;
+                    input.orderBy = splitTbl.column;
+                    input.table = resolvedSplitTable;
+                    resolvedDotted = true;
+                  }
                 }
               }
             }
@@ -589,6 +614,36 @@ export function createWindowRankTool(
                   }
                 }
               }
+            }
+          } else if (
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
+            input.orderBy.includes(".")
+          ) {
+            const splitOrder = splitDottedTableColumn(input.orderBy);
+            if (splitOrder !== null) {
+              const candidateFromOrderSplit = `${cleanSchemaCandidate}.${splitOrder.table}`;
+              try {
+                tableCheck = await validateTableExists(
+                  adapter,
+                  candidateFromOrderSplit,
+                );
+                input.table = candidateFromOrderSplit;
+                input.orderBy = splitOrder.column;
+              } catch {
+                const swappedFromOrderSplit = `${unquoteIdentifier(splitOrder.table)}.${input.table.trim()}`;
+                try {
+                  tableCheck = await validateTableExists(
+                    adapter,
+                    swappedFromOrderSplit,
+                  );
+                  input.table = swappedFromOrderSplit;
+                  input.orderBy = splitOrder.column;
+                } catch {
+                  throw err;
+                }
+              }
+            } else {
+              throw err;
             }
           } else {
             throw err;
@@ -1305,44 +1360,69 @@ export function createWindowRowNumberTool(adapter: SqliteAdapter): ToolDefinitio
             if (!resolvedDotted) {
               const splitTbl = splitDottedTableColumn(input.table);
               if (splitTbl !== null) {
-                let resolvedSplitTable: string | undefined;
-                try {
-                  tableCheck = await validateTableExists(
-                    adapter,
-                    splitTbl.table,
-                  );
-                  resolvedSplitTable = splitTbl.table;
-                } catch {
-                  if (splitTbl.table.includes(".")) {
-                    const parsedSub = parseTableReference(splitTbl.table);
-                    if (
-                      parsedSub.schema !== undefined &&
-                      parsedSub.schema !== "" &&
-                      /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(parsedSub.table)
-                    ) {
-                      const swappedSubPart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
-                        parsedSub.schema,
-                      )
-                        ? parsedSub.schema
-                        : quoteSingleIdentifier(parsedSub.schema);
-                      const swappedSub = `${parsedSub.table}.${swappedSubPart}`;
-                      try {
-                        tableCheck = await validateTableExists(
-                          adapter,
-                          swappedSub,
-                        );
-                        resolvedSplitTable = swappedSub;
-                      } catch {
-                        // ignore
+                const cleanOrderSchema = unquoteIdentifier(
+                  input.orderBy.trim(),
+                );
+                if (
+                  input.partitionBy === undefined &&
+                  /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanOrderSchema)
+                ) {
+                  const schemaTableCandidate = `${cleanOrderSchema}.${splitTbl.table}`;
+                  try {
+                    tableCheck = await validateTableExists(
+                      adapter,
+                      schemaTableCandidate,
+                    );
+                    input.table = schemaTableCandidate;
+                    input.orderBy = splitTbl.column;
+                    resolvedDotted = true;
+                  } catch {
+                    // fall through
+                  }
+                }
+                if (!resolvedDotted) {
+                  let resolvedSplitTable: string | undefined;
+                  try {
+                    tableCheck = await validateTableExists(
+                      adapter,
+                      splitTbl.table,
+                    );
+                    resolvedSplitTable = splitTbl.table;
+                  } catch {
+                    if (splitTbl.table.includes(".")) {
+                      const parsedSub = parseTableReference(splitTbl.table);
+                      if (
+                        parsedSub.schema !== undefined &&
+                        parsedSub.schema !== "" &&
+                        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(parsedSub.table)
+                      ) {
+                        const swappedSubPart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
+                          parsedSub.schema,
+                        )
+                          ? parsedSub.schema
+                          : quoteSingleIdentifier(parsedSub.schema);
+                        const swappedSub = `${parsedSub.table}.${swappedSubPart}`;
+                        try {
+                          tableCheck = await validateTableExists(
+                            adapter,
+                            swappedSub,
+                          );
+                          resolvedSplitTable = swappedSub;
+                        } catch {
+                          // ignore
+                        }
                       }
                     }
                   }
-                }
-                if (resolvedSplitTable !== undefined && tableCheck !== undefined) {
-                  input.partitionBy ??= input.orderBy;
-                  input.orderBy = splitTbl.column;
-                  input.table = resolvedSplitTable;
-                  resolvedDotted = true;
+                  if (
+                    resolvedSplitTable !== undefined &&
+                    tableCheck !== undefined
+                  ) {
+                    input.partitionBy ??= input.orderBy;
+                    input.orderBy = splitTbl.column;
+                    input.table = resolvedSplitTable;
+                    resolvedDotted = true;
+                  }
                 }
               }
             }
@@ -1397,6 +1477,36 @@ export function createWindowRowNumberTool(adapter: SqliteAdapter): ToolDefinitio
                   }
                 }
               }
+            }
+          } else if (
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
+            input.orderBy.includes(".")
+          ) {
+            const splitOrder = splitDottedTableColumn(input.orderBy);
+            if (splitOrder !== null) {
+              const candidateFromOrderSplit = `${cleanSchemaCandidate}.${splitOrder.table}`;
+              try {
+                tableCheck = await validateTableExists(
+                  adapter,
+                  candidateFromOrderSplit,
+                );
+                input.table = candidateFromOrderSplit;
+                input.orderBy = splitOrder.column;
+              } catch {
+                const swappedFromOrderSplit = `${unquoteIdentifier(splitOrder.table)}.${input.table.trim()}`;
+                try {
+                  tableCheck = await validateTableExists(
+                    adapter,
+                    swappedFromOrderSplit,
+                  );
+                  input.table = swappedFromOrderSplit;
+                  input.orderBy = splitOrder.column;
+                } catch {
+                  throw err;
+                }
+              }
+            } else {
+              throw err;
             }
           } else {
             throw err;
@@ -2702,44 +2812,69 @@ export function createWindowNtileTool(adapter: SqliteAdapter): ToolDefinition {
             if (!resolvedDotted) {
               const splitTbl = splitDottedTableColumn(input.table);
               if (splitTbl !== null) {
-                let resolvedSplitTable: string | undefined;
-                try {
-                  tableCheck = await validateTableExists(
-                    adapter,
-                    splitTbl.table,
-                  );
-                  resolvedSplitTable = splitTbl.table;
-                } catch {
-                  if (splitTbl.table.includes(".")) {
-                    const parsedSub = parseTableReference(splitTbl.table);
-                    if (
-                      parsedSub.schema !== undefined &&
-                      parsedSub.schema !== "" &&
-                      /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(parsedSub.table)
-                    ) {
-                      const swappedSubPart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
-                        parsedSub.schema,
-                      )
-                        ? parsedSub.schema
-                        : quoteSingleIdentifier(parsedSub.schema);
-                      const swappedSub = `${parsedSub.table}.${swappedSubPart}`;
-                      try {
-                        tableCheck = await validateTableExists(
-                          adapter,
-                          swappedSub,
-                        );
-                        resolvedSplitTable = swappedSub;
-                      } catch {
-                        // ignore
+                const cleanOrderSchema = unquoteIdentifier(
+                  input.orderBy.trim(),
+                );
+                if (
+                  input.partitionBy === undefined &&
+                  /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanOrderSchema)
+                ) {
+                  const schemaTableCandidate = `${cleanOrderSchema}.${splitTbl.table}`;
+                  try {
+                    tableCheck = await validateTableExists(
+                      adapter,
+                      schemaTableCandidate,
+                    );
+                    input.table = schemaTableCandidate;
+                    input.orderBy = splitTbl.column;
+                    resolvedDotted = true;
+                  } catch {
+                    // fall through
+                  }
+                }
+                if (!resolvedDotted) {
+                  let resolvedSplitTable: string | undefined;
+                  try {
+                    tableCheck = await validateTableExists(
+                      adapter,
+                      splitTbl.table,
+                    );
+                    resolvedSplitTable = splitTbl.table;
+                  } catch {
+                    if (splitTbl.table.includes(".")) {
+                      const parsedSub = parseTableReference(splitTbl.table);
+                      if (
+                        parsedSub.schema !== undefined &&
+                        parsedSub.schema !== "" &&
+                        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(parsedSub.table)
+                      ) {
+                        const swappedSubPart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
+                          parsedSub.schema,
+                        )
+                          ? parsedSub.schema
+                          : quoteSingleIdentifier(parsedSub.schema);
+                        const swappedSub = `${parsedSub.table}.${swappedSubPart}`;
+                        try {
+                          tableCheck = await validateTableExists(
+                            adapter,
+                            swappedSub,
+                          );
+                          resolvedSplitTable = swappedSub;
+                        } catch {
+                          // ignore
+                        }
                       }
                     }
                   }
-                }
-                if (resolvedSplitTable !== undefined && tableCheck !== undefined) {
-                  input.partitionBy ??= input.orderBy;
-                  input.orderBy = splitTbl.column;
-                  input.table = resolvedSplitTable;
-                  resolvedDotted = true;
+                  if (
+                    resolvedSplitTable !== undefined &&
+                    tableCheck !== undefined
+                  ) {
+                    input.partitionBy ??= input.orderBy;
+                    input.orderBy = splitTbl.column;
+                    input.table = resolvedSplitTable;
+                    resolvedDotted = true;
+                  }
                 }
               }
             }
@@ -2794,6 +2929,36 @@ export function createWindowNtileTool(adapter: SqliteAdapter): ToolDefinition {
                   }
                 }
               }
+            }
+          } else if (
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
+            input.orderBy.includes(".")
+          ) {
+            const splitOrder = splitDottedTableColumn(input.orderBy);
+            if (splitOrder !== null) {
+              const candidateFromOrderSplit = `${cleanSchemaCandidate}.${splitOrder.table}`;
+              try {
+                tableCheck = await validateTableExists(
+                  adapter,
+                  candidateFromOrderSplit,
+                );
+                input.table = candidateFromOrderSplit;
+                input.orderBy = splitOrder.column;
+              } catch {
+                const swappedFromOrderSplit = `${unquoteIdentifier(splitOrder.table)}.${input.table.trim()}`;
+                try {
+                  tableCheck = await validateTableExists(
+                    adapter,
+                    swappedFromOrderSplit,
+                  );
+                  input.table = swappedFromOrderSplit;
+                  input.orderBy = splitOrder.column;
+                } catch {
+                  throw err;
+                }
+              }
+            } else {
+              throw err;
             }
           } else {
             throw err;

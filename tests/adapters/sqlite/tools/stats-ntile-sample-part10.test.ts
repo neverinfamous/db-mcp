@@ -259,4 +259,111 @@ describe("windowNtile & statsSample Part 10 Edge Cases", () => {
     expect(methodFirstPos.method).toBe("systematic");
     expect(methodFirstPos.sampleSize).toBe(3);
   });
+
+  it("supports attached-schema dotted table.column positional calls (normal and swapped) in windowNtile and statsSample", async () => {
+    for (const db of [adapter, nativeAdapter]) {
+      await db.executeScript("ATTACH DATABASE ':memory:' AS aux_p2");
+      await db.executeWriteQuery(`
+        CREATE TABLE aux_p2.ntile_stress (
+          id INTEGER PRIMARY KEY,
+          grp TEXT,
+          "order-val" REAL
+        )
+      `);
+      await db.executeWriteQuery(`
+        INSERT INTO aux_p2.ntile_stress (id, grp, "order-val") VALUES
+        (1, 'A', 10.5),
+        (2, 'A', 20.5),
+        (3, 'B', 30.5),
+        (4, 'B', 40.5)
+      `);
+      await db.executeWriteQuery(`
+        CREATE TABLE aux_p2.sample_stress (
+          id INTEGER PRIMARY KEY,
+          grp TEXT,
+          "val-col" REAL
+        )
+      `);
+      await db.executeWriteQuery(`
+        INSERT INTO aux_p2.sample_stress (id, grp, "val-col") VALUES
+        (1, 'X', 1.1),
+        (2, 'X', 2.2),
+        (3, 'Y', 3.3),
+        (4, 'Y', 4.4)
+      `);
+    }
+
+    const toolDefs = [
+      ...adapter.getToolDefinitions(),
+      ...getWindowTools(nativeAdapter),
+    ];
+    const api = createSqliteApi(toolDefs, {
+      timestamp: new Date(),
+      requestId: "test-req-attached-p10",
+    });
+    const bindings = api.createSandboxBindings();
+    const statsApi = bindings["stats"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+
+    // windowNtile (WASM adapter) attached schema + dotted table.orderBy (normal and swapped)
+    const wasmSchemaDotted = (await statsApi["windowNtile"]?.(
+      "aux_p2",
+      'ntile_stress."order-val"',
+      2,
+    )) as { success: boolean; buckets: number; rowCount: number };
+    expect(wasmSchemaDotted.success).toBe(true);
+    expect(wasmSchemaDotted.buckets).toBe(2);
+    expect(wasmSchemaDotted.rowCount).toBe(4);
+
+    const wasmDottedSchema = (await statsApi["windowNtile"]?.(
+      'ntile_stress."order-val"',
+      "aux_p2",
+      2,
+    )) as { success: boolean; buckets: number; rowCount: number };
+    expect(wasmDottedSchema.success).toBe(true);
+    expect(wasmDottedSchema.buckets).toBe(2);
+    expect(wasmDottedSchema.rowCount).toBe(4);
+
+    // ntile (Native adapter) attached schema + dotted table.orderBy (normal and swapped)
+    const nativeSchemaDotted = (await statsApi["ntile"]?.(
+      "aux_p2",
+      'ntile_stress."order-val"',
+      2,
+    )) as { success: boolean; buckets: number; rowCount: number };
+    expect(nativeSchemaDotted.success).toBe(true);
+    expect(nativeSchemaDotted.buckets).toBe(2);
+    expect(nativeSchemaDotted.rowCount).toBe(4);
+
+    const nativeDottedSchema = (await statsApi["ntile"]?.(
+      'ntile_stress."order-val"',
+      "aux_p2",
+      2,
+    )) as { success: boolean; buckets: number; rowCount: number };
+    expect(nativeDottedSchema.success).toBe(true);
+    expect(nativeDottedSchema.buckets).toBe(2);
+    expect(nativeDottedSchema.rowCount).toBe(4);
+
+    // statsSample attached schema + dotted table.strataColumn (normal and swapped)
+    const sampleSchemaDotted = (await statsApi["statsSample"]?.(
+      "aux_p2",
+      "sample_stress.grp",
+      "stratified",
+      2,
+    )) as { success: boolean; method: string; sampleSize: number };
+    expect(sampleSchemaDotted.success).toBe(true);
+    expect(sampleSchemaDotted.method).toBe("stratified");
+    expect(sampleSchemaDotted.sampleSize).toBe(2);
+
+    const sampleDottedSchema = (await statsApi["statsSample"]?.(
+      "sample_stress.grp",
+      "aux_p2",
+      "stratified",
+      2,
+    )) as { success: boolean; method: string; sampleSize: number };
+    expect(sampleDottedSchema.success).toBe(true);
+    expect(sampleDottedSchema.method).toBe("stratified");
+    expect(sampleDottedSchema.sampleSize).toBe(2);
+  });
 });

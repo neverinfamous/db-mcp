@@ -134,20 +134,70 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
                 // fall through
               }
             }
-            if (
-              !recoveredFromDot &&
-              input.strataColumn === undefined &&
-              input.method === "stratified"
-            ) {
+            if (!recoveredFromDot) {
               const split = splitDottedTableColumn(input.table);
               if (split !== null) {
-                try {
-                  tableCheck = await validateTableExists(adapter, split.table);
-                  input.table = split.table;
-                  input.strataColumn = split.column;
-                  recoveredFromDot = true;
-                } catch {
-                  // fall through
+                if (
+                  input.strataColumn === undefined &&
+                  input.method === "stratified"
+                ) {
+                  try {
+                    tableCheck = await validateTableExists(
+                      adapter,
+                      split.table,
+                    );
+                    input.table = split.table;
+                    input.strataColumn = split.column;
+                    recoveredFromDot = true;
+                  } catch {
+                    // fall through
+                  }
+                }
+                if (
+                  !recoveredFromDot &&
+                  input.strataColumn !== undefined &&
+                  input.strataColumn.trim() !== ""
+                ) {
+                  const cleanStrataSchema = unquoteIdentifier(
+                    input.strataColumn.trim(),
+                  );
+                  if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanStrataSchema)) {
+                    const schemaTableCandidate = `${cleanStrataSchema}.${split.table}`;
+                    try {
+                      tableCheck = await validateTableExists(
+                        adapter,
+                        schemaTableCandidate,
+                      );
+                      input.table = schemaTableCandidate;
+                      input.strataColumn = split.column;
+                      recoveredFromDot = true;
+                    } catch {
+                      // fall through
+                    }
+                  }
+                }
+                if (!recoveredFromDot && split.table.includes(".")) {
+                  const innerSplit = splitDottedTableColumn(split.table);
+                  const cleanTrailingSchema = unquoteIdentifier(
+                    split.column.trim(),
+                  );
+                  if (
+                    innerSplit !== null &&
+                    /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanTrailingSchema)
+                  ) {
+                    const schemaTableCandidate = `${cleanTrailingSchema}.${innerSplit.table}`;
+                    try {
+                      tableCheck = await validateTableExists(
+                        adapter,
+                        schemaTableCandidate,
+                      );
+                      input.table = schemaTableCandidate;
+                      input.strataColumn ??= innerSplit.column;
+                      recoveredFromDot = true;
+                    } catch {
+                      // fall through
+                    }
+                  }
                 }
               }
             }

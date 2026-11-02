@@ -15176,7 +15176,21 @@ function normalizePositionalPhase6(
         .trim()
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim();
-      if (["main", "temp"].includes(clean0.toLowerCase())) {
+      const isSchemaId0 =
+        ["main", "temp"].includes(clean0.toLowerCase()) ||
+        (!args[0].includes(".") &&
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(clean0) &&
+          !isDirectionOnly(args[0]) &&
+          !isWhereString(args[0]) &&
+          !isNumericArg(args[0]));
+      const isSchemaId1 =
+        ["main", "temp"].includes(clean1.toLowerCase()) ||
+        (!args[1].includes(".") &&
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(clean1) &&
+          !isDirectionOnly(args[1]) &&
+          !isWhereString(args[1]) &&
+          !isNumericArg(args[1]));
+      if (isSchemaId0) {
         const split1 = splitUnquotedDottedNtile(args[1]);
         if (
           split1 !== null &&
@@ -15189,7 +15203,7 @@ function normalizePositionalPhase6(
         ) {
           args = [`${clean0}.${split1.table}`, split1.column, ...args.slice(2)];
         }
-      } else if (["main", "temp"].includes(clean1.toLowerCase())) {
+      } else if (isSchemaId1) {
         const split0 = splitUnquotedDottedNtile(args[0]);
         if (
           split0 !== null &&
@@ -15641,7 +15655,9 @@ function normalizePositionalPhase6(
         const combinedTbl =
           /^[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*$/.test(
             rawTbl,
-          ) || /^["'`[].*["'`\]]$/.test(rawTbl)
+          ) ||
+          /^["'`[].*["'`\]]$/.test(rawTbl) ||
+          /^[a-zA-Z_][a-zA-Z0-9_]*\./.test(rawTbl)
             ? `${cleanArg0}.${rawTbl}`
             : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
@@ -15656,7 +15672,9 @@ function normalizePositionalPhase6(
         const combinedTbl =
           /^[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*$/.test(
             rawArg0,
-          ) || /^["'`[].*["'`\]]$/.test(rawArg0)
+          ) ||
+          /^["'`[].*["'`\]]$/.test(rawArg0) ||
+          /^[a-zA-Z_][a-zA-Z0-9_]*\./.test(rawArg0)
             ? `${cleanArg1}.${rawArg0}`
             : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
