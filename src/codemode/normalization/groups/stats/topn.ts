@@ -3,6 +3,7 @@
  */
 
 import { isRecord } from "../../../../utils/type-guards.js";
+import { isSetOrMap } from "../../primitives.js";
 import type { PositionalNormalizationState } from "../../types.js";
 
 export function normalizeStatsTopN(
@@ -96,6 +97,7 @@ export function normalizeStatsTopN(
     const isCondArg = (v: unknown): boolean =>
       (Array.isArray(v) && !isStringArray(v)) ||
       (isRecord(v) && !isStringSet(v)) ||
+      (isSetOrMap(v) && !isStringSet(v)) ||
       isWhereString(v);
     const splitUnquotedDotted = (
       raw: string,
