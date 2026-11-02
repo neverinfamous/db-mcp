@@ -2514,7 +2514,10 @@ export async function resolveTextValidateTableExists(
           .trim()
           .replace(/^["'`]+|["'`]+$/g, "")
           .trim();
-        if (/^[gimsuy]+$/.test(cleanedFlags)) {
+        if (
+          /^[gimsuy]+$/.test(cleanedFlags) ||
+          ("includeRowData" in input && cleanedFlags !== "")
+        ) {
           try {
             const tableCheck = await validateTableExists(
               adapter,

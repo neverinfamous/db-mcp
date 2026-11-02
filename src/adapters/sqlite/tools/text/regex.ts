@@ -52,6 +52,13 @@ export function executeRegexSafely(
   flags = "",
   invertMatch = false,
 ): (boolean | string | null | undefined)[] {
+  if (!/^[gimsuy]*$/.test(flags)) {
+    throw new ValidationError(
+      `Invalid regex pattern or flags: Invalid flags supplied to RegExp constructor '${flags}'`,
+      "INVALID_REGEX_PATTERN",
+      { suggestion: "Check your regex pattern and flags for syntax errors." },
+    );
+  }
   let effectiveFlags = flags;
   if (!effectiveFlags.includes("u") && !effectiveFlags.includes("v")) {
     const hasUnicodeEscape =

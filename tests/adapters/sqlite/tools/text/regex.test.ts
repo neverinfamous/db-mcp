@@ -622,6 +622,33 @@ describe("Text Regex Tools", () => {
       })) as { success: boolean; rowCount: number };
       expect(outerTblRes.success).toBe(true);
       expect(outerTblRes.rowCount).toBe(2);
+
+      // 5. Alphanumeric pattern with invalid flags in 4-arg and 3-arg (2-part table.col) Code Mode calls should return INVALID_REGEX_PATTERN instead of TABLE_NOT_FOUND
+      const cmBadFlags4Arg = (await textApi["regexMatch"]?.(
+        "cond_tbl",
+        "email",
+        "vip",
+        "xyz",
+      )) as { success: boolean; code?: string };
+      expect(cmBadFlags4Arg.success).toBe(false);
+      expect(cmBadFlags4Arg.code).toBe("INVALID_REGEX_PATTERN");
+
+      const cmBadFlagsExtract4Arg = (await textApi["regexExtract"]?.(
+        "cond_tbl",
+        "email",
+        "vip",
+        "xyz",
+      )) as { success: boolean; code?: string };
+      expect(cmBadFlagsExtract4Arg.success).toBe(false);
+      expect(cmBadFlagsExtract4Arg.code).toBe("INVALID_REGEX_PATTERN");
+
+      const cmBadFlags2Part = (await textApi["regexMatch"]?.(
+        "cond_tbl.email",
+        "vip",
+        "xyz",
+      )) as { success: boolean; code?: string };
+      expect(cmBadFlags2Part.success).toBe(false);
+      expect(cmBadFlags2Part.code).toBe("INVALID_REGEX_PATTERN");
     });
   });
 });
