@@ -386,7 +386,7 @@ function resolveTextSplitAndConcatMapping(
       }
       return (
         !/[;]|--|\/\*/.test(v) &&
-        /[a-zA-Z0-9_"'\s]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i.test(
+        /^\s*(?:"[^"]+"|[a-zA-Z_][a-zA-Z0-9_.]*)\s*(?:(?:[=<>!]+)\s*(?:'[^']*'|"[^"]*"|-?\d+(?:\.\d+)?\b)|\s+(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s+(?:'[^']*'|"[^"]*"|[a-zA-Z0-9_(+-]))/i.test(
           v,
         )
       );
@@ -452,8 +452,8 @@ function resolveTextSplitAndConcatMapping(
           (isSchemaIdentifier(args[0]) &&
             isColIdentifier(args[2]) &&
             !isWhereString(args[3]) &&
-            !isBoolArg(args[3]) &&
-            (!isNumericArg(args[3]) || args.length >= 5))));
+            ((!isBoolArg(args[3]) && !isNumericArg(args[3])) ||
+              args.length >= 5))));
     const firstArgDotParts = (() => {
       if (hasLeadingSchema || typeof args[0] !== "string") return [];
       const trimmedFirst = args[0].trim();
@@ -575,7 +575,7 @@ function resolveTextSplitAndConcatMapping(
       }
       return (
         !/[;]|--|\/\*/.test(v) &&
-        /[a-zA-Z0-9_"'\s]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i.test(
+        /^\s*(?:"[^"]+"|[a-zA-Z_][a-zA-Z0-9_.]*)\s*(?:(?:[=<>!]+)\s*(?:'[^']*'|"[^"]*"|-?\d+(?:\.\d+)?\b)|\s+(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s+(?:'[^']*'|"[^"]*"|[a-zA-Z0-9_(+-]))/i.test(
           v,
         )
       );
@@ -692,7 +692,9 @@ function resolveTextSplitAndConcatMapping(
       isSchemaIdentifier(args[1]) &&
       ((typeof args[2] === "string" &&
         !isWhereString(args[2]) &&
-        !isNumericArg(args[2])) ||
+        (!isNumericArg(args[2]) ||
+          args.length >= 4 ||
+          ["main", "temp"].includes(cleanSchemaStr(args[1])))) ||
         (isRecord(args[2]) &&
           !isBinaryOrDateValue(args[2]) &&
           ("separator" in args[2] ||
@@ -719,8 +721,15 @@ function resolveTextSplitAndConcatMapping(
     ) {
       const colList: string[] = [];
       let idx = colStartIdx;
-      while (idx < args.length && isColIdentifier(args[idx])) {
-        colList.push(args[idx] as string);
+      while (idx < args.length) {
+        const curArg = args[idx];
+        if (
+          !isColIdentifier(curArg) ||
+          (colList.length >= 2 && curArg !== curArg.trim())
+        ) {
+          break;
+        }
+        colList.push(curArg);
         idx++;
       }
       args = [...args.slice(0, colStartIdx), colList, ...args.slice(idx)];

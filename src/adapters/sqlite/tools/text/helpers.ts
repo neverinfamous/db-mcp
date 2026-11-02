@@ -1355,7 +1355,9 @@ export function formatRegexTable(
   const hasExplicitSchema =
     parsedInput.schema !== undefined &&
     parsedInput.schema !== "" &&
-    parsedInput.schema.toLowerCase() === tableCheck.schema.toLowerCase();
+    (parsedInput.schema.toLowerCase() === tableCheck.schema.toLowerCase() ||
+      (parsedInput.table.toLowerCase() === tableCheck.schema.toLowerCase() &&
+        parsedInput.schema.toLowerCase() === tableCheck.table.toLowerCase()));
   const lowerTable = tableCheck.table.toLowerCase();
   const isTempSystemTable =
     lowerTable === "sqlite_temp_master" || lowerTable === "sqlite_temp_schema";
@@ -2414,6 +2416,10 @@ export async function resolveTextValidateTableExists(
     column: string;
     pattern?: string | undefined;
     flags?: string | undefined;
+    delimiter?: string | undefined;
+    whereClause?: string | undefined;
+    trim?: boolean | undefined;
+    limit?: number | undefined;
   },
 ): Promise<{ schema: string; table: string }> {
   try {
@@ -2468,6 +2474,34 @@ export async function resolveTextValidateTableExists(
         input.column = input.pattern;
         input.pattern = shiftedPattern;
         delete input.flags;
+        return tableCheck;
+      } catch {
+        // Fall through
+      }
+    } else if (
+      parsedTbl.schema === undefined &&
+      typeof input.delimiter === "string"
+    ) {
+      try {
+        const candidateTable = buildAttachedCandidateTable(
+          input.table,
+          input.column,
+        );
+        const tableCheck = await validateTableExists(adapter, candidateTable);
+        await validateColumnExists(adapter, candidateTable, input.delimiter);
+        const shiftedCol = input.delimiter;
+        if (typeof input.whereClause === "string") {
+          input.delimiter = input.whereClause;
+          delete input.whereClause;
+        } else if (input.trim === true) {
+          input.delimiter = "true";
+          input.trim = false;
+        } else if (input.limit !== undefined && input.limit !== 100) {
+          input.delimiter = String(input.limit);
+          input.limit = 100;
+        }
+        input.table = candidateTable;
+        input.column = shiftedCol;
         return tableCheck;
       } catch {
         // Fall through

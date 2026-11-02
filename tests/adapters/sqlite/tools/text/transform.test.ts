@@ -457,6 +457,129 @@ describe("Text Transform Tools", () => {
       };
       expect(cmConcatJsonLeading.success).toBe(true);
       expect(cmConcatJsonLeading.rows[0]?.value).toBe("Temp User|temp@x.io");
+
+      // Swapped (table, "main") when temp.texts shadows main.texts
+      const cmSplitSwappedMain = (await textApi["split"]?.(
+        "texts",
+        "main",
+        "email",
+        "@",
+        1,
+      )) as {
+        success: boolean;
+        rows: { parts: string[] }[];
+      };
+      expect(cmSplitSwappedMain.success).toBe(true);
+      expect(cmSplitSwappedMain.rows[0]?.parts).toEqual([
+        "alice",
+        "example.com",
+      ]);
+
+      const cmConcatSwappedMain = (await textApi["concat"]?.(
+        "texts",
+        "main",
+        ["name", "email"],
+        ":",
+        1,
+      )) as {
+        success: boolean;
+        rows: { value: string }[];
+      };
+      expect(cmConcatSwappedMain.success).toBe(true);
+      expect(cmConcatSwappedMain.rows[0]?.value).toBe(
+        "Alice Smith:alice@example.com",
+      );
+
+      // Operator-like / SQL-keyword separators (" = ", " in ", " and ") and numeric string separator ("1")
+      const cmConcatEqSep = (await textApi["concat"]?.(
+        ["texts.name", "email"],
+        "main",
+        " = ",
+        1,
+      )) as {
+        success: boolean;
+        rows: { value: string }[];
+      };
+      expect(cmConcatEqSep.success).toBe(true);
+      expect(cmConcatEqSep.rows[0]?.value).toBe(
+        "Alice Smith = alice@example.com",
+      );
+
+      const cmConcatVariadicInSep = (await textApi["concat"]?.(
+        "main",
+        "texts",
+        "name",
+        "email",
+        " in ",
+        1,
+      )) as {
+        success: boolean;
+        rows: { value: string }[];
+      };
+      expect(cmConcatVariadicInSep.success).toBe(true);
+      expect(cmConcatVariadicInSep.rows[0]?.value).toBe(
+        "Alice Smith in alice@example.com",
+      );
+
+      // Attached DB 4-arg split with boolean/numeric/operator string delimiters and [cols]+schema+numeric separator
+      await tools.get("sqlite_attach_database")?.({
+        path: ":memory:",
+        alias: "aux_db",
+      });
+      await adapter.executeWriteQuery(
+        "CREATE TABLE aux_db.aux_texts (id INTEGER PRIMARY KEY, name TEXT, email TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO aux_db.aux_texts VALUES (1, 'Aux', 'a = btrue1c')",
+      );
+
+      const cmSplitAuxTrue = (await textApi["split"]?.(
+        "aux_db",
+        "aux_texts",
+        "email",
+        "true",
+      )) as {
+        success: boolean;
+        rows: { parts: string[] }[];
+      };
+      expect(cmSplitAuxTrue.success).toBe(true);
+      expect(cmSplitAuxTrue.rows[0]?.parts).toEqual(["a = b", "1c"]);
+
+      const cmSplitAuxNum = (await textApi["split"]?.(
+        "aux_db",
+        "aux_texts",
+        "email",
+        "1",
+      )) as {
+        success: boolean;
+        rows: { parts: string[] }[];
+      };
+      expect(cmSplitAuxNum.success).toBe(true);
+      expect(cmSplitAuxNum.rows[0]?.parts).toEqual(["a = btrue", "c"]);
+
+      const cmSplitAuxEq = (await textApi["split"]?.(
+        "aux_db",
+        "aux_texts",
+        "email",
+        " = ",
+      )) as {
+        success: boolean;
+        rows: { parts: string[] }[];
+      };
+      expect(cmSplitAuxEq.success).toBe(true);
+      expect(cmSplitAuxEq.rows[0]?.parts).toEqual(["a", "btrue1c"]);
+
+      const cmConcatAuxNumSep = (await textApi["concat"]?.(
+        ["aux_texts.name", "email"],
+        "aux_db",
+        "1",
+        1,
+      )) as {
+        success: boolean;
+        rows: { value: string }[];
+      };
+      expect(cmConcatAuxNumSep.success).toBe(true);
+      expect(cmConcatAuxNumSep.rows[0]?.value).toBe("Aux1a = btrue1c");
     });
   });
 
