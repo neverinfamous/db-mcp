@@ -1598,16 +1598,37 @@ export function createWindowRunningTotalTool(adapter: SqliteAdapter): ToolDefini
           sortColumn: "orderBy",
         });
         let unsplitTableCandidate: string | undefined;
+        let unsplitMissingField: "column" | "orderBy" = "column";
+        let rawSelectColumnsWasSingleString = false;
         if (
           typeof aliasedParams === "object" &&
           aliasedParams !== null &&
           !Array.isArray(aliasedParams)
         ) {
           const rec = aliasedParams as Record<string, unknown>;
+          rawSelectColumnsWasSingleString =
+            typeof rec["selectColumns"] === "string" ||
+            typeof rec["columns"] === "string" ||
+            typeof rec["select"] === "string" ||
+            typeof rec["returnColumns"] === "string" ||
+            typeof rec["cols"] === "string" ||
+            typeof rec["fields"] === "string" ||
+            typeof rec["columnNames"] === "string" ||
+            typeof rec["selectColumn"] === "string";
+          const hasOrderBy =
+            rec["orderBy"] !== undefined ||
+            rec["order"] !== undefined ||
+            rec["sort"] !== undefined ||
+            rec["sortBy"] !== undefined ||
+            rec["orderColumn"] !== undefined ||
+            rec["sortColumn"] !== undefined;
           if (typeof rec["table"] === "string" && rec["column"] === undefined) {
-            const split = splitDottedTableColumn(rec["table"]);
+            const split =
+              splitDottedTableColumn(rec["table"]) ??
+              splitDottedTableColumn(unquoteIdentifier(rec["table"]));
             if (split !== null) {
               unsplitTableCandidate = rec["table"];
+              unsplitMissingField = "column";
               rec["table"] = split.table;
               rec["column"] = split.column;
             }
@@ -1615,9 +1636,26 @@ export function createWindowRunningTotalTool(adapter: SqliteAdapter): ToolDefini
             typeof rec["column"] === "string" &&
             rec["table"] === undefined
           ) {
-            const split = splitDottedTableColumn(rec["column"]);
+            const split =
+              splitDottedTableColumn(rec["column"]) ??
+              splitDottedTableColumn(unquoteIdentifier(rec["column"]));
             if (split !== null) {
               rec["table"] = split.table;
+              rec["column"] = split.column;
+            }
+          } else if (
+            typeof rec["table"] === "string" &&
+            typeof rec["column"] === "string" &&
+            !hasOrderBy
+          ) {
+            const split =
+              splitDottedTableColumn(rec["table"]) ??
+              splitDottedTableColumn(unquoteIdentifier(rec["table"]));
+            if (split !== null) {
+              unsplitTableCandidate = rec["table"];
+              unsplitMissingField = "orderBy";
+              rec["table"] = split.table;
+              rec["orderBy"] = rec["column"];
               rec["column"] = split.column;
             }
           }
@@ -1625,9 +1663,9 @@ export function createWindowRunningTotalTool(adapter: SqliteAdapter): ToolDefini
         const input = WindowRunningTotalSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
 
-        const applyRunningTotalSchemaShift = (
+        const applyRunningTotalSchemaShift = async (
           resolvedTableRef: string,
-        ): void => {
+        ): Promise<void> => {
           const maskedOrder = input.orderBy
             .trim()
             .replace(
@@ -1646,6 +1684,26 @@ export function createWindowRunningTotalTool(adapter: SqliteAdapter): ToolDefini
             input.orderBy = input.partitionBy;
             input.partitionBy = undefined;
           }
+          if (
+            input.partitionBy === undefined &&
+            rawSelectColumnsWasSingleString &&
+            input.selectColumns !== undefined &&
+            input.selectColumns.length >= 1
+          ) {
+            const candidatePart = input.selectColumns.join(", ");
+            try {
+              await sanitizePartitionBy(
+                candidatePart,
+                undefined,
+                adapter,
+                input.table,
+              );
+              input.partitionBy = candidatePart;
+              input.selectColumns = undefined;
+            } catch {
+              // keep selectColumns as-is
+            }
+          }
         };
 
         let tableCheck: { schema: string; table: string } | undefined;
@@ -1662,7 +1720,7 @@ export function createWindowRunningTotalTool(adapter: SqliteAdapter): ToolDefini
             }
             if (unsplitExists) {
               throw new ValidationError(
-                "column: Invalid input: expected string, received undefined",
+                `${unsplitMissingField}: Invalid input: expected string, received undefined`,
                 "VALIDATION_ERROR",
               );
             }
@@ -1707,49 +1765,98 @@ export function createWindowRunningTotalTool(adapter: SqliteAdapter): ToolDefini
                 }
               }
             }
-            if (!recovered && input.partitionBy === undefined) {
-              const splitTblCol = splitDottedTableColumn(input.table);
+            if (
+              !recovered &&
+              (input.partitionBy === undefined ||
+                input.selectColumns === undefined)
+            ) {
+              const splitTblCol =
+                splitDottedTableColumn(input.table) ??
+                splitDottedTableColumn(unquoteIdentifier(input.table));
               if (splitTblCol !== null) {
+                let resolvedSplitTable: string | undefined;
                 try {
                   tableCheck = await validateTableExists(
                     adapter,
                     splitTblCol.table,
                   );
-                  await validateColumnExists(
-                    adapter,
-                    splitTblCol.table,
-                    splitTblCol.column,
-                  );
-                  const maskedCol = input.column
-                    .trim()
-                    .replace(
-                      /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
-                      "col",
-                    );
-                  const colHasModifier = /\S+\s+(?:asc|desc|nulls)\b/i.test(
-                    maskedCol,
-                  );
-                  const maskedOrd = input.orderBy
-                    .trim()
-                    .replace(
-                      /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
-                      "col",
-                    );
-                  const ordHasModifier = /\S+\s+(?:asc|desc|nulls)\b/i.test(
-                    maskedOrd,
-                  );
-                  input.table = splitTblCol.table;
-                  if (!colHasModifier && ordHasModifier) {
-                    input.partitionBy = input.column;
-                    input.column = splitTblCol.column;
-                  } else {
-                    input.partitionBy = input.orderBy;
-                    input.orderBy = input.column;
-                    input.column = splitTblCol.column;
-                  }
-                  recovered = true;
+                  resolvedSplitTable = splitTblCol.table;
                 } catch {
-                  // ignore
+                  if (splitTblCol.table.includes(".")) {
+                    const pSub = parseTableReference(splitTblCol.table);
+                    if (
+                      pSub.schema !== undefined &&
+                      pSub.schema !== "" &&
+                      /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(pSub.table)
+                    ) {
+                      const swPart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
+                        pSub.schema,
+                      )
+                        ? pSub.schema
+                        : quoteSingleIdentifier(pSub.schema);
+                      const swappedSub = `${pSub.table}.${swPart}`;
+                      try {
+                        tableCheck = await validateTableExists(
+                          adapter,
+                          swappedSub,
+                        );
+                        resolvedSplitTable = swappedSub;
+                      } catch {
+                        // ignore
+                      }
+                    }
+                  }
+                }
+                if (resolvedSplitTable !== undefined && tableCheck !== undefined) {
+                  try {
+                    await validateColumnExists(
+                      adapter,
+                      resolvedSplitTable,
+                      splitTblCol.column,
+                    );
+                    if (
+                      input.partitionBy !== undefined &&
+                      input.selectColumns === undefined
+                    ) {
+                      const extraSelect = input.partitionBy
+                        .split(",")
+                        .map((s) => s.trim())
+                        .filter((s) => s.length > 0);
+                      if (extraSelect.length > 0) {
+                        input.selectColumns = extraSelect;
+                      }
+                    }
+                    const maskedCol = input.column
+                      .trim()
+                      .replace(
+                        /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+                        "col",
+                      );
+                    const colHasModifier = /\S+\s+(?:asc|desc|nulls)\b/i.test(
+                      maskedCol,
+                    );
+                    const maskedOrd = input.orderBy
+                      .trim()
+                      .replace(
+                        /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+                        "col",
+                      );
+                    const ordHasModifier = /\S+\s+(?:asc|desc|nulls)\b/i.test(
+                      maskedOrd,
+                    );
+                    input.table = resolvedSplitTable;
+                    if (!colHasModifier && ordHasModifier) {
+                      input.partitionBy = input.column;
+                      input.column = splitTblCol.column;
+                    } else {
+                      input.partitionBy = input.orderBy;
+                      input.orderBy = input.column;
+                      input.column = splitTblCol.column;
+                    }
+                    recovered = true;
+                  } catch {
+                    // ignore
+                  }
                 }
               }
             }
@@ -1760,7 +1867,9 @@ export function createWindowRunningTotalTool(adapter: SqliteAdapter): ToolDefini
             /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
             input.column.includes(".")
           ) {
-            const splitCol = splitDottedTableColumn(input.column);
+            const splitCol =
+              splitDottedTableColumn(input.column) ??
+              splitDottedTableColumn(unquoteIdentifier(input.column));
             if (splitCol !== null) {
               const candidateTable = `${cleanSchemaCandidate}.${splitCol.table.trim()}`;
               try {
@@ -1781,7 +1890,7 @@ export function createWindowRunningTotalTool(adapter: SqliteAdapter): ToolDefini
             const candidateTable = `${cleanSchemaCandidate}.${input.column.trim()}`;
             try {
               tableCheck = await validateTableExists(adapter, candidateTable);
-              applyRunningTotalSchemaShift(candidateTable);
+              await applyRunningTotalSchemaShift(candidateTable);
             } catch {
               const cleanColSchema = unquoteIdentifier(input.column.trim());
               const swappedCandidate = `${cleanColSchema}.${input.table.trim()}`;
@@ -1791,7 +1900,7 @@ export function createWindowRunningTotalTool(adapter: SqliteAdapter): ToolDefini
                     adapter,
                     swappedCandidate,
                   );
-                  applyRunningTotalSchemaShift(swappedCandidate);
+                  await applyRunningTotalSchemaShift(swappedCandidate);
                 } catch {
                   throw err;
                 }
@@ -1845,7 +1954,7 @@ export function createWindowRunningTotalTool(adapter: SqliteAdapter): ToolDefini
               }
             }
             if (resolvedCandidate !== undefined) {
-              applyRunningTotalSchemaShift(resolvedCandidate);
+              await applyRunningTotalSchemaShift(resolvedCandidate);
               resolvedCol = await validateColumnExists(
                 adapter,
                 input.table,
@@ -1998,16 +2107,37 @@ export function createWindowMovingAvgTool(adapter: SqliteAdapter): ToolDefinitio
           sortColumn: "orderBy",
         });
         let unsplitTableCandidate: string | undefined;
+        let unsplitMissingField: "column" | "orderBy" = "column";
+        let rawSelectColumnsWasSingleString = false;
         if (
           typeof aliasedParams === "object" &&
           aliasedParams !== null &&
           !Array.isArray(aliasedParams)
         ) {
           const rec = aliasedParams as Record<string, unknown>;
+          rawSelectColumnsWasSingleString =
+            typeof rec["selectColumns"] === "string" ||
+            typeof rec["columns"] === "string" ||
+            typeof rec["select"] === "string" ||
+            typeof rec["returnColumns"] === "string" ||
+            typeof rec["cols"] === "string" ||
+            typeof rec["fields"] === "string" ||
+            typeof rec["columnNames"] === "string" ||
+            typeof rec["selectColumn"] === "string";
+          const hasOrderBy =
+            rec["orderBy"] !== undefined ||
+            rec["order"] !== undefined ||
+            rec["sort"] !== undefined ||
+            rec["sortBy"] !== undefined ||
+            rec["orderColumn"] !== undefined ||
+            rec["sortColumn"] !== undefined;
           if (typeof rec["table"] === "string" && rec["column"] === undefined) {
-            const split = splitDottedTableColumn(rec["table"]);
+            const split =
+              splitDottedTableColumn(rec["table"]) ??
+              splitDottedTableColumn(unquoteIdentifier(rec["table"]));
             if (split !== null) {
               unsplitTableCandidate = rec["table"];
+              unsplitMissingField = "column";
               rec["table"] = split.table;
               rec["column"] = split.column;
             }
@@ -2015,9 +2145,26 @@ export function createWindowMovingAvgTool(adapter: SqliteAdapter): ToolDefinitio
             typeof rec["column"] === "string" &&
             rec["table"] === undefined
           ) {
-            const split = splitDottedTableColumn(rec["column"]);
+            const split =
+              splitDottedTableColumn(rec["column"]) ??
+              splitDottedTableColumn(unquoteIdentifier(rec["column"]));
             if (split !== null) {
               rec["table"] = split.table;
+              rec["column"] = split.column;
+            }
+          } else if (
+            typeof rec["table"] === "string" &&
+            typeof rec["column"] === "string" &&
+            !hasOrderBy
+          ) {
+            const split =
+              splitDottedTableColumn(rec["table"]) ??
+              splitDottedTableColumn(unquoteIdentifier(rec["table"]));
+            if (split !== null) {
+              unsplitTableCandidate = rec["table"];
+              unsplitMissingField = "orderBy";
+              rec["table"] = split.table;
+              rec["orderBy"] = rec["column"];
               rec["column"] = split.column;
             }
           }
@@ -2025,9 +2172,9 @@ export function createWindowMovingAvgTool(adapter: SqliteAdapter): ToolDefinitio
         const input = WindowMovingAvgSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
 
-        const applyMovingAvgSchemaShift = (
+        const applyMovingAvgSchemaShift = async (
           resolvedTableRef: string,
-        ): void => {
+        ): Promise<void> => {
           const maskedOrder = input.orderBy
             .trim()
             .replace(
@@ -2046,6 +2193,26 @@ export function createWindowMovingAvgTool(adapter: SqliteAdapter): ToolDefinitio
             input.orderBy = input.partitionBy;
             input.partitionBy = undefined;
           }
+          if (
+            input.partitionBy === undefined &&
+            rawSelectColumnsWasSingleString &&
+            input.selectColumns !== undefined &&
+            input.selectColumns.length >= 1
+          ) {
+            const candidatePart = input.selectColumns.join(", ");
+            try {
+              await sanitizePartitionBy(
+                candidatePart,
+                undefined,
+                adapter,
+                input.table,
+              );
+              input.partitionBy = candidatePart;
+              input.selectColumns = undefined;
+            } catch {
+              // keep selectColumns as-is
+            }
+          }
         };
 
         let tableCheck: { schema: string; table: string } | undefined;
@@ -2062,7 +2229,7 @@ export function createWindowMovingAvgTool(adapter: SqliteAdapter): ToolDefinitio
             }
             if (unsplitExists) {
               throw new ValidationError(
-                "column: Invalid input: expected string, received undefined",
+                `${unsplitMissingField}: Invalid input: expected string, received undefined`,
                 "VALIDATION_ERROR",
               );
             }
@@ -2107,49 +2274,98 @@ export function createWindowMovingAvgTool(adapter: SqliteAdapter): ToolDefinitio
                 }
               }
             }
-            if (!recovered && input.partitionBy === undefined) {
-              const splitTblCol = splitDottedTableColumn(input.table);
+            if (
+              !recovered &&
+              (input.partitionBy === undefined ||
+                input.selectColumns === undefined)
+            ) {
+              const splitTblCol =
+                splitDottedTableColumn(input.table) ??
+                splitDottedTableColumn(unquoteIdentifier(input.table));
               if (splitTblCol !== null) {
+                let resolvedSplitTable: string | undefined;
                 try {
                   tableCheck = await validateTableExists(
                     adapter,
                     splitTblCol.table,
                   );
-                  await validateColumnExists(
-                    adapter,
-                    splitTblCol.table,
-                    splitTblCol.column,
-                  );
-                  const maskedCol = input.column
-                    .trim()
-                    .replace(
-                      /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
-                      "col",
-                    );
-                  const colHasModifier = /\S+\s+(?:asc|desc|nulls)\b/i.test(
-                    maskedCol,
-                  );
-                  const maskedOrd = input.orderBy
-                    .trim()
-                    .replace(
-                      /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
-                      "col",
-                    );
-                  const ordHasModifier = /\S+\s+(?:asc|desc|nulls)\b/i.test(
-                    maskedOrd,
-                  );
-                  input.table = splitTblCol.table;
-                  if (!colHasModifier && ordHasModifier) {
-                    input.partitionBy = input.column;
-                    input.column = splitTblCol.column;
-                  } else {
-                    input.partitionBy = input.orderBy;
-                    input.orderBy = input.column;
-                    input.column = splitTblCol.column;
-                  }
-                  recovered = true;
+                  resolvedSplitTable = splitTblCol.table;
                 } catch {
-                  // ignore
+                  if (splitTblCol.table.includes(".")) {
+                    const pSub = parseTableReference(splitTblCol.table);
+                    if (
+                      pSub.schema !== undefined &&
+                      pSub.schema !== "" &&
+                      /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(pSub.table)
+                    ) {
+                      const swPart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
+                        pSub.schema,
+                      )
+                        ? pSub.schema
+                        : quoteSingleIdentifier(pSub.schema);
+                      const swappedSub = `${pSub.table}.${swPart}`;
+                      try {
+                        tableCheck = await validateTableExists(
+                          adapter,
+                          swappedSub,
+                        );
+                        resolvedSplitTable = swappedSub;
+                      } catch {
+                        // ignore
+                      }
+                    }
+                  }
+                }
+                if (resolvedSplitTable !== undefined && tableCheck !== undefined) {
+                  try {
+                    await validateColumnExists(
+                      adapter,
+                      resolvedSplitTable,
+                      splitTblCol.column,
+                    );
+                    if (
+                      input.partitionBy !== undefined &&
+                      input.selectColumns === undefined
+                    ) {
+                      const extraSelect = input.partitionBy
+                        .split(",")
+                        .map((s) => s.trim())
+                        .filter((s) => s.length > 0);
+                      if (extraSelect.length > 0) {
+                        input.selectColumns = extraSelect;
+                      }
+                    }
+                    const maskedCol = input.column
+                      .trim()
+                      .replace(
+                        /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+                        "col",
+                      );
+                    const colHasModifier = /\S+\s+(?:asc|desc|nulls)\b/i.test(
+                      maskedCol,
+                    );
+                    const maskedOrd = input.orderBy
+                      .trim()
+                      .replace(
+                        /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+                        "col",
+                      );
+                    const ordHasModifier = /\S+\s+(?:asc|desc|nulls)\b/i.test(
+                      maskedOrd,
+                    );
+                    input.table = resolvedSplitTable;
+                    if (!colHasModifier && ordHasModifier) {
+                      input.partitionBy = input.column;
+                      input.column = splitTblCol.column;
+                    } else {
+                      input.partitionBy = input.orderBy;
+                      input.orderBy = input.column;
+                      input.column = splitTblCol.column;
+                    }
+                    recovered = true;
+                  } catch {
+                    // ignore
+                  }
                 }
               }
             }
@@ -2160,7 +2376,9 @@ export function createWindowMovingAvgTool(adapter: SqliteAdapter): ToolDefinitio
             /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
             input.column.includes(".")
           ) {
-            const splitCol = splitDottedTableColumn(input.column);
+            const splitCol =
+              splitDottedTableColumn(input.column) ??
+              splitDottedTableColumn(unquoteIdentifier(input.column));
             if (splitCol !== null) {
               const candidateTable = `${cleanSchemaCandidate}.${splitCol.table.trim()}`;
               try {
@@ -2181,7 +2399,7 @@ export function createWindowMovingAvgTool(adapter: SqliteAdapter): ToolDefinitio
             const candidateTable = `${cleanSchemaCandidate}.${input.column.trim()}`;
             try {
               tableCheck = await validateTableExists(adapter, candidateTable);
-              applyMovingAvgSchemaShift(candidateTable);
+              await applyMovingAvgSchemaShift(candidateTable);
             } catch {
               const cleanColSchema = unquoteIdentifier(input.column.trim());
               const swappedCandidate = `${cleanColSchema}.${input.table.trim()}`;
@@ -2191,7 +2409,7 @@ export function createWindowMovingAvgTool(adapter: SqliteAdapter): ToolDefinitio
                     adapter,
                     swappedCandidate,
                   );
-                  applyMovingAvgSchemaShift(swappedCandidate);
+                  await applyMovingAvgSchemaShift(swappedCandidate);
                 } catch {
                   throw err;
                 }
@@ -2245,7 +2463,7 @@ export function createWindowMovingAvgTool(adapter: SqliteAdapter): ToolDefinitio
               }
             }
             if (resolvedCandidate !== undefined) {
-              applyMovingAvgSchemaShift(resolvedCandidate);
+              await applyMovingAvgSchemaShift(resolvedCandidate);
               resolvedCol = await validateColumnExists(
                 adapter,
                 input.table,

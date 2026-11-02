@@ -14138,6 +14138,7 @@ function normalizePositionalPhase5(
       !v.trim().startsWith("[");
     const splitUnquotedDottedRunningTotal = (
       raw: string,
+      allowOuterUnwrap = true,
     ): { table: string; column: string } | null => {
       const trimmed = raw.trim();
       let quoteChar: string | null = null;
@@ -14161,7 +14162,19 @@ function normalizePositionalPhase5(
           lastDotIdx = i;
         }
       }
-      if (lastDotIdx <= 0 || lastDotIdx >= trimmed.length - 1) return null;
+      if (lastDotIdx <= 0 || lastDotIdx >= trimmed.length - 1) {
+        if (
+          allowOuterUnwrap &&
+          trimmed.length >= 2 &&
+          ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+            (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+            (trimmed.startsWith("`") && trimmed.endsWith("`")) ||
+            (trimmed.startsWith("[") && trimmed.endsWith("]")))
+        ) {
+          return splitUnquotedDottedRunningTotal(trimmed.slice(1, -1), false);
+        }
+        return null;
+      }
       const tablePart = trimmed.slice(0, lastDotIdx).trim();
       const columnPart = trimmed.slice(lastDotIdx + 1).trim();
       if (
@@ -14191,7 +14204,7 @@ function normalizePositionalPhase5(
           .trim()
           .toLowerCase();
         const isThreePart =
-          splitUnquotedDottedRunningTotal(split0.table) !== null;
+          splitUnquotedDottedRunningTotal(split0.table, false) !== null;
         const hasColKeyInArg1 =
           isRecord(args[1]) &&
           ("column" in args[1] ||
@@ -14586,6 +14599,7 @@ function normalizePositionalPhase6(
       !v.trim().startsWith("[");
     const splitUnquotedDottedMovingAvg = (
       raw: string,
+      allowOuterUnwrap = true,
     ): { table: string; column: string } | null => {
       const trimmed = raw.trim();
       let quoteChar: string | null = null;
@@ -14609,7 +14623,19 @@ function normalizePositionalPhase6(
           lastDotIdx = i;
         }
       }
-      if (lastDotIdx <= 0 || lastDotIdx >= trimmed.length - 1) return null;
+      if (lastDotIdx <= 0 || lastDotIdx >= trimmed.length - 1) {
+        if (
+          allowOuterUnwrap &&
+          trimmed.length >= 2 &&
+          ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+            (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+            (trimmed.startsWith("`") && trimmed.endsWith("`")) ||
+            (trimmed.startsWith("[") && trimmed.endsWith("]")))
+        ) {
+          return splitUnquotedDottedMovingAvg(trimmed.slice(1, -1), false);
+        }
+        return null;
+      }
       const tablePart = trimmed.slice(0, lastDotIdx).trim();
       const columnPart = trimmed.slice(lastDotIdx + 1).trim();
       if (
@@ -14639,7 +14665,7 @@ function normalizePositionalPhase6(
           .trim()
           .toLowerCase();
         const isThreePart =
-          splitUnquotedDottedMovingAvg(split0.table) !== null;
+          splitUnquotedDottedMovingAvg(split0.table, false) !== null;
         const hasColKeyInArg1 =
           isRecord(args[1]) &&
           ("column" in args[1] ||

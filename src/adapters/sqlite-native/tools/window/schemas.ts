@@ -208,7 +208,9 @@ const deriveTableFromOrderBy = (obj: Record<string, unknown>): void => {
     );
     const commaIdx = maskedOrder.indexOf(",");
     if (commaIdx === -1) {
-      const splitOrder = splitLastUnquotedDot(rawOrder);
+      const splitOrder =
+        splitLastUnquotedDot(rawOrder) ??
+        splitLastUnquotedDot(unquoteIdentifier(rawOrder));
       if (
         splitOrder !== null &&
         (!isSchemaOnlyTable ||
@@ -226,7 +228,9 @@ const deriveTableFromOrderBy = (obj: Record<string, unknown>): void => {
         /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
         "",
       );
-      const splitFirst = splitLastUnquotedDot(firstColOnly);
+      const splitFirst =
+        splitLastUnquotedDot(firstColOnly) ??
+        splitLastUnquotedDot(unquoteIdentifier(firstColOnly));
       if (
         splitFirst !== null &&
         (!isSchemaOnlyTable ||
@@ -249,7 +253,9 @@ const deriveTableFromColumnOrOrderBy = (obj: Record<string, unknown>): void => {
     typeof obj["table"] === "string" &&
     /^(?:main|temp)$/i.test(unquoteIdentifier(obj["table"].trim()));
   if ((isMissingTable || isSchemaOnlyTable) && typeof obj["column"] === "string") {
-    const splitCol = splitLastUnquotedDot(obj["column"]);
+    const splitCol =
+      splitLastUnquotedDot(obj["column"]) ??
+      splitLastUnquotedDot(unquoteIdentifier(obj["column"]));
     if (
       splitCol !== null &&
       (!isSchemaOnlyTable ||
