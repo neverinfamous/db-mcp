@@ -6486,6 +6486,79 @@ describe("codemode api", () => {
         },
         expect.any(Object),
       );
+
+      await textApi["trim"]?.("test_jsonb_docs", "doc", "both", "{}");
+      expect(trimTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "test_jsonb_docs",
+          column: "doc",
+          mode: "both",
+          characters: "{}",
+        },
+        expect.any(Object),
+      );
+
+      await textApi["trim"]?.("test_jsonb_docs", "doc", "both", '{"a":1}', {
+        id: 1,
+      });
+      expect(trimTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "test_jsonb_docs",
+          column: "doc",
+          mode: "both",
+          characters: '{"a":1}',
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+        },
+        expect.any(Object),
+      );
+
+      const replaceTool: ToolDefinition = {
+        name: "sqlite_text_replace",
+        description: "Replace",
+        group: "text",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const apiWithReplace = createSqliteApi([replaceTool]);
+      const replaceTextApi = apiWithReplace.text as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      await replaceTextApi["replace"]?.(
+        "main",
+        "test_jsonb_docs",
+        "doc",
+        '{"old":1}',
+        "{}",
+      );
+      expect(replaceTool.handler).toHaveBeenLastCalledWith(
+        {
+          schema: "main",
+          table: "test_jsonb_docs",
+          column: "doc",
+          search: '{"old":1}',
+          replacement: "{}",
+        },
+        expect.any(Object),
+      );
+
+      await replaceTextApi["replace"]?.(
+        "main",
+        "test_jsonb_docs",
+        "doc",
+        '{"old":1}',
+        '{"status":"active"}',
+      );
+      expect(replaceTool.handler).toHaveBeenLastCalledWith(
+        {
+          schema: "main",
+          table: "test_jsonb_docs",
+          column: "doc",
+          search: '{"old":1}',
+          replacement: '{"status":"active"}',
+        },
+        expect.any(Object),
+      );
     });
 
     it("should normalize spatialiteIndex and spatialiteTransform positional and trailing options signatures", async () => {

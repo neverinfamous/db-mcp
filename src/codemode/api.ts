@@ -6502,10 +6502,26 @@ function normalizePositionalPhase2(
       if (
         (trimmed.startsWith("[") &&
           trimmed.endsWith("]") &&
-          trimmed.includes("{")) ||
-        (trimmed.startsWith("{") && trimmed.endsWith("}"))
+          trimmed.includes("{") &&
+          trimmed.includes(":")) ||
+        (trimmed.startsWith("{") &&
+          trimmed.endsWith("}") &&
+          trimmed.includes(":"))
       ) {
-        return true;
+        try {
+          const parsed = JSON.parse(trimmed) as unknown;
+          if (Array.isArray(parsed)) {
+            return (
+              parsed.length > 0 &&
+              parsed.every(
+                (item) => isRecord(item) && Object.keys(item).length > 0,
+              )
+            );
+          }
+          return isRecord(parsed) && Object.keys(parsed).length > 0;
+        } catch {
+          return false;
+        }
       }
       return (
         !/[;]|--|\/\*/.test(v) &&
@@ -6633,7 +6649,14 @@ function normalizePositionalPhase2(
         isColIdentifier(args[2]) &&
         typeof args[3] === "string" &&
         typeof args[4] === "string" &&
-        !isWhereString(args[4]));
+        (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
+          ["main", "temp"].includes(cleanSchemaStr(args[1])) ||
+          !isWhereString(args[4]) ||
+          (args.length >= 6 &&
+            (Array.isArray(args[5]) ||
+              isRecord(args[5]) ||
+              isSetOrMap(args[5]) ||
+              isWhereString(args[5])))));
     const hasOneArgQualifiedColOptions =
       !hasLeadingSchema &&
       args.length === 2 &&
@@ -6781,10 +6804,26 @@ function normalizePositionalPhase2(
       if (
         (trimmed.startsWith("[") &&
           trimmed.endsWith("]") &&
-          trimmed.includes("{")) ||
-        (trimmed.startsWith("{") && trimmed.endsWith("}"))
+          trimmed.includes("{") &&
+          trimmed.includes(":")) ||
+        (trimmed.startsWith("{") &&
+          trimmed.endsWith("}") &&
+          trimmed.includes(":"))
       ) {
-        return true;
+        try {
+          const parsed = JSON.parse(trimmed) as unknown;
+          if (Array.isArray(parsed)) {
+            return (
+              parsed.length > 0 &&
+              parsed.every(
+                (item) => isRecord(item) && Object.keys(item).length > 0,
+              )
+            );
+          }
+          return isRecord(parsed) && Object.keys(parsed).length > 0;
+        } catch {
+          return false;
+        }
       }
       return (
         !/[;]|--|\/\*/.test(v) &&
@@ -6911,6 +6950,15 @@ function normalizePositionalPhase2(
       const restKeys = ["mode", "characters", "conditions", "limit", "offset"];
       for (let i = startIdx; i < args.length; i++) {
         const arg = args[i];
+        const hasLaterConditionsArg = args
+          .slice(i + 1)
+          .some(
+            (next) =>
+              Array.isArray(next) ||
+              isRecord(next) ||
+              isSetOrMap(next) ||
+              isWhereString(next),
+          );
         if (
           typeof arg === "number" ||
           typeof arg === "bigint" ||
@@ -6928,7 +6976,9 @@ function normalizePositionalPhase2(
           (Array.isArray(arg) ||
             isRecord(arg) ||
             isSetOrMap(arg) ||
-            isWhereString(arg)) &&
+            (isWhereString(arg) &&
+              (dynamicMapping.includes("characters") ||
+                !hasLaterConditionsArg))) &&
           !dynamicMapping.includes("conditions")
         ) {
           dynamicMapping.push("conditions");
