@@ -212,7 +212,16 @@ export async function resolveGeoTableAndColumns(
             tableName = parsedTbl.schema.trim();
             latColumn = `${parsedTbl.table.trim()}.${candSchema}`;
           } catch {
-            throw err;
+            try {
+              const dottedTbl = `${parsedTbl.schema.trim()}.${parsedTbl.table.trim()}`;
+              tableCheck = await validateTableExists(
+                adapter,
+                quoteSingleIdentifier(dottedTbl),
+              );
+              tableName = dottedTbl;
+            } catch {
+              throw err;
+            }
           }
         }
       } else {
@@ -605,7 +614,9 @@ export function resolveGeoTableAliases(params: unknown): unknown {
         const innerTable =
           parsedTable.schema?.toLowerCase() === cleanSchema.toLowerCase()
             ? parsedTable.table
-            : unquoteIdentifier(rawTable);
+            : parsedTable.schema !== undefined && parsedTable.schema !== ""
+              ? `${parsedTable.schema}.${parsedTable.table}`
+              : unquoteIdentifier(rawTable);
         rec["table"] = `${quoteSingleIdentifier(cleanSchema)}.${quoteSingleIdentifier(innerTable)}`;
       }
     }
@@ -776,7 +787,9 @@ export function resolveGeoTableAliases(params: unknown): unknown {
           const innerTable =
             parsedTable.schema?.toLowerCase() === cleanSchema.toLowerCase()
               ? parsedTable.table
-              : unquoteIdentifier(rawTable);
+              : parsedTable.schema !== undefined && parsedTable.schema !== ""
+                ? `${parsedTable.schema}.${parsedTable.table}`
+                : unquoteIdentifier(rawTable);
           rec["table"] = `${quoteSingleIdentifier(cleanSchema)}.${quoteSingleIdentifier(innerTable)}`;
         }
       }

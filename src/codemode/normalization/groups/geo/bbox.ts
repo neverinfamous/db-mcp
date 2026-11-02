@@ -110,6 +110,13 @@ export function normalizeGeoBoundingBox(
             .replace(/^["'`[]|["'`\]]$/g, "")
             .trim()
         : "";
+    const unquotedArg1 =
+      typeof args[1] === "string"
+        ? args[1]
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+        : "";
     const hasOmittedTable =
       args.length >= 3 &&
       typeof args[0] === "string" &&
@@ -126,6 +133,10 @@ export function normalizeGeoBoundingBox(
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
       args[1].includes(".") &&
+      !(
+        unquotedArg0 !== "" &&
+        unquotedArg1.toLowerCase().startsWith(`${unquotedArg0.toLowerCase()}.`)
+      ) &&
       isNonNumericColStr(args[2]) &&
       (typeof args[3] === "number" ||
         typeof args[3] === "bigint" ||
