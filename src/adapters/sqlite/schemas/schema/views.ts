@@ -163,7 +163,10 @@ const coerceDecimalNumber = (val: unknown): unknown => {
     return Object.is(val, -0) ? 0 : val;
   }
   if (typeof val === "string") {
-    const trimmed = val.trim();
+    const trimmed = val
+      .trim()
+      .replace(/^["'`]|["'`]$/g, "")
+      .trim();
     if (/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(trimmed)) {
       const num = Number(trimmed);
       return Object.is(num, -0) ? 0 : num;

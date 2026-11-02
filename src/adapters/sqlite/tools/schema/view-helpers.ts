@@ -87,13 +87,15 @@ export async function resolveListViewsScope(
     return { dbNames, effectivePattern: inputPattern };
   }
 
-  const trimmedSchema = inputSchema.trim();
+  let effectiveSchema = inputSchema;
+  let effectivePattern = inputPattern;
+  const trimmedSchema = effectiveSchema.trim();
   if (
-    !inputSchema.includes("\x00") &&
+    !effectiveSchema.includes("\x00") &&
     trimmedSchema !== "" &&
     unquoteIdentifier(trimmedSchema).trim() !== "" &&
-    inputPattern !== undefined &&
-    !inputPattern.includes("\x00")
+    effectivePattern !== undefined &&
+    !effectivePattern.includes("\x00")
   ) {
     const schemaRef = parseTableReference(trimmedSchema);
     const cleanSchemaInput = unquoteIdentifier(trimmedSchema).trim();
@@ -101,7 +103,7 @@ export async function resolveListViewsScope(
       schemaRef.schema === undefined &&
       dbNames.some((n) => n.toLowerCase() === cleanSchemaInput.toLowerCase());
     if (!isDirectMatch) {
-      const trimmedPat = inputPattern.trim();
+      const trimmedPat = effectivePattern.trim();
       const patRef = parseTableReference(trimmedPat);
       const cleanPat = unquoteIdentifier(trimmedPat).trim();
       if (patRef.schema === undefined && cleanPat !== "") {
@@ -109,22 +111,26 @@ export async function resolveListViewsScope(
           (n) => n.toLowerCase() === cleanPat.toLowerCase(),
         );
         if (swappedMatches.length > 0) {
-          return { dbNames: swappedMatches, effectivePattern: inputSchema };
+          return { dbNames: swappedMatches, effectivePattern: effectiveSchema };
+        }
+        if (/[%*]/.test(cleanSchemaInput) && !/[%*]/.test(cleanPat)) {
+          effectiveSchema = effectivePattern;
+          effectivePattern = inputSchema;
         }
       }
     }
   }
 
   try {
-    validateTargetIdentifier(inputSchema, "Schema");
+    validateTargetIdentifier(effectiveSchema, "Schema");
   } catch (err: unknown) {
     throw new ValidationError(
-      `Invalid schema name '${inputSchema}': ${err instanceof Error ? err.message : String(err)}`,
+      `Invalid schema name '${effectiveSchema}': ${err instanceof Error ? err.message : String(err)}`,
       "VALIDATION_ERROR",
     );
   }
 
-  const targetSchema = unquoteIdentifier(trimmedSchema).trim();
+  const targetSchema = unquoteIdentifier(effectiveSchema.trim()).trim();
   const matchingDbs = dbNames.filter(
     (n) => n.toLowerCase() === targetSchema.toLowerCase(),
   );
@@ -140,7 +146,7 @@ export async function resolveListViewsScope(
       },
     );
   }
-  return { dbNames: matchingDbs, effectivePattern: inputPattern };
+  return { dbNames: matchingDbs, effectivePattern };
 }
 
 export async function resolveViewTarget(

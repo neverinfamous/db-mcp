@@ -19,9 +19,10 @@ function extractViewSelectBody(sql: string): string {
   let quote: string | null = null;
   for (let i = 0; i < sql.length; i++) {
     const ch = sql[i] ?? "";
+    const nextCh = sql[i + 1] ?? "";
     if (quote !== null) {
       if ((quote === "[" && ch === "]") || (quote !== "[" && ch === quote)) {
-        if (quote !== "[" && sql[i + 1] === quote) {
+        if (quote !== "[" && nextCh === quote) {
           i++;
         } else {
           quote = null;
@@ -33,10 +34,17 @@ function extractViewSelectBody(sql: string): string {
       quote = ch;
       continue;
     }
-    if (
-      (ch === "a" || ch === "A") &&
-      (sql[i + 1] === "s" || sql[i + 1] === "S")
-    ) {
+    if (ch === "-" && nextCh === "-") {
+      while (i < sql.length && sql[i] !== "\n") i++;
+      continue;
+    }
+    if (ch === "/" && nextCh === "*") {
+      i += 2;
+      while (i < sql.length && !(sql[i] === "*" && sql[i + 1] === "/")) i++;
+      i++;
+      continue;
+    }
+    if ((ch === "a" || ch === "A") && (nextCh === "s" || nextCh === "S")) {
       const prev = i > 0 ? (sql[i - 1] ?? "") : " ";
       const next = sql[i + 2] ?? " ";
       if (!/[a-z0-9_]/i.test(prev) && !/[a-z0-9_]/i.test(next)) {
@@ -49,7 +57,20 @@ function extractViewSelectBody(sql: string): string {
 
 function mentionsViewInSelectBody(sql: string, needle: string): boolean {
   const selectBody = extractViewSelectBody(sql).toLowerCase();
-  if (!selectBody.includes(needle)) return false;
+  const variants = new Set<string>([
+    needle,
+    needle.replace(/"/g, '""'),
+    needle.replace(/'/g, "''"),
+    needle.replace(/`/g, "``"),
+  ]);
+  let found = false;
+  for (const v of variants) {
+    if (selectBody.includes(v)) {
+      found = true;
+      break;
+    }
+  }
+  if (!found) return false;
   if (/^[a-z0-9_]+$/i.test(needle)) {
     const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const tokenRegex = new RegExp(`(?<![a-z0-9_])${escaped}(?![a-z0-9_])`, "i");

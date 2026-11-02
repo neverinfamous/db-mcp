@@ -1526,7 +1526,13 @@ function normalizeParams(
           if (
             typeof arg === "boolean" ||
             (typeof arg === "string" &&
-              ["true", "false"].includes(arg.trim().toLowerCase()))
+              ["true", "false"].includes(
+                arg
+                  .trim()
+                  .replace(/^["'`]|["'`]$/g, "")
+                  .trim()
+                  .toLowerCase(),
+              ))
           ) {
             return { excludeSystemViews: arg };
           }
@@ -1535,7 +1541,12 @@ function normalizeParams(
             typeof arg === "bigint" ||
             (typeof arg === "string" &&
               arg.trim() !== "" &&
-              /^-?\d+$/.test(arg.trim()))
+              /^-?\d+$/.test(
+                arg
+                  .trim()
+                  .replace(/^["'`]|["'`]$/g, "")
+                  .trim(),
+              ))
           ) {
             return { limit: arg };
           }
@@ -21368,13 +21379,24 @@ function normalizePositionalPhase8(
       const isBoolLike =
         typeof arg === "boolean" ||
         (typeof arg === "string" &&
-          ["true", "false"].includes(arg.trim().toLowerCase()));
+          ["true", "false"].includes(
+            arg
+              .trim()
+              .replace(/^["'`]|["'`]$/g, "")
+              .trim()
+              .toLowerCase(),
+          ));
       const isNumLike =
         typeof arg === "number" ||
         typeof arg === "bigint" ||
         (typeof arg === "string" &&
           arg.trim() !== "" &&
-          /^-?\d+$/.test(arg.trim()));
+          /^-?\d+$/.test(
+            arg
+              .trim()
+              .replace(/^["'`]|["'`]$/g, "")
+              .trim(),
+          ));
       if (isBoolLike && !dynamicMapping.includes("excludeSystemViews")) {
         dynamicMapping.push("excludeSystemViews");
       } else if (isNumLike && !dynamicMapping.includes("limit")) {
@@ -21392,20 +21414,33 @@ function normalizePositionalPhase8(
           .find(
             (a): a is string =>
               typeof a === "string" &&
-              !["true", "false"].includes(a.trim().toLowerCase()) &&
-              !/^-?\d+$/.test(a.trim()),
+              !["true", "false"].includes(
+                a
+                  .trim()
+                  .replace(/^["'`]|["'`]$/g, "")
+                  .trim()
+                  .toLowerCase(),
+              ) &&
+              !/^-?\d+$/.test(
+                a
+                  .trim()
+                  .replace(/^["'`]|["'`]$/g, "")
+                  .trim(),
+              ),
           );
-        const thisHasWildcard =
-          arg.includes("%") || arg.includes("_") || arg.includes("*");
-        const nextHasWildcard =
+        const thisHasMultiWildcard = arg.includes("%") || arg.includes("*");
+        const nextHasMultiWildcard =
           nextStrArg !== undefined &&
-          (nextStrArg.includes("%") ||
-            nextStrArg.includes("_") ||
-            nextStrArg.includes("*"));
+          (nextStrArg.includes("%") || nextStrArg.includes("*"));
+        const thisHasAnyWildcard = thisHasMultiWildcard || arg.includes("_");
+        const nextHasAnyWildcard =
+          nextStrArg !== undefined &&
+          (nextHasMultiWildcard || nextStrArg.includes("_"));
         if (
           (cleaned === "main" ||
             cleaned === "temp" ||
-            (!thisHasWildcard && nextHasWildcard) ||
+            (!thisHasMultiWildcard && nextHasMultiWildcard) ||
+            (!thisHasAnyWildcard && nextHasAnyWildcard) ||
             (trailingOpts !== undefined &&
               !hasSchemaKey &&
               hasPatternKey)) &&

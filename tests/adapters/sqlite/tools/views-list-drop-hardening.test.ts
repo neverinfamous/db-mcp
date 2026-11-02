@@ -375,4 +375,98 @@ describe("sqlite_list_views and sqlite_drop_view hardening", () => {
     expect(dropDep.brokenDependents).toBeUndefined();
     expect(dropDep.warning).toBeUndefined();
   });
+
+  it("handles quoted boolean/numeric strings, underscored unknown schemas in listViews, and quote-embedded dependent view detection in dropView", async () => {
+    const api = createSqliteApi(
+      adapter.getToolDefinitions(),
+    ).createSandboxBindings();
+    const schemaApi = api["schema"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+
+    await schemaApi["createView"]?.("v_qbool_1", "SELECT 1 AS a");
+    await adapter.executeWriteQuery(
+      "CREATE VIEW _mcp_qbool_sys AS SELECT 2 AS b",
+    );
+
+    const singleQuotedBool = (await schemaApi["listViews"]?.('"false"')) as {
+      success: boolean;
+      count: number;
+    };
+    expect(singleQuotedBool.success).toBe(true);
+    expect(singleQuotedBool.count).toBe(2);
+
+    const multiQuotedBoolAfter = (await schemaApi["listViews"]?.(
+      "v_qbool_%",
+      '"true"',
+    )) as {
+      success: boolean;
+      count: number;
+    };
+    expect(multiQuotedBoolAfter.success).toBe(true);
+    expect(multiQuotedBoolAfter.count).toBe(1);
+
+    const multiQuotedBoolBefore = (await schemaApi["listViews"]?.(
+      '"true"',
+      "v_qbool_%",
+    )) as {
+      success: boolean;
+      count: number;
+    };
+    expect(multiQuotedBoolBefore.success).toBe(true);
+    expect(multiQuotedBoolBefore.count).toBe(1);
+
+    const quotedNumObj = (await schemaApi["listViews"]?.({
+      limit: '"1"',
+      offset: '"0"',
+    })) as {
+      success: boolean;
+      views: unknown[];
+    };
+    expect(quotedNumObj.success).toBe(true);
+    expect(quotedNumObj.views.length).toBe(1);
+
+    const unattachedUnderscoreSchema = (await schemaApi["listViews"]?.(
+      "unattached_db_s8",
+      "v_%",
+    )) as {
+      success: boolean;
+      code: string;
+      details?: { resourceName?: string };
+    };
+    expect(unattachedUnderscoreSchema.success).toBe(false);
+    expect(unattachedUnderscoreSchema.code).toBe("DATABASE_NOT_FOUND");
+    expect(unattachedUnderscoreSchema.details?.resourceName).toBe(
+      "unattached_db_s8",
+    );
+
+    const swappedWildcardSchemaObj = (await schemaApi["listViews"]?.({
+      schema: "v_%",
+      pattern: "unattached_db_s8",
+    })) as {
+      success: boolean;
+      code: string;
+      details?: { resourceName?: string };
+    };
+    expect(swappedWildcardSchemaObj.success).toBe(false);
+    expect(swappedWildcardSchemaObj.code).toBe("DATABASE_NOT_FOUND");
+    expect(swappedWildcardSchemaObj.details?.resourceName).toBe(
+      "unattached_db_s8",
+    );
+
+    await schemaApi["createView"]?.('"v_s8""quote_base"', "SELECT 1 AS a");
+    await schemaApi["createView"]?.(
+      "v_s8_dep_on_quote",
+      'SELECT a FROM "v_s8""quote_base"',
+    );
+    const dropQuotedBase = (await schemaApi["dropView"]?.(
+      '"v_s8""quote_base"',
+    )) as {
+      success: boolean;
+      brokenDependents?: string[];
+    };
+    expect(dropQuotedBase.success).toBe(true);
+    expect(dropQuotedBase.brokenDependents).toEqual(["v_s8_dep_on_quote"]);
+  });
 });
