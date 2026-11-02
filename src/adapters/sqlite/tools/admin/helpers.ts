@@ -518,6 +518,39 @@ export async function resolveAdminTarget(
       if (targetAsDb !== undefined) {
         return resolveAdminTarget(adapter, schemaInput, targetAsDb);
       }
+      if (candidateSchemaClean !== "" && rawUnquotedTarget.trim() !== "") {
+        const searchOrder = buildAdminSchemaSearchOrder(dbNames);
+        let schemaArgExistsAsObj = false;
+        let targetArgExistsAsObj = false;
+        for (const db of searchOrder) {
+          if (
+            await checkAdminObjectExistsInDb(adapter, db, candidateSchemaClean)
+          ) {
+            schemaArgExistsAsObj = true;
+          }
+          if (
+            await checkAdminObjectExistsInDb(
+              adapter,
+              db,
+              rawUnquotedTarget.trim(),
+            )
+          ) {
+            targetArgExistsAsObj = true;
+          }
+        }
+        if (schemaArgExistsAsObj && !targetArgExistsAsObj) {
+          const swappedSchema = validateAdminSchemaIdentifier(targetInput);
+          const swappedTarget = candidateSchemaClean;
+          quoteSingleIdentifier(swappedTarget);
+          return {
+            targetSchema: swappedSchema,
+            actualTarget: swappedTarget,
+            displayTarget: `${swappedSchema}.${schemaInput}`,
+            resolvedTargetInput: schemaInput,
+            dbNames,
+          };
+        }
+      }
     }
     const requestedSchema = validateAdminSchemaIdentifier(schemaInput);
     targetSchema = matchedDb ?? requestedSchema;
@@ -738,13 +771,20 @@ export function enrichAdminResourceError(
     response.code === "DATABASE_OPEN_FAILED" ||
     response.code === "DB_LOCKED"
   ) {
+    const errDbMatch =
+      response.code === "DATABASE_NOT_FOUND" &&
+      typeof response.error === "string"
+        ? /unknown database\s+["']([^"']+)["']/i.exec(response.error)
+        : null;
     const dbResource =
-      schemaParam !== undefined
-        ? unquoteIdentifier(schemaParam.trim()).trim()
-        : target !== undefined
-          ? parseTableReference(target.trim()).schema?.trim() ||
-            unquoteIdentifier(target.trim()).trim()
-          : undefined;
+      errDbMatch?.[1] !== undefined && errDbMatch[1].trim() !== ""
+        ? errDbMatch[1].trim()
+        : schemaParam !== undefined
+          ? unquoteIdentifier(schemaParam.trim()).trim()
+          : target !== undefined
+            ? parseTableReference(target.trim()).schema?.trim() ||
+              unquoteIdentifier(target.trim()).trim()
+            : undefined;
     if (
       dbResource !== undefined &&
       dbResource !== "" &&

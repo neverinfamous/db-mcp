@@ -17,9 +17,12 @@ export function normalizeAdminCheckAndWal(
   ) {
     const stripQuotes = (s: string): string =>
       s.trim().replace(/^["'`[]|["'`\]]$/g, "").trim();
+    const isIntStr = (s: string): boolean => {
+      const unquoted = s.trim().replace(/^["'`]|["'`]$/g, "").trim();
+      return unquoted !== "" && /^-?\d+$/.test(unquoted);
+    };
     const stringArgs = args.filter(
-      (a): a is string =>
-        typeof a === "string" && !/^-?\d+$/.test(a.trim()),
+      (a): a is string => typeof a === "string" && !isIntStr(a),
     );
     const cleanStr0 = stringArgs[0] !== undefined ? stripQuotes(stringArgs[0]) : "";
     const cleanStr1 = stringArgs[1] !== undefined ? stripQuotes(stringArgs[1]) : "";
@@ -58,7 +61,7 @@ export function normalizeAdminCheckAndWal(
       if (
         (typeof arg === "number" ||
           typeof arg === "bigint" ||
-          (typeof arg === "string" && /^-?\d+$/.test(arg.trim()))) &&
+          (typeof arg === "string" && isIntStr(arg))) &&
         !dynamicMapping.includes("maxErrors")
       ) {
         dynamicMapping.push("maxErrors");
@@ -97,7 +100,13 @@ export function normalizeAdminCheckAndWal(
       val === 1n ||
       val === 0n ||
       (typeof val === "string" &&
-        ["true", "false", "1", "0"].includes(val.trim().toLowerCase()));
+        ["true", "false", "1", "0"].includes(
+          val
+            .trim()
+            .replace(/^["'`]|["'`]$/g, "")
+            .trim()
+            .toLowerCase(),
+        ));
     const stringArgs = args.filter(
       (a): a is string => typeof a === "string" && !isBoolLike(a),
     );

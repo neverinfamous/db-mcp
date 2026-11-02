@@ -5,7 +5,11 @@ import { resolveAliasesMoved } from "../../types.js";
 
 const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
-    const lower = val.toLowerCase().trim();
+    const lower = val
+      .trim()
+      .replace(/^["'`]|["'`]$/g, "")
+      .trim()
+      .toLowerCase();
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
   }
@@ -29,9 +33,16 @@ const coerceNumber = (val: unknown): unknown => {
     return Object.is(val, -0) ? 0 : val;
   }
   if (typeof val === "string") {
-    const trimmed = val.trim();
-    if (trimmed === "") return undefined;
-    if (/^0[xbo]/i.test(trimmed)) return val;
+    const rawTrimmed = val.trim();
+    if (rawTrimmed === "") return undefined;
+    const trimmed =
+      rawTrimmed.length >= 2 &&
+      ((rawTrimmed.startsWith('"') && rawTrimmed.endsWith('"')) ||
+        (rawTrimmed.startsWith("'") && rawTrimmed.endsWith("'")) ||
+        (rawTrimmed.startsWith("`") && rawTrimmed.endsWith("`")))
+        ? rawTrimmed.slice(1, -1).trim()
+        : rawTrimmed;
+    if (trimmed === "" || /^0[xbo]/i.test(trimmed)) return val;
     const num = Number(trimmed);
     if (isNaN(num)) return val;
     return Object.is(num, -0) ? 0 : num;

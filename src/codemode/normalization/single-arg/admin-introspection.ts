@@ -16,7 +16,13 @@ export function normalizeSingleArgAdminIntrospection(
       typeof arg === "number" ||
       typeof arg === "bigint" ||
       (typeof arg === "string" &&
-        ["true", "false", "1", "0"].includes(arg.trim().toLowerCase())))
+        ["true", "false", "1", "0"].includes(
+          arg
+            .trim()
+            .replace(/^["'`]|["'`]$/g, "")
+            .trim()
+            .toLowerCase(),
+        )))
   ) {
     return { analyze: arg };
   }
@@ -126,7 +132,7 @@ export function normalizeSingleArgAdminIntrospection(
       typeof arg === "bigint" ||
       (typeof arg === "string" &&
         arg.trim() !== "" &&
-        /^-?\d+$/.test(arg.trim()))
+        /^-?\d+$/.test(arg.trim().replace(/^["'`]|["'`]$/g, "").trim()))
     ) {
       return { maxErrors: arg };
     }
@@ -151,7 +157,13 @@ export function normalizeSingleArgAdminIntrospection(
       arg === 1n ||
       arg === 0n ||
       (typeof arg === "string" &&
-        ["true", "false", "1", "0"].includes(arg.trim().toLowerCase()))
+        ["true", "false", "1", "0"].includes(
+          arg
+            .trim()
+            .replace(/^["'`]|["'`]$/g, "")
+            .trim()
+            .toLowerCase(),
+        ))
     ) {
       return { reindex: arg };
     }
@@ -172,7 +184,13 @@ export function normalizeSingleArgAdminIntrospection(
     if (
       typeof arg === "boolean" ||
       (typeof arg === "string" &&
-        ["true", "false"].includes(arg.trim().toLowerCase()))
+        ["true", "false"].includes(
+          arg
+            .trim()
+            .replace(/^["'`]|["'`]$/g, "")
+            .trim()
+            .toLowerCase(),
+        ))
     ) {
       return { summarize: arg };
     }
@@ -181,7 +199,7 @@ export function normalizeSingleArgAdminIntrospection(
       typeof arg === "bigint" ||
       (typeof arg === "string" &&
         arg.trim() !== "" &&
-        /^-?\d+$/.test(arg.trim()))
+        /^-?\d+$/.test(arg.trim().replace(/^["'`]|["'`]$/g, "").trim()))
     ) {
       return { limit: arg };
     }
