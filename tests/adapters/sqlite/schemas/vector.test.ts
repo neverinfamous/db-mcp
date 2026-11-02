@@ -184,6 +184,33 @@ describe("Vector Schemas Coercion", () => {
     expect(distResult2.vector2).toEqual([3, 4]);
     expect(distResult2.metric).toBe("cosine");
 
+    const distMapResult = VectorDistanceSchema.parse(
+      new Map<string, unknown>([
+        ["v1", [0, 0]],
+        ["v2", [3, 4]],
+        ["metric", "`euclid`"],
+      ]),
+    );
+    expect(distMapResult.vector1).toEqual([0, 0]);
+    expect(distMapResult.vector2).toEqual([3, 4]);
+    expect(distMapResult.metric).toBe("euclidean");
+
+    const distJsonObjResult = VectorDistanceSchema.parse(
+      '{"left":[1,0],"right":[0,1],"type":"cos_sim"}',
+    );
+    expect(distJsonObjResult.vector1).toEqual([1, 0]);
+    expect(distJsonObjResult.vector2).toEqual([0, 1]);
+    expect(distJsonObjResult.metric).toBe("cosine");
+
+    const distWrappedResult = VectorDistanceSchema.parse({
+      vector1: { vector: [0, 0], dimensions: 2 },
+      vector2: { normalized: [3, 4], originalMagnitude: 5 },
+      metric: "scalar_product",
+    });
+    expect(distWrappedResult.vector1).toEqual([0, 0]);
+    expect(distWrappedResult.vector2).toEqual([3, 4]);
+    expect(distWrappedResult.metric).toBe("dot");
+
     // VectorCountSchema: name -> table, embeddingColumn -> vectorColumn, dims -> dimensions
     const countResult = VectorCountSchema.parse({
       name: "alias_count",

@@ -472,6 +472,22 @@ describe("Vector Tools", () => {
       )) as { success: boolean; distance: number; metric: string };
       expect(dotScaledFinite.success).toBe(true);
       expect(dotScaledFinite.distance).toBeCloseTo(1e308, -295);
+
+      const cmLeadingOptsVecs = (await api.vector["distance"]?.(
+        { metric: "euclidean" },
+        [0, 0],
+        [3, 4],
+      )) as { success: boolean; distance: number; metric: string };
+      expect(cmLeadingOptsVecs.success).toBe(true);
+      expect(cmLeadingOptsVecs.distance).toBe(5);
+
+      const cmMiddleOptsVecs = (await api.vector["distance"]?.(
+        [0, 0],
+        { metric: "euclidean" },
+        [3, 4],
+      )) as { success: boolean; distance: number; metric: string };
+      expect(cmMiddleOptsVecs.success).toBe(true);
+      expect(cmMiddleOptsVecs.distance).toBe(5);
     });
   });
 });
