@@ -167,6 +167,15 @@ describe("Window Function Tools - Aggregate Edge Cases", () => {
     };
     expect(outerQuotedMa.success).toBe(true);
     expect(outerQuotedMa.rows[1]?.moving_avg).toBe(150);
+  });
+
+  it("handles attached database positional schema-first calls, trailing { alias } option, and dotted table.column combinations", async () => {
+    const sqlite = createSqliteApi(
+      tools,
+      mockContext,
+    ).createSandboxBindings() as {
+      stats: Record<string, (...args: unknown[]) => Promise<unknown>>;
+    };
 
     // 4. Attached database positional schema-first calls and trailing { alias } option
     adapter.getDatabase().exec("ATTACH DATABASE ':memory:' AS att_s9");
@@ -283,6 +292,15 @@ describe("Window Function Tools - Aggregate Edge Cases", () => {
     } finally {
       adapter.getDatabase().exec("DETACH DATABASE att_s9");
     }
+  });
+
+  it("handles schema + dotted table.column, omitted-table dotted orderBy, and quoted numbers", async () => {
+    const sqlite = createSqliteApi(
+      tools,
+      mockContext,
+    ).createSandboxBindings() as {
+      stats: Record<string, (...args: unknown[]) => Promise<unknown>>;
+    };
 
     // 6. Schema + dotted table.column, swapped partition+order+direction, omitted-table dotted orderBy, and quoted numbers
     const rtSchemaDotCol = (await sqlite.stats["windowRunningTotal"]?.(
@@ -407,6 +425,15 @@ describe("Window Function Tools - Aggregate Edge Cases", () => {
     expect(maOmittedTblDottedOrder.success).toBe(true);
     expect(maOmittedTblDottedOrder.rowCount).toBe(2);
     expect(maOmittedTblDottedOrder.rows[0]?.id).toBe(3);
+  });
+
+  it("handles swapped partition+order+direction and WASM schema parity", async () => {
+    const sqlite = createSqliteApi(
+      tools,
+      mockContext,
+    ).createSandboxBindings() as {
+      stats: Record<string, (...args: unknown[]) => Promise<unknown>>;
+    };
 
     const rtSwappedPartOrderDir = (await sqlite.stats["windowRunningTotal"]?.(
       "p9_edge",

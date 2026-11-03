@@ -224,10 +224,100 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
 
       let explicitSchema: string | undefined = undefined;
       if (input.schema !== undefined) {
+        const rawInputSchema = input.schema;
         try {
-          explicitSchema = await resolveExplicitSchema(adapter, input.schema);
+          explicitSchema = await resolveExplicitSchema(adapter, rawInputSchema);
         } catch (error: unknown) {
-          return formatHandlerError(error);
+          if (error instanceof ResourceNotFoundError) {
+            let recoveredSchemaSwap = false;
+            try {
+              const tblAsSchema = await resolveExplicitSchema(
+                adapter,
+                input.table,
+              );
+              const cands = [
+                rawInputSchema,
+                input.indexName,
+                ...(input.columns.length === 1 && input.columns[0] !== undefined
+                  ? [input.columns[0]]
+                  : []),
+              ];
+              for (const cand of cands) {
+                try {
+                  await resolveScopedTableRef(adapter, cand, tblAsSchema);
+                  recoveredSchemaSwap = true;
+                  break;
+                } catch {
+                  // continue
+                }
+              }
+              if (recoveredSchemaSwap) {
+                explicitSchema = tblAsSchema;
+                input = {
+                  ...input,
+                  table: rawInputSchema,
+                  schema: tblAsSchema,
+                };
+              }
+            } catch {
+              // input.table is not a schema
+            }
+            if (!recoveredSchemaSwap) {
+              try {
+                const idxAsSchema = await resolveExplicitSchema(
+                  adapter,
+                  input.indexName,
+                );
+                const cands = [
+                  rawInputSchema,
+                  input.table,
+                  ...(input.columns.length === 1 &&
+                  input.columns[0] !== undefined
+                    ? [input.columns[0]]
+                    : []),
+                ];
+                for (const cand of cands) {
+                  try {
+                    await resolveScopedTableRef(adapter, cand, idxAsSchema);
+                    recoveredSchemaSwap = true;
+                    break;
+                  } catch {
+                    // continue
+                  }
+                }
+                if (recoveredSchemaSwap) {
+                  explicitSchema = idxAsSchema;
+                  input = {
+                    ...input,
+                    indexName: rawInputSchema,
+                    schema: idxAsSchema,
+                  };
+                }
+              } catch {
+                // input.indexName is not a schema
+              }
+            }
+            if (!recoveredSchemaSwap && input.condition === undefined) {
+              try {
+                await resolveScopedTableRef(adapter, rawInputSchema, undefined);
+                const prevTableAsCondition = input.table;
+                input = {
+                  ...input,
+                  table: rawInputSchema,
+                  condition: prevTableAsCondition,
+                };
+                delete input.schema;
+                recoveredSchemaSwap = true;
+              } catch {
+                // input.schema is not a table either
+              }
+            }
+            if (!recoveredSchemaSwap) {
+              return formatHandlerError(error);
+            }
+          } else {
+            return formatHandlerError(error);
+          }
         }
       } else if (input.condition !== undefined) {
         const rawInputCondition = input.condition;
