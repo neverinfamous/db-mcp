@@ -933,20 +933,38 @@ const extractWrappedVector = (v: unknown): unknown => {
     return undefined;
   }
   const rec = v as Record<string, unknown>;
-  const hasDistanceAlias = Object.keys(rec).some(
+  const hasDistanceVectorAlias = Object.keys(rec).some(
     (k) =>
       k === "vector1" ||
       k === "vector2" ||
       k === "vectors" ||
-      k in VECTOR_DISTANCE_ALIASES,
+      (k in VECTOR_DISTANCE_ALIASES &&
+        VECTOR_DISTANCE_ALIASES[k] !== "metric"),
   );
-  if (hasDistanceAlias) return undefined;
+  if (hasDistanceVectorAlias) return undefined;
   for (const key of ["vector", "vec", "embedding", "values", "normalized"]) {
     if (isVectorLikeValue(rec[key])) {
       return rec[key];
     }
   }
   return undefined;
+};
+
+const extractMetricFromWrappedVector = (v: unknown): unknown => {
+  if (
+    typeof v !== "object" ||
+    v === null ||
+    Array.isArray(v) ||
+    isVectorLikeValue(v) ||
+    isMapInstance(v)
+  ) {
+    return undefined;
+  }
+  const rec = resolveAliases(v, VECTOR_DISTANCE_ALIASES) as Record<
+    string,
+    unknown
+  >;
+  return rec["metric"];
 };
 
 const isVectorOrWrappedVector = (v: unknown): boolean =>
@@ -1047,6 +1065,8 @@ const VECTOR_DISTANCE_ALIASES: Record<string, string> = {
   emb_2: "vector2",
   embA: "vector1",
   embB: "vector2",
+  emb_a: "vector1",
+  emb_b: "vector2",
   queryVector: "vector1",
   query_vector: "vector1",
   pair: "vectors",
@@ -1062,6 +1082,29 @@ const VECTOR_DISTANCE_ALIASES: Record<string, string> = {
   algo: "metric",
   mode: "metric",
   measure: "metric",
+};
+
+const fillSingleFallbackVectorKey = (target: Record<string, unknown>): void => {
+  if (target["vector1"] !== undefined && target["vector2"] === undefined) {
+    for (const key of ["vector", "vec", "embedding", "values", "normalized"]) {
+      if (isVectorLikeValue(target[key])) {
+        target["vector2"] = target[key];
+        Reflect.deleteProperty(target, key);
+        break;
+      }
+    }
+  } else if (
+    target["vector2"] !== undefined &&
+    target["vector1"] === undefined
+  ) {
+    for (const key of ["vector", "vec", "embedding", "values", "normalized"]) {
+      if (isVectorLikeValue(target[key])) {
+        target["vector1"] = target[key];
+        Reflect.deleteProperty(target, key);
+        break;
+      }
+    }
+  }
 };
 
 const coerceDistanceOptionsRecord = (
@@ -1094,6 +1137,7 @@ const coerceDistanceOptionsRecord = (
     candidate,
     VECTOR_DISTANCE_ALIASES,
   ) as Record<string, unknown>;
+  fillSingleFallbackVectorKey(resolved);
   if (
     resolved["vector1"] !== undefined ||
     resolved["vector2"] !== undefined ||
@@ -1111,8 +1155,9 @@ const mergeDistanceOptionsWithPositional = (
   positionalArgs: unknown[],
 ): Record<string, unknown> => {
   const merged: Record<string, unknown> = { ...optionsResolved };
+  fillSingleFallbackVectorKey(merged);
   for (const rem of positionalArgs) {
-    if (rem === undefined) continue;
+    if (rem === undefined || rem === null) continue;
     if (isMetricLikeString(rem) && merged["metric"] === undefined) {
       merged["metric"] = rem;
     } else if (
@@ -1172,23 +1217,50 @@ const normalizeVectorDistanceInput = (val: unknown): unknown => {
     string,
     unknown
   >;
+  fillSingleFallbackVectorKey(obj);
 
-  // Handle Code Mode options object mixed with positional args in any slot
+  // Handle Code Mode options object(s) mixed with positional args in any slot
   const v1Opts = coerceDistanceOptionsRecord(obj["vector1"]);
-  const v2Opts =
-    v1Opts === undefined
-      ? coerceDistanceOptionsRecord(obj["vector2"])
-      : undefined;
-  if (v1Opts !== undefined) {
-    obj = mergeDistanceOptionsWithPositional(v1Opts, [
-      obj["vector2"],
-      obj["metric"],
-    ]);
-  } else if (v2Opts !== undefined) {
-    obj = mergeDistanceOptionsWithPositional(v2Opts, [
-      obj["vector1"],
-      obj["metric"],
-    ]);
+  const v2Opts = coerceDistanceOptionsRecord(obj["vector2"]);
+  const mOpts = coerceDistanceOptionsRecord(obj["metric"]);
+  const extraSlotList = Array.isArray(obj["extraOptions"])
+    ? (obj["extraOptions"] as unknown[])
+    : [];
+  delete obj["extraOptions"];
+  if (
+    v1Opts !== undefined ||
+    v2Opts !== undefined ||
+    mOpts !== undefined ||
+    extraSlotList.length > 0
+  ) {
+    const mergedOpts: Record<string, unknown> = {};
+    const positionalRem: unknown[] = [];
+    const allSlots: [unknown, Record<string, unknown> | undefined][] = [
+      [obj["vector1"], v1Opts],
+      [obj["vector2"], v2Opts],
+      [obj["metric"], mOpts],
+      ...extraSlotList.map(
+        (s): [unknown, Record<string, unknown> | undefined] => [
+          s,
+          coerceDistanceOptionsRecord(s),
+        ],
+      ),
+    ];
+    for (const [rawSlot, optsRec] of allSlots) {
+      if (optsRec !== undefined) {
+        for (const [k, v] of Object.entries(optsRec)) {
+          if (
+            v !== undefined &&
+            (mergedOpts[k] === undefined || mergedOpts[k] === null)
+          ) {
+            mergedOpts[k] = v;
+          }
+        }
+      } else if (rawSlot !== undefined && rawSlot !== null) {
+        positionalRem.push(rawSlot);
+      }
+    }
+    obj = mergeDistanceOptionsWithPositional(mergedOpts, positionalRem);
   }
 
   const v1Tuple =
@@ -1247,10 +1319,22 @@ const normalizeVectorDistanceInput = (val: unknown): unknown => {
 
   const wrapped1 = extractWrappedVector(obj["vector1"]);
   if (wrapped1 !== undefined) {
+    if (obj["metric"] === undefined) {
+      const wMetric1 = extractMetricFromWrappedVector(obj["vector1"]);
+      if (wMetric1 !== undefined) {
+        obj["metric"] = wMetric1;
+      }
+    }
     obj["vector1"] = wrapped1;
   }
   const wrapped2 = extractWrappedVector(obj["vector2"]);
   if (wrapped2 !== undefined) {
+    if (obj["metric"] === undefined) {
+      const wMetric2 = extractMetricFromWrappedVector(obj["vector2"]);
+      if (wMetric2 !== undefined) {
+        obj["metric"] = wMetric2;
+      }
+    }
     obj["vector2"] = wrapped2;
   }
 

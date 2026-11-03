@@ -227,6 +227,39 @@ export function normalizeVectorDimensionsAndNormalize(
     }
   }
 
+  if (
+    (groupName === "vector" &&
+      (methodName === "distance" || methodName === "dist")) ||
+    scopedKey === "vector.distance" ||
+    scopedKey === "vector.dist" ||
+    methodName === "vectorDistance" ||
+    scopedKey === "vector.vectorDistance"
+  ) {
+    const definedArgs = args.filter((a) => a !== undefined);
+    if (definedArgs.length === 0) {
+      return {};
+    }
+    if (definedArgs.length === 1) {
+      return { vector1: definedArgs[0] };
+    }
+    if (definedArgs.length === 2) {
+      return { vector1: definedArgs[0], vector2: definedArgs[1] };
+    }
+    if (definedArgs.length === 3) {
+      return {
+        vector1: definedArgs[0],
+        vector2: definedArgs[1],
+        metric: definedArgs[2],
+      };
+    }
+    return {
+      vector1: definedArgs[0],
+      vector2: definedArgs[1],
+      metric: definedArgs[2],
+      extraOptions: definedArgs.slice(3),
+    };
+  }
+
   state.args = args;
   state.effectiveParamMapping = effectiveParamMapping;
   return undefined;
