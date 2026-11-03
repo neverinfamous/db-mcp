@@ -696,6 +696,7 @@ export async function validateDimensions(
   idColExists?: boolean;
   vecColExists?: boolean;
   idColType?: string;
+  swappedIdAndVecCols?: boolean;
 }> {
   let expectedDims: number | undefined;
   let dimsDefaultDims: number | undefined;
@@ -707,6 +708,7 @@ export async function validateDimensions(
   let idColExists = false;
   let vecColExists = false;
   let idColType: string | undefined;
+  let swappedIdAndVecCols = false;
 
   const { schema, table } = parseTableReference(quotedTable || tableName);
   const schemaPrefix = schema ? `${quoteSingleIdentifier(schema)}.` : "";
@@ -751,6 +753,16 @@ export async function validateDimensions(
           r["name"].toLowerCase() === rawVectorCol.toLowerCase(),
       );
       vecColExists = vecColRow !== undefined;
+      if (
+        vecColRow !== undefined &&
+        idColRow !== undefined &&
+        rawIdLower !== rawVectorCol.toLowerCase() &&
+        ((Number(vecColRow["pk"]) > 0 && Number(idColRow["pk"]) === 0) ||
+          (rawIdLower === "vector" &&
+            rawVectorCol.toLowerCase() !== "vector"))
+      ) {
+        swappedIdAndVecCols = true;
+      }
       if (vecColRow && typeof vecColRow["type"] === "string") {
         const pragmaTypeMatch =
           /^(?:FLOAT32|FLOAT|NUMERIC|VECTOR)\s*\(\s*(\d+)\s*\)$/i.exec(
@@ -906,6 +918,7 @@ export async function validateDimensions(
             idColExists,
             vecColExists,
             ...(idColType !== undefined ? { idColType } : {}),
+            ...(swappedIdAndVecCols ? { swappedIdAndVecCols: true } : {}),
           };
         }
         if (inferredDim !== undefined) {
@@ -922,6 +935,7 @@ export async function validateDimensions(
             idColExists,
             vecColExists,
             ...(idColType !== undefined ? { idColType } : {}),
+            ...(swappedIdAndVecCols ? { swappedIdAndVecCols: true } : {}),
           };
         }
         return {
@@ -936,6 +950,7 @@ export async function validateDimensions(
           idColExists,
           vecColExists,
           ...(idColType !== undefined ? { idColType } : {}),
+          ...(swappedIdAndVecCols ? { swappedIdAndVecCols: true } : {}),
         };
       }
     } catch {
@@ -964,6 +979,7 @@ export async function validateDimensions(
           idColExists,
           vecColExists,
           ...(idColType !== undefined ? { idColType } : {}),
+          ...(swappedIdAndVecCols ? { swappedIdAndVecCols: true } : {}),
         };
       }
       const rowDimsVal = dimCheck.rows?.[0]?.["_dims"];
@@ -989,6 +1005,7 @@ export async function validateDimensions(
     idColExists,
     vecColExists,
     ...(idColType !== undefined ? { idColType } : {}),
+    ...(swappedIdAndVecCols ? { swappedIdAndVecCols: true } : {}),
   };
 }
 
@@ -998,6 +1015,7 @@ export async function tryResolveSwappedAttachedStoreTarget(
   rawIdCol: string,
   rawVectorCol: string,
   requireVectorColumn = true,
+  requireIdColumn = true,
 ): Promise<{
   resolvedTable: { safeTable: string; schema?: string; table: string };
   idColumn: string;
@@ -1173,13 +1191,15 @@ export async function tryResolveSwappedAttachedStoreTarget(
     const preservedIdCol =
       rawIdCol.toLowerCase() !== "id" &&
       rawIdCol.toLowerCase() !== matchedSchema.toLowerCase() &&
-      rawIdCol.toLowerCase() !== candidateTable.toLowerCase()
+      rawIdCol.toLowerCase() !== candidateTable.toLowerCase() &&
+      rawIdCol.toLowerCase() !== remainingCol.toLowerCase()
         ? rawIdCol
         : "id";
     const preservedVecCol =
       rawVectorCol.toLowerCase() !== "vector" &&
       rawVectorCol.toLowerCase() !== matchedSchema.toLowerCase() &&
-      rawVectorCol.toLowerCase() !== candidateTable.toLowerCase()
+      rawVectorCol.toLowerCase() !== candidateTable.toLowerCase() &&
+      rawVectorCol.toLowerCase() !== remainingCol.toLowerCase()
         ? rawVectorCol
         : "vector";
     let nextIdColName = preservedIdCol;
@@ -1204,12 +1224,22 @@ export async function tryResolveSwappedAttachedStoreTarget(
       );
       const isPkOrId =
         (matchedRow !== undefined && Number(matchedRow["pk"]) > 0) ||
+        (matchedRow !== undefined && !hasIdCol && hasVectorCol) ||
         colLower === "id" ||
         colLower === "rowid" ||
         colLower === "_rowid_" ||
         colLower === "oid" ||
+        colLower === "pk" ||
+        colLower === "key" ||
+        colLower === "uuid" ||
         colLower.endsWith(".id") ||
-        colLower.endsWith("_id");
+        colLower.endsWith("_id") ||
+        colLower.endsWith(".pk") ||
+        colLower.endsWith("_pk") ||
+        colLower.endsWith(".key") ||
+        colLower.endsWith("_key") ||
+        colLower.endsWith(".uuid") ||
+        colLower.endsWith("_uuid");
       if (
         (!requireVectorColumn && matchedRow !== undefined) ||
         (isPkOrId &&
@@ -1229,6 +1259,7 @@ export async function tryResolveSwappedAttachedStoreTarget(
       );
     const nextIdLower = nextIdColName.toLowerCase();
     const targetIdExists =
+      !requireIdColumn ||
       nextIdLower === "rowid" ||
       nextIdLower === "_rowid_" ||
       nextIdLower === "oid" ||
@@ -1362,25 +1393,18 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
             rawIdCol,
           );
           if (!dims.tableExists || !dims.vecColExists || !dims.idColExists) {
-            const swapped = await tryResolveSwappedAttachedStoreTarget(
-              adapter,
-              resolvedTable,
-              rawIdCol,
-              rawVectorCol,
-            );
-            if (swapped) {
-              resolvedTable = swapped.resolvedTable;
-              table = resolvedTable.safeTable;
-              idColumn = swapped.idColumn;
-              vectorColumn = swapped.vectorColumn;
-              rawIdCol = swapped.rawIdCol;
-              rawVectorCol = swapped.rawVectorCol;
-              if (rawIdCol.toLowerCase() === rawVectorCol.toLowerCase()) {
-                throw new ValidationError(
-                  "idColumn and vectorColumn cannot refer to the same column",
-                  "INVALID_IDENTIFIER",
-                );
-              }
+            if (
+              dims.tableExists &&
+              !dims.idColExists &&
+              dims.vecColExists &&
+              dims.hasStandardVectorCol &&
+              rawIdCol.toLowerCase() === "id" &&
+              rawVectorCol.toLowerCase() !== "vector"
+            ) {
+              idColumn = vectorColumn;
+              rawIdCol = rawVectorCol;
+              vectorColumn = quoteSingleIdentifier("vector");
+              rawVectorCol = "vector";
               dims = await validateDimensions(
                 adapter,
                 table,
@@ -1388,7 +1412,50 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
                 rawVectorCol,
                 rawIdCol,
               );
+            } else {
+              const swapped = await tryResolveSwappedAttachedStoreTarget(
+                adapter,
+                resolvedTable,
+                rawIdCol,
+                rawVectorCol,
+              );
+              if (swapped) {
+                resolvedTable = swapped.resolvedTable;
+                table = resolvedTable.safeTable;
+                idColumn = swapped.idColumn;
+                vectorColumn = swapped.vectorColumn;
+                rawIdCol = swapped.rawIdCol;
+                rawVectorCol = swapped.rawVectorCol;
+                if (rawIdCol.toLowerCase() === rawVectorCol.toLowerCase()) {
+                  throw new ValidationError(
+                    "idColumn and vectorColumn cannot refer to the same column",
+                    "INVALID_IDENTIFIER",
+                  );
+                }
+                dims = await validateDimensions(
+                  adapter,
+                  table,
+                  table,
+                  rawVectorCol,
+                  rawIdCol,
+                );
+              }
             }
+          }
+          if (dims.swappedIdAndVecCols === true) {
+            const prevIdCol = idColumn;
+            const prevRawId = rawIdCol;
+            idColumn = vectorColumn;
+            rawIdCol = rawVectorCol;
+            vectorColumn = prevIdCol;
+            rawVectorCol = prevRawId;
+            dims = await validateDimensions(
+              adapter,
+              table,
+              table,
+              rawVectorCol,
+              rawIdCol,
+            );
           }
           hasAnyDimsColumn = dims.hasDimsColumn;
           hasDimsColumn = dims.hasDimsColumn && !dims.isDimsGenerated;
@@ -1605,34 +1672,56 @@ export function createVectorBatchStoreTool(
           try {
             await checkEmptyTarget();
           } catch (emptyErr: unknown) {
-            const swapped = await tryResolveSwappedAttachedStoreTarget(
+            const emptyDims = await validateDimensions(
               adapter,
-              resolvedTable,
-              rawIdCol,
+              input.table,
+              table,
               rawVectorCol,
+              rawIdCol,
             );
-            if (swapped) {
-              resolvedTable = swapped.resolvedTable;
-              table = resolvedTable.safeTable;
-              idColumn = swapped.idColumn;
-              vectorColumn = swapped.vectorColumn;
-              rawIdCol = swapped.rawIdCol;
-              rawVectorCol = swapped.rawVectorCol;
-              if (rawIdCol.toLowerCase() === rawVectorCol.toLowerCase()) {
-                throw new ValidationError(
-                  "idColumn and vectorColumn cannot refer to the same column",
-                  "INVALID_IDENTIFIER",
+            if (
+              emptyDims.tableExists &&
+              !emptyDims.idColExists &&
+              emptyDims.vecColExists &&
+              emptyDims.hasStandardVectorCol &&
+              rawIdCol.toLowerCase() === "id" &&
+              rawVectorCol.toLowerCase() !== "vector"
+            ) {
+              idColumn = vectorColumn;
+              rawIdCol = rawVectorCol;
+              vectorColumn = quoteSingleIdentifier("vector");
+              rawVectorCol = "vector";
+              await checkEmptyTarget();
+            } else {
+              const swapped = await tryResolveSwappedAttachedStoreTarget(
+                adapter,
+                resolvedTable,
+                rawIdCol,
+                rawVectorCol,
+              );
+              if (swapped) {
+                resolvedTable = swapped.resolvedTable;
+                table = resolvedTable.safeTable;
+                idColumn = swapped.idColumn;
+                vectorColumn = swapped.vectorColumn;
+                rawIdCol = swapped.rawIdCol;
+                rawVectorCol = swapped.rawVectorCol;
+                if (rawIdCol.toLowerCase() === rawVectorCol.toLowerCase()) {
+                  throw new ValidationError(
+                    "idColumn and vectorColumn cannot refer to the same column",
+                    "INVALID_IDENTIFIER",
+                  );
+                }
+                await checkEmptyTarget();
+              } else if (emptyErr instanceof ResourceNotFoundError) {
+                throw emptyErr;
+              } else {
+                throw new ResourceNotFoundError(
+                  `Table '${input.table}' does not exist`,
+                  "TABLE_NOT_FOUND",
+                  { resourceType: "table", resourceName: input.table },
                 );
               }
-              await checkEmptyTarget();
-            } else if (emptyErr instanceof ResourceNotFoundError) {
-              throw emptyErr;
-            } else {
-              throw new ResourceNotFoundError(
-                `Table '${input.table}' does not exist`,
-                "TABLE_NOT_FOUND",
-                { resourceType: "table", resourceName: input.table },
-              );
             }
           }
           return {
@@ -1656,25 +1745,18 @@ export function createVectorBatchStoreTool(
             rawIdCol,
           );
           if (!dims.tableExists || !dims.vecColExists || !dims.idColExists) {
-            const swapped = await tryResolveSwappedAttachedStoreTarget(
-              adapter,
-              resolvedTable,
-              rawIdCol,
-              rawVectorCol,
-            );
-            if (swapped) {
-              resolvedTable = swapped.resolvedTable;
-              table = resolvedTable.safeTable;
-              idColumn = swapped.idColumn;
-              vectorColumn = swapped.vectorColumn;
-              rawIdCol = swapped.rawIdCol;
-              rawVectorCol = swapped.rawVectorCol;
-              if (rawIdCol.toLowerCase() === rawVectorCol.toLowerCase()) {
-                throw new ValidationError(
-                  "idColumn and vectorColumn cannot refer to the same column",
-                  "INVALID_IDENTIFIER",
-                );
-              }
+            if (
+              dims.tableExists &&
+              !dims.idColExists &&
+              dims.vecColExists &&
+              dims.hasStandardVectorCol &&
+              rawIdCol.toLowerCase() === "id" &&
+              rawVectorCol.toLowerCase() !== "vector"
+            ) {
+              idColumn = vectorColumn;
+              rawIdCol = rawVectorCol;
+              vectorColumn = quoteSingleIdentifier("vector");
+              rawVectorCol = "vector";
               dims = await validateDimensions(
                 adapter,
                 table,
@@ -1682,7 +1764,50 @@ export function createVectorBatchStoreTool(
                 rawVectorCol,
                 rawIdCol,
               );
+            } else {
+              const swapped = await tryResolveSwappedAttachedStoreTarget(
+                adapter,
+                resolvedTable,
+                rawIdCol,
+                rawVectorCol,
+              );
+              if (swapped) {
+                resolvedTable = swapped.resolvedTable;
+                table = resolvedTable.safeTable;
+                idColumn = swapped.idColumn;
+                vectorColumn = swapped.vectorColumn;
+                rawIdCol = swapped.rawIdCol;
+                rawVectorCol = swapped.rawVectorCol;
+                if (rawIdCol.toLowerCase() === rawVectorCol.toLowerCase()) {
+                  throw new ValidationError(
+                    "idColumn and vectorColumn cannot refer to the same column",
+                    "INVALID_IDENTIFIER",
+                  );
+                }
+                dims = await validateDimensions(
+                  adapter,
+                  table,
+                  table,
+                  rawVectorCol,
+                  rawIdCol,
+                );
+              }
             }
+          }
+          if (dims.swappedIdAndVecCols === true) {
+            const prevIdCol = idColumn;
+            const prevRawId = rawIdCol;
+            idColumn = vectorColumn;
+            rawIdCol = rawVectorCol;
+            vectorColumn = prevIdCol;
+            rawVectorCol = prevRawId;
+            dims = await validateDimensions(
+              adapter,
+              table,
+              table,
+              rawVectorCol,
+              rawIdCol,
+            );
           }
           hasAnyDimsColumn = dims.hasDimsColumn;
           hasDimsColumn = dims.hasDimsColumn && !dims.isDimsGenerated;

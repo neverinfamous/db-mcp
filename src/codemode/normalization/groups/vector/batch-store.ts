@@ -129,8 +129,39 @@ export function normalizeVectorBatchStore(
         colLower === "rowid" ||
         colLower === "_rowid_" ||
         colLower === "oid" ||
+        colLower === "pk" ||
+        colLower === "key" ||
+        colLower === "uuid" ||
         colLower.endsWith(".id") ||
-        colLower.endsWith("_id")
+        colLower.endsWith("_id") ||
+        colLower.endsWith(".pk") ||
+        colLower.endsWith("_pk") ||
+        colLower.endsWith(".key") ||
+        colLower.endsWith("_key") ||
+        colLower.endsWith(".uuid") ||
+        colLower.endsWith("_uuid")
+      );
+    };
+    const isVecCol = (colArg: string): boolean => {
+      const colLower = colArg
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .toLowerCase();
+      return (
+        colLower === "vector" ||
+        colLower === "vectors" ||
+        colLower === "embedding" ||
+        colLower === "embeddings" ||
+        colLower === "emb" ||
+        colLower === "vec" ||
+        colLower.endsWith(".vector") ||
+        colLower.endsWith(".embedding") ||
+        colLower.endsWith(".emb") ||
+        colLower.endsWith(".vec") ||
+        colLower.endsWith("_vector") ||
+        colLower.endsWith("_embedding") ||
+        colLower.endsWith("_emb") ||
+        colLower.endsWith("_vec")
       );
     };
     const hasVecColKey = (optsArg: Record<string, unknown>): boolean =>
@@ -273,7 +304,8 @@ export function normalizeVectorBatchStore(
       typeof args[3] === "string" &&
       isBatchItemsCollection(args[4])
     ) {
-      const swappedCols = !isIdCol(args[2]) && isIdCol(args[3]);
+      const swappedCols =
+        isVecCol(args[2]) || (!isIdCol(args[2]) && isIdCol(args[3]));
       effectiveParamMapping = [
         "schema",
         "table",
@@ -288,7 +320,8 @@ export function normalizeVectorBatchStore(
       typeof args[2] === "string" &&
       isBatchItemsCollection(args[3])
     ) {
-      const swappedCols = !isIdCol(args[1]) && isIdCol(args[2]);
+      const swappedCols =
+        isVecCol(args[1]) || (!isIdCol(args[1]) && isIdCol(args[2]));
       effectiveParamMapping = [
         "table",
         swappedCols ? "vectorColumn" : "idColumn",

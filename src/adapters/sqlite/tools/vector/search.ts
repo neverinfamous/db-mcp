@@ -104,6 +104,8 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
               resolvedTable,
               "id",
               rawVectorCol,
+              true,
+              false,
             );
             if (swapped) {
               resolvedTable = swapped.resolvedTable;
@@ -253,6 +255,29 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
                 input.conditions,
               )
             : undefined;
+          if (
+            tableExists &&
+            normalizedConditions &&
+            normalizedConditions.length > 0
+          ) {
+            const condColsToVerify: { rawCol: string; allowRowid?: boolean }[] =
+              [];
+            for (const cond of normalizedConditions) {
+              if (!cond.isExpression) {
+                condColsToVerify.push({
+                  rawCol: unquoteIdentifier(cond.column),
+                  allowRowid: true,
+                });
+              }
+            }
+            if (condColsToVerify.length > 0) {
+              await verifyVectorColumnsExist(
+                adapter,
+                resolvedTable,
+                condColsToVerify,
+              );
+            }
+          }
           const { sql: whereSql, params: whereParams } = buildWhereClause(
             normalizedConditions,
             getWhereClause(input),

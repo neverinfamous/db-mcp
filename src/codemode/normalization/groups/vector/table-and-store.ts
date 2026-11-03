@@ -129,6 +129,42 @@ function resolveVectorStoreMapping(
   const schemaTablePrefix: [string, string] = hasSwappedBuiltinSchema
     ? ["table", "schema"]
     : ["schema", "table"];
+  const isIdColName = (colLower: string): boolean =>
+    colLower === "id" ||
+    colLower === "rowid" ||
+    colLower === "_rowid_" ||
+    colLower === "oid" ||
+    colLower === "pk" ||
+    colLower === "key" ||
+    colLower === "uuid" ||
+    colLower.endsWith(".id") ||
+    colLower.endsWith("_id") ||
+    colLower.endsWith(".pk") ||
+    colLower.endsWith("_pk") ||
+    colLower.endsWith(".key") ||
+    colLower.endsWith("_key") ||
+    colLower.endsWith(".uuid") ||
+    colLower.endsWith("_uuid");
+  const isVecColName = (colLower: string): boolean =>
+    colLower === "vector" ||
+    colLower === "vectors" ||
+    colLower === "embedding" ||
+    colLower === "embeddings" ||
+    colLower === "emb" ||
+    colLower === "vec" ||
+    colLower.endsWith(".vector") ||
+    colLower.endsWith(".embedding") ||
+    colLower.endsWith(".emb") ||
+    colLower.endsWith(".vec") ||
+    colLower.endsWith("_vector") ||
+    colLower.endsWith("_embedding") ||
+    colLower.endsWith("_emb") ||
+    colLower.endsWith("_vec");
+  const normColStr = (s: string): string =>
+    s
+      .trim()
+      .replace(/^["'`[]|["'`\]]$/g, "")
+      .toLowerCase();
   const hasIdInObj = (v: unknown): boolean =>
     isRecord(v) &&
     ("id" in v ||
@@ -150,12 +186,7 @@ function resolveVectorStoreMapping(
       return [...schemaTablePrefix];
     }
     const isIdColArg =
-      secondArgNorm === "id" ||
-      secondArgNorm === "rowid" ||
-      secondArgNorm === "_rowid_" ||
-      secondArgNorm === "oid" ||
-      secondArgNorm.endsWith(".id") ||
-      secondArgNorm.endsWith("_id") ||
+      isIdColName(secondArgNorm) ||
       "vectorColumn" in args[2] ||
       "vector_column" in args[2] ||
       "vectorCol" in args[2] ||
@@ -189,12 +220,15 @@ function resolveVectorStoreMapping(
     typeof args[4] === "string" &&
     typeof args[5] === "string"
   ) {
+    const c1 = normColStr(args[4]);
+    const c2 = normColStr(args[5]);
+    const swapped = isVecColName(c1) || (!isIdColName(c1) && isIdColName(c2));
     return [
       ...schemaTablePrefix,
       "id",
       "vector",
-      "idColumn",
-      "vectorColumn",
+      swapped ? "vectorColumn" : "idColumn",
+      swapped ? "idColumn" : "vectorColumn",
       "metadata",
     ];
   }
@@ -209,10 +243,13 @@ function resolveVectorStoreMapping(
     !isVectorLikeArg(args[4]) &&
     isVectorLikeArg(args[5])
   ) {
+    const c1 = normColStr(args[2]);
+    const c2 = normColStr(args[3]);
+    const swapped = isVecColName(c1) || (!isIdColName(c1) && isIdColName(c2));
     return [
       ...schemaTablePrefix,
-      "idColumn",
-      "vectorColumn",
+      swapped ? "vectorColumn" : "idColumn",
+      swapped ? "idColumn" : "vectorColumn",
       "id",
       "vector",
       "metadata",
@@ -228,16 +265,8 @@ function resolveVectorStoreMapping(
         !isVectorLikeArg(args[3]) &&
         isVectorLikeArg(args[4])))
   ) {
-    const colLower = args[2]
-      .trim()
-      .replace(/^["'`[]|["'`\]]$/g, "")
-      .toLowerCase();
-    return colLower === "id" ||
-      colLower === "rowid" ||
-      colLower === "_rowid_" ||
-      colLower === "oid" ||
-      colLower.endsWith(".id") ||
-      colLower.endsWith("_id")
+    const colLower = normColStr(args[2]);
+    return isIdColName(colLower)
       ? [...schemaTablePrefix, "idColumn", "id", "vector", "metadata"]
       : [...schemaTablePrefix, "vectorColumn", "id", "vector", "metadata"];
   }
@@ -258,7 +287,17 @@ function resolveVectorStoreMapping(
     typeof args[3] === "string" &&
     typeof args[4] === "string"
   ) {
-    return ["table", "id", "vector", "idColumn", "vectorColumn", "metadata"];
+    const c1 = normColStr(args[3]);
+    const c2 = normColStr(args[4]);
+    const swapped = isVecColName(c1) || (!isIdColName(c1) && isIdColName(c2));
+    return [
+      "table",
+      "id",
+      "vector",
+      swapped ? "vectorColumn" : "idColumn",
+      swapped ? "idColumn" : "vectorColumn",
+      "metadata",
+    ];
   }
   if (
     args.length >= 5 &&
@@ -269,7 +308,17 @@ function resolveVectorStoreMapping(
     !isVectorLikeArg(args[3]) &&
     isVectorLikeArg(args[4])
   ) {
-    return ["table", "idColumn", "vectorColumn", "id", "vector", "metadata"];
+    const c1 = normColStr(args[1]);
+    const c2 = normColStr(args[2]);
+    const swapped = isVecColName(c1) || (!isIdColName(c1) && isIdColName(c2));
+    return [
+      "table",
+      swapped ? "vectorColumn" : "idColumn",
+      swapped ? "idColumn" : "vectorColumn",
+      "id",
+      "vector",
+      "metadata",
+    ];
   }
   if (
     args.length >= 4 &&
@@ -278,16 +327,8 @@ function resolveVectorStoreMapping(
     !isVectorLikeArg(args[2]) &&
     isVectorLikeArg(args[3])
   ) {
-    const colLower = args[1]
-      .trim()
-      .replace(/^["'`[]|["'`\]]$/g, "")
-      .toLowerCase();
-    return colLower === "id" ||
-      colLower === "rowid" ||
-      colLower === "_rowid_" ||
-      colLower === "oid" ||
-      colLower.endsWith(".id") ||
-      colLower.endsWith("_id")
+    const colLower = normColStr(args[1]);
+    return isIdColName(colLower)
       ? ["table", "idColumn", "id", "vector", "metadata"]
       : ["table", "vectorColumn", "id", "vector", "metadata"];
   }
