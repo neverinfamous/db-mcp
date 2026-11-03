@@ -9,12 +9,10 @@ import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import { stripSqlComments } from "../../../../sqlite-helpers.js";
 import { isSpatialiteSystemTable } from "../../schema/tables.js";
 import { extractVirtualTableModule } from "../../virtual/helpers.js";
-import {
-  quoteSingleIdentifier,
-  parseTableReference,
-  unquoteIdentifier,
-} from "../../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../../utils/index.js";
 import { rowString, rowStringOrNull } from "../../../../../utils/row-accessors.js";
+
+export * from "./target-resolution.js";
 
 // =============================================================================
 // Types
@@ -75,11 +73,16 @@ export async function buildForeignKeyGraph(
 }> {
   const excludeSystem = options.excludeSystemTables !== false;
   // Get all user tables (exclude internal/system)
-  const sm: unknown = "schemaManager" in adapter ? (Reflect.get(adapter, "schemaManager") as unknown) : undefined;
+  const sm: unknown =
+    "schemaManager" in adapter
+      ? (Reflect.get(adapter, "schemaManager") as unknown)
+      : undefined;
   let tableNames: string[];
 
   const isSmObj = typeof sm === "object" && sm !== null;
-  const getRawFn = isSmObj ? (Reflect.get(sm, "getRawTableNames") as unknown) : undefined;
+  const getRawFn = isSmObj
+    ? (Reflect.get(sm, "getRawTableNames") as unknown)
+    : undefined;
 
   if (isSmObj && typeof getRawFn === "function") {
     tableNames = await (getRawFn as () => Promise<string[]>).call(sm);
@@ -102,7 +105,9 @@ export async function buildForeignKeyGraph(
   const shadowTables = new Set<string>();
   const virtualTableNames = new Set<string>();
   try {
-    const sqlResult = await adapter.executeReadQuery(`SELECT name, sql FROM sqlite_master WHERE type='table'`);
+    const sqlResult = await adapter.executeReadQuery(
+      `SELECT name, sql FROM sqlite_master WHERE type='table'`,
+    );
     for (const row of sqlResult.rows ?? []) {
       const sql = rowString(row, "sql");
       if (sql && /^\s*CREATE\s+VIRTUAL\s+TABLE\b/i.test(stripSqlComments(sql))) {
@@ -110,11 +115,22 @@ export async function buildForeignKeyGraph(
         virtualTableNames.add(v);
         const moduleName = extractVirtualTableModule(sql).toLowerCase();
         if (moduleName.startsWith("fts")) {
-          for (const s of ["_data", "_idx", "_content", "_docsize", "_config", "_segments", "_segdir", "_stat"]) {
+          for (const s of [
+            "_data",
+            "_idx",
+            "_content",
+            "_docsize",
+            "_config",
+            "_segments",
+            "_segdir",
+            "_stat",
+          ]) {
             shadowTables.add(`${v}${s}`);
           }
         } else if (moduleName === "rtree" || moduleName === "rtree_i32") {
-          for (const s of ["_node", "_parent", "_rowid"]) shadowTables.add(`${v}${s}`);
+          for (const s of ["_node", "_parent", "_rowid"]) {
+            shadowTables.add(`${v}${s}`);
+          }
         }
       }
     }
@@ -243,16 +259,23 @@ export async function fetchRowCounts(
   adapter: SqliteAdapter,
   targetTables: string[],
   safeTables?: string[],
-  virtualTables?: string[]
+  virtualTables?: string[],
 ): Promise<Map<string, number>> {
   const rowCounts = new Map<string, number>();
   if (targetTables.length === 0) return rowCounts;
 
   const targetSet = new Set(targetTables);
-  const filteredSafe = safeTables ? safeTables.filter((t) => targetSet.has(t)) : targetTables;
-  const filteredVirtual = virtualTables ? virtualTables.filter((t) => targetSet.has(t)) : [];
+  const filteredSafe = safeTables
+    ? safeTables.filter((t) => targetSet.has(t))
+    : targetTables;
+  const filteredVirtual = virtualTables
+    ? virtualTables.filter((t) => targetSet.has(t))
+    : [];
 
-  const countBatch = async (tables: string[], batchSize: number): Promise<void> => {
+  const countBatch = async (
+    tables: string[],
+    batchSize: number,
+  ): Promise<void> => {
     for (let i = 0; i < tables.length; i += batchSize) {
       const batch = tables.slice(i, i + batchSize);
       const query = batch
@@ -360,202 +383,4 @@ export function detectCycles(
   }
 
   return cycles;
-}
-
-export function mapStrictAliases(
-  params: unknown,
-  aliasMap: Record<string, string>,
-): unknown {
-  if (typeof params !== "object" || params === null || Array.isArray(params)) return params;
-  const obj: Record<string, unknown> = { ...params };
-  for (const [alias, canonical] of Object.entries(aliasMap)) {
-    if (alias in obj) {
-      if (
-        (obj[canonical] === undefined ||
-          obj[canonical] === null ||
-          (typeof obj[canonical] === "string" && obj[canonical].trim() === "")) &&
-        obj[alias] !== null &&
-        obj[alias] !== undefined
-      ) {
-        obj[canonical] = obj[alias];
-      }
-      Reflect.deleteProperty(obj, alias);
-    }
-  }
-  const includeKeys = [
-    "includeSystemTables",
-    "includeSystem",
-    "include_system_tables",
-    "include_system",
-  ];
-  let rawInclude: unknown;
-  for (const k of includeKeys) {
-    if (k in obj) {
-      if (rawInclude === undefined) rawInclude = obj[k];
-      Reflect.deleteProperty(obj, k);
-    }
-  }
-  if (
-    (obj["excludeSystemTables"] === undefined || obj["excludeSystemTables"] === null) &&
-    rawInclude !== undefined &&
-    rawInclude !== null
-  ) {
-    if (typeof rawInclude === "boolean") {
-      obj["excludeSystemTables"] = !rawInclude;
-    } else if (typeof rawInclude === "number" && (rawInclude === 1 || rawInclude === 0)) {
-      obj["excludeSystemTables"] = rawInclude === 0;
-    } else if (typeof rawInclude === "bigint" && (rawInclude === 1n || rawInclude === 0n)) {
-      obj["excludeSystemTables"] = rawInclude === 0n;
-    } else if (typeof rawInclude === "string") {
-      const lower = rawInclude
-        .trim()
-        .replace(/^["'`]|["'`]$/g, "")
-        .trim()
-        .toLowerCase();
-      if (lower === "true" || lower === "1") obj["excludeSystemTables"] = false;
-      else if (lower === "false" || lower === "0") obj["excludeSystemTables"] = true;
-      else obj["excludeSystemTables"] = rawInclude;
-    } else {
-      obj["excludeSystemTables"] = rawInclude;
-    }
-  }
-  const preservesSchema = Object.values(aliasMap).includes("schema");
-  if (!preservesSchema) {
-    const schemaKeys = ["schema", "database", "db", "alias"];
-    let rawSchema: unknown;
-    for (const k of schemaKeys) {
-      if (k in obj) {
-        if (rawSchema === undefined) rawSchema = obj[k];
-        Reflect.deleteProperty(obj, k);
-      }
-    }
-    if (typeof rawSchema === "string") {
-      const cleanSchema = rawSchema
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim();
-      if (cleanSchema !== "" && cleanSchema.toLowerCase() !== "main") {
-        if (typeof obj["table"] === "string" && obj["table"].trim() !== "") {
-          const cleanTable = unquoteIdentifier(obj["table"].trim()).trim();
-          if (
-            cleanTable.toLowerCase() === "main" &&
-            cleanSchema.toLowerCase() !== "temp"
-          ) {
-            obj["table"] = rawSchema.trim();
-          } else if (
-            !obj["table"]
-              .trim()
-              .toLowerCase()
-              .startsWith(`${cleanSchema.toLowerCase()}.`)
-          ) {
-            obj["table"] = `${cleanSchema}.${obj["table"].trim()}`;
-          }
-        }
-      }
-    }
-  }
-  return obj;
-}
-
-export type TargetTableResolution =
-  | { ok: true; canonicalName: string }
-  | { ok: false; response: Record<string, unknown> };
-
-/**
- * Validate and resolve a target table name for graph tools (`dependency_graph` and `cascade_simulator`).
- */
-export async function resolveGraphTargetTable(
-  adapter: SqliteAdapter,
-  rawTable: string,
-  toolLabel: "Dependency graph" | "Cascade simulation" | "Constraint analysis",
-): Promise<TargetTableResolution> {
-  const trimmed = rawTable.trim();
-  const rawUnquoted = unquoteIdentifier(trimmed);
-  const parsed = parseTableReference(trimmed);
-  const hasEmptySchemaPrefix =
-    parsed.schema?.trim() === "" && !trimmed.startsWith(".");
-
-  if (
-    trimmed.includes("\x00") ||
-    rawUnquoted.trim() === "" ||
-    rawUnquoted.length > 255 ||
-    /^\.+$/.test(rawUnquoted.trim()) ||
-    parsed.table.trim() === "" ||
-    /^\.+$/.test(parsed.table.trim()) ||
-    hasEmptySchemaPrefix
-  ) {
-    const truncated = trimmed.length > 50 ? `${trimmed.substring(0, 50)}...` : trimmed;
-    return {
-      ok: false,
-      response: { success: false, error: `Invalid table name '${truncated}'`, code: "VALIDATION_ERROR", category: "validation", recoverable: false },
-    };
-  }
-
-  const catalogTables = new Set(["sqlite_master", "sqlite_schema", "sqlite_temp_master", "sqlite_temp_schema"]);
-  if (
-    catalogTables.has(rawUnquoted.toLowerCase()) ||
-    (parsed.schema !== undefined && ["main", "temp"].includes(parsed.schema.toLowerCase()) && catalogTables.has(parsed.table.toLowerCase()))
-  ) {
-    return {
-      ok: false,
-      response: {
-        success: false,
-        error: `Table '${trimmed}' is excluded from results (internal SQLite catalog table). SQLite internal tables are always excluded.`,
-        code: "VALIDATION_ERROR",
-        category: "validation",
-        recoverable: false,
-      },
-    };
-  }
-
-  const entitySql =
-    "SELECT name, type FROM sqlite_master WHERE name=? COLLATE NOCASE ORDER BY CASE WHEN type='table' THEN 0 ELSE 1 END, CASE WHEN name=? THEN 0 ELSE 1 END";
-
-  let entityCheck = await adapter.executeReadQuery(entitySql, [rawUnquoted, rawUnquoted]);
-  if ((entityCheck.rows?.length ?? 0) === 0 && parsed.schema?.toLowerCase() === "main") {
-    entityCheck = await adapter.executeReadQuery(entitySql, [parsed.table, parsed.table]);
-  }
-  if ((entityCheck.rows?.length ?? 0) === 0 && parsed.schema === undefined && rawUnquoted.includes(".")) {
-    const innerParsed = parseTableReference(rawUnquoted);
-    if (innerParsed.schema?.toLowerCase() === "main" && innerParsed.table.trim() !== "") {
-      entityCheck = await adapter.executeReadQuery(entitySql, [innerParsed.table, innerParsed.table]);
-    }
-  }
-  if ((entityCheck.rows?.length ?? 0) === 0) {
-    const tableNameStr = trimmed.length > 100 ? `${trimmed.substring(0, 97)}...` : trimmed;
-    return {
-      ok: false,
-      response: {
-        success: false,
-        error: `Table '${tableNameStr}' does not exist`,
-        code: "TABLE_NOT_FOUND",
-        category: "resource",
-        suggestion: "Table not found. Run sqlite_list_tables to see available tables.",
-        recoverable: false,
-      },
-    };
-  }
-  const firstRow = entityCheck.rows?.[0];
-  if (!firstRow) {
-    return {
-      ok: false,
-      response: { success: false, error: "Unexpected missing row from entity check", code: "INTERNAL_ERROR", category: "internal", recoverable: false },
-    };
-  }
-
-  const entityType = rowString(firstRow, "type");
-  if (entityType !== "table") {
-    return {
-      ok: false,
-      response: {
-        success: false,
-        error: `Entity '${trimmed}' is a ${entityType}. ${toolLabel} only supports tables.`,
-        code: "VALIDATION_ERROR",
-        category: "validation",
-        recoverable: false,
-      },
-    };
-  }
-
-  return { ok: true, canonicalName: rowString(firstRow, "name") };
 }

@@ -1,15 +1,14 @@
+/**
+ * Advanced Search Tool
+ *
+ * Combines exact, fuzzy (Levenshtein), and phonetic (Soundex) matching.
+ */
+
 import {
-  buildAttachedCandidateTable,
   buildRegexSelectSql,
   buildRegexWhereClause,
   extractRowId,
-  formatRegexTable,
-  getTableColumnSet,
-  resolveBareColumnName,
   truncateSurrogateSafe,
-  VALID_SEARCH_TECHNIQUES,
-  validateColumnExists,
-  validateTableExists,
 } from "./helpers.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -18,21 +17,14 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import {
-  parseTableReference,
-  quoteSingleIdentifier,
-  unquoteIdentifier,
-} from "../../../../utils/index.js";
-import {
-  formatHandlerError,
-  ValidationError,
-} from "../../../../utils/errors/index.js";
+import { formatHandlerError } from "../../../../utils/errors/index.js";
 import {
   AdvancedSearchOutputSchema,
   AdvancedSearchSchema,
 } from "../../schemas/text.js";
 import { levenshtein, soundex } from "./formatting.js";
 import { isJsonbSupported } from "../../json-utils.js";
+import { resolveAdvancedSearchContext } from "./advanced-search-resolution.js";
 
 function computeFuzzySimilarity(
   a: string,
@@ -67,307 +59,14 @@ export function createAdvancedSearchTool(
     annotations: readOnly("Advanced Search"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const rawTechniquesParam: unknown =
-          typeof params === "object" && params !== null
-            ? Reflect.get(params, "techniques")
-            : undefined;
-        const shiftedSearchSource:
-          | "techniques"
-          | "fuzzyThreshold"
-          | "limit"
-          | "includeFacets"
-          | "whereClause"
-          | undefined =
-          typeof rawTechniquesParam === "string"
-            ? "techniques"
-            : typeof params === "object" && params !== null
-              ? typeof Reflect.get(params, "fuzzyThreshold") === "string"
-                ? "fuzzyThreshold"
-                : typeof Reflect.get(params, "limit") === "string"
-                  ? "limit"
-                  : typeof Reflect.get(params, "includeFacets") === "string"
-                    ? "includeFacets"
-                    : typeof Reflect.get(params, "whereClause") === "string" &&
-                        Reflect.get(params, "conditions") === undefined
-                      ? "whereClause"
-                      : undefined
-              : undefined;
-        const rawShiftedSearchParam: string | undefined =
-          shiftedSearchSource !== undefined &&
-          typeof params === "object" &&
-          params !== null
-            ? String(Reflect.get(params, shiftedSearchSource))
-            : undefined;
-        const input = AdvancedSearchSchema.parse(params);
-
-        if (
-          input.techniques.some(
-            (t) =>
-              !VALID_SEARCH_TECHNIQUES.includes(
-                t as (typeof VALID_SEARCH_TECHNIQUES)[number],
-              ),
-          ) &&
-          typeof rawTechniquesParam === "string" &&
-          parseTableReference(input.table).schema === undefined
-        ) {
-          for (const candidateTable of [
-            buildAttachedCandidateTable(input.table, input.column),
-            buildAttachedCandidateTable(input.column, input.table),
-          ]) {
-            try {
-              const resolvedTbl = await validateTableExists(
-                adapter,
-                candidateTable,
-              );
-              input.table =
-                resolvedTbl.schema !== ""
-                  ? buildAttachedCandidateTable(
-                      resolvedTbl.schema,
-                      resolvedTbl.table,
-                    )
-                  : candidateTable;
-              input.column = input.searchTerm;
-              input.searchTerm = rawTechniquesParam;
-              input.techniques = ["exact", "fuzzy", "phonetic"];
-              break;
-            } catch {
-              // Try next candidate
-            }
-          }
-        }
-
-        // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
-        for (const technique of input.techniques) {
-          if (
-            !VALID_SEARCH_TECHNIQUES.includes(
-              technique as (typeof VALID_SEARCH_TECHNIQUES)[number],
-            )
-          ) {
-            throw new ValidationError(
-              `Invalid technique '${technique}'. Must be one of: ${VALID_SEARCH_TECHNIQUES.join(", ")}`,
-            );
-          }
-        }
-        let techniques = Array.from(new Set(input.techniques));
-
-        // Validate table and column, then safely quote identifiers
-        let tableCheck: { schema: string; table: string };
-        try {
-          tableCheck = await validateTableExists(adapter, input.table);
-        } catch (err: unknown) {
-          let parsedTbl = parseTableReference(input.table);
-          if (
-            parsedTbl.schema === undefined &&
-            unquoteIdentifier(input.table.trim()) !== input.table.trim()
-          ) {
-            const innerTbl = parseTableReference(
-              unquoteIdentifier(input.table.trim()),
-            );
-            if (innerTbl.schema !== undefined && innerTbl.schema !== "") {
-              parsedTbl = innerTbl;
-            }
-          }
-          if (parsedTbl.schema !== undefined && parsedTbl.schema !== "") {
-            const dbList = await adapter.executeReadQuery(
-              "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
-              [parsedTbl.table],
-            );
-            if ((dbList.rows ?? []).length > 0) {
-              const swappedTable = buildAttachedCandidateTable(
-                parsedTbl.table,
-                parsedTbl.schema,
-              );
-              tableCheck = await validateTableExists(adapter, swappedTable);
-              input.table = swappedTable;
-            } else {
-              try {
-                const innerParsed = parsedTbl.table.includes(".")
-                  ? parseTableReference(parsedTbl.table)
-                  : undefined;
-                const cleanColSchema = unquoteIdentifier(input.column.trim());
-                const dbListCol =
-                  innerParsed === undefined && cleanColSchema !== ""
-                    ? await adapter.executeReadQuery(
-                        "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
-                        [cleanColSchema],
-                      )
-                    : { rows: [] };
-                const isColAttachedSchema = (dbListCol.rows ?? []).length > 0;
-                const candidateTableRef =
-                  innerParsed?.schema !== undefined && innerParsed.schema !== ""
-                    ? buildAttachedCandidateTable(
-                        parsedTbl.schema,
-                        innerParsed.schema,
-                      )
-                    : isColAttachedSchema
-                      ? buildAttachedCandidateTable(
-                          cleanColSchema,
-                          parsedTbl.schema,
-                        )
-                      : parsedTbl.schema;
-                const candidateColName =
-                  innerParsed?.schema !== undefined && innerParsed.schema !== ""
-                    ? innerParsed.table
-                    : parsedTbl.table;
-                const candidateTblCheck = await validateTableExists(
-                  adapter,
-                  candidateTableRef,
-                );
-                const candidateCols = await getTableColumnSet(
-                  adapter,
-                  candidateTblCheck,
-                );
-                if (candidateCols.has(candidateColName.toLowerCase())) {
-                  tableCheck = candidateTblCheck;
-                  const prevCol = input.column;
-                  const prevTerm = input.searchTerm;
-                  input.table = candidateTableRef;
-                  input.column = candidateColName;
-                  if (
-                    !isColAttachedSchema &&
-                    prevCol.toLowerCase() !== candidateColName.toLowerCase()
-                  ) {
-                    input.searchTerm = prevCol;
-                    const trimmedPrevTerm = prevTerm.trim();
-                    if (/^(?:true|false)$/i.test(trimmedPrevTerm)) {
-                      input.includeFacets =
-                        trimmedPrevTerm.toLowerCase() === "true";
-                    } else if (
-                      trimmedPrevTerm !== "" &&
-                      Number.isFinite(Number(trimmedPrevTerm))
-                    ) {
-                      const numVal = Number(trimmedPrevTerm);
-                      if (numVal >= 0 && numVal < 1) {
-                        input.fuzzyThreshold = numVal;
-                      } else if (Number.isInteger(numVal) && numVal >= 1) {
-                        input.limit = numVal;
-                      }
-                    }
-                  }
-                } else {
-                  throw err;
-                }
-              } catch {
-                throw err;
-              }
-            }
-          } else if (input.column.includes(".")) {
-            const parsedCol = parseTableReference(input.column);
-            if (parsedCol.schema !== undefined && parsedCol.table !== "") {
-              const candidateTable = buildAttachedCandidateTable(
-                input.table,
-                parsedCol.schema,
-              );
-              tableCheck = await validateTableExists(adapter, candidateTable);
-              input.table = candidateTable;
-              input.column = parsedCol.table;
-            } else {
-              throw err;
-            }
-          } else if (typeof rawShiftedSearchParam === "string") {
-            let resolvedCheck: { schema: string; table: string } | undefined;
-            for (const candidateTable of [
-              buildAttachedCandidateTable(input.table, input.column),
-              buildAttachedCandidateTable(input.column, input.table),
-            ]) {
-              try {
-                resolvedCheck = await validateTableExists(
-                  adapter,
-                  candidateTable,
-                );
-                input.table =
-                  resolvedCheck.schema !== ""
-                    ? buildAttachedCandidateTable(
-                        resolvedCheck.schema,
-                        resolvedCheck.table,
-                      )
-                    : candidateTable;
-                input.column = input.searchTerm;
-                input.searchTerm = rawShiftedSearchParam;
-                if (shiftedSearchSource === "techniques") {
-                  input.techniques = ["exact", "fuzzy", "phonetic"];
-                  techniques = ["exact", "fuzzy", "phonetic"];
-                } else if (shiftedSearchSource === "fuzzyThreshold") {
-                  input.fuzzyThreshold = 0.6;
-                } else if (shiftedSearchSource === "limit") {
-                  input.limit = 100;
-                } else if (shiftedSearchSource === "includeFacets") {
-                  input.includeFacets = false;
-                } else if (
-                  shiftedSearchSource === "whereClause" &&
-                  input.conditions === undefined
-                ) {
-                  input.whereClause = undefined;
-                }
-                break;
-              } catch {
-                // Try next candidate
-              }
-            }
-            if (resolvedCheck !== undefined) {
-              tableCheck = resolvedCheck;
-            } else {
-              throw err;
-            }
-          } else {
-            throw err;
-          }
-        }
-        if (
-          typeof rawTechniquesParam === "string" &&
-          parseTableReference(input.table).schema === undefined
-        ) {
-          const initialCols = await getTableColumnSet(adapter, tableCheck);
-          const cleanColSchema = unquoteIdentifier(input.column.trim());
-          if (
-            cleanColSchema !== "" &&
-            !initialCols.has(cleanColSchema.toLowerCase())
-          ) {
-            try {
-              const dbListCol = await adapter.executeReadQuery(
-                "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
-                [cleanColSchema],
-              );
-              if ((dbListCol.rows ?? []).length > 0) {
-                const swappedTable = buildAttachedCandidateTable(
-                  cleanColSchema,
-                  input.table,
-                );
-                const swappedCheck = await validateTableExists(
-                  adapter,
-                  swappedTable,
-                );
-                tableCheck = swappedCheck;
-                input.table = swappedTable;
-                input.column = input.searchTerm;
-                input.searchTerm = rawTechniquesParam;
-                input.techniques = ["exact", "fuzzy", "phonetic"];
-                techniques = ["exact", "fuzzy", "phonetic"];
-              }
-            } catch {
-              // Keep original tableCheck
-            }
-          }
-        }
-        const resolvedCol = await validateColumnExists(
-          adapter,
-          input.table,
-          input.column,
-        );
-
-        const table = formatRegexTable(input.table, tableCheck);
-        const validColumns = await getTableColumnSet(adapter, tableCheck);
-        const bareCol = resolveBareColumnName(
-          resolvedCol,
-          tableCheck.table,
+        const {
+          input,
+          techniques,
+          tableCheck,
+          table,
           validColumns,
-          tableCheck.schema,
-        );
-        const column =
-          !validColumns.has(bareCol.toLowerCase()) &&
-          ["rowid", "_rowid_", "oid"].includes(bareCol.toLowerCase())
-            ? bareCol.toLowerCase()
-            : quoteSingleIdentifier(bareCol);
+          column,
+        } = await resolveAdvancedSearchContext(adapter, params);
 
         // Validate conditions/whereClause even when searchTerm is whitespace-only
         const { whereSql, whereParams } = await buildRegexWhereClause(

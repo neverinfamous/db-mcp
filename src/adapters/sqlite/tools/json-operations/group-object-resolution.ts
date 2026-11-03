@@ -1,0 +1,306 @@
+/**
+ * JSON Group Object Table & Column Resolution
+ *
+ * Positional shift and dotted table/column resolution for sqlite_json_group_object.
+ */
+
+import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import { unquoteIdentifier } from "../../../../utils/index.js";
+import {
+  preprocessTableParams,
+  validateConvenienceTableExists,
+} from "../core/convenience-schemas.js";
+import { isRecord } from "../../../../utils/type-guards.js";
+import { resolveConditionsPolymorphism } from "./helpers.js";
+import {
+  splitLastUnquotedDotInRef,
+  formatSchemaTableCombo,
+  isWhereLikeSqlString,
+  isKnownSchemaName,
+  isActualTableColumn,
+} from "./aggregation-helpers.js";
+
+export function applyGroupObjectSchemaTableShift(
+  params: Record<string, unknown>,
+  combinedTable: string,
+): Record<string, unknown> {
+  const next: Record<string, unknown> = {
+    ...params,
+    table: combinedTable,
+  };
+  if (
+    params["valueColumn"] !== undefined &&
+    params["aggregateFunction"] !== undefined
+  ) {
+    next["keyColumn"] = params["valueColumn"];
+    delete next["valueColumn"];
+  } else if (
+    params["groupByColumn"] !== undefined &&
+    params["aggregateFunction"] === undefined
+  ) {
+    next["keyColumn"] = params["valueColumn"];
+    next["valueColumn"] = params["groupByColumn"];
+    if (
+      typeof params["whereClause"] === "string" &&
+      params["conditions"] === undefined &&
+      !isWhereLikeSqlString(params["whereClause"])
+    ) {
+      next["groupByColumn"] = params["whereClause"];
+      delete next["whereClause"];
+    } else {
+      delete next["groupByColumn"];
+    }
+  } else {
+    delete next["keyColumn"];
+  }
+  return next;
+}
+
+export async function resolveGroupObjectTableAndColumns(
+  adapter: SqliteAdapter,
+  params: unknown,
+): Promise<unknown> {
+  if (!isRecord(params)) return params;
+  const rawTable = params["table"];
+  if (typeof rawTable !== "string" || rawTable.trim() === "") {
+    for (const colField of ["keyColumn", "valueColumn"] as const) {
+      const rawCol = params[colField];
+      if (typeof rawCol === "string" && rawCol.trim() !== "") {
+        const trimmedCol = rawCol.trim();
+        const unquotedCol = unquoteIdentifier(trimmedCol);
+        const colSplit =
+          splitLastUnquotedDotInRef(trimmedCol) ??
+          (unquotedCol !== trimmedCol
+            ? splitLastUnquotedDotInRef(unquotedCol)
+            : null);
+        if (colSplit !== null) {
+          const candidateParams = preprocessTableParams({
+            ...params,
+            table: colSplit.prefix,
+            [colField]: colSplit.suffix,
+          });
+          const candidateTable =
+            isRecord(candidateParams) &&
+            typeof candidateParams["table"] === "string"
+              ? candidateParams["table"]
+              : colSplit.prefix;
+          if (
+            (await validateConvenienceTableExists(adapter, candidateTable)) ===
+            null
+          ) {
+            return candidateParams;
+          }
+        }
+      }
+    }
+    return params;
+  }
+
+  const trimmedRawTable = rawTable.trim();
+  const unquotedRawTable = unquoteIdentifier(trimmedRawTable);
+  const directExists = await validateConvenienceTableExists(adapter, rawTable);
+  if (directExists === null) {
+    const rawKeyCol = params["keyColumn"];
+    if (
+      typeof rawKeyCol === "string" &&
+      rawKeyCol.trim() !== "" &&
+      (params["valueColumn"] !== undefined ||
+        params["aggregateFunction"] !== undefined) &&
+      splitLastUnquotedDotInRef(trimmedRawTable) === null &&
+      (await isKnownSchemaName(adapter, rawKeyCol))
+    ) {
+      const swappedTable = formatSchemaTableCombo(rawKeyCol, rawTable);
+      if (
+        (await validateConvenienceTableExists(adapter, swappedTable)) ===
+          null &&
+        !(await isActualTableColumn(adapter, rawTable, rawKeyCol))
+      ) {
+        return applyGroupObjectSchemaTableShift(params, swappedTable);
+      }
+    }
+    return params;
+  }
+
+  const split =
+    splitLastUnquotedDotInRef(trimmedRawTable) ??
+    (unquotedRawTable !== trimmedRawTable
+      ? splitLastUnquotedDotInRef(unquotedRawTable)
+      : null);
+  if (split !== null) {
+    let resolvedPrefix = split.prefix;
+    let resolvedSuffix = split.suffix;
+    let prefixExists = await validateConvenienceTableExists(
+      adapter,
+      resolvedPrefix,
+    );
+    if (prefixExists !== null) {
+      const unquotedSuffix = unquoteIdentifier(split.suffix.trim());
+      if (unquotedSuffix !== split.suffix.trim()) {
+        const innerSplit = splitLastUnquotedDotInRef(unquotedSuffix);
+        if (innerSplit !== null) {
+          const candidatePrefix = `${split.prefix}.${innerSplit.prefix}`;
+          if (
+            (await validateConvenienceTableExists(adapter, candidatePrefix)) ===
+            null
+          ) {
+            resolvedPrefix = candidatePrefix;
+            resolvedSuffix = innerSplit.suffix;
+            prefixExists = null;
+          }
+        }
+      }
+    }
+    if (prefixExists === null) {
+      const rawKeyCol = params["keyColumn"];
+      const rawValCol = params["valueColumn"];
+      if (
+        rawKeyCol === undefined &&
+        typeof rawValCol === "string" &&
+        rawValCol.trim() !== "" &&
+        params["aggregateFunction"] === undefined &&
+        splitLastUnquotedDotInRef(resolvedPrefix) === null &&
+        (await isKnownSchemaName(adapter, rawValCol))
+      ) {
+        const schemaQualifiedPrefix = formatSchemaTableCombo(
+          rawValCol,
+          resolvedPrefix,
+        );
+        if (
+          (await validateConvenienceTableExists(
+            adapter,
+            schemaQualifiedPrefix,
+          )) === null &&
+          !(await isActualTableColumn(adapter, resolvedPrefix, rawValCol))
+        ) {
+          return {
+            ...params,
+            table: schemaQualifiedPrefix,
+            valueColumn: resolvedSuffix,
+          };
+        }
+      }
+      if (
+        rawKeyCol === undefined &&
+        rawValCol === undefined &&
+        params["aggregateFunction"] === undefined
+      ) {
+        return {
+          ...params,
+          table: resolvedPrefix,
+          valueColumn: resolvedSuffix,
+        };
+      }
+      if (
+        rawKeyCol === undefined &&
+        (rawValCol !== undefined || params["aggregateFunction"] !== undefined)
+      ) {
+        if (params["aggregateFunction"] === undefined) {
+          if (typeof rawValCol === "boolean") {
+            return {
+              ...params,
+              table: resolvedPrefix,
+              valueColumn: resolvedSuffix,
+              allowExpressions: params["allowExpressions"] ?? rawValCol,
+            };
+          }
+          if (typeof rawValCol === "number" || typeof rawValCol === "bigint") {
+            const next: Record<string, unknown> = {
+              ...params,
+              table: resolvedPrefix,
+              valueColumn: resolvedSuffix,
+            };
+            if (params["limit"] === undefined) {
+              next["limit"] = rawValCol;
+            } else if (params["offset"] === undefined) {
+              next["offset"] = params["limit"];
+              next["limit"] = rawValCol;
+            }
+            return next;
+          }
+          if (isRecord(rawValCol) || Array.isArray(rawValCol)) {
+            return resolveConditionsPolymorphism({
+              ...params,
+              table: resolvedPrefix,
+              valueColumn: resolvedSuffix,
+              conditions: params["conditions"] ?? rawValCol,
+            });
+          }
+          if (
+            typeof rawValCol === "string" &&
+            isWhereLikeSqlString(rawValCol)
+          ) {
+            return resolveConditionsPolymorphism({
+              ...params,
+              table: resolvedPrefix,
+              valueColumn: resolvedSuffix,
+              whereClause: params["whereClause"] ?? rawValCol,
+            });
+          }
+        }
+        return {
+          ...params,
+          table: resolvedPrefix,
+          keyColumn: resolvedSuffix,
+        };
+      }
+      if (
+        rawKeyCol !== undefined &&
+        (rawValCol !== undefined || params["aggregateFunction"] !== undefined) &&
+        params["groupByColumn"] === undefined &&
+        (params["aggregateFunction"] === undefined || rawValCol !== undefined)
+      ) {
+        return {
+          ...params,
+          table: resolvedPrefix,
+          keyColumn: resolvedSuffix,
+          valueColumn: rawKeyCol,
+          groupByColumn: rawValCol,
+        };
+      }
+    }
+    return params;
+  }
+
+  const rawKeyCol = params["keyColumn"];
+  if (typeof rawKeyCol === "string" && rawKeyCol.trim() !== "") {
+    const combinedTable = formatSchemaTableCombo(rawTable, rawKeyCol);
+    if (
+      (await validateConvenienceTableExists(adapter, combinedTable)) === null
+    ) {
+      return applyGroupObjectSchemaTableShift(params, combinedTable);
+    }
+    if (await isKnownSchemaName(adapter, rawKeyCol)) {
+      const swappedTable = formatSchemaTableCombo(rawKeyCol, rawTable);
+      if (
+        (await validateConvenienceTableExists(adapter, swappedTable)) === null
+      ) {
+        return applyGroupObjectSchemaTableShift(params, swappedTable);
+      }
+    }
+  }
+
+  const rawValCol = params["valueColumn"];
+  if (
+    rawKeyCol === undefined &&
+    typeof rawValCol === "string" &&
+    rawValCol.trim() !== ""
+  ) {
+    const valSplit = splitLastUnquotedDotInRef(rawValCol.trim());
+    if (valSplit !== null) {
+      const dottedCombined = formatSchemaTableCombo(rawTable, valSplit.prefix);
+      const dottedExists = await validateConvenienceTableExists(
+        adapter,
+        dottedCombined,
+      );
+      if (dottedExists === null) {
+        return {
+          ...params,
+          table: dottedCombined,
+          valueColumn: valSplit.suffix,
+        };
+      }
+    }
+  }
+
+  return params;
+}

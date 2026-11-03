@@ -1,0 +1,361 @@
+/**
+ * List Triggers Tool
+ */
+
+import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import type {
+  ToolDefinition,
+  RequestContext,
+} from "../../../../types/index.js";
+import { readOnly } from "../../../../utils/annotations.js";
+import { quoteSingleIdentifier, parseTableReference, unquoteIdentifier } from "../../../../utils/index.js";
+import {
+  isEntirelyQuotedIdentifier,
+  databaseNotFoundError,
+  dottedNameSuggestion,
+  isSpatialiteSystemTable,
+  isSpatialiteSystemTrigger,
+  validateTargetIdentifier,
+  getDatabaseSchemas,
+  resolveExplicitSchema,
+} from "./system-filters.js";
+import {
+  formatHandlerError,
+  ValidationError,
+  ResourceNotFoundError,
+} from "../../../../utils/errors/index.js";
+import { validateTableExists } from "../column-validation.js";
+import {
+  ListTriggersSchema,
+  ListTriggersOutputSchema,
+} from "../../schemas/schema.js";
+import { rowString } from "../../../../utils/row-accessors.js";
+import { parseTriggerDetails } from "./triggers-helpers.js";
+
+export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
+  return {
+    name: "sqlite_list_triggers",
+    description:
+      "List database triggers. Optionally filter by associated table name. Shows trigger name, table, event type (INSERT/UPDATE/DELETE), timing (BEFORE/AFTER/INSTEAD OF), and full SQL definition.",
+    group: "schema",
+    inputSchema: ListTriggersSchema,
+    outputSchema: ListTriggersOutputSchema,
+    requiredScopes: ["read"],
+    annotations: readOnly("List Triggers"),
+    handler: async (params: unknown, _context: RequestContext) => {
+      try {
+        const queryParams: unknown[] = [];
+        let input = ListTriggersSchema.parse(params);
+
+        let schemaPrefix: string | null = null;
+        let actualTableName: string | undefined = input.table;
+        // Schema an unqualified table reference resolved to (temp → main → attached).
+        // Used to scope the cross-schema query so same-named tables in other
+        // attached databases don't leak their triggers into the result.
+        let resolvedTableSchema: string | null = null;
+
+        if (input.schema !== undefined) {
+          try {
+            schemaPrefix = await resolveExplicitSchema(adapter, input.schema);
+          } catch (error: unknown) {
+            if (
+              error instanceof ResourceNotFoundError &&
+              input.table !== undefined
+            ) {
+              try {
+                const swappedSchema = await resolveExplicitSchema(
+                  adapter,
+                  input.table,
+                );
+                const swappedTableCandidate = input.schema;
+                const checkRef = `${quoteSingleIdentifier(swappedSchema)}.${quoteSingleIdentifier(unquoteIdentifier(swappedTableCandidate))}`;
+                await validateTableExists(adapter, checkRef);
+                schemaPrefix = swappedSchema;
+                input = {
+                  ...input,
+                  table: swappedTableCandidate,
+                  schema: swappedSchema,
+                };
+                actualTableName = swappedTableCandidate;
+              } catch {
+                return formatHandlerError(error);
+              }
+            } else {
+              return formatHandlerError(error);
+            }
+          }
+        }
+
+        if (input.table !== undefined) {
+          if (typeof input.table !== "string" || input.table.trim() === "") {
+            return formatHandlerError(
+              new ValidationError(`Invalid table name '${input.table}': must be a non-empty string`),
+            );
+          }
+
+          try {
+            validateTargetIdentifier(input.table, "Table");
+          } catch (err: unknown) {
+            const truncatedTable = input.table.length > 50 ? input.table.substring(0, 50) + "..." : input.table;
+            const reason = err instanceof Error ? err.message : "must be a valid identifier";
+            return formatHandlerError(
+              new ValidationError(`Invalid table name '${truncatedTable}': ${reason}`),
+            );
+          }
+
+          const entirelyQuoted = isEntirelyQuotedIdentifier(input.table.trim());
+          const parsed = parseTableReference(input.table);
+          const knownSchemas = await getDatabaseSchemas(adapter);
+          const hasKnownTableSchema =
+            !entirelyQuoted &&
+            parsed.schema !== undefined &&
+            parsed.schema !== "" &&
+            knownSchemas.some((s) => s.toLowerCase() === parsed.schema?.toLowerCase());
+
+          if (
+            schemaPrefix !== null &&
+            hasKnownTableSchema &&
+            parsed.schema !== undefined &&
+            parsed.schema.toLowerCase() !== schemaPrefix.toLowerCase()
+          ) {
+            const literalCandidate = `${quoteSingleIdentifier(schemaPrefix)}.${quoteSingleIdentifier(unquoteIdentifier(input.table))}`;
+            try {
+              const resolvedLiteral = await validateTableExists(adapter, literalCandidate);
+              actualTableName = resolvedLiteral.table;
+              schemaPrefix = resolvedLiteral.schema;
+            } catch {
+              if (schemaPrefix.toLowerCase() === "temp") {
+                try {
+                  const resolvedMain = await validateTableExists(adapter, input.table);
+                  actualTableName = resolvedMain.table;
+                } catch (err: unknown) {
+                  return formatHandlerError(err);
+                }
+              } else {
+                return formatHandlerError(
+                  new ValidationError(
+                    `Schema mismatch: table schema '${parsed.schema}' does not match schema '${schemaPrefix}'`,
+                  ),
+                );
+              }
+            }
+          } else {
+            const tableRefToValidate =
+              schemaPrefix !== null && !hasKnownTableSchema
+                ? `${quoteSingleIdentifier(schemaPrefix)}.${quoteSingleIdentifier(unquoteIdentifier(input.table))}`
+                : input.table;
+
+            try {
+              const resolved = await validateTableExists(adapter, tableRefToValidate);
+              actualTableName = resolved.table;
+              resolvedTableSchema = resolved.schema;
+              if (
+                schemaPrefix !== null ||
+                (!entirelyQuoted &&
+                  parsed.schema !== undefined &&
+                  parsed.schema !== "" &&
+                  resolved.table.toLowerCase() === parsed.table.toLowerCase())
+              ) {
+                schemaPrefix = resolved.schema;
+              }
+            } catch (error: unknown) {
+              if (
+                error instanceof ResourceNotFoundError &&
+                schemaPrefix !== null &&
+                schemaPrefix.toLowerCase() === "temp" &&
+                !hasKnownTableSchema
+              ) {
+                try {
+                  const resolvedFallback = await validateTableExists(adapter, input.table);
+                  actualTableName = resolvedFallback.table;
+                } catch {
+                  return formatHandlerError(error);
+                }
+              } else if (
+                error instanceof ResourceNotFoundError &&
+                entirelyQuoted
+              ) {
+                const parsedUnquoted = parseTableReference(
+                  unquoteIdentifier(input.table.trim()),
+                );
+                const unquotedSchemaMatched =
+                  parsedUnquoted.schema !== undefined &&
+                  parsedUnquoted.schema !== "" &&
+                  parsedUnquoted.table.trim() !== ""
+                    ? knownSchemas.find(
+                        (s) =>
+                          s.toLowerCase() ===
+                          parsedUnquoted.schema?.toLowerCase(),
+                      )
+                    : undefined;
+                if (
+                  unquotedSchemaMatched !== undefined &&
+                  (schemaPrefix === null ||
+                    schemaPrefix.toLowerCase() ===
+                      unquotedSchemaMatched.toLowerCase() ||
+                    schemaPrefix.toLowerCase() === "temp")
+                ) {
+                  try {
+                    const resolvedUnquoted = await validateTableExists(
+                      adapter,
+                      `${quoteSingleIdentifier(unquotedSchemaMatched)}.${quoteSingleIdentifier(parsedUnquoted.table)}`,
+                    );
+                    actualTableName = resolvedUnquoted.table;
+                    if (schemaPrefix?.toLowerCase() !== "temp") {
+                      schemaPrefix = resolvedUnquoted.schema;
+                    }
+                  } catch {
+                    return formatHandlerError(error);
+                  }
+                } else if (
+                  unquotedSchemaMatched !== undefined &&
+                  schemaPrefix !== null
+                ) {
+                  return formatHandlerError(
+                    new ValidationError(
+                      `Schema mismatch: table schema '${unquotedSchemaMatched}' does not match schema '${schemaPrefix}'`,
+                    ),
+                  );
+                } else if (schemaPrefix === null && parsed.schema === undefined) {
+                  const cleanTarget = unquoteIdentifier(input.table.trim()).trim();
+                  const matchedDb = knownSchemas.find(
+                    (s) => s.toLowerCase() === cleanTarget.toLowerCase(),
+                  );
+                  if (matchedDb !== undefined) {
+                    schemaPrefix = matchedDb;
+                    actualTableName = undefined;
+                  } else {
+                    return formatHandlerError(error);
+                  }
+                } else {
+                  return formatHandlerError(error);
+                }
+              } else if (
+                error instanceof ResourceNotFoundError &&
+                schemaPrefix === null &&
+                parsed.schema === undefined
+              ) {
+                const cleanTarget = unquoteIdentifier(input.table.trim()).trim();
+                const matchedDb = knownSchemas.find(
+                  (s) => s.toLowerCase() === cleanTarget.toLowerCase(),
+                );
+                if (matchedDb !== undefined) {
+                  schemaPrefix = matchedDb;
+                  actualTableName = undefined;
+                } else {
+                  return formatHandlerError(error);
+                }
+              } else if (
+                error instanceof ResourceNotFoundError &&
+                schemaPrefix === null &&
+                !entirelyQuoted &&
+                parsed.schema !== undefined &&
+                parsed.schema !== "" &&
+                !hasKnownTableSchema
+              ) {
+                return formatHandlerError(
+                  databaseNotFoundError(
+                    parsed.schema,
+                    dottedNameSuggestion(parsed.schema, parsed.table),
+                  ),
+                );
+              } else {
+                return formatHandlerError(error);
+              }
+            }
+          }
+        }
+
+        let sql = "";
+
+        if (schemaPrefix) {
+          if (schemaPrefix.toLowerCase() === "temp") {
+            sql = "SELECT name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'trigger'";
+          } else {
+            sql = `SELECT name, tbl_name, sql FROM ${quoteSingleIdentifier(schemaPrefix)}.sqlite_master WHERE type = 'trigger'`;
+          }
+          if (actualTableName) {
+            sql += " AND tbl_name = ? COLLATE NOCASE";
+            queryParams.push(actualTableName);
+          }
+          sql += " ORDER BY tbl_name, name";
+        } else {
+          const allSchemas = await getDatabaseSchemas(adapter);
+          // An unqualified table resolves to exactly one schema; only that schema's
+          // triggers (plus TEMP triggers, which may target non-temp tables) apply.
+          const scopeSchema = actualTableName !== undefined ? resolvedTableSchema : null;
+          const schemas =
+            scopeSchema !== null && scopeSchema !== ""
+              ? allSchemas.filter(
+                  (s) =>
+                    s.toLowerCase() === scopeSchema.toLowerCase() ||
+                    s.toLowerCase() === "temp",
+                )
+              : allSchemas;
+          const queries = schemas.map((schema) => {
+            if (schema.toLowerCase() === "temp") {
+              return `SELECT name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'trigger'`;
+            }
+            return `SELECT name, tbl_name, sql FROM ${quoteSingleIdentifier(schema)}.sqlite_master WHERE type = 'trigger'`;
+          });
+
+          sql = `SELECT name, tbl_name, sql FROM (\n  ${queries.join("\n  UNION ALL\n  ")}\n) WHERE 1=1`;
+
+          if (actualTableName) {
+            sql += " AND tbl_name = ? COLLATE NOCASE";
+            queryParams.push(actualTableName);
+          }
+          sql += " ORDER BY tbl_name, name";
+        }
+
+        const result = await adapter.executeReadQuery(sql, queryParams);
+
+        const triggers: {
+          name: string;
+          table: string;
+          event: string;
+          timing: string;
+          sql: string;
+        }[] = [];
+
+        for (const row of result.rows ?? []) {
+          const tblName = rowString(row, "tbl_name");
+          if (
+            input.excludeSystemTriggers &&
+            (isSpatialiteSystemTable(tblName) ||
+              (actualTableName === undefined && tblName.toLowerCase().startsWith("_mcp_")))
+          ) {
+            continue;
+          }
+
+          const triggerName = rowString(row, "name");
+          if (
+            input.excludeSystemTriggers &&
+            (isSpatialiteSystemTrigger(triggerName) ||
+              triggerName.toLowerCase().startsWith("_mcp_"))
+          ) {
+            continue;
+          }
+
+          const triggerSql = rowString(row, "sql");
+          const { event, timing } = parseTriggerDetails(triggerSql);
+          triggers.push({
+            name: triggerName,
+            table: tblName,
+            event,
+            timing,
+            sql: triggerSql,
+          });
+        }
+
+        return {
+          success: true,
+          count: triggers.length,
+          triggers,
+        };
+      } catch (error: unknown) {
+        return formatHandlerError(error);
+      }
+    },
+  };
+}

@@ -1,0 +1,341 @@
+/**
+ * FTS5 Create Tool Helpers
+ *
+ * Schema/table target resolution, existing FTS5 table verification,
+ * and external content sync trigger creation.
+ */
+
+import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import {
+  parseTableReference,
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
+import { ValidationError } from "../../../../utils/errors/index.js";
+import { validateIdentifierReference } from "../column-validation.js";
+
+export interface ResolvedFtsCreateTarget {
+  explicitSchema: string | null;
+  targetTableName: string;
+  effectiveContentTable: string | undefined;
+  tSchema: string | null;
+  targetTableBaseName: string;
+  safeTargetTable: string;
+  effectiveTSchema: string;
+}
+
+export async function resolveFtsCreateTarget(
+  adapter: SqliteAdapter,
+  inputSchema: string | undefined,
+  initialTargetTableName: string,
+  initialContentTable: string | undefined,
+): Promise<ResolvedFtsCreateTarget> {
+  let targetTableName = initialTargetTableName;
+  let effectiveContentTable = initialContentTable;
+  let explicitSchema: string | null = null;
+
+  if (inputSchema !== undefined) {
+    validateIdentifierReference(inputSchema.trim());
+    const cleanSchema = unquoteIdentifier(inputSchema.trim());
+    const dbList = await adapter.executeReadQuery("PRAGMA database_list");
+    const knownSchemas = new Set<string>(["main", "temp"]);
+    for (const r of dbList.rows ?? []) {
+      if (typeof r["name"] === "string" && r["name"] !== "") {
+        knownSchemas.add(r["name"]);
+      }
+    }
+    let matchedSchema: string | undefined;
+    for (const s of knownSchemas) {
+      if (s.toLowerCase() === cleanSchema.toLowerCase()) {
+        matchedSchema = s;
+        break;
+      }
+    }
+    if (
+      matchedSchema === undefined &&
+      parseTableReference(targetTableName).schema === undefined
+    ) {
+      const cleanTargetCandidate = unquoteIdentifier(targetTableName);
+      for (const s of knownSchemas) {
+        if (s.toLowerCase() === cleanTargetCandidate.toLowerCase()) {
+          matchedSchema = s;
+          targetTableName = inputSchema.trim();
+          validateIdentifierReference(targetTableName);
+          break;
+        }
+      }
+    }
+    if (matchedSchema === undefined) {
+      throw new ValidationError(
+        `Database schema '${cleanSchema}' does not exist`,
+        "INVALID_SCHEMA",
+        {
+          suggestion:
+            "Run PRAGMA database_list to see attached database schemas.",
+        },
+      );
+    }
+    explicitSchema = matchedSchema;
+  } else if (
+    effectiveContentTable &&
+    parseTableReference(targetTableName).schema === undefined
+  ) {
+    const cleanCandidateSchema = unquoteIdentifier(targetTableName);
+    const cleanContentCandidate = unquoteIdentifier(effectiveContentTable);
+    const dbList = await adapter.executeReadQuery("PRAGMA database_list");
+    let matchedAttachedSchema: string | undefined;
+    let matchedContentAsSchema: string | undefined;
+    for (const r of dbList.rows ?? []) {
+      if (typeof r["name"] === "string" && r["name"] !== "") {
+        if (r["name"].toLowerCase() === cleanCandidateSchema.toLowerCase()) {
+          matchedAttachedSchema = r["name"];
+        }
+        if (r["name"].toLowerCase() === cleanContentCandidate.toLowerCase()) {
+          matchedContentAsSchema = r["name"];
+        }
+      }
+    }
+    if (matchedAttachedSchema !== undefined) {
+      const candidateContentBase = unquoteIdentifier(effectiveContentTable);
+      const mainSourceCheck = await adapter.executeReadQuery(
+        "SELECT type FROM pragma_table_list WHERE LOWER(schema) = 'main' AND LOWER(name) = LOWER(?) AND type != 'virtual'",
+        [candidateContentBase],
+      );
+      if (!mainSourceCheck.rows || mainSourceCheck.rows.length === 0) {
+        explicitSchema = matchedAttachedSchema;
+        targetTableName = effectiveContentTable;
+        effectiveContentTable = undefined;
+        validateIdentifierReference(targetTableName);
+      }
+    } else if (matchedContentAsSchema !== undefined) {
+      const mainSourceCheck = await adapter.executeReadQuery(
+        "SELECT type FROM pragma_table_list WHERE LOWER(schema) = 'main' AND LOWER(name) = LOWER(?) AND type != 'virtual'",
+        [cleanContentCandidate],
+      );
+      if (!mainSourceCheck.rows || mainSourceCheck.rows.length === 0) {
+        explicitSchema = matchedContentAsSchema;
+        effectiveContentTable = undefined;
+      }
+    }
+  }
+
+  const targetParsed = parseTableReference(targetTableName);
+  let tSchema: string | null = null;
+  let targetTableBaseName = targetParsed.table;
+  let safeTargetTable = "";
+
+  if (targetParsed.schema !== undefined) {
+    if (targetParsed.schema !== "") {
+      const dbList = await adapter.executeReadQuery("PRAGMA database_list");
+      const isRealSchema = (dbList.rows ?? []).some(
+        (r) =>
+          String(r["name"]).toLowerCase() ===
+          targetParsed.schema?.toLowerCase(),
+      );
+      if (isRealSchema) {
+        tSchema = targetParsed.schema;
+        if (
+          explicitSchema !== null &&
+          tSchema.toLowerCase() !== explicitSchema.toLowerCase()
+        ) {
+          throw new ValidationError(
+            `FTS table '${targetTableName}' and schema '${explicitSchema}' must be in the same schema.`,
+          );
+        }
+        safeTargetTable = `${quoteSingleIdentifier(tSchema)}.${quoteSingleIdentifier(targetTableBaseName)}`;
+      } else {
+        targetTableBaseName = unquoteIdentifier(targetTableName);
+        if (explicitSchema !== null) {
+          tSchema = explicitSchema;
+          safeTargetTable = `${quoteSingleIdentifier(tSchema)}.${quoteSingleIdentifier(targetTableBaseName)}`;
+        } else {
+          safeTargetTable = quoteSingleIdentifier(targetTableBaseName);
+        }
+      }
+    } else {
+      targetTableBaseName = unquoteIdentifier(targetTableName);
+      if (explicitSchema !== null) {
+        tSchema = explicitSchema;
+        safeTargetTable = `${quoteSingleIdentifier(tSchema)}.${quoteSingleIdentifier(targetTableBaseName)}`;
+      } else {
+        safeTargetTable = quoteSingleIdentifier(targetTableBaseName);
+      }
+    }
+  } else {
+    const innerTargetParsed = parseTableReference(
+      unquoteIdentifier(targetTableName),
+    );
+    if (
+      innerTargetParsed.schema !== undefined &&
+      innerTargetParsed.schema !== "" &&
+      innerTargetParsed.table.trim() !== ""
+    ) {
+      const dbList = await adapter.executeReadQuery("PRAGMA database_list");
+      const matchedInnerSchema = (dbList.rows ?? []).find(
+        (r) =>
+          typeof r["name"] === "string" &&
+          r["name"].toLowerCase() === innerTargetParsed.schema?.toLowerCase(),
+      );
+      if (
+        matchedInnerSchema !== undefined &&
+        typeof matchedInnerSchema["name"] === "string"
+      ) {
+        tSchema = matchedInnerSchema["name"];
+        if (
+          explicitSchema !== null &&
+          tSchema.toLowerCase() !== explicitSchema.toLowerCase()
+        ) {
+          throw new ValidationError(
+            `FTS table '${targetTableName}' and schema '${explicitSchema}' must be in the same schema.`,
+          );
+        }
+        targetTableBaseName = innerTargetParsed.table;
+        safeTargetTable = `${quoteSingleIdentifier(tSchema)}.${quoteSingleIdentifier(targetTableBaseName)}`;
+      }
+    }
+    if (safeTargetTable === "") {
+      if (explicitSchema !== null) {
+        tSchema = explicitSchema;
+        safeTargetTable = `${quoteSingleIdentifier(tSchema)}.${quoteSingleIdentifier(targetTableBaseName)}`;
+      } else {
+        safeTargetTable = quoteSingleIdentifier(targetTableBaseName);
+      }
+    }
+  }
+
+  if (targetTableBaseName.toLowerCase().startsWith("sqlite_")) {
+    throw new ValidationError(
+      `Table name '${targetTableBaseName}' is reserved by SQLite for internal use (cannot start with 'sqlite_').`,
+    );
+  }
+
+  const effectiveTSchema = tSchema ?? "main";
+
+  return {
+    explicitSchema,
+    targetTableName,
+    effectiveContentTable,
+    tSchema,
+    targetTableBaseName,
+    safeTargetTable,
+    effectiveTSchema,
+  };
+}
+
+export async function checkTargetExistsAsFts5(
+  adapter: SqliteAdapter,
+  schemaToCheck: string,
+  targetTableBaseName: string,
+  targetTableName: string,
+): Promise<boolean> {
+  const existingTableQuery = await adapter.executeReadQuery(
+    "SELECT type FROM pragma_table_list WHERE LOWER(schema) = LOWER(?) AND LOWER(name) = LOWER(?)",
+    [schemaToCheck, targetTableBaseName],
+  );
+  const exists =
+    existingTableQuery.rows !== undefined &&
+    existingTableQuery.rows.length > 0;
+  if (exists) {
+    const firstRow = existingTableQuery.rows?.[0];
+    const typeVal = firstRow ? firstRow["type"] : "";
+    if (typeVal !== "virtual") {
+      throw new ValidationError(
+        `Table '${targetTableName}' already exists and is not an FTS5 virtual table`,
+      );
+    }
+    const masterTable =
+      schemaToCheck.toLowerCase() === "temp"
+        ? "sqlite_temp_master"
+        : `${quoteSingleIdentifier(schemaToCheck)}.sqlite_master`;
+    const sqlCheck = await adapter.executeReadQuery(
+      `SELECT sql FROM ${masterTable} WHERE type = 'table' AND LOWER(name) = LOWER(?)`,
+      [targetTableBaseName],
+    );
+    const rawCreateSql = sqlCheck.rows?.[0]?.["sql"];
+    const createSql = typeof rawCreateSql === "string" ? rawCreateSql : "";
+    if (!/\busing\s+fts5\b/i.test(createSql)) {
+      throw new ValidationError(
+        `Table '${targetTableName}' already exists and is not an FTS5 virtual table`,
+      );
+    }
+  }
+  return exists;
+}
+
+/**
+ * Create INSERT/UPDATE/DELETE triggers to keep FTS5 index in sync with content table
+ */
+export async function createSyncTriggers(
+  adapter: SqliteAdapter,
+  ftsTable: string,
+  contentTable: string,
+  cleanColumns: string[],
+  tSchema?: string | null,
+  targetTableBaseName?: string,
+  safeContentTableArg?: string,
+  safeRowidExpr = "rowid",
+): Promise<string[]> {
+  const triggersCreated: string[] = [];
+
+  const ftsParsed = parseTableReference(ftsTable);
+  const ftsTableBaseName = targetTableBaseName ?? ftsParsed.table;
+  const effectiveTSchema =
+    tSchema !== undefined ? tSchema : (ftsParsed.schema ?? null);
+  const schemaPrefix = effectiveTSchema ? `${effectiveTSchema}.` : "";
+  const sqlSchema = effectiveTSchema ?? "main";
+  const safeSchemaPrefix = `${quoteSingleIdentifier(sqlSchema)}.`;
+  const safeFtsTableTriggerBody = quoteSingleIdentifier(ftsTableBaseName);
+  const safeFtsTableCol = quoteSingleIdentifier(ftsTableBaseName);
+
+  let safeContentTable = safeContentTableArg;
+  if (!safeContentTable) {
+    const cParsed = parseTableReference(contentTable);
+    safeContentTable = cParsed.schema
+      ? `${quoteSingleIdentifier(cParsed.schema)}.${quoteSingleIdentifier(cParsed.table)}`
+      : quoteSingleIdentifier(cParsed.table);
+  }
+
+  const colList = cleanColumns.map((c) => quoteSingleIdentifier(c)).join(", ");
+  const newColList = cleanColumns
+    .map((c) => `NEW.${quoteSingleIdentifier(c)}`)
+    .join(", ");
+  const oldColList = cleanColumns
+    .map((c) => `OLD.${quoteSingleIdentifier(c)}`)
+    .join(", ");
+
+  // INSERT trigger - add new row to FTS index
+  const insertTriggerName = `${schemaPrefix}${ftsTableBaseName}_ai`;
+  const safeInsertTriggerName = `${safeSchemaPrefix}${quoteSingleIdentifier(`${ftsTableBaseName}_ai`)}`;
+  const insertTrigger = `
+    CREATE TRIGGER IF NOT EXISTS ${safeInsertTriggerName} AFTER INSERT ON ${safeContentTable} BEGIN
+      INSERT INTO ${safeFtsTableTriggerBody}(rowid, ${colList}) VALUES (NEW.${safeRowidExpr}, ${newColList});
+    END;
+  `;
+  await adapter.rawQuery(insertTrigger, undefined);
+  triggersCreated.push(insertTriggerName);
+
+  // DELETE trigger - remove row from FTS index
+  const deleteTriggerName = `${schemaPrefix}${ftsTableBaseName}_ad`;
+  const safeDeleteTriggerName = `${safeSchemaPrefix}${quoteSingleIdentifier(`${ftsTableBaseName}_ad`)}`;
+  const deleteTrigger = `
+    CREATE TRIGGER IF NOT EXISTS ${safeDeleteTriggerName} AFTER DELETE ON ${safeContentTable} BEGIN
+      INSERT INTO ${safeFtsTableTriggerBody}(${safeFtsTableCol}, rowid, ${colList}) VALUES('delete', OLD.${safeRowidExpr}, ${oldColList});
+    END;
+  `;
+  await adapter.rawQuery(deleteTrigger, undefined);
+  triggersCreated.push(deleteTriggerName);
+
+  // UPDATE trigger - delete old entry and insert new one
+  const updateTriggerName = `${schemaPrefix}${ftsTableBaseName}_au`;
+  const safeUpdateTriggerName = `${safeSchemaPrefix}${quoteSingleIdentifier(`${ftsTableBaseName}_au`)}`;
+  const updateTrigger = `
+    CREATE TRIGGER IF NOT EXISTS ${safeUpdateTriggerName} AFTER UPDATE ON ${safeContentTable} BEGIN
+      INSERT INTO ${safeFtsTableTriggerBody}(${safeFtsTableCol}, rowid, ${colList}) VALUES('delete', OLD.${safeRowidExpr}, ${oldColList});
+      INSERT INTO ${safeFtsTableTriggerBody}(rowid, ${colList}) VALUES (NEW.${safeRowidExpr}, ${newColList});
+    END;
+  `;
+  await adapter.rawQuery(updateTrigger, undefined);
+  triggersCreated.push(updateTriggerName);
+
+  return triggersCreated;
+}

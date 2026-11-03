@@ -1,0 +1,336 @@
+/**
+ * JSON Inspect Tools
+ *
+ * Get JSON value type and JSON array length.
+ */
+
+import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
+import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import type {
+  ToolDefinition,
+  RequestContext,
+} from "../../../../types/index.js";
+import { readOnly } from "../../../../utils/annotations.js";
+import { validateJsonPath } from "../../../../utils/index.js";
+import { isJsonbSupported } from "../../json-utils.js";
+import {
+  formatHandlerError,
+  ValidationError,
+} from "../../../../utils/errors/index.js";
+import {
+  JsonTypeOutputSchema,
+  JsonArrayLengthOutputSchema,
+  JsonTypeSchema,
+  JsonArrayLengthSchema,
+} from "../../schemas/json.js";
+import { resolveAliases } from "../../types.js";
+import {
+  preprocessTableParams,
+  resolveConvenienceTableTarget,
+  validateConvenienceTableExists,
+} from "../core/convenience-schemas.js";
+import {
+  resolveConditionsPolymorphism,
+  unwrapSinglePathParam,
+  unwrapSingleStringFields,
+  resolveAttachedSchemaPositionalShift,
+  resolveDottedTableColumnParam,
+  resolveValidatedColumnAndConditions,
+} from "./helpers.js";
+
+export function validateJsonReadPath(path: string, toolName: string): void {
+  validateJsonPath(path);
+  const unquotedPath = path.replace(
+    /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'|\["(?:[^"\\]|\\.)*"\]|\['(?:[^'\\]|\\.)*'\]/g,
+    "",
+  );
+  if (unquotedPath.includes("[*]")) {
+    throw new ValidationError(
+      `SQLite ${toolName} does not support wildcard '[*]' paths. Use sqlite_json_each or specify an array index like $[0].`,
+      "INVALID_JSON_PATH",
+    );
+  }
+  if (/\[-\d+\]/.test(unquotedPath)) {
+    throw new ValidationError(
+      `SQLite ${toolName} does not support negative array indices like $[-1]. Use $[#-1] to index from the end of an array.`,
+      "INVALID_JSON_PATH",
+    );
+  }
+  if (unquotedPath.includes("[#]")) {
+    throw new ValidationError(
+      `SQLite ${toolName} does not support '[#]' append paths. Use $[#-1] to reference the last element of an array.`,
+      "INVALID_JSON_PATH",
+    );
+  }
+}
+
+/**
+ * Get JSON value type
+ */
+export function createJsonTypeTool(adapter: SqliteAdapter): ToolDefinition {
+  return {
+    name: "sqlite_json_type",
+    description:
+      "Get the JSON type (null, true, false, integer, real, text, array, object) at a path.",
+    group: "json",
+    inputSchema: JsonTypeSchema,
+    outputSchema: JsonTypeOutputSchema,
+    requiredScopes: ["read"],
+    annotations: readOnly("JSON Type"),
+    handler: async (params: unknown, _context: RequestContext) => {
+      const queryParams: unknown[] = [];
+      let input;
+      try {
+        let aliasedParams = unwrapSingleStringFields(
+          preprocessTableParams(
+            resolveConditionsPolymorphism(
+              resolveAliases(params, {
+                tableName: "table",
+                name: "table",
+                tbl: "table",
+                columnName: "column",
+                col: "column",
+                field: "column",
+                jsonColumn: "column",
+                dataColumn: "column",
+                jsonPath: "path",
+                arrayPath: "path",
+                targetPath: "path",
+                objectPath: "path",
+                selectPath: "path",
+                selectPaths: "path",
+                paths: "path",
+                expr: "path",
+                expression: "path",
+                condition: "conditions",
+                filter: "conditions",
+                where: "whereClause",
+                maxResults: "limit",
+                maxRows: "limit",
+                topK: "limit",
+                skip: "offset",
+                pageOffset: "offset",
+              }),
+            ),
+          ),
+          ["table", "column"],
+        );
+        aliasedParams = unwrapSinglePathParam(aliasedParams);
+        aliasedParams = await resolveAttachedSchemaPositionalShift(
+          adapter,
+          aliasedParams,
+          "path",
+        );
+        aliasedParams = await resolveDottedTableColumnParam(
+          adapter,
+          aliasedParams,
+        );
+        input = JsonTypeSchema.parse(aliasedParams);
+      } catch (error: unknown) {
+        return formatHandlerError(error);
+      }
+
+      try {
+        const path = input.path ?? "$";
+        validateJsonReadPath(path, "json_type");
+
+        const tableError = await validateConvenienceTableExists(
+          adapter,
+          input.table,
+        );
+        if (tableError) return tableError;
+
+        const resolvedTarget = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+        );
+        const safeTable = resolvedTarget.safeTable;
+        const { safeColumn, normalizedConditions } =
+          await resolveValidatedColumnAndConditions(
+            adapter,
+            input.table,
+            resolvedTarget,
+            input.column,
+            input.conditions,
+          );
+
+        const health =
+          typeof adapter.getHealth === "function"
+            ? await adapter.getHealth()
+            : { version: "3.46.0" };
+        const version = health.version || "0.0.0";
+        let jsonValidCheck = `json_valid(${safeColumn})`;
+        const match = /^(\d+)\.(\d+)/.exec(version);
+        if (match && isJsonbSupported()) {
+          const major = parseInt(match[1] || "0", 10);
+          const minor = parseInt(match[2] || "0", 10);
+          if (major > 3 || (major === 3 && minor >= 45)) {
+            jsonValidCheck = `json_valid(${safeColumn}, 9)`;
+          }
+        }
+
+        let sql = `SELECT CASE WHEN ${safeColumn} IS NULL THEN NULL WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN 'invalid' ELSE json_type(${safeColumn}, ?) END as type FROM ${safeTable}`;
+        queryParams.push(path);
+        if (normalizedConditions || input.whereClause) {
+          const { sql: whereSql, params: whereParams } = buildWhereClause(
+            normalizedConditions,
+            getWhereClause(input),
+          );
+          if (whereSql !== "") {
+            sql += ` WHERE ${whereSql}`;
+            queryParams.push(...whereParams);
+          }
+        }
+
+        sql += ` LIMIT ? OFFSET ?`;
+        queryParams.push(input.limit, input.offset);
+
+        const result = await adapter.executeReadQuery(sql, queryParams);
+
+        return {
+          success: true,
+          rowCount: result.rows?.length ?? 0,
+          types: result.rows?.map((r) => r["type"]),
+        };
+      } catch (error: unknown) {
+        return formatHandlerError(error);
+      }
+    },
+  };
+}
+
+/**
+ * Get JSON array length
+ */
+export function createJsonArrayLengthTool(
+  adapter: SqliteAdapter,
+): ToolDefinition {
+  return {
+    name: "sqlite_json_array_length",
+    description: "Get the length of a JSON array at the specified path.",
+    group: "json",
+    inputSchema: JsonArrayLengthSchema,
+    outputSchema: JsonArrayLengthOutputSchema,
+    requiredScopes: ["read"],
+    annotations: readOnly("Array Length"),
+    handler: async (params: unknown, _context: RequestContext) => {
+      const queryParams: unknown[] = [];
+      let input;
+      try {
+        let aliasedParams = unwrapSingleStringFields(
+          preprocessTableParams(
+            resolveConditionsPolymorphism(
+              resolveAliases(params, {
+                tableName: "table",
+                name: "table",
+                tbl: "table",
+                columnName: "column",
+                col: "column",
+                field: "column",
+                jsonColumn: "column",
+                dataColumn: "column",
+                jsonPath: "path",
+                arrayPath: "path",
+                targetPath: "path",
+                objectPath: "path",
+                selectPath: "path",
+                selectPaths: "path",
+                paths: "path",
+                expr: "path",
+                expression: "path",
+                condition: "conditions",
+                filter: "conditions",
+                where: "whereClause",
+                maxResults: "limit",
+                maxRows: "limit",
+                topK: "limit",
+                skip: "offset",
+                pageOffset: "offset",
+              }),
+            ),
+          ),
+          ["table", "column"],
+        );
+        aliasedParams = unwrapSinglePathParam(aliasedParams);
+        aliasedParams = await resolveAttachedSchemaPositionalShift(
+          adapter,
+          aliasedParams,
+          "path",
+        );
+        aliasedParams = await resolveDottedTableColumnParam(
+          adapter,
+          aliasedParams,
+        );
+        input = JsonArrayLengthSchema.parse(aliasedParams);
+      } catch (error: unknown) {
+        return formatHandlerError(error);
+      }
+
+      try {
+        const path = input.path ?? "$";
+        validateJsonReadPath(path, "json_array_length");
+
+        const tableError = await validateConvenienceTableExists(
+          adapter,
+          input.table,
+        );
+        if (tableError) return tableError;
+
+        const resolvedTarget = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+        );
+        const safeTable = resolvedTarget.safeTable;
+        const { safeColumn, normalizedConditions } =
+          await resolveValidatedColumnAndConditions(
+            adapter,
+            input.table,
+            resolvedTarget,
+            input.column,
+            input.conditions,
+          );
+
+        const health =
+          typeof adapter.getHealth === "function"
+            ? await adapter.getHealth()
+            : { version: "3.46.0" };
+        const version = health.version || "0.0.0";
+        let jsonValidCheck = `json_valid(${safeColumn})`;
+        const match = /^(\d+)\.(\d+)/.exec(version);
+        if (match && isJsonbSupported()) {
+          const major = parseInt(match[1] || "0", 10);
+          const minor = parseInt(match[2] || "0", 10);
+          if (major > 3 || (major === 3 && minor >= 45)) {
+            jsonValidCheck = `json_valid(${safeColumn}, 9)`;
+          }
+        }
+
+        let sql = `SELECT CASE WHEN ${safeColumn} IS NULL OR COALESCE(${jsonValidCheck}, 0) = 0 THEN NULL ELSE json_array_length(${safeColumn}, ?) END as length FROM ${safeTable}`;
+        queryParams.push(path);
+        if (normalizedConditions || input.whereClause) {
+          const { sql: whereSql, params: whereParams } = buildWhereClause(
+            normalizedConditions,
+            getWhereClause(input),
+          );
+          if (whereSql !== "") {
+            sql += ` WHERE ${whereSql}`;
+            queryParams.push(...whereParams);
+          }
+        }
+
+        sql += ` LIMIT ? OFFSET ?`;
+        queryParams.push(input.limit, input.offset);
+
+        const result = await adapter.executeReadQuery(sql, queryParams);
+
+        return {
+          success: true,
+          rowCount: result.rows?.length ?? 0,
+          lengths: result.rows?.map((r) => r["length"]),
+        };
+      } catch (error: unknown) {
+        return formatHandlerError(error);
+      }
+    },
+  };
+}

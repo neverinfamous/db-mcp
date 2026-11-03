@@ -24,32 +24,16 @@ import type {
 import { logger } from "../../utils/logger/index.js";
 import { VERSION } from "../../version.js";
 import { ConnectionError } from "../../utils/errors/index.js";
-
-import type { SqliteAdapter } from "../sqlite/sqlite-adapter.js";
 import type { SchemaManager } from "../sqlite/schema-manager.js";
-
 import { getResourceDefinitions } from "../sqlite/resources.js";
-function isSqliteAdapter(obj: unknown): obj is SqliteAdapter {
-  return (
-    typeof obj === "object" &&
-    obj !== null &&
-    "rawQuery" in obj &&
-    "isNativeBackend" in obj
-  );
-}
-
-function asSqliteAdapter(adapter: unknown): SqliteAdapter {
-  if (!isSqliteAdapter(adapter)) {
-    throw new Error("Adapter is not structurally compatible with SqliteAdapter");
-  }
-  return adapter;
-}
-
 import { getPromptDefinitions } from "../sqlite/prompts/index.js";
 import { getNativeToolDefinitions } from "./registration/index.js";
-
-// Import native-specific tools
-import { isSpatialiteLoaded } from "./tools/spatialite/index.js";
+import {
+  asSqliteAdapter,
+  getNativeAdapterHealth,
+  NATIVE_ADAPTER_CAPABILITIES,
+  NATIVE_SUPPORTED_TOOL_GROUPS,
+} from "./adapter-capabilities.js";
 import {
   beginTransaction as txnBegin,
   commitTransaction as txnCommit,
@@ -58,19 +42,12 @@ import {
   releaseSavepoint as txnRelease,
   rollbackToSavepoint as txnRollbackTo,
 } from "./transaction-methods.js";
-
-const log = logger.child("NATIVE_SQLITE");
-
 import { isDDL } from "../sqlite-helpers.js";
-
-// Query execution logic (extracted for modularity)
 import {
   isNativeReadQuery,
   nativeExecuteRead,
   nativeExecuteWrite,
 } from "./native-query-executor.js";
-
-// Schema methods
 import {
   getSchema,
   listTables,
@@ -78,9 +55,9 @@ import {
   getIndexes,
   getAllIndexes,
 } from "./schema-methods.js";
-
-// Connection logic
 import { connectNativeDb } from "./connection.js";
+
+const log = logger.child("NATIVE_SQLITE");
 
 /**
  * Native SQLite Adapter using better-sqlite3
@@ -144,58 +121,7 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
    * Get health status
    */
   override getHealth(): Promise<HealthStatus> {
-    if (!this.db || !this.connected) {
-      return Promise.resolve({
-        connected: false,
-        latencyMs: 0,
-      });
-    }
-
-    const start = Date.now();
-    try {
-      this.db.prepare("SELECT 1").get();
-      const versionResult: unknown = this.db.prepare("SELECT sqlite_version() as v").get();
-      const version =
-        typeof versionResult === "object" &&
-        versionResult !== null &&
-        "v" in versionResult &&
-        typeof versionResult.v === "string"
-          ? versionResult.v
-          : "unknown";
-      return Promise.resolve({
-        connected: true,
-        latencyMs: Date.now() - start,
-        version,
-        details: {
-          backend: "better-sqlite3",
-          fts5: this.hasFts5(),
-          spatialite: isSpatialiteLoaded(this),
-        },
-      });
-    } catch {
-      return Promise.resolve({
-        connected: false,
-        latencyMs: Date.now() - start,
-      });
-    }
-  }
-
-  /**
-   * Check if FTS5 is available via compile options.
-   * Uses PRAGMA compile_options instead of creating a virtual table probe,
-   * which can fail when SpatiaLite extensions are loaded.
-   */
-  private hasFts5(): boolean {
-    if (!this.db) return false;
-    try {
-      const rawRows = this.db.prepare("PRAGMA compile_options").all();
-      const rows = Array.isArray(rawRows) ? rawRows : [];
-      return rows.some((r: unknown) => 
-        r !== null && typeof r === "object" && "compile_options" in r && typeof r.compile_options === "string" && r.compile_options === "ENABLE_FTS5"
-      );
-    } catch {
-      return false;
-    }
+    return getNativeAdapterHealth(this, this.db, this.connected);
   }
 
   /**
@@ -332,38 +258,14 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
    * Get capabilities
    */
   override getCapabilities(): AdapterCapabilities {
-    return {
-      json: true,
-      fullTextSearch: true,
-      vector: true,
-      geospatial: true,
-      transactions: true,
-      preparedStatements: true,
-      connectionPooling: false, // better-sqlite3 is single-connection
-      windowFunctions: true,
-      spatialite: true,
-    };
+    return { ...NATIVE_ADAPTER_CAPABILITIES };
   }
 
   /**
    * Get supported tool groups
    */
   override getSupportedToolGroups(): ToolGroup[] {
-    return [
-      "core",
-      "json",
-      "text",
-      "stats",
-      "performance",
-      "schema",
-      "vector",
-      "admin",
-      "geo",
-      "introspection",
-      "migration",
-      "monitoring",
-      "transactions",
-    ];
+    return [...NATIVE_SUPPORTED_TOOL_GROUPS];
   }
 
   /**

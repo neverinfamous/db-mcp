@@ -17,19 +17,18 @@ import {
   ConstraintAnalysisSchema,
 } from "../../../schemas/introspection.js";
 import { isSpatialiteSystemTable } from "../../schema/tables.js";
-import { stripSqlComments } from "../../../../sqlite-helpers.js";
-import { extractVirtualTableModule } from "../../virtual/helpers.js";
 import {
   mapStrictAliases,
   resolveGraphTargetTable,
 } from "../graph/helpers.js";
-import { isPartialIndexSql } from "../diagnostics/helpers.js";
 import { quoteSingleIdentifier } from "../../../../../utils/identifiers.js";
-import { rowString, rowStringOrNull } from "../../../../../utils/row-accessors.js";
-
-// =============================================================================
-// Enum Coercers (prevent raw MCP -32602 from z.enum validation)
-// =============================================================================
+import { rowString } from "../../../../../utils/row-accessors.js";
+import {
+  coerceSwappedTableChecks,
+  loadConstraintVirtualAndShadowTables,
+  loadBatchedForeignKeys,
+  loadBatchedTableIndexColumns,
+} from "./constraints-helpers.js";
 
 // =============================================================================
 // Tool Creator
@@ -72,56 +71,9 @@ export function createConstraintAnalysisTool(
             "Constraint analysis",
           );
           if (!resolved.ok) {
-            const validChecks = new Set([
-              "missing_pk",
-              "missing_not_null",
-              "unindexed_fk",
-              "missing_fk",
-            ]);
-            const unquoteCheckItem = (s: string): string =>
-              s
-                .trim()
-                .replace(/^["'`]|["'`]$/g, "")
-                .trim()
-                .toLowerCase();
-            let candidateParts: string[] = [];
-            const rawTrimmed = input.table.trim();
-            if (rawTrimmed.startsWith("[") && rawTrimmed.endsWith("]")) {
-              try {
-                const parsed: unknown = JSON.parse(rawTrimmed);
-                if (Array.isArray(parsed)) {
-                  candidateParts = parsed
-                    .filter((item): item is string => typeof item === "string")
-                    .map(unquoteCheckItem)
-                    .filter((s) => s.length > 0);
-                }
-              } catch {
-                // Fall through to comma-split
-              }
-            }
-            if (candidateParts.length === 0) {
-              candidateParts = rawTrimmed
-                .split(",")
-                .map(unquoteCheckItem)
-                .filter((s) => s.length > 0);
-            }
-            if (
-              candidateParts.length > 0 &&
-              candidateParts.every(
-                (p) => validChecks.has(p) || p === "all" || p === "*",
-              )
-            ) {
-              const nonWildcardParts = candidateParts.filter(
-                (p) => p !== "all" && p !== "*",
-              );
-              if (input.checks === undefined && nonWildcardParts.length > 0) {
-                input.checks = nonWildcardParts as (
-                  | "missing_pk"
-                  | "missing_not_null"
-                  | "unindexed_fk"
-                  | "missing_fk"
-                )[];
-              }
+            const swapped = coerceSwappedTableChecks(input.table, input.checks);
+            if (swapped.coerced) {
+              input.checks = swapped.checks;
               input.table = undefined;
             } else {
               return resolved.response;
@@ -139,45 +91,23 @@ export function createConstraintAnalysisTool(
         ];
         // Get schema (tables and indexes) to avoid N+1 queries
         const schema = await adapter.getSchema();
-        
-        const shadowTables = new Set<string>();
-        const virtualTableNames = new Set<string>();
-        try {
-          const sqlQuery = `SELECT name, sql FROM sqlite_master WHERE type='table'`;
-          const sqlResult = await adapter.executeReadQuery(sqlQuery);
-          for (const r of sqlResult.rows ?? []) {
-            const sql = rowStringOrNull(r, "sql");
-            if (sql && /^\s*CREATE\s+VIRTUAL\s+TABLE\b/i.test(stripSqlComments(sql))) {
-              const v = rowString(r, "name");
-              virtualTableNames.add(v);
-              const moduleName = extractVirtualTableModule(sql).toLowerCase();
-              if (moduleName.startsWith("fts")) {
-                shadowTables.add(`${v}_data`);
-                shadowTables.add(`${v}_idx`);
-                shadowTables.add(`${v}_content`);
-                shadowTables.add(`${v}_docsize`);
-                shadowTables.add(`${v}_config`);
-                shadowTables.add(`${v}_segments`);
-                shadowTables.add(`${v}_segdir`);
-                shadowTables.add(`${v}_stat`);
-              } else if (moduleName === "rtree" || moduleName === "rtree_i32") {
-                shadowTables.add(`${v}_node`);
-                shadowTables.add(`${v}_parent`);
-                shadowTables.add(`${v}_rowid`);
-              }
-            }
-          }
-        } catch {
-          // Ignore
-        }
+        const { virtualTableNames, shadowTables } =
+          await loadConstraintVirtualAndShadowTables(adapter);
 
         let tables: string[] = [];
         for (const t of schema.tables) {
-          if (t.type === 'view') continue;
+          if (t.type === "view") continue;
           const name = t.name;
           const lowerName = name.toLowerCase();
-          if (lowerName.startsWith("sqlite_") || lowerName.startsWith("_mcp_")) continue;
-          if (input.excludeSystemTables !== false && isSpatialiteSystemTable(name)) continue;
+          if (lowerName.startsWith("sqlite_") || lowerName.startsWith("_mcp_")) {
+            continue;
+          }
+          if (
+            input.excludeSystemTables !== false &&
+            isSpatialiteSystemTable(name)
+          ) {
+            continue;
+          }
           if (shadowTables.has(name) || virtualTableNames.has(name)) continue;
           tables.push(name);
         }
@@ -215,118 +145,22 @@ export function createConstraintAnalysisTool(
         }
 
         const findings: Finding[] = [];
-        
-        // Fetch all foreign keys in one query to avoid N+1
-        const fkMap = new Map<string, Record<string, unknown>[]>();
-        if (checksToRun.includes("unindexed_fk") || checksToRun.includes("missing_fk")) {
-          try {
-            const allFksResult = await adapter.executeReadQuery(
-              `WITH user_tables AS (
-                 SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_mcp\\_%' ESCAPE '\\'
-               )
-               SELECT t.name as tableName, f.id as fkId, f."table" as referencedTable, f."from" as fromCol, f.seq as seq 
-               FROM user_tables t 
-               JOIN pragma_foreign_key_list(t.name, 'main') f
-               ORDER BY t.name, f.id, f.seq`
-            );
-            for (const row of allFksResult.rows ?? []) {
-              const tKey = rowString(row, "tableName").toLowerCase();
-              if (!fkMap.has(tKey)) fkMap.set(tKey, []);
-              const arr = fkMap.get(tKey);
-              if (arr) {
-                arr.push({
-                  id: Number(row["fkId"] ?? 0),
-                  table: row["referencedTable"],
-                  from: row["fromCol"],
-                  seq: Number(row["seq"] ?? 0),
-                });
-              }
-            }
-          } catch {
-            for (const tName of tables) {
-              try {
-                const fkResult = await adapter.executeReadQuery(
-                  `PRAGMA main.foreign_key_list(${quoteSingleIdentifier(tName)})`,
-                );
-                fkMap.set(tName.toLowerCase(), fkResult.rows ?? []);
-              } catch {
-                // Ignore individual table errors
-              }
-            }
-          }
-        }
 
-        // Fetch all indexed column sequences (including auto-indexes for UNIQUE constraints, excluding partial indexes)
-        const tableIndexCols = new Map<string, (string | null)[][]>();
-        if (checksToRun.includes("unindexed_fk")) {
-          try {
-            const idxColsResult = await adapter.executeReadQuery(
-              `SELECT m.name as indexName, m.tbl_name as tableName, m.sql as indexSql, p.name as columnName, p.seqno as seqno
-               FROM sqlite_master m
-               JOIN pragma_index_info(m.name, 'main') p
-               WHERE m.type = 'index' AND m.tbl_name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND m.tbl_name NOT LIKE '\\_mcp\\_%' ESCAPE '\\'
-               ORDER BY m.name, p.seqno`
-            );
-            const byIndex = new Map<string, { tableKey: string; cols: (string | null)[] }>();
-            for (const row of idxColsResult.rows ?? []) {
-              const indexSql = rowStringOrNull(row, "indexSql");
-              if (isPartialIndexSql(indexSql)) continue;
-              const idxName = rowString(row, "indexName");
-              const tKey = rowString(row, "tableName").toLowerCase();
-              const cName = rowStringOrNull(row, "columnName");
-              let entry = byIndex.get(idxName);
-              if (!entry) {
-                entry = { tableKey: tKey, cols: [] };
-                byIndex.set(idxName, entry);
-              }
-              entry.cols.push(cName ? cName.toLowerCase() : null);
-            }
-            for (const { tableKey, cols } of byIndex.values()) {
-              let list = tableIndexCols.get(tableKey);
-              if (!list) {
-                list = [];
-                tableIndexCols.set(tableKey, list);
-              }
-              list.push(cols);
-            }
-          } catch {
-            try {
-              const idxListResult = await adapter.executeReadQuery(
-                `SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND tbl_name NOT LIKE '\\_mcp\\_%' ESCAPE '\\'`,
-              );
-              for (const idxRow of idxListResult.rows ?? []) {
-                if (isPartialIndexSql(rowStringOrNull(idxRow, "sql"))) continue;
-                const idxName = rowString(idxRow, "name");
-                const tKey = rowString(idxRow, "tbl_name").toLowerCase();
-                try {
-                  const infoRes = await adapter.executeReadQuery(
-                    `PRAGMA main.index_info(${quoteSingleIdentifier(idxName)})`,
-                  );
-                  const cols = (infoRes.rows ?? []).map((r) => {
-                    const c = rowStringOrNull(r, "name");
-                    return c ? c.toLowerCase() : null;
-                  });
-                  let list = tableIndexCols.get(tKey);
-                  if (!list) {
-                    list = [];
-                    tableIndexCols.set(tKey, list);
-                  }
-                  list.push(cols);
-                } catch {
-                  // Ignore individual index errors
-                }
-              }
-            } catch {
-              // Ignore
-            }
-          }
-        }
+        const fkMap =
+          checksToRun.includes("unindexed_fk") ||
+          checksToRun.includes("missing_fk")
+            ? await loadBatchedForeignKeys(adapter, tables)
+            : new Map<string, Record<string, unknown>[]>();
+
+        const tableIndexCols = checksToRun.includes("unindexed_fk")
+          ? await loadBatchedTableIndexColumns(adapter)
+          : new Map<string, (string | null)[][]>();
 
         for (const tableName of tables) {
           const tableKey = tableName.toLowerCase();
           const tableInfo = schema.tables.find((t) => t.name === tableName);
           if (!tableInfo?.columns || tableInfo.columns.length === 0) continue;
-          
+
           const columns = tableInfo.columns.map((c) => ({
             name: c.name,
             type: c.type,
@@ -340,8 +174,6 @@ export function createConstraintAnalysisTool(
           if (checksToRun.includes("missing_pk")) {
             const hasPk = columns.some((col) => col.pk !== 0);
             if (!hasPk) {
-              // Special case: check if it's a WITHOUT ROWID table (which requires a PK)
-              // But we can just warn generally
               findings.push({
                 type: "missing_pk",
                 severity: "warning",
@@ -360,7 +192,6 @@ export function createConstraintAnalysisTool(
               const pk = col.pk !== 0;
               const colName = col.name;
 
-              // PKs are implicitly NOT NULL, but check other columns that look like IDs
               if (!notNull && !pk) {
                 if (colName.toLowerCase().endsWith("_id")) {
                   findings.push({
@@ -459,7 +290,7 @@ export function createConstraintAnalysisTool(
               if (
                 colName.toLowerCase().endsWith("_id") &&
                 !fkColumns.has(colName.toLowerCase()) &&
-                (col.pk) === 0
+                col.pk === 0
               ) {
                 let inferredTable = colName
                   .replace(/_+id$/i, "")

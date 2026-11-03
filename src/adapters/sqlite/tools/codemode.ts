@@ -11,11 +11,7 @@
 import type { SqliteAdapter } from "../sqlite-adapter.js";
 import { getNativeDatabase, rollbackNativeTransaction } from "../native-db.js";
 import type { ToolDefinition, RequestContext } from "../../../types/index.js";
-import {
-  createSqliteApi,
-  toolNameToMethodName,
-  type SqliteApi,
-} from "../../../codemode/api.js";
+import { createSqliteApi } from "../../../codemode/api.js";
 import { CodeModeSecurityManager } from "../../../codemode/security.js";
 import {
   createSandboxPool,
@@ -37,11 +33,7 @@ import {
 } from "../schemas/codemode.js";
 import { hasWriteScope } from "../../../auth/scopes/validation.js";
 import { getAccessibleTools } from "../../../auth/scopes/enforcement.js";
-import {
-  ALLOWED_WRITE_PRAGMAS,
-  getAttachedDatabaseNames,
-  validateAndFormatPragmaValue,
-} from "./admin/helpers.js";
+import { wrapReadonlyGuards } from "./codemode-readonly-guards.js";
 
 // =============================================================================
 // Module State
@@ -168,16 +160,21 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
           typeof adapter.getAvailableToolDefinitions === "function"
             ? adapter.getAvailableToolDefinitions()
             : adapter.getToolDefinitions();
-            
+
         // Enforce user scope matching so write users can't execute admin tools via Code Mode
-        const effectiveScopes = _context.auth !== undefined ? (_context.auth.scopes ?? []) : ["admin"];
+        const effectiveScopes =
+          _context.auth !== undefined ? (_context.auth.scopes ?? []) : ["admin"];
         const accessibleToolNames = new Set(getAccessibleTools(effectiveScopes));
-        
-        const allTools = baseTools.filter(t => {
-          const bareName = t.name.startsWith("sqlite_") ? t.name.slice(7) : t.name;
-          return accessibleToolNames.has(bareName) || accessibleToolNames.has(t.name);
+
+        const allTools = baseTools.filter((t) => {
+          const bareName = t.name.startsWith("sqlite_")
+            ? t.name.slice(7)
+            : t.name;
+          return (
+            accessibleToolNames.has(bareName) || accessibleToolNames.has(t.name)
+          );
         });
-        
+
         const api = createSqliteApi(allTools, _context);
         const bindings = api.createSandboxBindings();
 
@@ -239,10 +236,13 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
         // Cleanup leaked transactions if any
         const nativeDb = getNativeDatabase(adapter);
         if (nativeDb && !wasInTransaction && nativeDb.inTransaction) {
-          logger.warn("Code Mode leaked an active transaction. Automatically rolling back.", {
-            module: "CODEMODE" as const,
-            operation: "executeCode",
-          });
+          logger.warn(
+            "Code Mode leaked an active transaction. Automatically rolling back.",
+            {
+              module: "CODEMODE" as const,
+              operation: "executeCode",
+            },
+          );
           try {
             rollbackNativeTransaction(adapter);
           } catch {
@@ -259,12 +259,15 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
                 return typeof s === "string" ? s : JSON.stringify(s);
               })()
             : undefined,
-          ...(result.success ? {} : {
-            code: "CODEMODE_EXECUTION_ERROR",
-            category: "execution",
-            recoverable: false,
-            suggestion: "Check your code for syntax errors, infinite loops, or invalid operations.",
-          }),
+          ...(result.success
+            ? {}
+            : {
+                code: "CODEMODE_EXECUTION_ERROR",
+                category: "execution",
+                recoverable: false,
+                suggestion:
+                  "Check your code for syntax errors, infinite loops, or invalid operations.",
+              }),
           consoleOutput: result.logs
             ? (() => {
                 const s = security.sanitizeResult(result.logs);
@@ -281,10 +284,13 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
         try {
           const nativeDb = getNativeDatabase(adapter);
           if (nativeDb && !wasInTransaction && nativeDb.inTransaction) {
-            logger.warn("Code Mode leaked an active transaction on error. Automatically rolling back.", {
-              module: "CODEMODE" as const,
-              operation: "executeCode",
-            });
+            logger.warn(
+              "Code Mode leaked an active transaction on error. Automatically rolling back.",
+              {
+                module: "CODEMODE" as const,
+                operation: "executeCode",
+              },
+            );
             rollbackNativeTransaction(adapter);
           }
         } catch {
@@ -297,7 +303,6 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
           operation: "executeCode",
           error: error instanceof Error ? error : undefined,
         });
-
 
         // Detect sandbox timeout errors and wrap as TimeoutError
         if (
@@ -320,555 +325,6 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
 }
 
 // =============================================================================
-// Readonly Guards
-// =============================================================================
-
-/**
- * Check if a tool is a write tool (not read-safe).
- *
- * Fail-closed: tools are assumed to be write tools UNLESS explicitly
- * annotated with `readOnlyHint: true`. This prevents unannotated tools
- * from bypassing the readonly guard.
- */
-function isWriteTool(tool: ToolDefinition): boolean {
-  // Only explicitly read-only tools are exempt
-  if (tool.annotations?.readOnlyHint === true) return false;
-  // Everything else (readOnlyHint: false, undefined, or missing annotations) is a write tool
-  return true;
-}
-
-/**
- * Create a readonly guard stub that returns a structured error.
- */
-function createReadonlyGuard(
-  methodName: string,
-): (...args: unknown[]) => Promise<unknown> {
-  return () =>
-    Promise.resolve({
-      success: false,
-      error: `Method '${methodName}' is not available in readonly mode. Set readonly: false to use write operations.`,
-      code: "CODEMODE_READONLY_VIOLATION",
-      category: "permission",
-      suggestion:
-        "Remove readonly: true or set readonly: false to access write operations.",
-      recoverable: false,
-    });
-}
-
-import { METHOD_ALIASES } from "../../../codemode/api-constants.js";
-
-/**
- * Wrap write methods in the API with readonly guards.
- * Methods are kept in help() output for discoverability but return
- * structured errors when invoked in readonly mode.
- */
-function wrapReadonlyGuards(
-  api: SqliteApi,
-  allTools: ToolDefinition[],
-  bindings: Record<string, unknown>,
-  adapter?: SqliteAdapter,
-): void {
-  const writeTools = allTools.filter(isWriteTool);
-
-  for (const tool of writeTools) {
-    // Defense-in-depth: warn about unannotated tools that are blocked
-    if (!tool.annotations) {
-      logger.warn(
-        `Tool '${tool.name}' has no annotations — blocked in readonly mode (add annotations)`,
-        {
-          module: "CODEMODE" as const,
-          operation: "readonlyGuard",
-        },
-      );
-    }
-
-    const methodName = toolNameToMethodName(tool.name, tool.group);
-
-    // Replace on the group API object
-    const groupApi = Reflect.get(api, tool.group) as
-      | Record<string, unknown>
-      | undefined;
-
-    let guard: (...args: unknown[]) => Promise<unknown>;
-    if (tool.name === "sqlite_pragma_settings" && groupApi !== undefined) {
-      const originalMethod = groupApi[methodName] as
-        | ((...args: unknown[]) => Promise<unknown>)
-        | undefined;
-      const mutatingReadlessPragmas = new Set([
-        "wal_checkpoint",
-        "incremental_vacuum",
-        "optimize",
-        "shrink_memory",
-      ]);
-      const hasWriteProp = (obj: object): boolean =>
-        ("value" in obj && obj.value !== undefined && obj.value !== null) ||
-        ("newValue" in obj &&
-          obj.newValue !== undefined &&
-          obj.newValue !== null) ||
-        ("new_value" in obj &&
-          obj.new_value !== undefined &&
-          obj.new_value !== null) ||
-        ("val" in obj && obj.val !== undefined && obj.val !== null);
-      const extractObjPragma = (obj: object): string | undefined => {
-        if ("pragma" in obj && typeof obj.pragma === "string") return obj.pragma;
-        if ("name" in obj && typeof obj.name === "string") return obj.name;
-        if ("setting" in obj && typeof obj.setting === "string") {
-          return obj.setting;
-        }
-        return undefined;
-      };
-      const cleanPragmaToken = (s: string): string =>
-        s
-          .trim()
-          .replace(/^["'`[]|["'`\]]$/g, "")
-          .trim()
-          .toLowerCase();
-      const isMutatingPragmaStr = (s: string): boolean => {
-        const parts = s.trim().split(".");
-        const baseName = (parts.length === 2 ? parts[1] : parts[0]) ?? "";
-        return mutatingReadlessPragmas.has(cleanPragmaToken(baseName));
-      };
-      guard = async (...args: unknown[]) => {
-        let isWrite = false;
-        for (const arg of args) {
-          if (typeof arg === "string" && isMutatingPragmaStr(arg)) {
-            isWrite = true;
-            break;
-          }
-          if (typeof arg === "object" && arg !== null && !Array.isArray(arg)) {
-            const p = extractObjPragma(arg);
-            if (p !== undefined && isMutatingPragmaStr(p)) {
-              isWrite = true;
-              break;
-            }
-            if (hasWriteProp(arg)) {
-              isWrite = true;
-              break;
-            }
-          }
-        }
-        if (!isWrite && args.length >= 3) {
-          const arg1 = args[1];
-          const arg2 = args[2];
-          if (
-            typeof arg2 === "object" &&
-            arg2 !== null &&
-            !Array.isArray(arg2)
-          ) {
-            if (
-              arg1 !== undefined &&
-              arg1 !== null &&
-              typeof arg1 !== "string"
-            ) {
-              isWrite = true;
-            }
-          } else if (
-            arg1 !== undefined &&
-            arg1 !== null &&
-            arg2 !== undefined &&
-            arg2 !== null
-          ) {
-            isWrite = true;
-          }
-        } else if (!isWrite && args.length === 2) {
-          const arg0 = args[0];
-          const arg1 = args[1];
-          if (
-            arg1 !== undefined &&
-            arg1 !== null &&
-            (typeof arg1 !== "object" || Array.isArray(arg1))
-          ) {
-            if (typeof arg0 === "string" && typeof arg1 === "string") {
-              const c0 = cleanPragmaToken(arg0);
-              const c1 = cleanPragmaToken(arg1);
-              if (
-                c0 !== "main" &&
-                c0 !== "temp" &&
-                c1 !== "main" &&
-                c1 !== "temp"
-              ) {
-                let isValidWriteVal = false;
-                if (ALLOWED_WRITE_PRAGMAS.has(c0)) {
-                  try {
-                    validateAndFormatPragmaValue(c0, c0, arg1);
-                    isValidWriteVal = true;
-                  } catch {
-                    isValidWriteVal = false;
-                  }
-                }
-                if (isValidWriteVal) {
-                  isWrite = true;
-                } else if (adapter !== undefined) {
-                  const dbNames = await getAttachedDatabaseNames(adapter);
-                  const isAttachedPair = dbNames.some(
-                    (n) =>
-                      n.toLowerCase() === c0 || n.toLowerCase() === c1,
-                  );
-                  if (!isAttachedPair) {
-                    isWrite = true;
-                  }
-                } else {
-                  isWrite = true;
-                }
-              }
-            } else {
-              isWrite = true;
-            }
-          }
-        }
-        if (isWrite) {
-          return {
-            success: false,
-            error: `Method '${methodName}' is not available in readonly mode. Set readonly: false to use write operations.`,
-            code: "CODEMODE_READONLY_VIOLATION",
-            category: "permission",
-            suggestion:
-              "Remove readonly: true or set readonly: false to access write operations.",
-            recoverable: false,
-          };
-        }
-        if (originalMethod !== undefined) {
-          return originalMethod(...args);
-        }
-        return createReadonlyGuard(methodName)(...args);
-      };
-    } else if (
-      tool.name === "sqlite_pragma_optimize" &&
-      groupApi !== undefined
-    ) {
-      const originalMethod = groupApi[methodName] as
-        | ((...args: unknown[]) => Promise<unknown>)
-        | undefined;
-      const parseMask = (val: unknown): number | undefined => {
-        if (typeof val === "number" && Number.isInteger(val)) return val;
-        if (typeof val === "bigint") {
-          const num = Number(val);
-          return Number.isSafeInteger(num) ? num : undefined;
-        }
-        if (typeof val === "string" && /^\d+$/.test(val.trim())) {
-          return Number(val.trim());
-        }
-        return undefined;
-      };
-      const extractMaskFromArg = (arg: unknown): number | undefined => {
-        if (typeof arg === "object" && arg !== null && !Array.isArray(arg)) {
-          if ("mask" in arg) {
-            return parseMask(arg.mask);
-          }
-          return undefined;
-        }
-        return parseMask(arg);
-      };
-      guard = (...args: unknown[]) => {
-        let maskVal: number | undefined;
-        for (const arg of args) {
-          maskVal = extractMaskFromArg(arg);
-          if (maskVal !== undefined) break;
-        }
-        const isDryRunAnalysis =
-          maskVal !== undefined &&
-          maskVal >= 0 &&
-          maskVal <= 2147483647 &&
-          (maskVal & 0x01) !== 0;
-        if (!isDryRunAnalysis) {
-          return Promise.resolve({
-            success: false,
-            error: `Method '${methodName}' is not available in readonly mode. Set readonly: false to use write operations.`,
-            code: "CODEMODE_READONLY_VIOLATION",
-            category: "permission",
-            suggestion:
-              "Remove readonly: true, set readonly: false, or pass a dry-run analysis mask with bit 0x01 set (e.g., mask: 1).",
-            recoverable: false,
-          });
-        }
-        if (originalMethod !== undefined) {
-          return originalMethod(...args);
-        }
-        return Promise.resolve(createReadonlyGuard(methodName)(...args));
-      };
-    } else if (tool.name === "sqlite_wal" && groupApi !== undefined) {
-      const originalMethod = groupApi[methodName] as
-        | ((...args: unknown[]) => Promise<unknown>)
-        | undefined;
-      const extractWalActionFromObj = (obj: object): unknown => {
-        const rawAction = "action" in obj ? obj.action : undefined;
-        const rawOp = "operation" in obj ? obj.operation : undefined;
-        if (
-          rawAction !== undefined &&
-          rawAction !== null &&
-          !(
-            typeof rawAction === "string" &&
-            rawAction.trim() === "" &&
-            rawOp !== undefined &&
-            rawOp !== null
-          )
-        ) {
-          return rawAction;
-        }
-        if (rawOp !== undefined && rawOp !== null) {
-          return rawOp;
-        }
-        return rawAction;
-      };
-      guard = (...args: unknown[]) => {
-        let action: unknown = undefined;
-        if (args.length > 0) {
-          const arg0 = args[0];
-          if (typeof arg0 === "string") {
-            const norm0 = arg0
-              .trim()
-              .replace(/^["'`[]|["'`\]]$/g, "")
-              .trim()
-              .toLowerCase();
-            if (
-              !["status", "enable", "disable", "checkpoint"].includes(norm0) &&
-              args.length >= 2
-            ) {
-              const arg1 = args[1];
-              if (typeof arg1 === "string") {
-                action = arg1;
-              } else if (
-                typeof arg1 === "object" &&
-                arg1 !== null &&
-                !Array.isArray(arg1)
-              ) {
-                action = extractWalActionFromObj(arg1) ?? arg0;
-              } else {
-                action = arg0;
-              }
-            } else {
-              action = arg0;
-            }
-          } else if (
-            typeof arg0 === "object" &&
-            arg0 !== null &&
-            !Array.isArray(arg0)
-          ) {
-            action = extractWalActionFromObj(arg0);
-          }
-        }
-        const normalizedAction =
-          typeof action === "string"
-            ? action
-                .trim()
-                .replace(/^["'`[]|["'`\]]$/g, "")
-                .trim()
-                .toLowerCase()
-            : "";
-        const isWrite = normalizedAction !== "status";
-        if (isWrite) {
-          return Promise.resolve({
-            success: false,
-            error: `Method '${methodName}' is not available in readonly mode. Set readonly: false to use write operations.`,
-            code: "CODEMODE_READONLY_VIOLATION",
-            category: "permission",
-            suggestion:
-              "Remove readonly: true or set readonly: false to access write operations.",
-            recoverable: false,
-          });
-        }
-        if (originalMethod !== undefined) {
-          return originalMethod(...args);
-        }
-        return Promise.resolve(createReadonlyGuard(methodName)(...args));
-      };
-    } else if (tool.name === "sqlite_spatialite_index" && groupApi !== undefined) {
-      const originalMethod = groupApi[methodName] as
-        | ((...args: unknown[]) => Promise<unknown>)
-        | undefined;
-      const extractActionProp = (obj: object): unknown => {
-        const keys = [
-          "action",
-          "operation",
-          "op",
-          "act",
-          "mode",
-          "type",
-        ] as const;
-        let fallback: unknown = undefined;
-        for (const k of keys) {
-          if (k in obj) {
-            const val: unknown = Reflect.get(obj, k);
-            if (val !== undefined && val !== null) {
-              if (typeof val !== "string" || val.trim() !== "") {
-                return val;
-              }
-              if (fallback === undefined) fallback = val;
-            }
-          }
-        }
-        return fallback;
-      };
-      const normalizeActionStr = (val: unknown): string | undefined => {
-        if (typeof val !== "string") return undefined;
-        return val
-          .trim()
-          .replace(/^["'`[]|["'`\]]$/g, "")
-          .trim()
-          .toLowerCase();
-      };
-      const isRecognizedIndexAction = (val: unknown): boolean => {
-        const norm = normalizeActionStr(val);
-        return (
-          norm !== undefined && ["create", "drop", "check"].includes(norm)
-        );
-      };
-      guard = (...args: unknown[]) => {
-        let action: unknown = undefined;
-        if (args.length > 0) {
-          const arg0 = args[0];
-          const lastArg = args[args.length - 1];
-          if (
-            typeof arg0 === "object" &&
-            arg0 !== null &&
-            !Array.isArray(arg0)
-          ) {
-            action = extractActionProp(arg0);
-          } else {
-            if (
-              args.length >= 2 &&
-              typeof lastArg === "object" &&
-              lastArg !== null &&
-              !Array.isArray(lastArg)
-            ) {
-              action = extractActionProp(lastArg);
-            }
-            if (action === undefined) {
-              const matchedPosAction = args.find((a) =>
-                isRecognizedIndexAction(a),
-              );
-              if (matchedPosAction !== undefined) {
-                action = matchedPosAction;
-              } else if (args.length >= 3 && typeof args[2] === "string") {
-                action = args[2];
-              }
-            }
-          }
-        }
-        const isWrite = normalizeActionStr(action) !== "check";
-        if (isWrite) {
-          return Promise.resolve({
-            success: false,
-            error: `Method '${methodName}' is not available in readonly mode. Set readonly: false to use write operations.`,
-            code: "CODEMODE_READONLY_VIOLATION",
-            category: "permission",
-            suggestion:
-              "Remove readonly: true or set readonly: false to access write operations.",
-            recoverable: false,
-          });
-        }
-        if (originalMethod !== undefined) {
-          return originalMethod(...args);
-        }
-        return Promise.resolve(createReadonlyGuard(methodName)(...args));
-      };
-    } else if (tool.name === "sqlite_migration_rollback" && groupApi !== undefined) {
-      const originalMethod = groupApi[methodName];
-      const isTruthyDryRun = (val: unknown): boolean =>
-        val === true ||
-        (typeof val === "string" &&
-          val
-            .trim()
-            .replace(/^["'`]+|["'`]+$/g, "")
-            .trim()
-            .toLowerCase() === "true");
-      const extractDryRunProp = (obj: object): unknown => {
-        if ("dryRun" in obj && obj.dryRun !== undefined) return obj.dryRun;
-        if ("dry_run" in obj && obj.dry_run !== undefined) return obj.dry_run;
-        return undefined;
-      };
-      guard = (...args: unknown[]) => {
-        let dryRun: unknown = undefined;
-        if (args.length > 0) {
-          const arg0 = args[0];
-          const lastArg = args[args.length - 1];
-          if (
-            typeof arg0 === "object" &&
-            arg0 !== null &&
-            !Array.isArray(arg0)
-          ) {
-            dryRun = extractDryRunProp(arg0);
-          } else if (args.length === 1 && isTruthyDryRun(arg0)) {
-            dryRun = arg0;
-          } else if (
-            args.length >= 2 &&
-            typeof lastArg === "object" &&
-            lastArg !== null &&
-            !Array.isArray(lastArg)
-          ) {
-            dryRun = extractDryRunProp(lastArg);
-            if (dryRun === undefined) {
-              dryRun = isTruthyDryRun(args[1])
-                ? args[1]
-                : isTruthyDryRun(arg0)
-                  ? arg0
-                  : undefined;
-            }
-          } else if (args.length === 2) {
-            dryRun = isTruthyDryRun(args[1])
-              ? args[1]
-              : isTruthyDryRun(arg0)
-                ? arg0
-                : undefined;
-          } else if (args.length >= 3) {
-            dryRun = isTruthyDryRun(args[2])
-              ? args[2]
-              : isTruthyDryRun(args[1])
-                ? args[1]
-                : isTruthyDryRun(arg0)
-                  ? arg0
-                  : undefined;
-          }
-        }
-        if (!isTruthyDryRun(dryRun)) {
-          return Promise.resolve({
-            success: false,
-            error: `Method '${methodName}' is not available in readonly mode. Set readonly: false to use write operations.`,
-            code: "CODEMODE_READONLY_VIOLATION",
-            category: "permission",
-            suggestion:
-              "Remove readonly: true or set readonly: false to access write operations.",
-            recoverable: false,
-          });
-        }
-        if (typeof originalMethod === "function") {
-          return (originalMethod as (...fnArgs: unknown[]) => Promise<unknown>)(
-            ...args,
-          );
-        }
-        return Promise.resolve(createReadonlyGuard(methodName)(...args));
-      };
-    } else {
-      guard = createReadonlyGuard(methodName);
-    }
-
-    if (
-      groupApi !== undefined &&
-      typeof groupApi === "object"
-    ) {
-      if (methodName in groupApi) {
-        groupApi[methodName] = guard;
-      }
-      
-      // Protect aliases mapped to this canonical method
-      const aliases = METHOD_ALIASES[tool.group];
-      if (aliases) {
-        for (const [aliasName, canonicalName] of Object.entries(aliases)) {
-          if (canonicalName === methodName && aliasName in groupApi) {
-            groupApi[aliasName] = guard;
-          }
-        }
-      }
-    }
-
-    // Replace on top-level bindings if aliased there
-    if (methodName in bindings) {
-      bindings[methodName] = guard;
-    }
-  }
-}
-
-// =============================================================================
 // Pool Management
 // =============================================================================
 
@@ -877,8 +333,6 @@ function wrapReadonlyGuards(
  * Reads CODEMODE_ISOLATION env var to select sandbox mode.
  */
 function initializePool(): void {
-  // isolate mode provides true C++ V8 isolate separation where host prototypes
-  // are inaccessible by design. It is vastly superior to worker mode for untrusted code.
   const mode: SandboxMode = "isolate";
 
   logger.info("Code Mode isolation using 'isolate' (true V8 separation).", {

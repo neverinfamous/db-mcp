@@ -1,0 +1,309 @@
+import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import {
+  parseTableReference,
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/identifiers.js";
+import {
+  ValidationError,
+  ResourceNotFoundError,
+} from "../../../../utils/errors/index.js";
+import { validateTableExists } from "../column-validation.js";
+import {
+  isEntirelyQuotedIdentifier,
+  validateTargetIdentifier,
+} from "./system-filters.js";
+
+export interface ReadAdapter {
+  executeReadQuery: (
+    sql: string,
+    params?: unknown[],
+  ) => Promise<{ rows?: Record<string, unknown>[] }>;
+}
+
+export async function getDatabaseSchemas(adapter: ReadAdapter): Promise<string[]> {
+  const dbsResult = await adapter.executeReadQuery("pragma database_list");
+  const schemas = (dbsResult.rows ?? []).map((row) =>
+    typeof row["name"] === "string" ? row["name"] : "",
+  ).filter((s) => s !== "");
+  if (!schemas.some((s) => s.toLowerCase() === "temp")) {
+    schemas.push("temp");
+  }
+  return schemas;
+}
+
+export async function resolveScopedTableRef(
+  adapter: SqliteAdapter,
+  rawTableInput: string,
+  explicitSchema?: string | null,
+): Promise<{ schema: string; table: string; tableRefToValidate: string }> {
+  const trimmedTableInput = rawTableInput.trim();
+  const parsedTable = parseTableReference(trimmedTableInput);
+  const rawUnquoted = unquoteIdentifier(trimmedTableInput);
+  const entirelyQuoted = isEntirelyQuotedIdentifier(trimmedTableInput);
+
+  if (explicitSchema !== undefined && explicitSchema !== null) {
+    const literalQualifiedRef = `${quoteSingleIdentifier(explicitSchema)}.${quoteSingleIdentifier(rawUnquoted)}`;
+
+    if (!entirelyQuoted && parsedTable.schema !== undefined && parsedTable.schema !== "") {
+      if (parsedTable.schema.toLowerCase() !== explicitSchema.toLowerCase()) {
+        try {
+          const literalResolved = await validateTableExists(adapter, literalQualifiedRef);
+          if (literalResolved.schema.toLowerCase() === explicitSchema.toLowerCase()) {
+            return { schema: literalResolved.schema, table: literalResolved.table, tableRefToValidate: literalQualifiedRef };
+          }
+        } catch (err: unknown) {
+          if (!(err instanceof ResourceNotFoundError)) throw err;
+        }
+        const schemas = await getDatabaseSchemas(adapter);
+        if (schemas.some((s) => s.toLowerCase() === parsedTable.schema?.toLowerCase())) {
+          throw new ValidationError(
+            `Schema mismatch: table schema '${parsedTable.schema}' does not match schema '${explicitSchema}'`,
+          );
+        }
+      } else {
+        const schemaQualifiedRef = `${quoteSingleIdentifier(explicitSchema)}.${quoteSingleIdentifier(parsedTable.table)}`;
+        try {
+          const resolved = await validateTableExists(adapter, schemaQualifiedRef);
+          if (resolved.schema.toLowerCase() === explicitSchema.toLowerCase()) {
+            return { schema: resolved.schema, table: resolved.table, tableRefToValidate: rawTableInput };
+          }
+        } catch (err: unknown) {
+          if (!(err instanceof ResourceNotFoundError)) throw err;
+        }
+      }
+    }
+
+    try {
+      const resolved = await validateTableExists(adapter, literalQualifiedRef);
+      if (resolved.schema.toLowerCase() === explicitSchema.toLowerCase()) {
+        return { schema: resolved.schema, table: resolved.table, tableRefToValidate: literalQualifiedRef };
+      }
+    } catch (err: unknown) {
+      if (!(err instanceof ResourceNotFoundError)) throw err;
+    }
+
+    if (entirelyQuoted) {
+      const parsedUnquoted = parseTableReference(rawUnquoted);
+      if (
+        parsedUnquoted.schema !== undefined &&
+        parsedUnquoted.schema !== "" &&
+        parsedUnquoted.table.trim() !== ""
+      ) {
+        if (parsedUnquoted.schema.toLowerCase() === explicitSchema.toLowerCase()) {
+          const schemaQualifiedRef = `${quoteSingleIdentifier(explicitSchema)}.${quoteSingleIdentifier(parsedUnquoted.table)}`;
+          try {
+            const resolved = await validateTableExists(adapter, schemaQualifiedRef);
+            if (resolved.schema.toLowerCase() === explicitSchema.toLowerCase()) {
+              return { schema: resolved.schema, table: resolved.table, tableRefToValidate: schemaQualifiedRef };
+            }
+          } catch (err: unknown) {
+            if (!(err instanceof ResourceNotFoundError)) throw err;
+          }
+        } else {
+          const schemas = await getDatabaseSchemas(adapter);
+          if (schemas.some((s) => s.toLowerCase() === parsedUnquoted.schema?.toLowerCase())) {
+            throw new ValidationError(
+              `Schema mismatch: table schema '${parsedUnquoted.schema}' does not match schema '${explicitSchema}'`,
+            );
+          }
+        }
+      }
+    }
+
+    throw new ResourceNotFoundError(`Table '${rawTableInput}' does not exist`, "TABLE_NOT_FOUND", {
+      suggestion: "Table not found. Run sqlite_list_tables to see available tables.",
+      resourceType: "table",
+      resourceName: rawTableInput,
+    });
+  }
+
+  try {
+    const resolved = await validateTableExists(adapter, rawTableInput);
+    return { schema: resolved.schema, table: resolved.table, tableRefToValidate: rawTableInput };
+  } catch (err: unknown) {
+    if (!(err instanceof ResourceNotFoundError)) throw err;
+    if (
+      !entirelyQuoted &&
+      parsedTable.schema !== undefined &&
+      parsedTable.schema !== ""
+    ) {
+      const schemas = await getDatabaseSchemas(adapter);
+      if (
+        !schemas.some(
+          (s) => s.toLowerCase() === parsedTable.schema?.toLowerCase(),
+        )
+      ) {
+        throw databaseNotFoundError(
+          parsedTable.schema,
+          dottedNameSuggestion(parsedTable.schema, parsedTable.table),
+        );
+      }
+      throw err;
+    }
+    if (!entirelyQuoted) throw err;
+    const parsedUnquoted = parseTableReference(rawUnquoted);
+    if (
+      parsedUnquoted.schema !== undefined &&
+      parsedUnquoted.schema !== "" &&
+      parsedUnquoted.table.trim() !== ""
+    ) {
+      const schemas = await getDatabaseSchemas(adapter);
+      const matchedSchema = schemas.find(
+        (s) => s.toLowerCase() === parsedUnquoted.schema?.toLowerCase(),
+      );
+      if (matchedSchema !== undefined) {
+        const schemaQualifiedRef = `${quoteSingleIdentifier(matchedSchema)}.${quoteSingleIdentifier(parsedUnquoted.table)}`;
+        const resolved = await validateTableExists(adapter, schemaQualifiedRef);
+        if (resolved.schema.toLowerCase() === matchedSchema.toLowerCase()) {
+          return {
+            schema: resolved.schema,
+            table: resolved.table,
+            tableRefToValidate: schemaQualifiedRef,
+          };
+        }
+      }
+    }
+    throw err;
+  }
+}
+
+export async function loadIndexTableMetadata(
+  adapter: ReadAdapter,
+  targetSchema: string,
+  actualTableName: string,
+  rawTableInput: string,
+  indexSchema: string | undefined,
+): Promise<{ tableColumnsLower: Set<string>; fullIndexPrefix: string }> {
+  const tableColumnsLower = new Set<string>();
+  try {
+    const escapedTable = actualTableName.replace(/"/g, '""');
+    const colInfo = await adapter.executeReadQuery(
+      `PRAGMA ${quoteSingleIdentifier(targetSchema)}.table_xinfo("${escapedTable}")`,
+    );
+    for (const row of colInfo.rows ?? []) {
+      const colName = typeof row["name"] === "string" ? row["name"] : "";
+      if (colName !== "") {
+        tableColumnsLower.add(colName.toLowerCase());
+      }
+    }
+  } catch {
+    // Fallback if table_xinfo is unavailable
+  }
+
+  const parsedTableInput = parseTableReference(rawTableInput);
+  let qualifyMainSchema =
+    parsedTableInput.schema?.toLowerCase() === "main" ||
+    indexSchema?.toLowerCase() === "main";
+  if (!qualifyMainSchema && targetSchema.toLowerCase() === "main") {
+    try {
+      const tempShadow = await adapter.executeReadQuery(
+        "SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE",
+        [actualTableName],
+      );
+      if ((tempShadow.rows?.length ?? 0) > 0) {
+        qualifyMainSchema = true;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const fullIndexPrefix =
+    targetSchema.toLowerCase() !== "main" || qualifyMainSchema
+      ? `${quoteSingleIdentifier(targetSchema)}.`
+      : "";
+
+  return { tableColumnsLower, fullIndexPrefix };
+}
+
+export async function resolveExplicitSchema(
+  adapter: ReadAdapter,
+  rawSchemaInput: string,
+): Promise<string> {
+  try {
+    validateTargetIdentifier(rawSchemaInput, "Schema");
+  } catch (err: unknown) {
+    const errorMsg =
+      err instanceof Error
+        ? err.message
+        : `Invalid schema name '${rawSchemaInput}': must be a non-empty string without null bytes`;
+    throw new ValidationError(errorMsg);
+  }
+  const rawSchema = unquoteIdentifier(rawSchemaInput).trim();
+  const schemas = await getDatabaseSchemas(adapter);
+  const matched = schemas.find(
+    (s) => s.toLowerCase() === rawSchema.toLowerCase(),
+  );
+  if (matched === undefined) {
+    throw databaseNotFoundError(rawSchema);
+  }
+  return matched;
+}
+
+/**
+ * Canonical "unknown schema / database alias" error shared by all schema tools.
+ * Every tool reports an unattached schema as `DATABASE_NOT_FOUND`.
+ */
+export function databaseNotFoundError(
+  rawSchema: string,
+  suggestion = "Database alias not found. Check if the database was attached or if the alias is correct (run sqlite_pragma_database_list).",
+): ResourceNotFoundError {
+  return new ResourceNotFoundError(
+    `Database '${rawSchema}' not found`,
+    "DATABASE_NOT_FOUND",
+    {
+      suggestion,
+      resourceType: "database",
+      resourceName: rawSchema,
+    },
+  );
+}
+
+/**
+ * Suggestion used when an UNQUOTED `prefix.name` target names a schema that is
+ * not attached. Literal dotted identifiers must be quoted explicitly.
+ */
+export function dottedNameSuggestion(prefix: string, name: string): string {
+  const literal = `${prefix}.${name}`.replace(/"/g, '""');
+  return `'${prefix}' is not an attached database (see sqlite_pragma_database_list). To create a table whose name literally contains a dot, quote it: '"${literal}"'.`;
+}
+
+export async function validateExistingIndexTarget(
+  adapter: ReadAdapter,
+  targetSchema: string,
+  actualTableName: string,
+  tableColumnsLower: Set<string>,
+  formattedColumns: { sql: string; exprSql: string; columnName?: string }[],
+  condition: string,
+): Promise<void> {
+  if (tableColumnsLower.size > 0) {
+    for (const item of formattedColumns) {
+      if (
+        item.columnName !== undefined &&
+        !tableColumnsLower.has(item.columnName.toLowerCase())
+      ) {
+        throw new ResourceNotFoundError(
+          `Column '${item.columnName}' not found in table '${actualTableName}'`,
+          "COLUMN_NOT_FOUND",
+          {
+            suggestion:
+              "Column not found. Use sqlite_describe_table to see available columns.",
+            resourceType: "column",
+            resourceName: item.columnName,
+          },
+        );
+      }
+    }
+  }
+  if (
+    condition !== "" ||
+    formattedColumns.some(
+      (c) => c.columnName === undefined || /\bCOLLATE\b/i.test(c.sql),
+    )
+  ) {
+    const colSqlList = formattedColumns.map((c) => c.sql).join(", ");
+    const probeSql = `EXPLAIN CREATE INDEX ${quoteSingleIdentifier(targetSchema)}."__mcp_idx_probe__" ON ${quoteSingleIdentifier(actualTableName)} (${colSqlList})${condition}`;
+    await adapter.executeReadQuery(probeSql);
+  }
+}

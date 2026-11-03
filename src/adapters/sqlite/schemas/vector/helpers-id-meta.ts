@@ -1,0 +1,382 @@
+/**
+ * Vector Schema ID, Metadata, Table Scope, and Metric Normalization Helpers
+ */
+
+import {
+  parseTableReference,
+  unquoteIdentifier,
+} from "../../../../utils/identifiers.js";
+import {
+  isBigIntTypedArray,
+  isDecimalNumberString,
+  isNumericTypedArray,
+  stripOuterQuotes,
+} from "./helpers-coercion.js";
+
+const MIN_SQLITE_INT64 = -9223372036854775808n;
+const MAX_SQLITE_INT64 = 9223372036854775807n;
+
+export const coerceVectorId = (val: unknown): unknown => {
+  if (typeof val === "number" && Object.is(val, -0)) return 0;
+  if (typeof val === "bigint") {
+    if (val < MIN_SQLITE_INT64 || val > MAX_SQLITE_INT64) return val;
+    if (
+      val >= BigInt(Number.MIN_SAFE_INTEGER) &&
+      val <= BigInt(Number.MAX_SAFE_INTEGER)
+    ) {
+      return Number(val);
+    }
+    return String(val);
+  }
+  return val;
+};
+
+export const toSafeIdNum = (v: unknown): unknown => {
+  if (typeof v !== "string" || !isDecimalNumberString(v)) return v;
+  const trimmed = v.trim();
+  const num = Number(trimmed);
+  if (/^[+-]?\d+$/.test(trimmed) && !Number.isSafeInteger(num)) return trimmed;
+  return Object.is(num, -0) ? 0 : num;
+};
+
+const isUint8IdView = (v: unknown): v is Uint8Array =>
+  v instanceof Uint8Array ||
+  Object.prototype.toString.call(v) === "[object Uint8Array]";
+
+const coerceUint8DeleteIds = (bytes: Uint8Array): unknown[] => {
+  if (bytes.byteLength >= 2) {
+    try {
+      const str = new TextDecoder().decode(bytes).trim();
+      if (str.startsWith("[") && str.endsWith("]")) {
+        const parsed = coerceDeleteIds(str);
+        if (Array.isArray(parsed)) return parsed as unknown[];
+      }
+    } catch {
+      /* fall through to byte elements */
+    }
+  }
+  return Array.from(bytes).map(coerceVectorId);
+};
+
+const flattenDeleteIdItem = (item: unknown, out: unknown[]): void => {
+  if (Array.isArray(item)) {
+    for (const sub of item as unknown[]) flattenDeleteIdItem(sub, out);
+    return;
+  }
+  if (
+    item instanceof Set ||
+    Object.prototype.toString.call(item) === "[object Set]"
+  ) {
+    for (const sub of item as Iterable<unknown>) flattenDeleteIdItem(sub, out);
+    return;
+  }
+  if (isUint8IdView(item)) {
+    for (const sub of coerceUint8DeleteIds(item)) out.push(sub);
+    return;
+  }
+  if (isNumericTypedArray(item) || isBigIntTypedArray(item)) {
+    for (const sub of Array.from(item as ArrayLike<unknown>)) {
+      out.push(coerceVectorId(sub));
+    }
+    return;
+  }
+  out.push(coerceVectorId(item));
+};
+
+export const coerceGetVectorId = (val: unknown): unknown => {
+  if (
+    Array.isArray(val) ||
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]" ||
+    isUint8IdView(val) ||
+    isNumericTypedArray(val) ||
+    isBigIntTypedArray(val)
+  ) {
+    const flattened: unknown[] = [];
+    flattenDeleteIdItem(val, flattened);
+    return flattened.length === 1 ? flattened[0] : val;
+  }
+  return coerceVectorId(val);
+};
+
+export const coerceDeleteIds = (val: unknown): unknown => {
+  if (Array.isArray(val)) {
+    const flattened: unknown[] = [];
+    for (const item of val as unknown[]) flattenDeleteIdItem(item, flattened);
+    return flattened;
+  }
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    const flattened: unknown[] = [];
+    for (const item of val as Iterable<unknown>) {
+      flattenDeleteIdItem(item, flattened);
+    }
+    return flattened;
+  }
+  if (isUint8IdView(val)) return coerceUint8DeleteIds(val);
+  if (isNumericTypedArray(val) || isBigIntTypedArray(val)) {
+    return Array.from(val as ArrayLike<unknown>).map(coerceVectorId);
+  }
+  if (typeof val === "bigint") {
+    const coerced = coerceVectorId(val);
+    return typeof coerced === "bigint" ? val : [coerced];
+  }
+  if (typeof val === "string") {
+    const hasUnsafeIntToken = /(?<!["'\w.-])[+-]?\d{16,}(?!["'\w.-])/.test(val);
+    if (!hasUnsafeIntToken) {
+      try {
+        const parsed = JSON.parse(val) as unknown;
+        if (Array.isArray(parsed)) return (parsed as unknown[]).map(coerceVectorId);
+      } catch {
+        /* ignore */
+      }
+    }
+    const trimmed = val.trim();
+    if (/^\[.*\]$/s.test(trimmed)) {
+      const inner = trimmed.slice(1, -1).trim();
+      if (inner === "") return [];
+      const parts = inner
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+      if (parts.length > 0) {
+        return parts.map((p) =>
+          (p.startsWith('"') && p.endsWith('"')) ||
+          (p.startsWith("'") && p.endsWith("'"))
+            ? p.slice(1, -1)
+            : toSafeIdNum(p),
+        );
+      }
+    }
+    if (trimmed.includes(",")) {
+      const parts = trimmed
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+      const isQuotedPart = (p: string): boolean =>
+        (p.startsWith('"') && p.endsWith('"') && p.length >= 2) ||
+        (p.startsWith("'") && p.endsWith("'") && p.length >= 2);
+      if (
+        parts.length > 1 &&
+        parts.every((p) => isDecimalNumberString(p) || isQuotedPart(p))
+      ) {
+        return parts.map((p) =>
+          isQuotedPart(p) ? p.slice(1, -1) : toSafeIdNum(p),
+        );
+      }
+    }
+    if (trimmed !== "") return [val];
+  } else if (typeof val === "number" && !isNaN(val)) {
+    return [coerceVectorId(val)];
+  }
+  return val;
+};
+
+export const coerceReturnColumns = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  if (Array.isArray(val)) return val;
+  if (typeof val === "string") {
+    if (val.trim() === "") return undefined;
+    try {
+      const parsed = JSON.parse(val) as unknown;
+      if (Array.isArray(parsed)) return parsed;
+    } catch {
+      /* ignore */
+    }
+    if (val.includes(",") && !val.includes('"') && !val.includes("[")) {
+      const parts = val
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+      return parts.length > 0 ? parts : undefined;
+    }
+    return [val];
+  } else if (typeof val === "number" && !isNaN(val)) {
+    return [String(val)];
+  }
+  return val;
+};
+
+export const coerceVectorMetadata = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  if (
+    val instanceof Map ||
+    Object.prototype.toString.call(val) === "[object Map]"
+  ) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of (val as Map<unknown, unknown>).entries()) {
+      out[String(k)] = v;
+    }
+    return out;
+  }
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed === "") return undefined;
+    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (
+          typeof parsed === "object" &&
+          parsed !== null &&
+          !Array.isArray(parsed)
+        ) {
+          return parsed;
+        }
+      } catch {
+        /* fall through to let Zod report expected record */
+      }
+    }
+  }
+  return val;
+};
+
+export const scopeVectorTableName = (
+  rawTableValue: string,
+  rawSchemaTrimmed: string,
+): string => {
+  const rawTableTrimmed = rawTableValue.trim();
+  if (rawSchemaTrimmed === "") return `"".${rawTableTrimmed}`;
+  const rawSchema = unquoteIdentifier(rawSchemaTrimmed);
+  const rawTable = unquoteIdentifier(rawTableTrimmed);
+  if (rawSchema.trim() === "") return `"".${rawTableTrimmed}`;
+  const parsed = parseTableReference(rawTableTrimmed);
+  if (parsed.schema === undefined) {
+    const isSimple =
+      /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawSchema) &&
+      /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTable);
+    return isSimple
+      ? `${rawSchema}.${rawTable}`
+      : `"${rawSchema.replace(/"/g, '""')}"."${rawTable.replace(/"/g, '""')}"`;
+  }
+  if (
+    parsed.schema === "" ||
+    parsed.schema.toLowerCase() !== rawSchema.toLowerCase()
+  ) {
+    return `"${rawSchema.replace(/"/g, '""')}"."${rawTable.replace(/"/g, '""')}"`;
+  }
+  return rawTableValue;
+};
+
+export const applyVectorTableScope = (val: unknown): unknown => {
+  if (typeof val !== "object" || val === null || Array.isArray(val)) return val;
+  const record = { ...(val as Record<string, unknown>) };
+  if (
+    (record["table"] === undefined || record["table"] === null) &&
+    (record["tableName"] === undefined || record["tableName"] === null)
+  ) {
+    for (const colKey of ["idColumn", "vectorColumn"] as const) {
+      const colVal = record[colKey];
+      if (typeof colVal === "string" && colVal.includes(".")) {
+        const rawTrimmed = colVal.trim();
+        let colParsed = parseTableReference(rawTrimmed);
+        const wasOuterQuoted =
+          colParsed.schema === undefined && colParsed.table.includes(".");
+        if (wasOuterQuoted) colParsed = parseTableReference(colParsed.table);
+        if (
+          colParsed.schema !== undefined &&
+          colParsed.schema.trim() !== "" &&
+          colParsed.table.trim() !== ""
+        ) {
+          const subParsed = parseTableReference(colParsed.table);
+          const isThreePart =
+            subParsed.schema !== undefined &&
+            subParsed.schema.trim() !== "" &&
+            subParsed.table.trim() !== "";
+          record["table"] = isThreePart
+            ? `${colParsed.schema}.${subParsed.schema}`
+            : colParsed.schema;
+          delete record["tableName"];
+          if (wasOuterQuoted) {
+            record[colKey] = isThreePart ? subParsed.table : colParsed.table;
+          }
+          break;
+        }
+      }
+    }
+  }
+  if (typeof record["schema"] === "string") {
+    const rawSchemaTrimmed = record["schema"].trim();
+    for (const targetKey of ["table", "tableName"] as const) {
+      const currentVal = record[targetKey];
+      if (typeof currentVal === "string" && currentVal.trim() !== "") {
+        record[targetKey] = scopeVectorTableName(currentVal, rawSchemaTrimmed);
+      }
+    }
+  }
+  return record;
+};
+
+export const normalizeVectorWhereFields = (val: unknown): unknown => {
+  const scoped = applyVectorTableScope(val);
+  if (typeof scoped !== "object" || scoped === null || Array.isArray(scoped)) {
+    return scoped;
+  }
+  const obj = { ...(scoped as Record<string, unknown>) };
+  if (obj["conditions"] === null) delete obj["conditions"];
+  if (obj["whereClause"] === null) delete obj["whereClause"];
+  if (
+    typeof obj["whereClause"] === "object" &&
+    obj["whereClause"] !== null &&
+    obj["conditions"] === undefined
+  ) {
+    obj["conditions"] = obj["whereClause"];
+    delete obj["whereClause"];
+  }
+  if (
+    typeof obj["conditions"] === "string" &&
+    obj["whereClause"] === undefined
+  ) {
+    const trimmed = obj["conditions"].trim();
+    const isJsonCond =
+      (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
+      (trimmed.startsWith("{") && trimmed.endsWith("}"));
+    if (
+      !isJsonCond &&
+      trimmed !== "" &&
+      /(?:[=<>!]+|\s+(?:is|not|in|like|glob|between|and|or)\s+)/i.test(trimmed)
+    ) {
+      obj["whereClause"] = obj["conditions"];
+      delete obj["conditions"];
+    }
+  }
+  return obj;
+};
+
+const COSINE_METRIC_ALIASES = new Set([
+  "cosine", "cos", "cosine_similarity", "cosinesimilarity",
+  "cosine_distance", "cosinedistance", "cos_sim", "cossim",
+  "cos_dist", "cosdist", "cosine_sim", "cosinesim",
+  "cosine_dist", "cosinedist",
+]);
+const EUCLIDEAN_METRIC_ALIASES = new Set([
+  "euclidean", "l2", "l2_norm", "l2norm", "l2_distance", "l2distance",
+  "l2_dist", "l2dist", "euclidean_distance", "euclideandistance",
+  "euclid", "euclidean_norm", "euclideannorm",
+]);
+const DOT_METRIC_ALIASES = new Set([
+  "dot", "dot_product", "dotproduct", "inner_product", "innerproduct",
+  "ip", "scalar_product", "scalarproduct", "scalar",
+]);
+
+export const normalizeVectorMetric = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  if (typeof val === "string") {
+    let unquoted = stripOuterQuotes(val);
+    while (
+      unquoted.length >= 2 &&
+      ((unquoted.startsWith('"') && unquoted.endsWith('"')) ||
+        (unquoted.startsWith("'") && unquoted.startsWith("'")) ||
+        (unquoted.startsWith("`") && unquoted.startsWith("`")))
+    ) {
+      unquoted = stripOuterQuotes(unquoted);
+    }
+    const lower = unquoted.toLowerCase().replace(/[\s-]+/g, "_");
+    if (COSINE_METRIC_ALIASES.has(lower)) return "cosine";
+    if (EUCLIDEAN_METRIC_ALIASES.has(lower)) return "euclidean";
+    if (DOT_METRIC_ALIASES.has(lower)) return "dot";
+    return unquoted.toLowerCase();
+  }
+  return val;
+};

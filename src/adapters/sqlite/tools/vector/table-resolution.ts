@@ -1,0 +1,296 @@
+/**
+ * Vector Table & Column Resolution Helpers
+ *
+ * Resolve table targets, column references, and WHERE condition columns
+ * for SQLite vector tools.
+ */
+
+import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import {
+  quoteSingleIdentifier,
+  parseTableReference,
+  unquoteIdentifier,
+  InvalidIdentifierError,
+} from "../../../../utils/index.js";
+import { ResourceNotFoundError } from "../../../../utils/errors/index.js";
+import { resolveConvenienceTableTarget } from "../core/convenience-schemas.js";
+import {
+  quoteTableColumn,
+  normalizeConvenienceConditions,
+} from "../core/convenience.js";
+
+/**
+ * Resolve a table reference for vector tools, supporting literal dotted table names
+ * and schema-qualified tables while avoiding extra queries for simple table names.
+ */
+export async function resolveVectorTableTarget(
+  adapter: SqliteAdapter,
+  tableName: string,
+): Promise<{ safeTable: string; schema?: string; table: string }> {
+  const trimmedTable = tableName.trim();
+  const rawUnquoted = unquoteIdentifier(trimmedTable);
+  if (rawUnquoted.trim() === "") {
+    throw new InvalidIdentifierError(tableName, "Table name cannot be empty");
+  }
+  quoteSingleIdentifier(rawUnquoted);
+  const parsed = parseTableReference(trimmedTable);
+  if (parsed.table.trim() === "") {
+    throw new InvalidIdentifierError(tableName, "Table name cannot be empty");
+  }
+  if (parsed.schema === "") {
+    if (/^(""|''|``|\[\])\./.test(trimmedTable)) {
+      throw new InvalidIdentifierError(tableName, "Schema name cannot be empty");
+    }
+    try {
+      const resolved = await resolveConvenienceTableTarget(adapter, trimmedTable);
+      return {
+        safeTable: resolved.safeTable,
+        ...(resolved.schema !== undefined ? { schema: resolved.schema } : {}),
+        table: resolved.table,
+      };
+    } catch {
+      return {
+        safeTable: quoteSingleIdentifier(rawUnquoted),
+        table: rawUnquoted,
+      };
+    }
+  }
+  if (parsed.schema !== undefined) {
+    quoteSingleIdentifier(parsed.schema);
+    quoteSingleIdentifier(parsed.table);
+    try {
+      const resolved = await resolveConvenienceTableTarget(adapter, trimmedTable);
+      return {
+        safeTable: resolved.safeTable,
+        ...(resolved.schema !== undefined ? { schema: resolved.schema } : {}),
+        table: resolved.table,
+      };
+    } catch {
+      return {
+        safeTable: `${quoteSingleIdentifier(parsed.schema)}.${quoteSingleIdentifier(parsed.table)}`,
+        schema: parsed.schema,
+        table: parsed.table,
+      };
+    }
+  }
+  if (parsed.table.includes(".")) {
+    try {
+      const literalCheck = await adapter.executeReadQuery(
+        `SELECT schema FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?)`,
+        [parsed.table],
+      );
+      const literalRows = literalCheck.rows ?? [];
+      if (literalRows.length === 0) {
+        const innerParsed = parseTableReference(parsed.table);
+        if (
+          innerParsed.schema !== undefined &&
+          innerParsed.schema !== "" &&
+          innerParsed.table.trim() !== ""
+        ) {
+          const innerCheck = await adapter.executeReadQuery(
+            `SELECT 1 FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?) LIMIT 1`,
+            [innerParsed.table, innerParsed.schema],
+          );
+          if ((innerCheck.rows?.length ?? 0) > 0) {
+            quoteSingleIdentifier(innerParsed.schema);
+            quoteSingleIdentifier(innerParsed.table);
+            return {
+              safeTable: `${quoteSingleIdentifier(innerParsed.schema)}.${quoteSingleIdentifier(innerParsed.table)}`,
+              schema: innerParsed.schema,
+              table: innerParsed.table,
+            };
+          }
+        }
+      } else {
+        const resolved = await resolveConvenienceTableTarget(adapter, trimmedTable);
+        return {
+          safeTable: resolved.safeTable,
+          ...(resolved.schema !== undefined ? { schema: resolved.schema } : {}),
+          table: resolved.table,
+        };
+      }
+    } catch {
+      // Fall through to default single-identifier quoting
+    }
+  }
+  return {
+    safeTable: quoteSingleIdentifier(parsed.table),
+    table: parsed.table,
+  };
+}
+
+/**
+ * Resolve a column reference against a resolved vector table, preserving literal
+ * table-prefixed column names (e.g. "tbl.id" when the column itself is named "tbl.id")
+ * without issuing extra queries for normal column names.
+ */
+export async function resolveVectorColumn(
+  adapter: SqliteAdapter,
+  resolvedTable: { safeTable: string; schema?: string; table: string },
+  colRef: string,
+): Promise<string> {
+  const defaultQuoted = quoteTableColumn(
+    colRef,
+    resolvedTable.table,
+    resolvedTable.schema,
+  );
+  const trimmedCol = colRef.trim();
+  const rawFull = unquoteIdentifier(trimmedCol);
+  const rawStripped = unquoteIdentifier(defaultQuoted);
+  if (rawStripped.toLowerCase() === rawFull.toLowerCase()) {
+    return defaultQuoted;
+  }
+  const colParsed = parseTableReference(trimmedCol);
+  if (
+    resolvedTable.schema === undefined &&
+    colParsed.schema !== undefined &&
+    colParsed.schema !== "" &&
+    colParsed.schema.toLowerCase() !== resolvedTable.table.toLowerCase() &&
+    !rawFull
+      .toLowerCase()
+      .startsWith(`${resolvedTable.table.toLowerCase()}.`)
+  ) {
+    try {
+      const schemaCheck = await adapter.executeReadQuery(
+        `PRAGMA ${quoteSingleIdentifier(colParsed.schema)}.table_xinfo(${quoteSingleIdentifier(resolvedTable.table)})`,
+      );
+      if (!schemaCheck.rows || schemaCheck.rows.length === 0) {
+        return quoteSingleIdentifier(rawFull);
+      }
+    } catch {
+      return quoteSingleIdentifier(rawFull);
+    }
+  }
+  const schemaPrefix = resolvedTable.schema
+    ? `${quoteSingleIdentifier(resolvedTable.schema)}.`
+    : "";
+  try {
+    const pragma = await adapter.executeReadQuery(
+      `PRAGMA ${schemaPrefix}table_xinfo(${quoteSingleIdentifier(resolvedTable.table)})`,
+    );
+    if (
+      pragma.rows &&
+      pragma.rows.length > 0 &&
+      pragma.rows[0]?.["name"] !== undefined
+    ) {
+      const cols = pragma.rows.map((r) => String(r["name"]));
+      const exactFull = cols.find(
+        (c) => c.toLowerCase() === rawFull.toLowerCase(),
+      );
+      const exactStripped = cols.find(
+        (c) => c.toLowerCase() === rawStripped.toLowerCase(),
+      );
+      const isSingleOuterQuoted =
+        rawFull !== trimmedCol &&
+        colParsed.schema === undefined;
+      if (
+        exactFull !== undefined &&
+        (isSingleOuterQuoted ||
+          (exactStripped === undefined &&
+            !["rowid", "_rowid_", "oid"].includes(rawStripped.toLowerCase())))
+      ) {
+        return quoteSingleIdentifier(exactFull);
+      }
+    }
+  } catch {
+    // Fall back to defaultQuoted
+  }
+  return defaultQuoted;
+}
+
+/**
+ * Normalize condition column identifiers for vector tools, preserving literal
+ * table-prefixed column names (e.g. "tbl.cat" when the column itself is named "tbl.cat").
+ */
+export async function resolveVectorConditions<
+  T extends { column: string; isExpression?: boolean | undefined },
+>(
+  adapter: SqliteAdapter,
+  resolvedTable: { safeTable: string; schema?: string; table: string },
+  conditions: T[],
+): Promise<T[]> {
+  const resolvedColumnMap = new Map<string, string>();
+  for (const cond of conditions) {
+    if (!cond.isExpression && !resolvedColumnMap.has(cond.column)) {
+      const quoted = await resolveVectorColumn(
+        adapter,
+        resolvedTable,
+        cond.column,
+      );
+      resolvedColumnMap.set(cond.column, unquoteIdentifier(quoted));
+    }
+  }
+  return normalizeConvenienceConditions(
+    conditions,
+    resolvedTable.table,
+    resolvedColumnMap,
+  );
+}
+
+export function isPragmaTableInfoRows(
+  rows: Record<string, unknown>[] | undefined,
+): rows is Record<string, unknown>[] {
+  return (
+    Array.isArray(rows) &&
+    rows.length > 0 &&
+    rows.every(
+      (r) =>
+        typeof r["name"] === "string" &&
+        ("cid" in r ||
+          "type" in r ||
+          "dflt_value" in r ||
+          "pk" in r ||
+          "notnull" in r ||
+          "hidden" in r),
+    )
+  );
+}
+
+/**
+ * Verify that specified columns exist on a resolved vector table so that backends
+ * with SQLITE_DQS enabled (e.g. sql.js WASM) do not silently treat missing
+ * double-quoted columns as string literals.
+ */
+export async function verifyVectorColumnsExist(
+  adapter: SqliteAdapter,
+  resolvedTable: { safeTable: string; schema?: string; table: string },
+  columns: { rawCol: string; allowRowid?: boolean }[],
+  existingPragmaRows?: Record<string, unknown>[],
+): Promise<void> {
+  if (columns.length === 0) return;
+  let pragmaRows = existingPragmaRows;
+  if (pragmaRows === undefined) {
+    const schemaPrefix = resolvedTable.schema
+      ? `${quoteSingleIdentifier(resolvedTable.schema)}.`
+      : "";
+    const pragma = await adapter.executeReadQuery(
+      `PRAGMA ${schemaPrefix}table_xinfo(${quoteSingleIdentifier(resolvedTable.table)})`,
+    );
+    pragmaRows = pragma.rows;
+  }
+  if (isPragmaTableInfoRows(pragmaRows)) {
+    const cols = pragmaRows.map((r) => String(r["name"]));
+    for (const { rawCol, allowRowid } of columns) {
+      if (!cols.some((c) => c.toLowerCase() === rawCol.toLowerCase())) {
+        if (
+          allowRowid === true &&
+          ["rowid", "_rowid_", "oid"].includes(rawCol.toLowerCase())
+        ) {
+          try {
+            await adapter.executeReadQuery(
+              `SELECT rowid FROM ${resolvedTable.safeTable} LIMIT 0`,
+            );
+            continue;
+          } catch {
+            // Table is WITHOUT ROWID and has no explicit rowid column
+          }
+        }
+        throw new ResourceNotFoundError(
+          `Column '${rawCol}' not found in table '${resolvedTable.table}'`,
+          "COLUMN_NOT_FOUND",
+          { resourceType: "column", resourceName: rawCol },
+        );
+      }
+    }
+  }
+}
