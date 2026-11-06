@@ -115,11 +115,31 @@ const vacuumSchemaField = z
   .max(100, "Schema name exceeds maximum allowed length of 100 characters");
 
 export const VacuumSchema = z.preprocess(
-  (val) =>
-    stripNullOptionalFields(
-      resolveAliasesMoved(val ?? {}, { database: "schema", alias: "schema", db: "schema" }),
+  (val) => {
+    const resolved = stripNullOptionalFields(
+      resolveAliasesMoved(val ?? {}, {
+        database: "schema",
+        alias: "schema",
+        db: "schema",
+      }),
       ["schema", "database", "alias", "db", "analyze"],
-    ),
+    );
+    if (!isRecord(resolved)) return resolved;
+    const copy: Record<string, unknown> = { ...resolved };
+    const hasValidSchema =
+      typeof copy["schema"] === "string" && copy["schema"].trim().length > 0;
+    for (const k of ["database", "alias", "db"] as const) {
+      const v = copy[k];
+      if (
+        v === null ||
+        v === undefined ||
+        (hasValidSchema && typeof v === "string" && v.trim().length === 0)
+      ) {
+        Reflect.deleteProperty(copy, k);
+      }
+    }
+    return copy;
+  },
   z
     .object({
       schema: vacuumSchemaField.optional().describe("Specific schema to vacuum (e.g., 'main' or an attached database name). Defaults to main."),

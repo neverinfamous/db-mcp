@@ -283,13 +283,33 @@ export function normalizeAdminRestore(
           .toLowerCase(),
       ));
 
-  if (
-    (methodName === "vacuum" || scopedKey === "admin.vacuum") &&
-    (typeof args[0] === "number" ||
+  if (methodName === "vacuum" || scopedKey === "admin.vacuum") {
+    if (args.length >= 2) {
+      if (
+        (args[0] === undefined || args[0] === null) &&
+        (typeof args[1] === "string" ||
+          isBoolLike(args[1]) ||
+          typeof args[1] === "number" ||
+          typeof args[1] === "bigint")
+      ) {
+        args = [args[1], ...args.slice(2)];
+      } else if (
+        isRecord(args[0]) &&
+        (typeof args[1] === "string" ||
+          isBoolLike(args[1]) ||
+          typeof args[1] === "number" ||
+          typeof args[1] === "bigint")
+      ) {
+        args = [args[1], args[0], ...args.slice(2)];
+      }
+    }
+    if (
+      typeof args[0] === "number" ||
       typeof args[0] === "bigint" ||
-      isBoolLike(args[0]))
-  ) {
-    effectiveParamMapping = ["analyze", "schema"];
+      isBoolLike(args[0])
+    ) {
+      effectiveParamMapping = ["analyze", "schema"];
+    }
   }
 
   if (

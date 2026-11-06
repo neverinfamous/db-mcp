@@ -76,71 +76,6 @@ export function createListVirtualTablesTool(
         const databases =
           dbsRes.rows?.map((r) => rowString(r, "name")) ?? ["main"];
 
-        let targetDatabases = databases;
-        if (normalizedSchema !== undefined) {
-          const lowerSchema = normalizedSchema.toLowerCase();
-          const matchedDb =
-            lowerSchema !== ""
-              ? databases.find((d) => d.toLowerCase() === lowerSchema)
-              : undefined;
-          if (matchedDb !== undefined && input.schema !== undefined) {
-            validateAdminSchemaIdentifier(input.schema);
-            targetDatabases = [matchedDb];
-          } else if (
-            (lowerSchema === "main" || lowerSchema === "temp") &&
-            input.schema !== undefined
-          ) {
-            validateAdminSchemaIdentifier(input.schema);
-            targetDatabases = [lowerSchema];
-          } else {
-            const unquotedPattern =
-              effectivePattern !== undefined
-                ? unquoteIdentifier(effectivePattern.trim()).trim()
-                : "";
-            const patternAsDb =
-              unquotedPattern !== ""
-                ? databases.find(
-                    (d) =>
-                      d.toLowerCase() === unquotedPattern.toLowerCase() &&
-                      d.toLowerCase() !== "main" &&
-                      d.toLowerCase() !== "temp",
-                  )
-                : undefined;
-            if (patternAsDb !== undefined && input.schema !== undefined) {
-              if (input.schema.includes("\x00")) {
-                throw new InvalidIdentifierError(
-                  input.schema,
-                  "Pattern contains invalid characters (null bytes).",
-                );
-              }
-              targetDatabases = [patternAsDb];
-              effectivePattern = input.schema;
-            } else {
-              const validatedSchema =
-                input.schema !== undefined
-                  ? validateAdminSchemaIdentifier(input.schema)
-                  : normalizedSchema;
-              throw new ResourceNotFoundError(
-                `Database schema '${validatedSchema}' not found`,
-                "DATABASE_NOT_FOUND",
-                {
-                  resourceType: "database",
-                  resourceName: validatedSchema,
-                  suggestion:
-                    "Verify the attached database name exists using PRAGMA database_list.",
-                },
-              );
-            }
-          }
-        }
-
-        const virtualTables: {
-          schema: string;
-          name: string;
-          module: string;
-          sql: string;
-        }[] = [];
-
         const addPatternCandidate = (
           candidates: string[],
           candidate: string,
@@ -160,7 +95,20 @@ export function createListVirtualTablesTool(
         const collectFromDatabases = async (
           dbsToSearch: string[],
           patternFilter: string | undefined,
-        ): Promise<void> => {
+        ): Promise<
+          {
+            schema: string;
+            name: string;
+            module: string;
+            sql: string;
+          }[]
+        > => {
+          const collected: {
+            schema: string;
+            name: string;
+            module: string;
+            sql: string;
+          }[] = [];
           const parsedPatternRaw =
             patternFilter !== undefined
               ? parseTableReference(patternFilter)
@@ -171,8 +119,18 @@ export function createListVirtualTablesTool(
               : patternFilter !== undefined
                 ? parseTableReference(unquoteIdentifier(patternFilter.trim()))
                 : undefined;
+          const parsedPatternSchemaClean =
+            parsedPattern?.schema !== undefined
+              ? unquoteIdentifier(parsedPattern.schema.trim()).trim()
+              : undefined;
 
-          for (const dbName of dbsToSearch) {
+          const effectiveDbs =
+            parsedPatternSchemaClean?.toLowerCase() === "temp" &&
+            !dbsToSearch.some((d) => d.toLowerCase() === "temp")
+              ? [...dbsToSearch, "temp"]
+              : dbsToSearch;
+
+          for (const dbName of effectiveDbs) {
             let sql = `SELECT name, sql FROM "${dbName.replace(/"/g, '""')}".sqlite_master WHERE type = 'table' AND sql LIKE '%VIRTUAL%'`;
             const queryParams: unknown[] = [];
 
@@ -183,7 +141,10 @@ export function createListVirtualTablesTool(
               if (unquotedPat !== patternFilter) {
                 addPatternCandidate(candidates, unquotedPat);
               }
-              if (parsedPattern?.schema?.toLowerCase() === dbName.toLowerCase()) {
+              if (
+                parsedPattern !== undefined &&
+                parsedPatternSchemaClean?.toLowerCase() === dbName.toLowerCase()
+              ) {
                 addPatternCandidate(candidates, parsedPattern.table);
                 addPatternCandidate(
                   candidates,
@@ -223,7 +184,7 @@ export function createListVirtualTablesTool(
 
                 const moduleName = extractVirtualTableModule(cleanedSql);
 
-                virtualTables.push({
+                collected.push({
                   schema: dbName,
                   name: typeof row["name"] === "string" ? row["name"] : "",
                   module: moduleName,
@@ -232,9 +193,88 @@ export function createListVirtualTablesTool(
               }
             }
           }
+          return collected;
         };
 
-        await collectFromDatabases(targetDatabases, effectivePattern);
+        let targetDatabases = databases;
+        if (normalizedSchema !== undefined) {
+          const lowerSchema = normalizedSchema.toLowerCase();
+          const matchedDb =
+            lowerSchema !== ""
+              ? databases.find((d) => d.toLowerCase() === lowerSchema)
+              : undefined;
+          if (matchedDb !== undefined && input.schema !== undefined) {
+            validateAdminSchemaIdentifier(input.schema);
+            targetDatabases = [matchedDb];
+          } else if (
+            (lowerSchema === "main" || lowerSchema === "temp") &&
+            input.schema !== undefined
+          ) {
+            validateAdminSchemaIdentifier(input.schema);
+            targetDatabases = [lowerSchema];
+          } else {
+            const unquotedPattern =
+              effectivePattern !== undefined
+                ? unquoteIdentifier(effectivePattern.trim()).trim()
+                : "";
+            const lowerPattern = unquotedPattern.toLowerCase();
+            const patternAsDb =
+              lowerPattern !== ""
+                ? (databases.find((d) => d.toLowerCase() === lowerPattern) ??
+                  (lowerPattern === "main" || lowerPattern === "temp"
+                    ? lowerPattern
+                    : undefined))
+                : undefined;
+            if (patternAsDb !== undefined && input.schema !== undefined) {
+              if (input.schema.includes("\x00")) {
+                throw new InvalidIdentifierError(
+                  input.schema,
+                  "Pattern contains invalid characters (null bytes).",
+                );
+              }
+              if (effectivePattern !== undefined) {
+                validateAdminSchemaIdentifier(effectivePattern);
+              }
+              targetDatabases = [patternAsDb];
+              effectivePattern = input.schema;
+            } else {
+              const isSwappedPatternInSchema =
+                effectivePattern !== undefined &&
+                input.schema !== undefined &&
+                (((input.schema.includes("%") || input.schema.includes("*")) &&
+                  !effectivePattern.includes("%") &&
+                  !effectivePattern.includes("*")) ||
+                  (!input.schema.includes("\x00") &&
+                    (await collectFromDatabases(databases, input.schema))
+                      .length > 0 &&
+                    (await collectFromDatabases(databases, effectivePattern))
+                      .length === 0));
+              const schemaCandidateToValidate =
+                isSwappedPatternInSchema && effectivePattern !== undefined
+                  ? effectivePattern
+                  : input.schema;
+              const validatedSchema =
+                schemaCandidateToValidate !== undefined
+                  ? validateAdminSchemaIdentifier(schemaCandidateToValidate)
+                  : normalizedSchema;
+              throw new ResourceNotFoundError(
+                `Database schema '${validatedSchema}' not found`,
+                "DATABASE_NOT_FOUND",
+                {
+                  resourceType: "database",
+                  resourceName: validatedSchema,
+                  suggestion:
+                    "Verify the attached database name exists using PRAGMA database_list.",
+                },
+              );
+            }
+          }
+        }
+
+        let virtualTables = await collectFromDatabases(
+          targetDatabases,
+          effectivePattern,
+        );
 
         if (
           virtualTables.length === 0 &&
@@ -242,14 +282,12 @@ export function createListVirtualTablesTool(
           effectivePattern !== undefined
         ) {
           const unquotedPat = unquoteIdentifier(effectivePattern.trim()).trim();
-          const matchedAttachedDb = databases.find(
-            (d) =>
-              d.toLowerCase() === unquotedPat.toLowerCase() &&
-              d.toLowerCase() !== "main" &&
-              d.toLowerCase() !== "temp",
-          );
-          if (matchedAttachedDb !== undefined) {
-            await collectFromDatabases([matchedAttachedDb], undefined);
+          const lowerPat = unquotedPat.toLowerCase();
+          const matchedDb =
+            databases.find((d) => d.toLowerCase() === lowerPat) ??
+            (lowerPat === "main" || lowerPat === "temp" ? lowerPat : undefined);
+          if (matchedDb !== undefined) {
+            virtualTables = await collectFromDatabases([matchedDb], undefined);
           }
         }
 

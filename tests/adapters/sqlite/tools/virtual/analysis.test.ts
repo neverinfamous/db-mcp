@@ -172,6 +172,14 @@ describe("Analysis Tools", () => {
       };
       expect(dotBoundedRes.success).toBe(false);
       expect(dotBoundedRes.code).toBe("INVALID_IDENTIFIER");
+
+      const blankAliasRes = (await tool.handler(
+        { schema: "main", db: "", database: "   ", analyze: false },
+        mockContext,
+      )) as {
+        success: boolean;
+      };
+      expect(blankAliasRes.success).toBe(true);
     });
   });
 });

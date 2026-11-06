@@ -172,32 +172,49 @@ export const listVtableSchemaField = z
   .max(100, "Schema name exceeds maximum allowed length of 100 characters")
   .optional();
 
-const listVtableOptionalKeys = [
-  "pattern", "filter", "like", "query", "search",
-  "name", "tableName", "table_name", "table",
+const listVtablePatternAliasKeys = [
+  "filter", "like", "query", "search",
+  "name", "tableName", "table_name", "table", "tbl",
+  "vtable", "virtualTable", "virtual_table", "target",
   "where", "whereClause", "where_clause",
+] as const;
+
+const listVtableOptionalKeys = [
+  "pattern", ...listVtablePatternAliasKeys,
   "schema", "database", "db", "alias",
 ] as const;
 
 export const ListVirtualTablesSchema = z.preprocess(
   (val) =>
     stripNullOptionalFields(
-      resolveAliasesMoved(val, {
-        filter: "pattern",
-        like: "pattern",
-        query: "pattern",
-        search: "pattern",
-        name: "pattern",
-        tableName: "pattern",
-        table_name: "pattern",
-        table: "pattern",
-        where: "pattern",
-        whereClause: "pattern",
-        where_clause: "pattern",
-        database: "schema",
-        db: "schema",
-        alias: "schema",
-      }),
+      resolveAliasesMoved(
+        stripBlankVtableOptionalAliases(
+          stripNullOptionalFields(val, listVtableOptionalKeys),
+          listVtablePatternAliasKeys,
+          "pattern",
+        ),
+        {
+          filter: "pattern",
+          like: "pattern",
+          query: "pattern",
+          search: "pattern",
+          name: "pattern",
+          tableName: "pattern",
+          table_name: "pattern",
+          table: "pattern",
+          tbl: "pattern",
+          vtable: "pattern",
+          virtualTable: "pattern",
+          virtual_table: "pattern",
+          target: "pattern",
+          where: "pattern",
+          whereClause: "pattern",
+          where_clause: "pattern",
+          database: "schema",
+          db: "schema",
+          alias: "schema",
+        },
+      ),
       listVtableOptionalKeys,
     ),
   z
@@ -212,6 +229,10 @@ export const ListVirtualTablesSchema = z.preprocess(
       name: listVtablePatternField.describe("Alias for pattern"),
       tableName: listVtablePatternField.describe("Alias for pattern"),
       table: listVtablePatternField.describe("Alias for pattern"),
+      tbl: listVtablePatternField.describe("Alias for pattern"),
+      vtable: listVtablePatternField.describe("Alias for pattern"),
+      virtualTable: listVtablePatternField.describe("Alias for pattern"),
+      target: listVtablePatternField.describe("Alias for pattern"),
       where: listVtablePatternField.describe("Alias for pattern"),
       whereClause: listVtablePatternField.describe("Alias for pattern"),
       schema: listVtableSchemaField.describe(

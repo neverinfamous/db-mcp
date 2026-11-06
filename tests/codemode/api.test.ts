@@ -580,6 +580,57 @@ describe("codemode api", () => {
         { schema: "archive", analyze: false },
         expect.any(Object),
       );
+
+      // (optionsObj, primitive) and (null/undefined, schema)
+      await api.admin.vacuum({ analyze: false }, "main");
+      expect(vacuumTool.handler).toHaveBeenLastCalledWith(
+        { schema: "main", analyze: false },
+        expect.any(Object),
+      );
+
+      await api.admin.vacuum({ schema: "main" }, false);
+      expect(vacuumTool.handler).toHaveBeenLastCalledWith(
+        { schema: "main", analyze: false },
+        expect.any(Object),
+      );
+
+      await api.admin.vacuum(null, "main");
+      expect(vacuumTool.handler).toHaveBeenLastCalledWith(
+        { schema: "main" },
+        expect.any(Object),
+      );
+
+      const listVtablesTool: ToolDefinition = {
+        name: "sqlite_list_virtual_tables",
+        description: "List virtual tables",
+        group: "admin",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const vtableApi = createSqliteApi([listVtablesTool]);
+
+      await vtableApi.admin.listVirtualTables({ pattern: "test_%" }, "main");
+      expect(listVtablesTool.handler).toHaveBeenLastCalledWith(
+        { schema: "main", pattern: "test_%" },
+        expect.any(Object),
+      );
+
+      await vtableApi.admin.listVirtualTables({ schema: "main" }, "test_%");
+      expect(listVtablesTool.handler).toHaveBeenLastCalledWith(
+        { schema: "main", pattern: "test_%" },
+        expect.any(Object),
+      );
+
+      await vtableApi.admin.listVirtualTables(null, "test_%");
+      expect(listVtablesTool.handler).toHaveBeenLastCalledWith(
+        { pattern: "test_%" },
+        expect.any(Object),
+      );
+
+      await vtableApi.admin.listVirtualTables("myvtable", "nonexistent_db");
+      expect(listVtablesTool.handler).toHaveBeenLastCalledWith(
+        { pattern: "myvtable", schema: "nonexistent_db" },
+        expect.any(Object),
+      );
     });
 
     it("should handle indexStats positional arguments", async () => {

@@ -347,6 +347,98 @@ describe("createListVirtualTablesTool", () => {
     expect(swappedRes.success).toBe(true);
     expect(swappedRes.count).toBe(1);
     expect(swappedRes.virtualTables[0]?.name).toBe("vt_using_keyword");
+
+    // Single-arg "main" / "temp" fallback and swapped ("main", pattern)
+    adapter.executeReadQuery.mockImplementation(
+      (sql: string, params?: unknown[]) => {
+        if (sql === "PRAGMA database_list") {
+          return Promise.resolve({
+            rows: [{ name: "main" }],
+          });
+        }
+        if (sql.includes('"main".sqlite_master')) {
+          if (
+            params &&
+            params.length > 0 &&
+            (params[0] === "main" ||
+              params[0] === "nonexistent_db" ||
+              String(params[0]).includes("temp"))
+          ) {
+            return Promise.resolve({ rows: [] });
+          }
+          return Promise.resolve({
+            rows: [
+              {
+                name: "main_fts",
+                sql: "CREATE VIRTUAL TABLE main_fts USING fts5(body)",
+              },
+            ],
+          });
+        }
+        if (sql.includes('"temp".sqlite_master')) {
+          if (params && params.length > 0 && params[0] === "temp") {
+            return Promise.resolve({ rows: [] });
+          }
+          return Promise.resolve({
+            rows: [
+              {
+                name: "temp_fts",
+                sql: "CREATE VIRTUAL TABLE temp_fts USING fts5(body)",
+              },
+            ],
+          });
+        }
+        return Promise.resolve({ rows: [] });
+      },
+    );
+
+    const singleMainRes = (await tool.handler(
+      { pattern: "main", filter: "", db: "" },
+      ctx,
+    )) as {
+      success: boolean;
+      count: number;
+      virtualTables: { schema: string; name: string }[];
+    };
+    expect(singleMainRes.success).toBe(true);
+    expect(singleMainRes.count).toBe(1);
+    expect(singleMainRes.virtualTables[0]?.schema).toBe("main");
+
+    const singleTempRes = (await tool.handler(
+      { tbl: '"temp".temp_%' },
+      ctx,
+    )) as {
+      success: boolean;
+      count: number;
+      virtualTables: { schema: string; name: string }[];
+    };
+    expect(singleTempRes.success).toBe(true);
+    expect(singleTempRes.count).toBe(1);
+    expect(singleTempRes.virtualTables[0]?.schema).toBe("temp");
+
+    const swappedMainRes = (await tool.handler(
+      { pattern: "main", schema: "main_fts" },
+      ctx,
+    )) as {
+      success: boolean;
+      count: number;
+      virtualTables: { schema: string; name: string }[];
+    };
+    expect(swappedMainRes.success).toBe(true);
+    expect(swappedMainRes.count).toBe(1);
+    expect(swappedMainRes.virtualTables[0]?.name).toBe("main_fts");
+
+    const swappedMissingDbRes = (await tool.handler(
+      { pattern: "nonexistent_db", schema: "main_fts" },
+      ctx,
+    )) as {
+      success: boolean;
+      code?: string;
+      details?: { resourceName?: string };
+    };
+    expect(swappedMissingDbRes.success).toBe(false);
+    expect(swappedMissingDbRes.code).toBe("DATABASE_NOT_FOUND");
+    expect(swappedMissingDbRes.details?.resourceName).toBe("nonexistent_db");
   });
 });
 

@@ -21,8 +21,17 @@ export function normalizeAdminVirtualTables(
   _groupName: string | undefined,
   isListVirtualTables: boolean,
 ): Record<string, unknown> | undefined {
-  const { args } = state;
-  let { effectiveParamMapping } = state;
+  let { args, effectiveParamMapping } = state;
+  if (isListVirtualTables && args.length >= 2) {
+    if (
+      (args[0] === undefined || args[0] === null) &&
+      typeof args[1] === "string"
+    ) {
+      args = [args[1], ...args.slice(2)];
+    } else if (isRecord(args[0]) && typeof args[1] === "string") {
+      args = [args[1], args[0], ...args.slice(2)];
+    }
+  }
   if (
     isListVirtualTables &&
     args.length >= 2 &&
@@ -46,10 +55,6 @@ export function normalizeAdminVirtualTables(
         (!args[0].includes("%") &&
           !args[0].includes("*") &&
           (args[1].includes("%") || args[1].includes("*"))) ||
-        (!args[0].includes("%") &&
-          !args[0].includes("_") &&
-          !args[0].includes("*") &&
-          args[1].includes("_")) ||
         (!firstLower.includes(".") && secondLower.includes("."))
       ) {
         effectiveParamMapping = ["schema", "pattern"];
@@ -70,6 +75,11 @@ export function normalizeAdminVirtualTables(
         "name",
         "tableName",
         "table",
+        "tbl",
+        "vtable",
+        "virtualTable",
+        "virtual_table",
+        "target",
         "where",
         "whereClause",
       ]);
