@@ -267,15 +267,27 @@ export function normalizeAdminRestore(
   scopedKey: string | undefined,
   _groupName?: string,
 ): Record<string, unknown> | undefined {
-  const { args } = state;
-  let { effectiveParamMapping } = state;
+  let { args, effectiveParamMapping } = state;
+  const isBoolLike = (v: unknown): boolean =>
+    typeof v === "boolean" ||
+    v === 1 ||
+    v === 0 ||
+    v === 1n ||
+    v === 0n ||
+    (typeof v === "string" &&
+      ["true", "false", "1", "0"].includes(
+        v
+          .trim()
+          .replace(/^["'`]|["'`]$/g, "")
+          .trim()
+          .toLowerCase(),
+      ));
+
   if (
     (methodName === "vacuum" || scopedKey === "admin.vacuum") &&
-    (typeof args[0] === "boolean" ||
-      typeof args[0] === "number" ||
+    (typeof args[0] === "number" ||
       typeof args[0] === "bigint" ||
-      (typeof args[0] === "string" &&
-        ["true", "false", "1", "0"].includes(args[0].trim().toLowerCase())))
+      isBoolLike(args[0]))
   ) {
     effectiveParamMapping = ["analyze", "schema"];
   }
@@ -285,16 +297,25 @@ export function normalizeAdminRestore(
       methodName === "load" ||
       scopedKey === "admin.restore" ||
       scopedKey === "admin.load") &&
-    (typeof args[0] === "boolean" ||
-      args[0] === 1 ||
-      args[0] === 0 ||
-      args[0] === 1n ||
-      args[0] === 0n ||
-      (typeof args[0] === "string" &&
-        ["true", "false", "1", "0"].includes(args[0].trim().toLowerCase()))) &&
-    (typeof args[1] === "string" || isRecord(args[1]))
+    args.length >= 2
   ) {
-    effectiveParamMapping = ["allowTriggers", "sourcePath"];
+    if (
+      (args[0] === undefined || args[0] === null) &&
+      typeof args[1] === "string"
+    ) {
+      args = [args[1], ...args.slice(2)];
+    } else if (
+      isRecord(args[0]) &&
+      (typeof args[1] === "string" || isBoolLike(args[1]))
+    ) {
+      args = [args[1], args[0], ...args.slice(2)];
+    }
+    if (
+      isBoolLike(args[0]) &&
+      (typeof args[1] === "string" || isRecord(args[1]))
+    ) {
+      effectiveParamMapping = ["allowTriggers", "sourcePath"];
+    }
   }
   state.args = args;
   state.effectiveParamMapping = effectiveParamMapping;

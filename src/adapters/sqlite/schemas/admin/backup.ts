@@ -88,7 +88,8 @@ export const BackupSchema = z.preprocess(
 const coerceBoolean = (val: unknown): unknown => {
   if (val === null) return undefined;
   if (typeof val === "string") {
-    const lower = val.trim().toLowerCase();
+    const lower = String(unwrapPathQuotes(val)).trim().toLowerCase();
+    if (lower === "") return undefined;
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
   }
@@ -112,22 +113,20 @@ const restorePathField = z.preprocess(
     .max(1024, "Path exceeds maximum allowed length of 1024 characters"),
 );
 
+const RESTORE_PATH_ALIASES = [
+  "source_path", "backupPath", "backup_path", "targetPath", "target_path",
+  "outputPath", "output_path", "filePath", "file_path", "filepath",
+  "path", "file", "source", "from", "backup",
+] as const;
+
 export const RestoreSchema = z.preprocess(
   (val) =>
     stripNullAliasFields(
       resolveAliasesMoved(val, {
-        backupPath: "sourcePath",
-        targetPath: "sourcePath",
-        outputPath: "sourcePath",
-        filePath: "sourcePath",
-        filepath: "sourcePath",
-        path: "sourcePath",
-        file: "sourcePath",
-        source: "sourcePath",
-        from: "sourcePath",
-        backup: "sourcePath",
+        ...Object.fromEntries(RESTORE_PATH_ALIASES.map((k) => [k, "sourcePath"])),
+        allow_triggers: "allowTriggers",
       }),
-      ["backupPath", "targetPath", "outputPath", "filePath", "filepath", "path", "file", "source", "from", "backup"],
+      [...RESTORE_PATH_ALIASES, "allow_triggers"],
       "sourcePath",
     ),
   z
@@ -166,21 +165,20 @@ const verifyPathField = z.preprocess(
     .max(1024, "Path exceeds maximum allowed length of 1024 characters"),
 );
 
+const VERIFY_PATH_ALIASES = [
+  "backup_path", "sourcePath", "source_path", "targetPath", "target_path",
+  "outputPath", "output_path", "filePath", "file_path", "filepath",
+  "path", "file", "source", "backup",
+] as const;
+
 export const VerifyBackupSchema = z.preprocess(
   (val) =>
     stripNullAliasFields(
-      resolveAliasesMoved(val, {
-        sourcePath: "backupPath",
-        targetPath: "backupPath",
-        outputPath: "backupPath",
-        filePath: "backupPath",
-        filepath: "backupPath",
-        path: "backupPath",
-        file: "backupPath",
-        source: "backupPath",
-        backup: "backupPath",
-      }),
-      ["sourcePath", "targetPath", "outputPath", "filePath", "filepath", "path", "file", "source", "backup"],
+      resolveAliasesMoved(
+        val,
+        Object.fromEntries(VERIFY_PATH_ALIASES.map((k) => [k, "backupPath"])),
+      ),
+      VERIFY_PATH_ALIASES,
       "backupPath",
     ),
   z

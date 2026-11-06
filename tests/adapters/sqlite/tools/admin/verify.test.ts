@@ -24,6 +24,11 @@ import {
   createVerifyBackupTool,
   createIndexStatsTool,
 } from "../../../../../src/adapters/sqlite/tools/admin/verify.js";
+import {
+  RestoreSchema,
+  VerifyBackupSchema,
+} from "../../../../../src/adapters/sqlite/schemas/admin.js";
+import { normalizeParams } from "../../../../../src/codemode/normalization/index.js";
 
 const ctx = { timestamp: new Date(), requestId: "test" };
 
@@ -193,6 +198,71 @@ describe("createVerifyBackupTool", () => {
     } finally {
       statSpy.mockRestore();
     }
+  });
+
+  it("should coerce quoted booleans, snake_case aliases, and Code Mode positional permutations for restore and verifyBackup", () => {
+    expect(
+      RestoreSchema.parse({
+        source_path: "/tmp/backup.db",
+        allow_triggers: '"true"',
+      }),
+    ).toEqual({
+      sourcePath: "/tmp/backup.db",
+      allowTriggers: true,
+    });
+    expect(
+      RestoreSchema.parse({
+        backup_path: "/tmp/backup.db",
+        allowTriggers: "'0'",
+      }),
+    ).toEqual({
+      sourcePath: "/tmp/backup.db",
+      allowTriggers: false,
+    });
+    expect(
+      VerifyBackupSchema.parse({
+        backup_path: '"/tmp/backup.db"',
+        source_path: null,
+      }),
+    ).toEqual({
+      backupPath: "/tmp/backup.db",
+    });
+
+    expect(
+      RestoreSchema.parse(
+        normalizeParams("restore", ['"true"', "/tmp/backup.db"], "admin"),
+      ),
+    ).toEqual({
+      sourcePath: "/tmp/backup.db",
+      allowTriggers: true,
+    });
+    expect(
+      RestoreSchema.parse(
+        normalizeParams("restore", ["/tmp/backup.db", '"true"'], "admin"),
+      ),
+    ).toEqual({
+      sourcePath: "/tmp/backup.db",
+      allowTriggers: true,
+    });
+    expect(
+      RestoreSchema.parse(
+        normalizeParams(
+          "restore",
+          [{ allowTriggers: true }, "/tmp/backup.db"],
+          "admin",
+        ),
+      ),
+    ).toEqual({
+      sourcePath: "/tmp/backup.db",
+      allowTriggers: true,
+    });
+    expect(
+      VerifyBackupSchema.parse(
+        normalizeParams("verifyBackup", [{}, "/tmp/backup.db"], "admin"),
+      ),
+    ).toEqual({
+      backupPath: "/tmp/backup.db",
+    });
   });
 });
 

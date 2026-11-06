@@ -93,6 +93,30 @@ export function normalizeParams(
   if (typeof paramMapping === "string") {
     const result: Record<string, unknown> = { [paramMapping]: args[0] };
     if (
+      (methodName === "verifyBackup" ||
+        scopedKey === "admin.verifyBackup" ||
+        methodName === "verify" ||
+        scopedKey === "admin.verify" ||
+        methodName === "backup" ||
+        scopedKey === "admin.backup") &&
+      args.length >= 2 &&
+      typeof args[1] === "string"
+    ) {
+      if (args[0] === undefined || args[0] === null) {
+        result[paramMapping] = args[1];
+      } else if (isRecord(args[0])) {
+        result[paramMapping] = args[1];
+        for (const [key, value] of Object.entries(args[0])) {
+          const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
+            letter.toUpperCase(),
+          );
+          if (camelKey !== paramMapping && value !== undefined) {
+            result[camelKey] = value;
+          }
+        }
+      }
+    }
+    if (
       (methodName === "detachDatabase" ||
         scopedKey === "admin.detachDatabase" ||
         methodName === "detach" ||
