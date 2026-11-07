@@ -676,6 +676,71 @@ describe("JSON Schema Tools", () => {
           '"aux_mem"."swapped_aux_coll"',
         );
 
+        const cmSingleIdxObjColl = await createCollFn(
+          "coll_single_idx_obj",
+          { path: "$.a", name: "idx_single_a" },
+        );
+        expect(cmSingleIdxObjColl.success).toBe(true);
+        expect(cmSingleIdxObjColl.indexCount).toBe(1);
+        expect(cmSingleIdxObjColl.sql[0]).toContain('"coll_single_idx_obj"');
+        expect(cmSingleIdxObjColl.sql[1]).toContain('"idx_single_a"');
+
+        const cmSwappedAuxOpts = await createCollFn(
+          "coll_swapped_opts",
+          "aux_mem",
+          { idColumn: "cid", timestamps: 0n },
+        );
+        expect(cmSwappedAuxOpts.success).toBe(true);
+        expect(cmSwappedAuxOpts.sql[0]).toContain('"aux_mem"."coll_swapped_opts"');
+        expect(cmSwappedAuxOpts.sql[0]).toContain('"cid"');
+
+        const cmSwappedAux6Arg = await createCollFn(
+          "my.dotted.aux_coll",
+          "aux_mem",
+          "cid",
+          "cdata",
+          false,
+          ["$.a"],
+        );
+        expect(cmSwappedAux6Arg.success).toBe(true);
+        expect(cmSwappedAux6Arg.sql[0]).toContain(
+          '"aux_mem"."my.dotted.aux_coll"',
+        );
+
+        await adapter.executeWriteQuery(
+          `INSERT INTO aux_mem."my.dotted.aux_coll" (cid, cdata) VALUES ('1', '{"a": 123}')`,
+        );
+        const cmSwappedDottedAnalyze3 = await analyzeFn(
+          "my.dotted.aux_coll",
+          "aux_mem",
+          "cdata",
+        );
+        expect(cmSwappedDottedAnalyze3.success).toBe(true);
+        expect(cmSwappedDottedAnalyze3.schema.properties["a"]?.type).toBe(
+          "number",
+        );
+
+        const cmSwappedDottedAnalyze4 = await analyzeFn(
+          "my.dotted.aux_coll",
+          "aux_mem",
+          "cdata",
+          5,
+        );
+        expect(cmSwappedDottedAnalyze4.success).toBe(true);
+        expect(cmSwappedDottedAnalyze4.schema.properties["a"]?.type).toBe(
+          "number",
+        );
+
+        const cmSwappedDottedAnalyzeOpts = await analyzeFn(
+          "my.dotted.aux_coll",
+          "aux_mem",
+          { column: "cdata", sampleSize: 5 },
+        );
+        expect(cmSwappedDottedAnalyzeOpts.success).toBe(true);
+        expect(cmSwappedDottedAnalyzeOpts.schema.properties["a"]?.type).toBe(
+          "number",
+        );
+
         const reservedTblRes = (await tools.get(
           "sqlite_create_json_collection",
         )?.({

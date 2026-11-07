@@ -180,11 +180,7 @@ export function createAnalyzeJsonSchemaTool(
           const sampleTrimmed = aliasedParams["sampleSize"].trim();
           const tblRef = aliasedParams["table"].trim();
           const colRef = aliasedParams["column"].trim();
-          if (
-            sampleTrimmed !== "" &&
-            isNaN(Number(sampleTrimmed)) &&
-            parseTableReference(tblRef).schema === undefined
-          ) {
+          if (sampleTrimmed !== "" && isNaN(Number(sampleTrimmed))) {
             const candidateSchema = unquoteIdentifier(tblRef).trim();
             const candidateSecondSchema = unquoteIdentifier(colRef).trim();
             const knownSchemas = new Set<string>(["main", "temp"]);
@@ -198,20 +194,27 @@ export function createAnalyzeJsonSchemaTool(
             } catch {
               // Ignore pragma error
             }
-            if (knownSchemas.has(candidateSchema.toLowerCase())) {
-              aliasedParams = {
-                ...aliasedParams,
-                table: formatSchemaTableQualified(candidateSchema, candidateSecondSchema),
-                column: sampleTrimmed,
-                sampleSize: undefined,
-              };
-            } else if (knownSchemas.has(candidateSecondSchema.toLowerCase())) {
-              aliasedParams = {
-                ...aliasedParams,
-                table: formatSchemaTableQualified(candidateSecondSchema, candidateSchema),
-                column: sampleTrimmed,
-                sampleSize: undefined,
-              };
+            const parsedTbl = parseTableReference(tblRef);
+            const hasKnownTblSchema =
+              parsedTbl.schema !== undefined &&
+              parsedTbl.schema !== "" &&
+              knownSchemas.has(parsedTbl.schema.toLowerCase());
+            if (!hasKnownTblSchema) {
+              if (knownSchemas.has(candidateSchema.toLowerCase())) {
+                aliasedParams = {
+                  ...aliasedParams,
+                  table: formatSchemaTableQualified(candidateSchema, candidateSecondSchema),
+                  column: sampleTrimmed,
+                  sampleSize: undefined,
+                };
+              } else if (knownSchemas.has(candidateSecondSchema.toLowerCase())) {
+                aliasedParams = {
+                  ...aliasedParams,
+                  table: formatSchemaTableQualified(candidateSecondSchema, candidateSchema),
+                  column: sampleTrimmed,
+                  sampleSize: undefined,
+                };
+              }
             }
           }
         }

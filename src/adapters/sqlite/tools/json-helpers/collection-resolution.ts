@@ -247,13 +247,15 @@ export async function resolveCollectionTargetAndColumns(
     let isKnownSchema =
       parsed.schema.toLowerCase() === "main" ||
       parsed.schema.toLowerCase() === "temp";
+    let dbRows: Record<string, unknown>[] = [];
     if (!isKnownSchema) {
       try {
         const dbListResult = await adapter.executeReadQuery(
           "PRAGMA database_list",
           [],
         );
-        isKnownSchema = (dbListResult.rows ?? []).some(
+        dbRows = dbListResult.rows ?? [];
+        isKnownSchema = dbRows.some(
           (r) =>
             typeof r["name"] === "string" &&
             r["name"].toLowerCase() === parsed.schema?.toLowerCase(),
@@ -266,8 +268,28 @@ export async function resolveCollectionTargetAndColumns(
       resolvedSchema = parsed.schema;
       actualTableName = parsed.table;
     } else {
-      resolvedSchema = undefined;
-      actualTableName = rawUnquoted;
+      const hasExplicitSchemaParam =
+        isRecord(unwrappedParams) && unwrappedParams["schema"] !== undefined;
+      const isSwappedKnownSchema =
+        !hasExplicitSchemaParam &&
+        (parsed.table.toLowerCase() === "main" ||
+          parsed.table.toLowerCase() === "temp" ||
+          dbRows.some(
+            (r) =>
+              typeof r["name"] === "string" &&
+              r["name"].toLowerCase() === parsed.table.toLowerCase(),
+          ));
+      if (isSwappedKnownSchema) {
+        resolvedSchema = parsed.table;
+        actualTableName = parsed.schema;
+        input = {
+          ...input,
+          tableName: `${parsed.table}.${parsed.schema}`,
+        };
+      } else {
+        resolvedSchema = undefined;
+        actualTableName = rawUnquoted;
+      }
     }
   } else {
     resolvedSchema = undefined;
@@ -312,7 +334,7 @@ export async function resolveCollectionTargetAndColumns(
             idColumn: shiftedIdCol,
             dataColumn: "data",
           };
-        } else if (unwrappedParams["dataColumn"] === undefined) {
+        } else {
           const candidateSchemaUnquoted = unquoteIdentifier(
             unwrappedParams["idColumn"].trim(),
           ).trim();
@@ -329,10 +351,16 @@ export async function resolveCollectionTargetAndColumns(
             quoteSingleIdentifier(candidateSchemaUnquoted);
             resolvedSchema = candidateSchemaUnquoted;
             actualTableName = rawUnquoted;
+            const shiftedIdCol =
+              typeof unwrappedParams["dataColumn"] === "string" &&
+              unwrappedParams["dataColumn"].trim() !== ""
+                ? unwrappedParams["dataColumn"].trim()
+                : "id";
             input = {
               ...input,
               tableName: `${candidateSchemaUnquoted}.${rawUnquoted}`,
-              idColumn: "id",
+              idColumn: shiftedIdCol,
+              dataColumn: "data",
             };
           }
         }

@@ -86,7 +86,11 @@ export function normalizeJsonSchemaAndCollection(
               : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
           args = [combinedTbl, ...args.slice(2)];
         } else if (
-          ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          (["main", "temp"].includes(cleanArg1.toLowerCase()) ||
+            (args.length >= 4 &&
+              cleanArg0.includes(".") &&
+              !cleanArg1.includes(".") &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1))) &&
           cleanArg0 !== "" &&
           !["main", "temp"].includes(cleanArg0.toLowerCase())
         ) {
@@ -138,12 +142,18 @@ export function normalizeJsonSchemaAndCollection(
               "data_column" in args[2]))) &&
           cleanArg1 !== "" &&
           !["main", "temp"].includes(cleanArg1.toLowerCase())) ||
-          (["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          ((["main", "temp"].includes(cleanArg1.toLowerCase()) ||
+            (cleanArg0.includes(".") &&
+              !cleanArg1.includes(".") &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1))) &&
             cleanArg0 !== "" &&
             !["main", "temp"].includes(cleanArg0.toLowerCase())))
       ) {
         const isSwapped =
-          ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          (["main", "temp"].includes(cleanArg1.toLowerCase()) ||
+            (cleanArg0.includes(".") &&
+              !cleanArg1.includes(".") &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1))) &&
           !["main", "temp"].includes(cleanArg0.toLowerCase());
         const schemaPart = isSwapped ? cleanArg1 : cleanArg0;
         const tblPart = isSwapped ? args[0].trim() : rawTbl;
@@ -163,10 +173,56 @@ export function normalizeJsonSchemaAndCollection(
     methodName === "collection" ||
     scopedKey === "json.collection"
   ) {
+    const isSingleIndexObj = (obj: Record<string, unknown>): boolean =>
+      ("path" in obj ||
+        "jsonPath" in obj ||
+        "field" in obj ||
+        "expr" in obj ||
+        "expression" in obj ||
+        "column" in obj) &&
+      !(
+        "tableName" in obj ||
+        "table_name" in obj ||
+        "table" in obj ||
+        "tbl" in obj ||
+        "collection" in obj ||
+        "collectionName" in obj ||
+        "collection_name" in obj ||
+        "idColumn" in obj ||
+        "id_column" in obj ||
+        "idCol" in obj ||
+        "id" in obj ||
+        "pk" in obj ||
+        "primaryKey" in obj ||
+        "primary_key" in obj ||
+        "dataColumn" in obj ||
+        "data_column" in obj ||
+        "dataCol" in obj ||
+        "data" in obj ||
+        "columnName" in obj ||
+        "column_name" in obj ||
+        "jsonColumn" in obj ||
+        "json_column" in obj ||
+        "col" in obj ||
+        "timestamps" in obj ||
+        "timestamp" in obj ||
+        "withTimestamps" in obj ||
+        "with_timestamps" in obj ||
+        "includeTimestamps" in obj ||
+        "include_timestamps" in obj ||
+        "indexes" in obj ||
+        "index" in obj ||
+        "paths" in obj ||
+        "indexPaths" in obj ||
+        "index_paths" in obj ||
+        "indexedPaths" in obj ||
+        "indexed_paths" in obj
+      );
     if (
       args.length === 2 &&
       typeof args[0] === "string" &&
       isRecord(args[1]) &&
+      !isSingleIndexObj(args[1]) &&
       ("tableName" in args[1] ||
         "table_name" in args[1] ||
         "table" in args[1] ||
@@ -220,6 +276,7 @@ export function normalizeJsonSchemaAndCollection(
         const hasTrailingIdColumnOption =
           args.length === 3 &&
           isRecord(args[2]) &&
+          !isSingleIndexObj(args[2]) &&
           !(
             "tableName" in args[2] ||
             "table_name" in args[2] ||
@@ -275,7 +332,11 @@ export function normalizeJsonSchemaAndCollection(
               : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
           args = [combinedTbl, ...args.slice(2)];
         } else if (
-          ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          (["main", "temp"].includes(cleanArg1.toLowerCase()) ||
+            ((hasFourIdentifierStrings || hasTrailingIdColumnOption) &&
+              cleanArg0.includes(".") &&
+              !cleanArg1.includes(".") &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1))) &&
           cleanArg0 !== "" &&
           !["main", "temp"].includes(cleanArg0.toLowerCase())
         ) {
@@ -325,32 +386,7 @@ export function normalizeJsonSchemaAndCollection(
           dynamicMapping.push("indexes");
         } else if (
           isRecord(arg) &&
-          ("path" in arg ||
-            "jsonPath" in arg ||
-            "field" in arg ||
-            "expr" in arg ||
-            "expression" in arg ||
-            "column" in arg) &&
-          !(
-            "tableName" in arg ||
-            "table" in arg ||
-            "name" in arg ||
-            "collection" in arg ||
-            "collectionName" in arg ||
-            "idColumn" in arg ||
-            "idCol" in arg ||
-            "dataColumn" in arg ||
-            "dataCol" in arg ||
-            "timestamps" in arg ||
-            "timestamp" in arg ||
-            "withTimestamps" in arg ||
-            "includeTimestamps" in arg ||
-            "indexes" in arg ||
-            "index" in arg ||
-            "indexedPaths" in arg ||
-            "indexPaths" in arg ||
-            "paths" in arg
-          ) &&
+          isSingleIndexObj(arg) &&
           !dynamicMapping.includes("indexes")
         ) {
           dynamicMapping.push("indexes");
