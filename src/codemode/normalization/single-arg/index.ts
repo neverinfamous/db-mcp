@@ -70,6 +70,10 @@ export function normalizeSingleArg(
         scopedKey === "stats.regression" ||
         methodName === "regress" ||
         scopedKey === "stats.regress" ||
+        methodName === "statsHypothesis" ||
+        scopedKey === "stats.statsHypothesis" ||
+        methodName === "hypothesis" ||
+        scopedKey === "stats.hypothesis" ||
         methodName === "concat" ||
         scopedKey === "text.concat" ||
         methodName === "textConcat" ||
@@ -87,6 +91,16 @@ export function normalizeSingleArg(
         scopedKey === "stats.detectAnomalies"
       ) {
         return { columns: arg };
+      }
+      if (
+        methodName === "windowRowNumber" ||
+        scopedKey === "stats.windowRowNumber" ||
+        methodName === "rowNumber" ||
+        scopedKey === "stats.rowNumber" ||
+        methodName === "statsWindowRowNumber" ||
+        scopedKey === "stats.statsWindowRowNumber"
+      ) {
+        return { orderBy: arg };
       }
       if (
         groupName === "geo" &&

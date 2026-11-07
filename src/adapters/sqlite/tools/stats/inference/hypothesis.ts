@@ -16,7 +16,10 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
-import { quoteSingleIdentifier } from "../../../../../utils/index.js";
+import {
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -42,33 +45,31 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Hypothesis Testing"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const aliasedParams = resolveStatWhereAliases(
-          resolveAliases(params, {
-            tableName: "table",
-            name: "table",
-            tbl: "table",
-            columnName: "column",
-            col: "column",
-            field: "column",
-            column1: "column",
-            col1: "column",
-            field1: "column",
-            columnName1: "column",
-            col2: "column2",
-            field2: "column2",
-            columnName2: "column2",
-            group: "groupColumn",
-            groupBy: "groupColumn",
-            groupByColumn: "groupColumn",
-            groupField: "groupColumn",
-            mean: "expectedMean",
-            mu: "expectedMean",
-            populationMean: "expectedMean",
-            targetMean: "expectedMean",
-            test: "testType",
-            type: "testType",
-          }),
-        );
+        let aliasedParams = resolveAliases(params, {
+          tableName: "table",
+          name: "table",
+          tbl: "table",
+          columnName: "column",
+          col: "column",
+          field: "column",
+          column1: "column",
+          col1: "column",
+          field1: "column",
+          columnName1: "column",
+          col2: "column2",
+          field2: "column2",
+          columnName2: "column2",
+          group: "groupColumn",
+          groupBy: "groupColumn",
+          groupByColumn: "groupColumn",
+          groupField: "groupColumn",
+          mean: "expectedMean",
+          mu: "expectedMean",
+          populationMean: "expectedMean",
+          targetMean: "expectedMean",
+          test: "testType",
+          type: "testType",
+        });
         const rawExpectedMeanInput =
           typeof aliasedParams === "object" && aliasedParams !== null
             ? (aliasedParams as Record<string, unknown>)["expectedMean"]
@@ -80,15 +81,42 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
           !Array.isArray(aliasedParams)
         ) {
           const rec = aliasedParams as Record<string, unknown>;
+          const splitWithOuterUnwrap = (
+            val: string,
+          ): { table: string; column: string } | null => {
+            const direct =
+              splitDottedTableColumn(val) ??
+              splitDottedTableColumn(unquoteIdentifier(val));
+            if (
+              direct !== null &&
+              /^["'`[].*["'`\]]$/.test(direct.column.trim())
+            ) {
+              const inner = splitDottedTableColumn(
+                unquoteIdentifier(direct.column),
+              );
+              if (inner !== null) {
+                return {
+                  table: `${direct.table}.${inner.table}`,
+                  column: inner.column,
+                };
+              }
+            }
+            return direct;
+          };
           if (
             typeof rec["table"] === "string" &&
             rec["column"] === undefined &&
             rec["columns"] === undefined &&
             rec["cols"] === undefined
           ) {
-            const split = splitDottedTableColumn(rec["table"]);
+            const split = splitWithOuterUnwrap(rec["table"]);
             if (split !== null) {
-              unsplitTableCandidate = rec["table"];
+              const rawSchema =
+                rec["schema"] ?? rec["database"] ?? rec["db"] ?? rec["alias"];
+              unsplitTableCandidate =
+                typeof rawSchema === "string" && rawSchema.trim() !== ""
+                  ? `${unquoteIdentifier(rawSchema.trim())}.${quoteSingleIdentifier(unquoteIdentifier(rec["table"]))}`
+                  : rec["table"];
               rec["table"] = split.table;
               rec["column"] = split.column;
             }
@@ -96,13 +124,14 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
             typeof rec["column"] === "string" &&
             rec["table"] === undefined
           ) {
-            const split = splitDottedTableColumn(rec["column"]);
+            const split = splitWithOuterUnwrap(rec["column"]);
             if (split !== null) {
               rec["table"] = split.table;
               rec["column"] = split.column;
             }
           }
         }
+        aliasedParams = resolveStatWhereAliases(aliasedParams);
         const input = HypothesisSchema.parse(aliasedParams);
 
         let tableCheck: Awaited<ReturnType<typeof validateTableExists>>;
@@ -125,7 +154,9 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
           if (input.table.includes(".")) {
-            const splitSwapped = splitDottedTableColumn(input.table);
+            const splitSwapped =
+              splitDottedTableColumn(input.table) ??
+              splitDottedTableColumn(unquoteIdentifier(input.table));
             if (splitSwapped) {
               let recoveredCheck:
                 | Awaited<ReturnType<typeof validateTableExists>>
@@ -181,7 +212,9 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
               throw err;
             }
           } else if (input.column.includes(".")) {
-            const splitCol = splitDottedTableColumn(input.column);
+            const splitCol =
+              splitDottedTableColumn(input.column) ??
+              splitDottedTableColumn(unquoteIdentifier(input.column));
             if (splitCol) {
               const combinedCandidate = `${input.table.trim()}.${splitCol.table}`;
               try {

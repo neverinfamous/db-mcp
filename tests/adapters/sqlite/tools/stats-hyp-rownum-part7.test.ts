@@ -179,6 +179,55 @@ describe("statsHypothesis & windowRowNumber Part 7 Edge Cases", () => {
     })) as { success: boolean; error: string };
     expect(badSchema.success).toBe(false);
     expect(badSchema.error).toContain("nonexistent_schema.test_products");
+
+    const outerQuotedColObj = (await statsApi["statsHypothesis"]?.({
+      column: '"main.test_products.price"',
+      testType: "ttest_one",
+      expectedMean: 100,
+    })) as { success: boolean; testType: string };
+    expect(outerQuotedColObj.success).toBe(true);
+    expect(outerQuotedColObj.testType).toBe("ttest_one");
+
+    const outerQuotedTblObj = (await statsApi["statsHypothesis"]?.({
+      table: '"main.test_products.price"',
+      testType: "ttest_one",
+      expectedMean: 100,
+    })) as { success: boolean; testType: string };
+    expect(outerQuotedTblObj.success).toBe(true);
+    expect(outerQuotedTblObj.testType).toBe("ttest_one");
+
+    const outerQuotedPos = (await statsApi["statsHypothesis"]?.(
+      '"main.test_products.price"',
+      "ttest_one",
+      100,
+    )) as { success: boolean; testType: string };
+    expect(outerQuotedPos.success).toBe(true);
+    expect(outerQuotedPos.testType).toBe("ttest_one");
+
+    const outerQuotedSchemaPos = (await statsApi["statsHypothesis"]?.(
+      "main",
+      '"test_products.price"',
+      "ttest_one",
+      100,
+    )) as { success: boolean; testType: string };
+    expect(outerQuotedSchemaPos.success).toBe(true);
+    expect(outerQuotedSchemaPos.testType).toBe("ttest_one");
+
+    const outerQuotedSwappedPos = (await statsApi["statsHypothesis"]?.(
+      '"test_products.price"',
+      "main",
+      "ttest_one",
+      100,
+    )) as { success: boolean; testType: string };
+    expect(outerQuotedSwappedPos.success).toBe(true);
+    expect(outerQuotedSwappedPos.testType).toBe("ttest_one");
+
+    const outerQuotedArrPos = (await statsApi["statsHypothesis"]?.(
+      ['"main.test_products.price"', "id"],
+      "ttest_two",
+    )) as { success: boolean; testType: string };
+    expect(outerQuotedArrPos.success).toBe(true);
+    expect(outerQuotedArrPos.testType).toBe("ttest_two");
   });
 
   it("rejects nonexistent schemas and supports dotted/array orderBy forms in windowRowNumber", async () => {
@@ -220,6 +269,49 @@ describe("statsHypothesis & windowRowNumber Part 7 Edge Cases", () => {
     )) as { success: boolean; rowCount: number };
     expect(posArrOrder.success).toBe(true);
     expect(posArrOrder.rowCount).toBe(3);
+
+    const singleArgArrOrder = (await statsApi["windowRowNumber"]?.([
+      '"main.test_products.price DESC"',
+      "id ASC",
+    ])) as { success: boolean; rows: { price: number; row_number: number }[] };
+    expect(singleArgArrOrder.success).toBe(true);
+    expect(singleArgArrOrder.rows[0]?.price).toBe(999.99);
+
+    const singleArgSetOrder = (await statsApi["windowRowNumber"]?.(
+      new Set(["test_products.price DESC", "id ASC"]),
+    )) as { success: boolean; rows: { price: number; row_number: number }[] };
+    expect(singleArgSetOrder.success).toBe(true);
+    expect(singleArgSetOrder.rows[0]?.price).toBe(999.99);
+
+    const outerQuotedTblObj = (await statsApi["windowRowNumber"]?.({
+      table: '"main.test_products.price DESC"',
+      limit: 2,
+    })) as { success: boolean; rows: { price: number; row_number: number }[] };
+    expect(outerQuotedTblObj.success).toBe(true);
+    expect(outerQuotedTblObj.rows[0]?.price).toBe(999.99);
+
+    const outerQuotedPos = (await statsApi["windowRowNumber"]?.(
+      '"main.test_products.price DESC"',
+      2,
+    )) as { success: boolean; rows: { price: number; row_number: number }[] };
+    expect(outerQuotedPos.success).toBe(true);
+    expect(outerQuotedPos.rows[0]?.price).toBe(999.99);
+
+    const outerQuotedSchemaPos = (await statsApi["windowRowNumber"]?.(
+      "main",
+      '"test_products.price DESC"',
+      2,
+    )) as { success: boolean; rows: { price: number; row_number: number }[] };
+    expect(outerQuotedSchemaPos.success).toBe(true);
+    expect(outerQuotedSchemaPos.rows[0]?.price).toBe(999.99);
+
+    const outerQuotedSwappedPos = (await statsApi["windowRowNumber"]?.(
+      '"test_products.price DESC"',
+      "main",
+      2,
+    )) as { success: boolean; rows: { price: number; row_number: number }[] };
+    expect(outerQuotedSwappedPos.success).toBe(true);
+    expect(outerQuotedSwappedPos.rows[0]?.price).toBe(999.99);
 
     const posSchemaDotted = (await statsApi["windowRowNumber"]?.(
       "main",

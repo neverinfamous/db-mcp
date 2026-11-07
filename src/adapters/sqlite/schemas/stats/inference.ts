@@ -3,6 +3,7 @@
  */
 
 import { z } from "zod";
+import { unquoteIdentifier } from "../../../../utils/index.js";
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import {
@@ -303,7 +304,9 @@ const resolveHypothesisAliases = (raw: unknown): unknown => {
       (typeof obj["table"] === "string" && obj["table"].trim() === "")) &&
     typeof obj["column"] === "string"
   ) {
-    const splitCol = splitLastUnquotedDot(obj["column"]);
+    const splitCol =
+      splitLastUnquotedDot(obj["column"]) ??
+      splitLastUnquotedDot(unquoteIdentifier(obj["column"]));
     if (splitCol !== null) {
       obj["table"] = splitCol.table;
       obj["column"] = splitCol.column;

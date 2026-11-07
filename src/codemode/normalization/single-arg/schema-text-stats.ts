@@ -261,12 +261,27 @@ export function normalizeSingleArgSchemaTextStats(
       scopedKey === "stats.regression" ||
       methodName === "regress" ||
       scopedKey === "stats.regress" ||
+      methodName === "statsHypothesis" ||
+      scopedKey === "stats.statsHypothesis" ||
+      methodName === "hypothesis" ||
+      scopedKey === "stats.hypothesis" ||
       methodName === "concat" ||
       scopedKey === "text.concat" ||
       methodName === "textConcat" ||
       scopedKey === "text.textConcat")
   ) {
     return { columns: arg };
+  }
+  if (
+    Array.isArray(arg) &&
+    (methodName === "windowRowNumber" ||
+      scopedKey === "stats.windowRowNumber" ||
+      methodName === "rowNumber" ||
+      scopedKey === "stats.rowNumber" ||
+      methodName === "statsWindowRowNumber" ||
+      scopedKey === "stats.statsWindowRowNumber")
+  ) {
+    return { orderBy: arg };
   }
   if (
     typeof arg === "string" &&
@@ -283,7 +298,11 @@ export function normalizeSingleArgSchemaTextStats(
       methodName === "regression" ||
       scopedKey === "stats.regression" ||
       methodName === "regress" ||
-      scopedKey === "stats.regress") &&
+      scopedKey === "stats.regress" ||
+      methodName === "statsHypothesis" ||
+      scopedKey === "stats.statsHypothesis" ||
+      methodName === "hypothesis" ||
+      scopedKey === "stats.hypothesis") &&
     ((arg.trim().startsWith("[") && arg.trim().endsWith("]")) ||
       arg.includes(","))
   ) {

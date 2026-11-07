@@ -225,9 +225,14 @@ export const deriveTableFromOrderBy = (obj: Record<string, unknown>): void => {
         /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
         "",
       );
+      const unquotedFirstClause = unquoteIdentifier(firstClause);
+      const unquotedFirstColOnly = unquotedFirstClause.replace(
+        /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
+        "",
+      );
       const splitFirst =
         splitLastUnquotedDot(firstColOnly) ??
-        splitLastUnquotedDot(unquoteIdentifier(firstColOnly));
+        splitLastUnquotedDot(unquotedFirstColOnly);
       if (
         splitFirst !== null &&
         (!isSchemaOnlyTable ||
@@ -237,6 +242,14 @@ export const deriveTableFromOrderBy = (obj: Record<string, unknown>): void => {
           obj["schema"] = obj["table"];
         }
         obj["table"] = splitFirst.table;
+        if (splitLastUnquotedDot(firstColOnly) === null) {
+          const modMatch =
+            /(\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i.exec(
+              unquotedFirstClause,
+            );
+          const rebuiltFirst = `${splitFirst.column}${modMatch?.[1] ?? ""}`;
+          obj["orderBy"] = `${rebuiltFirst},${rawOrder.slice(commaIdx + 1)}`;
+        }
       }
     }
   }

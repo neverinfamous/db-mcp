@@ -40,7 +40,7 @@ export function normalizeWindowRowNumber(
           /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
           "",
         );
-      const splitArr0 = splitUnquotedDottedWindowTarget(firstColOnly);
+      const splitArr0 = splitUnquotedDottedWindowTarget(firstColOnly, true);
       if (splitArr0 !== null) {
         const cleanArg1 =
           typeof args[1] === "string"
@@ -70,13 +70,13 @@ export function normalizeWindowRowNumber(
           /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
           "",
         );
-      const splitArr1 = splitUnquotedDottedWindowTarget(firstColOnly);
+      const splitArr1 = splitUnquotedDottedWindowTarget(firstColOnly, true);
       if (splitArr1 !== null) {
         const cleanSchema = args[0].replace(/^["'`[]|["'`\]]$/g, "").trim();
         args = [`${cleanSchema}.${splitArr1.table}`, ...args.slice(1)];
       }
     } else if (args.length >= 1 && typeof args[0] === "string") {
-      const split0 = splitUnquotedDottedWindowTarget(args[0]);
+      const split0 = splitUnquotedDottedWindowTarget(args[0], true);
       const cleanArg0 = args[0]
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim();
@@ -110,7 +110,7 @@ export function normalizeWindowRowNumber(
         ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
         typeof args[1] === "string"
       ) {
-        const split1 = splitUnquotedDottedWindowTarget(args[1]);
+        const split1 = splitUnquotedDottedWindowTarget(args[1], true);
         if (
           split1 !== null &&
           !["main", "temp"].includes(

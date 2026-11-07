@@ -97,6 +97,7 @@ export function normalizeStatsHypothesis(
 
     const splitUnquotedDottedHyp = (
       raw: string,
+      allowOuterUnwrap = false,
     ): { table: string; column: string } | null => {
       const trimmed = raw.trim();
       let quoteChar: string | null = null;
@@ -120,7 +121,19 @@ export function normalizeStatsHypothesis(
           lastDotIdx = i;
         }
       }
-      if (lastDotIdx <= 0 || lastDotIdx >= trimmed.length - 1) return null;
+      if (lastDotIdx <= 0 || lastDotIdx >= trimmed.length - 1) {
+        if (
+          allowOuterUnwrap &&
+          trimmed.length >= 2 &&
+          ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+            (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+            (trimmed.startsWith("`") && trimmed.endsWith("`")) ||
+            (trimmed.startsWith("[") && trimmed.endsWith("]")))
+        ) {
+          return splitUnquotedDottedHyp(trimmed.slice(1, -1), false);
+        }
+        return null;
+      }
       const tablePart = trimmed.slice(0, lastDotIdx).trim();
       const columnPart = trimmed.slice(lastDotIdx + 1).trim();
       if (
@@ -202,7 +215,7 @@ export function normalizeStatsHypothesis(
         }
       }
       if (firstCol === undefined) return null;
-      const split = splitUnquotedDottedHyp(firstCol);
+      const split = splitUnquotedDottedHyp(firstCol, true);
       return split !== null ? split.table : null;
     };
 
@@ -329,7 +342,7 @@ export function normalizeStatsHypothesis(
       ) {
         const splitArg1 =
           colsAfterArg1 < neededColsAfterArg1
-            ? splitUnquotedDottedHyp(rawTbl)
+            ? splitUnquotedDottedHyp(rawTbl, true)
             : null;
         if (splitArg1 !== null) {
           args = [`${cleanArg0}.${splitArg1.table}`, splitArg1.column, ...args.slice(2)];
@@ -349,7 +362,7 @@ export function normalizeStatsHypothesis(
       ) {
         const splitArg0 =
           colsAfterArg1 < neededColsAfterArg1
-            ? splitUnquotedDottedHyp(rawArg0)
+            ? splitUnquotedDottedHyp(rawArg0, true)
             : null;
         if (splitArg0 !== null) {
           args = [`${cleanArg1}.${splitArg0.table}`, splitArg0.column, ...args.slice(2)];
