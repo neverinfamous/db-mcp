@@ -46,8 +46,10 @@ export function createAttachDatabaseTool(
     requiredScopes: ["admin"],
     annotations: adminFs("Attach Database"),
     handler: async (_params: unknown, _context: RequestContext) => {
+      let resolvedAlias: string | undefined;
       try {
         const input = AttachDatabaseSchema.parse(_params);
+        resolvedAlias = input.alias;
 
         // Prevent attaching as 'main' or 'temp'
         const aliasLower = input.alias.toLowerCase();
@@ -164,7 +166,10 @@ export function createAttachDatabaseTool(
         };
       } catch (error: unknown) {
         const response = formatHandlerError(error);
-        enrichAdminResourceError(response, _params);
+        enrichAdminResourceError(
+          response,
+          resolvedAlias !== undefined ? { alias: resolvedAlias } : _params,
+        );
         return response;
       }
     },
@@ -187,8 +192,10 @@ export function createDetachDatabaseTool(
     requiredScopes: ["admin"],
     annotations: admin("Detach Database"),
     handler: async (_params: unknown, _context: RequestContext) => {
+      let resolvedAlias: string | undefined;
       try {
         const input = DetachDatabaseSchema.parse(_params);
+        resolvedAlias = input.alias;
 
         const aliasLower = input.alias.toLowerCase();
         if (aliasLower === "main" || aliasLower === "temp") {
@@ -210,7 +217,10 @@ export function createDetachDatabaseTool(
         };
       } catch (error: unknown) {
         const response = formatHandlerError(error);
-        enrichAdminResourceError(response, _params);
+        enrichAdminResourceError(
+          response,
+          resolvedAlias !== undefined ? { alias: resolvedAlias } : _params,
+        );
         return response;
       }
     },

@@ -21,6 +21,10 @@ const unwrapPathQuotes = (val: unknown): unknown => {
   return hasBalancedQuotes ? trimmed.slice(1, -1).trim() : trimmed;
 };
 
+const isNonBlankAliasVal = (v: unknown): boolean =>
+  typeof v === "string" &&
+  unquoteIdentifier(String(unwrapPathQuotes(v)).trim()).trim().length > 0;
+
 const stripNullAliasFields = (
   val: unknown,
   keys: readonly string[],
@@ -29,15 +33,20 @@ const stripNullAliasFields = (
   if (!isRecord(val)) return val;
   const hasValidCanonical =
     canonicalKey !== undefined &&
-    typeof val[canonicalKey] === "string" &&
-    String(unwrapPathQuotes(val[canonicalKey])).length > 0;
+    (canonicalKey === "filepath"
+      ? typeof val[canonicalKey] === "string" &&
+        (val[canonicalKey] === "" ||
+          String(unwrapPathQuotes(val[canonicalKey])).length > 0)
+      : isNonBlankAliasVal(val[canonicalKey]));
   const copy: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(val)) {
     const isNullOrUndefined = v === null || v === undefined;
     const isBlankWhenCanonicalPresent =
       hasValidCanonical &&
       typeof v === "string" &&
-      String(unwrapPathQuotes(v)).length === 0;
+      (canonicalKey === "filepath"
+        ? String(unwrapPathQuotes(v)).length === 0
+        : !isNonBlankAliasVal(v));
     if (!(keys.includes(k) && (isNullOrUndefined || isBlankWhenCanonicalPresent))) {
       copy[k] = v;
     }
@@ -237,26 +246,30 @@ const attachedAliasFieldSchema = z.preprocess(
 const ATTACH_PATH_ALIASES = ["filePath", "file_path", "path", "file", "targetPath", "target_path", "sourcePath", "source_path"] as const;
 const ATTACH_SCHEMA_ALIASES = ["schema", "database", "db", "name", "target"] as const;
 
+const normalizeQuotedEmptyAlias = (val: unknown): unknown => {
+  if (!isRecord(val)) return val;
+  if (
+    typeof val["alias"] === "string" &&
+    !isNonBlankAliasVal(val["alias"]) &&
+    ATTACH_SCHEMA_ALIASES.some((k) => isNonBlankAliasVal(val[k]))
+  ) {
+    return { ...val, alias: "" };
+  }
+  return val;
+};
+
 export const AttachDatabaseSchema = z.preprocess(
-  (val) =>
-    stripNullAliasFields(
-      resolveAliasesMoved(val, {
-        filePath: "filepath",
-        file_path: "filepath",
-        path: "filepath",
-        file: "filepath",
-        targetPath: "filepath",
-        target_path: "filepath",
-        sourcePath: "filepath",
-        source_path: "filepath",
-        schema: "alias",
-        database: "alias",
-        db: "alias",
-        name: "alias",
-        target: "alias",
+  (val) => {
+    const resolved = stripNullAliasFields(
+      resolveAliasesMoved(normalizeQuotedEmptyAlias(val), {
+        ...Object.fromEntries(ATTACH_PATH_ALIASES.map((k) => [k, "filepath"])),
+        ...Object.fromEntries(ATTACH_SCHEMA_ALIASES.map((k) => [k, "alias"])),
       }),
-      [...ATTACH_PATH_ALIASES, ...ATTACH_SCHEMA_ALIASES],
-    ),
+      [...ATTACH_PATH_ALIASES],
+      "filepath",
+    );
+    return stripNullAliasFields(resolved, [...ATTACH_SCHEMA_ALIASES], "alias");
+  },
   z
     .object({
       filepath: attachPathFieldSchema.describe(
@@ -285,23 +298,17 @@ export const AttachDatabaseSchema = z.preprocess(
 export const DetachDatabaseSchema = z.preprocess(
   (val) => {
     const resolved = stripNullAliasFields(
-      resolveAliasesMoved(val, {
-        schema: "alias",
-        database: "alias",
-        db: "alias",
-        name: "alias",
-        target: "alias",
-      }),
+      resolveAliasesMoved(
+        normalizeQuotedEmptyAlias(val),
+        Object.fromEntries(ATTACH_SCHEMA_ALIASES.map((k) => [k, "alias"])),
+      ),
       [...ATTACH_SCHEMA_ALIASES],
+      "alias",
     );
     if (!isRecord(resolved)) return resolved;
     const copy: Record<string, unknown> = { ...resolved };
     for (const k of ["filepath", ...ATTACH_PATH_ALIASES]) {
-      if (
-        copy["alias"] !== undefined ||
-        copy[k] === null ||
-        copy[k] === undefined
-      ) {
+      if (copy["alias"] !== undefined || copy[k] === null || copy[k] === undefined) {
         Reflect.deleteProperty(copy, k);
       }
     }
@@ -347,37 +354,14 @@ export const SqlDumpSchema = z.preprocess(
   (val) => {
     const resolved = stripNullAliasFields(
       resolveAliasesMoved(val, {
-        output_path: "outputPath",
-        targetPath: "outputPath",
-        target_path: "outputPath",
-        backupPath: "outputPath",
-        backup_path: "outputPath",
-        dumpPath: "outputPath",
-        dump_path: "outputPath",
-        sqlPath: "outputPath",
-        sql_path: "outputPath",
-        exportPath: "outputPath",
-        export_path: "outputPath",
-        filePath: "outputPath",
-        file_path: "outputPath",
-        filepath: "outputPath",
-        path: "outputPath",
-        file: "outputPath",
-        destination: "outputPath",
-        dest: "outputPath",
-        database: "schema",
-        alias: "schema",
-        db: "schema",
+        ...Object.fromEntries(DUMP_PATH_ALIASES.map((k) => [k, "outputPath"])),
+        ...Object.fromEntries(DUMP_SCHEMA_ALIASES.map((k) => [k, "schema"])),
       }),
       DUMP_PATH_ALIASES,
       "outputPath",
     );
     if (!isRecord(resolved)) return resolved;
-    const copy = stripNullAliasFields(
-      resolved,
-      DUMP_SCHEMA_ALIASES,
-      "schema",
-    );
+    const copy = stripNullAliasFields(resolved, DUMP_SCHEMA_ALIASES, "schema");
     if (isRecord(copy) && copy["schema"] === null) {
       copy["schema"] = undefined;
     }

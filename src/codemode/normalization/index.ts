@@ -123,7 +123,18 @@ export function normalizeParams(
         scopedKey === "admin.detach") &&
       args.length >= 2
     ) {
-      if (isRecord(args[0]) && typeof args[1] === "string") {
+      const isNonBlankAliasVal = (v: unknown): boolean =>
+        typeof v === "string" &&
+        v
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim() !== "";
+      if (
+        (args[0] === undefined || args[0] === null) &&
+        typeof args[1] === "string"
+      ) {
+        result[paramMapping] = args[1];
+      } else if (isRecord(args[0])) {
         const arg0 = args[0];
         const hasAliasKey = [
           "alias",
@@ -132,9 +143,35 @@ export function normalizeParams(
           "db",
           "name",
           "target",
-        ].some((k) => arg0[k] !== undefined && arg0[k] !== null);
-        if (!hasAliasKey) {
+        ].some((k) => isNonBlankAliasVal(arg0[k]));
+        Reflect.deleteProperty(result, paramMapping);
+        for (const [key, value] of Object.entries(arg0)) {
+          const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
+            letter.toUpperCase(),
+          );
+          if (value !== undefined) {
+            result[camelKey] = value;
+          }
+        }
+        if (!hasAliasKey && typeof args[1] === "string") {
           result[paramMapping] = args[1];
+        }
+      } else if (typeof args[0] === "string" && isRecord(args[1])) {
+        const cleanArg0 = args[0]
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim();
+        const arg1 = args[1];
+        const hasAliasKey = [
+          "alias",
+          "schema",
+          "database",
+          "db",
+          "name",
+          "target",
+        ].some((k) => isNonBlankAliasVal(arg1[k]));
+        if (!/^[a-zA-Z_]\w*$/.test(cleanArg0) && hasAliasKey) {
+          Reflect.deleteProperty(result, paramMapping);
         }
       } else if (typeof args[0] === "string" && typeof args[1] === "string") {
         const cleanArg0 = args[0]

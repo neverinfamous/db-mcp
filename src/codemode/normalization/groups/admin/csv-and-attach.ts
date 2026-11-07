@@ -221,7 +221,14 @@ export function normalizeAdminCsvAndAttach(
       scopedKey === "admin.attach") &&
     args.length >= 2
   ) {
-    if (isRecord(args[0]) && typeof args[1] === "string") {
+    if (
+      (args[0] === undefined || args[0] === null) &&
+      typeof args[1] === "string" &&
+      args.length >= 3 &&
+      isRecord(args[2])
+    ) {
+      args = [args[1], ...args.slice(2)];
+    } else if (isRecord(args[0]) && typeof args[1] === "string") {
       args = [args[1], args[0], ...args.slice(2)];
     }
     if (
@@ -260,7 +267,14 @@ export function normalizeAdminCsvAndAttach(
           "db",
           "name",
           "target",
-        ].some((k) => arg1[k] !== undefined && arg1[k] !== null);
+        ].some(
+          (k) =>
+            typeof arg1[k] === "string" &&
+            arg1[k]
+              .trim()
+              .replace(/^["'`[]|["'`\]]$/g, "")
+              .trim() !== "",
+        );
         const hasFilepathKey = [
           "filepath",
           "filePath",

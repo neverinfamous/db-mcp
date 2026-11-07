@@ -1447,6 +1447,129 @@ describe("Admin Tools", () => {
       expect(res.success).toBe(false);
       expect(res.code).toBe("DATABASE_NOT_FOUND");
       expect(res.details?.resourceName).toBe("ghost_db");
+
+      // Should preserve canonical resolved alias over ignored secondary schema alias in details.resourceName
+      const resWithIgnoredSchema = (await tools.get("sqlite_detach_database")?.({
+        alias: "ghost_canonical",
+        schema: "ignored_schema_name",
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceName?: string };
+      };
+      expect(resWithIgnoredSchema.success).toBe(false);
+      expect(resWithIgnoredSchema.code).toBe("DATABASE_NOT_FOUND");
+      expect(resWithIgnoredSchema.details?.resourceName).toBe("ghost_canonical");
+    });
+
+    it("should strip blank secondary aliases and support Code Mode hybrid positional/object attach and detach patterns", async () => {
+      const attBlankSec = (await tools.get("sqlite_attach_database")?.({
+        filepath: ":memory:",
+        alias: "blank_sec_db",
+        schema: "",
+        filePath: "   ",
+      })) as { success: boolean; alias?: string };
+      expect(attBlankSec.success).toBe(true);
+      expect(attBlankSec.alias).toBe("blank_sec_db");
+
+      const dupWithIgnoredSchema = (await tools.get("sqlite_attach_database")?.({
+        filepath: ":memory:",
+        alias: "blank_sec_db",
+        schema: "wrong_ignored_schema",
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceName?: string };
+      };
+      expect(dupWithIgnoredSchema.success).toBe(false);
+      expect(dupWithIgnoredSchema.code).toBe("DATABASE_ALREADY_ATTACHED");
+      expect(dupWithIgnoredSchema.details?.resourceName).toBe("blank_sec_db");
+
+      const detBlankSec = (await tools.get("sqlite_detach_database")?.({
+        alias: "blank_sec_db",
+        schema: "",
+      })) as { success: boolean; alias?: string };
+      expect(detBlankSec.success).toBe(true);
+      expect(detBlankSec.alias).toBe("blank_sec_db");
+
+      const attQuotedEmptyPrimary = (await tools.get("sqlite_attach_database")?.({
+        filepath: ":memory:",
+        alias: '""',
+        schema: "from_schema_fallback",
+      })) as { success: boolean; alias?: string };
+      expect(attQuotedEmptyPrimary.success).toBe(true);
+      expect(attQuotedEmptyPrimary.alias).toBe("from_schema_fallback");
+
+      const detQuotedEmptyPrimary = (await tools.get("sqlite_detach_database")?.({
+        alias: "[]",
+        schema: "from_schema_fallback",
+      })) as { success: boolean; alias?: string };
+      expect(detQuotedEmptyPrimary.success).toBe(true);
+      expect(detQuotedEmptyPrimary.alias).toBe("from_schema_fallback");
+
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        timestamp: new Date(),
+        requestId: "test-attach-detach-cm",
+        scopes: ["read", "write", "admin"],
+      }).createSandboxBindings() as {
+        admin: {
+          attachDatabase: (...args: unknown[]) => Promise<{
+            success: boolean;
+            alias?: string;
+          }>;
+          detachDatabase: (...args: unknown[]) => Promise<{
+            success: boolean;
+            alias?: string;
+          }>;
+        };
+      };
+
+      const cmAtt1 = await api.admin.attachDatabase("cm_att_1", {
+        filePath: ":memory:",
+        alias: "",
+      });
+      expect(cmAtt1.success).toBe(true);
+      expect(cmAtt1.alias).toBe("cm_att_1");
+
+      const cmDet1 = await api.admin.detachDatabase(
+        { alias: "cm_att_1" },
+        ":memory:",
+      );
+      expect(cmDet1.success).toBe(true);
+      expect(cmDet1.alias).toBe("cm_att_1");
+
+      const cmAtt2 = await api.admin.attachDatabase(
+        { filePath: ":memory:", alias: "" },
+        "cm_att_2",
+      );
+      expect(cmAtt2.success).toBe(true);
+      expect(cmAtt2.alias).toBe("cm_att_2");
+
+      const cmDet2 = await api.admin.detachDatabase({ alias: "" }, "cm_att_2");
+      expect(cmDet2.success).toBe(true);
+      expect(cmDet2.alias).toBe("cm_att_2");
+
+      const cmAtt3 = await api.admin.attachDatabase(null, ":memory:", {
+        alias: "cm_att_3",
+      });
+      expect(cmAtt3.success).toBe(true);
+      expect(cmAtt3.alias).toBe("cm_att_3");
+
+      const cmDet3 = await api.admin.detachDatabase(":memory:", {
+        alias: "cm_att_3",
+      });
+      expect(cmDet3.success).toBe(true);
+      expect(cmDet3.alias).toBe("cm_att_3");
+
+      const cmAtt4 = await api.admin.attachDatabase(":memory:", "cm_att_4", {
+        schema: "",
+      });
+      expect(cmAtt4.success).toBe(true);
+      expect(cmAtt4.alias).toBe("cm_att_4");
+
+      const cmDet4 = await api.admin.detachDatabase(null, "cm_att_4");
+      expect(cmDet4.success).toBe(true);
+      expect(cmDet4.alias).toBe("cm_att_4");
     });
 
     it("should reject setting unsafe pragma", async () => {
