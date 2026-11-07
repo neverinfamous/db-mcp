@@ -603,6 +603,80 @@ describe("createSeriesTableTool", () => {
     expect(shiftRes.sql).toContain('"ext_mem"."rt_ext_shift"');
     expect(shiftRes.columns?.[0]).toBe("node_id");
 
+    // Swapped 4-arg attached DB where schema="rt_table_d", tableName="ext_mem", dimensions=3, idColumn="custom_id_d"
+    const swap4Res = (await rtreeTool.handler(
+      {
+        schema: "rt_table_d",
+        tableName: "ext_mem",
+        dimensions: 3,
+        idColumn: "custom_id_d",
+      },
+      ctx,
+    )) as { success: boolean; sql?: string; columns?: string[] };
+    expect(swap4Res.success).toBe(true);
+    expect(swap4Res.sql).toContain('"ext_mem"."rt_table_d"');
+    expect(swap4Res.columns?.[0]).toBe("custom_id_d");
+
+    // Swapped 3-arg attached DB where tableName="rt_table_b", idColumn="ext_mem", schema="custom_id_b"
+    const swap3ColDbRes = (await rtreeTool.handler(
+      {
+        tableName: "rt_table_b",
+        idColumn: "ext_mem",
+        schema: "custom_id_b",
+      },
+      ctx,
+    )) as { success: boolean; sql?: string; columns?: string[] };
+    expect(swap3ColDbRes.success).toBe(true);
+    expect(swap3ColDbRes.sql).toContain('"ext_mem"."rt_table_b"');
+    expect(swap3ColDbRes.columns?.[0]).toBe("custom_id_b");
+
+    // Swapped 2-arg attached DB where tableName="rt_table_2arg", idColumn="ext_mem"
+    const swap2ColDbRes = (await rtreeTool.handler(
+      {
+        tableName: "rt_table_2arg",
+        idColumn: "ext_mem",
+      },
+      ctx,
+    )) as { success: boolean; sql?: string; columns?: string[] };
+    expect(swap2ColDbRes.success).toBe(true);
+    expect(swap2ColDbRes.sql).toContain('"ext_mem"."rt_table_2arg"');
+    expect(swap2ColDbRes.columns?.[0]).toBe("id");
+
+    // Swapped 6-arg attached DB in createSeriesTable where tableName="s_tbl4", columnName="ext_mem", schema="val_col"
+    const serSwapColDbRes = (await seriesTool.handler(
+      {
+        tableName: "s_tbl4",
+        start: 1,
+        stop: 5,
+        step: 1,
+        columnName: "ext_mem",
+        schema: "val_col",
+      },
+      ctx,
+    )) as { success: boolean; message?: string };
+    expect(serSwapColDbRes.success).toBe(true);
+    expect(serSwapColDbRes.message).toContain("Created series table 'ext_mem.s_tbl4'");
+    expect(adapter.executeWriteQuery).toHaveBeenCalledWith(
+      'CREATE TABLE "ext_mem"."s_tbl4" ("val_col" INTEGER PRIMARY KEY) STRICT',
+    );
+
+    // Swapped 5-arg attached DB in createSeriesTable where tableName="s_tbl5", columnName="ext_mem"
+    const serSwap5ColDbRes = (await seriesTool.handler(
+      {
+        tableName: "s_tbl5",
+        start: 1,
+        stop: 5,
+        step: 1,
+        columnName: "ext_mem",
+      },
+      ctx,
+    )) as { success: boolean; message?: string };
+    expect(serSwap5ColDbRes.success).toBe(true);
+    expect(serSwap5ColDbRes.message).toContain("Created series table 'ext_mem.s_tbl5'");
+    expect(adapter.executeWriteQuery).toHaveBeenCalledWith(
+      'CREATE TABLE "ext_mem"."s_tbl5" ("value" INTEGER PRIMARY KEY) STRICT',
+    );
+
     // Redundant 2-part and 3-part column prefix stripping & omitted tableName derivation
     const prefColRes = (await rtreeTool.handler(
       { idColumn: '"temp"."derived_rt"."spatial_id"' },

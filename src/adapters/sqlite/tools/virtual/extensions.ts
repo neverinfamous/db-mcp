@@ -145,11 +145,15 @@ export function createSeriesTableTool(adapter: SqliteAdapter): ToolDefinition {
           displayTable,
           actualTableName,
           effectiveSchema,
-        } = await resolveTargetTableName(adapter, input);
+          shiftedColumnName,
+        } = await resolveTargetTableName(adapter, input, {
+          rawParams: params,
+          isRtree: false,
+        });
 
         // Validate and quote identifiers with resolved table context
         const { safeColumnName: columnName } = validateSingleColumnIdentifier(
-          input.columnName,
+          shiftedColumnName ?? input.columnName,
           { actualTableName, effectiveSchema },
         );
 
