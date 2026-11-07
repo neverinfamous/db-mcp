@@ -143,7 +143,14 @@ export function normalizeStatsGroupByAndHistogram(
     }
 
     const hasDottedArg0 =
-      typeof args[0] === "string" && args[0].includes(".");
+      typeof args[0] === "string" &&
+      args[0].includes(".") &&
+      !/^(?:["'`[])?(?:main|temp)(?:["'`\]])?\.[^.]+$/i.test(args[0].trim()) &&
+      !(
+        state.args.length > args.length &&
+        typeof state.args[1] === "string" &&
+        !state.args[1].includes(".")
+      );
 
     if (args.length === 2) {
       if (hasDottedArg0 && isNumericLimit(args[1])) {
@@ -192,7 +199,7 @@ export function normalizeStatsGroupByAndHistogram(
         typeof args[1] === "string" &&
         typeof args[2] === "string" &&
         isStatWord(args[3]) &&
-        !isStatWord(args[2]);
+        (!isStatWord(args[2]) || isStatWord(args[1]));
       const isStatAt2GroupAt3 =
         !isDottedTableAndGroupAt0 &&
         !hasCanonicalStatAt3 &&
@@ -211,7 +218,7 @@ export function normalizeStatsGroupByAndHistogram(
         (isPlainColArg(args[2]) ||
           args[2] === "*" ||
           args[2] === "1" ||
-          (isColOrKeywordArg(args[2]) && isPlainColArg(args[3]))) &&
+          isColOrKeywordArg(args[2])) &&
         (isPlainColArg(args[3]) ||
           (!hasDottedArg0 &&
             !isCountStatWord(args[1]) &&

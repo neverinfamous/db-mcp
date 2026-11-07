@@ -962,6 +962,59 @@ describe("Statistics GroupBy & Histogram Edge Cases", () => {
       gbCountCol.results.find((r) => r["group"] === "G1")?.["_mcp_stat_value"],
     ).toBe(6);
 
+    const gbSchemaQualifiedKwCols = (await statsApi["statsGroupBy"]?.(
+      "main.orders_kw",
+      "count",
+      "group",
+      "sum",
+    )) as { success: boolean; results: Record<string, unknown>[] };
+    expect(gbSchemaQualifiedKwCols.success).toBe(true);
+    expect(
+      gbSchemaQualifiedKwCols.results.find((r) => r["group"] === "G1")?.[
+        "_mcp_stat_value"
+      ],
+    ).toBe(6);
+
+    const gbSchemaFirstKwCols = (await statsApi["statsGroupBy"]?.(
+      "main",
+      "orders_kw",
+      "count",
+      "group",
+      "sum",
+    )) as { success: boolean; results: Record<string, unknown>[] };
+    expect(gbSchemaFirstKwCols.success).toBe(true);
+    expect(
+      gbSchemaFirstKwCols.results.find((r) => r["group"] === "G1")?.[
+        "_mcp_stat_value"
+      ],
+    ).toBe(6);
+
+    const gbStatAt1KwCols = (await statsApi["statsGroupBy"]?.(
+      "main.orders_kw",
+      "sum",
+      "count",
+      "group",
+    )) as { success: boolean; results: Record<string, unknown>[] };
+    expect(gbStatAt1KwCols.success).toBe(true);
+    expect(
+      gbStatAt1KwCols.results.find((r) => r["group"] === "G1")?.[
+        "_mcp_stat_value"
+      ],
+    ).toBe(6);
+
+    const gbStatAt2KwCols = (await statsApi["statsGroupBy"]?.(
+      "main.orders_kw",
+      "count",
+      "sum",
+      "group",
+    )) as { success: boolean; results: Record<string, unknown>[] };
+    expect(gbStatAt2KwCols.success).toBe(true);
+    expect(
+      gbStatAt2KwCols.results.find((r) => r["group"] === "G1")?.[
+        "_mcp_stat_value"
+      ],
+    ).toBe(6);
+
     const gbTotal3Arg = (await statsApi["statsGroupBy"]?.(
       "orders_kw",
       "total",
