@@ -224,13 +224,22 @@ export function extractExplainTargetAndIndex(
   let body = trimmed.slice(verbMatch[0].length).trim();
   const tablePrefixMatch = /^(?:ON\s+TABLE|TABLE)\s+/i.exec(body);
   if (tablePrefixMatch !== null) {
+    const afterTablePrefix = body.slice(tablePrefixMatch[0].length).trim();
     const bodyWithoutJoinCheck = body.replace(/\s+(?:LEFT-JOIN|RIGHT-JOIN|FULL-JOIN|EXISTS)$/i, "").trim();
-    const asInCheck = /^(.+?)\s+AS\s+(.+)$/i.exec(bodyWithoutJoinCheck);
+    const targetBeforeUsing = bodyWithoutJoinCheck
+      .replace(
+        /\s+(?:USING\s+(?:(?:INTEGER\s+)?PRIMARY\s+KEY\b|AUTOMATIC\s+(?:PARTIAL\s+)?(?:COVERING\s+)?INDEX\b|(?:PARTIAL\s+)?(?:COVERING\s+)?INDEX\s+\S)|VIRTUAL\s+TABLE\s+INDEX\b)[\s\S]*$/i,
+        "",
+      )
+      .trim();
+    const asInCheck = /^(.+?)\s+AS\s+(.+)$/i.exec(targetBeforeUsing);
     const keepTableWord =
+      /^(?:USING|AS)\b/i.test(afterTablePrefix) ||
       hasQuotedIdentifierInSql(bodyWithoutJoinCheck, sql) ||
+      hasQuotedIdentifierInSql(targetBeforeUsing, sql) ||
       (asInCheck?.[1] !== undefined && hasQuotedIdentifierInSql(asInCheck[1].trim(), sql)) ||
       !/^(?:ON\s+TABLE|TABLE)\s+/.test(body);
-    if (!keepTableWord) body = body.slice(tablePrefixMatch[0].length).trim();
+    if (!keepTableWord) body = afterTablePrefix;
   }
 
   const bodyWithoutJoin = body.replace(/\s+(?:LEFT-JOIN|RIGHT-JOIN|FULL-JOIN|EXISTS)$/i, "").trim();

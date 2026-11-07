@@ -106,33 +106,20 @@ describe("Introspection Query Tools", () => {
       const result = (await tools.get("sqlite_index_audit")?.({})) as {
         success: boolean;
         totalIndexes: number;
-        findings: {
-          type: string;
-          table: string;
-          column?: string;
-          suggestion: string;
-        }[];
+        findings: { type: string; table: string; column?: string; suggestion: string }[];
         summary: { redundant: number; missingFk: number; total: number };
       };
 
       expect(result.success).toBe(true);
       expect(result.findings).toBeInstanceOf(Array);
-      // employees.dept_id and projects.lead_id have no indexes
-      const missingFk = result.findings.filter(
-        (f) => f.type === "missing_fk_index",
-      );
+      const missingFk = result.findings.filter((f) => f.type === "missing_fk_index");
       expect(missingFk.length).toBeGreaterThanOrEqual(1);
       expect(result.summary.missingFk).toBeGreaterThanOrEqual(1);
     });
 
     it("should detect redundant indexes", async () => {
-      // Create a redundant pair: idx on (dept_id) is redundant when (dept_id, name) exists
-      await adapter.executeWriteQuery(
-        `CREATE INDEX idx_emp_dept ON employees(dept_id)`,
-      );
-      await adapter.executeWriteQuery(
-        `CREATE INDEX idx_emp_dept_name ON employees(dept_id, name)`,
-      );
+      await adapter.executeWriteQuery(`CREATE INDEX idx_emp_dept ON employees(dept_id)`);
+      await adapter.executeWriteQuery(`CREATE INDEX idx_emp_dept_name ON employees(dept_id, name)`);
 
       const result = (await tools.get("sqlite_index_audit")?.({})) as {
         success: boolean;
@@ -148,9 +135,7 @@ describe("Introspection Query Tools", () => {
     });
 
     it("should filter by table name", async () => {
-      const result = (await tools.get("sqlite_index_audit")?.({
-        table: "employees",
-      })) as {
+      const result = (await tools.get("sqlite_index_audit")?.({ table: "employees" })) as {
         success: boolean;
         findings: { table: string }[];
       };
@@ -164,9 +149,7 @@ describe("Introspection Query Tools", () => {
     it("should recommend composite indexes for analyzed queries", async () => {
       const result = (await tools.get("sqlite_index_audit")?.({
         recommendComposite: true,
-        queriesToAnalyze: [
-          "SELECT * FROM employees WHERE dept_id = 1 AND name = 'Alice'",
-        ],
+        queriesToAnalyze: ["SELECT * FROM employees WHERE dept_id = 1 AND name = 'Alice'"],
       })) as any;
 
       expect(result.success).toBe(true);
@@ -179,61 +162,36 @@ describe("Introspection Query Tools", () => {
     });
 
     it("should not misclassify columns named unique_code or where, and should deduplicate redundant findings", async () => {
-      await adapter.executeWriteQuery(
-        `CREATE TABLE edge_idx (id INTEGER PRIMARY KEY, unique_code TEXT, "where" TEXT, extra TEXT)`,
-      );
-      await adapter.executeWriteQuery(
-        `CREATE INDEX idx_edge_1 ON edge_idx(unique_code)`,
-      );
-      await adapter.executeWriteQuery(
-        `CREATE INDEX idx_edge_2 ON edge_idx(unique_code, "where")`,
-      );
-      await adapter.executeWriteQuery(
-        `CREATE INDEX idx_edge_3 ON edge_idx(unique_code, extra)`,
-      );
+      await adapter.executeWriteQuery(`CREATE TABLE edge_idx (id INTEGER PRIMARY KEY, unique_code TEXT, "where" TEXT, extra TEXT)`);
+      await adapter.executeWriteQuery(`CREATE INDEX idx_edge_1 ON edge_idx(unique_code)`);
+      await adapter.executeWriteQuery(`CREATE INDEX idx_edge_2 ON edge_idx(unique_code, "where")`);
+      await adapter.executeWriteQuery(`CREATE INDEX idx_edge_3 ON edge_idx(unique_code, extra)`);
 
-      const result = (await tools.get("sqlite_index_audit")?.({
-        table: "EDGE_IDX",
-        minSeverity: "WARNING",
-      })) as {
+      const result = (await tools.get("sqlite_index_audit")?.({ table: "EDGE_IDX", minSeverity: "WARNING" })) as {
         success: boolean;
         findings: { type: string; index?: string; redundantOf?: string }[];
       };
 
       expect(result.success).toBe(true);
-      const redundant = result.findings.filter(
-        (f) => f.type === "redundant" && f.index === "idx_edge_1",
-      );
+      const redundant = result.findings.filter((f) => f.type === "redundant" && f.index === "idx_edge_1");
       expect(redundant).toHaveLength(1);
       expect(redundant[0]?.redundantOf).toBe("idx_edge_2");
     });
 
     it("should handle case-insensitive FK columns and reject partial indexes as FK coverage", async () => {
       await adapter.executeWriteQuery(
-        `CREATE TABLE fk_case (
-          id INTEGER PRIMARY KEY,
-          DEPT_ID INTEGER REFERENCES departments(id),
-          lead_id INTEGER REFERENCES employees(id)
-        )`,
+        `CREATE TABLE fk_case (id INTEGER PRIMARY KEY, DEPT_ID INTEGER REFERENCES departments(id), lead_id INTEGER REFERENCES employees(id))`,
       );
-      await adapter.executeWriteQuery(
-        `CREATE INDEX idx_fk_dept_lower ON fk_case(dept_id)`,
-      );
-      await adapter.executeWriteQuery(
-        `CREATE INDEX idx_fk_lead_partial ON fk_case(lead_id) WHERE lead_id IS NOT NULL`,
-      );
+      await adapter.executeWriteQuery(`CREATE INDEX idx_fk_dept_lower ON fk_case(dept_id)`);
+      await adapter.executeWriteQuery(`CREATE INDEX idx_fk_lead_partial ON fk_case(lead_id) WHERE lead_id IS NOT NULL`);
 
-      const result = (await tools.get("sqlite_index_audit")?.({
-        table: "fk_case",
-      })) as {
+      const result = (await tools.get("sqlite_index_audit")?.({ table: "fk_case" })) as {
         success: boolean;
         findings: { type: string; column?: string }[];
       };
 
       expect(result.success).toBe(true);
-      const missingFkCols = result.findings
-        .filter((f) => f.type === "missing_fk_index")
-        .map((f) => f.column);
+      const missingFkCols = result.findings.filter((f) => f.type === "missing_fk_index").map((f) => f.column);
       expect(missingFkCols).not.toContain("DEPT_ID");
       expect(missingFkCols).toContain("lead_id");
     });
@@ -347,11 +305,7 @@ describe("Introspection Query Tools", () => {
         success: boolean;
         sql: string;
         plan: { id: number; detail: string; scanType?: string }[];
-        analysis: {
-          fullScans: string[];
-          indexScans: string[];
-          estimatedEfficiency: string;
-        };
+        analysis: { fullScans: string[]; indexScans: string[]; estimatedEfficiency: string };
       };
 
       expect(result.success).toBe(true);
@@ -359,14 +313,11 @@ describe("Introspection Query Tools", () => {
       expect(result.plan).toBeInstanceOf(Array);
       expect(result.plan.length).toBeGreaterThan(0);
       expect(result.analysis).toBeDefined();
-      // No index on dept_id, so expect full scan
       expect(result.analysis.fullScans).toContain("employees");
     });
 
     it("should detect index usage", async () => {
-      await adapter.executeWriteQuery(
-        `CREATE INDEX idx_emp_dept ON employees(dept_id)`,
-      );
+      await adapter.executeWriteQuery(`CREATE INDEX idx_emp_dept ON employees(dept_id)`);
 
       const result = (await tools.get("sqlite_query_plan")?.({
         sql: "SELECT * FROM employees WHERE dept_id = 1",
@@ -376,7 +327,6 @@ describe("Introspection Query Tools", () => {
       };
 
       expect(result.success).toBe(true);
-      // With index, should no longer be a full scan
       expect(result.analysis.fullScans).not.toContain("employees");
     });
 
@@ -514,6 +464,33 @@ describe("Introspection Query Tools", () => {
       const subSearchStep = synthAutoCover.plan.find((p) => p.table === "sub" && /AUTOMATIC COVERING INDEX/i.test(p.detail));
       expect(subSearchStep?.scanType).toBe("covering_index");
       expect(synthAutoCover.analysis.coveringIndexes).not.toContain("sub");
+
+      await adapter.executeWriteQuery(`CREATE TABLE "TABLE" (id INTEGER PRIMARY KEY, val TEXT)`);
+      await adapter.executeWriteQuery(`CREATE INDEX "idx space name" ON "TABLE"(val)`);
+      const upperKeywordTablePkPlan = (await tools.get("sqlite_query_plan")?.({
+        sql: `SELECT * FROM "TABLE" WHERE id > 0`,
+      })) as {
+        success: boolean;
+        plan: { scanType?: string; table?: string }[];
+        analysis: { indexScans: string[]; fullScans: string[] };
+      };
+      expect(upperKeywordTablePkPlan.success).toBe(true);
+      expect(upperKeywordTablePkPlan.plan[0]?.table).toBe("TABLE");
+      expect(upperKeywordTablePkPlan.plan[0]?.scanType).toBe("search");
+      expect(upperKeywordTablePkPlan.analysis.indexScans).toContain("TABLE");
+      expect(upperKeywordTablePkPlan.analysis.fullScans).toEqual([]);
+
+      const upperKeywordTableCoverPlan = (await tools.get("sqlite_query_plan")?.({
+        sql: `SELECT val FROM "TABLE" INDEXED BY "idx space name" WHERE val = 'abc'`,
+      })) as {
+        success: boolean;
+        plan: { scanType?: string; table?: string }[];
+        analysis: { coveringIndexes: string[]; indexScans: string[] };
+      };
+      expect(upperKeywordTableCoverPlan.success).toBe(true);
+      expect(upperKeywordTableCoverPlan.plan[0]?.table).toBe("TABLE");
+      expect(upperKeywordTableCoverPlan.plan[0]?.scanType).toBe("covering_index");
+      expect(upperKeywordTableCoverPlan.analysis.coveringIndexes).toContain("idx space name");
     });
   });
 });
