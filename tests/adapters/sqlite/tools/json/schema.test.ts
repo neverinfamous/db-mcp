@@ -757,6 +757,24 @@ describe("JSON Schema Tools", () => {
         })) as { success: boolean; code: string };
         expect(reservedIdxRes.success).toBe(false);
         expect(reservedIdxRes.code).toBe("VALIDATION_ERROR");
+
+        // 10. Attached-DB schema-first with table named "data" or "created_at", and explicit nonexistent schema rejection
+        const cmAuxDataTbl = await createCollFn("aux_mem", "data");
+        expect(cmAuxDataTbl.success).toBe(true);
+        expect(cmAuxDataTbl.sql[0]).toContain('"aux_mem"."data"');
+
+        const cmAuxCreatedAtTbl = await createCollFn("aux_mem", "created_at");
+        expect(cmAuxCreatedAtTbl.success).toBe(true);
+        expect(cmAuxCreatedAtTbl.sql[0]).toContain('"aux_mem"."created_at"');
+
+        const badExplicitSchemaRes = (await tools.get(
+          "sqlite_create_json_collection",
+        )?.({
+          schema: "nonexistent_schema_xyz",
+          tableName: "some_coll",
+        })) as { success: boolean; code: string };
+        expect(badExplicitSchemaRes.success).toBe(false);
+        expect(badExplicitSchemaRes.code).toBe("DATABASE_NOT_FOUND");
       } finally {
         await adapter.executeScript("DETACH DATABASE aux_mem;");
       }

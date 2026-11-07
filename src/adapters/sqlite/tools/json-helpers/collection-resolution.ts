@@ -19,11 +19,24 @@ import { isRecord } from "../../../../utils/type-guards.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
 import { unwrapSingleStringFields } from "../json-operations/helpers.js";
+import { databaseNotFoundError } from "../schema/system-filters.js";
 
-export function parseCollectionInputParams(params: unknown): {
+function formatQualifiedCollectionTable(schema: string, table: string): string {
+  const isSimple =
+    /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schema) &&
+    /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(table);
+  return isSimple
+    ? `${schema}.${table}`
+    : `"${schema.replace(/"/g, '""')}"."${table.replace(/"/g, '""')}"`;
+}
+
+export async function parseCollectionInputParams(
+  adapter: SqliteAdapter,
+  params: unknown,
+): Promise<{
   input: CreateJsonCollectionInput;
   unwrappedParams: unknown;
-} {
+}> {
   const resolvedObj = resolveAliases(params, {
     table: "tableName",
     table_name: "tableName",
@@ -108,6 +121,86 @@ export function parseCollectionInputParams(params: unknown): {
             ...unwrappedParams,
             tableName: `"${rawSchema.replace(/"/g, '""')}"."${rawTable.replace(/"/g, '""')}"`,
           };
+        }
+      }
+    } else if (
+      rawSchemaVal === undefined &&
+      typeof rawTableVal === "string" &&
+      rawTableVal.trim() !== "" &&
+      typeof unwrappedParams["idColumn"] === "string" &&
+      unwrappedParams["idColumn"].trim() !== ""
+    ) {
+      const rawTableTrimmed = rawTableVal.trim();
+      const rawUnquoted = unquoteIdentifier(rawTableTrimmed);
+      const parsedRef = parseTableReference(rawTableTrimmed);
+      if (
+        parsedRef.schema === undefined &&
+        rawUnquoted.trim() !== "" &&
+        !["main", "temp"].includes(rawUnquoted.toLowerCase())
+      ) {
+        try {
+          const dbListResult = await adapter.executeReadQuery(
+            "PRAGMA database_list",
+            [],
+          );
+          const dbRows = dbListResult.rows ?? [];
+          const isAttachedDb = dbRows.some(
+            (r) =>
+              typeof r["name"] === "string" &&
+              r["name"].toLowerCase() === rawUnquoted.toLowerCase(),
+          );
+          const shiftedIdCol =
+            typeof unwrappedParams["dataColumn"] === "string" &&
+            unwrappedParams["dataColumn"].trim() !== ""
+              ? unwrappedParams["dataColumn"].trim()
+              : undefined;
+          if (isAttachedDb) {
+            const shiftedTableRaw = unwrappedParams["idColumn"].trim();
+            const shiftedTableUnquoted = unquoteIdentifier(shiftedTableRaw);
+            if (shiftedTableUnquoted.trim().length === 0) {
+              throw new ValidationError(
+                "Invalid identifier: must be a non-empty string",
+                "INVALID_IDENTIFIER",
+              );
+            }
+            quoteSingleIdentifier(shiftedTableUnquoted);
+            aliasedParams = {
+              ...unwrappedParams,
+              tableName: formatQualifiedCollectionTable(
+                rawUnquoted,
+                shiftedTableUnquoted,
+              ),
+              idColumn: shiftedIdCol,
+              dataColumn: undefined,
+            };
+          } else {
+            const candidateSchemaUnquoted = unquoteIdentifier(
+              unwrappedParams["idColumn"].trim(),
+            ).trim();
+            const isCandidateSchema =
+              candidateSchemaUnquoted.toLowerCase() === "main" ||
+              candidateSchemaUnquoted.toLowerCase() === "temp" ||
+              dbRows.some(
+                (r) =>
+                  typeof r["name"] === "string" &&
+                  r["name"].toLowerCase() ===
+                    candidateSchemaUnquoted.toLowerCase(),
+              );
+            if (isCandidateSchema && candidateSchemaUnquoted !== "") {
+              quoteSingleIdentifier(candidateSchemaUnquoted);
+              aliasedParams = {
+                ...unwrappedParams,
+                tableName: formatQualifiedCollectionTable(
+                  candidateSchemaUnquoted,
+                  rawUnquoted,
+                ),
+                idColumn: shiftedIdCol,
+                dataColumn: undefined,
+              };
+            }
+          }
+        } catch (err: unknown) {
+          if (err instanceof ValidationError) throw err;
         }
       }
     }
@@ -269,16 +362,17 @@ export async function resolveCollectionTargetAndColumns(
       actualTableName = parsed.table;
     } else {
       const hasExplicitSchemaParam =
-        isRecord(unwrappedParams) && unwrappedParams["schema"] !== undefined;
+        isRecord(unwrappedParams) &&
+        typeof unwrappedParams["schema"] === "string" &&
+        unwrappedParams["schema"].trim() !== "";
       const isSwappedKnownSchema =
-        !hasExplicitSchemaParam &&
-        (parsed.table.toLowerCase() === "main" ||
-          parsed.table.toLowerCase() === "temp" ||
-          dbRows.some(
-            (r) =>
-              typeof r["name"] === "string" &&
-              r["name"].toLowerCase() === parsed.table.toLowerCase(),
-          ));
+        parsed.table.toLowerCase() === "main" ||
+        parsed.table.toLowerCase() === "temp" ||
+        dbRows.some(
+          (r) =>
+            typeof r["name"] === "string" &&
+            r["name"].toLowerCase() === parsed.table.toLowerCase(),
+        );
       if (isSwappedKnownSchema) {
         resolvedSchema = parsed.table;
         actualTableName = parsed.schema;
@@ -286,6 +380,8 @@ export async function resolveCollectionTargetAndColumns(
           ...input,
           tableName: `${parsed.table}.${parsed.schema}`,
         };
+      } else if (hasExplicitSchemaParam) {
+        throw databaseNotFoundError(parsed.schema);
       } else {
         resolvedSchema = undefined;
         actualTableName = rawUnquoted;
@@ -294,80 +390,6 @@ export async function resolveCollectionTargetAndColumns(
   } else {
     resolvedSchema = undefined;
     actualTableName = parsed.table;
-    if (
-      isRecord(unwrappedParams) &&
-      unwrappedParams["schema"] === undefined &&
-      typeof unwrappedParams["idColumn"] === "string" &&
-      unwrappedParams["idColumn"].trim() !== "" &&
-      !["main", "temp"].includes(rawUnquoted.toLowerCase())
-    ) {
-      try {
-        const dbListResult = await adapter.executeReadQuery(
-          "PRAGMA database_list",
-          [],
-        );
-        const isAttachedDb = (dbListResult.rows ?? []).some(
-          (r) =>
-            typeof r["name"] === "string" &&
-            r["name"].toLowerCase() === rawUnquoted.toLowerCase(),
-        );
-        if (isAttachedDb) {
-          const shiftedTableRaw = unwrappedParams["idColumn"].trim();
-          const shiftedTableUnquoted = unquoteIdentifier(shiftedTableRaw);
-          if (shiftedTableUnquoted.trim().length === 0) {
-            throw new ValidationError(
-              "Invalid identifier: must be a non-empty string",
-              "INVALID_IDENTIFIER",
-            );
-          }
-          quoteSingleIdentifier(shiftedTableUnquoted);
-          resolvedSchema = rawUnquoted;
-          actualTableName = shiftedTableUnquoted;
-          const shiftedIdCol =
-            typeof unwrappedParams["dataColumn"] === "string" &&
-            unwrappedParams["dataColumn"].trim() !== ""
-              ? unwrappedParams["dataColumn"].trim()
-              : "id";
-          input = {
-            ...input,
-            tableName: `${rawUnquoted}.${shiftedTableUnquoted}`,
-            idColumn: shiftedIdCol,
-            dataColumn: "data",
-          };
-        } else {
-          const candidateSchemaUnquoted = unquoteIdentifier(
-            unwrappedParams["idColumn"].trim(),
-          ).trim();
-          const isCandidateSchema =
-            candidateSchemaUnquoted.toLowerCase() === "main" ||
-            candidateSchemaUnquoted.toLowerCase() === "temp" ||
-            (dbListResult.rows ?? []).some(
-              (r) =>
-                typeof r["name"] === "string" &&
-                r["name"].toLowerCase() ===
-                  candidateSchemaUnquoted.toLowerCase(),
-            );
-          if (isCandidateSchema && candidateSchemaUnquoted !== "") {
-            quoteSingleIdentifier(candidateSchemaUnquoted);
-            resolvedSchema = candidateSchemaUnquoted;
-            actualTableName = rawUnquoted;
-            const shiftedIdCol =
-              typeof unwrappedParams["dataColumn"] === "string" &&
-              unwrappedParams["dataColumn"].trim() !== ""
-                ? unwrappedParams["dataColumn"].trim()
-                : "id";
-            input = {
-              ...input,
-              tableName: `${candidateSchemaUnquoted}.${rawUnquoted}`,
-              idColumn: shiftedIdCol,
-              dataColumn: "data",
-            };
-          }
-        }
-      } catch (err: unknown) {
-        if (err instanceof ValidationError) throw err;
-      }
-    }
   }
 
   if (actualTableName.toLowerCase().startsWith("sqlite_")) {

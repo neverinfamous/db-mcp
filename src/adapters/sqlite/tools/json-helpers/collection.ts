@@ -50,7 +50,7 @@ export function createJsonCollectionTool(
       let initialInput: CreateJsonCollectionInput;
       let unwrappedParams: unknown;
       try {
-        const parsedParams = parseCollectionInputParams(params);
+        const parsedParams = await parseCollectionInputParams(adapter, params);
         initialInput = parsedParams.input;
         unwrappedParams = parsedParams.unwrappedParams;
       } catch (error: unknown) {
