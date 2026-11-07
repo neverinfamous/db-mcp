@@ -6927,5 +6927,57 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("normalizes virtualTableInfo and dropVirtualTable nullish placeholders and leading options objects", async () => {
+      const vtableInfoTool: ToolDefinition = {
+        name: "sqlite_virtual_table_info",
+        description: "Virtual table info",
+        group: "admin",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const dropVtableTool: ToolDefinition = {
+        name: "sqlite_drop_virtual_table",
+        description: "Drop virtual table",
+        group: "admin",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([vtableInfoTool, dropVtableTool]);
+      const adminApi = api.admin as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      await adminApi["virtualTableInfo"]?.(undefined, "test_articles_fts");
+      expect(vtableInfoTool.handler).toHaveBeenLastCalledWith(
+        { tableName: "test_articles_fts" },
+        expect.any(Object),
+      );
+
+      await adminApi["virtualTableInfo"]?.(
+        { tableName: "test_articles_fts" },
+        "main",
+      );
+      expect(vtableInfoTool.handler).toHaveBeenLastCalledWith(
+        { tableName: "test_articles_fts", schema: "main" },
+        expect.any(Object),
+      );
+
+      await adminApi["dropVirtualTable"]?.(undefined, "missing_vt", true);
+      expect(dropVtableTool.handler).toHaveBeenLastCalledWith(
+        { tableName: "missing_vt", ifExists: true },
+        expect.any(Object),
+      );
+
+      await adminApi["dropVirtualTable"]?.(
+        { tableName: "missing_vt" },
+        "main",
+        true,
+      );
+      expect(dropVtableTool.handler).toHaveBeenLastCalledWith(
+        { tableName: "missing_vt", schema: "main", ifExists: true },
+        expect.any(Object),
+      );
+    });
   });
 });

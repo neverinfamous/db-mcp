@@ -22,14 +22,30 @@ export function normalizeAdminVirtualTables(
   isListVirtualTables: boolean,
 ): Record<string, unknown> | undefined {
   let { args, effectiveParamMapping } = state;
-  if (isListVirtualTables && args.length >= 2) {
+  const isVirtualTableInfo =
+    methodName === "virtualTableInfo" ||
+    methodName === "vtableInfo" ||
+    scopedKey === "admin.virtualTableInfo" ||
+    scopedKey === "admin.vtableInfo";
+  const isDropVirtualTable =
+    methodName === "dropVirtualTable" ||
+    methodName === "dropVtable" ||
+    scopedKey === "admin.dropVirtualTable" ||
+    scopedKey === "admin.dropVtable";
+
+  if (
+    (isListVirtualTables || isVirtualTableInfo || isDropVirtualTable) &&
+    args.length >= 2
+  ) {
+    if (args.some((a) => a !== undefined && a !== null)) {
+      args = args.filter((a) => a !== undefined && a !== null);
+    }
     if (
-      (args[0] === undefined || args[0] === null) &&
-      typeof args[1] === "string"
+      args.length >= 2 &&
+      isRecord(args[0]) &&
+      !isRecord(args[args.length - 1])
     ) {
-      args = [args[1], ...args.slice(2)];
-    } else if (isRecord(args[0]) && typeof args[1] === "string") {
-      args = [args[1], args[0], ...args.slice(2)];
+      args = [...args.slice(1), args[0]];
     }
   }
   if (

@@ -595,6 +595,17 @@ describe("createVirtualTableInfoTool", () => {
           ],
         });
       }
+      if (sql.includes("sqlite_master") && params?.[0] === "ext_db.lit_vt") {
+        return Promise.resolve({
+          rows: [
+            {
+              name: "ext_db.lit_vt",
+              type: "table",
+              sql: 'CREATE VIRTUAL TABLE "ext_db.lit_vt" USING rtree(id, minX, maxX)',
+            },
+          ],
+        });
+      }
       if (sql.includes("table_info")) {
         return Promise.resolve({ rows: [{ name: "id", type: "INT" }] });
       }
@@ -618,6 +629,45 @@ describe("createVirtualTableInfoTool", () => {
     expect(swappedRes.success).toBe(true);
     expect(swappedRes.name).toBe("ext_db.ext_vt");
     expect(swappedRes.module).toBe("rtree");
+
+    // Swapped positional (schema, tableName) with leading-dot table name
+    const swappedLeadRes = (await tool.handler(
+      { tableName: "ext_db", schema: ".lead_vt" },
+      ctx,
+    )) as { success: boolean; name?: string; module?: string };
+    expect(swappedLeadRes.success).toBe(true);
+    expect(swappedLeadRes.name).toBe("ext_db..lead_vt");
+
+    // Swapped positional (schema, tableName) with literal schema-prefixed dotted table name
+    const swappedLitRes = (await tool.handler(
+      { tableName: "ext_db", schema: "ext_db.lit_vt" },
+      ctx,
+    )) as { success: boolean; name?: string; module?: string };
+    expect(swappedLitRes.success).toBe(true);
+    expect(swappedLitRes.name).toBe("ext_db.ext_db.lit_vt");
+
+    // Swapped positional (schema, tableName) with schema-qualified fallback
+    const swappedQualRes = (await tool.handler(
+      { tableName: "ext_db", schema: "ext_db.ext_vt" },
+      ctx,
+    )) as { success: boolean; name?: string; module?: string };
+    expect(swappedQualRes.success).toBe(true);
+    expect(swappedQualRes.name).toBe("ext_db.ext_vt");
+
+    // Swapped positional (schema, tableName) with nonexistent schema and existing table
+    const swappedNonexistentSchemaRes = (await tool.handler(
+      { tableName: "nonexistent_db", schema: "ext_vt" },
+      ctx,
+    )) as {
+      success: boolean;
+      code?: string;
+      details?: { resourceName?: string };
+    };
+    expect(swappedNonexistentSchemaRes.success).toBe(false);
+    expect(swappedNonexistentSchemaRes.code).toBe("TABLE_NOT_FOUND");
+    expect(swappedNonexistentSchemaRes.details?.resourceName).toBe(
+      "nonexistent_db.ext_vt",
+    );
 
     // Outer-quoted schema-qualified fallback (without and with explicit schema)
     const quotedQualRes = (await tool.handler(

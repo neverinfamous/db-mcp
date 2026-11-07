@@ -26,6 +26,26 @@ export interface VirtualTableLookupResult {
   matchedRow: Record<string, unknown> | undefined;
 }
 
+const isOuterQuoted = (s: string): boolean =>
+  (s.startsWith('"') && s.endsWith('"')) ||
+  (s.startsWith("'") && s.endsWith("'")) ||
+  (s.startsWith("`") && s.endsWith("`")) ||
+  (s.startsWith("[") && s.endsWith("]"));
+
+const findDbName = (dbNames: string[], lowerSchema: string): string | undefined =>
+  dbNames.find((n) => n.toLowerCase() === lowerSchema) ??
+  (lowerSchema === "main" || lowerSchema === "temp" ? lowerSchema : undefined);
+
+const queryMasterByName = (
+  adapter: SqliteAdapter,
+  prefix: string,
+  name: string,
+): Promise<{ rows?: Record<string, unknown>[] }> =>
+  adapter.executeReadQuery(
+    `SELECT name, sql, type FROM ${prefix}sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
+    [name],
+  );
+
 /**
  * Resolve a virtual table reference across main, temp, and attached schemas,
  * supporting explicit schema parameters and fallback for unquoted dotted table names.
@@ -82,11 +102,7 @@ export async function lookupVirtualTable(
   quoteSingleIdentifier(rawUnquotedTable);
   quoteIdentifier(rawName);
 
-  const isTargetQuoted =
-    (rawName.startsWith('"') && rawName.endsWith('"')) ||
-    (rawName.startsWith("'") && rawName.endsWith("'")) ||
-    (rawName.startsWith("`") && rawName.endsWith("`")) ||
-    (rawName.startsWith("[") && rawName.endsWith("]"));
+  const isTargetQuoted = isOuterQuoted(rawName);
   const parsedUnquotedRaw =
     isTargetQuoted && rawUnquotedTable.includes(".")
       ? parseTableReference(rawUnquotedTable)
@@ -105,21 +121,21 @@ export async function lookupVirtualTable(
 
   let explicitSchema: string | undefined;
   let isQuotedExplicitSchema = false;
+  let hasLeadingUnquotedDotSchema = false;
   if (input.schema !== undefined) {
     const trimmedSchema = input.schema.trim();
-    isQuotedExplicitSchema =
-      (trimmedSchema.startsWith('"') && trimmedSchema.endsWith('"')) ||
-      (trimmedSchema.startsWith("'") && trimmedSchema.endsWith("'")) ||
-      (trimmedSchema.startsWith("`") && trimmedSchema.endsWith("`")) ||
-      (trimmedSchema.startsWith("[") && trimmedSchema.endsWith("]"));
+    isQuotedExplicitSchema = isOuterQuoted(trimmedSchema);
     if (
       !isQuotedExplicitSchema &&
-      (trimmedSchema.startsWith(".") || trimmedSchema.endsWith("."))
+      (trimmedSchema === "." || trimmedSchema.endsWith("."))
     ) {
       throw new InvalidIdentifierError(
         input.schema,
         "Schema name cannot start or end with an unquoted dot",
       );
+    }
+    if (!isQuotedExplicitSchema && trimmedSchema.startsWith(".")) {
+      hasLeadingUnquotedDotSchema = true;
     }
     explicitSchema = unquoteIdentifier(trimmedSchema).trim();
     if (explicitSchema === "") {
@@ -175,52 +191,84 @@ export async function lookupVirtualTable(
 
   if (explicitSchema !== undefined) {
     let lowerSchema = schemaPart.toLowerCase();
-    let matchedDbName =
-      dbNames.find((n) => n.toLowerCase() === lowerSchema) ??
-      (lowerSchema === "main" || lowerSchema === "temp"
-        ? lowerSchema
-        : undefined);
+    let matchedDbName = hasLeadingUnquotedDotSchema
+      ? undefined
+      : findDbName(dbNames, lowerSchema);
+    let swappedParsedFallbackTable: string | undefined;
     // Support swapped positional (schema, tableName) when tableName is an attached database name
     if (!matchedDbName && parsed.schema === undefined) {
-      const swappedDb = dbNames.find(
-        (n) => n.toLowerCase() === rawUnquotedTable.toLowerCase(),
-      );
+      const swappedDb = findDbName(dbNames, rawUnquotedTable.toLowerCase());
       if (swappedDb) {
         matchedDbName = swappedDb;
         schemaPart = swappedDb;
         lowerSchema = swappedDb.toLowerCase();
-        const swappedParsed = parseTableReference(explicitSchema);
-        actualTableName =
-          swappedParsed.schema?.toLowerCase() === lowerSchema
-            ? unquoteIdentifier(swappedParsed.table.trim())
-            : explicitSchema;
-        displayTable = `${swappedDb}.${actualTableName}`;
+        const rawSchemaInput =
+          input.schema !== undefined ? input.schema.trim() : explicitSchema;
+        const swappedParsedRaw = parseTableReference(rawSchemaInput);
+        const swappedParsed =
+          swappedParsedRaw.schema !== undefined
+            ? swappedParsedRaw
+            : isQuotedExplicitSchema && explicitSchema.includes(".")
+              ? parseTableReference(explicitSchema)
+              : swappedParsedRaw;
+        const swappedParsedSchema =
+          swappedParsed.schema !== undefined
+            ? unquoteIdentifier(swappedParsed.schema.trim())
+            : undefined;
+        actualTableName = explicitSchema;
+        if (swappedParsedSchema?.toLowerCase() === lowerSchema) {
+          swappedParsedFallbackTable = unquoteIdentifier(
+            swappedParsed.table.trim(),
+          );
+          displayTable = `${swappedDb}.${swappedParsedFallbackTable}`;
+        } else {
+          displayTable = `${swappedDb}.${actualTableName}`;
+        }
       }
     }
     if (!matchedDbName) {
+      if (hasLeadingUnquotedDotSchema) {
+        throw new InvalidIdentifierError(
+          input.schema ?? explicitSchema,
+          "Schema name cannot start or end with an unquoted dot",
+        );
+      }
       if (!isQuotedExplicitSchema && explicitSchema.includes(".")) {
         throw new InvalidIdentifierError(
           input.schema ?? explicitSchema,
           "Schema name cannot contain unquoted dots",
         );
       }
+      if (!rawName.includes(".")) {
+        for (const s of defaultSchemas) {
+          const p = quoteSingleIdentifier(s) + ".";
+          const checkSwapped = await queryMasterByName(adapter, p, explicitSchema);
+          if (checkSwapped.rows && checkSwapped.rows.length > 0) {
+            const checkOrig = await queryMasterByName(adapter, p, rawUnquotedTable);
+            if (!checkOrig.rows || checkOrig.rows.length === 0) {
+              schemaPart = rawUnquotedTable;
+              actualTableName = explicitSchema;
+              displayTable = `${rawUnquotedTable}.${explicitSchema}`;
+              break;
+            }
+          }
+        }
+      }
       schemaNotFound = true;
     } else {
       const prefix = quoteSingleIdentifier(matchedDbName) + ".";
-      sqlResult = await adapter.executeReadQuery(
-        `SELECT name, sql, type FROM ${prefix}sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
-        [actualTableName],
-      );
+      sqlResult = await queryMasterByName(adapter, prefix, actualTableName);
       if (sqlResult.rows && sqlResult.rows.length > 0) {
         foundSchema = matchedDbName;
-      } else if (parsed.schema?.toLowerCase() === lowerSchema) {
-        sqlResult = await adapter.executeReadQuery(
-          `SELECT name, sql, type FROM ${prefix}sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
-          [parsed.table],
-        );
+      } else if (
+        swappedParsedFallbackTable !== undefined ||
+        parsed.schema?.toLowerCase() === lowerSchema
+      ) {
+        const fallbackTable = swappedParsedFallbackTable ?? parsed.table;
+        sqlResult = await queryMasterByName(adapter, prefix, fallbackTable);
+        actualTableName = fallbackTable;
         if (sqlResult.rows && sqlResult.rows.length > 0) {
           foundSchema = matchedDbName;
-          actualTableName = parsed.table;
         }
       } else if (
         hasQuotedQualifiedFallback &&
@@ -228,10 +276,7 @@ export async function lookupVirtualTable(
       ) {
         quoteSingleIdentifier(parsedUnquoted.table);
         quoteSingleIdentifier(parsedUnquoted.schema);
-        sqlResult = await adapter.executeReadQuery(
-          `SELECT name, sql, type FROM ${prefix}sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
-          [parsedUnquoted.table],
-        );
+        sqlResult = await queryMasterByName(adapter, prefix, parsedUnquoted.table);
         actualTableName = parsedUnquoted.table;
         displayTable = `${matchedDbName}.${parsedUnquoted.table}`;
         if (sqlResult.rows && sqlResult.rows.length > 0) {
@@ -241,18 +286,10 @@ export async function lookupVirtualTable(
     }
   } else {
     if (schemaPart) {
-      const lowerSchema = schemaPart.toLowerCase();
-      const matchedDbName =
-        dbNames.find((n) => n.toLowerCase() === lowerSchema) ??
-        (lowerSchema === "main" || lowerSchema === "temp"
-          ? lowerSchema
-          : undefined);
+      const matchedDbName = findDbName(dbNames, schemaPart.toLowerCase());
       if (matchedDbName) {
         const prefix = quoteSingleIdentifier(matchedDbName) + ".";
-        sqlResult = await adapter.executeReadQuery(
-          `SELECT name, sql, type FROM ${prefix}sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
-          [actualTableName],
-        );
+        sqlResult = await queryMasterByName(adapter, prefix, actualTableName);
         if (sqlResult.rows && sqlResult.rows.length > 0) {
           foundSchema = matchedDbName;
         }
@@ -267,9 +304,10 @@ export async function lookupVirtualTable(
       let firstNonVirtualSchema = "";
       for (const schema of defaultSchemas) {
         const prefix = quoteSingleIdentifier(schema) + ".";
-        const candidateResult = await adapter.executeReadQuery(
-          `SELECT name, sql, type FROM ${prefix}sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
-          [fallbackTableName],
+        const candidateResult = await queryMasterByName(
+          adapter,
+          prefix,
+          fallbackTableName,
         );
         if (candidateResult.rows && candidateResult.rows.length > 0) {
           const firstRow = candidateResult.rows[0];
@@ -305,20 +343,15 @@ export async function lookupVirtualTable(
       hasQuotedQualifiedFallback &&
       parsedUnquoted?.schema !== undefined
     ) {
-      const lowerUnquotedSchema = parsedUnquoted.schema.toLowerCase();
-      const matchedDbName =
-        dbNames.find((n) => n.toLowerCase() === lowerUnquotedSchema) ??
-        (lowerUnquotedSchema === "main" || lowerUnquotedSchema === "temp"
-          ? lowerUnquotedSchema
-          : undefined);
+      const matchedDbName = findDbName(
+        dbNames,
+        parsedUnquoted.schema.toLowerCase(),
+      );
       if (matchedDbName) {
         quoteSingleIdentifier(parsedUnquoted.table);
         quoteSingleIdentifier(parsedUnquoted.schema);
         const prefix = quoteSingleIdentifier(matchedDbName) + ".";
-        sqlResult = await adapter.executeReadQuery(
-          `SELECT name, sql, type FROM ${prefix}sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
-          [parsedUnquoted.table],
-        );
+        sqlResult = await queryMasterByName(adapter, prefix, parsedUnquoted.table);
         schemaPart = matchedDbName;
         actualTableName = parsedUnquoted.table;
         displayTable = `${matchedDbName}.${parsedUnquoted.table}`;
