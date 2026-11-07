@@ -6,7 +6,10 @@ import {
   splitDottedTableColumn,
 } from "../helpers.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
-import { quoteSingleIdentifier } from "../../../../../utils/index.js";
+import {
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../../utils/index.js";
 import { resolveAliasesMoved } from "../../../types.js";
 import { ValidationError } from "../../../../../utils/errors/index.js";
 import { OutlierSchema } from "../../../schemas/stats.js";
@@ -159,7 +162,9 @@ export async function resolveOutlierInputAndTarget(
   ) {
     const rec = aliasedParams as Record<string, unknown>;
     if (typeof rec["table"] === "string" && rec["column"] === undefined) {
-      const split = splitDottedTableColumn(rec["table"]);
+      const split =
+        splitDottedTableColumn(rec["table"]) ??
+        splitDottedTableColumn(unquoteIdentifier(rec["table"]));
       if (split !== null) {
         unsplitTableCandidate = rec["table"];
         rec["table"] = split.table;
@@ -169,7 +174,9 @@ export async function resolveOutlierInputAndTarget(
       typeof rec["column"] === "string" &&
       rec["table"] === undefined
     ) {
-      const split = splitDottedTableColumn(rec["column"]);
+      const split =
+        splitDottedTableColumn(rec["column"]) ??
+        splitDottedTableColumn(unquoteIdentifier(rec["column"]));
       if (split !== null) {
         rec["table"] = split.table;
         rec["column"] = split.column;
@@ -197,9 +204,15 @@ export async function resolveOutlierInputAndTarget(
     typeof rawObj["table"] === "string" &&
     typeof rawObj["column"] === "string" &&
     typeof rawObj["method"] === "string" &&
-    !["iqr", "zscore", "z-score", "z_score", "interquartile", ""].includes(
-      rawObj["method"].trim().toLowerCase(),
-    )
+    ![
+      "iqr",
+      "zscore",
+      "z-score",
+      "z_score",
+      "interquartile",
+      "interquartile_range",
+      "",
+    ].includes(rawObj["method"].trim().toLowerCase())
   ) {
     const cleanSchema = rawObj["table"]
       .trim()
@@ -284,7 +297,9 @@ export async function resolveOutlierInputAndTarget(
     }
     let recovered: { schema: string; table: string } | undefined;
     if (!input.table.includes(".") && input.column.includes(".")) {
-      const splitCol = splitDottedTableColumn(input.column);
+      const splitCol =
+        splitDottedTableColumn(input.column) ??
+        splitDottedTableColumn(unquoteIdentifier(input.column));
       if (splitCol !== null) {
         try {
           recovered = await validateTableExists(
@@ -308,7 +323,9 @@ export async function resolveOutlierInputAndTarget(
       }
     }
     if (!recovered && input.table.includes(".")) {
-      const splitSwapped = splitDottedTableColumn(input.table);
+      const splitSwapped =
+        splitDottedTableColumn(input.table) ??
+        splitDottedTableColumn(unquoteIdentifier(input.table));
       const dotIdx = input.table.indexOf(".");
       const partA =
         splitSwapped !== null
@@ -333,6 +350,23 @@ export async function resolveOutlierInputAndTarget(
           } catch {
             // ignore
           }
+        }
+      }
+      if (!recovered && rawObj["method"] === undefined) {
+        let partAExists = false;
+        try {
+          await validateTableExists(adapter, partA);
+          partAExists = true;
+        } catch {
+          // ignore
+        }
+        if (partAExists) {
+          OutlierSchema.parse({
+            ...rawObj,
+            table: partA,
+            column: partB,
+            method: input.column,
+          });
         }
       }
     }

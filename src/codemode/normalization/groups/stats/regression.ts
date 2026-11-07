@@ -152,15 +152,46 @@ export function normalizeStatsRegression(
       !isNumericArg(args[1]) &&
       !isDegreeString(args[1])
     ) {
-      const split0 = splitUnquotedDotted(args[0]);
+      const stripOuterQuotes = (s: string): string => {
+        const t = s.trim();
+        if (
+          t.length >= 2 &&
+          ((t.startsWith('"') && t.endsWith('"')) ||
+            (t.startsWith("'") && t.endsWith("'")) ||
+            (t.startsWith("`") && t.endsWith("`")) ||
+            (t.startsWith("[") && t.endsWith("]")))
+        ) {
+          return t.slice(1, -1).trim();
+        }
+        return t;
+      };
+      const split0 =
+        splitUnquotedDotted(args[0]) ??
+        splitUnquotedDotted(stripOuterQuotes(args[0]));
       if (
         split0 !== null &&
+        !["main", "temp"].includes(
+          split0.table
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+            .toLowerCase(),
+        ) &&
         (args.length === 2 ||
           isNumericArg(args[2]) ||
           isDegreeString(args[2]) ||
           isWhereString(args[2]) ||
           isRecord(args[2]) ||
-          Array.isArray(args[2]))
+          (Array.isArray(args[2]) && !isTwoColArrayOrSet(args[2]))) &&
+        !(
+          args.length >= 3 &&
+          ["main", "temp"].includes(
+            args[1]
+              .trim()
+              .replace(/^["'`[]|["'`\]]$/g, "")
+              .trim()
+              .toLowerCase(),
+          )
+        )
       ) {
         args = [split0.table, split0.column, ...args.slice(1)];
       }
@@ -181,7 +212,7 @@ export function normalizeStatsRegression(
       const isSwappedMainOrTemp =
         !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
         ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
-        !cleanArg0.includes(".");
+        !/^(?:main|temp)\./i.test(cleanArg0);
       const isTupleAt2 =
         isTwoColArrayOrSet(args[2]) || isTwoColString(args[2]);
       const thirdIsColsRecord =

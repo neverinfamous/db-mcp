@@ -8,6 +8,7 @@ import {
 } from "../helpers.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import { resolveAliasesMoved } from "../../../types.js";
+import { unquoteIdentifier } from "../../../../../utils/index.js";
 import { ValidationError } from "../../../../../utils/errors/index.js";
 import { RegressionSchema } from "../../../schemas/stats.js";
 import type { z } from "zod";
@@ -216,7 +217,9 @@ export async function resolveRegressionInputAndColumns(
       typeof rec["table"] === "string" && rec["table"].trim() !== "";
     if (!hasTable) {
       if (typeof rec["xColumn"] === "string" && rec["xColumn"].includes(".")) {
-        const split = splitDottedTableColumn(rec["xColumn"]);
+        const split =
+          splitDottedTableColumn(rec["xColumn"]) ??
+          splitDottedTableColumn(unquoteIdentifier(rec["xColumn"]));
         if (split) {
           rec["table"] = split.table;
           rec["xColumn"] = split.column;
@@ -225,7 +228,9 @@ export async function resolveRegressionInputAndColumns(
         typeof rec["yColumn"] === "string" &&
         rec["yColumn"].includes(".")
       ) {
-        const split = splitDottedTableColumn(rec["yColumn"]);
+        const split =
+          splitDottedTableColumn(rec["yColumn"]) ??
+          splitDottedTableColumn(unquoteIdentifier(rec["yColumn"]));
         if (split) {
           rec["table"] = split.table;
           rec["yColumn"] = split.column;
@@ -236,7 +241,9 @@ export async function resolveRegressionInputAndColumns(
       rec["xColumn"] === undefined &&
       typeof rec["yColumn"] === "string"
     ) {
-      const split = splitDottedTableColumn(rec["table"]);
+      const split =
+        splitDottedTableColumn(rec["table"]) ??
+        splitDottedTableColumn(unquoteIdentifier(rec["table"]));
       if (split !== null) {
         unsplitTableCandidate = rec["table"];
         rec["table"] = split.table;
@@ -247,7 +254,9 @@ export async function resolveRegressionInputAndColumns(
       typeof rec["xColumn"] === "string" &&
       rec["yColumn"] === undefined
     ) {
-      const split = splitDottedTableColumn(rec["table"]);
+      const split =
+        splitDottedTableColumn(rec["table"]) ??
+        splitDottedTableColumn(unquoteIdentifier(rec["table"]));
       if (
         split !== null &&
         !["main", "temp"].includes(
@@ -299,7 +308,9 @@ export async function resolveRegressionInputAndColumns(
       | Awaited<ReturnType<typeof validateTableExists>>
       | undefined;
     if (!input.table.includes(".") && input.xColumn.includes(".")) {
-      const splitCol = splitDottedTableColumn(input.xColumn);
+      const splitCol =
+        splitDottedTableColumn(input.xColumn) ??
+        splitDottedTableColumn(unquoteIdentifier(input.xColumn));
       if (splitCol !== null) {
         for (const candidate of [
           `${input.table}.${splitCol.table}`,
@@ -317,7 +328,9 @@ export async function resolveRegressionInputAndColumns(
       }
     }
     if (!recovered && input.table.includes(".")) {
-      const splitSwapped = splitDottedTableColumn(input.table);
+      const splitSwapped =
+        splitDottedTableColumn(input.table) ??
+        splitDottedTableColumn(unquoteIdentifier(input.table));
       const dotIdx = input.table.indexOf(".");
       const partA =
         splitSwapped !== null
@@ -354,6 +367,28 @@ export async function resolveRegressionInputAndColumns(
               }
             }
           }
+        }
+      }
+      const aliasedRec =
+        typeof aliasedParams === "object" && aliasedParams !== null
+          ? (aliasedParams as Record<string, unknown>)
+          : {};
+      if (!recovered && aliasedRec["degree"] === undefined) {
+        let partAExists = false;
+        try {
+          await validateTableExists(adapter, partA);
+          partAExists = true;
+        } catch {
+          // ignore
+        }
+        if (partAExists) {
+          RegressionSchema.parse({
+            ...aliasedRec,
+            table: partA,
+            xColumn: partB,
+            yColumn: input.xColumn,
+            degree: input.yColumn,
+          });
         }
       }
     }

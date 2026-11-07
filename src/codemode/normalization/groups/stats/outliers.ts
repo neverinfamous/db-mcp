@@ -109,7 +109,33 @@ export function normalizeStatsOutliers(
       return { table: tablePart, column: columnPart };
     };
     if (args.length >= 2 && typeof args[0] === "string") {
-      const split0 = splitUnquotedDotted(args[0]);
+      const stripOuterQuotes = (s: string): string => {
+        const t = s.trim();
+        if (
+          t.length >= 2 &&
+          ((t.startsWith('"') && t.endsWith('"')) ||
+            (t.startsWith("'") && t.endsWith("'")) ||
+            (t.startsWith("`") && t.endsWith("`")) ||
+            (t.startsWith("[") && t.endsWith("]")))
+        ) {
+          return t.slice(1, -1).trim();
+        }
+        return t;
+      };
+      const split0 =
+        splitUnquotedDotted(args[0]) ??
+        splitUnquotedDotted(stripOuterQuotes(args[0]));
+      const secondHasColumnKey =
+        isRecord(args[1]) &&
+        ("column" in args[1] ||
+          "columnName" in args[1] ||
+          "column_name" in args[1] ||
+          "col" in args[1] ||
+          "field" in args[1] ||
+          "valueColumn" in args[1] ||
+          "value_column" in args[1] ||
+          "targetColumn" in args[1] ||
+          "target_column" in args[1]);
       if (
         split0 !== null &&
         !["main", "temp"].includes(
@@ -118,6 +144,7 @@ export function normalizeStatsOutliers(
             .trim()
             .toLowerCase(),
         ) &&
+        !secondHasColumnKey &&
         (isMethodString(args[1]) ||
           isNumericArg(args[1]) ||
           isWhereString(args[1]) ||
@@ -125,65 +152,6 @@ export function normalizeStatsOutliers(
           isRecord(args[1]))
       ) {
         args = [split0.table, split0.column, ...args.slice(1)];
-      } else if (
-        split0 !== null &&
-        args.length >= 3 &&
-        typeof args[1] === "string" &&
-        !isMethodString(args[1]) &&
-        !isNumericArg(args[1]) &&
-        !isWhereString(args[1]) &&
-        (isMethodString(args[2]) ||
-          isNumericArg(args[2]) ||
-          isWhereString(args[2]) ||
-          Array.isArray(args[2]) ||
-          isRecord(args[2]))
-      ) {
-        const cleanArg1 = args[1]
-          .trim()
-          .replace(/^["'`[]|["'`\]]$/g, "")
-          .trim();
-        if (cleanArg1 !== "" && !cleanArg1.includes(".")) {
-          const combinedTbl =
-            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(split0.table) ||
-            /^["'`[].*["'`\]]$/.test(split0.table)
-              ? `${cleanArg1}.${split0.table}`
-              : `"${cleanArg1}"."${split0.table.replace(/"/g, '""')}"`;
-          args = [combinedTbl, split0.column, ...args.slice(2)];
-        }
-      } else if (
-        typeof args[1] === "string" &&
-        !isMethodString(args[1]) &&
-        !isNumericArg(args[1]) &&
-        !isWhereString(args[1])
-      ) {
-        const rawArg0 = args[0].trim();
-        const cleanArg0 = rawArg0
-          .replace(/^["'`[]|["'`\]]$/g, "")
-          .trim();
-        const split1 = splitUnquotedDotted(args[1]);
-        const isValidRest =
-          args.length === 2 ||
-          isMethodString(args[2]) ||
-          isNumericArg(args[2]) ||
-          isWhereString(args[2]) ||
-          Array.isArray(args[2]) ||
-          isRecord(args[2]);
-        if (
-          split1 !== null &&
-          cleanArg0 !== "" &&
-          !cleanArg0.includes(".") &&
-          !isWhereString(args[0]) &&
-          !isNumericArg(args[0]) &&
-          !isMethodString(args[0]) &&
-          isValidRest
-        ) {
-          const combinedTbl =
-            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(split1.table) ||
-            /^["'`[].*["'`\]]$/.test(split1.table)
-              ? `${cleanArg0}.${split1.table}`
-              : `"${cleanArg0}"."${split1.table.replace(/"/g, '""')}"`;
-          args = [combinedTbl, split1.column, ...args.slice(2)];
-        }
       }
     }
     if (
@@ -201,7 +169,7 @@ export function normalizeStatsOutliers(
       const isSwappedMainOrTemp =
         !isKnownSchema &&
         ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
-        !cleanArg0.includes(".");
+        !/^(?:main|temp)\./i.test(cleanArg0);
       const thirdIsColRecord =
         isRecord(args[2]) &&
         !(

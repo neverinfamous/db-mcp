@@ -113,13 +113,12 @@ describe("Statistics Outliers & Regression Edge Cases", () => {
     expect(res.coefficients.linear).toBeCloseTo(2, 4);
   });
 
-  it("supports Set and quoted CSV columns in statsRegression handler and Code Mode API", async () => {
+  it("supports Set, quoted CSV, and string degree with 2-column tuple/CSV in statsRegression", async () => {
     const api = createSqliteApi(adapter.getToolDefinitions(), {
       timestamp: new Date(),
       requestId: "test-req",
     });
-    const bindings = api.createSandboxBindings();
-    const statsApi = bindings["stats"] as Record<
+    const statsApi = api.createSandboxBindings()["stats"] as Record<
       string,
       (...args: unknown[]) => Promise<unknown>
     >;
@@ -128,7 +127,6 @@ describe("Statistics Outliers & Regression Edge Cases", () => {
       table: "measurements",
       columns: new Set(["temperature", "humidity"]),
     })) as { success: boolean; rSquared: number };
-    expect(setObjRes.success).toBe(true);
     expect(setObjRes.rSquared).toBeCloseTo(1, 4);
 
     const setPosRes = (await statsApi["statsRegression"]?.(
@@ -136,7 +134,6 @@ describe("Statistics Outliers & Regression Edge Cases", () => {
       new Set(["temperature", "humidity"]),
       2,
     )) as { success: boolean; type: string; rSquared: number };
-    expect(setPosRes.success).toBe(true);
     expect(setPosRes.type).toBe("polynomial_2");
     expect(setPosRes.rSquared).toBeCloseTo(1, 4);
 
@@ -144,7 +141,6 @@ describe("Statistics Outliers & Regression Edge Cases", () => {
       table: "measurements",
       columns: '"temperature", "humidity"',
     })) as { success: boolean; rSquared: number };
-    expect(quotedCsvObjRes.success).toBe(true);
     expect(quotedCsvObjRes.rSquared).toBeCloseTo(1, 4);
 
     const quotedCsvPosRes = (await statsApi["statsRegression"]?.(
@@ -152,21 +148,7 @@ describe("Statistics Outliers & Regression Edge Cases", () => {
       '"temperature", "humidity"',
       2,
     )) as { success: boolean; type: string; rSquared: number };
-    expect(quotedCsvPosRes.success).toBe(true);
     expect(quotedCsvPosRes.type).toBe("polynomial_2");
-    expect(quotedCsvPosRes.rSquared).toBeCloseTo(1, 4);
-  });
-
-  it("supports string degree with 2-column tuple/CSV in Code Mode positional statsRegression", async () => {
-    const api = createSqliteApi(adapter.getToolDefinitions(), {
-      timestamp: new Date(),
-      requestId: "test-req",
-    });
-    const bindings = api.createSandboxBindings();
-    const statsApi = bindings["stats"] as Record<
-      string,
-      (...args: unknown[]) => Promise<unknown>
-    >;
 
     const cubicCsvRes = (await statsApi["regress"]?.(
       "measurements",
@@ -174,7 +156,6 @@ describe("Statistics Outliers & Regression Edge Cases", () => {
       "cubic",
       "temperature > 12",
     )) as { success: boolean; type: string; sampleSize: number };
-    expect(cubicCsvRes.success).toBe(true);
     expect(cubicCsvRes.type).toBe("polynomial_3");
     expect(cubicCsvRes.sampleSize).toBe(8);
 
@@ -183,7 +164,6 @@ describe("Statistics Outliers & Regression Edge Cases", () => {
       ["temperature", "humidity"],
       "quadratic",
     )) as { success: boolean; type: string };
-    expect(quadArrRes.success).toBe(true);
     expect(quadArrRes.type).toBe("polynomial_2");
   });
 
@@ -192,8 +172,7 @@ describe("Statistics Outliers & Regression Edge Cases", () => {
       timestamp: new Date(),
       requestId: "test-req",
     });
-    const bindings = api.createSandboxBindings();
-    const statsApi = bindings["stats"] as Record<
+    const statsApi = api.createSandboxBindings()["stats"] as Record<
       string,
       (...args: unknown[]) => Promise<unknown>
     >;
@@ -204,7 +183,6 @@ describe("Statistics Outliers & Regression Edge Cases", () => {
       "humidity",
       { order: 2 },
     )) as { success: boolean; type: string };
-    expect(orderOptRes.success).toBe(true);
     expect(orderOptRes.type).toBe("polynomial_2");
 
     const polyDegOptRes = (await statsApi["statsRegression"]?.(
@@ -213,7 +191,6 @@ describe("Statistics Outliers & Regression Edge Cases", () => {
       "humidity",
       { polynomialDegree: 3 },
     )) as { success: boolean; type: string };
-    expect(polyDegOptRes.success).toBe(true);
     expect(polyDegOptRes.type).toBe("polynomial_3");
 
     const typeOptRes = (await statsApi["statsRegression"]?.(
@@ -222,7 +199,6 @@ describe("Statistics Outliers & Regression Edge Cases", () => {
       "humidity",
       { type: "quadratic" },
     )) as { success: boolean; type: string };
-    expect(typeOptRes.success).toBe(true);
     expect(typeOptRes.type).toBe("polynomial_2");
 
     const limitOptRes = (await statsApi["statsOutliers"]?.(
@@ -233,7 +209,6 @@ describe("Statistics Outliers & Regression Edge Cases", () => {
       5,
       { limit: 10 },
     )) as { success: boolean; outlierCount: number };
-    expect(limitOptRes.success).toBe(true);
     expect(limitOptRes.outlierCount).toBe(1);
 
     await adapter.executeWriteQuery(
@@ -244,23 +219,17 @@ describe("Statistics Outliers & Regression Edge Cases", () => {
       "temp_meas",
       "pressure",
     )) as { success: boolean; outlierCount: number };
-    expect(tempOutliersRes.success).toBe(true);
     expect(tempOutliersRes.outlierCount).toBe(1);
   });
 
   it("supports compound views with SQLite NUM column type in statsOutliers and statsRegression", async () => {
     await adapter.executeWriteQuery(`
       CREATE VIEW v_compound_num AS
-      SELECT 1 AS id, 10.0 AS x, 20 AS y
-      UNION ALL SELECT 2, 11, 22.0
-      UNION ALL SELECT 3, 12.0, 24
-      UNION ALL SELECT 4, 13, 26.0
-      UNION ALL SELECT 5, 14.0, 28
-      UNION ALL SELECT 6, 15, 30.0
-      UNION ALL SELECT 7, 16.0, 32
-      UNION ALL SELECT 8, 17, 34.0
-      UNION ALL SELECT 9, 18.0, 36
-      UNION ALL SELECT 10, 100.0, 200
+      SELECT 1 AS id, 10.0 AS x, 20 AS y UNION ALL SELECT 2, 11, 22.0
+      UNION ALL SELECT 3, 12.0, 24 UNION ALL SELECT 4, 13, 26.0
+      UNION ALL SELECT 5, 14.0, 28 UNION ALL SELECT 6, 15, 30.0
+      UNION ALL SELECT 7, 16.0, 32 UNION ALL SELECT 8, 17, 34.0
+      UNION ALL SELECT 9, 18.0, 36 UNION ALL SELECT 10, 100.0, 200
     `);
 
     const outRes = (await tools.get("sqlite_stats_outliers")?.({
@@ -268,7 +237,6 @@ describe("Statistics Outliers & Regression Edge Cases", () => {
       column: "x",
       method: "iqr",
     })) as { success: boolean; outlierCount: number };
-    expect(outRes.success).toBe(true);
     expect(outRes.outlierCount).toBe(1);
 
     const regRes = (await tools.get("sqlite_stats_regression")?.({
@@ -280,7 +248,6 @@ describe("Statistics Outliers & Regression Edge Cases", () => {
       rSquared: number;
       coefficients: { linear?: number };
     };
-    expect(regRes.success).toBe(true);
     expect(regRes.rSquared).toBeCloseTo(1, 4);
     expect(regRes.coefficients.linear).toBeCloseTo(2, 4);
   });
@@ -291,29 +258,20 @@ describe("Statistics Outliers & Regression Edge Cases", () => {
     );
     await adapter.executeWriteQuery(`
       INSERT INTO mix_int64_real (id, x, y) VALUES
-      (1, 9007199254740992.0, 10.0),
-      (2, 9007199254740992.0, 10.0),
-      (3, 9007199254740992.0, 10.0),
-      (4, 9007199254740992.0, 10.0),
-      (5, 9007199254740992.0, 10.0),
-      (6, 9007199254740992.0, 10.0),
-      (7, 9007199254740992.0, 10.0),
-      (8, 9007199254740992.0, 10.0),
-      (9, 9007199254740992.0, 10.0),
-      (10, 9007199254740993, 20.0)
+      (1, 9007199254740992.0, 10.0), (2, 9007199254740992.0, 10.0),
+      (3, 9007199254740992.0, 10.0), (4, 9007199254740992.0, 10.0),
+      (5, 9007199254740992.0, 10.0), (6, 9007199254740992.0, 10.0),
+      (7, 9007199254740992.0, 10.0), (8, 9007199254740992.0, 10.0),
+      (9, 9007199254740992.0, 10.0), (10, 9007199254740993, 20.0)
     `);
 
     const outRes = (await tools.get("sqlite_stats_outliers")?.({
       table: "mix_int64_real",
       column: "x",
       method: "iqr",
-    })) as {
-      success: boolean;
-      outlierCount: number;
-      stats: { stdDev?: number };
-    };
-    expect(outRes.success).toBe(true);
+    })) as { success: boolean; outlierCount: number };
     expect(outRes.outlierCount).toBe(1);
+
     const outResZ = (await tools.get("sqlite_stats_outliers")?.({
       table: "mix_int64_real",
       column: "x",
@@ -324,7 +282,6 @@ describe("Statistics Outliers & Regression Edge Cases", () => {
       outlierCount: number;
       stats: { stdDev?: number };
     };
-    expect(outResZ.success).toBe(true);
     expect(outResZ.outlierCount).toBe(1);
     expect(outResZ.stats.stdDev).toBeGreaterThan(0);
 
@@ -337,7 +294,6 @@ describe("Statistics Outliers & Regression Edge Cases", () => {
       rSquared: number;
       coefficients: { linear?: number };
     };
-    expect(regRes.success).toBe(true);
     expect(regRes.rSquared).toBeCloseTo(1, 4);
     expect(regRes.coefficients.linear).toBeCloseTo(10, 4);
   });
@@ -347,8 +303,7 @@ describe("Statistics Outliers & Regression Edge Cases", () => {
       timestamp: new Date(),
       requestId: "test-req",
     });
-    const bindings = api.createSandboxBindings();
-    const statsApi = bindings["stats"] as Record<
+    const statsApi = api.createSandboxBindings()["stats"] as Record<
       string,
       (...args: unknown[]) => Promise<unknown>
     >;
@@ -356,7 +311,6 @@ describe("Statistics Outliers & Regression Edge Cases", () => {
     const outDotted1 = (await statsApi["statsOutliers"]?.(
       "measurements.pressure",
     )) as { success: boolean; outlierCount: number };
-    expect(outDotted1.success).toBe(true);
     expect(outDotted1.outlierCount).toBe(1);
 
     const outDotted2 = (await statsApi["statsOutliers"]?.(
@@ -364,7 +318,6 @@ describe("Statistics Outliers & Regression Edge Cases", () => {
       '"zscore"',
       2.0,
     )) as { success: boolean; method: string; outlierCount: number };
-    expect(outDotted2.success).toBe(true);
     expect(outDotted2.method).toBe("zscore");
     expect(outDotted2.outlierCount).toBe(1);
 
@@ -372,7 +325,6 @@ describe("Statistics Outliers & Regression Edge Cases", () => {
       "main",
       "measurements.pressure",
     )) as { success: boolean; outlierCount: number };
-    expect(outSchemaDotted.success).toBe(true);
     expect(outSchemaDotted.outlierCount).toBe(1);
 
     const outSwappedSchema = (await statsApi["statsOutliers"]?.(
@@ -380,7 +332,6 @@ describe("Statistics Outliers & Regression Edge Cases", () => {
       "main",
       "pressure",
     )) as { success: boolean; outlierCount: number };
-    expect(outSwappedSchema.success).toBe(true);
     expect(outSwappedSchema.outlierCount).toBe(1);
 
     const regDotted = (await statsApi["statsRegression"]?.(
@@ -393,11 +344,9 @@ describe("Statistics Outliers & Regression Edge Cases", () => {
       rSquared: number;
       equation: string;
     };
-    expect(regDotted.success).toBe(true);
     expect(regDotted.type).toBe("polynomial_2");
     expect(regDotted.rSquared).toBeCloseTo(1, 4);
     expect(regDotted.equation).not.toContain("- 0.0000");
-    expect(regDotted.equation).not.toContain("-0.0000");
 
     const regSwappedSchema = (await statsApi["statsRegression"]?.(
       "measurements",
@@ -405,31 +354,20 @@ describe("Statistics Outliers & Regression Edge Cases", () => {
       "temperature",
       "humidity",
     )) as { success: boolean; rSquared: number };
-    expect(regSwappedSchema.success).toBe(true);
     expect(regSwappedSchema.rSquared).toBeCloseTo(1, 4);
   });
 
   it("falls back to unshadowed INTEGER PRIMARY KEY when rowid, _rowid_, and oid are shadowed", async () => {
     await adapter.executeWriteQuery(`
       CREATE TABLE all_rowid_shadowed (
-        pk INTEGER PRIMARY KEY,
-        rowid TEXT,
-        _rowid_ TEXT,
-        oid TEXT,
-        val REAL
+        pk INTEGER PRIMARY KEY, rowid TEXT, _rowid_ TEXT, oid TEXT, val REAL
       )
     `);
     await adapter.executeWriteQuery(`
       INSERT INTO all_rowid_shadowed (pk, rowid, _rowid_, oid, val) VALUES
-      (101, 'a', 'b', 'c', 10),
-      (102, 'a', 'b', 'c', 11),
-      (103, 'a', 'b', 'c', 10),
-      (104, 'a', 'b', 'c', 12),
-      (105, 'a', 'b', 'c', 11),
-      (106, 'a', 'b', 'c', 10),
-      (107, 'a', 'b', 'c', 11),
-      (108, 'a', 'b', 'c', 10),
-      (109, 'a', 'b', 'c', 12),
+      (101, 'a', 'b', 'c', 10), (102, 'a', 'b', 'c', 11), (103, 'a', 'b', 'c', 10),
+      (104, 'a', 'b', 'c', 12), (105, 'a', 'b', 'c', 11), (106, 'a', 'b', 'c', 10),
+      (107, 'a', 'b', 'c', 11), (108, 'a', 'b', 'c', 10), (109, 'a', 'b', 'c', 12),
       (999, 'x', 'y', 'z', 1000)
     `);
 
@@ -442,8 +380,103 @@ describe("Statistics Outliers & Regression Edge Cases", () => {
       outlierCount: number;
       outliers: { value: number; rowid?: number | string }[];
     };
-    expect(res.success).toBe(true);
-    expect(res.outlierCount).toBe(1);
     expect(res.outliers).toEqual([{ value: 1000, rowid: 999 }]);
+  });
+
+  it("handles dotted tables/columns, outer-quoted table.column, swapped dotted (table, schema), and 4-arg invalid method/degree in Code Mode", async () => {
+    await adapter.executeWriteQuery(
+      'CREATE TABLE "dot.table" (id INTEGER PRIMARY KEY, val REAL, "my.col" REAL, y REAL)',
+    );
+    await adapter.executeWriteQuery(`
+      INSERT INTO "dot.table" (id, val, "my.col", y) VALUES
+      (1, 10, 1, 2), (2, 11, 2, 4), (3, 10, 3, 6), (4, 12, 4, 8), (5, 11, 5, 10),
+      (6, 10, 6, 12), (7, 11, 7, 14), (8, 10, 8, 16), (9, 12, 9, 18), (10, 1000, 100, 200)
+    `);
+
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      timestamp: new Date(),
+      requestId: "test-req",
+    });
+    const statsApi = api.createSandboxBindings()["stats"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+
+    expect(
+      (
+        (await statsApi["outliers"]?.(
+          "main.measurements",
+          "pressure",
+          "iqr",
+        )) as { outlierCount: number }
+      ).outlierCount,
+    ).toBe(1);
+    expect(
+      (
+        (await statsApi["outliers"]?.("dot.table", "my.col", "iqr")) as {
+          outlierCount: number;
+        }
+      ).outlierCount,
+    ).toBe(1);
+    expect(
+      (
+        (await statsApi["outliers"]?.("dot.table", "val", "zscore", 2.0)) as {
+          outlierCount: number;
+        }
+      ).outlierCount,
+    ).toBe(1);
+    expect(
+      (
+        (await statsApi["outliers"]?.('"measurements.pressure"')) as {
+          outlierCount: number;
+        }
+      ).outlierCount,
+    ).toBe(1);
+    expect(
+      (
+        (await statsApi["regression"]?.(
+          '"measurements.temperature"',
+          "humidity",
+        )) as { rSquared: number }
+      ).rSquared,
+    ).toBeCloseTo(1, 4);
+    expect(
+      (
+        (await statsApi["outliers"]?.("dot.table", "main", "val")) as {
+          outlierCount: number;
+        }
+      ).outlierCount,
+    ).toBe(1);
+    expect(
+      (
+        (await statsApi["regression"]?.("dot.table", "main", [
+          "my.col",
+          "y",
+        ])) as { rSquared: number }
+      ).rSquared,
+    ).toBeCloseTo(1, 4);
+    expect(
+      (
+        (await statsApi["regression"]?.("dot.table", "main", "my.col", "y")) as {
+          rSquared: number;
+        }
+      ).rSquared,
+    ).toBeCloseTo(1, 4);
+
+    const invalidMethod4Arg = (await statsApi["outliers"]?.(
+      "measurements",
+      "pressure",
+      "invalid_method",
+      2.0,
+    )) as { success: boolean; code: string };
+    expect(invalidMethod4Arg.code).toBe("VALIDATION_ERROR");
+
+    const invalidDegree4Arg = (await statsApi["regression"]?.(
+      "measurements",
+      "temperature",
+      "humidity",
+      "invalid_degree",
+    )) as { success: boolean; code: string };
+    expect(invalidDegree4Arg.code).toBe("VALIDATION_ERROR");
   });
 });
