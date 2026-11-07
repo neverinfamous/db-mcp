@@ -131,6 +131,13 @@ describe("Admin Tools - Reindex", () => {
       })) as { success: boolean; sql: string };
       expect(cmTrailingOpts.success).toBe(true);
       expect(cmTrailingOpts.sql).toBe('REINDEX "main"."test_table"');
+
+      const cmLeadingOpts = (await reindexFn?.(
+        { target: "test_table" },
+        "main",
+      )) as { success: boolean; sql: string };
+      expect(cmLeadingOpts.success).toBe(true);
+      expect(cmLeadingOpts.sql).toBe('REINDEX "main"."test_table"');
     });
 
     it("should support unquoted dotted table and index names in main and temp schemas", async () => {
@@ -286,6 +293,13 @@ describe("Admin Tools - Reindex", () => {
       expect(rSwappedDotted.success).toBe(true);
       expect(rSwappedDotted.sql).toBe('REINDEX "att_db"."dot.tbl"');
       await adapter.rawQuery("DETACH DATABASE att_db");
+
+      const rSwappedMainDotted = (await tools.get("sqlite_reindex")?.({
+        target: "main",
+        schema: "main.dot_reindex",
+      })) as { success: boolean; sql: string };
+      expect(rSwappedMainDotted.success).toBe(true);
+      expect(rSwappedMainDotted.sql).toBe('REINDEX "main"."main.dot_reindex"');
     });
   });
 });

@@ -240,8 +240,15 @@ export function normalizeAdminAnalyzeAndPragma(
   scopedKey: string | undefined,
   groupName?: string,
 ): Record<string, unknown> | undefined {
-  const { args } = state;
-  let { effectiveParamMapping } = state;
+  let { args, effectiveParamMapping } = state;
+  if (
+    (methodName === "reindex" || scopedKey === "admin.reindex") &&
+    args.length >= 2 &&
+    isRecord(args[0]) &&
+    typeof args[1] === "string"
+  ) {
+    args = [...args.slice(1), args[0]];
+  }
   if (
     (methodName === "reindex" || scopedKey === "admin.reindex") &&
     args.length >= 2 &&

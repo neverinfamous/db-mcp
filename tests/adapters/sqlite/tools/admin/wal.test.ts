@@ -247,6 +247,44 @@ describe("Admin Tools - WAL Management", () => {
       expect(resSchemaThenOpts.success).toBe(true);
       expect(resSchemaThenOpts.journalMode.toLowerCase()).toBe("wal");
 
+      const resOptsThenSchema = (await walFn?.(
+        { action: "status" },
+        "main",
+      )) as {
+        success: boolean;
+        journalMode: string;
+      };
+      expect(resOptsThenSchema.success).toBe(true);
+      expect(resOptsThenSchema.journalMode.toLowerCase()).toBe("wal");
+
+      const resModeFirstCp = (await walFn?.("TRUNCATE", "checkpoint")) as {
+        success: boolean;
+        journalMode: string;
+      };
+      expect(resModeFirstCp.success).toBe(true);
+      expect(resModeFirstCp.journalMode.toLowerCase()).toBe("wal");
+
+      const resModeFirstCp3Arg = (await walFn?.(
+        "TRUNCATE",
+        "checkpoint",
+        "main",
+      )) as {
+        success: boolean;
+        journalMode: string;
+      };
+      expect(resModeFirstCp3Arg.success).toBe(true);
+      expect(resModeFirstCp3Arg.journalMode.toLowerCase()).toBe("wal");
+
+      const resOptsThenMode = (await walFn?.(
+        { action: "checkpoint" },
+        "TRUNCATE",
+      )) as {
+        success: boolean;
+        journalMode: string;
+      };
+      expect(resOptsThenMode.success).toBe(true);
+      expect(resOptsThenMode.journalMode.toLowerCase()).toBe("wal");
+
       await adapter.rawQuery("ATTACH DATABASE ':memory:' AS att_mem");
       const resCpAttachedInvalidMode = (await walFn?.(
         "checkpoint",

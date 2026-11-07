@@ -7,8 +7,7 @@ export function normalizeAdminCheckAndWal(
   scopedKey: string | undefined,
   _groupName?: string,
 ): Record<string, unknown> | undefined {
-  const { args } = state;
-  let { effectiveParamMapping } = state;
+  let { args, effectiveParamMapping } = state;
   if (
     methodName === "integrityCheck" ||
     methodName === "check" ||
@@ -182,6 +181,13 @@ export function normalizeAdminCheckAndWal(
     }
   }
   if (methodName === "wal" || scopedKey === "admin.wal") {
+    if (
+      args.length >= 2 &&
+      isRecord(args[0]) &&
+      typeof args[1] === "string"
+    ) {
+      args = [...args.slice(1), args[0]];
+    }
     const stripQuotes = (s: string): string =>
       s.trim().replace(/^["'`[]|["'`\]]$/g, "").trim();
     const validActions = ["status", "enable", "disable", "checkpoint"];
@@ -191,7 +197,13 @@ export function normalizeAdminCheckAndWal(
       args.length >= 2 && typeof args[1] === "string"
         ? stripQuotes(args[1]).toLowerCase()
         : "";
+    const thirdActionArg =
+      args.length >= 3 && typeof args[2] === "string"
+        ? stripQuotes(args[2]).toLowerCase()
+        : "";
     const validModes = ["PASSIVE", "FULL", "RESTART", "TRUNCATE"];
+    const firstArgMode =
+      typeof args[0] === "string" ? stripQuotes(args[0]).toUpperCase() : "";
     const secondArg =
       args.length >= 2 && typeof args[1] === "string"
         ? stripQuotes(args[1]).toUpperCase()
@@ -210,6 +222,15 @@ export function normalizeAdminCheckAndWal(
         "db" in args[1] ||
         "alias" in args[1]
       );
+    const secondObjHasActionWithoutMode =
+      args.length >= 2 &&
+      isRecord(args[1]) &&
+      ("action" in args[1] || "operation" in args[1]) &&
+      !(
+        "checkpointMode" in args[1] ||
+        "checkpoint_mode" in args[1] ||
+        "mode" in args[1]
+      );
     const thirdObjHasNoSchema =
       args.length >= 3 &&
       isRecord(args[2]) &&
@@ -220,11 +241,27 @@ export function normalizeAdminCheckAndWal(
         "alias" in args[2]
       );
     if (
+      validModes.includes(firstArgMode) &&
+      (validActions.includes(secondActionArg) || secondObjHasActionWithoutMode)
+    ) {
+      effectiveParamMapping = ["checkpointMode", "action", "schema"];
+    } else if (
+      validModes.includes(firstArgMode) &&
+      validActions.includes(thirdActionArg)
+    ) {
+      effectiveParamMapping = ["checkpointMode", "schema", "action"];
+    } else if (
       !validActions.includes(actionArg) &&
       (validActions.includes(secondActionArg) ||
         secondObjHasActionWithoutSchema)
     ) {
       effectiveParamMapping = ["schema", "action", "checkpointMode"];
+    } else if (
+      !validActions.includes(actionArg) &&
+      validModes.includes(secondArg) &&
+      validActions.includes(thirdActionArg)
+    ) {
+      effectiveParamMapping = ["schema", "checkpointMode", "action"];
     } else if (
       actionArg === "status" ||
       actionArg === "enable" ||
