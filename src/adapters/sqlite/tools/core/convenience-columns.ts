@@ -209,7 +209,34 @@ export async function normalizeSwappedSchemaTableParam(
     aliased !== null &&
     !Array.isArray(aliased)
   ) {
-    const rec = aliased as Record<string, unknown>;
+    const rec: Record<string, unknown> = {
+      ...(aliased as Record<string, unknown>),
+    };
+    const unpackedTbl =
+      rec["table"] instanceof Set ||
+      Object.prototype.toString.call(rec["table"]) === "[object Set]"
+        ? Array.from(rec["table"] as Iterable<unknown>)
+        : rec["table"];
+    if (
+      rec["schema"] === undefined &&
+      Array.isArray(unpackedTbl) &&
+      unpackedTbl.length === 2 &&
+      typeof unpackedTbl[0] === "string" &&
+      typeof unpackedTbl[1] === "string"
+    ) {
+      rec["schema"] = unpackedTbl[0];
+      rec["table"] = unpackedTbl[1];
+    }
+    for (const k of ["schema", "table"] as const) {
+      const val =
+        rec[k] instanceof Set ||
+        Object.prototype.toString.call(rec[k]) === "[object Set]"
+          ? Array.from(rec[k] as Iterable<unknown>)
+          : rec[k];
+      if (Array.isArray(val) && val.length === 1 && typeof val[0] === "string") {
+        rec[k] = val[0];
+      }
+    }
     if (
       typeof rec["table"] === "string" &&
       typeof rec["schema"] === "string"
@@ -236,6 +263,7 @@ export async function normalizeSwappedSchemaTableParam(
         }
       }
     }
+    return rec;
   }
   return aliased;
 }

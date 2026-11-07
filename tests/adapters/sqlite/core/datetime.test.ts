@@ -966,6 +966,43 @@ describe("Core Tools - Datetime", () => {
       )) as { success: boolean; rows?: Record<string, unknown>[] };
       expect(diff4ArgSchemaCol1Opts.success).toBe(true);
       expect(diff4ArgSchemaCol1Opts.rows?.[0]?.["date_diff_result"]).toBe(43);
+
+      // 7. Trailing options object with table/tableName at conditions slot + 2-element Set/Array table tuple
+      const addSchemaTrailingTableOpts = (await api.core["dateAdd"]?.(
+        "main",
+        "start_dt",
+        1,
+        "days",
+        { table: "dt_edge", conditions: { id: 1 }, limit: 1 },
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(addSchemaTrailingTableOpts.success).toBe(true);
+      expect(addSchemaTrailingTableOpts.rows?.[0]?.["date_add_result"]).toBe(
+        "2024-02-29 17:00:00",
+      );
+
+      const addSchemaTrailingTableNameOpts = (await api.core["dateAdd"]?.(
+        "main",
+        "start_dt",
+        1,
+        "days",
+        { tableName: "dt_edge", conditions: { id: 1 } },
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(addSchemaTrailingTableNameOpts.success).toBe(true);
+      expect(
+        addSchemaTrailingTableNameOpts.rows?.[0]?.["date_add_result"],
+      ).toBe("2024-02-29 17:00:00");
+
+      const addSetTupleTable = (await api.core["dateAdd"]?.({
+        table: new Set(["dt_edge", "main"]),
+        column: "start_dt",
+        amount: 1,
+        unit: "days",
+        conditions: { id: 1 },
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(addSetTupleTable.success).toBe(true);
+      expect(addSetTupleTable.rows?.[0]?.["date_add_result"]).toBe(
+        "2024-02-29 17:00:00",
+      );
     });
   });
 });

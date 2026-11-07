@@ -1266,6 +1266,37 @@ describe("Core Tools - Convenience", () => {
       )) as { success: boolean; rowsAffected: number };
       expect(posTruncRes.success).toBe(true);
       expect(posTruncRes.rowsAffected).toBe(2);
+
+      // Boolean string positional ("yes", "no", "on", "off") and 2-element Set/Array table tuple
+      await adapter.executeWriteQuery(
+        'INSERT INTO "dot.trunc_seq" (val) VALUES (\'m5\'), (\'m6\')',
+      );
+      const yesTruncRes = (await api.core["truncate"]?.(
+        "dot.trunc_seq",
+        "yes",
+      )) as { success: boolean; rowsAffected: number };
+      expect(yesTruncRes.success).toBe(true);
+      expect(yesTruncRes.rowsAffected).toBe(2);
+
+      await adapter.executeWriteQuery(
+        'INSERT INTO "dot.trunc_seq" (val) VALUES (\'m7\')',
+      );
+      const revOnTruncRes = (await api.core["truncate"]?.(
+        "on",
+        "dot.trunc_seq",
+      )) as { success: boolean; rowsAffected: number };
+      expect(revOnTruncRes.success).toBe(true);
+      expect(revOnTruncRes.rowsAffected).toBe(1);
+
+      await adapter.executeWriteQuery(
+        'INSERT INTO "dot.trunc_seq" (val) VALUES (\'m8\')',
+      );
+      const tupleTruncRes = (await api.core["truncate"]?.({
+        table: new Set(["dot.trunc_seq", "main"]),
+        restartIdentity: "yes",
+      })) as { success: boolean; rowsAffected: number };
+      expect(tupleTruncRes.success).toBe(true);
+      expect(tupleTruncRes.rowsAffected).toBe(1);
     });
   });
 });

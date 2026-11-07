@@ -13,6 +13,21 @@ export function normalizeCoreTruncate(
     methodName === "truncate" ||
     scopedKey === "core.truncate"
   ) {
+    const boolStrings = ["true", "false", "1", "0", "yes", "no", "on", "off"];
+    const isBoolArg = (v: unknown): boolean =>
+      typeof v === "boolean" ||
+      v === 1 ||
+      v === 0 ||
+      v === 1n ||
+      v === 0n ||
+      (typeof v === "string" &&
+        boolStrings.includes(
+          v
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+            .toLowerCase(),
+        ));
     if (
       args.length === 2 &&
       typeof args[0] === "string" &&
@@ -25,22 +40,7 @@ export function normalizeCoreTruncate(
         "tbl" in args[1])
     ) {
       effectiveParamMapping = ["schema"];
-    } else if (
-      (typeof args[0] === "boolean" ||
-        args[0] === 1 ||
-        args[0] === 0 ||
-        args[0] === 1n ||
-        args[0] === 0n ||
-        (typeof args[0] === "string" &&
-          ["true", "false", "1", "0"].includes(
-            args[0]
-              .trim()
-              .replace(/^["'`[]|["'`\]]$/g, "")
-              .trim()
-              .toLowerCase(),
-          ))) &&
-      typeof args[1] === "string"
-    ) {
+    } else if (isBoolArg(args[0]) && typeof args[1] === "string") {
       if (typeof args[2] === "string") {
         const secondLower = args[1]
           .trim()
@@ -65,19 +65,7 @@ export function normalizeCoreTruncate(
       }
     } else if (
       typeof args[0] === "string" &&
-      (typeof args[1] === "boolean" ||
-        args[1] === 1 ||
-        args[1] === 0 ||
-        args[1] === 1n ||
-        args[1] === 0n ||
-        (typeof args[1] === "string" &&
-          ["true", "false", "1", "0"].includes(
-            args[1]
-              .trim()
-              .replace(/^["'`[]|["'`\]]$/g, "")
-              .trim()
-              .toLowerCase(),
-          ))) &&
+      isBoolArg(args[1]) &&
       typeof args[2] === "string"
     ) {
       const firstLower = args[0]
@@ -109,10 +97,10 @@ export function normalizeCoreTruncate(
         .toLowerCase();
       if (
         (firstLower === "main" || firstLower === "temp") &&
-        !["true", "false", "1", "0", "main", "temp"].includes(secondLower)
+        ![...boolStrings, "main", "temp"].includes(secondLower)
       ) {
         effectiveParamMapping = ["schema", "table", "restartIdentity"];
-      } else if (!["true", "false", "1", "0"].includes(secondLower)) {
+      } else if (!boolStrings.includes(secondLower)) {
         effectiveParamMapping = ["table", "schema", "restartIdentity"];
       }
     }

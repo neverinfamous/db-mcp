@@ -226,6 +226,17 @@ export const TruncateSchema = z.preprocess(
     });
     if (isRecord(resolved)) {
       const target: Record<string, unknown> = { ...resolved };
+      const unpackedTable = coerceSetToArray(target["table"]);
+      if (
+        target["schema"] === undefined &&
+        Array.isArray(unpackedTable) &&
+        unpackedTable.length === 2 &&
+        typeof unpackedTable[0] === "string" &&
+        typeof unpackedTable[1] === "string"
+      ) {
+        target["schema"] = unpackedTable[0];
+        target["table"] = unpackedTable[1];
+      }
       unwrapSingleStringIdentifiers(target, ["table", "tableName", "schema"]);
       if (target["restartIdentity"] === null) delete target["restartIdentity"];
       if (target["resetIdentity"] === null) delete target["resetIdentity"];

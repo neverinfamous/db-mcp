@@ -326,6 +326,11 @@ export function getCoreAndVectorConditionOptionKeys(
       "database",
       "db",
       "alias",
+      "table",
+      "tableName",
+      "table_name",
+      "tbl",
+      ...(argKeys.length > 1 ? ["name"] : []),
       ...(["schema"].filter((k) => {
         const v: unknown = arg[k as keyof typeof arg];
         return (
