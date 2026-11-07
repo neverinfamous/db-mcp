@@ -129,11 +129,28 @@ export function resolveAliases(
   aliasMap: Record<string, string> = {},
 ): unknown {
   if (typeof params !== "object" || params === null || Array.isArray(params)) return params;
+  if (
+    params instanceof Set ||
+    Object.prototype.toString.call(params) === "[object Set]" ||
+    ArrayBuffer.isView(params) ||
+    params instanceof ArrayBuffer
+  ) {
+    return params;
+  }
 
   // Create a shallow copy to avoid mutating the original input object
   const obj: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(params)) {
-    obj[key] = value;
+  if (
+    params instanceof Map ||
+    Object.prototype.toString.call(params) === "[object Map]"
+  ) {
+    for (const [key, value] of (params as Map<unknown, unknown>).entries()) {
+      obj[String(key)] = value;
+    }
+  } else {
+    for (const [key, value] of Object.entries(params)) {
+      obj[key] = value;
+    }
   }
 
   // 1. Universal explicit alias: snake_case to camelCase

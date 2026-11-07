@@ -386,16 +386,71 @@ const normalizeVectorDistanceInput = (val: unknown): unknown => {
   return obj;
 };
 
+const normalizeVectorNormalizeInput = (val: unknown): unknown => {
+  let rootVal: unknown = val;
+  if (isMapInstance(rootVal)) {
+    rootVal = Object.fromEntries(
+      rootVal as Iterable<readonly [string, unknown]>,
+    );
+  } else if (
+    typeof rootVal === "string" &&
+    rootVal.trim().startsWith("{") &&
+    rootVal.trim().endsWith("}")
+  ) {
+    try {
+      const parsed: unknown = JSON.parse(rootVal.trim());
+      rootVal = parsed;
+    } catch {
+      return val;
+    }
+  }
+  if (
+    typeof rootVal === "object" &&
+    rootVal !== null &&
+    !Array.isArray(rootVal)
+  ) {
+    const rawRec = { ...(rootVal as Record<string, unknown>) };
+    if (isMapInstance(rawRec["vector"])) {
+      const innerMap = Object.fromEntries(
+        rawRec["vector"] as Iterable<readonly [string, unknown]>,
+      );
+      delete rawRec["vector"];
+      Object.assign(rawRec, innerMap);
+    } else if (
+      typeof rawRec["vector"] === "string" &&
+      rawRec["vector"].trim().startsWith("{") &&
+      rawRec["vector"].trim().endsWith("}")
+    ) {
+      try {
+        const parsedInner: unknown = JSON.parse(rawRec["vector"].trim());
+        if (
+          typeof parsedInner === "object" &&
+          parsedInner !== null &&
+          !Array.isArray(parsedInner)
+        ) {
+          delete rawRec["vector"];
+          Object.assign(rawRec, parsedInner);
+        }
+      } catch {
+        // Keep raw string so Zod reports expected array
+      }
+    }
+    rootVal = rawRec;
+  }
+  return resolveAliases(rootVal, {
+    vec: "vector",
+    v: "vector",
+    embedding: "vector",
+    values: "vector",
+    data: "vector",
+    input: "vector",
+    normalized: "vector",
+    original: "vector",
+  });
+};
+
 export const VectorNormalizeSchema = z.preprocess(
-  (val) =>
-    resolveAliases(val, {
-      vec: "vector",
-      v: "vector",
-      embedding: "vector",
-      values: "vector",
-      data: "vector",
-      input: "vector",
-    }),
+  normalizeVectorNormalizeInput,
   z.object({
     vector: z.preprocess(
       coerceNumberArray,

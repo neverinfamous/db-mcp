@@ -230,19 +230,37 @@ export function normalizeArrayParamMapping(
             cleanOptTbl !== "" &&
             cleanPosTbl.toLowerCase() !== cleanOptTbl.toLowerCase()
           ) {
-            result["schema"] = result[primaryTableKey];
-            result[primaryTableKey] = optTableVal;
-            delete options["table"];
-            delete options["tableName"];
-            delete options["table_name"];
-            delete options["tbl"];
-            delete options["vtable"];
-            delete options["virtualTable"];
-            delete options["virtual_table"];
-            delete options["target"];
-            delete options["collection"];
-            delete options["collectionName"];
-            delete options["collection_name"];
+            if (
+              cleanPosTbl
+                .toLowerCase()
+                .endsWith(`.${cleanOptTbl.toLowerCase()}`)
+            ) {
+              delete options["table"];
+              delete options["tableName"];
+              delete options["table_name"];
+              delete options["tbl"];
+              delete options["vtable"];
+              delete options["virtualTable"];
+              delete options["virtual_table"];
+              delete options["target"];
+              delete options["collection"];
+              delete options["collectionName"];
+              delete options["collection_name"];
+            } else {
+              result["schema"] = result[primaryTableKey];
+              result[primaryTableKey] = optTableVal;
+              delete options["table"];
+              delete options["tableName"];
+              delete options["table_name"];
+              delete options["tbl"];
+              delete options["vtable"];
+              delete options["virtualTable"];
+              delete options["virtual_table"];
+              delete options["target"];
+              delete options["collection"];
+              delete options["collectionName"];
+              delete options["collection_name"];
+            }
           }
         } else if (posCount === 1) {
           const cleanPosTbl = result[primaryTableKey]

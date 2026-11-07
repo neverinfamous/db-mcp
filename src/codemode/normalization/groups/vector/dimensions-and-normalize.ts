@@ -19,11 +19,9 @@ export function normalizeVectorDimensionsAndNormalize(
     methodName === "vectorDimensions" ||
     scopedKey === "vector.vectorDimensions"
   ) {
-    if (args.length >= 2 && typeof args[0] === "string") {
-      args = [
-        args[0],
-        ...args.slice(1).filter((a) => a !== undefined && a !== null),
-      ];
+    const definedDimArgs = args.filter((a) => a !== undefined && a !== null);
+    if (definedDimArgs.length > 0 && definedDimArgs.length < args.length) {
+      args = definedDimArgs;
     }
     const cleanSchemaToken = (s: string): string =>
       s
@@ -190,6 +188,10 @@ export function normalizeVectorDimensionsAndNormalize(
       scopedKey === "vector.vectorNormalize") &&
     args.length >= 2
   ) {
+    const definedNormArgs = args.filter((a) => a !== undefined && a !== null);
+    if (definedNormArgs.length > 0 && definedNormArgs.length < args.length) {
+      args = definedNormArgs;
+    }
     const isSpreadNormalizeElem = (a: unknown): boolean => {
       if (typeof a === "number") return true;
       if (

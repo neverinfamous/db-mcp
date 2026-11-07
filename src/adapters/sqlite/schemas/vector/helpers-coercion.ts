@@ -124,11 +124,14 @@ export const coerceNumberArray = (val: unknown): unknown => {
       if (Array.isArray(parsed)) {
         return (parsed as unknown[]).map(toNum);
       }
+      if (typeof parsed === "object" && parsed !== null) {
+        return val;
+      }
     } catch {
       /* ignore */
     }
-    if (val.includes(",")) {
-      const trimmed = val.trim();
+    const trimmed = val.trim();
+    if (val.includes(",") && !trimmed.startsWith("{")) {
       const cleaned = (
         /^\[.*\]$/s.test(trimmed) ? trimmed.slice(1, -1) : trimmed
       )

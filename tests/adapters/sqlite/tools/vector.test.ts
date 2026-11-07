@@ -2056,6 +2056,58 @@ describe("Vector Tools", () => {
       expect(dimPosNull.success).toBe(true);
       expect(dimPosNull.dimensions).toBe(4);
 
+      const dimLeadingUndef = (await api.vector["dimensions"]?.(
+        undefined,
+        "vec_adv_p5",
+        "emb",
+      )) as { success: boolean; dimensions: number | null };
+      expect(dimLeadingUndef.success).toBe(true);
+      expect(dimLeadingUndef.dimensions).toBe(4);
+
+      const dimSchemaTableRedundantOpts1 = (await api.vector["dimensions"]?.(
+        "main",
+        "vec_adv_p5",
+        { table: "vec_adv_p5", vectorColumn: "emb" },
+      )) as { success: boolean; dimensions: number | null };
+      expect(dimSchemaTableRedundantOpts1.success).toBe(true);
+      expect(dimSchemaTableRedundantOpts1.dimensions).toBe(4);
+
+      const dimSchemaTableRedundantOpts2 = (await api.vector["dimensions"]?.(
+        "vec_adv_p5",
+        "main",
+        { table: "vec_adv_p5", vectorColumn: "emb" },
+      )) as { success: boolean; dimensions: number | null };
+      expect(dimSchemaTableRedundantOpts2.success).toBe(true);
+      expect(dimSchemaTableRedundantOpts2.dimensions).toBe(4);
+
+      const dimMapTop = (await api.vector["dimensions"]?.(
+        new Map([
+          ["table", "vec_adv_p5"],
+          ["vectorColumn", "emb"],
+        ]),
+      )) as { success: boolean; dimensions: number | null };
+      expect(dimMapTop.success).toBe(true);
+      expect(dimMapTop.dimensions).toBe(4);
+
+      const dimSetPair = (await api.vector["dimensions"]?.(
+        new Set(["vec_adv_p5", "emb"]),
+      )) as { success: boolean; dimensions: number | null };
+      expect(dimSetPair.success).toBe(true);
+      expect(dimSetPair.dimensions).toBe(4);
+
+      const dimSetFields = (await api.vector["dimensions"]?.({
+        table: new Set(["vec_adv_p5"]),
+        vectorColumn: new Set(["emb"]),
+      })) as { success: boolean; dimensions: number | null };
+      expect(dimSetFields.success).toBe(true);
+      expect(dimSetFields.dimensions).toBe(4);
+
+      const dimJsonObjStr = (await api.vector["dimensions"]?.(
+        '{"table": "vec_adv_p5", "vectorColumn": "emb"}',
+      )) as { success: boolean; dimensions: number | null };
+      expect(dimJsonObjStr.success).toBe(true);
+      expect(dimJsonObjStr.dimensions).toBe(4);
+
       // 3. 3-part schema.table.column with wrong schema is rejected even when table is unprefixed
       const wrongSchemaCol = (await api.vector["dimensions"]?.({
         table: "vec_adv_p5",
@@ -2096,6 +2148,42 @@ describe("Vector Tools", () => {
       expect(normValidBuf.originalMagnitude).toBeCloseTo(5);
       expect(normValidBuf.normalized[0]).toBeCloseTo(0.6);
       expect(normValidBuf.normalized[1]).toBeCloseTo(0.8);
+
+      // 5. Exact Pythagorean triple precision, Map/JSON-object/chained inputs, and leading undefined/null in normalize
+      const normExact724 = (await api.vector["normalize"]?.([7, 24])) as {
+        success: boolean;
+        normalized: number[];
+        originalMagnitude: number;
+      };
+      expect(normExact724.success).toBe(true);
+      expect(normExact724.originalMagnitude).toBe(25);
+      expect(normExact724.normalized).toEqual([0.28, 0.96]);
+
+      const normMap = (await api.vector["normalize"]?.(
+        new Map([["vector", [3, 4]]]),
+      )) as { success: boolean; normalized: number[] };
+      expect(normMap.success).toBe(true);
+      expect(normMap.normalized).toEqual([0.6, 0.8]);
+
+      const normJsonObjStr = (await api.vector["normalize"]?.(
+        '{"vector": [3, 4]}',
+      )) as { success: boolean; normalized: number[] };
+      expect(normJsonObjStr.success).toBe(true);
+      expect(normJsonObjStr.normalized).toEqual([0.6, 0.8]);
+
+      const normChained = (await api.vector["normalize"]?.(normMap)) as {
+        success: boolean;
+        normalized: number[];
+      };
+      expect(normChained.success).toBe(true);
+      expect(normChained.normalized).toEqual([0.6, 0.8]);
+
+      const normLeadingUndef = (await api.vector["normalize"]?.(
+        undefined,
+        [3, 4],
+      )) as { success: boolean; normalized: number[] };
+      expect(normLeadingUndef.success).toBe(true);
+      expect(normLeadingUndef.normalized).toEqual([0.6, 0.8]);
     });
 
     it("handles vector.get and vector.delete cross-type ID coercion, -0 normalization, schema-first positional mapping, Set/TypedArray IDs, and WITHOUT ROWID validation", async () => {

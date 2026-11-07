@@ -157,8 +157,11 @@ export function normalizeVector(v: number[]): number[] {
   const sqrtSum = Math.sqrt(sum);
   if (sqrtSum === 0 || Number.isNaN(sqrtSum)) return v;
 
+  const mag = max * sqrtSum;
+  const useDirectMag = Number.isFinite(mag) && mag > 0;
+
   return v.map((val) => {
-    const res = (val ?? 0) / max / sqrtSum;
+    const res = useDirectMag ? (val ?? 0) / mag : (val ?? 0) / max / sqrtSum;
     return Object.is(res, -0) ? 0 : res;
   });
 }

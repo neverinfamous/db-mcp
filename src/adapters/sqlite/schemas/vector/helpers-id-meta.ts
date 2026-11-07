@@ -9,6 +9,7 @@ import {
 import {
   isBigIntTypedArray,
   isDecimalNumberString,
+  isMapInstance,
   isNumericTypedArray,
   stripOuterQuotes,
 } from "./helpers-coercion.js";
@@ -308,9 +309,72 @@ export const scopeVectorTableName = (
   return rawTableValue;
 };
 
+const VECTOR_SCOPE_FIELD_ALIASES: Record<string, string> = {
+  tableName: "table", table_name: "table", name: "table", tbl: "table",
+  database: "schema", db: "schema", alias: "schema",
+  idCol: "idColumn", id_col: "idColumn", id_column: "idColumn", pk: "idColumn", primaryKey: "idColumn", primary_key: "idColumn",
+  vectorCol: "vectorColumn", vector_column: "vectorColumn", vecCol: "vectorColumn", vec_col: "vectorColumn",
+  embeddingColumn: "vectorColumn", embedding_column: "vectorColumn", embeddingCol: "vectorColumn", embedding_col: "vectorColumn",
+  vecColumn: "vectorColumn", vec_column: "vectorColumn", column: "vectorColumn", col: "vectorColumn",
+};
+
 export const applyVectorTableScope = (val: unknown): unknown => {
-  if (typeof val !== "object" || val === null || Array.isArray(val)) return val;
-  const record = { ...(val as Record<string, unknown>) };
+  const rootVal: unknown = isMapInstance(val)
+    ? Object.fromEntries(val as Iterable<readonly [string, unknown]>)
+    : val;
+  if (typeof rootVal !== "object" || rootVal === null || Array.isArray(rootVal)) {
+    return rootVal;
+  }
+  const record = { ...(rootVal as Record<string, unknown>) };
+  const mergeInnerMapObj = (innerObj: Record<string, unknown>): void => {
+    delete record["table"];
+    for (const [k, v] of Object.entries(innerObj)) {
+      const targetKey = VECTOR_SCOPE_FIELD_ALIASES[k] ?? k;
+      if (record[targetKey] === undefined) record[targetKey] = v;
+    }
+  };
+  if (isMapInstance(record["table"])) {
+    mergeInnerMapObj(
+      Object.fromEntries(record["table"] as Iterable<readonly [string, unknown]>),
+    );
+  } else if (
+    typeof record["table"] === "string" &&
+    record["table"].trim().startsWith("{") &&
+    record["table"].trim().endsWith("}")
+  ) {
+    try {
+      const parsedInner: unknown = JSON.parse(record["table"].trim());
+      if (typeof parsedInner === "object" && parsedInner !== null && !Array.isArray(parsedInner)) {
+        mergeInnerMapObj(parsedInner as Record<string, unknown>);
+      }
+    } catch {
+      /* leave table string as-is */
+    }
+  }
+  const unpackSetOrArray = (v: unknown): unknown =>
+    v instanceof Set || Object.prototype.toString.call(v) === "[object Set]"
+      ? Array.from(v as Iterable<unknown>)
+      : v;
+  const unpackedTbl = unpackSetOrArray(record["table"]);
+  if (
+    Array.isArray(unpackedTbl) &&
+    unpackedTbl.length === 2 &&
+    typeof unpackedTbl[0] === "string" &&
+    typeof unpackedTbl[1] === "string"
+  ) {
+    if (record["vectorColumn"] === undefined && record["schema"] === undefined) {
+      record["table"] = `${unpackedTbl[0].trim()}.${unpackedTbl[1].trim()}`;
+    } else if (record["schema"] === undefined) {
+      record["schema"] = unpackedTbl[0];
+      record["table"] = unpackedTbl[1];
+    }
+  }
+  for (const k of ["schema", "table", "tableName", "vectorColumn", "idColumn"] as const) {
+    const unpacked = unpackSetOrArray(record[k]);
+    if (Array.isArray(unpacked) && unpacked.length === 1 && typeof unpacked[0] === "string") {
+      record[k] = unpacked[0];
+    }
+  }
   if (
     (record["table"] === undefined || record["table"] === null) &&
     (record["tableName"] === undefined || record["tableName"] === null)
@@ -318,28 +382,15 @@ export const applyVectorTableScope = (val: unknown): unknown => {
     for (const colKey of ["idColumn", "vectorColumn"] as const) {
       const colVal = record[colKey];
       if (typeof colVal === "string" && colVal.includes(".")) {
-        const rawTrimmed = colVal.trim();
-        let colParsed = parseTableReference(rawTrimmed);
-        const wasOuterQuoted =
-          colParsed.schema === undefined && colParsed.table.includes(".");
+        let colParsed = parseTableReference(colVal.trim());
+        const wasOuterQuoted = colParsed.schema === undefined && colParsed.table.includes(".");
         if (wasOuterQuoted) colParsed = parseTableReference(colParsed.table);
-        if (
-          colParsed.schema !== undefined &&
-          colParsed.schema.trim() !== "" &&
-          colParsed.table.trim() !== ""
-        ) {
+        if (colParsed.schema !== undefined && colParsed.schema.trim() !== "" && colParsed.table.trim() !== "") {
           const subParsed = parseTableReference(colParsed.table);
-          const isThreePart =
-            subParsed.schema !== undefined &&
-            subParsed.schema.trim() !== "" &&
-            subParsed.table.trim() !== "";
-          record["table"] = isThreePart
-            ? `${colParsed.schema}.${subParsed.schema}`
-            : colParsed.schema;
+          const isThreePart = subParsed.schema !== undefined && subParsed.schema.trim() !== "" && subParsed.table.trim() !== "";
+          record["table"] = isThreePart ? `${colParsed.schema}.${subParsed.schema}` : colParsed.schema;
           delete record["tableName"];
-          if (wasOuterQuoted) {
-            record[colKey] = isThreePart ? subParsed.table : colParsed.table;
-          }
+          if (wasOuterQuoted) record[colKey] = isThreePart ? subParsed.table : colParsed.table;
           break;
         }
       }
