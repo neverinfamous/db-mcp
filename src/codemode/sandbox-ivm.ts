@@ -81,19 +81,32 @@ export async function executeIsolatedVm(ivmLib: typeof ivm, code: string, apiBin
               refCleanup.push(fnRef);
               const refName = `fnRef_${groupName}_${methodName}`;
               context.global.setSync(refName, fnRef);
+              const isJsonValidMethod =
+                groupName === "json" && methodName === "valid";
               batchedScript += `globalThis.sqlite[${JSON.stringify(groupName)}][${JSON.stringify(methodName)}] = async (...args) => {
                   try {
                     const res = await globalThis[${JSON.stringify(refName)}].apply(undefined, args, { arguments: { copy: true }, result: { promise: true, copy: true } });
                     if (res && typeof res === 'object' && res.__ivmError) throw new Error(res.__ivmError);
                     return res;
                   } catch(e) {
-                    if (e && e.message && (e.message.includes('Maximum call stack') || e.message.includes('circular structure'))) {
+                    if (e && e.message && (e.message.includes('Maximum call stack') || e.message.includes('circular structure') || e.message.includes('could not be cloned'))) {
+                      if (${String(isJsonValidMethod)}) {
+                        return {
+                          success: true,
+                          valid: false,
+                          message: "Invalid JSON: " + e.message
+                        };
+                      }
                       return {
                         success: false,
-                        error: "The JSON data provided is malformed, circular, or too deeply nested. Ensure the input is valid JSON and not excessively deep.",
+                        error: e.message.includes('could not be cloned')
+                          ? "Invalid JSON: " + e.message
+                          : "The JSON data provided is malformed, circular, or too deeply nested. Ensure the input is valid JSON and not excessively deep.",
                         code: "MALFORMED_JSON",
                         category: "validation",
-                        suggestion: "Reduce the nesting depth or remove circular references.",
+                        suggestion: e.message.includes('could not be cloned')
+                          ? "Ensure all input values are valid JSON-serializable types."
+                          : "Reduce the nesting depth or remove circular references.",
                         recoverable: false
                       };
                     }

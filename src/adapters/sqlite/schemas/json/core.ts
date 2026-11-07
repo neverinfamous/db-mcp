@@ -79,6 +79,9 @@ export const JsonInsertSchema = z.object({
 
 const coerceDecimalInteger = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (typeof val === "string") {
+    val = val.trim().replace(/^["'`]|["'`]$/g, "").trim();
+  }
   if (typeof val === "bigint") {
     const num = Number(val);
     return Number.isSafeInteger(num) ? num : val;

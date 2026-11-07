@@ -177,7 +177,13 @@ export function normalizeJsonExtractAndInspect(
       if (
         typeof arg === "number" ||
         typeof arg === "bigint" ||
-        (typeof arg === "string" && /^-?\d+$/.test(arg.trim()))
+        (typeof arg === "string" &&
+          /^-?\d+$/.test(
+            arg
+              .trim()
+              .replace(/^["'`]|["'`]$/g, "")
+              .trim(),
+          ))
       ) {
         if (!dynamicMapping.includes("limit")) {
           dynamicMapping.push("limit");

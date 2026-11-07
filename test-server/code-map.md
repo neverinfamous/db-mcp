@@ -141,6 +141,7 @@ src/
 ├── codemode/                       # Code Mode sandbox (secure JS execution)
 │   ├── sandbox.ts                  # SandboxPool lifecycle manager
 │   ├── sandbox-factory.ts          # Sandbox creation factory
+│   ├── sandbox-ivm.ts              # isolated-vm V8 isolate sandbox (with quota enforcement & structured uncloneable RPC arg handling)
 │   ├── auto-return.ts              # Last-expression auto-return transform (IIFE helper)
 │   ├── worker-sandbox.ts           # Worker thread sandbox (MessagePort RPC bridge)
 │   ├── worker-script.ts            # Worker thread entry point (isolated-vm restrictions)

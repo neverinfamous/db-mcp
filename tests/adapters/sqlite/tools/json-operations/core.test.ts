@@ -408,6 +408,21 @@ describe("JSON Operations Tools - Core", () => {
       expect(cmStrLimitOffset.success).toBe(true);
       expect(cmStrLimitOffset.rowCount).toBe(2);
       expect(cmStrLimitOffset.values).toEqual(["Bob", "Charlie"]);
+
+      const cmQuotedLimitOffset = (await api.json["extract"]?.(
+        "json_docs",
+        "data",
+        "$.name",
+        '"2"',
+        "'1'",
+      )) as {
+        success: boolean;
+        rowCount: number;
+        values: unknown[];
+      };
+      expect(cmQuotedLimitOffset.success).toBe(true);
+      expect(cmQuotedLimitOffset.rowCount).toBe(2);
+      expect(cmQuotedLimitOffset.values).toEqual(["Bob", "Charlie"]);
     });
 
     it("should preserve 64-bit integer precision and support field/jsonColumn/targetPath aliases", async () => {

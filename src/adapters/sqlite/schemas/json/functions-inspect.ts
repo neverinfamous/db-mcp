@@ -14,7 +14,7 @@ export const coerceDecimalInteger = (val: unknown): unknown => {
   }
   if (val === null) return undefined;
   if (typeof val === "string") {
-    const trimmed = val.trim();
+    const trimmed = val.trim().replace(/^["'`]|["'`]$/g, "").trim();
     if (trimmed === "") return undefined;
     if (!/^-?\d+$/.test(trimmed)) return val;
     const num = Number(trimmed);
