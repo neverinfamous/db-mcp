@@ -50,15 +50,19 @@ export function deriveTableNameFromGeometryColumn(
   rawSchema: unknown,
 ): void {
   const rawTblVal = aliased["tableName"];
+  const rawTblSchema =
+    typeof rawTblVal === "string"
+      ? unquoteIdentifier(rawTblVal.trim()).trim().toLowerCase()
+      : "";
+  const isTblSchemaPrefix =
+    rawSchema === undefined &&
+    (rawTblSchema === "main" || rawTblSchema === "temp") &&
+    typeof aliased["geometryColumn"] === "string" &&
+    aliased["geometryColumn"].includes(".");
   const hasTableName =
     typeof rawTblVal === "string" &&
     rawTblVal.trim() !== "" &&
-    !(
-      rawSchema === undefined &&
-      unquoteIdentifier(rawTblVal.trim()).trim().toLowerCase() === "main" &&
-      typeof aliased["geometryColumn"] === "string" &&
-      aliased["geometryColumn"].includes(".")
-    );
+    !isTblSchemaPrefix;
   if (!hasTableName && typeof aliased["geometryColumn"] === "string") {
     let trimmedGeom = aliased["geometryColumn"]
       .trim()
@@ -75,7 +79,9 @@ export function deriveTableNameFromGeometryColumn(
           `${firstRef.schema.trim()}.${secondRef.schema.trim()}`;
         aliased["geometryColumn"] = secondRef.table.trim();
       } else {
-        aliased["tableName"] = firstRef.schema.trim();
+        aliased["tableName"] = isTblSchemaPrefix
+          ? `${rawTblSchema}.${firstRef.schema.trim()}`
+          : firstRef.schema.trim();
         aliased["geometryColumn"] = firstRef.table.trim();
       }
     }

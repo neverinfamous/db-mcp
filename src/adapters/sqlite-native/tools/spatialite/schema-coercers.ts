@@ -306,18 +306,27 @@ export const AdditionalColumnItemSchema = z.preprocess(
 
 export const coerceAdditionalColumns = (val: unknown): unknown => {
   if (val === null) return undefined;
-  if (val instanceof Set) {
-    return coerceAdditionalColumns(Array.from(val));
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    return coerceAdditionalColumns(Array.from(val as Iterable<unknown>));
   }
-  if (val instanceof Map) {
-    return Array.from(val.entries()).map(([k, v]: [unknown, unknown]) =>
-      typeof v === "object" && v !== null && !Array.isArray(v)
-        ? v
-        : {
-            name: typeof k === "string" ? k : String(k),
-            type:
-              typeof v === "string" && v.trim() === "" ? "TEXT" : (v ?? "TEXT"),
-          },
+  if (
+    val instanceof Map ||
+    Object.prototype.toString.call(val) === "[object Map]"
+  ) {
+    return Array.from((val as Map<unknown, unknown>).entries()).map(
+      ([k, v]: [unknown, unknown]) =>
+        typeof v === "object" && v !== null && !Array.isArray(v)
+          ? v
+          : {
+              name: typeof k === "string" ? k : String(k),
+              type:
+                typeof v === "string" && v.trim() === ""
+                  ? "TEXT"
+                  : (v ?? "TEXT"),
+            },
     );
   }
   if (typeof val === "string") {

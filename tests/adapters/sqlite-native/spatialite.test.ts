@@ -2459,5 +2459,85 @@ describe("createSpatialImportTool", () => {
       expect.stringContaining('INSERT INTO "aux_imp"."places" ("geom")'),
       ["POINT(5 6)", 4326],
     );
+
+    // 6. Derive omitted tableName from table-qualified geometryColumn and support swapped/leading-options Code Mode positional args
+    adapter.executeReadQuery.mockResolvedValue({ rows: [{ valid: 1 }] });
+    adapter.executeWriteQuery.mockResolvedValue({ rowsAffected: 1 });
+
+    const omitTblRes = (await tool.handler(
+      {
+        geometryColumn: "places.custom_geom",
+        wkt: "POINT(7 8)",
+      },
+      ctx,
+    )) as any;
+    expect(omitTblRes.success).toBe(true);
+    expect(adapter.executeWriteQuery).toHaveBeenLastCalledWith(
+      expect.stringContaining('INSERT INTO "places" ("custom_geom")'),
+      ["POINT(7 8)", 4326],
+    );
+
+    const omitTempTblRes = (await tool.handler(
+      {
+        schema: "temp",
+        column: "places.custom_geom",
+        wkt: "POINT(9 10)",
+      },
+      ctx,
+    )) as any;
+    expect(omitTempTblRes.success).toBe(true);
+    expect(adapter.executeWriteQuery).toHaveBeenLastCalledWith(
+      expect.stringContaining('INSERT INTO "temp"."places" ("custom_geom")'),
+      ["POINT(9 10)", 4326],
+    );
+
+    expect(
+      normalizeParams(
+        "spatialiteImport",
+        ["wkt", "places", "POINT(1 2)", { label: "fmt_first" }],
+        "geo",
+      ),
+    ).toEqual({
+      tableName: "places",
+      format: "wkt",
+      data: "POINT(1 2)",
+      additionalData: { label: "fmt_first" },
+    });
+
+    expect(
+      normalizeParams(
+        "spatialiteImport",
+        ["POINT(1 2)", "places", { label: "data_first" }],
+        "geo",
+      ),
+    ).toEqual({
+      tableName: "places",
+      data: "POINT(1 2)",
+      additionalData: { label: "data_first" },
+    });
+
+    expect(
+      normalizeParams(
+        "spatialiteImport",
+        [{ type: "Point", coordinates: [1, 2] }, "places", { label: "gj_first" }],
+        "geo",
+      ),
+    ).toEqual({
+      tableName: "places",
+      data: { type: "Point", coordinates: [1, 2] },
+      additionalData: { label: "gj_first" },
+    });
+
+    expect(
+      normalizeParams(
+        "spatialiteImport",
+        [{ srid: 3857 }, "places", "POINT(1 2)"],
+        "geo",
+      ),
+    ).toEqual({
+      tableName: "places",
+      data: "POINT(1 2)",
+      srid: 3857,
+    });
   });
 });

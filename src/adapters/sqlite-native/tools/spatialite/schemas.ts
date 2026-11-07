@@ -284,9 +284,12 @@ export const SpatialImportSchema = z.object({
   additionalData: z.preprocess(
     (val: unknown): unknown => {
       if (val === null) return undefined;
-      if (val instanceof Map) {
+      if (
+        val instanceof Map ||
+        Object.prototype.toString.call(val) === "[object Map]"
+      ) {
         const rec: Record<string, unknown> = {};
-        for (const [k, v] of val.entries()) {
+        for (const [k, v] of (val as Map<unknown, unknown>).entries()) {
           rec[typeof k === "string" ? k : String(k)] = v;
         }
         return rec;

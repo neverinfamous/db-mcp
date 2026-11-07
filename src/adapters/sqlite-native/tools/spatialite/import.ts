@@ -23,6 +23,7 @@ import { executeGeoJsonImport } from "./import-geojson.js";
 import { executeWktImport } from "./import-wkt.js";
 import { ensureSpatialite } from "./loader.js";
 import { SpatialImportSchema, VALID_FORMATS } from "./schemas.js";
+import { deriveTableNameFromGeometryColumn } from "./table-helpers.js";
 
 /**
  * Import spatial data
@@ -45,6 +46,9 @@ export function createSpatialImportTool(
           table: "tableName",
           tbl: "tableName",
           name: "tableName",
+          sourceTable: "tableName",
+          targetTable: "tableName",
+          target: "tableName",
           type: "format",
           sourceFormat: "format",
           inputFormat: "format",
@@ -71,12 +75,13 @@ export function createSpatialImportTool(
           additionalColumns: "additionalData",
           otherColumns: "additionalData",
         });
-        if (isRecord(aliased) && typeof aliased["tableName"] === "string") {
+        if (isRecord(aliased)) {
           const rawSchema =
             aliased["schema"] ??
             aliased["database"] ??
             aliased["db"] ??
             aliased["alias"];
+          deriveTableNameFromGeometryColumn(aliased, rawSchema);
           if (typeof rawSchema === "string") {
             const trimmedSchema = rawSchema.trim();
             if (trimmedSchema === "") {
@@ -92,21 +97,23 @@ export function createSpatialImportTool(
                 "VALIDATION_ERROR",
               );
             }
-            const tblTrimmed = aliased["tableName"].trim();
-            const parsedRef = parseTableReference(tblTrimmed);
-            if (parsedRef.schema === undefined || parsedRef.schema === "") {
-              const tblUnquoted = unquoteIdentifier(tblTrimmed);
-              const quotedTbl =
-                tblUnquoted.includes(".") || tblUnquoted.startsWith(".")
-                  ? `"${tblUnquoted.replace(/"/g, '""')}"`
-                  : tblTrimmed;
-              aliased["tableName"] = `${schemaClean}.${quotedTbl}`;
-            } else if (
-              parsedRef.schema.toLowerCase() !== schemaClean.toLowerCase()
-            ) {
-              const tblUnquoted = unquoteIdentifier(tblTrimmed);
-              aliased["tableName"] =
-                `${schemaClean}."${tblUnquoted.replace(/"/g, '""')}"`;
+            if (typeof aliased["tableName"] === "string") {
+              const tblTrimmed = aliased["tableName"].trim();
+              const parsedRef = parseTableReference(tblTrimmed);
+              if (parsedRef.schema === undefined || parsedRef.schema === "") {
+                const tblUnquoted = unquoteIdentifier(tblTrimmed);
+                const quotedTbl =
+                  tblUnquoted.includes(".") || tblUnquoted.startsWith(".")
+                    ? `"${tblUnquoted.replace(/"/g, '""')}"`
+                    : tblTrimmed;
+                aliased["tableName"] = `${schemaClean}.${quotedTbl}`;
+              } else if (
+                parsedRef.schema.toLowerCase() !== schemaClean.toLowerCase()
+              ) {
+                const tblUnquoted = unquoteIdentifier(tblTrimmed);
+                aliased["tableName"] =
+                  `${schemaClean}."${tblUnquoted.replace(/"/g, '""')}"`;
+              }
             }
           }
         }
@@ -178,15 +185,21 @@ export function createSpatialImportTool(
         let tableInfo: ResolvedSpatialTable;
         let geomColInfo: { sqlIdent: string; colName: string };
         try {
-          if (!rawGeometryColumnProvided) {
-            const splitShorthand = await trySplitTableAndColumnShorthand(
-              adapter,
-              input.tableName,
-            );
-            if (splitShorthand !== null) {
-              input.tableName = splitShorthand.table;
-              input.geometryColumn = splitShorthand.column;
-            }
+          const splitShorthand = await trySplitTableAndColumnShorthand(
+            adapter,
+            input.tableName,
+          );
+          if (
+            splitShorthand !== null &&
+            (!rawGeometryColumnProvided ||
+              resolveSpatialColumn(
+                input.geometryColumn,
+                splitShorthand.table,
+                input.tableName,
+              ).colName.toLowerCase() === splitShorthand.column.toLowerCase())
+          ) {
+            input.tableName = splitShorthand.table;
+            input.geometryColumn = splitShorthand.column;
           }
           tableInfo = await resolveSpatialTable(adapter, input.tableName);
           geomColInfo = resolveSpatialColumn(
