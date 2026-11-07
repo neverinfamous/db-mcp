@@ -1163,6 +1163,25 @@ describe("JSON Operations Tools - Mutations", () => {
       ).toBe(1);
       expect(
         (
+          await sqlite.json.set({
+            column: '"json_docs.data"',
+            path: "$.dotColQuoted",
+            value: 5,
+            conditions: { id: 1 },
+          })
+        ).rowsAffected,
+      ).toBe(1);
+      expect(
+        (
+          await sqlite.json.remove({
+            column: '"json_docs.data"',
+            path: "$.dotColQuoted",
+            conditions: { id: 1 },
+          })
+        ).rowsAffected,
+      ).toBe(1);
+      expect(
+        (
           await sqlite.json.remove(
             "json_docs.data",
             "$.dotPos",
@@ -1172,7 +1191,7 @@ describe("JSON Operations Tools - Mutations", () => {
         ).rowsAffected,
       ).toBe(1);
 
-      // Attached schema 2-arg and 4-arg trailing options for set & remove
+      // Attached schema 2-arg, 3-arg, 4-arg, and dotted table schema-first/swapped for set & remove
       await sqlite.admin.attach(":memory:", "att_j6");
       try {
         await adapter.executeWriteQuery(
@@ -1180,6 +1199,12 @@ describe("JSON Operations Tools - Mutations", () => {
         );
         await adapter.executeWriteQuery(
           'INSERT INTO att_j6.att_docs (id, doc) VALUES (1, \'{"a":1}\')',
+        );
+        await adapter.executeWriteQuery(
+          'CREATE TABLE att_j6."dot.tbl" (id INTEGER PRIMARY KEY, doc TEXT)',
+        );
+        await adapter.executeWriteQuery(
+          'INSERT INTO att_j6."dot.tbl" (id, doc) VALUES (1, \'{"a":1,"b":2,"c":3}\')',
         );
         expect(
           (
@@ -1204,6 +1229,49 @@ describe("JSON Operations Tools - Mutations", () => {
           (
             await sqlite.json.remove("att_j6", "att_docs", "doc", {
               path: "$.a",
+              conditions: { id: 1 },
+            })
+          ).rowsAffected,
+        ).toBe(1);
+        expect(
+          (
+            await sqlite.json.set(
+              "dot.tbl",
+              "att_j6",
+              "doc",
+              "$.a",
+              10,
+              { id: 1 },
+            )
+          ).rowsAffected,
+        ).toBe(1);
+        expect(
+          (
+            await sqlite.json.remove(
+              "att_j6",
+              "dot.tbl",
+              "doc",
+              "$.a",
+              { id: 1 },
+            )
+          ).rowsAffected,
+        ).toBe(1);
+        expect(
+          (
+            await sqlite.json.remove(
+              "dot.tbl",
+              "att_j6",
+              "doc",
+              "$.b",
+              { id: 1 },
+            )
+          ).rowsAffected,
+        ).toBe(1);
+        expect(
+          (
+            await sqlite.json.remove("dot.tbl", "att_j6", {
+              column: "doc",
+              path: "$.c",
               conditions: { id: 1 },
             })
           ).rowsAffected,

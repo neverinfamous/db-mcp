@@ -62,8 +62,7 @@ export async function resolveAttachedSchemaPositionalShift(
     cleanSchema === "" ||
     cleanTbl === "" ||
     cleanThird === "" ||
-    rawTable.includes(".") ||
-    rawCol.includes(".")
+    (rawTable.includes(".") && rawCol.includes("."))
   ) {
     return params;
   }
@@ -109,7 +108,10 @@ export async function resolveAttachedSchemaPositionalShift(
       const resolvedTbl = isFirstSchema ? cleanTbl : cleanSchema;
       const combinedTable = formatCombinedSchemaTable(resolvedSchema, resolvedTbl);
       if (
-        (isSecondSchema || shiftedFromValue) &&
+        (isSecondSchema ||
+          shiftedFromValue ||
+          rawTable.includes(".") ||
+          rawCol.includes(".")) &&
         (await validateConvenienceTableExists(adapter, combinedTable)) !== null
       ) {
         return params;
@@ -376,7 +378,13 @@ export async function resolveSecondaryDottedSchemaSwaps(
     }
   }
   if (rawTable === undefined && typeof rawCol === "string") {
-    const split = splitLastUnquotedDot(rawCol.trim());
+    const trimmedRawCol = rawCol.trim();
+    const unquotedRawCol = unquoteIdentifier(trimmedRawCol);
+    const split =
+      splitLastUnquotedDot(trimmedRawCol) ??
+      (unquotedRawCol !== trimmedRawCol
+        ? splitLastUnquotedDot(unquotedRawCol)
+        : null);
     if (split !== null) {
       const candidateParams = preprocessTableParams({
         ...params,
