@@ -197,17 +197,29 @@ export async function tryResolveSwappedAttachedStoreTarget(
       const hasIdCol = hasColInPragma("id");
       const isPkOrId =
         (matchedRow !== undefined && Number(matchedRow["pk"]) > 0) ||
-        (matchedRow !== undefined && !hasIdCol && hasVectorCol) ||
+        (matchedRow !== undefined &&
+          !hasIdCol &&
+          hasVectorCol &&
+          preservedIdCol === "id" &&
+          preservedVecCol === "vector") ||
         PK_ID_NAMES.has(colLower) ||
         PK_ID_SUFFIXES.some((s) => colLower.endsWith(s));
       if (
         (!requireVectorColumn && matchedRow !== undefined) ||
         (isPkOrId &&
+          preservedIdCol === "id" &&
           (hasVectorCol || !hasIdCol || preservedVecCol !== "vector") &&
           colLower !== "vector")
       ) {
         nextIdColName = remainingCol;
         nextVecColName = preservedVecCol;
+      } else if (
+        preservedIdCol === "id" &&
+        preservedVecCol !== "vector" &&
+        hasColInPragma(preservedVecCol.toLowerCase())
+      ) {
+        nextIdColName = preservedVecCol;
+        nextVecColName = remainingCol;
       }
     }
     const targetVecExists =

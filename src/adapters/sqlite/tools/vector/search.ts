@@ -131,6 +131,12 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
               result = await runGetLookup(adapter, state);
             } else if (await tryApplyCustomGetColumns(adapter, state)) {
               result = await runGetLookup(adapter, state);
+              if (
+                (!result.rows || result.rows.length === 0) &&
+                (await tryApplyCustomGetColumns(adapter, state))
+              ) {
+                result = await runGetLookup(adapter, state);
+              }
             }
           }
         } catch (error: unknown) {
@@ -140,6 +146,12 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
           if (recovered) {
             try {
               result = await runGetLookup(adapter, state);
+              if (
+                (!result.rows || result.rows.length === 0) &&
+                (await tryApplyCustomGetColumns(adapter, state))
+              ) {
+                result = await runGetLookup(adapter, state);
+              }
             } catch (retryError: unknown) {
               try {
                 await checkColumnsExist(adapter, state);

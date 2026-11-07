@@ -29,6 +29,8 @@ export interface VectorGetMutableState {
   lookupId: string | number;
   matchedParam: string | number;
   matchedByCastInt: boolean;
+  triedCustomColSwap?: boolean;
+  triedDefaultIdRemap?: boolean;
 }
 
 export async function checkColumnsExist(
@@ -192,10 +194,15 @@ export async function tryApplyCustomGetColumns(
   state: VectorGetMutableState,
 ): Promise<boolean> {
   const canRemapDefaultId =
+    !state.triedDefaultIdRemap &&
     state.rawIdCol.toLowerCase() === "id" &&
     state.rawVectorCol.toLowerCase() !== "vector";
   const canRemapStringId = typeof state.lookupId === "string";
-  if (!canRemapDefaultId && !canRemapStringId) {
+  const canSwapExistingCols =
+    !state.triedCustomColSwap &&
+    state.rawIdCol.toLowerCase() !== "id" &&
+    state.rawIdCol.toLowerCase() !== state.rawVectorCol.toLowerCase();
+  if (!canRemapDefaultId && !canRemapStringId && !canSwapExistingCols) {
     return false;
   }
   try {
@@ -217,13 +224,30 @@ export async function tryApplyCustomGetColumns(
       cols.some((c) => c.toLowerCase() === name.toLowerCase());
     const findCol = (name: string): string =>
       cols.find((c) => c.toLowerCase() === name.toLowerCase()) ?? name;
+    const isPkCol = (name: string): boolean => {
+      const row = pragma.rows?.find(
+        (r) =>
+          typeof r["name"] === "string" &&
+          r["name"].toLowerCase() === name.toLowerCase(),
+      );
+      return row !== undefined && Number(row["pk"]) > 0;
+    };
+    const shouldSwapColOrder = (
+      idCandidate: string,
+      vecCandidate: string,
+    ): boolean =>
+      (isPkCol(vecCandidate) && !isPkCol(idCandidate)) ||
+      idCandidate.toLowerCase() === "vector" ||
+      vecCandidate.toLowerCase() === "id";
 
     if (
       canRemapDefaultId &&
-      !hasCol(state.rawIdCol) &&
       hasCol(state.rawVectorCol) &&
-      hasCol("vector")
+      hasCol("vector") &&
+      (!hasCol(state.rawIdCol) ||
+        state.rawVectorCol.toLowerCase() !== "vector")
     ) {
+      state.triedDefaultIdRemap = true;
       state.rawIdCol = findCol(state.rawVectorCol);
       state.rawVectorCol = findCol("vector");
       state.idColumn = quoteSingleIdentifier(state.rawIdCol);
@@ -240,7 +264,16 @@ export async function tryApplyCustomGetColumns(
         state.lookupId.toLowerCase() !== state.rawIdCol.toLowerCase()
       ) {
         const nextId = state.rawVectorCol;
-        state.rawVectorCol = findCol(state.lookupId);
+        const c1 = findCol(state.rawIdCol);
+        const c2 = findCol(state.lookupId);
+        if (shouldSwapColOrder(c1, c2)) {
+          state.rawIdCol = c2;
+          state.rawVectorCol = c1;
+        } else {
+          state.rawIdCol = c1;
+          state.rawVectorCol = c2;
+        }
+        state.idColumn = quoteSingleIdentifier(state.rawIdCol);
         state.vectorColumn = quoteSingleIdentifier(state.rawVectorCol);
         state.lookupId = nextId;
         state.sql = `SELECT *, ${getVectorSelectExpression(state.vectorColumn)} as ${state.vectorAlias} FROM ${state.table} WHERE ${state.idColumn} = ? LIMIT 1`;
@@ -253,12 +286,37 @@ export async function tryApplyCustomGetColumns(
         state.lookupId.toLowerCase() !== state.rawVectorCol.toLowerCase()
       ) {
         const nextId = state.rawIdCol;
-        state.rawIdCol = findCol(state.lookupId);
+        const c1 = findCol(state.rawVectorCol);
+        const c2 = findCol(state.lookupId);
+        if (shouldSwapColOrder(c1, c2)) {
+          state.rawIdCol = c2;
+          state.rawVectorCol = c1;
+        } else {
+          state.rawIdCol = c1;
+          state.rawVectorCol = c2;
+        }
         state.idColumn = quoteSingleIdentifier(state.rawIdCol);
+        state.vectorColumn = quoteSingleIdentifier(state.rawVectorCol);
         state.lookupId = nextId;
         state.sql = `SELECT *, ${getVectorSelectExpression(state.vectorColumn)} as ${state.vectorAlias} FROM ${state.table} WHERE ${state.idColumn} = ? LIMIT 1`;
         return true;
       }
+    }
+
+    if (
+      canSwapExistingCols &&
+      hasCol(state.rawIdCol) &&
+      hasCol(state.rawVectorCol)
+    ) {
+      state.triedCustomColSwap = true;
+      const nextIdCol = findCol(state.rawVectorCol);
+      const nextVecCol = findCol(state.rawIdCol);
+      state.rawIdCol = nextIdCol;
+      state.rawVectorCol = nextVecCol;
+      state.idColumn = quoteSingleIdentifier(state.rawIdCol);
+      state.vectorColumn = quoteSingleIdentifier(state.rawVectorCol);
+      state.sql = `SELECT *, ${getVectorSelectExpression(state.vectorColumn)} as ${state.vectorAlias} FROM ${state.table} WHERE ${state.idColumn} = ? LIMIT 1`;
+      return true;
     }
   } catch {
     // Ignore pragma errors

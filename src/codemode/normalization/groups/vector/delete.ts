@@ -166,11 +166,24 @@ export function normalizeVectorDelete(
       ];
     } else if (
       (args.length === 3 || (args.length === 4 && isPlainOptionsObj(args[3]))) &&
-      isExplicitIdCollection(args[1]) &&
+      (isExplicitIdCollection(args[1]) ||
+        ((typeof args[1] === "number" || typeof args[1] === "bigint") &&
+          isIdColName(args[2]))) &&
       typeof args[2] === "string" &&
       !isNumericOrListIdArg(args[2])
     ) {
       effectiveParamMapping = ["table", "ids", "idColumn"];
+    } else if (
+      (args.length === 3 || (args.length === 4 && isPlainOptionsObj(args[3]))) &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string" &&
+      !isNumericOrListIdArg(args[1]) &&
+      !isNumericOrListIdArg(args[2]) &&
+      !isIdColName(args[1])
+    ) {
+      effectiveParamMapping = isIdColName(args[2])
+        ? ["table", "ids", "idColumn"]
+        : ["table", "ids", "ids"];
     } else if (args.length >= 3 && isNumericOrListIdArg(args[1])) {
       effectiveParamMapping = [
         "table",

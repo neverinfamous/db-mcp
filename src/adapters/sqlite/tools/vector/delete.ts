@@ -232,16 +232,27 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
         let { expandedIds, unsafeIntStrings, sqlParams } =
           buildExpandedDeleteParams(input.ids);
 
+        let resolvedIdColFromIds = false;
         const tryResolveLeadingIdColFromIds = async (): Promise<boolean> => {
           if (
+            resolvedIdColFromIds ||
             rawIdCol.toLowerCase() !== "id" ||
-            input.ids.length < 2 ||
-            typeof input.ids[0] !== "string"
+            input.ids.length < 2
           ) {
             return false;
           }
-          const candidateColInput = input.ids[0].trim();
-          if (candidateColInput === "") return false;
+          const firstElem = input.ids[0];
+          const lastElem = input.ids[input.ids.length - 1];
+          const isNonNumericStr = (v: unknown): v is string =>
+            typeof v === "string" &&
+            v.trim() !== "" &&
+            !Number.isFinite(Number(v.trim()));
+          if (
+            !isNonNumericStr(firstElem) &&
+            !(input.ids.length === 2 && isNonNumericStr(lastElem))
+          ) {
+            return false;
+          }
           try {
             const schemaPrefix = resolvedTable.schema
               ? `${quoteSingleIdentifier(resolvedTable.schema)}.`
@@ -253,35 +264,73 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
             const cols = pragma.rows
               .map((r) => (typeof r["name"] === "string" ? r["name"] : ""))
               .filter(Boolean);
-            const quotedCandidate = await resolveVectorColumn(
-              adapter,
-              resolvedTable,
-              candidateColInput,
-            );
-            const rawCandidate = unquoteIdentifier(quotedCandidate);
-            const rawCandidateLower = rawCandidate.toLowerCase();
-            if (
-              rawCandidateLower === "id" ||
-              rawCandidateLower === "vector" ||
-              rawCandidateLower === "dimensions"
-            ) {
-              return false;
+            const matchCandidateCol = async (
+              candidateInput: string,
+            ): Promise<{ quoted: string; raw: string } | null> => {
+              const trimmed = candidateInput.trim();
+              if (trimmed === "") return null;
+              try {
+                const quotedCandidate = await resolveVectorColumn(
+                  adapter,
+                  resolvedTable,
+                  trimmed,
+                );
+                const rawCandidate = unquoteIdentifier(quotedCandidate);
+                const rawCandidateLower = rawCandidate.toLowerCase();
+                if (
+                  rawCandidateLower === "id" ||
+                  rawCandidateLower === "vector" ||
+                  rawCandidateLower === "dimensions"
+                ) {
+                  return null;
+                }
+                const colExists =
+                  cols.some((c) => c.toLowerCase() === rawCandidateLower) ||
+                  ["rowid", "_rowid_", "oid"].includes(rawCandidateLower);
+                if (!colExists) return null;
+                return { quoted: quotedCandidate, raw: rawCandidate };
+              } catch {
+                return null;
+              }
+            };
+
+            if (isNonNumericStr(firstElem)) {
+              const matchedFirst = await matchCandidateCol(firstElem);
+              if (matchedFirst) {
+                resolvedIdColFromIds = true;
+                idColumn = matchedFirst.quoted;
+                rawIdCol = matchedFirst.raw;
+                const rebuilt = buildExpandedDeleteParams(input.ids.slice(1));
+                expandedIds = rebuilt.expandedIds;
+                unsafeIntStrings = rebuilt.unsafeIntStrings;
+                sqlParams = rebuilt.sqlParams;
+                return true;
+              }
             }
-            const colExists =
-              cols.some((c) => c.toLowerCase() === rawCandidateLower) ||
-              ["rowid", "_rowid_", "oid"].includes(rawCandidateLower);
-            if (!colExists) return false;
-            idColumn = quotedCandidate;
-            rawIdCol = rawCandidate;
-            const rebuilt = buildExpandedDeleteParams(input.ids.slice(1));
-            expandedIds = rebuilt.expandedIds;
-            unsafeIntStrings = rebuilt.unsafeIntStrings;
-            sqlParams = rebuilt.sqlParams;
-            return true;
+
+            if (input.ids.length === 2 && isNonNumericStr(lastElem)) {
+              const matchedLast = await matchCandidateCol(lastElem);
+              if (matchedLast) {
+                resolvedIdColFromIds = true;
+                idColumn = matchedLast.quoted;
+                rawIdCol = matchedLast.raw;
+                const rebuilt = buildExpandedDeleteParams(
+                  input.ids.slice(0, 1),
+                );
+                expandedIds = rebuilt.expandedIds;
+                unsafeIntStrings = rebuilt.unsafeIntStrings;
+                sqlParams = rebuilt.sqlParams;
+                return true;
+              }
+            }
+
+            return false;
           } catch {
             return false;
           }
         };
+
+        await tryResolveLeadingIdColFromIds();
 
         // Parameterized to prevent SQL injection, using json_each to bypass variables limit
         const buildDeleteSql = (): string =>

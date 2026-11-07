@@ -3149,6 +3149,121 @@ describe("Vector Tools", () => {
         expect(delSchemaInTable2Part.success).toBe(true);
         expect(delSchemaInTable2Part.deleted).toBe(0);
 
+        // 3. Hardened get & delete custom column permutations, 2-part table.vecCol with coexisting vector column, and 3-arg variadic/swapped delete
+        await adapter.executeQuery(`
+          CREATE TABLE p3_nonheur_vecs (
+            my_code TEXT PRIMARY KEY,
+            num_code INTEGER,
+            my_features TEXT,
+            vector TEXT
+          )
+        `);
+        await adapter.executeWriteQuery(
+          `INSERT INTO p3_nonheur_vecs (my_code, num_code, my_features, vector) VALUES
+           ('item_1', 101, '[0.25, 0.75]', '[1.0, 0.0]'),
+           ('item_2', 102, '[0.5, 0.5]', '[0.0, 1.0]')`,
+        );
+
+        // 2-part table.vecCol on table with custom PK (no "id" col) AND coexisting "vector" col
+        const get2PartWithVectorCol = (await api.vector["get"]?.(
+          "p3_nonheur_vecs.my_features",
+          "my_code",
+          "item_1",
+        )) as { success: boolean; id: string; vector: number[] };
+        expect(get2PartWithVectorCol.success).toBe(true);
+        expect(get2PartWithVectorCol.id).toBe("item_1");
+        expect(get2PartWithVectorCol.vector).toEqual([0.25, 0.75]);
+
+        // All 4-arg positional permutations with non-heuristic column names (my_code, my_features)
+        const getPermVecIdColStr = (await api.vector["get"]?.(
+          "p3_nonheur_vecs",
+          "my_features",
+          "my_code",
+          "item_1",
+        )) as { success: boolean; id: string; vector: number[] };
+        expect(getPermVecIdColStr.success).toBe(true);
+        expect(getPermVecIdColStr.vector).toEqual([0.25, 0.75]);
+
+        const getPermVecIdColNum = (await api.vector["get"]?.(
+          "p3_nonheur_vecs",
+          "my_features",
+          "num_code",
+          101,
+        )) as { success: boolean; id: number; vector: number[] };
+        expect(getPermVecIdColNum.success).toBe(true);
+        expect(getPermVecIdColNum.vector).toEqual([0.25, 0.75]);
+
+        const getPermStrIdColVec = (await api.vector["get"]?.(
+          "p3_nonheur_vecs",
+          "item_1",
+          "my_code",
+          "my_features",
+        )) as { success: boolean; id: string; vector: number[] };
+        expect(getPermStrIdColVec.success).toBe(true);
+        expect(getPermStrIdColVec.vector).toEqual([0.25, 0.75]);
+
+        const getPermVecStrIdCol = (await api.vector["get"]?.(
+          "p3_nonheur_vecs",
+          "my_features",
+          "item_1",
+          "my_code",
+        )) as { success: boolean; id: string; vector: number[] };
+        expect(getPermVecStrIdCol.success).toBe(true);
+        expect(getPermVecStrIdCol.vector).toEqual([0.25, 0.75]);
+
+        // Table with both "id" and custom column + "vector" column
+        await adapter.executeQuery(`
+          CREATE TABLE p3_dual_id_vecs (
+            id TEXT PRIMARY KEY,
+            custom_code TEXT,
+            doc_id INTEGER,
+            vector TEXT
+          )
+        `);
+        await adapter.executeWriteQuery(
+          `INSERT INTO p3_dual_id_vecs (id, custom_code, doc_id, vector) VALUES
+           ('doc_alpha', 'c1', 10, '[1, 2]'),
+           ('doc_beta', 'c2', 20, '[3, 4]'),
+           ('doc_gamma', 'c3', 30, '[5, 6]'),
+           ('doc_delta', 'c4', 40, '[7, 8]')`,
+        );
+
+        const getDualIdCustomCol = (await api.vector["get"]?.(
+          "p3_dual_id_vecs",
+          "custom_code",
+          "c1",
+        )) as { success: boolean; id: string; vector: number[] };
+        expect(getDualIdCustomCol.success).toBe(true);
+        expect(getDualIdCustomCol.id).toBe("c1");
+        expect(getDualIdCustomCol.vector).toEqual([1, 2]);
+
+        // 3-arg variadic string IDs on default "id" column
+        const del3ArgVariadicStrIds = (await api.vector["delete"]?.(
+          "p3_dual_id_vecs",
+          "doc_alpha",
+          "doc_beta",
+        )) as { success: boolean; deleted: number };
+        expect(del3ArgVariadicStrIds.success).toBe(true);
+        expect(del3ArgVariadicStrIds.deleted).toBe(2);
+
+        // 3-arg numeric ID + trailing heuristic idColumn
+        const del3ArgNumTrailingHeurCol = (await api.vector["delete"]?.(
+          "p3_dual_id_vecs",
+          30,
+          "doc_id",
+        )) as { success: boolean; deleted: number };
+        expect(del3ArgNumTrailingHeurCol.success).toBe(true);
+        expect(del3ArgNumTrailingHeurCol.deleted).toBe(1);
+
+        // 3-arg string ID + trailing non-heuristic idColumn
+        const del3ArgStrTrailingCustomCol = (await api.vector["delete"]?.(
+          "p3_dual_id_vecs",
+          "c4",
+          "custom_code",
+        )) as { success: boolean; deleted: number };
+        expect(del3ArgStrTrailingCustomCol.success).toBe(true);
+        expect(del3ArgStrTrailingCustomCol.deleted).toBe(1);
+
         // Part 4: vector.count and vector.stats edge cases
         await adapter.executeQuery(`
           CREATE TABLE p4_custom_vecs (
