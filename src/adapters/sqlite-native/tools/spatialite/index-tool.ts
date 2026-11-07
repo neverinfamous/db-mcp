@@ -31,56 +31,11 @@ import { resolveAliases } from "../../../sqlite/types.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { trySplitTableAndColumnShorthand } from "./identifiers.js";
 import { getKnownSchemas } from "./analysis-targets.js";
-
-function normalizeSpatialTableName(raw: string): string {
-  let trimmed = raw.trim().replace(/\s*\.\s*/g, ".");
-  const outerUnquoted = unquoteIdentifier(trimmed);
-  if (outerUnquoted !== trimmed && outerUnquoted.trim() !== "") {
-    trimmed = outerUnquoted.trim().replace(/\s*\.\s*/g, ".");
-  }
-  const parsedRef = parseTableReference(trimmed);
-  if (parsedRef.schema !== undefined) {
-    if (parsedRef.schema.toLowerCase() === "main") {
-      return parsedRef.table;
-    }
-    return trimmed;
-  }
-  const unquoted = unquoteIdentifier(trimmed);
-  if (unquoted !== trimmed && unquoted.trim() !== "") {
-    return unquoted;
-  }
-  return trimmed;
-}
-
-function normalizeSpatialColumnName(raw: string, tableName: string): string {
-  let trimmed = raw.trim().replace(/\s*\.\s*/g, ".");
-  const outerUnquoted = unquoteIdentifier(trimmed);
-  if (outerUnquoted !== trimmed && outerUnquoted.trim() !== "") {
-    trimmed = outerUnquoted.trim().replace(/\s*\.\s*/g, ".");
-  }
-  const parts = trimmed.split(".");
-  if (parts.length === 3) {
-    const schemaPart = unquoteIdentifier(parts[0] ?? "").trim();
-    const tblPart = unquoteIdentifier(parts[1] ?? "").trim();
-    const colPart = unquoteIdentifier(parts[2] ?? "").trim();
-    if (
-      schemaPart.toLowerCase() === "main" &&
-      tblPart.toLowerCase() === tableName.toLowerCase() &&
-      colPart !== ""
-    ) {
-      return colPart;
-    }
-  }
-  const parsedRef = parseTableReference(trimmed);
-  if (parsedRef.schema?.toLowerCase() === tableName.toLowerCase()) {
-    return parsedRef.table;
-  }
-  const unquoted = unquoteIdentifier(trimmed);
-  if (unquoted !== trimmed && unquoted.trim() !== "") {
-    return unquoted;
-  }
-  return trimmed;
-}
+import {
+  deriveTableNameFromGeometryColumn,
+  normalizeSpatialColumnName,
+  normalizeSpatialTableName,
+} from "./table-helpers.js";
 
 /**
  * Spatial index management
@@ -139,6 +94,7 @@ export function createSpatialIndexTool(
               );
             }
           }
+          deriveTableNameFromGeometryColumn(aliased, rawSchema);
         }
         const rawGeometryColumnProvided =
           isRecord(aliased) &&
@@ -163,9 +119,13 @@ export function createSpatialIndexTool(
         let tableName = normalizeSpatialTableName(rawTableInput);
         const parsedTableRef = parseTableReference(tableName);
         if (parsedTableRef.schema !== undefined && parsedTableRef.schema.toLowerCase() !== "main") {
-          const knownSchemas = await getKnownSchemas(adapter);
+          const schemaLower = parsedTableRef.schema.toLowerCase();
+          const knownSchemas =
+            schemaLower === "temp"
+              ? ["main", "temp"]
+              : await getKnownSchemas(adapter);
           if (
-            !knownSchemas.includes(parsedTableRef.schema.toLowerCase()) &&
+            !knownSchemas.includes(schemaLower) &&
             parsedTableRef.table.trim() !== "" &&
             !parsedTableRef.table.includes(".") &&
             (!rawGeometryColumnProvided ||

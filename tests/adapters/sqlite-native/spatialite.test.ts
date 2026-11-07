@@ -982,6 +982,18 @@ describe("createSpatialIndexTool", () => {
     expect(shadowVtAdapter.executeWriteQuery).toHaveBeenCalledWith(
       'DROP TABLE IF EXISTS "main"."idx_places_geom"',
     );
+
+    // 7. Omitted tableName derivation from 2-part/3-part geometryColumn shorthand
+    const omitTblIdxRes = (await aliasIdxTool.handler(
+      { geometryColumn: "main.places.location_pt", action: "check" },
+      ctx,
+    )) as any;
+    expect(omitTblIdxRes.success).toBe(true);
+    expect(omitTblIdxRes.action).toBe("check");
+    expect(aliasAdapter.executeReadQuery).toHaveBeenLastCalledWith(
+      expect.stringContaining("CheckSpatialIndex"),
+      ["places", "location_pt"],
+    );
   });
 });
 
@@ -1781,6 +1793,26 @@ describe("createGeometryTransformTool", () => {
     expect(invalidEwktSridRes.success).toBe(false);
     expect(invalidEwktSridRes.code).toBe("VALIDATION_ERROR");
     expect(String(invalidEwktSridRes.error)).toContain("Invalid EWKT SRID");
+
+    // Coerce BigInt, numeric-string, and -0 coordinates in GeoJSON geometry objects
+    adapter.executeReadQuery.mockResolvedValueOnce({
+      rows: [{ result: "POINT(10 20)" }],
+    });
+    const bigIntCoordsRes = (await tool.handler(
+      {
+        operation: "centroid",
+        geometry1: {
+          type: "Point",
+          coordinates: [10n, "-20", -0],
+        },
+      },
+      ctx,
+    )) as any;
+    expect(bigIntCoordsRes.success).toBe(true);
+    expect(adapter.executeReadQuery).toHaveBeenLastCalledWith(
+      expect.stringContaining("Centroid("),
+      ['{"type":"Point","coordinates":[10,-20,0]}', 4326],
+    );
   });
 });
 

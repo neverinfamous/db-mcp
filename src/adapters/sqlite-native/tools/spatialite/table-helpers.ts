@@ -45,6 +45,43 @@ export function normalizeSpatialTableName(raw: string): string {
   return trimmed;
 }
 
+export function deriveTableNameFromGeometryColumn(
+  aliased: Record<string, unknown>,
+  rawSchema: unknown,
+): void {
+  const rawTblVal = aliased["tableName"];
+  const hasTableName =
+    typeof rawTblVal === "string" &&
+    rawTblVal.trim() !== "" &&
+    !(
+      rawSchema === undefined &&
+      unquoteIdentifier(rawTblVal.trim()).trim().toLowerCase() === "main" &&
+      typeof aliased["geometryColumn"] === "string" &&
+      aliased["geometryColumn"].includes(".")
+    );
+  if (!hasTableName && typeof aliased["geometryColumn"] === "string") {
+    let trimmedGeom = aliased["geometryColumn"]
+      .trim()
+      .replace(/\s*\.\s*/g, ".");
+    const outerUnquoted = unquoteIdentifier(trimmedGeom);
+    if (outerUnquoted !== trimmedGeom && outerUnquoted.trim() !== "") {
+      trimmedGeom = outerUnquoted.trim().replace(/\s*\.\s*/g, ".");
+    }
+    const firstRef = parseTableReference(trimmedGeom);
+    if (firstRef.schema !== undefined && firstRef.table.trim() !== "") {
+      const secondRef = parseTableReference(firstRef.table.trim());
+      if (secondRef.schema !== undefined && secondRef.table.trim() !== "") {
+        aliased["tableName"] =
+          `${firstRef.schema.trim()}.${secondRef.schema.trim()}`;
+        aliased["geometryColumn"] = secondRef.table.trim();
+      } else {
+        aliased["tableName"] = firstRef.schema.trim();
+        aliased["geometryColumn"] = firstRef.table.trim();
+      }
+    }
+  }
+}
+
 export function normalizeSpatialColumnName(
   raw: string,
   tableName: string,

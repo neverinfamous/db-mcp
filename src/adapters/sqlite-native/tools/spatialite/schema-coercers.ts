@@ -386,9 +386,13 @@ export const coerceGeometryData = (val: unknown): unknown => {
     !ArrayBuffer.isView(val)
   ) {
     try {
-      return JSON.stringify(val, (_k, v: unknown) =>
-        typeof v === "bigint" ? v.toString() : v,
-      );
+      return JSON.stringify(val, (_k, v: unknown) => {
+        if (typeof v === "bigint") {
+          const num = Number(v);
+          return Number.isSafeInteger(num) ? num : v.toString();
+        }
+        return v;
+      });
     } catch {
       return val;
     }

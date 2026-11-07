@@ -81,6 +81,31 @@ export function mergeAdditionalData(
   return merged;
 }
 
+function normalizeGeoJsonCoordinates(coords: unknown): unknown {
+  if (Array.isArray(coords)) {
+    return coords.map((item) => normalizeGeoJsonCoordinates(item));
+  }
+  if (typeof coords === "bigint") {
+    return Number(coords);
+  }
+  if (typeof coords === "number") {
+    return Object.is(coords, -0) ? 0 : coords;
+  }
+  if (typeof coords === "string") {
+    const trimmed = coords.trim();
+    if (
+      trimmed !== "" &&
+      /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/.test(trimmed)
+    ) {
+      const num = Number(trimmed);
+      if (Number.isFinite(num)) {
+        return Object.is(num, -0) ? 0 : num;
+      }
+    }
+  }
+  return coords;
+}
+
 /**
  * Validate and sanitize a GeoJSON Geometry object, stripping RFC 7946 §6.1
  * foreign members (e.g. `id`, `title`, custom metadata) that SpatiaLite's
@@ -157,7 +182,7 @@ export function sanitizeGeoJsonGeometry(
   }
   return {
     type: typeVal,
-    coordinates: geom["coordinates"],
+    coordinates: normalizeGeoJsonCoordinates(geom["coordinates"]),
   };
 }
 
