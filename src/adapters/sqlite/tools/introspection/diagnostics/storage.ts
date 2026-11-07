@@ -76,9 +76,18 @@ export function createStorageAnalysisTool(
             includeDetails: "includeTableDetails",
             tableDetails: "includeTableDetails",
             details: "includeTableDetails",
+            include_table_details: "includeTableDetails",
+            include_details: "includeTableDetails",
+            table_details: "includeTableDetails",
             excludeSystem: "excludeSystemTables",
+            exclude_system_tables: "excludeSystemTables",
+            exclude_system: "excludeSystemTables",
             maxTables: "limit",
             maxResults: "limit",
+            maxRows: "limit",
+            max_tables: "limit",
+            max_results: "limit",
+            max_rows: "limit",
           }),
         );
 
@@ -120,7 +129,7 @@ export function createStorageAnalysisTool(
               `SELECT m.tbl_name as name, SUM(d.pgsize) as size_bytes, COUNT(d.name) as page_count
                FROM main.dbstat d
                JOIN main.sqlite_master m ON d.name = m.name COLLATE NOCASE AND m.type IN ('table', 'index')
-               WHERE m.tbl_name NOT LIKE 'sqlite_%' AND m.tbl_name NOT LIKE '_mcp_%'
+               WHERE m.tbl_name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND m.tbl_name NOT LIKE '\\_mcp\\_%' ESCAPE '\\'
                GROUP BY m.tbl_name COLLATE NOCASE
                ORDER BY size_bytes DESC`,
             );
@@ -182,7 +191,7 @@ export function createStorageAnalysisTool(
             // dbstat not available — fallback to basic table list
             const tablesResult = await adapter.executeReadQuery(
               `SELECT name, sql FROM main.sqlite_master
-               WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%'
+               WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_mcp\\_%' ESCAPE '\\'
                ORDER BY name`,
             );
 

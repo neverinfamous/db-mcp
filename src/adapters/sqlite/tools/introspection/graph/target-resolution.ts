@@ -17,13 +17,24 @@ export function mapStrictAliases(
     return params;
   }
   const obj: Record<string, unknown> = { ...params };
+  const isUnsetCanonical = (val: unknown): boolean => {
+    if (val === undefined || val === null) return true;
+    if (typeof val === "string") {
+      return val.trim().replace(/^([`"'])(.*)\1$/, "$2").trim() === "";
+    }
+    if (Array.isArray(val)) return val.length === 0;
+    if (
+      val instanceof Set ||
+      Object.prototype.toString.call(val) === "[object Set]"
+    ) {
+      return Array.from(val as Iterable<unknown>).length === 0;
+    }
+    return false;
+  };
   for (const [alias, canonical] of Object.entries(aliasMap)) {
     if (alias in obj) {
       if (
-        (obj[canonical] === undefined ||
-          obj[canonical] === null ||
-          (typeof obj[canonical] === "string" &&
-            obj[canonical].trim() === "")) &&
+        isUnsetCanonical(obj[canonical]) &&
         obj[alias] !== null &&
         obj[alias] !== undefined
       ) {

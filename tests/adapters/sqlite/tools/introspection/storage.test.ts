@@ -177,5 +177,42 @@ describe("Storage Analysis Tool", () => {
         ),
       ).toBe(false);
     });
+
+    it("should not exclude user tables matching unescaped LIKE wildcards (sqliteX*, AmcpB*) and should support maxRows/snake_case/quoted limit aliases", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE sqliteXtest (id INTEGER PRIMARY KEY, val TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TABLE AmcpBtest (id INTEGER PRIMARY KEY, val TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO sqliteXtest (val) VALUES ('a'), ('b')",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO AmcpBtest (val) VALUES ('c')",
+      );
+
+      const res = (await tools.get("sqlite_storage_analysis")?.({
+        include_table_details: "'true'",
+        exclude_system_tables: true,
+        max_rows: "'5'",
+      })) as {
+        success: boolean;
+        tables: { name: string; rowCount: number }[];
+      };
+      expect(res.success).toBe(true);
+      expect(res.tables.some((t) => t.name === "sqliteXtest" && t.rowCount === 2)).toBe(true);
+      expect(res.tables.some((t) => t.name === "AmcpBtest" && t.rowCount === 1)).toBe(true);
+
+      const maxRowsRes = (await tools.get("sqlite_storage_analysis")?.({
+        limit: "",
+        maxRows: 1,
+      })) as {
+        success: boolean;
+        tables: { name: string }[];
+      };
+      expect(maxRowsRes.success).toBe(true);
+      expect(maxRowsRes.tables).toHaveLength(1);
+    });
   });
 });

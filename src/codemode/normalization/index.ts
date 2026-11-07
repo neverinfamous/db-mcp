@@ -160,27 +160,56 @@ export function normalizeParams(
         methodName === "risks" ||
         scopedKey === "introspection.migrationRisks" ||
         scopedKey === "introspection.risks") &&
-      (typeof args[0] === "string" ||
-        Array.isArray(args[0]) ||
-        isSetValue(args[0])) &&
+      args.some(
+        (a) => typeof a === "string" || Array.isArray(a) || isSetValue(a),
+      ) &&
       args.length >= 2 &&
       !(args.length === 2 && isRecord(args[1]) && !isSetValue(args[1]))
     ) {
-      const stmts: unknown[] = [];
+      const rawStmts: unknown[] = [];
+      const pushStmtItem = (item: unknown): void => {
+        if (item === undefined || item === null) return;
+        if (typeof item === "string") {
+          const trimmedStmt = item.trim();
+          if (trimmedStmt.startsWith("[") && trimmedStmt.endsWith("]")) {
+            try {
+              const parsedStmts = JSON.parse(trimmedStmt) as unknown;
+              if (Array.isArray(parsedStmts)) {
+                for (const sub of parsedStmts as unknown[]) {
+                  pushStmtItem(sub);
+                }
+                return;
+              }
+            } catch {
+              // Fall through to single statement string
+            }
+          }
+        }
+        rawStmts.push(item);
+      };
       for (let i = 0; i < args.length; i++) {
         const a = args[i];
         if (i === args.length - 1 && isRecord(a) && !isSetValue(a)) {
           continue;
         }
         if (Array.isArray(a)) {
-          stmts.push(...(a as unknown[]));
+          for (const sub of a as unknown[]) {
+            pushStmtItem(sub);
+          }
         } else if (isSetValue(a)) {
-          stmts.push(...Array.from(a));
+          for (const sub of Array.from(a)) {
+            pushStmtItem(sub);
+          }
         } else {
-          stmts.push(a);
+          pushStmtItem(a);
         }
       }
-      result[paramMapping] = stmts;
+      const hasNonBlankStmt = rawStmts.some(
+        (s) => typeof s === "string" && s.trim() !== "",
+      );
+      result[paramMapping] = hasNonBlankStmt
+        ? rawStmts.filter((s) => !(typeof s === "string" && s.trim() === ""))
+        : rawStmts;
     }
     if (args.length > 1) {
       const lastArg = args[args.length - 1];

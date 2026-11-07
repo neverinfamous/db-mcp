@@ -1566,6 +1566,90 @@ describe("Introspection Schema Tools", () => {
       expect(queryArrRes.summary.totalStatements).toBe(2);
       expect(queryArrRes.summary.totalRisks).toBe(2);
     });
+
+    it("should avoid false positives on table/column names like modify/change/drop and parenthesized CHECK (col IS NOT NULL), while catching expression DEFAULTs, invalid CTEs, dotted tables, AmcpB FK dependencies, and surrogate-safe truncation", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE AmcpBparent (id INTEGER PRIMARY KEY)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TABLE AmcpBchild (id INTEGER PRIMARY KEY, p_id INTEGER REFERENCES AmcpBparent(id))",
+      );
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.table" (id INTEGER PRIMARY KEY, val TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TABLE modify (id INTEGER PRIMARY KEY, val TEXT)",
+      );
+
+      const emojiStmt = `CREATE TABLE ${"a".repeat(86)}😀 (id INT)`;
+      const result = (await tools.get("sqlite_migration_risks")?.({
+        statements: [],
+        ddl: [
+          // 0: Table named 'modify' with ADD COLUMN should NOT trigger MODIFY/CHANGE column risk
+          "ALTER TABLE modify ADD COLUMN msg TEXT",
+          // 1: Column named 'change' with ADD COLUMN should NOT trigger MODIFY/CHANGE column risk
+          "ALTER TABLE employees ADD COLUMN change TEXT",
+          // 2: ADD COLUMN with CHECK (discount IS NOT NULL) should NOT trigger NOT NULL without DEFAULT risk
+          "ALTER TABLE employees ADD COLUMN discount REAL CHECK (discount IS NOT NULL)",
+          // 3: ADD COLUMN with parenthesized expression DEFAULT (datetime('now')) MUST trigger high alter_limitation risk
+          "ALTER TABLE employees ADD COLUMN d1 TEXT DEFAULT (datetime('now'))",
+          // 4: Incomplete CTE without main command MUST trigger high syntax risk
+          "WITH cte AS (SELECT 1)",
+          // 5: CTE followed by invalid command MUST trigger high syntax risk
+          "WITH cte AS (SELECT 1) INVALID_CMD FROM employees",
+          // 6: Unquoted DROP TABLE on existing literal dotted table "dot.table" MUST be critical (not low/nonexistent)
+          "DROP TABLE dot.table",
+          // 7: DROP TABLE on AmcpBparent MUST detect AmcpBchild FK dependency (not excluded by unescaped _mcp_ LIKE pattern)
+          "DROP TABLE AmcpBparent",
+          // 8: Statement with emoji straddling 100-char boundary must not produce lone high surrogate when truncated
+          `${emojiStmt}; ${emojiStmt}`,
+        ],
+      })) as {
+        success: boolean;
+        risks: {
+          statement: string;
+          statementIndex: number;
+          riskLevel: string;
+          category: string;
+          description: string;
+        }[];
+      };
+
+      expect(result.success).toBe(true);
+      // 0, 1, 2: Safe ADD COLUMN statements -> 0 risks
+      expect(result.risks.some((r) => r.statementIndex === 0)).toBe(false);
+      expect(result.risks.some((r) => r.statementIndex === 1)).toBe(false);
+      expect(result.risks.some((r) => r.statementIndex === 2)).toBe(false);
+
+      // 3: Expression DEFAULT -> high alter_limitation
+      const r3 = result.risks.find((r) => r.statementIndex === 3);
+      expect(r3?.riskLevel).toBe("high");
+      expect(r3?.category).toBe("alter_limitation");
+
+      // 4 & 5: Incomplete / invalid CTE -> high syntax
+      const r4 = result.risks.find((r) => r.statementIndex === 4);
+      expect(r4?.riskLevel).toBe("high");
+      expect(r4?.category).toBe("syntax");
+      const r5 = result.risks.find((r) => r.statementIndex === 5);
+      expect(r5?.riskLevel).toBe("high");
+      expect(r5?.category).toBe("syntax");
+
+      // 6: Unquoted dot.table resolved to existing "dot.table" -> critical
+      const r6 = result.risks.find((r) => r.statementIndex === 6);
+      expect(r6?.riskLevel).toBe("critical");
+      expect(r6?.description).toContain("dot.table");
+
+      // 7: AmcpBparent drop detects AmcpBchild FK dependent
+      const r7 = result.risks.find((r) => r.statementIndex === 7);
+      expect(r7?.riskLevel).toBe("critical");
+      expect(r7?.description).toContain("AmcpBchild");
+
+      // 8: Truncated statement must not end with a lone high surrogate (0xD800-0xDBFF)
+      const r8 = result.risks.find((r) => r.statementIndex === 8);
+      expect(r8).toBeDefined();
+      const lastCode = r8?.statement.charCodeAt((r8.statement.length ?? 1) - 1) ?? 0;
+      expect(lastCode < 0xd800 || lastCode > 0xdbff).toBe(true);
+    });
   });
 
   // ===========================================================================

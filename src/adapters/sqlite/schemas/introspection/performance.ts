@@ -3,16 +3,19 @@ import { ErrorFieldsMixin } from "../error-mixin.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (typeof val === "number") {
+    return Object.is(val, -0) ? 0 : val;
+  }
   if (typeof val === "bigint") {
     const num = Number(val);
-    return Number.isSafeInteger(num) ? num : val;
+    return Number.isSafeInteger(num) ? (Object.is(num, -0) ? 0 : num) : val;
   }
   if (typeof val === "string") {
-    const trimmed = val.trim();
+    const trimmed = val.trim().replace(/^([`"'])(.*)\1$/, "$2").trim();
     if (trimmed === "") return undefined;
     if (!/^[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/.test(trimmed)) return val;
     const num = Number(trimmed);
-    return Number.isNaN(num) ? val : num;
+    return Number.isNaN(num) ? val : Object.is(num, -0) ? 0 : num;
   }
   return val;
 };
@@ -20,7 +23,8 @@ const coerceNumber = (val: unknown): unknown => {
 const coerceBoolean = (val: unknown): unknown => {
   if (val === null) return undefined;
   if (typeof val === "string") {
-    const lower = val.trim().replace(/^["'`]|["'`]$/g, "").trim().toLowerCase();
+    const lower = val.trim().replace(/^([`"'])(.*)\1$/, "$2").trim().toLowerCase();
+    if (lower === "") return undefined;
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
   }
@@ -98,13 +102,7 @@ export const IndexAuditOutputSchema = z
     findings: z
       .array(
         z.object({
-          type: z.enum([
-            "redundant",
-            "missing_fk_index",
-            "unindexed_large_table",
-            "missing_composite_index",
-            "invalid_query",
-          ]),
+          type: z.enum(["redundant", "missing_fk_index", "unindexed_large_table", "missing_composite_index", "invalid_query"]),
           severity: z.enum(["info", "warning", "error"]),
           table: z.string().optional(),
           index: z.string().optional(),
@@ -142,17 +140,7 @@ export const QueryPlanOutputSchema = z
           id: z.number(),
           parent: z.number(),
           detail: z.string(),
-          scanType: z
-            .enum([
-              "full_scan",
-              "index_scan",
-              "covering_index",
-              "search",
-              "subquery",
-              "compound",
-              "other",
-            ])
-            .optional(),
+          scanType: z.enum(["full_scan", "index_scan", "covering_index", "search", "subquery", "compound", "other"]).optional(),
           table: z.string().optional(),
         }),
       )
@@ -173,19 +161,11 @@ export const StorageAnalysisSchema = z
   .object({
     includeTableDetails: z.preprocess(
       coerceBoolean,
-      z
-        .boolean()
-        .optional()
-        .describe("Include per-table size breakdown (default: true)")
+      z.boolean().optional().describe("Include per-table size breakdown (default: true)"),
     ),
     excludeSystemTables: z.preprocess(
       coerceBoolean,
-      z
-        .boolean()
-        .optional()
-        .describe(
-          "Exclude SpatiaLite system tables from per-table breakdown (default: true)",
-        )
+      z.boolean().optional().describe("Exclude SpatiaLite system tables from per-table breakdown (default: true)"),
     ),
     limit: z
       .preprocess(coerceNumber, z.number().int().min(1).max(500).optional())
@@ -392,20 +372,46 @@ export const IndexAuditSchema = z
 
 export type IndexAuditInput = z.infer<typeof IndexAuditSchema>;
 
+const unwrapStatementItems = (items: readonly unknown[]): unknown[] => {
+  const out: unknown[] = [];
+  for (const item of items) {
+    if (typeof item === "string") {
+      const trimmed = item.trim();
+      if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+        try {
+          const parsed: unknown = JSON.parse(trimmed);
+          if (Array.isArray(parsed)) {
+            out.push(...unwrapStatementItems(parsed));
+            continue;
+          }
+        } catch {
+          // Fall through to single-string element
+        }
+      }
+    }
+    out.push(item);
+  }
+  return out;
+};
+
 const coerceStatements = (val: unknown): unknown => {
   if (val === null) return undefined;
   if (
     val instanceof Set ||
     Object.prototype.toString.call(val) === "[object Set]"
   ) {
-    return Array.from(val as Iterable<unknown>);
+    return unwrapStatementItems(Array.from(val as Iterable<unknown>));
+  }
+  if (Array.isArray(val)) {
+    return unwrapStatementItems(val);
   }
   if (typeof val === "string") {
     const trimmed = val.trim();
+    if (trimmed === "") return undefined;
     if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
       try {
         const parsed: unknown = JSON.parse(trimmed);
-        if (Array.isArray(parsed)) return parsed;
+        if (Array.isArray(parsed)) return unwrapStatementItems(parsed);
       } catch {
         // Fall through to single-string statement array
       }
@@ -415,55 +421,35 @@ const coerceStatements = (val: unknown): unknown => {
   return val;
 };
 
-const coerceAliasStatements = (val: unknown): unknown => {
-  if (val === null) return undefined;
-  if (typeof val === "string" && val.trim() === "") return undefined;
-  return coerceStatements(val);
-};
+const coerceAliasStatements = (val: unknown): unknown =>
+  val === null || (typeof val === "string" && val.trim() === "")
+    ? undefined
+    : coerceStatements(val);
+
+const statementArrayValidator = z
+  .array(z.string().trim().min(1, "statement cannot be empty string"))
+  .max(100, "Maximum 100 statements can be analyzed at once")
+  .optional();
 
 export const MigrationRisksSchema = z
   .object({
     statements: z
-      .preprocess(
-        coerceStatements,
-        z
-          .array(z.string().trim().min(1, "statement cannot be empty string"))
-          .max(100, "Maximum 100 statements can be analyzed at once")
-          .optional(),
-      )
+      .preprocess(coerceStatements, statementArrayValidator)
       .optional()
       .describe("Array of DDL statements to analyze for risks"),
     statement: z
-      .preprocess(
-        coerceAliasStatements,
-        z
-          .array(z.string().trim().min(1, "statement cannot be empty string"))
-          .max(100, "Maximum 100 statements can be analyzed at once")
-          .optional(),
-      )
+      .preprocess(coerceAliasStatements, statementArrayValidator)
       .optional()
       .describe("Single DDL statement to analyze (alias for statements)"),
     sql: z
-      .preprocess(
-        coerceAliasStatements,
-        z
-          .array(z.string().trim().min(1, "statement cannot be empty string"))
-          .max(100, "Maximum 100 statements can be analyzed at once")
-          .optional(),
-      )
+      .preprocess(coerceAliasStatements, statementArrayValidator)
       .optional()
-      .describe(
-        "Single DDL statement or script to analyze (alias for statements)",
-      ),
+      .describe("Single DDL statement or script to analyze (alias for statements)"),
   })
   .strict()
   .superRefine((data, ctx) => {
-    const hasStatements =
-      data.statements !== undefined && data.statements.length > 0;
-    const hasSingle =
-      (data.statement !== undefined && data.statement.length > 0) ||
-      (data.sql !== undefined && data.sql.length > 0);
-
+    const hasStatements = (data.statements?.length ?? 0) > 0;
+    const hasSingle = (data.statement?.length ?? 0) > 0 || (data.sql?.length ?? 0) > 0;
     if (!hasStatements && !hasSingle) {
       ctx.addIssue({
         code: "custom",
@@ -473,14 +459,12 @@ export const MigrationRisksSchema = z
     }
   })
   .transform((data) => {
-    let stmts: string[] = [];
-    if (data.statements !== undefined && data.statements.length > 0) {
-      stmts = data.statements;
-    } else if (data.statement !== undefined && data.statement.length > 0) {
-      stmts = data.statement;
-    } else if (data.sql !== undefined && data.sql.length > 0) {
-      stmts = data.sql;
-    }
+    const stmts =
+      (data.statements?.length ?? 0) > 0
+        ? data.statements ?? []
+        : (data.statement?.length ?? 0) > 0
+          ? data.statement ?? []
+          : data.sql ?? [];
     return {
       statements: stmts,
       statement: data.statement?.[0],

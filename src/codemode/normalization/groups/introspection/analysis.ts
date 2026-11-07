@@ -323,34 +323,61 @@ export function normalizeIntrospectionAnalysis(
     const dynamicMapping: string[] = [];
     const boolKeys = ["includeTableDetails", "excludeSystemTables"];
     const defaultRest = ["limit", "includeTableDetails", "excludeSystemTables"];
-    for (const arg of args) {
-      const unquoted =
-        typeof arg === "string"
-          ? arg
-              .trim()
-              .replace(/^["'`]|["'`]$/g, "")
-              .trim()
-          : "";
-      const isBoolLike =
-        typeof arg === "boolean" ||
-        (typeof arg === "string" &&
-          ["true", "false"].includes(unquoted.toLowerCase()));
-      const isNumLike =
-        typeof arg === "number" ||
-        typeof arg === "bigint" ||
-        (typeof arg === "string" &&
-          unquoted !== "" &&
-          !isBoolLike &&
-          /^-?\d+$/.test(unquoted));
-      if (isNumLike && !dynamicMapping.includes("limit")) {
+    const unquoteStr = (v: unknown): string =>
+      typeof v === "string"
+        ? v
+            .trim()
+            .replace(/^([`"'])(.*)\1$/, "$2")
+            .trim()
+        : "";
+    const isBoolArg = (v: unknown): boolean =>
+      typeof v === "boolean" ||
+      (typeof v === "string" &&
+        ["true", "false"].includes(unquoteStr(v).toLowerCase()));
+    const isNumArg = (v: unknown): boolean => {
+      if (typeof v === "number" || typeof v === "bigint") return true;
+      const u = unquoteStr(v);
+      return u !== "" && !isBoolArg(v) && /^-?\d+$/.test(u);
+    };
+    const isZeroArg = (v: unknown): boolean =>
+      v === 0 || v === 0n || unquoteStr(v) === "0";
+    const isOneArg = (v: unknown): boolean =>
+      v === 1 || v === 1n || unquoteStr(v) === "1";
+    const isZeroOrOneArg = (v: unknown): boolean =>
+      isZeroArg(v) || isOneArg(v);
+    const hasNonBoolNumArg = args.some(
+      (a) => isNumArg(a) && !isZeroOrOneArg(a),
+    );
+    const hasPositiveNumArg = args.some(
+      (a) => isNumArg(a) && !isZeroArg(a),
+    );
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i];
+      const treatNumericAsBool =
+        isZeroOrOneArg(arg) &&
+        (dynamicMapping.includes("limit") ||
+          hasNonBoolNumArg ||
+          (isZeroArg(arg) && hasPositiveNumArg));
+      if (isNumArg(arg) && !treatNumericAsBool && !dynamicMapping.includes("limit")) {
         dynamicMapping.push("limit");
-      } else if (isBoolLike) {
+      } else if (isBoolArg(arg) || treatNumericAsBool) {
         const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
         if (nextBool !== undefined) {
           dynamicMapping.push(nextBool);
         } else {
           const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
           if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      } else if (
+        (arg === undefined || arg === null) &&
+        !dynamicMapping.includes("limit") &&
+        args.slice(i + 1).some(isNumArg)
+      ) {
+        const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
+        if (nextBool !== undefined) {
+          dynamicMapping.push(nextBool);
+        } else {
+          dynamicMapping.push("limit");
         }
       } else {
         const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));

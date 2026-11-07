@@ -49,6 +49,46 @@ const VALID_KEYWORDS = [
 ];
 const VALID_KEYWORD_REGEX = new RegExp(`^(?:${VALID_KEYWORDS.join("|")})\\b`, "i");
 
+function collapseParenthesizedGroups(sql: string): string {
+  let out = "";
+  let depth = 0;
+  for (const ch of sql) {
+    if (ch === "(") {
+      if (depth === 0) out += "(";
+      depth++;
+    } else if (ch === ")") {
+      if (depth > 0 && --depth === 0) out += ")";
+      else if (depth === 0) out += ")";
+    } else if (depth === 0) {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function resolveDottedTableRef(
+  schema: string | undefined,
+  table: string | undefined,
+  state: RiskBatchState,
+): { schema: string | undefined; table: string | undefined } {
+  if (
+    schema !== undefined &&
+    table !== undefined &&
+    !["main", "temp"].includes(schema.toLowerCase())
+  ) {
+    const dotted = `${schema}.${table}`;
+    const dottedLower = dotted.toLowerCase();
+    if (
+      state.existingTables.has(dottedLower) ||
+      state.createdInBatch.has(dottedLower) ||
+      state.tempCreatedInBatch.has(dottedLower)
+    ) {
+      return { schema: undefined, table: dotted };
+    }
+  }
+  return { schema, table };
+}
+
 function evaluateCreateTableRisks(
   analyzedPart: string,
   noCommentsPart: string,
@@ -62,9 +102,14 @@ function evaluateCreateTableRisks(
   );
   const match = createTableRegex.exec(noCommentsPart);
   const isTempKeyword = match?.[1] !== undefined;
-  const { schema: createSchema, table: tableName } = match
+  const rawRef = match
     ? extractTableRefFromGroups(match.slice(2, 12))
     : { schema: undefined, table: undefined };
+  const { schema: createSchema, table: tableName } = resolveDottedTableRef(
+    rawRef.schema,
+    rawRef.table,
+    state,
+  );
   if (!tableName) return;
 
   const lowerName = tableName.toLowerCase();
@@ -107,10 +152,19 @@ function evaluateAlterTableRisks(
   }
   if (!/^ALTER\s+TABLE\b/i.test(analyzedPart)) return;
 
+  const alterPrefixMatch =
+    /^ALTER\s+TABLE\s+(?:(?:"_"|''|`_`|\[_\]|[A-Za-z0-9_$\u0080-\uFFFF]+)\s*\.\s*)?(?:"_"|''|`_`|\[_\]|[A-Za-z0-9_$\u0080-\uFFFF]+)\s*/i.exec(
+      analyzedPart,
+    );
+  const alterAction = alterPrefixMatch
+    ? analyzedPart.slice(alterPrefixMatch[0].length).trim()
+    : analyzedPart;
+  const topLevelAlterAction = collapseParenthesizedGroups(alterAction);
+
   if (
-    /\b(?:MODIFY|CHANGE)\s+(?:COLUMN\s+)?(?:\w+|["'`[\]])/i.test(analyzedPart) ||
-    /\bALTER\s+COLUMN\b/i.test(analyzedPart) ||
-    /\bALTER\s+TABLE\s+(?:(?:\w+|"(?:[^"]|"")+"|'(?:[^']|'')*'|`(?:[^`]|``)+`|\[[^\]]+\])\s*\.\s*)?(?:"(?:[^"]|"")+"|'(?:[^']|'')*'|`(?:[^`]|``)+`|\[[^\]]+\]|\w+)\s+ALTER\s+(?:COLUMN\s+)?(?:\w+|["'`[\]])/i.test(analyzedPart)
+    /^(?:MODIFY|CHANGE|ALTER)\s+(?:COLUMN\s+)?(?:\w+|["'`[\]])/i.test(
+      topLevelAlterAction,
+    )
   ) {
     addRisk(
       "critical", "alter_limitation",
@@ -118,13 +172,17 @@ function evaluateAlterTableRisks(
       "Use the copy-table strategy: create new table, copy data, drop old, rename.",
     );
   }
-  if (/\bDROP\s+(?:CONSTRAINT\b|PRIMARY\s+KEY\b|FOREIGN\s+KEY\b)/i.test(analyzedPart)) {
+  if (
+    /^DROP\s+(?:CONSTRAINT\b|PRIMARY\s+KEY\b|FOREIGN\s+KEY\b)/i.test(
+      topLevelAlterAction,
+    )
+  ) {
     addRisk(
       "critical", "alter_limitation",
       "SQLite does not support dropping constraints (DROP CONSTRAINT, DROP PRIMARY KEY, DROP FOREIGN KEY) via ALTER TABLE.",
       "Create a new table without the constraint, copy data, drop old, and rename.",
     );
-  } else if (/\bDROP\s+(?:COLUMN\s+)?(?:\w+|["'`[\]])/i.test(analyzedPart)) {
+  } else if (/^DROP\s+(?:COLUMN\s+)?(?:\w+|["'`[\]])/i.test(topLevelAlterAction)) {
     addRisk(
       "high", "alter_limitation",
       "ALTER TABLE DROP COLUMN requires SQLite 3.35.0+. Older versions will fail.",
@@ -132,7 +190,10 @@ function evaluateAlterTableRisks(
     );
   }
 
-  if (/\bRENAME\s+COLUMN\b/i.test(analyzedPart) || /\bRENAME\s+(?!\bTO\b)(?:["'`[\]\w]+)\s+TO\b/i.test(analyzedPart)) {
+  if (
+    /^RENAME\s+COLUMN\b/i.test(topLevelAlterAction) ||
+    /^RENAME\s+(?!\bTO\b)(?:["'`[\]\w]+)\s+TO\b/i.test(topLevelAlterAction)
+  ) {
     addRisk(
       "medium", "alter_limitation",
       "ALTER TABLE RENAME COLUMN requires SQLite 3.25.0+. Older versions will fail.",
@@ -140,8 +201,20 @@ function evaluateAlterTableRisks(
     );
   }
 
-  const isTableConstraintAdd = /\bADD\s+(?:CONSTRAINT\b|FOREIGN\s+KEY\b|CHECK\s*\()/i.test(analyzedPart);
-  const isAddColumn = !isTableConstraintAdd && /\bADD\s+(?:COLUMN\s+)?/i.test(analyzedPart);
+  const isTableConstraintAdd =
+    /^ADD\s+(?:CONSTRAINT\b|FOREIGN\s+KEY\b|CHECK\s*\()/i.test(
+      topLevelAlterAction,
+    );
+  const isAddColumn =
+    !isTableConstraintAdd && /^ADD\s+(?:COLUMN\s+)?/i.test(topLevelAlterAction);
+  const addColConstraints = isAddColumn
+    ? topLevelAlterAction
+        .replace(
+          /^ADD\s+(?:COLUMN\s+)?(?!(?:PRIMARY\s+KEY|UNIQUE)\b)(?:(?:"_"|''|`_`|\[_\]|[A-Za-z0-9_$\u0080-\uFFFF]+)\s*)?/i,
+          "",
+        )
+        .trim()
+    : "";
   if (isTableConstraintAdd) {
     addRisk(
       "critical", "alter_limitation",
@@ -149,25 +222,34 @@ function evaluateAlterTableRisks(
       "Create a new table with the constraint, copy data, drop old, and rename.",
     );
   }
-  if (isAddColumn && /\b(?:GENERATED\s+ALWAYS\s+)?AS\s*\([\s\S]*\)\s*STORED\b/i.test(analyzedPart)) {
+  if (
+    isAddColumn &&
+    /\b(?:GENERATED\s+ALWAYS\s+)?AS\s*\(\)\s*STORED\b/i.test(addColConstraints)
+  ) {
     addRisk(
       "critical", "alter_limitation",
       "SQLite does not support adding a STORED generated column via ALTER TABLE (only VIRTUAL generated columns can be added).",
       "Use a VIRTUAL generated column or recreate the table via the copy-table strategy.",
     );
   }
-  if (isAddColumn && /\bDEFAULT\s+CURRENT_(?:TIME|DATE|TIMESTAMP)\b/i.test(analyzedPart)) {
+  if (
+    isAddColumn &&
+    /\bDEFAULT\s+(?:CURRENT_(?:TIME|DATE|TIMESTAMP)\b|\(\))/i.test(
+      addColConstraints,
+    )
+  ) {
     addRisk(
       "high", "alter_limitation",
-      "Adding a column with a non-constant DEFAULT (CURRENT_TIME, CURRENT_DATE, CURRENT_TIMESTAMP) will fail if the table has existing rows.",
+      "Adding a column with a non-constant DEFAULT (CURRENT_TIME, CURRENT_DATE, CURRENT_TIMESTAMP, or parenthesized expression) will fail if the table has existing rows.",
       "Use a constant DEFAULT or add the column as nullable and backfill.",
     );
   }
   if (
     isAddColumn &&
-    /\bNOT\s+NULL\b/i.test(analyzedPart) &&
-    (!/\bDEFAULT\b/i.test(analyzedPart) || /\bDEFAULT\s+NULL\b/i.test(analyzedPart)) &&
-    !/\b(?:GENERATED\s+ALWAYS\s+)?AS\s*\(/i.test(analyzedPart)
+    /\bNOT\s+NULL\b/i.test(addColConstraints) &&
+    (!/\bDEFAULT\b/i.test(addColConstraints) ||
+      /\bDEFAULT\s+NULL\b/i.test(addColConstraints)) &&
+    !/\b(?:GENERATED\s+ALWAYS\s+)?AS\s*\(\)/i.test(addColConstraints)
   ) {
     addRisk(
       "high", "alter_limitation",
@@ -175,14 +257,14 @@ function evaluateAlterTableRisks(
       "Add a DEFAULT value or make the column nullable.",
     );
   }
-  if (isAddColumn && /\bPRIMARY\s+KEY\b/i.test(analyzedPart)) {
+  if (isAddColumn && /\bPRIMARY\s+KEY\b/i.test(addColConstraints)) {
     addRisk(
       "critical", "alter_limitation",
       "SQLite does not support adding a PRIMARY KEY column via ALTER TABLE.",
       "Use the copy-table strategy: create new table, copy data, drop old, rename.",
     );
   }
-  if (isAddColumn && /\bUNIQUE\b/i.test(analyzedPart)) {
+  if (isAddColumn && /\bUNIQUE\b/i.test(addColConstraints)) {
     addRisk(
       "high", "alter_limitation",
       "Adding a UNIQUE column that may conflict with existing data will fail.",
@@ -197,7 +279,12 @@ function evaluateAlterTableRisks(
   const renameTableMatch = renameTableRegex.exec(noCommentsPart);
   if (!renameTableMatch) return;
 
-  const { schema: renameSchema, table: oldTableName } = extractTableRefFromGroups(renameTableMatch.slice(1, 11));
+  const rawRenameRef = extractTableRefFromGroups(renameTableMatch.slice(1, 11));
+  const { schema: renameSchema, table: oldTableName } = resolveDottedTableRef(
+    rawRenameRef.schema,
+    rawRenameRef.table,
+    state,
+  );
   const newTableName = unescapeMatchedIdent(renameTableMatch.slice(11, 16));
   if (!oldTableName || !newTableName) return;
 
@@ -262,9 +349,14 @@ function evaluateDropTableRisks(
     "i",
   );
   const tableMatch = dropTableRegex.exec(noCommentsPart);
-  const { schema: dropSchema, table: tableName } = tableMatch
+  const rawDropRef = tableMatch
     ? extractTableRefFromGroups(tableMatch.slice(1, 11))
     : { schema: undefined, table: undefined };
+  const { schema: dropSchema, table: tableName } = resolveDottedTableRef(
+    rawDropRef.schema,
+    rawDropRef.table,
+    state,
+  );
   const isTempDrop = dropSchema?.toLowerCase() === "temp";
   const isMainDrop = dropSchema?.toLowerCase() === "main";
   const lowerTableName = tableName?.toLowerCase();
@@ -321,16 +413,26 @@ export function evaluateStatementPartRisks(
 ): void {
   const noCommentsPart = stripSqlComments(cleanedPart).trim();
   const analyzedPart = stripCommentsAndLiterals(cleanedPart).trim();
-  const effectiveAnalyzedPart = /^WITH\b/i.test(analyzedPart)
-    ? (extractMainStatementAfterWith(analyzedPart) ?? analyzedPart)
+  const isWithStmt = /^WITH\b/i.test(analyzedPart);
+  const extractedAfterWith = isWithStmt
+    ? extractMainStatementAfterWith(analyzedPart)
+    : undefined;
+  const effectiveAnalyzedPart = isWithStmt
+    ? (extractedAfterWith ?? "")
     : analyzedPart;
   const effectiveNoCommentsPart = /^WITH\b/i.test(noCommentsPart)
-    ? (extractMainStatementAfterWith(noCommentsPart) ?? noCommentsPart)
+    ? (extractMainStatementAfterWith(noCommentsPart) ?? "")
     : noCommentsPart;
 
   evaluateCreateTableRisks(analyzedPart, noCommentsPart, state, addRisk);
 
-  if (!VALID_KEYWORD_REGEX.test(analyzedPart)) {
+  if (
+    !VALID_KEYWORD_REGEX.test(analyzedPart) ||
+    (isWithStmt &&
+      !/^(?:SELECT|INSERT|REPLACE|UPDATE|DELETE|VALUES)\b/i.test(
+        effectiveAnalyzedPart.trim(),
+      ))
+  ) {
     addRisk(
       "high", "syntax",
       "Statement does not appear to begin with a recognized SQLite command.",

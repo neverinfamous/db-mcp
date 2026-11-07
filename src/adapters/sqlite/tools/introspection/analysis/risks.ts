@@ -26,6 +26,18 @@ import {
   type RiskBatchState,
 } from "./risks-evaluator.js";
 
+function truncateStatementSurrogateSafe(str: string, maxLen: number): string {
+  if (str.length <= maxLen) return str;
+  let end = maxLen;
+  if (end > 0) {
+    const code = str.charCodeAt(end - 1);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      end--;
+    }
+  }
+  return `${str.slice(0, end)}...`;
+}
+
 // =============================================================================
 // Tool Creator
 // =============================================================================
@@ -78,7 +90,7 @@ export function createMigrationRisksTool(
           tableNames = await (getRawFn as () => Promise<string[]>).call(sm);
         } else {
           const tablesResult = await adapter.executeReadQuery(
-            `SELECT name FROM main.sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%' ORDER BY name`,
+            `SELECT name FROM main.sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_mcp\\_%' ESCAPE '\\' ORDER BY name`,
           );
           tableNames = (tablesResult.rows ?? []).map((r) =>
             rowString(r, "name"),
@@ -98,7 +110,7 @@ export function createMigrationRisksTool(
           const fkResult = await adapter.executeReadQuery(
             `WITH user_tables AS (
                SELECT name FROM main.sqlite_master 
-               WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%'
+               WHERE type='table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_mcp\\_%' ESCAPE '\\'
              )
              SELECT t.name as dependent_table, f."table" as referenced_table
              FROM user_tables t
@@ -184,9 +196,7 @@ export function createMigrationRisksTool(
               mitigation?: string,
             ): void => {
               risks.push({
-                statement:
-                  cleanedPart.substring(0, 100) +
-                  (cleanedPart.length > 100 ? "..." : ""),
+                statement: truncateStatementSurrogateSafe(cleanedPart, 100),
                 statementIndex: i, // keep original array index
                 riskLevel,
                 category,

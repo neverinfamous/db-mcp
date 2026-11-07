@@ -561,12 +561,54 @@ describe("codemode api", () => {
         expect.any(Object),
       );
 
+      await api.introspection.storageAnalysis(undefined, 5);
+      expect(storageTool.handler).toHaveBeenCalledWith(
+        { limit: 5 },
+        expect.any(Object),
+      );
+
+      await api.introspection.storageAnalysis(null, 5);
+      expect(storageTool.handler).toHaveBeenCalledWith(
+        { includeTableDetails: null, limit: 5 },
+        expect.any(Object),
+      );
+
+      await api.introspection.storageAnalysis(0, 5);
+      expect(storageTool.handler).toHaveBeenCalledWith(
+        { includeTableDetails: 0, limit: 5 },
+        expect.any(Object),
+      );
+
+      await api.introspection.storageAnalysis(1, 5);
+      expect(storageTool.handler).toHaveBeenCalledWith(
+        { includeTableDetails: 1, limit: 5 },
+        expect.any(Object),
+      );
+
       await api.introspection.migrationRisks(
         "DROP TABLE test_users",
         "VACUUM",
       );
       expect(risksTool.handler).toHaveBeenCalledWith(
         { statements: ["DROP TABLE test_users", "VACUUM"] },
+        expect.any(Object),
+      );
+
+      await api.introspection.migrationRisks(
+        null,
+        "DROP TABLE test_users",
+      );
+      expect(risksTool.handler).toHaveBeenCalledWith(
+        { statements: ["DROP TABLE test_users"] },
+        expect.any(Object),
+      );
+
+      await api.introspection.migrationRisks(
+        '["DROP TABLE test_users", "VACUUM"]',
+        "BEGIN",
+      );
+      expect(risksTool.handler).toHaveBeenCalledWith(
+        { statements: ["DROP TABLE test_users", "VACUUM", "BEGIN"] },
         expect.any(Object),
       );
 
