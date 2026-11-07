@@ -313,7 +313,8 @@ export async function resolveFallbackRowIdExpr(
   const nonGeomCols = colNames.filter(
     (c) =>
       c.toLowerCase() !== expectedGeomCol.toLowerCase() &&
-      (!avoidShadowedRowid || c.toLowerCase() !== "rowid"),
+      (!avoidShadowedRowid ||
+        !["rowid", "_rowid_", "oid"].includes(c.toLowerCase())),
   );
   if (nonGeomCols.length === 1 && nonGeomCols[0] !== undefined) {
     const quotedCol = quoteSingleIdentifier(nonGeomCols[0]);

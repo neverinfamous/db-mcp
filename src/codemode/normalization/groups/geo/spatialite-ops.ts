@@ -272,6 +272,62 @@ export function normalizeGeoSpatialiteAnalyze(
     const clean0 = cleanAnalysisToken(args[0]);
     const clean1 = cleanAnalysisToken(args[1]);
     const clean2 = cleanAnalysisToken(args[2]);
+    const lastArg = args.length >= 2 ? args[args.length - 1] : undefined;
+    if (isRecord(lastArg) && !Array.isArray(lastArg)) {
+      const hasOptAnalysis =
+        "analysisType" in lastArg ||
+        "analysis_type" in lastArg ||
+        "type" in lastArg ||
+        "analysis" in lastArg;
+      const hasOptSource =
+        "sourceTable" in lastArg ||
+        "source_table" in lastArg ||
+        "table" in lastArg ||
+        "tableName" in lastArg ||
+        "table_name" in lastArg ||
+        "source" in lastArg ||
+        "tbl" in lastArg;
+      const hasOptTarget =
+        "targetTable" in lastArg ||
+        "target_table" in lastArg ||
+        "target" in lastArg;
+      if (args.length === 2 && typeof args[0] === "string") {
+        if (!isValidAnalysisToken(clean0)) {
+          state.effectiveParamMapping =
+            hasOptSource || clean0 === "main" || clean0 === "temp"
+              ? ["schema"]
+              : ["sourceTable"];
+          return undefined;
+        }
+      } else if (
+        args.length === 3 &&
+        typeof args[0] === "string" &&
+        typeof args[1] === "string"
+      ) {
+        if (isValidAnalysisToken(clean0) && hasOptSource) {
+          state.effectiveParamMapping = ["analysisType", "schema"];
+          return undefined;
+        }
+        if (isValidAnalysisToken(clean1) && hasOptSource) {
+          state.args = [args[1], args[0], args[2]];
+          state.effectiveParamMapping = ["analysisType", "schema"];
+          return undefined;
+        }
+        if (
+          !isValidAnalysisToken(clean0) &&
+          !isValidAnalysisToken(clean1) &&
+          hasOptAnalysis
+        ) {
+          state.effectiveParamMapping =
+            clean0 === "main" || clean0 === "temp" || hasOptTarget
+              ? ["schema", "sourceTable"]
+              : clean1 === "main" || clean1 === "temp" || hasOptSource
+                ? ["sourceTable", "schema"]
+                : ["sourceTable", "targetTable"];
+          return undefined;
+        }
+      }
+    }
     const quoteTblWithSchema = (
       schemaPrefix: string,
       rawTbl: string,
@@ -342,21 +398,34 @@ export function normalizeGeoSpatialiteAnalyze(
       isPip || isExtent
         ? ["includeGeometry", "excludeSelf"]
         : ["excludeSelf", "includeGeometry"];
+    const unquoteArg = (s: string): string =>
+      s.trim().replace(/^["'`]|["'`]$/g, "").trim();
+    const isIntegerLikeArg = (v: unknown): boolean =>
+      typeof v === "number" ||
+      typeof v === "bigint" ||
+      (typeof v === "string" && /^\s*[-+]?\d+\s*$/.test(unquoteArg(v)));
+    const isStrictBoolLiteralArg = (v: unknown): boolean =>
+      typeof v === "boolean" ||
+      (typeof v === "string" && /^(?:true|false)$/i.test(unquoteArg(v)));
+    const isZeroOrOneBoolArg = (v: unknown): boolean =>
+      v === 0 ||
+      v === 1 ||
+      v === 0n ||
+      v === 1n ||
+      (typeof v === "string" && /^(?:0|1)$/.test(unquoteArg(v)));
     for (let i = 2; i < args.length; i++) {
       const arg = args[i];
+      const hasBoolMapped = dynamicMapping.some((k) => boolKeys.includes(k));
       if (
-        (typeof arg === "number" ||
-          typeof arg === "bigint" ||
-          (typeof arg === "string" && /^\s*[-+]?\d+\s*$/.test(arg))) &&
-        !dynamicMapping.includes("limit")
+        isIntegerLikeArg(arg) &&
+        !dynamicMapping.includes("limit") &&
+        (!hasBoolMapped || !isZeroOrOneBoolArg(arg))
       ) {
         dynamicMapping.push("limit");
       } else if (
-        typeof arg === "boolean" ||
-        (typeof arg === "string" &&
-          /^(?:true|false)$/i.test(
-            arg.trim().replace(/^["'`]|["'`]$/g, "").trim(),
-          ))
+        isStrictBoolLiteralArg(arg) ||
+        (isZeroOrOneBoolArg(arg) &&
+          (dynamicMapping.includes("limit") || hasBoolMapped))
       ) {
         const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
         if (nextBool !== undefined) {

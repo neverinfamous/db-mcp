@@ -57,6 +57,9 @@ export function createSpatialQueryTool(
         const aliased = resolveAliases(params, {
           sql: "query",
           statement: "query",
+          q: "query",
+          sqlQuery: "query",
+          sql_query: "query",
           parameters: "params",
           values: "params",
           args: "params",

@@ -315,6 +315,7 @@ export function createSpatialAnalysisTool(
 
         let srcIdFn: (alias: string) => string = (a) => `${a}.rowid`;
         let tgtIdFn: (alias: string) => string = (a) => `${a}.rowid`;
+        let usedFallbackId = false;
 
         if (analysisType !== "spatial_extent") {
           const hasShadowedRowid = async (
@@ -366,6 +367,7 @@ export function createSpatialAnalysisTool(
                 true,
               )
             ).exprForAlias;
+            usedFallbackId = true;
           }
           if (sameTable) {
             tgtIdFn = srcIdFn;
@@ -379,6 +381,7 @@ export function createSpatialAnalysisTool(
                 true,
               )
             ).exprForAlias;
+            usedFallbackId = true;
           }
         }
 
@@ -424,34 +427,38 @@ export function createSpatialAnalysisTool(
                 effectiveTgtGeom.colName,
               );
             }
-            const fallbackQuery = buildQuery(
-              srcFallback.exprForAlias,
-              tgtFallback.exprForAlias,
+            srcIdFn = srcFallback.exprForAlias;
+            tgtIdFn = tgtFallback.exprForAlias;
+            usedFallbackId = true;
+            result = await adapter.executeReadQuery(
+              buildQuery(srcIdFn, tgtIdFn),
+              queryParams,
             );
-            result = await adapter.executeReadQuery(fallbackQuery, queryParams);
-            if (
-              input.limit > 0 &&
-              ((result.rows?.length ?? 0) === 0 ||
-                result.rows?.some(
-                  (r) =>
-                    r["source_id"] === null ||
-                    r["target_id"] === null ||
-                    r["id1"] === null ||
-                    r["id2"] === null,
-                ))
-            ) {
-              const coalesceSrc = (a: string): string =>
-                `COALESCE(${srcFallback.exprForAlias(a)}, AsText(${a}.${geomCol}))`;
-              const coalesceTgt = (a: string): string =>
-                `COALESCE(${tgtFallback.exprForAlias(a)}, AsText(${a}.${tgtGeomCol}))`;
-              result = await adapter.executeReadQuery(
-                buildQuery(coalesceSrc, coalesceTgt),
-                queryParams,
-              );
-            }
           } else {
             throw err;
           }
+        }
+
+        if (
+          usedFallbackId &&
+          input.limit > 0 &&
+          ((result.rows?.length ?? 0) === 0 ||
+            result.rows?.some(
+              (r) =>
+                r["source_id"] === null ||
+                r["target_id"] === null ||
+                r["id1"] === null ||
+                r["id2"] === null,
+            ))
+        ) {
+          const coalesceSrc = (a: string): string =>
+            `COALESCE(${srcIdFn(a)}, AsText(${a}.${geomCol}))`;
+          const coalesceTgt = (a: string): string =>
+            `COALESCE(${tgtIdFn(a)}, AsText(${a}.${tgtGeomCol}))`;
+          result = await adapter.executeReadQuery(
+            buildQuery(coalesceSrc, coalesceTgt),
+            queryParams,
+          );
         }
 
         return {

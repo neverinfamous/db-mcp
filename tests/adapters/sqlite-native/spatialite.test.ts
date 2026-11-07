@@ -18,6 +18,7 @@ import {
 import { createSpatialAnalysisTool } from "../../../src/adapters/sqlite-native/tools/spatialite/analysis.js";
 import { createGeometryTransformTool } from "../../../src/adapters/sqlite-native/tools/spatialite/transform.js";
 import { createSpatialImportTool } from "../../../src/adapters/sqlite-native/tools/spatialite/import.js";
+import { normalizeParams } from "../../../src/codemode/normalization/index.js";
 
 const ctx = { timestamp: new Date(), requestId: "test" };
 
@@ -469,7 +470,7 @@ describe("createSpatialQueryTool", () => {
       expect(pragmaRes.code).toBe("QUERY_NOT_SELECT");
     }
 
-    // Support statement and args aliases and allow function names inside string literals
+    // Support statement, q, sqlQuery, sql_query, and args aliases and allow function names inside string literals
     const stmtAliasRes = (await tool.handler(
       {
         statement: "SELECT 'DropTable(1)' AS note WHERE ? = 1",
@@ -478,6 +479,15 @@ describe("createSpatialQueryTool", () => {
       ctx,
     )) as any;
     expect(stmtAliasRes.success).toBe(true);
+
+    for (const qAliasObj of [
+      { q: "SELECT 1 AS id" },
+      { sqlQuery: "SELECT 1 AS id" },
+      { sql_query: "SELECT 1 AS id" },
+    ]) {
+      const qAliasRes = (await tool.handler(qAliasObj, ctx)) as any;
+      expect(qAliasRes.success).toBe(true);
+    }
 
     // Reject mutating SpatiaLite SQL functions in read-only queries
     for (const mutatingFnSql of [
@@ -1214,6 +1224,106 @@ describe("createSpatialAnalysisTool", () => {
       expect.stringContaining('s.rowid as source_id, t."zone_label" as target_id'),
       [],
     );
+
+    // Verify shadowed rowid/_rowid_/oid with NULL fallback IDs retries with COALESCE(..., AsText(geom))
+    const adapterAllShadow = createMockAdapter();
+    adapterAllShadow.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("pragma_table_xinfo") || sql.includes("pragma_table_info")) {
+        return Promise.resolve({
+          rows: [
+            { name: "rowid", pk: 0, hidden: 0 },
+            { name: "_rowid_", pk: 0, hidden: 0 },
+            { name: "oid", pk: 0, hidden: 0 },
+            { name: "id", pk: 0, hidden: 0 },
+            { name: "geom", pk: 0, hidden: 0 },
+          ],
+        });
+      }
+      if (sql.includes("COALESCE(")) {
+        return Promise.resolve({
+          rows: [
+            {
+              source_id: "POINT(0 0)",
+              target_id: "POINT(3 4)",
+              distance: 5,
+            },
+          ],
+        });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+    const toolAllShadow = createSpatialAnalysisTool(adapterAllShadow);
+    const allShadowRes = (await toolAllShadow.handler(
+      {
+        analysisType: "nearest_neighbor",
+        sourceTable: "all_shadow_tbl",
+      },
+      ctx,
+    )) as any;
+    expect(allShadowRes.success).toBe(true);
+    expect(allShadowRes.rowCount).toBe(1);
+    expect(allShadowRes.results[0].source_id).toBe("POINT(0 0)");
+
+    // Verify Code Mode positional normalization for spatialiteAnalyze trailing options and 0/1 boolean literals
+    expect(
+      normalizeParams(
+        "spatialiteAnalyze",
+        ["main", { analysisType: "spatial_extent", sourceTable: "pts" }],
+        "geo",
+      ),
+    ).toEqual({
+      schema: "main",
+      analysisType: "spatial_extent",
+      sourceTable: "pts",
+    });
+    expect(
+      normalizeParams(
+        "spatialiteAnalyze",
+        ["pts", { analysisType: "spatial_extent", geometryColumn: "alt_geom" }],
+        "geo",
+      ),
+    ).toEqual({
+      sourceTable: "pts",
+      analysisType: "spatial_extent",
+      geometryColumn: "alt_geom",
+    });
+    expect(
+      normalizeParams(
+        "spatialiteAnalyze",
+        ["spatial_extent", "main", { sourceTable: "pts" }],
+        "geo",
+      ),
+    ).toEqual({
+      analysisType: "spatial_extent",
+      schema: "main",
+      sourceTable: "pts",
+    });
+    expect(
+      normalizeParams(
+        "spatialiteAnalyze",
+        ["nearest_neighbor", "pts", "'2'", "0", "1"],
+        "geo",
+      ),
+    ).toEqual({
+      analysisType: "nearest_neighbor",
+      sourceTable: "pts",
+      limit: "'2'",
+      excludeSelf: "0",
+      includeGeometry: "1",
+    });
+    expect(
+      normalizeParams(
+        "spatialiteAnalyze",
+        ["nearest_neighbor", "pts", 2, 0n, 1n],
+        "geo",
+      ),
+    ).toEqual({
+      analysisType: "nearest_neighbor",
+      sourceTable: "pts",
+      limit: 2,
+      excludeSelf: 0n,
+      includeGeometry: 1n,
+    });
   });
 });
 
