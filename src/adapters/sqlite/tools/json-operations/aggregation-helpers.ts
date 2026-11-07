@@ -319,33 +319,34 @@ export async function resolveGroupArrayTableAndColumns(
         }
       }
     }
-    if (prefixExists === null) {
-      const rawValCol = params["valueColumn"];
+    const rawValCol = params["valueColumn"];
+    if (
+      typeof rawValCol === "string" &&
+      rawValCol.trim() !== "" &&
+      splitLastUnquotedDotInRef(resolvedPrefix) === null &&
+      (await isKnownSchemaName(adapter, rawValCol))
+    ) {
+      const schemaQualifiedPrefix = formatSchemaTableCombo(
+        rawValCol,
+        resolvedPrefix,
+      );
       if (
-        typeof rawValCol === "string" &&
-        rawValCol.trim() !== "" &&
-        splitLastUnquotedDotInRef(resolvedPrefix) === null &&
-        (await isKnownSchemaName(adapter, rawValCol))
+        (await validateConvenienceTableExists(
+          adapter,
+          schemaQualifiedPrefix,
+        )) === null &&
+        (prefixExists !== null ||
+          params["groupByColumn"] !== undefined ||
+          !(await isActualTableColumn(adapter, resolvedPrefix, rawValCol)))
       ) {
-        const schemaQualifiedPrefix = formatSchemaTableCombo(
-          rawValCol,
-          resolvedPrefix,
-        );
-        if (
-          (await validateConvenienceTableExists(
-            adapter,
-            schemaQualifiedPrefix,
-          )) === null &&
-          (params["groupByColumn"] !== undefined ||
-            !(await isActualTableColumn(adapter, resolvedPrefix, rawValCol)))
-        ) {
-          return {
-            ...params,
-            table: schemaQualifiedPrefix,
-            valueColumn: resolvedSuffix,
-          };
-        }
+        return {
+          ...params,
+          table: schemaQualifiedPrefix,
+          valueColumn: resolvedSuffix,
+        };
       }
+    }
+    if (prefixExists === null) {
       if (rawValCol === undefined) {
         return {
           ...params,

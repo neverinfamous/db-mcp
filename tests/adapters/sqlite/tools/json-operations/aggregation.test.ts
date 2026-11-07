@@ -591,6 +591,72 @@ describe("JSON Operations Tools - Aggregation", () => {
           a: 10,
           b: 20,
         });
+
+        const groupArrFn = (
+          api.json as Record<string, (...args: unknown[]) => Promise<unknown>>
+        )["groupArray"];
+        const gaQualThreeArgs = (await groupArrFn?.(
+          "aux_go.items",
+          "v",
+          "grp",
+        )) as { success: boolean; rows: Record<string, unknown>[] };
+        expect(gaQualThreeArgs.success).toBe(true);
+        expect(gaQualThreeArgs.rows[0]?.array_result).toEqual([10, 20]);
+
+        const gaDotTableThreeArgs = (await groupArrFn?.(
+          "dot.obj",
+          "id",
+          "cat",
+        )) as { success: boolean; rows: Record<string, unknown>[] };
+        expect(gaDotTableThreeArgs.success).toBe(true);
+        expect(gaDotTableThreeArgs.rows.length).toBe(2);
+
+        const gaTblQualValCol = (await groupArrFn?.(
+          "aux_go",
+          "items.v",
+          "grp",
+        )) as { success: boolean; rows: Record<string, unknown>[] };
+        expect(gaTblQualValCol.success).toBe(true);
+        expect(gaTblQualValCol.rows[0]?.array_result).toEqual([10, 20]);
+
+        const gaSwappedDottedValCol = (await groupArrFn?.(
+          "items.v",
+          "aux_go",
+          "grp",
+        )) as { success: boolean; rows: Record<string, unknown>[] };
+        expect(gaSwappedDottedValCol.success).toBe(true);
+        expect(gaSwappedDottedValCol.rows[0]?.array_result).toEqual([10, 20]);
+
+        const goDotTableSimpleKey = (await groupObjFn?.(
+          "dot.obj",
+          "id",
+          "cat",
+        )) as { success: boolean; rows: Record<string, unknown>[] };
+        expect(goDotTableSimpleKey.success).toBe(true);
+        expect(goDotTableSimpleKey.rows[0]?.object_result).toEqual({
+          "1": "A",
+          "2": "A",
+          "3": "B",
+        });
+
+        const goAuxDottedKey = (await groupObjFn?.(
+          "aux_go",
+          "items.k",
+          "v",
+        )) as { success: boolean; rows: Record<string, unknown>[] };
+        expect(goAuxDottedKey.success).toBe(true);
+        expect(goAuxDottedKey.rows[0]?.object_result).toEqual({ a: 10, b: 20 });
+
+        const goSwappedAuxDottedKey = (await groupObjFn?.(
+          "items.k",
+          "aux_go",
+          "v",
+        )) as { success: boolean; rows: Record<string, unknown>[] };
+        expect(goSwappedAuxDottedKey.success).toBe(true);
+        expect(goSwappedAuxDottedKey.rows[0]?.object_result).toEqual({
+          a: 10,
+          b: 20,
+        });
       } finally {
         await tools.get("sqlite_detach_database")?.({ alias: "aux_go" });
       }

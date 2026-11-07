@@ -89,11 +89,9 @@ export function normalizeJsonGroupObject(
         const isWhereLikeSecondCol =
           isJsonConditionStr(rawSecondCol) ||
           (isSqlConditionStr(rawSecondCol) && !isAggStr(rawSecondCol));
-        const isSchemaPrefix =
-          ["main", "temp"].includes(cleanArg0.toLowerCase()) ||
-          (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
-            /^[a-zA-Z_][a-zA-Z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) &&
-            !isAggStr(args[2]));
+        const isSchemaPrefix = ["main", "temp"].includes(
+          cleanArg0.toLowerCase(),
+        );
         if (
           isSchemaPrefix &&
           cleanArg1 !== "" &&
@@ -122,12 +120,7 @@ export function normalizeJsonGroupObject(
             args = [combinedTbl, ...args.slice(2)];
           }
         } else if (
-          (["main", "temp"].includes(cleanArg1.toLowerCase()) ||
-            (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1) &&
-              /^[a-zA-Z_][a-zA-Z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_]*$/.test(
-                args[0].trim(),
-              ) &&
-              !isAggStr(args[2]))) &&
+          ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
           cleanArg0 !== "" &&
           !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
           !args[0].trim().startsWith("$") &&

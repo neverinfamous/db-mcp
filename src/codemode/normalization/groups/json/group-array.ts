@@ -71,11 +71,7 @@ export function normalizeJsonGroupArray(
           !isWhereLikeGroupStr(args[3]);
         const isSchemaPrefix =
           ["main", "temp"].includes(cleanArg0.toLowerCase()) ||
-          (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
-            (hasFourthColArg ||
-              /^[a-zA-Z_][a-zA-Z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_]*$/.test(
-                rawTbl,
-              )));
+          (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) && hasFourthColArg);
         if (
           isSchemaPrefix &&
           cleanArg1 !== "" &&
@@ -89,6 +85,7 @@ export function normalizeJsonGroupArray(
           !isWhereLikeValCol
         ) {
           if (
+            ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
             /^[a-zA-Z_][a-zA-Z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl)
           ) {
             const dotIdx = rawTbl.indexOf(".");
@@ -105,10 +102,9 @@ export function normalizeJsonGroupArray(
           }
         } else if (
           (["main", "temp"].includes(cleanArg1.toLowerCase()) ||
-            (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1) &&
-              /^[a-zA-Z_][a-zA-Z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_]*$/.test(
-                args[0].trim(),
-              ))) &&
+            (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1) &&
+              hasFourthColArg)) &&
           cleanArg0 !== "" &&
           !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
           !args[0].trim().startsWith("$") &&
@@ -121,6 +117,7 @@ export function normalizeJsonGroupArray(
         ) {
           const rawArg0 = args[0].trim();
           if (
+            ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
             /^[a-zA-Z_][a-zA-Z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0)
           ) {
             const dotIdx = rawArg0.indexOf(".");
