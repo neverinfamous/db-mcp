@@ -1744,6 +1744,44 @@ describe("Core Tools - Versioning", () => {
         )) as { success: boolean; currentVersion?: number };
         expect(cuOuterQuotedSchemaTblCol.success).toBe(true);
         expect(cuOuterQuotedSchemaTblCol.currentVersion).toBe(9);
+
+        const cu4ArgCondFirst = (await api.core["conditionalUpdate"]?.(
+          "aux_ver.items",
+          "id = 10",
+          { name: "aux_ten_v7" },
+          6,
+        )) as { success: boolean; currentVersion?: number };
+        expect(cu4ArgCondFirst.success).toBe(true);
+        expect(cu4ArgCondFirst.currentVersion).toBe(7);
+
+        const cu4ArgDataFirst = (await api.core["conditionalUpdate"]?.(
+          "aux_ver.items",
+          { name: "aux_ten_v8" },
+          "id = 10",
+          7,
+        )) as { success: boolean; currentVersion?: number };
+        expect(cu4ArgDataFirst.success).toBe(true);
+        expect(cu4ArgDataFirst.currentVersion).toBe(8);
+
+        const cu5ArgAuxDataCond = (await api.core["conditionalUpdate"]?.(
+          "aux_ver",
+          "items",
+          { name: "aux_ten_v9" },
+          "id = 10",
+          8,
+        )) as { success: boolean; currentVersion?: number };
+        expect(cu5ArgAuxDataCond.success).toBe(true);
+        expect(cu5ArgAuxDataCond.currentVersion).toBe(9);
+
+        const cu5ArgSwappedMainCond = (await api.core["conditionalUpdate"]?.(
+          "op_str_pk",
+          "main",
+          "code = 'a = b'",
+          { val: "eq_row_v8" },
+          9,
+        )) as { success: boolean; currentVersion?: number };
+        expect(cu5ArgSwappedMainCond.success).toBe(true);
+        expect(cu5ArgSwappedMainCond.currentVersion).toBe(10);
       } finally {
         await adapter.executeScript("DETACH DATABASE aux_ver");
       }

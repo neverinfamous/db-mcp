@@ -205,26 +205,6 @@ export function normalizeCoreConditionalUpdate(
           ? ["table", "expectedVersion", "conditions", "data"]
           : ["table", "expectedVersion", "data", "conditions"];
     } else if (
-      (isDataObjectArg(args[2]) || isJsonObjStr(args[2])) &&
-      isNumericVersionArg(args[3]) &&
-      typeof args[1] === "string" &&
-      args[1].trim() !== "" &&
-      !args[1].trim().startsWith("{") &&
-      !args[1].trim().startsWith("[") &&
-      args.length === 4
-    ) {
-      effectiveParamMapping = ["table", "rowId", "data", "expectedVersion"];
-    } else if (
-      (isDataObjectArg(args[1]) || isJsonObjStr(args[1])) &&
-      isNumericVersionArg(args[3]) &&
-      typeof args[2] === "string" &&
-      args[2].trim() !== "" &&
-      !args[2].trim().startsWith("{") &&
-      !args[2].trim().startsWith("[") &&
-      args.length === 4
-    ) {
-      effectiveParamMapping = ["table", "data", "rowId", "expectedVersion"];
-    } else if (
       (isExplicitCondArg(args[1]) &&
         !(isJsonObjStr(args[1]) && isExplicitCondArg(args[2]))) ||
       (isIdLookupRecord(args[1]) &&
