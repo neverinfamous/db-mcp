@@ -68,6 +68,83 @@ export function normalizeWindowNtile(
       }
     }
 
+    if (isWindowStringArray(args[0])) {
+      const arr0 =
+        args[0] instanceof Set ||
+        Object.prototype.toString.call(args[0]) === "[object Set]"
+          ? Array.from(args[0] as Iterable<string>)
+          : (args[0] as string[]);
+      const rawFirst = (arr0[0] ?? "").trim();
+      const firstColOnly = rawFirst.replace(
+        /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
+        "",
+      );
+      const splitArr0 =
+        splitUnquotedDottedWindowTarget(firstColOnly, true) ??
+        splitUnquotedDottedWindowTarget(rawFirst, true);
+      if (splitArr0 !== null) {
+        const splitRawWithUnwrap = splitUnquotedDottedWindowTarget(
+          rawFirst,
+          true,
+        );
+        const normalizedArr0 =
+          splitUnquotedDottedWindowTarget(rawFirst, false) === null &&
+          splitRawWithUnwrap !== null
+            ? [splitRawWithUnwrap.column, ...arr0.slice(1)]
+            : args[0];
+        const cleanArg1 =
+          typeof args[1] === "string"
+            ? args[1].replace(/^["'`[]|["'`\]]$/g, "").trim()
+            : "";
+        if (["main", "temp"].includes(cleanArg1.toLowerCase())) {
+          args = [
+            `${cleanArg1}.${splitArr0.table}`,
+            normalizedArr0,
+            ...args.slice(2),
+          ];
+        } else {
+          args = [splitArr0.table, normalizedArr0, ...args.slice(1)];
+        }
+      }
+    } else if (
+      typeof args[0] === "string" &&
+      ["main", "temp"].includes(
+        args[0].replace(/^["'`[]|["'`\]]$/g, "").trim().toLowerCase(),
+      ) &&
+      isWindowStringArray(args[1])
+    ) {
+      const arr1 =
+        args[1] instanceof Set ||
+        Object.prototype.toString.call(args[1]) === "[object Set]"
+          ? Array.from(args[1] as Iterable<string>)
+          : (args[1] as string[]);
+      const rawFirst = (arr1[0] ?? "").trim();
+      const firstColOnly = rawFirst.replace(
+        /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
+        "",
+      );
+      const splitArr1 =
+        splitUnquotedDottedWindowTarget(firstColOnly, true) ??
+        splitUnquotedDottedWindowTarget(rawFirst, true);
+      if (splitArr1 !== null) {
+        const splitRawWithUnwrap = splitUnquotedDottedWindowTarget(
+          rawFirst,
+          true,
+        );
+        const normalizedArr1 =
+          splitUnquotedDottedWindowTarget(rawFirst, false) === null &&
+          splitRawWithUnwrap !== null
+            ? [splitRawWithUnwrap.column, ...arr1.slice(1)]
+            : args[1];
+        const cleanSchema = args[0].replace(/^["'`[]|["'`\]]$/g, "").trim();
+        args = [
+          `${cleanSchema}.${splitArr1.table}`,
+          normalizedArr1,
+          ...args.slice(2),
+        ];
+      }
+    }
+
     if (
       args.length >= 2 &&
       typeof args[0] === "string" &&
@@ -96,7 +173,7 @@ export function normalizeWindowNtile(
           !isWindowWhereString(args[1]) &&
           !isWindowNumericArg(args[1]));
       if (isSchemaId0) {
-        const split1 = splitUnquotedDottedWindowTarget(args[1]);
+        const split1 = splitUnquotedDottedWindowTarget(args[1], true);
         if (
           split1 !== null &&
           !["main", "temp"].includes(
@@ -109,7 +186,7 @@ export function normalizeWindowNtile(
           args = [`${clean0}.${split1.table}`, split1.column, ...args.slice(2)];
         }
       } else if (isSchemaId1) {
-        const split0 = splitUnquotedDottedWindowTarget(args[0]);
+        const split0 = splitUnquotedDottedWindowTarget(args[0], true);
         if (
           split0 !== null &&
           !["main", "temp"].includes(
@@ -125,7 +202,7 @@ export function normalizeWindowNtile(
     }
 
     if (args.length >= 1 && typeof args[0] === "string") {
-      const split0 = splitUnquotedDottedWindowTarget(args[0]);
+      const split0 = splitUnquotedDottedWindowTarget(args[0], true);
       if (
         split0 !== null &&
         !["main", "temp"].includes(
@@ -249,12 +326,13 @@ export function normalizeWindowNtile(
     let startIdx: number;
     if (
       args.length >= 3 &&
-      typeof args[1] === "string" &&
-      !isWindowNumericArg(args[1]) &&
+      ((typeof args[1] === "string" && !isWindowNumericArg(args[1])) ||
+        isWindowStringArray(args[1])) &&
       isWindowNumericArg(args[2])
     ) {
       if (
         args.length >= 4 &&
+        typeof args[1] === "string" &&
         typeof args[3] === "string" &&
         !isWindowNumericArg(args[3]) &&
         hasWindowOrderModifier(args[3]) &&
@@ -281,16 +359,16 @@ export function normalizeWindowNtile(
       args.length >= 4 &&
       typeof args[1] === "string" &&
       !isWindowNumericArg(args[1]) &&
-      typeof args[2] === "string" &&
-      !isWindowNumericArg(args[2]) &&
+      ((typeof args[2] === "string" && !isWindowNumericArg(args[2])) ||
+        isWindowStringArray(args[2])) &&
       isWindowNumericArg(args[3])
     ) {
       dynamicMapping = ["table", "partitionBy", "orderBy", "buckets"];
       startIdx = 4;
     } else if (
       args.length === 3 &&
-      typeof args[1] === "string" &&
-      !isWindowNumericArg(args[1]) &&
+      ((typeof args[1] === "string" && !isWindowNumericArg(args[1])) ||
+        isWindowStringArray(args[1])) &&
       isRecord(args[2])
     ) {
       dynamicMapping = ["table", "orderBy"];

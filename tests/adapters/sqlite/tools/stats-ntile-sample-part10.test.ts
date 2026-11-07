@@ -365,5 +365,142 @@ describe("windowNtile & statsSample Part 10 Edge Cases", () => {
     expect(sampleDottedSchema.success).toBe(true);
     expect(sampleDottedSchema.method).toBe("stratified");
     expect(sampleDottedSchema.sampleSize).toBe(2);
+
+    // Outer-quoted dotted table.column and schema.table.column in windowNtile & ntile
+    const outerQuoted2PartNtile = (await statsApi["ntile"]?.(
+      '"test_products.price"',
+      4,
+    )) as { success: boolean; buckets: number; rowCount: number };
+    expect(outerQuoted2PartNtile.success).toBe(true);
+    expect(outerQuoted2PartNtile.buckets).toBe(4);
+    expect(outerQuoted2PartNtile.rowCount).toBe(6);
+
+    const outerQuoted3PartNtile = (await statsApi["windowNtile"]?.(
+      '"main.test_products.price"',
+      4,
+    )) as { success: boolean; buckets: number; rowCount: number };
+    expect(outerQuoted3PartNtile.success).toBe(true);
+    expect(outerQuoted3PartNtile.buckets).toBe(4);
+    expect(outerQuoted3PartNtile.rowCount).toBe(6);
+
+    const outerQuotedObjNtile = (await statsApi["ntile"]?.({
+      table: '"test_products.price"',
+      buckets: 4,
+    })) as { success: boolean; buckets: number; rowCount: number };
+    expect(outerQuotedObjNtile.success).toBe(true);
+    expect(outerQuotedObjNtile.buckets).toBe(4);
+
+    // Array and Set orderBy with dotted table.column and (table, [orderBy], buckets)
+    const arrayDottedNtile = (await statsApi["ntile"]?.(
+      ["test_products.price DESC"],
+      4,
+    )) as { success: boolean; buckets: number; rowCount: number };
+    expect(arrayDottedNtile.success).toBe(true);
+    expect(arrayDottedNtile.buckets).toBe(4);
+
+    const setDottedNtile = (await statsApi["windowNtile"]?.(
+      new Set(["test_products.price DESC"]),
+      4,
+    )) as { success: boolean; buckets: number; rowCount: number };
+    expect(setDottedNtile.success).toBe(true);
+    expect(setDottedNtile.buckets).toBe(4);
+
+    const schemaArrayDottedNtile = (await statsApi["ntile"]?.(
+      "main",
+      ["test_products.price DESC"],
+      4,
+    )) as { success: boolean; buckets: number; rowCount: number };
+    expect(schemaArrayDottedNtile.success).toBe(true);
+    expect(schemaArrayDottedNtile.buckets).toBe(4);
+
+    const arrayDottedSchemaNtile = (await statsApi["ntile"]?.(
+      ["test_products.price DESC"],
+      "main",
+      4,
+    )) as { success: boolean; buckets: number; rowCount: number };
+    expect(arrayDottedSchemaNtile.success).toBe(true);
+    expect(arrayDottedSchemaNtile.buckets).toBe(4);
+
+    const tblArrayOrderBucketsNtile = (await statsApi["ntile"]?.(
+      "test_products",
+      ["price DESC"],
+      4,
+    )) as { success: boolean; buckets: number; rowCount: number };
+    expect(tblArrayOrderBucketsNtile.success).toBe(true);
+    expect(tblArrayOrderBucketsNtile.buckets).toBe(4);
+
+    // 3-arg ("table.orderBy", buckets, "partitionBy") on native ntile
+    const dottedOrderBucketsPartNative = (await statsApi["ntile"]?.(
+      "test_products.price",
+      2,
+      "category",
+    )) as { success: boolean; buckets: number; rowCount: number };
+    expect(dottedOrderBucketsPartNative.success).toBe(true);
+    expect(dottedOrderBucketsPartNative.buckets).toBe(2);
+    expect(dottedOrderBucketsPartNative.rowCount).toBe(6);
+
+    // Outer-quoted dotted table.column and attached DB positional variations in statsSample
+    const outerQuotedSamplePos = (await statsApi["statsSample"]?.(
+      '"test_products.category"',
+      4,
+      "stratified",
+    )) as { success: boolean; method: string; sampleSize: number };
+    expect(outerQuotedSamplePos.success).toBe(true);
+    expect(outerQuotedSamplePos.method).toBe("stratified");
+    expect(outerQuotedSamplePos.sampleSize).toBe(4);
+
+    const outerQuotedSampleObjTbl = (await statsApi["statsSample"]?.({
+      table: '"test_products.category"',
+      sampleSize: 4,
+      method: "stratified",
+    })) as { success: boolean; method: string; sampleSize: number };
+    expect(outerQuotedSampleObjTbl.success).toBe(true);
+    expect(outerQuotedSampleObjTbl.method).toBe("stratified");
+
+    const outerQuotedSampleObjStrata = (await statsApi["statsSample"]?.({
+      strataColumn: '"test_products.category"',
+      sampleSize: 4,
+      method: "stratified",
+    })) as { success: boolean; method: string; sampleSize: number };
+    expect(outerQuotedSampleObjStrata.success).toBe(true);
+    expect(outerQuotedSampleObjStrata.method).toBe("stratified");
+
+    const sampleNumFirstSchemaTbl = (await statsApi["statsSample"]?.(
+      2,
+      "aux_p2",
+      "sample_stress",
+    )) as { success: boolean; sampleSize: number };
+    expect(sampleNumFirstSchemaTbl.success).toBe(true);
+    expect(sampleNumFirstSchemaTbl.sampleSize).toBe(2);
+
+    const sampleNumFirstTblSchema = (await statsApi["statsSample"]?.(
+      2,
+      "sample_stress",
+      "aux_p2",
+    )) as { success: boolean; sampleSize: number };
+    expect(sampleNumFirstTblSchema.success).toBe(true);
+    expect(sampleNumFirstTblSchema.sampleSize).toBe(2);
+
+    const sampleSchemaTblStrataMethodSize = (await statsApi["statsSample"]?.(
+      "aux_p2",
+      "sample_stress",
+      "grp",
+      "stratified",
+      2,
+    )) as { success: boolean; method: string; sampleSize: number };
+    expect(sampleSchemaTblStrataMethodSize.success).toBe(true);
+    expect(sampleSchemaTblStrataMethodSize.method).toBe("stratified");
+    expect(sampleSchemaTblStrataMethodSize.sampleSize).toBe(2);
+
+    const sampleTblSchemaStrataMethodSize = (await statsApi["statsSample"]?.(
+      "sample_stress",
+      "aux_p2",
+      "grp",
+      "stratified",
+      2,
+    )) as { success: boolean; method: string; sampleSize: number };
+    expect(sampleTblSchemaStrataMethodSize.success).toBe(true);
+    expect(sampleTblSchemaStrataMethodSize.method).toBe("stratified");
+    expect(sampleTblSchemaStrataMethodSize.sampleSize).toBe(2);
   });
 });

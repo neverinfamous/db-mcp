@@ -17,7 +17,10 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier } from "../../../../utils/index.js";
+import {
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import {
   StatsSampleOutputSchema,
@@ -52,19 +55,36 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
         let projectedCols: string[] = [];
         let hasWildcard = false;
         let hint: string | undefined;
+        let resolvedSelectCols: string[] = [];
         if (input.selectColumns && input.selectColumns.length > 0) {
           const trimmedCols = input.selectColumns.map((c) => c.trim());
           const colsToValidate = trimmedCols.filter(
             (c) => !isWildcardColumn(c, tableCheck),
           );
-          let resolvedSelectCols: string[] = [];
           if (colsToValidate.length > 0) {
-            resolvedSelectCols = await validateColumnsExist(
-              adapter,
-              input.table,
-              colsToValidate,
-            );
+            try {
+              resolvedSelectCols = await validateColumnsExist(
+                adapter,
+                input.table,
+                colsToValidate,
+              );
+            } catch (selectErr: unknown) {
+              if (
+                colsToValidate.length === 1 &&
+                tableCheck.schema !== "" &&
+                unquoteIdentifier(colsToValidate[0] ?? "").toLowerCase() ===
+                  tableCheck.schema.toLowerCase()
+              ) {
+                input.table = `${tableCheck.schema}.${tableCheck.table}`;
+                input.selectColumns = undefined;
+              } else {
+                throw selectErr;
+              }
+            }
           }
+        }
+        if (input.selectColumns && input.selectColumns.length > 0) {
+          const trimmedCols = input.selectColumns.map((c) => c.trim());
           let resolvedIdx = 0;
           const seenCols = new Set<string>();
           const innerParts: string[] = [];

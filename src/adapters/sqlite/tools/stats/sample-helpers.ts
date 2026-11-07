@@ -104,6 +104,24 @@ export async function fetchTableColumns(
   return cols;
 }
 
+export function splitSampleTargetWithOuterUnwrap(
+  val: string,
+): { table: string; column: string } | null {
+  const direct =
+    splitDottedTableColumn(val) ??
+    splitDottedTableColumn(unquoteIdentifier(val));
+  if (direct !== null && /^["'`[].*["'`\]]$/.test(direct.column.trim())) {
+    const inner = splitDottedTableColumn(unquoteIdentifier(direct.column));
+    if (inner !== null) {
+      return {
+        table: `${direct.table}.${inner.table}`,
+        column: inner.column,
+      };
+    }
+  }
+  return direct;
+}
+
 export async function resolveSampleInputAndTarget(
   adapter: SqliteAdapter,
   params: unknown,
@@ -140,7 +158,7 @@ export async function resolveSampleInputAndTarget(
       rec["field"] ??
       rec["targetColumn"];
     if (tableCandidate === undefined && typeof strataCandidate === "string") {
-      const split = splitDottedTableColumn(strataCandidate);
+      const split = splitSampleTargetWithOuterUnwrap(strataCandidate);
       if (split !== null) {
         unsplitTableCandidate = strataCandidate;
         rec["table"] = split.table;
@@ -196,7 +214,7 @@ export async function resolveSampleInputAndTarget(
         }
       }
       if (!recoveredCheck) {
-        const split = splitDottedTableColumn(input.table);
+        const split = splitSampleTargetWithOuterUnwrap(input.table);
         if (split !== null) {
           if (
             input.strataColumn === undefined &&
@@ -233,7 +251,7 @@ export async function resolveSampleInputAndTarget(
             }
           }
           if (!recoveredCheck && split.table.includes(".")) {
-            const innerSplit = splitDottedTableColumn(split.table);
+            const innerSplit = splitSampleTargetWithOuterUnwrap(split.table);
             const cleanTrailingSchema = unquoteIdentifier(split.column.trim());
             if (
               innerSplit !== null &&
@@ -281,7 +299,7 @@ export async function resolveSampleInputAndTarget(
           }
         }
       } else {
-        const splitStrata = splitDottedTableColumn(rawStrata);
+        const splitStrata = splitSampleTargetWithOuterUnwrap(rawStrata);
         if (splitStrata !== null) {
           const candidateTable = `${cleanSchemaCandidate}.${splitStrata.table.trim()}`;
           try {
@@ -291,7 +309,46 @@ export async function resolveSampleInputAndTarget(
           } catch {
             throw err;
           }
+        } else if (input.selectColumns?.length === 1) {
+          const singleSelect = input.selectColumns[0] ?? "";
+          const candidateTable = `${cleanSchemaCandidate}.${rawStrata.trim()}`;
+          try {
+            tableCheck = await validateTableExists(adapter, candidateTable);
+            input.table = candidateTable;
+            input.strataColumn = singleSelect;
+            input.selectColumns = undefined;
+          } catch {
+            const swappedTable = `${unquoteIdentifier(rawStrata.trim())}.${input.table.trim()}`;
+            try {
+              tableCheck = await validateTableExists(adapter, swappedTable);
+              input.table = swappedTable;
+              input.strataColumn = singleSelect;
+              input.selectColumns = undefined;
+            } catch {
+              throw err;
+            }
+          }
         } else {
+          throw err;
+        }
+      }
+    } else if (
+      /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
+      input.selectColumns?.length === 1
+    ) {
+      const singleSelect = (input.selectColumns[0] ?? "").trim();
+      const candidateTable = `${cleanSchemaCandidate}.${singleSelect}`;
+      try {
+        tableCheck = await validateTableExists(adapter, candidateTable);
+        input.table = candidateTable;
+        input.selectColumns = undefined;
+      } catch {
+        const swappedTable = `${unquoteIdentifier(singleSelect)}.${input.table.trim()}`;
+        try {
+          tableCheck = await validateTableExists(adapter, swappedTable);
+          input.table = swappedTable;
+          input.selectColumns = undefined;
+        } catch {
           throw err;
         }
       }
@@ -308,11 +365,36 @@ export async function resolveSampleInputAndTarget(
         "VALIDATION_ERROR",
       );
     }
-    resolvedStrataCol = await validateColumnExists(
-      adapter,
-      input.table,
-      input.strataColumn,
-    );
+    try {
+      resolvedStrataCol = await validateColumnExists(
+        adapter,
+        input.table,
+        input.strataColumn,
+      );
+    } catch (strataErr: unknown) {
+      const cleanStrataSchema = unquoteIdentifier(input.strataColumn.trim());
+      if (
+        input.selectColumns?.length === 1 &&
+        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanStrataSchema)
+      ) {
+        const swappedTable = `${cleanStrataSchema}.${tableCheck.table}`;
+        try {
+          tableCheck = await validateTableExists(adapter, swappedTable);
+          input.table = swappedTable;
+          input.strataColumn = input.selectColumns[0];
+          input.selectColumns = undefined;
+          resolvedStrataCol = await validateColumnExists(
+            adapter,
+            input.table,
+            input.strataColumn ?? "",
+          );
+        } catch {
+          throw strataErr;
+        }
+      } else {
+        throw strataErr;
+      }
+    }
   }
 
   return { input, tableCheck, resolvedStrataCol };

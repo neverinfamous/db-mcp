@@ -174,7 +174,9 @@ export const resolveSampleAliases = (raw: unknown): unknown => {
     (isMissingSampleTable || isSchemaOnlySampleTable) &&
     typeof obj["strataColumn"] === "string"
   ) {
-    const splitStrata = splitLastUnquotedDot(obj["strataColumn"]);
+    const splitStrata =
+      splitLastUnquotedDot(obj["strataColumn"]) ??
+      splitLastUnquotedDot(unquoteIdentifier(obj["strataColumn"]));
     if (
       splitStrata !== null &&
       (!isSchemaOnlySampleTable ||

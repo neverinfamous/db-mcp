@@ -155,7 +155,11 @@ export function normalizeStatsSample(
           isStringArray(args[2]) ||
           isWhereString(args[2]) ||
           (typeof args[2] === "string" && /[,[\]*]/.test(args[2])) ||
-          (isRecord(args[2]) && !isBinaryOrDateValue(args[2])));
+          (isRecord(args[2]) && !isBinaryOrDateValue(args[2])) ||
+          (args.length >= 4 &&
+            typeof args[2] === "string" &&
+            !isNumericArg(args[2]) &&
+            !isWhereString(args[2])));
       if (
         (isKnownSchema || isCustomSchemaSample) &&
         cleanArg1 !== "" &&
@@ -278,6 +282,8 @@ export function normalizeStatsSample(
         const isPostStrataSeedSlot =
           dynamicMapping.includes("method") &&
           dynamicMapping.includes("strataColumn") &&
+          (dynamicMapping.includes("sampleSize") ||
+            dynamicMapping.includes("fraction")) &&
           !hasLaterNumericArg &&
           !hasSeedInTrailingOpts;
         if (
