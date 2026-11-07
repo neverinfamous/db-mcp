@@ -174,9 +174,59 @@ export const coerceDeleteIds = (val: unknown): unknown => {
   return val;
 };
 
+const splitQuoteAwareReturnColumns = (s: string): string[] | null => {
+  const parts: string[] = [];
+  let current = "";
+  let quoteChar: string | null = null;
+  let bracketDepth = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i] ?? "";
+    if (quoteChar !== null) {
+      current += ch;
+      if (ch === quoteChar) {
+        if (s[i + 1] === quoteChar) {
+          current += s[i + 1] ?? "";
+          i++;
+        } else {
+          quoteChar = null;
+        }
+      }
+      continue;
+    }
+    if (bracketDepth > 0) {
+      current += ch;
+      if (ch === "]") bracketDepth--;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quoteChar = ch;
+      current += ch;
+    } else if (ch === "[") {
+      bracketDepth++;
+      current += ch;
+    } else if (ch === ",") {
+      const trimmed = current.trim();
+      if (trimmed.length > 0) parts.push(trimmed);
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  if (quoteChar !== null || bracketDepth > 0) return null;
+  const finalTrimmed = current.trim();
+  if (finalTrimmed.length > 0) parts.push(finalTrimmed);
+  return parts;
+};
+
 export const coerceReturnColumns = (val: unknown): unknown => {
   if (val === null) return undefined;
   if (Array.isArray(val)) return val;
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    return Array.from(val as Iterable<unknown>);
+  }
   if (typeof val === "string") {
     if (val.trim() === "") return undefined;
     try {
@@ -185,12 +235,11 @@ export const coerceReturnColumns = (val: unknown): unknown => {
     } catch {
       /* ignore */
     }
-    if (val.includes(",") && !val.includes('"') && !val.includes("[")) {
-      const parts = val
-        .split(",")
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0);
-      return parts.length > 0 ? parts : undefined;
+    if (val.includes(",")) {
+      const parts = splitQuoteAwareReturnColumns(val);
+      if (parts !== null && parts.length > 1) {
+        return parts;
+      }
     }
     return [val];
   } else if (typeof val === "number" && !isNaN(val)) {

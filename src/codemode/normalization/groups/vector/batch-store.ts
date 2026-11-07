@@ -285,7 +285,8 @@ export function normalizeVectorBatchStore(
     } else if (
       args.length >= 4 &&
       args.length <= 5 &&
-      isSqliteSchemaName(args[0]) &&
+      (isSqliteSchemaName(args[0]) ||
+        (isRecord(args[4]) && (hasVecColKey(args[4]) || hasIdColKey(args[4])))) &&
       typeof args[1] === "string" &&
       typeof args[2] === "string" &&
       isBatchItemsCollection(args[3])

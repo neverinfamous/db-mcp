@@ -3284,6 +3284,77 @@ describe("Vector Tools", () => {
         expect(stSwappedSchemaSampleCond.success).toBe(true);
         expect(stSwappedSchemaSampleCond.sampleSize).toBe(1);
         expect(stSwappedSchemaSampleCond.dimensions).toBe(3);
+
+        // 4. Set and quote-aware CSV returnColumns in vector.search, plus 5-arg attached-DB batchStore with trailing column options
+        await api.schema["createTable"]?.({
+          schema: "aux_vec_db",
+          tableName: "aux_cust_vecs",
+          columns: [
+            { name: "doc_id", type: "INTEGER", primaryKey: true },
+            { name: "emb", type: "TEXT" },
+            { name: "col,with,comma", type: "TEXT" },
+          ],
+        });
+        const bsAttachedOpts = (await api.vector["batchStore"]?.(
+          "aux_vec_db",
+          "aux_cust_vecs",
+          "emb",
+          [
+            {
+              id: 10,
+              vector: [1, 0],
+              metadata: { "col,with,comma": "comma_val" },
+            },
+          ],
+          { idColumn: "doc_id" },
+        )) as { success: boolean; stored: number };
+        expect(bsAttachedOpts.success).toBe(true);
+        expect(bsAttachedOpts.stored).toBe(1);
+
+        const sSetOpt = (await api.vector["search"]?.({
+          schema: "aux_vec_db",
+          table: "aux_cust_vecs",
+          vectorColumn: "emb",
+          queryVector: [1, 0],
+          returnColumns: new Set(["doc_id", "col,with,comma"]),
+        })) as {
+          success: boolean;
+          count: number;
+          rows: Record<string, unknown>[];
+        };
+        expect(sSetOpt.success).toBe(true);
+        expect(sSetOpt.rows[0]?.["doc_id"]).toBe(10);
+        expect(sSetOpt.rows[0]?.["col,with,comma"]).toBe("comma_val");
+
+        const sSetPos = (await api.vector["search"]?.(
+          "aux_vec_db",
+          "aux_cust_vecs",
+          "emb",
+          [1, 0],
+          new Set(["doc_id", "col,with,comma"]),
+        )) as {
+          success: boolean;
+          count: number;
+          rows: Record<string, unknown>[];
+        };
+        expect(sSetPos.success).toBe(true);
+        expect(sSetPos.rows[0]?.["doc_id"]).toBe(10);
+        expect(sSetPos.rows[0]?.["col,with,comma"]).toBe("comma_val");
+
+        const sQuotedCsv = (await api.vector["search"]?.({
+          schema: "aux_vec_db",
+          table: "aux_cust_vecs",
+          vectorColumn: "emb",
+          queryVector: [1, 0],
+          returnColumns: '"doc_id", "col,with,comma"',
+        })) as {
+          success: boolean;
+          count: number;
+          rows: Record<string, unknown>[];
+        };
+        expect(sQuotedCsv.success).toBe(true);
+        expect(sQuotedCsv.rows[0]?.["doc_id"]).toBe(10);
+        expect(sQuotedCsv.rows[0]?.["col,with,comma"]).toBe("comma_val");
       } finally {
         await api.admin["detach"]?.("aux_vec_db");
       }
