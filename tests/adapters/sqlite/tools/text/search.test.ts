@@ -883,6 +883,72 @@ describe("Text Search Tools", () => {
           expect(res.success).toBe(true);
           expect(res.matchCount).toBeGreaterThan(0);
         }
+
+        // Built-in 2-part schema-qualified table with numeric/algorithm search strings
+        await adapter.executeWriteQuery(
+          `CREATE TEMP TABLE temp_num_p5 (id INTEGER PRIMARY KEY, big_num INTEGER, label TEXT)`,
+        );
+        await adapter.executeWriteQuery(
+          `INSERT INTO temp.temp_num_p5 VALUES (1, 9007199254740993, 'soundex'), (2, 123, '15')`,
+        );
+        const fTempBig = (await fuzzyFn?.(
+          "temp.temp_num_p5",
+          "big_num",
+          "9007199254740994",
+          1,
+        )) as { success: boolean; matchCount: number };
+        expect(fTempBig.success).toBe(true);
+        expect(fTempBig.matchCount).toBe(1);
+
+        const pTempAlgo = (await phoneticFn?.(
+          "temp.temp_num_p5",
+          "label",
+          "soundex",
+        )) as { success: boolean; matchCount: number };
+        expect(pTempAlgo.success).toBe(true);
+        expect(pTempAlgo.matchCount).toBe(1);
+
+        // Attached-DB 4-arg and 5+-arg positional calls with numeric/algorithm/or-phrase search strings and conditions
+        await adapter.executeWriteQuery(
+          `INSERT INTO text_att.att_items VALUES (3, '50000'), (4, '15'), (5, 'soundex')`,
+        );
+        for (const [fnCall, expectedCount] of [
+          [() => fuzzyFn?.("text_att", "att_items", "title", "50000"), 1],
+          [
+            () =>
+              fuzzyFn?.("text_att", "att_items", "title", "15", 1, true, {
+                id: 4,
+              }),
+            1,
+          ],
+          [
+            () =>
+              fuzzyFn?.(
+                "text_att",
+                "att_items",
+                "title",
+                "strawberry or berry",
+                2,
+                { id: 1 },
+              ),
+            1,
+          ],
+          [() => phoneticFn?.("text_att", "att_items", "title", "5000"), 0],
+          [
+            () =>
+              phoneticFn?.("text_att", "att_items", "title", "soundex", {
+                id: 5,
+              }),
+            1,
+          ],
+        ] as const) {
+          const res = (await fnCall()) as {
+            success: boolean;
+            matchCount: number;
+          };
+          expect(res.success).toBe(true);
+          expect(res.matchCount).toBe(expectedCount);
+        }
       } finally {
         await tools.get("sqlite_detach_database")?.({ alias: "text_att" });
       }

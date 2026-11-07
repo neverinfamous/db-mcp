@@ -73,9 +73,9 @@ export function normalizeTextPhonetic(
       }
       return (
         !/[;]|--|\/\*/.test(v) &&
-        /[a-zA-Z0-9_"'\s]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i.test(
+        (/(?:[a-zA-Z0-9_"'\])\s]\s*(?:!=|<>|<=|>=|=|<|>)\s*[a-zA-Z0-9_"'\s(?+-])|\b(?:is\s+(?:not\s+)?(?:null|true|false)\b|(?:not\s+)?in\s*\(|(?:not\s+)?between\s+\S+\s+and\s+\S|(?:not\s+)?(?:like|glob)\s+['"`?])/i.test(
           v,
-        )
+        ))
       );
     };
     const isNumericArg = (v: unknown): boolean => {
@@ -96,6 +96,21 @@ export function normalizeTextPhonetic(
     const isAlgorithmStr = (v: unknown): boolean =>
       typeof v === "string" &&
       /^['"`]?\s*(?:soundex|metaphone)\s*['"`]?$/i.test(v.trim());
+    const isValidLimitStringArg = (
+      v: string,
+      afterSlice: unknown[],
+    ): boolean => {
+      if (!isNumericArg(v)) return false;
+      const n = Number(v.trim().replace(/^["'`]+|["'`]+$/g, "").trim());
+      if (!Number.isInteger(n) || n < 1 || n > 1000) return false;
+      if (typeof afterSlice[0] === "string" && isAlgorithmStr(afterSlice[0])) {
+        return false;
+      }
+      if (afterSlice.filter((later) => isNumericArg(later)).length >= 2) {
+        return false;
+      }
+      return true;
+    };
     const hasColumnOpt = (v: unknown): boolean =>
       isRecord(v) &&
       ("column" in v ||
@@ -157,10 +172,19 @@ export function normalizeTextPhonetic(
           ["main", "temp"].includes(cleanSchemaStr(args[1])) ||
           (args.length >= 5 &&
             (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
-            !isWhereString(args[3]) &&
+            (!isWhereString(args[3]) ||
+              args
+                .slice(4)
+                .some(
+                  (v) =>
+                    Array.isArray(v) ||
+                    isRecord(v) ||
+                    isSetOrMap(v) ||
+                    isWhereString(v),
+                )) &&
             (!isBooleanArg(args[3]) ||
               args.slice(4).some((v) => isBooleanArg(v))) &&
-            !isNumericArg(args[3]) &&
+            !isValidLimitStringArg(args[3], args.slice(4)) &&
             (!isAlgorithmStr(args[3]) ||
               (typeof args[4] === "string" && isAlgorithmStr(args[4]))))));
     const firstArgDotParts = (() => {
@@ -183,8 +207,12 @@ export function normalizeTextPhonetic(
       }
       return rawParts;
     })();
+    const isTwoPartBuiltInSchema =
+      firstArgDotParts.length === 2 &&
+      ["main", "temp"].includes(cleanSchemaStr(firstArgDotParts[0] ?? ""));
     const hasOneArgQualifiedCol =
       !hasLeadingSchema &&
+      !isTwoPartBuiltInSchema &&
       args.length >= 2 &&
       firstArgDotParts.length >= 2 &&
       ((args.length === 2 &&
@@ -197,7 +225,10 @@ export function normalizeTextPhonetic(
             (typeof args[1] === "string" &&
               ((isAlgorithmStr(args[2]) &&
                 !(typeof args[3] === "string" && isAlgorithmStr(args[3]))) ||
-                isNumericArg(args[2]) ||
+                typeof args[2] === "number" ||
+                typeof args[2] === "bigint" ||
+                (typeof args[2] === "string" &&
+                  isValidLimitStringArg(args[2], args.slice(3))) ||
                 (isBooleanArg(args[2]) &&
                   !args.slice(3).some((v) => isBooleanArg(v))) ||
                 isWhereString(args[2]) ||

@@ -60,13 +60,12 @@ export function extractShiftedSearchFallback(
   toolKind: "fuzzy" | "phonetic",
 ): ShiftedSearchFallback | undefined {
   if (!isRecord(params)) return undefined;
-  const hasWhere =
-    params["conditions"] !== undefined ||
-    params["whereClause"] !== undefined ||
-    params["where"] !== undefined ||
-    params["filter"] !== undefined ||
-    params["condition"] !== undefined;
-  if (hasWhere) return undefined;
+  const hasRawWhereString =
+    (typeof params["whereClause"] === "string" ||
+      typeof params["where"] === "string") &&
+    params["conditions"] === undefined &&
+    params["condition"] === undefined &&
+    params["filter"] === undefined;
   const keys = Object.keys(params);
   const parseNumOpt = (v: unknown): number | undefined => {
     if (typeof v === "number") return Number.isFinite(v) ? v : undefined;
@@ -84,6 +83,7 @@ export function extractShiftedSearchFallback(
     const tokIdx = keys.indexOf("tokenize");
     if (
       isPrimitiveSearchCandidate(rawTok) &&
+      (!hasRawWhereString || typeof rawTok === "string") &&
       params["limit"] === undefined &&
       params["offset"] === undefined &&
       (distIdx === -1 || (tokIdx !== -1 && tokIdx < distIdx))
@@ -93,7 +93,10 @@ export function extractShiftedSearchFallback(
         field: "tokenize",
       };
     }
-    if (isPrimitiveSearchCandidate(rawDist)) {
+    if (
+      isPrimitiveSearchCandidate(rawDist) &&
+      (!hasRawWhereString || typeof rawDist === "string")
+    ) {
       const parsedLim = parseNumOpt(params["limit"]);
       const parsedOff = parseNumOpt(params["offset"]);
       return {
@@ -129,7 +132,11 @@ export function extractShiftedSearchFallback(
       idx: number;
       fb: ShiftedSearchFallback;
     }[] = [];
-    if (limIdx !== -1 && isPrimitiveSearchCandidate(rawLim)) {
+    if (
+      limIdx !== -1 &&
+      isPrimitiveSearchCandidate(rawLim) &&
+      (!hasRawWhereString || typeof rawLim === "string")
+    ) {
       const parsedOff = parseNumOpt(params["offset"]);
       candidates.push({
         idx: limIdx,
@@ -145,6 +152,7 @@ export function extractShiftedSearchFallback(
     if (
       incIdx !== -1 &&
       isPrimitiveSearchCandidate(rawInc) &&
+      (!hasRawWhereString || typeof rawInc === "string") &&
       params["offset"] === undefined
     ) {
       candidates.push({
@@ -181,6 +189,61 @@ export function extractShiftedSearchFallback(
   return undefined;
 }
 
+export function parseSearchInputWithFallback<T>(
+  schema: { parse: (data: unknown) => T },
+  preprocessed: unknown,
+  shiftedFallback: ShiftedSearchFallback | undefined,
+): { input: T; deferredError?: Error | undefined } {
+  try {
+    return { input: schema.parse(preprocessed) };
+  } catch (err: unknown) {
+    if (
+      err instanceof Error &&
+      shiftedFallback?.field === "maxDistance" &&
+      shiftedFallback.candidate.length <= 1000 &&
+      (shiftedFallback.secondNumber === undefined ||
+        (Number.isInteger(shiftedFallback.secondNumber) &&
+          shiftedFallback.secondNumber >= 0 &&
+          shiftedFallback.secondNumber <= 100)) &&
+      (shiftedFallback.thirdNumber === undefined ||
+        (Number.isInteger(shiftedFallback.thirdNumber) &&
+          shiftedFallback.thirdNumber >= 1 &&
+          shiftedFallback.thirdNumber <= 1000)) &&
+      isRecord(preprocessed)
+    ) {
+      return {
+        input: schema.parse({
+          ...preprocessed,
+          maxDistance: 3,
+          limit: 10,
+          offset: undefined,
+        }),
+        deferredError: err,
+      };
+    }
+    if (
+      err instanceof Error &&
+      shiftedFallback?.field === "limit" &&
+      shiftedFallback.candidate.length <= 1000 &&
+      (shiftedFallback.secondNumber === undefined ||
+        (Number.isInteger(shiftedFallback.secondNumber) &&
+          shiftedFallback.secondNumber >= 1 &&
+          shiftedFallback.secondNumber <= 1000)) &&
+      isRecord(preprocessed)
+    ) {
+      return {
+        input: schema.parse({
+          ...preprocessed,
+          limit: 100,
+          offset: undefined,
+        }),
+        deferredError: err,
+      };
+    }
+    throw err;
+  }
+}
+
 export async function resolveSearchTableExists(
   adapter: SqliteAdapter,
   input: {
@@ -197,23 +260,22 @@ export async function resolveSearchTableExists(
     whereClause?: string | undefined;
   },
   shiftedFallback?: ShiftedSearchFallback,
+  deferredError?: Error,
 ): Promise<{ schema: string; table: string }> {
+  let didShift = false;
+  const finishTableCheck = (check: {
+    schema: string;
+    table: string;
+  }): { schema: string; table: string } => {
+    if (deferredError !== undefined && !didShift) {
+      throw deferredError;
+    }
+    return check;
+  };
   const applyShiftedFourArg = (resolvedTable: string): void => {
+    didShift = true;
     input.table = resolvedTable;
     input.column = input.search;
-    if (input.whereClause !== undefined && input.conditions === undefined) {
-      input.search = input.whereClause;
-      delete input.whereClause;
-      if (
-        input.algorithm !== undefined &&
-        !VALID_PHONETIC_ALGORITHMS.includes(
-          input.algorithm as (typeof VALID_PHONETIC_ALGORITHMS)[number],
-        )
-      ) {
-        input.algorithm = "soundex";
-      }
-      return;
-    }
     if (shiftedFallback !== undefined) {
       input.search = shiftedFallback.candidate;
       if (shiftedFallback.field === "maxDistance") {
@@ -230,6 +292,19 @@ export async function resolveSearchTableExists(
       } else {
         input.algorithm = "soundex";
       }
+      if (
+        input.algorithm !== undefined &&
+        !VALID_PHONETIC_ALGORITHMS.includes(
+          input.algorithm as (typeof VALID_PHONETIC_ALGORITHMS)[number],
+        )
+      ) {
+        input.algorithm = "soundex";
+      }
+      return;
+    }
+    if (input.whereClause !== undefined && input.conditions === undefined) {
+      input.search = input.whereClause;
+      delete input.whereClause;
       if (
         input.algorithm !== undefined &&
         !VALID_PHONETIC_ALGORITHMS.includes(
@@ -275,7 +350,7 @@ export async function resolveSearchTableExists(
         }
       }
     }
-    return tableCheck;
+    return finishTableCheck(tableCheck);
   } catch (err: unknown) {
     const parsedTbl = parseTableReference(input.table);
     if (parsedTbl.schema === undefined) {
@@ -293,7 +368,7 @@ export async function resolveSearchTableExists(
             );
             input.table = candidateTable;
             input.column = parsedCol.table;
-            return tableCheck;
+            return finishTableCheck(tableCheck);
           }
         } catch {
           // Fall through
@@ -361,7 +436,7 @@ export async function resolveSearchTableExists(
           );
           const tableCheck = await validateTableExists(adapter, swappedTable);
           input.table = swappedTable;
-          return tableCheck;
+          return finishTableCheck(tableCheck);
         }
       } catch {
         // Fall through
@@ -380,7 +455,7 @@ export async function resolveSearchTableExists(
           const tableCheck = await validateTableExists(adapter, candidateTable);
           input.table = candidateTable;
           input.column = parsedTbl.table;
-          return tableCheck;
+          return finishTableCheck(tableCheck);
         }
       } catch {
         // Fall through

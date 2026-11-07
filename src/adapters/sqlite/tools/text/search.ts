@@ -12,6 +12,7 @@ import {
   sanitizeCleanRow,
   truncateSurrogateSafe,
   extractShiftedSearchFallback,
+  parseSearchInputWithFallback,
   resolveSearchTableExists,
   resolvePhoneticAlgorithm,
 } from "./helpers.js";
@@ -93,14 +94,19 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       const queryParams: unknown[] = [];
       try {
-        const shiftedKind = "fuzzy" as const;
-        const input = FuzzyMatchSchema.parse(preprocessFuzzyParams(params));
+        const shiftedFallback = extractShiftedSearchFallback(params, "fuzzy");
+        const { input, deferredError } = parseSearchInputWithFallback(
+          FuzzyMatchSchema,
+          preprocessFuzzyParams(params),
+          shiftedFallback,
+        );
 
         // Validate table, column, and WHERE conditions before checking empty search
         const tableCheck = await resolveSearchTableExists(
           adapter,
           input,
-          extractShiftedSearchFallback(params, shiftedKind),
+          shiftedFallback,
+          deferredError,
         );
         const resolvedCol = await validateColumnExists(
           adapter,
@@ -294,12 +300,17 @@ export function createPhoneticMatchTool(
     annotations: readOnly("Phonetic Match"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = PhoneticMatchSchema.parse(
+        const shiftedFallback = extractShiftedSearchFallback(
+          params,
+          "phonetic",
+        );
+        const { input, deferredError } = parseSearchInputWithFallback(
+          PhoneticMatchSchema,
           preprocessPhoneticParams(params),
+          shiftedFallback,
         );
         const queryParams: unknown[] = [];
 
-        const shiftedKind = "phonetic" as const;
         const tableBeforeAlgo = input.table;
         let algorithm = await resolvePhoneticAlgorithm(adapter, input);
 
@@ -318,9 +329,8 @@ export function createPhoneticMatchTool(
         const tableCheck = await resolveSearchTableExists(
           adapter,
           input,
-          input.table === tableBeforeAlgo
-            ? extractShiftedSearchFallback(params, shiftedKind)
-            : undefined,
+          input.table === tableBeforeAlgo ? shiftedFallback : undefined,
+          deferredError,
         );
         algorithm = input.algorithm
           .trim()

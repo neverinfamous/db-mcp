@@ -56,6 +56,7 @@ export {
   buildAttachedCandidateTable,
   type ShiftedSearchFallback,
   extractShiftedSearchFallback,
+  parseSearchInputWithFallback,
   resolveSearchTableExists,
 } from "./helpers-table-resolution.js";
 

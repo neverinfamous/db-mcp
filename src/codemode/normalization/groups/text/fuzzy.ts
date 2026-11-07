@@ -73,9 +73,9 @@ export function normalizeTextFuzzy(
       }
       return (
         !/[;]|--|\/\*/.test(v) &&
-        /[a-zA-Z0-9_"'\s]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i.test(
+        (/(?:[a-zA-Z0-9_"'\])\s]\s*(?:!=|<>|<=|>=|=|<|>)\s*[a-zA-Z0-9_"'\s(?+-])|\b(?:is\s+(?:not\s+)?(?:null|true|false)\b|(?:not\s+)?in\s*\(|(?:not\s+)?between\s+\S+\s+and\s+\S|(?:not\s+)?(?:like|glob)\s+['"`?])/i.test(
           v,
-        )
+        ))
       );
     };
     const isNumericArg = (v: unknown): boolean => {
@@ -85,6 +85,24 @@ export function normalizeTextFuzzy(
         return s !== "" && !/^0[xbo]/i.test(s) && Number.isFinite(Number(s));
       }
       return false;
+    };
+    const isValidMaxDistanceStringArg = (
+      v: string,
+      afterSlice: unknown[],
+    ): boolean => {
+      if (!isNumericArg(v)) return false;
+      const n = Number(v.trim().replace(/^["'`]+|["'`]+$/g, "").trim());
+      if (!Number.isInteger(n) || n < 0 || n > 100) return false;
+      if (
+        isNumericArg(afterSlice[0]) &&
+        afterSlice.slice(1).some((later) => isBooleanArg(later))
+      ) {
+        return false;
+      }
+      if (afterSlice.filter((later) => isNumericArg(later)).length >= 3) {
+        return false;
+      }
+      return true;
     };
     const isBooleanArg = (v: unknown): boolean =>
       typeof v === "boolean" ||
@@ -154,10 +172,19 @@ export function normalizeTextFuzzy(
           ["main", "temp"].includes(cleanSchemaStr(args[1])) ||
           (args.length >= 5 &&
             (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
-            !isWhereString(args[3]) &&
+            (!isWhereString(args[3]) ||
+              args
+                .slice(4)
+                .some(
+                  (v) =>
+                    Array.isArray(v) ||
+                    isRecord(v) ||
+                    isSetOrMap(v) ||
+                    isWhereString(v),
+                )) &&
             (!isBooleanArg(args[3]) ||
               args.slice(4).some((v) => isBooleanArg(v))) &&
-            !isNumericArg(args[3]))));
+            !isValidMaxDistanceStringArg(args[3], args.slice(4)))));
     const firstArgDotParts = (() => {
       if (hasLeadingSchema || typeof args[0] !== "string") return [];
       const trimmedFirst = args[0].trim();
@@ -178,8 +205,12 @@ export function normalizeTextFuzzy(
       }
       return rawParts;
     })();
+    const isTwoPartBuiltInSchema =
+      firstArgDotParts.length === 2 &&
+      ["main", "temp"].includes(cleanSchemaStr(firstArgDotParts[0] ?? ""));
     const hasOneArgQualifiedCol =
       !hasLeadingSchema &&
+      !isTwoPartBuiltInSchema &&
       args.length >= 2 &&
       firstArgDotParts.length >= 2 &&
       ((args.length === 2 &&
@@ -190,7 +221,10 @@ export function normalizeTextFuzzy(
         (args.length >= 3 &&
           (firstArgDotParts.length >= 3 ||
             (typeof args[1] === "string" &&
-              (isNumericArg(args[2]) ||
+              (typeof args[2] === "number" ||
+                typeof args[2] === "bigint" ||
+                (typeof args[2] === "string" &&
+                  isValidMaxDistanceStringArg(args[2], args.slice(3))) ||
                 (isBooleanArg(args[2]) &&
                   !args.slice(3).some((v) => isBooleanArg(v))) ||
                 isWhereString(args[2]) ||
