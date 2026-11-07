@@ -359,6 +359,97 @@ describe("createSpatialTableTool", () => {
     expect(tempPrefixRes.success).toBe(false);
     expect(tempPrefixRes.code).toBe("VALIDATION_ERROR");
     expect(tempPrefixRes.error).toContain("only supported in the 'main' schema");
+
+    // 6. 2-part/3-part table.geometryColumn shorthand & omitted-tableName derivation
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("sqlite_master")) return Promise.resolve({ rows: [] });
+      if (sql.includes("AddGeometryColumn"))
+        return Promise.resolve({ rows: [{ res: 1 }] });
+      if (sql.includes("pragma_table_info"))
+        return Promise.resolve({ rows: [{ name: "pt_geom" }] });
+      return Promise.resolve({ rows: [] });
+    });
+
+    const short2pRes = (await tool.handler(
+      {
+        tableName: "places_short2p.pt_geom",
+        geometryType: "POLYGON",
+      },
+      ctx,
+    )) as any;
+    expect(short2pRes.success).toBe(true);
+    expect(short2pRes.tableName).toBe("places_short2p");
+    expect(short2pRes.geometryColumn).toBe("pt_geom");
+
+    const short3pRes = (await tool.handler(
+      {
+        tableName: "main.places_short3p.pt_geom",
+        geometryType: "POLYGON",
+      },
+      ctx,
+    )) as any;
+    expect(short3pRes.success).toBe(true);
+    expect(short3pRes.tableName).toBe("places_short3p");
+    expect(short3pRes.geometryColumn).toBe("pt_geom");
+
+    const omitTblRes = (await tool.handler(
+      {
+        geometryColumn: "main.places_omit.pt_geom",
+        geometryType: "POINT",
+      },
+      ctx,
+    )) as any;
+    expect(omitTblRes.success).toBe(true);
+    expect(omitTblRes.tableName).toBe("places_omit");
+    expect(omitTblRes.geometryColumn).toBe("pt_geom");
+
+    // 7. Idempotent check recognizes VIRTUAL/STORED generated additionalColumns via pragma_table_xinfo
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("sqlite_master")) {
+        return Promise.resolve({ rows: [{ name: "places_gen", type: "table" }] });
+      }
+      if (sql.includes("geometry_columns")) {
+        return Promise.resolve({
+          rows: [
+            {
+              f_table_name: "places_gen",
+              f_geometry_column: "geom",
+              geometry_type: 1,
+              srid: 4326,
+            },
+          ],
+        });
+      }
+      if (sql.includes("pragma_table_xinfo")) {
+        return Promise.resolve({
+          rows: [
+            { name: "id", hidden: 0 },
+            { name: "label", hidden: 0 },
+            { name: "gen_upper", hidden: 2 },
+            { name: "geom", hidden: 0 },
+          ],
+        });
+      }
+      if (sql.includes("pragma_table_info")) {
+        return Promise.resolve({
+          rows: [{ name: "id" }, { name: "label" }, { name: "geom" }],
+        });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+
+    const idempGenRes = (await tool.handler(
+      {
+        tableName: "places_gen",
+        additionalColumns: [
+          { name: "label", type: "TEXT" },
+          { name: "gen_upper", type: "TEXT" },
+        ],
+      },
+      ctx,
+    )) as any;
+    expect(idempGenRes.success).toBe(true);
+    expect(idempGenRes.alreadyExists).toBe(true);
   });
 });
 

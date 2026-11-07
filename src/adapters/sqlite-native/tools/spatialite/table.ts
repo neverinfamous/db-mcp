@@ -33,6 +33,7 @@ import {
   normalizeSpatialColumnName,
   verifyExistingSpatialTable,
 } from "./table-helpers.js";
+import { getKnownSchemas } from "./analysis-targets.js";
 
 /**
  * Create spatial table
@@ -103,24 +104,81 @@ export function createSpatialTableTool(
               );
             }
           }
+          const rawTblVal = aliased["tableName"];
+          const hasTableName =
+            typeof rawTblVal === "string" && rawTblVal.trim() !== "";
+          if (!hasTableName && typeof aliased["geometryColumn"] === "string") {
+            let trimmedGeom = aliased["geometryColumn"]
+              .trim()
+              .replace(/\s*\.\s*/g, ".");
+            const outerUnquoted = unquoteIdentifier(trimmedGeom);
+            if (
+              outerUnquoted !== trimmedGeom &&
+              outerUnquoted.trim() !== ""
+            ) {
+              trimmedGeom = outerUnquoted.trim().replace(/\s*\.\s*/g, ".");
+            }
+            const firstRef = parseTableReference(trimmedGeom);
+            if (
+              firstRef.schema !== undefined &&
+              firstRef.table.trim() !== ""
+            ) {
+              const secondRef = parseTableReference(firstRef.table.trim());
+              if (
+                secondRef.schema !== undefined &&
+                secondRef.table.trim() !== ""
+              ) {
+                aliased["tableName"] =
+                  `${firstRef.schema.trim()}.${secondRef.schema.trim()}`;
+                aliased["geometryColumn"] = secondRef.table.trim();
+              } else {
+                aliased["tableName"] = firstRef.schema.trim();
+                aliased["geometryColumn"] = firstRef.table.trim();
+              }
+            }
+          }
         }
+        const rawGeometryColumnProvided =
+          isRecord(aliased) &&
+          typeof aliased["geometryColumn"] === "string" &&
+          aliased["geometryColumn"].trim() !== "";
         const input = CreateSpatialTableSchema.parse(aliased);
 
         ensureSpatialite(adapter);
 
-        const tableName = normalizeSpatialTableName(input.tableName);
+        let rawGeomColInput = input.geometryColumn;
+        let tableName = normalizeSpatialTableName(input.tableName);
         const parsedTableRef = parseTableReference(tableName);
         if (
           parsedTableRef.schema !== undefined &&
           parsedTableRef.schema.toLowerCase() !== "main"
         ) {
-          throw new ValidationError(
-            `Invalid identifier "${tableName}": SpatiaLite spatial tables are only supported in the 'main' schema.`,
-            "VALIDATION_ERROR",
-          );
+          const schemaLower = parsedTableRef.schema.toLowerCase();
+          const knownSchemas =
+            schemaLower === "temp"
+              ? ["main", "temp"]
+              : await getKnownSchemas(adapter);
+          if (
+            !knownSchemas.includes(schemaLower) &&
+            parsedTableRef.table.trim() !== "" &&
+            !parsedTableRef.table.includes(".") &&
+            (!rawGeometryColumnProvided ||
+              normalizeSpatialColumnName(
+                rawGeomColInput,
+                parsedTableRef.schema,
+              ).toLowerCase() === parsedTableRef.table.toLowerCase())
+          ) {
+            tableName = parsedTableRef.schema;
+            rawGeomColInput = parsedTableRef.table;
+          } else {
+            throw new ValidationError(
+              `Invalid identifier "${tableName}": SpatiaLite spatial tables are only supported in the 'main' schema.`,
+              "VALIDATION_ERROR",
+            );
+          }
         }
         const geometryColumn = normalizeSpatialColumnName(
-          input.geometryColumn,
+          rawGeomColInput,
           tableName,
         );
 

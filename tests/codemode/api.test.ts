@@ -4572,6 +4572,39 @@ describe("codemode api", () => {
         },
         expect.any(Object),
       );
+
+      // Positional (tableName, srid, geometryColumn, geometryType) and (tableName, srid, geometryType, geometryColumn)
+      await geoApi["spatialiteCreateTable"]?.(
+        "places",
+        3857,
+        "pt_geom",
+        "POLYGON",
+      );
+      expect(createTableTool.handler).toHaveBeenCalledWith(
+        {
+          tableName: "places",
+          srid: 3857,
+          geometryColumn: "pt_geom",
+          geometryType: "POLYGON",
+        },
+        expect.any(Object),
+      );
+
+      await geoApi["spatialiteCreateTable"]?.(
+        "places",
+        3857,
+        "POLYGON",
+        "pt_geom",
+      );
+      expect(createTableTool.handler).toHaveBeenCalledWith(
+        {
+          tableName: "places",
+          srid: 3857,
+          geometryType: "POLYGON",
+          geometryColumn: "pt_geom",
+        },
+        expect.any(Object),
+      );
     });
 
     it("should disambiguate spatialiteImport spaced EWKT, string srid, and additionalData records with option-like column names", async () => {

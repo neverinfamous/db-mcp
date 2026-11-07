@@ -231,9 +231,28 @@ export async function verifyExistingSpatialTable(
             ),
           );
           if (existingColNames.size > 1) {
-            const missingCols = additionalColumns
+            let missingCols = additionalColumns
               .map((c) => normalizeSpatialColumnName(c.name, tableName))
               .filter((cName) => !existingColNames.has(cName.toLowerCase()));
+            if (missingCols.length > 0) {
+              try {
+                const xinfoCheck = await adapter.executeReadQuery(
+                  `SELECT name, hidden FROM pragma_table_xinfo(?, 'main')`,
+                  [tableName],
+                );
+                for (const r of xinfoCheck.rows ?? []) {
+                  if (Number(r["hidden"] ?? 0) !== 1) {
+                    const xName = rowString(r, "name").toLowerCase();
+                    if (xName !== "") existingColNames.add(xName);
+                  }
+                }
+                missingCols = missingCols.filter(
+                  (cName) => !existingColNames.has(cName.toLowerCase()),
+                );
+              } catch {
+                // Ignore pragma_table_xinfo errors and preserve missingCols
+              }
+            }
             if (missingCols.length > 0) {
               return formatHandlerError(
                 new Error(

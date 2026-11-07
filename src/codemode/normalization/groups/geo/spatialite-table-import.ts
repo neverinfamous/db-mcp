@@ -254,9 +254,10 @@ export function normalizeGeoSpatialiteCreateTable(
           dynamicMapping.push("geometryType");
         } else if (
           !dynamicMapping.includes("geometryColumn") &&
-          !dynamicMapping.includes("geometryType") &&
-          !dynamicMapping.includes("srid") &&
-          !dynamicMapping.includes("dimension")
+          (nextIsGeomType ||
+            (!dynamicMapping.includes("geometryType") &&
+              !dynamicMapping.includes("srid") &&
+              !dynamicMapping.includes("dimension")))
         ) {
           dynamicMapping.push("geometryColumn");
         } else if (
@@ -267,8 +268,6 @@ export function normalizeGeoSpatialiteCreateTable(
           dynamicMapping.push("geometryType");
         } else if (
           !dynamicMapping.includes("geometryColumn") &&
-          !dynamicMapping.includes("srid") &&
-          !dynamicMapping.includes("dimension") &&
           !/^[0-9]+d$/i.test(upper)
         ) {
           dynamicMapping.push("geometryColumn");
