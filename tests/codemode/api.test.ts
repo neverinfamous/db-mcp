@@ -456,9 +456,48 @@ describe("codemode api", () => {
         expect.any(Object),
       );
 
+      await api.introspection.schemaDiff(null, "current", {
+        baseline: "current",
+        sections: ["tables"],
+      });
+      expect(diffTool.handler).toHaveBeenLastCalledWith(
+        { baseline: "current", target: "current", sections: ["tables"] },
+        expect.any(Object),
+      );
+
       await api.introspection.constraintAnalysis("test_orders");
       expect(constraintTool.handler).toHaveBeenCalledWith(
         { table: "test_orders" },
+        expect.any(Object),
+      );
+
+      await api.introspection.constraintAnalysis(
+        "test_orders",
+        "missing_pk",
+        "unindexed_fk",
+      );
+      expect(constraintTool.handler).toHaveBeenLastCalledWith(
+        { table: "test_orders", checks: ["missing_pk", "unindexed_fk"] },
+        expect.any(Object),
+      );
+
+      await api.introspection.constraintAnalysis(
+        undefined,
+        ["missing_pk"],
+        true,
+      );
+      expect(constraintTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: undefined,
+          checks: ["missing_pk"],
+          excludeSystemTables: true,
+        },
+        expect.any(Object),
+      );
+
+      await api.introspection.constraintAnalysis(null, "unindexed_fk", false);
+      expect(constraintTool.handler).toHaveBeenLastCalledWith(
+        { table: null, checks: "unindexed_fk", excludeSystemTables: false },
         expect.any(Object),
       );
     });

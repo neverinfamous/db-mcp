@@ -130,9 +130,7 @@ export function normalizeIntrospectionAnalysis(
           const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>
             letter.toUpperCase(),
           );
-          if (diffResult[camelKey] === undefined) {
-            diffResult[camelKey] = v;
-          }
+          diffResult[camelKey] ??= v;
         }
       }
     }
@@ -187,18 +185,24 @@ export function normalizeIntrospectionAnalysis(
         .filter((s) => s.length > 0);
       return parts.length > 0 && parts.every((p) => validChecks.has(p));
     };
-    if (
-      args.length >= 2 &&
-      isCheckListString(args[0]) &&
-      isCheckListString(args[1])
-    ) {
-      const checkArgs: string[] = [];
-      let idx = 0;
-      while (idx < args.length && isCheckListString(args[idx])) {
-        checkArgs.push(args[idx] as string);
-        idx++;
+    const checkStringIndices: number[] = [];
+    for (let i = 0; i < args.length; i++) {
+      if (isCheckListString(args[i])) {
+        checkStringIndices.push(i);
       }
-      args = [checkArgs, ...args.slice(idx)];
+    }
+    if (checkStringIndices.length >= 2) {
+      const mergedChecks = checkStringIndices.map((idx) => args[idx] as string);
+      const firstCheckIdx = checkStringIndices[0];
+      const collapsedArgs: unknown[] = [];
+      for (let i = 0; i < args.length; i++) {
+        if (i === firstCheckIdx) {
+          collapsedArgs.push(mergedChecks);
+        } else if (!checkStringIndices.includes(i)) {
+          collapsedArgs.push(args[i]);
+        }
+      }
+      args = collapsedArgs;
     }
     const isBoolLike = (val: unknown): boolean =>
       typeof val === "boolean" ||
@@ -212,6 +216,11 @@ export function normalizeIntrospectionAnalysis(
             .trim()
             .toLowerCase(),
         ));
+    const isCheckCollectionOrStr = (val: unknown): boolean =>
+      Array.isArray(val) ||
+      val instanceof Set ||
+      Object.prototype.toString.call(val) === "[object Set]" ||
+      isCheckListString(val);
     const cleanSchemaStr = (s: string): string =>
       s
         .trim()
@@ -234,8 +243,13 @@ export function normalizeIntrospectionAnalysis(
       ["main", "temp"].includes(cleanSchemaStr(nonCheckStrings[0])) &&
       (nonCheckStrings[1] === undefined ||
         !["main", "temp"].includes(cleanSchemaStr(nonCheckStrings[1])));
+    const defaultRest = ["table", "checks", "excludeSystemTables"];
     const dynamicMapping: string[] = [];
-    for (const arg of args) {
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i];
+      if (i === args.length - 1 && isRecord(arg) && !(arg instanceof Set) && Object.prototype.toString.call(arg) !== "[object Set]") {
+        break;
+      }
       if (
         (Array.isArray(arg) ||
           arg instanceof Set ||
@@ -259,18 +273,40 @@ export function normalizeIntrospectionAnalysis(
               dynamicMapping.push("schema");
             } else if (!dynamicMapping.includes("table")) {
               dynamicMapping.push("table");
+            } else if (!dynamicMapping.includes("checks")) {
+              dynamicMapping.push("checks");
             }
           } else {
             if (!dynamicMapping.includes("table")) {
               dynamicMapping.push("table");
             } else if (!dynamicMapping.includes("schema")) {
               dynamicMapping.push("schema");
+            } else if (!dynamicMapping.includes("checks")) {
+              dynamicMapping.push("checks");
             }
           }
         } else if (!dynamicMapping.includes("table")) {
           dynamicMapping.push("table");
         } else if (!dynamicMapping.includes("checks")) {
           dynamicMapping.push("checks");
+        } else {
+          const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
+      } else {
+        const remaining = args.slice(i + 1);
+        const laterClaimsChecks = remaining.some(isCheckCollectionOrStr);
+        const laterClaimsBool = remaining.some(isBoolLike);
+        const unclaimed = defaultRest.find(
+          (k) =>
+            !dynamicMapping.includes(k) &&
+            !(k === "checks" && laterClaimsChecks) &&
+            !(k === "excludeSystemTables" && laterClaimsBool),
+        );
+        const fallback =
+          unclaimed ?? defaultRest.find((k) => !dynamicMapping.includes(k));
+        if (fallback !== undefined) {
+          dynamicMapping.push(fallback);
         }
       }
     }
