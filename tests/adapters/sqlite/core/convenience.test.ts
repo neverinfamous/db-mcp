@@ -231,6 +231,17 @@ describe("Core Tools - Convenience", () => {
       expect(resPosSingleRow.success).toBe(true);
       expect(resPosSingleRow.rowsAffected).toBe(1);
 
+      const resSwappedJsonBatch = (await api.core["batchInsert"]?.(
+        "batch_conflict",
+        "main",
+        JSON.stringify([{ id: 18, name: "ViaJsonStrSwapped", val: 180 }]),
+        ["id", "name"],
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(resSwappedJsonBatch.success).toBe(true);
+      expect(resSwappedJsonBatch.rows).toEqual([
+        { id: 18, name: "ViaJsonStrSwapped" },
+      ]);
+
       // System table protection and quoted "*" in returning
       const resSysBatch = (await tools.get("sqlite_batch_insert")?.({
         table: "sqlite_sequence",
@@ -644,6 +655,26 @@ describe("Core Tools - Convenience", () => {
       expect(resMapUpsert.rows).toEqual([
         { k1: "A", k2: "1", val1: "via_map", val2: 77 },
       ]);
+
+      const resSwappedJsonUpsert = (await api.core["upsert"]?.(
+        "upsert_comp_csv",
+        "main",
+        JSON.stringify({ k1: "A", k2: "1", val1: "via_json_str", val2: 88 }),
+        ["k1", "k2"],
+        ["val1", "val2"],
+        ["k1", "val1", "val2"],
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(resSwappedJsonUpsert.success).toBe(true);
+      expect(resSwappedJsonUpsert.rows).toEqual([
+        { k1: "A", val1: "via_json_str", val2: 88 },
+      ]);
+
+      const resTrailingTableUpsert = (await api.core["upsert"]?.("main", {
+        table: "upsert_comp_csv",
+        data: { k1: "A", k2: "1", val1: "via_trailing_tbl", val2: 99 },
+      })) as { success: boolean; rowsAffected: number };
+      expect(resTrailingTableUpsert.success).toBe(true);
+      expect(resTrailingTableUpsert.rowsAffected).toBeGreaterThan(0);
 
       const resSysUpsert = (await tools.get("sqlite_upsert")?.({
         table: "sqlite_sequence",

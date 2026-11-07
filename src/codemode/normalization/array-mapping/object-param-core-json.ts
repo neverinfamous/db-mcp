@@ -109,7 +109,15 @@ export function shouldBreakCoreJsonObjectParam(
         "update_column" in arg ||
         "returning" in arg ||
         "rowId" in arg ||
-        "row_id" in arg)
+        "row_id" in arg ||
+        "table" in arg ||
+        "tableName" in arg ||
+        "table_name" in arg ||
+        "tbl" in arg ||
+        "schema" in arg ||
+        "database" in arg ||
+        "db" in arg ||
+        "alias" in arg)
     ) {
       return true; // It contains tool options rather than update data
     }

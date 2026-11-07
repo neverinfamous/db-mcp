@@ -131,17 +131,27 @@ export function normalizeCoreBatchInsertAndUpsert(
   const { args } = state;
   let { effectiveParamMapping } = state;
   if (methodName === "batchInsert" || scopedKey === "core.batchInsert") {
+    const isJsonRowsStr = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const t = v.trim();
+      return (
+        (t.startsWith("[") && t.endsWith("]")) ||
+        (t.startsWith("{") && t.endsWith("}"))
+      );
+    };
     const isRowsArg = (v: unknown): boolean =>
       Array.isArray(v) ||
       isRecord(v) ||
       v instanceof Set ||
       Object.prototype.toString.call(v) === "[object Set]" ||
       v instanceof Map ||
-      Object.prototype.toString.call(v) === "[object Map]";
+      Object.prototype.toString.call(v) === "[object Map]" ||
+      isJsonRowsStr(v);
     const hasLeadingSchema =
       args.length >= 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
+      !isJsonRowsStr(args[1]) &&
       isRowsArg(args[2]);
     const thirdArg = hasLeadingSchema ? args[3] : args[2];
     const isSwappedSchema =
@@ -204,13 +214,20 @@ export function normalizeCoreBatchInsertAndUpsert(
     };
     const isNumOrBigInt = (v: unknown): boolean =>
       typeof v === "number" || typeof v === "bigint";
+    const isJsonRecordStr = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const t = v.trim();
+      return t.startsWith("{") && t.endsWith("}");
+    };
     const hasLeadingSchema =
       args.length >= 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
+      !isJsonRecordStr(args[1]) &&
       (isRecord(args[2]) ||
         args[2] instanceof Map ||
-        Object.prototype.toString.call(args[2]) === "[object Map]");
+        Object.prototype.toString.call(args[2]) === "[object Map]" ||
+        isJsonRecordStr(args[2]));
     const isSwappedSchema =
       hasLeadingSchema &&
       ["main", "temp"].includes(
