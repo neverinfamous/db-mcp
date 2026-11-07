@@ -1038,8 +1038,12 @@ describe("createCsvTableTool", () => {
     const tblAliasAndQuotedDelimRes = (await tool.handler(
       {
         tbl: "tbl_alias_csv",
-        filePath: "/absolute/path.csv",
+        table: "",
+        filePath: '"/absolute/path.csv"',
+        path: "   ",
+        db: "",
         delimiter: '"|"',
+        sep: "",
       },
       ctx,
     )) as { success: boolean; sql?: string };
@@ -1211,10 +1215,12 @@ describe("createAnalyzeCsvSchemaTool", () => {
 
     const aliasAndNullRes = (await tool.handler(
       {
-        file_path: "/absolute/data.csv",
+        file_path: '"/absolute/data.csv"',
+        path: "",
         sample_rows: 5n,
         has_header: null,
         delimiter: null,
+        sep: "",
       },
       ctx,
     )) as { success: boolean; rowCount?: number; columns?: unknown[] };

@@ -89,9 +89,18 @@ export function normalizeAdminCsvAndAttach(
     scopedKey === "admin.createCsv" ||
     scopedKey === "admin.csvTable"
   ) {
-    const isLikelyPath = (val: unknown): boolean =>
-      typeof val === "string" &&
-      (/[\\/]/.test(val) || /\.(csv|tsv|txt|dat)$/i.test(val));
+    const unwrapQuotes = (s: string): string =>
+      s.length >= 3 &&
+      ((s.startsWith('"') && s.endsWith('"')) ||
+        (s.startsWith("'") && s.endsWith("'")) ||
+        (s.startsWith("`") && s.endsWith("`")))
+        ? s.slice(1, -1)
+        : s;
+    const isLikelyPath = (val: unknown): boolean => {
+      if (typeof val !== "string") return false;
+      const clean = unwrapQuotes(val.trim()).trim();
+      return /[\\/]/.test(clean) || /\.(csv|tsv|txt|dat)$/i.test(clean);
+    };
     const hasFilePathOpt = (v: unknown): boolean =>
       isRecord(v) &&
       ("filePath" in v ||
@@ -108,13 +117,6 @@ export function normalizeAdminCsvAndAttach(
         .replace(/^["'`]|["'`]$/g, "")
         .trim()
         .toLowerCase();
-    const unwrapQuotes = (s: string): string =>
-      s.length >= 3 &&
-      ((s.startsWith('"') && s.endsWith('"')) ||
-        (s.startsWith("'") && s.endsWith("'")) ||
-        (s.startsWith("`") && s.endsWith("`")))
-        ? s.slice(1, -1)
-        : s;
     let dynamicMapping: string[];
     let startIdx = 2;
     if (
@@ -141,11 +143,11 @@ export function normalizeAdminCsvAndAttach(
     } else if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
-      ["main", "temp"].includes(args[0].trim().toLowerCase()) &&
+      ["main", "temp"].includes(unquoteLower(args[0])) &&
       isLikelyPath(args[1]) &&
       typeof args[2] === "string" &&
       !isLikelyPath(args[2]) &&
-      !["main", "temp"].includes(args[2].trim().toLowerCase()) &&
+      !["main", "temp"].includes(unquoteLower(args[2])) &&
       args[2].length > 1 &&
       args[2] !== "\\t" &&
       !["true", "false", "0", "1"].includes(unquoteLower(args[2]))

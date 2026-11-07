@@ -3,6 +3,7 @@
  */
 
 import { z } from "zod";
+import { isRecord } from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
   coerceBoolean,
@@ -14,10 +15,68 @@ import {
   vtableNameField,
 } from "./dbstat-and-vtable.js";
 
-const csvFilePathField = z
-  .string()
-  .trim()
-  .min(1, "File path cannot be empty");
+const unwrapPathQuotes = (val: unknown): unknown => {
+  if (typeof val !== "string") return val;
+  const trimmed = val.trim();
+  const hasBalancedQuotes =
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') &&
+      trimmed.endsWith('"') &&
+      !trimmed.slice(1, -1).includes('"')) ||
+      (trimmed.startsWith("'") &&
+        trimmed.endsWith("'") &&
+        !trimmed.slice(1, -1).includes("'")) ||
+      (trimmed.startsWith("`") &&
+        trimmed.endsWith("`") &&
+        !trimmed.slice(1, -1).includes("`")));
+  return hasBalancedQuotes ? trimmed.slice(1, -1).trim() : trimmed;
+};
+
+const stripBlankCsvAliases = (
+  val: unknown,
+  groups: readonly {
+    canonical: string;
+    aliases: readonly string[];
+    stripWhenCanonicalUndefined?: boolean;
+  }[],
+): unknown => {
+  if (!isRecord(val)) return val;
+  const copy: Record<string, unknown> = { ...val };
+  const isNonBlank = (v: unknown): boolean =>
+    typeof v === "string" && String(unwrapPathQuotes(v)).trim() !== "";
+  const isBlankString = (v: unknown): boolean =>
+    typeof v === "string" && String(unwrapPathQuotes(v)).trim() === "";
+
+  for (const { canonical, aliases, stripWhenCanonicalUndefined } of groups) {
+    const allKeys = [canonical, ...aliases];
+    const hasValid = allKeys.some((k) => isNonBlank(copy[k]));
+    if (hasValid) {
+      if (isBlankString(copy[canonical])) {
+        Reflect.deleteProperty(copy, canonical);
+      }
+      for (const alias of aliases) {
+        if (isBlankString(copy[alias])) {
+          Reflect.deleteProperty(copy, alias);
+        }
+      }
+    } else if (
+      stripWhenCanonicalUndefined === true &&
+      (copy[canonical] === undefined || copy[canonical] === null)
+    ) {
+      for (const alias of aliases) {
+        if (isBlankString(copy[alias])) {
+          Reflect.deleteProperty(copy, alias);
+        }
+      }
+    }
+  }
+  return copy;
+};
+
+const csvFilePathField = z.preprocess(
+  unwrapPathQuotes,
+  z.string().trim().min(1, "File path cannot be empty"),
+);
 
 const csvDelimiterBase = z
   .string()
@@ -42,54 +101,87 @@ const coerceDelimiter = (val: unknown): unknown => {
   return val;
 };
 
+const createCsvOptionalKeys = [
+  "table_name",
+  "table",
+  "tbl",
+  "name",
+  "vtable",
+  "virtualTable",
+  "virtual_table",
+  "target",
+  "schema",
+  "database",
+  "db",
+  "alias",
+  "file_path",
+  "filepath",
+  "path",
+  "file",
+  "header",
+  "hasHeader",
+  "has_header",
+  "delimiter",
+  "sep",
+  "separator",
+] as const;
+
 export const CreateCsvTableSchema = z.preprocess(
   (val) =>
     stripNullOptionalFields(
-      resolveAliasesMoved(val, {
-        table_name: "tableName",
-        table: "tableName",
-        tbl: "tableName",
-        name: "tableName",
-        vtable: "tableName",
-        virtualTable: "tableName",
-        virtual_table: "tableName",
-        target: "tableName",
-        database: "schema",
-        db: "schema",
-        alias: "schema",
-        file_path: "filePath",
-        filepath: "filePath",
-        path: "filePath",
-        file: "filePath",
-        has_header: "header",
-        hasHeader: "header",
-        sep: "delimiter",
-        separator: "delimiter",
-      }),
-      [
-        "table_name",
-        "table",
-        "tbl",
-        "name",
-        "vtable",
-        "virtualTable",
-        "virtual_table",
-        "target",
-        "schema",
-        "database",
-        "db",
-        "alias",
-        "file_path",
-        "filepath",
-        "path",
-        "file",
-        "header",
-        "hasHeader",
-        "has_header",
-        "delimiter",
-        "sep",
-        "separator",
-      ],
+      resolveAliasesMoved(
+        stripBlankCsvAliases(val, [
+          {
+            canonical: "tableName",
+            aliases: [
+              "table_name",
+              "table",
+              "tbl",
+              "name",
+              "vtable",
+              "virtualTable",
+              "virtual_table",
+              "target",
+            ],
+          },
+          {
+            canonical: "schema",
+            aliases: ["database", "db", "alias"],
+            stripWhenCanonicalUndefined: true,
+          },
+          {
+            canonical: "filePath",
+            aliases: ["file_path", "filepath", "path", "file"],
+          },
+          {
+            canonical: "delimiter",
+            aliases: ["sep", "separator"],
+            stripWhenCanonicalUndefined: true,
+          },
+        ]),
+        {
+          table_name: "tableName",
+          table: "tableName",
+          tbl: "tableName",
+          name: "tableName",
+          vtable: "tableName",
+          virtualTable: "tableName",
+          virtual_table: "tableName",
+          target: "tableName",
+          database: "schema",
+          db: "schema",
+          alias: "schema",
+          file_path: "filePath",
+          filepath: "filePath",
+          path: "filePath",
+          file: "filePath",
+          has_header: "header",
+          hasHeader: "header",
+          sep: "delimiter",
+          separator: "delimiter",
+        },
+      ),
+      createCsvOptionalKeys,
     ),
   z
     .object({
@@ -140,44 +232,59 @@ const csvSampleRowsBase = z
   .min(1, "sampleRows must be at least 1")
   .max(1000, "sampleRows cannot exceed 1000");
 
+const analyzeCsvOptionalKeys = [
+  "file_path",
+  "filepath",
+  "path",
+  "file",
+  "header",
+  "hasHeader",
+  "has_header",
+  "sampleRows",
+  "sample_rows",
+  "sampleSize",
+  "sample_size",
+  "limit",
+  "maxRows",
+  "max_rows",
+  "delimiter",
+  "sep",
+  "separator",
+] as const;
+
 export const AnalyzeCsvSchemaSchema = z.preprocess(
   (val) =>
     stripNullOptionalFields(
-      resolveAliasesMoved(val, {
-        file_path: "filePath",
-        filepath: "filePath",
-        path: "filePath",
-        file: "filePath",
-        has_header: "header",
-        hasHeader: "header",
-        sample_rows: "sampleRows",
-        sampleSize: "sampleRows",
-        sample_size: "sampleRows",
-        limit: "sampleRows",
-        maxRows: "sampleRows",
-        max_rows: "sampleRows",
-        sep: "delimiter",
-        separator: "delimiter",
-      }),
-      [
-        "file_path",
-        "filepath",
-        "path",
-        "file",
-        "header",
-        "hasHeader",
-        "has_header",
-        "sampleRows",
-        "sample_rows",
-        "sampleSize",
-        "sample_size",
-        "limit",
-        "maxRows",
-        "max_rows",
-        "delimiter",
-        "sep",
-        "separator",
-      ],
+      resolveAliasesMoved(
+        stripBlankCsvAliases(val, [
+          {
+            canonical: "filePath",
+            aliases: ["file_path", "filepath", "path", "file"],
+          },
+          {
+            canonical: "delimiter",
+            aliases: ["sep", "separator"],
+            stripWhenCanonicalUndefined: true,
+          },
+        ]),
+        {
+          file_path: "filePath",
+          filepath: "filePath",
+          path: "filePath",
+          file: "filePath",
+          has_header: "header",
+          hasHeader: "header",
+          sample_rows: "sampleRows",
+          sampleSize: "sampleRows",
+          sample_size: "sampleRows",
+          limit: "sampleRows",
+          maxRows: "sampleRows",
+          max_rows: "sampleRows",
+          sep: "delimiter",
+          separator: "delimiter",
+        },
+      ),
+      analyzeCsvOptionalKeys,
     ),
   z
     .object({
