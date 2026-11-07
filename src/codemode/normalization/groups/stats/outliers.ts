@@ -125,17 +125,25 @@ export function normalizeStatsOutliers(
       const split0 =
         splitUnquotedDotted(args[0]) ??
         splitUnquotedDotted(stripOuterQuotes(args[0]));
-      const secondHasColumnKey =
-        isRecord(args[1]) &&
-        ("column" in args[1] ||
-          "columnName" in args[1] ||
-          "column_name" in args[1] ||
-          "col" in args[1] ||
-          "field" in args[1] ||
-          "valueColumn" in args[1] ||
-          "value_column" in args[1] ||
-          "targetColumn" in args[1] ||
-          "target_column" in args[1]);
+      const hasColumnKey = (v: unknown): boolean =>
+        isRecord(v) &&
+        !(
+          "operator" in v ||
+          "op" in v ||
+          "value" in v ||
+          "val" in v ||
+          "values" in v
+        ) &&
+        ("column" in v ||
+          "columnName" in v ||
+          "column_name" in v ||
+          "col" in v ||
+          "field" in v ||
+          "valueColumn" in v ||
+          "value_column" in v ||
+          "targetColumn" in v ||
+          "target_column" in v);
+      const secondHasColumnKey = hasColumnKey(args[1]);
       if (
         split0 !== null &&
         !["main", "temp"].includes(
@@ -152,6 +160,34 @@ export function normalizeStatsOutliers(
           isRecord(args[1]))
       ) {
         args = [split0.table, split0.column, ...args.slice(1)];
+      } else if (
+        split0 !== null &&
+        args.length >= 3 &&
+        typeof args[1] === "string" &&
+        ["main", "temp"].includes(
+          args[1]
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+            .toLowerCase(),
+        ) &&
+        !hasColumnKey(args[2]) &&
+        (isMethodString(args[2]) ||
+          isNumericArg(args[2]) ||
+          isWhereString(args[2]) ||
+          Array.isArray(args[2]) ||
+          isRecord(args[2]))
+      ) {
+        const cleanArg1 = args[1]
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim();
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(split0.table) ||
+          /^["'`[].*["'`\]]$/.test(split0.table)
+            ? `${cleanArg1}.${split0.table}`
+            : `"${cleanArg1}"."${split0.table.replace(/"/g, '""')}"`;
+        args = [combinedTbl, split0.column, ...args.slice(2)];
       }
     }
     if (
