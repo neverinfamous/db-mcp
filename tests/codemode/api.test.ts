@@ -6788,5 +6788,91 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should normalize json.insert and json.update outer-quoted dotted and swapped schema positional arguments", async () => {
+      const insertTool: ToolDefinition = {
+        name: "sqlite_json_insert",
+        description: "JSON insert",
+        group: "json",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const updateTool: ToolDefinition = {
+        name: "sqlite_json_update",
+        description: "JSON update",
+        group: "json",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([insertTool, updateTool]);
+      const jsonApi = api.json as unknown as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      await jsonApi["insert"]?.('"docs.data"', { a: 1 }, { id: 5 });
+      expect(insertTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: '"docs.data"',
+          data: { a: 1 },
+          otherColumns: { id: 5 },
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi["insert"]?.('"main.docs.data"', { a: 2 });
+      expect(insertTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: '"main.docs.data"',
+          data: { a: 2 },
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi["insert"]?.("docs", "main", "my.col", { a: 3 }, { id: 6 });
+      expect(insertTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "main.docs",
+          column: "my.col",
+          data: { a: 3 },
+          otherColumns: { id: 6 },
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi["insert"]?.("aux-docs", "aux_db", "my-col", { a: 4 });
+      expect(insertTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: '"aux_db"."aux-docs"',
+          column: "my-col",
+          data: { a: 4 },
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi["update"]?.('"docs.data"', "$.a", { x: 1 }, "id = 1");
+      expect(updateTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: '"docs.data"',
+          path: "$.a",
+          value: { x: 1 },
+          whereClause: "id = 1",
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi["update"]?.("aux-docs", "aux_db", "my-col", "$.a", 99, {
+        id: 1,
+      });
+      expect(updateTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: '"aux_db"."aux-docs"',
+          column: "my-col",
+          path: "$.a",
+          value: 99,
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+        },
+        expect.any(Object),
+      );
+    });
   });
 });

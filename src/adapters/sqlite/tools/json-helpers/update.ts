@@ -39,7 +39,9 @@ import {
 } from "../core/convenience.js";
 import { serializeJson } from "./helpers.js";
 import {
+  findInvalidJsonJsValue,
   isRowidAlias,
+  resolveAttachedSchemaPositionalShift,
   resolveConditionsPolymorphism,
   resolveDottedTableColumnParam,
   unwrapSinglePathParam,
@@ -120,6 +122,11 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
           ["table", "column"],
         );
         aliasedParams = unwrapSinglePathParam(aliasedParams);
+        aliasedParams = await resolveAttachedSchemaPositionalShift(
+          adapter,
+          aliasedParams,
+          "path",
+        );
         aliasedParams = await resolveDottedTableColumnParam(
           adapter,
           aliasedParams,
@@ -227,6 +234,10 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
+        const invalidJsMsg = findInvalidJsonJsValue(input.value);
+        if (invalidJsMsg !== null) {
+          throw new ValidationError(invalidJsMsg, "VALIDATION_ERROR");
+        }
         validateNoNullByteKeys(input.value);
         const valueJson = serializeJson(input.value);
 

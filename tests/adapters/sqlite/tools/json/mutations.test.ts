@@ -1062,9 +1062,38 @@ describe("JSON Mutation Tools", () => {
         })) as { success: boolean; rowsAffected: number };
         expect(auxIns2.success).toBe(true);
         expect(auxIns2.rowsAffected).toBe(1);
+
+        const auxUpd = (await tools.get("sqlite_json_update")?.({
+          table: "aux_mut",
+          column: "aux_docs",
+          path: "my-col",
+          whereClause: "$.a",
+          value: 99,
+          conditions: { id: 10 },
+        })) as { success: boolean; rowsAffected: number };
+        expect(auxUpd.success).toBe(true);
+        expect(auxUpd.rowsAffected).toBe(1);
       } finally {
         await tools.get("sqlite_detach_database")?.({ alias: "aux_mut" });
       }
+
+      // 6. Reject non-JSON JS objects (RegExp, Error) in insert and update
+      const insRegex = (await tools.get("sqlite_json_insert")?.({
+        table: "documents",
+        column: "data",
+        data: /abc/,
+      })) as { success: boolean; code: string; error: string };
+      expect(insRegex.success).toBe(false);
+      expect(insRegex.code).toBe("VALIDATION_ERROR");
+
+      const updError = (await tools.get("sqlite_json_update")?.({
+        table: "documents",
+        column: "data",
+        path: "$.title",
+        value: new Error("boom"),
+      })) as { success: boolean; code: string; error: string };
+      expect(updError.success).toBe(false);
+      expect(updError.code).toBe("VALIDATION_ERROR");
     });
   });
 });

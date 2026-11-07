@@ -5,6 +5,28 @@
 import { isRecord } from "../../../../utils/type-guards.js";
 import type { PositionalNormalizationState } from "../../types.js";
 
+function splitArg0UnquotedDots(arg0: unknown): string[] {
+  if (typeof arg0 !== "string") return [];
+  const trimmed = arg0.trim();
+  const topDots = trimmed
+    .replace(/"[^"]*"|'[^']*'|`[^`]*`|\[[^\]]*\]/g, "x")
+    .split(".");
+  if (topDots.length > 1) return topDots;
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+    (trimmed.startsWith("`") && trimmed.endsWith("`")) ||
+    (trimmed.startsWith("[") && trimmed.endsWith("]"))
+  ) {
+    const inner = trimmed.slice(1, -1).trim();
+    const innerDots = inner
+      .replace(/"[^"]*"|'[^']*'|`[^`]*`|\[[^\]]*\]/g, "x")
+      .split(".");
+    if (innerDots.length > 1) return innerDots;
+  }
+  return topDots;
+}
+
 export function normalizeJsonSetAndUpdate(
   state: PositionalNormalizationState,
   methodName: string,
@@ -119,7 +141,9 @@ export function normalizeJsonSetAndUpdate(
           ["main", "temp"].includes(cleanArg0.toLowerCase()) ||
           (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) && hasPathFourthArg);
         const isSwappedMainPrefix =
-          ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          (["main", "temp"].includes(cleanArg1.toLowerCase()) ||
+            (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1))) &&
           !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
           cleanArg0 !== "" &&
           !args[0].trim().startsWith("$") &&
@@ -201,13 +225,17 @@ export function normalizeJsonSetAndUpdate(
           cleanArg1 !== "" &&
           !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
           !rawTbl.startsWith("$")) ||
-          (["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          ((["main", "temp"].includes(cleanArg1.toLowerCase()) ||
+            (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1))) &&
             !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
             cleanArg0 !== "" &&
             !args[0].trim().startsWith("$")))
       ) {
         const isSwappedMainOpt =
-          ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          (["main", "temp"].includes(cleanArg1.toLowerCase()) ||
+            (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1))) &&
           !["main", "temp"].includes(cleanArg0.toLowerCase());
         const schemaPart = isSwappedMainOpt ? cleanArg1 : cleanArg0;
         const tblPart = isSwappedMainOpt ? args[0].trim() : rawTbl;
@@ -262,13 +290,7 @@ export function normalizeJsonSetAndUpdate(
         "set" in args[2] ||
         "updates" in args[2] ||
         "entries" in args[2]);
-    const arg0UnquotedDots =
-      typeof args[0] === "string"
-        ? args[0]
-            .trim()
-            .replace(/"[^"]*"|'[^']*'|`[^`]*`|\[[^\]]*\]/g, "x")
-            .split(".")
-        : [];
+    const arg0UnquotedDots = splitArg0UnquotedDots(args[0]);
     const isDottedTableColSets =
       args.length >= 2 &&
       !isTwoArgSchemaTableOpts &&

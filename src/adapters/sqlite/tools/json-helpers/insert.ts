@@ -30,6 +30,7 @@ import { quoteTableColumn } from "../core/convenience.js";
 import { normalizeBindValue } from "../core/bind-values.js";
 import { serializeJson } from "./helpers.js";
 import {
+  findInvalidJsonJsValue,
   resolveDottedTableColumnParam,
   unwrapSingleStringFields,
 } from "../json-operations/helpers.js";
@@ -275,6 +276,10 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
+        const invalidJsMsg = findInvalidJsonJsValue(input.data);
+        if (invalidJsMsg !== null) {
+          throw new ValidationError(invalidJsMsg, "VALIDATION_ERROR");
+        }
         validateNoNullByteKeys(input.data);
         const valueJson = serializeJson(input.data);
         const useJsonb = isJsonbSupported();
