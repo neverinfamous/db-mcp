@@ -468,5 +468,52 @@ describe("sqlite_list_views and sqlite_drop_view hardening", () => {
     };
     expect(dropQuotedBase.success).toBe(true);
     expect(dropQuotedBase.brokenDependents).toEqual(["v_s8_dep_on_quote"]);
+
+    const dropUnknownSchemaExistingView = (await schemaApi["dropView"]?.(
+      "no_such_schema_s8",
+      "v_qbool_1",
+    )) as {
+      success: boolean;
+      code: string;
+      details?: { resourceName?: string };
+    };
+    expect(dropUnknownSchemaExistingView.success).toBe(false);
+    expect(dropUnknownSchemaExistingView.code).toBe("DATABASE_NOT_FOUND");
+    expect(dropUnknownSchemaExistingView.details?.resourceName).toBe(
+      "no_such_schema_s8",
+    );
+
+    const dropUnknownSchemaSysView = (await schemaApi["dropView"]?.(
+      "no_such_schema_s8",
+      "views_geometry_columns",
+    )) as {
+      success: boolean;
+      code: string;
+      details?: { resourceName?: string };
+    };
+    expect(dropUnknownSchemaSysView.success).toBe(false);
+    expect(dropUnknownSchemaSysView.code).toBe("DATABASE_NOT_FOUND");
+    expect(dropUnknownSchemaSysView.details?.resourceName).toBe(
+      "no_such_schema_s8",
+    );
+
+    const dropBoolTrailingTbl = (await schemaApi["dropView"]?.(true, {
+      tbl: "no_such_view_s8",
+      alias: "main",
+    })) as {
+      success: boolean;
+      message?: string;
+    };
+    expect(dropBoolTrailingTbl.success).toBe(true);
+    expect(dropBoolTrailingTbl.message).toContain("did not exist");
+
+    const listSchemaTrailingTbl = (await schemaApi["listViews"]?.("main", {
+      tbl: "v_qbool_%",
+    })) as {
+      success: boolean;
+      count: number;
+    };
+    expect(listSchemaTrailingTbl.success).toBe(true);
+    expect(listSchemaTrailingTbl.count).toBe(1);
   });
 });

@@ -129,6 +129,24 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
         ).trim();
 
         if (
+          normalizedExplicitSchema !== undefined &&
+          !dbNamesLower.includes(normalizedExplicitSchema.toLowerCase())
+        ) {
+          return formatHandlerError(
+            new ResourceNotFoundError(
+              `unknown database "${normalizedExplicitSchema}"`,
+              "DATABASE_NOT_FOUND",
+              {
+                resourceType: "database",
+                resourceName: normalizedExplicitSchema,
+                suggestion:
+                  "Database alias not found. Check if the database was attached.",
+              },
+            ),
+          );
+        }
+
+        if (
           isSpatialiteSystemView(actualViewName) ||
           isSpatialiteSystemView(rawUnquotedView) ||
           actualViewName.toLowerCase().startsWith("sqlite_") ||

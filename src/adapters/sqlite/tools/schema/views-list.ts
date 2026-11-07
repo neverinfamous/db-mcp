@@ -55,6 +55,7 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
             view_name: "pattern",
             table: "pattern",
             tableName: "pattern",
+            table_name: "pattern",
             tbl: "pattern",
             where: "pattern",
             whereClause: "pattern",

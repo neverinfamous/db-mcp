@@ -39,6 +39,11 @@ export function normalizeSchemaViewsAndCreateTable(
         "name" in trailingOpts ||
         "view" in trailingOpts ||
         "viewName" in trailingOpts ||
+        "view_name" in trailingOpts ||
+        "table" in trailingOpts ||
+        "tableName" in trailingOpts ||
+        "table_name" in trailingOpts ||
+        "tbl" in trailingOpts ||
         "where" in trailingOpts ||
         "whereClause" in trailingOpts);
     const dynamicMapping: string[] = [];
@@ -161,7 +166,9 @@ export function normalizeSchemaViewsAndCreateTable(
         "view" in trailingOpts ||
         "name" in trailingOpts ||
         "tableName" in trailingOpts ||
-        "table" in trailingOpts);
+        "table_name" in trailingOpts ||
+        "table" in trailingOpts ||
+        "tbl" in trailingOpts);
     const hasQueryKey =
       trailingOpts !== undefined &&
       ("selectQuery" in trailingOpts ||
@@ -368,7 +375,9 @@ export function normalizeSchemaViewsAndCreateTable(
         "view" in trailingOpts ||
         "name" in trailingOpts ||
         "tableName" in trailingOpts ||
-        "table" in trailingOpts);
+        "table_name" in trailingOpts ||
+        "table" in trailingOpts ||
+        "tbl" in trailingOpts);
     const hasIfExistsKey =
       trailingOpts !== undefined &&
       ("ifExists" in trailingOpts ||

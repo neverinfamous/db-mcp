@@ -13,7 +13,10 @@ import {
   ValidationError,
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
-import { validateTargetIdentifier } from "./system-filters.js";
+import {
+  isSpatialiteSystemView,
+  validateTargetIdentifier,
+} from "./system-filters.js";
 
 export function getMasterTableForSchema(schemaName: string): string {
   const lower = schemaName.toLowerCase();
@@ -231,6 +234,59 @@ export async function resolveViewTarget(
         rawUnquotedView = unquoteIdentifier(trimmedInputView);
         viewName = quoteIdentifier(trimmedInputView);
         normalizedExplicitSchema = viewAsSchema;
+        parsed = parseTableReference(trimmedInputView);
+        if (parsed.schema === "") {
+          parsed = { table: rawUnquotedView };
+          viewName = quoteSingleIdentifier(rawUnquotedView);
+        } else if (parsed.schema !== undefined) {
+          const parsedSchema = unquoteIdentifier(parsed.schema.trim()).trim();
+          const parsedTable = unquoteIdentifier(parsed.table.trim());
+          parsed = { schema: parsedSchema, table: parsedTable };
+          viewName = `${quoteSingleIdentifier(parsedSchema)}.${quoteSingleIdentifier(parsedTable)}`;
+        }
+      }
+    } else if (inputSchema !== undefined) {
+      let viewCanBeSchema = true;
+      try {
+        validateTargetIdentifier(effectiveViewInput, "Schema");
+      } catch {
+        viewCanBeSchema = false;
+      }
+      const isKnownOrSystemObj = async (nameToFind: string): Promise<boolean> => {
+        if (
+          options.viewOnly &&
+          (isSpatialiteSystemView(nameToFind) ||
+            nameToFind.toLowerCase().startsWith("sqlite_"))
+        ) {
+          return true;
+        }
+        for (const dbName of dbNames) {
+          try {
+            const master = getMasterTableForSchema(dbName);
+            const res = await adapter.executeQuery(
+              `SELECT 1 FROM ${master} WHERE ${typeClause} AND name=? COLLATE NOCASE`,
+              [nameToFind],
+            );
+            if ((res.rows?.length ?? 0) > 0) return true;
+          } catch {
+            // ignore
+          }
+        }
+        return false;
+      };
+      const schemaArgIsObj = viewCanBeSchema
+        ? await isKnownOrSystemObj(normalizedExplicitSchema)
+        : false;
+      const viewArgIsObj = schemaArgIsObj
+        ? await isKnownOrSystemObj(rawUnquotedView.trim())
+        : false;
+      if (schemaArgIsObj && !viewArgIsObj) {
+        const swappedSchema = rawUnquotedView.trim();
+        effectiveViewInput = inputSchema;
+        trimmedInputView = effectiveViewInput.trim();
+        rawUnquotedView = unquoteIdentifier(trimmedInputView);
+        viewName = quoteIdentifier(trimmedInputView);
+        normalizedExplicitSchema = swappedSchema;
         parsed = parseTableReference(trimmedInputView);
         if (parsed.schema === "") {
           parsed = { table: rawUnquotedView };
