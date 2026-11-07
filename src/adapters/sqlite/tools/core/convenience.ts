@@ -42,6 +42,7 @@ import {
   normalizeSwappedSchemaTableParam,
   formatQualifiedTableCandidate,
   buildConvenienceWhereFilter,
+  recoverDottedCountTarget,
 } from "./convenience-columns.js";
 
 export * from "./convenience-columns.js";
@@ -155,6 +156,17 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
               }
             }
           }
+        }
+      }
+      if (validationError?.code === "TABLE_NOT_FOUND") {
+        try {
+          const recoveredInput = await recoverDottedCountTarget(adapter, input);
+          if (recoveredInput !== null) {
+            input = recoveredInput;
+            validationError = null;
+          }
+        } catch (error: unknown) {
+          return { ...formatHandlerError(error) };
         }
       }
       if (validationError) return validationError;

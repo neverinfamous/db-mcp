@@ -225,6 +225,18 @@ export function normalizeStatsBasicAndCount(
         typeof args[1] === "string"
           ? args[1].trim().replace(/^["'`[]|["'`\]]$/g, "").trim()
           : "";
+      const lastArg = args[args.length - 1];
+      const hasExplicitSchemaOrTableInLastArg =
+        args.length >= 3 &&
+        isRecord(lastArg) &&
+        ("schema" in lastArg ||
+          "database" in lastArg ||
+          "db" in lastArg ||
+          "alias" in lastArg ||
+          "table" in lastArg ||
+          "tableName" in lastArg ||
+          "table_name" in lastArg ||
+          "tbl" in lastArg);
       const isLeadingSchema =
         typeof args[0] === "string" &&
         typeof args[1] === "string" &&
@@ -237,6 +249,7 @@ export function normalizeStatsBasicAndCount(
         !isUnsafeWhereString(args[1]) &&
         (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
           (args.length >= 3 &&
+            !hasExplicitSchemaOrTableInLastArg &&
             /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
             !isBoolLike(args[0]) &&
             !isWhereString(args[0]) &&
@@ -245,8 +258,13 @@ export function normalizeStatsBasicAndCount(
               (isRecord(args[2]) &&
                 ("column" in args[2] ||
                   "columnName" in args[2] ||
+                  "column_name" in args[2] ||
                   "col" in args[2] ||
-                  "distinct" in args[2])))));
+                  "field" in args[2] ||
+                  "valueColumn" in args[2] ||
+                  "value_column" in args[2] ||
+                  "targetColumn" in args[2] ||
+                  "target_column" in args[2])))));
       const isSwappedSchema =
         !isLeadingSchema &&
         typeof args[0] === "string" &&
@@ -330,6 +348,11 @@ export function normalizeStatsBasicAndCount(
           } else if (!dynamicMapping.includes("conditions")) {
             dynamicMapping.push("conditions");
           }
+        } else if (
+          dynamicMapping.includes("column") &&
+          !dynamicMapping.includes("distinct")
+        ) {
+          dynamicMapping.push("distinct");
         } else if (!dynamicMapping.includes("conditions")) {
           dynamicMapping.push("conditions");
         } else if (!dynamicMapping.includes("column")) {

@@ -13,6 +13,11 @@ import {
   parseTableReference,
   unquoteIdentifier,
 } from "../../../../utils/identifiers.js";
+import { CountSchema } from "../../schemas/core.js";
+import {
+  resolveConvenienceTableTarget,
+  validateConvenienceTableExists,
+} from "./convenience-schemas.js";
 
 const ROWID_ALIASES = new Set(["rowid", "_rowid_", "oid"]);
 
@@ -291,4 +296,156 @@ export async function buildConvenienceWhereFilter(
     }
   }
   return clauses.length > 0 ? ` WHERE ` + clauses.join(" AND ") : "";
+}
+
+function getDottedSplits(raw: string): { table: string; column: string }[] {
+  const collect = (s: string): { table: string; column: string }[] => {
+    const trimmed = s.trim();
+    let quoteChar: string | null = null;
+    const dotIndices: number[] = [];
+    for (let i = 0; i < trimmed.length; i++) {
+      const ch = trimmed[i] ?? "";
+      if (quoteChar !== null) {
+        if (
+          (quoteChar === "[" && ch === "]") ||
+          (quoteChar !== "[" && ch === quoteChar)
+        ) {
+          if (quoteChar !== "[" && trimmed[i + 1] === quoteChar) {
+            i++;
+          } else {
+            quoteChar = null;
+          }
+        }
+      } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+        quoteChar = ch;
+      } else if (ch === ".") {
+        dotIndices.push(i);
+      }
+    }
+    const results: { table: string; column: string }[] = [];
+    for (let j = dotIndices.length - 1; j >= 0; j--) {
+      const idx = dotIndices[j];
+      if (idx === undefined || idx <= 0 || idx >= trimmed.length - 1) continue;
+      const tablePart = trimmed.slice(0, idx).trim();
+      const columnPart = trimmed.slice(idx + 1).trim();
+      if (
+        tablePart === "" ||
+        columnPart === "" ||
+        /^(?:""|''|``|\[\])$/.test(tablePart) ||
+        /^(?:""|''|``|\[\])$/.test(columnPart)
+      ) {
+        continue;
+      }
+      results.push({ table: tablePart, column: columnPart });
+    }
+    return results;
+  };
+  const primary = collect(raw);
+  const unquoted = unquoteIdentifier(raw);
+  if (unquoted !== raw) {
+    primary.push(...collect(unquoted));
+  }
+  return primary;
+}
+
+export async function recoverDottedCountTarget<
+  T extends { table: string; column?: string | undefined; distinct?: boolean | undefined },
+>(adapter: SqliteAdapter, input: T): Promise<T | null> {
+  if (!input.table.includes(".")) return null;
+  const splits = getDottedSplits(input.table);
+  if (splits.length === 0) return null;
+
+  const isValidRecoveredCol = async (
+    tbl: string,
+    col: string,
+  ): Promise<boolean> => {
+    const trimmed = col.trim();
+    if (trimmed === "*" || (trimmed === "1" && !/^["'`[]/.test(trimmed))) {
+      return true;
+    }
+    const target = await resolveConvenienceTableTarget(adapter, tbl);
+    try {
+      await resolveConvenienceColumn(adapter, tbl, target, col);
+      return true;
+    } catch {
+      return (
+        !/["'`\]]\s*$/.test(trimmed) &&
+        unquoteIdentifier(
+          quoteTableColumn(trimmed, target.table, target.schema),
+        ) === "*"
+      );
+    }
+  };
+
+  if (input.column !== undefined && !input.column.includes(".")) {
+    const colAsSchema = unquoteIdentifier(input.column.trim()).trim();
+    if (colAsSchema !== "") {
+      for (const split of splits) {
+        const combinedTable = formatQualifiedTableCandidate(
+          colAsSchema,
+          unquoteIdentifier(split.table),
+        );
+        if (
+          (await validateConvenienceTableExists(adapter, combinedTable)) ===
+            null &&
+          (await isValidRecoveredCol(combinedTable, split.column))
+        ) {
+          return { ...input, table: combinedTable, column: split.column };
+        }
+      }
+    }
+    for (const split of getDottedSplits(`${input.table}.${input.column}`)) {
+      if (
+        (await validateConvenienceTableExists(adapter, split.table)) === null &&
+        (await isValidRecoveredCol(split.table, split.column))
+      ) {
+        return { ...input, table: split.table, column: split.column };
+      }
+    }
+    for (const split of splits) {
+      if (
+        (await validateConvenienceTableExists(adapter, split.table)) === null &&
+        (await isValidRecoveredCol(split.table, split.column))
+      ) {
+        CountSchema.parse({
+          ...input,
+          table: split.table,
+          column: split.column,
+          distinct: input.column,
+        });
+      }
+    }
+    return null;
+  }
+
+  if (input.column === undefined) {
+    for (const split of splits) {
+      if (
+        (await validateConvenienceTableExists(adapter, split.table)) === null &&
+        (await isValidRecoveredCol(split.table, split.column))
+      ) {
+        return { ...input, table: split.table, column: split.column };
+      }
+      for (const innerSplit of getDottedSplits(
+        unquoteIdentifier(split.column),
+      )) {
+        const combinedTable = formatQualifiedTableCandidate(
+          unquoteIdentifier(split.table),
+          unquoteIdentifier(innerSplit.table),
+        );
+        if (
+          (await validateConvenienceTableExists(adapter, combinedTable)) ===
+            null &&
+          (await isValidRecoveredCol(combinedTable, innerSplit.column))
+        ) {
+          return {
+            ...input,
+            table: combinedTable,
+            column: innerSplit.column,
+          };
+        }
+      }
+    }
+  }
+  return null;
 }

@@ -88,25 +88,41 @@ export function normalizeCoreQueries(
       .trim()
       .replace(/^["'`[]|["'`\]]$/g, "")
       .trim();
-    const isWhereOrJson0 =
-      (args[0].trim().startsWith("[") &&
-        args[0].trim().endsWith("]") &&
-        (args[0].includes("{") || args[0].trim() === "[]")) ||
-      (args[0].trim().startsWith("{") && args[0].trim().endsWith("}")) ||
-      /[;]|--|\/\*|(?:[=<>!]+|\s+(?:is|not|in|like|glob|between|and|or)\s+)/i.test(
-        args[0],
+    const isWhereOrJson = (s: string): boolean => {
+      const trimmed = s.trim();
+      if (
+        (trimmed.startsWith("[") &&
+          trimmed.endsWith("]") &&
+          (trimmed.includes("{") || trimmed === "[]")) ||
+        (trimmed.startsWith("{") && trimmed.endsWith("}"))
+      ) {
+        return true;
+      }
+      return (
+        !/^["'`[].*["'`\]]$/.test(trimmed) &&
+        (/[;]|--|\/\*|(?:[=<>!]+|\b(?:is|not|in|like|glob|between|and|or|null)\b)/i.test(
+          trimmed,
+        ))
       );
-    const isWhereOrJson1 =
-      (args[1].trim().startsWith("[") &&
-        args[1].trim().endsWith("]") &&
-        (args[1].includes("{") || args[1].trim() === "[]")) ||
-      (args[1].trim().startsWith("{") && args[1].trim().endsWith("}")) ||
-      /[;]|--|\/\*|(?:[=<>!]+|\s+(?:is|not|in|like|glob|between|and|or)\s+)/i.test(
-        args[1],
-      );
+    };
+    const isWhereOrJson0 = isWhereOrJson(args[0]);
+    const isWhereOrJson1 = isWhereOrJson(args[1]);
+    const lastArg = args[args.length - 1];
+    const hasExplicitSchemaOrTableInLastArg =
+      args.length >= 3 &&
+      isRecord(lastArg) &&
+      ("schema" in lastArg ||
+        "database" in lastArg ||
+        "db" in lastArg ||
+        "alias" in lastArg ||
+        "table" in lastArg ||
+        "tableName" in lastArg ||
+        "table_name" in lastArg ||
+        "tbl" in lastArg);
     if (
       (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
         (args.length >= 3 &&
+          !hasExplicitSchemaOrTableInLastArg &&
           /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
           !isWhereOrJson0)) &&
       cleanArg1 !== "" &&

@@ -12,6 +12,8 @@ import {
   coerceSetToArray,
   unwrapSingleStringIdentifiers,
 } from "./upsert-and-batch.js";
+import { unquoteIdentifier } from "../../../../utils/identifiers.js";
+import { splitDottedTableColumn } from "../../tools/stats/numeric-helpers.js";
 
 export { unwrapSingleStringIdentifiers };
 
@@ -78,6 +80,18 @@ export const preprocessFilterParams = (
     if (target["columnNames"] === null) delete target["columnNames"];
     if (target["maxResults"] === null) delete target["maxResults"];
     if (target["maxRows"] === null) delete target["maxRows"];
+    if (
+      target["table"] === undefined &&
+      typeof target["column"] === "string"
+    ) {
+      const split =
+        splitDottedTableColumn(target["column"]) ??
+        splitDottedTableColumn(unquoteIdentifier(target["column"]));
+      if (split !== null) {
+        target["table"] = split.table;
+        target["column"] = split.column;
+      }
+    }
     applySchemaToTable(target);
     if (typeof target["conditions"] === "string") {
       try {
@@ -141,6 +155,8 @@ export const CountSchema = z.preprocess(
       field: "column",
       valueColumn: "column",
       value_column: "column",
+      targetColumn: "column",
+      target_column: "column",
     }),
   z.object({
     table: z

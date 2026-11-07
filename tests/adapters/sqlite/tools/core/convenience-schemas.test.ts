@@ -54,10 +54,20 @@ describe("convenience-schemas", () => {
   });
 
   describe("CountSchema and convenience count/exists edge cases", () => {
-    it("should coerce numeric 1 and 1n to '1' in CountSchema.column", () => {
+    it("should coerce numeric 1 and 1n to '1' in CountSchema.column and derive table from dotted column", () => {
       expect(CountSchema.parse({ table: "test_orders", column: 1 }).column).toBe("1");
       expect(CountSchema.parse({ table: "test_orders", column: 1n }).column).toBe("1");
       expect(CountSchema.parse({ table: "test_orders", column: null }).column).toBeUndefined();
+      expect(CountSchema.parse({ column: "test_orders.status", distinct: "yes" })).toMatchObject({
+        table: "test_orders",
+        column: "status",
+        distinct: true,
+      });
+      expect(CountSchema.parse({ targetColumn: "main.test_orders.status", distinct: "no" })).toMatchObject({
+        table: "main.test_orders",
+        column: "status",
+        distinct: false,
+      });
     });
 
     it("should resolve swapped (table, schema) in createCountTool and createExistsTool", async () => {
@@ -144,6 +154,38 @@ describe("convenience-schemas", () => {
       await existsFn?.("test_orders", { schema: "main" });
       expect(existsHandler).toHaveBeenLastCalledWith(
         expect.objectContaining({ table: "test_orders", schema: "main" }),
+        expect.anything(),
+      );
+
+      await countFn?.("test_orders", "status", { distinct: true, where: "id <= 2" });
+      expect(countHandler).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          table: "test_orders",
+          column: "status",
+          distinct: true,
+          whereClause: "id <= 2",
+        }),
+        expect.anything(),
+      );
+
+      await countFn?.("test_orders", "status", { schema: "main", distinct: true });
+      expect(countHandler).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          table: "test_orders",
+          column: "status",
+          schema: "main",
+          distinct: true,
+        }),
+        expect.anything(),
+      );
+
+      await existsFn?.("test_orders", "id IN(1,2)", { schema: "main" });
+      expect(existsHandler).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          table: "test_orders",
+          whereClause: "id IN(1,2)",
+          schema: "main",
+        }),
         expect.anything(),
       );
     });

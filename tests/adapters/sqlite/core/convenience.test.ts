@@ -984,6 +984,65 @@ describe("Core Tools - Convenience", () => {
       })) as { success: boolean; count: number };
       expect(resApiFieldOptCount.success).toBe(true);
       expect(resApiFieldOptCount.count).toBe(2);
+
+      const resApiDotted1Arg = (await api.core["count"]?.(
+        "dot.count_tbl.my.col",
+      )) as { success: boolean; count: number };
+      expect(resApiDotted1Arg.success).toBe(true);
+      expect(resApiDotted1Arg.count).toBe(3);
+
+      const resApiDotted2Arg = (await api.core["count"]?.(
+        "dot.count_tbl.my.col",
+        true,
+      )) as { success: boolean; count: number };
+      expect(resApiDotted2Arg.success).toBe(true);
+      expect(resApiDotted2Arg.count).toBe(2);
+
+      const resApi3Part2Arg = (await api.core["count"]?.(
+        "main.dot.count_tbl.my.col",
+        "yes",
+      )) as { success: boolean; count: number };
+      expect(resApi3Part2Arg.success).toBe(true);
+      expect(resApi3Part2Arg.count).toBe(2);
+
+      const resApiSchemaDotted = (await api.core["count"]?.(
+        "main",
+        "dot.count_tbl.my.col",
+        true,
+      )) as { success: boolean; count: number };
+      expect(resApiSchemaDotted.success).toBe(true);
+      expect(resApiSchemaDotted.count).toBe(2);
+
+      const resApiSwappedDotted = (await api.core["count"]?.(
+        "dot.count_tbl.my.col",
+        "main",
+        true,
+      )) as { success: boolean; count: number };
+      expect(resApiSwappedDotted.success).toBe(true);
+      expect(resApiSwappedDotted.count).toBe(2);
+
+      const resApiOmittedTable = (await api.core["count"]?.({
+        column: "dot.count_tbl.my.col",
+        distinct: true,
+      })) as { success: boolean; count: number };
+      expect(resApiOmittedTable.success).toBe(true);
+      expect(resApiOmittedTable.count).toBe(2);
+
+      const resApi3ArgDistinctWhereOpt = (await api.core["count"]?.(
+        "dot.count_tbl",
+        "my.col",
+        { distinct: true, where: '"id" <= 3' },
+      )) as { success: boolean; count: number };
+      expect(resApi3ArgDistinctWhereOpt.success).toBe(true);
+      expect(resApi3ArgDistinctWhereOpt.count).toBe(2);
+
+      const resApiInvalid3rdArg = (await api.core["count"]?.(
+        "dot.count_tbl",
+        "my.col",
+        "invalid_bool",
+      )) as { success: boolean; code?: string };
+      expect(resApiInvalid3rdArg.success).toBe(false);
+      expect(resApiInvalid3rdArg.code).toBe("VALIDATION_ERROR");
     });
   });
 
