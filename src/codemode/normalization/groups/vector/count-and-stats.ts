@@ -61,8 +61,7 @@ function resolveVectorCountOrStatsArgs(
       "embedding_col" in v ||
       "vecColumn" in v ||
       "vec_column" in v ||
-      "column" in v ||
-      "col" in v);
+      (Object.keys(v).length > 1 && ("column" in v || "col" in v)));
   const getRawTableInObj = (v: unknown): string | undefined => {
     if (!isRecord(v)) return undefined;
     const raw =

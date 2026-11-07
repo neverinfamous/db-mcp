@@ -3470,6 +3470,173 @@ describe("Vector Tools", () => {
         expect(sQuotedCsv.success).toBe(true);
         expect(sQuotedCsv.rows[0]?.["doc_id"]).toBe(10);
         expect(sQuotedCsv.rows[0]?.["col,with,comma"]).toBe("comma_val");
+
+        // 5. Multi-dot table.column / schema.table.column, swapped (dottedTable, schema), ("temp", "vector"), and condition map column-key traps
+        await adapter.executeQuery(
+          'CREATE TABLE "dot.tbl" (id INTEGER PRIMARY KEY, "vec.col" TEXT, vec TEXT)',
+        );
+        await adapter.executeWriteQuery(
+          'INSERT INTO "dot.tbl" VALUES (1, \'[1, 2, 3]\', \'[4, 5]\')',
+        );
+        await adapter.executeQuery(
+          'CREATE TABLE norm_dot_tbl (id INTEGER PRIMARY KEY, "vec.col" TEXT)',
+        );
+        await adapter.executeWriteQuery(
+          "INSERT INTO norm_dot_tbl VALUES (1, '[1, 2]')",
+        );
+        await adapter.executeQuery(
+          'CREATE TABLE aux_vec_db."aux.dot.tbl" (id INTEGER PRIMARY KEY, vector TEXT)',
+        );
+        await adapter.executeWriteQuery(
+          'INSERT INTO aux_vec_db."aux.dot.tbl" VALUES (1, \'[7, 8, 9]\')',
+        );
+        await adapter.executeQuery(
+          'CREATE TEMP TABLE "vector" (id INTEGER PRIMARY KEY, vector TEXT)',
+        );
+        await adapter.executeWriteQuery(
+          'INSERT INTO temp."vector" VALUES (1, \'[10, 20]\')',
+        );
+        await adapter.executeQuery(
+          'CREATE TABLE cond_col_trap (id INTEGER PRIMARY KEY, vector TEXT, col TEXT, "column" TEXT, dims INTEGER, "limit" INTEGER)',
+        );
+        await adapter.executeWriteQuery(
+          "INSERT INTO cond_col_trap VALUES (1, '[1, 0]', 'target', 'c1', 99, 10), (2, '[0, 1]', 'other', 'c2', 10, 20)",
+        );
+
+        // Multi-dot 1-arg and 2-arg count & stats
+        const cntDotBoth1Arg = (await api.vector["count"]?.(
+          "dot.tbl.vec.col",
+        )) as { success: boolean; count: number };
+        expect(cntDotBoth1Arg.success).toBe(true);
+        expect(cntDotBoth1Arg.count).toBe(1);
+
+        const stDotBoth1Arg = (await api.vector["stats"]?.(
+          "dot.tbl.vec.col",
+        )) as { success: boolean; sampleSize: number; dimensions: number };
+        expect(stDotBoth1Arg.success).toBe(true);
+        expect(stDotBoth1Arg.dimensions).toBe(3);
+
+        const cntDotBoth2Arg = (await api.vector["count"]?.(
+          "main",
+          "dot.tbl.vec.col",
+        )) as { success: boolean; count: number };
+        expect(cntDotBoth2Arg.success).toBe(true);
+        expect(cntDotBoth2Arg.count).toBe(1);
+
+        const stDotBoth2Arg = (await api.vector["stats"]?.(
+          "main",
+          "dot.tbl.vec.col",
+        )) as { success: boolean; sampleSize: number; dimensions: number };
+        expect(stDotBoth2Arg.success).toBe(true);
+        expect(stDotBoth2Arg.dimensions).toBe(3);
+
+        const cntDotTblNormCol1Arg = (await api.vector["count"]?.(
+          "dot.tbl.vec",
+        )) as { success: boolean; count: number };
+        expect(cntDotTblNormCol1Arg.success).toBe(true);
+        expect(cntDotTblNormCol1Arg.count).toBe(1);
+
+        const stNormTblDotCol1Arg = (await api.vector["stats"]?.(
+          "norm_dot_tbl.vec.col",
+        )) as { success: boolean; dimensions: number };
+        expect(stNormTblDotCol1Arg.success).toBe(true);
+        expect(stNormTblDotCol1Arg.dimensions).toBe(2);
+
+        // Swapped (dottedTable, schema) in 2-arg and 3-arg count & stats
+        const cntSwappedDot2Arg = (await api.vector["count"]?.(
+          "aux.dot.tbl",
+          "aux_vec_db",
+        )) as { success: boolean; count: number };
+        expect(cntSwappedDot2Arg.success).toBe(true);
+        expect(cntSwappedDot2Arg.count).toBe(1);
+
+        const stSwappedDot2Arg = (await api.vector["stats"]?.(
+          "aux.dot.tbl",
+          "aux_vec_db",
+        )) as { success: boolean; dimensions: number };
+        expect(stSwappedDot2Arg.success).toBe(true);
+        expect(stSwappedDot2Arg.dimensions).toBe(3);
+
+        const cntSwappedDot3Arg = (await api.vector["count"]?.(
+          "aux.dot.tbl",
+          "aux_vec_db",
+          "vector",
+        )) as { success: boolean; count: number };
+        expect(cntSwappedDot3Arg.success).toBe(true);
+        expect(cntSwappedDot3Arg.count).toBe(1);
+
+        const stSwappedDot3Arg = (await api.vector["stats"]?.(
+          "aux.dot.tbl",
+          "aux_vec_db",
+          "vector",
+        )) as { success: boolean; dimensions: number };
+        expect(stSwappedDot3Arg.success).toBe(true);
+        expect(stSwappedDot3Arg.dimensions).toBe(3);
+
+        // Schema-first ("temp", "vector") when table is literally named "vector"
+        const cntTempVectorTbl = (await api.vector["count"]?.(
+          "temp",
+          "vector",
+        )) as { success: boolean; count: number };
+        expect(cntTempVectorTbl.success).toBe(true);
+        expect(cntTempVectorTbl.count).toBe(1);
+
+        const stTempVectorTbl = (await api.vector["stats"]?.(
+          "temp",
+          "vector",
+        )) as { success: boolean; dimensions: number };
+        expect(stTempVectorTbl.success).toBe(true);
+        expect(stTempVectorTbl.dimensions).toBe(2);
+
+        const dimTempVectorTbl = (await api.vector["dimensions"]?.(
+          "temp",
+          "vector",
+        )) as { success: boolean; dimensions: number };
+        expect(dimTempVectorTbl.success).toBe(true);
+        expect(dimTempVectorTbl.dimensions).toBe(2);
+
+        // Condition maps with column names "col", "column", "dims", "limit" after positional args
+        const cntCondCol = (await api.vector["count"]?.(
+          "cond_col_trap",
+          "vector",
+          { col: "target" },
+        )) as { success: boolean; count: number };
+        expect(cntCondCol.success).toBe(true);
+        expect(cntCondCol.count).toBe(1);
+
+        const cntCondColumn = (await api.vector["count"]?.(
+          "cond_col_trap",
+          "vector",
+          { column: "c1" },
+        )) as { success: boolean; count: number };
+        expect(cntCondColumn.success).toBe(true);
+        expect(cntCondColumn.count).toBe(1);
+
+        const stCondCol = (await api.vector["stats"]?.(
+          "cond_col_trap",
+          "vector",
+          { col: "target" },
+        )) as { success: boolean; sampleSize: number };
+        expect(stCondCol.success).toBe(true);
+        expect(stCondCol.sampleSize).toBe(1);
+
+        const cntCondDimsCol = (await api.vector["count"]?.(
+          "cond_col_trap",
+          "vector",
+          2,
+          { dims: 99 },
+        )) as { success: boolean; count: number };
+        expect(cntCondDimsCol.success).toBe(true);
+        expect(cntCondDimsCol.count).toBe(1);
+
+        const stCondLimitCol = (await api.vector["stats"]?.(
+          "cond_col_trap",
+          "vector",
+          5,
+          { limit: 10 },
+        )) as { success: boolean; sampleSize: number };
+        expect(stCondLimitCol.success).toBe(true);
+        expect(stCondLimitCol.sampleSize).toBe(1);
       } finally {
         await api.admin["detach"]?.("aux_vec_db");
       }

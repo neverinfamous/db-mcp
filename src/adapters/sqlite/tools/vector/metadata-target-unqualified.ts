@@ -22,30 +22,71 @@ export async function getAttachedDatabaseNames(
     .filter(Boolean);
 }
 
+export function splitUnquotedDots(input: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let quoteChar: string | null = null;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i] ?? "";
+    if (quoteChar !== null) {
+      current += ch;
+      if (
+        (quoteChar === "[" && ch === "]") ||
+        (quoteChar !== "[" && ch === quoteChar)
+      ) {
+        if (quoteChar !== "[" && input[i + 1] === quoteChar) {
+          current += input[i + 1] ?? "";
+          i++;
+        } else {
+          quoteChar = null;
+        }
+      }
+    } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+      quoteChar = ch;
+      current += ch;
+    } else if (ch === ".") {
+      parts.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  parts.push(current.trim());
+  return parts.filter((p) => p !== "");
+}
+
 export function extractDottedCandidatePairs(
   dottedTarget: string,
 ): [string, string][] {
-  let subParsed = parseTableReference(dottedTarget);
-  if (subParsed.schema === undefined && subParsed.table.includes(".")) {
-    subParsed = parseTableReference(subParsed.table);
+  const trimmed = dottedTarget.trim();
+  let segments = splitUnquotedDots(trimmed);
+  if (segments.length < 2) {
+    const unquoted = unquoteIdentifier(trimmed).trim();
+    if (unquoted !== trimmed && unquoted.includes(".")) {
+      segments = splitUnquotedDots(unquoted);
+    }
   }
-  if (
-    subParsed.schema === undefined ||
-    subParsed.schema.trim() === "" ||
-    subParsed.table.trim() === ""
-  ) {
+  if (segments.length < 2) {
     return [];
   }
-  const lastDotIdx = dottedTarget.lastIndexOf(".");
-  const candidatePairs: [string, string][] = [
-    [subParsed.schema, subParsed.table],
-  ];
-  if (lastDotIdx > 0 && lastDotIdx < dottedTarget.length - 1) {
-    const leftPart = unquoteIdentifier(dottedTarget.slice(0, lastDotIdx).trim());
-    const rightPart = dottedTarget.slice(lastDotIdx + 1).trim();
-    if (leftPart !== subParsed.schema) {
-      candidatePairs.push([leftPart, rightPart]);
+  const joinSegments = (segs: string[]): string =>
+    unquoteIdentifier(segs.map((s) => unquoteIdentifier(s)).join("."));
+  const candidatePairs: [string, string][] = [];
+  const addPair = (left: string, right: string): void => {
+    if (
+      left.trim() !== "" &&
+      right.trim() !== "" &&
+      !candidatePairs.some(([l, r]) => l === left && r === right)
+    ) {
+      candidatePairs.push([left, right]);
     }
+  };
+  // Prefer rightmost splits (longest table name first), then first-dot split
+  for (let i = segments.length - 1; i >= 1; i--) {
+    addPair(
+      joinSegments(segments.slice(0, i)),
+      joinSegments(segments.slice(i)),
+    );
   }
   return candidatePairs;
 }
@@ -94,25 +135,29 @@ export async function resolveUnqualifiedVectorMetadataTarget(
       }
       if (originalSchema !== undefined) {
         try {
+          const fullDotted = `${originalSchema}.${originalTable}`;
+          const allPairs = extractDottedCandidatePairs(fullDotted);
           const dbNames = await getAttachedDatabaseNames(adapter);
           const schemaFromResolved = dbNames.find(
             (n) => n.toLowerCase() === originalSchema.toLowerCase(),
           );
-          const schemaFromTable = dbNames.find(
-            (n) => n.toLowerCase() === originalTable.toLowerCase(),
-          );
-          if (schemaFromTable !== undefined) {
-            const candidateTable = originalSchema;
-            const altPragma = await adapter.executeReadQuery(
-              `PRAGMA ${quoteSingleIdentifier(schemaFromTable)}.table_xinfo(${quoteSingleIdentifier(candidateTable)})`,
+          for (const [candTbl, candRight] of allPairs) {
+            const matchedSchema = dbNames.find(
+              (n) => n.toLowerCase() === candRight.toLowerCase(),
             );
-            if (altPragma.rows && altPragma.rows.length > 0) {
-              resolvedTable = {
-                safeTable: `${quoteSingleIdentifier(schemaFromTable)}.${quoteSingleIdentifier(candidateTable)}`,
-                schema: schemaFromTable,
-                table: candidateTable,
-              };
-              pragmaRows = altPragma.rows;
+            if (matchedSchema !== undefined) {
+              const altPragma = await adapter.executeReadQuery(
+                `PRAGMA ${quoteSingleIdentifier(matchedSchema)}.table_xinfo(${quoteSingleIdentifier(candTbl)})`,
+              );
+              if (altPragma.rows && altPragma.rows.length > 0) {
+                resolvedTable = {
+                  safeTable: `${quoteSingleIdentifier(matchedSchema)}.${quoteSingleIdentifier(candTbl)}`,
+                  schema: matchedSchema,
+                  table: candTbl,
+                };
+                pragmaRows = altPragma.rows;
+                break;
+              }
             }
           }
           if (
@@ -148,35 +193,44 @@ export async function resolveUnqualifiedVectorMetadataTarget(
           }
           if (
             (!pragmaRows || pragmaRows.length === 0) &&
-            schemaFromResolved === undefined &&
-            !originalTable.includes(".")
+            schemaFromResolved === undefined
           ) {
-            for (const searchSchema of ["temp", "main"]) {
-              const foundDb = dbNames.find(
-                (n) => n.toLowerCase() === searchSchema,
-              );
-              if (foundDb === undefined) continue;
-              const altPragma = await adapter.executeReadQuery(
-                `PRAGMA ${quoteSingleIdentifier(foundDb)}.table_xinfo(${quoteSingleIdentifier(originalSchema)})`,
-              );
-              if (altPragma.rows && altPragma.rows.length > 0) {
-                resolvedTable = {
-                  safeTable: `${quoteSingleIdentifier(foundDb)}.${quoteSingleIdentifier(originalSchema)}`,
-                  schema: foundDb,
-                  table: originalSchema,
-                };
-                pragmaRows = altPragma.rows;
-                const extractedVc = await resolveVectorColumn(
-                  adapter,
-                  resolvedTable,
-                  originalTable,
+            const searchSchemas = [
+              "temp",
+              "main",
+              ...dbNames.filter(
+                (n) =>
+                  n.toLowerCase() !== "temp" && n.toLowerCase() !== "main",
+              ),
+            ];
+            for (const [candTbl, candCol] of allPairs) {
+              for (const searchSchema of searchSchemas) {
+                const foundDb = dbNames.find(
+                  (n) => n.toLowerCase() === searchSchema.toLowerCase(),
                 );
-                return {
-                  resolvedTable,
-                  vectorColumn: extractedVc,
-                  rawVectorCol: unquoteIdentifier(extractedVc),
-                  pragmaRows,
-                };
+                if (foundDb === undefined) continue;
+                const altPragma = await adapter.executeReadQuery(
+                  `PRAGMA ${quoteSingleIdentifier(foundDb)}.table_xinfo(${quoteSingleIdentifier(candTbl)})`,
+                );
+                if (altPragma.rows && altPragma.rows.length > 0) {
+                  resolvedTable = {
+                    safeTable: `${quoteSingleIdentifier(foundDb)}.${quoteSingleIdentifier(candTbl)}`,
+                    schema: foundDb,
+                    table: candTbl,
+                  };
+                  pragmaRows = altPragma.rows;
+                  const extractedVc = await resolveVectorColumn(
+                    adapter,
+                    resolvedTable,
+                    candCol,
+                  );
+                  return {
+                    resolvedTable,
+                    vectorColumn: extractedVc,
+                    rawVectorCol: unquoteIdentifier(extractedVc),
+                    pragmaRows,
+                  };
+                }
               }
             }
           }

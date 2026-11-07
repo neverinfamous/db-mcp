@@ -123,9 +123,9 @@ export function getCoreAndVectorConditionOptionKeys(
       "database",
       "db",
       "alias",
-      "dimensions",
-      "dims",
-      "dimension",
+      ...(result["dimensions"] === undefined || argKeys.length > 1
+        ? ["dimensions", "dims", "dimension"]
+        : []),
       "vectorColumn",
       "vector_column",
       "vectorCol",
@@ -137,8 +137,9 @@ export function getCoreAndVectorConditionOptionKeys(
       "embedding_col",
       "vecColumn",
       "vec_column",
-      "column",
-      "col",
+      ...(result["vectorColumn"] === undefined || argKeys.length > 1
+        ? ["column", "col"]
+        : []),
     ]);
   if (
     (groupName === "vector" && methodName === "stats") ||
@@ -167,12 +168,9 @@ export function getCoreAndVectorConditionOptionKeys(
       "database",
       "db",
       "alias",
-      "sampleSize",
-      "sample",
-      "sample_size",
-      "limit",
-      "maxRows",
-      "max_rows",
+      ...(result["sampleSize"] === undefined || argKeys.length > 1
+        ? ["sampleSize", "sample", "sample_size", "limit", "maxRows", "max_rows"]
+        : []),
       "vectorColumn",
       "vector_column",
       "vectorCol",
@@ -184,8 +182,9 @@ export function getCoreAndVectorConditionOptionKeys(
       "embedding_col",
       "vecColumn",
       "vec_column",
-      "column",
-      "col",
+      ...(result["vectorColumn"] === undefined || argKeys.length > 1
+        ? ["column", "col"]
+        : []),
     ]);
   if (
     (groupName === "vector" &&

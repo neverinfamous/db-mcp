@@ -76,12 +76,11 @@ export async function resolveVectorMetadataTarget(
     }
     if (originalSchema !== undefined) {
       try {
+        const fullDotted = `${originalSchema}.${originalTable}`;
+        const allPairs = extractDottedCandidatePairs(fullDotted);
         const dbNames = await getAttachedDatabaseNames(adapter);
         const schemaFromResolved = dbNames.find(
           (n) => n.toLowerCase() === originalSchema.toLowerCase(),
-        );
-        const schemaFromTable = dbNames.find(
-          (n) => n.toLowerCase() === originalTable.toLowerCase(),
         );
         const schemaFromVecCol =
           rawVectorCol !== undefined
@@ -89,48 +88,54 @@ export async function resolveVectorMetadataTarget(
                 (n) => n.toLowerCase() === rawVectorCol?.toLowerCase(),
               )
             : undefined;
-        if (schemaFromTable !== undefined) {
-          const candidateTable = originalSchema;
-          const altPragma = await adapter.executeReadQuery(
-            `PRAGMA ${quoteSingleIdentifier(schemaFromTable)}.table_xinfo(${quoteSingleIdentifier(candidateTable)})`,
+        for (const [candTbl, candRight] of allPairs) {
+          const matchedSchema = dbNames.find(
+            (n) => n.toLowerCase() === candRight.toLowerCase(),
           );
-          if (altPragma.rows && altPragma.rows.length > 0) {
-            resolvedTable = {
-              safeTable: `${quoteSingleIdentifier(schemaFromTable)}.${quoteSingleIdentifier(candidateTable)}`,
-              schema: schemaFromTable,
-              table: candidateTable,
-            };
-            pragmaResult = altPragma;
-            vc = await resolveVectorColumn(
-              adapter,
-              resolvedTable,
-              vectorColumnInput,
+          if (matchedSchema !== undefined) {
+            const altPragma = await adapter.executeReadQuery(
+              `PRAGMA ${quoteSingleIdentifier(matchedSchema)}.table_xinfo(${quoteSingleIdentifier(candTbl)})`,
             );
-            rawVectorCol = unquoteIdentifier(vc);
+            if (altPragma.rows && altPragma.rows.length > 0) {
+              resolvedTable = {
+                safeTable: `${quoteSingleIdentifier(matchedSchema)}.${quoteSingleIdentifier(candTbl)}`,
+                schema: matchedSchema,
+                table: candTbl,
+              };
+              pragmaResult = altPragma;
+              vc = await resolveVectorColumn(
+                adapter,
+                resolvedTable,
+                vectorColumnInput,
+              );
+              rawVectorCol = unquoteIdentifier(vc);
+              break;
+            }
           }
         }
         if (
           (!pragmaResult?.rows || pragmaResult.rows.length === 0) &&
           schemaFromVecCol !== undefined
         ) {
-          const candidateTable = originalSchema;
-          const candidateCol = originalTable;
-          const altPragma = await adapter.executeReadQuery(
-            `PRAGMA ${quoteSingleIdentifier(schemaFromVecCol)}.table_xinfo(${quoteSingleIdentifier(candidateTable)})`,
-          );
-          if (altPragma.rows && altPragma.rows.length > 0) {
-            resolvedTable = {
-              safeTable: `${quoteSingleIdentifier(schemaFromVecCol)}.${quoteSingleIdentifier(candidateTable)}`,
-              schema: schemaFromVecCol,
-              table: candidateTable,
-            };
-            pragmaResult = altPragma;
-            vc = await resolveVectorColumn(
-              adapter,
-              resolvedTable,
-              candidateCol,
+          for (const [candTbl, candCol] of allPairs) {
+            const altPragma = await adapter.executeReadQuery(
+              `PRAGMA ${quoteSingleIdentifier(schemaFromVecCol)}.table_xinfo(${quoteSingleIdentifier(candTbl)})`,
             );
-            rawVectorCol = unquoteIdentifier(vc);
+            if (altPragma.rows && altPragma.rows.length > 0) {
+              resolvedTable = {
+                safeTable: `${quoteSingleIdentifier(schemaFromVecCol)}.${quoteSingleIdentifier(candTbl)}`,
+                schema: schemaFromVecCol,
+                table: candTbl,
+              };
+              pragmaResult = altPragma;
+              vc = await resolveVectorColumn(
+                adapter,
+                resolvedTable,
+                candCol,
+              );
+              rawVectorCol = unquoteIdentifier(vc);
+              break;
+            }
           }
         }
         if (
@@ -168,38 +173,50 @@ export async function resolveVectorMetadataTarget(
         }
         if (
           (!pragmaResult?.rows || pragmaResult.rows.length === 0) &&
-          schemaFromResolved === undefined &&
-          !originalTable.includes(".")
+          schemaFromResolved === undefined
         ) {
-          for (const searchSchema of ["temp", "main"]) {
-            const foundDb = dbNames.find(
-              (n) => n.toLowerCase() === searchSchema,
-            );
-            if (foundDb === undefined) continue;
-            const altPragma = await adapter.executeReadQuery(
-              `PRAGMA ${quoteSingleIdentifier(foundDb)}.table_xinfo(${quoteSingleIdentifier(originalSchema)})`,
-            );
-            if (altPragma.rows && altPragma.rows.length > 0) {
-              resolvedTable = {
-                safeTable: `${quoteSingleIdentifier(foundDb)}.${quoteSingleIdentifier(originalSchema)}`,
-                schema: foundDb,
-                table: originalSchema,
-              };
-              pragmaResult = altPragma;
-              const colToResolve =
-                defaultColWhenSwapped === undefined ||
-                rawVectorCol?.toLowerCase() ===
-                  defaultColWhenSwapped.toLowerCase()
-                  ? originalTable
-                  : vectorColumnInput;
-              vc = await resolveVectorColumn(
-                adapter,
-                resolvedTable,
-                colToResolve,
+          const searchSchemas = [
+            "temp",
+            "main",
+            ...dbNames.filter(
+              (n) =>
+                n.toLowerCase() !== "temp" && n.toLowerCase() !== "main",
+            ),
+          ];
+          for (const [candTbl, candCol] of allPairs) {
+            let resolvedPair = false;
+            for (const searchSchema of searchSchemas) {
+              const foundDb = dbNames.find(
+                (n) => n.toLowerCase() === searchSchema.toLowerCase(),
               );
-              rawVectorCol = unquoteIdentifier(vc);
-              break;
+              if (foundDb === undefined) continue;
+              const altPragma = await adapter.executeReadQuery(
+                `PRAGMA ${quoteSingleIdentifier(foundDb)}.table_xinfo(${quoteSingleIdentifier(candTbl)})`,
+              );
+              if (altPragma.rows && altPragma.rows.length > 0) {
+                resolvedTable = {
+                  safeTable: `${quoteSingleIdentifier(foundDb)}.${quoteSingleIdentifier(candTbl)}`,
+                  schema: foundDb,
+                  table: candTbl,
+                };
+                pragmaResult = altPragma;
+                const colToResolve =
+                  defaultColWhenSwapped === undefined ||
+                  rawVectorCol?.toLowerCase() ===
+                    defaultColWhenSwapped.toLowerCase()
+                    ? candCol
+                    : vectorColumnInput;
+                vc = await resolveVectorColumn(
+                  adapter,
+                  resolvedTable,
+                  colToResolve,
+                );
+                rawVectorCol = unquoteIdentifier(vc);
+                resolvedPair = true;
+                break;
+              }
             }
+            if (resolvedPair) break;
           }
         }
       } catch {
@@ -210,8 +227,7 @@ export async function resolveVectorMetadataTarget(
 
   if (
     (!pragmaResult?.rows || pragmaResult.rows.length === 0) &&
-    resolvedTable.schema === undefined &&
-    rawVectorCol.toLowerCase() !== "vector"
+    resolvedTable.schema === undefined
   ) {
     try {
       const dbNames = await getAttachedDatabaseNames(adapter);
@@ -267,7 +283,7 @@ export async function resolveVectorMetadataTarget(
   } else if (
     pragmaResult?.rows &&
     pragmaResult.rows.length > 0 &&
-    resolvedTable.schema === undefined
+    (resolvedTable.schema === undefined || resolvedTable.table.includes("."))
   ) {
     const colExists = pragmaResult.rows.some(
       (r: unknown) =>
