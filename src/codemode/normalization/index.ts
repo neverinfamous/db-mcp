@@ -190,6 +190,75 @@ export function normalizeParams(
         }
       }
     }
+    if (
+      (methodName === "walSize" ||
+        scopedKey === "monitoring.walSize" ||
+        scopedKey === "monitoring.wal" ||
+        methodName === "memoryUsage" ||
+        methodName === "memUsage" ||
+        scopedKey === "monitoring.memoryUsage" ||
+        scopedKey === "monitoring.memory" ||
+        scopedKey === "monitoring.memUsage" ||
+        methodName === "databaseStats" ||
+        methodName === "dbStats" ||
+        scopedKey === "monitoring.databaseStats" ||
+        scopedKey === "monitoring.stats" ||
+        scopedKey === "monitoring.dbStats" ||
+        methodName === "pragmaCompileOptions" ||
+        methodName === "compileOptions" ||
+        scopedKey === "monitoring.pragmaCompileOptions" ||
+        scopedKey === "monitoring.compileOptions") &&
+      args.length >= 2 &&
+      typeof args[1] === "string"
+    ) {
+      const isBlankSingleString = (v: unknown): boolean =>
+        typeof v === "string" &&
+        v
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim() === "";
+      if (
+        args[0] === undefined ||
+        args[0] === null ||
+        isBlankSingleString(args[0])
+      ) {
+        result[paramMapping] = args[1];
+      } else if (isRecord(args[0])) {
+        const arg0 = args[0];
+        const candidateKeys =
+          paramMapping === "filter"
+            ? ["filter", "pattern", "search", "query", "option", "name", "like"]
+            : [
+                "database",
+                "schema",
+                "alias",
+                "db",
+                "name",
+                "target",
+                "databaseName",
+                "database_name",
+                "dbName",
+                "db_name",
+                "schemaName",
+                "schema_name",
+              ];
+        const hasValidKey = candidateKeys.some(
+          (k) => typeof arg0[k] === "string" && !isBlankSingleString(arg0[k]),
+        );
+        Reflect.deleteProperty(result, paramMapping);
+        for (const [key, value] of Object.entries(arg0)) {
+          const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
+            letter.toUpperCase(),
+          );
+          if (value !== undefined) {
+            result[camelKey] = value;
+          }
+        }
+        if (!hasValidKey) {
+          result[paramMapping] = args[1];
+        }
+      }
+    }
     const isSetValue = (v: unknown): v is Iterable<unknown> =>
       v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
     if (

@@ -109,27 +109,13 @@ describe("Monitoring Tools", () => {
       >;
 
       for (const variant of [
-        {},
-        undefined,
-        null,
-        { database: null },
-        { database: null, schema: "main" },
-        { database: "main", schema: null },
-        { database: "main", schema: "", alias: "   " },
-        { database: "", schema: "main" },
-        { database: '""', schema: "main" },
-        { database: "  main  " },
-        { database: '"main"' },
-        { database: "'main'" },
-        { database: "[main]" },
-        { database: "`main`" },
-        { database: "MAIN" },
-        { schema: "main" },
-        { alias: "main" },
-        { db: "main" },
-        { name: "main" },
-        { database: '"temp"' },
-        { schema: "TEMP" },
+        {}, undefined, null, { database: null }, { database: null, schema: "main" },
+        { database: "main", schema: null }, { database: "main", schema: "", alias: "   " },
+        { database: "", schema: "main" }, { database: '""', schema: "main" },
+        { database: "  main  " }, { database: '"main"' }, { database: "'main'" },
+        { database: "[main]" }, { database: "`main`" }, { database: "MAIN" },
+        { schema: "main" }, { alias: "main" }, { db: "main" }, { name: "main" },
+        { database: '"temp"' }, { schema: "TEMP" },
       ]) {
         const res = (await tools.get("sqlite_wal_size")?.(variant)) as {
           success: boolean;
@@ -173,19 +159,8 @@ describe("Monitoring Tools", () => {
       }
 
       for (const invalid of [
-        '""',
-        "''",
-        "[]",
-        "``",
-        '"   "',
-        "main\x00",
-        "main.",
-        ".main",
-        "main.sub",
-        '"main',
-        'main"',
-        "[main",
-        "main; DROP TABLE test_users",
+        '""', "''", "[]", "``", '"   "', "main\x00", "main.", ".main",
+        "main.sub", '"main', 'main"', "[main", "main; DROP TABLE test_users",
       ]) {
         const res = (await tools.get("sqlite_wal_size")?.({
           database: invalid,
@@ -242,18 +217,13 @@ describe("Monitoring Tools", () => {
       expect(typeof mainRes.pageSize).toBe("number");
 
       for (const variant of [
-        { database: "  main  " },
-        { database: '"main"' },
-        { database: "'main'" },
-        { database: "[main]" },
-        { database: "`main`" },
-        { database: "MAIN" },
-        { schema: "main" },
-        { alias: "main" },
-        { db: "main" },
-        { name: "main" },
-        { database: '"temp"' },
-        { schema: "TEMP" },
+        { database: "  main  " }, { database: '"main"' }, { database: "'main'" },
+        { database: "[main]" }, { database: "`main`" }, { database: "MAIN" },
+        { schema: "main" }, { alias: "main" }, { db: "main" }, { name: "main" },
+        { target: "main" }, { databaseName: "main" }, { database_name: "main" },
+        { dbName: "main" }, { db_name: "main" }, { schemaName: "main" },
+        { schema_name: "main" }, { database: ["main"] },
+        { schema: new Set(["temp"]) }, { database: '"temp"' }, { schema: "TEMP" },
       ]) {
         const res = (await tools.get("sqlite_memory_usage")?.(variant)) as {
           success: boolean;
@@ -278,7 +248,10 @@ describe("Monitoring Tools", () => {
         expect(res.category).toBe("validation");
       }
 
-      for (const invalid of ['""', "''", "[]", "``", "main\x00", "main.", ".main"]) {
+      for (const invalid of [
+        '""', "''", "[]", "``", "main\x00", "main.", ".main",
+        '"main."', '".main"', '"."', '"main.sub"', '"main sub"', '""main""',
+      ]) {
         const res = (await tools.get("sqlite_memory_usage")?.({
           database: invalid,
         })) as {
@@ -371,19 +344,40 @@ describe("Monitoring Tools", () => {
         (...args: unknown[]) => Promise<unknown>
       >;
 
-      const memRes = (await mon["memUsage"]?.("temp")) as {
-        success: boolean;
-        pageSize?: number;
-      };
-      expect(memRes.success).toBe(true);
-      expect(memRes.pageSize).toBeGreaterThan(0);
+      for (const call of [
+        () => mon["memUsage"]?.("temp"),
+        () => mon["memoryUsage"]?.(["temp"]),
+        () => mon["memoryUsage"]?.(new Set(["temp"])),
+        () => mon["memoryUsage"]?.(null, "temp"),
+        () => mon["memoryUsage"]?.(undefined, "temp"),
+        () => mon["memoryUsage"]?.("", "temp"),
+        () => mon["memoryUsage"]?.('""', "temp"),
+        () => mon["memoryUsage"]?.({}, "temp"),
+      ]) {
+        const memRes = (await call()) as {
+          success: boolean;
+          pageSize?: number;
+        };
+        expect(memRes.success).toBe(true);
+        expect(memRes.pageSize).toBeGreaterThan(0);
+      }
 
-      const statsRes = (await mon["dbStats"]?.('"main"')) as {
-        success: boolean;
-        stats?: { version: string };
-      };
-      expect(statsRes.success).toBe(true);
-      expect(statsRes.stats?.version).toBeDefined();
+      for (const call of [
+        () => mon["dbStats"]?.('"main"'),
+        () => mon["databaseStats"]?.(["temp"]),
+        () => mon["databaseStats"]?.(new Set(["temp"])),
+        () => mon["databaseStats"]?.(null, "temp"),
+        () => mon["databaseStats"]?.(undefined, "temp"),
+        () => mon["databaseStats"]?.("", "temp"),
+        () => mon["databaseStats"]?.({}, "temp"),
+      ]) {
+        const statsRes = (await call()) as {
+          success: boolean;
+          stats?: { version: string; journalMode: string };
+        };
+        expect(statsRes.success).toBe(true);
+        expect(statsRes.stats?.version).toBeDefined();
+      }
     });
   });
 

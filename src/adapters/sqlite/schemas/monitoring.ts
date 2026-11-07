@@ -27,6 +27,13 @@ const monitoringDatabaseAliases: Record<string, string> = {
   alias: "database",
   db: "database",
   name: "database",
+  target: "database",
+  databaseName: "database",
+  database_name: "database",
+  dbName: "database",
+  db_name: "database",
+  schemaName: "database",
+  schema_name: "database",
 };
 
 const MONITORING_DB_KEYS = [
@@ -35,6 +42,13 @@ const MONITORING_DB_KEYS = [
   "alias",
   "db",
   "name",
+  "target",
+  "databaseName",
+  "database_name",
+  "dbName",
+  "db_name",
+  "schemaName",
+  "schema_name",
 ] as const;
 
 const isBlankMonitoringDbString = (val: unknown): boolean => {
@@ -44,10 +58,31 @@ const isBlankMonitoringDbString = (val: unknown): boolean => {
   return unquoteIdentifier(trimmed).trim() === "";
 };
 
+const unwrapSingleMonitoringDbValue = (val: unknown): unknown => {
+  if (Array.isArray(val) && val.length === 1 && typeof val[0] === "string") {
+    return val[0];
+  }
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    const items = Array.from(val as Iterable<unknown>);
+    if (items.length === 1 && typeof items[0] === "string") {
+      return items[0];
+    }
+  }
+  return val;
+};
+
 const preprocessMonitoringDatabaseParams = (val: unknown): unknown => {
   const raw = val ?? {};
   if (!isRecord(raw)) return raw;
   const copy: Record<string, unknown> = { ...raw };
+  for (const k of MONITORING_DB_KEYS) {
+    if (k in copy) {
+      copy[k] = unwrapSingleMonitoringDbValue(copy[k]);
+    }
+  }
   const hasNonBlankDb = MONITORING_DB_KEYS.some(
     (k) => typeof copy[k] === "string" && !isBlankMonitoringDbString(copy[k]),
   );
@@ -78,6 +113,27 @@ const monitoringDatabaseObjectSchema = z
       .preprocess(nullToUndefined, monitoringDatabaseField.optional())
       .describe("Alias for database"),
     name: z
+      .preprocess(nullToUndefined, monitoringDatabaseField.optional())
+      .describe("Alias for database"),
+    target: z
+      .preprocess(nullToUndefined, monitoringDatabaseField.optional())
+      .describe("Alias for database"),
+    databaseName: z
+      .preprocess(nullToUndefined, monitoringDatabaseField.optional())
+      .describe("Alias for database"),
+    database_name: z
+      .preprocess(nullToUndefined, monitoringDatabaseField.optional())
+      .describe("Alias for database"),
+    dbName: z
+      .preprocess(nullToUndefined, monitoringDatabaseField.optional())
+      .describe("Alias for database"),
+    db_name: z
+      .preprocess(nullToUndefined, monitoringDatabaseField.optional())
+      .describe("Alias for database"),
+    schemaName: z
+      .preprocess(nullToUndefined, monitoringDatabaseField.optional())
+      .describe("Alias for database"),
+    schema_name: z
       .preprocess(nullToUndefined, monitoringDatabaseField.optional())
       .describe("Alias for database"),
   })

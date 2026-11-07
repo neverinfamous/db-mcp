@@ -90,6 +90,7 @@ async function resolveMonitoringDatabase(
   }
   if (
     /[;\r\n]/.test(unquoted) ||
+    /["'`[\]\s.]/.test(unquoted) ||
     unquoted.includes("--") ||
     unquoted.includes("/*")
   ) {
