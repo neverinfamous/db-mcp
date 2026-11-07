@@ -56,6 +56,12 @@ describe("Window Function Tools - Code Mode Extended Normalization", () => {
         "INSERT INTO extdb.ext_sales VALUES (1, 'A', 100), (2, 'A', 200), (3, 'B', 150)",
       );
       await inst.executeWriteQuery(
+        'CREATE TABLE extdb."dot.aux" ("id" INTEGER PRIMARY KEY, "dept" TEXT, "my.rev" INTEGER)',
+      );
+      await inst.executeWriteQuery(
+        'INSERT INTO extdb."dot.aux" VALUES (1, \'A\', 100), (2, \'A\', 200), (3, \'B\', 150)',
+      );
+      await inst.executeWriteQuery(
         'CREATE TABLE "dot.test" ("id" INTEGER PRIMARY KEY, "my.col" INTEGER)',
       );
       await inst.executeWriteQuery(
@@ -432,6 +438,133 @@ describe("Window Function Tools - Code Mode Extended Normalization", () => {
         expect(lSwap8Args.rows[0]).toHaveProperty("rev");
         expect(lSwap8Args.rows[0]?.lead_value).toBe(200);
         expect(lSwap8Args.rows[1]?.lead_value).toBe(0);
+
+        const r1ArgArr = (await statsApi["windowRank"]?.([
+          "test_products.price DESC",
+          "id ASC",
+        ])) as { success: boolean; rows: { id: number; rank: number }[] };
+        expect(r1ArgArr.success).toBe(true);
+        expect(r1ArgArr.rows[0]?.rank).toBe(1);
+
+        const r1ArgSet = (await statsApi["windowRank"]?.(
+          new Set(["test_products.price DESC"]),
+        )) as { success: boolean; rows: { id: number; rank: number }[] };
+        expect(r1ArgSet.success).toBe(true);
+        expect(r1ArgSet.rows[0]?.rank).toBe(1);
+
+        const rOuter2 = (await statsApi["windowRank"]?.(
+          '"test_products.price DESC"',
+        )) as { success: boolean; rows: { price: number; rank: number }[] };
+        expect(rOuter2.success).toBe(true);
+        expect(rOuter2.rows[0]?.price).toBe(1299.99);
+
+        const rOuter3 = (await statsApi["windowRank"]?.(
+          '"main.test_products.price DESC"',
+        )) as { success: boolean; rows: { price: number; rank: number }[] };
+        expect(rOuter3.success).toBe(true);
+        expect(rOuter3.rows[0]?.price).toBe(1299.99);
+
+        const rOuterSchema2 = (await statsApi["windowRank"]?.(
+          "main",
+          '"test_products.price DESC"',
+        )) as { success: boolean; rows: { price: number; rank: number }[] };
+        expect(rOuterSchema2.success).toBe(true);
+        expect(rOuterSchema2.rows[0]?.price).toBe(1299.99);
+
+        const lOuter2 = (await statsApi["windowLagLead"]?.(
+          '"test_products.price"',
+          "id ASC",
+        )) as {
+          success: boolean;
+          rows: { id: number; lag_value: number | null }[];
+        };
+        expect(lOuter2.success).toBe(true);
+        expect(lOuter2.rows[1]?.lag_value).toBe(1299.99);
+
+        const lOuter3 = (await statsApi["windowLagLead"]?.(
+          '"main.test_products.price"',
+          "id ASC",
+        )) as {
+          success: boolean;
+          rows: { id: number; lag_value: number | null }[];
+        };
+        expect(lOuter3.success).toBe(true);
+        expect(lOuter3.rows[1]?.lag_value).toBe(1299.99);
+
+        const lOuterOrder = (await statsApi["windowLagLead"]?.(
+          "price",
+          '"test_products.id ASC"',
+        )) as {
+          success: boolean;
+          rows: { id: number; lag_value: number | null }[];
+        };
+        expect(lOuterOrder.success).toBe(true);
+        expect(lOuterOrder.rows[1]?.lag_value).toBe(1299.99);
+
+        const lOuterOrderArr = (await statsApi["windowLagLead"]?.("price", [
+          '"test_products.id ASC"',
+        ])) as {
+          success: boolean;
+          rows: { id: number; lag_value: number | null }[];
+        };
+        expect(lOuterOrderArr.success).toBe(true);
+        expect(lOuterOrderArr.rows[1]?.lag_value).toBe(1299.99);
+
+        const lOuterObj = (await statsApi["windowLagLead"]?.({
+          table: '"test_products.price"',
+          orderBy: "id ASC",
+        })) as {
+          success: boolean;
+          rows: { id: number; lag_value: number | null }[];
+        };
+        expect(lOuterObj.success).toBe(true);
+        expect(lOuterObj.rows[1]?.lag_value).toBe(1299.99);
+
+        const rSwapDotAux = (await statsApi["windowRank"]?.(
+          '"dot.aux"',
+          "extdb",
+          '"my.rev" DESC',
+          "dept",
+        )) as {
+          success: boolean;
+          rows: { id: number; rank: number }[];
+        };
+        expect(rSwapDotAux.success).toBe(true);
+        expect(rSwapDotAux.rows[0]?.rank).toBe(1);
+
+        const lSwapDotAux = (await statsApi["windowLagLead"]?.(
+          '"dot.aux"',
+          "extdb",
+          '"my.rev"',
+          "id ASC",
+          "dept",
+        )) as {
+          success: boolean;
+          rows: { id: number; lag_value: number | null }[];
+        };
+        expect(lSwapDotAux.success).toBe(true);
+        expect(lSwapDotAux.rows[1]?.lag_value).toBe(100);
+
+        const lFull11Args = (await statsApi["windowLagLead"]?.(
+          "extdb",
+          "ext_sales",
+          "rev",
+          "id ASC",
+          "lead",
+          1,
+          0,
+          "dept",
+          ["id", "rev"],
+          5,
+          0,
+        )) as {
+          success: boolean;
+          direction: string;
+          rows: { id: number; rev: number; lead_value: number | null }[];
+        };
+        expect(lFull11Args.success).toBe(true);
+        expect(lFull11Args.direction).toBe("lead");
+        expect(lFull11Args.rows[0]?.lead_value).toBe(200);
       }),
     );
   });

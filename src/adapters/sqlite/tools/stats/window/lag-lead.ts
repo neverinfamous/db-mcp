@@ -12,7 +12,11 @@ import {
   sanitizeOrderByExpr,
   getWindowColumnList,
 } from "./helpers.js";
-import { hasOrderModifier } from "./resolution.js";
+import {
+  hasOrderModifier,
+  resolveSplitTableOrSwapped,
+  tryResolveDottedSwappedOrSchemaCol,
+} from "./resolution.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import { resolveAliases } from "../../../types.js";
 import type {
@@ -75,6 +79,7 @@ export function createWindowLagLeadTool(
           operation: "direction",
         });
         let unsplitTableCandidate: string | undefined;
+        let unsplitMissingField: "column" | "orderBy" = "column";
         let rawSelectColumnsWasSingleString = false;
         if (
           typeof aliasedParams === "object" &&
@@ -89,10 +94,47 @@ export function createWindowLagLeadTool(
           ) {
             rawSelectColumnsWasSingleString = true;
           }
+          const splitWithOuterUnwrap = (
+            val: string,
+          ): { table: string; column: string } | null => {
+            const direct =
+              splitDottedTableColumn(val) ??
+              splitDottedTableColumn(unquoteIdentifier(val));
+            if (
+              direct !== null &&
+              /^["'`[].*["'`\]]$/.test(direct.column.trim())
+            ) {
+              const inner = splitDottedTableColumn(
+                unquoteIdentifier(direct.column),
+              );
+              if (inner !== null) {
+                return {
+                  table: `${direct.table}.${inner.table}`,
+                  column: inner.column,
+                };
+              }
+            }
+            return direct;
+          };
+          const buildUnsplitCand = (tbl: string): string => {
+            const rawSchema =
+              rec["schema"] ?? rec["database"] ?? rec["db"] ?? rec["alias"];
+            return typeof rawSchema === "string" && rawSchema.trim() !== ""
+              ? `${unquoteIdentifier(rawSchema.trim())}.${quoteSingleIdentifier(unquoteIdentifier(tbl))}`
+              : tbl;
+          };
+          const hasOrderBy =
+            rec["orderBy"] !== undefined ||
+            rec["order"] !== undefined ||
+            rec["sort"] !== undefined ||
+            rec["sortBy"] !== undefined ||
+            rec["orderColumn"] !== undefined ||
+            rec["sortColumn"] !== undefined;
           if (typeof rec["table"] === "string" && rec["column"] === undefined) {
-            const split = splitDottedTableColumn(rec["table"]);
+            const split = splitWithOuterUnwrap(rec["table"]);
             if (split !== null) {
-              unsplitTableCandidate = rec["table"];
+              unsplitTableCandidate = buildUnsplitCand(rec["table"]);
+              unsplitMissingField = "column";
               rec["table"] = split.table;
               rec["column"] = split.column;
             }
@@ -100,9 +142,22 @@ export function createWindowLagLeadTool(
             typeof rec["column"] === "string" &&
             rec["table"] === undefined
           ) {
-            const split = splitDottedTableColumn(rec["column"]);
+            const split = splitWithOuterUnwrap(rec["column"]);
             if (split !== null) {
               rec["table"] = split.table;
+              rec["column"] = split.column;
+            }
+          } else if (
+            typeof rec["table"] === "string" &&
+            typeof rec["column"] === "string" &&
+            !hasOrderBy
+          ) {
+            const split = splitWithOuterUnwrap(rec["table"]);
+            if (split !== null) {
+              unsplitTableCandidate = buildUnsplitCand(rec["table"]);
+              unsplitMissingField = "orderBy";
+              rec["table"] = split.table;
+              rec["orderBy"] = rec["column"];
               rec["column"] = split.column;
             }
           }
@@ -163,74 +218,54 @@ export function createWindowLagLeadTool(
               undefined
           ) {
             throw new ValidationError(
-              "column: Invalid input: expected string, received undefined",
+              `${unsplitMissingField}: Invalid input: expected string, received undefined`,
               "VALIDATION_ERROR",
             );
           }
           const cleanSchemaCandidate = unquoteIdentifier(input.table.trim());
           if (input.table.includes(".")) {
             let resolvedDotted = false;
-            const parsedFailed = parseTableReference(input.table);
-            if (
-              parsedFailed.schema !== undefined &&
-              parsedFailed.schema !== "" &&
-              IDENT_RE.test(parsedFailed.table)
-            ) {
-              const swappedTablePart = IDENT_RE.test(parsedFailed.schema)
-                ? parsedFailed.schema
-                : quoteSingleIdentifier(parsedFailed.schema);
-              const swappedSchemaTable = `${parsedFailed.table}.${swappedTablePart}`;
-              const swappedCheck = await tryValidateTable(
-                adapter,
-                swappedSchemaTable,
-              );
-              if (swappedCheck) {
-                tableCheck = swappedCheck;
-                input.table = swappedSchemaTable;
-                resolvedDotted = true;
-              } else {
-                const cleanColSchema = unquoteIdentifier(input.column.trim());
-                if (IDENT_RE.test(cleanColSchema)) {
-                  const colSchemaTable = `${cleanColSchema}.${swappedTablePart}`;
-                  const colCheck = await tryValidateTable(
-                    adapter,
-                    colSchemaTable,
-                  );
-                  if (colCheck) {
-                    tableCheck = colCheck;
-                    input.table = colSchemaTable;
-                    input.column = parsedFailed.table;
-                    resolvedDotted = true;
-                  }
-                }
-              }
+            const swappedRes = await tryResolveDottedSwappedOrSchemaCol(
+              adapter,
+              input.table,
+              input.column,
+            );
+            if (swappedRes) {
+              tableCheck = swappedRes.tableCheck;
+              input.table = swappedRes.resolvedTable;
+              if (swappedRes.swappedCol !== undefined)
+                input.column = swappedRes.swappedCol;
+              resolvedDotted = true;
             }
             if (!resolvedDotted) {
-              const splitTbl = splitDottedTableColumn(input.table);
-              if (splitTbl !== null) {
-                let resolvedSplitTable: string | undefined;
-                tableCheck = await tryValidateTable(adapter, splitTbl.table);
-                if (tableCheck) {
-                  resolvedSplitTable = splitTbl.table;
-                } else if (splitTbl.table.includes(".")) {
-                  const parsedSub = parseTableReference(splitTbl.table);
-                  if (
-                    parsedSub.schema !== undefined &&
-                    parsedSub.schema !== "" &&
-                    IDENT_RE.test(parsedSub.table)
-                  ) {
-                    const swappedSubPart = IDENT_RE.test(parsedSub.schema)
-                      ? parsedSub.schema
-                      : quoteSingleIdentifier(parsedSub.schema);
-                    const swappedSub = `${parsedSub.table}.${swappedSubPart}`;
-                    tableCheck = await tryValidateTable(adapter, swappedSub);
-                    if (tableCheck) resolvedSplitTable = swappedSub;
-                  }
+              const splitTbl =
+                splitDottedTableColumn(input.table) ??
+                splitDottedTableColumn(unquoteIdentifier(input.table));
+              const cleanColSchema = unquoteIdentifier(input.column.trim());
+              if (
+                splitTbl !== null &&
+                input.partitionBy === undefined &&
+                IDENT_RE.test(cleanColSchema)
+              ) {
+                const schemaTableCandidate = `${cleanColSchema}.${splitTbl.table}`;
+                const candCheck = await tryValidateTable(
+                  adapter,
+                  schemaTableCandidate,
+                );
+                if (candCheck) {
+                  tableCheck = candCheck;
+                  input.table = schemaTableCandidate;
+                  input.column = splitTbl.column;
+                  resolvedDotted = true;
                 }
-                if (
-                  resolvedSplitTable !== undefined &&
-                  tableCheck !== undefined
-                ) {
+              }
+              if (!resolvedDotted && splitTbl !== null) {
+                const splitRes = await resolveSplitTableOrSwapped(
+                  adapter,
+                  splitTbl.table,
+                );
+                if (splitRes !== undefined) {
+                  tableCheck = splitRes.tableCheck;
                   if (hasOrderModifier(input.orderBy)) {
                     input.partitionBy ??= input.column;
                   } else {
@@ -238,36 +273,58 @@ export function createWindowLagLeadTool(
                     input.orderBy = input.column;
                   }
                   input.column = splitTbl.column;
-                  input.table = resolvedSplitTable;
-                  resolvedDotted = true;
+                  input.table = splitRes.resolvedTable;
                 }
               }
             }
-            if (!resolvedDotted || tableCheck === undefined) throw err;
-          } else if (
+          }
+          if (
+            tableCheck === undefined &&
             IDENT_RE.test(cleanSchemaCandidate) &&
+            input.column.includes(".")
+          ) {
+            const splitCol =
+              splitDottedTableColumn(input.column) ??
+              splitDottedTableColumn(unquoteIdentifier(input.column));
+            if (splitCol !== null) {
+              for (const cand of [
+                `${cleanSchemaCandidate}.${splitCol.table.trim()}`,
+                `${unquoteIdentifier(splitCol.table)}.${input.table.trim()}`,
+              ]) {
+                const check = await tryValidateTable(adapter, cand);
+                if (check) {
+                  tableCheck = check;
+                  input.table = cand;
+                  input.column = splitCol.column;
+                  break;
+                }
+              }
+            }
+          }
+          if (
+            tableCheck === undefined &&
             input.partitionBy !== undefined &&
             input.partitionBy.trim() !== ""
           ) {
             const cleanColSchema = unquoteIdentifier(input.column.trim());
             const candidates = [
-              `${cleanSchemaCandidate}.${input.column.trim()}`,
+              ...(IDENT_RE.test(cleanSchemaCandidate)
+                ? [`${cleanSchemaCandidate}.${input.column.trim()}`]
+                : []),
               ...(IDENT_RE.test(cleanColSchema)
                 ? [`${cleanColSchema}.${input.table.trim()}`]
                 : []),
             ];
-            let resolvedCand: string | undefined;
             for (const cand of candidates) {
               const check = await tryValidateTable(adapter, cand);
               if (check) {
                 tableCheck = check;
-                resolvedCand = cand;
+                await applyLagLeadSchemaShift(cand);
                 break;
               }
             }
-            if (!resolvedCand || tableCheck === undefined) throw err;
-            await applyLagLeadSchemaShift(resolvedCand);
-          } else {
+          }
+          if (tableCheck === undefined) {
             throw err;
           }
         }
@@ -280,7 +337,7 @@ export function createWindowLagLeadTool(
           );
         } catch (colErr: unknown) {
           if (
-            !input.table.includes(".") &&
+            parseTableReference(input.table).schema === undefined &&
             input.partitionBy !== undefined &&
             input.partitionBy.trim() !== ""
           ) {

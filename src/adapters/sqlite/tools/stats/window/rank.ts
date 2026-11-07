@@ -13,7 +13,10 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
-import { quoteSingleIdentifier } from "../../../../../utils/index.js";
+import {
+   quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../../utils/index.js";
 import { formatHandlerError } from "../../../../../utils/errors/index.js";
 import { WindowRankSchema } from "../../../schemas/stats/advanced.js";
 import { WindowRankOutputSchema } from "../../../schemas/native.js";
@@ -61,10 +64,37 @@ export function createWindowRankTool(adapter: SqliteAdapter): ToolDefinition {
           !Array.isArray(aliasedParams)
         ) {
           const rec = aliasedParams as Record<string, unknown>;
+          const splitWithOuterUnwrap = (
+            val: string,
+          ): { table: string; column: string } | null => {
+            const direct =
+              splitDottedTableColumn(val) ??
+              splitDottedTableColumn(unquoteIdentifier(val));
+            if (
+              direct !== null &&
+              /^["'`[].*["'`\]]$/.test(direct.column.trim())
+            ) {
+              const inner = splitDottedTableColumn(
+                unquoteIdentifier(direct.column),
+              );
+              if (inner !== null) {
+                return {
+                  table: `${direct.table}.${inner.table}`,
+                  column: inner.column,
+                };
+              }
+            }
+            return direct;
+          };
           if (typeof rec["table"] === "string" && rec["orderBy"] === undefined) {
-            const split = splitDottedTableColumn(rec["table"]);
+            const split = splitWithOuterUnwrap(rec["table"]);
             if (split !== null) {
-              unsplitTableCandidate = rec["table"];
+              const rawSchema =
+                rec["schema"] ?? rec["database"] ?? rec["db"] ?? rec["alias"];
+              unsplitTableCandidate =
+                typeof rawSchema === "string" && rawSchema.trim() !== ""
+                  ? `${unquoteIdentifier(rawSchema.trim())}.${quoteSingleIdentifier(unquoteIdentifier(rec["table"]))}`
+                  : rec["table"];
               rec["table"] = split.table;
               rec["orderBy"] = split.column;
             }
@@ -72,7 +102,7 @@ export function createWindowRankTool(adapter: SqliteAdapter): ToolDefinition {
             typeof rec["orderBy"] === "string" &&
             rec["table"] === undefined
           ) {
-            const split = splitDottedTableColumn(rec["orderBy"]);
+            const split = splitWithOuterUnwrap(rec["orderBy"]);
             if (split !== null) {
               rec["table"] = split.table;
               rec["orderBy"] = split.column;

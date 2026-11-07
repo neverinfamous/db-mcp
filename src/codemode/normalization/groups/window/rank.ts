@@ -117,22 +117,36 @@ export function normalizeWindowRank(
         Object.prototype.toString.call(args[0]) === "[object Set]"
           ? Array.from(args[0] as Iterable<string>)
           : (args[0] as string[]);
-      const firstColOnly = (arr0[0] ?? "")
-        .trim()
-        .replace(
-          /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
-          "",
-        );
-      const splitArr0 = splitUnquotedDottedWindowTarget(firstColOnly);
+      const rawFirst = (arr0[0] ?? "").trim();
+      const firstColOnly = rawFirst.replace(
+        /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
+        "",
+      );
+      const splitArr0 =
+        splitUnquotedDottedWindowTarget(firstColOnly, true) ??
+        splitUnquotedDottedWindowTarget(rawFirst, true);
       if (splitArr0 !== null) {
+        const splitRawWithUnwrap = splitUnquotedDottedWindowTarget(
+          rawFirst,
+          true,
+        );
+        const normalizedArr0 =
+          splitUnquotedDottedWindowTarget(rawFirst, false) === null &&
+          splitRawWithUnwrap !== null
+            ? [splitRawWithUnwrap.column, ...arr0.slice(1)]
+            : args[0];
         const cleanArg1 =
           typeof args[1] === "string"
             ? args[1].replace(/^["'`[]|["'`\]]$/g, "").trim()
             : "";
         if (["main", "temp"].includes(cleanArg1.toLowerCase())) {
-          args = [`${cleanArg1}.${splitArr0.table}`, args[0], ...args.slice(2)];
+          args = [
+            `${cleanArg1}.${splitArr0.table}`,
+            normalizedArr0,
+            ...args.slice(2),
+          ];
         } else {
-          args = [splitArr0.table, ...args];
+          args = [splitArr0.table, normalizedArr0, ...args.slice(1)];
         }
       }
     } else if (
@@ -147,19 +161,33 @@ export function normalizeWindowRank(
         Object.prototype.toString.call(args[1]) === "[object Set]"
           ? Array.from(args[1] as Iterable<string>)
           : (args[1] as string[]);
-      const firstColOnly = (arr1[0] ?? "")
-        .trim()
-        .replace(
-          /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
-          "",
-        );
-      const splitArr1 = splitUnquotedDottedWindowTarget(firstColOnly);
+      const rawFirst = (arr1[0] ?? "").trim();
+      const firstColOnly = rawFirst.replace(
+        /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
+        "",
+      );
+      const splitArr1 =
+        splitUnquotedDottedWindowTarget(firstColOnly, true) ??
+        splitUnquotedDottedWindowTarget(rawFirst, true);
       if (splitArr1 !== null) {
+        const splitRawWithUnwrap = splitUnquotedDottedWindowTarget(
+          rawFirst,
+          true,
+        );
+        const normalizedArr1 =
+          splitUnquotedDottedWindowTarget(rawFirst, false) === null &&
+          splitRawWithUnwrap !== null
+            ? [splitRawWithUnwrap.column, ...arr1.slice(1)]
+            : args[1];
         const cleanSchema = args[0].replace(/^["'`[]|["'`\]]$/g, "").trim();
-        args = [`${cleanSchema}.${splitArr1.table}`, ...args.slice(1)];
+        args = [
+          `${cleanSchema}.${splitArr1.table}`,
+          normalizedArr1,
+          ...args.slice(2),
+        ];
       }
     } else if (args.length >= 1 && typeof args[0] === "string") {
-      const split0 = splitUnquotedDottedWindowTarget(args[0]);
+      const split0 = splitUnquotedDottedWindowTarget(args[0], true);
       const cleanArg0 = args[0]
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim();
@@ -191,7 +219,7 @@ export function normalizeWindowRank(
           args = [split0.table, split0.column, ...args.slice(1)];
         }
       } else if (split0 === null && typeof args[1] === "string") {
-        const split1 = splitUnquotedDottedWindowTarget(args[1]);
+        const split1 = splitUnquotedDottedWindowTarget(args[1], true);
         if (
           split1 !== null &&
           cleanArg0 !== "" &&
@@ -244,6 +272,8 @@ export function normalizeWindowRank(
         !cleanArg0.includes(".");
       const isSchemaId =
         cleanArg0 !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0);
+      const isSchemaId1 =
+        cleanArg1 !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1);
       const hasOrderAt2 =
         typeof args[2] === "string" ||
         isWindowStringArray(args[2]) ||
@@ -264,8 +294,7 @@ export function normalizeWindowRank(
             "value_column" in args[2] ||
             "targetColumn" in args[2] ||
             "target_column" in args[2]));
-      const isCustomSchemaWithOrderAndPartition =
-        isSchemaId &&
+      const hasOrderAndPartitionAt2And3 =
         args.length >= 4 &&
         typeof args[2] === "string" &&
         typeof args[3] === "string" &&
@@ -279,6 +308,10 @@ export function normalizeWindowRank(
         !isWindowWhereString(args[3]) &&
         !args[3].includes(",") &&
         !args[3].trim().startsWith("[");
+      const isCustomSchemaWithOrderAndPartition =
+        isSchemaId && hasOrderAndPartitionAt2And3;
+      const isSwappedCustomSchemaWithOrderAndPartition =
+        !isSchemaId && isSchemaId1 && hasOrderAndPartitionAt2And3;
       if (
         (isMainOrTemp || isCustomSchemaWithOrderAndPartition) &&
         cleanArg1 !== "" &&
@@ -297,7 +330,7 @@ export function normalizeWindowRank(
             : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
       } else if (
-        isSwappedMainOrTemp &&
+        (isSwappedMainOrTemp || isSwappedCustomSchemaWithOrderAndPartition) &&
         cleanArg0 !== "" &&
         !hasWindowOrderModifier(args[0]) &&
         !isWindowDirectionOnly(args[0]) &&

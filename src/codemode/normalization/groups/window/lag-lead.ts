@@ -47,7 +47,7 @@ export function normalizeWindowLagLead(
 
     let didSplitDottedLagLeadArg0 = false;
     if (args.length >= 1 && typeof args[0] === "string") {
-      const split0 = splitUnquotedDottedWindowTarget(args[0]);
+      const split0 = splitUnquotedDottedWindowTarget(args[0], true);
       const cleanArg0 = args[0]
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim();
@@ -113,7 +113,7 @@ export function normalizeWindowLagLead(
           didSplitDottedLagLeadArg0 = true;
         }
       } else if (typeof args[1] === "string") {
-        const split1 = splitUnquotedDottedWindowTarget(args[1]);
+        const split1 = splitUnquotedDottedWindowTarget(args[1], true);
         if (split1 !== null) {
           const cleanSplit1Table = split1.table
             .replace(/^["'`[]|["'`\]]$/g, "")
@@ -151,7 +151,7 @@ export function normalizeWindowLagLead(
           ["main", "temp"].includes(cleanArg0.toLowerCase()) &&
           typeof args[2] === "string"
         ) {
-          const split2 = splitUnquotedDottedWindowTarget(args[2]);
+          const split2 = splitUnquotedDottedWindowTarget(args[2], true);
           if (split2 !== null && hasWindowOrderModifier(split2.column)) {
             args = [
               `${cleanArg0}.${split2.table}`,
@@ -168,15 +168,25 @@ export function normalizeWindowLagLead(
           Object.prototype.toString.call(args[1]) === "[object Set]"
             ? Array.from(args[1] as Iterable<string>)
             : (args[1] as string[]);
-        const firstColOnly = (arr1[0] ?? "")
-          .trim()
-          .replace(
-            /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
-            "",
-          );
-        const splitArr1 = splitUnquotedDottedWindowTarget(firstColOnly);
+        const rawFirst = (arr1[0] ?? "").trim();
+        const firstColOnly = rawFirst.replace(
+          /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
+          "",
+        );
+        const splitArr1 =
+          splitUnquotedDottedWindowTarget(firstColOnly, true) ??
+          splitUnquotedDottedWindowTarget(rawFirst, true);
         if (splitArr1 !== null) {
-          args = [splitArr1.table, args[0], ...args.slice(1)];
+          const splitRawWithUnwrap = splitUnquotedDottedWindowTarget(
+            rawFirst,
+            true,
+          );
+          const normalizedArr1 =
+            splitUnquotedDottedWindowTarget(rawFirst, false) === null &&
+            splitRawWithUnwrap !== null
+              ? [splitRawWithUnwrap.column, ...arr1.slice(1)]
+              : args[1];
+          args = [splitArr1.table, args[0], normalizedArr1, ...args.slice(2)];
           didSplitDottedLagLeadArg0 = true;
         }
       }
@@ -201,6 +211,8 @@ export function normalizeWindowLagLead(
         !cleanArg0.includes(".");
       const isSchemaId =
         cleanArg0 !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0);
+      const isSchemaId1 =
+        cleanArg1 !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1);
       const hasColInOptsAt2 =
         args.length === 3 &&
         isRecord(args[2]) &&
@@ -236,10 +248,39 @@ export function normalizeWindowLagLead(
           "group_by" in args[3] ||
           "groupColumn" in args[3] ||
           "group_column" in args[3]);
+      const hasExtraPartitionInRest =
+        args.length >= 5 &&
+        typeof args[2] === "string" &&
+        typeof args[3] === "string" &&
+        ((typeof args[4] === "string" && hasWindowOrderModifier(args[4])) ||
+          (hasWindowOrderModifier(args[3]) &&
+            args
+              .slice(4)
+              .some(
+                (a) =>
+                  typeof a === "string" &&
+                  !isDirectionArg(a) &&
+                  !isWindowDirectionOnly(a) &&
+                  !isWindowNumericArg(a) &&
+                  !isWindowWhereString(a),
+              ) &&
+            (args.slice(4).some((a) => isWindowStringArray(a)) ||
+              args
+                .slice(4)
+                .filter(
+                  (a) =>
+                    isWindowNumericArg(a) ||
+                    typeof a === "boolean" ||
+                    a === null,
+                ).length >= 2)));
       const hasColOrOptsAt2 =
         (args.length >= 4 && typeof args[2] === "string") || isRecord(args[2]);
       if (
-        (isMainOrTemp || (isSchemaId && (hasColInOptsAt2 || hasOrderInOptsAt3))) &&
+        (isMainOrTemp ||
+          (isSchemaId &&
+            (hasColInOptsAt2 ||
+              hasOrderInOptsAt3 ||
+              hasExtraPartitionInRest))) &&
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !hasWindowOrderModifier(args[1]) &&
@@ -256,7 +297,12 @@ export function normalizeWindowLagLead(
             : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
       } else if (
-        isSwappedMainOrTemp &&
+        (isSwappedMainOrTemp ||
+          (!isSchemaId &&
+            isSchemaId1 &&
+            (hasColInOptsAt2 ||
+              hasOrderInOptsAt3 ||
+              hasExtraPartitionInRest))) &&
         cleanArg0 !== "" &&
         !hasWindowOrderModifier(args[0]) &&
         !isWindowDirectionOnly(args[0]) &&

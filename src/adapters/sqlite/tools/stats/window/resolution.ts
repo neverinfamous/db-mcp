@@ -54,7 +54,7 @@ async function resolveFirstExistingTable(
   return undefined;
 }
 
-async function resolveSplitTableOrSwapped(
+export async function resolveSplitTableOrSwapped(
   adapter: SqliteAdapter,
   tableRef: string,
 ): Promise<
@@ -77,7 +77,7 @@ async function resolveSplitTableOrSwapped(
   return undefined;
 }
 
-async function tryResolveDottedSwappedOrSchemaCol(
+export async function tryResolveDottedSwappedOrSchemaCol(
   adapter: SqliteAdapter,
   rawTable: string,
   otherCol: string,
@@ -161,7 +161,9 @@ export async function resolveOrderOnlyWindowClauses(
         resolvedDotted = true;
       }
       if (!resolvedDotted) {
-        const splitTbl = splitDottedTableColumn(input.table);
+        const splitTbl =
+          splitDottedTableColumn(input.table) ??
+          splitDottedTableColumn(unquoteIdentifier(input.table));
         if (splitTbl !== null) {
           const cleanOrderSchema = unquoteIdentifier(input.orderBy.trim());
           if (input.partitionBy === undefined && IDENT_RE.test(cleanOrderSchema)) {
@@ -181,23 +183,40 @@ export async function resolveOrderOnlyWindowClauses(
               input.partitionBy ??= input.orderBy;
               input.orderBy = splitTbl.column;
               input.table = splitRes.resolvedTable;
-              resolvedDotted = true;
             }
           }
         }
       }
-      if (!resolvedDotted || tableCheck === undefined) throw err;
-    } else if (
-      IDENT_RE.test(cleanSchemaCandidate) &&
+    }
+    if (
+      tableCheck === undefined &&
       input.partitionBy !== undefined &&
       input.partitionBy.trim() !== ""
     ) {
       const rawPartition = input.partitionBy;
+      const cleanPartSchema = unquoteIdentifier(rawPartition.trim());
+      const cleanOrderSchema = unquoteIdentifier(input.orderBy.trim());
       const candidates: { table: string; orderBy?: string }[] = [
-        { table: `${cleanSchemaCandidate}.${rawPartition.trim()}` },
-        { table: `${cleanSchemaCandidate}.${input.orderBy.trim()}`, orderBy: rawPartition },
-        { table: `${unquoteIdentifier(rawPartition.trim())}.${input.table.trim()}` },
-        { table: `${unquoteIdentifier(input.orderBy.trim())}.${input.table.trim()}`, orderBy: rawPartition },
+        ...(IDENT_RE.test(cleanSchemaCandidate)
+          ? [
+              { table: `${cleanSchemaCandidate}.${rawPartition.trim()}` },
+              {
+                table: `${cleanSchemaCandidate}.${input.orderBy.trim()}`,
+                orderBy: rawPartition,
+              },
+            ]
+          : []),
+        ...(IDENT_RE.test(cleanPartSchema)
+          ? [{ table: `${cleanPartSchema}.${input.table.trim()}` }]
+          : []),
+        ...(IDENT_RE.test(cleanOrderSchema)
+          ? [
+              {
+                table: `${cleanOrderSchema}.${input.table.trim()}`,
+                orderBy: rawPartition,
+              },
+            ]
+          : []),
       ];
       for (const cand of candidates) {
         const check = await tryValidateTable(adapter, cand.table);
@@ -209,19 +228,28 @@ export async function resolveOrderOnlyWindowClauses(
           break;
         }
       }
-      if (!tableCheck) throw err;
-    } else if (IDENT_RE.test(cleanSchemaCandidate) && input.orderBy.includes(".")) {
-      const splitOrder = splitDottedTableColumn(input.orderBy);
-      if (splitOrder === null) throw err;
-      const found = await resolveFirstExistingTable(adapter, [
-        `${cleanSchemaCandidate}.${splitOrder.table}`,
-        `${unquoteIdentifier(splitOrder.table)}.${input.table.trim()}`,
-      ]);
-      if (!found) throw err;
-      tableCheck = found.tableCheck;
-      input.table = found.resolvedTable;
-      input.orderBy = splitOrder.column;
-    } else {
+    }
+    if (
+      tableCheck === undefined &&
+      IDENT_RE.test(cleanSchemaCandidate) &&
+      input.orderBy.includes(".")
+    ) {
+      const splitOrder =
+        splitDottedTableColumn(input.orderBy) ??
+        splitDottedTableColumn(unquoteIdentifier(input.orderBy));
+      if (splitOrder !== null) {
+        const found = await resolveFirstExistingTable(adapter, [
+          `${cleanSchemaCandidate}.${splitOrder.table}`,
+          `${unquoteIdentifier(splitOrder.table)}.${input.table.trim()}`,
+        ]);
+        if (found) {
+          tableCheck = found.tableCheck;
+          input.table = found.resolvedTable;
+          input.orderBy = splitOrder.column;
+        }
+      }
+    }
+    if (!tableCheck) {
       throw err;
     }
   }
@@ -230,7 +258,7 @@ export async function resolveOrderOnlyWindowClauses(
   try {
     orderByExpr = await sanitizeOrderByExpr(input.orderBy, tableCheck.table, adapter, input.table);
   } catch (orderErr: unknown) {
-    if (!input.table.includes(".") && input.partitionBy !== undefined && input.partitionBy.trim() !== "") {
+    if (parseTableReference(input.table).schema === undefined && input.partitionBy !== undefined && input.partitionBy.trim() !== "") {
       const rawPart = input.partitionBy;
       const cleanOrderSchema = unquoteIdentifier(input.orderBy.trim());
       const cleanTableSchema = unquoteIdentifier(input.table.trim());
@@ -255,7 +283,7 @@ export async function resolveOrderOnlyWindowClauses(
       partitionExpr = await sanitizePartitionBy(input.partitionBy, tableCheck.table, adapter, input.table);
     } catch (partErr: unknown) {
       const cleanPartSchema = unquoteIdentifier(input.partitionBy.trim());
-      if (!input.table.includes(".") && IDENT_RE.test(cleanPartSchema)) {
+      if (parseTableReference(input.table).schema === undefined && IDENT_RE.test(cleanPartSchema)) {
         const swappedFromPartition = `${cleanPartSchema}.${input.table.trim()}`;
         const check = await tryValidateTable(adapter, swappedFromPartition);
         if (!check) throw partErr;
@@ -408,7 +436,7 @@ export async function resolveValueColumnWindowTarget(
   try {
     resolvedCol = await validateColumnExists(adapter, input.table, input.column);
   } catch (colErr: unknown) {
-    if (!input.table.includes(".") && input.partitionBy !== undefined && input.partitionBy.trim() !== "") {
+    if (parseTableReference(input.table).schema === undefined && input.partitionBy !== undefined && input.partitionBy.trim() !== "") {
       const cleanColSchema = unquoteIdentifier(input.column.trim());
       const cleanTableSchema = unquoteIdentifier(input.table.trim());
       const found = await resolveFirstExistingTable(adapter, [

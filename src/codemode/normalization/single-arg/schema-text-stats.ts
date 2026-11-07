@@ -279,7 +279,23 @@ export function normalizeSingleArgSchemaTextStats(
       methodName === "rowNumber" ||
       scopedKey === "stats.rowNumber" ||
       methodName === "statsWindowRowNumber" ||
-      scopedKey === "stats.statsWindowRowNumber")
+      scopedKey === "stats.statsWindowRowNumber" ||
+      methodName === "windowRank" ||
+      scopedKey === "stats.windowRank" ||
+      methodName === "rank" ||
+      scopedKey === "stats.rank" ||
+      methodName === "denseRank" ||
+      scopedKey === "stats.denseRank" ||
+      methodName === "windowDenseRank" ||
+      scopedKey === "stats.windowDenseRank" ||
+      methodName === "percentRank" ||
+      scopedKey === "stats.percentRank" ||
+      methodName === "windowPercentRank" ||
+      scopedKey === "stats.windowPercentRank" ||
+      methodName === "cumeDist" ||
+      scopedKey === "stats.cumeDist" ||
+      methodName === "windowCumeDist" ||
+      scopedKey === "stats.windowCumeDist")
   ) {
     return { orderBy: arg };
   }
