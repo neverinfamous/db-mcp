@@ -58,16 +58,35 @@ export function createPragmaCompileOptionsTool(
 
         // Apply filter if provided
         const rawFilter = input.filter?.trim();
-        if (rawFilter !== undefined && rawFilter !== "") {
+        const unquotedRaw =
+          rawFilter !== undefined ? unquoteIdentifier(rawFilter).trim() : "";
+        if (rawFilter !== undefined && rawFilter !== "" && unquotedRaw !== "") {
           const filterCandidates = [rawFilter.toLowerCase()];
-          const unquoted = unquoteIdentifier(rawFilter).trim().toLowerCase();
-          if (unquoted !== "" && !filterCandidates.includes(unquoted)) {
+          const unquoted = unquotedRaw.toLowerCase();
+          if (!filterCandidates.includes(unquoted)) {
             filterCandidates.push(unquoted);
           }
 
-          const segmentMatchers = filterCandidates.map((cand) =>
-            cand.split(/[%*]+/).filter((seg) => seg.length > 0),
-          );
+          for (const cand of [...filterCandidates]) {
+            const stripped = cand.replace(/^sqlite_+/i, "").trim();
+            if (stripped !== "" && !filterCandidates.includes(stripped)) {
+              filterCandidates.push(stripped);
+            }
+          }
+
+          const segmentMatchers: string[][] = [];
+          for (const cand of filterCandidates) {
+            const segments = cand.split(/[%*]+/).filter((seg) => seg.length > 0);
+            segmentMatchers.push(segments);
+            if (segments.some((s) => s.startsWith("sqlite_") && s.length > 7)) {
+              const strippedSegments = segments
+                .map((s) => (s.startsWith("sqlite_") && s.length > 7 ? s.slice(7) : s))
+                .filter((s) => s.length > 0);
+              if (strippedSegments.length > 0) {
+                segmentMatchers.push(strippedSegments);
+              }
+            }
+          }
 
           options = options.filter((opt) => {
             if (typeof opt !== "string") return false;

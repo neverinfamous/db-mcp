@@ -171,6 +171,33 @@ const pragmaCompileOptionsAliases: Record<string, string> = {
   like: "filter",
 };
 
+const PRAGMA_COMPILE_OPTIONS_KEYS = [
+  "filter",
+  "pattern",
+  "search",
+  "query",
+  "option",
+  "name",
+  "like",
+] as const;
+
+const preprocessPragmaCompileOptionsParams = (val: unknown): unknown => {
+  const raw = val ?? {};
+  if (!isRecord(raw)) return raw;
+  const copy: Record<string, unknown> = { ...raw };
+  const hasNonBlankFilter = PRAGMA_COMPILE_OPTIONS_KEYS.some(
+    (k) => typeof copy[k] === "string" && !isBlankMonitoringDbString(copy[k]),
+  );
+  if (hasNonBlankFilter) {
+    for (const k of PRAGMA_COMPILE_OPTIONS_KEYS) {
+      if (copy[k] === null || isBlankMonitoringDbString(copy[k])) {
+        Reflect.deleteProperty(copy, k);
+      }
+    }
+  }
+  return resolveAliasesMoved(copy, pragmaCompileOptionsAliases);
+};
+
 const pragmaCompileOptionsObjectSchema = z
   .object({
     filter: z
@@ -200,7 +227,7 @@ const pragmaCompileOptionsObjectSchema = z
   .strict();
 
 export const PragmaCompileOptionsSchema = z.preprocess(
-  (val) => resolveAliasesMoved(val ?? {}, pragmaCompileOptionsAliases),
+  preprocessPragmaCompileOptionsParams,
   pragmaCompileOptionsObjectSchema,
 );
 

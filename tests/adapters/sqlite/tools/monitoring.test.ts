@@ -399,6 +399,10 @@ describe("Monitoring Tools", () => {
       const sampleOption = allRes.options?.[0] ?? "ENABLE";
       const sampleSubstring = sampleOption.split("=")[0] ?? sampleOption;
 
+      const featureSuffix = sampleSubstring.includes("_")
+        ? (sampleSubstring.split("_").pop() ?? sampleSubstring)
+        : sampleSubstring;
+
       for (const call of [
         () => mon["pragmaCompileOptions"]?.({ filter: sampleSubstring }),
         () => mon["pragmaCompileOptions"]?.(sampleSubstring),
@@ -406,6 +410,9 @@ describe("Monitoring Tools", () => {
         () => mon["compileOptions"]?.(sampleSubstring),
         () => mon["pragmaCompileOptions"]?.(`  ${sampleSubstring}  `),
         () => mon["pragmaCompileOptions"]?.(`SQLITE_${sampleSubstring}`),
+        () => mon["pragmaCompileOptions"]?.(`SQLITE_${featureSuffix}`),
+        () => mon["pragmaCompileOptions"]?.(`%SQLITE_${featureSuffix}%`),
+        () => mon["pragmaCompileOptions"]?.(`"SQLITE_${featureSuffix}"`),
         () => mon["pragmaCompileOptions"]?.(`%${sampleSubstring}%`),
         () => mon["pragmaCompileOptions"]?.(`*${sampleSubstring}*`),
         () => mon["pragmaCompileOptions"]?.(`"${sampleSubstring}"`),
@@ -418,6 +425,12 @@ describe("Monitoring Tools", () => {
         () => mon["pragmaCompileOptions"]?.({ option: sampleSubstring }),
         () => mon["pragmaCompileOptions"]?.({ name: sampleSubstring }),
         () => mon["pragmaCompileOptions"]?.({ like: sampleSubstring }),
+        () => mon["pragmaCompileOptions"]?.({ filter: "", pattern: sampleSubstring }),
+        () => mon["pragmaCompileOptions"]?.({ filter: '""', pattern: sampleSubstring }),
+        () => mon["pragmaCompileOptions"]?.(null, sampleSubstring),
+        () => mon["pragmaCompileOptions"]?.("", sampleSubstring),
+        () => mon["pragmaCompileOptions"]?.('""', sampleSubstring),
+        () => mon["pragmaCompileOptions"]?.({}, sampleSubstring),
       ]) {
         const res = (await call()) as {
           success: boolean;
@@ -427,7 +440,10 @@ describe("Monitoring Tools", () => {
         expect(res.options).toContain(sampleOption);
       }
 
-      for (const wildcardAll of ["   ", "%", "*", "%%%", "***", "SQLITE_", "SQLITE_%", "SQLITE_*"]) {
+      for (const wildcardAll of [
+        "", "   ", '""', "''", "[]", "``", '"   "',
+        "%", "*", "%%%", "***", "SQLITE_", "SQLITE_%", "SQLITE_*",
+      ]) {
         const res = (await mon["pragmaCompileOptions"]?.({
           filter: wildcardAll,
         })) as {
