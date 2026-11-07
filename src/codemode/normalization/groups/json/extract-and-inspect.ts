@@ -65,7 +65,28 @@ export function normalizeJsonExtractAndInspect(
         const isSchemaPrefix =
           ["main", "temp"].includes(cleanArg0.toLowerCase()) ||
           (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) && hasPathFourthArg);
-        if (
+        const isSwappedMainPrefix =
+          (["main", "temp"].includes(cleanArg1.toLowerCase()) ||
+            (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1) &&
+              hasPathFourthArg)) &&
+          cleanArg0 !== "" &&
+          !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+          !args[0].trim().startsWith("$") &&
+          !rawCol.startsWith("$") &&
+          !rawCol.startsWith("[") &&
+          !rawCol.startsWith("{") &&
+          !/^(?:true|false|-?\d+)$/i.test(rawCol) &&
+          !isWhereLikeCol;
+        if (isSwappedMainPrefix) {
+          const rawArg0 = args[0].trim();
+          const combinedTbl =
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
+            /^["'`[].*["'`\]]$/.test(rawArg0)
+              ? `${cleanArg1}.${rawArg0}`
+              : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
+          args = [combinedTbl, ...args.slice(2)];
+        } else if (
           isSchemaPrefix &&
           cleanArg1 !== "" &&
           !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
@@ -76,38 +97,11 @@ export function normalizeJsonExtractAndInspect(
           !/^(?:true|false|-?\d+)$/i.test(rawCol) &&
           !isWhereLikeCol
         ) {
-          if (
-            /^[a-zA-Z_][a-zA-Z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl)
-          ) {
-            const dotIdx = rawTbl.indexOf(".");
-            const tblPart = rawTbl.slice(0, dotIdx);
-            const colPart = rawTbl.slice(dotIdx + 1);
-            args = [`${cleanArg0}.${tblPart}`, colPart, ...args.slice(2)];
-          } else {
-            const combinedTbl =
-              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
-              /^["'`[].*["'`\]]$/.test(rawTbl)
-                ? `${cleanArg0}.${rawTbl}`
-                : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
-            args = [combinedTbl, ...args.slice(2)];
-          }
-        } else if (
-          ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
-          cleanArg0 !== "" &&
-          !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
-          !args[0].trim().startsWith("$") &&
-          !rawCol.startsWith("$") &&
-          !rawCol.startsWith("[") &&
-          !rawCol.startsWith("{") &&
-          !/^(?:true|false|-?\d+)$/i.test(rawCol) &&
-          !isWhereLikeCol
-        ) {
-          const rawArg0 = args[0].trim();
           const combinedTbl =
-            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
-            /^["'`[].*["'`\]]$/.test(rawArg0)
-              ? `${cleanArg1}.${rawArg0}`
-              : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
+            /^["'`[].*["'`\]]$/.test(rawTbl)
+              ? `${cleanArg0}.${rawTbl}`
+              : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
           args = [combinedTbl, ...args.slice(2)];
         }
       } else if (
@@ -148,13 +142,17 @@ export function normalizeJsonExtractAndInspect(
           cleanArg1 !== "" &&
           !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
           !rawTbl.startsWith("$")) ||
-          (["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          ((["main", "temp"].includes(cleanArg1.toLowerCase()) ||
+            (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1))) &&
             cleanArg0 !== "" &&
             !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
             !args[0].trim().startsWith("$")))
       ) {
         const isSwapped =
-          ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          (["main", "temp"].includes(cleanArg1.toLowerCase()) ||
+            (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1))) &&
           !["main", "temp"].includes(cleanArg0.toLowerCase());
         const schemaPart = isSwapped ? cleanArg1 : cleanArg0;
         const tblPart = isSwapped ? args[0].trim() : rawTbl;

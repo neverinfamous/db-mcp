@@ -1325,6 +1325,63 @@ describe("JSON Operations Tools - Mutations", () => {
         { id: 1 },
       );
       expect(keysNested.keys).toEqual(["key"]);
+
+      // Schema-prefixed and swapped calls on literal dotted tables and table-prefixed columns for arrayAppend & keys
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.tbl" (id INTEGER PRIMARY KEY, doc TEXT, "dot.tbl.prefixed" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'INSERT INTO "dot.tbl" VALUES (1, \'{"tags":["a"],"nested":{"k1":1}}\', \'{"tags":["p1"],"nested":{"p_key":1}}\')',
+      );
+      expect(
+        (
+          await sqlite.json.arrayAppend(
+            "main",
+            "dot.tbl",
+            "dot.tbl.prefixed",
+            "$.tags",
+            "p2",
+            { id: 1 },
+          )
+        ).rowsAffected,
+      ).toBe(1);
+      expect(
+        (
+          await sqlite.json.arrayAppend(
+            "dot.tbl",
+            "main",
+            "dot.tbl.prefixed",
+            "$.tags",
+            "p3",
+            { id: 1 },
+          )
+        ).rowsAffected,
+      ).toBe(1);
+      expect(
+        (
+          await sqlite.json.arrayAppend("main", "dot.tbl", "doc", {
+            path: "$.tags",
+            value: "b",
+            conditions: { id: 1 },
+          })
+        ).rowsAffected,
+      ).toBe(1);
+
+      const dotKeys1 = await sqlite.json.keys(
+        "main",
+        "dot.tbl",
+        "dot.tbl.prefixed",
+      );
+      expect(dotKeys1.keys).toEqual(["tags", "nested"]);
+
+      const dotKeys2 = await sqlite.json.keys(
+        "dot.tbl",
+        "main",
+        "dot.tbl.prefixed",
+        "$.nested",
+        { id: 1 },
+      );
+      expect(dotKeys2.keys).toEqual(["p_key"]);
     });
   });
 });
