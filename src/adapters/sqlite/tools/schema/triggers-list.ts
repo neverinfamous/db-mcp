@@ -31,6 +31,7 @@ import {
 } from "../../schemas/schema.js";
 import { rowString } from "../../../../utils/row-accessors.js";
 import { parseTriggerDetails } from "./triggers-helpers.js";
+import { resolveSwappedSchemaAndTable } from "./constraints-helpers.js";
 
 export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
   return {
@@ -55,32 +56,27 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
         let resolvedTableSchema: string | null = null;
 
         if (input.schema !== undefined) {
-          try {
-            schemaPrefix = await resolveExplicitSchema(adapter, input.schema);
-          } catch (error: unknown) {
-            if (
-              error instanceof ResourceNotFoundError &&
-              input.table !== undefined
-            ) {
-              try {
-                const swappedSchema = await resolveExplicitSchema(
-                  adapter,
-                  input.table,
-                );
-                const swappedTableCandidate = input.schema;
-                const checkRef = `${quoteSingleIdentifier(swappedSchema)}.${quoteSingleIdentifier(unquoteIdentifier(swappedTableCandidate))}`;
-                await validateTableExists(adapter, checkRef);
-                schemaPrefix = swappedSchema;
-                input = {
-                  ...input,
-                  table: swappedTableCandidate,
-                  schema: swappedSchema,
-                };
-                actualTableName = swappedTableCandidate;
-              } catch {
-                return formatHandlerError(error);
-              }
-            } else {
+          if (input.table !== undefined) {
+            try {
+              const swapped = await resolveSwappedSchemaAndTable(
+                adapter,
+                input.schema,
+                input.table,
+              );
+              schemaPrefix = swapped.resolvedInputSchema;
+              input = {
+                ...input,
+                table: swapped.tableInput,
+                schema: swapped.schemaInput,
+              };
+              actualTableName = swapped.tableInput;
+            } catch (error: unknown) {
+              return formatHandlerError(error);
+            }
+          } else {
+            try {
+              schemaPrefix = await resolveExplicitSchema(adapter, input.schema);
+            } catch (error: unknown) {
               return formatHandlerError(error);
             }
           }
@@ -149,12 +145,15 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
               const resolved = await validateTableExists(adapter, tableRefToValidate);
               actualTableName = resolved.table;
               resolvedTableSchema = resolved.schema;
+              const unquotedRawTable = unquoteIdentifier(input.table.trim());
               if (
                 schemaPrefix !== null ||
                 (!entirelyQuoted &&
                   parsed.schema !== undefined &&
                   parsed.schema !== "" &&
-                  resolved.table.toLowerCase() === parsed.table.toLowerCase())
+                  resolved.table.toLowerCase() === parsed.table.toLowerCase()) ||
+                (entirelyQuoted &&
+                  resolved.table.toLowerCase() !== unquotedRawTable.toLowerCase())
               ) {
                 schemaPrefix = resolved.schema;
               }

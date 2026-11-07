@@ -279,6 +279,30 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
                   : null;
               rawSchema = indexAsSchema;
             }
+          } else {
+            const schemaArgIsKnownIndex =
+              isSpatialiteSystemIndex(rawSchema) ||
+              rawSchema.toLowerCase().startsWith("sqlite_") ||
+              ((
+                await adapter.executeReadQuery(
+                  buildAllSchemasQuery(),
+                  Array.from({ length: schemas.length }, () => rawSchema),
+                )
+              ).rows?.length ?? 0) > 0;
+            const indexArgIsKnownIndex =
+              isSpatialiteSystemIndex(rawUnquotedIndex) ||
+              rawUnquotedIndex.toLowerCase().startsWith("sqlite_") ||
+              ((
+                await adapter.executeReadQuery(
+                  buildAllSchemasQuery(),
+                  Array.from({ length: schemas.length }, () => rawUnquotedIndex),
+                )
+              ).rows?.length ?? 0) > 0;
+            if (schemaArgIsKnownIndex && !indexArgIsKnownIndex) {
+              return formatHandlerError(
+                databaseNotFoundError(rawUnquotedIndex.trim()),
+              );
+            }
           }
         }
         if (!isKnownSchema(rawSchema)) {

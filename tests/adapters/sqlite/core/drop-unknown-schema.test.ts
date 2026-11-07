@@ -3,6 +3,7 @@ import {
   createTestAdapter,
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
 
 type ToolResult = {
   success: boolean;
@@ -200,5 +201,40 @@ describe("Drop tools: unknown schema handling and alias normalization", () => {
       const errorText = res.error ?? "";
       expect(errorText).not.toMatch(new RegExp(`\\b${alias}:`));
     });
+  });
+
+  it("listTriggers with attached schema and missing table returns TABLE_NOT_FOUND, and scopes outer-quoted main.table to main", async () => {
+    await adapter.rawQuery("ATTACH DATABASE ':memory:' AS aux_p4");
+    await adapter.executeWriteQuery("CREATE TABLE main.p4_tbl (id INTEGER)");
+    await adapter.executeWriteQuery(
+      "CREATE TRIGGER main.tr_p4_main BEFORE INSERT ON p4_tbl BEGIN SELECT 1; END;",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE TEMP TRIGGER tr_p4_temp AFTER DELETE ON p4_tbl BEGIN SELECT 1; END;",
+    );
+
+    const api = createSqliteApi(adapter.getToolDefinitions()) as {
+      schema: {
+        listTriggers: (...args: unknown[]) => Promise<ToolResult & { count?: number; triggers?: { name: string }[] }>;
+        dropIndex: (...args: unknown[]) => Promise<ToolResult & { details?: { resourceName?: string } }>;
+      };
+    };
+
+    const missingInAux = await api.schema.listTriggers("aux_p4", "no_such_table");
+    expect(missingInAux.success).toBe(false);
+    expect(missingInAux.code).toBe("TABLE_NOT_FOUND");
+
+    const outerQuotedMain = await api.schema.listTriggers('"main.p4_tbl"');
+    expect(outerQuotedMain.success).toBe(true);
+    expect(outerQuotedMain.count).toBe(1);
+    expect(outerQuotedMain.triggers?.map((t) => t.name)).toEqual(["tr_p4_main"]);
+
+    await adapter.executeWriteQuery("CREATE INDEX idx_p4_existing ON p4_tbl (id)");
+    const badSchemaDropIdx = await api.schema.dropIndex("no_such_schema", "idx_p4_existing");
+    expect(badSchemaDropIdx.success).toBe(false);
+    expect(badSchemaDropIdx.code).toBe("DATABASE_NOT_FOUND");
+    expect(badSchemaDropIdx.details?.resourceName).toBe("no_such_schema");
+
+    await adapter.rawQuery("DETACH DATABASE aux_p4");
   });
 });
