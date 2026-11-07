@@ -6803,7 +6803,14 @@ describe("codemode api", () => {
         handler: vi.fn().mockResolvedValue({ success: true }),
       };
 
-      const api = createSqliteApi([insertTool, updateTool]);
+      const mergeTool: ToolDefinition = {
+        name: "sqlite_json_merge",
+        description: "JSON merge",
+        group: "json",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([insertTool, updateTool, mergeTool]);
       const jsonApi = api.json as unknown as Record<
         string,
         (...args: unknown[]) => Promise<unknown>
@@ -6869,6 +6876,52 @@ describe("codemode api", () => {
           column: "my-col",
           path: "$.a",
           value: 99,
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi["merge"]?.('"docs.data"', { a: 1 });
+      expect(mergeTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: '"docs.data"',
+          mergeData: { a: 1 },
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi["merge"]?.('"main.docs.data"', { a: 2 });
+      expect(mergeTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: '"main.docs.data"',
+          mergeData: { a: 2 },
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi["merge"]?.("aux.docs", "aux_db", "my.col", { a: 3 }, {
+        id: 1,
+      });
+      expect(mergeTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: '"aux_db"."aux.docs"',
+          column: "my.col",
+          mergeData: { a: 3 },
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+        },
+        expect.any(Object),
+      );
+
+      await jsonApi["merge"]?.("aux.docs", "aux_db", {
+        column: "my.col",
+        mergeData: { a: 4 },
+        conditions: { id: 1 },
+      });
+      expect(mergeTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: '"aux_db"."aux.docs"',
+          column: "my.col",
+          mergeData: { a: 4 },
           conditions: [{ column: "id", operator: "=", value: 1 }],
         },
         expect.any(Object),

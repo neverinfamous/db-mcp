@@ -32,6 +32,7 @@ import {
 } from "../core/convenience.js";
 import { serializeJson } from "./helpers.js";
 import {
+  findInvalidJsonJsValue,
   isRowidAlias,
   resolveConditionsPolymorphism,
   resolveDottedTableColumnParam,
@@ -224,6 +225,10 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
+        const invalidJsMsg = findInvalidJsonJsValue(input.mergeData);
+        if (invalidJsMsg !== null) {
+          throw new ValidationError(invalidJsMsg, "VALIDATION_ERROR");
+        }
         validateNoNullByteKeys(input.mergeData);
         const mergeJson = serializeJson(input.mergeData);
 

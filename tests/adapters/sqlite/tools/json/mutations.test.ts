@@ -1077,7 +1077,7 @@ describe("JSON Mutation Tools", () => {
         await tools.get("sqlite_detach_database")?.({ alias: "aux_mut" });
       }
 
-      // 6. Reject non-JSON JS objects (RegExp, Error) in insert and update
+      // 6. Reject non-JSON JS objects (RegExp, Error) in insert, update, and merge
       const insRegex = (await tools.get("sqlite_json_insert")?.({
         table: "documents",
         column: "data",
@@ -1094,6 +1094,23 @@ describe("JSON Mutation Tools", () => {
       })) as { success: boolean; code: string; error: string };
       expect(updError.success).toBe(false);
       expect(updError.code).toBe("VALIDATION_ERROR");
+
+      const mergeRegex = (await tools.get("sqlite_json_merge")?.({
+        table: "documents",
+        column: "data",
+        mergeData: { rx: /abc/ },
+      })) as { success: boolean; code: string; error: string };
+      expect(mergeRegex.success).toBe(false);
+      expect(mergeRegex.code).toBe("VALIDATION_ERROR");
+
+      const mergeError = (await tools.get("sqlite_json_merge")?.({
+        table: "documents",
+        column: "data",
+        mergeData: { err: new Error("boom") },
+        deep: true,
+      })) as { success: boolean; code: string; error: string };
+      expect(mergeError.success).toBe(false);
+      expect(mergeError.code).toBe("VALIDATION_ERROR");
     });
   });
 });

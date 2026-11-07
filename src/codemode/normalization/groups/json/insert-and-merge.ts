@@ -283,7 +283,9 @@ export function normalizeJsonInsertAndMerge(
             !/invalid|bad|err|malformed|not[-_]?json/i.test(rawCol) &&
             hasValidFourthMergeArg);
         const isSwappedMainPrefix =
-          ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          (["main", "temp"].includes(cleanArg1.toLowerCase()) ||
+            (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1))) &&
           !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
           cleanArg0 !== "" &&
           !args[0].trim().startsWith("$") &&
@@ -353,13 +355,17 @@ export function normalizeJsonInsertAndMerge(
           cleanArg1 !== "" &&
           !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
           !rawTbl.startsWith("$")) ||
-          (["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          ((["main", "temp"].includes(cleanArg1.toLowerCase()) ||
+            (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1))) &&
             !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
             cleanArg0 !== "" &&
             !args[0].trim().startsWith("$")))
       ) {
         const isSwappedMainOpt =
-          ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+          (["main", "temp"].includes(cleanArg1.toLowerCase()) ||
+            (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1))) &&
           !["main", "temp"].includes(cleanArg0.toLowerCase());
         const schemaPart = isSwappedMainOpt ? cleanArg1 : cleanArg0;
         const tblPart = isSwappedMainOpt ? args[0].trim() : rawTbl;
@@ -371,13 +377,7 @@ export function normalizeJsonInsertAndMerge(
         args = [combinedTbl, ...args.slice(2)];
       }
     }
-    const arg0UnquotedDots =
-      typeof args[0] === "string"
-        ? args[0]
-            .trim()
-            .replace(/"[^"]*"|'[^']*'|`[^`]*`|\[[^\]]*\]/g, "x")
-            .split(".")
-        : [];
+    const arg0UnquotedDots = splitArg0UnquotedDots(args[0]);
     const isArg0DottedTableCol =
       arg0UnquotedDots.length >= 3 ||
       (arg0UnquotedDots.length === 2 &&
