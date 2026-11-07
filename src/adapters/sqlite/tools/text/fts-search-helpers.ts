@@ -59,9 +59,9 @@ export function splitUnquotedDots(ref: string): string[] {
   return parts;
 }
 
-export function splitQualifiedTableColumn(
+export function splitQualifiedTableColumnCandidates(
   rawTable: string,
-): { candidateTable: string; candidateCol: string } | undefined {
+): { candidateTable: string; candidateCol: string }[] {
   const trimmedTbl = rawTable.trim();
   let dotParts = splitUnquotedDots(trimmedTbl);
   if (
@@ -72,32 +72,26 @@ export function splitQualifiedTableColumn(
       trimmedTbl.replace(/^["'`[]|["'`\]]$/g, "").trim(),
     );
   }
-  const candidateTable =
-    dotParts.length === 2 &&
-    dotParts[0] !== undefined &&
-    dotParts[0] !== "" &&
-    dotParts[1] !== undefined &&
-    dotParts[1] !== ""
-      ? dotParts[0]
-      : dotParts.length === 3 &&
-          dotParts[0] !== undefined &&
-          dotParts[0] !== "" &&
-          dotParts[1] !== undefined &&
-          dotParts[1] !== "" &&
-          dotParts[2] !== undefined &&
-          dotParts[2] !== ""
-        ? `${dotParts[0]}.${dotParts[1]}`
-        : undefined;
-  const candidateCol =
-    dotParts.length === 2
-      ? dotParts[1]
-      : dotParts.length === 3
-        ? dotParts[2]
-        : undefined;
-  if (candidateTable !== undefined && candidateCol !== undefined) {
-    return { candidateTable, candidateCol };
+  const candidates: { candidateTable: string; candidateCol: string }[] = [];
+  if (
+    dotParts.length >= 2 &&
+    dotParts.every((p) => p !== undefined && p !== "")
+  ) {
+    for (let k = dotParts.length - 1; k >= 1; k--) {
+      const candidateTable = dotParts.slice(0, k).join(".");
+      const candidateCol = dotParts.slice(k).join(".");
+      if (candidateTable !== "" && candidateCol !== "") {
+        candidates.push({ candidateTable, candidateCol });
+      }
+    }
   }
-  return undefined;
+  return candidates;
+}
+
+export function splitQualifiedTableColumn(
+  rawTable: string,
+): { candidateTable: string; candidateCol: string } | undefined {
+  return splitQualifiedTableColumnCandidates(rawTable)[0];
 }
 
 export async function resolveFtsTableOrQualifiedColumn(
@@ -125,33 +119,13 @@ export async function resolveFtsTableOrQualifiedColumn(
     return { resolved, createSql };
   } catch (err: unknown) {
     if (err instanceof ResourceNotFoundError) {
-      const splitTable = splitQualifiedTableColumn(rawTable);
-      if (splitTable !== undefined) {
-        const resolved = await resolveFtsTableTarget(
-          adapter,
-          splitTable.candidateTable,
-          rawSchema,
-          allowSwappedPositional,
-        );
-        const createSql = await verifyFts5Table(
-          adapter,
-          resolved.displayTable,
-          resolved,
-        );
-        return {
-          resolved,
-          createSql,
-          derivedColumn: splitTable.candidateCol,
-        };
-      }
-      if (allowSwappedPositional && rawSchema !== undefined) {
-        const splitSchemaAsTable = splitQualifiedTableColumn(rawSchema);
-        if (splitSchemaAsTable !== undefined) {
+      for (const splitTable of splitQualifiedTableColumnCandidates(rawTable)) {
+        try {
           const resolved = await resolveFtsTableTarget(
             adapter,
-            splitSchemaAsTable.candidateTable,
-            rawTable,
-            true,
+            splitTable.candidateTable,
+            rawSchema,
+            allowSwappedPositional,
           );
           const createSql = await verifyFts5Table(
             adapter,
@@ -161,8 +135,36 @@ export async function resolveFtsTableOrQualifiedColumn(
           return {
             resolved,
             createSql,
-            derivedColumn: splitSchemaAsTable.candidateCol,
+            derivedColumn: splitTable.candidateCol,
           };
+        } catch {
+          // Try next split candidate
+        }
+      }
+      if (allowSwappedPositional && rawSchema !== undefined) {
+        for (const splitSchemaAsTable of splitQualifiedTableColumnCandidates(
+          rawSchema,
+        )) {
+          try {
+            const resolved = await resolveFtsTableTarget(
+              adapter,
+              splitSchemaAsTable.candidateTable,
+              rawTable,
+              true,
+            );
+            const createSql = await verifyFts5Table(
+              adapter,
+              resolved.displayTable,
+              resolved,
+            );
+            return {
+              resolved,
+              createSql,
+              derivedColumn: splitSchemaAsTable.candidateCol,
+            };
+          } catch {
+            // Try next split candidate
+          }
         }
       }
     }

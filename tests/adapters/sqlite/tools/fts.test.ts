@@ -1899,6 +1899,92 @@ describe("FTS Tools", () => {
       } finally {
         await adapter.executeScript(`DETACH DATABASE aux_p10`);
       }
+
+      // 5. Multi-dot FTS5 table + column qualification & 3/4-arg non-schema column/format/marker disambiguation
+      await textApi["ftsCreate"]?.({
+        tableName: "my.dotted.fts",
+        columns: ["title", "body.col"],
+      });
+      await adapter.executeWriteQuery(
+        `INSERT INTO "my.dotted.fts" VALUES ('Dotted Title Match', 'Dotted Body Match')`,
+      );
+
+      const miMultiDotColPos = await textApi["ftsMatchInfo"]?.(
+        "my.dotted.fts.title",
+        "Dotted",
+      );
+      expect(miMultiDotColPos?.["success"]).toBe(true);
+      expect(miMultiDotColPos?.["rowCount"]).toBe(1);
+
+      const miMultiDotDottedColPos = await textApi["ftsMatchInfo"]?.(
+        "my.dotted.fts.body.col",
+        "Body",
+      );
+      expect(miMultiDotDottedColPos?.["success"]).toBe(true);
+      expect(miMultiDotDottedColPos?.["rowCount"]).toBe(1);
+
+      const miMultiDotOmittedTbl = await textApi["ftsMatchInfo"]?.({
+        columns: ["my.dotted.fts.title"],
+        query: "Title",
+      });
+      expect(miMultiDotOmittedTbl?.["success"]).toBe(true);
+      expect(miMultiDotOmittedTbl?.["rowCount"]).toBe(1);
+
+      const hlMultiDotColPos = await textApi["ftsHeadline"]?.(
+        "my.dotted.fts.title",
+        "Title",
+      );
+      expect(hlMultiDotColPos?.["success"]).toBe(true);
+      expect(hlMultiDotColPos?.["rowCount"]).toBe(1);
+
+      const hlMultiDotOmittedTbl = await textApi["ftsHeadline"]?.({
+        column: "my.dotted.fts.title",
+        query: "Title",
+      });
+      expect(hlMultiDotOmittedTbl?.["success"]).toBe(true);
+      expect(hlMultiDotOmittedTbl?.["rowCount"]).toBe(1);
+
+      const mi3ArgBareCol = await textApi["ftsMatchInfo"]?.(
+        "articles_fts",
+        "Guide",
+        "title",
+      );
+      expect(mi3ArgBareCol?.["success"]).toBe(true);
+      expect(mi3ArgBareCol?.["rowCount"]).toBe(1);
+
+      const mi4ArgBareColLimit = await textApi["ftsMatchInfo"]?.(
+        "articles_fts",
+        "Guide",
+        "title",
+        5,
+      );
+      expect(mi4ArgBareColLimit?.["success"]).toBe(true);
+      expect(mi4ArgBareColLimit?.["rowCount"]).toBe(1);
+
+      const mi4ArgBadFormat = await textApi["ftsMatchInfo"]?.(
+        "articles_fts",
+        "Guide",
+        "bad_format",
+        5,
+      );
+      expect(mi4ArgBadFormat?.["success"]).toBe(false);
+      expect(mi4ArgBadFormat?.["code"]).toBe("VALIDATION_ERROR");
+      expect(String(mi4ArgBadFormat?.["error"])).toContain("format");
+
+      const hl4ArgStartMarkerOpts = await textApi["ftsHeadline"]?.(
+        "articles_fts",
+        "SQLite",
+        "**",
+        { column: "body", stopSel: "**" },
+      );
+      expect(hl4ArgStartMarkerOpts?.["success"]).toBe(true);
+      expect(
+        String(
+          (hl4ArgStartMarkerOpts?.["results"] as Record<string, unknown>[])[0]?.[
+            "headline"
+          ],
+        ),
+      ).toContain("**SQLite**");
     });
   });
 });

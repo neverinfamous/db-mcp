@@ -318,12 +318,19 @@ export function normalizeTextFtsMatchAndHeadline(
               )));
         const isFourthOptionsWithCol =
           args.length === 4 &&
+          !isHeadlineMarker(thirdStr) &&
           isRecord(fourthArg) &&
           !(
             "schema" in fourthArg ||
             "database" in fourthArg ||
             "db" in fourthArg ||
-            "alias" in fourthArg
+            "alias" in fourthArg ||
+            "stopSel" in fourthArg ||
+            "stop_sel" in fourthArg ||
+            "stopMarker" in fourthArg ||
+            "endSel" in fourthArg ||
+            "closeTag" in fourthArg ||
+            "stopTag" in fourthArg
           ) &&
           ("column" in fourthArg ||
             "columns" in fourthArg ||
@@ -451,15 +458,11 @@ export function normalizeTextFtsMatchAndHeadline(
               typeof afterNextArg === "string"
                 ? afterNextArg.trim()
                 : undefined;
-            const isBracketTagPair =
-              /^\[[^\]]+\]$/.test(trimmedStr) &&
-              nextTrimmed !== undefined &&
-              /^\[\/?[^\]]*\]$/.test(nextTrimmed);
-            const isMarkerLike =
-              (trimmedStr === "*"
-                ? nextTrimmed === "*" && afterNextTrimmed !== "*"
-                : /^<[^>]+>$|^[*_~`>|<={}[\]()]+$/.test(trimmedStr)) ||
-              isBracketTagPair;
+            const isMarkerLike = isHeadlineMarker(
+              trimmedStr,
+              nextTrimmed,
+              afterNextTrimmed,
+            );
             if (
               !dynamicMapping.includes("column") &&
               !dynamicMapping.includes("columns") &&

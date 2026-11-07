@@ -145,28 +145,12 @@ export const resolveTableAlias = (val: unknown): unknown => {
         dotParts = splitUnquotedDots(stripSurroundingQuotes(firstCol).trim());
       }
       if (
-        dotParts.length === 2 &&
-        dotParts[0] !== undefined &&
-        dotParts[0] !== "" &&
-        dotParts[1] !== undefined &&
-        dotParts[1] !== ""
+        dotParts.length >= 2 &&
+        dotParts.every((p) => p !== undefined && p !== "")
       ) {
-        effectiveTable = dotParts[0];
+        effectiveTable = dotParts.slice(0, -1).join(".");
         if (wasOuterQuoted && columns.length === 1) {
-          columns = [dotParts[1]];
-        }
-      } else if (
-        dotParts.length === 3 &&
-        dotParts[0] !== undefined &&
-        dotParts[0] !== "" &&
-        dotParts[1] !== undefined &&
-        dotParts[1] !== "" &&
-        dotParts[2] !== undefined &&
-        dotParts[2] !== ""
-      ) {
-        effectiveTable = `${dotParts[0]}.${dotParts[1]}`;
-        if (wasOuterQuoted && columns.length === 1) {
-          columns = [dotParts[2]];
+          columns = [dotParts[dotParts.length - 1]];
         }
       }
     }

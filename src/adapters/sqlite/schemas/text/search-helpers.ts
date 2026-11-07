@@ -376,11 +376,14 @@ export const deriveTableFromQualifiedColumn = (
     column.includes(".")
   ) {
     const dotParts = splitIdentifierDots(column);
-    if (dotParts.length === 2 && dotParts[0] && dotParts[1]) {
-      return { table: dotParts[0], column: dotParts[1] };
-    }
-    if (dotParts.length === 3 && dotParts[0] && dotParts[1] && dotParts[2]) {
-      return { table: `${dotParts[0]}.${dotParts[1]}`, column: dotParts[2] };
+    if (
+      dotParts.length >= 2 &&
+      dotParts.every((p) => p !== undefined && p !== "")
+    ) {
+      return {
+        table: dotParts.slice(0, -1).join("."),
+        column: dotParts[dotParts.length - 1],
+      };
     }
   }
   if (
@@ -399,8 +402,14 @@ export const deriveTableFromQualifiedColumn = (
     ) {
       return { table: dotParts[0], column: dotParts[1] };
     }
-    if (dotParts.length === 3 && dotParts[0] && dotParts[1] && dotParts[2]) {
-      return { table: `${dotParts[0]}.${dotParts[1]}`, column: dotParts[2] };
+    if (
+      dotParts.length >= 3 &&
+      dotParts.every((p) => p !== undefined && p !== "")
+    ) {
+      return {
+        table: dotParts.slice(0, -1).join("."),
+        column: dotParts[dotParts.length - 1],
+      };
     }
   }
   return { table: rawTable, column };
