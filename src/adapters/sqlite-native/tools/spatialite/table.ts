@@ -29,6 +29,7 @@ import { SpatialiteCreateTableOutputSchema } from "../../../sqlite/schemas/index
 import { resolveAliases } from "../../../sqlite/types.js";
 import {
   RESERVED_SPATIAL_COLUMNS,
+  deriveTableNameFromGeometryColumn,
   normalizeSpatialTableName,
   normalizeSpatialColumnName,
   verifyExistingSpatialTable,
@@ -104,39 +105,7 @@ export function createSpatialTableTool(
               );
             }
           }
-          const rawTblVal = aliased["tableName"];
-          const hasTableName =
-            typeof rawTblVal === "string" && rawTblVal.trim() !== "";
-          if (!hasTableName && typeof aliased["geometryColumn"] === "string") {
-            let trimmedGeom = aliased["geometryColumn"]
-              .trim()
-              .replace(/\s*\.\s*/g, ".");
-            const outerUnquoted = unquoteIdentifier(trimmedGeom);
-            if (
-              outerUnquoted !== trimmedGeom &&
-              outerUnquoted.trim() !== ""
-            ) {
-              trimmedGeom = outerUnquoted.trim().replace(/\s*\.\s*/g, ".");
-            }
-            const firstRef = parseTableReference(trimmedGeom);
-            if (
-              firstRef.schema !== undefined &&
-              firstRef.table.trim() !== ""
-            ) {
-              const secondRef = parseTableReference(firstRef.table.trim());
-              if (
-                secondRef.schema !== undefined &&
-                secondRef.table.trim() !== ""
-              ) {
-                aliased["tableName"] =
-                  `${firstRef.schema.trim()}.${secondRef.schema.trim()}`;
-                aliased["geometryColumn"] = secondRef.table.trim();
-              } else {
-                aliased["tableName"] = firstRef.schema.trim();
-                aliased["geometryColumn"] = firstRef.table.trim();
-              }
-            }
-          }
+          deriveTableNameFromGeometryColumn(aliased, rawSchema);
         }
         const rawGeometryColumnProvided =
           isRecord(aliased) &&

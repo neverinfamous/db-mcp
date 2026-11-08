@@ -75,8 +75,12 @@ export function deriveTableNameFromGeometryColumn(
     if (firstRef.schema !== undefined && firstRef.table.trim() !== "") {
       const secondRef = parseTableReference(firstRef.table.trim());
       if (secondRef.schema !== undefined && secondRef.table.trim() !== "") {
+        const effectiveSchema =
+          isTblSchemaPrefix && rawTblSchema !== "main"
+            ? rawTblSchema
+            : firstRef.schema.trim();
         aliased["tableName"] =
-          `${firstRef.schema.trim()}.${secondRef.schema.trim()}`;
+          `${effectiveSchema}.${secondRef.schema.trim()}`;
         aliased["geometryColumn"] = secondRef.table.trim();
       } else {
         aliased["tableName"] = isTblSchemaPrefix
