@@ -25,7 +25,10 @@ export async function validateOrderByColumns(
   table: string,
   orderBy: string,
 ): Promise<string> {
-  const masked = orderBy.replace(/"[^"]*"|`[^`]*`|\[[^\]]*\]/g, "col");
+  const masked = orderBy.replace(
+    /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+    "col",
+  );
   if (
     masked.trim().startsWith(",") ||
     masked.trim().endsWith(",") ||
@@ -37,11 +40,19 @@ export async function validateOrderByColumns(
     );
   }
 
-  const parts = orderBy.match(/(?:[^,`"[]|"[^"]*"|`[^`]*`|\[[^\]]*\])+/g) ?? [];
+  const parts =
+    orderBy.match(
+      /(?:[^,`"'[]|"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\])+/g,
+    ) ?? [];
   let validColumnCount = 0;
   const sanitizedParts: string[] = [];
   for (const part of parts) {
-    const tokens = part.trim().match(/(?:"[^"]*"|`[^`]*`|\[[^\]]*\]|\S)+/g) ?? [];
+    const tokens =
+      part
+        .trim()
+        .match(
+          /(?:"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]|\S)+/g,
+        ) ?? [];
     const firstToken = tokens[0];
     if (!firstToken) continue;
     validColumnCount++;
@@ -60,25 +71,38 @@ export async function validateOrderByColumns(
     let colCandidate = firstToken;
     let restTokens = tokens.slice(1).map((t) => t.toUpperCase());
 
-    if (modStartIdx > 1) {
-      const multiWordCandidate = tokens.slice(0, modStartIdx).join(" ");
-      const unquotedMulti = multiWordCandidate.replace(/^["`[]|["`\]]$/g, "");
-      if (/[;()+*/]/.test(unquotedMulti)) {
-        throw new ValidationError(
-          `Invalid ORDER BY expression: '${unquotedMulti}' contains disallowed characters. Only column names with optional ASC/DESC/NULLS FIRST/LAST are permitted.`,
-          "NATIVE_WINDOW_INVALID_ORDERBY",
+    if (tokens.length > 1) {
+      for (let k = Math.max(2, modStartIdx); k <= tokens.length; k++) {
+        const suffix = tokens.slice(k).map((t) => t.toUpperCase());
+        if (
+          suffix.length > 0 &&
+          !VALID_ORDER_MODIFIERS.test(suffix.join(" "))
+        ) {
+          continue;
+        }
+        const multiWordCandidate = tokens.slice(0, k).join(" ");
+        const unquotedMulti = multiWordCandidate.replace(
+          /^["'`[]|["'`\]]$/g,
+          "",
         );
-      }
-      try {
-        await validateColumnInTable(adapter, table, multiWordCandidate);
-        colCandidate = multiWordCandidate;
-        restTokens = tokens.slice(modStartIdx).map((t) => t.toUpperCase());
-      } catch {
-        // Not a multi-word column in table; fall back to standard single-token column + modifier validation
+        if (/[;()+*/]/.test(unquotedMulti)) {
+          throw new ValidationError(
+            `Invalid ORDER BY expression: '${unquotedMulti}' contains disallowed characters. Only column names with optional ASC/DESC/NULLS FIRST/LAST are permitted.`,
+            "NATIVE_WINDOW_INVALID_ORDERBY",
+          );
+        }
+        try {
+          await validateColumnInTable(adapter, table, multiWordCandidate);
+          colCandidate = multiWordCandidate;
+          restTokens = suffix;
+          break;
+        } catch {
+          // Not a multi-word column in table at split k; try next candidate split
+        }
       }
     }
 
-    const colName = colCandidate.replace(/^["`[]|["`\]]$/g, "");
+    const colName = colCandidate.replace(/^["'`[]|["'`\]]$/g, "");
     // Reject expression-like tokens instead of skipping them (CWE-89 remediation)
     if (/[;()+*/]/.test(colName)) {
       throw new ValidationError(
@@ -130,7 +154,10 @@ export async function validatePartitionByColumns(
   table: string,
   partitionBy: string,
 ): Promise<string> {
-  const masked = partitionBy.replace(/"[^"]*"|`[^`]*`|\[[^\]]*\]/g, "col");
+  const masked = partitionBy.replace(
+    /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+    "col",
+  );
   if (
     masked.trim().startsWith(",") ||
     masked.trim().endsWith(",") ||
@@ -142,7 +169,11 @@ export async function validatePartitionByColumns(
     );
   }
 
-  const columns = (partitionBy.match(/(?:[^,`"[]|"[^"]*"|`[^`]*`|\[[^\]]*\])+/g) ?? [])
+  const columns = (
+    partitionBy.match(
+      /(?:[^,`"'[]|"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\])+/g,
+    ) ?? []
+  )
     .map((c) => c.trim())
     .filter(Boolean);
 
@@ -155,7 +186,7 @@ export async function validatePartitionByColumns(
 
   const sanitizedCols: string[] = [];
   for (const col of columns) {
-    const colName = col.replace(/^["`[]|["`\]]$/g, "");
+    const colName = col.replace(/^["'`[]|["'`\]]$/g, "");
 
     // Reject expression-like tokens (CWE-89 remediation parity with validateOrderByColumns)
     if (/[;()+*/]/.test(colName)) {

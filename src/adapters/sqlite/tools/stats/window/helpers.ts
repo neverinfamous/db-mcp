@@ -36,7 +36,10 @@ export async function sanitizePartitionBy(
   adapter?: SqliteAdapter,
   table?: string,
 ): Promise<string> {
-  const masked = partitionBy.replace(/"[^"]*"|`[^`]*`|\[[^\]]*\]/g, "col");
+  const masked = partitionBy.replace(
+    /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+    "col",
+  );
   if (
     masked.trim().startsWith(",") ||
     masked.trim().endsWith(",") ||
@@ -49,7 +52,9 @@ export async function sanitizePartitionBy(
   }
 
   const columns = (
-    partitionBy.match(/(?:[^,`"[]|"[^"]*"|`[^`]*`|\[[^\]]*\])+/g) ?? []
+    partitionBy.match(
+      /(?:[^,`"'[]|"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\])+/g,
+    ) ?? []
   )
     .map((c) => c.trim())
     .filter(Boolean);
@@ -63,7 +68,7 @@ export async function sanitizePartitionBy(
 
   const sanitized: string[] = [];
   for (const col of columns) {
-    const colName = col.replace(/^["`[]|["`\]]$/g, "");
+    const colName = col.replace(/^["'`[]|["'`\]]$/g, "");
     if (/[;()+*/]/.test(colName)) {
       throw new ValidationError(
         `Invalid PARTITION BY expression: '${colName}' contains disallowed characters. Only column names are permitted.`,
@@ -79,7 +84,7 @@ export async function sanitizePartitionBy(
       sanitized.push(quoteTableColumn(col, resolvedTableName));
       continue;
     }
-    const isQuoted = /^["`[].*["`\]]$/.test(col);
+    const isQuoted = /^["'`[].*["'`\]]$/.test(col);
     if (isQuoted) {
       sanitized.push(quoteSingleIdentifier(unquoteIdentifier(col)));
     } else {
@@ -87,7 +92,7 @@ export async function sanitizePartitionBy(
         const segments = colName.split(".");
         sanitized.push(
           segments
-            .map((s) => quoteIdentifier(s.replace(/^["`[]|["`\]]$/g, "")))
+            .map((s) => quoteIdentifier(s.replace(/^["'`[]|["'`\]]$/g, "")))
             .join("."),
         );
       } else {
@@ -104,7 +109,10 @@ export async function sanitizeOrderByExpr(
   adapter?: SqliteAdapter,
   table?: string,
 ): Promise<string> {
-  const masked = orderBy.replace(/"[^"]*"|`[^`]*`|\[[^\]]*\]/g, "col");
+  const masked = orderBy.replace(
+    /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+    "col",
+  );
   if (
     masked.trim().startsWith(",") ||
     masked.trim().endsWith(",") ||
@@ -116,11 +124,18 @@ export async function sanitizeOrderByExpr(
     );
   }
 
-  const parts = orderBy.match(/(?:[^,`"[]|"[^"]*"|`[^`]*`|\[[^\]]*\])+/g) ?? [];
+  const parts =
+    orderBy.match(
+      /(?:[^,`"'[]|"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\])+/g,
+    ) ?? [];
   const sanitized: string[] = [];
   for (const part of parts) {
     const tokens =
-      part.trim().match(/(?:"[^"]*"|`[^`]*`|\[[^\]]*\]|\S)+/g) ?? [];
+      part
+        .trim()
+        .match(
+          /(?:"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]|\S)+/g,
+        ) ?? [];
     const firstToken = tokens[0];
     if (!firstToken) continue;
 
@@ -137,25 +152,38 @@ export async function sanitizeOrderByExpr(
     let colCandidate = firstToken;
     let restTokens = tokens.slice(1).map((t) => t.toUpperCase());
 
-    if (modStartIdx > 1 && adapter !== undefined && table !== undefined) {
-      const multiWordCandidate = tokens.slice(0, modStartIdx).join(" ");
-      const unquotedMulti = multiWordCandidate.replace(/^["`[]|["`\]]$/g, "");
-      if (/[;()+*/]/.test(unquotedMulti)) {
-        throw new ValidationError(
-          `Invalid ORDER BY expression: '${unquotedMulti}' contains disallowed characters. Only column names with optional ASC/DESC/NULLS FIRST/LAST are permitted.`,
-          "NATIVE_WINDOW_INVALID_ORDERBY",
+    if (tokens.length > 1 && adapter !== undefined && table !== undefined) {
+      for (let k = Math.max(2, modStartIdx); k <= tokens.length; k++) {
+        const suffix = tokens.slice(k).map((t) => t.toUpperCase());
+        if (
+          suffix.length > 0 &&
+          !VALID_ORDER_MODIFIERS.test(suffix.join(" "))
+        ) {
+          continue;
+        }
+        const multiWordCandidate = tokens.slice(0, k).join(" ");
+        const unquotedMulti = multiWordCandidate.replace(
+          /^["'`[]|["'`\]]$/g,
+          "",
         );
-      }
-      try {
-        await validateColumnExists(adapter, table, multiWordCandidate);
-        colCandidate = multiWordCandidate;
-        restTokens = tokens.slice(modStartIdx).map((t) => t.toUpperCase());
-      } catch {
-        // Fall back to single-token column + modifier validation
+        if (/[;()+*/]/.test(unquotedMulti)) {
+          throw new ValidationError(
+            `Invalid ORDER BY expression: '${unquotedMulti}' contains disallowed characters. Only column names with optional ASC/DESC/NULLS FIRST/LAST are permitted.`,
+            "NATIVE_WINDOW_INVALID_ORDERBY",
+          );
+        }
+        try {
+          await validateColumnExists(adapter, table, multiWordCandidate);
+          colCandidate = multiWordCandidate;
+          restTokens = suffix;
+          break;
+        } catch {
+          // Fall back to next split or single-token column + modifier validation
+        }
       }
     }
 
-    const colName = colCandidate.replace(/^["`[]|["`\]]$/g, "");
+    const colName = colCandidate.replace(/^["'`[]|["'`\]]$/g, "");
     if (/[;()+*/]/.test(colName)) {
       throw new ValidationError(
         `Invalid ORDER BY expression: '${colName}' contains disallowed characters. Only column names with optional ASC/DESC/NULLS FIRST/LAST are permitted.`,
@@ -190,13 +218,13 @@ export async function sanitizeOrderByExpr(
       sanitizedColName = quoteSingleIdentifier(resolvedCol);
     } else if (resolvedTableName !== undefined) {
       sanitizedColName = quoteTableColumn(colCandidate, resolvedTableName);
-    } else if (/^["`[].*["`\]]$/.test(colCandidate)) {
+    } else if (/^["'`[].*["'`\]]$/.test(colCandidate)) {
       sanitizedColName = quoteSingleIdentifier(unquoteIdentifier(colCandidate));
     } else {
       if (colName.includes(".")) {
         const segments = colName.split(".");
         sanitizedColName = segments
-          .map((s) => quoteIdentifier(s.replace(/^["`[]|["`\]]$/g, "")))
+          .map((s) => quoteIdentifier(s.replace(/^["'`[]|["'`\]]$/g, "")))
           .join(".");
       } else {
         sanitizedColName = quoteIdentifier(colName);

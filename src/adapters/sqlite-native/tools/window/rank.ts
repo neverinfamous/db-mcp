@@ -184,6 +184,7 @@ export function createRankTool(adapter: NativeSqliteAdapter): ToolDefinition {
           ) {
             const rawPartition = input.partitionBy;
             const cleanPartSchema = unquoteIdentifier(rawPartition.trim());
+            const cleanOrderSchema = unquoteIdentifier(input.orderBy.trim());
             const candidates: { table: string; orderBy?: string }[] = [
               ...(/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate)
                 ? [
@@ -196,6 +197,14 @@ export function createRankTool(adapter: NativeSqliteAdapter): ToolDefinition {
                 : []),
               ...(/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanPartSchema)
                 ? [{ table: `${cleanPartSchema}.${input.table.trim()}` }]
+                : []),
+              ...(/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanOrderSchema)
+                ? [
+                    {
+                      table: `${cleanOrderSchema}.${input.table.trim()}`,
+                      orderBy: rawPartition,
+                    },
+                  ]
                 : []),
             ];
             for (const cand of candidates) {

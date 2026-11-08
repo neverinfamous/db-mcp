@@ -39,7 +39,11 @@ export function sanitizePartitionBy(
   partitionBy: string,
   resolvedTableName?: string,
 ): string {
-  const columns = (partitionBy.match(/(?:[^,`"[]|"[^"]*"|`[^`]*`|\[[^\]]*\])+/g) ?? [])
+  const columns = (
+    partitionBy.match(
+      /(?:[^,`"'[]|"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\])+/g,
+    ) ?? []
+  )
     .map((c) => c.trim())
     .filter(Boolean);
 
@@ -49,17 +53,17 @@ export function sanitizePartitionBy(
       sanitized.push(quoteTableColumn(col, resolvedTableName));
       continue;
     }
-    const isQuoted = /^["`[].*["`\]]$/.test(col);
+    const isQuoted = /^["'`[].*["'`\]]$/.test(col);
     if (isQuoted) {
       sanitized.push(quoteSingleIdentifier(unquoteIdentifier(col)));
     } else {
-      const colName = col.replace(/^["`[]|["`\]]$/g, "");
+      const colName = col.replace(/^["'`[]|["'`\]]$/g, "");
       if (colName.includes(".")) {
         const segments = colName.split(".");
         for (const segment of segments) {
-          quoteIdentifier(segment.replace(/^["`[]|["`\]]$/g, ""));
+          quoteIdentifier(segment.replace(/^["'`[]|["'`\]]$/g, ""));
         }
-        sanitized.push(segments.map((s) => quoteIdentifier(s.replace(/^["`[]|["`\]]$/g, ""))).join("."));
+        sanitized.push(segments.map((s) => quoteIdentifier(s.replace(/^["'`[]|["'`\]]$/g, ""))).join("."));
       } else {
         quoteIdentifier(colName);
         sanitized.push(quoteIdentifier(colName));
@@ -77,26 +81,34 @@ export function sanitizeOrderByExpr(
   orderBy: string,
   resolvedTableName?: string,
 ): string {
-  const parts = orderBy.match(/(?:[^,`"[]|"[^"]*"|`[^`]*`|\[[^\]]*\])+/g) ?? [];
+  const parts =
+    orderBy.match(
+      /(?:[^,`"'[]|"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\])+/g,
+    ) ?? [];
   const sanitized: string[] = [];
   for (const part of parts) {
-    const tokens = part.trim().match(/(?:"[^"]*"|`[^`]*`|\[[^\]]*\]|\S)+/g) ?? [];
+    const tokens =
+      part
+        .trim()
+        .match(
+          /(?:"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]|\S)+/g,
+        ) ?? [];
     const colToken = tokens[0];
     if (!colToken) continue;
 
     let sanitizedColName: string;
     if (resolvedTableName !== undefined) {
       sanitizedColName = quoteTableColumn(colToken, resolvedTableName);
-    } else if (/^["`[].*["`\]]$/.test(colToken)) {
+    } else if (/^["'`[].*["'`\]]$/.test(colToken)) {
       sanitizedColName = quoteSingleIdentifier(unquoteIdentifier(colToken));
     } else {
-      const colName = colToken.replace(/^["`[]|["`\]]$/g, "");
+      const colName = colToken.replace(/^["'`[]|["'`\]]$/g, "");
       if (colName.includes(".")) {
         const segments = colName.split(".");
         for (const segment of segments) {
-          quoteIdentifier(segment.replace(/^["`[]|["`\]]$/g, ""));
+          quoteIdentifier(segment.replace(/^["'`[]|["'`\]]$/g, ""));
         }
-        sanitizedColName = segments.map((s) => quoteIdentifier(s.replace(/^["`[]|["`\]]$/g, ""))).join(".");
+        sanitizedColName = segments.map((s) => quoteIdentifier(s.replace(/^["'`[]|["'`\]]$/g, ""))).join(".");
       } else {
         quoteIdentifier(colName);
         sanitizedColName = quoteIdentifier(colName);

@@ -155,7 +155,7 @@ describe("Window Tools Helpers", () => {
 
       it("should support unquoted space-containing column names with or without modifiers", async () => {
         await adapter.executeWriteQuery(
-          'CREATE TABLE space_cols (id INTEGER PRIMARY KEY, "val col" REAL, "grp col" TEXT)',
+          'CREATE TABLE space_cols (id INTEGER PRIMARY KEY, "val col" REAL, "grp col" TEXT, "is first" INTEGER, "sort asc" INTEGER, "sub,grp" TEXT)',
         );
         await expect(
           validateOrderByColumns(adapter, "space_cols", "val col"),
@@ -170,6 +170,18 @@ describe("Window Tools Helpers", () => {
             "val col DESC NULLS LAST",
           ),
         ).resolves.not.toThrow();
+        await expect(
+          validateOrderByColumns(adapter, "space_cols", "is first"),
+        ).resolves.toBe('"is first"');
+        await expect(
+          validateOrderByColumns(adapter, "space_cols", "sort asc"),
+        ).resolves.toBe('"sort asc"');
+        await expect(
+          validateOrderByColumns(adapter, "space_cols", "sort asc DESC"),
+        ).resolves.toBe('"sort asc" DESC');
+        await expect(
+          validateOrderByColumns(adapter, "space_cols", "'sub,grp' ASC"),
+        ).resolves.toBe('"sub,grp" ASC');
         await expect(
           validateOrderByColumns(adapter, "space_cols", "val col BADMOD"),
         ).rejects.toThrow(DbMcpError);
