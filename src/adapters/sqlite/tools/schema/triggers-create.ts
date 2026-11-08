@@ -61,16 +61,18 @@ export function createCreateTriggerTool(
 
       let explicitSchema: string | undefined;
       if (input.schema !== undefined) {
+        const rawInputSchema = input.schema;
         try {
-          explicitSchema = await resolveExplicitSchema(adapter, input.schema);
+          explicitSchema = await resolveExplicitSchema(adapter, rawInputSchema);
         } catch (error: unknown) {
           if (error instanceof ResourceNotFoundError) {
+            let recovered = false;
             try {
               const swappedSchema = await resolveExplicitSchema(
                 adapter,
                 input.name,
               );
-              const swappedTriggerName = input.schema;
+              const swappedTriggerName = rawInputSchema;
               await resolveScopedTableRef(
                 adapter,
                 input.table,
@@ -84,7 +86,36 @@ export function createCreateTriggerTool(
                 name: swappedTriggerName,
                 schema: swappedSchema,
               };
+              recovered = true;
             } catch {
+              // Fall through to try swapped (table, schema)
+            }
+            if (!recovered) {
+              try {
+                const swappedSchema = await resolveExplicitSchema(
+                  adapter,
+                  input.table,
+                );
+                const swappedTableName = rawInputSchema;
+                await resolveScopedTableRef(
+                  adapter,
+                  swappedTableName,
+                  !input.temporary && swappedSchema.toLowerCase() !== "temp"
+                    ? swappedSchema
+                    : undefined,
+                );
+                explicitSchema = swappedSchema;
+                input = {
+                  ...input,
+                  table: swappedTableName,
+                  schema: swappedSchema,
+                };
+                recovered = true;
+              } catch {
+                // Fall through to return original error
+              }
+            }
+            if (!recovered) {
               return { ...formatHandlerError(error), sql: "" };
             }
           } else {

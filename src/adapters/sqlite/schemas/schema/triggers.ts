@@ -277,7 +277,12 @@ export const CreateTriggerSchema = z.preprocess(
       .preprocess(
         (val) =>
           typeof val === "string"
-            ? val.trim().toUpperCase().replace(/[\s_]+/g, " ")
+            ? val
+                .trim()
+                .replace(/^["'`[]|["'`\]]$/g, "")
+                .trim()
+                .toUpperCase()
+                .replace(/[\s_-]+/g, " ")
             : val,
         z.enum(["BEFORE", "AFTER", "INSTEAD OF"])
       )
@@ -286,7 +291,14 @@ export const CreateTriggerSchema = z.preprocess(
       .describe("When the trigger fires relative to the event (default: BEFORE)"),
     event: z
       .preprocess(
-        (val) => (typeof val === "string" ? val.trim().toUpperCase() : val),
+        (val) =>
+          typeof val === "string"
+            ? val
+                .trim()
+                .replace(/^["'`[]|["'`\]]$/g, "")
+                .trim()
+                .toUpperCase()
+            : val,
         z.enum(["INSERT", "UPDATE", "DELETE"])
       )
       .describe("DML event that activates the trigger"),

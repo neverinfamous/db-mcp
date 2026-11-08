@@ -17,7 +17,7 @@ export function normalizeSchemaDropIndexAndTrigger(
       v === 1n ||
       v === 0n ||
       (typeof v === "string" &&
-        ["true", "false", "1", "0"].includes(
+        ["true", "false", "1", "0", "yes", "no", "on", "off"].includes(
           v
             .trim()
             .replace(/^["'`]|["'`]$/g, "")
@@ -144,7 +144,7 @@ export function normalizeSchemaDropIndexAndTrigger(
       v === 1n ||
       v === 0n ||
       (typeof v === "string" &&
-        ["true", "false", "1", "0"].includes(
+        ["true", "false", "1", "0", "yes", "no", "on", "off"].includes(
           v
             .trim()
             .replace(/^["'`]|["'`]$/g, "")

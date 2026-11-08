@@ -215,7 +215,11 @@ export function normalizeArrayParamMapping(
           options["collection"] ??
           options["collectionName"] ??
           options["collection_name"] ??
-          (Object.keys(options).length > 1 ? options["name"] : undefined);
+          (Object.keys(options).length > 1 &&
+          methodName !== "createTrigger" &&
+          scopedKey !== "schema.createTrigger"
+            ? options["name"]
+            : undefined);
         if (typeof optTableVal === "string" && optTableVal.trim() !== "") {
           const cleanPosTbl = result[primaryTableKey]
             .trim()

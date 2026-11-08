@@ -18,7 +18,7 @@ export function normalizeSchemaTriggerAndAlter(
       s.trim().replace(/^["'`[]|["'`\]]$/g, "").trim();
     const isTimingStr = (v: unknown): boolean =>
       typeof v === "string" &&
-      /^(BEFORE|AFTER|INSTEAD[\s_]+OF)$/i.test(stripOuterQuotes(v));
+      /^(BEFORE|AFTER|INSTEAD[\s_-]+OF)$/i.test(stripOuterQuotes(v));
     const isEventStr = (v: unknown): boolean =>
       typeof v === "string" &&
       /^(INSERT|UPDATE|DELETE)$/i.test(stripOuterQuotes(v));
@@ -38,7 +38,11 @@ export function normalizeSchemaTriggerAndAlter(
           clean === "true" ||
           clean === "false" ||
           clean === "1" ||
-          clean === "0"
+          clean === "0" ||
+          clean === "yes" ||
+          clean === "no" ||
+          clean === "on" ||
+          clean === "off"
         );
       }
       return false;
@@ -99,11 +103,29 @@ export function normalizeSchemaTriggerAndAlter(
       baseTriggerMapping =
         typeof posArgs[0] === "string" &&
         !hasSchemaKey &&
-        (hasTriggerKey || firstClean === "main" || firstClean === "temp")
+        ((hasTriggerKey && hasTableKey) ||
+          firstClean === "main" ||
+          firstClean === "temp")
           ? ["schema"]
-          : ["name"];
+          : typeof posArgs[0] === "string" && hasTriggerKey && !hasTableKey
+            ? ["table"]
+            : ["name"];
     } else if (trailingOpts !== undefined && posArgs.length === 2) {
-      baseTriggerMapping =
+      const isSecondBuiltInSchema =
+        (secondClean === "main" || secondClean === "temp") &&
+        firstClean !== "main" &&
+        firstClean !== "temp";
+      if (
+        typeof posArgs[0] === "string" &&
+        typeof posArgs[1] === "string" &&
+        !hasSchemaKey &&
+        hasTriggerKey &&
+        !hasTableKey
+      ) {
+        baseTriggerMapping = isSecondBuiltInSchema
+          ? ["table", "schema"]
+          : ["schema", "table"];
+      } else if (
         typeof posArgs[0] === "string" &&
         typeof posArgs[1] === "string" &&
         !hasSchemaKey &&
@@ -111,10 +133,30 @@ export function normalizeSchemaTriggerAndAlter(
         (hasTableKey ||
           ((firstClean === "main" || firstClean === "temp") &&
             secondClean !== "main" &&
-            secondClean !== "temp"))
-          ? ["schema", "name"]
-          : ["name", "table"];
+            secondClean !== "temp") ||
+          isSecondBuiltInSchema)
+      ) {
+        baseTriggerMapping = isSecondBuiltInSchema
+          ? ["name", "schema"]
+          : ["schema", "name"];
+      } else {
+        baseTriggerMapping = ["name", "table"];
+      }
     } else if (trailingOpts !== undefined && posArgs.length === 3) {
+      const isSecondBuiltInSchema =
+        (secondClean === "main" || secondClean === "temp") &&
+        firstClean !== "main" &&
+        firstClean !== "temp";
+      const twoKeyPrefix =
+        !hasSchemaKey && hasTriggerKey && !hasTableKey
+          ? isSecondBuiltInSchema
+            ? ["table", "schema"]
+            : ["schema", "table"]
+          : !hasSchemaKey && !hasTriggerKey && hasTableKey
+            ? isSecondBuiltInSchema
+              ? ["name", "schema"]
+              : ["schema", "name"]
+            : ["name", "table"];
       if (
         typeof posArgs[0] === "string" &&
         typeof posArgs[1] === "string" &&
@@ -125,41 +167,46 @@ export function normalizeSchemaTriggerAndAlter(
         !isTimingStr(posArgs[2]) &&
         !isEventStr(posArgs[2])
       ) {
-        baseTriggerMapping =
-          (secondClean === "main" || secondClean === "temp") &&
-          firstClean !== "main" &&
-          firstClean !== "temp"
-            ? ["name", "schema", "table"]
-            : ["schema", "name", "table"];
+        baseTriggerMapping = isSecondBuiltInSchema
+          ? ["name", "schema", "table"]
+          : ["schema", "name", "table"];
       } else if (isTimingStr(posArgs[2]) && hasEventKey) {
-        baseTriggerMapping = ["name", "table", "timing"];
+        baseTriggerMapping = [...twoKeyPrefix, "timing"];
       } else {
-        baseTriggerMapping = ["name", "table", "event"];
+        baseTriggerMapping = [...twoKeyPrefix, "event"];
       }
     } else if (trailingOpts !== undefined && posArgs.length === 4) {
+      const isSecondBuiltInSchema =
+        (secondClean === "main" || secondClean === "temp") &&
+        firstClean !== "main" &&
+        firstClean !== "temp";
+      const twoKeyPrefix =
+        !hasSchemaKey && hasTriggerKey && !hasTableKey
+          ? isSecondBuiltInSchema
+            ? ["table", "schema"]
+            : ["schema", "table"]
+          : !hasSchemaKey && !hasTriggerKey && hasTableKey
+            ? isSecondBuiltInSchema
+              ? ["name", "schema"]
+              : ["schema", "name"]
+            : ["name", "table"];
       if (!hasSchemaKey && isTimingStr(posArgs[3]) && hasEventKey) {
-        baseTriggerMapping =
-          (secondClean === "main" || secondClean === "temp") &&
-          firstClean !== "main" &&
-          firstClean !== "temp"
-            ? ["name", "schema", "table", "timing"]
-            : ["schema", "name", "table", "timing"];
+        baseTriggerMapping = isSecondBuiltInSchema
+          ? ["name", "schema", "table", "timing"]
+          : ["schema", "name", "table", "timing"];
       } else if (
         !hasSchemaKey &&
         isEventStr(posArgs[3]) &&
         !isTimingStr(posArgs[2]) &&
         hasBodyKey
       ) {
-        baseTriggerMapping =
-          (secondClean === "main" || secondClean === "temp") &&
-          firstClean !== "main" &&
-          firstClean !== "temp"
-            ? ["name", "schema", "table", "event"]
-            : ["schema", "name", "table", "event"];
+        baseTriggerMapping = isSecondBuiltInSchema
+          ? ["name", "schema", "table", "event"]
+          : ["schema", "name", "table", "event"];
       } else if (isTimingStr(posArgs[2]) && isEventStr(posArgs[3])) {
-        baseTriggerMapping = ["name", "table", "timing", "event"];
+        baseTriggerMapping = [...twoKeyPrefix, "timing", "event"];
       } else {
-        baseTriggerMapping = ["name", "table", "event", "body"];
+        baseTriggerMapping = [...twoKeyPrefix, "event", "body"];
       }
     } else {
       const isSchemaFirst =
