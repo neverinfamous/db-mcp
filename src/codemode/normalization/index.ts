@@ -123,6 +123,17 @@ export function normalizeParams(
         scopedKey === "admin.detach") &&
       args.length >= 2
     ) {
+      const detachPathKeys = new Set([
+        "filepath",
+        "filePath",
+        "file_path",
+        "path",
+        "file",
+        "targetPath",
+        "target_path",
+        "sourcePath",
+        "source_path",
+      ]);
       const isNonBlankAliasVal = (v: unknown): boolean =>
         typeof v === "string" &&
         v
@@ -144,8 +155,12 @@ export function normalizeParams(
           "name",
           "target",
         ].some((k) => isNonBlankAliasVal(arg0[k]));
+        const hasValidSecondString = isNonBlankAliasVal(args[1]);
         Reflect.deleteProperty(result, paramMapping);
         for (const [key, value] of Object.entries(arg0)) {
+          if ((hasAliasKey || hasValidSecondString) && detachPathKeys.has(key)) {
+            continue;
+          }
           const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
             letter.toUpperCase(),
           );
