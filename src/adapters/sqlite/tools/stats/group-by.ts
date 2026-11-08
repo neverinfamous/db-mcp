@@ -103,11 +103,18 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
             const finiteRealExpr = `CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN CAST(${valueColumn} AS REAL) END`;
             const scaledExpr = `CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN ${valueColumn} / 4294967296.0 END`;
             const realSumExpr = `CASE WHEN ABS(SUM(${finiteRealExpr})) < 9e999 THEN SUM(${finiteRealExpr}) WHEN ABS(SUM(${scaledExpr}) * 4294967296.0) < 9e999 THEN SUM(${scaledExpr}) * 4294967296.0 ELSE NULL END`;
+            const realCountExpr = `COUNT(CASE WHEN typeof(${valueColumn}) = 'real' AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN 1 END)`;
             if (exactIntSum) {
-              const realCountExpr = `COUNT(CASE WHEN typeof(${valueColumn}) = 'real' AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN 1 END)`;
               sql += `CASE WHEN ${realCountExpr} = 0 THEN SUM(CASE WHEN typeof(${valueColumn}) = 'integer' THEN ${valueColumn} END) ELSE ${realSumExpr} END as ${aggSqlAlias}`;
             } else {
-              sql += `${realSumExpr} as ${aggSqlAlias}`;
+              const intCountExpr = `COUNT(CASE WHEN typeof(${valueColumn}) = 'integer' THEN 1 END)`;
+              const hiSumExpr = exactIntExpr(
+                `SUM(CASE WHEN typeof(${valueColumn}) = 'integer' THEN (${valueColumn} / 1000000000) END)`,
+              );
+              const loSumExpr = exactIntExpr(
+                `SUM(CASE WHEN typeof(${valueColumn}) = 'integer' THEN (${valueColumn} % 1000000000) END)`,
+              );
+              sql += `${realSumExpr} as ${aggSqlAlias}, ${realCountExpr} as _mcp_real_cnt, ${intCountExpr} as _mcp_int_cnt, ${hiSumExpr} as _mcp_hi_sum, ${loSumExpr} as _mcp_lo_sum`;
             }
           } else if (statType !== "count") {
             sql += `${statFunc}(CASE WHEN typeof(${valueColumn}) IN ('integer', 'real') AND ${valueColumn} > -9e999 AND ${valueColumn} < 9e999 THEN ${valueColumn} END) as ${aggSqlAlias}`;
@@ -178,7 +185,43 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
         const formattedResults =
           result.rows?.map((row) => {
-            const val = row[aggSqlAlias];
+            let val = row[aggSqlAlias];
+            if (
+              statType === "sum" &&
+              row["_mcp_hi_sum"] !== undefined &&
+              Number(row["_mcp_real_cnt"] ?? 0) === 0 &&
+              Number(row["_mcp_int_cnt"] ?? 0) > 0
+            ) {
+              try {
+                const rawHi = row["_mcp_hi_sum"];
+                const rawLo = row["_mcp_lo_sum"];
+                const hi =
+                  typeof rawHi === "number" ||
+                  typeof rawHi === "bigint" ||
+                  typeof rawHi === "string"
+                    ? BigInt(rawHi)
+                    : 0n;
+                const lo =
+                  typeof rawLo === "number" ||
+                  typeof rawLo === "bigint" ||
+                  typeof rawLo === "string"
+                    ? BigInt(rawLo)
+                    : 0n;
+                const exactSum = hi * 1000000000n + lo;
+                if (
+                  exactSum >= -9223372036854775808n &&
+                  exactSum <= 9223372036854775807n
+                ) {
+                  val =
+                    exactSum > 9007199254740991n ||
+                    exactSum < -9007199254740991n
+                      ? exactSum.toString()
+                      : Number(exactSum);
+                }
+              } catch {
+                // Keep REAL approximation
+              }
+            }
             return {
               [outputGroupKey]: formatCellValue(row[groupSqlAlias]),
               _mcp_stat_value:

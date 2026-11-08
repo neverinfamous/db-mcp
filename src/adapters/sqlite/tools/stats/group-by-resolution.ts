@@ -7,6 +7,7 @@ import {
   VALID_STAT_TYPES,
   resolveStatWhereAliases,
   splitDottedTableColumn,
+  resolveDottedTableAndColumn,
 } from "./helpers.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import { resolveAliasesMoved } from "../../types.js";
@@ -73,8 +74,11 @@ export async function resolveGroupByInputAndTarget(
       const grpColCand = rec["groupBy"] ?? rec["groupByColumn"];
       if (typeof valColCand === "string" && valColCand.includes(".")) {
         const split =
-          splitDottedTableColumn(valColCand) ??
-          splitDottedTableColumn(unquoteIdentifier(valColCand));
+          (await resolveDottedTableAndColumn(adapter, valColCand)) ??
+          (typeof grpColCand === "string" && grpColCand.includes(".")
+            ? null
+            : (splitDottedTableColumn(valColCand) ??
+              splitDottedTableColumn(unquoteIdentifier(valColCand))));
         if (split !== null) {
           rec["table"] = split.table;
           if (rec["valueColumn"] !== undefined) {
@@ -84,8 +88,14 @@ export async function resolveGroupByInputAndTarget(
             rec["column"] = split.column;
           }
         }
-      } else if (typeof grpColCand === "string" && grpColCand.includes(".")) {
+      }
+      if (
+        rec["table"] === undefined &&
+        typeof grpColCand === "string" &&
+        grpColCand.includes(".")
+      ) {
         const split =
+          (await resolveDottedTableAndColumn(adapter, grpColCand)) ??
           splitDottedTableColumn(grpColCand) ??
           splitDottedTableColumn(unquoteIdentifier(grpColCand));
         if (split !== null) {
@@ -191,6 +201,7 @@ export async function resolveGroupByInputAndTarget(
         effectiveTable = swapped;
       } catch {
         let split =
+          (await resolveDottedTableAndColumn(adapter, effectiveTable)) ??
           splitDottedTableColumn(effectiveTable) ??
           splitDottedTableColumn(unquoteIdentifier(effectiveTable));
         if (split !== null) {
@@ -229,7 +240,6 @@ export async function resolveGroupByInputAndTarget(
               effectiveGroupByCol !== undefined &&
               effectiveGroupByCol !== null &&
               !effectiveGroupByCol.includes(".") &&
-              !split.table.includes(".") &&
               validStatType === "count"
             ) {
               let isGrpColOnSplitTable = false;

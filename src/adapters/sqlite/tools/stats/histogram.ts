@@ -5,6 +5,7 @@ import {
   formatStatTable,
   buildStatWhereClause,
   resolveStatWhereAliases,
+  resolveDottedTableAndColumn,
 } from "./helpers.js";
 import { splitDottedTableColumn } from "./basic.js";
 
@@ -71,6 +72,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
           const rec = aliasedParams as Record<string, unknown>;
           if (typeof rec["table"] === "string" && rec["column"] === undefined) {
             const split =
+              (await resolveDottedTableAndColumn(adapter, rec["table"])) ??
               splitDottedTableColumn(rec["table"]) ??
               splitDottedTableColumn(unquoteIdentifier(rec["table"]));
             if (split !== null) {
@@ -83,6 +85,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
             rec["table"] === undefined
           ) {
             const split =
+              (await resolveDottedTableAndColumn(adapter, rec["column"])) ??
               splitDottedTableColumn(rec["column"]) ??
               splitDottedTableColumn(unquoteIdentifier(rec["column"]));
             if (split !== null) {
@@ -159,7 +162,9 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
               }
             }
             if (!recovered) {
-              const split = splitDottedTableColumn(effectiveTable);
+              const split =
+                (await resolveDottedTableAndColumn(adapter, effectiveTable)) ??
+                splitDottedTableColumn(effectiveTable);
               if (split !== null) {
                 let splitTableExists = false;
                 try {

@@ -183,6 +183,50 @@ export function splitDottedTableColumn(
 }
 
 /**
+ * Resolve a dotted `table.column` or `schema.table.column` reference against
+ * existing database tables and columns (supporting tables and columns that
+ * themselves contain literal dots, e.g. `dot.stats.my.col`).
+ */
+export async function resolveDottedTableAndColumn(
+  adapter: SqliteAdapter,
+  raw: string,
+): Promise<{ table: string; column: string } | null> {
+  const candidates = [raw];
+  const unquoted = unquoteIdentifier(raw);
+  if (unquoted !== raw) {
+    candidates.push(unquoted);
+  }
+  let firstTableMatch: { table: string; column: string } | null = null;
+  for (const candidate of candidates) {
+    let currentTable = candidate;
+    let accumulatedCol = "";
+    while (currentTable.includes(".")) {
+      const split = splitDottedTableColumn(currentTable);
+      if (split === null) break;
+      const nextCol =
+        accumulatedCol === ""
+          ? split.column
+          : `${split.column}.${accumulatedCol}`;
+      try {
+        await validateTableExists(adapter, split.table);
+        firstTableMatch ??= { table: split.table, column: nextCol };
+        try {
+          await validateColumnExists(adapter, split.table, nextCol);
+          return { table: split.table, column: nextCol };
+        } catch {
+          // Table exists, but column may include an earlier dot segment
+        }
+      } catch {
+        // Not a valid table at this dot boundary; continue splitting left
+      }
+      currentTable = split.table;
+      accumulatedCol = nextCol;
+    }
+  }
+  return firstTableMatch;
+}
+
+/**
  * Format a cell value for output, avoiding massive buffer or JSON bloat.
  */
 export function formatCellValue(val: unknown): unknown {

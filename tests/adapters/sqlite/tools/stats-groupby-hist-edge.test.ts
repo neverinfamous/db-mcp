@@ -1092,4 +1092,142 @@ describe("Statistics GroupBy & Histogram Edge Cases", () => {
     expect(histOuterQuoted.column).toBe("price");
     expect(histOuterQuoted.buckets.reduce((s, b) => s + b.count, 0)).toBe(5);
   });
+
+  it("handles multi-dot table.column references and per-group int64 exact sum alongside overflowing groups", async () => {
+    await adapter.executeWriteQuery(
+      'CREATE TABLE "dot.stats2" (id INTEGER PRIMARY KEY, "my.grp" TEXT, "my.val" REAL)',
+    );
+    await adapter.executeWriteQuery(
+      `INSERT INTO "dot.stats2" ("my.grp", "my.val") VALUES ('G1', 10.5), ('G1', 20.5), ('G2', 5.0)`,
+    );
+
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      timestamp: new Date(),
+      requestId: "test-req-multidot",
+    });
+    const bindings = api.createSandboxBindings();
+    const statsApi = bindings["stats"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+
+    const gbDot4 = (await statsApi["statsGroupBy"]?.(
+      "dot.stats2",
+      "my.val",
+      "my.grp",
+      "sum",
+    )) as { success: boolean; results: Record<string, unknown>[] };
+    expect(gbDot4.success).toBe(true);
+    expect(
+      gbDot4.results.find((r) => r["my.grp"] === "G1")?.["_mcp_stat_value"],
+    ).toBe(31);
+
+    const gbDot5 = (await statsApi["statsGroupBy"]?.(
+      "dot.stats2",
+      "my.val",
+      "my.grp",
+      "sum",
+      "id > 0",
+    )) as { success: boolean; results: Record<string, unknown>[] };
+    expect(gbDot5.success).toBe(true);
+    expect(gbDot5.results.length).toBe(2);
+
+    const gbDot1 = (await statsApi["statsGroupBy"]?.(
+      "dot.stats2.my.grp",
+    )) as { success: boolean; statistic: string; results: Record<string, unknown>[] };
+    expect(gbDot1.success).toBe(true);
+    expect(gbDot1.statistic).toBe("count");
+    expect(
+      gbDot1.results.find((r) => r["my.grp"] === "G1")?.["_mcp_stat_value"],
+    ).toBe(2);
+
+    const gbOmittedTblVal = (await statsApi["statsGroupBy"]?.({
+      valueColumn: "dot.stats2.my.val",
+      groupByColumn: "my.grp",
+      stat: "sum",
+    })) as { success: boolean; results: Record<string, unknown>[] };
+    expect(gbOmittedTblVal.success).toBe(true);
+    expect(
+      gbOmittedTblVal.results.find((r) => r["my.grp"] === "G1")?.[
+        "_mcp_stat_value"
+      ],
+    ).toBe(31);
+
+    const gbOmittedTblGrp = (await statsApi["statsGroupBy"]?.({
+      valueColumn: "my.val",
+      groupByColumn: "dot.stats2.my.grp",
+      stat: "sum",
+    })) as { success: boolean; results: Record<string, unknown>[] };
+    expect(gbOmittedTblGrp.success).toBe(true);
+    expect(
+      gbOmittedTblGrp.results.find((r) => r["my.grp"] === "G1")?.[
+        "_mcp_stat_value"
+      ],
+    ).toBe(31);
+
+    const gb2PartVal4 = (await statsApi["statsGroupBy"]?.(
+      "sales",
+      "sales.price",
+      "category",
+      "sum",
+    )) as { success: boolean; results: Record<string, unknown>[] };
+    expect(gb2PartVal4.success).toBe(true);
+    expect(
+      gb2PartVal4.results.find((r) => r["category"] === "Fruit")?.[
+        "_mcp_stat_value"
+      ],
+    ).toBe(3.5);
+
+    const histDot1 = (await statsApi["statsHistogram"]?.(
+      "dot.stats2.my.val",
+    )) as { success: boolean; column: string; buckets: { count: number }[] };
+    expect(histDot1.success).toBe(true);
+    expect(histDot1.column).toBe("my.val");
+    expect(histDot1.buckets.reduce((s, b) => s + b.count, 0)).toBe(3);
+
+    const histDot2 = (await statsApi["statsHistogram"]?.(
+      "dot.stats2.my.val",
+      3,
+    )) as { success: boolean; column: string; buckets: { count: number }[] };
+    expect(histDot2.success).toBe(true);
+    expect(histDot2.column).toBe("my.val");
+    expect(histDot2.buckets.length).toBe(3);
+
+    const histOmittedTbl = (await statsApi["statsHistogram"]?.({
+      column: "dot.stats2.my.val",
+      buckets: 3,
+    })) as { success: boolean; column: string; buckets: { count: number }[] };
+    expect(histOmittedTbl.success).toBe(true);
+    expect(histOmittedTbl.column).toBe("my.val");
+    expect(histOmittedTbl.buckets.length).toBe(3);
+
+    // Per-group exact 64-bit integer sum when another group overflows int64
+    await adapter.executeWriteQuery(
+      "CREATE TABLE mixed_int64_overflow (grp TEXT, val INTEGER)",
+    );
+    await adapter.executeWriteQuery(`
+      INSERT INTO mixed_int64_overflow VALUES
+      ('exact_big', 9007199254740992),
+      ('exact_big', 1),
+      ('overflow_big', 9223372036854775807),
+      ('overflow_big', 9223372036854775807)
+    `);
+    const gbMixedOverflow = (await statsApi["statsGroupBy"]?.({
+      table: "mixed_int64_overflow",
+      valueColumn: "val",
+      groupByColumn: "grp",
+      stat: "sum",
+    })) as { success: boolean; results: Record<string, unknown>[] };
+    expect(gbMixedOverflow.success).toBe(true);
+    expect(
+      gbMixedOverflow.results.find((r) => r["grp"] === "exact_big")?.[
+        "_mcp_stat_value"
+      ],
+    ).toBe("9007199254740993");
+    expect(
+      typeof gbMixedOverflow.results.find((r) => r["grp"] === "overflow_big")?.[
+        "_mcp_stat_value"
+      ],
+    ).toBe("number");
+  });
 });

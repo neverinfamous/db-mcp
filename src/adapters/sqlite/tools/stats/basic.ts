@@ -6,6 +6,7 @@ import {
   buildStatWhereClause,
   resolveStatWhereAliases,
   splitDottedTableColumn,
+  resolveDottedTableAndColumn,
 } from "./helpers.js";
 export { splitDottedTableColumn };
 /**
@@ -122,6 +123,7 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
           const rec = aliasedParams as Record<string, unknown>;
           if (typeof rec["table"] === "string" && rec["column"] === undefined) {
             const split =
+              (await resolveDottedTableAndColumn(adapter, rec["table"])) ??
               splitDottedTableColumn(rec["table"]) ??
               splitDottedTableColumn(unquoteIdentifier(rec["table"]));
             if (split !== null) {
@@ -134,6 +136,7 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
             rec["table"] === undefined
           ) {
             const split =
+              (await resolveDottedTableAndColumn(adapter, rec["column"])) ??
               splitDottedTableColumn(rec["column"]) ??
               splitDottedTableColumn(unquoteIdentifier(rec["column"]));
             if (split !== null) {

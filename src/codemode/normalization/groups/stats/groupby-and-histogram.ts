@@ -86,6 +86,8 @@ export function normalizeStatsGroupByAndHistogram(
         ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !cleanArg0.includes(".");
       const isAttachedSchemaPattern =
+        !cleanArg0.includes(".") &&
+        !cleanArg1.toLowerCase().startsWith(`${cleanArg0.toLowerCase()}.`) &&
         args.length >= 4 &&
         typeof args[2] === "string" &&
         typeof args[3] === "string" &&

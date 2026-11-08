@@ -22,6 +22,7 @@ export {
   isNumericType,
   validateNumericColumn,
   splitDottedTableColumn,
+  resolveDottedTableAndColumn,
   formatCellValue,
 } from "./numeric-helpers.js";
 
