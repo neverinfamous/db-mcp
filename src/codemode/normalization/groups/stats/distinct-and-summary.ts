@@ -173,14 +173,15 @@ export function normalizeStatsDistinctAndSummary(
       const isKnownSchema = ["main", "temp"].includes(cleanArg0.toLowerCase());
       const isSwappedMainOrTemp =
         !isKnownSchema &&
-        ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
-        !cleanArg0.includes(".");
+        ["main", "temp"].includes(cleanArg1.toLowerCase());
       const isCustomSchemaWithCol =
         args.length >= 3 &&
         cleanArg0 !== "" &&
         !isWhereString(args[0]) &&
         isNaN(Number(cleanArg0));
-      const split1 = splitUnquotedDotted(rawTbl);
+      const split1 =
+        splitUnquotedDotted(rawTbl) ??
+        splitUnquotedDotted(stripOuterQuotesDist(rawTbl));
       if (
         (isKnownSchema || isCustomSchemaWithCol) &&
         split1 !== null &&
@@ -248,9 +249,10 @@ export function normalizeStatsDistinctAndSummary(
       ) {
         const combinedTbl =
           /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
-          /^["'`[].*["'`\]]$/.test(rawArg0)
+          (/^["'`[].*["'`\]]$/.test(rawArg0) &&
+            splitUnquotedDotted(rawArg0) === null)
             ? `${cleanArg1}.${rawArg0}`
-            : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
+            : `"${cleanArg1}"."${cleanArg0.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
       }
     }

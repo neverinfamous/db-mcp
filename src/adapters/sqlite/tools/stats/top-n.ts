@@ -1,14 +1,16 @@
 import {
   validateColumnExists,
   validateColumnsExist,
-  validateTableExists,
+// validateTableExists handled by resolveSingleColumnStatTarget
   formatCellValue,
   formatStatTable,
   buildStatWhereClause,
   extractBareColumnName,
-  resolveStatWhereAliases,
-  splitDottedTableColumn,
 } from "./helpers.js";
+import {
+  preprocessSingleColumnStatParams,
+  resolveSingleColumnStatTarget,
+} from "./advanced.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
@@ -17,7 +19,7 @@ import type {
 } from "../../../../types/index.js";
 import { resolveAliasesMoved } from "../../types.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier, unquoteIdentifier } from "../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -68,37 +70,11 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
           columnNames: "selectColumns",
           selectColumn: "selectColumns",
         });
-        let unsplitTableCandidate: string | undefined;
-        if (
-          typeof aliasedParams === "object" &&
-          aliasedParams !== null &&
-          !Array.isArray(aliasedParams)
-        ) {
-          const rec = aliasedParams as Record<string, unknown>;
-          if (typeof rec["table"] === "string" && rec["column"] === undefined) {
-            const split =
-              splitDottedTableColumn(rec["table"]) ??
-              splitDottedTableColumn(unquoteIdentifier(rec["table"]));
-            if (split !== null) {
-              unsplitTableCandidate = rec["table"];
-              rec["table"] = split.table;
-              rec["column"] = split.column;
-            }
-          } else if (
-            typeof rec["column"] === "string" &&
-            rec["table"] === undefined
-          ) {
-            const split =
-              splitDottedTableColumn(rec["column"]) ??
-              splitDottedTableColumn(unquoteIdentifier(rec["column"]));
-            if (split !== null) {
-              unsplitTableCandidate = rec["column"];
-              rec["table"] = split.table;
-              rec["column"] = split.column;
-            }
-          }
-        }
-        aliasedParams = resolveStatWhereAliases(aliasedParams);
+        const pre = await preprocessSingleColumnStatParams(
+          adapter,
+          aliasedParams,
+        );
+        aliasedParams = pre.aliasedParams;
         const input = TopNSchema.parse(aliasedParams);
 
         let tableName = input.table;
@@ -107,113 +83,24 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
         if (tableName === undefined || tableName === null) throw new ValidationError("table is required");
         if (columnName === undefined || columnName === null) throw new ValidationError("column is required");
 
-        let tableCheck: { schema: string; table: string };
-        try {
-          tableCheck = await validateTableExists(adapter, tableName);
-        } catch (tableErr: unknown) {
-          if (unsplitTableCandidate !== undefined) {
-            let unsplitExists = false;
-            try {
-              await validateTableExists(adapter, unsplitTableCandidate);
-              unsplitExists = true;
-            } catch {
-              // ignore
-            }
-            if (unsplitExists) {
-              TopNSchema.parse({
-                ...(typeof aliasedParams === "object" && aliasedParams !== null
-                  ? aliasedParams
-                  : {}),
-                table: unsplitTableCandidate,
-                column: undefined,
-              });
-            }
-          }
-          let recovered: { schema: string; table: string } | undefined;
-          const specDot: unknown =
-            typeof params === "object" && params !== null
-              ? Reflect.get(params, "_speculativeDotSplit")
-              : undefined;
-          if (typeof specDot === "object" && specDot !== null) {
-            const origTbl: unknown = Reflect.get(specDot, "table");
-            const origCol: unknown = Reflect.get(specDot, "column");
-            const origDir: unknown = Reflect.get(specDot, "orderDirection");
-            if (typeof origTbl === "string" && typeof origCol === "string") {
-              try {
-                recovered = await validateTableExists(adapter, origTbl);
-                tableName = origTbl;
-                columnName = origCol;
-                input.orderDirection = origDir === "asc" ? "asc" : "desc";
-                input.direction = undefined;
-              } catch { /* ignore */ }
-            }
-          }
-          if (!recovered && !tableName.includes(".") && columnName.includes(".")) {
-            const splitCol = splitDottedTableColumn(columnName);
-            if (splitCol !== null) {
-              for (const cand of [`${tableName}.${splitCol.table}`, `${splitCol.table}.${tableName}`]) {
-                try {
-                  recovered = await validateTableExists(adapter, cand);
-                  tableName = cand;
-                  columnName = splitCol.column;
-                  break;
-                } catch { /* ignore */ }
-              }
-            }
-          }
-          if (!recovered && tableName.includes(".")) {
-            const dotIdx = tableName.indexOf(".");
-            const partA = tableName.slice(0, dotIdx);
-            const partB = tableName.slice(dotIdx + 1);
-            try {
-              recovered = await validateTableExists(adapter, `${partB}.${partA}`);
-              tableName = `${partB}.${partA}`;
-            } catch {
-              if (!columnName.includes(".")) {
-                try {
-                  recovered = await validateTableExists(adapter, `${columnName}.${partA}`);
-                  tableName = `${columnName}.${partA}`;
-                  columnName = partB;
-                } catch { /* ignore */ }
-              }
-            }
-            if (
-              !recovered &&
-              typeof params === "object" &&
-              params !== null &&
-              Reflect.get(params, "_speculativeSchemaCombine") === true
-            ) {
-              let partACheck: { schema: string; table: string } | undefined;
-              try {
-                partACheck = await validateTableExists(adapter, partA);
-              } catch {
-                // ignore
-              }
-              if (partACheck) {
-                const splitColOrig: unknown = Reflect.get(
-                  params,
-                  "_speculativeSplitCol",
-                );
-                if (typeof splitColOrig === "string") {
-                  recovered = partACheck;
-                  tableName = partA;
-                  columnName = splitColOrig;
-                } else {
-                  TopNSchema.parse({
-                    ...(typeof aliasedParams === "object" &&
-                    aliasedParams !== null
-                      ? aliasedParams
-                      : {}),
-                    table: partA,
-                    column: partB,
-                    n: columnName,
-                  });
-                }
-              }
-            }
-          }
-          if (!recovered) throw tableErr;
-          tableCheck = recovered;
+        const target = await resolveSingleColumnStatTarget(
+          adapter,
+          params,
+          aliasedParams,
+          tableName,
+          columnName,
+          pre.unsplitTableCandidate,
+          "n",
+          (overrides) => {
+            TopNSchema.parse(overrides);
+          },
+        );
+        tableName = target.tableName;
+        columnName = target.columnName;
+        const tableCheck = target.tableCheck;
+        if (target.recoveredOrderDirection !== undefined) {
+          input.orderDirection = target.recoveredOrderDirection;
+          input.direction = undefined;
         }
         const rawRankColName = await validateColumnExists(
           adapter,

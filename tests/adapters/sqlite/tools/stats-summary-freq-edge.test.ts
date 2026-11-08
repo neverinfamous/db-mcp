@@ -197,4 +197,116 @@ describe("Statistics Summary & Frequency Edge Cases", () => {
     expect(colsTable.summaries).toHaveLength(2);
     expect(colsTable.summaries[0]?.count).toBe(5);
   });
+
+  it("resolves multi-dot table/column, swapped schema, and outer-quoted dotted shorthands in statsTopN and statsDistinct", async () => {
+    await adapter.executeWriteQuery(
+      'CREATE TEMP TABLE "dot.tbl" ("my.col" INTEGER, "desc" INTEGER, label TEXT)',
+    );
+    await adapter.executeWriteQuery(
+      'INSERT INTO temp."dot.tbl" ("my.col", "desc", label) VALUES (10, 1, \'a\'), (30, 3, \'c\'), (20, 2, \'b\'), (30, 4, \'c\')',
+    );
+
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      timestamp: new Date(),
+      requestId: "test-req-p4-dot",
+    });
+    const bindings = api.createSandboxBindings();
+    const statsApi = bindings["stats"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+    const topNFn = statsApi["statsTopN"];
+    const distinctFn = statsApi["statsDistinct"];
+    if (!topNFn || !distinctFn) {
+      throw new Error("statsTopN or statsDistinct missing");
+    }
+
+    // Multi-dot unquoted & outer-quoted table.column shorthand with n/limit
+    const topMultiDot = (await topNFn("dot.tbl.my.col", 2)) as {
+      success: boolean;
+      column: string;
+      rows: Record<string, unknown>[];
+    };
+    expect(topMultiDot.success).toBe(true);
+    expect(topMultiDot.column).toBe("my.col");
+    expect(topMultiDot.rows).toHaveLength(2);
+
+    const distinctMultiDot = (await distinctFn("dot.tbl.my.col", 2)) as {
+      success: boolean;
+      column: string;
+      distinctCount: number;
+      values: unknown[];
+    };
+    expect(distinctMultiDot.success).toBe(true);
+    expect(distinctMultiDot.column).toBe("my.col");
+    expect(distinctMultiDot.distinctCount).toBe(3);
+    expect(distinctMultiDot.values).toHaveLength(2);
+
+    // Schema-first & swapped schema with dotted table and column + multi-dot wildcard selectColumns
+    const topSwappedDot = (await topNFn(
+      '"dot.tbl"',
+      "temp",
+      '"my.col"',
+      2,
+      "asc",
+      "dot.tbl.*",
+    )) as {
+      success: boolean;
+      column: string;
+      rows: Record<string, unknown>[];
+    };
+    expect(topSwappedDot.success).toBe(true);
+    expect(topSwappedDot.column).toBe("my.col");
+    expect(topSwappedDot.rows[0]?.["my.col"]).toBe(10);
+
+    const distinctSwappedDot = (await distinctFn(
+      '"dot.tbl"',
+      "temp",
+      '"my.col"',
+      2,
+    )) as {
+      success: boolean;
+      column: string;
+      distinctCount: number;
+    };
+    expect(distinctSwappedDot.success).toBe(true);
+    expect(distinctSwappedDot.column).toBe("my.col");
+    expect(distinctSwappedDot.distinctCount).toBe(3);
+
+    // Swapped ("table.column", "schema", n) with outer quotes and multi-dot
+    const topOuterQuotedSwap = (await topNFn(
+      '"sales.price"',
+      "main",
+      2,
+    )) as {
+      success: boolean;
+      column: string;
+      rows: Record<string, unknown>[];
+    };
+    expect(topOuterQuotedSwap.success).toBe(true);
+    expect(topOuterQuotedSwap.column).toBe("price");
+    expect(topOuterQuotedSwap.rows).toHaveLength(2);
+
+    const topMultiDotSwap = (await topNFn("dot.tbl.my.col", "temp", 2)) as {
+      success: boolean;
+      column: string;
+      rows: Record<string, unknown>[];
+    };
+    expect(topMultiDotSwap.success).toBe(true);
+    expect(topMultiDotSwap.column).toBe("my.col");
+    expect(topMultiDotSwap.rows).toHaveLength(2);
+
+    const distinctMultiDotSwap = (await distinctFn(
+      "dot.tbl.my.col",
+      "temp",
+      2,
+    )) as {
+      success: boolean;
+      column: string;
+      distinctCount: number;
+    };
+    expect(distinctMultiDotSwap.success).toBe(true);
+    expect(distinctMultiDotSwap.column).toBe("my.col");
+    expect(distinctMultiDotSwap.distinctCount).toBe(3);
+  });
 });
