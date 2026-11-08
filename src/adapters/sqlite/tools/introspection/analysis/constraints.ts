@@ -90,9 +90,20 @@ export function createConstraintAnalysisTool(
           "missing_fk",
         ];
         // Get schema (tables and indexes) to avoid N+1 queries
-        const schema = await adapter.getSchema();
+        let schema = await adapter.getSchema();
         const { virtualTableNames, shadowTables } =
           await loadConstraintVirtualAndShadowTables(adapter);
+        if (
+          input.table !== undefined &&
+          !virtualTableNames.has(input.table) &&
+          !shadowTables.has(input.table) &&
+          !schema.tables.some(
+            (t) => t.name.toLowerCase() === input.table?.toLowerCase(),
+          )
+        ) {
+          adapter.clearSchemaCache();
+          schema = await adapter.getSchema();
+        }
 
         let tables: string[] = [];
         for (const t of schema.tables) {

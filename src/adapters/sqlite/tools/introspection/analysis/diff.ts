@@ -20,176 +20,21 @@ import {
   SchemaDiffOutputSchema,
 } from "../../../schemas/introspection.js";
 import { captureSchemaSnapshot } from "./snapshot.js";
+import { loadConstraintVirtualAndShadowTables } from "./constraints-helpers.js";
 import { mapStrictAliases } from "../graph/helpers.js";
-
-// =============================================================================
-// Types
-// =============================================================================
+import {
+  type ColumnChange,
+  type DiffSection,
+  type NamedWithTable,
+  type SqlItem,
+  type TableColumn,
+  computeSeverity,
+  diffNameSets,
+  diffTableColumns,
+  inspectRawDiffEndpoint,
+} from "./diff-helpers.js";
 
 type SnapshotData = z.infer<typeof SchemaSnapshotShape>;
-type DiffSection = "tables" | "views" | "indexes" | "triggers";
-type Severity = "none" | "low" | "medium" | "high";
-
-interface ColumnChange {
-  type:
-    | "column_added"
-    | "column_removed"
-    | "column_type_changed"
-    | "column_nullable_changed"
-    | "column_pk_changed"
-    | "column_default_changed"
-    | "column_count_changed";
-  column?: string;
-  baseline?: string;
-  target?: string;
-}
-
-interface TableColumn {
-  name: string;
-  type: string;
-  nullable: boolean;
-  primaryKey: boolean;
-  defaultValue?: unknown;
-}
-
-interface NamedItem {
-  name: string;
-}
-
-interface NamedWithTable {
-  name: string;
-  table: string;
-}
-
-interface SqlItem extends NamedItem {
-  sql: string;
-  table?: string;
-}
-
-// =============================================================================
-// Diff Helpers
-// =============================================================================
-
-/**
- * Diff two sets of named items — returns added, removed, and common names.
- */
-function diffNameSets<T extends NamedItem>(
-  baseline: T[],
-  target: T[],
-): { added: T[]; removed: T[]; common: [T, T][] } {
-  const baseMap = new Map<string, T>();
-  for (const b of baseline) baseMap.set(b.name.toLowerCase(), b);
-  
-  const targetMap = new Map<string, T>();
-  for (const t of target) targetMap.set(t.name.toLowerCase(), t);
-
-  const added = target.filter((t) => !baseMap.has(t.name.toLowerCase()));
-  const removed = baseline.filter((b) => !targetMap.has(b.name.toLowerCase()));
-  const common: [T, T][] = [];
-  for (const [lowerName, baseItem] of baseMap) {
-    const targetItem = targetMap.get(lowerName);
-    if (targetItem) {
-      common.push([baseItem, targetItem]);
-    }
-  }
-
-  return { added, removed, common };
-}
-
-/**
- * Compare columns between two table snapshots.
- */
-function diffTableColumns(
-  baselineColumns: TableColumn[],
-  targetColumns: TableColumn[],
-): ColumnChange[] {
-  const changes: ColumnChange[] = [];
-  const baseMap = new Map<string, TableColumn>();
-  for (const c of baselineColumns) baseMap.set(c.name.toLowerCase(), c);
-  
-  const targetMap = new Map<string, TableColumn>();
-  for (const c of targetColumns) targetMap.set(c.name.toLowerCase(), c);
-
-  // Added columns
-  for (const [lowerName, targetCol] of targetMap) {
-    if (!baseMap.has(lowerName)) {
-      changes.push({ type: "column_added", column: targetCol.name });
-    }
-  }
-
-  // Removed columns
-  for (const [lowerName, baseCol] of baseMap) {
-    if (!targetMap.has(lowerName)) {
-      changes.push({ type: "column_removed", column: baseCol.name });
-    }
-  }
-
-  // Modified columns
-  for (const [lowerName, baseCol] of baseMap) {
-    const targetCol = targetMap.get(lowerName);
-    if (!targetCol) continue;
-
-    if (baseCol.type.trim().toLowerCase() !== targetCol.type.trim().toLowerCase()) {
-      changes.push({
-        type: "column_type_changed",
-        column: baseCol.name,
-        baseline: baseCol.type,
-        target: targetCol.type,
-      });
-    }
-    if (baseCol.nullable !== targetCol.nullable) {
-      changes.push({
-        type: "column_nullable_changed",
-        column: baseCol.name,
-        baseline: String(baseCol.nullable),
-        target: String(targetCol.nullable),
-      });
-    }
-    if (baseCol.primaryKey !== targetCol.primaryKey) {
-      changes.push({
-        type: "column_pk_changed",
-        column: baseCol.name,
-        baseline: String(baseCol.primaryKey),
-        target: String(targetCol.primaryKey),
-      });
-    }
-    const serializeDefaultValue = (val: unknown): string =>
-      JSON.stringify(val ?? null, (_key, v: unknown) =>
-        typeof v === "bigint" ? v.toString() : v,
-      );
-    const baseDef = serializeDefaultValue(baseCol.defaultValue);
-    const targetDef = serializeDefaultValue(targetCol.defaultValue);
-    if (baseDef !== targetDef) {
-      changes.push({
-        type: "column_default_changed",
-        column: baseCol.name,
-        baseline: baseDef,
-        target: targetDef,
-      });
-    }
-  }
-
-  return changes;
-}
-
-/**
- * Compute overall severity from change counts.
- *
- * - none:   0 changes
- * - low:    only additions (backward compatible)
- * - medium: modifications (column type changes, SQL changes)
- * - high:   removals (breaking changes)
- */
-function computeSeverity(
-  addedCount: number,
-  removedCount: number,
-  modifiedCount: number,
-): Severity {
-  if (addedCount + removedCount + modifiedCount === 0) return "none";
-  if (removedCount > 0) return "high";
-  if (modifiedCount > 0) return "medium";
-  return "low";
-}
 
 // =============================================================================
 // Tool Creator
@@ -207,21 +52,37 @@ export function createSchemaDiffTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Schema Diff"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = SchemaDiffSchema.parse(
-          mapStrictAliases(params, {
-            section: "sections",
-            from: "baseline",
-            to: "target",
-            source: "baseline",
-            destination: "target",
-            dest: "target",
-            before: "baseline",
-            after: "target",
-            excludeSystem: "excludeSystemTables",
-            exclude_system: "excludeSystemTables",
-            exclude_system_tables: "excludeSystemTables",
-          }),
-        );
+        const mappedParams = mapStrictAliases(params, {
+          section: "sections",
+          from: "baseline",
+          to: "target",
+          source: "baseline",
+          destination: "target",
+          dest: "target",
+          before: "baseline",
+          after: "target",
+          base: "baseline",
+          old: "baseline",
+          previous: "baseline",
+          prev: "baseline",
+          left: "baseline",
+          new: "target",
+          next: "target",
+          right: "target",
+          compare: "target",
+          excludeSystem: "excludeSystemTables",
+          exclude_system: "excludeSystemTables",
+          exclude_system_tables: "excludeSystemTables",
+        });
+        const rawBaseMeta =
+          typeof mappedParams === "object" && mappedParams !== null
+            ? inspectRawDiffEndpoint(Reflect.get(mappedParams, "baseline"))
+            : { fromListTables: false, singleTableScope: false };
+        const rawTargetMeta =
+          typeof mappedParams === "object" && mappedParams !== null
+            ? inspectRawDiffEndpoint(Reflect.get(mappedParams, "target"))
+            : { fromListTables: false, singleTableScope: false };
+        const input = SchemaDiffSchema.parse(mappedParams);
         if (input.baseline === undefined || input.target === undefined) {
           throw new ValidationError("'baseline' and 'target' are required");
         }
@@ -287,8 +148,63 @@ export function createSchemaDiffTool(adapter: SqliteAdapter): ToolDefinition {
             columnCount?: number | undefined;
             columns?: TableColumn[] | undefined;
           }
-          const baseTables = (baselineData.tables ?? []) as TableEntry[];
-          const targetTables = (targetData.tables ?? []) as TableEntry[];
+          let baseTables = (baselineData.tables ?? []) as TableEntry[];
+          let targetTables = (targetData.tables ?? []) as TableEntry[];
+          if (
+            (rawBaseMeta.fromListTables && input.target === "current") ||
+            (rawTargetMeta.fromListTables && input.baseline === "current")
+          ) {
+            const { virtualTableNames } =
+              await loadConstraintVirtualAndShadowTables(adapter);
+            const vLower = new Set(
+              Array.from(virtualTableNames, (v) => v.toLowerCase()),
+            );
+            if (rawBaseMeta.fromListTables && input.target === "current") {
+              const baseNames = new Set(
+                baseTables.map((t) => t.name.toLowerCase()),
+              );
+              targetTables = targetTables.filter(
+                (t) =>
+                  !vLower.has(t.name.toLowerCase()) ||
+                  baseNames.has(t.name.toLowerCase()),
+              );
+            }
+            if (rawTargetMeta.fromListTables && input.baseline === "current") {
+              const targetNames = new Set(
+                targetTables.map((t) => t.name.toLowerCase()),
+              );
+              baseTables = baseTables.filter(
+                (t) =>
+                  !vLower.has(t.name.toLowerCase()) ||
+                  targetNames.has(t.name.toLowerCase()),
+              );
+            }
+          }
+          if (
+            rawBaseMeta.singleTableScope &&
+            input.target === "current" &&
+            baseTables.length === 1 &&
+            baseTables[0] !== undefined
+          ) {
+            const scopedLower = baseTables[0].name.toLowerCase();
+            if (targetTables.some((t) => t.name.toLowerCase() === scopedLower)) {
+              targetTables = targetTables.filter(
+                (t) => t.name.toLowerCase() === scopedLower,
+              );
+            }
+          } else if (
+            rawTargetMeta.singleTableScope &&
+            input.baseline === "current" &&
+            targetTables.length === 1 &&
+            targetTables[0] !== undefined
+          ) {
+            const scopedLower = targetTables[0].name.toLowerCase();
+            if (baseTables.some((t) => t.name.toLowerCase() === scopedLower)) {
+              baseTables = baseTables.filter(
+                (t) => t.name.toLowerCase() === scopedLower,
+              );
+            }
+          }
           const { added, removed, common } = diffNameSets(
             baseTables,
             targetTables,

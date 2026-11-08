@@ -23,11 +23,52 @@ export const coerceBoolean = (val: unknown): unknown => {
   return val;
 };
 
+export const coerceOptionalCount = (val: unknown): unknown => {
+  if (val === null || val === undefined) return undefined;
+  if (typeof val === "bigint") return Number(val);
+  if (typeof val === "string") {
+    const trimmed = val.trim().replace(/^["'`]|["'`]$/g, "").trim();
+    if (/^\d+$/.test(trimmed)) return Number(trimmed);
+  }
+  return val;
+};
+
+export const coerceOptionalSnapshotArray = (val: unknown): unknown => {
+  if (val === null || val === undefined) return undefined;
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    return Array.from(val as Iterable<unknown>);
+  }
+  return val;
+};
+
+const toPlainRecordIfMap = (val: unknown): unknown => {
+  if (
+    val instanceof Map ||
+    Object.prototype.toString.call(val) === "[object Map]"
+  ) {
+    return Object.fromEntries(
+      Array.from((val as Map<unknown, unknown>).entries(), ([k, v]) => [
+        String(k),
+        v,
+      ]),
+    );
+  }
+  return val;
+};
+
 export const normalizeSnapshotColumn = (val: unknown): unknown => {
-  if (typeof val !== "object" || val === null || Array.isArray(val)) {
+  const resolved = toPlainRecordIfMap(val);
+  if (
+    typeof resolved !== "object" ||
+    resolved === null ||
+    Array.isArray(resolved)
+  ) {
     return val;
   }
-  const obj: Record<string, unknown> = { ...val };
+  const obj: Record<string, unknown> = { ...resolved };
   if (obj["primaryKey"] === undefined) {
     const rawPk = obj["pk"] ?? obj["primary_key"];
     if (rawPk !== undefined && rawPk !== null) {
@@ -54,8 +95,25 @@ export const normalizeSnapshotColumn = (val: unknown): unknown => {
 };
 
 export const normalizeSnapshotTable = (val: unknown): unknown => {
-  if (typeof val !== "object" || val === null || Array.isArray(val)) return val;
-  const obj: Record<string, unknown> = { ...val };
+  const resolved = toPlainRecordIfMap(val);
+  if (
+    typeof resolved !== "object" ||
+    resolved === null ||
+    Array.isArray(resolved)
+  ) {
+    return val;
+  }
+  const obj: Record<string, unknown> = { ...resolved };
+  if (obj["name"] === undefined) {
+    if (typeof obj["table"] === "string") {
+      obj["name"] = obj["table"];
+    } else if (typeof obj["tableName"] === "string") {
+      obj["name"] = obj["tableName"];
+    }
+  }
+  if (typeof obj["table"] === "string") delete obj["table"];
+  if (typeof obj["tableName"] === "string") delete obj["tableName"];
+  if (typeof obj["success"] === "boolean") delete obj["success"];
   if (typeof obj["type"] === "string") {
     if (
       typeof obj["name"] === "string" &&
@@ -73,8 +131,15 @@ export const normalizeSnapshotTable = (val: unknown): unknown => {
 };
 
 export const normalizeSnapshotView = (val: unknown): unknown => {
-  if (typeof val !== "object" || val === null || Array.isArray(val)) return val;
-  const obj: Record<string, unknown> = { ...val };
+  const resolved = toPlainRecordIfMap(val);
+  if (
+    typeof resolved !== "object" ||
+    resolved === null ||
+    Array.isArray(resolved)
+  ) {
+    return val;
+  }
+  const obj: Record<string, unknown> = { ...resolved };
   if (typeof obj["type"] === "string") delete obj["type"];
   if (Array.isArray(obj["columns"])) delete obj["columns"];
   if (obj["sql"] === null) obj["sql"] = "";
@@ -82,8 +147,15 @@ export const normalizeSnapshotView = (val: unknown): unknown => {
 };
 
 export const normalizeSnapshotIndex = (val: unknown): unknown => {
-  if (typeof val !== "object" || val === null || Array.isArray(val)) return val;
-  const obj: Record<string, unknown> = { ...val };
+  const resolved = toPlainRecordIfMap(val);
+  if (
+    typeof resolved !== "object" ||
+    resolved === null ||
+    Array.isArray(resolved)
+  ) {
+    return val;
+  }
+  const obj: Record<string, unknown> = { ...resolved };
   const hasIndexMetadata =
     typeof obj["tableName"] === "string" ||
     typeof obj["partial"] === "boolean" ||
@@ -101,8 +173,15 @@ export const normalizeSnapshotIndex = (val: unknown): unknown => {
 };
 
 export const normalizeSnapshotTrigger = (val: unknown): unknown => {
-  if (typeof val !== "object" || val === null || Array.isArray(val)) return val;
-  const obj: Record<string, unknown> = { ...val };
+  const resolved = toPlainRecordIfMap(val);
+  if (
+    typeof resolved !== "object" ||
+    resolved === null ||
+    Array.isArray(resolved)
+  ) {
+    return val;
+  }
+  const obj: Record<string, unknown> = { ...resolved };
   const hasTriggerMetadata =
     typeof obj["tableName"] === "string" ||
     typeof obj["timing"] === "string" ||
@@ -119,76 +198,105 @@ export const normalizeSnapshotTrigger = (val: unknown): unknown => {
   return obj;
 };
 
-export const SchemaSnapshotShape = z.object({
-  tables: z
-    .array(
-      z.preprocess(
-        normalizeSnapshotTable,
-        z.object({
-          name: z.string(),
-          columnCount: z.number().optional(),
-          rowCount: z.number().optional(),
-          columns: z
-            .array(
-              z.preprocess(
-                normalizeSnapshotColumn,
-                z.object({
-                  name: z.string(),
-                  type: z.string().optional().default("UNKNOWN"),
-                  nullable: z.preprocess(
-                    coerceBoolean,
-                    z.boolean().optional().default(true),
-                  ),
-                  primaryKey: z.preprocess(
-                    coerceBoolean,
-                    z.boolean().optional().default(false),
-                  ),
-                  defaultValue: z.unknown().optional(),
-                }),
-              ),
-            )
-            .optional(),
-        }).strict(),
-      ),
-    )
-    .optional(),
-  views: z
-    .array(
-      z.preprocess(
-        normalizeSnapshotView,
-        z.object({ name: z.string(), sql: z.string() }).strict(),
-      ),
-    )
-    .optional(),
-  indexes: z
-    .array(
-      z.preprocess(
-        normalizeSnapshotIndex,
-        z.object({
-          name: z.string(),
-          table: z.string(),
-          unique: z.preprocess(
-            coerceBoolean,
-            z.boolean().optional().default(false),
+export const SchemaSnapshotShape = z
+  .object({
+    tables: z.preprocess(
+      coerceOptionalSnapshotArray,
+      z
+        .array(
+          z.preprocess(
+            normalizeSnapshotTable,
+            z
+              .object({
+                name: z.string(),
+                columnCount: z.preprocess(
+                  coerceOptionalCount,
+                  z.number().optional(),
+                ),
+                rowCount: z.preprocess(
+                  coerceOptionalCount,
+                  z.number().optional(),
+                ),
+                columns: z.preprocess(
+                  coerceOptionalSnapshotArray,
+                  z
+                    .array(
+                      z.preprocess(
+                        normalizeSnapshotColumn,
+                        z.object({
+                          name: z.string(),
+                          type: z.string().optional().default("UNKNOWN"),
+                          nullable: z.preprocess(
+                            coerceBoolean,
+                            z.boolean().optional().default(true),
+                          ),
+                          primaryKey: z.preprocess(
+                            coerceBoolean,
+                            z.boolean().optional().default(false),
+                          ),
+                          defaultValue: z.unknown().optional(),
+                        }),
+                      ),
+                    )
+                    .optional(),
+                ),
+              })
+              .strict(),
           ),
-          sql: z.string(),
-        }).strict(),
-      ),
-    )
-    .optional(),
-  triggers: z
-    .array(
-      z.preprocess(
-        normalizeSnapshotTrigger,
-        z.object({
-          name: z.string(),
-          table: z.string(),
-          sql: z.string(),
-        }).strict(),
-      ),
-    )
-    .optional(),
-}).strict();
+        )
+        .optional(),
+    ),
+    views: z.preprocess(
+      coerceOptionalSnapshotArray,
+      z
+        .array(
+          z.preprocess(
+            normalizeSnapshotView,
+            z.object({ name: z.string(), sql: z.string() }).strict(),
+          ),
+        )
+        .optional(),
+    ),
+    indexes: z.preprocess(
+      coerceOptionalSnapshotArray,
+      z
+        .array(
+          z.preprocess(
+            normalizeSnapshotIndex,
+            z
+              .object({
+                name: z.string(),
+                table: z.string(),
+                unique: z.preprocess(
+                  coerceBoolean,
+                  z.boolean().optional().default(false),
+                ),
+                sql: z.string(),
+              })
+              .strict(),
+          ),
+        )
+        .optional(),
+    ),
+    triggers: z.preprocess(
+      coerceOptionalSnapshotArray,
+      z
+        .array(
+          z.preprocess(
+            normalizeSnapshotTrigger,
+            z
+              .object({
+                name: z.string(),
+                table: z.string(),
+                sql: z.string(),
+              })
+              .strict(),
+          ),
+        )
+        .optional(),
+    ),
+  })
+  .strict();
 
 export const SchemaSnapshotOutputSchema = z
   .object({
@@ -212,6 +320,10 @@ export const SECTION_ALIAS_MAP: Record<string, string> = {
   index: "indexes",
   indices: "indexes",
   trigger: "triggers",
+  "missing-pk": "missing_pk",
+  "missing-not-null": "missing_not_null",
+  "unindexed-fk": "unindexed_fk",
+  "missing-fk": "missing_fk",
 };
 
 export const unquoteSectionItem = (s: string): string => {

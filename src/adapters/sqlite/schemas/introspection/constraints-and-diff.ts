@@ -57,42 +57,62 @@ export const ConstraintAnalysisOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-export const ConstraintAnalysisSchema = z
-  .object({
-    table: z
-      .preprocess(
-        (val) => (val === null ? undefined : val),
-        z.string().trim().min(1, "Table name cannot be empty").optional(),
-      )
-      .describe("Analyze constraints for a specific table only"),
-    checks: z
-      .preprocess(
-        normalizeSections,
-        z
-          .array(
-            z.enum([
-              "missing_pk",
-              "missing_not_null",
-              "unindexed_fk",
-              "missing_fk",
-            ]),
-          )
-          .optional(),
-      )
-      .optional()
-      .describe("Specific checks to run (default: all)"),
-    excludeSystemTables: z.preprocess(
-      coerceBoolean,
-      z
-        .boolean()
+const unwrapSingleTableInput = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  if (Array.isArray(val) && val.length === 1 && typeof val[0] === "string") {
+    return val[0];
+  }
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    const arr = Array.from(val as Iterable<unknown>);
+    if (arr.length === 1 && typeof arr[0] === "string") {
+      return arr[0];
+    }
+  }
+  return val;
+};
+
+export const ConstraintAnalysisSchema = z.preprocess(
+  (val) => val ?? {},
+  z
+    .object({
+      table: z
+        .preprocess(
+          unwrapSingleTableInput,
+          z.string().trim().min(1, "Table name cannot be empty").optional(),
+        )
+        .describe("Analyze constraints for a specific table only"),
+      checks: z
+        .preprocess(
+          normalizeSections,
+          z
+            .array(
+              z.enum([
+                "missing_pk",
+                "missing_not_null",
+                "unindexed_fk",
+                "missing_fk",
+              ]),
+            )
+            .optional(),
+        )
         .optional()
-        .describe(
-          "Exclude SpatiaLite system tables from constraint analysis (default: true)",
-        ),
-    ),
-  })
-  .strict()
-  .default({});
+        .describe("Specific checks to run (default: all)"),
+      excludeSystemTables: z.preprocess(
+        coerceBoolean,
+        z
+          .boolean()
+          .optional()
+          .describe(
+            "Exclude SpatiaLite system tables from constraint analysis (default: true)",
+          ),
+      ),
+    })
+    .strict()
+    .default({}),
+);
 
 export type ConstraintAnalysisInput = z.infer<typeof ConstraintAnalysisSchema>;
 
@@ -151,6 +171,19 @@ export const SchemaDiffOutputSchema = z
 
 export const normalizeDiffEndpoint = (val: unknown): unknown => {
   let resolved = val;
+  if (
+    resolved instanceof Set ||
+    Object.prototype.toString.call(resolved) === "[object Set]"
+  ) {
+    resolved = Array.from(resolved as Iterable<unknown>);
+  }
+  if (Array.isArray(resolved) && resolved.length === 1) {
+    const first: unknown = resolved[0];
+    if (typeof first === "string") {
+      const u = first.trim().replace(/^["'`]|["'`]$/g, "").trim();
+      if (u.toLowerCase() === "current") return "current";
+    }
+  }
   if (typeof resolved === "string") {
     const trimmed = resolved.trim();
     const unquoted = trimmed.replace(/^["'`]|["'`]$/g, "").trim();
@@ -163,10 +196,108 @@ export const normalizeDiffEndpoint = (val: unknown): unknown => {
       }
     }
   }
-  if (resolved !== null && resolved !== undefined && typeof resolved === "object") {
-    if ("snapshot" in resolved) return resolved["snapshot" as keyof typeof resolved];
-    if (Array.isArray(resolved)) return resolved.length === 0 ? {} : { tables: resolved };
-    const obj: Record<string, unknown> = { ...resolved };
+  if (
+    resolved instanceof Map ||
+    Object.prototype.toString.call(resolved) === "[object Map]"
+  ) {
+    resolved = Object.fromEntries(
+      Array.from((resolved as Map<unknown, unknown>).entries(), ([k, v]) => [
+        String(k),
+        v,
+      ]),
+    );
+  }
+  if (
+    resolved !== null &&
+    resolved !== undefined &&
+    typeof resolved === "object"
+  ) {
+    if ("snapshot" in resolved) {
+      const inner = resolved["snapshot" as keyof typeof resolved];
+      return inner !== undefined && inner !== null
+        ? normalizeDiffEndpoint(inner)
+        : inner;
+    }
+    if (Array.isArray(resolved)) {
+      if (resolved.length === 0) return {};
+      return normalizeDiffEndpoint({ tables: resolved });
+    }
+    if (Object.prototype.toString.call(resolved) !== "[object Object]") {
+      return { __invalidDiffEndpoint: true };
+    }
+    const obj: Record<string, unknown> = {};
+    for (const key of Object.keys(resolved)) {
+      obj[key] = resolved[key as keyof typeof resolved];
+    }
+    for (const secKey of ["tables", "views", "indexes", "triggers"] as const) {
+      if (obj[secKey] === null) {
+        Reflect.deleteProperty(obj, secKey);
+      } else if (
+        obj[secKey] instanceof Set ||
+        Object.prototype.toString.call(obj[secKey]) === "[object Set]"
+      ) {
+        obj[secKey] = Array.from(obj[secKey] as Iterable<unknown>);
+      }
+    }
+    if (
+      obj["tables"] === undefined &&
+      obj["views"] === undefined &&
+      obj["indexes"] === undefined &&
+      obj["triggers"] === undefined &&
+      Array.isArray(obj["columns"]) &&
+      (typeof obj["name"] === "string" ||
+        typeof obj["table"] === "string" ||
+        typeof obj["tableName"] === "string")
+    ) {
+      return { tables: [obj] };
+    }
+    if (Array.isArray(obj["tables"])) {
+      const rawTables = obj["tables"] as unknown[];
+      const hasListTableItems = rawTables.some(
+        (t) =>
+          typeof t === "object" &&
+          t !== null &&
+          typeof Reflect.get(t, "type") === "string",
+      );
+      if (hasListTableItems) {
+        obj["tables"] = rawTables.filter((t) => {
+          if (typeof t === "object" && t !== null) {
+            const tType: unknown = Reflect.get(t, "type");
+            if (typeof tType === "string" && tType.toLowerCase() === "view") {
+              return false;
+            }
+          }
+          return true;
+        });
+      }
+    }
+    if (Array.isArray(obj["indexes"])) {
+      const rawIndexes = obj["indexes"] as unknown[];
+      const isGetIndexesResult =
+        typeof obj["success"] === "boolean" ||
+        rawIndexes.some(
+          (idx) =>
+            typeof idx === "object" &&
+            idx !== null &&
+            (typeof Reflect.get(idx, "partial") === "boolean" ||
+              Array.isArray(Reflect.get(idx, "columns")) ||
+              typeof Reflect.get(idx, "tableName") === "string"),
+        );
+      if (isGetIndexesResult) {
+        obj["indexes"] = rawIndexes.filter((idx) => {
+          if (typeof idx === "object" && idx !== null) {
+            const idxName: unknown = Reflect.get(idx, "name");
+            if (typeof idxName === "string") {
+              const lower = idxName.toLowerCase();
+              if (lower.startsWith("sqlite_") || lower.startsWith("_mcp_")) {
+                return false;
+              }
+            }
+          }
+          return true;
+        });
+      }
+    }
     const hasSnapshotSection =
       Array.isArray(obj["tables"]) ||
       Array.isArray(obj["views"]) ||
@@ -175,6 +306,10 @@ export const normalizeDiffEndpoint = (val: unknown): unknown => {
     if (hasSnapshotSection) {
       if (typeof obj["success"] === "boolean") delete obj["success"];
       if (typeof obj["count"] === "number") delete obj["count"];
+      if (typeof obj["viewCount"] === "number") delete obj["viewCount"];
+      if (typeof obj["totalCount"] === "number") delete obj["totalCount"];
+      if (typeof obj["stats"] === "object") delete obj["stats"];
+      if (typeof obj["generatedAt"] === "string") delete obj["generatedAt"];
       return obj;
     }
   }

@@ -26,11 +26,13 @@ const VALID_CHECKS = new Set<string>([
 ]);
 
 function unquoteCheckItem(s: string): string {
-  return s
+  const raw = s
     .trim()
     .replace(/^["'`]|["'`]$/g, "")
     .trim()
     .toLowerCase();
+  const underscored = raw.replace(/-/g, "_");
+  return VALID_CHECKS.has(underscored) ? underscored : raw;
 }
 
 /**

@@ -156,12 +156,15 @@ export function normalizeIntrospectionAnalysis(
       "all",
       "*",
     ]);
-    const unquoteCheckToken = (s: string): string =>
-      s
+    const unquoteCheckToken = (s: string): string => {
+      const raw = s
         .trim()
         .replace(/^["'`]|["'`]$/g, "")
         .trim()
         .toLowerCase();
+      const underscored = raw.replace(/-/g, "_");
+      return validChecks.has(underscored) ? underscored : raw;
+    };
     const isCheckListString = (v: unknown): v is string => {
       if (typeof v !== "string") return false;
       const rawTrimmed = v.trim();
