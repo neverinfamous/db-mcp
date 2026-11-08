@@ -205,7 +205,10 @@ export function createDescribeTableTool(adapter: SqliteAdapter): ToolDefinition 
             parsed.schema === "" &&
             input.table.trim().startsWith(".") &&
             rawUnquotedTable.slice(1).trim() !== "" &&
-            (isEntirelyQuotedIdentifier(input.table.trim()) || !/^[.\s]+$/.test(rawUnquotedTable))
+            (isEntirelyQuotedIdentifier(input.table.trim()) ||
+              (!/^[.\s]+$/.test(rawUnquotedTable) &&
+                !rawUnquotedTable.endsWith(".") &&
+                !rawUnquotedTable.includes("..")))
           ) {
             parsed = { table: rawUnquotedTable };
           } else {

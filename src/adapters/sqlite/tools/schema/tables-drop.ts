@@ -65,7 +65,9 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
             input.table.trim().startsWith(".") &&
             rawUnquotedTable.slice(1).trim() !== "" &&
             (isEntirelyQuotedIdentifier(input.table.trim()) ||
-              !/^[.\s]+$/.test(rawUnquotedTable))
+              (!/^[.\s]+$/.test(rawUnquotedTable) &&
+                !rawUnquotedTable.endsWith(".") &&
+                !rawUnquotedTable.includes("..")))
           ) {
             parsed = { table: rawUnquotedTable };
           } else {

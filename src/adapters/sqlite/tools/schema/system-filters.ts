@@ -113,7 +113,10 @@ export function validateTargetIdentifier(raw: string, label: string): void {
       parsed.schema !== "" ||
       !trimmedRaw.startsWith(".") ||
       rawUnquoted.slice(1).trim() === "" ||
-      (!isEntirelyQuotedIdentifier(trimmedRaw) && /^[.\s]+$/.test(rawUnquoted))
+      (!isEntirelyQuotedIdentifier(trimmedRaw) &&
+        (/^[.\s]+$/.test(rawUnquoted) ||
+          rawUnquoted.endsWith(".") ||
+          rawUnquoted.includes("..")))
     ) {
       throw new Error(`Schema or ${label.toLowerCase()} name cannot be empty`);
     }
