@@ -414,9 +414,43 @@ describe("codemode api", () => {
         expect.any(Object),
       );
 
+      await api.introspection.cascadeSimulator(undefined, "test_products");
+      expect(cascadeTool.handler).toHaveBeenLastCalledWith(
+        { table: "test_products" },
+        expect.any(Object),
+      );
+
+      await api.introspection.cascadeSimulator(
+        null,
+        "test_products",
+        "DROP",
+      );
+      expect(cascadeTool.handler).toHaveBeenLastCalledWith(
+        { table: "test_products", operation: "DROP" },
+        expect.any(Object),
+      );
+
+      await api.introspection.cascadeSimulator(
+        { compact: true },
+        "test_products",
+      );
+      expect(cascadeTool.handler).toHaveBeenLastCalledWith(
+        { table: "test_products", compact: true },
+        expect.any(Object),
+      );
+
       await api.introspection.schemaSnapshot(["tables", "indexes"]);
       expect(snapshotTool.handler).toHaveBeenCalledWith(
         { sections: ["tables", "indexes"] },
+        expect.any(Object),
+      );
+
+      await api.introspection.schemaSnapshot(
+        { compact: true },
+        "tables",
+      );
+      expect(snapshotTool.handler).toHaveBeenLastCalledWith(
+        { compact: true, sections: "tables" },
         expect.any(Object),
       );
 

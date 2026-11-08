@@ -223,16 +223,18 @@ export type TopologicalSortInput = z.infer<typeof TopologicalSortSchema>;
 export const CascadeSimulatorSchema = z
   .object({
     table: z
-      .string()
-      .trim()
-      .min(1, "Table name is required")
+      .preprocess(
+        (val) => (val === null ? val : unwrapSingleStringOrSchemaTuple(val)),
+        z.string().trim().min(1, "Table name is required"),
+      )
       .describe("Table name to simulate deletion from"),
     operation: z
       .preprocess(
         (val) => {
-          if (val === null) return undefined;
-          if (typeof val === "string") {
-            const upper = val
+          const unwrapped = unwrapSingleStringOrSchemaTuple(val);
+          if (unwrapped === null) return undefined;
+          if (typeof unwrapped === "string") {
+            const upper = unwrapped
               .trim()
               .replace(/^["'`]|["'`]$/g, "")
               .trim()
@@ -244,7 +246,7 @@ export const CascadeSimulatorSchema = z
             if (upper === "UPD") return "UPDATE";
             return upper;
           }
-          return val;
+          return unwrapped;
         },
         z.enum(["DELETE", "DROP", "TRUNCATE", "UPDATE"]).optional(),
       )

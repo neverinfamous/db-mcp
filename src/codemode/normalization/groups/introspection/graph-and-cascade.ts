@@ -54,6 +54,7 @@ export function normalizeIntrospectionCascade(
       ["main", "temp"].includes(stripSchemaQuotes(v).toLowerCase());
     const isTableStringArg = (v: unknown): v is string =>
       typeof v === "string" &&
+      v.trim() !== "" &&
       !isOpLike(v) &&
       !isBoolLike(v) &&
       !isBuiltinSchemaArg(v);
@@ -63,6 +64,35 @@ export function normalizeIntrospectionCascade(
         ? tblArg
         : `${cleanSchema}.${tblArg}`;
     };
+    const hasTableInRecord = (rec: unknown): boolean =>
+      isRecord(rec) &&
+      [
+        "table",
+        "tableName",
+        "table_name",
+        "tbl",
+        "targetTable",
+        "target_table",
+        "sourceTable",
+        "source_table",
+        "name",
+        "target",
+      ].some((k) => typeof rec[k] === "string" && rec[k].trim() !== "");
+    if (
+      args.length >= 2 &&
+      isRecord(args[0]) &&
+      !isRecord(args[args.length - 1])
+    ) {
+      args = [...args.slice(1), args[0]];
+    }
+    while (
+      args.length >= 2 &&
+      (args[0] === undefined || args[0] === null) &&
+      (args.slice(1).some((a) => isTableStringArg(a)) ||
+        hasTableInRecord(args[args.length - 1]))
+    ) {
+      args = args.slice(1);
+    }
     if (args.length >= 2) {
       if (isBuiltinSchemaArg(args[0]) && isTableStringArg(args[1])) {
         args = [combineSchemaAndTable(args[0], args[1]), ...args.slice(2)];
@@ -116,24 +146,7 @@ export function normalizeIntrospectionCascade(
     }
     const lastCascadeArg = args[args.length - 1];
     const hasTableInTrailingOpts =
-      args.length >= 2 &&
-      isRecord(lastCascadeArg) &&
-      [
-        "table",
-        "tableName",
-        "table_name",
-        "tbl",
-        "targetTable",
-        "target_table",
-        "sourceTable",
-        "source_table",
-        "name",
-        "target",
-      ].some(
-        (k) =>
-          typeof lastCascadeArg[k] === "string" &&
-          lastCascadeArg[k].trim() !== "",
-      );
+      args.length >= 2 && hasTableInRecord(lastCascadeArg);
     const isSwappedOpTable =
       args.length >= 2 &&
       isOpLike(args[0]) &&

@@ -745,6 +745,18 @@ describe("Introspection Schema Tools", () => {
       expect(aliasedCascade.affectedTables[0]?.estimatedRows).toBeUndefined();
       expect(aliasedCascade.affectedTables[0]?.path).toBeUndefined();
 
+      const tupleCascade = (await tools.get("sqlite_cascade_simulator")?.({
+        table: ["main", "departments"],
+        operation: new Set(["DROP"]),
+      })) as {
+        success: boolean;
+        sourceTable: string;
+        operation: string;
+      };
+      expect(tupleCascade.success).toBe(true);
+      expect(tupleCascade.sourceTable).toBe("departments");
+      expect(tupleCascade.operation).toBe("DROP");
+
       const setAndNullSnap = (await tools.get("sqlite_schema_snapshot")?.({
         sections: new Set(["tables", "views"]),
         compact: 1n,

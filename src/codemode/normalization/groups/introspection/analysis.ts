@@ -70,7 +70,7 @@ export function normalizeIntrospectionAnalysis(
         snapshotResult["sections"] === undefined
       ) {
         snapshotResult["sections"] = a;
-      } else if (i === args.length - 1 && isRecord(a)) {
+      } else if (isRecord(a)) {
         for (const [k, v] of Object.entries(a)) {
           const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>
             letter.toUpperCase(),
