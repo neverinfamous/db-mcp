@@ -141,33 +141,43 @@ export function findMatchingClosingParen(text: string, openIdx: number): number 
   return -1;
 }
 
+const CONSTRAINT_NAME_PREFIX_RE =
+  /^CONSTRAINT\s+(?:[A-Za-z_\u0080-\uffff][A-Za-z0-9_\u0080-\uffff]*|"(?:""|[^"])+"|'(?:''|[^'])+'|`(?:``|[^`])+`|\[[^\]]+\])\s+/i;
+
 export function unwrapOuterConstraintKeyword(
   expr: string,
   kind: "check" | "generated",
 ): { expr: string; inferredGeneratedType?: "STORED" | "VIRTUAL" } {
   const trimmed = expr.trim();
+  const constraintPrefixMatch = CONSTRAINT_NAME_PREFIX_RE.exec(trimmed);
+  const withoutConstraintName = constraintPrefixMatch
+    ? trimmed.slice(constraintPrefixMatch[0].length).trim()
+    : trimmed;
   const prefixMatch =
     kind === "check"
-      ? /^CHECK\s*\(/i.exec(trimmed)
-      : /^(?:(?:GENERATED\s+ALWAYS\s+)?AS\s*)?\(/i.exec(trimmed);
+      ? /^CHECK\s*\(/i.exec(withoutConstraintName)
+      : /^(?:(?:GENERATED\s+ALWAYS\s+)?AS\s*)?\(/i.exec(withoutConstraintName);
   if (!prefixMatch) {
     return { expr };
   }
-  const hasKeywordPrefix = prefixMatch[0].length > 1;
+  const hasKeywordPrefix =
+    prefixMatch[0].length > 1 || constraintPrefixMatch !== null;
   const openIdx = prefixMatch[0].length - 1;
-  const closeIdx = findMatchingClosingParen(trimmed, openIdx);
+  const closeIdx = findMatchingClosingParen(withoutConstraintName, openIdx);
   if (closeIdx === -1) {
     return { expr };
   }
-  const afterClose = trimmed.slice(closeIdx + 1).trim();
+  const afterClose = withoutConstraintName.slice(closeIdx + 1).trim();
   if (afterClose === "" && hasKeywordPrefix) {
-    return { expr: trimmed.slice(openIdx + 1, closeIdx).trim() };
+    return {
+      expr: withoutConstraintName.slice(openIdx + 1, closeIdx).trim(),
+    };
   }
   if (kind === "generated" && /^(?:STORED|VIRTUAL)$/i.test(afterClose)) {
     const inferredGeneratedType =
       afterClose.toUpperCase() === "STORED" ? "STORED" : "VIRTUAL";
     return {
-      expr: trimmed.slice(openIdx + 1, closeIdx).trim(),
+      expr: withoutConstraintName.slice(openIdx + 1, closeIdx).trim(),
       inferredGeneratedType,
     };
   }
