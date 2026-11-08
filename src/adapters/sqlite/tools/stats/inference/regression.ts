@@ -231,13 +231,17 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           throw new DbMcpError("Matrix is singular, cannot compute inverse", "MATH_SINGULAR", ErrorCategory.VALIDATION);
         }
 
-        const useIntShiftX = intMinX !== null && maxAbsX >= 4503599627370496 && maxAbsX <= 9223372036854775808 && (minX >= 0 || maxX < 0);
-        const useIntShiftY = intMinY !== null && maxAbsY >= 4503599627370496 && maxAbsY <= 9223372036854775808 && (minY >= 0 || maxY < 0);
+        const useIntShiftX = intMinX !== null && maxAbsX >= 4503599627370496 && maxAbsX <= 9223372036854775808 && maxX - minX <= 4503599627370496 && (minX >= 0 || maxX < 0);
+        const useIntShiftY = intMinY !== null && maxAbsY >= 4503599627370496 && maxAbsY <= 9223372036854775808 && maxY - minY <= 4503599627370496 && (minY >= 0 || maxY < 0);
 
         const rawXExpr = useIntShiftX && intMinX !== null ? buildShiftedIntExpr(safeXColumn, intMinX) : `CAST(${safeXColumn} AS REAL)`;
         const rawYExpr = useIntShiftY && intMinY !== null ? buildShiftedIntExpr(safeYColumn, intMinY) : `CAST(${safeYColumn} AS REAL)`;
-        const xBase = useIntShiftX ? Number(intMinX) : 0;
-        const yBase = useIntShiftY ? Number(intMinY) : 0;
+        const addShiftedBase = (intMin: string | null, useShift: boolean, exprVal: number): number => {
+          if (!useShift || intMin === null || !Number.isFinite(exprVal)) return exprVal;
+          const intPart = Math.trunc(exprVal);
+          if (!Number.isSafeInteger(intPart)) return Number(intMin) + exprVal;
+          return Number(BigInt(intMin) + BigInt(intPart)) + (exprVal - intPart);
+        };
 
         let sMinX = minX;
         let sMaxX = maxX;
@@ -300,8 +304,8 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        const x0 = xBase + sx0;
-        const y0 = yBase + sy0;
+        const x0 = addShiftedBase(intMinX, useIntShiftX, sx0);
+        const y0 = addShiftedBase(intMinY, useIntShiftY, sy0);
 
         const deltaXScaled = Math.max(Math.abs(sMaxX / rawScaleX - sx0 / rawScaleX), Math.abs(sMinX / rawScaleX - sx0 / rawScaleX));
         const deltaX = deltaXScaled * rawScaleX;

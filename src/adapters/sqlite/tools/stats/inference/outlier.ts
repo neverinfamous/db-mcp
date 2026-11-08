@@ -130,11 +130,22 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
           intMin !== null &&
           maxAbs >= 4503599627370496 &&
           maxAbs <= 9223372036854775808 &&
+          maxVal - minVal <= 4503599627370496 &&
           (minVal >= 0 || maxVal < 0);
         const valExpr = useIntShift
           ? `(CASE WHEN typeof(${safeColumn}) = 'integer' THEN CAST(${safeColumn} - CAST('${intMin}' AS INTEGER) AS REAL) WHEN typeof(${safeColumn}) = 'real' AND ${safeColumn} >= -9223372036854774784.0 AND ${safeColumn} <= 9223372036854774784.0 THEN CAST(CAST(${safeColumn} AS INTEGER) - CAST('${intMin}' AS INTEGER) AS REAL) + (${safeColumn} - CAST(CAST(${safeColumn} AS INTEGER) AS REAL)) ELSE CAST(${safeColumn} AS REAL) - CAST(CAST('${intMin}' AS INTEGER) AS REAL) END)`
           : `CAST(${safeColumn} AS REAL)`;
-        const intBase = useIntShift ? Number(intMin) : 0;
+        const addIntBase = (exprVal: number): number => {
+          if (!useIntShift || intMin === null || !Number.isFinite(exprVal)) {
+            return exprVal;
+          }
+          const intPart = Math.trunc(exprVal);
+          if (!Number.isSafeInteger(intPart)) {
+            return Number(intMin) + exprVal;
+          }
+          const fracPart = exprVal - intPart;
+          return Number(BigInt(intMin) + BigInt(intPart)) + fracPart;
+        };
 
         if (input.method === "zscore") {
           const threshold = input.threshold ?? 3;
@@ -219,9 +230,9 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
 
           const exprLowerBound = exprMean - threshold * stdDev;
           const exprUpperBound = exprMean + threshold * stdDev;
-          const mean = intBase + exprMean;
-          const lowerBound = intBase + exprLowerBound;
-          const upperBound = intBase + exprUpperBound;
+          const mean = addIntBase(exprMean);
+          const lowerBound = addIntBase(exprLowerBound);
+          const upperBound = addIntBase(exprUpperBound);
 
           if (
             !Number.isFinite(mean) ||
@@ -318,10 +329,10 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
 
           const exprLowerBound = exprQ1 - multiplier * iqr;
           const exprUpperBound = exprQ3 + multiplier * iqr;
-          const q1 = intBase + exprQ1;
-          const q3 = intBase + exprQ3;
-          const lowerBound = intBase + exprLowerBound;
-          const upperBound = intBase + exprUpperBound;
+          const q1 = addIntBase(exprQ1);
+          const q3 = addIntBase(exprQ3);
+          const lowerBound = addIntBase(exprLowerBound);
+          const upperBound = addIntBase(exprUpperBound);
 
           if (
             !Number.isFinite(q1) ||

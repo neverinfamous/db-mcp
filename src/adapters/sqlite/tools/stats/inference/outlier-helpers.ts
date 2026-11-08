@@ -4,9 +4,11 @@ import {
   validateTableExists,
   resolveStatWhereAliases,
   splitDottedTableColumn,
+  resolveDottedTableAndColumn,
 } from "../helpers.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import {
+  parseTableReference,
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../../utils/index.js";
@@ -161,8 +163,21 @@ export async function resolveOutlierInputAndTarget(
     !Array.isArray(aliasedParams)
   ) {
     const rec = aliasedParams as Record<string, unknown>;
+    const rawSchemaHint =
+      rec["schema"] ?? rec["database"] ?? rec["db"] ?? rec["alias"];
+    const cleanSchemaHint =
+      typeof rawSchemaHint === "string" && rawSchemaHint.trim() !== ""
+        ? unquoteIdentifier(rawSchemaHint.trim())
+        : "";
     if (typeof rec["table"] === "string" && rec["column"] === undefined) {
       const split =
+        (cleanSchemaHint !== ""
+          ? await resolveDottedTableAndColumn(
+              adapter,
+              `${cleanSchemaHint}.${unquoteIdentifier(rec["table"])}`,
+            )
+          : null) ??
+        (await resolveDottedTableAndColumn(adapter, rec["table"])) ??
         splitDottedTableColumn(rec["table"]) ??
         splitDottedTableColumn(unquoteIdentifier(rec["table"]));
       if (split !== null) {
@@ -175,6 +190,13 @@ export async function resolveOutlierInputAndTarget(
       rec["table"] === undefined
     ) {
       const split =
+        (cleanSchemaHint !== ""
+          ? await resolveDottedTableAndColumn(
+              adapter,
+              `${cleanSchemaHint}.${unquoteIdentifier(rec["column"])}`,
+            )
+          : null) ??
+        (await resolveDottedTableAndColumn(adapter, rec["column"])) ??
         splitDottedTableColumn(rec["column"]) ??
         splitDottedTableColumn(unquoteIdentifier(rec["column"]));
       if (split !== null) {
@@ -298,24 +320,24 @@ export async function resolveOutlierInputAndTarget(
     let recovered: { schema: string; table: string } | undefined;
     if (!input.table.includes(".") && input.column.includes(".")) {
       const splitCol =
+        (await resolveDottedTableAndColumn(
+          adapter,
+          `${unquoteIdentifier(input.table)}.${unquoteIdentifier(input.column)}`,
+        )) ??
+        (await resolveDottedTableAndColumn(adapter, input.column)) ??
         splitDottedTableColumn(input.column) ??
         splitDottedTableColumn(unquoteIdentifier(input.column));
       if (splitCol !== null) {
-        try {
-          recovered = await validateTableExists(
-            adapter,
-            `${input.table}.${splitCol.table}`,
-          );
-          input.table = `${input.table}.${splitCol.table}`;
-          input.column = splitCol.column;
-        } catch {
+        for (const cand of [
+          splitCol.table,
+          `${input.table}.${splitCol.table}`,
+          `${splitCol.table}.${input.table}`,
+        ]) {
           try {
-            recovered = await validateTableExists(
-              adapter,
-              `${splitCol.table}.${input.table}`,
-            );
-            input.table = `${splitCol.table}.${input.table}`;
+            recovered = await validateTableExists(adapter, cand);
+            input.table = cand;
             input.column = splitCol.column;
+            break;
           } catch {
             // ignore
           }
@@ -349,6 +371,47 @@ export async function resolveOutlierInputAndTarget(
             input.column = partB;
           } catch {
             // ignore
+          }
+        }
+        if (!recovered) {
+          const parsedTbl = parseTableReference(input.table);
+          const combinedCandidates = [
+            ...(!input.column.includes(".")
+              ? [
+                  `${unquoteIdentifier(input.column)}.${unquoteIdentifier(input.table)}`,
+                ]
+              : []),
+            `${input.table}.${input.column}`,
+            ...(parsedTbl.schema !== undefined && parsedTbl.schema !== ""
+              ? [
+                  `${parsedTbl.schema}.${parsedTbl.table}.${unquoteIdentifier(input.column)}`,
+                ]
+              : []),
+          ];
+          for (const cand of combinedCandidates) {
+            const resolvedCombined = await resolveDottedTableAndColumn(
+              adapter,
+              cand,
+            );
+            if (resolvedCombined !== null) {
+              try {
+                const candCheck = await validateTableExists(
+                  adapter,
+                  resolvedCombined.table,
+                );
+                await validateColumnExists(
+                  adapter,
+                  resolvedCombined.table,
+                  resolvedCombined.column,
+                );
+                recovered = candCheck;
+                input.table = resolvedCombined.table;
+                input.column = resolvedCombined.column;
+                break;
+              } catch {
+                // ignore
+              }
+            }
           }
         }
       }
