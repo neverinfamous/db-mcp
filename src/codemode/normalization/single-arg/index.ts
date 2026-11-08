@@ -30,6 +30,13 @@ export function normalizeSingleArg(
       Object.prototype.toString.call(arg) === "[object Map]") &&
     (paramMapping === "query" ||
       paramMapping === "sql" ||
+      groupName === "introspection" ||
+      methodName === "dependencyGraph" ||
+      methodName === "deps" ||
+      methodName === "topologicalSort" ||
+      methodName === "toposort" ||
+      methodName === "cascadeSimulator" ||
+      methodName === "cascade" ||
       (Array.isArray(paramMapping) &&
         (paramMapping[0] === "query" || paramMapping[0] === "sql")))
   ) {

@@ -100,11 +100,47 @@ export const CascadeSimulatorOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
+const unwrapSingleStringOrSchemaTuple = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  const items =
+    val instanceof Set || Object.prototype.toString.call(val) === "[object Set]"
+      ? Array.from(val as Iterable<unknown>)
+      : Array.isArray(val)
+        ? val
+        : undefined;
+  if (items !== undefined) {
+    if (items.length === 1 && typeof items[0] === "string") {
+      return items[0];
+    }
+    if (
+      items.length === 2 &&
+      typeof items[0] === "string" &&
+      typeof items[1] === "string"
+    ) {
+      const s0 = items[0]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      const s1 = items[1]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim();
+      if (["main", "temp"].includes(s0.toLowerCase())) {
+        return s0.toLowerCase() === "main" ? items[1] : `${s0}.${items[1]}`;
+      }
+      if (["main", "temp"].includes(s1.toLowerCase())) {
+        return s1.toLowerCase() === "main" ? items[0] : `${s1}.${items[0]}`;
+      }
+    }
+  }
+  return val;
+};
+
 export const DependencyGraphSchema = z
   .object({
     table: z
       .preprocess(
-        (val) => (val === null ? undefined : val),
+        unwrapSingleStringOrSchemaTuple,
         z.string().trim().min(1, "Table name cannot be empty").optional(),
       )
       .describe("Optional table name to filter the graph"),
@@ -143,16 +179,26 @@ export const TopologicalSortSchema = z
   .object({
     direction: z
       .preprocess(
-        (val) =>
-          val === null
-            ? undefined
-            : typeof val === "string"
-              ? val
-                  .trim()
-                  .replace(/^["'`]|["'`]$/g, "")
-                  .trim()
-                  .toLowerCase()
-              : val,
+        (val) => {
+          const unwrapped = unwrapSingleStringOrSchemaTuple(val);
+          if (unwrapped === null) return undefined;
+          if (typeof unwrapped === "string") {
+            const lower = unwrapped
+              .trim()
+              .replace(/^["'`]|["'`]$/g, "")
+              .trim()
+              .toLowerCase()
+              .replace(/[\s_]+/g, " ");
+            if (lower === "create table" || lower === "create tables") {
+              return "create";
+            }
+            if (lower === "drop table" || lower === "drop tables") {
+              return "drop";
+            }
+            return lower;
+          }
+          return unwrapped;
+        },
         z.enum(["create", "drop"]).optional(),
       )
       .optional()

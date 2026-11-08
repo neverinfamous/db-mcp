@@ -283,7 +283,27 @@ export function normalizeIntrospectionGraph(
         i === 0 &&
         !dynamicMapping.includes("table")
       ) {
-        dynamicMapping.push("table");
+        if (
+          args.length >= 2 &&
+          typeof args[1] === "string" &&
+          !isBoolLike(args[1]) &&
+          !dynamicMapping.includes("schema")
+        ) {
+          dynamicMapping.push("schema");
+        } else {
+          dynamicMapping.push("table");
+        }
+      } else if (
+        (arg === undefined || arg === null) &&
+        dynamicMapping.some((k) => boolKeys.includes(k))
+      ) {
+        const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
+        if (nextBool !== undefined) {
+          dynamicMapping.push(nextBool);
+        } else {
+          const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
+          if (fallback !== undefined) dynamicMapping.push(fallback);
+        }
       } else {
         const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
         if (fallback !== undefined) dynamicMapping.push(fallback);
@@ -317,12 +337,21 @@ export function normalizeIntrospectionGraph(
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim()
         .toLowerCase() === "main";
+    const hasNonBoolDirectionString = args.some(
+      (a) => typeof a === "string" && !isBoolLike(a) && !isMainSchemaLike(a),
+    );
     const dynamicMapping: string[] = [];
     for (const arg of args) {
       if (isBoolLike(arg) && !dynamicMapping.includes("excludeSystemTables")) {
         dynamicMapping.push("excludeSystemTables");
       } else if (isMainSchemaLike(arg) && !dynamicMapping.includes("schema")) {
         dynamicMapping.push("schema");
+      } else if (
+        (arg === undefined || arg === null) &&
+        hasNonBoolDirectionString &&
+        !dynamicMapping.includes("excludeSystemTables")
+      ) {
+        dynamicMapping.push("excludeSystemTables");
       } else if (!dynamicMapping.includes("direction")) {
         dynamicMapping.push("direction");
       } else if (!dynamicMapping.includes("excludeSystemTables")) {
