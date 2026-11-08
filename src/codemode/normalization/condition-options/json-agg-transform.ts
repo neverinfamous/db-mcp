@@ -82,6 +82,16 @@ export function getJsonStorageAndMergeConditionOptionKeys(
     scopedKey === "json.scan"
   )
     return new Set([
+      "tableName",
+      "tbl",
+      "collection",
+      "collectionName",
+      ...(["table"].filter(
+        () =>
+          result["table"] === undefined ||
+          argKeys.length > 1 ||
+          Reflect.get(arg, "table") === result["table"],
+      )),
       "conditions",
       "condition",
       "filter",
@@ -122,6 +132,16 @@ export function getJsonStorageAndMergeConditionOptionKeys(
     scopedKey === "json.normalize"
   )
     return new Set([
+      "tableName",
+      "tbl",
+      "collection",
+      "collectionName",
+      ...(["table"].filter(
+        () =>
+          result["table"] === undefined ||
+          argKeys.length > 1 ||
+          Reflect.get(arg, "table") === result["table"],
+      )),
       "conditions",
       "condition",
       "filter",

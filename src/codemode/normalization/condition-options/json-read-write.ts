@@ -37,6 +37,8 @@ export function getJsonCrudAndQueryConditionOptionKeys(
     return new Set([
       "tableName",
       "tbl",
+      "collection",
+      "collectionName",
       ...(["table"].filter(
         () =>
           result["table"] === undefined ||

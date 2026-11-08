@@ -90,17 +90,7 @@ export function normalizeJsonStorageAndSecurity(
         ) {
           if (
             (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
-              ((args.length >= 5 ||
-                (args.length === 4 &&
-                  (typeof args[3] === "number" ||
-                    typeof args[3] === "bigint" ||
-                    (typeof args[3] === "string" &&
-                      args[3].trim() !== "" &&
-                      !isNaN(
-                        Number(
-                          args[3].trim().replace(/^["'`]|["'`]$/g, "").trim(),
-                        ),
-                      ))))) &&
+              (args.length >= 4 &&
                 /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0))) &&
             cleanArg1 !== "" &&
             !["main", "temp"].includes(cleanArg1.toLowerCase())
@@ -112,7 +102,9 @@ export function normalizeJsonStorageAndSecurity(
                 : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
             args = [combinedTbl, ...args.slice(2)];
           } else if (
-            ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+            (["main", "temp"].includes(cleanArg1.toLowerCase()) ||
+              (args.length >= 4 &&
+                /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1))) &&
             cleanArg0 !== "" &&
             !["main", "temp"].includes(cleanArg0.toLowerCase())
           ) {
@@ -146,10 +138,17 @@ export function normalizeJsonStorageAndSecurity(
             "collection_name" in args[2]
           ) &&
           (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
-            ["main", "temp"].includes(cleanArg0.toLowerCase())) &&
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1) ||
+            ["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+            ["main", "temp"].includes(cleanArg1.toLowerCase())) &&
+          cleanArg0 !== "" &&
           cleanArg1 !== ""
         ) {
-          if (["main", "temp"].includes(cleanArg1.toLowerCase())) {
+          if (
+            ["main", "temp"].includes(cleanArg1.toLowerCase()) ||
+            (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1))
+          ) {
             const combinedTbl =
               /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
               /^["'`[].*["'`\]]$/.test(rawArg0)
@@ -341,7 +340,9 @@ export function normalizeJsonbConvert(
                 : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
             args = [combinedTbl, ...args.slice(2)];
           } else if (
-            ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+            (["main", "temp"].includes(cleanArg1.toLowerCase()) ||
+              (args.length >= 4 &&
+                /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1))) &&
             cleanArg0 !== "" &&
             !["main", "temp"].includes(cleanArg0.toLowerCase())
           ) {
@@ -375,10 +376,17 @@ export function normalizeJsonbConvert(
             "collection_name" in args[2]
           ) &&
           (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
-            ["main", "temp"].includes(cleanArg0.toLowerCase())) &&
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1) ||
+            ["main", "temp"].includes(cleanArg0.toLowerCase()) ||
+            ["main", "temp"].includes(cleanArg1.toLowerCase())) &&
+          cleanArg0 !== "" &&
           cleanArg1 !== ""
         ) {
-          if (["main", "temp"].includes(cleanArg1.toLowerCase())) {
+          if (
+            ["main", "temp"].includes(cleanArg1.toLowerCase()) ||
+            (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1))
+          ) {
             const combinedTbl =
               /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
               /^["'`[].*["'`\]]$/.test(rawArg0)
