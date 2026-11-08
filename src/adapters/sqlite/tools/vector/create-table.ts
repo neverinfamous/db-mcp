@@ -235,6 +235,10 @@ export function createVectorCreateTableTool(
             let unquotedCol = unquoteIdentifier(rawColTrimmed).trim();
             const colParsed = parseTableReference(rawColTrimmed);
             if (colParsed.schema !== undefined) {
+              const tblPrefix = `${unqualifiedName.toLowerCase()}.`;
+              const schemaTblPrefix = parsed.schema
+                ? `${parsed.schema.toLowerCase()}.${tblPrefix}`
+                : "";
               if (
                 colParsed.schema.toLowerCase() ===
                   unqualifiedName.toLowerCase() &&
@@ -245,13 +249,36 @@ export function createVectorCreateTableTool(
                 colParsed.schema.toLowerCase() === parsed.schema?.toLowerCase()
               ) {
                 const subColParsed = parseTableReference(colParsed.table);
+                const innerUnquoted = unquoteIdentifier(colParsed.table).trim();
                 if (
                   subColParsed.schema?.toLowerCase() ===
                     unqualifiedName.toLowerCase() &&
                   subColParsed.table.trim() !== ""
                 ) {
                   unquotedCol = subColParsed.table.trim();
+                } else if (
+                  innerUnquoted.toLowerCase().startsWith(tblPrefix) &&
+                  innerUnquoted.length > tblPrefix.length
+                ) {
+                  unquotedCol = unquoteIdentifier(
+                    innerUnquoted.slice(tblPrefix.length),
+                  ).trim();
                 }
+              } else if (
+                schemaTblPrefix !== "" &&
+                unquotedCol.toLowerCase().startsWith(schemaTblPrefix) &&
+                unquotedCol.length > schemaTblPrefix.length
+              ) {
+                unquotedCol = unquoteIdentifier(
+                  unquotedCol.slice(schemaTblPrefix.length),
+                ).trim();
+              } else if (
+                unquotedCol.toLowerCase().startsWith(tblPrefix) &&
+                unquotedCol.length > tblPrefix.length
+              ) {
+                unquotedCol = unquoteIdentifier(
+                  unquotedCol.slice(tblPrefix.length),
+                ).trim();
               }
             }
             if (unquotedCol === "") {

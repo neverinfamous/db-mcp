@@ -319,54 +319,56 @@ const VECTOR_SCOPE_FIELD_ALIASES: Record<string, string> = {
 };
 
 export const applyVectorTableScope = (val: unknown): unknown => {
-  const rootVal: unknown = isMapInstance(val)
+  let rootVal: unknown = isMapInstance(val)
     ? Object.fromEntries(val as Iterable<readonly [string, unknown]>)
     : val;
+  if (typeof rootVal === "string" && rootVal.trim().startsWith("{") && rootVal.trim().endsWith("}")) {
+    try {
+      const parsedRoot: unknown = JSON.parse(rootVal.trim());
+      if (typeof parsedRoot === "object" && parsedRoot !== null && !Array.isArray(parsedRoot)) rootVal = parsedRoot;
+    } catch { /* leave as-is */ }
+  }
   if (typeof rootVal !== "object" || rootVal === null || Array.isArray(rootVal)) {
     return rootVal;
   }
   const record = { ...(rootVal as Record<string, unknown>) };
-  const mergeInnerMapObj = (innerObj: Record<string, unknown>): void => {
-    delete record["table"];
-    for (const [k, v] of Object.entries(innerObj)) {
-      const targetKey = VECTOR_SCOPE_FIELD_ALIASES[k] ?? k;
-      if (record[targetKey] === undefined) record[targetKey] = v;
-    }
-  };
-  if (isMapInstance(record["table"])) {
-    mergeInnerMapObj(
-      Object.fromEntries(record["table"] as Iterable<readonly [string, unknown]>),
-    );
-  } else if (
-    typeof record["table"] === "string" &&
-    record["table"].trim().startsWith("{") &&
-    record["table"].trim().endsWith("}")
-  ) {
-    try {
-      const parsedInner: unknown = JSON.parse(record["table"].trim());
-      if (typeof parsedInner === "object" && parsedInner !== null && !Array.isArray(parsedInner)) {
-        mergeInnerMapObj(parsedInner as Record<string, unknown>);
+  for (const wrapKey of ["table", "tableName"] as const) {
+    const mergeInnerMapObj = (innerObj: Record<string, unknown>): void => {
+      Reflect.deleteProperty(record, wrapKey);
+      for (const [k, v] of Object.entries(innerObj)) {
+        const mapped = VECTOR_SCOPE_FIELD_ALIASES[k] ?? k;
+        const targetKey = wrapKey === "tableName" && mapped === "table" ? "tableName" : mapped;
+        if (record[targetKey] === undefined) record[targetKey] = v;
       }
-    } catch {
-      /* leave table string as-is */
+    };
+    if (isMapInstance(record[wrapKey])) {
+      mergeInnerMapObj(Object.fromEntries(record[wrapKey] as Iterable<readonly [string, unknown]>));
+    } else if (typeof record[wrapKey] === "string" && record[wrapKey].trim().startsWith("{") && record[wrapKey].trim().endsWith("}")) {
+      try {
+        const parsedInner: unknown = JSON.parse(record[wrapKey].trim());
+        if (typeof parsedInner === "object" && parsedInner !== null && !Array.isArray(parsedInner)) {
+          mergeInnerMapObj(parsedInner as Record<string, unknown>);
+        }
+      } catch { /* leave table string as-is */ }
     }
   }
   const unpackSetOrArray = (v: unknown): unknown =>
     v instanceof Set || Object.prototype.toString.call(v) === "[object Set]"
       ? Array.from(v as Iterable<unknown>)
       : v;
-  const unpackedTbl = unpackSetOrArray(record["table"]);
+  const primaryTblKey = record["tableName"] !== undefined && record["table"] === undefined ? "tableName" : "table";
+  const unpackedTbl = unpackSetOrArray(record[primaryTblKey]);
   if (
     Array.isArray(unpackedTbl) &&
     unpackedTbl.length === 2 &&
     typeof unpackedTbl[0] === "string" &&
     typeof unpackedTbl[1] === "string"
   ) {
-    if (record["vectorColumn"] === undefined && record["schema"] === undefined) {
+    if (primaryTblKey === "table" && record["vectorColumn"] === undefined && record["schema"] === undefined) {
       record["table"] = `${unpackedTbl[0].trim()}.${unpackedTbl[1].trim()}`;
     } else if (record["schema"] === undefined) {
       record["schema"] = unpackedTbl[0];
-      record["table"] = unpackedTbl[1];
+      record[primaryTblKey] = unpackedTbl[1];
     }
   }
   for (const k of ["schema", "table", "tableName", "vectorColumn", "idColumn"] as const) {
