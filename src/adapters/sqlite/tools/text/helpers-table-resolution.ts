@@ -22,8 +22,8 @@ export function buildAttachedCandidateTable(
   schemaCandidate: string,
   tableCandidate: string,
 ): string {
-  const sTrimmed = schemaCandidate.trim();
-  const tTrimmed = tableCandidate.trim();
+  const sTrimmed = unquoteIdentifier(schemaCandidate.trim()).trim();
+  const tTrimmed = unquoteIdentifier(tableCandidate.trim()).trim();
   const isSimple =
     /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(sTrimmed) &&
     /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(tTrimmed);

@@ -67,7 +67,30 @@ export async function resolveAdvancedSearchContext(
     params !== null
       ? String(Reflect.get(params, shiftedSearchSource))
       : undefined;
-  const input = AdvancedSearchSchema.parse(params);
+  let input: ReturnType<typeof AdvancedSearchSchema.parse>;
+  let deferredParseError: Error | undefined;
+  try {
+    input = AdvancedSearchSchema.parse(params);
+  } catch (parseErr: unknown) {
+    if (
+      parseErr instanceof Error &&
+      (shiftedSearchSource === "limit" ||
+        shiftedSearchSource === "fuzzyThreshold") &&
+      rawShiftedSearchParam !== undefined &&
+      rawShiftedSearchParam.length <= 1000 &&
+      typeof params === "object" &&
+      params !== null
+    ) {
+      input = AdvancedSearchSchema.parse({
+        ...(params as Record<string, unknown>),
+        [shiftedSearchSource]: shiftedSearchSource === "limit" ? 100 : 0.6,
+      });
+      deferredParseError = parseErr;
+    } else {
+      throw parseErr;
+    }
+  }
+  let didShiftSearchParam = false;
 
   if (
     input.techniques.some(
@@ -95,6 +118,7 @@ export async function resolveAdvancedSearchContext(
         input.column = input.searchTerm;
         input.searchTerm = rawTechniquesParam;
         input.techniques = ["exact", "fuzzy", "phonetic"];
+        didShiftSearchParam = true;
         break;
       } catch {
         // Try next candidate
@@ -214,54 +238,63 @@ export async function resolveAdvancedSearchContext(
           throw err;
         }
       }
-    } else if (input.column.includes(".")) {
-      const parsedCol = parseTableReference(input.column);
-      if (parsedCol.schema !== undefined && parsedCol.table !== "") {
-        const candidateTable = buildAttachedCandidateTable(
-          input.table,
-          parsedCol.schema,
-        );
-        tableCheck = await validateTableExists(adapter, candidateTable);
-        input.table = candidateTable;
-        input.column = parsedCol.table;
-      } else {
-        throw err;
-      }
-    } else if (typeof rawShiftedSearchParam === "string") {
+    } else {
       let resolvedCheck: { schema: string; table: string } | undefined;
-      for (const candidateTable of [
-        buildAttachedCandidateTable(input.table, input.column),
-        buildAttachedCandidateTable(input.column, input.table),
-      ]) {
-        try {
-          resolvedCheck = await validateTableExists(adapter, candidateTable);
-          input.table =
-            resolvedCheck.schema !== ""
-              ? buildAttachedCandidateTable(
-                  resolvedCheck.schema,
-                  resolvedCheck.table,
-                )
-              : candidateTable;
-          input.column = input.searchTerm;
-          input.searchTerm = rawShiftedSearchParam;
-          if (shiftedSearchSource === "techniques") {
-            input.techniques = ["exact", "fuzzy", "phonetic"];
-            techniques = ["exact", "fuzzy", "phonetic"];
-          } else if (shiftedSearchSource === "fuzzyThreshold") {
-            input.fuzzyThreshold = 0.6;
-          } else if (shiftedSearchSource === "limit") {
-            input.limit = 100;
-          } else if (shiftedSearchSource === "includeFacets") {
-            input.includeFacets = false;
-          } else if (
-            shiftedSearchSource === "whereClause" &&
-            input.conditions === undefined
-          ) {
-            input.whereClause = undefined;
+      if (input.column.includes(".")) {
+        const parsedCol = parseTableReference(input.column);
+        if (parsedCol.schema !== undefined && parsedCol.table !== "") {
+          try {
+            const candidateTable = buildAttachedCandidateTable(
+              input.table,
+              parsedCol.schema,
+            );
+            resolvedCheck = await validateTableExists(adapter, candidateTable);
+            input.table = candidateTable;
+            input.column = parsedCol.table;
+          } catch {
+            // Fall through to shifted search parameter check
           }
-          break;
-        } catch {
-          // Try next candidate
+        }
+      }
+      if (
+        resolvedCheck === undefined &&
+        typeof rawShiftedSearchParam === "string"
+      ) {
+        for (const candidateTable of [
+          buildAttachedCandidateTable(input.table, input.column),
+          buildAttachedCandidateTable(input.column, input.table),
+        ]) {
+          try {
+            resolvedCheck = await validateTableExists(adapter, candidateTable);
+            input.table =
+              resolvedCheck.schema !== ""
+                ? buildAttachedCandidateTable(
+                    resolvedCheck.schema,
+                    resolvedCheck.table,
+                  )
+                : candidateTable;
+            input.column = input.searchTerm;
+            input.searchTerm = rawShiftedSearchParam;
+            didShiftSearchParam = true;
+            if (shiftedSearchSource === "techniques") {
+              input.techniques = ["exact", "fuzzy", "phonetic"];
+              techniques = ["exact", "fuzzy", "phonetic"];
+            } else if (shiftedSearchSource === "fuzzyThreshold") {
+              input.fuzzyThreshold = 0.6;
+            } else if (shiftedSearchSource === "limit") {
+              input.limit = 100;
+            } else if (shiftedSearchSource === "includeFacets") {
+              input.includeFacets = false;
+            } else if (
+              shiftedSearchSource === "whereClause" &&
+              input.conditions === undefined
+            ) {
+              input.whereClause = undefined;
+            }
+            break;
+          } catch {
+            // Try next candidate
+          }
         }
       }
       if (resolvedCheck !== undefined) {
@@ -269,12 +302,11 @@ export async function resolveAdvancedSearchContext(
       } else {
         throw err;
       }
-    } else {
-      throw err;
     }
   }
   if (
-    typeof rawTechniquesParam === "string" &&
+    typeof rawShiftedSearchParam === "string" &&
+    !didShiftSearchParam &&
     parseTableReference(input.table).schema === undefined
   ) {
     const initialCols = await getTableColumnSet(adapter, tableCheck);
@@ -297,14 +329,31 @@ export async function resolveAdvancedSearchContext(
           tableCheck = swappedCheck;
           input.table = swappedTable;
           input.column = input.searchTerm;
-          input.searchTerm = rawTechniquesParam;
-          input.techniques = ["exact", "fuzzy", "phonetic"];
-          techniques = ["exact", "fuzzy", "phonetic"];
+          input.searchTerm = rawShiftedSearchParam;
+          didShiftSearchParam = true;
+          if (shiftedSearchSource === "techniques") {
+            input.techniques = ["exact", "fuzzy", "phonetic"];
+            techniques = ["exact", "fuzzy", "phonetic"];
+          } else if (shiftedSearchSource === "fuzzyThreshold") {
+            input.fuzzyThreshold = 0.6;
+          } else if (shiftedSearchSource === "limit") {
+            input.limit = 100;
+          } else if (shiftedSearchSource === "includeFacets") {
+            input.includeFacets = false;
+          } else if (
+            shiftedSearchSource === "whereClause" &&
+            input.conditions === undefined
+          ) {
+            input.whereClause = undefined;
+          }
         }
       } catch {
         // Keep original tableCheck
       }
     }
+  }
+  if (deferredParseError !== undefined && !didShiftSearchParam) {
+    throw deferredParseError;
   }
   const resolvedCol = await validateColumnExists(
     adapter,

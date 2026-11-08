@@ -124,18 +124,21 @@ export async function resolveHybridSearchContext(
         }
       }
     } else if (rawVectorCol !== undefined) {
+      let resolvedCheck: { schema: string; table: string } | undefined;
       if (rawVectorCol.includes(".")) {
         const parsedCol = parseTableReference(rawVectorCol);
         if (parsedCol.schema !== undefined && parsedCol.table !== "") {
-          const candidateTable = buildAttachedCandidateTable(input.table, parsedCol.schema);
-          tableCheck = await validateTableExists(adapter, candidateTable);
-          input.table = candidateTable;
-          rawVectorCol = parsedCol.table;
-        } else {
-          throw err;
+          try {
+            const candidateTable = buildAttachedCandidateTable(input.table, parsedCol.schema);
+            resolvedCheck = await validateTableExists(adapter, candidateTable);
+            input.table = candidateTable;
+            rawVectorCol = parsedCol.table;
+          } catch {
+            // Fall through to schema + table candidate check
+          }
         }
-      } else {
-        let resolvedCheck: { schema: string; table: string } | undefined;
+      }
+      if (resolvedCheck === undefined) {
         for (const candidateTable of [
           buildAttachedCandidateTable(input.table, rawVectorCol),
           buildAttachedCandidateTable(rawVectorCol, input.table),
@@ -152,11 +155,11 @@ export async function resolveHybridSearchContext(
             // Try next candidate
           }
         }
-        if (resolvedCheck !== undefined) {
-          tableCheck = resolvedCheck;
-        } else {
-          throw err;
-        }
+      }
+      if (resolvedCheck !== undefined) {
+        tableCheck = resolvedCheck;
+      } else {
+        throw err;
       }
     } else if (rawQuery !== "") {
       let resolvedCheck: { schema: string; table: string } | undefined;

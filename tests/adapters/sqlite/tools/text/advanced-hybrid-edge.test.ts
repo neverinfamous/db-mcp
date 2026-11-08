@@ -612,4 +612,152 @@ describe("Advanced & Hybrid Search Edge Cases", () => {
     expect(hAndBang.query).toBe("machine AND learning!");
     expect(hAndBang.matchCount).toBeGreaterThanOrEqual(1);
   });
+
+  it("should resolve quoted dotted tables in attached DBs across 3-arg, 4-arg, and 5-arg advancedSearch and hybridSearch", async () => {
+    await tools.get("sqlite_attach_database")?.({
+      path: ":memory:",
+      alias: "aux_dot7",
+    });
+    try {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE aux_dot7."stress.adv" (
+          id INTEGER PRIMARY KEY,
+          "col.text" TEXT,
+          big_num INTEGER,
+          meta BLOB,
+          embedding BLOB
+        )`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO aux_dot7."stress.adv" (id, "col.text", big_num, meta, embedding) VALUES
+          (9007199254740999, 'quantum_computing', 9007199254740995, '{"tag":"quantum_computing"}', '[1.0, 0.0, 0.0]'),
+          (2, 'true', 42, '{"tag":"classical"}', '[0.0, 1.0, 0.0]'),
+          (3, 'fuzzy', 200, NULL, '[0.0, 0.0, 1.0]')`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE VIRTUAL TABLE aux_dot7."stress.adv_fts" USING fts5("col.text", content='stress.adv', content_rowid='id')`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO aux_dot7."stress.adv_fts"(rowid, "col.text") SELECT id, "col.text" FROM aux_dot7."stress.adv"`,
+      );
+
+      const api = createSqliteApi(adapter.getToolDefinitions());
+
+      // 4-arg attached DB with quoted dotted table + 64-bit integer string searchTerm (>1000)
+      const advBigNum = (await api.text["advancedSearch"]?.(
+        "aux_dot7",
+        '"stress.adv"',
+        "big_num",
+        "9007199254740995",
+      )) as {
+        success: boolean;
+        matchCount: number;
+        matches: { rowid: string }[];
+      };
+      expect(advBigNum.success).toBe(true);
+      expect(advBigNum.matchCount).toBe(1);
+      expect(advBigNum.matches[0]?.rowid).toBe("9007199254740999");
+
+      // 4-arg attached DB with quoted dotted table + general string searchTerm
+      const advMeta = (await api.text["advancedSearch"]?.(
+        "aux_dot7",
+        '"stress.adv"',
+        "meta",
+        "quantum_computing",
+      )) as { success: boolean; matchCount: number };
+      expect(advMeta.success).toBe(true);
+      expect(advMeta.matchCount).toBe(1);
+
+      // 4-arg attached DB with quoted dotted table + boolean string searchTerm
+      const advBool = (await api.text["advancedSearch"]?.(
+        "aux_dot7",
+        '"stress.adv"',
+        '"col.text"',
+        "true",
+      )) as { success: boolean; matchCount: number; facets?: unknown };
+      expect(advBool.success).toBe(true);
+      expect(advBool.matchCount).toBeGreaterThanOrEqual(1);
+      expect(advBool.facets).toBeUndefined();
+
+      // 4-arg attached DB with quoted dotted table + technique-keyword searchTerm
+      const advTech = (await api.text["advancedSearch"]?.(
+        "aux_dot7",
+        '"stress.adv"',
+        '"col.text"',
+        "fuzzy",
+      )) as { success: boolean; matchCount: number };
+      expect(advTech.success).toBe(true);
+      expect(advTech.matchCount).toBeGreaterThanOrEqual(1);
+
+      // Swapped 4-arg (dottedTable, schema, col, searchTerm) with boolean/out-of-range-numeric searchTerm
+      const advSwappedBool = (await api.text["advancedSearch"]?.(
+        '"stress.adv"',
+        "aux_dot7",
+        '"col.text"',
+        "true",
+      )) as { success: boolean; matchCount: number; facets?: unknown };
+      expect(advSwappedBool.success).toBe(true);
+      expect(advSwappedBool.matchCount).toBeGreaterThanOrEqual(1);
+      expect(advSwappedBool.facets).toBeUndefined();
+
+      const advSwappedBig = (await api.text["advancedSearch"]?.(
+        '"stress.adv"',
+        "aux_dot7",
+        "big_num",
+        "9007199254740995",
+      )) as { success: boolean; matchCount: number };
+      expect(advSwappedBig.success).toBe(true);
+      expect(advSwappedBig.matchCount).toBe(1);
+
+      // 5-arg swapped & schema-first with technique-keyword searchTerm + explicit techniques
+      const adv5Tech = (await api.text["advancedSearch"]?.(
+        "aux_dot7",
+        '"stress.adv"',
+        '"col.text"',
+        "fuzzy",
+        ["exact"],
+      )) as { success: boolean; matchCount: number; techniques: string[] };
+      expect(adv5Tech.success).toBe(true);
+      expect(adv5Tech.matchCount).toBe(1);
+      expect(adv5Tech.techniques).toEqual(["exact"]);
+
+      const adv5Swapped = (await api.text["advancedSearch"]?.(
+        '"stress.adv"',
+        "aux_dot7",
+        '"col.text"',
+        "fuzzy",
+        ["exact"],
+      )) as { success: boolean; matchCount: number };
+      expect(adv5Swapped.success).toBe(true);
+      expect(adv5Swapped.matchCount).toBe(1);
+
+      // Hybrid search 3-arg and 4-arg attached DB with quoted dotted table and default embedding column
+      const hyb4DefaultVec = (await api.text["hybridSearch"]?.(
+        "aux_dot7",
+        '"stress.adv"',
+        "quantum_computing",
+        [1.0, 0.0, 0.0],
+      )) as { success: boolean; matchCount: number };
+      expect(hyb4DefaultVec.success).toBe(true);
+      expect(hyb4DefaultVec.matchCount).toBeGreaterThanOrEqual(1);
+
+      const hyb3FtsOnly = (await api.text["hybridSearch"]?.(
+        "aux_dot7",
+        '"stress.adv"',
+        "quantum_computing",
+      )) as { success: boolean; matchCount: number };
+      expect(hyb3FtsOnly.success).toBe(true);
+      expect(hyb3FtsOnly.matchCount).toBe(1);
+
+      const hyb3VecOnly = (await api.text["hybridSearch"]?.(
+        "aux_dot7",
+        '"stress.adv"',
+        [1.0, 0.0, 0.0],
+      )) as { success: boolean; matchCount: number };
+      expect(hyb3VecOnly.success).toBe(true);
+      expect(hyb3VecOnly.matchCount).toBe(3);
+    } finally {
+      await tools.get("sqlite_detach_database")?.({ alias: "aux_dot7" });
+    }
+  });
 });

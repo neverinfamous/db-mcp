@@ -139,13 +139,18 @@ export function normalizeTextAdvancedSearch(
       const rawTbl = args[1].trim();
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
       const isMainOrTemp = ["main", "temp"].includes(cleanArg0.toLowerCase());
+      const isQuotedArg0 = /^["'`[].*["'`\]]$/.test(rawArg0);
       const isSwappedMainOrTemp =
         !isMainOrTemp &&
         ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         cleanArg0 !== "" &&
-        !cleanArg0.includes(".");
+        (!cleanArg0.includes(".") || isQuotedArg0);
       const isSchemaId =
         cleanArg0 !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0);
+      const isSchemaId1 =
+        cleanArg1 !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1);
+      const has5thTechniquesArg =
+        args.length >= 5 && isTechniquesLikeArg(args[4]);
       const isSchemaFirstCall =
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
@@ -164,10 +169,11 @@ export function normalizeTextAdvancedSearch(
           (args.length >= 4 &&
             typeof args[2] === "string" &&
             typeof args[3] === "string" &&
-            !isTechniquesString(args[3]) &&
-            !isWhereString(args[3]) &&
-            !isBooleanArg(args[3]) &&
-            !isNumericArg(args[3]) &&
+            (has5thTechniquesArg ||
+              (!isTechniquesString(args[3]) &&
+                !isWhereString(args[3]) &&
+                !isBooleanArg(args[3]) &&
+                !isNumericArg(args[3]))) &&
             (isMainOrTemp || (args.length >= 5 && isSchemaId))));
 
       if (isSchemaFirstCall) {
@@ -179,7 +185,11 @@ export function normalizeTextAdvancedSearch(
         args = [combinedTbl, ...args.slice(2)];
         wasSchemaCombined = true;
       } else if (
-        isSwappedMainOrTemp &&
+        (isSwappedMainOrTemp ||
+          (args.length >= 5 &&
+            !isSchemaId &&
+            isQuotedArg0 &&
+            isSchemaId1)) &&
         ((args.length === 3 &&
           isRecord(args[2]) &&
           (hasColumnOpt(args[2]) || hasSearchTermOpt(args[2]))) ||
@@ -190,10 +200,11 @@ export function normalizeTextAdvancedSearch(
           (args.length >= 4 &&
             typeof args[2] === "string" &&
             typeof args[3] === "string" &&
-            !isTechniquesString(args[3]) &&
-            !isWhereString(args[3]) &&
-            !isBooleanArg(args[3]) &&
-            !isNumericArg(args[3])))
+            (has5thTechniquesArg ||
+              (!isTechniquesString(args[3]) &&
+                !isWhereString(args[3]) &&
+                !isBooleanArg(args[3]) &&
+                !isNumericArg(args[3])))))
       ) {
         const combinedTbl =
           /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
@@ -382,6 +393,8 @@ export function normalizeTextAdvancedSearch(
             markAssigned("limit");
           } else if (!assignedOffset) {
             markAssigned("offset");
+          } else if (!assignedIncludeFacets && (numVal === 0 || numVal === 1)) {
+            markAssigned("includeFacets");
           } else {
             markAssigned("fuzzyThreshold");
           }
