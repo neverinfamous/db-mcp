@@ -273,14 +273,14 @@ export function normalizeJsonInsertAndMerge(
           (["main", "temp"].includes(cleanArg0.toLowerCase()) &&
             !rawCol.startsWith("{") &&
             !rawCol.startsWith("[") &&
-            !/invalid|bad|err|malformed|not[-_]?json/i.test(rawCol)) ||
+            !/invalid|bad|err|malformed|not[\s_-]?json/i.test(rawCol)) ||
           (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
             cleanCol !== "" &&
             !/^(?:true|false|null|-?\d+(?:\.\d+)?)$/i.test(rawCol) &&
             !rawCol.startsWith("{") &&
             !rawCol.startsWith("[") &&
             !rawCol.startsWith("$") &&
-            !/invalid|bad|err|malformed|not[-_]?json/i.test(rawCol) &&
+            !/invalid|bad|err|malformed|not[\s_-]?json/i.test(rawCol) &&
             hasValidFourthMergeArg);
         const isSwappedMainPrefix =
           (["main", "temp"].includes(cleanArg1.toLowerCase()) ||
@@ -291,7 +291,7 @@ export function normalizeJsonInsertAndMerge(
           !args[0].trim().startsWith("$") &&
           !rawCol.startsWith("{") &&
           !rawCol.startsWith("[") &&
-          !/invalid|bad|err|malformed|not[-_]?json/i.test(rawCol) &&
+          !/invalid|bad|err|malformed|not[\s_-]?json/i.test(rawCol) &&
           hasValidFourthMergeArg;
         if (isSwappedMainPrefix) {
           const rawArg0 = args[0].trim();

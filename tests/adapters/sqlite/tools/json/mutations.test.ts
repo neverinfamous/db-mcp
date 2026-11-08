@@ -1111,6 +1111,15 @@ describe("JSON Mutation Tools", () => {
       })) as { success: boolean; code: string; error: string };
       expect(mergeError.success).toBe(false);
       expect(mergeError.code).toBe("VALIDATION_ERROR");
+
+      // 7. Recover from 4-arg shifted merge when invalid string mergeData caused table.column combination
+      const shiftedMergeInvalidStr = (await tools.get("sqlite_json_merge")?.({
+        table: "documents.data",
+        column: "not json",
+        mergeData: { id: 1 },
+      })) as { success: boolean; code: string; error: string };
+      expect(shiftedMergeInvalidStr.success).toBe(false);
+      expect(shiftedMergeInvalidStr.code).toBe("VALIDATION_ERROR");
     });
   });
 });

@@ -131,6 +131,22 @@ export async function resolveDottedTableColumnParam(
             }
           }
         }
+        let isValidDottedMergeCol = false;
+        if (
+          pathsTargetKey === "mergeData" &&
+          prefixExists === null &&
+          typeof rawCol === "string" &&
+          !["main", "temp"].includes(
+            unquoteIdentifier(rawCol.trim()).trim().toLowerCase(),
+          )
+        ) {
+          try {
+            await validateColumnExists(adapter, resolvedPrefix, resolvedSuffix);
+            isValidDottedMergeCol = true;
+          } catch {
+            isValidDottedMergeCol = false;
+          }
+        }
         const isSwappedMainOrPathSchema =
           (pathsTargetKey === "value" &&
             typeof rawCol === "string" &&
@@ -146,6 +162,7 @@ export async function resolveDottedTableColumnParam(
                 !isRecord(params["value"]) &&
                 !Array.isArray(params["value"])))) ||
           (pathsTargetKey === "mergeData" &&
+            !isValidDottedMergeCol &&
             typeof rawCol === "string" &&
             !rawCol.trim().startsWith("{") &&
             splitLastUnquotedDot(rawCol.trim()) === null &&
