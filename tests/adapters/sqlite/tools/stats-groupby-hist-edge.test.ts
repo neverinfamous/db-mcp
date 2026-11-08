@@ -623,6 +623,73 @@ describe("Statistics GroupBy & Histogram Edge Cases", () => {
     expect(corrSingleArgCsv.column2).toBe("y");
     expect(corrSingleArgCsv.correlation).toBe(1);
 
+    await adapter.executeWriteQuery(
+      'CREATE TABLE "dot.p3.tbl" ("col.a" REAL, "col.b" REAL)',
+    );
+    await adapter.executeWriteQuery(
+      'INSERT INTO "dot.p3.tbl" VALUES (1, 10), (2, 20), (3, 30), (4, 40)',
+    );
+
+    const pctDottedTblCol = (await statsApi["statsPercentile"]?.(
+      "dot.p3.tbl.col.a",
+      ['"25"', "'75'"],
+    )) as {
+      success: boolean;
+      column: string;
+      count: number;
+      percentiles: { percentile: number; value: number }[];
+    };
+    expect(pctDottedTblCol.success).toBe(true);
+    expect(pctDottedTblCol.column).toBe("col.a");
+    expect(pctDottedTblCol.count).toBe(4);
+    expect(pctDottedTblCol.percentiles).toEqual([
+      { percentile: 25, value: 1 },
+      { percentile: 75, value: 3 },
+    ]);
+
+    const corrDottedTblColPos = (await statsApi["statsCorrelation"]?.(
+      "dot.p3.tbl.col.a",
+      "col.b",
+    )) as {
+      success: boolean;
+      column1: string;
+      column2: string;
+      correlation: number | null;
+    };
+    expect(corrDottedTblColPos.success).toBe(true);
+    expect(corrDottedTblColPos.column1).toBe("col.a");
+    expect(corrDottedTblColPos.column2).toBe("col.b");
+    expect(corrDottedTblColPos.correlation).toBe(1);
+
+    const corrDottedCol2Second = (await statsApi["statsCorrelation"]?.(
+      "col.a",
+      "dot.p3.tbl.col.b",
+    )) as {
+      success: boolean;
+      column1: string;
+      column2: string;
+      correlation: number | null;
+    };
+    expect(corrDottedCol2Second.success).toBe(true);
+    expect(corrDottedCol2Second.column1).toBe("col.a");
+    expect(corrDottedCol2Second.column2).toBe("col.b");
+    expect(corrDottedCol2Second.correlation).toBe(1);
+
+    const corrTrailingSchemaPos = (await statsApi["statsCorrelation"]?.(
+      "aux_sales.x",
+      "y",
+      "aux_stats",
+    )) as {
+      success: boolean;
+      column1: string;
+      column2: string;
+      correlation: number | null;
+    };
+    expect(corrTrailingSchemaPos.success).toBe(true);
+    expect(corrTrailingSchemaPos.column1).toBe("x");
+    expect(corrTrailingSchemaPos.column2).toBe("y");
+    expect(corrTrailingSchemaPos.correlation).toBe(1);
+
     // Schema-first, swapped stat, BigInt/string limit, and trailing schema/targetColumn/group options
     const gbMain5 = (await statsApi["statsGroupBy"]?.(
       "main",

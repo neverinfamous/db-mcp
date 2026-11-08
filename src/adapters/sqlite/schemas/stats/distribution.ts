@@ -17,7 +17,7 @@ const coerceNumber = (val: unknown): unknown => {
     return val;
   }
   if (typeof val === "string") {
-    const trimmed = val.trim();
+    const trimmed = val.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
     if (trimmed === "") return undefined;
     if (/^0[xbo]/i.test(trimmed)) return val;
     const num = Number(trimmed);
@@ -88,10 +88,11 @@ const coercePercentiles = (val: unknown): unknown => {
         .map((s) => s.trim())
         .filter((s) => s !== "");
     }
-    if (trimmed !== "" && !/^0[xbo]/i.test(trimmed)) {
-      const num = Number(trimmed);
+    const unquotedSingle = trimmed.replace(/^["'`]+|["'`]+$/g, "").trim();
+    if (unquotedSingle !== "" && !/^0[xbo]/i.test(unquotedSingle)) {
+      const num = Number(unquotedSingle);
       if (Number.isFinite(num)) {
-        return [num];
+        return [num === 0 ? 0 : num];
       }
     }
   }

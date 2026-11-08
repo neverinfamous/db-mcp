@@ -6,6 +6,7 @@ import {
   buildStatWhereClause,
   resolveStatWhereAliases,
   splitDottedTableColumn,
+  resolveDottedTableAndColumn,
 } from "./helpers.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -70,6 +71,7 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
           const rec = aliasedParams as Record<string, unknown>;
           if (typeof rec["table"] === "string" && rec["column"] === undefined) {
             const split =
+              (await resolveDottedTableAndColumn(adapter, rec["table"])) ??
               splitDottedTableColumn(rec["table"]) ??
               splitDottedTableColumn(unquoteIdentifier(rec["table"]));
             if (split !== null) {
@@ -82,6 +84,7 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
             rec["table"] === undefined
           ) {
             const split =
+              (await resolveDottedTableAndColumn(adapter, rec["column"])) ??
               splitDottedTableColumn(rec["column"]) ??
               splitDottedTableColumn(unquoteIdentifier(rec["column"]));
             if (split !== null) {
@@ -160,6 +163,24 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
                   input.column = partB;
                 } catch {
                   // ignore
+                }
+              }
+              if (!recovered) {
+                const resolvedCombined = await resolveDottedTableAndColumn(
+                  adapter,
+                  `${input.table}.${input.column}`,
+                );
+                if (resolvedCombined !== null) {
+                  try {
+                    recovered = await validateTableExists(
+                      adapter,
+                      resolvedCombined.table,
+                    );
+                    input.table = resolvedCombined.table;
+                    input.column = resolvedCombined.column;
+                  } catch {
+                    // ignore
+                  }
                 }
               }
             }
