@@ -116,12 +116,35 @@ export async function resolveSingleColumnStatTarget(
         } catch { /* ignore */ }
       }
     }
+    const fmtRef = (s: string): string => {
+      const u = unquoteIdentifier(s.trim());
+      return /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(u)
+        ? u
+        : quoteSingleIdentifier(u);
+    };
     if (!recovered && !tableName.includes(".") && columnName.includes(".")) {
-      const splitCol = splitDottedTableColumn(columnName);
+      const splitCol =
+        (await resolveDottedTableAndColumn(
+          adapter,
+          `${unquoteIdentifier(tableName)}.${unquoteIdentifier(columnName)}`,
+        )) ??
+        (await resolveDottedTableAndColumn(adapter, columnName)) ??
+        splitDottedTableColumn(columnName) ??
+        splitDottedTableColumn(unquoteIdentifier(columnName));
       if (splitCol !== null) {
+        const cleanTbl = unquoteIdentifier(tableName);
+        const cleanSplitTbl = unquoteIdentifier(splitCol.table);
+        const splitHasSchema =
+          cleanSplitTbl
+            .toLowerCase()
+            .startsWith(`${cleanTbl.toLowerCase()}.`) &&
+          cleanSplitTbl.length > cleanTbl.length + 1;
+        const baseSplitTbl = splitHasSchema
+          ? cleanSplitTbl.slice(cleanTbl.length + 1)
+          : cleanSplitTbl;
         for (const cand of [
-          `${tableName}.${splitCol.table}`,
-          `${splitCol.table}.${tableName}`,
+          `${fmtRef(cleanTbl)}.${fmtRef(baseSplitTbl)}`,
+          `${fmtRef(baseSplitTbl)}.${fmtRef(cleanTbl)}`,
         ]) {
           try {
             recovered = await validateTableExists(adapter, cand);
@@ -139,14 +162,16 @@ export async function resolveSingleColumnStatTarget(
       const dotIdx = tableName.indexOf(".");
       const partA = splitTbl?.table ?? tableName.slice(0, dotIdx);
       const partB = splitTbl?.column ?? tableName.slice(dotIdx + 1);
+      const swappedTbl = `${fmtRef(partB)}.${fmtRef(partA)}`;
       try {
-        recovered = await validateTableExists(adapter, `${partB}.${partA}`);
-        tableName = `${partB}.${partA}`;
+        recovered = await validateTableExists(adapter, swappedTbl);
+        tableName = swappedTbl;
       } catch {
         if (!columnName.includes(".")) {
+          const colPrefixedTbl = `${fmtRef(columnName)}.${fmtRef(partA)}`;
           try {
-            recovered = await validateTableExists(adapter, `${columnName}.${partA}`);
-            tableName = `${columnName}.${partA}`;
+            recovered = await validateTableExists(adapter, colPrefixedTbl);
+            tableName = colPrefixedTbl;
             columnName = partB;
           } catch { /* ignore */ }
         }

@@ -1,13 +1,8 @@
 import {
-  validateColumnsExist,
-  validateTableExists,
   isNumericType,
-  formatStatTable,
   buildStatWhereClause,
-  extractBareColumnName,
-  resolveStatWhereAliases,
-  splitDottedTableColumn,
 } from "./helpers.js";
+import { resolveSummaryTargetAndColumns } from "./summary-resolution.js";
 /**
  * Summary Statistics Tool
  *
@@ -15,20 +10,13 @@ import {
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
-import { resolveAliasesMoved } from "../../types.js";
 import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import {
-  quoteSingleIdentifier,
-  unquoteIdentifier,
-} from "../../../../utils/index.js";
-import {
-  formatHandlerError,
-  ValidationError,
-} from "../../../../utils/errors/index.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
+import { formatHandlerError } from "../../../../utils/errors/index.js";
 import {
   StatsSummaryOutputSchema,
   SummaryStatsSchema,
@@ -48,312 +36,13 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Summary Stats"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        let aliasedParams = resolveAliasesMoved(params, {
-          tableName: "table",
-          name: "table",
-          tbl: "table",
-          column: "columns",
-          columnName: "columns",
-          col: "columns",
-          cols: "columns",
-          columnNames: "columns",
-          fields: "columns",
-          field: "columns",
-          selectColumns: "columns",
-          selectColumn: "columns",
-          returnColumns: "columns",
-          select: "columns",
-        });
-        if (
-          typeof aliasedParams === "object" &&
-          aliasedParams !== null &&
-          !Array.isArray(aliasedParams)
-        ) {
-          const rec = aliasedParams as Record<string, unknown>;
-          const rawTable = rec["table"];
-          if (
-            (typeof rawTable !== "string" || rawTable.trim() === "") &&
-            rec["columns"] !== undefined &&
-            rec["columns"] !== null
-          ) {
-            const parsedCols = SummaryStatsSchema.shape.columns.safeParse(rec["columns"]);
-            for (const item of parsedCols.data ?? []) {
-              const split =
-                splitDottedTableColumn(item) ??
-                splitDottedTableColumn(unquoteIdentifier(item));
-              if (split !== null) {
-                rec["table"] = split.table;
-                break;
-              }
-            }
-          }
-        }
-        aliasedParams = resolveStatWhereAliases(aliasedParams);
-        const input = SummaryStatsSchema.parse(aliasedParams);
-
-        let tableName = input.table ?? input.tableName;
-        if (tableName === undefined || tableName === null)
-          throw new ValidationError("table is required");
-
-        let effectiveColumns = input.columns;
-        let tableCheck: { schema: string; table: string };
-        try {
-          tableCheck = await validateTableExists(adapter, tableName);
-        } catch (tableErr: unknown) {
-          let recovered: { schema: string; table: string } | undefined;
-          if (
-            effectiveColumns === undefined &&
-            (tableName.includes(",") ||
-              (tableName.trim().startsWith("[") && tableName.trim().endsWith("]")))
-          ) {
-            const parsedCols = SummaryStatsSchema.shape.columns.safeParse(tableName);
-            for (const item of parsedCols.data ?? []) {
-              const splitItem =
-                splitDottedTableColumn(item) ??
-                splitDottedTableColumn(unquoteIdentifier(item));
-              if (splitItem !== null) {
-                try {
-                  recovered = await validateTableExists(adapter, splitItem.table);
-                  tableName = splitItem.table;
-                  effectiveColumns = parsedCols.data;
-                } catch {
-                  // ignore
-                }
-                break;
-              }
-            }
-          }
-          if (!recovered && tableName.includes(".")) {
-            const dotIdx = tableName.indexOf(".");
-            const swapped = `${tableName.slice(dotIdx + 1)}.${tableName.slice(0, dotIdx)}`;
-            try {
-              recovered = await validateTableExists(adapter, swapped);
-              tableName = swapped;
-            } catch {
-              // ignore
-            }
-            const split = !recovered
-              ? (splitDottedTableColumn(tableName) ??
-                splitDottedTableColumn(unquoteIdentifier(tableName)))
-              : null;
-            if (split !== null) {
-              if (effectiveColumns === undefined) {
-                try {
-                  recovered = await validateTableExists(adapter, split.table);
-                  tableName = split.table;
-                  effectiveColumns = [split.column];
-                } catch {
-                  // ignore
-                }
-              } else {
-                try {
-                  const splitTableCheck = await validateTableExists(adapter, split.table);
-                  await validateColumnsExist(adapter, split.table, [
-                    split.column,
-                    ...effectiveColumns.filter((c) => c !== "*"),
-                  ]);
-                  recovered = splitTableCheck;
-                  tableName = split.table;
-                  effectiveColumns = [split.column, ...effectiveColumns];
-                } catch {
-                  const firstCol = effectiveColumns[0];
-                  const restCols = effectiveColumns.slice(1);
-                  if (firstCol !== undefined && !firstCol.includes(".") && !split.table.includes(".")) {
-                    try {
-                      const schemaTable = `${firstCol}.${split.table}`;
-                      const schemaTableCheck = await validateTableExists(adapter, schemaTable);
-                      await validateColumnsExist(adapter, schemaTable, [
-                        split.column,
-                        ...restCols.filter((c) => c !== "*"),
-                      ]);
-                      recovered = schemaTableCheck;
-                      tableName = schemaTable;
-                      effectiveColumns = [split.column, ...restCols];
-                    } catch {
-                      // ignore
-                    }
-                  }
-                }
-              }
-            }
-          } else if (!recovered && effectiveColumns !== undefined && effectiveColumns.length >= 1) {
-            const firstCol = effectiveColumns[0];
-            const restCols = effectiveColumns.length > 1 ? effectiveColumns.slice(1) : undefined;
-            if (firstCol !== undefined && !firstCol.includes(".")) {
-              for (const candidate of [`${tableName}.${firstCol}`, `${firstCol}.${tableName}`]) {
-                try {
-                  recovered = await validateTableExists(adapter, candidate);
-                  tableName = candidate;
-                  effectiveColumns = restCols;
-                  break;
-                } catch {
-                  // ignore
-                }
-              }
-            } else if (firstCol !== undefined) {
-              const splitCol =
-                splitDottedTableColumn(firstCol) ??
-                splitDottedTableColumn(unquoteIdentifier(firstCol));
-              if (splitCol !== null && !splitCol.table.includes(".")) {
-                for (const candidate of [`${tableName}.${splitCol.table}`, `${splitCol.table}.${tableName}`]) {
-                  try {
-                    recovered = await validateTableExists(adapter, candidate);
-                    tableName = candidate;
-                    break;
-                  } catch {
-                    // ignore
-                  }
-                }
-              }
-            }
-          }
-          if (!recovered) throw tableErr;
-          tableCheck = recovered;
-        }
-        let table = formatStatTable(tableName, tableCheck);
-
-        const fetchTableColumns = async (
-          tc: { schema: string; table: string },
-          tName: string,
-        ): Promise<{ name: string; type: string; hidden: number }[]> => {
-          const pragmaQuery = tc.schema
-            ? "SELECT name, type, hidden FROM pragma_table_xinfo(?, ?)"
-            : "SELECT name, type, hidden FROM pragma_table_xinfo(?)";
-          const pragmaParams: unknown[] = tc.schema ? [tc.table, tc.schema] : [tc.table];
-          let cols: { name: string; type: string; hidden: number }[];
-          try {
-            const pragmaRes = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
-            cols = (pragmaRes.rows ?? [])
-              .map((r) => ({
-                name: typeof r["name"] === "string" ? r["name"] : "",
-                type: typeof r["type"] === "string" ? r["type"] : "",
-                hidden: Number(r["hidden"] ?? 0),
-              }))
-              .filter((c) => c.name !== "");
-          } catch {
-            cols = [];
-          }
-          if (cols.length === 0) {
-            try {
-              const tableInfo = await adapter.describeTable(tName);
-              cols = (tableInfo.columns ?? []).map((c) => ({
-                name: c.name,
-                type: c.type ?? "",
-                hidden: 0,
-              }));
-            } catch {
-              cols = [];
-            }
-          }
-          return cols;
-        };
-
-        let tableColumns = await fetchTableColumns(tableCheck, tableName);
-        const buildColMap = (
-          cols: { name: string; type: string; hidden: number }[],
-        ): Map<string, { canonicalName: string; type: string; hidden: number }> =>
-          new Map(
-            cols.map((c) => [
-              c.name.toLowerCase(),
-              { canonicalName: c.name, type: c.type.toLowerCase(), hidden: c.hidden },
-            ]),
-          );
-        let columnTypeMap = buildColMap(tableColumns);
-
-        if (!tableName.includes(".") && effectiveColumns !== undefined && effectiveColumns.length >= 1) {
-          const firstCol = effectiveColumns[0];
-          if (
-            firstCol !== undefined &&
-            !firstCol.includes(".") &&
-            !columnTypeMap.has(firstCol.toLowerCase()) &&
-            !["rowid", "oid", "_rowid_", "*"].includes(firstCol.toLowerCase())
-          ) {
-            if (tableCheck.schema.toLowerCase() === firstCol.toLowerCase()) {
-              tableName = `${tableCheck.schema}.${tableCheck.table}`;
-              effectiveColumns = effectiveColumns.length > 1 ? effectiveColumns.slice(1) : undefined;
-            } else {
-              try {
-                const altCheck = await validateTableExists(adapter, `${firstCol}.${tableName}`);
-                tableName = `${firstCol}.${tableName}`;
-                tableCheck = altCheck;
-                table = formatStatTable(tableName, tableCheck);
-                effectiveColumns = effectiveColumns.length > 1 ? effectiveColumns.slice(1) : undefined;
-                tableColumns = await fetchTableColumns(tableCheck, tableName);
-                columnTypeMap = buildColMap(tableColumns);
-              } catch {
-                // ignore
-              }
-            }
-          }
-        }
-
-        const isFtsTable = tableColumns.some(
-          (c) => c.hidden === 1 && c.name.toLowerCase() === tableCheck.table.toLowerCase(),
+        const resolvedTarget = await resolveSummaryTargetAndColumns(
+          adapter,
+          params,
         );
-        const isWildcardColumn = (col: string): boolean =>
-          !columnTypeMap.has("*") &&
-          (col === "*" ||
-            (!/["'`\]]\s*$/.test(col) &&
-              extractBareColumnName(col, tableCheck.table, tableCheck.schema) === "*"));
-
-        let resolvedCols: {
-          outputName: string;
-          sqlCol: string;
-          type: string;
-          hidden: number;
-          isExplicit: boolean;
-        }[];
-        if (effectiveColumns !== undefined) {
-          const explicitColsToValidate = effectiveColumns.filter((c) => !isWildcardColumn(c));
-          const validatedCols =
-            explicitColsToValidate.length > 0
-              ? await validateColumnsExist(adapter, tableName, explicitColsToValidate)
-              : [];
-          const seenWildcardCols = new Set<string>(validatedCols.map((c) => c.toLowerCase()));
-          let validatedIdx = 0;
-          resolvedCols = [];
-          for (const rawInputCol of effectiveColumns) {
-            if (isWildcardColumn(rawInputCol)) {
-              for (const c of tableColumns) {
-                if (c.hidden !== 1 && isNumericType(c.type)) {
-                  const lower = c.name.toLowerCase();
-                  if (!seenWildcardCols.has(lower)) {
-                    seenWildcardCols.add(lower);
-                    resolvedCols.push({
-                      outputName: c.name,
-                      sqlCol: c.name,
-                      type: c.type.toLowerCase(),
-                      hidden: c.hidden,
-                      isExplicit: false,
-                    });
-                  }
-                }
-              }
-              continue;
-            }
-            const rawColName = validatedCols[validatedIdx++] ?? rawInputCol;
-            const isRowid = ["rowid", "oid", "_rowid_"].includes(rawColName.toLowerCase());
-            const matched = columnTypeMap.get(rawColName.toLowerCase());
-            const canonicalName = matched?.canonicalName ?? rawColName;
-            resolvedCols.push({
-              outputName: canonicalName,
-              sqlCol: canonicalName,
-              type: matched?.type ?? (isRowid ? "integer" : ""),
-              hidden: matched?.hidden ?? 0,
-              isExplicit: true,
-            });
-          }
-        } else {
-          resolvedCols = tableColumns
-            .filter((c) => c.hidden !== 1 && isNumericType(c.type))
-            .map((c) => ({
-              outputName: c.name,
-              sqlCol: c.name,
-              type: c.type.toLowerCase(),
-              hidden: c.hidden,
-              isExplicit: false,
-            }));
-        }
+        const { input, tableName, table, tableCheck, isFtsTable } =
+          resolvedTarget;
+        let { resolvedCols } = resolvedTarget;
 
         const { whereSql, whereParams: queryParams } = await buildStatWhereClause(
           adapter,

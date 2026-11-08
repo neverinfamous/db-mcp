@@ -320,7 +320,7 @@ export function normalizeStatsDistinctAndSummary(
       const isSwappedMainOrTemp =
         !isKnownSchema &&
         ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
-        !cleanArg0.includes(".");
+        (!cleanArg0.includes(".") || args.length >= 3);
       const thirdIsColsRecord =
         args.length >= 3 &&
         isRecord(args[2]) &&
@@ -363,13 +363,15 @@ export function normalizeStatsDistinctAndSummary(
         cleanArg1 !== "" &&
         !["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         !isWhereString(args[1]) &&
-        (!rawTbl.includes(".") || /^["'`[].*["'`\]]$/.test(rawTbl))
+        (!rawTbl.includes(".") ||
+          /^["'`[].*["'`\]]$/.test(rawTbl) ||
+          args.length >= 3)
       ) {
         const combinedTbl =
           /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
-          /^["'`[].*["'`\]]$/.test(rawTbl)
+          (/^["'`[].*["'`\]]$/.test(rawTbl) && !cleanArg1.includes("."))
             ? `${cleanArg0}.${rawTbl}`
-            : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
+            : `"${cleanArg0}"."${cleanArg1.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
       } else if (
         isSwappedMainOrTemp &&
@@ -378,9 +380,9 @@ export function normalizeStatsDistinctAndSummary(
       ) {
         const combinedTbl =
           /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
-          /^["'`[].*["'`\]]$/.test(rawArg0)
+          (/^["'`[].*["'`\]]$/.test(rawArg0) && !cleanArg0.includes("."))
             ? `${cleanArg1}.${rawArg0}`
-            : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
+            : `"${cleanArg1}"."${cleanArg0.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
       }
     }

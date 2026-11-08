@@ -309,4 +309,141 @@ describe("Statistics Summary & Frequency Edge Cases", () => {
     expect(distinctMultiDotSwap.column).toBe("my.col");
     expect(distinctMultiDotSwap.distinctCount).toBe(3);
   });
+
+  it("resolves multi-dot table/column, swapped schema, and trailing schema permutations in statsSummary and statsFrequency", async () => {
+    await adapter.executeScript("ATTACH DATABASE ':memory:' AS aux_p5b");
+    await adapter.executeWriteQuery(
+      'CREATE TABLE aux_p5b."dot.aux" (id INTEGER PRIMARY KEY, "col.x" INTEGER, tag TEXT)',
+    );
+    await adapter.executeWriteQuery(
+      'INSERT INTO aux_p5b."dot.aux" ("col.x", tag) VALUES (5, \'T1\'), (15, \'T1\'), (25, \'T2\')',
+    );
+    await adapter.executeWriteQuery(
+      "CREATE TABLE aux_p5b.aux_metrics (id INTEGER PRIMARY KEY, score REAL, \"my.val\" INTEGER, category TEXT)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO aux_p5b.aux_metrics (score, \"my.val\", category) VALUES (10.5, 100, 'A'), (20.5, 200, 'A'), (30.0, 300, 'B')",
+    );
+
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      timestamp: new Date(),
+      requestId: "test-req-p5b-dot",
+    });
+    const bindings = api.createSandboxBindings();
+    const statsApi = bindings["stats"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+    const summaryFn = statsApi["statsSummary"];
+    const freqFn = statsApi["statsFrequency"];
+    if (!summaryFn || !freqFn) {
+      throw new Error("statsSummary or statsFrequency missing");
+    }
+
+    // 1-arg string and array multi-dot table.column on statsSummary
+    const sumSingleMultiDot = (await summaryFn("dot.aux.col.x")) as {
+      success: boolean;
+      summaries: { column: string; count: number; avg: number }[];
+    };
+    expect(sumSingleMultiDot.success).toBe(true);
+    expect(sumSingleMultiDot.summaries[0]?.column).toBe("col.x");
+    expect(sumSingleMultiDot.summaries[0]?.avg).toBe(15);
+
+    const sumArrMultiDot = (await summaryFn(["dot.aux.col.x"])) as {
+      success: boolean;
+      summaries: { column: string; count: number; avg: number }[];
+    };
+    expect(sumArrMultiDot.success).toBe(true);
+    expect(sumArrMultiDot.summaries[0]?.column).toBe("col.x");
+    expect(sumArrMultiDot.summaries[0]?.avg).toBe(15);
+
+    // 2-arg (schema, dottedTable) and swapped (dottedTable, schema)
+    const sumSchemaDottedTbl = (await summaryFn("aux_p5b", "dot.aux")) as {
+      success: boolean;
+      summaries: { column: string }[];
+    };
+    expect(sumSchemaDottedTbl.success).toBe(true);
+    expect(sumSchemaDottedTbl.summaries).toHaveLength(2);
+
+    const sumDottedTblSchema = (await summaryFn("dot.aux", "aux_p5b")) as {
+      success: boolean;
+      summaries: { column: string }[];
+    };
+    expect(sumDottedTblSchema.success).toBe(true);
+    expect(sumDottedTblSchema.summaries).toHaveLength(2);
+
+    // 3-arg (schema, dottedTable, [cols]) and swapped (dottedTable, schema, [cols])
+    const sum3SchemaDot = (await summaryFn("aux_p5b", "dot.aux", [
+      "col.x",
+    ])) as {
+      success: boolean;
+      summaries: { column: string; avg: number }[];
+    };
+    expect(sum3SchemaDot.success).toBe(true);
+    expect(sum3SchemaDot.summaries[0]?.column).toBe("col.x");
+    expect(sum3SchemaDot.summaries[0]?.avg).toBe(15);
+
+    const sum3DotSchema = (await summaryFn("dot.aux", "aux_p5b", [
+      "col.x",
+    ])) as {
+      success: boolean;
+      summaries: { column: string; avg: number }[];
+    };
+    expect(sum3DotSchema.success).toBe(true);
+    expect(sum3DotSchema.summaries[0]?.column).toBe("col.x");
+    expect(sum3DotSchema.summaries[0]?.avg).toBe(15);
+
+    // 3-arg ("table.col1", "col2", "schema") trailing schema
+    const sumTrailingSchema = (await summaryFn(
+      "aux_metrics.score",
+      "my.val",
+      "aux_p5b",
+    )) as {
+      success: boolean;
+      summaries: { column: string; count: number }[];
+    };
+    expect(sumTrailingSchema.success).toBe(true);
+    expect(sumTrailingSchema.summaries.map((s) => s.column)).toEqual([
+      "score",
+      "my.val",
+    ]);
+
+    // statsFrequency 2-arg (schema, multiDotCol) & swapped (multiDotCol, schema) & 3-arg swapped (dottedTable, schema, col)
+    const freqSchemaMultiDot = (await freqFn(
+      "aux_p5b",
+      "dot.aux.col.x",
+    )) as {
+      success: boolean;
+      column: string;
+      distinctValues: number;
+    };
+    expect(freqSchemaMultiDot.success).toBe(true);
+    expect(freqSchemaMultiDot.column).toBe("col.x");
+    expect(freqSchemaMultiDot.distinctValues).toBe(3);
+
+    const freqMultiDotSchema = (await freqFn(
+      "dot.aux.col.x",
+      "aux_p5b",
+    )) as {
+      success: boolean;
+      column: string;
+      distinctValues: number;
+    };
+    expect(freqMultiDotSchema.success).toBe(true);
+    expect(freqMultiDotSchema.column).toBe("col.x");
+    expect(freqMultiDotSchema.distinctValues).toBe(3);
+
+    const freqSwappedDotTbl = (await freqFn(
+      "dot.aux",
+      "aux_p5b",
+      "tag",
+    )) as {
+      success: boolean;
+      column: string;
+      distinctValues: number;
+    };
+    expect(freqSwappedDotTbl.success).toBe(true);
+    expect(freqSwappedDotTbl.column).toBe("tag");
+    expect(freqSwappedDotTbl.distinctValues).toBe(2);
+  });
 });
