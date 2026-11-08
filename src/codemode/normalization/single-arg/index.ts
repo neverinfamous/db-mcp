@@ -24,6 +24,17 @@ export function normalizeSingleArg(
   isListViews: boolean,
   isListVirtualTables: boolean,
 ): unknown {
+  if (
+    arg !== null &&
+    (arg instanceof Map ||
+      Object.prototype.toString.call(arg) === "[object Map]") &&
+    (paramMapping === "query" ||
+      paramMapping === "sql" ||
+      (Array.isArray(paramMapping) &&
+        (paramMapping[0] === "query" || paramMapping[0] === "sql")))
+  ) {
+    arg = Object.fromEntries(arg as Iterable<[unknown, unknown]>);
+  }
   if (arg === null || isBinaryOrDateValue(arg)) {
     if (
       arg !== null &&

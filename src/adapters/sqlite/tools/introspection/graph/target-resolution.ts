@@ -16,7 +16,24 @@ export function mapStrictAliases(
   if (typeof params !== "object" || params === null || Array.isArray(params)) {
     return params;
   }
-  const obj: Record<string, unknown> = { ...params };
+  if (
+    params instanceof Set ||
+    Object.prototype.toString.call(params) === "[object Set]" ||
+    ArrayBuffer.isView(params) ||
+    params instanceof ArrayBuffer
+  ) {
+    return params;
+  }
+  const obj: Record<string, unknown> =
+    params instanceof Map ||
+    Object.prototype.toString.call(params) === "[object Map]"
+      ? Object.fromEntries(
+          Array.from(
+            (params as Map<unknown, unknown>).entries(),
+            ([k, v]) => [String(k), v],
+          ),
+        )
+      : { ...params };
   const isUnsetCanonical = (val: unknown): boolean => {
     if (val === undefined || val === null) return true;
     if (typeof val === "string") {
@@ -28,6 +45,18 @@ export function mapStrictAliases(
       Object.prototype.toString.call(val) === "[object Set]"
     ) {
       return Array.from(val as Iterable<unknown>).length === 0;
+    }
+    if (
+      val instanceof Map ||
+      Object.prototype.toString.call(val) === "[object Map]"
+    ) {
+      return (val as Map<unknown, unknown>).size === 0;
+    }
+    if (
+      typeof val === "object" &&
+      Object.prototype.toString.call(val) === "[object Object]"
+    ) {
+      return Object.keys(val).length === 0;
     }
     return false;
   };

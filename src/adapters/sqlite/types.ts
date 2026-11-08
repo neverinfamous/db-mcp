@@ -175,9 +175,22 @@ export function resolveAliases(
       (obj[canonical] === undefined ||
         (obj[canonical] === null && obj[alias] !== null) ||
         (typeof obj[canonical] === "string" &&
-          obj[canonical].trim() === "" &&
+          obj[canonical]
+            .trim()
+            .replace(/^([`"'])(.*)\1$/, "$2")
+            .trim() === "" &&
           obj[alias] !== null &&
-          canonical !== "filepath")) &&
+          canonical !== "filepath") ||
+        (Array.isArray(obj[canonical]) &&
+          obj[canonical].length === 0 &&
+          obj[alias] !== null) ||
+        (typeof obj[canonical] === "object" &&
+          obj[canonical] !== null &&
+          !Array.isArray(obj[canonical]) &&
+          Object.prototype.toString.call(obj[canonical]) ===
+            "[object Object]" &&
+          Object.keys(obj[canonical]).length === 0 &&
+          obj[alias] !== null)) &&
       obj[alias] !== undefined
     ) {
       obj[canonical] = obj[alias];

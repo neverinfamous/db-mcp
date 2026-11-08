@@ -24,51 +24,88 @@ export function normalizeIntrospectionAuditAndPlan(
       methodName === "cost" ||
       scopedKey === "performance.queryCost" ||
       scopedKey === "performance.cost") &&
-    args.length >= 2 &&
-    typeof args[0] === "string"
+    args.length >= 2
   ) {
-    const unquotedSql = args[0].replace(
-      /'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|\/\*[\s\S]*?\*\/|--[^\r\n]*/g,
-      " ",
-    );
-    const hasUnquotedQMark = /\?(?:\d+)?/.test(unquotedSql);
-    const hasNamedPlaceholder = /[:$@][A-Za-z_][A-Za-z0-9_]*/.test(unquotedSql);
-    const lastArg = args[args.length - 1];
-    const hasTrailingOpts =
-      args.length >= 3 &&
-      isRecord(lastArg) &&
-      !isBinaryOrDateValue(lastArg);
-    const bindArgsCount = hasTrailingOpts ? args.length - 2 : args.length - 1;
-    const isScalarStringBindVal = (s: string): boolean => {
-      if (bindArgsCount >= 2) return true;
-      const trimmed = s.trim();
-      if (!/^(\[[\s\S]*\]|\{[\s\S]*\})$/.test(trimmed)) return true;
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (Array.isArray(parsed)) return false;
-        if (typeof parsed === "object" && parsed !== null) {
-          return hasUnquotedQMark && !hasNamedPlaceholder;
-        }
-        return true;
-      } catch {
-        return hasUnquotedQMark;
+    const isBlankSqlArg = (v: unknown): boolean =>
+      typeof v === "string" &&
+      v.trim().replace(/^([`"'])(.*)\1$/, "$2").trim() === "";
+    if (
+      typeof args[1] === "string" &&
+      !isBlankSqlArg(args[1]) &&
+      (args[0] === undefined || args[0] === null || isBlankSqlArg(args[0]))
+    ) {
+      args = [args[1], ...args.slice(2)];
+    } else if (
+      typeof args[1] === "string" &&
+      !isBlankSqlArg(args[1]) &&
+      isRecord(args[0]) &&
+      !isBinaryOrDateValue(args[0])
+    ) {
+      const arg0 = args[0];
+      const hasValidQueryInArg0 = [
+        "query",
+        "sql",
+        "statement",
+        "q",
+        "sqlQuery",
+        "sql_query",
+      ].some((k) => typeof arg0[k] === "string" && !isBlankSqlArg(arg0[k]));
+      if (!hasValidQueryInArg0) {
+        args = [args[1], ...args.slice(2), arg0];
       }
-    };
-    const isScalarBindVal = (v: unknown): boolean =>
-      typeof v === "number" ||
-      typeof v === "bigint" ||
-      typeof v === "boolean" ||
-      (v === null && (args.length >= 3 || hasUnquotedQMark)) ||
-      v instanceof Date ||
-      Object.prototype.toString.call(v) === "[object Date]" ||
-      v instanceof Uint8Array ||
-      Object.prototype.toString.call(v) === "[object Uint8Array]" ||
-      (typeof Buffer !== "undefined" && Buffer.isBuffer(v)) ||
-      (typeof v === "string" && isScalarStringBindVal(v));
-    if (isScalarBindVal(args[1])) {
-      args = hasTrailingOpts
-        ? [args[0], args.slice(1, -1), lastArg]
-        : [args[0], args.slice(1)];
+    }
+    if (args.length >= 2 && typeof args[0] === "string") {
+      const unquotedSql = args[0].replace(
+        /'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|\/\*[\s\S]*?\*\/|--[^\r\n]*/g,
+        " ",
+      );
+      const qMarks = unquotedSql.match(/\?(?:\d+)?/g);
+      const qMarkCount = qMarks ? qMarks.length : 0;
+      const hasUnquotedQMark = qMarkCount > 0;
+      const hasNamedPlaceholder = /[:$@][A-Za-z_][A-Za-z0-9_]*/.test(unquotedSql);
+      const lastArg = args[args.length - 1];
+      const hasTrailingOpts =
+        args.length >= 3 &&
+        isRecord(lastArg) &&
+        !isBinaryOrDateValue(lastArg);
+      const bindArgsCount = hasTrailingOpts ? args.length - 2 : args.length - 1;
+      const isScalarStringBindVal = (s: string): boolean => {
+        if (bindArgsCount >= 2) return true;
+        const trimmed = s.trim();
+        if (!/^(\[[\s\S]*\]|\{[\s\S]*\})$/.test(trimmed)) return true;
+        try {
+          const parsed: unknown = JSON.parse(trimmed);
+          if (Array.isArray(parsed)) {
+            return (
+              hasUnquotedQMark &&
+              !hasNamedPlaceholder &&
+              parsed.length !== qMarkCount
+            );
+          }
+          if (typeof parsed === "object" && parsed !== null) {
+            return hasUnquotedQMark && !hasNamedPlaceholder;
+          }
+          return true;
+        } catch {
+          return hasUnquotedQMark;
+        }
+      };
+      const isScalarBindVal = (v: unknown): boolean =>
+        typeof v === "number" ||
+        typeof v === "bigint" ||
+        typeof v === "boolean" ||
+        (v === null && (args.length >= 3 || hasUnquotedQMark)) ||
+        v instanceof Date ||
+        Object.prototype.toString.call(v) === "[object Date]" ||
+        v instanceof Uint8Array ||
+        Object.prototype.toString.call(v) === "[object Uint8Array]" ||
+        (typeof Buffer !== "undefined" && Buffer.isBuffer(v)) ||
+        (typeof v === "string" && isScalarStringBindVal(v));
+      if (isScalarBindVal(args[1])) {
+        args = hasTrailingOpts
+          ? [args[0], args.slice(1, -1), lastArg]
+          : [args[0], args.slice(1)];
+      }
     }
   }
   if (

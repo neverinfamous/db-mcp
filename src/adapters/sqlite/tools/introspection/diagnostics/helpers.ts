@@ -124,7 +124,7 @@ export function isSyntheticPlanTarget(
   if (targetTable === undefined || targetTable === "") return false;
   const targetUpper = targetTable.toUpperCase();
   if (!localSyntheticTables.has(targetUpper)) return false;
-  if (dynamicSyntheticTables.has(targetUpper) || !SYNTHETIC_TABLES.has(targetUpper)) {
+  if (dynamicSyntheticTables.has(targetUpper)) {
     return true;
   }
   const escaped = targetTable.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -153,13 +153,15 @@ export function collectLocalSyntheticTables(
     if (synthMatch?.[1] !== undefined && synthMatch[1] !== "") {
       localSyntheticTables.add(synthMatch[1].trim().toUpperCase());
     }
-    const valuesMatch = /([0-9]+-ROW\s+VALUES\s+CLAUSE|[0-9]+\s+CONSTANT\s+ROWS?)/i.exec(detail);
-    if (valuesMatch?.[1] !== undefined && valuesMatch[1] !== "") {
-      localSyntheticTables.add(valuesMatch[1].toUpperCase());
-    }
-    const subqMatch = /(?:\bSUBQUERY\s+\d+\b|\(SUBQUERY-\d+\))/i.exec(detail);
-    if (subqMatch?.[0] !== undefined && subqMatch[0] !== "") {
-      localSyntheticTables.add(subqMatch[0].toUpperCase());
+    if (includeStatic) {
+      const valuesMatch = /([0-9]+-ROW\s+VALUES\s+CLAUSE|[0-9]+\s+CONSTANT\s+ROWS?)/i.exec(detail);
+      if (valuesMatch?.[1] !== undefined && valuesMatch[1] !== "") {
+        localSyntheticTables.add(valuesMatch[1].toUpperCase());
+      }
+      const subqMatch = /(?:\bSUBQUERY\s+\d+\b|\(SUBQUERY-\d+\))/i.exec(detail);
+      if (subqMatch?.[0] !== undefined && subqMatch[0] !== "") {
+        localSyntheticTables.add(subqMatch[0].toUpperCase());
+      }
     }
   }
   return localSyntheticTables;
@@ -336,10 +338,16 @@ export function resolveTableAliasFromSql(
   localSyntheticTables: Set<string>,
 ): string {
   const upper = tableOrAlias.toUpperCase();
+  const isValuesOrSubqPattern =
+    /^(?:[0-9]+-ROW\s+VALUES\s+CLAUSE|[0-9]+\s+CONSTANT\s+ROWS?|SUBQUERY\s+\d+|\(SUBQUERY-\d+\))$/i.test(
+      upper,
+    );
   if (
     tableOrAlias === "" ||
     tableOrAlias === "unknown" ||
-    (localSyntheticTables.has(upper) && !SYNTHETIC_TABLES.has(upper))
+    (localSyntheticTables.has(upper) &&
+      !SYNTHETIC_TABLES.has(upper) &&
+      !isValuesOrSubqPattern)
   ) {
     return tableOrAlias;
   }

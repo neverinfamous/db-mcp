@@ -189,7 +189,7 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
               dynamicSyntheticTables,
             );
 
-            if (valuesMatch?.[1] !== undefined) {
+            if (valuesMatch?.[1] !== undefined && isSyntheticTarget) {
               cost += Math.min(50, Math.max(1, Number(valuesMatch[1])));
             } else if (
               isSyntheticTarget &&

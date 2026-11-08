@@ -405,55 +405,37 @@ describe("Performance Tools", () => {
         ...args: unknown[]
       ) => Promise<{ success: boolean; cost: number }>;
 
-      const cmQuotedIdent = await explainFn(
-        'SELECT 1 AS ":params" FROM items WHERE id = ?',
-        { params: [1] },
-      );
-      const cmDashLiteral = await costFn(
-        "SELECT '--' AS c FROM items WHERE id = :params",
-        { params: 1 },
-      );
-      const cmBlockLiteral = await costFn(
-        "SELECT '/*' AS a FROM items WHERE id = :values AND category = '*/'",
-        { values: 1 },
-      );
-      const cmJsonOpts = await explainFn(
-        "SELECT * FROM items WHERE id = ?",
-        { params: "[1]" },
-      );
-      const cmVariadicExplain = await explainFn(
-        "SELECT * FROM items WHERE category = ? AND val > ?",
-        "A",
-        10,
-      );
-      const cmVariadicCost = await costFn(
-        "SELECT * FROM items WHERE id = ?",
-        1,
-      );
+      const cmQuotedIdent = await explainFn('SELECT 1 AS ":params" FROM items WHERE id = ?', { params: [1] });
+      const cmDashLiteral = await costFn("SELECT '--' AS c FROM items WHERE id = :params", { params: 1 });
+      const cmBlockLiteral = await costFn("SELECT '/*' AS a FROM items WHERE id = :values AND category = '*/'", { values: 1 });
+      const cmJsonOpts = await explainFn("SELECT * FROM items WHERE id = ?", { params: "[1]" });
+      const cmVariadicExplain = await explainFn("SELECT * FROM items WHERE category = ? AND val > ?", "A", 10);
+      const cmVariadicCost = await costFn("SELECT * FROM items WHERE id = ?", 1);
       const cmAliasQ = await explainFn({ q: "SELECT 1" });
       const cmAliasSqlQuery = await costFn({ sqlQuery: "SELECT 1" });
       const cmAliasSqlQuerySnake = await explainFn({ sql_query: "SELECT 1" });
-      const cmNullBind = await explainFn(
-        "SELECT * FROM items WHERE category IS ?",
-        null,
-      );
-      const cmNullNoPlaceholder = await explainFn(
-        "SELECT * FROM items WHERE id = 1",
-        null,
-      );
-      const cmBracketStr = await explainFn(
-        "SELECT * FROM items WHERE category = ?",
-        "[tag]",
-      );
-      const cmJsonObjStrForQMark = await costFn(
-        "SELECT * FROM items WHERE category = ?",
-        '{"role":"admin"}',
-      );
-      const cmVariadicBracketStr = await explainFn(
-        "SELECT * FROM items WHERE category = ? AND val > ?",
-        "[1]",
-        10,
-      );
+      const cmNullBind = await explainFn("SELECT * FROM items WHERE category IS ?", null);
+      const cmNullNoPlaceholder = await explainFn("SELECT * FROM items WHERE id = 1", null);
+      const cmBracketStr = await explainFn("SELECT * FROM items WHERE category = ?", "[tag]");
+      const cmJsonObjStrForQMark = await costFn("SELECT * FROM items WHERE category = ?", '{"role":"admin"}');
+      const cmVariadicBracketStr = await explainFn("SELECT * FROM items WHERE category = ? AND val > ?", "[1]", 10);
+      const cmJsonArrScalarFor1QMark = await explainFn("SELECT json_extract(?, '$[0]')", "[10, 20]");
+      const cmMapSingleArg = await explainFn(new Map<string, unknown>([["query", "SELECT 1"]]));
+      const cmEmptyFirstWithOpts = await explainFn("", { query: "SELECT 1" });
+      const cmOptsFirstStrSecond = await costFn({ parameters: [1] }, "SELECT * FROM items WHERE id = ?");
+      const cmNullFirstStrSecond = await costFn(null, "SELECT * FROM items WHERE id = 1");
+      const quotedEmptyWithSql = (await tools.get("sqlite_explain_query")?.({
+        query: '""', sql: "SELECT * FROM items WHERE id = ?", parameters: [], params: [1],
+      })) as { success: boolean };
+      const emptyObjParamsWithAlias = (await tools.get("sqlite_query_cost")?.({
+        query: "SELECT * FROM items WHERE id = :id", parameters: {}, params: { id: 1 },
+      })) as { success: boolean; cost: number };
+      const valuesAliasCost = (await tools.get("sqlite_query_cost")?.({
+        query: 'SELECT * FROM items AS "3-row values clause"',
+      })) as { success: boolean; cost: number };
+      const subqAliasPlan = (await tools.get("sqlite_query_plan")?.({
+        sql: 'SELECT * FROM items AS "subquery 1"',
+      })) as { success: boolean; analysis: { fullScans: string[] }; plan: { table?: string }[] };
       expect(cmQuotedIdent.success).toBe(true);
       expect(cmDashLiteral.success).toBe(true);
       expect(cmDashLiteral.cost).toBe(1);
@@ -471,6 +453,21 @@ describe("Performance Tools", () => {
       expect(cmBracketStr.success).toBe(true);
       expect(cmJsonObjStrForQMark.success).toBe(true);
       expect(cmVariadicBracketStr.success).toBe(true);
+      expect(cmJsonArrScalarFor1QMark.success).toBe(true);
+      expect(cmMapSingleArg.success).toBe(true);
+      expect(cmEmptyFirstWithOpts.success).toBe(true);
+      expect(cmOptsFirstStrSecond.success).toBe(true);
+      expect(cmOptsFirstStrSecond.cost).toBe(1);
+      expect(cmNullFirstStrSecond.success).toBe(true);
+      expect(cmNullFirstStrSecond.cost).toBe(1);
+      expect(quotedEmptyWithSql.success).toBe(true);
+      expect(emptyObjParamsWithAlias.success).toBe(true);
+      expect(emptyObjParamsWithAlias.cost).toBe(1);
+      expect(valuesAliasCost.success).toBe(true);
+      expect(valuesAliasCost.cost).toBe(1000);
+      expect(subqAliasPlan.success).toBe(true);
+      expect(subqAliasPlan.analysis.fullScans).toEqual(["items"]);
+      expect(subqAliasPlan.plan[0]?.table).toBe("items");
     });
   });
 });

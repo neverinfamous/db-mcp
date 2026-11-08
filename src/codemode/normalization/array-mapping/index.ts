@@ -300,7 +300,13 @@ export function normalizeArrayParamMapping(
         );
         if (
           !mappedKeys.includes(camelKey) ||
-          ((result[camelKey] === undefined || result[camelKey] === null) &&
+          ((result[camelKey] === undefined ||
+            result[camelKey] === null ||
+            (typeof result[camelKey] === "string" &&
+              result[camelKey]
+                .trim()
+                .replace(/^["'`[]|["'`\]]$/g, "")
+                .trim() === "")) &&
             value !== undefined &&
             value !== null) ||
           (camelKey === "pattern" &&
