@@ -9,8 +9,11 @@ import {
 } from "../../../../utils/index.js";
 
 export const applySchemaQualification = (obj: Record<string, unknown>): void => {
-  const schemaCandidate =
-    obj["schema"] ?? obj["database"] ?? obj["db"] ?? obj["alias"];
+  obj["table"] = unwrapSingleStringTarget(obj["table"]);
+  obj["column"] = unwrapSingleStringTarget(obj["column"]);
+  const schemaCandidate = unwrapSingleStringTarget(
+    obj["schema"] ?? obj["database"] ?? obj["db"] ?? obj["alias"],
+  );
   if (
     typeof schemaCandidate === "string" &&
     schemaCandidate.trim() !== "" &&

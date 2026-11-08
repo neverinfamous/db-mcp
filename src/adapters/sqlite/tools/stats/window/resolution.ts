@@ -115,17 +115,10 @@ export async function tryResolveDottedSwappedOrSchemaCol(
 
 export function hasOrderModifier(expr: string): boolean {
   const trimmed = expr.trim();
-  if (
-    /^(?:(?:asc|desc)(?:\s+nulls\s+(?:first|last))?|nulls\s+(?:first|last))$/i.test(
-      trimmed,
-    )
-  ) {
+  if (/^(?:(?:asc|desc)(?:\s+nulls\s+(?:first|last))?|nulls\s+(?:first|last))$/i.test(trimmed)) {
     return false;
   }
-  const masked = trimmed.replace(
-    /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
-    "col",
-  );
+  const masked = trimmed.replace(/"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g, "col");
   return /\S+\s+(?:asc|desc|nulls)\b/i.test(masked);
 }
 
@@ -150,19 +143,12 @@ export async function resolveOrderOnlyWindowClauses(
       unsplitTableCandidate !== undefined &&
       (await tryValidateTable(adapter, unsplitTableCandidate)) !== undefined
     ) {
-      throw new ValidationError(
-        "orderBy: Invalid input: expected string, received undefined",
-        "VALIDATION_ERROR",
-      );
+      throw new ValidationError("orderBy: Invalid input: expected string, received undefined", "VALIDATION_ERROR");
     }
     const cleanSchemaCandidate = unquoteIdentifier(input.table.trim());
     if (input.table.includes(".")) {
       let resolvedDotted = false;
-      const swappedRes = await tryResolveDottedSwappedOrSchemaCol(
-        adapter,
-        input.table,
-        input.orderBy,
-      );
+      const swappedRes = await tryResolveDottedSwappedOrSchemaCol(adapter, input.table, input.orderBy);
       if (swappedRes) {
         tableCheck = swappedRes.tableCheck;
         input.table = swappedRes.resolvedTable;
@@ -185,42 +171,69 @@ export async function resolveOrderOnlyWindowClauses(
               resolvedDotted = true;
             }
           }
+          if (!resolvedDotted && input.partitionBy !== undefined && IDENT_RE.test(unquoteIdentifier(splitTbl.table))) {
+            for (const cand of [
+              {
+                table: `${unquoteIdentifier(splitTbl.table)}.${quoteSingleIdentifier(`${unquoteIdentifier(splitTbl.column)}.${unquoteIdentifier(input.orderBy.trim())}`)}`,
+                orderBy: input.partitionBy,
+              },
+              {
+                table: `${unquoteIdentifier(splitTbl.table)}.${quoteSingleIdentifier(`${unquoteIdentifier(splitTbl.column)}.${unquoteIdentifier(input.partitionBy.trim())}`)}`,
+                orderBy: input.orderBy,
+              },
+            ]) {
+              const check = await tryValidateTable(adapter, cand.table);
+              if (check) {
+                tableCheck = check;
+                input.table = cand.table;
+                input.orderBy = cand.orderBy;
+                input.partitionBy = undefined;
+                resolvedDotted = true;
+                break;
+              }
+            }
+          }
           if (
             !resolvedDotted &&
-            splitTbl !== null &&
-            input.partitionBy !== undefined &&
-            IDENT_RE.test(unquoteIdentifier(splitTbl.table))
+            input.partitionBy === undefined &&
+            !/^(?:main|temp)$/i.test(unquoteIdentifier(splitTbl.table))
           ) {
-            const recombinedTable = `${unquoteIdentifier(splitTbl.table)}.${quoteSingleIdentifier(`${unquoteIdentifier(splitTbl.column)}.${unquoteIdentifier(input.orderBy.trim())}`)}`;
-            const recombinedCheck = await tryValidateTable(
-              adapter,
-              recombinedTable,
-            );
-            if (recombinedCheck) {
-              tableCheck = recombinedCheck;
-              input.table = recombinedTable;
-              input.orderBy = input.partitionBy;
-              input.partitionBy = undefined;
-              resolvedDotted = true;
+            const tblFromCol = await tryValidateTable(adapter, splitTbl.column);
+            if (tblFromCol) {
+              try {
+                await sanitizePartitionBy(splitTbl.table, tblFromCol.table, adapter, splitTbl.column);
+                tableCheck = tblFromCol;
+                input.partitionBy = splitTbl.table;
+                input.table = splitTbl.column;
+                resolvedDotted = true;
+              } catch { /* ignore */ }
             }
           }
           if (!resolvedDotted) {
             const splitRes = await resolveSplitTableOrSwapped(adapter, splitTbl.table);
             if (splitRes !== undefined) {
               tableCheck = splitRes.tableCheck;
-              input.partitionBy ??= input.orderBy;
-              input.orderBy = splitTbl.column;
+              try {
+                await sanitizeOrderByExpr(splitTbl.column, splitRes.tableCheck.table, adapter, splitRes.resolvedTable);
+                input.partitionBy ??= input.orderBy;
+                input.orderBy = splitTbl.column;
+              } catch {
+                const combinedDottedOrder = `${unquoteIdentifier(splitTbl.column)}.${unquoteIdentifier(input.orderBy.trim())}`;
+                try {
+                  await sanitizeOrderByExpr(combinedDottedOrder, splitRes.tableCheck.table, adapter, splitRes.resolvedTable);
+                  input.orderBy = combinedDottedOrder;
+                } catch {
+                  input.partitionBy ??= input.orderBy;
+                  input.orderBy = splitTbl.column;
+                }
+              }
               input.table = splitRes.resolvedTable;
             }
           }
         }
       }
     }
-    if (
-      tableCheck === undefined &&
-      input.partitionBy !== undefined &&
-      input.partitionBy.trim() !== ""
-    ) {
+    if (tableCheck === undefined && input.partitionBy !== undefined && input.partitionBy.trim() !== "") {
       const rawPartition = input.partitionBy;
       const cleanPartSchema = unquoteIdentifier(rawPartition.trim());
       const cleanOrderSchema = unquoteIdentifier(input.orderBy.trim());
@@ -228,22 +241,12 @@ export async function resolveOrderOnlyWindowClauses(
         ...(IDENT_RE.test(cleanSchemaCandidate)
           ? [
               { table: `${cleanSchemaCandidate}.${rawPartition.trim()}` },
-              {
-                table: `${cleanSchemaCandidate}.${input.orderBy.trim()}`,
-                orderBy: rawPartition,
-              },
+              { table: `${cleanSchemaCandidate}.${input.orderBy.trim()}`, orderBy: rawPartition },
             ]
           : []),
-        ...(IDENT_RE.test(cleanPartSchema)
-          ? [{ table: `${cleanPartSchema}.${input.table.trim()}` }]
-          : []),
+        ...(IDENT_RE.test(cleanPartSchema) ? [{ table: `${cleanPartSchema}.${input.table.trim()}` }] : []),
         ...(IDENT_RE.test(cleanOrderSchema)
-          ? [
-              {
-                table: `${cleanOrderSchema}.${input.table.trim()}`,
-                orderBy: rawPartition,
-              },
-            ]
+          ? [{ table: `${cleanOrderSchema}.${input.table.trim()}`, orderBy: rawPartition }]
           : []),
       ];
       for (const cand of candidates) {
@@ -257,11 +260,7 @@ export async function resolveOrderOnlyWindowClauses(
         }
       }
     }
-    if (
-      tableCheck === undefined &&
-      IDENT_RE.test(cleanSchemaCandidate) &&
-      input.orderBy.includes(".")
-    ) {
+    if (tableCheck === undefined && IDENT_RE.test(cleanSchemaCandidate) && input.orderBy.includes(".")) {
       const splitOrder =
         splitDottedTableColumn(input.orderBy) ??
         splitDottedTableColumn(unquoteIdentifier(input.orderBy));

@@ -468,5 +468,37 @@ describe("windowNtile & statsSample Part 10 Edge Cases", () => {
     expect(sampleTblSchemaStrataMethodSize.success).toBe(true);
     expect(sampleTblSchemaStrataMethodSize.method).toBe("stratified");
     expect(sampleTblSchemaStrataMethodSize.sampleSize).toBe(2);
+
+    // Dotted table ("dot.test") with dotted column ("my.col") and 1-element Set/Array targets
+    for (const db of [adapter, nativeAdapter]) {
+      await db.executeWriteQuery(`CREATE TABLE "dot.test" (id INTEGER PRIMARY KEY, "my.col" REAL)`);
+      await db.executeWriteQuery(`INSERT INTO "dot.test" (id, "my.col") VALUES (1, 10), (2, 20), (3, 30), (4, 40)`);
+    }
+    for (const fn of ["windowNtile", "ntile"] as const) {
+      for (const call of [
+        () => statsApi[fn]?.("main", "dot.test", "my.col", 2),
+        () => statsApi[fn]?.("dot.test", "main", "my.col", 2),
+        () => statsApi[fn]?.("main.dot.test.my.col", 2),
+        () => statsApi[fn]?.('"dot.test".my.col', 2),
+        () => statsApi[fn]?.({ table: '"dot.test"."my.col"', buckets: 2 }),
+        () => statsApi[fn]?.("test_products.price", "category", 4),
+        () => statsApi[fn]?.("main", "test_products.price", "category", 4),
+      ]) {
+        const res = (await call()) as { success: boolean };
+        expect(res.success).toBe(true);
+      }
+    }
+    for (const call of [
+      () => statsApi["statsSample"]?.("main.dot.test.my.col", 2, "stratified"),
+      () => statsApi["statsSample"]?.('"dot.test".my.col', 2, "stratified"),
+      () => statsApi["statsSample"]?.('"dot.test"."my.col"', 2, "stratified"),
+      () => statsApi["statsSample"]?.('main."dot.test"."my.col"', 2, "stratified"),
+      () => statsApi["statsSample"]?.("main", '"dot.test"."my.col"', 2, "stratified"),
+      () => statsApi["statsSample"]?.({ table: '"dot.test"."my.col"', sampleSize: 2, method: "stratified" }),
+      () => statsApi["statsSample"]?.({ table: new Set(["test_products"]), strataColumn: new Set(["category"]), method: new Set(["stratified"]), sampleSize: 2, schema: new Set(["main"]) }),
+    ]) {
+      const res = (await call()) as { success: boolean };
+      expect(res.success).toBe(true);
+    }
   });
 });

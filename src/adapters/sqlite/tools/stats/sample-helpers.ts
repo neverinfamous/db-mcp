@@ -17,40 +17,13 @@ import type { z } from "zod";
 export type StatsSampleInput = z.infer<typeof StatsSampleSchema>;
 
 export const SAMPLE_TEXT_TYPES = new Set([
-  "text",
-  "blob",
-  "clob",
-  "varchar",
-  "nvarchar",
-  "char",
-  "json",
-  "jsonb",
+  "text", "blob", "clob", "varchar", "nvarchar", "char", "json", "jsonb",
 ]);
 
 export const SAMPLE_LONG_CONTENT_PATTERNS = [
-  "description",
-  "body",
-  "bio",
-  "content",
-  "notes",
-  "summary",
-  "comment",
-  "details",
-  "html",
-  "markdown",
-  "text",
-  "message",
-  "payload",
-  "raw",
-  "data",
-  "log",
-  "blob",
-  "doc",
-  "json",
-  "jsonb",
-  "metadata",
-  "embedding",
-  "vector",
+  "description", "body", "bio", "content", "notes", "summary", "comment",
+  "details", "html", "markdown", "text", "message", "payload", "raw", "data",
+  "log", "blob", "doc", "json", "jsonb", "metadata", "embedding", "vector",
 ];
 
 export function isWildcardColumn(
@@ -110,7 +83,11 @@ export function splitSampleTargetWithOuterUnwrap(
   const direct =
     splitDottedTableColumn(val) ??
     splitDottedTableColumn(unquoteIdentifier(val));
-  if (direct !== null && /^["'`[].*["'`\]]$/.test(direct.column.trim())) {
+  if (
+    direct !== null &&
+    /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(direct.table.trim()) &&
+    /^["'`[].*["'`\]]$/.test(direct.column.trim())
+  ) {
     const inner = splitDottedTableColumn(unquoteIdentifier(direct.column));
     if (inner !== null) {
       return {
@@ -265,6 +242,30 @@ export async function resolveSampleInputAndTarget(
                 );
                 input.table = schemaTableCandidate;
                 input.strataColumn ??= innerSplit.column;
+              } catch {
+                // fall through
+              }
+            }
+            if (!recoveredCheck && innerSplit !== null) {
+              const dottedColCandidate = `${unquoteIdentifier(innerSplit.column)}.${unquoteIdentifier(split.column)}`;
+              try {
+                const tblCheck = await validateTableExists(
+                  adapter,
+                  innerSplit.table,
+                );
+                await validateColumnExists(
+                  adapter,
+                  innerSplit.table,
+                  dottedColCandidate,
+                );
+                recoveredCheck = tblCheck;
+                input.table = innerSplit.table;
+                if (
+                  input.strataColumn === undefined &&
+                  input.method === "stratified"
+                ) {
+                  input.strataColumn = dottedColCandidate;
+                }
               } catch {
                 // fall through
               }

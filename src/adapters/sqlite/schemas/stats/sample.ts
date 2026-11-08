@@ -10,6 +10,7 @@ import {
   applySchemaQualification,
   coerceNumber,
   splitLastUnquotedDot,
+  unwrapSingleStringTarget,
 } from "./helpers.js";
 
 const StatsRowRecordSchema = z.record(z.string(), z.unknown());
@@ -238,6 +239,17 @@ export const resolveSampleAliases = (raw: unknown): unknown => {
   }
   if (typeof obj["selectColumns"] === "string") {
     obj["selectColumns"] = parseSelectColumnsString(obj["selectColumns"]);
+  }
+  for (const k of [
+    "table",
+    "strataColumn",
+    "method",
+    "schema",
+    "database",
+    "db",
+    "alias",
+  ]) {
+    if (obj[k] !== undefined) obj[k] = unwrapSingleStringTarget(obj[k]);
   }
   for (const k of [
     "sampleSize",

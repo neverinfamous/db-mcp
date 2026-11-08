@@ -314,7 +314,11 @@ export function splitWindowTargetWithOuterUnwrap(
   const direct =
     splitDottedTableColumn(val) ??
     splitDottedTableColumn(unquoteIdentifier(val));
-  if (direct !== null && /^["'`[].*["'`\]]$/.test(direct.column.trim())) {
+  if (
+    direct !== null &&
+    /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(direct.table.trim()) &&
+    /^["'`[].*["'`\]]$/.test(direct.column.trim())
+  ) {
     const inner = splitDottedTableColumn(unquoteIdentifier(direct.column));
     if (inner !== null) {
       return {

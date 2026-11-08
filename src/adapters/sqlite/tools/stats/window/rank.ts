@@ -72,6 +72,7 @@ export function createWindowRankTool(adapter: SqliteAdapter): ToolDefinition {
               splitDottedTableColumn(unquoteIdentifier(val));
             if (
               direct !== null &&
+              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(direct.table.trim()) &&
               /^["'`[].*["'`\]]$/.test(direct.column.trim())
             ) {
               const inner = splitDottedTableColumn(

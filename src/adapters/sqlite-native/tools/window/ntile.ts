@@ -55,26 +55,13 @@ export function createNtileTool(adapter: NativeSqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const aliasedParams = resolveAliases(params, {
-          tableName: "table",
-          name: "table",
-          tbl: "table",
-          numBuckets: "buckets",
-          tiles: "buckets",
-          bucketCount: "buckets",
-          ntiles: "buckets",
-          quantiles: "buckets",
-          groups: "buckets",
-          order: "orderBy",
-          sort: "orderBy",
-          sortBy: "orderBy",
-          orderColumn: "orderBy",
-          sortColumn: "orderBy",
-          column: "orderBy",
-          col: "orderBy",
-          columnName: "orderBy",
-          field: "orderBy",
-          valueColumn: "orderBy",
-          targetColumn: "orderBy",
+          tableName: "table", name: "table", tbl: "table",
+          numBuckets: "buckets", tiles: "buckets", bucketCount: "buckets",
+          ntiles: "buckets", quantiles: "buckets", groups: "buckets",
+          order: "orderBy", sort: "orderBy", sortBy: "orderBy",
+          orderColumn: "orderBy", sortColumn: "orderBy", column: "orderBy",
+          col: "orderBy", columnName: "orderBy", field: "orderBy",
+          valueColumn: "orderBy", targetColumn: "orderBy",
         });
         let unsplitTableCandidate: string | undefined;
         if (
@@ -161,25 +148,74 @@ export function createNtileTool(adapter: NativeSqliteAdapter): ToolDefinition {
                   resolvedDotted = true;
                 }
               }
+              if (
+                !resolvedDotted &&
+                splitTbl !== null &&
+                input.partitionBy !== undefined &&
+                /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(unquoteIdentifier(splitTbl.table))
+              ) {
+                for (const cand of [
+                  {
+                    table: `${unquoteIdentifier(splitTbl.table)}.${quoteSingleIdentifier(`${unquoteIdentifier(splitTbl.column)}.${unquoteIdentifier(input.orderBy.trim())}`)}`,
+                    orderBy: input.partitionBy,
+                  },
+                  {
+                    table: `${unquoteIdentifier(splitTbl.table)}.${quoteSingleIdentifier(`${unquoteIdentifier(splitTbl.column)}.${unquoteIdentifier(input.partitionBy.trim())}`)}`,
+                    orderBy: input.orderBy,
+                  },
+                ]) {
+                  const check = await tryValidateWindowTable(adapter, cand.table);
+                  if (check) {
+                    tableCheck = check;
+                    input.table = cand.table;
+                    input.orderBy = cand.orderBy;
+                    input.partitionBy = undefined;
+                    resolvedDotted = true;
+                    break;
+                  }
+                }
+              }
+              if (
+                !resolvedDotted &&
+                input.partitionBy === undefined &&
+                splitTbl !== null &&
+                !/^(?:main|temp)$/i.test(unquoteIdentifier(splitTbl.table))
+              ) {
+                const tblFromCol = await tryValidateWindowTable(adapter, splitTbl.column);
+                if (tblFromCol) {
+                  try {
+                    await validatePartitionByColumns(adapter, splitTbl.column, splitTbl.table);
+                    tableCheck = tblFromCol;
+                    input.partitionBy = splitTbl.table;
+                    input.table = splitTbl.column;
+                    resolvedDotted = true;
+                  } catch { /* ignore */ }
+                }
+              }
               if (!resolvedDotted && splitTbl !== null) {
-                const splitRes = await resolveNativeWindowSplitTableOrSwapped(
-                  adapter,
-                  splitTbl.table,
-                );
+                const splitRes = await resolveNativeWindowSplitTableOrSwapped(adapter, splitTbl.table);
                 if (splitRes !== undefined) {
                   tableCheck = splitRes.tableCheck;
-                  input.partitionBy ??= input.orderBy;
-                  input.orderBy = splitTbl.column;
+                  try {
+                    await validateOrderByColumns(adapter, splitRes.resolvedTable, splitTbl.column);
+                    input.partitionBy ??= input.orderBy;
+                    input.orderBy = splitTbl.column;
+                  } catch {
+                    const combinedDottedOrder = `${unquoteIdentifier(splitTbl.column)}.${unquoteIdentifier(input.orderBy.trim())}`;
+                    try {
+                      await validateOrderByColumns(adapter, splitRes.resolvedTable, combinedDottedOrder);
+                      input.orderBy = combinedDottedOrder;
+                    } catch {
+                      input.partitionBy ??= input.orderBy;
+                      input.orderBy = splitTbl.column;
+                    }
+                  }
                   input.table = splitRes.resolvedTable;
                 }
               }
             }
           }
-          if (
-            tableCheck === undefined &&
-            input.partitionBy !== undefined &&
-            input.partitionBy.trim() !== ""
-          ) {
+          if (tableCheck === undefined && input.partitionBy !== undefined && input.partitionBy.trim() !== "") {
             const rawPartition = input.partitionBy;
             const cleanPartSchema = unquoteIdentifier(rawPartition.trim());
             const cleanOrderSchema = unquoteIdentifier(input.orderBy.trim());
@@ -187,22 +223,12 @@ export function createNtileTool(adapter: NativeSqliteAdapter): ToolDefinition {
               ...(/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate)
                 ? [
                     { table: `${cleanSchemaCandidate}.${rawPartition.trim()}` },
-                    {
-                      table: `${cleanSchemaCandidate}.${input.orderBy.trim()}`,
-                      orderBy: rawPartition,
-                    },
+                    { table: `${cleanSchemaCandidate}.${input.orderBy.trim()}`, orderBy: rawPartition },
                   ]
                 : []),
-              ...(/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanPartSchema)
-                ? [{ table: `${cleanPartSchema}.${input.table.trim()}` }]
-                : []),
+              ...(/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanPartSchema) ? [{ table: `${cleanPartSchema}.${input.table.trim()}` }] : []),
               ...(/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanOrderSchema)
-                ? [
-                    {
-                      table: `${cleanOrderSchema}.${input.table.trim()}`,
-                      orderBy: rawPartition,
-                    },
-                  ]
+                ? [{ table: `${cleanOrderSchema}.${input.table.trim()}`, orderBy: rawPartition }]
                 : []),
             ];
             for (const cand of candidates) {
