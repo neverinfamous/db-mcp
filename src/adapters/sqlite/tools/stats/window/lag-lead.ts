@@ -17,6 +17,7 @@ import {
   resolveSplitTableOrSwapped,
   tryResolveDottedSwappedOrSchemaCol,
 } from "./resolution.js";
+import { preParseLagLeadTargetSplit } from "../../../../sqlite-native/tools/window/helpers.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import { resolveAliases } from "../../../types.js";
 import type {
@@ -78,90 +79,11 @@ export function createWindowLagLeadTool(
           sortColumn: "orderBy",
           operation: "direction",
         });
-        let unsplitTableCandidate: string | undefined;
-        let unsplitMissingField: "column" | "orderBy" = "column";
-        let rawSelectColumnsWasSingleString = false;
-        if (
-          typeof aliasedParams === "object" &&
-          aliasedParams !== null &&
-          !Array.isArray(aliasedParams)
-        ) {
-          const rec = aliasedParams as Record<string, unknown>;
-          if (
-            typeof rec["selectColumns"] === "string" &&
-            !rec["selectColumns"].includes(",") &&
-            !rec["selectColumns"].trim().startsWith("[")
-          ) {
-            rawSelectColumnsWasSingleString = true;
-          }
-          const splitWithOuterUnwrap = (
-            val: string,
-          ): { table: string; column: string } | null => {
-            const direct =
-              splitDottedTableColumn(val) ??
-              splitDottedTableColumn(unquoteIdentifier(val));
-            if (
-              direct !== null &&
-              /^["'`[].*["'`\]]$/.test(direct.column.trim())
-            ) {
-              const inner = splitDottedTableColumn(
-                unquoteIdentifier(direct.column),
-              );
-              if (inner !== null) {
-                return {
-                  table: `${direct.table}.${inner.table}`,
-                  column: inner.column,
-                };
-              }
-            }
-            return direct;
-          };
-          const buildUnsplitCand = (tbl: string): string => {
-            const rawSchema =
-              rec["schema"] ?? rec["database"] ?? rec["db"] ?? rec["alias"];
-            return typeof rawSchema === "string" && rawSchema.trim() !== ""
-              ? `${unquoteIdentifier(rawSchema.trim())}.${quoteSingleIdentifier(unquoteIdentifier(tbl))}`
-              : tbl;
-          };
-          const hasOrderBy =
-            rec["orderBy"] !== undefined ||
-            rec["order"] !== undefined ||
-            rec["sort"] !== undefined ||
-            rec["sortBy"] !== undefined ||
-            rec["orderColumn"] !== undefined ||
-            rec["sortColumn"] !== undefined;
-          if (typeof rec["table"] === "string" && rec["column"] === undefined) {
-            const split = splitWithOuterUnwrap(rec["table"]);
-            if (split !== null) {
-              unsplitTableCandidate = buildUnsplitCand(rec["table"]);
-              unsplitMissingField = "column";
-              rec["table"] = split.table;
-              rec["column"] = split.column;
-            }
-          } else if (
-            typeof rec["column"] === "string" &&
-            rec["table"] === undefined
-          ) {
-            const split = splitWithOuterUnwrap(rec["column"]);
-            if (split !== null) {
-              rec["table"] = split.table;
-              rec["column"] = split.column;
-            }
-          } else if (
-            typeof rec["table"] === "string" &&
-            typeof rec["column"] === "string" &&
-            !hasOrderBy
-          ) {
-            const split = splitWithOuterUnwrap(rec["table"]);
-            if (split !== null) {
-              unsplitTableCandidate = buildUnsplitCand(rec["table"]);
-              unsplitMissingField = "orderBy";
-              rec["table"] = split.table;
-              rec["orderBy"] = rec["column"];
-              rec["column"] = split.column;
-            }
-          }
-        }
+        const {
+          unsplitTableCandidate,
+          unsplitMissingField,
+          rawSelectColumnsWasSingleString,
+        } = preParseLagLeadTargetSplit(aliasedParams);
         const input = WindowLagLeadSchema.parse(aliasedParams);
         const queryParams: unknown[] = [];
 
@@ -256,6 +178,23 @@ export function createWindowLagLeadTool(
                   tableCheck = candCheck;
                   input.table = schemaTableCandidate;
                   input.column = splitTbl.column;
+                  resolvedDotted = true;
+                }
+              }
+              if (
+                !resolvedDotted &&
+                splitTbl !== null &&
+                input.partitionBy !== undefined &&
+                IDENT_RE.test(unquoteIdentifier(splitTbl.table))
+              ) {
+                const recombinedTable = `${unquoteIdentifier(splitTbl.table)}.${quoteSingleIdentifier(`${unquoteIdentifier(splitTbl.column)}.${unquoteIdentifier(input.column.trim())}`)}`;
+                const recombinedCheck = await tryValidateTable(
+                  adapter,
+                  recombinedTable,
+                );
+                if (recombinedCheck) {
+                  tableCheck = recombinedCheck;
+                  await applyLagLeadSchemaShift(recombinedTable);
                   resolvedDotted = true;
                 }
               }

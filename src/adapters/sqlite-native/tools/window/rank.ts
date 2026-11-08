@@ -163,6 +163,27 @@ export function createRankTool(adapter: NativeSqliteAdapter): ToolDefinition {
                   resolvedDotted = true;
                 }
               }
+              if (
+                !resolvedDotted &&
+                splitTbl !== null &&
+                input.partitionBy !== undefined &&
+                /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
+                  unquoteIdentifier(splitTbl.table),
+                )
+              ) {
+                const recombinedTable = `${unquoteIdentifier(splitTbl.table)}.${quoteSingleIdentifier(`${unquoteIdentifier(splitTbl.column)}.${unquoteIdentifier(input.orderBy.trim())}`)}`;
+                const recombinedCheck = await tryValidateWindowTable(
+                  adapter,
+                  recombinedTable,
+                );
+                if (recombinedCheck) {
+                  tableCheck = recombinedCheck;
+                  input.table = recombinedTable;
+                  input.orderBy = input.partitionBy;
+                  input.partitionBy = undefined;
+                  resolvedDotted = true;
+                }
+              }
               if (!resolvedDotted && splitTbl !== null) {
                 const splitRes = await resolveNativeWindowSplitTableOrSwapped(
                   adapter,

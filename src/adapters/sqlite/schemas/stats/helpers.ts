@@ -18,16 +18,18 @@ export const applySchemaQualification = (obj: Record<string, unknown>): void => 
     obj["table"].trim() !== ""
   ) {
     const parsedTbl = parseTableReference(obj["table"]);
+    const cleanSchema = unquoteIdentifier(schemaCandidate.trim());
+    const schemaPart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchema)
+      ? cleanSchema
+      : quoteSingleIdentifier(cleanSchema);
+    const rawTbl = obj["table"].trim();
     if (parsedTbl.schema === undefined || parsedTbl.schema === "") {
-      const cleanSchema = unquoteIdentifier(schemaCandidate.trim());
-      const schemaPart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchema)
-        ? cleanSchema
-        : quoteSingleIdentifier(cleanSchema);
-      const rawTbl = obj["table"].trim();
       const tblPart = rawTbl.startsWith(".")
         ? quoteSingleIdentifier(unquoteIdentifier(rawTbl))
         : rawTbl;
       obj["table"] = `${schemaPart}.${tblPart}`;
+    } else if (parsedTbl.schema.toLowerCase() !== cleanSchema.toLowerCase()) {
+      obj["table"] = `${schemaPart}.${quoteSingleIdentifier(unquoteIdentifier(rawTbl))}`;
     }
   }
 };

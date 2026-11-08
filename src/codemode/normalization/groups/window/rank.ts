@@ -111,6 +111,7 @@ export function normalizeWindowRank(
       "windowCumeDist",
     ].includes(methodName);
 
+    let didSplitDottedRankArg0 = false;
     if (isWindowStringArray(args[0])) {
       const arr0 =
         args[0] instanceof Set ||
@@ -148,6 +149,7 @@ export function normalizeWindowRank(
         } else {
           args = [splitArr0.table, normalizedArr0, ...args.slice(1)];
         }
+        didSplitDottedRankArg0 = true;
       }
     } else if (
       typeof args[0] === "string" &&
@@ -185,6 +187,7 @@ export function normalizeWindowRank(
           normalizedArr1,
           ...args.slice(2),
         ];
+        didSplitDottedRankArg0 = true;
       }
     } else if (args.length >= 1 && typeof args[0] === "string") {
       const split0 = splitUnquotedDottedWindowTarget(args[0], true);
@@ -206,6 +209,7 @@ export function normalizeWindowRank(
       ) {
         if (["main", "temp"].includes(cleanArg1.toLowerCase())) {
           args = [`${cleanArg1}.${split0.table}`, split0.column, ...args.slice(2)];
+          didSplitDottedRankArg0 = true;
         } else if (
           args.length === 1 ||
           isRankTypeArg(args[1]) ||
@@ -217,11 +221,29 @@ export function normalizeWindowRank(
           hasWindowOrderModifier(split0.column)
         ) {
           args = [split0.table, split0.column, ...args.slice(1)];
+          didSplitDottedRankArg0 = true;
         }
       } else if (split0 === null && typeof args[1] === "string") {
         const split1 = splitUnquotedDottedWindowTarget(args[1], true);
+        const hasSeparateOrderAfterArg1 =
+          args.length >= 3 &&
+          (hasWindowOrderModifier(args[2]) ||
+            (args.length >= 4 &&
+              typeof args[2] === "string" &&
+              typeof args[3] === "string" &&
+              !isRankTypeArg(args[2]) &&
+              !isWindowDirectionOnly(args[2]) &&
+              !isWindowNumericArg(args[2]) &&
+              !isWindowWhereString(args[2]) &&
+              !isRankTypeArg(args[3]) &&
+              !isWindowDirectionOnly(args[3]) &&
+              !isWindowNumericArg(args[3]) &&
+              !isWindowWhereString(args[3]) &&
+              !args[3].includes(",") &&
+              !args[3].trim().startsWith("[")));
         if (
           split1 !== null &&
+          !hasSeparateOrderAfterArg1 &&
           cleanArg0 !== "" &&
           /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
           cleanArg0.toLowerCase() !==
@@ -250,11 +272,13 @@ export function normalizeWindowRank(
               ? `${cleanArg0}.${rawTbl}`
               : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
           args = [combinedTbl, split1.column, ...args.slice(2)];
+          didSplitDottedRankArg0 = true;
         }
       }
     }
 
     if (
+      !didSplitDottedRankArg0 &&
       args.length >= 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string"

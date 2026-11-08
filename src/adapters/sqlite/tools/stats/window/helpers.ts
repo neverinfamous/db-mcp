@@ -69,7 +69,7 @@ export async function sanitizePartitionBy(
   const sanitized: string[] = [];
   for (const col of columns) {
     const colName = col.replace(/^["'`[]|["'`\]]$/g, "");
-    if (/[;()+*/]/.test(colName)) {
+    if (/[;()+*/|]/.test(colName)) {
       throw new ValidationError(
         `Invalid PARTITION BY expression: '${colName}' contains disallowed characters. Only column names are permitted.`,
         "NATIVE_WINDOW_INVALID_PARTITIONBY",
@@ -166,7 +166,7 @@ export async function sanitizeOrderByExpr(
           /^["'`[]|["'`\]]$/g,
           "",
         );
-        if (/[;()+*/]/.test(unquotedMulti)) {
+        if (/[;()+*/|]/.test(unquotedMulti)) {
           throw new ValidationError(
             `Invalid ORDER BY expression: '${unquotedMulti}' contains disallowed characters. Only column names with optional ASC/DESC/NULLS FIRST/LAST are permitted.`,
             "NATIVE_WINDOW_INVALID_ORDERBY",
@@ -184,7 +184,7 @@ export async function sanitizeOrderByExpr(
     }
 
     const colName = colCandidate.replace(/^["'`[]|["'`\]]$/g, "");
-    if (/[;()+*/]/.test(colName)) {
+    if (/[;()+*/|]/.test(colName)) {
       throw new ValidationError(
         `Invalid ORDER BY expression: '${colName}' contains disallowed characters. Only column names with optional ASC/DESC/NULLS FIRST/LAST are permitted.`,
         "NATIVE_WINDOW_INVALID_ORDERBY",

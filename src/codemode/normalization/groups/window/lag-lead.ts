@@ -134,6 +134,14 @@ export function normalizeWindowLagLead(
             !isWindowNumericArg(args[0]) &&
             !isWindowWhereString(args[0]) &&
             !hasWindowOrderModifier(args[0]) &&
+            !(
+              args.length >= 4 &&
+              typeof args[2] === "string" &&
+              typeof args[3] === "string" &&
+              (hasWindowOrderModifier(args[3]) ||
+                isDirectionArg(args[4]) ||
+                (args.length >= 5 && isWindowNumericArg(args[4])))
+            ) &&
             (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
               (args.length >= 3 && !hasWindowOrderModifier(split1.column)))
           ) {

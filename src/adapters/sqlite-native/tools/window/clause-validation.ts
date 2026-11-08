@@ -85,7 +85,7 @@ export async function validateOrderByColumns(
           /^["'`[]|["'`\]]$/g,
           "",
         );
-        if (/[;()+*/]/.test(unquotedMulti)) {
+        if (/[;()+*/|]/.test(unquotedMulti)) {
           throw new ValidationError(
             `Invalid ORDER BY expression: '${unquotedMulti}' contains disallowed characters. Only column names with optional ASC/DESC/NULLS FIRST/LAST are permitted.`,
             "NATIVE_WINDOW_INVALID_ORDERBY",
@@ -104,7 +104,7 @@ export async function validateOrderByColumns(
 
     const colName = colCandidate.replace(/^["'`[]|["'`\]]$/g, "");
     // Reject expression-like tokens instead of skipping them (CWE-89 remediation)
-    if (/[;()+*/]/.test(colName)) {
+    if (/[;()+*/|]/.test(colName)) {
       throw new ValidationError(
         `Invalid ORDER BY expression: '${colName}' contains disallowed characters. Only column names with optional ASC/DESC/NULLS FIRST/LAST are permitted.`,
         "NATIVE_WINDOW_INVALID_ORDERBY",
@@ -189,7 +189,7 @@ export async function validatePartitionByColumns(
     const colName = col.replace(/^["'`[]|["'`\]]$/g, "");
 
     // Reject expression-like tokens (CWE-89 remediation parity with validateOrderByColumns)
-    if (/[;()+*/]/.test(colName)) {
+    if (/[;()+*/|]/.test(colName)) {
       throw new ValidationError(
         `Invalid PARTITION BY expression: '${colName}' contains disallowed characters. Only column names are permitted.`,
         "NATIVE_WINDOW_INVALID_PARTITIONBY",

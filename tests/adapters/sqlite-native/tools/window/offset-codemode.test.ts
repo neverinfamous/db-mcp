@@ -565,6 +565,90 @@ describe("Window Function Tools - Code Mode Extended Normalization", () => {
         expect(lFull11Args.success).toBe(true);
         expect(lFull11Args.direction).toBe("lead");
         expect(lFull11Args.rows[0]?.lead_value).toBe(200);
+
+        const rSchemaUnquotedDotObj = (await statsApi["windowRank"]?.({
+          schema: "extdb",
+          table: "dot.aux",
+          orderBy: '"my.rev" DESC',
+          partitionBy: "dept",
+        })) as {
+          success: boolean;
+          rows: { id: number; rank: number }[];
+        };
+        expect(rSchemaUnquotedDotObj.success).toBe(true);
+        expect(rSchemaUnquotedDotObj.rows[0]?.rank).toBe(1);
+
+        const lSchemaUnquotedDotObj = (await statsApi["windowLagLead"]?.({
+          schema: "extdb",
+          table: "dot.aux",
+          column: "my.rev",
+          orderBy: "id ASC",
+          partitionBy: "dept",
+        })) as {
+          success: boolean;
+          rows: { id: number; lag_value: number | null }[];
+        };
+        expect(lSchemaUnquotedDotObj.success).toBe(true);
+        expect(lSchemaUnquotedDotObj.rows[1]?.lag_value).toBe(100);
+
+        const rSchemaUnquotedDotPos4 = (await statsApi["windowRank"]?.(
+          "extdb",
+          "dot.aux",
+          '"my.rev" DESC',
+          "dept",
+        )) as {
+          success: boolean;
+          rows: { id: number; rank: number }[];
+        };
+        expect(rSchemaUnquotedDotPos4.success).toBe(true);
+        expect(rSchemaUnquotedDotPos4.rows[0]?.rank).toBe(1);
+
+        const rSchemaUnquotedDotPos3 = (await statsApi["windowRank"]?.(
+          "main",
+          "dot.test",
+          "my.col",
+        )) as {
+          success: boolean;
+          rows: { id: number; rank: number }[];
+        };
+        expect(rSchemaUnquotedDotPos3.success).toBe(true);
+        expect(rSchemaUnquotedDotPos3.rows[0]?.rank).toBe(1);
+
+        const lSchemaUnquotedDotPos8 = (await statsApi["windowLagLead"]?.(
+          "extdb",
+          "dot.aux",
+          "my.rev",
+          "id ASC",
+          "lag",
+          1,
+          0,
+          "dept",
+        )) as {
+          success: boolean;
+          rows: { id: number; lag_value: number | null }[];
+        };
+        expect(lSchemaUnquotedDotPos8.success).toBe(true);
+        expect(lSchemaUnquotedDotPos8.rows[1]?.lag_value).toBe(100);
+
+        const lSchemaUnquotedDotPos4 = (await statsApi["windowLagLead"]?.(
+          "main",
+          "dot.test",
+          "my.col",
+          "id",
+        )) as {
+          success: boolean;
+          rows: { id: number; lag_value: number | null }[];
+        };
+        expect(lSchemaUnquotedDotPos4.success).toBe(true);
+        expect(lSchemaUnquotedDotPos4.rows[1]?.lag_value).toBe(10);
+
+        const rPipePartErr = (await statsApi["windowRank"]?.({
+          table: "test_products",
+          orderBy: "price DESC",
+          partitionBy: "category || 'x'",
+        })) as { success: boolean; code: string };
+        expect(rPipePartErr.success).toBe(false);
+        expect(rPipePartErr.code).toBe("NATIVE_WINDOW_INVALID_PARTITIONBY");
       }),
     );
   });

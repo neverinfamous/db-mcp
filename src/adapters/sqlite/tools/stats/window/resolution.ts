@@ -185,6 +185,25 @@ export async function resolveOrderOnlyWindowClauses(
               resolvedDotted = true;
             }
           }
+          if (
+            !resolvedDotted &&
+            splitTbl !== null &&
+            input.partitionBy !== undefined &&
+            IDENT_RE.test(unquoteIdentifier(splitTbl.table))
+          ) {
+            const recombinedTable = `${unquoteIdentifier(splitTbl.table)}.${quoteSingleIdentifier(`${unquoteIdentifier(splitTbl.column)}.${unquoteIdentifier(input.orderBy.trim())}`)}`;
+            const recombinedCheck = await tryValidateTable(
+              adapter,
+              recombinedTable,
+            );
+            if (recombinedCheck) {
+              tableCheck = recombinedCheck;
+              input.table = recombinedTable;
+              input.orderBy = input.partitionBy;
+              input.partitionBy = undefined;
+              resolvedDotted = true;
+            }
+          }
           if (!resolvedDotted) {
             const splitRes = await resolveSplitTableOrSwapped(adapter, splitTbl.table);
             if (splitRes !== undefined) {
