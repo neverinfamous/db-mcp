@@ -216,12 +216,14 @@ export function normalizeAdminCheckAndWal(
       args.length >= 2 &&
       isRecord(args[1]) &&
       ("action" in args[1] || "operation" in args[1]) &&
-      !(
-        "schema" in args[1] ||
-        "database" in args[1] ||
-        "db" in args[1] ||
-        "alias" in args[1]
-      );
+      (args[0] === undefined ||
+        args[0] === null ||
+        !(
+          "schema" in args[1] ||
+          "database" in args[1] ||
+          "db" in args[1] ||
+          "alias" in args[1]
+        ));
     const secondObjHasActionWithoutMode =
       args.length >= 2 &&
       isRecord(args[1]) &&
@@ -231,6 +233,10 @@ export function normalizeAdminCheckAndWal(
         "checkpoint_mode" in args[1] ||
         "mode" in args[1]
       );
+    const thirdObjHasAction =
+      args.length >= 3 &&
+      isRecord(args[2]) &&
+      ("action" in args[2] || "operation" in args[2]);
     const thirdObjHasNoSchema =
       args.length >= 3 &&
       isRecord(args[2]) &&
@@ -247,7 +253,7 @@ export function normalizeAdminCheckAndWal(
       effectiveParamMapping = ["checkpointMode", "action", "schema"];
     } else if (
       validModes.includes(firstArgMode) &&
-      validActions.includes(thirdActionArg)
+      (validActions.includes(thirdActionArg) || thirdObjHasAction)
     ) {
       effectiveParamMapping = ["checkpointMode", "schema", "action"];
     } else if (
@@ -259,7 +265,7 @@ export function normalizeAdminCheckAndWal(
     } else if (
       !validActions.includes(actionArg) &&
       validModes.includes(secondArg) &&
-      validActions.includes(thirdActionArg)
+      (validActions.includes(thirdActionArg) || thirdObjHasAction)
     ) {
       effectiveParamMapping = ["schema", "checkpointMode", "action"];
     } else if (

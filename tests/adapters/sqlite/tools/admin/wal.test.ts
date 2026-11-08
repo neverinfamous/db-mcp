@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
+import { wrapReadonlyGuards } from "../../../../../src/adapters/sqlite/tools/codemode-readonly-guards.js";
 import { ResourceNotFoundError } from "../../../../../src/utils/errors/index.js";
 import {
   createTestAdapter,
@@ -284,6 +285,55 @@ describe("Admin Tools - WAL Management", () => {
       };
       expect(resOptsThenMode.success).toBe(true);
       expect(resOptsThenMode.journalMode.toLowerCase()).toBe("wal");
+
+      const res3ArgTrailingAction1 = (await walFn?.(
+        "PASSIVE",
+        "main",
+        { action: "checkpoint" },
+      )) as { success: boolean; journalMode: string };
+      expect(res3ArgTrailingAction1.success).toBe(true);
+      expect(res3ArgTrailingAction1.journalMode.toLowerCase()).toBe("wal");
+
+      const res3ArgTrailingAction2 = (await walFn?.(
+        "main",
+        "PASSIVE",
+        { action: "checkpoint" },
+      )) as { success: boolean; journalMode: string };
+      expect(res3ArgTrailingAction2.success).toBe(true);
+      expect(res3ArgTrailingAction2.journalMode.toLowerCase()).toBe("wal");
+
+      const roApi = createSqliteApi(adapter.getToolDefinitions());
+      const roBindings = roApi.createSandboxBindings();
+      wrapReadonlyGuards(roApi, adapter.getToolDefinitions(), roBindings, adapter);
+      const roWalFn = (
+        roBindings["admin"] as Record<
+          string,
+          (...args: unknown[]) => Promise<unknown>
+        >
+      )["wal"];
+
+      for (const roArgs of [
+        [{ schema: "main" }, "status"],
+        ["PASSIVE", "main", "status"],
+        ["main", "PASSIVE", "status"],
+        ["PASSIVE", "main", { action: "status" }],
+        [undefined, "status"],
+        [null, { action: "status", schema: "main" }],
+      ]) {
+        const roRes = (await roWalFn?.(...roArgs)) as {
+          success: boolean;
+          journalMode: string;
+        };
+        expect(roRes.success).toBe(true);
+        expect(roRes.journalMode.toLowerCase()).toBe("wal");
+      }
+
+      const roBlocked = (await roWalFn?.("PASSIVE", "main", "checkpoint")) as {
+        success: boolean;
+        code: string;
+      };
+      expect(roBlocked.success).toBe(false);
+      expect(roBlocked.code).toBe("CODEMODE_READONLY_VIOLATION");
 
       await adapter.rawQuery("ATTACH DATABASE ':memory:' AS att_mem");
       const resCpAttachedInvalidMode = (await walFn?.(

@@ -226,10 +226,20 @@ export function normalizeAdminAnalyzeAndPragma(
   if (
     (methodName === "reindex" || scopedKey === "admin.reindex") &&
     args.length >= 2 &&
-    isRecord(args[0]) &&
     typeof args[1] === "string"
   ) {
-    args = [...args.slice(1), args[0]];
+    if (isRecord(args[0])) {
+      args = [...args.slice(1), args[0]];
+    } else if (args[0] === undefined || args[0] === null) {
+      const cleanSecond = args[1]
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase();
+      if (!["main", "temp"].includes(cleanSecond)) {
+        effectiveParamMapping = ["schema", "target"];
+      }
+    }
   }
   if (
     (methodName === "reindex" || scopedKey === "admin.reindex") &&

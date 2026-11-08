@@ -138,6 +138,20 @@ describe("Admin Tools - Reindex", () => {
       )) as { success: boolean; sql: string };
       expect(cmLeadingOpts.success).toBe(true);
       expect(cmLeadingOpts.sql).toBe('REINDEX "main"."test_table"');
+
+      const cmUndefFirst = (await reindexFn?.(
+        undefined,
+        "test_table",
+      )) as { success: boolean; sql: string };
+      expect(cmUndefFirst.success).toBe(true);
+      expect(cmUndefFirst.sql).toBe('REINDEX "test_table"');
+
+      const cmNullFirst = (await reindexFn?.(
+        null,
+        "test_table",
+      )) as { success: boolean; sql: string };
+      expect(cmNullFirst.success).toBe(true);
+      expect(cmNullFirst.sql).toBe('REINDEX "test_table"');
     });
 
     it("should support unquoted dotted table and index names in main and temp schemas", async () => {

@@ -31,51 +31,40 @@ export function createWalReadonlyGuard(
     return rawAction;
   };
 
-  return (...args: unknown[]) => {
-    let action: unknown = undefined;
-    if (args.length > 0) {
-      const arg0 = args[0];
-      if (typeof arg0 === "string") {
-        const norm0 = arg0
+  const normalizeWalActionStr = (val: unknown): string =>
+    typeof val === "string"
+      ? val
           .trim()
           .replace(/^["'`[]|["'`\]]$/g, "")
           .trim()
-          .toLowerCase();
-        if (
-          !["status", "enable", "disable", "checkpoint"].includes(norm0) &&
-          args.length >= 2
-        ) {
-          const arg1 = args[1];
-          if (typeof arg1 === "string") {
-            action = arg1;
-          } else if (
-            typeof arg1 === "object" &&
-            arg1 !== null &&
-            !Array.isArray(arg1)
-          ) {
-            action = extractWalActionFromObj(arg1) ?? arg0;
-          } else {
-            action = arg0;
+          .toLowerCase()
+      : "";
+
+  const isRecognizedWalAction = (val: unknown): boolean =>
+    ["status", "enable", "disable", "checkpoint"].includes(
+      normalizeWalActionStr(val),
+    );
+
+  return (...args: unknown[]) => {
+    let action: unknown = undefined;
+    const matchedPosAction = args.find((a) => isRecognizedWalAction(a));
+    if (matchedPosAction !== undefined) {
+      action = matchedPosAction;
+    } else {
+      for (const arg of args) {
+        if (typeof arg === "object" && arg !== null && !Array.isArray(arg)) {
+          const extracted = extractWalActionFromObj(arg);
+          if (extracted !== undefined && extracted !== null) {
+            action = extracted;
+            break;
           }
-        } else {
-          action = arg0;
         }
-      } else if (
-        typeof arg0 === "object" &&
-        arg0 !== null &&
-        !Array.isArray(arg0)
-      ) {
-        action = extractWalActionFromObj(arg0);
+      }
+      if (action === undefined) {
+        action = args.find((a) => typeof a === "string" && a.trim() !== "");
       }
     }
-    const normalizedAction =
-      typeof action === "string"
-        ? action
-            .trim()
-            .replace(/^["'`[]|["'`\]]$/g, "")
-            .trim()
-            .toLowerCase()
-        : "";
+    const normalizedAction = normalizeWalActionStr(action);
     const isWrite = normalizedAction !== "status";
     if (isWrite) {
       return Promise.resolve({
