@@ -460,6 +460,22 @@ export async function resolveSearchTableExists(
       } catch {
         // Fall through
       }
+      if (canShiftFourArg) {
+        try {
+          const multiDotName = `${unquoteIdentifier(input.table.trim())}.${unquoteIdentifier(input.column.trim())}`;
+          const multiDotTable = quoteSingleIdentifier(multiDotName);
+          const tableCheck = await validateTableExists(adapter, multiDotTable);
+          const resolvedRef =
+            tableCheck.schema !== "" &&
+            !["main", "temp"].includes(tableCheck.schema.toLowerCase())
+              ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
+              : quoteSingleIdentifier(tableCheck.table);
+          applyShiftedFourArg(resolvedRef);
+          return tableCheck;
+        } catch {
+          // Fall through
+        }
+      }
     }
     throw err;
   }

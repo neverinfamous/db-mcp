@@ -87,6 +87,27 @@ export async function resolvePhoneticAlgorithm(
         // Keep original algorithm so ValidationError is thrown
       }
     }
+  } else if (
+    !VALID_PHONETIC_ALGORITHMS.includes(
+      algorithm as (typeof VALID_PHONETIC_ALGORITHMS)[number],
+    )
+  ) {
+    try {
+      const multiDotName = `${unquoteIdentifier(input.table.trim())}.${unquoteIdentifier(input.column.trim())}`;
+      const multiDotTable = quoteSingleIdentifier(multiDotName);
+      const tableCheck = await validateTableExists(adapter, multiDotTable);
+      input.table =
+        tableCheck.schema !== "" &&
+        !["main", "temp"].includes(tableCheck.schema.toLowerCase())
+          ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
+          : quoteSingleIdentifier(tableCheck.table);
+      input.column = input.search;
+      input.search = input.algorithm;
+      input.algorithm = "soundex";
+      return "soundex";
+    } catch {
+      // Keep original algorithm so ValidationError is thrown
+    }
   }
   return algorithm;
 }

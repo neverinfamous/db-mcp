@@ -219,24 +219,23 @@ export function normalizeTextFuzzy(
             !hasColumnOpt(args[1]) &&
             hasSearchOpt(args[1])))) ||
         (args.length >= 3 &&
-          (firstArgDotParts.length >= 3 ||
-            (typeof args[1] === "string" &&
-              (typeof args[2] === "number" ||
-                typeof args[2] === "bigint" ||
-                (typeof args[2] === "string" &&
-                  isValidMaxDistanceStringArg(args[2], args.slice(3))) ||
-                (isBooleanArg(args[2]) &&
-                  !args.slice(3).some((v) => isBooleanArg(v))) ||
-                isWhereString(args[2]) ||
-                Array.isArray(args[2]) ||
-                (isRecord(args[2]) &&
-                  !(
-                    args.length === 3 &&
-                    !hasColumnOpt(args[2]) &&
-                    hasSearchOpt(args[2])
-                  )) ||
-                args[2] === undefined ||
-                args[2] === null)))));
+          typeof args[1] === "string" &&
+          (typeof args[2] === "number" ||
+            typeof args[2] === "bigint" ||
+            (typeof args[2] === "string" &&
+              isValidMaxDistanceStringArg(args[2], args.slice(3))) ||
+            (isBooleanArg(args[2]) &&
+              !args.slice(3).some((v) => isBooleanArg(v))) ||
+            isWhereString(args[2]) ||
+            Array.isArray(args[2]) ||
+            (isRecord(args[2]) &&
+              !(
+                args.length === 3 &&
+                !hasColumnOpt(args[2]) &&
+                hasSearchOpt(args[2])
+              )) ||
+            args[2] === undefined ||
+            args[2] === null)));
     const hasPositionalSearch = hasOneArgQualifiedCol
       ? typeof args[1] === "string"
       : !hasSchemaTableOptionsOnly && !hasSchemaTableColOptionsOnly;

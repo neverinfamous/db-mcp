@@ -2516,6 +2516,49 @@ describe("Text Search Tools", () => {
       expect(phDotAlgo4.matchCount).toBe(1);
       expect(phDotAlgo4.searchCode).toBe("SNTKS");
 
+      // Multi-dot (2+ dots) table positional calls
+      await adapter.executeWriteQuery(
+        `CREATE TABLE "adv.t5.dot" (id INTEGER PRIMARY KEY, "adv.t5.dot.name" TEXT, "col.sub" TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "adv.t5.dot" VALUES (1, 'Cinnamon', 'Cardamom'), (2, '1', 'soundex')`,
+      );
+      const fzMultiDot4 = (await api.text["fuzzyMatch"]?.(
+        '"adv.t5.dot"',
+        '"adv.t5.dot.name"',
+        "Cinnemon",
+        2,
+      )) as { success: boolean; matchCount: number };
+      expect(fzMultiDot4.success).toBe(true);
+      expect(fzMultiDot4.matchCount).toBe(1);
+
+      const fzMultiDotNum = (await api.text["fuzzyMatch"]?.(
+        '"adv.t5.dot"',
+        '"adv.t5.dot.name"',
+        "1",
+      )) as { success: boolean; matchCount: number };
+      expect(fzMultiDotNum.success).toBe(true);
+      expect(fzMultiDotNum.matchCount).toBeGreaterThanOrEqual(1);
+
+      const phMultiDot4 = (await api.text["phoneticMatch"]?.(
+        '"adv.t5.dot"',
+        '"col.sub"',
+        "Kardamom",
+        "metaphone",
+      )) as { success: boolean; matchCount: number; searchCode: string };
+      expect(phMultiDot4.success).toBe(true);
+      expect(phMultiDot4.matchCount).toBe(1);
+      expect(phMultiDot4.searchCode).toBe("KRTM");
+
+      const phMultiDotAlgo = (await api.text["phoneticMatch"]?.(
+        '"adv.t5.dot"',
+        '"col.sub"',
+        "soundex",
+      )) as { success: boolean; matchCount: number; searchCode: string };
+      expect(phMultiDotAlgo.success).toBe(true);
+      expect(phMultiDotAlgo.matchCount).toBe(1);
+      expect(phMultiDotAlgo.searchCode).toBe("S532");
+
       // Attached DB 5-arg & 6-arg positional calls with numeric and boolean search terms
       await tools.get("sqlite_attach_database")?.({
         path: ":memory:",
