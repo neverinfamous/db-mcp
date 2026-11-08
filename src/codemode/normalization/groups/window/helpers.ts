@@ -47,12 +47,15 @@ export function isWindowDirectionOnly(v: unknown): boolean {
 export function isWindowDirectionWithNulls(v: unknown): boolean {
   return (
     typeof v === "string" &&
-    /^(?:asc|desc)(?:\s+nulls\s+(?:first|last))?$/i.test(v.trim())
+    /^(?:(?:asc|desc)(?:\s+nulls\s+(?:first|last))?|nulls\s+(?:first|last))$/i.test(
+      v.trim(),
+    )
   );
 }
 
 export function hasWindowOrderModifier(v: unknown): boolean {
   if (typeof v !== "string") return false;
+  if (isWindowDirectionWithNulls(v)) return false;
   const masked = v
     .trim()
     .replace(

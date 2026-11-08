@@ -41,7 +41,12 @@ export const resolveWindowLagLeadAliases = (raw: unknown): unknown => {
   if (obj["mode"] !== undefined && obj["direction"] === undefined) obj["direction"] = obj["mode"];
   if (
     obj["dir"] !== undefined &&
-    !(typeof obj["dir"] === "string" && /^(asc|desc)$/i.test(obj["dir"].trim())) &&
+    !(
+      typeof obj["dir"] === "string" &&
+      /^(?:(?:asc|desc)(?:\s+nulls\s+(?:first|last))?|nulls\s+(?:first|last))$/i.test(
+        obj["dir"].trim(),
+      )
+    ) &&
     obj["direction"] === undefined
   ) {
     obj["direction"] = obj["dir"];
@@ -108,7 +113,10 @@ export const resolveWindowLagLeadAliases = (raw: unknown): unknown => {
   const orderDir =
     obj["orderDirection"] ??
     obj["sortOrder"] ??
-    (typeof obj["dir"] === "string" && /^(asc|desc)$/i.test(obj["dir"].trim())
+    (typeof obj["dir"] === "string" &&
+    /^(?:(?:asc|desc)(?:\s+nulls\s+(?:first|last))?|nulls\s+(?:first|last))$/i.test(
+      obj["dir"].trim(),
+    )
       ? obj["dir"]
       : undefined);
   obj["orderBy"] = appendOrderDirection(obj["orderBy"], orderDir);
@@ -314,7 +322,10 @@ export const resolveWindowRunningTotalAliases = (raw: unknown): unknown => {
     obj["direction"] ??
     obj["orderDirection"] ??
     obj["sortOrder"] ??
-    (typeof obj["dir"] === "string" && /^(asc|desc)$/i.test(obj["dir"].trim())
+    (typeof obj["dir"] === "string" &&
+    /^(?:(?:asc|desc)(?:\s+nulls\s+(?:first|last))?|nulls\s+(?:first|last))$/i.test(
+      obj["dir"].trim(),
+    )
       ? obj["dir"]
       : undefined);
   obj["orderBy"] = appendOrderDirection(obj["orderBy"], dir);

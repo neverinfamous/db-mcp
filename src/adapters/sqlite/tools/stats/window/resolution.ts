@@ -114,9 +114,18 @@ export async function tryResolveDottedSwappedOrSchemaCol(
 }
 
 export function hasOrderModifier(expr: string): boolean {
-  const masked = expr
-    .trim()
-    .replace(/"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g, "col");
+  const trimmed = expr.trim();
+  if (
+    /^(?:(?:asc|desc)(?:\s+nulls\s+(?:first|last))?|nulls\s+(?:first|last))$/i.test(
+      trimmed,
+    )
+  ) {
+    return false;
+  }
+  const masked = trimmed.replace(
+    /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+    "col",
+  );
   return /\S+\s+(?:asc|desc|nulls)\b/i.test(masked);
 }
 

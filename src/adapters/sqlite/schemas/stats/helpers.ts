@@ -92,7 +92,9 @@ export const appendOrderDirection = (orderBy: unknown, dir: unknown): unknown =>
   if (
     typeof orderBy !== "string" ||
     typeof dir !== "string" ||
-    !/^(asc|desc)$/i.test(dir.trim())
+    !/^(?:(?:asc|desc)(?:\s+nulls\s+(?:first|last))?|nulls\s+(?:first|last))$/i.test(
+      dir.trim(),
+    )
   ) {
     return orderBy;
   }
@@ -108,10 +110,17 @@ export const appendOrderDirection = (orderBy: unknown, dir: unknown): unknown =>
   ) {
     return orderBy;
   }
-  const upperDir = dir.trim().toUpperCase();
-  return /\S+\s+nulls\s+(?:first|last)\s*$/i.test(maskedOrder)
-    ? trimmedOrder.replace(/\s+(nulls\s+(?:first|last))\s*$/i, ` ${upperDir} $1`)
-    : `${trimmedOrder} ${upperDir}`;
+  const upperDir = dir.trim().replace(/\s+/g, " ").toUpperCase();
+  if (/\S+\s+nulls\s+(?:first|last)\s*$/i.test(maskedOrder)) {
+    if (/^(?:asc|desc)$/i.test(upperDir)) {
+      return trimmedOrder.replace(
+        /\s+(nulls\s+(?:first|last))\s*$/i,
+        ` ${upperDir} $1`,
+      );
+    }
+    return orderBy;
+  }
+  return `${trimmedOrder} ${upperDir}`;
 };
 
 const OUTLIER_METHOD_MAP: Record<string, string> = {

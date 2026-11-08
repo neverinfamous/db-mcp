@@ -26,7 +26,8 @@ export function normalizeWindowNtilePrePass(
     args.length >= 4 &&
     typeof args[2] === "string" &&
     typeof args[3] === "string" &&
-    !/\b(asc|desc)\b/i.test(args[2])
+    !/\b(asc|desc)\b/i.test(args[2]) &&
+    !isWindowDirectionWithNulls(args[3])
   ) {
     state.effectiveParamMapping = ["table", "buckets", "partitionBy", "orderBy"];
   }
