@@ -267,7 +267,7 @@ export const coerceNumber = (val: unknown): unknown => {
 
 export const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
-    const lower = val.trim().toLowerCase();
+    const lower = stripOuterQuotes(val).toLowerCase();
     if (lower === "true" || lower === "1") return true;
     if (lower === "false" || lower === "0") return false;
   }

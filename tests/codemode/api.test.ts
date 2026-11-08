@@ -7012,5 +7012,68 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("normalizes vector.search positional (minSimilarity, maxDistance, limit) when maxDistance is an integer-valued float and quoted boolean/numeric strings", async () => {
+      const searchTool: ToolDefinition = {
+        name: "sqlite_vector_search",
+        description: "Vector search",
+        group: "vector",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([searchTool]);
+      const vectorApi = api.vector as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      await vectorApi["search"]?.(
+        "test_embeddings",
+        "embedding",
+        [0.1, 0.2],
+        "l2_distance",
+        "id, category",
+        { category: "tech" },
+        0.01,
+        10.0,
+        2,
+        true,
+      );
+      expect(searchTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "test_embeddings",
+          vectorColumn: "embedding",
+          queryVector: [0.1, 0.2],
+          metric: "l2_distance",
+          returnColumns: "id, category",
+          conditions: [{ column: "category", operator: "=", value: "tech" }],
+          minSimilarity: 0.01,
+          maxDistance: 10.0,
+          limit: 2,
+          includeVector: true,
+        },
+        expect.any(Object),
+      );
+
+      await vectorApi["search"]?.(
+        "test_embeddings",
+        [0.1, 0.2],
+        '"0.5"',
+        '"10"',
+        '"3"',
+        '"true"',
+      );
+      expect(searchTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "test_embeddings",
+          queryVector: [0.1, 0.2],
+          minSimilarity: '"0.5"',
+          maxDistance: '"10"',
+          limit: '"3"',
+          includeVector: '"true"',
+        },
+        expect.any(Object),
+      );
+    });
   });
 });

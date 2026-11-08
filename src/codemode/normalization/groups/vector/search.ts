@@ -118,22 +118,25 @@ export function normalizeVectorSearch(
         "limit",
         "metric",
       ];
+      const unquoteTailStr = (s: string): string =>
+        s.trim().replace(/^["'`]|["'`]$/g, "").trim();
       const isPosIntArg = (v: unknown): boolean => {
         const isInt =
           typeof v === "bigint" ||
           (typeof v === "number" && Number.isInteger(v)) ||
-          (typeof v === "string" && /^[+-]?\d+$/.test(v.trim()));
+          (typeof v === "string" && /^[+-]?\d+$/.test(unquoteTailStr(v)));
         if (!isInt) return false;
         const n =
           typeof v === "number"
             ? v
             : typeof v === "bigint"
               ? Number(v)
-              : Number(v.trim());
+              : Number(unquoteTailStr(v));
         return n >= 1;
       };
       const hasPositiveIntTailArg = tailArgs.some(isPosIntArg);
-      for (const arg of tailArgs) {
+      for (let idx = 0; idx < tailArgs.length; idx++) {
+        const arg = tailArgs[idx];
         if (typeof arg === "boolean") {
           if (!mapping.includes("includeVector")) {
             mapping.push("includeVector");
@@ -143,21 +146,28 @@ export function normalizeVectorSearch(
           typeof arg === "number" ||
           typeof arg === "bigint" ||
           (typeof arg === "string" &&
-            arg.trim() !== "" &&
-            /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(arg.trim()))
+            unquoteTailStr(arg) !== "" &&
+            /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(
+              unquoteTailStr(arg),
+            ))
         ) {
           const numVal =
             typeof arg === "number"
               ? arg
               : typeof arg === "bigint"
                 ? Number(arg)
-                : Number(arg.trim());
+                : Number(unquoteTailStr(arg));
           const isIntLiteral =
             typeof arg === "bigint" ||
             (typeof arg === "number" && Number.isInteger(arg)) ||
-            (typeof arg === "string" && /^[+-]?\d+$/.test(arg.trim()));
+            (typeof arg === "string" && /^[+-]?\d+$/.test(unquoteTailStr(arg)));
+          const shouldLeaveLimitForLaterInt =
+            mapping.includes("minSimilarity") &&
+            !mapping.includes("maxDistance") &&
+            tailArgs.slice(idx + 1).some(isPosIntArg);
           if (
             isIntLiteral &&
+            !shouldLeaveLimitForLaterInt &&
             (numVal >= 1 || (!hasPositiveIntTailArg && tailArgs.length === 1)) &&
             !mapping.includes("limit")
           ) {
@@ -192,8 +202,9 @@ export function normalizeVectorSearch(
           }
         } else if (typeof arg === "string") {
           const trimmed = arg.trim();
+          const unquotedLower = unquoteTailStr(trimmed).toLowerCase();
           if (
-            (trimmed === "true" || trimmed === "false") &&
+            (unquotedLower === "true" || unquotedLower === "false") &&
             !mapping.includes("includeVector")
           ) {
             mapping.push("includeVector");
