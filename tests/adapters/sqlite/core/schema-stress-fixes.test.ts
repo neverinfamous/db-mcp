@@ -456,6 +456,107 @@ describe("Schema stress-test fixes", () => {
       expect(posSetRes.success).toBe(true);
       expect(posSetRes.sql).toContain("CREATE UNIQUE INDEX IF NOT EXISTS");
     });
+
+    it("resolves swapped unknown schema on getIndexes, trailing options objects, and 4-arg leading schemas on createIndex", async () => {
+      await adapter.rawQuery("ATTACH DATABASE ':memory:' AS aux_ci");
+      await adapter.executeWriteQuery(
+        "CREATE TABLE main_idx_users (id INTEGER PRIMARY KEY, email TEXT, name TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TABLE aux_ci.ci_users (id INTEGER PRIMARY KEY, email TEXT, name TEXT)",
+      );
+
+      // Swapped (schema, table) with unknown schema and existing table reports the unknown schema
+      const swappedUnknownSchema = await call("sqlite_get_indexes", {
+        table: "no_such_schema_xyz",
+        schema: "main_idx_users",
+      });
+      expect(swappedUnknownSchema.success).toBe(false);
+      expect(swappedUnknownSchema.code).toBe("DATABASE_NOT_FOUND");
+      expect(swappedUnknownSchema.error).toContain("no_such_schema_xyz");
+
+      const api = createSqliteApi(adapter.getToolDefinitions()) as {
+        schema: {
+          getIndexes: (...args: unknown[]) => Promise<ToolResult>;
+          createIndex: (...args: unknown[]) => Promise<ToolResult>;
+        };
+      };
+
+      const posSwappedGet = await api.schema.getIndexes(
+        "no_such_schema_xyz",
+        "main_idx_users",
+      );
+      expect(posSwappedGet.success).toBe(false);
+      expect(posSwappedGet.code).toBe("DATABASE_NOT_FOUND");
+      expect(posSwappedGet.error).toContain("no_such_schema_xyz");
+
+      // Trailing options objects with 1, 2, and 3 positional arguments
+      const t1 = await api.schema.createIndex("idx_trail_1", {
+        schema: "aux_ci",
+        table: "ci_users",
+        columns: ["email"],
+      });
+      expect(t1.success).toBe(true);
+      expect(t1.sql).toContain('"aux_ci"."idx_trail_1" ON "ci_users" ("email")');
+
+      const t2 = await api.schema.createIndex("main_idx_users", "idx_trail_2", {
+        columns: ["name"],
+        condition: "name IS NOT NULL",
+      });
+      expect(t2.success).toBe(true);
+      expect(t2.sql).toContain('"idx_trail_2" ON "main_idx_users" ("name") WHERE name IS NOT NULL');
+
+      const t3 = await api.schema.createIndex("idx_trail_3", "main_idx_users", {
+        columns: ["email"],
+      });
+      expect(t3.success).toBe(true);
+      expect(t3.sql).toContain('"idx_trail_3" ON "main_idx_users" ("email")');
+
+      const t4 = await api.schema.createIndex("aux_ci", "ci_users", {
+        indexName: "idx_trail_4",
+        columns: ["name"],
+      });
+      expect(t4.success).toBe(true);
+      expect(t4.sql).toContain('"aux_ci"."idx_trail_4" ON "ci_users" ("name")');
+
+      const t5 = await api.schema.createIndex("aux_ci", "ci_users", "idx_trail_5", {
+        columns: ["email", "name"],
+        unique: true,
+      });
+      expect(t5.success).toBe(true);
+      expect(t5.sql).toContain('CREATE UNIQUE INDEX IF NOT EXISTS "aux_ci"."idx_trail_5" ON "ci_users" ("email", "name")');
+
+      // 4-arg leading schema with array columns and custom non-idx_ index names
+      const leadCustom1 = await api.schema.createIndex(
+        "aux_ci",
+        "ci_users",
+        ["email", "name"],
+        "custom_name_key3",
+      );
+      expect(leadCustom1.success).toBe(true);
+      expect(leadCustom1.sql).toContain('"aux_ci"."custom_name_key3" ON "ci_users" ("email", "name")');
+
+      const leadCustom2 = await api.schema.createIndex(
+        "aux_ci",
+        "custom_name_key4",
+        ["email", "name"],
+        "ci_users",
+      );
+      expect(leadCustom2.success).toBe(true);
+      expect(leadCustom2.sql).toContain('"aux_ci"."custom_name_key4" ON "ci_users" ("email", "name")');
+
+      // 4-arg nonexistent leading schema returns DATABASE_NOT_FOUND
+      for (const badArgs of [
+        ["no_such_db_xyz", "main_idx_users", "idx_bad_1", "email"],
+        ["no_such_db_xyz", "main_idx_users", "email", "idx_bad_2"],
+        ["no_such_db_xyz", "main_idx_users", ["email"], "custom_name_key"],
+      ]) {
+        const badRes = await api.schema.createIndex(...badArgs);
+        expect(badRes.success).toBe(false);
+        expect(badRes.code).toBe("DATABASE_NOT_FOUND");
+        expect(badRes.error).toContain("no_such_db_xyz");
+      }
+    });
   });
 
   describe("createTrigger and dropTrigger edge cases", () => {

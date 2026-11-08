@@ -162,7 +162,7 @@ export async function resolveCreateIndexSchemaAndCondition(
     if (
       explicitSchema === undefined &&
       input.columns.length >= 1 &&
-      !/[=<>!]|\s+(?:is|in|like|glob|between|and|or|not)\b/i.test(rawInputCondition.trim())
+      !/[=<>!]|\s+(?:is|in|like|glob|between|and|or|not)\b|^where\b/i.test(rawInputCondition.trim())
     ) {
       let tableExistsDirect = false;
       try {
@@ -186,8 +186,17 @@ export async function resolveCreateIndexSchemaAndCondition(
               : { ...input, schema: tblAsSchema, table: input.indexName, indexName: prevCol0, columns: [rawInputCondition] };
           Reflect.deleteProperty(nextInput, "condition");
           input = nextInput;
-        } catch {
-          // Keep as normal condition
+        } catch (schemaErr: unknown) {
+          if (schemaErr instanceof ResourceNotFoundError) {
+            const singleCol = input.columns.length === 1 && input.columns[0] !== undefined ? [input.columns[0]] : [];
+            const candidates = [input.indexName, rawInputCondition, ...singleCol];
+            if (
+              (await anyCandidateTableExists(adapter, candidates, "main")) ||
+              (await anyCandidateTableExists(adapter, candidates, "temp"))
+            ) {
+              throw schemaErr;
+            }
+          }
         }
       }
     }

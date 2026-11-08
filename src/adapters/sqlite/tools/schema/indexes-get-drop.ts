@@ -25,6 +25,7 @@ import {
 } from "./system-filters.js";
 import { isUniqueIndexSql, isPartialIndexSql } from "../introspection/diagnostics/helpers.js";
 import { rowString, rowStringOrNull } from "../../../../utils/row-accessors.js";
+import { resolveSwappedSchemaAndTable } from "./constraints-helpers.js";
 
 export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
   return {
@@ -47,28 +48,26 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
       let actualTableName: string | undefined = undefined;
 
       if (input.schema !== undefined) {
-        try {
-          schemaPrefix = await resolveExplicitSchema(adapter, input.schema);
-        } catch (error: unknown) {
-          if (
-            error instanceof ResourceNotFoundError &&
-            input.table !== undefined
-          ) {
-            try {
-              const swappedSchema = await resolveExplicitSchema(
-                adapter,
-                input.table,
-              );
-              schemaPrefix = swappedSchema;
-              input = {
-                ...input,
-                table: input.schema,
-                schema: swappedSchema,
-              };
-            } catch {
-              return formatHandlerError(error);
-            }
-          } else {
+        if (input.table !== undefined) {
+          try {
+            const swapped = await resolveSwappedSchemaAndTable(
+              adapter,
+              input.schema,
+              input.table,
+            );
+            schemaPrefix = swapped.resolvedInputSchema;
+            input = {
+              ...input,
+              table: swapped.tableInput,
+              schema: swapped.schemaInput,
+            };
+          } catch (error: unknown) {
+            return formatHandlerError(error);
+          }
+        } else {
+          try {
+            schemaPrefix = await resolveExplicitSchema(adapter, input.schema);
+          } catch (error: unknown) {
             return formatHandlerError(error);
           }
         }
