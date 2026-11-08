@@ -174,41 +174,89 @@ export const IntegrityCheckSchema = z.preprocess(
 
 export const IndexStatsSchema = z.preprocess(
   (val) => {
-    const resolved = stripNullOptionalFields(
-      resolveAliasesMoved(val ?? {}, {
-        tableName: "table",
-        table_name: "table",
-        tbl: "table",
-        target: "table",
-        name: "table",
-        database: "schema",
-        db: "schema",
-        alias: "schema",
-        excludeSystem: "excludeSystemIndexes",
-        exclude_system: "excludeSystemIndexes",
-        exclude_system_indexes: "excludeSystemIndexes",
-      }),
-      [
+    const preStripped = stripNullOptionalFields(val ?? {}, [
+      "table",
+      "tableName",
+      "table_name",
+      "tbl",
+      "target",
+      "name",
+      "schema",
+      "database",
+      "db",
+      "alias",
+      "excludeSystemIndexes",
+      "excludeSystem",
+      "exclude_system",
+      "exclude_system_indexes",
+      "includeSystemIndexes",
+      "includeSystem",
+      "include_system_indexes",
+      "include_system",
+    ]);
+    if (isRecord(preStripped)) {
+      for (const k of [
+        "table_name",
+        "exclude_system",
+        "exclude_system_indexes",
+      ]) {
+        if (preStripped[k] === undefined) {
+          Reflect.deleteProperty(preStripped, k);
+        }
+      }
+      const tableKeys = [
         "table",
         "tableName",
         "table_name",
         "tbl",
         "target",
         "name",
-        "schema",
-        "database",
-        "db",
-        "alias",
-        "excludeSystemIndexes",
-        "excludeSystem",
-        "exclude_system",
-        "exclude_system_indexes",
-        "includeSystemIndexes",
-        "includeSystem",
-        "include_system_indexes",
-        "include_system",
-      ],
-    );
+      ];
+      const hasValidTable = tableKeys.some(
+        (k) =>
+          typeof preStripped[k] === "string" && preStripped[k].trim() !== "",
+      );
+      if (hasValidTable) {
+        for (const k of ["tableName", "table_name", "tbl", "target", "name"]) {
+          if (
+            typeof preStripped[k] === "string" &&
+            preStripped[k].trim() === ""
+          ) {
+            Reflect.deleteProperty(preStripped, k);
+          }
+        }
+      }
+      const hasValidSchema = ["schema", "database", "db", "alias"].some(
+        (k) =>
+          typeof preStripped[k] === "string" && preStripped[k].trim() !== "",
+      );
+      if (
+        hasValidSchema ||
+        (hasValidTable && preStripped["schema"] === undefined)
+      ) {
+        for (const k of ["database", "db", "alias"]) {
+          if (
+            typeof preStripped[k] === "string" &&
+            preStripped[k].trim() === ""
+          ) {
+            Reflect.deleteProperty(preStripped, k);
+          }
+        }
+      }
+    }
+    const resolved = resolveAliasesMoved(preStripped, {
+      tableName: "table",
+      table_name: "table",
+      tbl: "table",
+      target: "table",
+      name: "table",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
+      excludeSystem: "excludeSystemIndexes",
+      exclude_system: "excludeSystemIndexes",
+      exclude_system_indexes: "excludeSystemIndexes",
+    });
     if (isRecord(resolved)) {
       if (resolved["excludeSystemIndexes"] === undefined) {
         const inc =

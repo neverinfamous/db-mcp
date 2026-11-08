@@ -161,6 +161,9 @@ export function normalizeSingleArg(
       applyMethodAliasDefaults(methodName, singleRes);
       return singleRes;
     }
+    if (arg === null) {
+      return {};
+    }
     throw new ValidationError(
       `Positional arguments are not supported for method: ${methodName}. Please use an options object.`,
     );

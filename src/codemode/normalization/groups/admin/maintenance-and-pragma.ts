@@ -7,8 +7,7 @@ export function normalizeAdminIndexStats(
   scopedKey: string | undefined,
   _groupName?: string,
 ): Record<string, unknown> | undefined {
-  const { args } = state;
-  let { effectiveParamMapping } = state;
+  let { args, effectiveParamMapping } = state;
   if (
     methodName === "indexStats" ||
     scopedKey === "admin.indexStats" ||
@@ -17,6 +16,9 @@ export function normalizeAdminIndexStats(
     scopedKey === "performance.indexHitRate" ||
     scopedKey === "performance.hitRate"
   ) {
+    if (args.length >= 2 && isRecord(args[0]) && !isRecord(args[args.length - 1])) {
+      args = [...args.slice(1), args[0]];
+    }
     const stripQuotes = (s: string): string =>
       s.trim().replace(/^["'`[]|["'`\]]$/g, "").trim();
     const isBoolLike = (val: unknown): boolean =>
@@ -27,11 +29,7 @@ export function normalizeAdminIndexStats(
       val === 0n ||
       (typeof val === "string" &&
         ["true", "false", "1", "0"].includes(
-          val
-            .trim()
-            .replace(/^["'`]|["'`]$/g, "")
-            .trim()
-            .toLowerCase(),
+          val.trim().replace(/^["'`]|["'`]$/g, "").trim().toLowerCase(),
         ));
     const stringArgs = args.filter(
       (a): a is string => typeof a === "string" && !isBoolLike(a),
@@ -41,25 +39,22 @@ export function normalizeAdminIndexStats(
     const str0IsSchema = ["main", "temp"].includes(cleanStr0.toLowerCase());
     const str1IsSchema = ["main", "temp"].includes(cleanStr1.toLowerCase());
     const objArg = args.find((a) => isRecord(a));
-    const objHasTableOnly =
-      objArg !== undefined &&
+    const objHasSchema =
       isRecord(objArg) &&
-      !(
-        "schema" in objArg ||
-        "database" in objArg ||
-        "db" in objArg ||
-        "alias" in objArg
-      ) &&
-      ("table" in objArg ||
-        "tableName" in objArg ||
-        "table_name" in objArg ||
-        "target" in objArg ||
-        "name" in objArg ||
-        "tbl" in objArg);
+      ["schema", "database", "db", "alias"].some((k) => k in objArg);
+    const objHasTable =
+      isRecord(objArg) &&
+      ["table", "tableName", "table_name", "target", "name", "tbl"].some(
+        (k) => k in objArg,
+      );
     const singleStrIsSchema =
-      stringArgs.length === 1 && (str0IsSchema || objHasTableOnly);
+      stringArgs.length === 1 &&
+      cleanStr0 !== "" &&
+      ((str0IsSchema && !(objHasSchema && !objHasTable)) ||
+        (objHasTable && !objHasSchema));
     const firstStrIsSchema =
       stringArgs.length >= 2 &&
+      cleanStr0 !== "" &&
       ((str0IsSchema && !str1IsSchema) ||
         (!str1IsSchema && !cleanStr0.includes(".") && cleanStr1.includes(".")));
 
@@ -69,35 +64,22 @@ export function normalizeAdminIndexStats(
       if (arg === undefined || arg === null) {
         const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
         if (fallback !== undefined) dynamicMapping.push(fallback);
-      } else if (
-        isBoolLike(arg) &&
-        !dynamicMapping.includes("excludeSystemIndexes")
-      ) {
+      } else if (isBoolLike(arg) && !dynamicMapping.includes("excludeSystemIndexes")) {
         dynamicMapping.push("excludeSystemIndexes");
       } else if (typeof arg === "string") {
         if (singleStrIsSchema && !dynamicMapping.includes("schema")) {
           dynamicMapping.push("schema");
         } else if (firstStrIsSchema) {
-          if (!dynamicMapping.includes("schema")) {
-            dynamicMapping.push("schema");
-          } else if (!dynamicMapping.includes("table")) {
-            dynamicMapping.push("table");
-          }
+          dynamicMapping.push(!dynamicMapping.includes("schema") ? "schema" : "table");
         } else {
-          if (!dynamicMapping.includes("table")) {
-            dynamicMapping.push("table");
-          } else if (!dynamicMapping.includes("schema")) {
-            dynamicMapping.push("schema");
-          }
+          dynamicMapping.push(!dynamicMapping.includes("table") ? "table" : "schema");
         }
       } else {
         const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
         if (fallback !== undefined) dynamicMapping.push(fallback);
       }
     }
-    if (dynamicMapping.length > 0) {
-      effectiveParamMapping = dynamicMapping;
-    }
+    if (dynamicMapping.length > 0) effectiveParamMapping = dynamicMapping;
   }
   state.args = args;
   state.effectiveParamMapping = effectiveParamMapping;
