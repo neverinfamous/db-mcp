@@ -140,9 +140,55 @@ export const splitLastUnquotedDot = (
   return { table: tablePart, column: columnPart };
 };
 
+export const unwrapSingleStringTarget = (val: unknown): unknown => {
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    const arr = Array.from(val as Iterable<unknown>);
+    if (arr.length === 1 && typeof arr[0] === "string") return arr[0];
+  }
+  if (Array.isArray(val) && val.length === 1 && typeof val[0] === "string") {
+    return val[0];
+  }
+  return val;
+};
+
+export const normalizeWindowClauseList = (val: unknown): unknown => {
+  let target = val;
+  if (
+    target instanceof Set ||
+    Object.prototype.toString.call(target) === "[object Set]"
+  ) {
+    target = Array.from(target as Iterable<unknown>);
+  } else if (typeof target === "string") {
+    const trimmed = target.trim();
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (
+          Array.isArray(parsed) &&
+          parsed.every((v) => typeof v === "string")
+        ) {
+          target = parsed;
+        }
+      } catch {
+        /* keep string */
+      }
+    }
+  }
+  if (Array.isArray(target) && target.every((v) => typeof v === "string")) {
+    return target.join(", ");
+  }
+  return target;
+};
+
 export const applySchemaQualification = (obj: Record<string, unknown>): void => {
-  const schemaCandidate =
-    obj["schema"] ?? obj["database"] ?? obj["db"] ?? obj["alias"];
+  obj["table"] = unwrapSingleStringTarget(obj["table"]);
+  obj["column"] = unwrapSingleStringTarget(obj["column"]);
+  const schemaCandidate = unwrapSingleStringTarget(
+    obj["schema"] ?? obj["database"] ?? obj["db"] ?? obj["alias"],
+  );
   if (
     typeof schemaCandidate === "string" &&
     schemaCandidate.trim() !== "" &&
@@ -352,27 +398,13 @@ export const resolveRowNumberAliases = (raw: unknown): unknown => {
       Reflect.deleteProperty(obj, "conditions");
     }
   }
-  if (
-    obj["orderBy"] instanceof Set ||
-    Object.prototype.toString.call(obj["orderBy"]) === "[object Set]"
-  ) {
-    obj["orderBy"] = Array.from(obj["orderBy"] as Iterable<unknown>);
-  }
-  if (Array.isArray(obj["orderBy"]) && obj["orderBy"].every((v) => typeof v === "string")) {
-    obj["orderBy"] = obj["orderBy"].join(", ");
-  }
+  obj["table"] = unwrapSingleStringTarget(obj["table"]);
+  obj["column"] = unwrapSingleStringTarget(obj["column"]);
+  obj["orderBy"] = normalizeWindowClauseList(obj["orderBy"]);
   const dir = obj["direction"] ?? obj["orderDirection"] ?? obj["sortOrder"] ?? obj["dir"];
   obj["orderBy"] = appendOrderDirection(obj["orderBy"], dir);
   deriveTableFromOrderBy(obj);
-  if (
-    obj["partitionBy"] instanceof Set ||
-    Object.prototype.toString.call(obj["partitionBy"]) === "[object Set]"
-  ) {
-    obj["partitionBy"] = Array.from(obj["partitionBy"] as Iterable<unknown>);
-  }
-  if (Array.isArray(obj["partitionBy"]) && obj["partitionBy"].every((v) => typeof v === "string")) {
-    obj["partitionBy"] = obj["partitionBy"].join(", ");
-  }
+  obj["partitionBy"] = normalizeWindowClauseList(obj["partitionBy"]);
   if (
     obj["selectColumns"] instanceof Set ||
     Object.prototype.toString.call(obj["selectColumns"]) === "[object Set]"

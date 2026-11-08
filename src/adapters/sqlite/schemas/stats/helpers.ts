@@ -199,7 +199,11 @@ export const splitLastUnquotedDot = (
       lastDotIdx = i;
     }
   }
-  if (lastDotIdx <= 0 || lastDotIdx >= trimmed.length - 1) return null;
+  if (
+    lastDotIdx <= 0 ||
+    lastDotIdx >= trimmed.length - 1
+  )
+    return null;
   const tablePart = trimmed.slice(0, lastDotIdx).trim();
   const columnPart = trimmed.slice(lastDotIdx + 1).trim();
   if (
@@ -211,4 +215,43 @@ export const splitLastUnquotedDot = (
     return null;
   }
   return { table: tablePart, column: columnPart };
+};
+
+export const unwrapSingleStringTarget = (val: unknown): unknown => {
+  if (val instanceof Set || Object.prototype.toString.call(val) === "[object Set]") {
+    const arr = Array.from(val as Iterable<unknown>);
+    return arr.length === 1 && typeof arr[0] === "string" ? arr[0] : val;
+  }
+  if (Array.isArray(val) && val.length === 1 && typeof val[0] === "string") {
+    return val[0];
+  }
+  return val;
+};
+
+export const normalizeWindowClauseList = (val: unknown): unknown => {
+  let curr = val;
+  if (curr instanceof Set || Object.prototype.toString.call(curr) === "[object Set]") {
+    curr = Array.from(curr as Iterable<unknown>);
+  }
+  if (Array.isArray(curr) && curr.every((v) => typeof v === "string")) {
+    return curr.join(", ");
+  }
+  if (typeof curr === "string") {
+    const trimmed = curr.trim();
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      try {
+        const parsed = JSON.parse(trimmed) as unknown;
+        if (
+          Array.isArray(parsed) &&
+          parsed.length > 0 &&
+          parsed.every((v) => typeof v === "string")
+        ) {
+          return parsed.join(", ");
+        }
+      } catch {
+        // Keep raw bracketed identifier
+      }
+    }
+  }
+  return curr;
 };

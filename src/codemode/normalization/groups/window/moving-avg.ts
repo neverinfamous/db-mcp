@@ -126,8 +126,33 @@ export function normalizeWindowMovingAvg(
           const cleanSplit1Table = split1.table
             .replace(/^["'`[]|["'`\]]$/g, "")
             .trim();
-          if (args.length === 2 && hasWindowOrderModifier(split1.column)) {
-            args = [split1.table, args[0], split1.column];
+          const hasOrderKeyInArg2 =
+            isRecord(args[2]) &&
+            ("orderBy" in args[2] ||
+              "order_by" in args[2] ||
+              "order" in args[2] ||
+              "sort" in args[2] ||
+              "sortBy" in args[2] ||
+              "sort_by" in args[2] ||
+              "orderColumn" in args[2] ||
+              "order_column" in args[2] ||
+              "sortColumn" in args[2] ||
+              "sort_column" in args[2]);
+          const isArg1TableOrderBy =
+            !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+            (hasWindowOrderModifier(split1.column) ||
+              args.length === 2 ||
+              (args.length >= 3 &&
+                (isWindowDirectionOnly(args[2]) ||
+                  (isWindowNumericArg(args[2]) &&
+                    (args.length === 3 ||
+                      (!isWindowSingleColArg(args[3]) &&
+                        !hasWindowOrderModifier(args[3])))) ||
+                  isWindowWhereString(args[2]) ||
+                  isWindowStringArray(args[2]) ||
+                  (isRecord(args[2]) && !hasOrderKeyInArg2))));
+          if (isArg1TableOrderBy) {
+            args = [split1.table, args[0], split1.column, ...args.slice(2)];
             didSplitDottedMovingAvgArg0 = true;
           } else if (
             cleanArg0 !== "" &&
@@ -171,15 +196,24 @@ export function normalizeWindowMovingAvg(
           Object.prototype.toString.call(args[1]) === "[object Set]"
             ? Array.from(args[1] as Iterable<string>)
             : (args[1] as string[]);
-        const firstColOnly = (arr1[0] ?? "")
-          .trim()
-          .replace(
-            /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
-            "",
-          );
-        const splitArr1 = splitUnquotedDottedMovingAvg(firstColOnly);
+        const rawFirst = (arr1[0] ?? "").trim();
+        const firstColOnly = rawFirst.replace(
+          /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
+          "",
+        );
+        const splitArr1 =
+          splitUnquotedDottedMovingAvg(firstColOnly) ??
+          splitUnquotedDottedMovingAvg(rawFirst);
         if (splitArr1 !== null) {
-          args = [splitArr1.table, args[0], ...args.slice(1)];
+          const splitRawWithUnwrap = splitUnquotedDottedMovingAvg(
+            rawFirst,
+            true,
+          );
+          const normalizedArr1 =
+            splitRawWithUnwrap !== null
+              ? [splitRawWithUnwrap.column, ...arr1.slice(1)]
+              : args[1];
+          args = [splitArr1.table, args[0], normalizedArr1, ...args.slice(2)];
           didSplitDottedMovingAvgArg0 = true;
         }
       }

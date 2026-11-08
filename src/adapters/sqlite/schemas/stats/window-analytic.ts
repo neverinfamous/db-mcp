@@ -9,6 +9,8 @@ import {
   applySchemaQualification,
   coerceDefaultValue,
   coerceNumber,
+  normalizeWindowClauseList,
+  unwrapSingleStringTarget,
 } from "./helpers.js";
 import { parseSelectColumnsString } from "./sample.js";
 import {
@@ -101,15 +103,10 @@ export const resolveWindowLagLeadAliases = (raw: unknown): unknown => {
       delete obj["conditions"];
     }
   }
-  if (
-    obj["orderBy"] instanceof Set ||
-    Object.prototype.toString.call(obj["orderBy"]) === "[object Set]"
-  ) {
-    obj["orderBy"] = Array.from(obj["orderBy"] as Iterable<unknown>);
+  for (const k of ["table", "column", "schema", "database", "db", "alias"]) {
+    if (obj[k] !== undefined) obj[k] = unwrapSingleStringTarget(obj[k]);
   }
-  if (Array.isArray(obj["orderBy"]) && obj["orderBy"].every((v) => typeof v === "string")) {
-    obj["orderBy"] = obj["orderBy"].join(", ");
-  }
+  obj["orderBy"] = normalizeWindowClauseList(obj["orderBy"]);
   const orderDir =
     obj["orderDirection"] ??
     obj["sortOrder"] ??
@@ -120,15 +117,7 @@ export const resolveWindowLagLeadAliases = (raw: unknown): unknown => {
       ? obj["dir"]
       : undefined);
   obj["orderBy"] = appendOrderDirection(obj["orderBy"], orderDir);
-  if (
-    obj["partitionBy"] instanceof Set ||
-    Object.prototype.toString.call(obj["partitionBy"]) === "[object Set]"
-  ) {
-    obj["partitionBy"] = Array.from(obj["partitionBy"] as Iterable<unknown>);
-  }
-  if (Array.isArray(obj["partitionBy"]) && obj["partitionBy"].every((v) => typeof v === "string")) {
-    obj["partitionBy"] = obj["partitionBy"].join(", ");
-  }
+  obj["partitionBy"] = normalizeWindowClauseList(obj["partitionBy"]);
   if (
     obj["selectColumns"] instanceof Set ||
     Object.prototype.toString.call(obj["selectColumns"]) === "[object Set]"
@@ -309,15 +298,10 @@ export const resolveWindowRunningTotalAliases = (raw: unknown): unknown => {
       delete obj["conditions"];
     }
   }
-  if (
-    obj["orderBy"] instanceof Set ||
-    Object.prototype.toString.call(obj["orderBy"]) === "[object Set]"
-  ) {
-    obj["orderBy"] = Array.from(obj["orderBy"] as Iterable<unknown>);
+  for (const k of ["table", "column", "schema", "database", "db", "alias"]) {
+    if (obj[k] !== undefined) obj[k] = unwrapSingleStringTarget(obj[k]);
   }
-  if (Array.isArray(obj["orderBy"]) && obj["orderBy"].every((v) => typeof v === "string")) {
-    obj["orderBy"] = obj["orderBy"].join(", ");
-  }
+  obj["orderBy"] = normalizeWindowClauseList(obj["orderBy"]);
   const dir =
     obj["direction"] ??
     obj["orderDirection"] ??
@@ -329,15 +313,7 @@ export const resolveWindowRunningTotalAliases = (raw: unknown): unknown => {
       ? obj["dir"]
       : undefined);
   obj["orderBy"] = appendOrderDirection(obj["orderBy"], dir);
-  if (
-    obj["partitionBy"] instanceof Set ||
-    Object.prototype.toString.call(obj["partitionBy"]) === "[object Set]"
-  ) {
-    obj["partitionBy"] = Array.from(obj["partitionBy"] as Iterable<unknown>);
-  }
-  if (Array.isArray(obj["partitionBy"]) && obj["partitionBy"].every((v) => typeof v === "string")) {
-    obj["partitionBy"] = obj["partitionBy"].join(", ");
-  }
+  obj["partitionBy"] = normalizeWindowClauseList(obj["partitionBy"]);
   if (
     obj["selectColumns"] instanceof Set ||
     Object.prototype.toString.call(obj["selectColumns"]) === "[object Set]"

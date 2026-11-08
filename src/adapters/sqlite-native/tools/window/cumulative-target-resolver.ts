@@ -2,12 +2,13 @@ import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
 import {
   parseTableReference,
-  quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
 import { resolveAliases } from "../../../sqlite/types.js";
 import { splitDottedTableColumn } from "../../../sqlite/tools/stats/helpers.js";
 import {
+  resolveNativeWindowSplitTableOrSwapped,
+  tryResolveNativeWindowDottedSwappedOrSchemaCol,
   validateColumnInTable,
   validateOrderByColumns,
   validatePartitionByColumns,
@@ -198,40 +199,46 @@ export async function resolveCumulativeWindowTarget(
     if (input.table.includes(".")) {
       const parsedFailed = parseTableReference(input.table);
       let recovered = false;
-      if (
+      const swappedRes = await tryResolveNativeWindowDottedSwappedOrSchemaCol(
+        adapter,
+        input.table,
+        input.column,
+      );
+      if (swappedRes !== undefined) {
+        tableCheck = swappedRes.tableCheck;
+        input.table = swappedRes.resolvedTable;
+        if (swappedRes.swappedCol !== undefined) {
+          input.column = swappedRes.swappedCol;
+        }
+        recovered = true;
+      } else if (
         parsedFailed.schema !== undefined &&
         parsedFailed.schema !== "" &&
-        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(parsedFailed.table)
+        parsedFailed.table !== ""
       ) {
-        const swappedTablePart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
-          parsedFailed.schema,
-        )
-          ? parsedFailed.schema
-          : quoteSingleIdentifier(parsedFailed.schema);
-        const swappedSchemaTable = `${parsedFailed.table}.${swappedTablePart}`;
         try {
-          tableCheck = await validateWindowTableExists(
+          const candCheck = await validateWindowTableExists(
             adapter,
-            swappedSchemaTable,
+            parsedFailed.table,
           );
-          input.table = swappedSchemaTable;
+          await validateColumnInTable(
+            adapter,
+            parsedFailed.table,
+            parsedFailed.schema,
+          );
+          await validateOrderByColumns(
+            adapter,
+            parsedFailed.table,
+            input.column,
+          );
+          tableCheck = candCheck;
+          input.partitionBy ??= input.orderBy;
+          input.orderBy = input.column;
+          input.column = parsedFailed.schema;
+          input.table = parsedFailed.table;
           recovered = true;
         } catch {
-          const cleanColSchema = unquoteIdentifier(input.column.trim());
-          if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanColSchema)) {
-            const colSchemaTable = `${cleanColSchema}.${swappedTablePart}`;
-            try {
-              tableCheck = await validateWindowTableExists(
-                adapter,
-                colSchemaTable,
-              );
-              input.table = colSchemaTable;
-              input.column = parsedFailed.table;
-              recovered = true;
-            } catch {
-              // fall through to dotted table.column check
-            }
-          }
+          // fall through to dotted table.column check
         }
       }
       if (
@@ -242,36 +249,13 @@ export async function resolveCumulativeWindowTarget(
           splitDottedTableColumn(input.table) ??
           splitDottedTableColumn(unquoteIdentifier(input.table));
         if (splitTblCol !== null) {
-          let resolvedSplitTable: string | undefined;
-          try {
-            tableCheck = await validateWindowTableExists(
-              adapter,
-              splitTblCol.table,
-            );
-            resolvedSplitTable = splitTblCol.table;
-          } catch {
-            if (splitTblCol.table.includes(".")) {
-              const pSub = parseTableReference(splitTblCol.table);
-              if (
-                pSub.schema !== undefined &&
-                pSub.schema !== "" &&
-                /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(pSub.table)
-              ) {
-                const swPart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(pSub.schema)
-                  ? pSub.schema
-                  : quoteSingleIdentifier(pSub.schema);
-                const swappedSub = `${pSub.table}.${swPart}`;
-                try {
-                  tableCheck = await validateWindowTableExists(
-                    adapter,
-                    swappedSub,
-                  );
-                  resolvedSplitTable = swappedSub;
-                } catch {
-                  // ignore
-                }
-              }
-            }
+          const splitRes = await resolveNativeWindowSplitTableOrSwapped(
+            adapter,
+            splitTblCol.table,
+          );
+          const resolvedSplitTable = splitRes?.resolvedTable;
+          if (splitRes !== undefined) {
+            tableCheck = splitRes.tableCheck;
           }
           if (resolvedSplitTable !== undefined && tableCheck !== undefined) {
             try {

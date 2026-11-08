@@ -262,5 +262,71 @@ describe("Window Function Tools - Part 9 Shorthands & Edge Cases", () => {
     )) as { success: boolean; rows: { name: string; moving_avg: number }[] };
     expect(wasmMaRes.success).toBe(true);
     expect(wasmMaRes.rows[0]?.name).toBe("Item1");
+
+    // 7. 2nd-arg dotted table.orderBy ("column", "table.orderBy", ...)
+    const rtColDotOrd = (await sqlite.stats["windowRunningTotal"]?.(
+      "price",
+      "p9_items.id",
+    )) as { success: boolean; rows: { running_total: number }[] };
+    expect(rtColDotOrd.success).toBe(true);
+    expect(rtColDotOrd.rows.map((r) => r.running_total)).toEqual([10, 30, 60, 110]);
+
+    const rtColDotOrdLim = (await sqlite.stats["windowRunningTotal"]?.(
+      "price",
+      "p9_items.id ASC",
+      2,
+    )) as { success: boolean; rowCount: number; rows: { running_total: number }[] };
+    expect(rtColDotOrdLim.success).toBe(true);
+    expect(rtColDotOrdLim.rowCount).toBe(2);
+    expect(rtColDotOrdLim.rows.map((r) => r.running_total)).toEqual([10, 30]);
+
+    const rtColDotOrdPart = (await sqlite.stats["windowRunningTotal"]?.(
+      "price",
+      "p9_items.id",
+      "category",
+    )) as { success: boolean; rows: { running_total: number }[] };
+    expect(rtColDotOrdPart.success).toBe(true);
+    expect(rtColDotOrdPart.rows.map((r) => r.running_total)).toEqual([10, 30, 30, 80]);
+
+    const maColDotOrd = (await sqlite.stats["windowMovingAvg"]?.(
+      "price",
+      "p9_items.id",
+      2,
+      3,
+    )) as { success: boolean; rowCount: number; rows: { moving_avg: number }[] };
+    expect(maColDotOrd.success).toBe(true);
+    expect(maColDotOrd.rowCount).toBe(3);
+    expect(maColDotOrd.rows.map((r) => r.moving_avg)).toEqual([10, 15, 25]);
+
+    // 8. Outer-quoted orderBy/partitionBy, JSON array strings, and 1-element Set/Array targets
+    const rtQuotedAndJson = (await sqlite.stats["windowRunningTotal"]?.({
+      table: ["p9_items"],
+      column: new Set(["price"]),
+      orderBy: '["id ASC", "category DESC"]',
+      partitionBy: '"category, name"',
+    })) as { success: boolean; rows: { running_total: number }[] };
+    expect(rtQuotedAndJson.success).toBe(true);
+    expect(rtQuotedAndJson.rows.map((r) => r.running_total)).toEqual([10, 20, 30, 50]);
+
+    const maOuterQuotedArray = (await sqlite.stats["windowMovingAvg"]?.({
+      column: "price",
+      orderBy: ['"p9_items.id ASC"'],
+      partitionBy: '["category"]',
+      windowSize: 2,
+    })) as { success: boolean; rows: { moving_avg: number }[] };
+    expect(maOuterQuotedArray.success).toBe(true);
+    expect(maOuterQuotedArray.rows.map((r) => r.moving_avg)).toEqual([10, 15, 30, 40]);
+
+    // 9. WASM parity for 2nd-arg dotted recovery, outer-quoted clauses, and JSON array strings
+    const wasmRtRecovered = (await wasmRt.handler(
+      {
+        table: "price.p9_items",
+        column: '"id ASC"',
+        orderBy: '["category"]',
+      },
+      mockContext,
+    )) as { success: boolean; rows: { running_total: number }[] };
+    expect(wasmRtRecovered.success).toBe(true);
+    expect(wasmRtRecovered.rows.map((r) => r.running_total)).toEqual([10, 30, 30, 80]);
   });
 });

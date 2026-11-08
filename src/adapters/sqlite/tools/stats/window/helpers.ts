@@ -76,9 +76,19 @@ export async function sanitizePartitionBy(
       );
     }
     if (adapter !== undefined && table !== undefined) {
-      const resolvedCol = await validateColumnExists(adapter, table, col);
-      sanitized.push(quoteSingleIdentifier(resolvedCol));
-      continue;
+      try {
+        const resolvedCol = await validateColumnExists(adapter, table, col);
+        sanitized.push(quoteSingleIdentifier(resolvedCol));
+        continue;
+      } catch (err: unknown) {
+        if (columns.length === 1 && /^["'`[].*["'`\]]$/.test(col)) {
+          const inner = unquoteIdentifier(col).trim();
+          if (inner !== "" && inner !== col) {
+            return sanitizePartitionBy(inner, resolvedTableName, adapter, table);
+          }
+        }
+        throw err;
+      }
     }
     if (resolvedTableName !== undefined) {
       sanitized.push(quoteTableColumn(col, resolvedTableName));
@@ -210,12 +220,26 @@ export async function sanitizeOrderByExpr(
 
     let sanitizedColName: string;
     if (adapter !== undefined && table !== undefined) {
-      const resolvedCol = await validateColumnExists(
-        adapter,
-        table,
-        colCandidate,
-      );
-      sanitizedColName = quoteSingleIdentifier(resolvedCol);
+      try {
+        const resolvedCol = await validateColumnExists(
+          adapter,
+          table,
+          colCandidate,
+        );
+        sanitizedColName = quoteSingleIdentifier(resolvedCol);
+      } catch (err: unknown) {
+        if (
+          parts.length === 1 &&
+          restTokens.length === 0 &&
+          /^["'`[].*["'`\]]$/.test(colCandidate)
+        ) {
+          const inner = unquoteIdentifier(colCandidate).trim();
+          if (inner !== "" && inner !== colCandidate) {
+            return sanitizeOrderByExpr(inner, resolvedTableName, adapter, table);
+          }
+        }
+        throw err;
+      }
     } else if (resolvedTableName !== undefined) {
       sanitizedColName = quoteTableColumn(colCandidate, resolvedTableName);
     } else if (/^["'`[].*["'`\]]$/.test(colCandidate)) {

@@ -378,24 +378,32 @@ export async function resolveValueColumnWindowTarget(
       unsplitTableCandidate !== undefined &&
       (await tryValidateTable(adapter, unsplitTableCandidate)) !== undefined
     ) {
-      throw new ValidationError(
-        `${unsplitMissingField}: Invalid input: expected string, received undefined`,
-        "VALIDATION_ERROR",
-      );
+      throw new ValidationError(`${unsplitMissingField}: Invalid input: expected string, received undefined`, "VALIDATION_ERROR");
     }
     const cleanSchemaCandidate = unquoteIdentifier(input.table.trim());
     if (input.table.includes(".")) {
       let recovered = false;
-      const swappedRes = await tryResolveDottedSwappedOrSchemaCol(
-        adapter,
-        input.table,
-        input.column,
-      );
+      const swappedRes = await tryResolveDottedSwappedOrSchemaCol(adapter, input.table, input.column);
       if (swappedRes) {
         tableCheck = swappedRes.tableCheck;
         input.table = swappedRes.resolvedTable;
         if (swappedRes.swappedCol !== undefined) input.column = swappedRes.swappedCol;
         recovered = true;
+      } else {
+        const pf = parseTableReference(input.table);
+        const tblCheck = pf.schema ? await tryValidateTable(adapter, pf.table) : undefined;
+        if (tblCheck) {
+          try {
+            await validateColumnExists(adapter, pf.table, pf.schema ?? "");
+            await sanitizeOrderByExpr(input.column, tblCheck.table, adapter, pf.table);
+            tableCheck = tblCheck;
+            input.partitionBy ??= input.orderBy;
+            input.orderBy = input.column;
+            input.column = pf.schema ?? "";
+            input.table = pf.table;
+            recovered = true;
+          } catch { /* ignore */ }
+        }
       }
       if (!recovered && (input.partitionBy === undefined || input.selectColumns === undefined)) {
         const splitTblCol =

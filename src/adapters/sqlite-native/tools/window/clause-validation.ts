@@ -44,6 +44,20 @@ export async function validateOrderByColumns(
     orderBy.match(
       /(?:[^,`"'[]|"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\])+/g,
     ) ?? [];
+  if (parts.length === 1 && /^["'`[].*["'`\]]$/.test(orderBy.trim())) {
+    const unquotedWhole = unquoteIdentifier(orderBy.trim()).trim();
+    if (
+      unquotedWhole !== "" &&
+      (unquotedWhole.includes(",") ||
+        /\S+\s+(?:asc|desc|nulls)\b/i.test(unquotedWhole))
+    ) {
+      try {
+        await validateColumnInTable(adapter, table, orderBy.trim());
+      } catch {
+        return validateOrderByColumns(adapter, table, unquotedWhole);
+      }
+    }
+  }
   let validColumnCount = 0;
   const sanitizedParts: string[] = [];
   for (const part of parts) {
@@ -176,6 +190,17 @@ export async function validatePartitionByColumns(
   )
     .map((c) => c.trim())
     .filter(Boolean);
+
+  if (columns.length === 1 && /^["'`[].*["'`\]]$/.test(partitionBy.trim())) {
+    const unquotedWhole = unquoteIdentifier(partitionBy.trim()).trim();
+    if (unquotedWhole !== "" && unquotedWhole.includes(",")) {
+      try {
+        await validateColumnInTable(adapter, table, partitionBy.trim());
+      } catch {
+        return validatePartitionByColumns(adapter, table, unquotedWhole);
+      }
+    }
+  }
 
   if (columns.length === 0) {
     throw new ValidationError(
