@@ -72,9 +72,13 @@ export function createGenerateSeriesTool(
         });
       }
 
+      const isStepAccumFloat =
+        !Number.isInteger(input.start) || !Number.isInteger(input.step);
+
       if (
         input.start === input.stop ||
-        Math.abs(input.stop - input.start) < Math.abs(input.step) * (1 - 1e-9)
+        Math.abs(input.stop - input.start) <
+          Math.abs(input.step) * (isStepAccumFloat ? 1 - 1e-9 : 1)
       ) {
         const singleVal = input.start === 0 ? 0 : input.start;
         return Promise.resolve({
@@ -103,14 +107,15 @@ export function createGenerateSeriesTool(
       }
 
       const values: number[] = [];
-      const isFloat =
-        !Number.isInteger(input.start) ||
-        !Number.isInteger(input.stop) ||
-        !Number.isInteger(input.step);
-      const decimals = isFloat
+      const decimals = isStepAccumFloat
         ? Math.max(getDecimalPlaces(input.start), getDecimalPlaces(input.step))
         : 0;
-      const epsilon = isFloat ? Math.abs(input.step) * 1e-9 : 0;
+      const epsilon = isStepAccumFloat ? Math.abs(input.step) * 1e-9 : 0;
+      const stopTol = isStepAccumFloat
+        ? Number.EPSILON *
+          Math.max(Math.abs(input.stop), Math.abs(input.step)) *
+          4
+        : 0;
 
       for (let stepIndex = 0; stepIndex < limit; stepIndex++) {
         const rawValue = input.start + stepIndex * input.step;
@@ -125,10 +130,17 @@ export function createGenerateSeriesTool(
         const rawRounded =
           decimals > 0 && decimals <= 15 && Math.abs(rawValue) < 1e15
             ? Number(rawValue.toFixed(decimals))
-            : isFloat && decimals > 15
+            : isStepAccumFloat && decimals > 15
               ? parseFloat(rawValue.toPrecision(15))
               : rawValue;
         const value = rawRounded === 0 ? 0 : rawRounded;
+        if (
+          input.step > 0
+            ? value > input.stop + stopTol
+            : value < input.stop - stopTol
+        ) {
+          break;
+        }
         if (values.length > 0 && value === values[values.length - 1]) {
           break;
         }

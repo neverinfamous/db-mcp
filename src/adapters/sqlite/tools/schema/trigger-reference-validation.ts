@@ -142,6 +142,30 @@ export function extractPseudoRowReferences(sql: string): PseudoRowReference[] {
   return refs;
 }
 
+const UPDATE_OF_CLAUSE_REGEX =
+  /\bUPDATE\s+OF\s+([\s\S]+?)\s+ON\s+(?:"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[\p{L}_][\p{L}\p{N}_$]*)(?:\s*\.\s*(?:"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[\p{L}_][\p{L}\p{N}_$]*))?\s*(?:\bFOR\b|\bWHEN\b|\bBEGIN\b)/iu;
+
+const IDENT_TOKEN_REGEX =
+  /"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[^,\s]+/g;
+
+/**
+ * Extract column names from a trigger's `UPDATE OF <col1, col2, ...> ON <target>` header.
+ */
+export function extractTriggerUpdateOfColumns(sql: string): string[] {
+  const masked = maskLiteralsAndComments(sql);
+  const match = UPDATE_OF_CLAUSE_REGEX.exec(masked);
+  const colListRaw = match?.[1];
+  if (colListRaw === undefined) return [];
+  const cols: string[] = [];
+  for (const m of colListRaw.matchAll(IDENT_TOKEN_REGEX)) {
+    const token = m[0].trim();
+    if (token !== "") {
+      cols.push(unquoteIdentifier(token));
+    }
+  }
+  return cols;
+}
+
 /**
  * Validate NEW/OLD references in a trigger's WHEN clause and body against the
  * trigger event and the target table's columns. Throws a ValidationError for

@@ -19,7 +19,9 @@ const cleanUnquotedLower = (v: string): string =>
     .toLowerCase();
 
 const isBoolStr01 = (v: string): boolean =>
-  ["true", "false", "1", "0"].includes(cleanUnquotedLower(v));
+  ["true", "false", "1", "0", "yes", "no", "on", "off"].includes(
+    cleanUnquotedLower(v),
+  );
 
 const hasAnyKey = (
   rec: Record<string, unknown> | undefined,

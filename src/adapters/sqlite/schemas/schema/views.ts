@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { resolveAliasesMoved } from "../../types.js";
+import { coerceBoolean, stripNullFields } from "./tables-preprocess.js";
+import {
+  preprocessCreateViewInput,
+  preprocessDropViewInput,
+} from "./views-preprocess.js";
 
 /**
  * View entry for list_views
@@ -33,89 +38,8 @@ export const DropViewOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-const coerceBoolean = (val: unknown): unknown => {
-  if (typeof val === "string") {
-    const lower = val
-      .trim()
-      .replace(/^["'`]|["'`]$/g, "")
-      .trim()
-      .toLowerCase();
-    if (lower === "true" || lower === "1") return true;
-    if (lower === "false" || lower === "0") return false;
-  }
-  if (typeof val === "number") {
-    if (val === 1) return true;
-    if (val === 0) return false;
-  }
-  if (typeof val === "bigint") {
-    if (val === 1n) return true;
-    if (val === 0n) return false;
-  }
-  return val;
-};
-
-const stripNullFields = (
-  rec: Record<string, unknown>,
-  keys: readonly string[],
-): void => {
-  for (const k of keys) {
-    if (rec[k] === null) {
-      rec[k] = undefined;
-    }
-  }
-};
-
 export const CreateViewSchema = z.preprocess(
-  (val) => {
-    const resolved = resolveAliasesMoved(val, {
-      view: "viewName",
-      view_name: "viewName",
-      name: "viewName",
-      tableName: "viewName",
-      table_name: "viewName",
-      table: "viewName",
-      tbl: "viewName",
-      query: "selectQuery",
-      sql: "selectQuery",
-      select: "selectQuery",
-      select_query: "selectQuery",
-      temp: "temporary",
-      orReplace: "replace",
-      or_replace: "replace",
-      if_not_exists: "ifNotExists",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-    });
-    if (
-      typeof resolved === "object" &&
-      resolved !== null &&
-      !Array.isArray(resolved)
-    ) {
-      const rec: Record<string, unknown> = { ...resolved };
-      stripNullFields(rec, [
-        "view",
-        "name",
-        "tableName",
-        "table",
-        "tbl",
-        "schema",
-        "database",
-        "db",
-        "alias",
-        "query",
-        "sql",
-        "select",
-        "replace",
-        "orReplace",
-        "ifNotExists",
-        "temporary",
-        "temp",
-      ]);
-      return rec;
-    }
-    return resolved;
-  },
+  preprocessCreateViewInput,
   z.object({
     viewName: z.string().describe("Name of the view"),
     view: z.string().optional().describe("Alias for viewName"),
@@ -155,7 +79,10 @@ export const CreateViewSchema = z.preprocess(
 
 const coerceDecimalNumber = (val: unknown): unknown => {
   if (typeof val === "bigint") {
-    if (val >= BigInt(Number.MIN_SAFE_INTEGER) && val <= BigInt(Number.MAX_SAFE_INTEGER)) {
+    if (
+      val >= BigInt(Number.MIN_SAFE_INTEGER) &&
+      val <= BigInt(Number.MAX_SAFE_INTEGER)
+    ) {
       return Number(val);
     }
     return val;
@@ -307,45 +234,7 @@ export const ListViewsSchema = z.preprocess(
 );
 
 export const DropViewSchema = z.preprocess(
-  (val) => {
-    const resolved = resolveAliasesMoved(val, {
-      view: "viewName",
-      view_name: "viewName",
-      name: "viewName",
-      tableName: "viewName",
-      table_name: "viewName",
-      table: "viewName",
-      tbl: "viewName",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-      if_exists: "ifExists",
-      ignoreMissing: "ifExists",
-      ignore_missing: "ifExists",
-    });
-    if (
-      typeof resolved === "object" &&
-      resolved !== null &&
-      !Array.isArray(resolved)
-    ) {
-      const rec: Record<string, unknown> = { ...resolved };
-      stripNullFields(rec, [
-        "view",
-        "name",
-        "tableName",
-        "table",
-        "tbl",
-        "schema",
-        "database",
-        "db",
-        "alias",
-        "ifExists",
-        "ignoreMissing",
-      ]);
-      return rec;
-    }
-    return resolved;
-  },
+  preprocessDropViewInput,
   z.object({
     viewName: z.string().describe("Name of the view to drop"),
     view: z.string().optional().describe("Alias for viewName"),

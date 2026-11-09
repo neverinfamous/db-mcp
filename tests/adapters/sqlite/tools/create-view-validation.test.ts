@@ -232,4 +232,150 @@ describe("sqlite_create_view definition validation", () => {
     expect(swappedObj.success).toBe(true);
     expect(swappedObj.sql).toContain('"temp"."swapped_obj_v"');
   });
+
+  it("validates stale INSTEAD OF UPDATE OF column references on createView replace", async () => {
+    const schemaApi = createSqliteApi(
+      adapter.getToolDefinitions(),
+    ).createSandboxBindings()["schema"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+    await createView({
+      viewName: "v_upd_of",
+      selectQuery: "SELECT id, name FROM items",
+    });
+    await schemaApi["createTrigger"]?.({
+      name: "tr_upd_of",
+      table: "v_upd_of",
+      timing: "INSTEAD OF",
+      event: "UPDATE",
+      columns: ["name"],
+      body: "SELECT 1;",
+    });
+
+    const staleReplace = await createView({
+      viewName: "v_upd_of",
+      selectQuery: "SELECT id FROM items",
+      replace: true,
+    });
+    expect(staleReplace.success).toBe(false);
+    expect(staleReplace.code).toBe("INVALID_TRIGGER_REFERENCE");
+    expect(staleReplace.error).toContain("tr_upd_of");
+    expect(staleReplace.error).toContain("name");
+
+    const restoredCols = await adapter.executeReadQuery(
+      "SELECT name FROM pragma_table_xinfo('v_upd_of')",
+    );
+    expect(restoredCols.rows?.map((r) => r["name"])).toEqual(["id", "name"]);
+  });
+
+  it("supports yes/no/on/off boolean coercion, tuple/Map/Set unwrapping, and unknown schema priority on createView", async () => {
+    const schemaApi = createSqliteApi(
+      adapter.getToolDefinitions(),
+    ).createSandboxBindings()["schema"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+
+    const posYes = (await schemaApi["createView"]?.(
+      "v_bool_yes",
+      "SELECT 1 AS x",
+      "yes",
+      "no",
+      "on",
+    )) as ToolResult & { sql?: string };
+    expect(posYes.success).toBe(true);
+    expect(posYes.sql).toContain("CREATE TEMP VIEW");
+
+    const tupleView = (await schemaApi["createView"]?.([
+      "temp",
+      "v_tuple_view",
+      "SELECT 2 AS y",
+      { replace: "yes" },
+    ])) as ToolResult & { sql?: string };
+    expect(tupleView.success).toBe(true);
+    expect(tupleView.sql).toContain('"temp"."v_tuple_view"');
+
+    const wrappedFields = (await createView({
+      viewName: ["temp", "v_arr_field"],
+      name: "",
+      selectQuery: new Set(["SELECT 3 AS z"]),
+      sql: "   ",
+      replace: ["on"],
+    })) as ToolResult & { sql?: string };
+    expect(wrappedFields.success).toBe(true);
+    expect(wrappedFields.sql).toContain('"temp"."v_arr_field"');
+
+    const ghostTemp = await createView({
+      viewName: "v_ghost",
+      schema: "ghost_db",
+      selectQuery: "SELECT 1",
+      temporary: true,
+    });
+    expect(ghostTemp.success).toBe(false);
+    expect(ghostTemp.code).toBe("DATABASE_NOT_FOUND");
+  });
+
+  it("hardens generateSeries tuple/Map/Set unwrapping, quoted numeric strings, and float stop boundaries", async () => {
+    const schemaApi = createSqliteApi(
+      adapter.getToolDefinitions(),
+    ).createSandboxBindings()["schema"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+
+    const tupleRes = (await schemaApi["generateSeries"]?.([1, 5, 2])) as {
+      success: boolean;
+      values: number[];
+    };
+    expect(tupleRes.success).toBe(true);
+    expect(tupleRes.values).toEqual([1, 3, 5]);
+
+    const mapRes = (await schemaApi["generateSeries"]?.(
+      new Map<string, unknown>([
+        ["start", "'1e-5'"],
+        ["stop", '"3e-5"'],
+        ["step", "`1e-5`"],
+      ]),
+    )) as {
+      success: boolean;
+      values: number[];
+    };
+    expect(mapRes.success).toBe(true);
+    expect(mapRes.values).toEqual([1e-5, 2e-5, 3e-5]);
+
+    const negZeroRes = (await schemaApi["generateSeries"]?.({
+      start: ["-0"],
+      stop: new Set([0]),
+      step: [1],
+    })) as {
+      success: boolean;
+      values: number[];
+    };
+    expect(negZeroRes.success).toBe(true);
+    expect(negZeroRes.values).toEqual([0]);
+    expect(Object.is(negZeroRes.values[0], -0)).toBe(false);
+
+    const intStepFloatStop = (await schemaApi["generateSeries"]?.({
+      start: 1,
+      stop: 2.9999999995,
+      step: 1,
+    })) as {
+      success: boolean;
+      values: number[];
+    };
+    expect(intStepFloatStop.success).toBe(true);
+    expect(intStepFloatStop.values).toEqual([1, 2]);
+
+    const decStepFloatStop = (await schemaApi["generateSeries"]?.({
+      start: 0.1,
+      stop: 0.29999999995,
+      step: 0.1,
+    })) as {
+      success: boolean;
+      values: number[];
+    };
+    expect(decStepFloatStop.success).toBe(true);
+    expect(decStepFloatStop.values).toEqual([0.1, 0.2]);
+  });
 });
