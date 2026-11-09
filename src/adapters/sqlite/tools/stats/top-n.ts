@@ -6,6 +6,7 @@ import {
   formatStatTable,
   buildStatWhereClause,
   extractBareColumnName,
+  unwrapStatsTupleOrMapParams,
 } from "./helpers.js";
 import {
   preprocessSingleColumnStatParams,
@@ -43,7 +44,11 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Top N Values"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        let aliasedParams = resolveAliasesMoved(params, {
+        const unwrappedParams = unwrapStatsTupleOrMapParams(
+          params,
+          "statsTopN",
+        );
+        let aliasedParams = resolveAliasesMoved(unwrappedParams, {
           tableName: "table",
           name: "table",
           tbl: "table",
@@ -85,7 +90,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
 
         const target = await resolveSingleColumnStatTarget(
           adapter,
-          params,
+          unwrappedParams,
           aliasedParams,
           tableName,
           columnName,

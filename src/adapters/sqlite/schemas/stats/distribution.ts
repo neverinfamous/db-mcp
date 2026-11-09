@@ -234,9 +234,9 @@ export const PercentileSchema = z.object({
 });
 
 export const FrequencySchema = z.object({
-  table: z.string().trim().min(1).describe("Table name"),
+  table: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Table name"),
   tableName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
-  column: z.string().trim().min(1).describe("Column to count frequency"),
+  column: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Column to count frequency"),
   columnName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for column name"),
   limit: z.preprocess(coerceOptionalNumber, z.number().int().min(1).max(1000).optional().default(20).describe("Maximum number of frequency buckets to return")),
   conditions: z
@@ -246,7 +246,7 @@ export const FrequencySchema = z.object({
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
-    .preprocess((v) => (v === null ? undefined : v), z.string().optional())
+    .preprocess(nullOrBlankToUndefined, z.string().optional())
     .describe("Deprecated: Use conditions instead"),
 });
 

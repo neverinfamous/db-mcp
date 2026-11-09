@@ -207,12 +207,18 @@ export function normalizeStatsTopN(
       const isSwappedMainOrTemp =
         !isKnownSchema &&
         ["main", "temp"].includes(cleanArg1.toLowerCase());
+      const split0For3 =
+        splitUnquotedDotted(rawArg0) ??
+        splitUnquotedDotted(stripOuterQuotes(rawArg0));
+      const split1 =
+        splitUnquotedDotted(rawTbl) ??
+        splitUnquotedDotted(stripOuterQuotes(rawTbl));
       const thirdIsCol =
         typeof args[2] === "string" &&
         args[2].trim() !== "" &&
         (!isDirectionString(args[2]) ||
-          isKnownSchema ||
-          isSwappedMainOrTemp ||
+          (isKnownSchema && split1 === null) ||
+          (isSwappedMainOrTemp && split0For3 === null) ||
           /^["'`[].*["'`\]]$/.test(args[2].trim()) ||
           (args.length >= 4 && isDirectionString(args[3]))) &&
         !isNumericArg(args[2]) &&
@@ -244,9 +250,6 @@ export function normalizeStatsTopN(
         !isNumericArg(args[0]) &&
         !isDirectionString(args[0]) &&
         !isSelectColsString(args[0]);
-      const split1 =
-        splitUnquotedDotted(rawTbl) ??
-        splitUnquotedDotted(stripOuterQuotes(rawTbl));
       if (
         (isKnownSchema || isCustomSchemaWithCol) &&
         split1 !== null &&
@@ -277,12 +280,49 @@ export function normalizeStatsTopN(
             configurable: true,
           });
         }
+        if (typeof args[2] === "string" && isDirectionString(args[2])) {
+          Object.defineProperty(result, "_speculativeDotSplit", {
+            value: {
+              table: `"${cleanArg0}"."${cleanArg1.replace(/"/g, '""')}"`,
+              column: args[2],
+            },
+            enumerable: false,
+            configurable: true,
+          });
+        }
         const combinedTbl =
           /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(split1.table) ||
           /^["'`[].*["'`\]]$/.test(split1.table)
             ? `${cleanArg0}.${split1.table}`
             : `"${cleanArg0}"."${split1.table.replace(/"/g, '""')}"`;
         args = [combinedTbl, split1.column, ...args.slice(2)];
+      } else if (
+        isSwappedMainOrTemp &&
+        split0For3 !== null &&
+        !thirdIsCol &&
+        !thirdIsColRecord &&
+        cleanArg0 !== "" &&
+        !isWhereString(args[0]) &&
+        !isNumericArg(args[0]) &&
+        !isDirectionString(args[0]) &&
+        !isSelectColsString(args[0])
+      ) {
+        if (typeof args[2] === "string" && isDirectionString(args[2])) {
+          Object.defineProperty(result, "_speculativeDotSplit", {
+            value: {
+              table: `"${cleanArg1}"."${cleanArg0.replace(/"/g, '""')}"`,
+              column: args[2],
+            },
+            enumerable: false,
+            configurable: true,
+          });
+        }
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(split0For3.table) ||
+          /^["'`[].*["'`\]]$/.test(split0For3.table)
+            ? `${cleanArg1}.${split0For3.table}`
+            : `"${cleanArg1}"."${split0For3.table.replace(/"/g, '""')}"`;
+        args = [combinedTbl, split0For3.column, ...args.slice(2)];
       } else if (
         (isKnownSchema || isCustomSchemaWithCol || thirdIsColRecord) &&
         cleanArg0 !== "" &&

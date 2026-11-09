@@ -41,7 +41,8 @@ const coerceNumber = (rawVal: unknown): unknown => {
   return val;
 };
 
-const coerceBoolean = (val: unknown): unknown => {
+const coerceBoolean = (rawVal: unknown): unknown => {
+  const val = unwrapSingleValue(rawVal);
   if (val === null) return undefined;
   if (val === 1 || val === 1n) return true;
   if (val === 0 || val === 0n) return false;
@@ -60,7 +61,8 @@ const coerceBoolean = (val: unknown): unknown => {
 
 const coerceEnumValues =
   (allowed: readonly string[]) =>
-  (val: unknown): unknown => {
+  (rawVal: unknown): unknown => {
+    const val = unwrapSingleValue(rawVal);
     if (val === null) return undefined;
     if (typeof val === "string") {
       const lower = val
@@ -124,28 +126,46 @@ const splitCsvOutsideQuotes = (trimmed: string): string[] | null => {
 
 const coerceSelectColumns = (val: unknown): unknown => {
   if (val === null) return undefined;
+  const expandSelectColItem = (item: unknown): unknown[] => {
+    if (
+      item instanceof Set ||
+      Object.prototype.toString.call(item) === "[object Set]"
+    ) {
+      return Array.from(item as Iterable<unknown>).flatMap(expandSelectColItem);
+    }
+    if (Array.isArray(item)) {
+      return (item as unknown[]).flatMap(expandSelectColItem);
+    }
+    if (typeof item === "string") {
+      const trimmed = item.trim();
+      if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+        try {
+          const parsed: unknown = JSON.parse(trimmed);
+          if (Array.isArray(parsed)) return parsed;
+        } catch {
+          /* ignore */
+        }
+      }
+      const csvParts = splitCsvOutsideQuotes(trimmed);
+      if (csvParts !== null) {
+        return csvParts;
+      }
+    }
+    return [item];
+  };
   if (
     val instanceof Set ||
     Object.prototype.toString.call(val) === "[object Set]"
   ) {
-    return Array.from(val as Iterable<unknown>);
+    return Array.from(val as Iterable<unknown>).flatMap(expandSelectColItem);
+  }
+  if (Array.isArray(val)) {
+    return (val as unknown[]).flatMap(expandSelectColItem);
   }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return [];
-    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (Array.isArray(parsed)) return parsed;
-      } catch {
-        /* ignore */
-      }
-    }
-    const csvParts = splitCsvOutsideQuotes(trimmed);
-    if (csvParts !== null) {
-      return csvParts;
-    }
-    return [trimmed];
+    return expandSelectColItem(trimmed);
   }
   return val;
 };
@@ -354,9 +374,9 @@ export const GroupByStatsSchema = z.object({
 });
 
 export const TopNSchema = z.object({
-  table: z.string().trim().min(1).describe("Table name"),
+  table: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Table name"),
   tableName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
-  column: z.string().trim().min(1).describe("Column to rank"),
+  column: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Column to rank"),
   columnName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for column name"),
   n: z.preprocess(
     coerceNumber,
@@ -388,9 +408,9 @@ export const TopNSchema = z.object({
 });
 
 export const DistinctValuesSchema = z.object({
-  table: z.string().trim().min(1).describe("Table name"),
+  table: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Table name"),
   tableName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
-  column: z.string().trim().min(1).describe("Column to get distinct values"),
+  column: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Column to get distinct values"),
   columnName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for column name"),
   limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100).describe("Maximum number of distinct values to return")),
   conditions: z
@@ -405,7 +425,7 @@ export const DistinctValuesSchema = z.object({
 });
 
 export const SummaryStatsSchema = z.object({
-  table: z.string().trim().min(1).describe("Table name"),
+  table: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Table name"),
   tableName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
   columns: z
     .preprocess(

@@ -193,6 +193,8 @@ export function resolveStatWhereAliases(raw: unknown): unknown {
     "statistic",
     "orderBy",
     "orderDirection",
+    "direction",
+    "n",
     "limit",
     "buckets",
     "schema",

@@ -308,6 +308,67 @@ describe("Statistics Summary & Frequency Edge Cases", () => {
     expect(distinctMultiDotSwap.success).toBe(true);
     expect(distinctMultiDotSwap.column).toBe("my.col");
     expect(distinctMultiDotSwap.distinctCount).toBe(3);
+
+    // Tuple/Set/Map inputs, CSV selectColumns in Set/Array, null/blank column, and schema+dotted+direction
+    const topSet = (await topNFn(
+      new Set(["sales", "price", 2, "asc", ["id, price"]]),
+    )) as { success: boolean; rows: { id: number; price: number }[] };
+    expect(topSet.success).toBe(true);
+    expect(topSet.rows.map((r) => r.price)).toEqual([0.5, 0.75]);
+
+    const topMap = (await topNFn(
+      new Map<string, unknown>([
+        ["table", ["sales", "price"]],
+        ["n", new Set([2])],
+        ["direction", ["asc"]],
+        ["selectColumns", new Set(["id, category"])],
+      ]),
+    )) as { success: boolean; rows: { id: number; category: string }[] };
+    expect(topMap.success).toBe(true);
+    expect(topMap.rows).toHaveLength(2);
+
+    const topNullCol = (await topNFn({
+      table: "sales.price",
+      column: null,
+      n: 2,
+    })) as { success: boolean; rows: { price: number }[] };
+    expect(topNullCol.success).toBe(true);
+    expect(topNullCol.rows.map((r) => r.price)).toEqual([2.5, 1.5]);
+
+    const topMainDotDir = (await topNFn("main", "sales.price", "asc", 2)) as {
+      success: boolean;
+      rows: { price: number }[];
+    };
+    expect(topMainDotDir.success).toBe(true);
+    expect(topMainDotDir.rows.map((r) => r.price)).toEqual([0.5, 0.75]);
+
+    const topSwapDotDir = (await topNFn("sales.price", "main", "asc", 2)) as {
+      success: boolean;
+      rows: { price: number }[];
+    };
+    expect(topSwapDotDir.success).toBe(true);
+    expect(topSwapDotDir.rows.map((r) => r.price)).toEqual([0.5, 0.75]);
+
+    const topBadSecond = (await topNFn("sales.price", "bad_dir", 2)) as {
+      success: boolean;
+      code: string;
+    };
+    expect(topBadSecond.success).toBe(false);
+    expect(topBadSecond.code).toBe("VALIDATION_ERROR");
+
+    const distSet = (await distinctFn(new Set(["sales.category", 2]))) as {
+      success: boolean;
+      values: string[];
+    };
+    expect(distSet.success).toBe(true);
+    expect(distSet.values).toEqual(["Dairy", "Fruit"]);
+
+    const distBadSecond = (await distinctFn("sales.category", "bad_arg", 2)) as {
+      success: boolean;
+      code: string;
+    };
+    expect(distBadSecond.success).toBe(false);
+    expect(distBadSecond.code).toBe("VALIDATION_ERROR");
   });
 
   it("resolves multi-dot table/column, swapped schema, and trailing schema permutations in statsSummary and statsFrequency", async () => {
