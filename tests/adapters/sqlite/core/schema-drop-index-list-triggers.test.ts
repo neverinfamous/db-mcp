@@ -246,4 +246,142 @@ describe("dropIndex and listTriggers advanced edge cases", () => {
     expect(badSwapped.success).toBe(false);
     expect(badSwapped.code).toBe("VALIDATION_ERROR");
   });
+
+  it("handles createTrigger and dropTrigger Map/Set/Array unwrapping, blank aliases, and CSV inside column collections", async () => {
+    await adapter.executeWriteQuery(
+      "CREATE TABLE ct_wrap_tbl (id INTEGER PRIMARY KEY, val TEXT, extra TEXT)",
+    );
+
+    const createFromMap = await call(
+      "sqlite_create_trigger",
+      new Map<string, unknown>([
+        ["name", "tr_from_map"],
+        ["table", "ct_wrap_tbl"],
+        ["timing", "AFTER"],
+        ["event", "UPDATE"],
+        ["columns", new Set(["val, extra"])],
+        ["body", "SELECT NEW.val"],
+        ["temp", "yes"],
+      ]),
+    );
+    expect(createFromMap.success).toBe(true);
+
+    const createFromTuple = await call("sqlite_create_trigger", [
+      "tr_from_tuple",
+      "ct_wrap_tbl",
+      "AFTER",
+      "INSERT",
+      "SELECT NEW.val",
+    ]);
+    expect(createFromTuple.success).toBe(true);
+
+    const createBlankAliases = await call("sqlite_create_trigger", {
+      name: ["tr_blank_aliases"],
+      triggerName: "",
+      table: new Set(["ct_wrap_tbl"]),
+      tableName: "",
+      event: "INSERT",
+      whenClause: "NEW.id > 0",
+      when: "",
+      body: "SELECT NEW.val",
+    });
+    expect(createBlankAliases.success).toBe(true);
+
+    const dropFromSet = await call(
+      "sqlite_drop_trigger",
+      new Set(["temp", "tr_from_map"]),
+    );
+    expect(dropFromSet.success).toBe(true);
+
+    const dropTargetAlias = await call("sqlite_drop_trigger", {
+      target: "tr_from_tuple",
+      triggerName: "",
+    });
+    expect(dropTargetAlias.success).toBe(true);
+  });
+
+  it("supports temporary triggers targeting main or attached schemas and trailing positional attached schema in Code Mode", async () => {
+    await adapter.executeWriteQuery(
+      "CREATE TABLE main_shadow_tbl (id INTEGER PRIMARY KEY, main_only TEXT)",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE TEMP TABLE main_shadow_tbl (id INTEGER PRIMARY KEY, temp_only TEXT)",
+    );
+    await adapter.rawQuery("ATTACH DATABASE ':memory:' AS aux_p5");
+    await adapter.executeWriteQuery(
+      "CREATE TABLE aux_p5.aux_tbl (id INTEGER PRIMARY KEY, val TEXT)",
+    );
+
+    // Temporary trigger with explicit schema: 'main' resolves main_shadow_tbl in main even when shadowed by temp
+    const tempOnMain = await call("sqlite_create_trigger", {
+      name: "tr_temp_on_main",
+      table: "main_shadow_tbl",
+      schema: "main",
+      timing: "AFTER",
+      event: "INSERT",
+      body: "SELECT NEW.main_only",
+      temporary: true,
+    });
+    expect(tempOnMain.success).toBe(true);
+
+    // Qualified trigger name on temporary trigger still rejects with VALIDATION_ERROR
+    const badQualTemp = await call("sqlite_create_trigger", {
+      name: "main.tr_bad_qual_temp",
+      table: "main_shadow_tbl",
+      timing: "AFTER",
+      event: "INSERT",
+      body: "SELECT NEW.main_only",
+      temporary: true,
+    });
+    expect(badQualTemp.success).toBe(false);
+    expect(badQualTemp.code).toBe("VALIDATION_ERROR");
+
+    // Trailing positional attached database schema in Code Mode
+    const api = createSqliteApi(adapter.getToolDefinitions()) as {
+      schema: {
+        createTrigger: (...args: unknown[]) => Promise<ToolResult & { sql?: string }>;
+        dropTrigger: (...args: unknown[]) => Promise<ToolResult>;
+      };
+    };
+
+    const auxTrailing = await api.schema.createTrigger(
+      "aux_pos_trig",
+      "aux_tbl",
+      "AFTER",
+      "INSERT",
+      "SELECT NEW.val",
+      "aux_p5",
+    );
+    expect(auxTrailing.success).toBe(true);
+    expect(auxTrailing.sql).not.toContain("WHEN");
+
+    // Disambiguates unknown schema vs existing trigger in dropTrigger("no_such_schema", "existing_trig")
+    const dropUnknownSchema = await api.schema.dropTrigger(
+      "no_such_schema",
+      "aux_pos_trig",
+    );
+    expect(dropUnknownSchema.success).toBe(false);
+    expect(dropUnknownSchema.code).toBe("DATABASE_NOT_FOUND");
+    expect(dropUnknownSchema.details?.["resourceName"]).toBe("no_such_schema");
+
+    const dropUnknownSys = await api.schema.dropTrigger(
+      "no_such_schema",
+      "ggi_sys_trig",
+    );
+    expect(dropUnknownSys.success).toBe(false);
+    expect(dropUnknownSys.code).toBe("DATABASE_NOT_FOUND");
+    expect(dropUnknownSys.details?.["resourceName"]).toBe("no_such_schema");
+
+    const createUnknownSys = await api.schema.createTrigger(
+      "ggi_sys_trig",
+      "no_such_schema",
+      "main_shadow_tbl",
+      "AFTER",
+      "INSERT",
+      "SELECT 1",
+    );
+    expect(createUnknownSys.success).toBe(false);
+    expect(createUnknownSys.code).toBe("DATABASE_NOT_FOUND");
+    expect(createUnknownSys.details?.["resourceName"]).toBe("no_such_schema");
+  });
 });

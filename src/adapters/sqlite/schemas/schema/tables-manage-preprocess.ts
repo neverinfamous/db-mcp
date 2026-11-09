@@ -392,3 +392,78 @@ export const unwrapManageTableFields = (
 ): void => {
   unwrapManageTargetFields(rec, "table", keys);
 };
+
+export const unwrapCreateTriggerParams = (val: unknown): unknown => {
+  if (isMapLike(val)) {
+    return mapToRecord(val);
+  }
+  let tupleArr: unknown[] | undefined;
+  if (Array.isArray(val)) {
+    tupleArr = val;
+  } else if (isSetLike(val)) {
+    tupleArr = Array.from(val);
+  } else if (
+    isPlainRecord(val) &&
+    Object.keys(val).length === 1 &&
+    "name" in val
+  ) {
+    const tVal = val["name"];
+    if (isMapLike(tVal)) {
+      return mapToRecord(tVal);
+    }
+    if (Array.isArray(tVal)) {
+      tupleArr = tVal;
+    } else if (isSetLike(tVal)) {
+      tupleArr = Array.from(tVal);
+    }
+  }
+  if (tupleArr !== undefined) {
+    if (tupleArr.length === 0) return {};
+    if (tupleArr.length === 1) {
+      const single = tupleArr[0];
+      if (isMapLike(single)) return mapToRecord(single);
+      if (Array.isArray(single) || isSetLike(single)) {
+        return unwrapCreateTriggerParams(single);
+      }
+      if (typeof single === "object" && single !== null) return single;
+      return { name: single };
+    }
+    const isTimingVal = (v: unknown): boolean =>
+      typeof v === "string" &&
+      /^(BEFORE|AFTER|INSTEAD[\s_-]+OF)$/i.test(cleanSchemaStr(v));
+    const isEventVal = (v: unknown): boolean =>
+      typeof v === "string" &&
+      /^(INSERT|UPDATE|DELETE)$/i.test(cleanSchemaStr(v));
+    const last = tupleArr[tupleArr.length - 1];
+    const trailingOpts = isMapLike(last)
+      ? mapToRecord(last)
+      : isPlainRecord(last)
+        ? last
+        : undefined;
+    const pos =
+      trailingOpts !== undefined ? tupleArr.slice(0, -1) : tupleArr;
+    const out: Record<string, unknown> =
+      trailingOpts !== undefined ? { ...trailingOpts } : {};
+    if (pos.length >= 5 && isTimingVal(pos[2]) && isEventVal(pos[3])) {
+      out["name"] = pos[0];
+      out["table"] = pos[1];
+      out["timing"] = pos[2];
+      out["event"] = pos[3];
+      out["body"] = pos[4];
+      if (typeof pos[5] === "string") out["schema"] = pos[5];
+    } else if (pos.length >= 4 && isEventVal(pos[2])) {
+      out["name"] = pos[0];
+      out["table"] = pos[1];
+      out["event"] = pos[2];
+      out["body"] = pos[3];
+      if (typeof pos[4] === "string") out["schema"] = pos[4];
+    } else if (pos.length >= 1 && out["name"] === undefined) {
+      out["name"] = pos[0];
+      if (pos.length >= 2 && out["table"] === undefined) {
+        out["table"] = pos[1];
+      }
+    }
+    return out;
+  }
+  return val;
+};

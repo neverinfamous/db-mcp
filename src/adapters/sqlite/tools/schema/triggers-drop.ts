@@ -145,6 +145,30 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
               rawSchema = triggerAsSchema;
               didSwap = true;
             }
+          } else {
+            const schemaArgIsKnownTrigger =
+              isSpatialiteSystemTrigger(rawSchema) ||
+              rawSchema.toLowerCase().startsWith("sqlite_") ||
+              ((
+                await adapter.executeReadQuery(
+                  buildAllSchemasQuery(),
+                  Array.from({ length: schemas.length }, () => rawSchema),
+                )
+              ).rows?.length ?? 0) > 0;
+            const triggerArgIsKnownTrigger =
+              isSpatialiteSystemTrigger(rawUnquotedTrigger) ||
+              rawUnquotedTrigger.toLowerCase().startsWith("sqlite_") ||
+              ((
+                await adapter.executeReadQuery(
+                  buildAllSchemasQuery(),
+                  Array.from({ length: schemas.length }, () => rawUnquotedTrigger),
+                )
+              ).rows?.length ?? 0) > 0;
+            if (schemaArgIsKnownTrigger && !triggerArgIsKnownTrigger) {
+              return formatHandlerError(
+                databaseNotFoundError(rawUnquotedTrigger.trim()),
+              );
+            }
           }
         }
         if (!didSwap) {

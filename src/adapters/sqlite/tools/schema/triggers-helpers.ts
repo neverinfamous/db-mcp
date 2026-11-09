@@ -3,12 +3,16 @@
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import type { CreateTriggerInput } from "../../schemas/schema.js";
 import { parseTableReference, unquoteIdentifier, quoteSingleIdentifier } from "../../../../utils/index.js";
-import { ValidationError } from "../../../../utils/errors/index.js";
+import { ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import {
   isEntirelyQuotedIdentifier,
   databaseNotFoundError,
   getDatabaseSchemas,
+  isSpatialiteSystemTrigger,
+  resolveExplicitSchema,
+  resolveScopedTableRef,
 } from "./system-filters.js";
 import { rowString } from "../../../../utils/row-accessors.js";
 
@@ -328,4 +332,96 @@ export async function validateTriggerTargetType(
     throw new ValidationError("Cannot create triggers on virtual table shadow tables", "SQLITE_LIMITATION");
   }
   return { targetType, isWithoutRowid };
+}
+
+export async function resolveCreateTriggerExplicitSchema(
+  adapter: SqliteAdapter,
+  rawInput: CreateTriggerInput,
+): Promise<{ input: CreateTriggerInput; explicitSchema: string | undefined }> {
+  let input = rawInput;
+  if (
+    input.schema === undefined &&
+    input.whenClause !== undefined &&
+    input.when === undefined &&
+    !/[\s=<>!;()]|^when\b|^(?:new|old)\./i.test(input.whenClause.trim())
+  ) {
+    try {
+      const candidateSchema = await resolveExplicitSchema(
+        adapter,
+        input.whenClause,
+      );
+      input = {
+        ...input,
+        schema: candidateSchema,
+        whenClause: undefined,
+      };
+    } catch {
+      // Not a known database schema; keep as whenClause
+    }
+  }
+
+  let explicitSchema: string | undefined;
+  if (input.schema !== undefined) {
+    const rawInputSchema = input.schema;
+    try {
+      explicitSchema = await resolveExplicitSchema(adapter, rawInputSchema);
+    } catch (error: unknown) {
+      if (error instanceof ResourceNotFoundError) {
+        let recovered = false;
+        try {
+          const swappedSchema = await resolveExplicitSchema(adapter, input.name);
+          const swappedTriggerName = rawInputSchema;
+          await resolveScopedTableRef(
+            adapter,
+            input.table,
+            !input.temporary && swappedSchema.toLowerCase() !== "temp"
+              ? swappedSchema
+              : undefined,
+          );
+          explicitSchema = swappedSchema;
+          input = { ...input, name: swappedTriggerName, schema: swappedSchema };
+          recovered = true;
+        } catch {
+          // Fall through to try swapped (table, schema)
+        }
+        if (!recovered) {
+          try {
+            const swappedSchema = await resolveExplicitSchema(
+              adapter,
+              input.table,
+            );
+            const swappedTableName = rawInputSchema;
+            await resolveScopedTableRef(
+              adapter,
+              swappedTableName,
+              !input.temporary && swappedSchema.toLowerCase() !== "temp"
+                ? swappedSchema
+                : undefined,
+            );
+            explicitSchema = swappedSchema;
+            input = { ...input, table: swappedTableName, schema: swappedSchema };
+            recovered = true;
+          } catch {
+            // Fall through to check system/reserved trigger disambiguation
+          }
+        }
+        if (!recovered) {
+          const unquotedRawSchema = unquoteIdentifier(rawInputSchema.trim()).trim();
+          const unquotedRawName = unquoteIdentifier(input.name.trim()).trim();
+          if (
+            (isSpatialiteSystemTrigger(unquotedRawSchema) ||
+              unquotedRawSchema.toLowerCase().startsWith("sqlite_")) &&
+            !isSpatialiteSystemTrigger(unquotedRawName) &&
+            !unquotedRawName.toLowerCase().startsWith("sqlite_")
+          ) {
+            throw databaseNotFoundError(unquotedRawName);
+          }
+          throw error;
+        }
+      } else {
+        throw error;
+      }
+    }
+  }
+  return { input, explicitSchema };
 }

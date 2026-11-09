@@ -7,6 +7,7 @@ import {
   stripNullFields,
 } from "./tables-preprocess.js";
 import {
+  unwrapCreateTriggerParams,
   unwrapDropObjectParams,
   unwrapListByTableParams,
   unwrapManageTableFields,
@@ -118,7 +119,7 @@ export const ListTriggersOutputSchema = z
 // CREATE / DROP TRIGGER Schemas
 // =============================================================================
 
-const splitTopLevelCommaColumns = (str: string): string[] => {
+export const splitTopLevelCommaColumns = (str: string): string[] => {
   const parts: string[] = [];
   let current = "";
   let depth = 0;
@@ -219,18 +220,24 @@ const coerceTriggerColumns = (val: unknown): unknown => {
 
 export const CreateTriggerSchema = z.preprocess(
   (val) => {
-    const resolved = resolveAliasesMoved(val, {
+    const unwrapped = unwrapCreateTriggerParams(val);
+    const resolved = resolveAliasesMoved(unwrapped, {
       triggerName: "name",
+      trigger_name: "name",
       trigger: "name",
       tableName: "table",
+      table_name: "table",
       tbl: "table",
       updateColumns: "columns",
+      update_columns: "columns",
       cols: "columns",
       col: "columns",
       column: "columns",
       when: "whenClause",
+      when_clause: "whenClause",
       where: "whenClause",
       whereClause: "whenClause",
+      where_clause: "whenClause",
       condition: "whenClause",
       sql: "body",
       statement: "body",
@@ -238,6 +245,9 @@ export const CreateTriggerSchema = z.preprocess(
       database: "schema",
       db: "schema",
       alias: "schema",
+      for_each_row: "forEachRow",
+      if_not_exists: "ifNotExists",
+      temp: "temporary",
     });
     if (
       typeof resolved === "object" &&
@@ -246,18 +256,40 @@ export const CreateTriggerSchema = z.preprocess(
     ) {
       const rec: Record<string, unknown> = { ...resolved };
       stripNullFields(rec, [
-        "triggerName",
-        "tableName",
-        "schema",
-        "timing",
-        "columns",
-        "updateColumns",
-        "whenClause",
-        "when",
-        "forEachRow",
-        "ifNotExists",
+        "triggerName", "trigger_name", "trigger", "tableName", "table_name",
+        "tbl", "schema", "database", "db", "alias", "timing", "columns",
+        "updateColumns", "update_columns", "whenClause", "when", "when_clause",
+        "where", "whereClause", "where_clause", "condition", "forEachRow",
+        "for_each_row", "ifNotExists", "if_not_exists", "temporary", "temp",
+      ]);
+      unwrapManageTargetFields(rec, "name", [
+        "name", "triggerName", "trigger_name", "trigger", "schema", "timing",
+        "event", "body", "whenClause", "when", "forEachRow", "ifNotExists",
         "temporary",
       ]);
+      unwrapManageTableFields(rec, ["table", "tableName", "table_name", "tbl"]);
+      if (typeof rec["table"] === "string" && rec["table"].trim() !== "") {
+        for (const k of ["tableName", "table_name", "tbl"]) {
+          if (typeof rec[k] === "string" && rec[k].trim() === "") {
+            rec[k] = undefined;
+          }
+        }
+      }
+      if (typeof rec["name"] === "string" && rec["name"].trim() !== "") {
+        for (const k of ["triggerName", "trigger_name", "trigger"]) {
+          if (typeof rec[k] === "string" && rec[k].trim() === "") {
+            rec[k] = undefined;
+          }
+        }
+      }
+      if (
+        typeof rec["whenClause"] === "string" &&
+        rec["whenClause"].trim() !== ""
+      ) {
+        if (typeof rec["when"] === "string" && rec["when"].trim() === "") {
+          rec["when"] = undefined;
+        }
+      }
       return rec;
     }
     return resolved;
@@ -351,11 +383,13 @@ export const DropTriggerSchema = z.preprocess(
       "triggerName",
       "trigger_name",
       "trigger",
+      "target",
     ]);
     const resolved = resolveAliasesMoved(unwrapped, {
       triggerName: "name",
       trigger_name: "name",
       trigger: "name",
+      target: "name",
       if_exists: "ifExists",
       ignoreMissing: "ifExists",
       ignore_missing: "ifExists",
@@ -373,6 +407,7 @@ export const DropTriggerSchema = z.preprocess(
         "triggerName",
         "trigger_name",
         "trigger",
+        "target",
         "schema",
         "database",
         "db",
@@ -387,11 +422,12 @@ export const DropTriggerSchema = z.preprocess(
         "triggerName",
         "trigger_name",
         "trigger",
+        "target",
         "schema",
         "ifExists",
       ]);
       if (typeof rec["name"] === "string" && rec["name"].trim() !== "") {
-        for (const k of ["triggerName", "trigger_name", "trigger"]) {
+        for (const k of ["triggerName", "trigger_name", "trigger", "target"]) {
           if (typeof rec[k] === "string" && rec[k].trim() === "") {
             rec[k] = undefined;
           }

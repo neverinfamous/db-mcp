@@ -14,7 +14,6 @@ import {
   isSpatialiteSystemTable,
   isSpatialiteSystemTrigger,
   validateTargetIdentifier,
-  resolveExplicitSchema,
   resolveScopedTableRef,
 } from "./system-filters.js";
 import {
@@ -27,6 +26,7 @@ import { validateTriggerPseudoRowReferences } from "./trigger-reference-validati
 import {
   CreateTriggerSchema,
   CreateTriggerOutputSchema,
+  splitTopLevelCommaColumns,
 } from "../../schemas/schema.js";
 import { rowString } from "../../../../utils/row-accessors.js";
 import {
@@ -34,6 +34,7 @@ import {
   validateTriggerBody,
   resolveTriggerNameAndSchema,
   validateTriggerTargetType,
+  resolveCreateTriggerExplicitSchema,
 } from "./triggers-helpers.js";
 
 /**
@@ -60,68 +61,15 @@ export function createCreateTriggerTool(
       }
 
       let explicitSchema: string | undefined;
-      if (input.schema !== undefined) {
-        const rawInputSchema = input.schema;
-        try {
-          explicitSchema = await resolveExplicitSchema(adapter, rawInputSchema);
-        } catch (error: unknown) {
-          if (error instanceof ResourceNotFoundError) {
-            let recovered = false;
-            try {
-              const swappedSchema = await resolveExplicitSchema(
-                adapter,
-                input.name,
-              );
-              const swappedTriggerName = rawInputSchema;
-              await resolveScopedTableRef(
-                adapter,
-                input.table,
-                !input.temporary && swappedSchema.toLowerCase() !== "temp"
-                  ? swappedSchema
-                  : undefined,
-              );
-              explicitSchema = swappedSchema;
-              input = {
-                ...input,
-                name: swappedTriggerName,
-                schema: swappedSchema,
-              };
-              recovered = true;
-            } catch {
-              // Fall through to try swapped (table, schema)
-            }
-            if (!recovered) {
-              try {
-                const swappedSchema = await resolveExplicitSchema(
-                  adapter,
-                  input.table,
-                );
-                const swappedTableName = rawInputSchema;
-                await resolveScopedTableRef(
-                  adapter,
-                  swappedTableName,
-                  !input.temporary && swappedSchema.toLowerCase() !== "temp"
-                    ? swappedSchema
-                    : undefined,
-                );
-                explicitSchema = swappedSchema;
-                input = {
-                  ...input,
-                  table: swappedTableName,
-                  schema: swappedSchema,
-                };
-                recovered = true;
-              } catch {
-                // Fall through to return original error
-              }
-            }
-            if (!recovered) {
-              return { ...formatHandlerError(error), sql: "" };
-            }
-          } else {
-            return { ...formatHandlerError(error), sql: "" };
-          }
-        }
+      try {
+        const schemaResolved = await resolveCreateTriggerExplicitSchema(
+          adapter,
+          input,
+        );
+        input = schemaResolved.input;
+        explicitSchema = schemaResolved.explicitSchema;
+      } catch (error: unknown) {
+        return { ...formatHandlerError(error), sql: "" };
       }
 
       // Validate trigger name
@@ -144,7 +92,7 @@ export function createCreateTriggerTool(
         const resolvedTrigger = await resolveTriggerNameAndSchema(
           adapter,
           input.name,
-          explicitSchema,
+          input.temporary ? undefined : explicitSchema,
           input.ifNotExists,
         );
         actualTriggerName = resolvedTrigger.actualTriggerName;
@@ -213,9 +161,11 @@ export function createCreateTriggerTool(
       }
 
       const parsedTable = parseTableReference(input.table);
+      const targetSchemaCandidate = triggerSchema ?? explicitSchema;
       const explicitTargetSchema =
-        !input.temporary && triggerSchema !== undefined && triggerSchema.toLowerCase() !== "temp"
-          ? triggerSchema
+        targetSchemaCandidate !== undefined &&
+        targetSchemaCandidate.toLowerCase() !== "temp"
+          ? targetSchemaCandidate
           : undefined;
 
       // Verify table exists (resolving literal dotted tables in explicitTargetSchema before reporting schema mismatch)
@@ -282,6 +232,13 @@ export function createCreateTriggerTool(
           schemaPrefix !== null
             ? `${quoteSingleIdentifier(schemaPrefix)}.${quoteSingleIdentifier(actualTableName)}`
             : quoteSingleIdentifier(actualTableName);
+      } else if (
+        input.temporary &&
+        schemaPrefix === null &&
+        explicitSchema !== undefined &&
+        explicitSchema.toLowerCase() !== "temp"
+      ) {
+        quotedTable = `${quoteSingleIdentifier(resolvedTable.schema)}.${quoteSingleIdentifier(actualTableName)}`;
       }
 
       let targetType: string;
@@ -312,7 +269,28 @@ export function createCreateTriggerTool(
         }
 
         try {
-          const validated = await validateColumnsExist(adapter, tableRefToValidate, input.columns);
+          let validated: string[];
+          try {
+            validated = await validateColumnsExist(adapter, tableRefToValidate, input.columns);
+          } catch (colErr: unknown) {
+            if (
+              colErr instanceof ResourceNotFoundError &&
+              input.columns.some((c) => c.includes(","))
+            ) {
+              const splitCols = input.columns
+                .flatMap((c) =>
+                  c.includes(",") ? splitTopLevelCommaColumns(c.trim()) : [c],
+                )
+                .filter((c) => c !== "");
+              validated = await validateColumnsExist(
+                adapter,
+                tableRefToValidate,
+                splitCols,
+              );
+            } else {
+              throw colErr;
+            }
+          }
           const seen = new Set<string>();
           resolvedColumns = validated.filter((col) => {
             const key = col.toLowerCase();
