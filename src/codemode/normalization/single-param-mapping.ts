@@ -407,20 +407,35 @@ export function normalizeStringParamMapping(
           )
         : { ...(lastArg as Record<string, unknown>) };
       const restOptions: Record<string, unknown> = {};
+      const isBlankOptStr = (v: unknown): boolean =>
+        typeof v === "string" &&
+        v
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim() === "";
       for (const [key, value] of Object.entries(options)) {
         const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
           letter.toUpperCase(),
         );
+        const existingVal =
+          restOptions[camelKey] !== undefined
+            ? restOptions[camelKey]
+            : result[camelKey];
+        const hasValidExisting =
+          existingVal !== undefined &&
+          existingVal !== null &&
+          !isBlankOptStr(existingVal);
+        if (
+          hasValidExisting &&
+          (value === undefined || value === null || isBlankOptStr(value))
+        ) {
+          continue;
+        }
         if (
           (paramMapping !== "json" && camelKey !== paramMapping) ||
           result[paramMapping] === undefined ||
           result[paramMapping] === null ||
-          (paramMapping !== "json" &&
-            typeof result[paramMapping] === "string" &&
-            result[paramMapping]
-              .trim()
-              .replace(/^["'`[]|["'`\]]$/g, "")
-              .trim() === "")
+          (paramMapping !== "json" && isBlankOptStr(result[paramMapping]))
         ) {
           restOptions[camelKey] = value;
         }

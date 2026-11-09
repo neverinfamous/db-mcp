@@ -241,8 +241,11 @@ describe("Monitoring Tools", () => {
         { schema: "main" }, { alias: "main" }, { db: "main" }, { name: "main" },
         { target: "main" }, { databaseName: "main" }, { database_name: "main" },
         { dbName: "main" }, { db_name: "main" }, { schemaName: "main" },
-        { schema_name: "main" }, { database: ["main"] },
-        { schema: new Set(["temp"]) }, { database: '"temp"' }, { schema: "TEMP" },
+        { schema_name: "main" }, { database: ["main"] }, { database: ["", "temp"] },
+        { schema: new Set(["temp"]) }, { database: new Set(["", "temp"]) },
+        { database: { schema: "temp" } }, { database: new Map([["db", "temp"]]), alias: null },
+        { database: [{ schema: "temp" }], alias: null },
+        { database: '"temp"' }, { schema: "TEMP" },
       ]) {
         const res = (await tools.get("sqlite_memory_usage")?.(variant)) as {
           success: boolean;
@@ -353,17 +356,24 @@ describe("Monitoring Tools", () => {
       for (const call of [
         () => mon["memUsage"]?.("temp"),
         () => mon["memoryUsage"]?.(["temp"]),
+        () => mon["memoryUsage"]?.(["", "temp"]),
+        () => mon["memoryUsage"]?.(['""', "temp"]),
+        () => mon["memoryUsage"]?.([{}, "temp"]),
+        () => mon["memoryUsage"]?.([{ database: "" }, { schema: "temp" }]),
         () => mon["memoryUsage"]?.(new Set(["temp"])),
+        () => mon["memoryUsage"]?.(new Set(["", "temp"])),
+        () => mon["memoryUsage"]?.({ databaseName: "", database_name: "temp" }),
+        () => mon["memoryUsage"]?.({ database_name: "temp", databaseName: "" }),
+        () => mon["memoryUsage"]?.({ dbName: '""', db_name: "temp" }),
+        () => mon["memoryUsage"]?.({ schema: "temp" }, { schema: null }),
+        () => mon["memoryUsage"]?.({ schema: "temp" }, { schema: "" }),
         () => mon["memoryUsage"]?.(null, "temp"),
         () => mon["memoryUsage"]?.(undefined, "temp"),
         () => mon["memoryUsage"]?.("", "temp"),
         () => mon["memoryUsage"]?.('""', "temp"),
         () => mon["memoryUsage"]?.({}, "temp"),
       ]) {
-        const memRes = (await call()) as {
-          success: boolean;
-          pageSize?: number;
-        };
+        const memRes = (await call()) as { success: boolean; pageSize?: number };
         expect(memRes.success).toBe(true);
         expect(memRes.pageSize).toBeGreaterThan(0);
       }
@@ -371,7 +381,13 @@ describe("Monitoring Tools", () => {
       for (const call of [
         () => mon["dbStats"]?.('"main"'),
         () => mon["databaseStats"]?.(["temp"]),
+        () => mon["databaseStats"]?.(["", "temp"]),
+        () => mon["databaseStats"]?.([{}, "temp"]),
         () => mon["databaseStats"]?.(new Set(["temp"])),
+        () => mon["databaseStats"]?.(new Set(["", "temp"])),
+        () => mon["databaseStats"]?.({ databaseName: "", database_name: "temp" }),
+        () => mon["databaseStats"]?.({ database_name: "temp", databaseName: "" }),
+        () => mon["databaseStats"]?.({ schema: "temp" }, { schema: "" }),
         () => mon["databaseStats"]?.(null, "temp"),
         () => mon["databaseStats"]?.(undefined, "temp"),
         () => mon["databaseStats"]?.("", "temp"),

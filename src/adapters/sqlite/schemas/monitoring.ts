@@ -87,6 +87,30 @@ const isBlankMonitoringDbString = (val: unknown): boolean => {
 };
 
 const unwrapSingleMonitoringDbValue = (val: unknown): unknown => {
+  if (isMapInstance(val)) {
+    return unwrapSingleMonitoringDbValue(Object.fromEntries(val));
+  }
+  if (
+    isRecord(val) &&
+    Object.keys(val).every((k) =>
+      (MONITORING_DB_KEYS as readonly string[]).includes(k),
+    )
+  ) {
+    for (const k of MONITORING_DB_KEYS) {
+      const innerVal = unwrapSingleMonitoringDbValue(val[k]);
+      if (
+        typeof innerVal === "string" &&
+        !isBlankMonitoringDbString(innerVal)
+      ) {
+        return innerVal;
+      }
+    }
+    for (const k of MONITORING_DB_KEYS) {
+      const innerVal = unwrapSingleMonitoringDbValue(val[k]);
+      if (typeof innerVal === "string") return innerVal;
+    }
+    return undefined;
+  }
   const items = Array.isArray(val)
     ? (val as unknown[])
     : isSetInstance(val)
@@ -95,14 +119,19 @@ const unwrapSingleMonitoringDbValue = (val: unknown): unknown => {
   if (items !== undefined) {
     if (items.length === 0) return undefined;
     if (items.length === 1) {
-      return items[0] === null ? undefined : items[0];
+      return items[0] === null
+        ? undefined
+        : unwrapSingleMonitoringDbValue(items[0]);
     }
-    const nonBlankStr = items.find(
+    const unwrappedItems = items.map((item) =>
+      unwrapSingleMonitoringDbValue(item),
+    );
+    const nonBlankStr = unwrappedItems.find(
       (item): item is string =>
         typeof item === "string" && !isBlankMonitoringDbString(item),
     );
     if (nonBlankStr !== undefined) return nonBlankStr;
-    const firstStr = items.find(
+    const firstStr = unwrappedItems.find(
       (item): item is string => typeof item === "string",
     );
     if (firstStr !== undefined) return firstStr;
@@ -156,7 +185,15 @@ const unwrapMonitoringCollectionInput = (rawVal: unknown): unknown => {
     ) {
       const inner = rawVal[singleKey];
       if (isMapInstance(inner)) {
-        return Object.fromEntries(inner);
+        return unwrapMonitoringCollectionInput(Object.fromEntries(inner));
+      }
+      if (
+        isRecord(inner) &&
+        Object.keys(inner).every((k) =>
+          (MONITORING_DB_KEYS as readonly string[]).includes(k),
+        )
+      ) {
+        return unwrapMonitoringCollectionInput(inner);
       }
       const innerList = isSetInstance(inner)
         ? Array.from(inner)

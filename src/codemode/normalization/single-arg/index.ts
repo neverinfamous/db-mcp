@@ -11,8 +11,16 @@ import {
   applyMethodAliasDefaults,
 } from "../primitives.js";
 import { normalizeArrayParamMapping } from "../array-mapping/index.js";
+import { normalizeStringParamMapping } from "../single-param-mapping.js";
 import { normalizeSingleArgAdminIntrospection } from "./admin-introspection.js";
 import { normalizeSingleArgSchemaTextStats } from "./schema-text-stats.js";
+
+const isBlankOrQuotedBlankStr = (v: unknown): boolean =>
+  typeof v === "string" &&
+  v
+    .trim()
+    .replace(/^["'`[]|["'`\]]$/g, "")
+    .trim() === "";
 
 const CSV_ADMIN_METHODS = new Set([
   "analyzeCsvSchema", "analyzeCsv", "csvSchema", "createCsvTable", "createCsv", "csvTable",
@@ -201,12 +209,19 @@ export function normalizeSingleArg(
       const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
         letter.toUpperCase(),
       );
+      const existing = normalized[camelKey];
+      const existingIsBlank = isBlankOrQuotedBlankStr(existing);
+      const valueIsBlank = isBlankOrQuotedBlankStr(value);
       if (
-        normalized[camelKey] === undefined ||
-        (normalized[camelKey] === null &&
+        existing === undefined ||
+        ((existing === null || existingIsBlank) &&
           value !== null &&
-          value !== undefined) ||
-        (key === camelKey && value !== null && value !== undefined)
+          value !== undefined &&
+          !valueIsBlank) ||
+        (key === camelKey &&
+          value !== null &&
+          value !== undefined &&
+          (!valueIsBlank || existing === null || existingIsBlank))
       ) {
         normalized[camelKey] = value;
       }
@@ -343,6 +358,19 @@ export function normalizeSingleArg(
         const filtered = arg.some((a) => a !== null && a !== undefined)
           ? arg.filter((a) => a !== null && a !== undefined)
           : arg;
+        if (
+          filtered.length >= 2 &&
+          groupName === "monitoring" &&
+          methodName !== "pragmaCompileOptions" &&
+          methodName !== "compileOptions"
+        ) {
+          return normalizeStringParamMapping(
+            paramMapping,
+            filtered,
+            methodName,
+            scopedKey,
+          );
+        }
         if (filtered.length >= 1) {
           return normalizeSingleArg(
             filtered[0],
