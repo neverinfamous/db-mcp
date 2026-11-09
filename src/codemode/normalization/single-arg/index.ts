@@ -21,6 +21,20 @@ const CSV_ADMIN_METHODS = new Set([
   "createCsvTable",
   "createCsv",
   "csvTable",
+  "createRtreeTable",
+  "createRtree",
+  "rtreeTable",
+  "rtree",
+  "createSeriesTable",
+  "createSeries",
+  "seriesTable",
+  "listVirtualTables",
+  "virtualTables",
+  "vtables",
+  "virtualTableInfo",
+  "vtableInfo",
+  "dropVirtualTable",
+  "dropVtable",
 ]);
 
 export function normalizeSingleArg(

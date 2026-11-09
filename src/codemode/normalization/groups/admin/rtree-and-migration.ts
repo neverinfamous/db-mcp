@@ -1,5 +1,9 @@
 import type { PositionalNormalizationState } from "../../types.js";
 import { isRecord } from "../../../../utils/type-guards.js";
+import {
+  hasDefinedNonBlankKey,
+  preprocessVtableMultiArgs,
+} from "./virtual-tables.js";
 
 export function normalizeAdminMigration(
   state: PositionalNormalizationState,
@@ -173,8 +177,7 @@ export function normalizeAdminRtreeTable(
   scopedKey: string | undefined,
   _groupName?: string,
 ): Record<string, unknown> | undefined {
-  const { args } = state;
-  let { effectiveParamMapping } = state;
+  let { args, effectiveParamMapping } = state;
   if (
     methodName === "createRtreeTable" ||
     methodName === "createRtree" ||
@@ -185,16 +188,25 @@ export function normalizeAdminRtreeTable(
     scopedKey === "admin.rtreeTable" ||
     scopedKey === "admin.rtree"
   ) {
-    const isNonNumericIdentifierArg = (v: unknown): boolean =>
-      typeof v === "string" &&
-      v.trim() !== "" &&
-      !/^0[xbo]/i.test(v.trim()) &&
-      !/^-?(?:Infinity|NaN)$/i.test(v.trim()) &&
-      isNaN(Number(v.trim()));
-    const isDimLike = (v: unknown): boolean =>
+    args = preprocessVtableMultiArgs(args);
+    const stripQuotes = (s: string): string =>
+      s.trim().replace(/^["'`]|["'`]$/g, "").trim();
+    const isNonNumericIdentifierArg = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const clean = stripQuotes(v);
+      return (
+        clean !== "" &&
+        !/^0[xbo]/i.test(clean) &&
+        !/^-?(?:Infinity|NaN)$/i.test(clean) &&
+        isNaN(Number(clean))
+      );
+    };
+    const isDimLike = (v: unknown, allowQuoted = true): boolean =>
       typeof v === "number" ||
       typeof v === "bigint" ||
-      (typeof v === "string" && !isNonNumericIdentifierArg(v));
+      (typeof v === "string" &&
+        (allowQuoted || !/^["'`[]/.test(v.trim())) &&
+        !isNonNumericIdentifierArg(v));
     const cleanStr = (v: string): string =>
       v
         .trim()
@@ -208,39 +220,47 @@ export function normalizeAdminRtreeTable(
 
     const hasTableKey =
       trailingOpts !== undefined &&
-      ("tableName" in trailingOpts ||
-        "table_name" in trailingOpts ||
-        "table" in trailingOpts ||
-        "name" in trailingOpts ||
-        "tbl" in trailingOpts ||
-        "vtable" in trailingOpts ||
-        "virtualTable" in trailingOpts ||
-        "virtual_table" in trailingOpts ||
-        "rtree" in trailingOpts);
+      hasDefinedNonBlankKey(trailingOpts, [
+        "tableName",
+        "table_name",
+        "table",
+        "name",
+        "tbl",
+        "vtable",
+        "virtualTable",
+        "virtual_table",
+        "target",
+        "rtree",
+      ]);
     const hasSchemaKey =
       trailingOpts !== undefined &&
-      ("schema" in trailingOpts ||
-        "schemaName" in trailingOpts ||
-        "schema_name" in trailingOpts ||
-        "database" in trailingOpts ||
-        "db" in trailingOpts);
+      hasDefinedNonBlankKey(trailingOpts, [
+        "schema",
+        "schemaName",
+        "schema_name",
+        "database",
+        "db",
+        "alias",
+      ]);
     const hasIdColKey =
       trailingOpts !== undefined &&
-      ("idColumn" in trailingOpts ||
-        "id_column" in trailingOpts ||
-        "idCol" in trailingOpts ||
-        "id_col" in trailingOpts ||
-        "id" in trailingOpts ||
-        "pk" in trailingOpts ||
-        "primaryKey" in trailingOpts ||
-        "primary_key" in trailingOpts ||
-        "column" in trailingOpts ||
-        "columnName" in trailingOpts ||
-        "column_name" in trailingOpts ||
-        "col" in trailingOpts ||
-        "colName" in trailingOpts ||
-        "col_name" in trailingOpts ||
-        "field" in trailingOpts);
+      hasDefinedNonBlankKey(trailingOpts, [
+        "idColumn",
+        "id_column",
+        "idCol",
+        "id_col",
+        "id",
+        "pk",
+        "primaryKey",
+        "primary_key",
+        "column",
+        "columnName",
+        "column_name",
+        "col",
+        "colName",
+        "col_name",
+        "field",
+      ]);
 
     if (posArgs.length === 1 && typeof posArgs[0] === "string") {
       if (trailingOpts !== undefined && hasTableKey && !hasSchemaKey) {
@@ -248,7 +268,7 @@ export function normalizeAdminRtreeTable(
       }
     } else if (
       posArgs.length >= 2 &&
-      isDimLike(posArgs[0]) &&
+      isDimLike(posArgs[0], false) &&
       typeof posArgs[1] === "string"
     ) {
       effectiveParamMapping = ["dimensions", "tableName", "idColumn", "schema"];

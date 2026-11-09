@@ -1,7 +1,7 @@
 import type { PositionalNormalizationState } from "../../types.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 
-const hasDefinedNonBlankKey = (
+export const hasDefinedNonBlankKey = (
   obj: Record<string, unknown>,
   keys: readonly string[],
 ): boolean =>
@@ -13,6 +13,34 @@ const hasDefinedNonBlankKey = (
       (typeof v !== "string" || v.trim() !== "")
     );
   });
+
+export const preprocessVtableMultiArgs = (args: unknown[]): unknown[] => {
+  if (args.length < 2) return args;
+  let next = args.map((a): unknown => {
+    if (a instanceof Set || Object.prototype.toString.call(a) === "[object Set]") {
+      const setArr = Array.from(a as Iterable<unknown>);
+      return setArr.length === 1 ? setArr[0] : a;
+    }
+    if (Array.isArray(a) && a.length === 1) return (a as unknown[])[0];
+    if (a instanceof Map || Object.prototype.toString.call(a) === "[object Map]") {
+      return Object.fromEntries(a as Iterable<[PropertyKey, unknown]>);
+    }
+    return a;
+  });
+  if (next.some((a) => a !== undefined && a !== null)) {
+    next = next.filter((a) => a !== undefined && a !== null);
+  }
+  if (next.length >= 2 && isRecord(next[0]) && !isRecord(next[next.length - 1])) {
+    next = [...next.slice(1), next[0]];
+  }
+  return next;
+};
+
+const VTABLE_SCHEMA_KEYS = ["schema", "schemaName", "schema_name", "database", "db", "alias"] as const;
+const VTABLE_TABLE_KEYS = [
+  "tableName", "table_name", "table", "tbl", "name",
+  "vtable", "virtualTable", "virtual_table", "target",
+] as const;
 
 export function normalizeAdminVirtualTables(
   state: PositionalNormalizationState,
@@ -33,33 +61,8 @@ export function normalizeAdminVirtualTables(
     scopedKey === "admin.dropVirtualTable" ||
     scopedKey === "admin.dropVtable";
 
-  if (
-    (isListVirtualTables || isVirtualTableInfo || isDropVirtualTable) &&
-    args.length >= 2
-  ) {
-    args = args.map((a): unknown => {
-      if (a instanceof Set || Object.prototype.toString.call(a) === "[object Set]") {
-        const setArr = Array.from(a as Iterable<unknown>);
-        return setArr.length === 1 ? setArr[0] : a;
-      }
-      if (Array.isArray(a) && a.length === 1) {
-        return (a as unknown[])[0];
-      }
-      if (a instanceof Map || Object.prototype.toString.call(a) === "[object Map]") {
-        return Object.fromEntries(a as Iterable<[PropertyKey, unknown]>);
-      }
-      return a;
-    });
-    if (args.some((a) => a !== undefined && a !== null)) {
-      args = args.filter((a) => a !== undefined && a !== null);
-    }
-    if (
-      args.length >= 2 &&
-      isRecord(args[0]) &&
-      !isRecord(args[args.length - 1])
-    ) {
-      args = [...args.slice(1), args[0]];
-    }
+  if (isListVirtualTables || isVirtualTableInfo || isDropVirtualTable) {
+    args = preprocessVtableMultiArgs(args);
   }
   if (
     isListVirtualTables &&
@@ -328,8 +331,7 @@ export function normalizeAdminSeriesTable(
   scopedKey: string | undefined,
   _groupName?: string,
 ): Record<string, unknown> | undefined {
-  const { args } = state;
-  let { effectiveParamMapping } = state;
+  let { args, effectiveParamMapping } = state;
   if (
     methodName === "createSeriesTable" ||
     methodName === "createSeries" ||
@@ -338,12 +340,19 @@ export function normalizeAdminSeriesTable(
     scopedKey === "admin.createSeries" ||
     scopedKey === "admin.seriesTable"
   ) {
-    const isNonNumericIdentifierArg = (v: unknown): boolean =>
-      typeof v === "string" &&
-      v.trim() !== "" &&
-      !/^0[xbo]/i.test(v.trim()) &&
-      !/^-?(?:Infinity|NaN)$/i.test(v.trim()) &&
-      isNaN(Number(v.trim()));
+    args = preprocessVtableMultiArgs(args);
+    const stripQuotes = (s: string): string =>
+      s.trim().replace(/^["'`]|["'`]$/g, "").trim();
+    const isNonNumericIdentifierArg = (v: unknown): boolean => {
+      if (typeof v !== "string") return false;
+      const clean = stripQuotes(v);
+      return (
+        clean !== "" &&
+        !/^0[xbo]/i.test(clean) &&
+        !/^-?(?:Infinity|NaN)$/i.test(clean) &&
+        isNaN(Number(clean))
+      );
+    };
     const cleanStr = (v: string): string =>
       v
         .trim()
@@ -357,26 +366,10 @@ export function normalizeAdminSeriesTable(
 
     const hasTableKey =
       trailingOpts !== undefined &&
-      hasDefinedNonBlankKey(trailingOpts, [
-        "tableName",
-        "table_name",
-        "table",
-        "name",
-        "tbl",
-        "vtable",
-        "virtualTable",
-        "virtual_table",
-      ]);
+      hasDefinedNonBlankKey(trailingOpts, VTABLE_TABLE_KEYS);
     const hasSchemaKey =
       trailingOpts !== undefined &&
-      hasDefinedNonBlankKey(trailingOpts, [
-        "schema",
-        "schemaName",
-        "schema_name",
-        "database",
-        "db",
-        "alias",
-      ]);
+      hasDefinedNonBlankKey(trailingOpts, VTABLE_SCHEMA_KEYS);
 
     if (posArgs.length >= 1) {
       const dynamicMapping: string[] = [];
@@ -403,7 +396,8 @@ export function normalizeAdminSeriesTable(
         idx = 2;
       } else if (
         typeof posArgs[0] === "string" &&
-        isNonNumericIdentifierArg(posArgs[0])
+        (isNonNumericIdentifierArg(posArgs[0]) ||
+          (/^["'`[]/.test(posArgs[0].trim()) && !hasTableKey))
       ) {
         if (
           posArgs.length === 1 &&

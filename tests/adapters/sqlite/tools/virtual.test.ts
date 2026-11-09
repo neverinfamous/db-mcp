@@ -672,6 +672,76 @@ describe("Virtual Table Tools", () => {
         expect(error).toBeDefined();
       }
     });
+
+    it("should support Map/Set/Array inputs, blank optional aliases, and Code Mode quoted-numeric & null-option positional normalization", async () => {
+      const { normalizeParams } = await import(
+        "../../../../src/codemode/normalization/index.js"
+      );
+      const { CreateRtreeTableSchema, CreateSeriesTableSchema } = await import(
+        "../../../../src/adapters/sqlite/schemas/virtual.js"
+      );
+
+      const rtParsed = CreateRtreeTableSchema.parse(
+        new Map<string, unknown>([
+          ["tableName", "_rt_map_test"],
+          ["schema", "temp"],
+          ["dimensions", new Set([3])],
+          ["idColumn", ["custom_id"]],
+          ["tbl", ""],
+          ["dims", "   "],
+          ["col", ""],
+        ]),
+      );
+      expect(rtParsed.tableName).toBe("_rt_map_test");
+      expect(rtParsed.dimensions).toBe(3);
+      expect(rtParsed.idColumn).toBe("custom_id");
+
+      const serParsed = CreateSeriesTableSchema.parse(
+        new Map<string, unknown>([
+          ["tableName", "_ser_map_test"],
+          ["schema", "temp"],
+          ["start", [1]],
+          ["stop", new Set([5])],
+          ["step", null],
+          ["columnName", ["val_col"]],
+          ["table", "   "],
+          ["increment", ""],
+          ["col", ""],
+        ]),
+      );
+      expect(serParsed.tableName).toBe("_ser_map_test");
+      expect(serParsed.start).toBe(1);
+      expect(serParsed.stop).toBe(5);
+      expect(serParsed.step).toBe(1);
+      expect(serParsed.columnName).toBe("val_col");
+
+      const normSerQuoted = normalizeParams(
+        "createSeriesTable",
+        ["_ser_qnum", '"1"', '"5"', '"2"'],
+        "admin",
+      ) as Record<string, unknown>;
+      expect(normSerQuoted["tableName"]).toBe("_ser_qnum");
+      expect(normSerQuoted["start"]).toBe('"1"');
+      expect(normSerQuoted["stop"]).toBe('"5"');
+      expect(normSerQuoted["step"]).toBe('"2"');
+
+      const normRtQuoted = normalizeParams(
+        "createRtreeTable",
+        ['"_rt_qnum"', "temp", '"3"'],
+        "admin",
+      ) as Record<string, unknown>;
+      expect(normRtQuoted["tableName"]).toBe('"_rt_qnum"');
+      expect(normRtQuoted["schema"]).toBe("temp");
+      expect(normRtQuoted["dimensions"]).toBe('"3"');
+
+      const normRtNullOpt = normalizeParams(
+        "createRtreeTable",
+        ["_rt_null_opt", { tableName: null, dimensions: 3 }],
+        "admin",
+      ) as Record<string, unknown>;
+      expect(normRtNullOpt["tableName"]).toBe("_rt_null_opt");
+      expect(normRtNullOpt["dimensions"]).toBe(3);
+    });
   });
 
   describe("sqlite_drop_virtual_table", () => {
