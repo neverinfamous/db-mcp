@@ -77,7 +77,9 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       // Strip comments before analyzing statement type
-      const sqlWithoutComments = stripSqlComments(trimmedQuery).trim();
+      const sqlWithoutComments = stripSqlComments(trimmedQuery)
+        .replace(/^[;\s]+/, "")
+        .trim();
 
       if (sqlWithoutComments.length === 0) {
         return {
@@ -287,7 +289,9 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         // Normalize: strip comments safely, then strip trailing whitespace and semicolons
-        let finalQuery = stripSqlComments(input.query).trim();
+        let finalQuery = stripSqlComments(input.query)
+          .replace(/^[;\s]+/, "")
+          .trim();
         while (finalQuery.endsWith(";") || finalQuery.endsWith(" ") || finalQuery.endsWith("\n") || finalQuery.endsWith("\r") || finalQuery.endsWith("\t")) {
             finalQuery = finalQuery.replace(/[\s;]+$/, "");
         }

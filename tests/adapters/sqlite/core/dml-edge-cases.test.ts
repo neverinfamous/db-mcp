@@ -49,6 +49,26 @@ describe("Core Tools - DML Edge Cases", () => {
       })) as { success: boolean; rows: Record<string, unknown>[] };
       expect(notMatRes.success).toBe(true);
       expect(notMatRes.rows[0]?.["v"]).toBe(99);
+
+      const leadingSemiMatRes = (await tools.get("sqlite_read_query")?.({
+        query:
+          "; WITH cte AS MATERIALIZED (SELECT 1 AS v UNION ALL SELECT 2 UNION ALL SELECT 3) SELECT v FROM cte",
+        limit: 2,
+      })) as {
+        success: boolean;
+        rowCount: number;
+        rows: Record<string, unknown>[];
+        nextCursor?: string;
+      };
+      expect(leadingSemiMatRes.success).toBe(true);
+      expect(leadingSemiMatRes.rowCount).toBe(2);
+      expect(typeof leadingSemiMatRes.nextCursor).toBe("string");
+
+      const leadingSemiPragmaBlock = (await tools.get("sqlite_read_query")?.({
+        query: "; PRAGMA unknown_pragma_xyz",
+      })) as { success: boolean; code?: string };
+      expect(leadingSemiPragmaBlock.success).toBe(false);
+      expect(leadingSemiPragmaBlock.code).toBe("VALIDATION_ERROR");
     });
 
     it("should allow PRAGMA foreign_key_check and bracket-quoted schema PRAGMAs", async () => {
@@ -211,6 +231,13 @@ describe("Core Tools - DML Edge Cases", () => {
       })) as { success: boolean; rowsAffected: number };
       expect(delRes.success).toBe(true);
       expect(delRes.rowsAffected).toBe(1);
+
+      const leadingSemiInsRes = (await tools.get("sqlite_write_query")?.({
+        query:
+          "; WITH cte AS MATERIALIZED (SELECT 2 AS id, 'semi' AS val) INSERT INTO cte_dml_edge (id, val) SELECT id, val FROM cte",
+      })) as { success: boolean; rowsAffected: number };
+      expect(leadingSemiInsRes.success).toBe(true);
+      expect(leadingSemiInsRes.rowsAffected).toBe(1);
     });
 
     it("should not trigger false-positive OCC ConflictError when string literal mentions a versioned table", async () => {

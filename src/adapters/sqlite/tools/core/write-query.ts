@@ -71,11 +71,16 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
 
       let leadingKeyword = "";
       
+      const cleanQuery = stripSqlComments(input.query)
+        .replace(/^[;\s]+/, "")
+        .trim();
+
       // Attempt to parse the AST to deterministically identify the primary statement type.
       // This correctly handles complex CTEs, string literals, and nested parentheses
       // without false positives.
       try {
-        const stmt = parseLeadingStatement(input.query);
+        const stmt =
+          cleanQuery.length > 0 ? parseLeadingStatement(cleanQuery) : undefined;
         if (stmt?.variant !== undefined) {
           leadingKeyword = stmt.variant.split(" ")[0]?.toUpperCase() ?? "";
           if (leadingKeyword === "INSERT" && stmt.action === "replace") {
@@ -84,7 +89,6 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
         }
       } catch {
         // Fallback to deterministic CTE-aware extraction if parser fails (e.g., MATERIALIZED or modern SQLite syntax)
-        const cleanQuery = stripSqlComments(input.query).trim();
         const cleanUpper = cleanQuery.toUpperCase();
         leadingKeyword = /^([A-Z]+)/.exec(cleanUpper)?.[1] ?? "";
         if (leadingKeyword === "WITH") {
@@ -142,7 +146,7 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
         };
       }
 
-      const safeQuery = stripSqlComments(input.query).trim();
+      const safeQuery = cleanQuery;
 
       // Strip string literals and identifiers in queryForStructure to match only top-level SQL keywords,
       // and strip only single-quoted string literals in queryWithoutStringLiterals so quoted identifiers
@@ -375,7 +379,7 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         const result = await adapter.executeWriteQuery(
-          input.query,
+          safeQuery,
           input.params,
         );
 

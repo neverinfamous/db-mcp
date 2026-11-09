@@ -65,11 +65,17 @@ export function normalizeCoreQueries(
   }
 
   if (
-    (methodName === "writeQuery" || scopedKey === "core.writeQuery") &&
+    (methodName === "writeQuery" ||
+      scopedKey === "core.writeQuery" ||
+      methodName === "exec" ||
+      scopedKey === "core.exec") &&
     args.length >= 2 &&
     (typeof args[1] === "number" ||
       typeof args[1] === "bigint" ||
-      (typeof args[1] === "string" && /^\s*[-+]?\d+\s*$/.test(args[1])))
+      (typeof args[1] === "string" &&
+        /^\s*[-+]?\d+\s*$/.test(
+          args[1].trim().replace(/^([`"'])(.*)\1$/, "$2"),
+        )))
   ) {
     effectiveParamMapping = ["query", "expectedVersion", "params"];
   }
