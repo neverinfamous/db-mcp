@@ -515,5 +515,48 @@ describe("sqlite_list_views and sqlite_drop_view hardening", () => {
     };
     expect(listSchemaTrailingTbl.success).toBe(true);
     expect(listSchemaTrailingTbl.count).toBe(1);
+
+    const listTupleArg = (await schemaApi["listViews"]?.([
+      "main",
+      "v_qbool_%",
+    ])) as {
+      success: boolean;
+      count: number;
+    };
+    expect(listTupleArg.success).toBe(true);
+    expect(listTupleArg.count).toBe(1);
+
+    const listSetArg = (await schemaApi["listViews"]?.(
+      new Set(["main", "v_qbool_%"]),
+    )) as {
+      success: boolean;
+      count: number;
+    };
+    expect(listSetArg.success).toBe(true);
+    expect(listSetArg.count).toBe(1);
+
+    const listMapArg = (await schemaApi["listViews"]?.(
+      new Map([
+        ["schema", "main"],
+        ["pattern", "v_qbool_%"],
+      ]),
+    )) as {
+      success: boolean;
+      count: number;
+    };
+    expect(listMapArg.success).toBe(true);
+    expect(listMapArg.count).toBe(1);
+
+    const listSingleElementFields = (await schemaApi["listViews"]?.({
+      schema: ["main"],
+      pattern: ["v_qbool_%"],
+      limit: [5],
+      offset: [0],
+    })) as {
+      success: boolean;
+      count: number;
+    };
+    expect(listSingleElementFields.success).toBe(true);
+    expect(listSingleElementFields.count).toBe(1);
   });
 });

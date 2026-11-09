@@ -18,7 +18,6 @@ import {
   formatHandlerError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
-import { resolveAliases } from "../../types.js";
 import {
   ListViewsOutputSchema,
   ListViewsSchema,
@@ -43,29 +42,7 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("List Views"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = ListViewsSchema.parse(
-          resolveAliases(params, {
-            filter: "pattern",
-            like: "pattern",
-            query: "pattern",
-            search: "pattern",
-            name: "pattern",
-            view: "pattern",
-            viewName: "pattern",
-            view_name: "pattern",
-            table: "pattern",
-            tableName: "pattern",
-            table_name: "pattern",
-            tbl: "pattern",
-            where: "pattern",
-            whereClause: "pattern",
-            excludeSystem: "excludeSystemViews",
-            excludeSystemTables: "excludeSystemViews",
-            database: "schema",
-            db: "schema",
-            alias: "schema",
-          }),
-        );
+        const input = ListViewsSchema.parse(params);
         if (input.pattern?.includes("\x00")) {
           return {
             ...formatHandlerError(

@@ -1,10 +1,10 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
-import { resolveAliasesMoved } from "../../types.js";
-import { coerceBoolean, stripNullFields } from "./tables-preprocess.js";
+import { coerceBoolean } from "./tables-preprocess.js";
 import {
   preprocessCreateViewInput,
   preprocessDropViewInput,
+  preprocessListViewsInput,
 } from "./views-preprocess.js";
 
 /**
@@ -104,77 +104,7 @@ const coerceDecimalNumber = (val: unknown): unknown => {
 };
 
 export const ListViewsSchema = z.preprocess(
-  (val) => {
-    const resolved = resolveAliasesMoved(val, {
-      filter: "pattern",
-      like: "pattern",
-      query: "pattern",
-      search: "pattern",
-      name: "pattern",
-      view: "pattern",
-      viewName: "pattern",
-      view_name: "pattern",
-      table: "pattern",
-      tableName: "pattern",
-      table_name: "pattern",
-      tbl: "pattern",
-      where: "pattern",
-      whereClause: "pattern",
-      excludeSystem: "excludeSystemViews",
-      excludeSystemTables: "excludeSystemViews",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-    });
-    if (
-      typeof resolved === "object" &&
-      resolved !== null &&
-      !Array.isArray(resolved)
-    ) {
-      const rec: Record<string, unknown> = { ...resolved };
-      stripNullFields(rec, [
-        "pattern",
-        "filter",
-        "like",
-        "query",
-        "search",
-        "name",
-        "view",
-        "viewName",
-        "view_name",
-        "table",
-        "tableName",
-        "tbl",
-        "where",
-        "whereClause",
-        "schema",
-        "database",
-        "db",
-        "alias",
-        "excludeSystemViews",
-        "excludeSystem",
-        "excludeSystemTables",
-        "includeSystemViews",
-        "includeSystem",
-        "includeSystemTables",
-        "limit",
-        "offset",
-      ]);
-      if (rec["excludeSystemViews"] === undefined) {
-        const inc =
-          rec["includeSystemViews"] ??
-          rec["includeSystem"] ??
-          rec["includeSystemTables"];
-        if (inc !== undefined) {
-          const coerced = coerceBoolean(inc);
-          rec["excludeSystemViews"] =
-            typeof coerced === "boolean" ? !coerced : coerced;
-        }
-      }
-      return rec;
-    }
-    return resolved;
-  },
+  preprocessListViewsInput,
   z.object({
     pattern: z
       .string()

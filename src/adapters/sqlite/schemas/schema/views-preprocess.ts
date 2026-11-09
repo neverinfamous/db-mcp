@@ -11,6 +11,11 @@ import {
   unwrapManageTargetFields,
 } from "./tables-manage-preprocess.js";
 
+export {
+  unwrapListViewsParams,
+  preprocessListViewsInput,
+} from "./views-list-preprocess.js";
+
 const isPlainRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v) && !isSetLike(v);
 
