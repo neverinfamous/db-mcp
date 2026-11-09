@@ -31,6 +31,8 @@ const CSV_ADMIN_METHODS = new Set([
   "detectQueryAnomalies", "anomalies", "detectAnomalies", "queryAnomalies", "statsDetectAnomalies",
   "detectBloatRisk", "bloatRisk", "bloat", "detectBloat", "statsDetectBloat",
   "detectSchemaRisks", "schemaRisks", "risks", "statsDetectSchemaRisks",
+  "activeLocks", "locks", "verifyBackup", "verify", "checkBackup", "backup", "restore", "restoreBackup",
+  "load", "spatialiteLoad", "spatialiteCreateTable", "createTable",
 ]);
 const COLUMNS_ARRAY_METHODS = new Set([
   "statsSummary", "summary", "describe", "statsCorrelation", "correlation", "correlate", "corr",
@@ -84,24 +86,15 @@ export function normalizeSingleArg(
                 item === undefined ||
                 (typeof item === "object" && !Array.isArray(item)),
             ))) ||
-      methodName === "activeLocks" ||
-      methodName === "locks" ||
       (groupName === "json" && Array.isArray(paramMapping)) ||
+      (groupName === "stats" &&
+        !COLUMNS_ARRAY_METHODS.has(methodName) &&
+        !ORDER_BY_SET_METHODS.has(methodName)) ||
       (groupName === "geo" &&
         methodName !== "distance" &&
         methodName !== "dist" &&
         methodName !== "geoDistance") ||
-      CSV_ADMIN_METHODS.has(methodName) ||
-      methodName === "verifyBackup" ||
-      methodName === "verify" ||
-      methodName === "checkBackup" ||
-      methodName === "backup" ||
-      methodName === "restore" ||
-      methodName === "load" ||
-      methodName === "spatialiteLoad" ||
-      methodName === "spatialiteCreateTable" ||
-      methodName === "createTable" ||
-      methodName === "restoreBackup")
+      CSV_ADMIN_METHODS.has(methodName))
   ) {
     const setArr = Array.from(arg as Iterable<unknown>);
     if (setArr.length === 0) {
@@ -403,7 +396,10 @@ export function normalizeSingleArg(
         (CSV_ADMIN_METHODS.has(methodName) ||
           groupName === "schema" ||
           groupName === "geo" ||
-          groupName === "json")
+          groupName === "json" ||
+          (groupName === "stats" &&
+            !COLUMNS_ARRAY_METHODS.has(methodName) &&
+            !ORDER_BY_SET_METHODS.has(methodName)))
       ) {
         if (arg.length === 0) return {};
         if (arg.length === 1) {

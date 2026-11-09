@@ -104,12 +104,101 @@ export function quoteTableColumn(
 }
 
 import { isRecord } from "../../../../utils/type-guards.js";
+import { normalizeParams } from "../../../../codemode/normalization/index.js";
+
+export function unwrapStatsTupleOrMapParams(
+  params: unknown,
+  methodName: string,
+): unknown {
+  const isSetVal = (v: unknown): v is Iterable<unknown> =>
+    v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
+  const isMapVal = (v: unknown): v is Map<unknown, unknown> =>
+    v instanceof Map || Object.prototype.toString.call(v) === "[object Map]";
+  if (isMapVal(params)) {
+    return Object.fromEntries(params.entries());
+  }
+  let tupleArr: unknown[] | undefined;
+  if (Array.isArray(params)) {
+    tupleArr = params;
+  } else if (isSetVal(params)) {
+    tupleArr = Array.from(params);
+  } else if (
+    isRecord(params) &&
+    Object.keys(params).length === 1 &&
+    "table" in params
+  ) {
+    const tblVal = params["table"];
+    if (Array.isArray(tblVal)) {
+      tupleArr = tblVal;
+    } else if (isSetVal(tblVal)) {
+      tupleArr = Array.from(tblVal);
+    } else if (isMapVal(tblVal)) {
+      return Object.fromEntries(tblVal.entries());
+    }
+  }
+  if (tupleArr === undefined) return params;
+  if (tupleArr.length === 0) return {};
+  if (tupleArr.length === 1) {
+    const single = tupleArr[0];
+    if (isMapVal(single)) return Object.fromEntries(single.entries());
+    if (Array.isArray(single) || isSetVal(single)) {
+      return unwrapStatsTupleOrMapParams(single, methodName);
+    }
+    if (isRecord(single)) {
+      return single;
+    }
+    return { table: single };
+  }
+  return normalizeParams(methodName, tupleArr, "stats");
+}
 
 export function resolveStatWhereAliases(raw: unknown): unknown {
   if (!isRecord(raw)) {
     return raw;
   }
   const obj: Record<string, unknown> = { ...raw };
+  const isSetVal = (v: unknown): v is Iterable<unknown> =>
+    v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
+  const unpackedTbl = isSetVal(obj["table"])
+    ? Array.from(obj["table"])
+    : obj["table"];
+  if (
+    obj["schema"] === undefined &&
+    obj["database"] === undefined &&
+    obj["db"] === undefined &&
+    obj["alias"] === undefined &&
+    Array.isArray(unpackedTbl) &&
+    unpackedTbl.length === 2 &&
+    typeof unpackedTbl[0] === "string" &&
+    typeof unpackedTbl[1] === "string"
+  ) {
+    obj["schema"] = unpackedTbl[0];
+    obj["table"] = unpackedTbl[1];
+  }
+  for (const k of [
+    "table",
+    "tableName",
+    "column",
+    "columnName",
+    "schema",
+    "database",
+    "db",
+    "alias",
+    "distinct",
+    "whereClause",
+  ] as const) {
+    const val = isSetVal(obj[k]) ? Array.from(obj[k]) : obj[k];
+    if (Array.isArray(val) && val.length === 1) {
+      obj[k] = val[0];
+    }
+    if (
+      (k === "schema" || k === "database" || k === "db" || k === "alias") &&
+      typeof obj[k] === "string" &&
+      unquoteIdentifier(obj[k].trim()).trim() === ""
+    ) {
+      obj[k] = undefined;
+    }
+  }
   if (obj["condition"] !== undefined && obj["conditions"] === undefined) {
     obj["conditions"] = obj["condition"];
   }

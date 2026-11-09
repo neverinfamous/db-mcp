@@ -5,7 +5,9 @@ import {
   formatStatTable,
   buildStatWhereClause,
   resolveStatWhereAliases,
+  unwrapStatsTupleOrMapParams,
   splitDottedTableColumn,
+  resolveDottedTableAndColumn,
 } from "./helpers.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
@@ -41,27 +43,39 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Count Rows"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        let aliasedParams = resolveAliasesMoved(params, {
-          tableName: "table",
-          name: "table",
-          tbl: "table",
-          columnName: "column",
-          col: "column",
-          field: "column",
-          valueColumn: "column",
-          targetColumn: "column",
-        });
+        const unwrappedParams = unwrapStatsTupleOrMapParams(
+          params,
+          "statsCount",
+        );
+        let aliasedParams = resolveStatWhereAliases(
+          resolveAliasesMoved(unwrappedParams, {
+            tableName: "table",
+            name: "table",
+            tbl: "table",
+            columnName: "column",
+            col: "column",
+            field: "column",
+            valueColumn: "column",
+            targetColumn: "column",
+          }),
+        );
+        const isUnsetStr = (v: unknown): boolean =>
+          v === undefined ||
+          v === null ||
+          (typeof v === "string" &&
+            v
+              .trim()
+              .replace(/^["'`[]|["'`\]]$/g, "")
+              .trim() === "");
         if (
           typeof aliasedParams === "object" &&
           aliasedParams !== null &&
           !Array.isArray(aliasedParams)
         ) {
           const rec = aliasedParams as Record<string, unknown>;
-          if (
-            typeof rec["column"] === "string" &&
-            rec["table"] === undefined
-          ) {
+          if (typeof rec["column"] === "string" && isUnsetStr(rec["table"])) {
             const split =
+              (await resolveDottedTableAndColumn(adapter, rec["column"])) ??
               splitDottedTableColumn(rec["column"]) ??
               splitDottedTableColumn(unquoteIdentifier(rec["column"]));
             if (split !== null) {
@@ -101,9 +115,38 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
               }
             }
             if (!recovered && initialCol.includes(".")) {
+              const resolvedSchemaDotted = await resolveDottedTableAndColumn(
+                adapter,
+                `${unquoteIdentifier(effectiveTable)}.${initialCol}`,
+              );
+              if (resolvedSchemaDotted !== null) {
+                try {
+                  const candTbl = await validateTableExists(
+                    adapter,
+                    resolvedSchemaDotted.table,
+                  );
+                  if (
+                    resolvedSchemaDotted.column !== "*" &&
+                    resolvedSchemaDotted.column !== "1"
+                  ) {
+                    await validateColumnExists(
+                      adapter,
+                      resolvedSchemaDotted.table,
+                      resolvedSchemaDotted.column,
+                    );
+                  }
+                  recovered = candTbl;
+                  effectiveTable = resolvedSchemaDotted.table;
+                  normalizedInputCol = resolvedSchemaDotted.column;
+                } catch {
+                  // ignore
+                }
+              }
               const splitCol =
-                splitDottedTableColumn(initialCol) ??
-                splitDottedTableColumn(unquoteIdentifier(initialCol));
+                !recovered
+                  ? (splitDottedTableColumn(initialCol) ??
+                    splitDottedTableColumn(unquoteIdentifier(initialCol)))
+                  : null;
               if (splitCol !== null) {
                 for (const candidate of [
                   `${effectiveTable}.${splitCol.table}`,
@@ -148,15 +191,44 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
                 normalizedInputCol !== undefined &&
                 !normalizedInputCol.includes(".")
               ) {
-                try {
-                  recovered = await validateTableExists(
-                    adapter,
-                    `${normalizedInputCol}.${partA}`,
-                  );
-                  effectiveTable = `${normalizedInputCol}.${partA}`;
-                  normalizedInputCol = partB;
-                } catch {
-                  // ignore
+                const resolvedSwappedDotted = await resolveDottedTableAndColumn(
+                  adapter,
+                  `${unquoteIdentifier(normalizedInputCol)}.${effectiveTable}`,
+                );
+                if (resolvedSwappedDotted !== null) {
+                  try {
+                    const candTbl = await validateTableExists(
+                      adapter,
+                      resolvedSwappedDotted.table,
+                    );
+                    if (
+                      resolvedSwappedDotted.column !== "*" &&
+                      resolvedSwappedDotted.column !== "1"
+                    ) {
+                      await validateColumnExists(
+                        adapter,
+                        resolvedSwappedDotted.table,
+                        resolvedSwappedDotted.column,
+                      );
+                    }
+                    recovered = candTbl;
+                    effectiveTable = resolvedSwappedDotted.table;
+                    normalizedInputCol = resolvedSwappedDotted.column;
+                  } catch {
+                    // ignore
+                  }
+                }
+                if (!recovered) {
+                  try {
+                    recovered = await validateTableExists(
+                      adapter,
+                      `${normalizedInputCol}.${partA}`,
+                    );
+                    effectiveTable = `${normalizedInputCol}.${partA}`;
+                    normalizedInputCol = partB;
+                  } catch {
+                    // ignore
+                  }
                 }
               }
             }
@@ -187,6 +259,7 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
             }
             if (!recovered && normalizedInputCol === undefined) {
               let split =
+                (await resolveDottedTableAndColumn(adapter, effectiveTable)) ??
                 splitDottedTableColumn(effectiveTable) ??
                 splitDottedTableColumn(unquoteIdentifier(effectiveTable));
               if (split !== null) {
@@ -254,11 +327,40 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
           normalizedInputCol !== "*" &&
           normalizedInputCol !== "1"
         ) {
-          resolvedCol = await validateColumnExists(
-            adapter,
-            effectiveTable,
-            normalizedInputCol,
-          );
+          try {
+            resolvedCol = await validateColumnExists(
+              adapter,
+              effectiveTable,
+              normalizedInputCol,
+            );
+          } catch (colErr: unknown) {
+            if (
+              !effectiveTable.includes(".") &&
+              !normalizedInputCol.includes(".")
+            ) {
+              const cleanCandSchema = unquoteIdentifier(
+                normalizedInputCol.trim(),
+              ).trim();
+              const combinedSwapped = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
+                effectiveTable.trim(),
+              )
+                ? `${cleanCandSchema}.${effectiveTable.trim()}`
+                : `"${cleanCandSchema}"."${unquoteIdentifier(effectiveTable.trim()).replace(/"/g, '""')}"`;
+              try {
+                const swappedTbl = await validateTableExists(
+                  adapter,
+                  combinedSwapped,
+                );
+                effectiveTable = combinedSwapped;
+                tableCheck = swappedTbl;
+                normalizedInputCol = undefined;
+              } catch {
+                throw colErr;
+              }
+            } else {
+              throw colErr;
+            }
+          }
         }
 
         const table = formatStatTable(effectiveTable, tableCheck);

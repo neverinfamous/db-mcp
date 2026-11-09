@@ -216,14 +216,40 @@ export const StatsSummaryOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-const nullToUndefined = (v: unknown): unknown => (v === null ? undefined : v);
-const nullOrBlankToUndefined = (v: unknown): unknown =>
-  v === null || (typeof v === "string" && v.trim() === "") ? undefined : v;
+const unwrapSingleValue = (v: unknown): unknown => {
+  if (
+    v instanceof Set ||
+    Object.prototype.toString.call(v) === "[object Set]"
+  ) {
+    const arr = Array.from(v as Iterable<unknown>);
+    return arr.length === 1 ? arr[0] : v;
+  }
+  if (Array.isArray(v) && v.length === 1) {
+    return v[0];
+  }
+  return v;
+};
+
+const nullToUndefined = (v: unknown): unknown => {
+  const unwrapped = unwrapSingleValue(v);
+  return unwrapped === null ? undefined : unwrapped;
+};
+const nullOrBlankToUndefined = (v: unknown): unknown => {
+  const unwrapped = unwrapSingleValue(v);
+  return unwrapped === null ||
+    (typeof unwrapped === "string" &&
+      unwrapped
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim() === "")
+    ? undefined
+    : unwrapped;
+};
 
 export const BasicStatsSchema = z.object({
-  table: z.string().trim().min(1).describe("Table name"),
+  table: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Table name"),
   tableName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
-  column: z.string().trim().min(1).describe("Numeric column for statistics"),
+  column: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Numeric column for statistics"),
   columnName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for column name"),
   conditions: z
     .preprocess(
@@ -237,16 +263,19 @@ export const BasicStatsSchema = z.object({
 });
 
 export const StatsCountSchema = z.object({
-  table: z.string().trim().min(1).describe("Table name"),
+  table: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Table name"),
   tableName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
   column: z
     .preprocess(
-      (val) => (val === null ? undefined : val === 1 || val === 1n ? "1" : val),
+      (val) => {
+        const u = unwrapSingleValue(val);
+        return u === null ? undefined : u === 1 || u === 1n ? "1" : u;
+      },
       z.string().trim().min(1).optional(),
     )
     .describe("Column to count (default: *)"),
   columnName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for column name"),
-  distinct: z.preprocess(coerceBoolean, z.boolean().optional().default(false).describe("Whether to count only distinct values")),
+  distinct: z.preprocess((v) => coerceBoolean(unwrapSingleValue(v)), z.boolean().optional().default(false).describe("Whether to count only distinct values")),
   conditions: z
     .preprocess(
       normalizeConditions,

@@ -40,8 +40,25 @@ export function normalizeStatsBasicAndCount(
         ))
       );
     };
+    const isSetVal = (v: unknown): v is Iterable<unknown> =>
+      v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
+    const isMapVal = (v: unknown): boolean =>
+      v instanceof Map || Object.prototype.toString.call(v) === "[object Map]";
+    const unwrapSingleStr = (v: unknown): unknown => {
+      if (Array.isArray(v) && v.length === 1 && typeof v[0] === "string") {
+        return v[0];
+      }
+      if (isSetVal(v)) {
+        const arr = Array.from(v);
+        if (arr.length === 1 && typeof arr[0] === "string") return arr[0];
+      }
+      return v;
+    };
+    args = args.map(unwrapSingleStr);
     const isColOptionObj = (v: unknown): boolean =>
       isRecord(v) &&
+      !isSetVal(v) &&
+      !isMapVal(v) &&
       !(
         "operator" in v ||
         "op" in v ||
@@ -106,7 +123,7 @@ export function normalizeStatsBasicAndCount(
         ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         cleanArg0 !== "" &&
         !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
-        !cleanArg0.includes(".") &&
+        (!cleanArg0.includes(".") || /^["'`[].*["'`\]]$/.test(rawArg0)) &&
         !isWhereString(args[0]) &&
         ((typeof args[2] === "string" && !isWhereString(args[2])) ||
           (args.length === 3 && isColOptionObj(args[2])))
@@ -119,7 +136,7 @@ export function normalizeStatsBasicAndCount(
           args[2].trim().replace(/^["'`[]|["'`\]]$/g, "").trim().toLowerCase(),
         ) &&
         cleanArg0 !== "" &&
-        !cleanArg0.includes(".") &&
+        (!cleanArg0.includes(".") || /^["'`[].*["'`\]]$/.test(rawArg0)) &&
         !isWhereString(args[0]) &&
         !isWhereString(args[1])
       ) {
@@ -135,6 +152,8 @@ export function normalizeStatsBasicAndCount(
       typeof args[0] === "string" &&
       args[0].includes(".") &&
       (Array.isArray(args[1]) ||
+        isSetVal(args[1]) ||
+        isMapVal(args[1]) ||
         (isRecord(args[1]) && !isColOptionObj(args[1])) ||
         isWhereString(args[1]))
     ) {
@@ -142,6 +161,8 @@ export function normalizeStatsBasicAndCount(
     } else if (
       args.length >= 3 &&
       (Array.isArray(args[1]) ||
+        isSetVal(args[1]) ||
+        isMapVal(args[1]) ||
         (isRecord(args[1]) && !isColOptionObj(args[1])) ||
         isWhereString(args[1])) &&
       typeof args[2] === "string" &&
@@ -235,10 +256,23 @@ export function normalizeStatsBasicAndCount(
         isMapVal(v) ||
         isWhereString(v));
     if (args.length >= 2) {
-      const cleanArg0 =
-        typeof args[0] === "string"
-          ? args[0].trim().replace(/^["'`[]|["'`\]]$/g, "").trim()
-          : "";
+      if (typeof unwrapSingleColCandidate(args[0]) === "string") {
+        args = [unwrapSingleColCandidate(args[0]), ...args.slice(1)];
+      }
+      if (
+        args.length >= 4 &&
+        typeof args[0] === "string" &&
+        isBoolLike(args[1]) &&
+        typeof args[2] === "string" &&
+        !isBoolLike(args[2]) &&
+        !isWhereString(args[2]) &&
+        !isUnsafeWhereString(args[2]) &&
+        args.slice(3).some(isColumnLike)
+      ) {
+        args = [args[0], args[2], args[1], ...args.slice(3)];
+      }
+      const rawArg0Str = typeof args[0] === "string" ? args[0].trim() : "";
+      const cleanArg0 = rawArg0Str.replace(/^["'`[]|["'`\]]$/g, "").trim();
       const cleanArg1 =
         typeof args[1] === "string"
           ? args[1].trim().replace(/^["'`[]|["'`\]]$/g, "").trim()
@@ -298,7 +332,7 @@ export function normalizeStatsBasicAndCount(
         ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
         cleanArg0 !== "" &&
         !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
-        !cleanArg0.includes(".") &&
+        (!cleanArg0.includes(".") || /^["'`[].*["'`\]]$/.test(rawArg0Str)) &&
         !isWhereString(args[0]) &&
         !isUnsafeWhereString(args[0]) &&
         (args.length === 2 ||
@@ -360,6 +394,7 @@ export function normalizeStatsBasicAndCount(
           (isColumnLike(arg) || isOneWithoutColumn) &&
           !dynamicMapping.includes("column")
         ) {
+          args[i] = unwrapSingleColCandidate(arg);
           dynamicMapping.push("column");
         } else if (
           (isWhereCond(arg) || isUnsafeWhereString(arg)) &&
