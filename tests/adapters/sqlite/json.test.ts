@@ -231,4 +231,64 @@ describe("JSON Tools", () => {
       expect(res.indexCount).toBe(2);
     });
   });
+
+  describe("sqlite_json_each and sqlite_json_group_array", () => {
+    it("should resolve schema with outer-quoted dotted column and tuple/Map inputs in sqlite_json_each", async () => {
+      const resQuoted = (await tools.get("sqlite_json_each")?.({
+        table: "main",
+        column: '"profiles.data"',
+        path: "$.tags",
+      })) as { success: boolean; elements: { value: unknown }[] };
+      expect(resQuoted.success).toBe(true);
+      expect(resQuoted.elements).toHaveLength(3);
+
+      const resMap = (await tools.get("sqlite_json_each")?.(
+        new Map<string, unknown>([
+          ["table", "profiles"],
+          ["column", "data"],
+          ["path", "$.tags"],
+        ]),
+      )) as { success: boolean; elements: { value: unknown }[] };
+      expect(resMap.success).toBe(true);
+      expect(resMap.elements).toHaveLength(3);
+    });
+
+    it("should unwrap tuple/Set/Map inputs, schema + outer-quoted dotted column, and omitted-table dotted groupByColumn in sqlite_json_group_array", async () => {
+      const resTuple = (await tools.get("sqlite_json_group_array")?.([
+        "profiles",
+        "id",
+      ])) as { success: boolean; rows: { array_result: unknown[] }[] };
+      expect(resTuple.success).toBe(true);
+      expect(resTuple.rows[0]?.array_result).toEqual([1, 2]);
+
+      const resSet = (await tools.get("sqlite_json_group_array")?.(
+        new Set(["profiles", "id"]),
+      )) as { success: boolean; rows: { array_result: unknown[] }[] };
+      expect(resSet.success).toBe(true);
+      expect(resSet.rows[0]?.array_result).toEqual([1, 2]);
+
+      const resMap = (await tools.get("sqlite_json_group_array")?.(
+        new Map([
+          ["table", "profiles"],
+          ["valueColumn", "id"],
+        ]),
+      )) as { success: boolean; rows: { array_result: unknown[] }[] };
+      expect(resMap.success).toBe(true);
+      expect(resMap.rows[0]?.array_result).toEqual([1, 2]);
+
+      const resQuoted = (await tools.get("sqlite_json_group_array")?.({
+        table: "main",
+        valueColumn: '"profiles.id"',
+      })) as { success: boolean; rows: { array_result: unknown[] }[] };
+      expect(resQuoted.success).toBe(true);
+      expect(resQuoted.rows[0]?.array_result).toEqual([1, 2]);
+
+      const resGroupDotted = (await tools.get("sqlite_json_group_array")?.({
+        valueColumn: "id",
+        groupByColumn: "profiles.id",
+      })) as { success: boolean; rowCount: number };
+      expect(resGroupDotted.success).toBe(true);
+      expect(resGroupDotted.rowCount).toBe(2);
+    });
+  });
 });

@@ -332,7 +332,13 @@ export async function resolveSecondaryDottedSchemaSwaps(
     typeof rawCol === "string" &&
     splitLastUnquotedDot(rawTable.trim()) === null
   ) {
-    const colSplit = splitLastUnquotedDot(rawCol.trim());
+    const trimmedRawCol = rawCol.trim();
+    const unquotedRawCol = unquoteIdentifier(trimmedRawCol);
+    const colSplit =
+      splitLastUnquotedDot(trimmedRawCol) ??
+      (unquotedRawCol !== trimmedRawCol
+        ? splitLastUnquotedDot(unquotedRawCol)
+        : null);
     if (colSplit !== null) {
       const directExists = await validateConvenienceTableExists(adapter, rawTable);
       if (directExists !== null) {

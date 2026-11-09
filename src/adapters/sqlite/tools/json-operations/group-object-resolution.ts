@@ -63,7 +63,11 @@ export async function resolveGroupObjectTableAndColumns(
   if (!isRecord(params)) return params;
   const rawTable = params["table"];
   if (typeof rawTable !== "string" || rawTable.trim() === "") {
-    for (const colField of ["keyColumn", "valueColumn"] as const) {
+    for (const colField of [
+      "keyColumn",
+      "valueColumn",
+      "groupByColumn",
+    ] as const) {
       const rawCol = params[colField];
       if (typeof rawCol === "string" && rawCol.trim() !== "") {
         const trimmedCol = rawCol.trim();
@@ -304,7 +308,13 @@ export async function resolveGroupObjectTableAndColumns(
         return applyGroupObjectSchemaTableShift(params, swappedTable);
       }
     }
-    const keySplit = splitLastUnquotedDotInRef(rawKeyCol.trim());
+    const trimmedKeyCol = rawKeyCol.trim();
+    const unquotedKeyCol = unquoteIdentifier(trimmedKeyCol);
+    const keySplit =
+      splitLastUnquotedDotInRef(trimmedKeyCol) ??
+      (unquotedKeyCol !== trimmedKeyCol
+        ? splitLastUnquotedDotInRef(unquotedKeyCol)
+        : null);
     if (keySplit !== null) {
       const dottedCombined = formatSchemaTableCombo(rawTable, keySplit.prefix);
       if (
@@ -325,7 +335,13 @@ export async function resolveGroupObjectTableAndColumns(
     typeof rawValCol === "string" &&
     rawValCol.trim() !== ""
   ) {
-    const valSplit = splitLastUnquotedDotInRef(rawValCol.trim());
+    const trimmedValCol = rawValCol.trim();
+    const unquotedValCol = unquoteIdentifier(trimmedValCol);
+    const valSplit =
+      splitLastUnquotedDotInRef(trimmedValCol) ??
+      (unquotedValCol !== trimmedValCol
+        ? splitLastUnquotedDotInRef(unquotedValCol)
+        : null);
     if (valSplit !== null) {
       const dottedCombined = formatSchemaTableCombo(rawTable, valSplit.prefix);
       const dottedExists = await validateConvenienceTableExists(

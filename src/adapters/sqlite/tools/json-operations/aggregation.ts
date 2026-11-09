@@ -34,6 +34,7 @@ import {
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
 import {
+  unwrapJsonTupleOrMapParams,
   resolveConditionsPolymorphism,
   isRowidAlias,
   unwrapSingleStringFields,
@@ -71,8 +72,10 @@ export function createJsonGroupArrayTool(
           unwrapSingleStringFields(
             preprocessTableParams(
               resolveConditionsPolymorphism(
-                resolveAliases(params, {
-                  tableName: "table",
+                resolveAliases(
+                  unwrapJsonTupleOrMapParams(params, "groupArray"),
+                  {
+                    tableName: "table",
                   name: "table",
                   tbl: "table",
                   column: "valueColumn",

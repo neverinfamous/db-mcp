@@ -220,31 +220,33 @@ export async function resolveGroupArrayTableAndColumns(
   if (!isRecord(params)) return params;
   const rawTable = params["table"];
   if (typeof rawTable !== "string" || rawTable.trim() === "") {
-    const rawVC = params["valueColumn"];
-    if (typeof rawVC === "string" && rawVC.trim() !== "") {
-      const trimmedVC = rawVC.trim();
-      const unquotedVC = unquoteIdentifier(trimmedVC);
-      const vcSplit =
-        splitLastUnquotedDotInRef(trimmedVC) ??
-        (unquotedVC !== trimmedVC
-          ? splitLastUnquotedDotInRef(unquotedVC)
-          : null);
-      if (vcSplit !== null) {
-        const candidateParams = preprocessTableParams({
-          ...params,
-          table: vcSplit.prefix,
-          valueColumn: vcSplit.suffix,
-        });
-        const candidateTable =
-          isRecord(candidateParams) &&
-          typeof candidateParams["table"] === "string"
-            ? candidateParams["table"]
-            : vcSplit.prefix;
-        if (
-          (await validateConvenienceTableExists(adapter, candidateTable)) ===
-          null
-        ) {
-          return candidateParams;
+    for (const colField of ["valueColumn", "groupByColumn"] as const) {
+      const rawCol = params[colField];
+      if (typeof rawCol === "string" && rawCol.trim() !== "") {
+        const trimmedCol = rawCol.trim();
+        const unquotedCol = unquoteIdentifier(trimmedCol);
+        const colSplit =
+          splitLastUnquotedDotInRef(trimmedCol) ??
+          (unquotedCol !== trimmedCol
+            ? splitLastUnquotedDotInRef(unquotedCol)
+            : null);
+        if (colSplit !== null) {
+          const candidateParams = preprocessTableParams({
+            ...params,
+            table: colSplit.prefix,
+            [colField]: colSplit.suffix,
+          });
+          const candidateTable =
+            isRecord(candidateParams) &&
+            typeof candidateParams["table"] === "string"
+              ? candidateParams["table"]
+              : colSplit.prefix;
+          if (
+            (await validateConvenienceTableExists(adapter, candidateTable)) ===
+            null
+          ) {
+            return candidateParams;
+          }
         }
       }
     }
@@ -415,7 +417,13 @@ export async function resolveGroupArrayTableAndColumns(
       }
       return next;
     }
-    const valSplit = splitLastUnquotedDotInRef(rawValCol.trim());
+    const trimmedValCol = rawValCol.trim();
+    const unquotedValCol = unquoteIdentifier(trimmedValCol);
+    const valSplit =
+      splitLastUnquotedDotInRef(trimmedValCol) ??
+      (unquotedValCol !== trimmedValCol
+        ? splitLastUnquotedDotInRef(unquotedValCol)
+        : null);
     if (valSplit !== null) {
       const dottedCombined = formatSchemaTableCombo(rawTable, valSplit.prefix);
       const dottedExists = await validateConvenienceTableExists(
@@ -428,6 +436,32 @@ export async function resolveGroupArrayTableAndColumns(
           table: dottedCombined,
           valueColumn: valSplit.suffix,
         };
+      }
+      const innerValSplit = splitLastUnquotedDotInRef(valSplit.prefix);
+      if (innerValSplit !== null) {
+        const candidateTbl = formatSchemaTableCombo(
+          rawTable,
+          innerValSplit.prefix,
+        );
+        const candidateCol = `${unquoteIdentifier(innerValSplit.suffix)}.${unquoteIdentifier(valSplit.suffix)}`;
+        if (
+          (await validateConvenienceTableExists(adapter, candidateTbl)) === null
+        ) {
+          try {
+            const matched = await validateColumnExists(
+              adapter,
+              candidateTbl,
+              quoteSingleIdentifier(candidateCol),
+            );
+            return {
+              ...params,
+              table: candidateTbl,
+              valueColumn: quoteSingleIdentifier(matched),
+            };
+          } catch {
+            // Ignore if dotted column does not exist on candidateTbl
+          }
+        }
       }
     }
   }

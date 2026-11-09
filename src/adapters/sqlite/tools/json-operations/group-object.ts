@@ -32,6 +32,7 @@ import {
 } from "../core/convenience-schemas.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import {
+  unwrapJsonTupleOrMapParams,
   resolveConditionsPolymorphism,
   isRowidAlias,
   unwrapSingleStringFields,
@@ -93,23 +94,24 @@ export function createJsonGroupObjectTool(
       const queryParams: unknown[] = [];
       let input;
       try {
+        const rawParams = unwrapJsonTupleOrMapParams(params, "groupObject");
         const hasKeyCol =
-          isRecord(params) &&
-          (params["keyColumn"] !== undefined ||
-            params["key"] !== undefined ||
-            params["keyCol"] !== undefined ||
-            params["keyColumnName"] !== undefined);
+          isRecord(rawParams) &&
+          (rawParams["keyColumn"] !== undefined ||
+            rawParams["key"] !== undefined ||
+            rawParams["keyCol"] !== undefined ||
+            rawParams["keyColumnName"] !== undefined);
         const hasValueOrAgg =
-          isRecord(params) &&
-          (params["valueColumn"] !== undefined ||
-            params["value"] !== undefined ||
-            params["valColumn"] !== undefined ||
-            params["valueCol"] !== undefined ||
-            params["valueColumnName"] !== undefined ||
-            params["aggregateFunction"] !== undefined ||
-            params["aggregate"] !== undefined ||
-            params["agg"] !== undefined ||
-            params["aggFunction"] !== undefined);
+          isRecord(rawParams) &&
+          (rawParams["valueColumn"] !== undefined ||
+            rawParams["value"] !== undefined ||
+            rawParams["valColumn"] !== undefined ||
+            rawParams["valueCol"] !== undefined ||
+            rawParams["valueColumnName"] !== undefined ||
+            rawParams["aggregateFunction"] !== undefined ||
+            rawParams["aggregate"] !== undefined ||
+            rawParams["agg"] !== undefined ||
+            rawParams["aggFunction"] !== undefined);
         const columnTarget = !hasKeyCol && hasValueOrAgg ? "keyColumn" : "valueColumn";
 
         const aliasedParams = await resolveGroupObjectTableAndColumns(
@@ -117,7 +119,7 @@ export function createJsonGroupObjectTool(
           unwrapSingleStringFields(
             preprocessTableParams(
               resolveConditionsPolymorphism(
-                resolveAliases(params, {
+                resolveAliases(rawParams, {
                   tableName: "table",
                   name: "table",
                   tbl: "table",
