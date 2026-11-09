@@ -5,6 +5,8 @@ import {
 } from "../../src/codemode/api.js";
 import { StatsSampleSchema } from "../../src/adapters/sqlite/schemas/stats/advanced.js";
 import { NtileSchema } from "../../src/adapters/sqlite-native/tools/window/schemas.js";
+import { VacuumSchema } from "../../src/adapters/sqlite/schemas/admin/ops.js";
+import { ListVirtualTablesSchema } from "../../src/adapters/sqlite/schemas/virtual.js";
 import type { ToolDefinition } from "../../src/types/index.js";
 
 describe("codemode api", () => {
@@ -7108,6 +7110,77 @@ describe("codemode api", () => {
         },
         expect.any(Object),
       );
+    });
+
+    it("normalizes admin.vacuum and admin.listVirtualTables Map/Set/Array and yes/no/on/off boolean inputs", async () => {
+      const vacuumTool: ToolDefinition = {
+        name: "sqlite_vacuum",
+        description: "Vacuum database",
+        group: "admin",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const listVtableTool: ToolDefinition = {
+        name: "sqlite_list_virtual_tables",
+        description: "List virtual tables",
+        group: "admin",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([vacuumTool, listVtableTool]);
+      const adminApi = api.admin as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      await adminApi["vacuum"]?.("no");
+      expect(vacuumTool.handler).toHaveBeenLastCalledWith(
+        { analyze: "no" },
+        expect.any(Object),
+      );
+
+      await adminApi["vacuum"]?.(
+        new Map<string, unknown>([
+          ["schema", "main"],
+          ["analyze", "off"],
+        ]),
+      );
+      expect(vacuumTool.handler).toHaveBeenLastCalledWith(
+        { schema: "main", analyze: "off" },
+        expect.any(Object),
+      );
+
+      await adminApi["vacuum"]?.(new Set(["main", false]));
+      expect(vacuumTool.handler).toHaveBeenLastCalledWith(
+        { schema: "main", analyze: false },
+        expect.any(Object),
+      );
+
+      await adminApi["vacuum"]?.(new Set());
+      expect(vacuumTool.handler).toHaveBeenLastCalledWith(
+        {},
+        expect.any(Object),
+      );
+
+      await adminApi["listVirtualTables"]?.(new Set(["main", "test_%"]));
+      expect(listVtableTool.handler).toHaveBeenLastCalledWith(
+        { schema: "main", pattern: "test_%" },
+        expect.any(Object),
+      );
+
+      expect(VacuumSchema.parse({ analyze: "no", schema: "main" })).toEqual({
+        analyze: false,
+        schema: "main",
+      });
+      expect(VacuumSchema.parse(new Set(["main", "off"]))).toEqual({
+        analyze: false,
+        schema: "main",
+      });
+      expect(
+        ListVirtualTablesSchema.parse(new Set(["main", "test_%"])),
+      ).toEqual({
+        schema: "main",
+        pattern: "test_%",
+      });
     });
   });
 });

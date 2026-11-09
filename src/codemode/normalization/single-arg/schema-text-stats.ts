@@ -149,18 +149,45 @@ export function normalizeSingleArgSchemaTextStats(
       return { schema: arg };
     }
   }
-  if (
-    isListVirtualTables &&
-    typeof arg === "string" &&
-    ["main", "temp"].includes(
-      arg
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim()
-        .toLowerCase(),
-    )
-  ) {
-    return { schema: arg };
+  if (isListVirtualTables) {
+    if (Array.isArray(arg)) {
+      const arr = arg as unknown[];
+      if (arr.length === 0) return {};
+      if (arr.length === 1) {
+        if (typeof arr[0] === "object" && arr[0] !== null && !Array.isArray(arr[0])) {
+          return arr[0] as Record<string, unknown>;
+        }
+        return typeof arr[0] === "string" &&
+          ["main", "temp"].includes(
+            arr[0].trim().replace(/^["'`[]|["'`\]]$/g, "").trim().toLowerCase(),
+          )
+          ? { schema: arr[0] }
+          : { pattern: arr[0] };
+      }
+      const s0 = typeof arr[0] === "string" ? arr[0].trim().replace(/^["'`[]|["'`\]]$/g, "").trim().toLowerCase() : "";
+      const s1 = typeof arr[1] === "string" ? arr[1].trim().replace(/^["'`[]|["'`\]]$/g, "").trim().toLowerCase() : "";
+      const isSchemaFirst =
+        typeof arr[0] === "string" &&
+        typeof arr[1] === "string" &&
+        (((s0 === "main" || s0 === "temp") && s1 !== "main" && s1 !== "temp") ||
+          (!arr[0].includes("%") && !arr[0].includes("*") && (arr[1].includes("%") || arr[1].includes("*"))) ||
+          (!s0.includes(".") && s1.includes(".")));
+      return isSchemaFirst
+        ? { schema: arr[0], pattern: arr[1] }
+        : { pattern: arr[0], ...(typeof arr[1] === "object" && arr[1] !== null ? (arr[1] as Record<string, unknown>) : { schema: arr[1] }) };
+    }
+    if (
+      typeof arg === "string" &&
+      ["main", "temp"].includes(
+        arg
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim()
+          .toLowerCase(),
+      )
+    ) {
+      return { schema: arg };
+    }
   }
   if (
     (methodName === "trim" ||

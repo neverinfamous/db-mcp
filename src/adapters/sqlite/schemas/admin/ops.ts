@@ -2,15 +2,26 @@ import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
-const coerceBoolean = (val: unknown): unknown => {
+const unwrapSingleItem = (val: unknown): unknown => {
+  if (val instanceof Set || Object.prototype.toString.call(val) === "[object Set]") {
+    const arr = Array.from(val as Iterable<unknown>);
+    return arr.length === 1 ? arr[0] : val;
+  }
+  return Array.isArray(val) && val.length === 1 ? (val as unknown[])[0] : val;
+};
+
+const coerceBoolean = (rawVal: unknown): unknown => {
+  const val = unwrapSingleItem(rawVal);
+  if (val === null) return undefined;
   if (typeof val === "string") {
     const lower = val
       .trim()
       .replace(/^["'`]|["'`]$/g, "")
       .trim()
       .toLowerCase();
-    if (lower === "true" || lower === "1") return true;
-    if (lower === "false" || lower === "0") return false;
+    if (lower === "") return undefined;
+    if (lower === "true" || lower === "1" || lower === "yes" || lower === "on") return true;
+    if (lower === "false" || lower === "0" || lower === "no" || lower === "off") return false;
   }
   if (typeof val === "number") {
     if (val === 1) return true;
@@ -124,20 +135,46 @@ export const OptimizeSchema = z.preprocess(
     .strict(),
 );
 
-const vacuumSchemaField = z
-  .string()
-  .trim()
-  .min(1, "Schema cannot be empty")
-  .max(100, "Schema name exceeds maximum allowed length of 100 characters");
+const vacuumSchemaField = z.preprocess(
+  unwrapSingleItem,
+  z
+    .string()
+    .trim()
+    .min(1, "Schema cannot be empty")
+    .max(100, "Schema name exceeds maximum allowed length of 100 characters"),
+);
+
+const unwrapVacuumInput = (val: unknown): unknown => {
+  if (val instanceof Map || Object.prototype.toString.call(val) === "[object Map]") {
+    return Object.fromEntries(val as Iterable<[unknown, unknown]>);
+  }
+  const listVal =
+    val instanceof Set || Object.prototype.toString.call(val) === "[object Set]"
+      ? Array.from(val as Iterable<unknown>)
+      : Array.isArray(val)
+        ? (val as unknown[])
+        : undefined;
+  if (listVal !== undefined) {
+    if (listVal.length === 0) return {};
+    if (listVal.length === 1) {
+      if (isRecord(listVal[0])) return listVal[0];
+      return typeof coerceBoolean(listVal[0]) === "boolean" ? { analyze: listVal[0] } : { schema: listVal[0] };
+    }
+    if (listVal.length >= 2) {
+      if (typeof coerceBoolean(listVal[0]) === "boolean") {
+        return { analyze: listVal[0], ...(isRecord(listVal[1]) ? listVal[1] : { schema: listVal[1] }) };
+      }
+      return { schema: listVal[0], ...(isRecord(listVal[1]) ? listVal[1] : { analyze: listVal[1] }) };
+    }
+  }
+  return val;
+};
 
 export const VacuumSchema = z.preprocess(
-  (val) => {
+  (rawVal) => {
+    const val = unwrapVacuumInput(rawVal);
     const resolved = stripNullOptionalFields(
-      resolveAliasesMoved(val ?? {}, {
-        database: "schema",
-        alias: "schema",
-        db: "schema",
-      }),
+      resolveAliasesMoved(val ?? {}, { database: "schema", alias: "schema", db: "schema" }),
       ["schema", "database", "alias", "db", "analyze"],
     );
     if (!isRecord(resolved)) return resolved;
@@ -146,11 +183,7 @@ export const VacuumSchema = z.preprocess(
       typeof copy["schema"] === "string" && copy["schema"].trim().length > 0;
     for (const k of ["database", "alias", "db"] as const) {
       const v = copy[k];
-      if (
-        v === null ||
-        v === undefined ||
-        (hasValidSchema && typeof v === "string" && v.trim().length === 0)
-      ) {
+      if (v === null || v === undefined || (hasValidSchema && typeof v === "string" && v.trim().length === 0)) {
         Reflect.deleteProperty(copy, k);
       }
     }
@@ -328,41 +361,17 @@ export const ReindexSchema = z.preprocess(
   (val) =>
     stripNullOptionalFields(
       resolveAliasesMoved(val ?? {}, {
-        table: "target",
-        tableName: "target",
-        table_name: "target",
-        tbl: "target",
-        index: "target",
-        indexName: "target",
-        index_name: "target",
-        name: "target",
-        collation: "target",
-        database: "schema",
-        db: "schema",
-        alias: "schema",
+        table: "target", tableName: "target", table_name: "target", tbl: "target",
+        index: "target", indexName: "target", index_name: "target", name: "target", collation: "target",
+        database: "schema", db: "schema", alias: "schema",
       }),
-      [
-        "target",
-        "table",
-        "tableName",
-        "tbl",
-        "index",
-        "indexName",
-        "name",
-        "collation",
-        "schema",
-        "database",
-        "db",
-        "alias",
-      ],
+      ["target", "table", "tableName", "tbl", "index", "indexName", "name", "collation", "schema", "database", "db", "alias"],
     ),
   z
     .object({
       target: reindexTargetField
         .optional()
-        .describe(
-          "Index name, table name, or collation name to reindex. Omit to reindex the entire database.",
-        ),
+        .describe("Index name, table name, or collation name to reindex. Omit to reindex the entire database."),
       table: reindexTargetField.optional().describe("Alias for target"),
       tableName: reindexTargetField.optional().describe("Alias for target"),
       tbl: reindexTargetField.optional().describe("Alias for target"),
@@ -372,9 +381,7 @@ export const ReindexSchema = z.preprocess(
       collation: reindexTargetField.optional().describe("Alias for target"),
       schema: reindexSchemaField
         .optional()
-        .describe(
-          "Specific schema to reindex within (e.g., 'main', 'temp', or an attached database name).",
-        ),
+        .describe("Specific schema to reindex within (e.g., 'main', 'temp', or an attached database name)."),
       database: reindexSchemaField.optional().describe("Alias for schema"),
       db: reindexSchemaField.optional().describe("Alias for schema"),
       alias: reindexSchemaField.optional().describe("Alias for schema"),
@@ -414,22 +421,10 @@ export const WalSchema = z.preprocess(
   (val) =>
     stripNullOptionalFields(
       resolveAliasesMoved(val, {
-        database: "schema",
-        alias: "schema",
-        db: "schema",
-        mode: "checkpointMode",
-        checkpoint_mode: "checkpointMode",
-        operation: "action",
+        database: "schema", alias: "schema", db: "schema",
+        mode: "checkpointMode", checkpoint_mode: "checkpointMode", operation: "action",
       }),
-      [
-        "schema",
-        "database",
-        "alias",
-        "db",
-        "operation",
-        "checkpointMode",
-        "mode",
-      ],
+      ["schema", "database", "alias", "db", "operation", "checkpointMode", "mode"],
     ),
   z
     .object({

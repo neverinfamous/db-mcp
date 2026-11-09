@@ -9,6 +9,7 @@ import {
   coerceBoolean,
   coerceNumber,
   stripNullOptionalFields,
+  unwrapSingleCollectionItem,
 } from "./outputs-and-helpers.js";
 
 const dbStatOptionalKeys = [
@@ -160,17 +161,60 @@ export const VacuumIntoSchema = z.object({
   into: z.string().optional().describe("Optional file path to vacuum into"),
 }).strict();
 
-const listVtablePatternField = z
-  .string()
-  .max(1000, "Pattern is too long")
-  .optional();
+const listVtablePatternField = z.preprocess(
+  unwrapSingleCollectionItem,
+  z.string().max(1000, "Pattern is too long").optional(),
+);
 
-export const listVtableSchemaField = z
-  .string()
-  .trim()
-  .min(1, "Schema name cannot be empty")
-  .max(100, "Schema name exceeds maximum allowed length of 100 characters")
-  .optional();
+export const listVtableSchemaField = z.preprocess(
+  unwrapSingleCollectionItem,
+  z
+    .string()
+    .trim()
+    .min(1, "Schema name cannot be empty")
+    .max(100, "Schema name exceeds maximum allowed length of 100 characters")
+    .optional(),
+);
+
+const unwrapListVtableInput = (val: unknown): unknown => {
+  if (val instanceof Map || Object.prototype.toString.call(val) === "[object Map]") {
+    return Object.fromEntries(val as Iterable<[unknown, unknown]>);
+  }
+  const listVal =
+    val instanceof Set || Object.prototype.toString.call(val) === "[object Set]"
+      ? Array.from(val as Iterable<unknown>)
+      : Array.isArray(val)
+        ? (val as unknown[])
+        : undefined;
+  if (listVal !== undefined) {
+    if (listVal.length === 0) return {};
+    if (listVal.length === 1) {
+      if (isRecord(listVal[0])) return listVal[0];
+      if (
+        typeof listVal[0] === "string" &&
+        ["main", "temp"].includes(listVal[0].trim().replace(/^["'`[]|["'`\]]$/g, "").trim().toLowerCase())
+      ) {
+        return { schema: listVal[0] };
+      }
+      return { pattern: listVal[0] };
+    }
+    if (listVal.length >= 2) {
+      const s0 = typeof listVal[0] === "string" ? listVal[0].trim().replace(/^["'`[]|["'`\]]$/g, "").trim().toLowerCase() : "";
+      const s1 = typeof listVal[1] === "string" ? listVal[1].trim().replace(/^["'`[]|["'`\]]$/g, "").trim().toLowerCase() : "";
+      const isSchemaFirst =
+        typeof listVal[0] === "string" &&
+        typeof listVal[1] === "string" &&
+        (((s0 === "main" || s0 === "temp") && s1 !== "main" && s1 !== "temp") ||
+          (!listVal[0].includes("%") && !listVal[0].includes("*") && (listVal[1].includes("%") || listVal[1].includes("*"))) ||
+          (!s0.includes(".") && s1.includes(".")));
+      if (isSchemaFirst) {
+        return { schema: listVal[0], pattern: listVal[1] };
+      }
+      return { pattern: listVal[0], ...(isRecord(listVal[1]) ? listVal[1] : { schema: listVal[1] }) };
+    }
+  }
+  return val;
+};
 
 const listVtablePatternAliasKeys = [
   "filter", "like", "query", "search",
@@ -185,8 +229,9 @@ const listVtableOptionalKeys = [
 ] as const;
 
 export const ListVirtualTablesSchema = z.preprocess(
-  (val) =>
-    stripNullOptionalFields(
+  (rawVal) => {
+    const val = unwrapListVtableInput(rawVal);
+    return stripNullOptionalFields(
       resolveAliasesMoved(
         stripBlankVtableOptionalAliases(
           stripNullOptionalFields(val, listVtableOptionalKeys),
@@ -216,7 +261,8 @@ export const ListVirtualTablesSchema = z.preprocess(
         },
       ),
       listVtableOptionalKeys,
-    ),
+    );
+  },
   z
     .object({
       pattern: listVtablePatternField.describe(

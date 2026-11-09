@@ -10,6 +10,16 @@ export function normalizeSingleArgAdminIntrospection(
   scopedKey: string | undefined,
   groupName: string | undefined,
 ): Record<string, unknown> | undefined {
+  const isBoolLikeItem = (v: unknown): boolean =>
+    typeof v === "boolean" ||
+    v === 1 ||
+    v === 0 ||
+    v === 1n ||
+    v === 0n ||
+    (typeof v === "string" &&
+      ["true", "false", "1", "0", "yes", "no", "on", "off"].includes(
+        v.trim().replace(/^["'`]|["'`]$/g, "").trim().toLowerCase(),
+      ));
   if (
     (methodName === "restore" ||
       methodName === "load" ||
@@ -26,44 +36,34 @@ export function normalizeSingleArgAdminIntrospection(
         : { sourcePath: arr[0] };
     }
     if (arr.length >= 2) {
-      const isBoolLikeItem = (v: unknown): boolean =>
-        typeof v === "boolean" ||
-        v === 1 ||
-        v === 0 ||
-        v === 1n ||
-        v === 0n ||
-        (typeof v === "string" &&
-          ["true", "false", "1", "0", "yes", "no", "on", "off"].includes(
-            v.trim().replace(/^["'`]|["'`]$/g, "").trim().toLowerCase(),
-          ));
       if (isBoolLikeItem(arr[0]) && typeof arr[1] === "string") {
         return { allowTriggers: arr[0], sourcePath: arr[1] };
       }
-      if (
-        typeof arr[1] === "object" &&
-        arr[1] !== null &&
-        !Array.isArray(arr[1])
-      ) {
+      if (typeof arr[1] === "object" && arr[1] !== null && !Array.isArray(arr[1])) {
         return { sourcePath: arr[0], ...(arr[1] as Record<string, unknown>) };
       }
       return { sourcePath: arr[0], allowTriggers: arr[1] };
     }
   }
-  if (
-    (methodName === "vacuum" || scopedKey === "admin.vacuum") &&
-    (typeof arg === "boolean" ||
-      typeof arg === "number" ||
-      typeof arg === "bigint" ||
-      (typeof arg === "string" &&
-        ["true", "false", "1", "0"].includes(
-          arg
-            .trim()
-            .replace(/^["'`]|["'`]$/g, "")
-            .trim()
-            .toLowerCase(),
-        )))
-  ) {
-    return { analyze: arg };
+  if (methodName === "vacuum" || scopedKey === "admin.vacuum") {
+    if (Array.isArray(arg)) {
+      const arr = arg as unknown[];
+      if (arr.length === 0) return {};
+      if (arr.length === 1) {
+        if (typeof arr[0] === "object" && arr[0] !== null && !Array.isArray(arr[0])) {
+          return arr[0] as Record<string, unknown>;
+        }
+        return typeof arr[0] === "number" || typeof arr[0] === "bigint" || isBoolLikeItem(arr[0])
+          ? { analyze: arr[0] }
+          : { schema: arr[0] };
+      }
+      return typeof arr[0] === "number" || typeof arr[0] === "bigint" || isBoolLikeItem(arr[0])
+        ? { analyze: arr[0], ...(typeof arr[1] === "object" && arr[1] !== null ? (arr[1] as Record<string, unknown>) : { schema: arr[1] }) }
+        : { schema: arr[0], ...(typeof arr[1] === "object" && arr[1] !== null ? (arr[1] as Record<string, unknown>) : { analyze: arr[1] }) };
+    }
+    if (typeof arg === "number" || typeof arg === "bigint" || isBoolLikeItem(arg)) {
+      return { analyze: arg };
+    }
   }
   if (
     methodName === "listTriggers" ||

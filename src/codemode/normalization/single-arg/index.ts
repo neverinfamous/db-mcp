@@ -64,9 +64,11 @@ export function normalizeSingleArg(
       methodName === "restoreBackup")
   ) {
     const setArr = Array.from(arg as Iterable<unknown>);
-    if (setArr.length === 1) {
+    if (setArr.length === 0) {
+      arg = {};
+    } else if (setArr.length === 1) {
       arg = setArr[0];
-    } else if (setArr.length >= 2) {
+    } else {
       arg = setArr;
     }
   }

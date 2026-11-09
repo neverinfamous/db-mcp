@@ -27,15 +27,26 @@ export const coerceNumber = (val: unknown): unknown => {
   return val;
 };
 
-export const coerceBoolean = (val: unknown): unknown => {
+export const unwrapSingleCollectionItem = (val: unknown): unknown => {
+  if (val instanceof Set || Object.prototype.toString.call(val) === "[object Set]") {
+    const arr = Array.from(val as Iterable<unknown>);
+    return arr.length === 1 ? arr[0] : val;
+  }
+  return Array.isArray(val) && val.length === 1 ? (val as unknown[])[0] : val;
+};
+
+export const coerceBoolean = (rawVal: unknown): unknown => {
+  const val = unwrapSingleCollectionItem(rawVal);
+  if (val === null) return undefined;
   if (typeof val === "string") {
     const lower = val
       .trim()
       .replace(/^["'`]|["'`]$/g, "")
       .trim()
       .toLowerCase();
-    if (lower === "true" || lower === "1") return true;
-    if (lower === "false" || lower === "0") return false;
+    if (lower === "") return undefined;
+    if (lower === "true" || lower === "1" || lower === "yes" || lower === "on") return true;
+    if (lower === "false" || lower === "0" || lower === "no" || lower === "off") return false;
   }
   if (typeof val === "number") {
     if (val === 1) return true;
