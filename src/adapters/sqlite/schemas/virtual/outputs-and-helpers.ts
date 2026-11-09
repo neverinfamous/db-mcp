@@ -6,7 +6,16 @@ import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 
-export const coerceNumber = (val: unknown): unknown => {
+export const unwrapSingleCollectionItem = (val: unknown): unknown => {
+  if (val instanceof Set || Object.prototype.toString.call(val) === "[object Set]") {
+    const arr = Array.from(val as Iterable<unknown>);
+    return arr.length === 1 ? arr[0] : val;
+  }
+  return Array.isArray(val) && val.length === 1 ? (val as unknown[])[0] : val;
+};
+
+export const coerceNumber = (rawVal: unknown): unknown => {
+  const val = unwrapSingleCollectionItem(rawVal);
   if (typeof val === "bigint") {
     const num = Number(val);
     return Number.isSafeInteger(num) ? num : val;
@@ -25,14 +34,6 @@ export const coerceNumber = (val: unknown): unknown => {
     return Object.is(num, -0) ? 0 : num;
   }
   return val;
-};
-
-export const unwrapSingleCollectionItem = (val: unknown): unknown => {
-  if (val instanceof Set || Object.prototype.toString.call(val) === "[object Set]") {
-    const arr = Array.from(val as Iterable<unknown>);
-    return arr.length === 1 ? arr[0] : val;
-  }
-  return Array.isArray(val) && val.length === 1 ? (val as unknown[])[0] : val;
 };
 
 export const coerceBoolean = (rawVal: unknown): unknown => {

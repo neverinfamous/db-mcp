@@ -28,6 +28,7 @@ import { createVirtualTableInfoTool } from "../../../../../src/adapters/sqlite/t
 import { createDropVirtualTableTool } from "../../../../../src/adapters/sqlite/tools/virtual/vtable/drop.js";
 import { createCsvTableTool } from "../../../../../src/adapters/sqlite/tools/virtual/vtable/csv.js";
 import { createAnalyzeCsvSchemaTool } from "../../../../../src/adapters/sqlite/tools/virtual/vtable/analyze-csv.js";
+import { normalizeParams } from "../../../../../src/codemode/normalization/index.js";
 import {
   isModuleAvailable,
   isCsvModuleAvailable,
@@ -1479,5 +1480,111 @@ describe("createAnalyzeCsvSchemaTool", () => {
       ctx,
     )) as any;
     expect(result.success).toBe(false);
+  });
+
+  it("should unwrap Map/Set/Array inputs and support yes/no/on/off header coercion and Code Mode normalization", async () => {
+    vi.mocked(isCsvModuleAvailable).mockResolvedValue({
+      available: true,
+    } as any);
+    const adapter = createMockAdapter();
+    const mockImpl = (sql: string) => {
+      if (sql === "PRAGMA database_list") {
+        return Promise.resolve({ rows: [{ name: "main" }, { name: "temp" }] });
+      }
+      if (sql.includes("table_info")) {
+        return Promise.resolve({ rows: [{ name: "c0", cid: 0 }] });
+      }
+      if (sql.includes("SELECT *")) {
+        return Promise.resolve({ rows: [{ c0: "42" }] });
+      }
+      if (sql.includes("COUNT(*)")) {
+        return Promise.resolve({ rows: [{ cnt: 1 }] });
+      }
+      return Promise.resolve({ rows: [] });
+    };
+    adapter.executeWriteQuery.mockImplementation(mockImpl);
+    adapter.executeReadQuery.mockImplementation(mockImpl);
+
+    const analyzeTool = createAnalyzeCsvSchemaTool(adapter);
+    const createTool = createCsvTableTool(adapter);
+
+    const mapAnalyze = (await analyzeTool.handler(
+      new Map<string, unknown>([
+        ["path", ["/absolute/data.csv"]],
+        ["hasHeader", "no"],
+        ["sampleSize", ["5"]],
+        ["sep", [";"]],
+      ]),
+      ctx,
+    )) as { success: boolean; hasHeader?: boolean };
+    expect(mapAnalyze.success).toBe(true);
+    expect(mapAnalyze.hasHeader).toBe(false);
+
+    const arrAnalyze = (await analyzeTool.handler(
+      ["/absolute/data.csv", "yes", "3", ";"],
+      ctx,
+    )) as { success: boolean; hasHeader?: boolean };
+    expect(arrAnalyze.success).toBe(true);
+    expect(arrAnalyze.hasHeader).toBe(true);
+
+    const setCreate = (await createTool.handler(
+      new Set(["/absolute/data.csv", "csv_from_set", "off", ";", "temp"]),
+      ctx,
+    )) as { success: boolean; message?: string };
+    expect(setCreate.success).toBe(true);
+    expect(setCreate.message).toContain("temp.csv_from_set");
+
+    expect(
+      normalizeParams(
+        "analyzeCsvSchema",
+        ["/absolute/data.csv", "yes", 2, ";"],
+        "admin",
+      ),
+    ).toEqual({
+      filePath: "/absolute/data.csv",
+      header: "yes",
+      sampleRows: 2,
+      delimiter: ";",
+    });
+
+    expect(
+      normalizeParams(
+        "analyzeCsvSchema",
+        [["/absolute/data.csv", "no", 5, ";"]],
+        "admin",
+      ),
+    ).toEqual({
+      filePath: "/absolute/data.csv",
+      header: "no",
+      sampleRows: 5,
+      delimiter: ";",
+    });
+
+    expect(
+      normalizeParams(
+        "createCsvTable",
+        ["temp", "my_csv", "/absolute/data.csv", "yes", ";"],
+        "admin",
+      ),
+    ).toEqual({
+      schema: "temp",
+      tableName: "my_csv",
+      filePath: "/absolute/data.csv",
+      header: "yes",
+      delimiter: ";",
+    });
+
+    expect(
+      normalizeParams(
+        "createCsvTable",
+        [{ header: "off", delimiter: ";" }, "my_csv", "/absolute/data.csv"],
+        "admin",
+      ),
+    ).toEqual({
+      tableName: "my_csv",
+      filePath: "/absolute/data.csv",
+      header: "off",
+      delimiter: ";",
+    });
   });
 });

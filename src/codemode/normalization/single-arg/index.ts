@@ -10,8 +10,18 @@ import {
   isBinaryOrDateValue,
   applyMethodAliasDefaults,
 } from "../primitives.js";
+import { normalizeArrayParamMapping } from "../array-mapping/index.js";
 import { normalizeSingleArgAdminIntrospection } from "./admin-introspection.js";
 import { normalizeSingleArgSchemaTextStats } from "./schema-text-stats.js";
+
+const CSV_ADMIN_METHODS = new Set([
+  "analyzeCsvSchema",
+  "analyzeCsv",
+  "csvSchema",
+  "createCsvTable",
+  "createCsv",
+  "csvTable",
+]);
 
 export function normalizeSingleArg(
   arg: unknown,
@@ -32,6 +42,7 @@ export function normalizeSingleArg(
       paramMapping === "sql" ||
       groupName === "introspection" ||
       groupName === "admin" ||
+      CSV_ADMIN_METHODS.has(methodName) ||
       methodName === "verifyBackup" ||
       methodName === "verify" ||
       methodName === "checkBackup" ||
@@ -55,6 +66,7 @@ export function normalizeSingleArg(
     (arg instanceof Set ||
       Object.prototype.toString.call(arg) === "[object Set]") &&
     (groupName === "admin" ||
+      CSV_ADMIN_METHODS.has(methodName) ||
       methodName === "verifyBackup" ||
       methodName === "verify" ||
       methodName === "checkBackup" ||
@@ -298,6 +310,34 @@ export function normalizeSingleArg(
       return singleRes;
     }
     if (Array.isArray(paramMapping) && paramMapping[0] !== undefined) {
+      if (Array.isArray(arg) && CSV_ADMIN_METHODS.has(methodName)) {
+        if (arg.length === 0) return {};
+        if (arg.length === 1) {
+          return normalizeSingleArg(
+            arg[0],
+            methodName,
+            scopedKey,
+            groupName,
+            paramMapping,
+            preserveFilter,
+            isListTables,
+            isListViews,
+            isListVirtualTables,
+          );
+        }
+        return normalizeArrayParamMapping(
+          methodName,
+          arg,
+          groupName,
+          scopedKey,
+          paramMapping,
+          isListTables,
+          false,
+          isListViews,
+          isListVirtualTables,
+          preserveFilter,
+        );
+      }
       const adminRes = normalizeSingleArgAdminIntrospection(
         arg,
         methodName,

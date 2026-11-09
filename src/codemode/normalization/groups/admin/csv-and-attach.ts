@@ -1,6 +1,39 @@
 import type { PositionalNormalizationState } from "../../types.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 
+const unwrapCsvArgs = (rawArgs: unknown[]): unknown[] => {
+  let args = rawArgs.map((a): unknown => {
+    if (
+      a instanceof Set ||
+      Object.prototype.toString.call(a) === "[object Set]"
+    ) {
+      const setArr = Array.from(a as Iterable<unknown>);
+      return setArr.length === 1 ? setArr[0] : a;
+    }
+    if (Array.isArray(a) && a.length === 1) {
+      return (a as unknown[])[0];
+    }
+    if (
+      a instanceof Map ||
+      Object.prototype.toString.call(a) === "[object Map]"
+    ) {
+      return Object.fromEntries(a as Iterable<[PropertyKey, unknown]>);
+    }
+    return a;
+  });
+  if (args.some((a) => a !== undefined && a !== null)) {
+    args = args.filter((a) => a !== undefined && a !== null);
+  }
+  if (
+    args.length >= 2 &&
+    isRecord(args[0]) &&
+    !isRecord(args[args.length - 1])
+  ) {
+    args = [...args.slice(1), args[0]];
+  }
+  return args;
+};
+
 export function normalizeAdminCsvAndAttach(
   state: PositionalNormalizationState,
   methodName: string,
@@ -16,6 +49,7 @@ export function normalizeAdminCsvAndAttach(
     scopedKey === "admin.analyzeCsv" ||
     scopedKey === "admin.csvSchema"
   ) {
+    args = unwrapCsvArgs(args);
     const unquoteLower = (s: string): string =>
       s
         .trim()
@@ -55,7 +89,9 @@ export function normalizeAdminCsvAndAttach(
         arg === 0 ||
         arg === 0n ||
         (typeof arg === "string" &&
-          ["true", "false", "0"].includes(unquoteLower(arg))) ||
+          ["true", "false", "0", "yes", "no", "on", "off"].includes(
+            unquoteLower(arg),
+          )) ||
         (isOneVal &&
           (dynamicMapping.includes("sampleRows") || hasLaterSampleRows));
       if (isBoolHeader && !dynamicMapping.includes("header")) {
@@ -89,6 +125,7 @@ export function normalizeAdminCsvAndAttach(
     scopedKey === "admin.createCsv" ||
     scopedKey === "admin.csvTable"
   ) {
+    args = unwrapCsvArgs(args);
     const unwrapQuotes = (s: string): string =>
       s.length >= 3 &&
       ((s.startsWith('"') && s.endsWith('"')) ||
@@ -108,6 +145,17 @@ export function normalizeAdminCsvAndAttach(
         "filepath" in v ||
         "path" in v ||
         "file" in v);
+    const hasTableNameOpt = (v: unknown): boolean =>
+      isRecord(v) &&
+      ("tableName" in v ||
+        "table_name" in v ||
+        "table" in v ||
+        "tbl" in v ||
+        "name" in v ||
+        "vtable" in v ||
+        "virtualTable" in v ||
+        "virtual_table" in v ||
+        "target" in v);
     const hasSchemaOpt = (v: unknown): boolean =>
       isRecord(v) &&
       ("schema" in v || "database" in v || "db" in v || "alias" in v);
@@ -141,6 +189,16 @@ export function normalizeAdminCsvAndAttach(
       dynamicMapping = ["schema", "tableName"];
       startIdx = 2;
     } else if (
+      args.length === 2 &&
+      typeof args[0] === "string" &&
+      !isLikelyPath(args[0]) &&
+      hasFilePathOpt(args[1]) &&
+      hasTableNameOpt(args[1]) &&
+      !hasSchemaOpt(args[1])
+    ) {
+      dynamicMapping = ["schema"];
+      startIdx = 1;
+    } else if (
       args.length >= 3 &&
       typeof args[0] === "string" &&
       ["main", "temp"].includes(unquoteLower(args[0])) &&
@@ -150,7 +208,9 @@ export function normalizeAdminCsvAndAttach(
       !["main", "temp"].includes(unquoteLower(args[2])) &&
       args[2].length > 1 &&
       args[2] !== "\\t" &&
-      !["true", "false", "0", "1"].includes(unquoteLower(args[2]))
+      !["true", "false", "0", "1", "yes", "no", "on", "off"].includes(
+        unquoteLower(args[2]),
+      )
     ) {
       dynamicMapping = ["schema", "filePath", "tableName"];
       startIdx = 3;
@@ -183,7 +243,9 @@ export function normalizeAdminCsvAndAttach(
           arg === 0n ||
           arg === 1n ||
           (typeof arg === "string" &&
-            ["true", "false", "0", "1"].includes(unquoteLower(arg)))) &&
+            ["true", "false", "0", "1", "yes", "no", "on", "off"].includes(
+              unquoteLower(arg),
+            ))) &&
         !dynamicMapping.includes("header")
       ) {
         dynamicMapping.push("header");

@@ -9,13 +9,15 @@ import {
   coerceBoolean,
   coerceNumber,
   stripNullOptionalFields,
+  unwrapSingleCollectionItem,
 } from "./outputs-and-helpers.js";
 import {
   listVtableSchemaField,
   vtableNameField,
 } from "./dbstat-and-vtable.js";
 
-const unwrapPathQuotes = (val: unknown): unknown => {
+const unwrapPathQuotes = (rawVal: unknown): unknown => {
+  const val = unwrapSingleCollectionItem(rawVal);
   if (typeof val !== "string") return val;
   const trimmed = val.trim();
   const hasBalancedQuotes =
@@ -32,6 +34,65 @@ const unwrapPathQuotes = (val: unknown): unknown => {
   return hasBalancedQuotes ? trimmed.slice(1, -1).trim() : trimmed;
 };
 
+const isLikelyCsvPath = (val: unknown): boolean => {
+  const unwrapped = unwrapPathQuotes(val);
+  if (typeof unwrapped !== "string") return false;
+  return /[\\/]/.test(unwrapped) || /\.(csv|tsv|txt|dat)$/i.test(unwrapped);
+};
+
+const unwrapCsvCollectionInput = (
+  val: unknown,
+  mode: "create" | "analyze",
+): unknown => {
+  if (
+    val instanceof Map ||
+    Object.prototype.toString.call(val) === "[object Map]"
+  ) {
+    return Object.fromEntries(val as Iterable<[unknown, unknown]>);
+  }
+  const listVal =
+    val instanceof Set || Object.prototype.toString.call(val) === "[object Set]"
+      ? Array.from(val as Iterable<unknown>)
+      : Array.isArray(val)
+        ? (val as unknown[])
+        : undefined;
+  if (listVal === undefined) return val;
+  const filtered = listVal.some((a) => a !== undefined && a !== null)
+    ? listVal.filter((a) => a !== undefined && a !== null)
+    : listVal;
+  if (filtered.length === 0) return {};
+  if (filtered.length === 1) {
+    if (isRecord(filtered[0])) return filtered[0];
+    return mode === "analyze"
+      ? { filePath: filtered[0] }
+      : { tableName: filtered[0] };
+  }
+  if (mode === "analyze") {
+    return {
+      filePath: filtered[0],
+      ...(filtered[1] !== undefined ? { header: filtered[1] } : {}),
+      ...(filtered[2] !== undefined ? { sampleRows: filtered[2] } : {}),
+      ...(filtered[3] !== undefined ? { delimiter: filtered[3] } : {}),
+    };
+  }
+  if (isLikelyCsvPath(filtered[0]) && !isLikelyCsvPath(filtered[1])) {
+    return {
+      filePath: filtered[0],
+      tableName: filtered[1],
+      ...(filtered[2] !== undefined ? { header: filtered[2] } : {}),
+      ...(filtered[3] !== undefined ? { delimiter: filtered[3] } : {}),
+      ...(filtered[4] !== undefined ? { schema: filtered[4] } : {}),
+    };
+  }
+  return {
+    tableName: filtered[0],
+    filePath: filtered[1],
+    ...(filtered[2] !== undefined ? { header: filtered[2] } : {}),
+    ...(filtered[3] !== undefined ? { delimiter: filtered[3] } : {}),
+    ...(filtered[4] !== undefined ? { schema: filtered[4] } : {}),
+  };
+};
+
 const stripBlankCsvAliases = (
   val: unknown,
   groups: readonly {
@@ -43,7 +104,10 @@ const stripBlankCsvAliases = (
   if (!isRecord(val)) return val;
   const copy: Record<string, unknown> = { ...val };
   const isNonBlank = (v: unknown): boolean =>
-    typeof v === "string" && String(unwrapPathQuotes(v)).trim() !== "";
+    (typeof v === "string" && String(unwrapPathQuotes(v)).trim() !== "") ||
+    typeof v === "boolean" ||
+    typeof v === "number" ||
+    typeof v === "bigint";
   const isBlankString = (v: unknown): boolean =>
     typeof v === "string" && String(unwrapPathQuotes(v)).trim() === "";
 
@@ -86,7 +150,8 @@ const csvDelimiterBase = z
     "Delimiter must be a printable ASCII character or tab (excluding single and double quotes)",
   );
 
-const coerceDelimiter = (val: unknown): unknown => {
+const coerceDelimiter = (rawVal: unknown): unknown => {
+  const val = unwrapSingleCollectionItem(rawVal);
   if (typeof val === "string") {
     const unwrapped =
       val.length >= 3 &&
@@ -127,8 +192,9 @@ const createCsvOptionalKeys = [
 ] as const;
 
 export const CreateCsvTableSchema = z.preprocess(
-  (val) =>
-    stripNullOptionalFields(
+  (rawVal) => {
+    const val = unwrapCsvCollectionInput(rawVal, "create");
+    return stripNullOptionalFields(
       resolveAliasesMoved(
         stripBlankCsvAliases(val, [
           {
@@ -152,6 +218,11 @@ export const CreateCsvTableSchema = z.preprocess(
           {
             canonical: "filePath",
             aliases: ["file_path", "filepath", "path", "file"],
+          },
+          {
+            canonical: "header",
+            aliases: ["hasHeader", "has_header"],
+            stripWhenCanonicalUndefined: true,
           },
           {
             canonical: "delimiter",
@@ -182,7 +253,8 @@ export const CreateCsvTableSchema = z.preprocess(
         },
       ),
       createCsvOptionalKeys,
-    ),
+    );
+  },
   z
     .object({
       tableName: vtableNameField.describe("Name for the virtual table"),
@@ -253,13 +325,31 @@ const analyzeCsvOptionalKeys = [
 ] as const;
 
 export const AnalyzeCsvSchemaSchema = z.preprocess(
-  (val) =>
-    stripNullOptionalFields(
+  (rawVal) => {
+    const val = unwrapCsvCollectionInput(rawVal, "analyze");
+    return stripNullOptionalFields(
       resolveAliasesMoved(
         stripBlankCsvAliases(val, [
           {
             canonical: "filePath",
             aliases: ["file_path", "filepath", "path", "file"],
+          },
+          {
+            canonical: "header",
+            aliases: ["hasHeader", "has_header"],
+            stripWhenCanonicalUndefined: true,
+          },
+          {
+            canonical: "sampleRows",
+            aliases: [
+              "sample_rows",
+              "sampleSize",
+              "sample_size",
+              "limit",
+              "maxRows",
+              "max_rows",
+            ],
+            stripWhenCanonicalUndefined: true,
           },
           {
             canonical: "delimiter",
@@ -285,7 +375,8 @@ export const AnalyzeCsvSchemaSchema = z.preprocess(
         },
       ),
       analyzeCsvOptionalKeys,
-    ),
+    );
+  },
   z
     .object({
       filePath: csvFilePathField.describe("Path to the CSV file"),
