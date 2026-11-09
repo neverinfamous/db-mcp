@@ -245,7 +245,7 @@ export const PragmaTableInfoSchema = z.preprocess(
 );
 
 export const PragmaDatabaseListSchema = z.preprocess(
-  (val) => val ?? {},
+  (val) => (val === undefined ? {} : val),
   z.object({}).strict(),
 );
 
