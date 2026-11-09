@@ -149,14 +149,81 @@ export function resolveTextConcatMapping(
       }
       return false;
     };
+    const extractFirstLeadCol = (v: unknown): string | undefined => {
+      if (Array.isArray(v)) {
+        return typeof v[0] === "string" ? v[0].trim() : undefined;
+      }
+      if (isSetVal(v)) {
+        const arr = Array.from(v as Iterable<unknown>);
+        return typeof arr[0] === "string" ? arr[0].trim() : undefined;
+      }
+      if (typeof v === "string") {
+        const trimmed = v.trim();
+        if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+          try {
+            const parsed = JSON.parse(trimmed) as unknown;
+            if (Array.isArray(parsed) && typeof parsed[0] === "string") {
+              return parsed[0].trim();
+            }
+          } catch {
+            return undefined;
+          }
+        }
+        if (trimmed.includes(",")) {
+          const parts = splitTopLevelCommaPaths(trimmed).filter(
+            (p) => p.trim() !== "",
+          );
+          return parts[0]?.trim();
+        }
+      }
+      return undefined;
+    };
     const hasLeadingColumnsOnly =
       !hasLeadingSchema &&
       args.length >= 1 &&
       (Array.isArray(args[0]) ||
         isSetVal(args[0]) ||
         isCommaOrJsonColumnsArg(args[0]));
+    const firstLeadCol = hasLeadingColumnsOnly
+      ? extractFirstLeadCol(args[0])
+      : undefined;
+    const hasQualifiedLeadCol = firstLeadCol?.includes(".") === true;
+    const lastArg = args.length >= 2 ? args[args.length - 1] : undefined;
+    const lastArgObj =
+      isRecord(lastArg) && !isBinaryOrDateValue(lastArg) ? lastArg : undefined;
+    const hasTableInLastArg =
+      lastArgObj !== undefined &&
+      ["table", "tableName", "table_name", "tbl", "name"].some(
+        (k) =>
+          typeof lastArgObj[k] === "string" && lastArgObj[k].trim() !== "",
+      );
+    const hasColumnsThenSchemaTable =
+      hasLeadingColumnsOnly &&
+      !hasQualifiedLeadCol &&
+      !hasTableInLastArg &&
+      args.length >= 3 &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string" &&
+      cleanSchemaStr(args[1]) !== cleanSchemaStr(args[2]) &&
+      isColIdentifier(args[1]) &&
+      isColIdentifier(args[2]) &&
+      !isWhereString(args[1]) &&
+      !isWhereString(args[2]) &&
+      (["main", "temp"].includes(cleanSchemaStr(args[1])) ||
+        ["main", "temp"].includes(cleanSchemaStr(args[2])) ||
+        (args.length >= 4 &&
+          (isSchemaIdentifier(args[1]) || isSchemaIdentifier(args[2]))));
+    const hasColumnsThenTable =
+      hasLeadingColumnsOnly &&
+      !hasQualifiedLeadCol &&
+      !hasTableInLastArg &&
+      !hasColumnsThenSchemaTable &&
+      args.length >= 2 &&
+      typeof args[1] === "string" &&
+      !isWhereString(args[1]);
     const hasColumnsThenSchema =
       hasLeadingColumnsOnly &&
+      hasQualifiedLeadCol &&
       args.length >= 3 &&
       typeof args[1] === "string" &&
       isSchemaIdentifier(args[1]) &&
@@ -207,9 +274,9 @@ export function resolveTextConcatMapping(
 
     const startIdx = hasSchemaTableOptionsOnly
       ? 2
-      : hasLeadingSchema
+      : hasLeadingSchema || hasColumnsThenSchemaTable
         ? 3
-        : hasColumnsThenSchema
+        : hasColumnsThenSchema || hasColumnsThenTable
           ? 2
           : hasLeadingColumnsOnly
             ? 1
@@ -219,11 +286,15 @@ export function resolveTextConcatMapping(
         ? ["schema", "table"]
         : hasLeadingSchema
           ? ["schema", "table", "columns"]
-          : hasColumnsThenSchema
-            ? ["columns", "schema"]
-            : hasLeadingColumnsOnly
-              ? ["columns"]
-              : ["table", "columns"];
+          : hasColumnsThenSchemaTable
+            ? ["columns", "schema", "table"]
+            : hasColumnsThenTable
+              ? ["columns", "table"]
+              : hasColumnsThenSchema
+                ? ["columns", "schema"]
+                : hasLeadingColumnsOnly
+                  ? ["columns"]
+                  : ["table", "columns"];
       const restKeys = ["separator", "conditions", "limit", "offset"];
       for (let i = startIdx; i < args.length; i++) {
         const arg = args[i];

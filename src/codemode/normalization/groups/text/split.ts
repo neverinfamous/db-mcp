@@ -145,8 +145,27 @@ export function resolveTextSplitMapping(
             ((!isBoolArg(args[3]) && !isNumericArg(args[3])) ||
               args.length >= 5))));
     const firstArgDotParts = (() => {
-      if (hasLeadingSchema || typeof args[0] !== "string") return [];
-      const trimmedFirst = args[0].trim();
+      if (hasLeadingSchema) return [];
+      let rawFirstStr: string | undefined;
+      if (typeof args[0] === "string") {
+        rawFirstStr = args[0];
+      } else if (
+        Array.isArray(args[0]) &&
+        args[0].length === 1 &&
+        typeof args[0][0] === "string"
+      ) {
+        rawFirstStr = args[0][0];
+      } else if (
+        args[0] instanceof Set ||
+        Object.prototype.toString.call(args[0]) === "[object Set]"
+      ) {
+        const arr = Array.from(args[0] as Iterable<unknown>);
+        if (arr.length === 1 && typeof arr[0] === "string") {
+          rawFirstStr = arr[0];
+        }
+      }
+      if (rawFirstStr === undefined) return [];
+      const trimmedFirst = rawFirstStr.trim();
       const rawParts = splitUnquotedDotsLocal(trimmedFirst).filter(
         (p) => p !== "",
       );
