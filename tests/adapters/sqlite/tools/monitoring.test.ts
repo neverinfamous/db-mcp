@@ -434,6 +434,7 @@ describe("Monitoring Tools", () => {
         () => mon["pragmaCompileOptions"]?.(`SQLITE_${sampleSubstring}`),
         () => mon["pragmaCompileOptions"]?.(`SQLITE_${featureSuffix}`),
         () => mon["pragmaCompileOptions"]?.(`%SQLITE_${featureSuffix}%`),
+        () => mon["pragmaCompileOptions"]?.(`%SQLITE___${featureSuffix}%`),
         () => mon["pragmaCompileOptions"]?.(`"SQLITE_${featureSuffix}"`),
         () => mon["pragmaCompileOptions"]?.(`%${sampleSubstring}%`),
         () => mon["pragmaCompileOptions"]?.(`*${sampleSubstring}*`),
@@ -447,19 +448,40 @@ describe("Monitoring Tools", () => {
         () => mon["pragmaCompileOptions"]?.({ option: sampleSubstring }),
         () => mon["pragmaCompileOptions"]?.({ name: sampleSubstring }),
         () => mon["pragmaCompileOptions"]?.({ like: sampleSubstring }),
+        () => mon["pragmaCompileOptions"]?.({ filterPattern: sampleSubstring }),
+        () => mon["pragmaCompileOptions"]?.({ filter_pattern: sampleSubstring }),
+        () => mon["pragmaCompileOptions"]?.({ compileOption: sampleSubstring }),
+        () => mon["pragmaCompileOptions"]?.({ compile_option: sampleSubstring }),
+        () => mon["pragmaCompileOptions"]?.({ optionName: sampleSubstring }),
+        () => mon["pragmaCompileOptions"]?.({ option_name: sampleSubstring }),
         () => mon["pragmaCompileOptions"]?.({ filter: "", pattern: sampleSubstring }),
         () => mon["pragmaCompileOptions"]?.({ filter: '""', pattern: sampleSubstring }),
+        () => mon["pragmaCompileOptions"]?.({ filter: { pattern: sampleSubstring } }),
+        () => mon["pragmaCompileOptions"]?.({ filter: new Map([["pattern", sampleSubstring]]), search: null }),
+        () => mon["pragmaCompileOptions"]?.(new Map([["filter", sampleSubstring]])),
+        () => mon["pragmaCompileOptions"]?.([{ filter: sampleSubstring }]),
+        () => mon["pragmaCompileOptions"]?.([{ filter: "" }, { pattern: sampleSubstring }]),
+        () => mon["pragmaCompileOptions"]?.(new Set([{ filter: sampleSubstring }])),
         () => mon["pragmaCompileOptions"]?.(null, sampleSubstring),
         () => mon["pragmaCompileOptions"]?.("", sampleSubstring),
         () => mon["pragmaCompileOptions"]?.('""', sampleSubstring),
         () => mon["pragmaCompileOptions"]?.({}, sampleSubstring),
+        () => mon["pragmaCompileOptions"]?.({}, { pattern: sampleSubstring }, null),
       ]) {
-        const res = (await call()) as {
-          success: boolean;
-          options?: string[];
-        };
+        const res = (await call()) as { success: boolean; options?: string[] };
         expect(res.success).toBe(true);
         expect(res.options).toContain(sampleOption);
+      }
+
+      for (const emptyVariant of [
+        () => mon["pragmaCompileOptions"]?.([]),
+        () => mon["pragmaCompileOptions"]?.(new Set()),
+        () => mon["pragmaCompileOptions"]?.({ filter: [] }),
+        () => mon["pragmaCompileOptions"]?.({ filter: new Set() }),
+      ]) {
+        const res = (await emptyVariant()) as { success: boolean; options?: string[] };
+        expect(res.success).toBe(true);
+        expect(res.options?.length).toBe(allRes.options?.length);
       }
 
       for (const wildcardAll of [

@@ -78,9 +78,9 @@ export function createPragmaCompileOptionsTool(
           for (const cand of filterCandidates) {
             const segments = cand.split(/[%*]+/).filter((seg) => seg.length > 0);
             segmentMatchers.push(segments);
-            if (segments.some((s) => s.startsWith("sqlite_") && s.length > 7)) {
+            if (segments.some((s) => /^sqlite_+/i.test(s))) {
               const strippedSegments = segments
-                .map((s) => (s.startsWith("sqlite_") && s.length > 7 ? s.slice(7) : s))
+                .map((s) => s.replace(/^sqlite_+/i, ""))
                 .filter((s) => s.length > 0);
               if (strippedSegments.length > 0) {
                 segmentMatchers.push(strippedSegments);

@@ -287,7 +287,21 @@ export function normalizeStringParamMapping(
       const arg0 = mArgs[0];
       const candidateKeys =
         paramMapping === "filter"
-          ? ["filter", "pattern", "search", "query", "option", "name", "like"]
+          ? [
+              "filter",
+              "pattern",
+              "search",
+              "query",
+              "option",
+              "name",
+              "like",
+              "filterPattern",
+              "filter_pattern",
+              "compileOption",
+              "compile_option",
+              "optionName",
+              "option_name",
+            ]
           : [
               "database",
               "schema",
@@ -322,7 +336,19 @@ export function normalizeStringParamMapping(
               typeof a === "string" && !isBlankSingleString(a),
           ) ??
           mArgs.slice(1).find((a): a is string => typeof a === "string");
-        if (nextStr !== undefined) {
+        const nextRec = mArgs.slice(1).find((a) => isRecord(a));
+        if (nextStr !== undefined && !isBlankSingleString(nextStr)) {
+          result[paramMapping] = nextStr;
+        } else if (nextRec !== undefined) {
+          for (const [key, value] of Object.entries(nextRec)) {
+            const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
+              letter.toUpperCase(),
+            );
+            if (value !== undefined) {
+              result[camelKey] = value;
+            }
+          }
+        } else if (nextStr !== undefined) {
           result[paramMapping] = nextStr;
         }
       }

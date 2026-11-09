@@ -72,8 +72,15 @@ export function normalizeSingleArg(
       Object.prototype.toString.call(arg) === "[object Set]") &&
     (groupName === "admin" ||
       (groupName === "monitoring" &&
-        methodName !== "pragmaCompileOptions" &&
-        methodName !== "compileOptions") ||
+        (methodName !== "pragmaCompileOptions" &&
+        methodName !== "compileOptions"
+          ? true
+          : Array.from(arg as Iterable<unknown>).every(
+              (item) =>
+                item === null ||
+                item === undefined ||
+                (typeof item === "object" && !Array.isArray(item)),
+            ))) ||
       methodName === "activeLocks" ||
       methodName === "locks" ||
       (groupName === "json" && Array.isArray(paramMapping)) ||
@@ -351,19 +358,21 @@ export function normalizeSingleArg(
           scopedKey === "geo.spatialiteLoad" ||
           scopedKey === "geo.load" ||
           (groupName === "monitoring" &&
-            methodName !== "pragmaCompileOptions" &&
-            methodName !== "compileOptions"))
+            (methodName !== "pragmaCompileOptions" &&
+            methodName !== "compileOptions"
+              ? true
+              : arg.every(
+                  (item) =>
+                    item === null ||
+                    item === undefined ||
+                    (typeof item === "object" && !Array.isArray(item)),
+                ))))
       ) {
         if (arg.length === 0) return {};
         const filtered = arg.some((a) => a !== null && a !== undefined)
           ? arg.filter((a) => a !== null && a !== undefined)
           : arg;
-        if (
-          filtered.length >= 2 &&
-          groupName === "monitoring" &&
-          methodName !== "pragmaCompileOptions" &&
-          methodName !== "compileOptions"
-        ) {
+        if (filtered.length >= 2 && groupName === "monitoring") {
           return normalizeStringParamMapping(
             paramMapping,
             filtered,

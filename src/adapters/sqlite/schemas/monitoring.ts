@@ -234,46 +234,27 @@ const preprocessMonitoringDatabaseParams = (val: unknown): unknown => {
   return resolveAliasesMoved(copy, monitoringDatabaseAliases);
 };
 
+const optionalDbField = z.preprocess(
+  nullToUndefined,
+  monitoringDatabaseField.optional(),
+);
+
 const monitoringDatabaseObjectSchema = z
   .object({
-    database: z
-      .preprocess(nullToUndefined, monitoringDatabaseField.optional())
-      .describe(
-        "Optional database name to check (e.g., 'main', 'temp', or an attached database). Defaults to 'main'.",
-      ),
-    schema: z
-      .preprocess(nullToUndefined, monitoringDatabaseField.optional())
-      .describe("Alias for database"),
-    alias: z
-      .preprocess(nullToUndefined, monitoringDatabaseField.optional())
-      .describe("Alias for database"),
-    db: z
-      .preprocess(nullToUndefined, monitoringDatabaseField.optional())
-      .describe("Alias for database"),
-    name: z
-      .preprocess(nullToUndefined, monitoringDatabaseField.optional())
-      .describe("Alias for database"),
-    target: z
-      .preprocess(nullToUndefined, monitoringDatabaseField.optional())
-      .describe("Alias for database"),
-    databaseName: z
-      .preprocess(nullToUndefined, monitoringDatabaseField.optional())
-      .describe("Alias for database"),
-    database_name: z
-      .preprocess(nullToUndefined, monitoringDatabaseField.optional())
-      .describe("Alias for database"),
-    dbName: z
-      .preprocess(nullToUndefined, monitoringDatabaseField.optional())
-      .describe("Alias for database"),
-    db_name: z
-      .preprocess(nullToUndefined, monitoringDatabaseField.optional())
-      .describe("Alias for database"),
-    schemaName: z
-      .preprocess(nullToUndefined, monitoringDatabaseField.optional())
-      .describe("Alias for database"),
-    schema_name: z
-      .preprocess(nullToUndefined, monitoringDatabaseField.optional())
-      .describe("Alias for database"),
+    database: optionalDbField.describe(
+      "Optional database name to check (e.g., 'main', 'temp', or an attached database). Defaults to 'main'.",
+    ),
+    schema: optionalDbField.describe("Alias for database"),
+    alias: optionalDbField.describe("Alias for database"),
+    db: optionalDbField.describe("Alias for database"),
+    name: optionalDbField.describe("Alias for database"),
+    target: optionalDbField.describe("Alias for database"),
+    databaseName: optionalDbField.describe("Alias for database"),
+    database_name: optionalDbField.describe("Alias for database"),
+    dbName: optionalDbField.describe("Alias for database"),
+    db_name: optionalDbField.describe("Alias for database"),
+    schemaName: optionalDbField.describe("Alias for database"),
+    schema_name: optionalDbField.describe("Alias for database"),
   })
   .strict();
 
@@ -307,38 +288,87 @@ const pragmaCompileOptionsAliases: Record<string, string> = {
   option: "filter",
   name: "filter",
   like: "filter",
+  filterPattern: "filter",
+  filter_pattern: "filter",
+  compileOption: "filter",
+  compile_option: "filter",
+  optionName: "filter",
+  option_name: "filter",
 };
 
 const PRAGMA_COMPILE_OPTIONS_KEYS = [
-  "filter",
-  "pattern",
-  "search",
-  "query",
-  "option",
-  "name",
-  "like",
+  "filter", "pattern", "search", "query", "option", "name", "like",
+  "filterPattern", "filter_pattern", "compileOption", "compile_option", "optionName", "option_name",
 ] as const;
+
+const isNullOrObjectOrMap = (item: unknown): boolean =>
+  item === null || item === undefined || isRecord(item) || isMapInstance(item);
+
+const unwrapSingleCompileOptionsValue = (val: unknown): unknown => {
+  if (isMapInstance(val)) return unwrapSingleCompileOptionsValue(Object.fromEntries(val));
+  if (
+    isRecord(val) &&
+    Object.keys(val).every((k) => (PRAGMA_COMPILE_OPTIONS_KEYS as readonly string[]).includes(k))
+  ) {
+    for (const k of PRAGMA_COMPILE_OPTIONS_KEYS) {
+      const innerVal = unwrapSingleCompileOptionsValue(val[k]);
+      if (typeof innerVal === "string" && !isBlankMonitoringDbString(innerVal)) return innerVal;
+    }
+    for (const k of PRAGMA_COMPILE_OPTIONS_KEYS) {
+      const innerVal = unwrapSingleCompileOptionsValue(val[k]);
+      if (typeof innerVal === "string") return innerVal;
+    }
+    return undefined;
+  }
+  const items = Array.isArray(val) ? (val as unknown[]) : isSetInstance(val) ? Array.from(val) : undefined;
+  if (items !== undefined) {
+    if (items.length === 0) return undefined;
+    if (items.every(isNullOrObjectOrMap)) {
+      const unwrappedItems = items.map((item) =>
+        item === null ? undefined : unwrapSingleCompileOptionsValue(item),
+      );
+      return (
+        unwrappedItems.find((item): item is string => typeof item === "string" && !isBlankMonitoringDbString(item)) ??
+        unwrappedItems.find((item): item is string => typeof item === "string")
+      );
+    }
+  }
+  return val;
+};
 
 const preprocessPragmaCompileOptionsParams = (val: unknown): unknown => {
   let raw = val ?? {};
-  if (isMapInstance(raw)) {
-    raw = Object.fromEntries(raw);
-  } else if (
-    isRecord(raw) &&
-    Object.keys(raw).length === 1 &&
-    "filter" in raw &&
-    isMapInstance(raw["filter"])
-  ) {
-    raw = Object.fromEntries(raw["filter"]);
+  if (isMapInstance(raw)) raw = Object.fromEntries(raw);
+  const topList = isSetInstance(raw) ? Array.from(raw) : Array.isArray(raw) ? (raw as unknown[]) : undefined;
+  if (topList !== undefined) {
+    if (topList.length === 0) {
+      raw = {};
+    } else if (topList.every(isNullOrObjectOrMap)) {
+      const merged: Record<string, unknown> = {};
+      for (const item of topList) {
+        const unwrapped = isMapInstance(item) ? Object.fromEntries(item) : item;
+        if (isRecord(unwrapped)) {
+          for (const [k, v] of Object.entries(unwrapped)) {
+            if (v !== undefined && (merged[k] === undefined || merged[k] === null || isBlankMonitoringDbString(merged[k]))) {
+              merged[k] = v;
+            }
+          }
+        }
+      }
+      raw = merged;
+    }
   }
   if (!isRecord(raw)) return raw;
   const copy: Record<string, unknown> = { ...raw };
+  for (const k of PRAGMA_COMPILE_OPTIONS_KEYS) {
+    if (k in copy) copy[k] = unwrapSingleCompileOptionsValue(copy[k]);
+  }
   const hasNonBlankFilter = PRAGMA_COMPILE_OPTIONS_KEYS.some(
     (k) => typeof copy[k] === "string" && !isBlankMonitoringDbString(copy[k]),
   );
   if (hasNonBlankFilter) {
     for (const k of PRAGMA_COMPILE_OPTIONS_KEYS) {
-      if (copy[k] === null || isBlankMonitoringDbString(copy[k])) {
+      if (copy[k] === null || copy[k] === undefined || isBlankMonitoringDbString(copy[k])) {
         Reflect.deleteProperty(copy, k);
       }
     }
@@ -346,31 +376,28 @@ const preprocessPragmaCompileOptionsParams = (val: unknown): unknown => {
   return resolveAliasesMoved(copy, pragmaCompileOptionsAliases);
 };
 
+const optionalFilterField = z.preprocess(
+  nullToUndefined,
+  pragmaCompileOptionsFilterField.optional(),
+);
+
 const pragmaCompileOptionsObjectSchema = z
   .object({
-    filter: z
-      .preprocess(nullToUndefined, pragmaCompileOptionsFilterField.optional())
-      .describe(
-        "Optional filter pattern (case-insensitive substring match) to limit returned options",
-      ),
-    pattern: z
-      .preprocess(nullToUndefined, pragmaCompileOptionsFilterField.optional())
-      .describe("Alias for filter"),
-    search: z
-      .preprocess(nullToUndefined, pragmaCompileOptionsFilterField.optional())
-      .describe("Alias for filter"),
-    query: z
-      .preprocess(nullToUndefined, pragmaCompileOptionsFilterField.optional())
-      .describe("Alias for filter"),
-    option: z
-      .preprocess(nullToUndefined, pragmaCompileOptionsFilterField.optional())
-      .describe("Alias for filter"),
-    name: z
-      .preprocess(nullToUndefined, pragmaCompileOptionsFilterField.optional())
-      .describe("Alias for filter"),
-    like: z
-      .preprocess(nullToUndefined, pragmaCompileOptionsFilterField.optional())
-      .describe("Alias for filter"),
+    filter: optionalFilterField.describe(
+      "Optional filter pattern (case-insensitive substring match) to limit returned options",
+    ),
+    pattern: optionalFilterField.describe("Alias for filter"),
+    search: optionalFilterField.describe("Alias for filter"),
+    query: optionalFilterField.describe("Alias for filter"),
+    option: optionalFilterField.describe("Alias for filter"),
+    name: optionalFilterField.describe("Alias for filter"),
+    like: optionalFilterField.describe("Alias for filter"),
+    filterPattern: optionalFilterField.describe("Alias for filter"),
+    filter_pattern: optionalFilterField.describe("Alias for filter"),
+    compileOption: optionalFilterField.describe("Alias for filter"),
+    compile_option: optionalFilterField.describe("Alias for filter"),
+    optionName: optionalFilterField.describe("Alias for filter"),
+    option_name: optionalFilterField.describe("Alias for filter"),
   })
   .strict();
 
