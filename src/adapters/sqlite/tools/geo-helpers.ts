@@ -293,7 +293,15 @@ export function resolveGeoTableAliases(params: unknown): unknown {
       rec["coordColumns"] ??
       rec["coordinates"] ??
       rec["coords"] ??
-      (Array.isArray(rec["latColumn"]) ? rec["latColumn"] : undefined);
+      (Array.isArray(rec["latColumn"]) ||
+      (typeof rec["latColumn"] === "string" &&
+        isUnsetValue(rec["lonColumn"]) &&
+        ((rec["latColumn"].trim().startsWith("[") &&
+          rec["latColumn"].trim().endsWith("]")) ||
+          (rec["latColumn"].includes(",") &&
+            splitQuotedCommaColumns(rec["latColumn"].trim()).length === 2)))
+        ? rec["latColumn"]
+        : undefined);
     if (isSetLike(coordCols)) {
       coordCols = Array.from(coordCols);
     }
@@ -311,8 +319,11 @@ export function resolveGeoTableAliases(params: unknown): unknown {
       }
     }
     if (Array.isArray(coordCols) && coordCols.length >= 2 && typeof coordCols[0] === "string" && typeof coordCols[1] === "string") {
-      if (Array.isArray(rec["latColumn"])) rec["latColumn"] = coordCols[0];
-      else assignIfUnset(rec, "latColumn", coordCols[0]);
+      if (Array.isArray(rec["latColumn"]) || rec["latColumn"] === rec["coordColumns"] || isUnsetValue(rec["lonColumn"])) {
+        rec["latColumn"] = coordCols[0];
+      } else {
+        assignIfUnset(rec, "latColumn", coordCols[0]);
+      }
       assignIfUnset(rec, "lonColumn", coordCols[1]);
     }
 
@@ -398,11 +409,31 @@ export function resolveGeoTableAliases(params: unknown): unknown {
     if (boundsVal !== undefined) {
       const boundsTuple = toTupleArray(boundsVal);
       const boundsRec = toRecordOrNull(boundsVal);
+      const extractCorner = (pt: unknown): [unknown, unknown] | null => {
+        const arr = toTupleArray(pt);
+        if (arr !== null && arr.length >= 2) return [arr[0], arr[1]];
+        const ptRec = toRecordOrNull(pt);
+        if (ptRec !== null) {
+          const lat = ptRec["lat"] ?? ptRec["latitude"];
+          const lon = ptRec["lon"] ?? ptRec["lng"] ?? ptRec["longitude"];
+          if (lat !== undefined || lon !== undefined) return [lat, lon];
+        }
+        return null;
+      };
       if (boundsTuple !== null && boundsTuple.length >= 4) {
         assignIfUnset(rec, "minLat", boundsTuple[0]);
         assignIfUnset(rec, "maxLat", boundsTuple[1]);
         assignIfUnset(rec, "minLon", boundsTuple[2]);
         assignIfUnset(rec, "maxLon", boundsTuple[3]);
+      } else if (boundsTuple !== null && boundsTuple.length === 2) {
+        const c1 = extractCorner(boundsTuple[0]);
+        const c2 = extractCorner(boundsTuple[1]);
+        if (c1 !== null && c2 !== null) {
+          assignIfUnset(rec, "minLat", c1[0]);
+          assignIfUnset(rec, "maxLat", c2[0]);
+          assignIfUnset(rec, "minLon", c1[1]);
+          assignIfUnset(rec, "maxLon", c2[1]);
+        }
       } else if (boundsRec !== null) {
         const bMinLat = boundsRec["minLat"] ?? boundsRec["min_lat"] ?? boundsRec["minLatitude"] ?? boundsRec["min_latitude"] ?? boundsRec["south"];
         const bMaxLat = boundsRec["maxLat"] ?? boundsRec["max_lat"] ?? boundsRec["maxLatitude"] ?? boundsRec["max_latitude"] ?? boundsRec["north"];

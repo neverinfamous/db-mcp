@@ -100,6 +100,16 @@ export async function resolveGeoTableAndColumns(
               );
               tableName = dottedTbl;
             } catch {
+              const cleanLon = unquoteIdentifier(lonColumn.trim())
+                .trim()
+                .toLowerCase();
+              const colPrefix = `${parsedTbl.table.trim().toLowerCase()}.`;
+              if (
+                cleanLon.startsWith(colPrefix) &&
+                !/^(?:main|temp)$/i.test(parsedTbl.schema.trim())
+              ) {
+                await validateTableExists(adapter, parsedTbl.schema.trim());
+              }
               throw err;
             }
           }

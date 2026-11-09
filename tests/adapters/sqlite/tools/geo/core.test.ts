@@ -434,5 +434,69 @@ describe("Geo Tools - Core", () => {
       expect(swappedOptsRes.success).toBe(true);
       expect(swappedOptsRes.rowCount).toBe(1);
     });
+
+    it("should support CSV/JSON coordColumns, CSV/JSON/Map/2-corner bounds, 1-element Set/Array, and swapped schema in boundingBox and cluster", async () => {
+      const api = new SqliteApi(tools, mockContext);
+
+      const csvBbox = (await api.geo.boundingBox(
+        "locations",
+        "latitude, longitude",
+        "40.7, 40.8, -74.05, -73.9",
+        [2],
+      )) as { success: boolean; rowCount: number };
+      expect(csvBbox.success).toBe(true);
+      expect(csvBbox.rowCount).toBe(2);
+
+      const mapBbox = (await api.geo.boundingBox(
+        "locations",
+        "main",
+        new Set(["latitude"]),
+        ["longitude"],
+        new Map<string, unknown>([
+          [
+            "bounds",
+            [
+              [40.7, -74.05],
+              [40.8, -73.9],
+            ],
+          ],
+          ["limit", 1],
+        ]),
+      )) as { success: boolean; rowCount: number };
+      expect(mapBbox.success).toBe(true);
+      expect(mapBbox.rowCount).toBe(1);
+
+      const csvCluster = (await api.geo.cluster(
+        "locations",
+        '["latitude", "longitude"]',
+        [0.1],
+        new Set([2]),
+      )) as { success: boolean; clusters: unknown[] };
+      expect(csvCluster.success).toBe(true);
+      expect(csvCluster.clusters).toHaveLength(2);
+
+      const swappedCluster = (await api.geo.cluster(
+        "locations",
+        "main",
+        new Set(["latitude"]),
+        ["longitude"],
+        1,
+        { gridSize: 0.1 },
+      )) as { success: boolean; clusters: unknown[] };
+      expect(swappedCluster.success).toBe(true);
+      expect(swappedCluster.clusters).toHaveLength(1);
+
+      const missingTblDottedCol = (await api.geo.boundingBox(
+        "nonexistent_tbl",
+        "my.lat",
+        "my.lon",
+        40,
+        41,
+        -75,
+        -73,
+      )) as { success: boolean; error: string };
+      expect(missingTblDottedCol.success).toBe(false);
+      expect(missingTblDottedCol.error).toContain("Table 'nonexistent_tbl'");
+    });
   });
 });

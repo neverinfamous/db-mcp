@@ -2,9 +2,11 @@
  * db-mcp - Geo Cluster Positional Normalizer
  */
 
+import { splitQuotedCommaColumns } from "../../../../adapters/sqlite/schemas/geo.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { isSetOrMap } from "../../primitives.js";
 import type { PositionalNormalizationState } from "../../types.js";
+import { toGeoRecordOrNull } from "./distance.js";
 
 export function normalizeGeoCluster(
   state: PositionalNormalizationState,
@@ -28,8 +30,25 @@ export function normalizeGeoCluster(
     const isSetLike = (val: unknown): val is Iterable<unknown> =>
       val instanceof Set ||
       Object.prototype.toString.call(val) === "[object Set]";
-    const toCoordPairArr = (val: unknown): unknown[] | null =>
-      Array.isArray(val) ? val : isSetLike(val) ? Array.from(val) : null;
+    const toCoordPairArr = (val: unknown): unknown[] | null => {
+      if (Array.isArray(val)) return val as unknown[];
+      if (isSetLike(val)) return Array.from(val);
+      if (typeof val === "string") {
+        const trimmed = val.trim();
+        if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+          try {
+            const parsed = JSON.parse(trimmed) as unknown;
+            if (Array.isArray(parsed)) return parsed as unknown[];
+          } catch {
+            // fall through
+          }
+        } else if (trimmed.includes(",")) {
+          const split = splitQuotedCommaColumns(trimmed);
+          if (split.length === 2) return split;
+        }
+      }
+      return null;
+    };
     const isCoordTupleArg = (val: unknown): boolean => {
       const arr = toCoordPairArr(val);
       return (
@@ -41,53 +60,89 @@ export function normalizeGeoCluster(
         !isNumericLikeStr(arr[1])
       );
     };
-    const isNonNumericColStr = (val: unknown): boolean =>
-      typeof val === "string" && val.trim() !== "" && !isNumericLikeStr(val);
-    const hasCoordColInRecord = (val: unknown): boolean =>
-      isRecord(val) &&
-      ("latColumn" in val ||
-        "lat_column" in val ||
-        "latCol" in val ||
-        "lat_col" in val ||
-        "latitudeColumn" in val ||
-        "latitude_column" in val ||
-        "coordColumns" in val ||
-        "coord_columns" in val ||
-        "coordinates" in val ||
-        "coords" in val ||
-        "lat" in val ||
-        "latitude" in val ||
-        (typeof args[1] === "string" &&
-          args[1].includes(".") &&
-          ("lonColumn" in val ||
-            "lon_column" in val ||
-            "lonCol" in val ||
-            "lon_col" in val ||
-            "lngCol" in val ||
-            "lng_col" in val ||
-            "lngColumn" in val ||
-            "lng_column" in val ||
-            "longitudeColumn" in val ||
-            "longitude_column" in val ||
-            "lon" in val ||
-            "lng" in val ||
-            "longitude" in val)));
-    const isLatColHint = (val: unknown): boolean =>
-      typeof val === "string" &&
-      /^(?:lat|latitude|lat_col|lat_column|latitude_col|latitude_column|y)$/i.test(
-        val
-          .trim()
-          .replace(/^["'`[]|["'`\]]$/g, "")
-          .trim(),
+    const unwrapSingleCol = (val: unknown): unknown => {
+      if (Array.isArray(val) && val.length === 1) return val[0];
+      if (isSetLike(val)) {
+        const arr = Array.from(val);
+        if (arr.length === 1) return arr[0];
+      }
+      if (
+        ArrayBuffer.isView(val) &&
+        !(val instanceof DataView) &&
+        !(val instanceof Uint8Array) &&
+        !(typeof Buffer !== "undefined" && Buffer.isBuffer(val))
+      ) {
+        const arr = Array.from(val as unknown as ArrayLike<unknown>);
+        if (arr.length === 1) return arr[0];
+      }
+      return val;
+    };
+    const isNonNumericColStr = (val: unknown): boolean => {
+      const u = unwrapSingleCol(val);
+      return (
+        typeof u === "string" &&
+        u.trim() !== "" &&
+        !isNumericLikeStr(u) &&
+        !isCoordTupleArg(val)
       );
-    const isLonColHint = (val: unknown): boolean =>
-      typeof val === "string" &&
-      /^(?:lon|lng|long|longitude|lon_col|lon_column|longitude_col|longitude_column|x)$/i.test(
-        val
-          .trim()
-          .replace(/^["'`[]|["'`\]]$/g, "")
-          .trim(),
+    };
+    const hasCoordColInRecord = (val: unknown): boolean => {
+      const rec = toGeoRecordOrNull(val);
+      return (
+        rec !== null &&
+        ("latColumn" in rec ||
+          "lat_column" in rec ||
+          "latCol" in rec ||
+          "lat_col" in rec ||
+          "latitudeColumn" in rec ||
+          "latitude_column" in rec ||
+          "coordColumns" in rec ||
+          "coord_columns" in rec ||
+          "coordinates" in rec ||
+          "coords" in rec ||
+          "lat" in rec ||
+          "latitude" in rec ||
+          (typeof args[1] === "string" &&
+            args[1].includes(".") &&
+            ("lonColumn" in rec ||
+              "lon_column" in rec ||
+              "lonCol" in rec ||
+              "lon_col" in rec ||
+              "lngCol" in rec ||
+              "lng_col" in rec ||
+              "lngColumn" in rec ||
+              "lng_column" in rec ||
+              "longitudeColumn" in rec ||
+              "longitude_column" in rec ||
+              "lon" in rec ||
+              "lng" in rec ||
+              "longitude" in rec)))
       );
+    };
+    const isLatColHint = (val: unknown): boolean => {
+      const u = unwrapSingleCol(val);
+      return (
+        typeof u === "string" &&
+        /^(?:lat|latitude|lat_col|lat_column|latitude_col|latitude_column|y)$/i.test(
+          u
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim(),
+        )
+      );
+    };
+    const isLonColHint = (val: unknown): boolean => {
+      const u = unwrapSingleCol(val);
+      return (
+        typeof u === "string" &&
+        /^(?:lon|lng|long|longitude|lon_col|lon_column|longitude_col|longitude_column|x)$/i.test(
+          u
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim(),
+        )
+      );
+    };
     const isSqlCondStr = (s: string): boolean => {
       const t = s.trim();
       if (t.startsWith("{") || /^\[\s*(?:\{|\])/.test(t)) {
@@ -113,8 +168,10 @@ export function normalizeGeoCluster(
         unquoted,
       );
     };
-    const isSqlCondHint = (val: unknown): boolean =>
-      typeof val === "string" && isSqlCondStr(val);
+    const isSqlCondHint = (val: unknown): boolean => {
+      const u = unwrapSingleCol(val);
+      return typeof u === "string" && isSqlCondStr(u);
+    };
     const unquotedArg0 =
       typeof args[0] === "string"
         ? args[0]
@@ -129,24 +186,29 @@ export function normalizeGeoCluster(
             .replace(/^["'`[]|["'`\]]$/g, "")
             .trim()
         : "";
+    const isScalarOrCondArg = (v: unknown): boolean => {
+      const u = unwrapSingleCol(v);
+      return (
+        typeof u === "number" ||
+        typeof u === "bigint" ||
+        (typeof u === "string" && (isNumericLikeStr(u) || isSqlCondStr(u))) ||
+        Array.isArray(v) ||
+        isSetOrMap(v) ||
+        isRecord(v)
+      );
+    };
     const hasOmittedTable =
       args.length >= 2 &&
       typeof args[0] === "string" &&
       args[0].includes(".") &&
       !/^(?:main|temp)\.[^.]+$/i.test(unquotedArg0) &&
       isNonNumericColStr(args[1]) &&
-      (args.length === 2 ||
-        typeof args[2] === "number" ||
-        typeof args[2] === "bigint" ||
-        (typeof args[2] === "string" &&
-          (isNumericLikeStr(args[2]) || isSqlCondStr(args[2]))) ||
-        Array.isArray(args[2]) ||
-        isSetOrMap(args[2]) ||
-        isRecord(args[2]));
+      (args.length === 2 || isScalarOrCondArg(args[2]));
     const hasLeadingSchemaWithOmittedTable =
       !hasOmittedTable &&
       args.length >= 3 &&
       typeof args[0] === "string" &&
+      !unquotedArg0.includes(".") &&
       typeof args[1] === "string" &&
       args[1].includes(".") &&
       !(
@@ -154,24 +216,21 @@ export function normalizeGeoCluster(
         unquotedArg1.toLowerCase().startsWith(`${unquotedArg0.toLowerCase()}.`)
       ) &&
       isNonNumericColStr(args[2]) &&
-      (args.length === 3 ||
-        typeof args[3] === "number" ||
-        typeof args[3] === "bigint" ||
-        (typeof args[3] === "string" &&
-          (isNumericLikeStr(args[3]) || isSqlCondStr(args[3]))) ||
-        Array.isArray(args[3]) ||
-        isSetOrMap(args[3]) ||
-        isRecord(args[3]));
+      (args.length === 3 || isScalarOrCondArg(args[3]));
     const hasLeadingSchema =
       !hasOmittedTable &&
       !hasLeadingSchemaWithOmittedTable &&
       args.length >= 2 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
-      ((/^(?:main|temp)$/i.test(unquotedArg0) &&
+      (((/^(?:main|temp)$/i.test(unquotedArg0) ||
+        /^(?:main|temp)$/i.test(unquotedArg1)) &&
         (Array.isArray(args[2]) ||
           typeof args[3] === "string" ||
-          isRecord(args[2]))) ||
+          isNonNumericColStr(args[3]) ||
+          toGeoRecordOrNull(args[2]) !== null ||
+          (isNonNumericColStr(args[2]) &&
+            toGeoRecordOrNull(args[3]) !== null))) ||
         isCoordTupleArg(args[2]) ||
         hasCoordColInRecord(args[2]) ||
         (isNonNumericColStr(args[2]) &&
@@ -217,19 +276,48 @@ export function normalizeGeoCluster(
       effectiveParamMapping = baseCluster;
     }
     if (args.length > baseCluster.length) {
+      const lastRec = toGeoRecordOrNull(args[args.length - 1]);
+      const trailingHasGridSize =
+        lastRec !== null &&
+        ("gridSize" in lastRec ||
+          "grid_size" in lastRec ||
+          "cellSize" in lastRec ||
+          "cell_size" in lastRec ||
+          "grid" in lastRec ||
+          "size" in lastRec ||
+          "resolution" in lastRec ||
+          "step" in lastRec ||
+          "degree" in lastRec ||
+          "degrees" in lastRec) &&
+        !(
+          "limit" in lastRec ||
+          "maxResults" in lastRec ||
+          "max_results" in lastRec ||
+          "maxRows" in lastRec ||
+          "max_rows" in lastRec ||
+          "topK" in lastRec ||
+          "top_k" in lastRec ||
+          "max" in lastRec ||
+          "maxClusters" in lastRec ||
+          "max_clusters" in lastRec
+        );
       const dynamicMapping = [...baseCluster];
       const restKeys = ["gridSize", "limit", "conditions"];
       for (let i = baseCluster.length; i < args.length; i++) {
         const arg = args[i];
+        const effectiveScalar = unwrapSingleCol(arg);
         if (
-          typeof arg === "number" ||
-          typeof arg === "bigint" ||
-          (typeof arg === "string" && isNumericLikeStr(arg))
+          typeof effectiveScalar === "number" ||
+          typeof effectiveScalar === "bigint" ||
+          (typeof effectiveScalar === "string" &&
+            isNumericLikeStr(effectiveScalar))
         ) {
-          if (!dynamicMapping.includes("gridSize")) {
+          if (!dynamicMapping.includes("gridSize") && !trailingHasGridSize) {
             dynamicMapping.push("gridSize");
           } else if (!dynamicMapping.includes("limit")) {
             dynamicMapping.push("limit");
+          } else if (!dynamicMapping.includes("gridSize")) {
+            dynamicMapping.push("gridSize");
           } else if (!dynamicMapping.includes("conditions")) {
             dynamicMapping.push("conditions");
           }

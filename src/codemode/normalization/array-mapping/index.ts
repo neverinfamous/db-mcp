@@ -82,7 +82,11 @@ export function normalizeArrayParamMapping(
     const key = effectiveParamMapping[i];
     const arg = args[i];
 
-    // Check if this argument is the last one and is a plain object
+    const isMapArg =
+      arg instanceof Map ||
+      Object.prototype.toString.call(arg) === "[object Map]";
+
+    // Check if this argument is the last one and is a plain object or Map
     if (
       i === args.length - 1 &&
       typeof arg === "object" &&
@@ -93,13 +97,17 @@ export function normalizeArrayParamMapping(
         Object.prototype.toString.call(arg) === "[object Set]"
       ) &&
       !ArrayBuffer.isView(arg) &&
-      !isBinaryOrDateValue(arg)
+      (!isBinaryOrDateValue(arg) || isMapArg)
     ) {
       // If the expected parameter is not typically an object, treat this as the options object
       if (key === undefined || !OBJECT_PARAMS.has(key)) {
         break; // Stop positional mapping, handle as options
       }
-      const argRecord = arg as Record<string, unknown>;
+      const argRecord = isMapArg
+        ? (Object.fromEntries(
+            (arg as Map<unknown, unknown>).entries(),
+          ) as Record<string, unknown>)
+        : (arg as Record<string, unknown>);
       if (
         shouldBreakSchemaGeoVectorObjectParam(
           key,
@@ -188,7 +196,9 @@ export function normalizeArrayParamMapping(
         Object.prototype.toString.call(lastArg) === "[object Set]"
       ) &&
       !ArrayBuffer.isView(lastArg) &&
-      !isBinaryOrDateValue(lastArg)
+      (!isBinaryOrDateValue(lastArg) ||
+        lastArg instanceof Map ||
+        Object.prototype.toString.call(lastArg) === "[object Map]")
     ) {
       const options: Record<string, unknown> =
         lastArg instanceof Map ||

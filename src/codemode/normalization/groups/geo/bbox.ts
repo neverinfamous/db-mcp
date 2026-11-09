@@ -2,9 +2,11 @@
  * db-mcp - Geo BoundingBox Positional Normalizer
  */
 
+import { splitQuotedCommaColumns } from "../../../../adapters/sqlite/schemas/geo.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { isSetOrMap } from "../../primitives.js";
 import type { PositionalNormalizationState } from "../../types.js";
+import { DECIMAL_COORD_STR_REGEX, toGeoRecordOrNull } from "./distance.js";
 
 export function normalizeGeoBoundingBox(
   state: PositionalNormalizationState,
@@ -30,8 +32,25 @@ export function normalizeGeoBoundingBox(
     const isSetLike = (val: unknown): val is Iterable<unknown> =>
       val instanceof Set ||
       Object.prototype.toString.call(val) === "[object Set]";
-    const toCoordPairArr = (val: unknown): unknown[] | null =>
-      Array.isArray(val) ? val : isSetLike(val) ? Array.from(val) : null;
+    const toCoordPairArr = (val: unknown): unknown[] | null => {
+      if (Array.isArray(val)) return val as unknown[];
+      if (isSetLike(val)) return Array.from(val);
+      if (typeof val === "string") {
+        const trimmed = val.trim();
+        if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+          try {
+            const parsed = JSON.parse(trimmed) as unknown;
+            if (Array.isArray(parsed)) return parsed as unknown[];
+          } catch {
+            // fall through
+          }
+        } else if (trimmed.includes(",")) {
+          const split = splitQuotedCommaColumns(trimmed);
+          if (split.length === 2) return split;
+        }
+      }
+      return null;
+    };
     const isCoordTupleArg = (val: unknown): boolean => {
       const arr = toCoordPairArr(val);
       return (
@@ -43,66 +62,164 @@ export function normalizeGeoBoundingBox(
         !isNumericLikeStr(arr[1])
       );
     };
-    const isNonNumericColStr = (val: unknown): boolean =>
-      typeof val === "string" && val.trim() !== "" && !isNumericLikeStr(val);
-    const isBoundsTupleOrObj = (val: unknown): boolean =>
-      ((Array.isArray(val) || isSetLike(val)) &&
-        Array.from(val as Iterable<unknown>).length === 4 &&
-        Array.from(val as Iterable<unknown>).every(
-          (item) =>
-            typeof item === "number" ||
-            typeof item === "bigint" ||
-            typeof item === "string",
-        )) ||
-      (ArrayBuffer.isView(val) &&
+    const unwrapSingleCol = (val: unknown): unknown => {
+      if (Array.isArray(val) && val.length === 1) return val[0];
+      if (isSetLike(val)) {
+        const arr = Array.from(val);
+        if (arr.length === 1) return arr[0];
+      }
+      if (
+        ArrayBuffer.isView(val) &&
+        !(val instanceof DataView) &&
+        !(val instanceof Uint8Array) &&
+        !(typeof Buffer !== "undefined" && Buffer.isBuffer(val))
+      ) {
+        const arr = Array.from(val as unknown as ArrayLike<unknown>);
+        if (arr.length === 1) return arr[0];
+      }
+      return val;
+    };
+    const isNonNumericColStr = (val: unknown): boolean => {
+      const u = unwrapSingleCol(val);
+      return (
+        typeof u === "string" &&
+        u.trim() !== "" &&
+        !isNumericLikeStr(u) &&
+        !isCoordTupleArg(val)
+      );
+    };
+    const isScalarCoordItem = (item: unknown): boolean => {
+      const u = unwrapSingleCol(item);
+      return (
+        typeof u === "number" ||
+        typeof u === "bigint" ||
+        (typeof u === "string" && isNumericLikeStr(u))
+      );
+    };
+    const isBoundsTuple = (val: unknown): boolean => {
+      if (Array.isArray(val) || isSetLike(val)) {
+        const arr = Array.from(val as Iterable<unknown>);
+        if (arr.length === 4 && arr.every(isScalarCoordItem)) {
+          return true;
+        }
+        if (arr.length === 2) {
+          const isPt = (pt: unknown): boolean => {
+            if (Array.isArray(pt) || isSetLike(pt)) {
+              const pArr = Array.from(pt as Iterable<unknown>);
+              return pArr.length === 2 && pArr.every(isScalarCoordItem);
+            }
+            const ptRec = toGeoRecordOrNull(pt);
+            return (
+              ptRec !== null &&
+              ("lat" in ptRec || "latitude" in ptRec) &&
+              ("lon" in ptRec || "lng" in ptRec || "longitude" in ptRec)
+            );
+          };
+          if (isPt(arr[0]) && isPt(arr[1])) return true;
+        }
+        return false;
+      }
+      if (
+        ArrayBuffer.isView(val) &&
         !(val instanceof DataView) &&
         !(val instanceof Uint8Array) &&
         !(typeof Buffer !== "undefined" && Buffer.isBuffer(val)) &&
-        (val as unknown as ArrayLike<unknown>).length >= 4) ||
-      (isRecord(val) &&
-        ("minLat" in val ||
-          "maxLat" in val ||
-          "minLon" in val ||
-          "maxLon" in val ||
-          "minLatitude" in val ||
-          "maxLatitude" in val ||
-          "minLongitude" in val ||
-          "maxLongitude" in val ||
-          "minLng" in val ||
-          "maxLng" in val ||
-          "south" in val ||
-          "north" in val ||
-          "west" in val ||
-          "east" in val));
-    const hasCoordColInRecord = (val: unknown): boolean =>
-      isRecord(val) &&
-      ("latColumn" in val ||
-        "lat_column" in val ||
-        "latCol" in val ||
-        "lat_col" in val ||
-        "latitudeColumn" in val ||
-        "latitude_column" in val ||
-        "coordColumns" in val ||
-        "coord_columns" in val ||
-        "coordinates" in val ||
-        "coords" in val ||
-        "lat" in val ||
-        "latitude" in val ||
-        (typeof args[1] === "string" &&
-          args[1].includes(".") &&
-          ("lonColumn" in val ||
-            "lon_column" in val ||
-            "lonCol" in val ||
-            "lon_col" in val ||
-            "lngCol" in val ||
-            "lng_col" in val ||
-            "lngColumn" in val ||
-            "lng_column" in val ||
-            "longitudeColumn" in val ||
-            "longitude_column" in val ||
-            "lon" in val ||
-            "lng" in val ||
-            "longitude" in val)));
+        (val as unknown as ArrayLike<unknown>).length >= 4
+      ) {
+        return true;
+      }
+      if (typeof val === "string") {
+        const t = val.trim();
+        if (t.startsWith("[") && t.endsWith("]")) {
+          try {
+            const parsed = JSON.parse(t) as unknown;
+            if (Array.isArray(parsed) && parsed.length >= 4) return true;
+          } catch {
+            // fall through
+          }
+        } else if (t.includes(",")) {
+          const parts = t.split(",").map((p) => p.trim());
+          if (
+            parts.length === 4 &&
+            parts.every((p) =>
+              DECIMAL_COORD_STR_REGEX.test(
+                p.replace(/^["'`]+|["'`]+$/g, "").trim(),
+              ),
+            )
+          ) {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+    const isBoundsTupleOrObj = (val: unknown): boolean => {
+      if (isBoundsTuple(val)) return true;
+      const rec = toGeoRecordOrNull(val);
+      return (
+        rec !== null &&
+        ("minLat" in rec ||
+          "maxLat" in rec ||
+          "minLon" in rec ||
+          "maxLon" in rec ||
+          "min_lat" in rec ||
+          "max_lat" in rec ||
+          "min_lon" in rec ||
+          "max_lon" in rec ||
+          "minLatitude" in rec ||
+          "maxLatitude" in rec ||
+          "minLongitude" in rec ||
+          "maxLongitude" in rec ||
+          "min_latitude" in rec ||
+          "max_latitude" in rec ||
+          "min_longitude" in rec ||
+          "max_longitude" in rec ||
+          "minLng" in rec ||
+          "maxLng" in rec ||
+          "min_lng" in rec ||
+          "max_lng" in rec ||
+          "south" in rec ||
+          "north" in rec ||
+          "west" in rec ||
+          "east" in rec ||
+          "bounds" in rec ||
+          "bbox" in rec ||
+          "boundingBox" in rec)
+      );
+    };
+    const hasCoordColInRecord = (val: unknown): boolean => {
+      const rec = toGeoRecordOrNull(val);
+      return (
+        rec !== null &&
+        ("latColumn" in rec ||
+          "lat_column" in rec ||
+          "latCol" in rec ||
+          "lat_col" in rec ||
+          "latitudeColumn" in rec ||
+          "latitude_column" in rec ||
+          "coordColumns" in rec ||
+          "coord_columns" in rec ||
+          "coordinates" in rec ||
+          "coords" in rec ||
+          "lat" in rec ||
+          "latitude" in rec ||
+          (typeof args[1] === "string" &&
+            args[1].includes(".") &&
+            ("lonColumn" in rec ||
+              "lon_column" in rec ||
+              "lonCol" in rec ||
+              "lon_col" in rec ||
+              "lngCol" in rec ||
+              "lng_col" in rec ||
+              "lngColumn" in rec ||
+              "lng_column" in rec ||
+              "longitudeColumn" in rec ||
+              "longitude_column" in rec ||
+              "lon" in rec ||
+              "lng" in rec ||
+              "longitude" in rec)))
+      );
+    };
     const unquotedArg0 =
       typeof args[0] === "string"
         ? args[0]
@@ -123,14 +240,12 @@ export function normalizeGeoBoundingBox(
       args[0].includes(".") &&
       !/^(?:main|temp)\.[^.]+$/i.test(unquotedArg0) &&
       isNonNumericColStr(args[1]) &&
-      (typeof args[2] === "number" ||
-        typeof args[2] === "bigint" ||
-        (typeof args[2] === "string" && isNumericLikeStr(args[2])) ||
-        isBoundsTupleOrObj(args[2]));
+      (isScalarCoordItem(args[2]) || isBoundsTupleOrObj(args[2]));
     const hasLeadingSchemaWithOmittedTable =
       !hasOmittedTable &&
       args.length >= 4 &&
       typeof args[0] === "string" &&
+      !unquotedArg0.includes(".") &&
       typeof args[1] === "string" &&
       args[1].includes(".") &&
       !(
@@ -138,26 +253,29 @@ export function normalizeGeoBoundingBox(
         unquotedArg1.toLowerCase().startsWith(`${unquotedArg0.toLowerCase()}.`)
       ) &&
       isNonNumericColStr(args[2]) &&
-      (typeof args[3] === "number" ||
-        typeof args[3] === "bigint" ||
-        (typeof args[3] === "string" && isNumericLikeStr(args[3])) ||
-        isBoundsTupleOrObj(args[3]));
+      (isScalarCoordItem(args[3]) || isBoundsTupleOrObj(args[3]));
     const hasLeadingSchema =
       !hasOmittedTable &&
       !hasLeadingSchemaWithOmittedTable &&
       args.length >= 2 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
-      ((/^(?:main|temp)$/i.test(unquotedArg0) &&
+      (((/^(?:main|temp)$/i.test(unquotedArg0) ||
+        /^(?:main|temp)$/i.test(unquotedArg1)) &&
         (Array.isArray(args[2]) ||
           typeof args[3] === "string" ||
-          isRecord(args[2]))) ||
+          isNonNumericColStr(args[3]) ||
+          toGeoRecordOrNull(args[2]) !== null ||
+          (isNonNumericColStr(args[2]) &&
+            toGeoRecordOrNull(args[3]) !== null))) ||
         isCoordTupleArg(args[2]) ||
         hasCoordColInRecord(args[2]) ||
         (isNonNumericColStr(args[2]) &&
           isNonNumericColStr(args[3]) &&
           (args.length >= 8 ||
-            (args.length >= 5 && isBoundsTupleOrObj(args[4])))));
+            (args.length >= 5 &&
+              (isBoundsTupleOrObj(args[4]) ||
+                toGeoRecordOrNull(args[args.length - 1]) !== null)))));
     const coordIdx = hasOmittedTable
       ? 0
       : hasLeadingSchemaWithOmittedTable
@@ -176,7 +294,13 @@ export function normalizeGeoBoundingBox(
       typeof coordArr[1] === "string";
     const boundsIdx = coordIdx + (hasCoordTuple ? 1 : 2);
     const hasCompactBounds =
-      args.length > boundsIdx && isBoundsTupleOrObj(args[boundsIdx]);
+      (args.length >= boundsIdx + 1 && isBoundsTuple(args[boundsIdx])) ||
+      (args.length >= boundsIdx + 2 && isBoundsTupleOrObj(args[boundsIdx])) ||
+      (args.length === boundsIdx + 1 &&
+        isBoundsTupleOrObj(args[boundsIdx]) &&
+        (typeof args[boundsIdx] === "string" ||
+          args[boundsIdx] instanceof Map ||
+          Object.prototype.toString.call(args[boundsIdx]) === "[object Map]"));
     const prefixBbox = [
       ...(hasOmittedTable
         ? []
@@ -229,17 +353,17 @@ export function normalizeGeoBoundingBox(
       const restKeys = ["limit", "returnColumns", "conditions"];
       for (let i = baseBbox.length; i < args.length; i++) {
         const arg = args[i];
+        const effectiveScalar = unwrapSingleCol(arg);
         if (
-          (typeof arg === "number" ||
-            typeof arg === "bigint" ||
-            (typeof arg === "string" && isNumericLikeStr(arg))) &&
+          (typeof effectiveScalar === "number" ||
+            typeof effectiveScalar === "bigint" ||
+            (typeof effectiveScalar === "string" &&
+              isNumericLikeStr(effectiveScalar))) &&
           !dynamicMapping.includes("limit")
         ) {
           dynamicMapping.push("limit");
         } else if (
-          (Array.isArray(arg) ||
-            arg instanceof Set ||
-            Object.prototype.toString.call(arg) === "[object Set]") &&
+          (Array.isArray(arg) || isSetLike(arg)) &&
           Array.from(arg as Iterable<unknown>).every(
             (item) => typeof item === "string",
           ) &&

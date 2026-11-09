@@ -81,6 +81,10 @@ export function normalizeSingleArg(
     (arg instanceof Set ||
       Object.prototype.toString.call(arg) === "[object Set]") &&
     (groupName === "admin" ||
+      (groupName === "geo" &&
+        methodName !== "distance" &&
+        methodName !== "dist" &&
+        methodName !== "geoDistance") ||
       CSV_ADMIN_METHODS.has(methodName) ||
       methodName === "verifyBackup" ||
       methodName === "verify" ||
@@ -370,7 +374,10 @@ export function normalizeSingleArg(
       return singleRes;
     }
     if (Array.isArray(paramMapping) && paramMapping[0] !== undefined) {
-      if (Array.isArray(arg) && CSV_ADMIN_METHODS.has(methodName)) {
+      if (
+        Array.isArray(arg) &&
+        (CSV_ADMIN_METHODS.has(methodName) || groupName === "geo")
+      ) {
         if (arg.length === 0) return {};
         if (arg.length === 1) {
           return normalizeSingleArg(
