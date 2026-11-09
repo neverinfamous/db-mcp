@@ -283,13 +283,31 @@ export function normalizeAdminCsvAndAttach(
       scopedKey === "admin.attach") &&
     args.length >= 2
   ) {
+    args = args.map((a): unknown => {
+      if (a instanceof Set || Object.prototype.toString.call(a) === "[object Set]") {
+        const setArr = Array.from(a as Iterable<unknown>);
+        return setArr.length === 1 ? setArr[0] : a;
+      }
+      if (Array.isArray(a) && a.length === 1) return (a as unknown[])[0];
+      if (a instanceof Map || Object.prototype.toString.call(a) === "[object Map]") {
+        return Object.fromEntries(a as Iterable<[PropertyKey, unknown]>);
+      }
+      return a;
+    });
     if (
       (args[0] === undefined || args[0] === null) &&
       typeof args[1] === "string" &&
       args.length >= 3 &&
-      isRecord(args[2])
+      (isRecord(args[2]) || typeof args[2] === "string")
     ) {
       args = [args[1], ...args.slice(2)];
+    } else if (
+      typeof args[0] === "string" &&
+      (args[1] === undefined || args[1] === null) &&
+      args.length >= 3 &&
+      typeof args[2] === "string"
+    ) {
+      args = [args[0], ...args.slice(2)];
     } else if (isRecord(args[0]) && typeof args[1] === "string") {
       args = [args[1], args[0], ...args.slice(2)];
     }

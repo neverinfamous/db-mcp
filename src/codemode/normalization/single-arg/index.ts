@@ -35,6 +35,16 @@ const CSV_ADMIN_METHODS = new Set([
   "vtableInfo",
   "dropVirtualTable",
   "dropVtable",
+  "attachDatabase",
+  "attach",
+  "detachDatabase",
+  "detach",
+  "vacuumInto",
+  "compact",
+  "dump",
+  "sqlDump",
+  "exportSql",
+  "exportDump",
 ]);
 
 export function normalizeSingleArg(
@@ -319,6 +329,51 @@ export function normalizeSingleArg(
       return { columns: arg };
     }
     if (typeof paramMapping === "string") {
+      if (
+        Array.isArray(arg) &&
+        (methodName === "detachDatabase" ||
+          methodName === "detach" ||
+          scopedKey === "admin.detachDatabase" ||
+          scopedKey === "admin.detach")
+      ) {
+        if (arg.length === 0) return {};
+        const filtered = arg.some((a) => a !== null && a !== undefined)
+          ? arg.filter((a) => a !== null && a !== undefined)
+          : arg;
+        if (filtered.length === 1) {
+          return normalizeSingleArg(
+            filtered[0],
+            methodName,
+            scopedKey,
+            groupName,
+            paramMapping,
+            preserveFilter,
+            isListTables,
+            isListViews,
+            isListVirtualTables,
+          );
+        }
+        if (
+          filtered.length >= 2 &&
+          typeof filtered[0] === "string" &&
+          typeof filtered[1] === "string"
+        ) {
+          const clean0 = filtered[0]
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim();
+          const clean1 = filtered[1]
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim();
+          return {
+            [paramMapping]:
+              !/^[a-zA-Z_]\w*$/.test(clean0) && /^[a-zA-Z_]\w*$/.test(clean1)
+                ? filtered[1]
+                : filtered[0],
+          };
+        }
+      }
       const singleRes: Record<string, unknown> = { [paramMapping]: arg };
       applyMethodAliasDefaults(methodName, singleRes);
       return singleRes;

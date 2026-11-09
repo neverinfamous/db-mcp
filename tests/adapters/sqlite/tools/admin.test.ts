@@ -1570,6 +1570,51 @@ describe("Admin Tools", () => {
       const cmDet4 = await api.admin.detachDatabase(null, "cm_att_4");
       expect(cmDet4.success).toBe(true);
       expect(cmDet4.alias).toBe("cm_att_4");
+
+      const cmAtt5 = await api.admin.attachDatabase([":memory:", "cm_att_5"]);
+      expect(cmAtt5.success).toBe(true);
+      expect(cmAtt5.alias).toBe("cm_att_5");
+
+      const cmDet5 = await api.admin.detachDatabase(["cm_att_5"]);
+      expect(cmDet5.success).toBe(true);
+      expect(cmDet5.alias).toBe("cm_att_5");
+
+      const cmAtt6 = await api.admin.attachDatabase(
+        new Set(["cm_att_6", ":memory:"]),
+      );
+      expect(cmAtt6.success).toBe(true);
+      expect(cmAtt6.alias).toBe("cm_att_6");
+
+      const cmDet6 = await api.admin.detachDatabase([":memory:", "cm_att_6"]);
+      expect(cmDet6.success).toBe(true);
+      expect(cmDet6.alias).toBe("cm_att_6");
+
+      const cmAtt7 = await api.admin.attachDatabase(
+        new Map([
+          ["filepath", [":memory:"]],
+          ["alias", new Set(['"[cm_att_7]"'])],
+        ]),
+      );
+      expect(cmAtt7.success).toBe(true);
+      expect(cmAtt7.alias).toBe("cm_att_7");
+
+      const cmDet7 = await api.admin.detachDatabase(
+        new Map([["alias", ["cm_att_7"]]]),
+      );
+      expect(cmDet7.success).toBe(true);
+      expect(cmDet7.alias).toBe("cm_att_7");
+
+      const cmAtt8 = await api.admin.attachDatabase({
+        filepath: "   ",
+        filePath: ":memory:",
+        alias: "cm_att_8",
+      });
+      expect(cmAtt8.success).toBe(true);
+      expect(cmAtt8.alias).toBe("cm_att_8");
+
+      const cmDet8 = await api.admin.detachDatabase(null, undefined, ["cm_att_8"]);
+      expect(cmDet8.success).toBe(true);
+      expect(cmDet8.alias).toBe("cm_att_8");
     });
 
     it("should reject setting unsafe pragma", async () => {

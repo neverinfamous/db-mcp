@@ -22,31 +22,69 @@ const unwrapPathQuotes = (rawVal: unknown): unknown => {
   return hasBalancedQuotes ? t.slice(1, -1).trim() : t;
 };
 
+const ATTACH_PATH_ALIASES = ["filePath", "file_path", "path", "file", "targetPath", "target_path", "sourcePath", "source_path"] as const;
+const ATTACH_SCHEMA_ALIASES = ["schema", "database", "db", "name", "target"] as const;
+
+const isNonBlankAliasVal = (v: unknown): boolean =>
+  typeof v === "string" &&
+  unquoteIdentifier(String(unwrapPathQuotes(v)).trim()).trim().length > 0;
+
+const isAttachPathLike = (s: string): boolean => {
+  const u = String(unwrapPathQuotes(s));
+  return s.trim() === "" || u === "" || u.toLowerCase() === ":memory:" || /[\\/.:]/.test(s);
+};
+
 const unwrapBackupSchemaInput = (val: unknown, primaryKey: string, secondaryKey?: string): unknown => {
   if (val instanceof Map || Object.prototype.toString.call(val) === "[object Map]") {
     return Object.fromEntries(val as Iterable<[unknown, unknown]>);
   }
-  const listVal =
+  const rawList =
     val instanceof Set || Object.prototype.toString.call(val) === "[object Set]"
       ? Array.from(val as Iterable<unknown>)
       : Array.isArray(val)
         ? (val as unknown[])
         : undefined;
-  if (listVal !== undefined) {
+  if (rawList !== undefined) {
+    const listVal = rawList.some((x) => x !== null && x !== undefined)
+      ? rawList.filter((x) => x !== null && x !== undefined)
+      : rawList;
     if (listVal.length === 1) return isRecord(listVal[0]) ? listVal[0] : { [primaryKey]: listVal[0] };
-    if (listVal.length === 2 && secondaryKey !== undefined) {
-      if (typeof coerceBoolean(listVal[0]) === "boolean" && typeof listVal[1] === "string") {
-        return { [primaryKey]: listVal[1], [secondaryKey]: listVal[0] };
+    if (listVal.length >= 2) {
+      if (primaryKey === "alias" && secondaryKey === undefined) {
+        if (typeof listVal[0] === "string" && typeof listVal[1] === "string") {
+          const c0 = unquoteIdentifier(String(unwrapPathQuotes(listVal[0])).trim()).trim();
+          const c1 = unquoteIdentifier(String(unwrapPathQuotes(listVal[1])).trim()).trim();
+          return { alias: !/^[a-zA-Z_]\w*$/.test(c0) && /^[a-zA-Z_]\w*$/.test(c1) ? listVal[1] : listVal[0] };
+        }
+        return isRecord(listVal[0])
+          ? { ...listVal[0], ...(typeof listVal[1] === "string" && !["alias", ...ATTACH_SCHEMA_ALIASES].some((k) => isNonBlankAliasVal((listVal[0] as Record<string, unknown>)[k])) ? { alias: listVal[1] } : {}) }
+          : isRecord(listVal[1]) ? { alias: listVal[0], ...listVal[1] } : { alias: listVal[0] };
       }
-      return { [primaryKey]: listVal[0], ...(isRecord(listVal[1]) ? listVal[1] : { [secondaryKey]: listVal[1] }) };
+      if (secondaryKey !== undefined) {
+        if (typeof coerceBoolean(listVal[0]) === "boolean" && typeof listVal[1] === "string") {
+          return { [primaryKey]: listVal[1], [secondaryKey]: listVal[0] };
+        }
+        if (primaryKey === "filepath" && secondaryKey === "alias") {
+          if (typeof listVal[0] === "string" && typeof listVal[1] === "string") {
+            const c0 = unquoteIdentifier(String(unwrapPathQuotes(listVal[0])).trim()).trim();
+            if (/^[a-zA-Z_]\w*$/.test(c0) && isAttachPathLike(listVal[1])) {
+              return { alias: listVal[0], filepath: listVal[1], ...(isRecord(listVal[2]) ? listVal[2] : {}) };
+            }
+          } else if (typeof listVal[0] === "string" && isRecord(listVal[1])) {
+            const c0 = unquoteIdentifier(String(unwrapPathQuotes(listVal[0])).trim()).trim();
+            const hasAlias = ["alias", ...ATTACH_SCHEMA_ALIASES].some((k) => isNonBlankAliasVal((listVal[1] as Record<string, unknown>)[k]));
+            if (/^[a-zA-Z_]\w*$/.test(c0) && !hasAlias) return { alias: listVal[0], ...listVal[1] };
+          } else if (isRecord(listVal[0]) && typeof listVal[1] === "string") {
+            const hasAlias = ["alias", ...ATTACH_SCHEMA_ALIASES].some((k) => isNonBlankAliasVal((listVal[0] as Record<string, unknown>)[k]));
+            return hasAlias ? { ...listVal[0], filepath: listVal[1] } : { ...listVal[0], alias: listVal[1] };
+          }
+        }
+        return { [primaryKey]: listVal[0], ...(isRecord(listVal[1]) ? listVal[1] : { [secondaryKey]: listVal[1] }) };
+      }
     }
   }
   return val;
 };
-
-const isNonBlankAliasVal = (v: unknown): boolean =>
-  typeof v === "string" &&
-  unquoteIdentifier(String(unwrapPathQuotes(v)).trim()).trim().length > 0;
 
 const stripNullAliasFields = (
   val: unknown,
@@ -79,25 +117,15 @@ const stripNullAliasFields = (
 
 const backupPathField = z.preprocess(
   unwrapPathQuotes,
-  z
-    .string()
-    .trim()
-    .min(1, "Target path cannot be empty")
-    .max(1024, "Path exceeds maximum allowed length of 1024 characters"),
+  z.string().trim().min(1, "Target path cannot be empty").max(1024, "Path exceeds maximum allowed length of 1024 characters"),
 );
 
 export const BackupSchema = z.preprocess(
   (val) =>
     stripNullAliasFields(
       resolveAliasesMoved(unwrapBackupSchemaInput(val, "targetPath"), {
-        backupPath: "targetPath",
-        outputPath: "targetPath",
-        filePath: "targetPath",
-        filepath: "targetPath",
-        path: "targetPath",
-        file: "targetPath",
-        destination: "targetPath",
-        dest: "targetPath",
+        backupPath: "targetPath", outputPath: "targetPath", filePath: "targetPath", filepath: "targetPath",
+        path: "targetPath", file: "targetPath", destination: "targetPath", dest: "targetPath",
       }),
       ["backupPath", "outputPath", "filePath", "filepath", "path", "file", "destination", "dest"],
       "targetPath",
@@ -125,24 +153,14 @@ const coerceBoolean = (val: unknown): unknown => {
     if (lower === "true" || lower === "1" || lower === "yes" || lower === "on") return true;
     if (lower === "false" || lower === "0" || lower === "no" || lower === "off") return false;
   }
-  if (typeof val === "number") {
-    if (val === 1) return true;
-    if (val === 0) return false;
-  }
-  if (typeof val === "bigint") {
-    if (val === 1n) return true;
-    if (val === 0n) return false;
-  }
+  if (typeof val === "number") return val === 1 ? true : val === 0 ? false : val;
+  if (typeof val === "bigint") return val === 1n ? true : val === 0n ? false : val;
   return val;
 };
 
 const restorePathField = z.preprocess(
   unwrapPathQuotes,
-  z
-    .string()
-    .trim()
-    .min(1, "Source path cannot be empty")
-    .max(1024, "Path exceeds maximum allowed length of 1024 characters"),
+  z.string().trim().min(1, "Source path cannot be empty").max(1024, "Path exceeds maximum allowed length of 1024 characters"),
 );
 
 const RESTORE_PATH_ALIASES = [
@@ -156,10 +174,7 @@ export const RestoreSchema = z.preprocess(
     stripNullAliasFields(
       resolveAliasesMoved(
         unwrapBackupSchemaInput(val, "sourcePath", "allowTriggers"),
-        {
-          ...Object.fromEntries(RESTORE_PATH_ALIASES.map((k) => [k, "sourcePath"])),
-          allow_triggers: "allowTriggers",
-        },
+        { ...Object.fromEntries(RESTORE_PATH_ALIASES.map((k) => [k, "sourcePath"])), allow_triggers: "allowTriggers" },
       ),
       [...RESTORE_PATH_ALIASES, "allow_triggers"],
       "sourcePath",
@@ -179,13 +194,7 @@ export const RestoreSchema = z.preprocess(
       backup: restorePathField.optional().describe("Alias for sourcePath"),
       allowTriggers: z.preprocess(
         coerceBoolean,
-        z
-          .boolean()
-          .optional()
-          .default(false)
-          .describe(
-            "If true, allows triggers in the backup file to be restored. This is a security risk if the backup file is untrusted.",
-          ),
+        z.boolean().optional().default(false).describe("If true, allows triggers in the backup file to be restored. This is a security risk if the backup file is untrusted."),
       ),
     })
     .strict(),
@@ -193,11 +202,7 @@ export const RestoreSchema = z.preprocess(
 
 const verifyPathField = z.preprocess(
   unwrapPathQuotes,
-  z
-    .string()
-    .trim()
-    .min(1, "Backup path cannot be empty")
-    .max(1024, "Path exceeds maximum allowed length of 1024 characters"),
+  z.string().trim().min(1, "Backup path cannot be empty").max(1024, "Path exceeds maximum allowed length of 1024 characters"),
 );
 
 const VERIFY_PATH_ALIASES = [
@@ -233,7 +238,8 @@ export const VerifyBackupSchema = z.preprocess(
 );
 
 const attachPathFieldSchema = z.preprocess(
-  (val) => {
+  (rawVal) => {
+    const val = unwrapSingleCollectionItem(rawVal);
     if (typeof val === "string") {
       if (val === "") return "";
       const trimmed = val.trim();
@@ -257,8 +263,12 @@ const attachPathFieldSchema = z.preprocess(
 );
 
 const attachedAliasFieldSchema = z.preprocess(
-  (val) =>
-    typeof val === "string" ? unquoteIdentifier(val.trim()).trim() : val,
+  (rawVal) => {
+    const val = unwrapSingleCollectionItem(rawVal);
+    return typeof val === "string"
+      ? unquoteIdentifier(String(unwrapPathQuotes(val)).trim()).trim()
+      : val;
+  },
   z
     .string()
     .trim()
@@ -269,28 +279,45 @@ const attachedAliasFieldSchema = z.preprocess(
     ),
 );
 
-const ATTACH_PATH_ALIASES = ["filePath", "file_path", "path", "file", "targetPath", "target_path", "sourcePath", "source_path"] as const;
-const ATTACH_SCHEMA_ALIASES = ["schema", "database", "db", "name", "target"] as const;
-
 const normalizeQuotedEmptyAlias = (val: unknown): unknown => {
   if (!isRecord(val)) return val;
+  const copy: Record<string, unknown> = { ...val };
   if (
-    typeof val["alias"] === "string" &&
-    !isNonBlankAliasVal(val["alias"]) &&
-    ATTACH_SCHEMA_ALIASES.some((k) => isNonBlankAliasVal(val[k]))
+    typeof copy["alias"] === "string" &&
+    !isNonBlankAliasVal(copy["alias"]) &&
+    ATTACH_SCHEMA_ALIASES.some((k) => isNonBlankAliasVal(copy[k]))
   ) {
-    return { ...val, alias: "" };
+    copy["alias"] = "";
   }
-  return val;
+  const fp = copy["filepath"];
+  if (
+    typeof fp === "string" &&
+    fp.length > 0 &&
+    String(unwrapPathQuotes(fp)).length === 0 &&
+    !['""', "''", "``"].includes(fp.trim()) &&
+    ATTACH_PATH_ALIASES.some(
+      (k) =>
+        typeof copy[k] === "string" &&
+        (copy[k] === "" ||
+          String(unwrapPathQuotes(copy[k])).length > 0 ||
+          ['""', "''", "``"].includes(copy[k].trim())),
+    )
+  ) {
+    Reflect.deleteProperty(copy, "filepath");
+  }
+  return copy;
 };
 
 export const AttachDatabaseSchema = z.preprocess(
   (val) => {
     const resolved = stripNullAliasFields(
-      resolveAliasesMoved(normalizeQuotedEmptyAlias(val), {
-        ...Object.fromEntries(ATTACH_PATH_ALIASES.map((k) => [k, "filepath"])),
-        ...Object.fromEntries(ATTACH_SCHEMA_ALIASES.map((k) => [k, "alias"])),
-      }),
+      resolveAliasesMoved(
+        normalizeQuotedEmptyAlias(unwrapBackupSchemaInput(val, "filepath", "alias")),
+        {
+          ...Object.fromEntries(ATTACH_PATH_ALIASES.map((k) => [k, "filepath"])),
+          ...Object.fromEntries(ATTACH_SCHEMA_ALIASES.map((k) => [k, "alias"])),
+        },
+      ),
       [...ATTACH_PATH_ALIASES],
       "filepath",
     );
@@ -298,9 +325,7 @@ export const AttachDatabaseSchema = z.preprocess(
   },
   z
     .object({
-      filepath: attachPathFieldSchema.describe(
-        "Path to the database file to attach (use '' for unnamed temporary database, or ':memory:' for in-memory)",
-      ),
+      filepath: attachPathFieldSchema.describe("Path to the database file to attach (use '' for unnamed temporary database, or ':memory:' for in-memory)"),
       filePath: attachPathFieldSchema.optional().describe("Alias for filepath"),
       file_path: attachPathFieldSchema.optional().describe("Alias for filepath"),
       path: attachPathFieldSchema.optional().describe("Alias for filepath"),
@@ -309,9 +334,7 @@ export const AttachDatabaseSchema = z.preprocess(
       target_path: attachPathFieldSchema.optional().describe("Alias for filepath"),
       sourcePath: attachPathFieldSchema.optional().describe("Alias for filepath"),
       source_path: attachPathFieldSchema.optional().describe("Alias for filepath"),
-      alias: attachedAliasFieldSchema.describe(
-        "Schema alias for the attached database (e.g., 'analytics')",
-      ),
+      alias: attachedAliasFieldSchema.describe("Schema alias for the attached database (e.g., 'analytics')"),
       schema: attachedAliasFieldSchema.optional().describe("Alias for alias"),
       database: attachedAliasFieldSchema.optional().describe("Alias for alias"),
       db: attachedAliasFieldSchema.optional().describe("Alias for alias"),
@@ -325,7 +348,7 @@ export const DetachDatabaseSchema = z.preprocess(
   (val) => {
     const resolved = stripNullAliasFields(
       resolveAliasesMoved(
-        normalizeQuotedEmptyAlias(val),
+        normalizeQuotedEmptyAlias(unwrapBackupSchemaInput(val, "alias")),
         Object.fromEntries(ATTACH_SCHEMA_ALIASES.map((k) => [k, "alias"])),
       ),
       [...ATTACH_SCHEMA_ALIASES],
@@ -342,9 +365,7 @@ export const DetachDatabaseSchema = z.preprocess(
   },
   z
     .object({
-      alias: attachedAliasFieldSchema.describe(
-        "Schema alias of the database to detach (cannot be 'main' or 'temp')",
-      ),
+      alias: attachedAliasFieldSchema.describe("Schema alias of the database to detach (cannot be 'main' or 'temp')"),
       schema: attachedAliasFieldSchema.optional().describe("Alias for alias"),
       database: attachedAliasFieldSchema.optional().describe("Alias for alias"),
       db: attachedAliasFieldSchema.optional().describe("Alias for alias"),
@@ -356,18 +377,10 @@ export const DetachDatabaseSchema = z.preprocess(
 
 const dumpPathField = z.preprocess(
   unwrapPathQuotes,
-  z
-    .string()
-    .trim()
-    .min(1, "Output path cannot be empty")
-    .max(1024, "Path exceeds maximum allowed length of 1024 characters"),
+  z.string().trim().min(1, "Output path cannot be empty").max(1024, "Path exceeds maximum allowed length of 1024 characters"),
 );
 
-const dumpSchemaField = z
-  .string()
-  .trim()
-  .min(1, "Schema cannot be empty")
-  .max(100, "Schema name exceeds maximum allowed length of 100 characters");
+const dumpSchemaField = z.string().trim().min(1, "Schema cannot be empty").max(100, "Schema name exceeds maximum allowed length of 100 characters");
 
 const DUMP_PATH_ALIASES = [
   "output_path", "targetPath", "target_path", "backupPath", "backup_path",
@@ -395,17 +408,11 @@ export const SqlDumpSchema = z.preprocess(
   },
   z
     .object({
-      schema: dumpSchemaField
-        .optional()
-        .describe(
-          "Specific schema to dump (e.g., 'main', 'temp', or an attached database name). Defaults to main.",
-        ),
+      schema: dumpSchemaField.optional().describe("Specific schema to dump (e.g., 'main', 'temp', or an attached database name). Defaults to main."),
       database: dumpSchemaField.optional().describe("Alias for schema"),
       alias: dumpSchemaField.optional().describe("Alias for schema"),
       db: dumpSchemaField.optional().describe("Alias for schema"),
-      outputPath: dumpPathField.describe(
-        "Absolute path where the SQL text dump file will be written (e.g. '/path/to/dump.sql')",
-      ),
+      outputPath: dumpPathField.describe("Absolute path where the SQL text dump file will be written (e.g. '/path/to/dump.sql')"),
       targetPath: dumpPathField.optional().describe("Alias for outputPath"),
       backupPath: dumpPathField.optional().describe("Alias for outputPath"),
       dumpPath: dumpPathField.optional().describe("Alias for outputPath"),
@@ -421,71 +428,59 @@ export const SqlDumpSchema = z.preprocess(
     .strict(),
 );
 
-export const BackupOutputSchema = z
-  .object({
-    success: z.boolean(),
-    message: z.string().optional(),
-    path: z.string().optional(),
-    sizeBytes: z.number().optional(),
-    durationMs: z.number().optional(),
-    wasmLimitation: z.boolean().optional(),
-    note: z.string().optional(),
-  })
-  .extend(ErrorResponseFields.shape);
+export const BackupOutputSchema = z.object({
+  success: z.boolean(),
+  message: z.string().optional(),
+  path: z.string().optional(),
+  sizeBytes: z.number().optional(),
+  durationMs: z.number().optional(),
+  wasmLimitation: z.boolean().optional(),
+  note: z.string().optional(),
+}).extend(ErrorResponseFields.shape);
 
-export const SqlDumpOutputSchema = z
-  .object({
-    success: z.boolean(),
-    message: z.string().optional(),
-    path: z.string().optional(),
-    durationMs: z.number().optional(),
-    wasmLimitation: z.boolean().optional(),
-  })
-  .extend(ErrorResponseFields.shape);
+export const SqlDumpOutputSchema = z.object({
+  success: z.boolean(),
+  message: z.string().optional(),
+  path: z.string().optional(),
+  durationMs: z.number().optional(),
+  wasmLimitation: z.boolean().optional(),
+}).extend(ErrorResponseFields.shape);
 
-export const RestoreOutputSchema = z
-  .object({
-    success: z.boolean(),
-    message: z.string().optional(),
-    sourcePath: z.string().optional(),
-    durationMs: z.number().optional(),
-    wasmLimitation: z.boolean().optional(),
-    skippedTables: z.array(z.string()).optional(),
-    note: z.string().optional(),
-  })
-  .extend(ErrorResponseFields.shape);
+export const RestoreOutputSchema = z.object({
+  success: z.boolean(),
+  message: z.string().optional(),
+  sourcePath: z.string().optional(),
+  durationMs: z.number().optional(),
+  wasmLimitation: z.boolean().optional(),
+  skippedTables: z.array(z.string()).optional(),
+  note: z.string().optional(),
+}).extend(ErrorResponseFields.shape);
 
-export const VerifyBackupOutputSchema = z
-  .object({
-    success: z.boolean(),
-    valid: z.boolean().optional(),
-    pageCount: z.number().optional(),
-    pageSize: z.number().optional(),
-    integrity: z.enum(["ok", "errors_found"]).optional(),
-    messages: z.array(z.string()).optional(),
-    message: z.string().optional(),
-    wasmLimitation: z.boolean().optional(),
-    backupPath: z.string().optional(),
-  })
-  .extend(ErrorResponseFields.shape);
+export const VerifyBackupOutputSchema = z.object({
+  success: z.boolean(),
+  valid: z.boolean().optional(),
+  pageCount: z.number().optional(),
+  pageSize: z.number().optional(),
+  integrity: z.enum(["ok", "errors_found"]).optional(),
+  messages: z.array(z.string()).optional(),
+  message: z.string().optional(),
+  wasmLimitation: z.boolean().optional(),
+  backupPath: z.string().optional(),
+}).extend(ErrorResponseFields.shape);
 
-export const AttachDatabaseOutputSchema = z
-  .object({
-    success: z.boolean(),
-    message: z.string().optional(),
-    alias: z.string().optional(),
-    filepath: z.string().optional(),
-    wasmLimitation: z.boolean().optional(),
-  })
-  .extend(ErrorResponseFields.shape);
+export const AttachDatabaseOutputSchema = z.object({
+  success: z.boolean(),
+  message: z.string().optional(),
+  alias: z.string().optional(),
+  filepath: z.string().optional(),
+  wasmLimitation: z.boolean().optional(),
+}).extend(ErrorResponseFields.shape);
 
-export const DetachDatabaseOutputSchema = z
-  .object({
-    success: z.boolean(),
-    message: z.string().optional(),
-    alias: z.string().optional(),
-  })
-  .extend(ErrorResponseFields.shape);
+export const DetachDatabaseOutputSchema = z.object({
+  success: z.boolean(),
+  message: z.string().optional(),
+  alias: z.string().optional(),
+}).extend(ErrorResponseFields.shape);
 
 export type BackupInput = z.infer<typeof BackupSchema>;
 export type RestoreInput = z.infer<typeof RestoreSchema>;
