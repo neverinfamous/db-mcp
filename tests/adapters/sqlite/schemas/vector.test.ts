@@ -356,6 +356,46 @@ describe("Vector Schemas Coercion", () => {
         id: [1, 2],
       }).success,
     ).toBe(false);
+
+    // VectorDistanceSchema: wrapped document objects with metadata keys colliding with generic aliases (type, mode, source, items, values)
+    const wrappedDoc1 = {
+      id: 1,
+      type: "article",
+      mode: "draft",
+      source: "Smith, John",
+      items: ["tag1", "tag2"],
+      values: "alpha, beta",
+      vector: [3, 0],
+    };
+    const wrappedDoc2 = {
+      id: 2,
+      type: "article",
+      mode: "published",
+      source: "wikipedia",
+      x: 10,
+      y: 20,
+      vector: [0, 4],
+    };
+    const distWrappedDocs = VectorDistanceSchema.parse({
+      vector1: wrappedDoc1,
+      vector2: wrappedDoc2,
+    });
+    expect(distWrappedDocs.vector1).toEqual([3, 0]);
+    expect(distWrappedDocs.vector2).toEqual([0, 4]);
+    expect(distWrappedDocs.metric).toBe("cosine");
+
+    const distWrappedValidGenericMetric = VectorDistanceSchema.parse({
+      vector1: { vector: [3, 0], type: "l2_distance" },
+      vector2: { vector: [0, 4], mode: "draft" },
+    });
+    expect(distWrappedValidGenericMetric.metric).toBe("euclidean");
+
+    expect(
+      VectorDistanceSchema.safeParse({
+        vector1: { vector: [3, 0], metric: "invalid_metric" },
+        vector2: { vector: [0, 4] },
+      }).success,
+    ).toBe(false);
   });
 });
 

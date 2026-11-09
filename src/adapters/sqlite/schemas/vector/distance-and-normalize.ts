@@ -51,47 +51,68 @@ const VECTOR_DISTANCE_ALIASES: Record<string, string> = {
   algo: "metric", mode: "metric", measure: "metric",
 };
 
-const extractWrappedVector = (v: unknown): unknown => {
-  if (
-    typeof v !== "object" ||
-    v === null ||
-    Array.isArray(v) ||
-    isVectorLikeValue(v) ||
-    isMapInstance(v)
-  ) {
-    return undefined;
-  }
-  const rec = v as Record<string, unknown>;
-  const hasDistanceVectorAlias = Object.keys(rec).some(
-    (k) =>
-      k === "vector1" ||
-      k === "vector2" ||
-      k === "vectors" ||
-      (k in VECTOR_DISTANCE_ALIASES &&
-        VECTOR_DISTANCE_ALIASES[k] !== "metric"),
+const GENERIC_DISTANCE_VECTOR_ALIASES = new Set([
+  "a", "b", "x", "y", "first", "second", "left", "right",
+  "source", "target", "from", "to", "pair", "items", "tuple",
+]);
+const EXPLICIT_DISTANCE_METRIC_KEYS = [
+  "metric", "distanceMetric", "similarityMetric", "distance_metric", "similarity_metric",
+] as const;
+const GENERIC_DISTANCE_METRIC_ALIASES = [
+  "type", "method", "algorithm", "algo", "mode", "measure",
+] as const;
+
+const isCoercibleNumericVector = (v: unknown): boolean => {
+  if (!isVectorLikeValue(v)) return false;
+  const coerced = coerceNumberArray(v);
+  return (
+    Array.isArray(coerced) &&
+    coerced.length > 0 &&
+    coerced.every((n) => typeof n === "number" && Number.isFinite(n))
   );
+};
+
+const isPlainDistanceRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" &&
+  v !== null &&
+  !Array.isArray(v) &&
+  !isVectorLikeValue(v) &&
+  !isMapInstance(v);
+
+const extractWrappedVector = (v: unknown): unknown => {
+  if (!isPlainDistanceRecord(v)) return undefined;
+  const hasDistanceVectorAlias = Object.keys(v).some((k) => {
+    if (k === "vector1" || k === "vector2" || k === "vectors") return true;
+    if (!(k in VECTOR_DISTANCE_ALIASES) || VECTOR_DISTANCE_ALIASES[k] === "metric") {
+      return false;
+    }
+    if (!GENERIC_DISTANCE_VECTOR_ALIASES.has(k)) return true;
+    return isCoercibleNumericVector(v[k]) || extractVectorPairTuple(v[k]) !== undefined;
+  });
   if (hasDistanceVectorAlias) return undefined;
   for (const key of ["vector", "vec", "embedding", "values", "normalized"]) {
-    if (isVectorLikeValue(rec[key])) return rec[key];
+    if (isCoercibleNumericVector(v[key])) return v[key];
+  }
+  for (const key of ["vector", "vec", "embedding", "values", "normalized"]) {
+    if (isVectorLikeValue(v[key])) return v[key];
   }
   return undefined;
 };
 
 const extractMetricFromWrappedVector = (v: unknown): unknown => {
-  if (
-    typeof v !== "object" ||
-    v === null ||
-    Array.isArray(v) ||
-    isVectorLikeValue(v) ||
-    isMapInstance(v)
-  ) {
-    return undefined;
+  if (!isPlainDistanceRecord(v)) return undefined;
+  for (const key of EXPLICIT_DISTANCE_METRIC_KEYS) {
+    if (v[key] !== undefined && v[key] !== null) return v[key];
   }
-  const rec = resolveAliases(v, VECTOR_DISTANCE_ALIASES) as Record<
-    string,
-    unknown
-  >;
-  return rec["metric"];
+  for (const key of GENERIC_DISTANCE_METRIC_ALIASES) {
+    if (v[key] !== undefined && v[key] !== null) {
+      const normalized = normalizeVectorMetric(v[key]);
+      if (normalized === "cosine" || normalized === "euclidean" || normalized === "dot") {
+        return v[key];
+      }
+    }
+  }
+  return undefined;
 };
 
 const isVectorOrWrappedVector = (v: unknown): boolean =>
@@ -107,10 +128,7 @@ const isMetricLikeString = (v: unknown): v is string =>
 
 const extractVectorPairTuple = (v: unknown): [unknown, unknown] | undefined => {
   let candidate: unknown = v;
-  if (
-    v instanceof Set ||
-    Object.prototype.toString.call(v) === "[object Set]"
-  ) {
+  if (v instanceof Set || Object.prototype.toString.call(v) === "[object Set]") {
     candidate = Array.from(v as Iterable<unknown>);
   } else if (typeof v === "string" && v.trim().startsWith("[")) {
     try {
@@ -134,24 +152,18 @@ const extractVectorPairTuple = (v: unknown): [unknown, unknown] | undefined => {
 };
 
 const fillSingleFallbackVectorKey = (target: Record<string, unknown>): void => {
-  if (target["vector1"] !== undefined && target["vector2"] === undefined) {
-    for (const key of ["vector", "vec", "embedding", "values", "normalized"]) {
-      if (isVectorLikeValue(target[key])) {
-        target["vector2"] = target[key];
-        Reflect.deleteProperty(target, key);
-        break;
-      }
-    }
-  } else if (
-    target["vector2"] !== undefined &&
-    target["vector1"] === undefined
-  ) {
-    for (const key of ["vector", "vec", "embedding", "values", "normalized"]) {
-      if (isVectorLikeValue(target[key])) {
-        target["vector1"] = target[key];
-        Reflect.deleteProperty(target, key);
-        break;
-      }
+  const missingKey =
+    target["vector1"] !== undefined && target["vector2"] === undefined
+      ? "vector2"
+      : target["vector2"] !== undefined && target["vector1"] === undefined
+        ? "vector1"
+        : undefined;
+  if (missingKey === undefined) return;
+  for (const key of ["vector", "vec", "embedding", "values", "normalized"]) {
+    if (isVectorLikeValue(target[key])) {
+      target[missingKey] = target[key];
+      Reflect.deleteProperty(target, key);
+      break;
     }
   }
 };
