@@ -265,37 +265,24 @@ export function normalizeSingleArgAdminIntrospection(
   ) {
     return { schema: arg };
   }
+  const cleanUnquoted = (v: unknown): string =>
+    typeof v === "string"
+      ? v.trim().replace(/^["'`[]|["'`\]]$/g, "").trim().toLowerCase()
+      : "";
+  const isBoolOr01 = (v: unknown): boolean =>
+    typeof v === "boolean" ||
+    typeof v === "number" ||
+    typeof v === "bigint" ||
+    ["true", "false", "1", "0"].includes(cleanUnquoted(v));
+
   if (
     methodName === "schemaSnapshot" ||
     methodName === "snapshot" ||
     scopedKey === "introspection.schemaSnapshot" ||
     scopedKey === "introspection.snapshot"
   ) {
-    if (
-      typeof arg === "boolean" ||
-      typeof arg === "number" ||
-      typeof arg === "bigint" ||
-      (typeof arg === "string" &&
-        ["true", "false", "1", "0"].includes(
-          arg
-            .trim()
-            .replace(/^["'`]|["'`]$/g, "")
-            .trim()
-            .toLowerCase(),
-        ))
-    ) {
-      return { compact: arg };
-    }
-    if (
-      typeof arg === "string" &&
-      arg
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim()
-        .toLowerCase() === "main"
-    ) {
-      return { schema: arg };
-    }
+    if (isBoolOr01(arg)) return { compact: arg };
+    if (cleanUnquoted(arg) === "main") return { schema: arg };
   }
   if (
     methodName === "dependencyGraph" ||
@@ -303,31 +290,8 @@ export function normalizeSingleArgAdminIntrospection(
     scopedKey === "introspection.dependencyGraph" ||
     scopedKey === "introspection.deps"
   ) {
-    if (
-      typeof arg === "boolean" ||
-      typeof arg === "number" ||
-      typeof arg === "bigint" ||
-      (typeof arg === "string" &&
-        ["true", "false", "1", "0"].includes(
-          arg
-            .trim()
-            .replace(/^["'`]|["'`]$/g, "")
-            .trim()
-            .toLowerCase(),
-        ))
-    ) {
-      return { includeRowCounts: arg };
-    }
-    if (
-      typeof arg === "string" &&
-      arg
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim()
-        .toLowerCase() === "main"
-    ) {
-      return { schema: arg };
-    }
+    if (isBoolOr01(arg)) return { includeRowCounts: arg };
+    if (cleanUnquoted(arg) === "main") return { schema: arg };
   }
   if (
     methodName === "topologicalSort" ||
@@ -335,83 +299,25 @@ export function normalizeSingleArgAdminIntrospection(
     scopedKey === "introspection.topologicalSort" ||
     scopedKey === "introspection.toposort"
   ) {
-    if (
-      typeof arg === "boolean" ||
-      typeof arg === "number" ||
-      typeof arg === "bigint" ||
-      (typeof arg === "string" &&
-        ["true", "false", "1", "0"].includes(
-          arg
-            .trim()
-            .replace(/^["'`]|["'`]$/g, "")
-            .trim()
-            .toLowerCase(),
-        ))
-    ) {
-      return { excludeSystemTables: arg };
-    }
-    if (
-      typeof arg === "string" &&
-      arg
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim()
-        .toLowerCase() === "main"
-    ) {
-      return { schema: arg };
-    }
+    if (isBoolOr01(arg)) return { excludeSystemTables: arg };
+    if (cleanUnquoted(arg) === "main") return { schema: arg };
   }
   if (
     methodName === "constraintAnalysis" ||
-    (methodName === "constraints" &&
-      groupName !== "schema" &&
-      groupName !== "core") ||
+    (methodName === "constraints" && groupName !== "schema" && groupName !== "core") ||
     scopedKey === "introspection.constraintAnalysis" ||
     scopedKey === "introspection.constraints"
   ) {
-    if (
-      typeof arg === "boolean" ||
-      typeof arg === "number" ||
-      typeof arg === "bigint" ||
-      (typeof arg === "string" &&
-        ["true", "false", "1", "0"].includes(
-          arg
-            .trim()
-            .replace(/^["'`]|["'`]$/g, "")
-            .trim()
-            .toLowerCase(),
-        ))
-    ) {
-      return { excludeSystemTables: arg };
-    }
-    if (Array.isArray(arg)) {
-      return { checks: arg };
-    }
-    if (
-      typeof arg === "string" &&
-      arg
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim()
-        .toLowerCase() === "main"
-    ) {
-      return { schema: arg };
-    }
+    if (isBoolOr01(arg)) return { excludeSystemTables: arg };
+    if (Array.isArray(arg)) return { checks: arg };
+    if (cleanUnquoted(arg) === "main") return { schema: arg };
   }
   if (
     (methodName === "storageAnalysis" ||
       methodName === "storage" ||
       scopedKey === "introspection.storageAnalysis" ||
       scopedKey === "introspection.storage") &&
-    (typeof arg === "boolean" ||
-      (typeof arg === "string" &&
-        ["true", "false"].includes(
-          arg
-            .trim()
-            .replace(/^["'`]|["'`]$/g, "")
-            .trim()
-            .toLowerCase(),
-        )))
+    (typeof arg === "boolean" || ["true", "false"].includes(cleanUnquoted(arg)))
   ) {
     return { includeTableDetails: arg };
   }
@@ -432,17 +338,42 @@ export function normalizeSingleArgAdminIntrospection(
       scopedKey === "performance.bloatRisk" ||
       scopedKey === "performance.bloat" ||
       scopedKey === "performance.detectBloat") &&
-    (typeof arg === "boolean" ||
-      (typeof arg === "string" &&
-        ["true", "false"].includes(
-          arg
-            .trim()
-            .replace(/^([`"'])(.*)\1$/, "$2")
-            .trim()
-            .toLowerCase(),
-        )))
+    (typeof arg === "boolean" || ["true", "false"].includes(cleanUnquoted(arg)))
   ) {
     return { includeZeroRisk: arg };
+  }
+  if (
+    (methodName === "queryPlan" ||
+      methodName === "plan" ||
+      methodName === "explain" ||
+      scopedKey === "introspection.queryPlan" ||
+      scopedKey === "introspection.plan" ||
+      scopedKey === "introspection.explain") &&
+    Array.isArray(arg)
+  ) {
+    const arr = arg as unknown[];
+    if (arr.length === 0) return { sql: "" };
+    if (arr.length === 1) {
+      return typeof arr[0] === "object" && arr[0] !== null && !Array.isArray(arr[0])
+        ? (arr[0] as Record<string, unknown>)
+        : { sql: arr[0] };
+    }
+    const second = arr[1];
+    const isBindCollection =
+      Array.isArray(second) ||
+      second instanceof Set ||
+      Object.prototype.toString.call(second) === "[object Set]" ||
+      second instanceof Map ||
+      Object.prototype.toString.call(second) === "[object Map]" ||
+      (typeof second === "object" &&
+        second !== null &&
+        !(second instanceof Date) &&
+        Object.prototype.toString.call(second) !== "[object Date]" &&
+        !ArrayBuffer.isView(second));
+    return {
+      sql: arr[0],
+      parameters: arr.length === 2 && isBindCollection ? second : arr.slice(1),
+    };
   }
   if (
     methodName === "indexAudit" ||
@@ -451,38 +382,20 @@ export function normalizeSingleArgAdminIntrospection(
     scopedKey === "introspection.audit" ||
     scopedKey === "introspection.indexes"
   ) {
-    if (
-      typeof arg === "boolean" ||
-      arg === 1 ||
-      arg === 0 ||
-      arg === 1n ||
-      arg === 0n ||
-      (typeof arg === "string" &&
-        ["true", "false", "1", "0"].includes(
-          arg
-            .trim()
-            .replace(/^["'`]|["'`]$/g, "")
-            .trim()
-            .toLowerCase(),
-        ))
-    ) {
-      return { excludeSystemTables: arg };
-    }
+    if (isBoolLikeItem(arg)) return { excludeSystemTables: arg };
     if (Array.isArray(arg)) {
+      const arr = arg as unknown[];
+      if (arr.length === 0) return {};
+      if (
+        arr.length === 1 &&
+        typeof arr[0] === "string" &&
+        !/^\s*(?:\/\*[\s\S]*?\*\/\s*|--[^\r\n]*(?:\r?\n|$)\s*|;\s*)*(?:EXPLAIN\b[\s\S]*?)?(?:SELECT|WITH|UPDATE|DELETE|INSERT|REPLACE|VALUES)\b/i.test(arr[0])
+      ) {
+        return normalizeSingleArgAdminIntrospection(arr[0], methodName, scopedKey, groupName) ?? { table: arr[0] };
+      }
       return { recommendComposite: true, queriesToAnalyze: arg };
     }
-    if (
-      typeof arg === "string" &&
-      ["main", "temp"].includes(
-        arg
-          .trim()
-          .replace(/^["'`[]|["'`\]]$/g, "")
-          .trim()
-          .toLowerCase(),
-      )
-    ) {
-      return { schema: arg };
-    }
+    if (["main", "temp"].includes(cleanUnquoted(arg))) return { schema: arg };
   }
   return undefined;
 }

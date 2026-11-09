@@ -21,6 +21,7 @@ import {
   isExcludedSystemOrShadowTable,
 } from "./helpers.js";
 import { resolveExplicitSchema } from "../../schema/system-filters.js";
+import { resolveSwappedSchemaAndTable } from "../../schema/constraints-helpers.js";
 import {
   type IndexEntry,
   type AuditFinding,
@@ -34,10 +35,14 @@ import {
 function normalizeIndexAuditRawParams(params: unknown): unknown {
   if (typeof params !== "object" || params === null || Array.isArray(params)) return params;
   const copy = { ...(params as Record<string, unknown>) };
+  const isNonEmptySqlStr = (v: unknown): v is string =>
+    typeof v === "string" &&
+    v.trim().replace(/^([`"'])(.*)\1$/, "$2").trim() !== "";
   const singleSql =
-    [copy["query"], copy["sql"], copy["statement"]].find(
-      (v): v is string => typeof v === "string" && v.trim() !== "",
-    ) ?? copy["query"] ?? copy["sql"] ?? copy["statement"];
+    [copy["query"], copy["sql"], copy["statement"]].find(isNonEmptySqlStr) ??
+    copy["query"] ??
+    copy["sql"] ??
+    copy["statement"];
   const singleParams =
     copy["queryParams"] ?? copy["query_params"] ?? copy["parameters"] ?? copy["params"] ?? copy["values"] ?? copy["args"];
   const rawQueriesKey =
@@ -102,29 +107,79 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
         let indexQuery = `SELECT name, tbl_name, sql FROM main.sqlite_master WHERE type = 'index'`;
 
         if (input.schema !== undefined) {
-          let resolvedSchema: string;
-          try {
-            resolvedSchema = await resolveExplicitSchema(adapter, input.schema);
-          } catch (error: unknown) {
-            if (input.table !== undefined) {
-              try {
-                const swappedSchema = await resolveExplicitSchema(adapter, input.table);
-                resolvedSchema = swappedSchema;
+          let resolvedSchema: string | undefined;
+          if (input.table !== undefined) {
+            try {
+              const swapped = await resolveSwappedSchemaAndTable(
+                adapter,
+                input.schema,
+                input.table,
+              );
+              resolvedSchema = swapped.resolvedInputSchema;
+              input.table = swapped.tableInput;
+              input.schema = swapped.schemaInput;
+            } catch (error: unknown) {
+              const rawSchemaLower = input.schema
+                .trim()
+                .replace(/^["'`]|["'`]$/g, "")
+                .trim()
+                .toLowerCase();
+              const rawTableLower = input.table
+                .trim()
+                .replace(/^["'`]|["'`]$/g, "")
+                .trim()
+                .toLowerCase();
+              if (
+                input.minSeverity === undefined &&
+                (rawSchemaLower === "info" ||
+                  rawSchemaLower === "warning" ||
+                  rawSchemaLower === "error")
+              ) {
+                input.minSeverity = rawSchemaLower;
+                input.schema = undefined;
+              } else if (
+                input.minSeverity === undefined &&
+                (rawTableLower === "info" ||
+                  rawTableLower === "warning" ||
+                  rawTableLower === "error")
+              ) {
+                input.minSeverity = rawTableLower;
                 input.table = input.schema;
-                input.schema = swappedSchema;
-              } catch {
+                input.schema = undefined;
+              } else {
                 return formatHandlerError(error);
               }
-            } else {
-              return formatHandlerError(error);
+            }
+          } else {
+            try {
+              resolvedSchema = await resolveExplicitSchema(adapter, input.schema);
+            } catch (error: unknown) {
+              const rawSchemaLower = input.schema
+                .trim()
+                .replace(/^["'`]|["'`]$/g, "")
+                .trim()
+                .toLowerCase();
+              if (
+                input.minSeverity === undefined &&
+                (rawSchemaLower === "info" ||
+                  rawSchemaLower === "warning" ||
+                  rawSchemaLower === "error")
+              ) {
+                input.minSeverity = rawSchemaLower;
+                input.schema = undefined;
+              } else {
+                return formatHandlerError(error);
+              }
             }
           }
-          schemaParam = resolvedSchema;
-          schemaPrefix =
-            resolvedSchema.toLowerCase() === "main"
-              ? "main."
-              : `${quoteSingleIdentifier(resolvedSchema)}.`;
-          indexQuery = `SELECT name, tbl_name, sql FROM ${schemaPrefix}sqlite_master WHERE type = 'index'`;
+          if (resolvedSchema !== undefined) {
+            schemaParam = resolvedSchema;
+            schemaPrefix =
+              resolvedSchema.toLowerCase() === "main"
+                ? "main."
+                : `${quoteSingleIdentifier(resolvedSchema)}.`;
+            indexQuery = `SELECT name, tbl_name, sql FROM ${schemaPrefix}sqlite_master WHERE type = 'index'`;
+          }
         }
 
         if (input.table !== undefined) {
@@ -136,6 +191,11 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
           if (!resolved.ok) {
             const rawTrimmed = input.table.trim();
             const rawLower = rawTrimmed.replace(/^["'`]|["'`]$/g, "").trim().toLowerCase();
+            const parsedQueriesFromTable =
+              (input.queriesToAnalyze === undefined || input.queriesToAnalyze.length === 0) &&
+              (rawTrimmed.startsWith("[") || rawTrimmed.startsWith("{"))
+                ? IndexAuditSchema.safeParse({ queriesToAnalyze: rawTrimmed })
+                : undefined;
             if (
               resolved.response["code"] === "TABLE_NOT_FOUND" &&
               input.minSeverity === undefined &&
@@ -144,11 +204,23 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
               input.minSeverity = rawLower;
               input.table = undefined;
             } else if (
-              resolved.response["code"] === "TABLE_NOT_FOUND" &&
               (input.queriesToAnalyze === undefined || input.queriesToAnalyze.length === 0) &&
               isExplainableQuery(stripLeadingExplainAndComments(rawTrimmed))
             ) {
               input.queriesToAnalyze = [rawTrimmed];
+              input.recommendComposite ??= true;
+              input.table = undefined;
+            } else if (
+              parsedQueriesFromTable?.success === true &&
+              parsedQueriesFromTable.data.queriesToAnalyze !== undefined &&
+              parsedQueriesFromTable.data.queriesToAnalyze.length > 0 &&
+              parsedQueriesFromTable.data.queriesToAnalyze.every((q) =>
+                isExplainableQuery(
+                  stripLeadingExplainAndComments(typeof q === "string" ? q : q.sql),
+                ),
+              )
+            ) {
+              input.queriesToAnalyze = parsedQueriesFromTable.data.queriesToAnalyze;
               input.recommendComposite ??= true;
               input.table = undefined;
             } else if (

@@ -332,7 +332,14 @@ export function normalizeIntrospectionAuditAndPlan(
         !isSqlQueryLike(a) &&
         !isBoolLike(a),
     );
-    const hasOtherTableString = nonSpecialStrings.length > 0;
+    const hasTrailingObjTable = args.some((a) => {
+      if (!isRecord(a) || isBinaryOrDateValue(a)) return false;
+      return ["table", "tableName", "table_name", "target", "name", "tbl"].some(
+        (k) => typeof a[k] === "string" && stripQuotes(a[k]).length > 0,
+      );
+    });
+    const hasOtherTableString =
+      nonSpecialStrings.length > 0 || hasTrailingObjTable;
     const str0IsSchema =
       nonSpecialStrings[0] !== undefined &&
       isKnownSchemaStr(nonSpecialStrings[0]);
@@ -347,7 +354,8 @@ export function normalizeIntrospectionAuditAndPlan(
           !stripQuotes(nonSpecialStrings[0] ?? "").includes(".") &&
           stripQuotes(nonSpecialStrings[1] ?? "").includes(".")));
 
-    for (const arg of args) {
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i];
       if (
         (Array.isArray(arg) ||
           arg instanceof Set ||
@@ -401,7 +409,35 @@ export function normalizeIntrospectionAuditAndPlan(
           dynamicMapping.push("queriesToAnalyze");
         }
       } else {
-        const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
+        const remaining = args.slice(i + 1);
+        const laterHasTableStr = remaining.some(
+          (a) =>
+            typeof a === "string" &&
+            !isSeverityLike(a) &&
+            !isSqlQueryLike(a) &&
+            !isBoolLike(a) &&
+            !(singleStrIsSchema && isKnownSchemaStr(a)),
+        );
+        const laterHasSchemaStr = remaining.some(
+          (a) =>
+            typeof a === "string" &&
+            !isSeverityLike(a) &&
+            !isSqlQueryLike(a) &&
+            !isBoolLike(a) &&
+            (isKnownSchemaStr(a) || nonSpecialStrings.length >= 2),
+        );
+        const laterHasSeverity = remaining.some(isSeverityLike);
+        const laterHasQueries = remaining.some(isQueryCollectionOrItem);
+        const unclaimed = defaultRest.find(
+          (k) =>
+            !dynamicMapping.includes(k) &&
+            !(k === "table" && laterHasTableStr) &&
+            !(k === "schema" && laterHasSchemaStr) &&
+            !(k === "minSeverity" && laterHasSeverity) &&
+            !(k === "queriesToAnalyze" && laterHasQueries),
+        );
+        const fallback =
+          unclaimed ?? defaultRest.find((k) => !dynamicMapping.includes(k));
         if (fallback !== undefined) dynamicMapping.push(fallback);
       }
     }

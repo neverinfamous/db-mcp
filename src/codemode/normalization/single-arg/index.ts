@@ -124,9 +124,25 @@ export function normalizeSingleArg(
         methodName === "audit" ||
         scopedKey === "introspection.indexAudit" ||
         scopedKey === "introspection.audit" ||
-        scopedKey === "introspection.indexes"
+        scopedKey === "introspection.indexes" ||
+        methodName === "queryPlan" ||
+        methodName === "plan" ||
+        methodName === "explain" ||
+        scopedKey === "introspection.queryPlan" ||
+        scopedKey === "introspection.plan" ||
+        scopedKey === "introspection.explain"
       ) {
-        return { recommendComposite: true, queriesToAnalyze: arg };
+        return normalizeSingleArg(
+          Array.from(arg as Iterable<unknown>),
+          methodName,
+          scopedKey,
+          groupName,
+          paramMapping,
+          preserveFilter,
+          isListTables,
+          isListViews,
+          isListVirtualTables,
+        );
       }
       if (
         methodName === "constraintAnalysis" ||

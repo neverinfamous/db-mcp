@@ -66,7 +66,15 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
           args: "parameters",
         });
         const input = QueryPlanSchema.parse(mappedParams);
-        const sql = (input.sql.trim() || input.query?.trim() || "");
+        const isBlankOrQuotedEmpty = (s: string | undefined): boolean =>
+          s === undefined ||
+          s.trim().replace(/^([`"'])(.*)\1$/, "$2").trim() === "";
+        const sql =
+          (!isBlankOrQuotedEmpty(input.sql)
+            ? input.sql.trim()
+            : !isBlankOrQuotedEmpty(input.query)
+              ? input.query?.trim()
+              : input.sql.trim() || input.query?.trim()) ?? "";
         const safeQuery = stripLeadingExplainAndComments(sql);
 
         if (!sql || !safeQuery) {
