@@ -188,6 +188,127 @@ describe("convenience-schemas", () => {
         }),
         expect.anything(),
       );
+
+      await countFn?.(new Map<string, unknown>([["table", "test_orders"], ["column", "status"], ["distinct", true]]));
+      expect(countHandler).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          table: "test_orders",
+          column: "status",
+          distinct: true,
+        }),
+        expect.anything(),
+      );
+
+      await existsFn?.(new Map<string, unknown>([["table", "test_orders"], ["conditions", { id: 1 }]]));
+      expect(existsHandler).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          table: "test_orders",
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+        }),
+        expect.anything(),
+      );
+
+      await countFn?.("test_orders", new Set(["status"]));
+      expect(countHandler).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          table: "test_orders",
+          column: new Set(["status"]),
+        }),
+        expect.anything(),
+      );
+
+      await countFn?.("test_orders", ["status"]);
+      expect(countHandler).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          table: "test_orders",
+          column: ["status"],
+        }),
+        expect.anything(),
+      );
+
+      await countFn?.("test_orders", "status", new Set([{ column: "id", operator: "=", value: 1 }]));
+      expect(countHandler).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          table: "test_orders",
+          column: "status",
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+        }),
+        expect.anything(),
+      );
+
+      await countFn?.("aux_db", "test_orders", true, "status");
+      expect(countHandler).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          schema: "aux_db",
+          table: "test_orders",
+          distinct: true,
+          column: "status",
+        }),
+        expect.anything(),
+      );
+
+      await countFn?.("test_orders", "aux_db", true, "status");
+      expect(countHandler).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          schema: "test_orders",
+          table: "aux_db",
+          distinct: true,
+          column: "status",
+        }),
+        expect.anything(),
+      );
+    });
+
+    it("should recover (attachedSchema, 'table.column') and preserve literal table-prefixed column on dotted tables in createCountTool", async () => {
+      const mockAdapter = {
+        executeReadQuery: vi.fn().mockImplementation(async (sql: string, params?: unknown[]) => {
+          if (sql.includes("PRAGMA database_list")) {
+            return { rows: [{ name: "main" }, { name: "aux_db" }] };
+          }
+          if (sql.includes("pragma_table_list")) {
+            const nameParam = String(params?.[0] ?? "").toLowerCase();
+            const schemaParam = params?.[1] ? String(params[1]).toLowerCase() : undefined;
+            if (nameParam === "orders" && (schemaParam === undefined || schemaParam === "aux_db")) {
+              return { rows: [{ schema: "aux_db", name: "orders" }] };
+            }
+            if (nameParam === "dot.aux" && (schemaParam === undefined || schemaParam === "aux_db")) {
+              return { rows: [{ schema: "aux_db", name: "dot.aux" }] };
+            }
+            return { rows: [] };
+          }
+          if (sql.includes("pragma_table_xinfo")) {
+            const tbl = String(params?.[0] ?? "").toLowerCase();
+            const col = String(params?.[params.length - 1] ?? "").toLowerCase();
+            if (tbl === "orders" && col === "status") {
+              return { rows: [{ name: "status" }] };
+            }
+            if (tbl === "dot.aux" && (col === "dot.aux.col" || col === "col")) {
+              return { rows: [{ name: col }] };
+            }
+            return { rows: [] };
+          }
+          if (sql.includes('SELECT COUNT(DISTINCT "status")')) {
+            return { rows: [{ count: 3 }], executionTimeMs: 1 };
+          }
+          if (sql.includes('SELECT COUNT(DISTINCT "dot.aux.col")')) {
+            return { rows: [{ count: 1 }], executionTimeMs: 1 };
+          }
+          return { rows: [] };
+        }),
+      } as unknown as SqliteAdapter;
+
+      const countTool = createCountTool(mockAdapter);
+      const res1 = await countTool.handler(
+        { table: "aux_db", column: "orders.status", distinct: true },
+        {} as RequestContext,
+      );
+      expect(res1).toMatchObject({ success: true, count: 3 });
+
+      const res2 = await countTool.handler(
+        { table: 'aux_db."dot.aux"', column: "dot.aux.col", distinct: true },
+        {} as RequestContext,
+      );
+      expect(res2).toMatchObject({ success: true, count: 1 });
     });
   });
 });

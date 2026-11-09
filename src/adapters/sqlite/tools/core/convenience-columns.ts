@@ -379,9 +379,13 @@ function getDottedSplits(raw: string): { table: string; column: string }[] {
 export async function recoverDottedCountTarget<
   T extends { table: string; column?: string | undefined; distinct?: boolean | undefined },
 >(adapter: SqliteAdapter, input: T): Promise<T | null> {
-  if (!input.table.includes(".")) return null;
-  const splits = getDottedSplits(input.table);
-  if (splits.length === 0) return null;
+  if (!input.table.includes(".") && !(input.column?.includes(".") ?? false)) {
+    return null;
+  }
+  const splits = input.table.includes(".") ? getDottedSplits(input.table) : [];
+  if (splits.length === 0 && !(input.column?.includes(".") ?? false)) {
+    return null;
+  }
 
   const isValidRecoveredCol = async (
     tbl: string,
@@ -405,12 +409,19 @@ export async function recoverDottedCountTarget<
     }
   };
 
-  if (input.column !== undefined && !input.column.includes(".")) {
-    const colAsSchema = unquoteIdentifier(input.column.trim()).trim();
-    if (colAsSchema !== "") {
-      for (const split of splits) {
+  if (input.column !== undefined) {
+    const schemaCandidate = !input.column.includes(".")
+      ? unquoteIdentifier(input.column.trim()).trim()
+      : !input.table.includes(".")
+        ? unquoteIdentifier(input.table.trim()).trim()
+        : "";
+    const candidateSplits = !input.column.includes(".")
+      ? splits
+      : getDottedSplits(input.column);
+    if (schemaCandidate !== "") {
+      for (const split of candidateSplits) {
         const combinedTable = formatQualifiedTableCandidate(
-          colAsSchema,
+          schemaCandidate,
           unquoteIdentifier(split.table),
         );
         if (

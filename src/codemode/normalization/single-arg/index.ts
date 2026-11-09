@@ -64,26 +64,15 @@ export function normalizeSingleArg(
     arg !== null &&
     (arg instanceof Map ||
       Object.prototype.toString.call(arg) === "[object Map]") &&
-    (paramMapping === "query" ||
-      paramMapping === "sql" ||
-      groupName === "introspection" ||
-      groupName === "admin" ||
-      CSV_ADMIN_METHODS.has(methodName) ||
-      methodName === "verifyBackup" ||
-      methodName === "verify" ||
-      methodName === "checkBackup" ||
-      methodName === "backup" ||
-      methodName === "restore" ||
-      methodName === "load" ||
-      methodName === "restoreBackup" ||
-      methodName === "dependencyGraph" ||
-      methodName === "deps" ||
-      methodName === "topologicalSort" ||
-      methodName === "toposort" ||
-      methodName === "cascadeSimulator" ||
-      methodName === "cascade" ||
-      (Array.isArray(paramMapping) &&
-        (paramMapping[0] === "query" || paramMapping[0] === "sql")))
+    paramMapping !== "json" &&
+    methodName !== "valid" &&
+    scopedKey !== "json.valid" &&
+    methodName !== "pretty" &&
+    scopedKey !== "json.pretty" &&
+    methodName !== "format" &&
+    scopedKey !== "json.format" &&
+    methodName !== "prettyPrint" &&
+    scopedKey !== "json.prettyPrint"
   ) {
     arg = Object.fromEntries(arg as Iterable<[unknown, unknown]>);
   }

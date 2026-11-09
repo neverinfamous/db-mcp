@@ -193,9 +193,22 @@ export function normalizeStatsBasicAndCount(
       typeof v === "string" &&
       (/[;]|--|\/\*/.test(v) ||
         /(?:[=<>!]+|\b(?:is|not|in|like|glob|between|and|or)\b)/i.test(v));
+    const isSetVal = (v: unknown): v is Iterable<unknown> =>
+      v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
+    const isMapVal = (v: unknown): boolean =>
+      v instanceof Map || Object.prototype.toString.call(v) === "[object Map]";
+    const unwrapSingleColCandidate = (v: unknown): unknown => {
+      if (Array.isArray(v) && v.length === 1) return v[0];
+      if (isSetVal(v)) {
+        const arr = Array.from(v);
+        if (arr.length === 1) return arr[0];
+      }
+      return v;
+    };
     const isColumnLike = (v: unknown): boolean => {
-      if (typeof v !== "string") return false;
-      const trimmed = v.trim();
+      const candidate = unwrapSingleColCandidate(v);
+      if (typeof candidate !== "string") return false;
+      const trimmed = candidate.trim();
       if (trimmed === "*") return true;
       if (isWhereString(trimmed) || isBoolLike(trimmed)) return false;
       if (
@@ -215,7 +228,12 @@ export function normalizeStatsBasicAndCount(
       return trimmed !== "." && /^[a-zA-Z_.][a-zA-Z0-9_.-]*$/.test(trimmed);
     };
     const isWhereCond = (v: unknown): boolean =>
-      Array.isArray(v) || isRecord(v) || isWhereString(v);
+      !isColumnLike(v) &&
+      (Array.isArray(v) ||
+        isRecord(v) ||
+        isSetVal(v) ||
+        isMapVal(v) ||
+        isWhereString(v));
     if (args.length >= 2) {
       const cleanArg0 =
         typeof args[0] === "string"
@@ -237,6 +255,20 @@ export function normalizeStatsBasicAndCount(
           "tableName" in lastArg ||
           "table_name" in lastArg ||
           "tbl" in lastArg);
+      const hasColArgAfterFirstTwo = args.slice(2).some(
+        (a) =>
+          isColumnLike(a) ||
+          (isRecord(a) &&
+            ("column" in a ||
+              "columnName" in a ||
+              "column_name" in a ||
+              "col" in a ||
+              "field" in a ||
+              "valueColumn" in a ||
+              "value_column" in a ||
+              "targetColumn" in a ||
+              "target_column" in a)),
+      );
       const isLeadingSchema =
         typeof args[0] === "string" &&
         typeof args[1] === "string" &&
@@ -250,21 +282,15 @@ export function normalizeStatsBasicAndCount(
         (["main", "temp"].includes(cleanArg0.toLowerCase()) ||
           (args.length >= 3 &&
             !hasExplicitSchemaOrTableInLastArg &&
-            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+            cleanArg0 !== "" &&
+            cleanArg0 !== "*" &&
+            cleanArg0 !== "1" &&
+            (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) ||
+              (!isStatsCount && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1))) &&
             !isBoolLike(args[0]) &&
             !isWhereString(args[0]) &&
             !isUnsafeWhereString(args[0]) &&
-            (isColumnLike(args[2]) ||
-              (isRecord(args[2]) &&
-                ("column" in args[2] ||
-                  "columnName" in args[2] ||
-                  "column_name" in args[2] ||
-                  "col" in args[2] ||
-                  "field" in args[2] ||
-                  "valueColumn" in args[2] ||
-                  "value_column" in args[2] ||
-                  "targetColumn" in args[2] ||
-                  "target_column" in args[2])))));
+            hasColArgAfterFirstTwo));
       const isSwappedSchema =
         !isLeadingSchema &&
         typeof args[0] === "string" &&
