@@ -34,7 +34,10 @@ export function shouldBreakSchemaGeoVectorObjectParam(
         "jsonPath" in arg ||
         "field" in arg ||
         "expr" in arg ||
-        "expression" in arg) &&
+        "expression" in arg ||
+        "column" in arg ||
+        (Object.keys(arg).length > 0 &&
+          Object.keys(arg).every((k) => k.trim().startsWith("$")))) &&
       !(
         "tableName" in arg ||
         "table" in arg ||

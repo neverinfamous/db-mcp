@@ -32,11 +32,21 @@ function formatQualifiedCollectionTable(schema: string, table: string): string {
 
 export async function parseCollectionInputParams(
   adapter: SqliteAdapter,
-  params: unknown,
+  rawParams: unknown,
 ): Promise<{
   input: CreateJsonCollectionInput;
   unwrappedParams: unknown;
 }> {
+  let params = rawParams;
+  if (isRecord(params) && Object.keys(params).length === 1) {
+    const singleVal = params["tableName"] ?? params["table"];
+    if (
+      singleVal instanceof Map ||
+      Object.prototype.toString.call(singleVal) === "[object Map]"
+    ) {
+      params = Object.fromEntries(singleVal as Iterable<[unknown, unknown]>);
+    }
+  }
   const resolvedObj = resolveAliases(params, {
     table: "tableName",
     table_name: "tableName",
@@ -134,7 +144,6 @@ export async function parseCollectionInputParams(
       const rawUnquoted = unquoteIdentifier(rawTableTrimmed);
       const parsedRef = parseTableReference(rawTableTrimmed);
       if (
-        parsedRef.schema === undefined &&
         rawUnquoted.trim() !== "" &&
         !["main", "temp"].includes(rawUnquoted.toLowerCase())
       ) {
@@ -144,11 +153,26 @@ export async function parseCollectionInputParams(
             [],
           );
           const dbRows = dbListResult.rows ?? [];
-          const isAttachedDb = dbRows.some(
-            (r) =>
-              typeof r["name"] === "string" &&
-              r["name"].toLowerCase() === rawUnquoted.toLowerCase(),
-          );
+          const isKnownDb = (s: string | undefined): boolean =>
+            s !== undefined &&
+            s !== "" &&
+            (s.toLowerCase() === "main" ||
+              s.toLowerCase() === "temp" ||
+              dbRows.some(
+                (r) =>
+                  typeof r["name"] === "string" &&
+                  r["name"].toLowerCase() === s.toLowerCase(),
+              ));
+          const hasKnownTableSchema =
+            isKnownDb(parsedRef.schema) ||
+            (parsedRef.schema !== undefined && isKnownDb(parsedRef.table));
+          const isAttachedDb =
+            parsedRef.schema === undefined &&
+            dbRows.some(
+              (r) =>
+                typeof r["name"] === "string" &&
+                r["name"].toLowerCase() === rawUnquoted.toLowerCase(),
+            );
           const shiftedIdCol =
             typeof unwrappedParams["dataColumn"] === "string" &&
             unwrappedParams["dataColumn"].trim() !== ""
@@ -173,20 +197,11 @@ export async function parseCollectionInputParams(
               idColumn: shiftedIdCol,
               dataColumn: undefined,
             };
-          } else {
+          } else if (!hasKnownTableSchema) {
             const candidateSchemaUnquoted = unquoteIdentifier(
               unwrappedParams["idColumn"].trim(),
             ).trim();
-            const isCandidateSchema =
-              candidateSchemaUnquoted.toLowerCase() === "main" ||
-              candidateSchemaUnquoted.toLowerCase() === "temp" ||
-              dbRows.some(
-                (r) =>
-                  typeof r["name"] === "string" &&
-                  r["name"].toLowerCase() ===
-                    candidateSchemaUnquoted.toLowerCase(),
-              );
-            if (isCandidateSchema && candidateSchemaUnquoted !== "") {
+            if (isKnownDb(candidateSchemaUnquoted)) {
               quoteSingleIdentifier(candidateSchemaUnquoted);
               aliasedParams = {
                 ...unwrappedParams,

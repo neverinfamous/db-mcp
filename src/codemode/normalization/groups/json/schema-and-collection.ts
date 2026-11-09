@@ -174,12 +174,14 @@ export function normalizeJsonSchemaAndCollection(
     scopedKey === "json.collection"
   ) {
     const isSingleIndexObj = (obj: Record<string, unknown>): boolean =>
-      ("path" in obj ||
+      (("path" in obj ||
         "jsonPath" in obj ||
         "field" in obj ||
         "expr" in obj ||
         "expression" in obj ||
-        "column" in obj) &&
+        "column" in obj) ||
+        (Object.keys(obj).length > 0 &&
+          Object.keys(obj).every((k) => k.trim().startsWith("$")))) &&
       !(
         "tableName" in obj ||
         "table_name" in obj ||
@@ -263,6 +265,10 @@ export function normalizeJsonSchemaAndCollection(
             clean === "false" ||
             clean === "1" ||
             clean === "0" ||
+            clean === "yes" ||
+            clean === "no" ||
+            clean === "on" ||
+            clean === "off" ||
             trimmed.startsWith("$") ||
             trimmed.startsWith("[") ||
             trimmed.startsWith("{")
@@ -360,7 +366,7 @@ export function normalizeJsonSchemaAndCollection(
           arg === 1n ||
           arg === 0n ||
           (typeof arg === "string" &&
-            ["true", "false", "1", "0"].includes(
+            ["true", "false", "1", "0", "yes", "no", "on", "off"].includes(
               arg
                 .trim()
                 .replace(/^["'`]|["'`]$/g, "")
@@ -385,8 +391,12 @@ export function normalizeJsonSchemaAndCollection(
         ) {
           dynamicMapping.push("indexes");
         } else if (
-          isRecord(arg) &&
-          isSingleIndexObj(arg) &&
+          ((isRecord(arg) && isSingleIndexObj(arg)) ||
+            ((arg instanceof Map ||
+              Object.prototype.toString.call(arg) === "[object Map]") &&
+              isSingleIndexObj(
+                Object.fromEntries(arg as Iterable<[string, unknown]>),
+              ))) &&
           !dynamicMapping.includes("indexes")
         ) {
           dynamicMapping.push("indexes");

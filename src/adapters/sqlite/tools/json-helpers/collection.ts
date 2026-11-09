@@ -17,6 +17,7 @@ import type {
 } from "../../../../types/index.js";
 import { write } from "../../../../utils/annotations.js";
 import {
+  parseTableReference,
   quoteSingleIdentifier,
   unquoteIdentifier,
   validateJsonPath,
@@ -203,10 +204,47 @@ export function createJsonCollectionTool(
             // Ignore metadata query failures and rely on SQLite execution check
           }
 
+          const resolveExplicitIdxName = (rawName: string): string => {
+            const trimmed = rawName.trim();
+            const unquoted = unquoteIdentifier(trimmed);
+            const parsedIdx = parseTableReference(trimmed);
+            if (parsedIdx.schema !== undefined && parsedIdx.schema !== "") {
+              const effSchema = (resolvedSchema ?? "main").toLowerCase();
+              if (
+                parsedIdx.schema.toLowerCase() ===
+                  actualTableName.toLowerCase() &&
+                parsedIdx.table.trim() !== ""
+              ) {
+                return parsedIdx.table;
+              }
+              if (
+                parsedIdx.schema.toLowerCase() === effSchema &&
+                parsedIdx.table.trim() !== ""
+              ) {
+                const innerIdx = parseTableReference(parsedIdx.table.trim());
+                return innerIdx.schema?.toLowerCase() ===
+                  actualTableName.toLowerCase() &&
+                  innerIdx.table.trim() !== ""
+                  ? innerIdx.table
+                  : parsedIdx.table;
+              }
+              if (
+                ["main", "temp"].includes(parsedIdx.schema.toLowerCase()) &&
+                parsedIdx.schema.toLowerCase() !== effSchema
+              ) {
+                throw new ValidationError(
+                  `Schema mismatch: index schema '${parsedIdx.schema}' does not match table schema '${resolvedSchema ?? "main"}'`,
+                  "VALIDATION_ERROR",
+                );
+              }
+            }
+            return unquoted;
+          };
+
           const reservedExplicit = new Set<string>();
           for (const idx of input.indexes) {
             if (idx.name !== undefined) {
-              const unquoted = unquoteIdentifier(idx.name);
+              const unquoted = resolveExplicitIdxName(idx.name);
               if (unquoted.trim().length > 0) {
                 reservedExplicit.add(unquoted.toLowerCase());
               }
@@ -215,7 +253,7 @@ export function createJsonCollectionTool(
 
           for (const idx of input.indexes) {
             const explicitName =
-              idx.name !== undefined ? unquoteIdentifier(idx.name) : undefined;
+              idx.name !== undefined ? resolveExplicitIdxName(idx.name) : undefined;
             if (explicitName?.trim().length === 0) {
               throw new ValidationError(
                 "Invalid identifier: must be a non-empty string",

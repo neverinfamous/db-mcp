@@ -32,8 +32,8 @@ const coerceBoolean = (val: unknown): unknown => {
   if (val === 0 || val === 0n) return false;
   if (typeof val === "string") {
     const lower = val.trim().replace(/^["'`]|["'`]$/g, "").trim().toLowerCase();
-    if (lower === "true" || lower === "1") return true;
-    if (lower === "false" || lower === "0") return false;
+    if (lower === "true" || lower === "1" || lower === "yes" || lower === "on") return true;
+    if (lower === "false" || lower === "0" || lower === "no" || lower === "off") return false;
     if (lower === "") return undefined;
   }
   return val;
@@ -180,8 +180,9 @@ export const AnalyzeJsonSchemaSchema = z.object({
 });
 
 const coerceIndexItem = (item: unknown): unknown => {
-  if (typeof item === "string") {
-    return { path: item };
+  if (typeof item === "string") return { path: item };
+  if (item instanceof Map || Object.prototype.toString.call(item) === "[object Map]") {
+    item = Object.fromEntries(item as Iterable<[unknown, unknown]>);
   }
   if (isRecord(item)) {
     const normalized: Record<string, unknown> = { ...item };
@@ -189,19 +190,18 @@ const coerceIndexItem = (item: unknown): unknown => {
     if (normalized["indexName"] === null) delete normalized["indexName"];
     if (!("path" in normalized) || normalized["path"] === undefined) {
       const aliasPath =
-        normalized["jsonPath"] ??
-        normalized["field"] ??
-        normalized["expr"] ??
-        normalized["expression"] ??
-        normalized["column"];
+        normalized["jsonPath"] ?? normalized["field"] ?? normalized["expr"] ??
+        normalized["expression"] ?? normalized["column"];
       if (aliasPath !== undefined) {
         normalized["path"] = aliasPath;
+      } else {
+        const [k, v] = Object.entries(normalized)[0] ?? [];
+        if (Object.keys(normalized).length === 1 && k?.trim().startsWith("$")) {
+          return typeof v === "string" && v.trim() !== "" ? { path: k, name: v } : { path: k };
+        }
       }
     }
-    if (
-      (!("name" in normalized) || normalized["name"] === undefined) &&
-      normalized["indexName"] !== undefined
-    ) {
+    if ((!("name" in normalized) || normalized["name"] === undefined) && normalized["indexName"] !== undefined) {
       normalized["name"] = normalized["indexName"];
     }
     return normalized;
@@ -277,10 +277,27 @@ const coerceCollectionIndexes = (val: unknown): unknown => {
     }
     return [{ path: val }];
   }
+  if (
+    val instanceof Map ||
+    Object.prototype.toString.call(val) === "[object Map]"
+  ) {
+    val = Object.fromEntries(val as Iterable<[unknown, unknown]>);
+  }
   if (isRecord(val)) {
     const coerced = coerceIndexItem(val);
     if (isRecord(coerced) && "path" in coerced) {
       return [coerced];
+    }
+    const entries = Object.entries(val);
+    if (
+      entries.length > 0 &&
+      entries.every(([k]) => k.trim().startsWith("$"))
+    ) {
+      return entries.map(([path, nameVal]) =>
+        typeof nameVal === "string" && nameVal.trim() !== ""
+          ? { path, name: nameVal }
+          : { path },
+      );
     }
   }
   if (Array.isArray(val)) {

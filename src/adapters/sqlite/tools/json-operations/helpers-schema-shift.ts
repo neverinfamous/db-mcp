@@ -6,7 +6,8 @@
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
-import { unquoteIdentifier } from "../../../../utils/index.js";
+import { quoteSingleIdentifier, unquoteIdentifier } from "../../../../utils/index.js";
+import { validateColumnExists } from "../column-validation.js";
 import {
   preprocessTableParams,
   validateConvenienceTableExists,
@@ -341,6 +342,30 @@ export async function resolveSecondaryDottedSchemaSwaps(
         if ((await validateConvenienceTableExists(adapter, combinedTable)) === null) {
           return { ...params, table: combinedTable, column: colSplit.suffix };
         }
+        const innerColSplit = splitLastUnquotedDot(colSplit.prefix);
+        if (innerColSplit !== null) {
+          const candidateTbl = formatCombinedSchemaTable(
+            cleanSchema,
+            unquoteIdentifier(innerColSplit.prefix).trim(),
+          );
+          const candidateCol = `${unquoteIdentifier(innerColSplit.suffix)}.${unquoteIdentifier(colSplit.suffix)}`;
+          if ((await validateConvenienceTableExists(adapter, candidateTbl)) === null) {
+            try {
+              const matched = await validateColumnExists(
+                adapter,
+                candidateTbl,
+                quoteSingleIdentifier(candidateCol),
+              );
+              return {
+                ...params,
+                table: candidateTbl,
+                column: quoteSingleIdentifier(matched),
+              };
+            } catch {
+              // Ignore if dotted column does not exist on candidateTbl
+            }
+          }
+        }
       }
     }
   }
@@ -364,6 +389,30 @@ export async function resolveSecondaryDottedSchemaSwaps(
         const combinedTable = formatCombinedSchemaTable(cleanSchema, cleanTbl);
         if ((await validateConvenienceTableExists(adapter, combinedTable)) === null) {
           return { ...params, table: combinedTable, column: tblSplit.suffix };
+        }
+        const innerTblSplit = splitLastUnquotedDot(tblSplit.prefix);
+        if (innerTblSplit !== null) {
+          const candidateTbl = formatCombinedSchemaTable(
+            cleanSchema,
+            unquoteIdentifier(innerTblSplit.prefix).trim(),
+          );
+          const candidateCol = `${unquoteIdentifier(innerTblSplit.suffix)}.${unquoteIdentifier(tblSplit.suffix)}`;
+          if ((await validateConvenienceTableExists(adapter, candidateTbl)) === null) {
+            try {
+              const matched = await validateColumnExists(
+                adapter,
+                candidateTbl,
+                quoteSingleIdentifier(candidateCol),
+              );
+              return {
+                ...params,
+                table: candidateTbl,
+                column: quoteSingleIdentifier(matched),
+              };
+            } catch {
+              // Ignore if dotted column does not exist on candidateTbl
+            }
+          }
         }
         if (!rawCol.trim().startsWith("$")) {
           const revSchema = unquoteIdentifier(tblSplit.suffix).trim();

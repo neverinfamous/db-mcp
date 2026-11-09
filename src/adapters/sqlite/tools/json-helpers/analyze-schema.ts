@@ -163,10 +163,29 @@ export function createAnalyzeJsonSchemaTool(
       const queryParams: unknown[] = [];
       let input;
       try {
+        let initialParams = params;
+        if (isRecord(initialParams) && Object.keys(initialParams).length === 1) {
+          const tblVal = initialParams["table"];
+          if (
+            tblVal instanceof Map ||
+            Object.prototype.toString.call(tblVal) === "[object Map]"
+          ) {
+            initialParams = Object.fromEntries(
+              tblVal as Iterable<[unknown, unknown]>,
+            );
+          } else if (Array.isArray(tblVal) && tblVal.length >= 3) {
+            const tupleItems: unknown[] = tblVal;
+            initialParams = {
+              table: tupleItems[0],
+              column: tupleItems[1],
+              sampleSize: tupleItems[2],
+            };
+          }
+        }
         let aliasedParams: unknown = unwrapSingleStringFields(
           preprocessTableParams(
             resolveConditionsPolymorphism(
-              resolveAliases(params, ANALYZE_SCHEMA_ALIAS_MAP),
+              resolveAliases(initialParams, ANALYZE_SCHEMA_ALIAS_MAP),
             ),
           ),
           ["table", "column"],

@@ -187,4 +187,48 @@ describe("JSON Tools", () => {
       expect(result.issues).toBeDefined();
     });
   });
+
+  describe("sqlite_json_analyze_schema", () => {
+    it("should resolve 2-dot table+column with leading or swapped schema", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.test" (id INTEGER PRIMARY KEY, "my.col" TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'INSERT INTO "dot.test" ("my.col") VALUES (\'{"k": 1}\')',
+      );
+
+      const res1 = (await tools.get("sqlite_json_analyze_schema")?.({
+        table: "main",
+        column: "dot.test.my.col",
+      })) as { success: boolean; schema: { sampleSize: number } };
+      expect(res1.success).toBe(true);
+      expect(res1.schema.sampleSize).toBe(1);
+
+      const res2 = (await tools.get("sqlite_json_analyze_schema")?.({
+        table: "dot.test.my.col",
+        column: "main",
+      })) as { success: boolean; schema: { sampleSize: number } };
+      expect(res2.success).toBe(true);
+      expect(res2.schema.sampleSize).toBe(1);
+    });
+  });
+
+  describe("sqlite_create_json_collection", () => {
+    it("should support unquoted dotted table with swapped schema and qualified index names", async () => {
+      const res = (await tools.get("sqlite_create_json_collection")?.({
+        tableName: "coll.d2",
+        idColumn: "temp",
+        timestamps: "yes",
+        indexes: [{ path: "$.a", name: "temp.idx_qual_a" }, { "$.b": "idx_map_b" }],
+      })) as {
+        success: boolean;
+        message: string;
+        indexCount: number;
+      };
+
+      expect(res.success).toBe(true);
+      expect(res.message).toContain('"temp"."coll.d2"');
+      expect(res.indexCount).toBe(2);
+    });
+  });
 });
