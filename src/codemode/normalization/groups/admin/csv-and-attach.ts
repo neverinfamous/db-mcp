@@ -387,20 +387,14 @@ export function normalizeAdminCsvAndAttach(
       scopedKey === "admin.exportDump") &&
     args.length >= 2
   ) {
-    if (
-      (args[0] === undefined || args[0] === null) &&
-      typeof args[1] === "string"
-    ) {
-      args = [args[1], ...args.slice(2)];
-    } else if (isRecord(args[0]) && typeof args[1] === "string") {
-      args = [args[1], args[0], ...args.slice(2)];
-    }
-    if (typeof args[0] === "string") {
+    args = unwrapCsvArgs(args);
+    if (typeof args[0] === "string" && args.length >= 2) {
       const arg0Unquoted = args[0]
         .trim()
         .replace(/^(['"`])(.*)\1$/, "$2")
         .trim();
       if (
+        arg0Unquoted !== "" &&
         !arg0Unquoted.includes("/") &&
         !arg0Unquoted.includes("\\") &&
         !/\.(db|sqlite|sqlite3|sql)$/i.test(arg0Unquoted)
@@ -420,8 +414,14 @@ export function normalizeAdminCsvAndAttach(
           }
         } else if (isRecord(args[1])) {
           const arg1 = args[1];
+          const isNonBlankStr = (v: unknown): boolean =>
+            typeof v === "string" &&
+            v
+              .trim()
+              .replace(/^(['"`])(.*)\1$/, "$2")
+              .trim() !== "";
           const hasSchemaKey = ["schema", "database", "db", "alias"].some(
-            (k) => arg1[k] !== undefined && arg1[k] !== null,
+            (k) => isNonBlankStr(arg1[k]),
           );
           const hasOutputPathKey = [
             "outputPath",
@@ -443,7 +443,7 @@ export function normalizeAdminCsvAndAttach(
             "file",
             "destination",
             "dest",
-          ].some((k) => arg1[k] !== undefined && arg1[k] !== null);
+          ].some((k) => isNonBlankStr(arg1[k]));
           if (!hasSchemaKey && hasOutputPathKey) {
             effectiveParamMapping = ["schema", "outputPath"];
           }

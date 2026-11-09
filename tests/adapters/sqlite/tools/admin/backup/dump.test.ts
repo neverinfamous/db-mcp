@@ -361,5 +361,25 @@ describe("Admin Tools - Dump", () => {
       );
       expect(tempDumpContent).not.toContain('INSERT INTO "test_data"');
     });
+
+    it("should accept Map/Set/Array inputs, single-item collection fields, and fallback from bracketed-empty schema to database alias", async () => {
+      const tupleRes = (await tools.get("sqlite_dump")?.([
+        "main",
+        dumpTarget,
+      ])) as { success: boolean; path?: string };
+      expect(tupleRes.success).toBe(true);
+      expect(tupleRes.path).toBe(dumpTarget);
+      fs.unlinkSync(dumpTarget);
+
+      const mapRes = (await tools.get("sqlite_dump")?.(
+        new Map<string, unknown>([
+          ["outputPath", new Set([dumpTarget])],
+          ["schema", "[]"],
+          ["database", ["main"]],
+        ]),
+      )) as { success: boolean; path?: string };
+      expect(mapRes.success).toBe(true);
+      expect(mapRes.path).toBe(dumpTarget);
+    });
   });
 });

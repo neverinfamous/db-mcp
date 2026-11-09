@@ -467,6 +467,25 @@ describe("Admin Tools - Backup Create & Vacuum Into", () => {
       })) as { success: boolean; code?: string };
       expect(emptyQuotedPath.success).toBe(false);
       expect(emptyQuotedPath.code).toBe("VALIDATION_ERROR");
+
+      fs.unlinkSync(vacuumTarget);
+
+      const mapSetRes = (await tools.get("sqlite_vacuum_into")?.([
+        "main",
+        vacuumTarget,
+      ])) as { success: boolean; outputPath?: string };
+      expect(mapSetRes.success).toBe(true);
+      expect(mapSetRes.outputPath).toBe(vacuumTarget);
+
+      fs.unlinkSync(vacuumTarget);
+
+      const singleSetFieldsRes = (await tools.get("sqlite_vacuum_into")?.({
+        outputPath: new Set([vacuumTarget]),
+        schema: "[]",
+        database: ["main"],
+      })) as { success: boolean; outputPath?: string };
+      expect(singleSetFieldsRes.success).toBe(true);
+      expect(singleSetFieldsRes.outputPath).toBe(vacuumTarget);
     });
   });
 });

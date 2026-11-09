@@ -24,14 +24,32 @@ const unwrapPathQuotes = (rawVal: unknown): unknown => {
 
 const ATTACH_PATH_ALIASES = ["filePath", "file_path", "path", "file", "targetPath", "target_path", "sourcePath", "source_path"] as const;
 const ATTACH_SCHEMA_ALIASES = ["schema", "database", "db", "name", "target"] as const;
+const DUMP_PATH_ALIASES = [
+  "output_path", "targetPath", "target_path", "backupPath", "backup_path",
+  "dumpPath", "dump_path", "sqlPath", "sql_path", "exportPath", "export_path",
+  "filePath", "file_path", "filepath", "path", "file", "destination", "dest",
+] as const;
+const DUMP_SCHEMA_ALIASES = ["database", "alias", "db"] as const;
 
-const isNonBlankAliasVal = (v: unknown): boolean =>
-  typeof v === "string" &&
-  unquoteIdentifier(String(unwrapPathQuotes(v)).trim()).trim().length > 0;
+const isNonBlankAliasVal = (v: unknown): boolean => {
+  const u = unwrapPathQuotes(v);
+  return typeof u === "string" && unquoteIdentifier(u.trim()).trim().length > 0;
+};
 
 const isAttachPathLike = (s: string): boolean => {
   const u = String(unwrapPathQuotes(s));
   return s.trim() === "" || u === "" || u.toLowerCase() === ":memory:" || /[\\/.:]/.test(s);
+};
+
+const isDumpSchemaLike = (s: string): boolean => {
+  const u = String(unwrapPathQuotes(s));
+  return u.length > 0 && !u.includes("/") && !u.includes("\\") && !/\.(db|sqlite|sqlite3|sql)$/i.test(u);
+};
+
+const isDumpPathLike = (s: string, other?: string): boolean => {
+  const u = String(unwrapPathQuotes(s));
+  const uOther = other !== undefined ? String(unwrapPathQuotes(other)) : "";
+  return u.includes("/") || u.includes("\\") || /\.(db|sqlite|sqlite3|sql)$/i.test(u) || (other !== undefined && !uOther.includes(".") && u.includes("."));
 };
 
 const unwrapBackupSchemaInput = (val: unknown, primaryKey: string, secondaryKey?: string): unknown => {
@@ -79,6 +97,20 @@ const unwrapBackupSchemaInput = (val: unknown, primaryKey: string, secondaryKey?
             return hasAlias ? { ...listVal[0], filepath: listVal[1] } : { ...listVal[0], alias: listVal[1] };
           }
         }
+        if (primaryKey === "outputPath" && secondaryKey === "schema") {
+          if (typeof listVal[0] === "string" && typeof listVal[1] === "string") {
+            if (isDumpSchemaLike(listVal[0]) && isDumpPathLike(listVal[1], listVal[0])) {
+              return { schema: listVal[0], outputPath: listVal[1], ...(isRecord(listVal[2]) ? listVal[2] : {}) };
+            }
+          } else if (typeof listVal[0] === "string" && isRecord(listVal[1])) {
+            const hasSchema = ["schema", ...DUMP_SCHEMA_ALIASES].some((k) => isNonBlankAliasVal((listVal[1] as Record<string, unknown>)[k]));
+            const hasPath = ["outputPath", ...DUMP_PATH_ALIASES].some((k) => isNonBlankAliasVal((listVal[1] as Record<string, unknown>)[k]));
+            if (isDumpSchemaLike(listVal[0]) && !hasSchema && hasPath) return { schema: listVal[0], ...listVal[1] };
+          } else if (isRecord(listVal[0]) && typeof listVal[1] === "string") {
+            const hasSchema = ["schema", ...DUMP_SCHEMA_ALIASES].some((k) => isNonBlankAliasVal((listVal[0] as Record<string, unknown>)[k]));
+            return hasSchema || isDumpPathLike(listVal[1]) ? { ...listVal[0], outputPath: listVal[1] } : { ...listVal[0], schema: listVal[1] };
+          }
+        }
         return { [primaryKey]: listVal[0], ...(isRecord(listVal[1]) ? listVal[1] : { [secondaryKey]: listVal[1] }) };
       }
     }
@@ -86,31 +118,19 @@ const unwrapBackupSchemaInput = (val: unknown, primaryKey: string, secondaryKey?
   return val;
 };
 
-const stripNullAliasFields = (
-  val: unknown,
-  keys: readonly string[],
-  canonicalKey?: string,
-): unknown => {
+const stripNullAliasFields = (val: unknown, keys: readonly string[], canonicalKey?: string): unknown => {
   if (!isRecord(val)) return val;
   const hasValidCanonical =
     canonicalKey !== undefined &&
     (canonicalKey === "filepath"
-      ? typeof val[canonicalKey] === "string" &&
-        (val[canonicalKey] === "" ||
-          String(unwrapPathQuotes(val[canonicalKey])).length > 0)
+      ? typeof val[canonicalKey] === "string" && (val[canonicalKey] === "" || String(unwrapPathQuotes(val[canonicalKey])).length > 0)
       : isNonBlankAliasVal(val[canonicalKey]));
   const copy: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(val)) {
     const isNullOrUndefined = v === null || v === undefined;
     const isBlankWhenCanonicalPresent =
-      hasValidCanonical &&
-      typeof v === "string" &&
-      (canonicalKey === "filepath"
-        ? String(unwrapPathQuotes(v)).length === 0
-        : !isNonBlankAliasVal(v));
-    if (!(keys.includes(k) && (isNullOrUndefined || isBlankWhenCanonicalPresent))) {
-      copy[k] = v;
-    }
+      hasValidCanonical && typeof v === "string" && (canonicalKey === "filepath" ? String(unwrapPathQuotes(v)).length === 0 : !isNonBlankAliasVal(v));
+    if (!(keys.includes(k) && (isNullOrUndefined || isBlankWhenCanonicalPresent))) copy[k] = v;
   }
   return copy;
 };
@@ -265,43 +285,21 @@ const attachPathFieldSchema = z.preprocess(
 const attachedAliasFieldSchema = z.preprocess(
   (rawVal) => {
     const val = unwrapSingleCollectionItem(rawVal);
-    return typeof val === "string"
-      ? unquoteIdentifier(String(unwrapPathQuotes(val)).trim()).trim()
-      : val;
+    return typeof val === "string" ? unquoteIdentifier(String(unwrapPathQuotes(val)).trim()).trim() : val;
   },
-  z
-    .string()
-    .trim()
-    .max(64, "Alias exceeds maximum allowed length of 64 characters")
-    .regex(
-      /^[a-zA-Z_]\w*$/,
-      "Alias must start with a letter or underscore and contain only alphanumeric characters",
-    ),
+  z.string().trim().max(64, "Alias exceeds maximum allowed length of 64 characters").regex(/^[a-zA-Z_]\w*$/, "Alias must start with a letter or underscore and contain only alphanumeric characters"),
 );
 
 const normalizeQuotedEmptyAlias = (val: unknown): unknown => {
   if (!isRecord(val)) return val;
   const copy: Record<string, unknown> = { ...val };
-  if (
-    typeof copy["alias"] === "string" &&
-    !isNonBlankAliasVal(copy["alias"]) &&
-    ATTACH_SCHEMA_ALIASES.some((k) => isNonBlankAliasVal(copy[k]))
-  ) {
+  if (typeof copy["alias"] === "string" && !isNonBlankAliasVal(copy["alias"]) && ATTACH_SCHEMA_ALIASES.some((k) => isNonBlankAliasVal(copy[k]))) {
     copy["alias"] = "";
   }
   const fp = copy["filepath"];
   if (
-    typeof fp === "string" &&
-    fp.length > 0 &&
-    String(unwrapPathQuotes(fp)).length === 0 &&
-    !['""', "''", "``"].includes(fp.trim()) &&
-    ATTACH_PATH_ALIASES.some(
-      (k) =>
-        typeof copy[k] === "string" &&
-        (copy[k] === "" ||
-          String(unwrapPathQuotes(copy[k])).length > 0 ||
-          ['""', "''", "``"].includes(copy[k].trim())),
-    )
+    typeof fp === "string" && fp.length > 0 && String(unwrapPathQuotes(fp)).length === 0 && !['""', "''", "``"].includes(fp.trim()) &&
+    ATTACH_PATH_ALIASES.some((k) => typeof copy[k] === "string" && (copy[k] === "" || String(unwrapPathQuotes(copy[k])).length > 0 || ['""', "''", "``"].includes(copy[k].trim())))
   ) {
     Reflect.deleteProperty(copy, "filepath");
   }
@@ -380,17 +378,21 @@ const dumpPathField = z.preprocess(
   z.string().trim().min(1, "Output path cannot be empty").max(1024, "Path exceeds maximum allowed length of 1024 characters"),
 );
 
-const dumpSchemaField = z.string().trim().min(1, "Schema cannot be empty").max(100, "Schema name exceeds maximum allowed length of 100 characters");
-
-const DUMP_PATH_ALIASES = [
-  "output_path", "targetPath", "target_path", "backupPath", "backup_path",
-  "dumpPath", "dump_path", "sqlPath", "sql_path", "exportPath", "export_path",
-  "filePath", "file_path", "filepath", "path", "file", "destination", "dest",
-] as const;
-const DUMP_SCHEMA_ALIASES = ["database", "alias", "db"] as const;
+const dumpSchemaField = z.preprocess(
+  unwrapSingleCollectionItem,
+  z.string().trim().min(1, "Schema cannot be empty").max(100, "Schema name exceeds maximum allowed length of 100 characters"),
+);
 
 export const SqlDumpSchema = z.preprocess(
-  (val) => {
+  (rawVal) => {
+    const unwrapped = unwrapBackupSchemaInput(rawVal, "outputPath", "schema");
+    const val =
+      isRecord(unwrapped) &&
+      typeof unwrapped["schema"] === "string" &&
+      !isNonBlankAliasVal(unwrapped["schema"]) &&
+      DUMP_SCHEMA_ALIASES.some((k) => isNonBlankAliasVal(unwrapped[k]))
+        ? { ...unwrapped, schema: "" }
+        : unwrapped;
     const resolved = stripNullAliasFields(
       resolveAliasesMoved(val, {
         ...Object.fromEntries(DUMP_PATH_ALIASES.map((k) => [k, "outputPath"])),

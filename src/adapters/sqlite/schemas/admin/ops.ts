@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
+import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
 const unwrapSingleItem = (val: unknown): unknown => {
@@ -14,36 +15,21 @@ const coerceBoolean = (rawVal: unknown): unknown => {
   const val = unwrapSingleItem(rawVal);
   if (val === null) return undefined;
   if (typeof val === "string") {
-    const lower = val
-      .trim()
-      .replace(/^["'`]|["'`]$/g, "")
-      .trim()
-      .toLowerCase();
+    const lower = val.trim().replace(/^["'`]|["'`]$/g, "").trim().toLowerCase();
     if (lower === "") return undefined;
     if (lower === "true" || lower === "1" || lower === "yes" || lower === "on") return true;
     if (lower === "false" || lower === "0" || lower === "no" || lower === "off") return false;
   }
-  if (typeof val === "number") {
-    if (val === 1) return true;
-    if (val === 0) return false;
-  }
-  if (typeof val === "bigint") {
-    if (val === 1n) return true;
-    if (val === 0n) return false;
-  }
+  if (typeof val === "number") return val === 1 ? true : val === 0 ? false : val;
+  if (typeof val === "bigint") return val === 1n ? true : val === 0n ? false : val;
   return val;
 };
 
-const stripNullOptionalFields = (
-  val: unknown,
-  keys: readonly string[],
-): unknown => {
+const stripNullOptionalFields = (val: unknown, keys: readonly string[]): unknown => {
   if (!isRecord(val)) return val;
   const copy: Record<string, unknown> = { ...val };
   for (const k of keys) {
-    if (copy[k] === null) {
-      copy[k] = undefined;
-    }
+    if (copy[k] === null) copy[k] = undefined;
   }
   return copy;
 };
@@ -200,14 +186,13 @@ export const VacuumSchema = z.preprocess(
     .strict(),
 );
 
-const unwrapPathQuotes = (val: unknown): unknown => {
+const unwrapPathQuotes = (rawVal: unknown): unknown => {
+  const val = unwrapSingleItem(rawVal);
   if (typeof val !== "string") return val;
   const trimmed = val.trim();
+  const q = trimmed.slice(0, 1);
   const hasBalancedQuotes =
-    trimmed.length >= 2 &&
-    ((trimmed.startsWith('"') && trimmed.endsWith('"') && !trimmed.slice(1, -1).includes('"')) ||
-      (trimmed.startsWith("'") && trimmed.endsWith("'") && !trimmed.slice(1, -1).includes("'")) ||
-      (trimmed.startsWith("`") && trimmed.endsWith("`") && !trimmed.slice(1, -1).includes("`")));
+    trimmed.length >= 2 && (q === '"' || q === "'" || q === "`") && trimmed.endsWith(q) && !trimmed.slice(1, -1).includes(q);
   return hasBalancedQuotes ? trimmed.slice(1, -1).trim() : trimmed;
 };
 
@@ -222,54 +207,77 @@ const VACUUM_INTO_PATH_ALIASES = [
 ] as const;
 const VACUUM_SCHEMA_ALIASES = ["database", "alias", "db"] as const;
 
+const isNonBlankVacuumVal = (v: unknown): boolean => {
+  const u = unwrapPathQuotes(v);
+  return typeof u === "string" && unquoteIdentifier(u.trim()).trim().length > 0;
+};
+
+const unwrapVacuumIntoInput = (val: unknown): unknown => {
+  if (val instanceof Map || Object.prototype.toString.call(val) === "[object Map]") {
+    return Object.fromEntries(val as Iterable<[unknown, unknown]>);
+  }
+  const rawList =
+    val instanceof Set || Object.prototype.toString.call(val) === "[object Set]"
+      ? Array.from(val as Iterable<unknown>)
+      : Array.isArray(val) ? (val as unknown[]) : undefined;
+  if (rawList === undefined) return val;
+  const listVal = rawList.some((x) => x !== null && x !== undefined) ? rawList.filter((x) => x !== null && x !== undefined) : rawList;
+  if (listVal.length === 1) return isRecord(listVal[0]) ? listVal[0] : { outputPath: listVal[0] };
+  if (listVal.length >= 2) {
+    const isSchemaLike = (s: string): boolean => {
+      const u = String(unwrapPathQuotes(s));
+      return u.length > 0 && !u.includes("/") && !u.includes("\\") && !/\.(db|sqlite|sqlite3|sql)$/i.test(u);
+    };
+    const isPathLike = (s: string, other?: string): boolean => {
+      const u = String(unwrapPathQuotes(s));
+      const uOther = other !== undefined ? String(unwrapPathQuotes(other)) : "";
+      return u.includes("/") || u.includes("\\") || /\.(db|sqlite|sqlite3|sql)$/i.test(u) || (other !== undefined && !uOther.includes(".") && u.includes("."));
+    };
+    if (typeof listVal[0] === "string" && typeof listVal[1] === "string") {
+      if (isSchemaLike(listVal[0]) && isPathLike(listVal[1], listVal[0])) {
+        return { schema: listVal[0], outputPath: listVal[1], ...(isRecord(listVal[2]) ? listVal[2] : {}) };
+      }
+    } else if (typeof listVal[0] === "string" && isRecord(listVal[1])) {
+      const hasSchema = ["schema", ...VACUUM_SCHEMA_ALIASES].some((k) => isNonBlankVacuumVal((listVal[1] as Record<string, unknown>)[k]));
+      const hasPath = ["outputPath", ...VACUUM_INTO_PATH_ALIASES].some((k) => isNonBlankVacuumVal((listVal[1] as Record<string, unknown>)[k]));
+      if (isSchemaLike(listVal[0]) && !hasSchema && hasPath) return { schema: listVal[0], ...listVal[1] };
+    } else if (isRecord(listVal[0]) && typeof listVal[1] === "string") {
+      const hasSchema = ["schema", ...VACUUM_SCHEMA_ALIASES].some((k) => isNonBlankVacuumVal((listVal[0] as Record<string, unknown>)[k]));
+      return hasSchema || isPathLike(listVal[1]) ? { ...listVal[0], outputPath: listVal[1] } : { ...listVal[0], schema: listVal[1] };
+    }
+    return { outputPath: listVal[0], ...(isRecord(listVal[1]) ? listVal[1] : { schema: listVal[1] }) };
+  }
+  return val;
+};
+
 export const VacuumIntoCopySchema = z.preprocess(
-  (val) => {
+  (rawVal) => {
+    const unwrapped = unwrapVacuumIntoInput(rawVal);
+    const val =
+      isRecord(unwrapped) &&
+      typeof unwrapped["schema"] === "string" &&
+      !isNonBlankVacuumVal(unwrapped["schema"]) &&
+      VACUUM_SCHEMA_ALIASES.some((k) => isNonBlankVacuumVal(unwrapped[k]))
+        ? { ...unwrapped, schema: "" }
+        : unwrapped;
     const resolved = resolveAliasesMoved(val, {
-      output_path: "outputPath",
-      targetPath: "outputPath",
-      target_path: "outputPath",
-      backupPath: "outputPath",
-      backup_path: "outputPath",
-      filePath: "outputPath",
-      file_path: "outputPath",
-      filepath: "outputPath",
-      path: "outputPath",
-      file: "outputPath",
-      destination: "outputPath",
-      dest: "outputPath",
-      database: "schema",
-      alias: "schema",
-      db: "schema",
+      ...Object.fromEntries(VACUUM_INTO_PATH_ALIASES.map((k) => [k, "outputPath"])),
+      ...Object.fromEntries(VACUUM_SCHEMA_ALIASES.map((k) => [k, "schema"])),
     });
     if (!isRecord(resolved)) return resolved;
     const copy: Record<string, unknown> = { ...resolved };
-    if (copy["schema"] === null) {
-      copy["schema"] = undefined;
-    }
-    const hasValidOutputPath =
-      typeof copy["outputPath"] === "string" &&
-      String(unwrapPathQuotes(copy["outputPath"])).length > 0;
+    if (copy["schema"] === null) copy["schema"] = undefined;
+    const hasValidOutputPath = typeof copy["outputPath"] === "string" && String(unwrapPathQuotes(copy["outputPath"])).length > 0;
     for (const k of VACUUM_INTO_PATH_ALIASES) {
       const v = copy[k];
-      if (
-        v === null ||
-        v === undefined ||
-        (hasValidOutputPath &&
-          typeof v === "string" &&
-          String(unwrapPathQuotes(v)).length === 0)
-      ) {
+      if (v === null || v === undefined || (hasValidOutputPath && typeof v === "string" && String(unwrapPathQuotes(v)).length === 0)) {
         Reflect.deleteProperty(copy, k);
       }
     }
-    const hasValidSchema =
-      typeof copy["schema"] === "string" && copy["schema"].trim().length > 0;
+    const hasValidSchema = isNonBlankVacuumVal(copy["schema"]);
     for (const k of VACUUM_SCHEMA_ALIASES) {
       const v = copy[k];
-      if (
-        v === null ||
-        v === undefined ||
-        (hasValidSchema && typeof v === "string" && v.trim().length === 0)
-      ) {
+      if (v === null || v === undefined || (hasValidSchema && typeof v === "string" && !isNonBlankVacuumVal(v))) {
         Reflect.deleteProperty(copy, k);
       }
     }
