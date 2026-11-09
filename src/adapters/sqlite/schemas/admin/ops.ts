@@ -78,15 +78,31 @@ export const AnalyzeSchema = z.preprocess(
 );
 
 export const OptimizeSchema = z.preprocess(
-  (val) =>
-    stripNullOptionalFields(
-      resolveAliasesMoved(val ?? {}, {
-        tableName: "table", table_name: "table", tbl: "table", target: "table",
-        index: "table", indexName: "table", index_name: "table", name: "table",
-        database: "schema", db: "schema", alias: "schema",
-      }),
-      ["table", "tableName", "tbl", "target", "index", "indexName", "name", "schema", "database", "db", "alias", "reindex", "analyze"],
-    ),
+  (val) => {
+    const pre = stripNullOptionalFields(val ?? {}, [
+      "table", "tableName", "table_name", "tbl", "target", "index", "indexName", "index_name", "name",
+      "schema", "database", "db", "alias", "reindex", "analyze",
+    ]);
+    if (isRecord(pre)) {
+      const tblKeys = ["table", "tableName", "table_name", "tbl", "target", "index", "indexName", "index_name", "name"];
+      if (tblKeys.some((k) => typeof pre[k] === "string" && pre[k].trim() !== "")) {
+        for (const k of tblKeys) {
+          if (typeof pre[k] === "string" && pre[k].trim() === "") Reflect.deleteProperty(pre, k);
+        }
+      }
+      const schKeys = ["schema", "database", "db", "alias"];
+      if (schKeys.some((k) => typeof pre[k] === "string" && pre[k].trim() !== "")) {
+        for (const k of schKeys) {
+          if (typeof pre[k] === "string" && pre[k].trim() === "") Reflect.deleteProperty(pre, k);
+        }
+      }
+    }
+    return resolveAliasesMoved(pre, {
+      tableName: "table", table_name: "table", tbl: "table", target: "table",
+      index: "table", indexName: "table", index_name: "table", name: "table",
+      database: "schema", db: "schema", alias: "schema",
+    });
+  },
   z
     .object({
       table: analyzeTableField.optional().describe("Specific table or index to optimize"),

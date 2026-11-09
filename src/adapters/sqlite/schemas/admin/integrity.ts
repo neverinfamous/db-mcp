@@ -91,42 +91,69 @@ const integritySchemaField = z
   .max(100, "Schema name exceeds maximum allowed length of 100 characters");
 
 export const IntegrityCheckSchema = z.preprocess(
-  (val) =>
-    stripNullOptionalFields(
-      resolveAliasesMoved(val ?? {}, {
-        table: "tableName",
-        table_name: "tableName",
-        tbl: "tableName",
-        target: "tableName",
-        name: "tableName",
-        database: "schema",
-        db: "schema",
-        alias: "schema",
-        limit: "maxErrors",
-        max: "maxErrors",
-        max_errors: "maxErrors",
-        maxResults: "maxErrors",
-        max_results: "maxErrors",
-        maxRows: "maxErrors",
-        max_rows: "maxErrors",
-      }),
-      [
-        "tableName",
-        "table",
-        "tbl",
-        "target",
-        "name",
-        "schema",
-        "database",
-        "db",
-        "alias",
-        "maxErrors",
-        "limit",
-        "max",
-        "maxResults",
-        "maxRows",
-      ],
-    ),
+  (val) => {
+    const preStripped = stripNullOptionalFields(val ?? {}, [
+      "tableName",
+      "table",
+      "table_name",
+      "tbl",
+      "target",
+      "name",
+      "schema",
+      "database",
+      "db",
+      "alias",
+      "maxErrors",
+      "limit",
+      "max",
+      "max_errors",
+      "maxResults",
+      "max_results",
+      "maxRows",
+      "max_rows",
+    ]);
+    if (isRecord(preStripped)) {
+      const tableKeys = ["tableName", "table", "table_name", "tbl", "target", "name"];
+      const hasValidTable = tableKeys.some(
+        (k) => typeof preStripped[k] === "string" && preStripped[k].trim() !== "",
+      );
+      if (hasValidTable) {
+        for (const k of tableKeys) {
+          if (typeof preStripped[k] === "string" && preStripped[k].trim() === "") {
+            Reflect.deleteProperty(preStripped, k);
+          }
+        }
+      }
+      const schemaKeys = ["schema", "database", "db", "alias"];
+      const hasValidSchema = schemaKeys.some(
+        (k) => typeof preStripped[k] === "string" && preStripped[k].trim() !== "",
+      );
+      if (hasValidSchema) {
+        for (const k of schemaKeys) {
+          if (typeof preStripped[k] === "string" && preStripped[k].trim() === "") {
+            Reflect.deleteProperty(preStripped, k);
+          }
+        }
+      }
+    }
+    return resolveAliasesMoved(preStripped, {
+      table: "tableName",
+      table_name: "tableName",
+      tbl: "tableName",
+      target: "tableName",
+      name: "tableName",
+      database: "schema",
+      db: "schema",
+      alias: "schema",
+      limit: "maxErrors",
+      max: "maxErrors",
+      max_errors: "maxErrors",
+      maxResults: "maxErrors",
+      max_results: "maxErrors",
+      maxRows: "maxErrors",
+      max_rows: "maxErrors",
+    });
+  },
   z
     .object({
       tableName: integrityTableField

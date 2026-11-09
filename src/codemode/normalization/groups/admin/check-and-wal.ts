@@ -14,6 +14,19 @@ export function normalizeAdminCheckAndWal(
     scopedKey === "admin.integrityCheck" ||
     scopedKey === "admin.check"
   ) {
+    if (
+      args.length >= 2 &&
+      isRecord(args[0]) &&
+      !isRecord(args[args.length - 1])
+    ) {
+      args = [...args.slice(1), args[0]];
+    } else if (
+      args.length >= 2 &&
+      (args[0] === undefined || args[0] === null) &&
+      args.slice(1).some((a) => a !== undefined && a !== null && !isRecord(a))
+    ) {
+      args = args.slice(1);
+    }
     const stripQuotes = (s: string): string =>
       s.trim().replace(/^["'`[]|["'`\]]$/g, "").trim();
     const isIntStr = (s: string): boolean => {
@@ -90,6 +103,19 @@ export function normalizeAdminCheckAndWal(
     }
   }
   if (methodName === "optimize" || scopedKey === "admin.optimize") {
+    if (
+      args.length >= 2 &&
+      isRecord(args[0]) &&
+      !isRecord(args[args.length - 1])
+    ) {
+      args = [...args.slice(1), args[0]];
+    } else if (
+      args.length >= 2 &&
+      (args[0] === undefined || args[0] === null) &&
+      args.slice(1).some((a) => a !== undefined && a !== null && !isRecord(a))
+    ) {
+      args = args.slice(1);
+    }
     const stripQuotes = (s: string): string =>
       s.trim().replace(/^["'`[]|["'`\]]$/g, "").trim();
     const isBoolLike = (val: unknown): boolean =>
