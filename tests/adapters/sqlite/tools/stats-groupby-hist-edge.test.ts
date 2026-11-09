@@ -690,6 +690,133 @@ describe("Statistics GroupBy & Histogram Edge Cases", () => {
     expect(corrTrailingSchemaPos.column2).toBe("y");
     expect(corrTrailingSchemaPos.correlation).toBe(1);
 
+    // Null/blank table/column dotted splitting, 1-element Set/Array unwrap, tuples, and multi-dot attached DB
+    await adapter.executeWriteQuery(
+      'CREATE TABLE aux_stats."dot.aux" ("col.a" REAL, "col.b" REAL)',
+    );
+    await adapter.executeWriteQuery(
+      'INSERT INTO aux_stats."dot.aux" VALUES (10, 100), (20, 200), (30, 300)',
+    );
+
+    for (const pctCall of [
+      statsApi["statsPercentile"]?.({
+        table: null,
+        column: "sales.price",
+        percentiles: [50],
+      }),
+      statsApi["statsPercentile"]?.({
+        table: '""',
+        column: "sales.price",
+        percentiles: [50],
+      }),
+      statsApi["statsPercentile"]?.({
+        table: "sales.price",
+        column: null,
+        percentiles: [50],
+      }),
+      statsApi["statsPercentile"]?.({
+        table: "sales.price",
+        column: "",
+        percentiles: [50],
+      }),
+      statsApi["statsPercentile"]?.({
+        table: new Set(["sales.price"]),
+        percentiles: [50],
+      }),
+      statsApi["statsPercentile"]?.({
+        column: ["sales.price"],
+        percentiles: [50],
+      }),
+      statsApi["statsPercentile"]?.({
+        table: ["main", "sales"],
+        column: "price",
+        percentiles: [50],
+      }),
+      statsApi["statsPercentile"]?.(
+        new Map<string, unknown>([
+          ["table", "sales.price"],
+          ["percentiles", [50]],
+        ]),
+      ),
+    ]) {
+      const res = (await pctCall) as { success: boolean; column: string };
+      expect(res.success).toBe(true);
+      expect(res.column).toBe("price");
+    }
+
+    for (const pctAuxCall of [
+      statsApi["statsPercentile"]?.("aux_stats", "dot.aux.col.a", [50]),
+      statsApi["statsPercentile"]?.("dot.aux.col.a", "aux_stats", [50]),
+      statsApi["statsPercentile"]?.({
+        schema: "aux_stats",
+        table: "dot.aux.col.a",
+        percentiles: [50],
+      }),
+      statsApi["statsPercentile"]?.({
+        schema: "aux_stats",
+        column: "dot.aux.col.a",
+        percentiles: [50],
+      }),
+    ]) {
+      const res = (await pctAuxCall) as {
+        success: boolean;
+        column: string;
+        percentiles: { percentile: number; value: number }[];
+      };
+      expect(res.success).toBe(true);
+      expect(res.column).toBe("col.a");
+      expect(res.percentiles[0]?.value).toBe(20);
+    }
+
+    for (const corrCall of [
+      statsApi["statsCorrelation"]?.(["sales", "price", "quantity"]),
+      statsApi["statsCorrelation"]?.(new Set(["sales", "price", "quantity"])),
+      statsApi["statsCorrelation"]?.(["sales", ["price", "quantity"]]),
+      statsApi["statsCorrelation"]?.({
+        table: ["sales"],
+        column1: new Set(["price"]),
+        column2: ["quantity"],
+      }),
+      statsApi["statsCorrelation"]?.({
+        column1: new Set(["sales.price"]),
+        column2: ["quantity"],
+      }),
+      statsApi["statsCorrelation"]?.({
+        table: '""',
+        column1: "sales.price",
+        column2: "quantity",
+      }),
+      statsApi["statsCorrelation"]?.({
+        table: "sales.price",
+        column1: null,
+        column2: "quantity",
+      }),
+      statsApi["statsCorrelation"]?.({
+        table: "sales.price",
+        column1: "quantity",
+        column2: null,
+      }),
+    ]) {
+      const res = (await corrCall) as { success: boolean };
+      expect(res.success).toBe(true);
+    }
+
+    for (const corrAuxCall of [
+      statsApi["statsCorrelation"]?.("dot.aux.col.a", "col.b", "aux_stats"),
+      statsApi["statsCorrelation"]?.("aux_stats", "dot.aux.col.a", "col.b"),
+    ]) {
+      const res = (await corrAuxCall) as {
+        success: boolean;
+        column1: string;
+        column2: string;
+        correlation: number | null;
+      };
+      expect(res.success).toBe(true);
+      expect(res.column1).toBe("col.a");
+      expect(res.column2).toBe("col.b");
+      expect(res.correlation).toBe(1);
+    }
+
     // Schema-first, swapped stat, BigInt/string limit, and trailing schema/targetColumn/group options
     const gbMain5 = (await statsApi["statsGroupBy"]?.(
       "main",

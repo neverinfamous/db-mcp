@@ -209,9 +209,9 @@ export const HistogramSchema = z.object({
 });
 
 export const PercentileSchema = z.object({
-  table: z.string().trim().min(1).describe("Table name"),
+  table: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Table name"),
   tableName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
-  column: z.string().trim().min(1).describe("Numeric column"),
+  column: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Numeric column"),
   columnName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for column name"),
   percentiles: z
     .preprocess(
@@ -229,7 +229,7 @@ export const PercentileSchema = z.object({
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
-    .preprocess((v) => (v === null ? undefined : v), z.string().optional())
+    .preprocess(nullToUndefined, z.string().optional())
     .describe("Deprecated: Use conditions instead"),
 });
 

@@ -369,14 +369,6 @@ export function normalizeSingleArgSchemaTextStats(
       scopedKey === "stats.summary" ||
       methodName === "describe" ||
       scopedKey === "stats.describe" ||
-      methodName === "statsCorrelation" ||
-      scopedKey === "stats.statsCorrelation" ||
-      methodName === "correlation" ||
-      scopedKey === "stats.correlation" ||
-      methodName === "correlate" ||
-      scopedKey === "stats.correlate" ||
-      methodName === "corr" ||
-      scopedKey === "stats.corr" ||
       methodName === "statsRegression" ||
       scopedKey === "stats.statsRegression" ||
       methodName === "regression" ||

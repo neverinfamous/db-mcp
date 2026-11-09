@@ -90,14 +90,42 @@ export const StatsHypothesisOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-const nullOrBlankToUndefined = (v: unknown): unknown =>
-  v === null || (typeof v === "string" && v.trim() === "") ? undefined : v;
+const unwrapSingleValue = (v: unknown): unknown => {
+  if (
+    v instanceof Set ||
+    Object.prototype.toString.call(v) === "[object Set]"
+  ) {
+    const arr = Array.from(v as Iterable<unknown>);
+    return arr.length === 1 ? arr[0] : v;
+  }
+  if (Array.isArray(v) && v.length === 1) {
+    return v[0];
+  }
+  return v;
+};
+
+const nullToUndefined = (v: unknown): unknown => {
+  const unwrapped = unwrapSingleValue(v);
+  return unwrapped === null ? undefined : unwrapped;
+};
+
+const nullOrBlankToUndefined = (v: unknown): unknown => {
+  const unwrapped = unwrapSingleValue(v);
+  return unwrapped === null ||
+    (typeof unwrapped === "string" &&
+      unwrapped
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim() === "")
+    ? undefined
+    : unwrapped;
+};
 
 export const CorrelationSchema = z.object({
-  table: z.string().trim().min(1).describe("Table name"),
+  table: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Table name"),
   tableName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
-  column1: z.string().trim().min(1).describe("First numeric column"),
-  column2: z.string().trim().min(1).describe("Second numeric column"),
+  column1: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("First numeric column"),
+  column2: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Second numeric column"),
   conditions: z
     .preprocess(
       normalizeConditions,
@@ -105,7 +133,7 @@ export const CorrelationSchema = z.object({
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
-    .preprocess((v) => (v === null ? undefined : v), z.string().optional())
+    .preprocess(nullToUndefined, z.string().optional())
     .describe("Deprecated: Use conditions instead"),
 });
 

@@ -251,8 +251,13 @@ export async function recoverGroupByTableTarget(
                 }
               }
             }
-          } else {
-            effectiveRawValueCol ??= split.column;
+          } else if (
+            effectiveRawValueCol === undefined ||
+            effectiveRawValueCol === null ||
+            (validStatType !== "count" &&
+              (effectiveRawValueCol === "1" || effectiveRawValueCol === "*"))
+          ) {
+            effectiveRawValueCol = split.column;
           }
         }
       }
