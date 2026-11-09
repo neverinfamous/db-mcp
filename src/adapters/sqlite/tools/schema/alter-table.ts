@@ -69,12 +69,56 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
       let actualTableName = input.table;
       let droppedColTarget = "";
       try {
-        const target = await resolveAlterTableTarget(
-          adapter,
-          input.table,
-          input.schema,
-          input.operation,
-        );
+        let target;
+        try {
+          target = await resolveAlterTableTarget(
+            adapter,
+            input.table,
+            input.schema,
+            input.operation,
+          );
+        } catch (err: unknown) {
+          const canSplitDottedTableCol =
+            !isEntirelyQuotedIdentifier(input.table.trim()) &&
+            input.table.includes(".") &&
+            ((input.operation === "drop_column" && !input.column) ||
+              (input.operation === "rename_column" &&
+                Boolean(input.column) &&
+                !input.newName) ||
+              (input.operation === "add_column" &&
+                Boolean(input.column) &&
+                !input.type));
+          if (canSplitDottedTableCol) {
+            const lastDot = input.table.lastIndexOf(".");
+            if (lastDot > 0 && lastDot < input.table.length - 1) {
+              const tablePrefix = input.table.slice(0, lastDot);
+              const colSuffix = input.table.slice(lastDot + 1);
+              try {
+                target = await resolveAlterTableTarget(
+                  adapter,
+                  tablePrefix,
+                  input.schema,
+                  input.operation,
+                );
+                if (input.operation === "drop_column") {
+                  input.column = colSuffix;
+                } else if (input.operation === "rename_column") {
+                  input.newName = input.column;
+                  input.column = colSuffix;
+                } else {
+                  input.type = input.column;
+                  input.column = colSuffix;
+                }
+              } catch {
+                throw err;
+              }
+            } else {
+              throw err;
+            }
+          } else {
+            throw err;
+          }
+        }
         actualTableName = target.actualTableName;
         const {
           resolvedTableInput,

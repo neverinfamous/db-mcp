@@ -359,13 +359,16 @@ export function normalizeSchemaTriggerAndAlter(
       typeof v === "string"
         ? v
             .trim()
-            .replace(/^["'`]|["'`]$/g, "")
+            .replace(/^["'`[]|["'`\]]$/g, "")
             .trim()
             .toLowerCase()
             .replace(/[\s-]+/g, "_")
         : "";
+    const opAt0 = normalizeOp(args[0]);
     const opAt1 = normalizeOp(args[1]);
     const opAt2 = normalizeOp(args[2]);
+    const isOpFirst =
+      !validOps.has(opAt1) && !validOps.has(opAt2) && validOps.has(opAt0);
     const hasTrailingOpObj =
       args.length === 3 &&
       typeof args[0] === "string" &&
@@ -376,8 +379,9 @@ export function normalizeSchemaTriggerAndAlter(
       !ArrayBuffer.isView(args[2]) &&
       !isBinaryOrDateValue(args[2]) &&
       ("operation" in args[2] || "op" in args[2] || "action" in args[2]);
-    const isSchemaAndTable = !validOps.has(opAt1) && validOps.has(opAt2);
-    const rawOp = isSchemaAndTable ? opAt2 : opAt1;
+    const isSchemaAndTable =
+      !isOpFirst && !validOps.has(opAt1) && validOps.has(opAt2);
+    const rawOp = isOpFirst ? opAt0 : isSchemaAndTable ? opAt2 : opAt1;
     const cleanFirst =
       typeof args[0] === "string"
         ? args[0]
@@ -399,11 +403,13 @@ export function normalizeSchemaTriggerAndAlter(
       (cleanSecond === "main" || cleanSecond === "temp") &&
       cleanFirst !== "main" &&
       cleanFirst !== "temp";
-    const prefix = isSchemaAndTable
-      ? isSwappedTableSchema
-        ? ["table", "schema", "operation"]
-        : ["schema", "table", "operation"]
-      : ["table", "operation"];
+    const prefix = isOpFirst
+      ? ["operation", "table"]
+      : isSchemaAndTable
+        ? isSwappedTableSchema
+          ? ["table", "schema", "operation"]
+          : ["schema", "table", "operation"]
+        : ["table", "operation"];
     const trailingSchema = isSchemaAndTable ? [] : ["schema"];
     const opArgsStart = isSchemaAndTable ? 3 : 2;
 
@@ -437,7 +443,11 @@ export function normalizeSchemaTriggerAndAlter(
             fourthArg === 1n ||
             fourthArg === 0n ||
             cleanFourth === "1" ||
-            cleanFourth === "0"));
+            cleanFourth === "0" ||
+            cleanFourth === "yes" ||
+            cleanFourth === "no" ||
+            cleanFourth === "on" ||
+            cleanFourth === "off"));
       effectiveParamMapping =
         fourthArg !== undefined && !isFourthBool
           ? [...prefix, "column", "type", "defaultValue", ...trailingSchema]

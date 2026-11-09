@@ -65,18 +65,31 @@ export function resolveAlterColumnInput(
 ): string {
   const unquoted = unquoteIdentifier(rawCol);
   const existingSet = new Set(existingColNames.map((c) => c.toLowerCase()));
-  if (
-    !existingSet.has(unquoted.toLowerCase()) &&
-    !isEntirelyQuotedIdentifier(rawCol.trim())
-  ) {
-    const stripped = stripRedundantColumnQualifier(
-      rawCol,
-      existingSet,
-      actualTableName,
-      targetSchema,
-    );
-    if (stripped !== undefined && stripped.trim() !== "") {
-      return normalizeSingleIdentifier(stripped, "column name");
+  if (!existingSet.has(unquoted.toLowerCase())) {
+    if (!isEntirelyQuotedIdentifier(rawCol.trim())) {
+      const stripped = stripRedundantColumnQualifier(
+        rawCol,
+        existingSet,
+        actualTableName,
+        targetSchema,
+      );
+      if (stripped !== undefined && stripped.trim() !== "") {
+        return normalizeSingleIdentifier(stripped, "column name");
+      }
+    } else {
+      const stripped = stripRedundantColumnQualifier(
+        unquoted,
+        existingSet,
+        actualTableName,
+        targetSchema,
+      );
+      if (
+        stripped !== undefined &&
+        stripped.trim() !== "" &&
+        existingSet.has(stripped.toLowerCase())
+      ) {
+        return normalizeSingleIdentifier(stripped, "column name");
+      }
     }
   }
   return normalizeSingleIdentifier(rawCol, "column name");

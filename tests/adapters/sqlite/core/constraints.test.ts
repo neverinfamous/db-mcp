@@ -341,5 +341,31 @@ describe("Core Tools - Constraints", () => {
       expect(missingDbRes.success).toBe(false);
       expect(missingDbRes.code).toBe("DATABASE_NOT_FOUND");
     });
+
+    it("should unwrap Map, Set, Array tuples, 1-element field wrappers, and ignore blank table aliases", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE unwrap_c (id INTEGER PRIMARY KEY, val INTEGER CHECK (val > 0))",
+      );
+
+      for (const payload of [
+        new Map<string, unknown>([
+          ["target", ["unwrap_c"]],
+          ["schema", new Set(["main"])],
+        ]),
+        new Set(["main", "unwrap_c"]),
+        ["unwrap_c", "main"],
+        { table: ["unwrap_c"], tableName: "   ", name: "" },
+        { table: "", table_name: "unwrap_c" },
+      ]) {
+        const res = (await tools.get("sqlite_list_constraints")?.(payload)) as {
+          success: boolean;
+          primaryKey: string[];
+          checkConstraints: string[];
+        };
+        expect(res.success).toBe(true);
+        expect(res.primaryKey).toEqual(["id"]);
+        expect(res.checkConstraints).toEqual(["val > 0"]);
+      }
+    });
   });
 });

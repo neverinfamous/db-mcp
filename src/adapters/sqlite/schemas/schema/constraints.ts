@@ -1,27 +1,27 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { resolveAliasesMoved } from "../../types.js";
+import {
+  stripBlankTableAliases,
+  stripNullFields,
+} from "./tables-preprocess.js";
+import {
+  unwrapDescribeTableParams,
+  unwrapManageTableFields,
+} from "./tables-manage-preprocess.js";
 
 // List Constraints Schema
 // =============================================================================
 
-const stripNullFields = (
-  rec: Record<string, unknown>,
-  keys: readonly string[],
-): void => {
-  for (const k of keys) {
-    if (rec[k] === null) {
-      rec[k] = undefined;
-    }
-  }
-};
-
 export const ListConstraintsSchema = z.preprocess(
   (val) => {
-    const resolved = resolveAliasesMoved(val, {
+    const unwrapped = unwrapDescribeTableParams(val);
+    const resolved = resolveAliasesMoved(unwrapped, {
       tableName: "table",
+      table_name: "table",
       name: "table",
       tbl: "table",
+      target: "table",
       database: "schema",
       db: "schema",
       alias: "schema",
@@ -33,6 +33,8 @@ export const ListConstraintsSchema = z.preprocess(
     ) {
       const rec: Record<string, unknown> = { ...resolved };
       stripNullFields(rec, ["tableName", "name", "schema"]);
+      unwrapManageTableFields(rec, ["table", "tableName", "name", "schema"]);
+      stripBlankTableAliases(rec);
       return rec;
     }
     return resolved;

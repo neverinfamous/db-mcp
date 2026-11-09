@@ -281,4 +281,81 @@ describe("Core Tools - Alter Table Hardening", () => {
       "main_only",
     );
   });
+
+  it("should support yes/no/on/off boolean coercion, container/tuple unwrapping, outer-quoted table.column resolution, and dotted table.column shorthand", async () => {
+    await adapter.executeWriteQuery(
+      "CREATE TABLE flex_alter (id INTEGER PRIMARY KEY, c1 TEXT, c2 TEXT)",
+    );
+
+    // yes/no/on/off coercion on nullable and notNull + bracketed operation
+    const addNotNullViaYes = (await tools.get("sqlite_alter_table")?.({
+      table: ["flex_alter"],
+      tableName: "   ",
+      operation: "[add-col]",
+      column: new Set(["c3"]),
+      type: ["TEXT"],
+      notNull: "yes",
+      defaultValue: "v3",
+    })) as { success: boolean; sql: string };
+    expect(addNotNullViaYes.success).toBe(true);
+    expect(addNotNullViaYes.sql).toContain("NOT NULL DEFAULT 'v3'");
+
+    // Outer-quoted "table.col" and "schema.table.col" for existing columns
+    const renameQuotedQual = (await tools.get("sqlite_alter_table")?.({
+      table: "flex_alter",
+      operation: "rename_column",
+      column: '"flex_alter.c1"',
+      newName: "c1_renamed",
+    })) as { success: boolean };
+    expect(renameQuotedQual.success).toBe(true);
+
+    const dropQuotedQual = (await tools.get("sqlite_alter_table")?.({
+      table: "flex_alter",
+      operation: "drop_column",
+      column: '"main.flex_alter.c2"',
+    })) as { success: boolean };
+    expect(dropQuotedQual.success).toBe(true);
+
+    // Operation-first tuple and Map input
+    const opFirstAdd = (await tools.get("sqlite_alter_table")?.([
+      "add_column",
+      "flex_alter",
+      "c4",
+      "INTEGER",
+      "no",
+      42,
+    ])) as { success: boolean; sql: string };
+    expect(opFirstAdd.success).toBe(true);
+    expect(opFirstAdd.sql).toContain("NOT NULL DEFAULT 42");
+
+    // Omitted table with dotted column ("flex_alter.c4")
+    const dropFromDottedCol = (await tools.get("sqlite_alter_table")?.(
+      new Map<string, unknown>([
+        ["operation", "drop_column"],
+        ["column", "flex_alter.c4"],
+      ]),
+    )) as { success: boolean };
+    expect(dropFromDottedCol.success).toBe(true);
+
+    // Shorthand table="flex_alter.c5" for add_column / rename_column / drop_column
+    const shorthandAdd = (await tools.get("sqlite_alter_table")?.({
+      table: "flex_alter.c5",
+      operation: "add_column",
+      column: "TEXT",
+    })) as { success: boolean };
+    expect(shorthandAdd.success).toBe(true);
+
+    const shorthandRename = (await tools.get("sqlite_alter_table")?.({
+      table: "flex_alter.c5",
+      operation: "rename_column",
+      column: "c5_v2",
+    })) as { success: boolean };
+    expect(shorthandRename.success).toBe(true);
+
+    const shorthandDrop = (await tools.get("sqlite_alter_table")?.({
+      table: "flex_alter.c5_v2",
+      operation: "drop_column",
+    })) as { success: boolean };
+    expect(shorthandDrop.success).toBe(true);
+  });
 });
