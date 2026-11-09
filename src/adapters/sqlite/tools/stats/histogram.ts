@@ -5,6 +5,7 @@ import {
   formatStatTable,
   buildStatWhereClause,
   resolveStatWhereAliases,
+  unwrapStatsTupleOrMapParams,
   resolveDottedTableAndColumn,
 } from "./helpers.js";
 import { splitDottedTableColumn } from "./basic.js";
@@ -44,25 +45,39 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Histogram"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        let aliasedParams = resolveAliasesMoved(params, {
-          tableName: "table",
-          name: "table",
-          tbl: "table",
-          columnName: "column",
-          col: "column",
-          field: "column",
-          valueColumn: "column",
-          targetColumn: "column",
-          numBuckets: "buckets",
-          bins: "buckets",
-          nbins: "buckets",
-          bucketCount: "buckets",
-          binCount: "buckets",
-          tiles: "buckets",
-          groups: "buckets",
-          n: "buckets",
-          count: "buckets",
-        });
+        const unwrappedParams = unwrapStatsTupleOrMapParams(
+          params,
+          "statsHistogram",
+        );
+        let aliasedParams = resolveStatWhereAliases(
+          resolveAliasesMoved(unwrappedParams, {
+            tableName: "table",
+            name: "table",
+            tbl: "table",
+            columnName: "column",
+            col: "column",
+            field: "column",
+            valueColumn: "column",
+            targetColumn: "column",
+            numBuckets: "buckets",
+            bins: "buckets",
+            nbins: "buckets",
+            bucketCount: "buckets",
+            binCount: "buckets",
+            tiles: "buckets",
+            groups: "buckets",
+            n: "buckets",
+            count: "buckets",
+          }),
+        );
+        const isUnsetStr = (v: unknown): boolean =>
+          v === undefined ||
+          v === null ||
+          (typeof v === "string" &&
+            v
+              .trim()
+              .replace(/^["'`[]|["'`\]]$/g, "")
+              .trim() === "");
         let unsplitTableOrColumnInput: string | undefined;
         if (
           typeof aliasedParams === "object" &&
@@ -70,7 +85,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
           !Array.isArray(aliasedParams)
         ) {
           const rec = aliasedParams as Record<string, unknown>;
-          if (typeof rec["table"] === "string" && rec["column"] === undefined) {
+          if (typeof rec["table"] === "string" && isUnsetStr(rec["column"])) {
             const split =
               (await resolveDottedTableAndColumn(adapter, rec["table"])) ??
               splitDottedTableColumn(rec["table"]) ??
@@ -82,7 +97,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
             }
           } else if (
             typeof rec["column"] === "string" &&
-            rec["table"] === undefined
+            isUnsetStr(rec["table"])
           ) {
             const split =
               (await resolveDottedTableAndColumn(adapter, rec["column"])) ??
@@ -120,7 +135,27 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
           }
           let recovered: { schema: string; table: string } | undefined;
           if (!effectiveTable.includes(".") && effectiveColumn.includes(".")) {
-            const splitCol = splitDottedTableColumn(effectiveColumn);
+            const resolvedSchemaDotted = await resolveDottedTableAndColumn(
+              adapter,
+              `${unquoteIdentifier(effectiveTable)}.${effectiveColumn}`,
+            );
+            if (resolvedSchemaDotted !== null) {
+              try {
+                recovered = await validateTableExists(
+                  adapter,
+                  resolvedSchemaDotted.table,
+                );
+                effectiveTable = resolvedSchemaDotted.table;
+                effectiveColumn = resolvedSchemaDotted.column;
+              } catch {
+                // ignore
+              }
+            }
+            const splitCol =
+              !recovered
+                ? (splitDottedTableColumn(effectiveColumn) ??
+                  splitDottedTableColumn(unquoteIdentifier(effectiveColumn)))
+                : null;
             if (splitCol !== null) {
               for (const candidate of [
                 `${effectiveTable}.${splitCol.table}`,
@@ -138,26 +173,48 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
           if (!recovered && effectiveTable.includes(".")) {
+            const splitTbl =
+              splitDottedTableColumn(effectiveTable) ??
+              splitDottedTableColumn(unquoteIdentifier(effectiveTable));
             const dotIdx = effectiveTable.indexOf(".");
-            const partA = effectiveTable.slice(0, dotIdx);
-            const partB = effectiveTable.slice(dotIdx + 1);
+            const partA = splitTbl?.table ?? effectiveTable.slice(0, dotIdx);
+            const partB =
+              splitTbl?.column ?? effectiveTable.slice(dotIdx + 1);
+            const swappedTbl = partA.includes(".")
+              ? `"${unquoteIdentifier(partB)}"."${unquoteIdentifier(partA).replace(/"/g, '""')}"`
+              : `${partB}.${partA}`;
             try {
-              recovered = await validateTableExists(
-                adapter,
-                `${partB}.${partA}`,
-              );
-              effectiveTable = `${partB}.${partA}`;
+              recovered = await validateTableExists(adapter, swappedTbl);
+              effectiveTable = swappedTbl;
             } catch {
               if (!effectiveColumn.includes(".")) {
-                try {
-                  recovered = await validateTableExists(
-                    adapter,
-                    `${effectiveColumn}.${partA}`,
-                  );
-                  effectiveTable = `${effectiveColumn}.${partA}`;
-                  effectiveColumn = partB;
-                } catch {
-                  // ignore
+                const resolvedSwappedDotted = await resolveDottedTableAndColumn(
+                  adapter,
+                  `${unquoteIdentifier(effectiveColumn)}.${effectiveTable}`,
+                );
+                if (resolvedSwappedDotted !== null) {
+                  try {
+                    recovered = await validateTableExists(
+                      adapter,
+                      resolvedSwappedDotted.table,
+                    );
+                    effectiveTable = resolvedSwappedDotted.table;
+                    effectiveColumn = resolvedSwappedDotted.column;
+                  } catch {
+                    // ignore
+                  }
+                }
+                if (!recovered) {
+                  try {
+                    recovered = await validateTableExists(
+                      adapter,
+                      `${effectiveColumn}.${partA}`,
+                    );
+                    effectiveTable = `${effectiveColumn}.${partA}`;
+                    effectiveColumn = partB;
+                  } catch {
+                    // ignore
+                  }
                 }
               }
             }

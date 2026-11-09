@@ -5,7 +5,22 @@ import { ErrorFieldsMixin } from "../error-mixin.js";
 const MIN_SAFE_BIG = BigInt(Number.MIN_SAFE_INTEGER);
 const MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
 
-const coerceNumber = (val: unknown): unknown => {
+const unwrapSingleValue = (v: unknown): unknown => {
+  if (
+    v instanceof Set ||
+    Object.prototype.toString.call(v) === "[object Set]"
+  ) {
+    const arr = Array.from(v as Iterable<unknown>);
+    return arr.length === 1 ? arr[0] : v;
+  }
+  if (Array.isArray(v) && v.length === 1) {
+    return v[0];
+  }
+  return v;
+};
+
+const coerceNumber = (rawVal: unknown): unknown => {
+  const val = unwrapSingleValue(rawVal);
   if (val === null) return undefined;
   if (typeof val === "number") {
     return Object.is(val, -0) ? 0 : val;
@@ -17,7 +32,7 @@ const coerceNumber = (val: unknown): unknown => {
     return val;
   }
   if (typeof val === "string") {
-    const trimmed = val.trim();
+    const trimmed = val.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
     if (trimmed === "") return undefined;
     if (/^0[xbo]/i.test(trimmed)) return val;
     const num = Number(trimmed);
@@ -216,20 +231,6 @@ export const StatsSummaryOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-const unwrapSingleValue = (v: unknown): unknown => {
-  if (
-    v instanceof Set ||
-    Object.prototype.toString.call(v) === "[object Set]"
-  ) {
-    const arr = Array.from(v as Iterable<unknown>);
-    return arr.length === 1 ? arr[0] : v;
-  }
-  if (Array.isArray(v) && v.length === 1) {
-    return v[0];
-  }
-  return v;
-};
-
 const nullToUndefined = (v: unknown): unknown => {
   const unwrapped = unwrapSingleValue(v);
   return unwrapped === null ? undefined : unwrapped;
@@ -288,27 +289,41 @@ export const StatsCountSchema = z.object({
 });
 
 export const GroupByStatsSchema = z.object({
-  table: z.preprocess(nullToUndefined, z.string().trim().min(1).optional()).describe("Table name"),
+  table: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Table name"),
   tableName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
   valueColumn: z
     .preprocess(
-      (val) =>
-        val === null || (typeof val === "string" && val.trim() === "")
+      (rawVal) => {
+        const val = unwrapSingleValue(rawVal);
+        return val === null ||
+          (typeof val === "string" &&
+            val
+              .trim()
+              .replace(/^["'`[]|["'`\]]$/g, "")
+              .trim() === "")
           ? undefined
           : val === 1 || val === 1n
             ? "1"
-            : val,
+            : val;
+      },
       z.string().trim().min(1).optional(),
     )
     .describe("Column for statistical value"),
   column: z
     .preprocess(
-      (val) =>
-        val === null || (typeof val === "string" && val.trim() === "")
+      (rawVal) => {
+        const val = unwrapSingleValue(rawVal);
+        return val === null ||
+          (typeof val === "string" &&
+            val
+              .trim()
+              .replace(/^["'`[]|["'`\]]$/g, "")
+              .trim() === "")
           ? undefined
           : val === 1 || val === 1n
             ? "1"
-            : val,
+            : val;
+      },
       z.string().trim().min(1).optional(),
     )
     .describe("Alias for valueColumn"),

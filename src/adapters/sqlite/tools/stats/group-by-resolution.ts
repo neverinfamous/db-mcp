@@ -1,14 +1,18 @@
 import {
-  validateColumnExists,
   validateColumnsExist,
   validateTableExists,
   validateNumericColumn,
   extractBareColumnName,
   VALID_STAT_TYPES,
   resolveStatWhereAliases,
+  unwrapStatsTupleOrMapParams,
   splitDottedTableColumn,
   resolveDottedTableAndColumn,
 } from "./helpers.js";
+import {
+  recoverGroupByTableTarget,
+  recoverGroupByColumns,
+} from "./group-by-recovery.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import { resolveAliasesMoved } from "../../types.js";
 import { unquoteIdentifier } from "../../../../utils/index.js";
@@ -31,45 +35,57 @@ export async function resolveGroupByInputAndTarget(
   effectiveOrderBy: GroupByStatsInput["orderBy"];
   effectiveOrderDirection: GroupByStatsInput["orderDirection"];
 }> {
-  let aliasedParams = resolveAliasesMoved(params, {
-    tableName: "table",
-    name: "table",
-    tbl: "table",
-    columnName: "column",
-    col: "column",
-    field: "column",
-    targetColumn: "column",
-    valueColumn: "column",
-    groupByColumn: "groupBy",
-    groupColumn: "groupBy",
-    by: "groupBy",
-    group: "groupBy",
-    statistic: "stat",
-    agg: "stat",
-    aggregate: "stat",
-    aggregation: "stat",
-    fn: "stat",
-    func: "stat",
-    sort: "orderBy",
-    sortBy: "orderBy",
-    direction: "orderDirection",
-    order: "orderDirection",
-    sortOrder: "orderDirection",
-    dir: "orderDirection",
-    maxGroups: "limit",
-    maxResults: "limit",
-    maxRows: "limit",
-    max: "limit",
-    n: "limit",
-    top: "limit",
-  });
+  const unwrappedParams = unwrapStatsTupleOrMapParams(params, "statsGroupBy");
+  let aliasedParams = resolveStatWhereAliases(
+    resolveAliasesMoved(unwrappedParams, {
+      tableName: "table",
+      name: "table",
+      tbl: "table",
+      columnName: "column",
+      col: "column",
+      field: "column",
+      targetColumn: "column",
+      valueColumn: "column",
+      groupByColumn: "groupBy",
+      groupColumn: "groupBy",
+      by: "groupBy",
+      group: "groupBy",
+      statistic: "stat",
+      agg: "stat",
+      aggregate: "stat",
+      aggregation: "stat",
+      fn: "stat",
+      func: "stat",
+      sort: "orderBy",
+      sortBy: "orderBy",
+      direction: "orderDirection",
+      order: "orderDirection",
+      sortOrder: "orderDirection",
+      dir: "orderDirection",
+      maxGroups: "limit",
+      maxResults: "limit",
+      maxRows: "limit",
+      max: "limit",
+      n: "limit",
+      top: "limit",
+    }),
+  );
+  const isUnsetStr = (v: unknown): boolean =>
+    v === undefined ||
+    v === null ||
+    (typeof v === "string" &&
+      v
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim() === "");
+  let unsplitTableOrColumnInput: string | undefined;
   if (
     typeof aliasedParams === "object" &&
     aliasedParams !== null &&
     !Array.isArray(aliasedParams)
   ) {
     const rec = aliasedParams as Record<string, unknown>;
-    if (rec["table"] === undefined && rec["tableName"] === undefined) {
+    if (isUnsetStr(rec["table"]) && isUnsetStr(rec["tableName"])) {
       const valColCand = rec["valueColumn"] ?? rec["column"];
       const grpColCand = rec["groupBy"] ?? rec["groupByColumn"];
       if (typeof valColCand === "string" && valColCand.includes(".")) {
@@ -80,6 +96,7 @@ export async function resolveGroupByInputAndTarget(
             : (splitDottedTableColumn(valColCand) ??
               splitDottedTableColumn(unquoteIdentifier(valColCand))));
         if (split !== null) {
+          unsplitTableOrColumnInput = valColCand;
           rec["table"] = split.table;
           if (rec["valueColumn"] !== undefined) {
             rec["valueColumn"] = split.column;
@@ -90,7 +107,7 @@ export async function resolveGroupByInputAndTarget(
         }
       }
       if (
-        rec["table"] === undefined &&
+        isUnsetStr(rec["table"]) &&
         typeof grpColCand === "string" &&
         grpColCand.includes(".")
       ) {
@@ -99,6 +116,7 @@ export async function resolveGroupByInputAndTarget(
           splitDottedTableColumn(grpColCand) ??
           splitDottedTableColumn(unquoteIdentifier(grpColCand));
         if (split !== null) {
+          unsplitTableOrColumnInput = grpColCand;
           rec["table"] = split.table;
           if (rec["groupBy"] !== undefined) {
             rec["groupBy"] = split.column;
@@ -154,174 +172,26 @@ export async function resolveGroupByInputAndTarget(
   try {
     tableCheck = await validateTableExists(adapter, effectiveTable);
   } catch (tableErr: unknown) {
-    let recovered: { schema: string; table: string } | undefined;
-    if (!effectiveTable.includes(".")) {
-      if (effectiveRawValueCol?.includes(".") === true) {
-        const splitVal = splitDottedTableColumn(effectiveRawValueCol);
-        if (splitVal !== null) {
-          for (const candidate of [
-            `${effectiveTable}.${splitVal.table}`,
-            `${splitVal.table}.${effectiveTable}`,
-          ]) {
-            try {
-              recovered = await validateTableExists(adapter, candidate);
-              effectiveTable = candidate;
-              effectiveRawValueCol = splitVal.column;
-              break;
-            } catch {
-              // try next candidate
-            }
-          }
-        }
-      }
-      if (!recovered && effectiveGroupByCol?.includes(".") === true) {
-        const splitGrp = splitDottedTableColumn(effectiveGroupByCol);
-        if (splitGrp !== null) {
-          for (const candidate of [
-            `${effectiveTable}.${splitGrp.table}`,
-            `${splitGrp.table}.${effectiveTable}`,
-          ]) {
-            try {
-              recovered = await validateTableExists(adapter, candidate);
-              effectiveTable = candidate;
-              effectiveGroupByCol = splitGrp.column;
-              break;
-            } catch {
-              // try next candidate
-            }
-          }
-        }
-      }
-    }
-    if (!recovered && effectiveTable.includes(".")) {
-      const dotIdx = effectiveTable.indexOf(".");
-      const swapped = `${effectiveTable.slice(dotIdx + 1)}.${effectiveTable.slice(0, dotIdx)}`;
-      try {
-        recovered = await validateTableExists(adapter, swapped);
-        effectiveTable = swapped;
-      } catch {
-        let split =
-          (await resolveDottedTableAndColumn(adapter, effectiveTable)) ??
-          splitDottedTableColumn(effectiveTable) ??
-          splitDottedTableColumn(unquoteIdentifier(effectiveTable));
-        if (split !== null) {
-          try {
-            recovered = await validateTableExists(adapter, split.table);
-          } catch {
-            const innerSplit = splitDottedTableColumn(
-              unquoteIdentifier(split.column),
-            );
-            if (innerSplit !== null) {
-              const combinedTable = `${split.table}.${innerSplit.table}`;
-              try {
-                recovered = await validateTableExists(adapter, combinedTable);
-                split = {
-                  table: combinedTable,
-                  column: innerSplit.column,
-                };
-              } catch {
-                // ignore
-              }
-            }
-          }
-          if (recovered) {
-            effectiveTable = split.table;
-            if (
-              (effectiveGroupByCol === undefined ||
-                effectiveGroupByCol === null) &&
-              (effectiveRawValueCol === undefined ||
-                effectiveRawValueCol === null) &&
-              validStatType === "count"
-            ) {
-              effectiveGroupByCol = split.column;
-            } else if (
-              (effectiveRawValueCol === undefined ||
-                effectiveRawValueCol === null) &&
-              effectiveGroupByCol !== undefined &&
-              effectiveGroupByCol !== null &&
-              !effectiveGroupByCol.includes(".") &&
-              validStatType === "count"
-            ) {
-              let isGrpColOnSplitTable = false;
-              try {
-                await validateColumnExists(
-                  adapter,
-                  split.table,
-                  effectiveGroupByCol,
-                );
-                isGrpColOnSplitTable = true;
-              } catch {
-                // not a column on split.table; check if it's a schema
-              }
-              if (isGrpColOnSplitTable) {
-                effectiveRawValueCol = split.column;
-              } else {
-                try {
-                  recovered = await validateTableExists(
-                    adapter,
-                    `${effectiveGroupByCol}.${split.table}`,
-                  );
-                  effectiveTable = `${effectiveGroupByCol}.${split.table}`;
-                  effectiveGroupByCol = split.column;
-                } catch {
-                  const cleanGrpOpt = unquoteIdentifier(
-                    effectiveGroupByCol.trim(),
-                  ).toLowerCase();
-                  if (
-                    /^(?:asc|desc|ascending|descending)$/.test(cleanGrpOpt)
-                  ) {
-                    effectiveOrderDirection = cleanGrpOpt.startsWith("asc")
-                      ? "asc"
-                      : "desc";
-                    effectiveGroupByCol = split.column;
-                  } else if (
-                    cleanGrpOpt === "value" ||
-                    cleanGrpOpt === "group"
-                  ) {
-                    effectiveOrderBy = cleanGrpOpt;
-                    effectiveGroupByCol = split.column;
-                  } else if (
-                    cleanGrpOpt === "count" ||
-                    cleanGrpOpt === "cnt"
-                  ) {
-                    effectiveGroupByCol = split.column;
-                  } else {
-                    effectiveRawValueCol = split.column;
-                  }
-                }
-              }
-            } else {
-              effectiveRawValueCol ??= split.column;
-            }
-          }
-        }
-      }
-    } else if (
-      !recovered &&
-      effectiveRawValueCol !== undefined &&
-      effectiveRawValueCol !== "*" &&
-      effectiveRawValueCol !== "1" &&
-      !effectiveRawValueCol.includes(".")
-    ) {
-      for (const candidate of [
-        `${effectiveTable}.${effectiveRawValueCol}`,
-        `${effectiveRawValueCol}.${effectiveTable}`,
-      ]) {
-        try {
-          recovered = await validateTableExists(adapter, candidate);
-          effectiveTable = candidate;
-          effectiveRawValueCol =
-            input.column !== undefined && input.column !== effectiveRawValueCol
-              ? input.column
-              : undefined;
-          break;
-        } catch {
-          // try next candidate
-        }
-      }
-    }
-    if (!recovered) throw tableErr;
-    tableCheck = recovered;
+    const recoveredTarget = await recoverGroupByTableTarget(
+      adapter,
+      {
+        input,
+        validStatType,
+        unsplitTableOrColumnInput,
+        effectiveTable,
+        effectiveRawValueCol,
+        effectiveGroupByCol,
+        effectiveOrderBy,
+        effectiveOrderDirection,
+      },
+      tableErr,
+    );
+    tableCheck = recoveredTarget.tableCheck;
+    effectiveTable = recoveredTarget.effectiveTable;
+    effectiveRawValueCol = recoveredTarget.effectiveRawValueCol;
+    effectiveGroupByCol = recoveredTarget.effectiveGroupByCol;
+    effectiveOrderBy = recoveredTarget.effectiveOrderBy;
+    effectiveOrderDirection = recoveredTarget.effectiveOrderDirection;
   }
 
   if (
@@ -350,7 +220,7 @@ export async function resolveGroupByInputAndTarget(
     valueCol = "*";
   }
 
-  let colsToValidate = [effectiveGroupByCol];
+  const colsToValidate = [effectiveGroupByCol];
   if (valueCol !== "*" && valueCol !== "1") {
     colsToValidate.push(valueCol);
   }
@@ -362,45 +232,24 @@ export async function resolveGroupByInputAndTarget(
       colsToValidate,
     );
   } catch (colErr: unknown) {
-    let recoveredCols: string[] | undefined;
-    if (
-      !effectiveTable.includes(".") &&
-      valueCol !== "*" &&
-      valueCol !== "1" &&
-      !valueCol.includes(".") &&
-      validStatType === "count"
-    ) {
-      for (const candidate of [
-        `${valueCol}.${effectiveTable}`,
-        `${effectiveTable}.${valueCol}`,
-      ]) {
-        try {
-          const recoveredTable = await validateTableExists(adapter, candidate);
-          const nextValueCol =
-            input.column !== undefined && input.column !== effectiveRawValueCol
-              ? input.column
-              : "*";
-          const nextCols = [effectiveGroupByCol];
-          if (nextValueCol !== "*" && nextValueCol !== "1") {
-            nextCols.push(nextValueCol);
-          }
-          recoveredCols = await validateColumnsExist(
-            adapter,
-            candidate,
-            nextCols,
-          );
-          effectiveTable = candidate;
-          tableCheck = recoveredTable;
-          valueCol = nextValueCol;
-          colsToValidate = nextCols;
-          break;
-        } catch {
-          // try next candidate
-        }
-      }
-    }
-    if (!recoveredCols) throw colErr;
-    resolvedCols = recoveredCols;
+    const recoveredCols = await recoverGroupByColumns(
+      adapter,
+      {
+        input,
+        validStatType,
+        effectiveTable,
+        tableCheck,
+        effectiveRawValueCol,
+        effectiveGroupByCol,
+        valueCol,
+      },
+      colErr,
+    );
+    resolvedCols = recoveredCols.resolvedCols;
+    effectiveTable = recoveredCols.effectiveTable;
+    tableCheck = recoveredCols.tableCheck;
+    effectiveGroupByCol = recoveredCols.effectiveGroupByCol;
+    valueCol = recoveredCols.valueCol;
   }
 
   if (validStatType !== "count") {

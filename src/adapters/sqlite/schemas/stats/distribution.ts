@@ -5,7 +5,22 @@ import { ErrorFieldsMixin } from "../error-mixin.js";
 const MIN_SAFE_BIG = BigInt(Number.MIN_SAFE_INTEGER);
 const MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
 
-const coerceNumber = (val: unknown): unknown => {
+const unwrapSingleValue = (v: unknown): unknown => {
+  if (
+    v instanceof Set ||
+    Object.prototype.toString.call(v) === "[object Set]"
+  ) {
+    const arr = Array.from(v as Iterable<unknown>);
+    return arr.length === 1 ? arr[0] : v;
+  }
+  if (Array.isArray(v) && v.length === 1) {
+    return v[0];
+  }
+  return v;
+};
+
+const coerceNumber = (rawVal: unknown): unknown => {
+  const val = unwrapSingleValue(rawVal);
   if (typeof val === "number") {
     return val === 0 ? 0 : val;
   }
@@ -26,8 +41,10 @@ const coerceNumber = (val: unknown): unknown => {
   return val;
 };
 
-const coerceOptionalNumber = (val: unknown): unknown =>
-  val === null ? undefined : coerceNumber(val);
+const coerceOptionalNumber = (rawVal: unknown): unknown => {
+  const val = unwrapSingleValue(rawVal);
+  return val === null ? undefined : coerceNumber(val);
+};
 
 const coercePercentiles = (val: unknown): unknown => {
   if (typeof val === "number" && Number.isFinite(val)) {
@@ -154,13 +171,27 @@ export const StatsHistogramOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-const nullOrBlankToUndefined = (v: unknown): unknown =>
-  v === null || (typeof v === "string" && v.trim() === "") ? undefined : v;
+const nullToUndefined = (v: unknown): unknown => {
+  const unwrapped = unwrapSingleValue(v);
+  return unwrapped === null ? undefined : unwrapped;
+};
+
+const nullOrBlankToUndefined = (v: unknown): unknown => {
+  const unwrapped = unwrapSingleValue(v);
+  return unwrapped === null ||
+    (typeof unwrapped === "string" &&
+      unwrapped
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim() === "")
+    ? undefined
+    : unwrapped;
+};
 
 export const HistogramSchema = z.object({
-  table: z.string().trim().min(1).describe("Table name"),
+  table: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Table name"),
   tableName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
-  column: z.string().trim().min(1).describe("Numeric column"),
+  column: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Numeric column"),
   columnName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for column name"),
   buckets: z.preprocess(
     coerceOptionalNumber,
@@ -173,7 +204,7 @@ export const HistogramSchema = z.object({
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
-    .preprocess((v) => (v === null ? undefined : v), z.string().optional())
+    .preprocess(nullToUndefined, z.string().optional())
     .describe("Deprecated: Use conditions instead"),
 });
 

@@ -82,12 +82,10 @@ export function normalizeStatsGroupByAndHistogram(
       const cleanArg1 = rawTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
       const isMainOrTemp = ["main", "temp"].includes(cleanArg0.toLowerCase());
       const isSwappedMainOrTemp =
-        !isMainOrTemp &&
-        ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
-        !cleanArg0.includes(".");
-      const isAttachedSchemaPattern =
-        !cleanArg0.includes(".") &&
-        !cleanArg1.toLowerCase().startsWith(`${cleanArg0.toLowerCase()}.`) &&
+        !isMainOrTemp && ["main", "temp"].includes(cleanArg1.toLowerCase());
+      const isSwappedDottedAttached =
+        cleanArg0.includes(".") &&
+        !cleanArg1.includes(".") &&
         args.length >= 4 &&
         typeof args[2] === "string" &&
         typeof args[3] === "string" &&
@@ -96,12 +94,26 @@ export function normalizeStatsGroupByAndHistogram(
         !isOrderByWord(args[2]) &&
         !isOrderDirWord(args[2]) &&
         !isNumericLimit(args[2]) &&
-        ((args.length >= 5 && isStatWord(args[4])) ||
-          (isStatWord(args[3]) &&
-            (rawTbl.includes(".") ||
-              /^(?:count|cnt)$/i.test(
-                args[3].trim().replace(/^["'`]+|["'`]+$/g, "").trim(),
-              ))));
+        args.length >= 5 &&
+        isStatWord(args[4]);
+      const isAttachedSchemaPattern =
+        !cleanArg0.includes(".") &&
+        !cleanArg1.toLowerCase().startsWith(`${cleanArg0.toLowerCase()}.`) &&
+        ((args.length === 3 && hasGroupOption(args[2])) ||
+          (args.length >= 4 &&
+            typeof args[2] === "string" &&
+            typeof args[3] === "string" &&
+            !isWhereString(args[2]) &&
+            !isUnsafeWhereString(args[2]) &&
+            !isOrderByWord(args[2]) &&
+            !isOrderDirWord(args[2]) &&
+            !isNumericLimit(args[2]) &&
+            ((args.length >= 5 && isStatWord(args[4])) ||
+              (isStatWord(args[3]) &&
+                (rawTbl.includes(".") ||
+                  /^(?:count|cnt)$/i.test(
+                    args[3].trim().replace(/^["'`]+|["'`]+$/g, "").trim(),
+                  ))))));
       if (
         cleanArg0 !== "" &&
         !isWhereString(args[0]) &&
@@ -125,7 +137,7 @@ export function normalizeStatsGroupByAndHistogram(
             : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
       } else if (
-        isSwappedMainOrTemp &&
+        (isSwappedMainOrTemp || isSwappedDottedAttached) &&
         cleanArg0 !== "" &&
         cleanArg0 !== "*" &&
         cleanArg0 !== "1" &&
@@ -135,12 +147,38 @@ export function normalizeStatsGroupByAndHistogram(
         !isOrderByWord(args[0]) &&
         !isOrderDirWord(args[0])
       ) {
-        const combinedTbl =
-          /^[a-zA-Z_][a-zA-Z0-9_.]*$/.test(rawArg0) ||
-          /^["'`[].*["'`\]]$/.test(rawArg0)
+        const combinedTbl = isSwappedDottedAttached
+          ? `"${cleanArg1}"."${cleanArg0.replace(/"/g, '""')}"`
+          : /^[a-zA-Z_][a-zA-Z0-9_.]*$/.test(rawArg0) ||
+              /^["'`[].*["'`\]]$/.test(rawArg0)
             ? `${cleanArg1}.${rawArg0}`
             : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
         args = [combinedTbl, ...args.slice(2)];
+      } else if (
+        args.length === 3 &&
+        typeof args[2] === "string" &&
+        ["main", "temp"].includes(
+          args[2].trim().replace(/^["'`[]|["'`\]]$/g, "").trim().toLowerCase(),
+        ) &&
+        cleanArg0 !== "" &&
+        cleanArg1 !== "" &&
+        !isWhereString(args[0]) &&
+        !isUnsafeWhereString(args[0]) &&
+        !isStatWord(args[0]) &&
+        !isWhereString(args[1]) &&
+        !isUnsafeWhereString(args[1]) &&
+        !isStatWord(args[1])
+      ) {
+        const cleanArg2 = args[2]
+          .trim()
+          .replace(/^["'`[]|["'`\]]$/g, "")
+          .trim();
+        const combinedTbl =
+          /^[a-zA-Z_][a-zA-Z0-9_.]*$/.test(rawArg0) ||
+          /^["'`[].*["'`\]]$/.test(rawArg0)
+            ? `${cleanArg2}.${rawArg0}`
+            : `"${cleanArg2}"."${rawArg0.replace(/"/g, '""')}"`;
+        args = [combinedTbl, args[1]];
       }
     }
 
@@ -150,8 +188,9 @@ export function normalizeStatsGroupByAndHistogram(
       !/^(?:["'`[])?(?:main|temp)(?:["'`\]])?\.[^.]+$/i.test(args[0].trim()) &&
       !(
         state.args.length > args.length &&
+        typeof state.args[0] === "string" &&
         typeof state.args[1] === "string" &&
-        !state.args[1].includes(".")
+        (!state.args[1].includes(".") && !state.args[0].includes("."))
       );
 
     if (args.length === 2) {
@@ -359,8 +398,7 @@ export function normalizeStatsGroupByAndHistogram(
               "target_column" in args[2])));
       const isSwappedMainOrTemp =
         !["main", "temp"].includes(cleanArg0.toLowerCase()) &&
-        ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
-        !cleanArg0.includes(".");
+        ["main", "temp"].includes(cleanArg1.toLowerCase());
       if (
         cleanArg0 !== "" &&
         !isWhereString(args[0]) &&
