@@ -11,8 +11,36 @@ import { resolveAliasesMoved } from "../types.js";
 const nullToUndefined = (val: unknown): unknown =>
   val === null ? undefined : val;
 
+const isMapInstance = (val: unknown): val is Iterable<[PropertyKey, unknown]> =>
+  val instanceof Map || Object.prototype.toString.call(val) === "[object Map]";
+
+const isSetInstance = (val: unknown): val is Iterable<unknown> =>
+  val instanceof Set || Object.prototype.toString.call(val) === "[object Set]";
+
+const preprocessActiveLocksParams = (val: unknown): unknown => {
+  if (val === undefined || val === null) return {};
+  if (isMapInstance(val)) {
+    return Object.fromEntries(val);
+  }
+  const listVal = isSetInstance(val)
+    ? Array.from(val)
+    : Array.isArray(val)
+      ? (val as unknown[])
+      : undefined;
+  if (listVal !== undefined) {
+    if (listVal.length === 0) return {};
+    if (listVal.length === 1) {
+      const first = listVal[0];
+      if (first === undefined || first === null) return {};
+      if (isMapInstance(first)) return Object.fromEntries(first);
+      if (isRecord(first)) return first;
+    }
+  }
+  return val;
+};
+
 export const ActiveLocksSchema = z.preprocess(
-  (val) => val ?? {},
+  preprocessActiveLocksParams,
   z.object({}).strict(),
 );
 
@@ -59,23 +87,92 @@ const isBlankMonitoringDbString = (val: unknown): boolean => {
 };
 
 const unwrapSingleMonitoringDbValue = (val: unknown): unknown => {
-  if (Array.isArray(val) && val.length === 1 && typeof val[0] === "string") {
-    return val[0];
-  }
-  if (
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
-    const items = Array.from(val as Iterable<unknown>);
-    if (items.length === 1 && typeof items[0] === "string") {
-      return items[0];
+  const items = Array.isArray(val)
+    ? (val as unknown[])
+    : isSetInstance(val)
+      ? Array.from(val)
+      : undefined;
+  if (items !== undefined) {
+    if (items.length === 0) return undefined;
+    if (items.length === 1) {
+      return items[0] === null ? undefined : items[0];
     }
+    const nonBlankStr = items.find(
+      (item): item is string =>
+        typeof item === "string" && !isBlankMonitoringDbString(item),
+    );
+    if (nonBlankStr !== undefined) return nonBlankStr;
+    const firstStr = items.find(
+      (item): item is string => typeof item === "string",
+    );
+    if (firstStr !== undefined) return firstStr;
   }
   return val;
 };
 
+const unwrapMonitoringCollectionInput = (rawVal: unknown): unknown => {
+  if (rawVal === undefined || rawVal === null) return {};
+  if (isMapInstance(rawVal)) {
+    return Object.fromEntries(rawVal);
+  }
+  const topList = isSetInstance(rawVal)
+    ? Array.from(rawVal)
+    : Array.isArray(rawVal)
+      ? (rawVal as unknown[])
+      : undefined;
+  if (topList !== undefined) {
+    if (topList.length === 0) return {};
+    if (topList.length === 1) {
+      const first = topList[0];
+      if (first === undefined || first === null) return {};
+      if (isMapInstance(first)) return Object.fromEntries(first);
+      if (isRecord(first)) return first;
+      return { database: first };
+    }
+    const merged: Record<string, unknown> = {};
+    for (const item of topList) {
+      const unwrappedItem = isMapInstance(item)
+        ? Object.fromEntries(item)
+        : item;
+      if (isRecord(unwrappedItem)) {
+        for (const [k, v] of Object.entries(unwrappedItem)) {
+          if (v !== undefined) merged[k] = v;
+        }
+      } else if (
+        typeof unwrappedItem === "string" &&
+        (merged["database"] === undefined ||
+          isBlankMonitoringDbString(merged["database"]))
+      ) {
+        merged["database"] = unwrappedItem;
+      }
+    }
+    return merged;
+  }
+  if (isRecord(rawVal) && Object.keys(rawVal).length === 1) {
+    const singleKey = Object.keys(rawVal)[0];
+    if (
+      singleKey !== undefined &&
+      (MONITORING_DB_KEYS as readonly string[]).includes(singleKey)
+    ) {
+      const inner = rawVal[singleKey];
+      if (isMapInstance(inner)) {
+        return Object.fromEntries(inner);
+      }
+      const innerList = isSetInstance(inner)
+        ? Array.from(inner)
+        : Array.isArray(inner)
+          ? (inner as unknown[])
+          : undefined;
+      if (innerList !== undefined) {
+        return unwrapMonitoringCollectionInput(innerList);
+      }
+    }
+  }
+  return rawVal;
+};
+
 const preprocessMonitoringDatabaseParams = (val: unknown): unknown => {
-  const raw = val ?? {};
+  const raw = unwrapMonitoringCollectionInput(val);
   if (!isRecord(raw)) return raw;
   const copy: Record<string, unknown> = { ...raw };
   for (const k of MONITORING_DB_KEYS) {
@@ -88,7 +185,11 @@ const preprocessMonitoringDatabaseParams = (val: unknown): unknown => {
   );
   if (hasNonBlankDb) {
     for (const k of MONITORING_DB_KEYS) {
-      if (copy[k] === null || isBlankMonitoringDbString(copy[k])) {
+      if (
+        copy[k] === null ||
+        copy[k] === undefined ||
+        isBlankMonitoringDbString(copy[k])
+      ) {
         Reflect.deleteProperty(copy, k);
       }
     }
@@ -182,7 +283,17 @@ const PRAGMA_COMPILE_OPTIONS_KEYS = [
 ] as const;
 
 const preprocessPragmaCompileOptionsParams = (val: unknown): unknown => {
-  const raw = val ?? {};
+  let raw = val ?? {};
+  if (isMapInstance(raw)) {
+    raw = Object.fromEntries(raw);
+  } else if (
+    isRecord(raw) &&
+    Object.keys(raw).length === 1 &&
+    "filter" in raw &&
+    isMapInstance(raw["filter"])
+  ) {
+    raw = Object.fromEntries(raw["filter"]);
+  }
   if (!isRecord(raw)) return raw;
   const copy: Record<string, unknown> = { ...raw };
   const hasNonBlankFilter = PRAGMA_COMPILE_OPTIONS_KEYS.some(

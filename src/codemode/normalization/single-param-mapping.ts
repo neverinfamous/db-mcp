@@ -224,23 +224,67 @@ export function normalizeStringParamMapping(
       methodName === "compileOptions" ||
       scopedKey === "monitoring.pragmaCompileOptions" ||
       scopedKey === "monitoring.compileOptions") &&
-    args.length >= 2 &&
-    typeof args[1] === "string"
+    args.length >= 2
   ) {
+    const mArgs = args.map((a): unknown => {
+      if (
+        a instanceof Set ||
+        Object.prototype.toString.call(a) === "[object Set]"
+      ) {
+        const setArr = Array.from(a as Iterable<unknown>);
+        return setArr.length === 0
+          ? {}
+          : setArr.length === 1
+            ? setArr[0]
+            : setArr;
+      }
+      if (Array.isArray(a) && a.length === 1) return (a as unknown[])[0];
+      if (
+        a instanceof Map ||
+        Object.prototype.toString.call(a) === "[object Map]"
+      ) {
+        return Object.fromEntries(a as Iterable<[PropertyKey, unknown]>);
+      }
+      return a;
+    });
     const isBlankSingleString = (v: unknown): boolean =>
       typeof v === "string" &&
       v
         .trim()
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim() === "";
+    result[paramMapping] = mArgs[0];
     if (
-      args[0] === undefined ||
-      args[0] === null ||
-      isBlankSingleString(args[0])
+      mArgs[0] === undefined ||
+      mArgs[0] === null ||
+      isBlankSingleString(mArgs[0])
     ) {
-      result[paramMapping] = args[1];
-    } else if (isRecord(args[0])) {
-      const arg0 = args[0];
+      const nextValidStr = mArgs
+        .slice(1)
+        .find(
+          (a): a is string => typeof a === "string" && !isBlankSingleString(a),
+        );
+      const nextAnyStr = mArgs
+        .slice(1)
+        .find((a): a is string => typeof a === "string");
+      const nextRec = mArgs.slice(1).find((a) => isRecord(a));
+      if (nextValidStr !== undefined) {
+        result[paramMapping] = nextValidStr;
+      } else if (nextRec !== undefined) {
+        Reflect.deleteProperty(result, paramMapping);
+        for (const [key, value] of Object.entries(nextRec)) {
+          const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
+            letter.toUpperCase(),
+          );
+          if (value !== undefined) {
+            result[camelKey] = value;
+          }
+        }
+      } else if (nextAnyStr !== undefined) {
+        result[paramMapping] = nextAnyStr;
+      }
+    } else if (isRecord(mArgs[0])) {
+      const arg0 = mArgs[0];
       const candidateKeys =
         paramMapping === "filter"
           ? ["filter", "pattern", "search", "query", "option", "name", "like"]
@@ -271,7 +315,16 @@ export function normalizeStringParamMapping(
         }
       }
       if (!hasValidKey) {
-        result[paramMapping] = args[1];
+        const nextStr = mArgs
+          .slice(1)
+          .find(
+            (a): a is string =>
+              typeof a === "string" && !isBlankSingleString(a),
+          ) ??
+          mArgs.slice(1).find((a): a is string => typeof a === "string");
+        if (nextStr !== undefined) {
+          result[paramMapping] = nextStr;
+        }
       }
     }
   }
@@ -335,13 +388,24 @@ export function normalizeStringParamMapping(
   }
   if (args.length > 1) {
     const lastArg = args[args.length - 1];
+    const isLastArgMap =
+      lastArg instanceof Map ||
+      Object.prototype.toString.call(lastArg) === "[object Map]";
+    const isLastArgSet =
+      lastArg instanceof Set ||
+      Object.prototype.toString.call(lastArg) === "[object Set]";
     if (
       typeof lastArg === "object" &&
       lastArg !== null &&
-      !Array.isArray(lastArg)
+      !Array.isArray(lastArg) &&
+      !isLastArgSet &&
+      !ArrayBuffer.isView(lastArg)
     ) {
-      const options: Record<string, unknown> =
-        typeof lastArg === "object" && lastArg !== null ? { ...lastArg } : {};
+      const options: Record<string, unknown> = isLastArgMap
+        ? Object.fromEntries(
+            lastArg as Iterable<[PropertyKey, unknown]>,
+          )
+        : { ...(lastArg as Record<string, unknown>) };
       const restOptions: Record<string, unknown> = {};
       for (const [key, value] of Object.entries(options)) {
         const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>

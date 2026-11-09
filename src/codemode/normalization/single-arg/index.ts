@@ -15,38 +15,20 @@ import { normalizeSingleArgAdminIntrospection } from "./admin-introspection.js";
 import { normalizeSingleArgSchemaTextStats } from "./schema-text-stats.js";
 
 const CSV_ADMIN_METHODS = new Set([
-  "analyzeCsvSchema",
-  "analyzeCsv",
-  "csvSchema",
-  "createCsvTable",
-  "createCsv",
-  "csvTable",
-  "createRtreeTable",
-  "createRtree",
-  "rtreeTable",
-  "rtree",
-  "createSeriesTable",
-  "createSeries",
-  "seriesTable",
-  "listVirtualTables",
-  "virtualTables",
-  "vtables",
-  "virtualTableInfo",
-  "vtableInfo",
-  "dropVirtualTable",
-  "dropVtable",
-  "attachDatabase",
-  "attach",
-  "detachDatabase",
-  "detach",
-  "vacuumInto",
-  "compact",
-  "dump",
-  "sqlDump",
-  "exportSql",
-  "exportDump",
-  "reindex",
-  "wal",
+  "analyzeCsvSchema", "analyzeCsv", "csvSchema", "createCsvTable", "createCsv", "csvTable",
+  "createRtreeTable", "createRtree", "rtreeTable", "rtree", "createSeriesTable", "createSeries", "seriesTable",
+  "listVirtualTables", "virtualTables", "vtables", "virtualTableInfo", "vtableInfo", "dropVirtualTable", "dropVtable",
+  "attachDatabase", "attach", "detachDatabase", "detach", "vacuumInto", "compact",
+  "dump", "sqlDump", "exportSql", "exportDump", "reindex", "wal",
+]);
+const COLUMNS_ARRAY_METHODS = new Set([
+  "statsSummary", "summary", "describe", "statsCorrelation", "correlation", "correlate", "corr",
+  "statsRegression", "regression", "regress", "statsHypothesis", "hypothesis", "concat", "textConcat",
+  "detectQueryAnomalies", "anomalies", "detectAnomalies", "queryAnomalies", "statsDetectAnomalies",
+]);
+const ORDER_BY_SET_METHODS = new Set([
+  "windowRowNumber", "rowNumber", "statsWindowRowNumber", "windowRank", "rank", "statsWindowRank",
+  "denseRank", "windowDenseRank", "percentRank", "windowPercentRank", "cumeDist", "windowCumeDist",
 ]);
 
 export function normalizeSingleArg(
@@ -81,6 +63,11 @@ export function normalizeSingleArg(
     (arg instanceof Set ||
       Object.prototype.toString.call(arg) === "[object Set]") &&
     (groupName === "admin" ||
+      (groupName === "monitoring" &&
+        methodName !== "pragmaCompileOptions" &&
+        methodName !== "compileOptions") ||
+      methodName === "activeLocks" ||
+      methodName === "locks" ||
       (groupName === "json" && Array.isArray(paramMapping)) ||
       (groupName === "geo" &&
         methodName !== "distance" &&
@@ -102,7 +89,7 @@ export function normalizeSingleArg(
     if (setArr.length === 0) {
       arg = {};
     } else if (setArr.length === 1) {
-      arg = setArr[0];
+      arg = setArr[0] ?? {};
       if (
         arg !== null &&
         (arg instanceof Map ||
@@ -155,73 +142,10 @@ export function normalizeSingleArg(
       ) {
         return { checks: arg };
       }
-      if (
-        methodName === "statsSummary" ||
-        scopedKey === "stats.statsSummary" ||
-        methodName === "summary" ||
-        scopedKey === "stats.summary" ||
-        methodName === "describe" ||
-        scopedKey === "stats.describe" ||
-        methodName === "statsCorrelation" ||
-        scopedKey === "stats.statsCorrelation" ||
-        methodName === "correlation" ||
-        scopedKey === "stats.correlation" ||
-        methodName === "correlate" ||
-        scopedKey === "stats.correlate" ||
-        methodName === "corr" ||
-        scopedKey === "stats.corr" ||
-        methodName === "statsRegression" ||
-        scopedKey === "stats.statsRegression" ||
-        methodName === "regression" ||
-        scopedKey === "stats.regression" ||
-        methodName === "regress" ||
-        scopedKey === "stats.regress" ||
-        methodName === "statsHypothesis" ||
-        scopedKey === "stats.statsHypothesis" ||
-        methodName === "hypothesis" ||
-        scopedKey === "stats.hypothesis" ||
-        methodName === "concat" ||
-        scopedKey === "text.concat" ||
-        methodName === "textConcat" ||
-        scopedKey === "text.textConcat" ||
-        methodName === "detectQueryAnomalies" ||
-        methodName === "anomalies" ||
-        methodName === "detectAnomalies" ||
-        methodName === "queryAnomalies" ||
-        methodName === "statsDetectAnomalies" ||
-        scopedKey === "performance.detectQueryAnomalies" ||
-        scopedKey === "performance.anomalies" ||
-        scopedKey === "performance.detectAnomalies" ||
-        scopedKey === "performance.queryAnomalies" ||
-        scopedKey === "stats.statsDetectAnomalies" ||
-        scopedKey === "stats.detectAnomalies"
-      ) {
+      if (COLUMNS_ARRAY_METHODS.has(methodName)) {
         return { columns: arg };
       }
-      if (
-        methodName === "windowRowNumber" ||
-        scopedKey === "stats.windowRowNumber" ||
-        methodName === "rowNumber" ||
-        scopedKey === "stats.rowNumber" ||
-        methodName === "statsWindowRowNumber" ||
-        scopedKey === "stats.statsWindowRowNumber" ||
-        methodName === "windowRank" ||
-        scopedKey === "stats.windowRank" ||
-        methodName === "rank" ||
-        scopedKey === "stats.rank" ||
-        methodName === "denseRank" ||
-        scopedKey === "stats.denseRank" ||
-        methodName === "windowDenseRank" ||
-        scopedKey === "stats.windowDenseRank" ||
-        methodName === "percentRank" ||
-        scopedKey === "stats.percentRank" ||
-        methodName === "windowPercentRank" ||
-        scopedKey === "stats.windowPercentRank" ||
-        methodName === "cumeDist" ||
-        scopedKey === "stats.cumeDist" ||
-        methodName === "windowCumeDist" ||
-        scopedKey === "stats.windowCumeDist"
-      ) {
+      if (ORDER_BY_SET_METHODS.has(methodName)) {
         return { orderBy: arg };
       }
       if (
@@ -255,6 +179,15 @@ export function normalizeSingleArg(
       const singleRes: Record<string, unknown> = { [paramMapping[0]]: arg };
       applyMethodAliasDefaults(methodName, singleRes);
       return singleRes;
+    }
+    if (
+      arg === null &&
+      (methodName === "activeLocks" ||
+        methodName === "locks" ||
+        scopedKey === "monitoring.activeLocks" ||
+        scopedKey === "monitoring.locks")
+    ) {
+      return {};
     }
     throw new ValidationError(
       `Positional arguments are not supported for method: ${methodName}. Please use an options object.`,
@@ -401,7 +334,10 @@ export function normalizeSingleArg(
         (methodName === "spatialiteLoad" ||
           methodName === "load" ||
           scopedKey === "geo.spatialiteLoad" ||
-          scopedKey === "geo.load")
+          scopedKey === "geo.load" ||
+          (groupName === "monitoring" &&
+            methodName !== "pragmaCompileOptions" &&
+            methodName !== "compileOptions"))
       ) {
         if (arg.length === 0) return {};
         const filtered = arg.some((a) => a !== null && a !== undefined)
@@ -483,6 +419,34 @@ export function normalizeSingleArg(
       const singleRes: Record<string, unknown> = { [paramMapping[0]]: arg };
       applyMethodAliasDefaults(methodName, singleRes);
       return singleRes;
+    }
+
+    if (
+      Array.isArray(arg) &&
+      (methodName === "activeLocks" ||
+        methodName === "locks" ||
+        scopedKey === "monitoring.activeLocks" ||
+        scopedKey === "monitoring.locks")
+    ) {
+      if (arg.length === 0) return {};
+      if (
+        arg.length === 1 &&
+        (arg[0] === null ||
+          arg[0] === undefined ||
+          (typeof arg[0] === "object" && !Array.isArray(arg[0])))
+      ) {
+        return normalizeSingleArg(
+          arg[0] ?? {},
+          methodName,
+          scopedKey,
+          groupName,
+          paramMapping,
+          preserveFilter,
+          isListTables,
+          isListViews,
+          isListVirtualTables,
+        );
+      }
     }
 
     throw new ValidationError(

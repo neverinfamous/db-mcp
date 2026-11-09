@@ -58,8 +58,14 @@ describe("Monitoring Tools", () => {
       for (const call of [
         () => mon["activeLocks"]?.(),
         () => mon["activeLocks"]?.({}),
+        () => mon["activeLocks"]?.(null),
+        () => mon["activeLocks"]?.(new Map()),
+        () => mon["activeLocks"]?.(new Set()),
+        () => mon["activeLocks"]?.([]),
+        () => mon["activeLocks"]?.([{}]),
         () => mon["locks"]?.(),
         () => mon["locks"]?.({}),
+        () => mon["locks"]?.(null),
       ]) {
         const res = (await call()) as {
           success: boolean;
@@ -109,7 +115,10 @@ describe("Monitoring Tools", () => {
       >;
 
       for (const variant of [
-        {}, undefined, null, { database: null }, { database: null, schema: "main" },
+        {}, undefined, null, new Map([["database", "main"]]), ["main"], new Set(["main"]),
+        [], new Set(), [{ schema: "main" }], new Set([{ database: "main" }]),
+        { database: new Map([["database", "main"]]) }, { database: [] }, { database: [null, "main"] },
+        { database: null }, { database: null, schema: "main" },
         { database: "main", schema: null }, { database: "main", schema: "", alias: "   " },
         { database: "", schema: "main" }, { database: '""', schema: "main" },
         { database: "  main  " }, { database: '"main"' }, { database: "'main'" },
@@ -132,6 +141,16 @@ describe("Monitoring Tools", () => {
         () => mon["walSize"]?.("main"),
         () => mon["walSize"]?.('"temp"'),
         () => mon["walSize"]?.({ schema: "main" }),
+        () => mon["walSize"]?.(new Map([["database", "main"]])),
+        () => mon["walSize"]?.(new Set(["main"])),
+        () => mon["walSize"]?.(["main"]),
+        () => mon["walSize"]?.([{ database: "main" }]),
+        () => mon["walSize"]?.([]),
+        () => mon["walSize"]?.(new Set()),
+        () => mon["walSize"]?.([null, "main"]),
+        () => mon["walSize"]?.(undefined, undefined, "main"),
+        () => mon["walSize"]?.(new Map(), "main"),
+        () => mon["walSize"]?.("", new Map([["schema", "main"]])),
         () => mon["walSize"]?.("", { database: "main" }),
         () => mon["walSize"]?.('""', { schema: "main" }),
       ]) {
@@ -285,26 +304,13 @@ describe("Monitoring Tools", () => {
   describe("sqlite_database_stats", () => {
     it("should return database stats for main and temp with trimmed/quoted names and parameter aliases", async () => {
       for (const variant of [
-        {},
-        { database: "  main  " },
-        { database: '"main"' },
-        { database: "'main'" },
-        { database: "[main]" },
-        { database: "`main`" },
-        { schema: "main" },
-        { alias: "main" },
-        { db: "main" },
-        { name: "main" },
-        { database: '"temp"' },
+        {}, { database: "  main  " }, { database: '"main"' }, { database: "'main'" },
+        { database: "[main]" }, { database: "`main`" }, { schema: "main" },
+        { alias: "main" }, { db: "main" }, { name: "main" }, { database: '"temp"' },
       ]) {
         const res = (await tools.get("sqlite_database_stats")?.(variant)) as {
           success: boolean;
-          stats?: {
-            version: string;
-            dbSizeBytes: number;
-            journalMode: string;
-            compileOptions: string[];
-          };
+          stats?: { version: string; dbSizeBytes: number; journalMode: string; compileOptions: string[] };
         };
         expect(res.success).toBe(true);
         expect(typeof res.stats?.version).toBe("string");
