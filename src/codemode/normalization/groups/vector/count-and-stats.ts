@@ -11,6 +11,10 @@ function resolveVectorCountOrStatsArgs(
   fallbackOrder: string[],
 ): { args: unknown[]; mapping: string[] | undefined } {
   let args = initialArgs;
+  const definedArgs = initialArgs.filter((a) => a !== undefined && a !== null);
+  if (definedArgs.length > 0 && definedArgs.length < initialArgs.length) {
+    args = definedArgs;
+  }
   const isNumericArg = (v: unknown): boolean => {
     if (typeof v === "number" || typeof v === "bigint") return true;
     if (typeof v === "string") {
@@ -111,7 +115,13 @@ function resolveVectorCountOrStatsArgs(
     if (typeof rawTbl !== "string" || rawTbl.trim() === "") return false;
     const firstClean = cleanVecToken(firstStr);
     const tblClean = cleanVecToken(rawTbl);
-    if (firstClean === tblClean) return false;
+    if (
+      firstClean === tblClean ||
+      firstClean.endsWith(`.${tblClean}`) ||
+      tblClean.endsWith(`.${firstClean}`)
+    ) {
+      return false;
+    }
     return (
       "tableName" in v ||
       "table_name" in v ||
@@ -166,6 +176,8 @@ function resolveVectorCountOrStatsArgs(
       const rawSchema2 = getRawSchemaInObj(optObj);
       const firstMatchesTable =
         rawTbl2 !== undefined && firstClean === cleanVecToken(rawTbl2);
+      const secondMatchesTable =
+        rawTbl2 !== undefined && secondClean === cleanVecToken(rawTbl2);
       const secondMatchesVecCol =
         rawVecCol2 !== undefined && secondClean === cleanVecToken(rawVecCol2);
       const schemaMatchesSecond =
@@ -176,7 +188,14 @@ function resolveVectorCountOrStatsArgs(
         !hasSchemaInObj(optObj) ||
         (rawSchema2 !== undefined &&
           firstClean === cleanVecToken(rawSchema2));
-      if (isSecondSchema && schemaMatchesSecond && !secondMatchesVecCol) {
+      if (
+        (isSecondSchema ||
+          (firstMatchesTable &&
+            !secondMatchesTable &&
+            args.slice(2).some(hasVecColOpt))) &&
+        schemaMatchesSecond &&
+        !secondMatchesVecCol
+      ) {
         args = [`${args[1].trim()}.${args[0].trim()}`, ...args.slice(2)];
       } else if (
         !firstMatchesTable &&

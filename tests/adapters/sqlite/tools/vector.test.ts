@@ -3725,6 +3725,120 @@ describe("Vector Tools", () => {
         )) as { success: boolean; sampleSize: number };
         expect(stCondLimitCol.success).toBe(true);
         expect(stCondLimitCol.sampleSize).toBe(1);
+
+        // 6. Map/JSON-string alias unwrapping (dims, limit, sample, filter, where), leading undefined/null, and 3-arg redundant table options in count/stats/dimensions
+        const cntMapAliases = (await api.vector["count"]?.(
+          new Map<string, unknown>([
+            ["tbl", "p4_custom_vecs"],
+            ["col", "emb_data"],
+            ["dims", 4],
+          ]),
+        )) as { success: boolean; count: number };
+        expect(cntMapAliases.success).toBe(true);
+        expect(cntMapAliases.count).toBe(1);
+
+        const cntJsonAliases = (await api.vector["count"]?.(
+          JSON.stringify({
+            tbl: "p4_custom_vecs",
+            col: "emb_data",
+            dims: 3,
+            filter: { category: "catA" },
+          }),
+        )) as { success: boolean; count: number };
+        expect(cntJsonAliases.success).toBe(true);
+        expect(cntJsonAliases.count).toBe(2);
+
+        const stMapAliases = (await api.vector["stats"]?.(
+          new Map<string, unknown>([
+            ["tbl", "p4_custom_vecs"],
+            ["col", "emb_data"],
+            ["limit", 1],
+            ["filter", { category: "catA" }],
+          ]),
+        )) as { success: boolean; sampleSize: number };
+        expect(stMapAliases.success).toBe(true);
+        expect(stMapAliases.sampleSize).toBe(1);
+
+        const stJsonAliases = (await api.vector["stats"]?.(
+          JSON.stringify({
+            tbl: "p4_custom_vecs",
+            col: "emb_data",
+            sample: 1,
+            where: "id <= 2",
+          }),
+        )) as { success: boolean; sampleSize: number };
+        expect(stJsonAliases.success).toBe(true);
+        expect(stJsonAliases.sampleSize).toBe(1);
+
+        const cntLeadingUndef = (await api.vector["count"]?.(
+          undefined,
+          "p4_custom_vecs",
+          "emb_data",
+          3,
+        )) as { success: boolean; count: number };
+        expect(cntLeadingUndef.success).toBe(true);
+        expect(cntLeadingUndef.count).toBe(2);
+
+        const stLeadingNull = (await api.vector["stats"]?.(
+          null,
+          "p4_custom_vecs",
+          "emb_data",
+          1,
+        )) as { success: boolean; sampleSize: number };
+        expect(stLeadingNull.success).toBe(true);
+        expect(stLeadingNull.sampleSize).toBe(1);
+
+        const cntRedundantSchemaTblOpts1 = (await api.vector["count"]?.(
+          "aux_vec_db",
+          "aux_cust_vecs",
+          { table: "aux_cust_vecs", vectorColumn: "emb", dimensions: 2 },
+        )) as { success: boolean; count: number };
+        expect(cntRedundantSchemaTblOpts1.success).toBe(true);
+        expect(cntRedundantSchemaTblOpts1.count).toBe(1);
+
+        const cntRedundantSchemaTblOpts2 = (await api.vector["count"]?.(
+          "aux_cust_vecs",
+          "aux_vec_db",
+          { table: "aux_cust_vecs", vectorColumn: "emb", dimensions: 2 },
+        )) as { success: boolean; count: number };
+        expect(cntRedundantSchemaTblOpts2.success).toBe(true);
+        expect(cntRedundantSchemaTblOpts2.count).toBe(1);
+
+        const stRedundantSchemaTblOpts1 = (await api.vector["stats"]?.(
+          "aux_vec_db",
+          "aux_cust_vecs",
+          { table: "aux_cust_vecs", vectorColumn: "emb", sampleSize: 1 },
+        )) as { success: boolean; sampleSize: number };
+        expect(stRedundantSchemaTblOpts1.success).toBe(true);
+        expect(stRedundantSchemaTblOpts1.sampleSize).toBe(1);
+
+        const stRedundantSchemaTblOpts2 = (await api.vector["stats"]?.(
+          "aux_cust_vecs",
+          "aux_vec_db",
+          { table: "aux_cust_vecs", vectorColumn: "emb", sampleSize: 1 },
+        )) as { success: boolean; sampleSize: number };
+        expect(stRedundantSchemaTblOpts2.success).toBe(true);
+        expect(stRedundantSchemaTblOpts2.sampleSize).toBe(1);
+
+        const dimRedundantSchemaTblOptsAttached = (await api.vector[
+          "dimensions"
+        ]?.("aux_cust_vecs", "aux_vec_db", {
+          table: "aux_cust_vecs",
+          vectorColumn: "emb",
+        })) as { success: boolean; dimensions: number };
+        expect(dimRedundantSchemaTblOptsAttached.success).toBe(true);
+        expect(dimRedundantSchemaTblOptsAttached.dimensions).toBe(2);
+
+        const cntUnqualPosQualOpt = (await api.vector["count"]?.(
+          "p4_custom_vecs",
+          {
+            table: "main.p4_custom_vecs",
+            vectorColumn: "emb_data",
+            dimensions: 3,
+          },
+        )) as { success: boolean; count: number };
+        expect(cntUnqualPosQualOpt.success).toBe(true);
+        expect(cntUnqualPosQualOpt.count).toBe(2);
       } finally {
         await api.admin["detach"]?.("aux_vec_db");
       }

@@ -86,7 +86,13 @@ export function normalizeVectorDimensionsAndNormalize(
       if (rawTbl === undefined) return false;
       const firstClean = cleanSchemaToken(firstStr);
       const tblClean = cleanSchemaToken(rawTbl);
-      if (firstClean === tblClean) return false;
+      if (
+        firstClean === tblClean ||
+        firstClean.endsWith(`.${tblClean}`) ||
+        tblClean.endsWith(`.${firstClean}`)
+      ) {
+        return false;
+      }
       return (
         "table" in v ||
         "tableName" in v ||
@@ -156,6 +162,8 @@ export function normalizeVectorDimensionsAndNormalize(
         const rawSchema2 = getRawSchemaInObj(args[2]);
         const firstMatchesTable =
           rawTbl2 !== undefined && firstClean === cleanSchemaToken(rawTbl2);
+        const secondMatchesTable =
+          rawTbl2 !== undefined && secondClean === cleanSchemaToken(rawTbl2);
         const secondMatchesVecCol =
           rawVecCol2 !== undefined &&
           secondClean === cleanSchemaToken(rawVecCol2);
@@ -167,7 +175,14 @@ export function normalizeVectorDimensionsAndNormalize(
           !hasSchemaInObj(args[2]) ||
           (rawSchema2 !== undefined &&
             firstClean === cleanSchemaToken(rawSchema2));
-        if (isSecondSchema && schemaMatchesSecond && !secondMatchesVecCol) {
+        if (
+          (isSecondSchema ||
+            (firstMatchesTable &&
+              !secondMatchesTable &&
+              hasVecColInObj(args[2]))) &&
+          schemaMatchesSecond &&
+          !secondMatchesVecCol
+        ) {
           args = [`${args[1].trim()}.${args[0].trim()}`, ...args.slice(2)];
         } else if (
           !firstMatchesTable &&
