@@ -25,6 +25,7 @@ import {
   unquoteIdentifier,
 } from "../../../../utils/index.js";
 import { SpatialIndexSchema, VALID_INDEX_ACTIONS } from "./schemas.js";
+import { coerceSingleString } from "./schema-coercers.js";
 import { ensureSpatialite } from "./loader.js";
 import { SpatialiteIndexOutputSchema } from "../../../sqlite/schemas/index.js";
 import { resolveAliases } from "../../../sqlite/types.js";
@@ -54,7 +55,17 @@ export function createSpatialIndexTool(
     annotations: write("SpatiaLite Index"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const aliased = resolveAliases(params, {
+        let rawParams: unknown = params;
+        if (
+          rawParams instanceof Set ||
+          Object.prototype.toString.call(rawParams) === "[object Set]"
+        ) {
+          const setArr = Array.from(rawParams as Iterable<unknown>);
+          if (setArr.length === 1) rawParams = setArr[0];
+        } else if (Array.isArray(rawParams) && rawParams.length === 1) {
+          rawParams = rawParams[0];
+        }
+        const aliased = resolveAliases(rawParams, {
           table: "tableName",
           tbl: "tableName",
           sourceTable: "tableName",
@@ -73,11 +84,12 @@ export function createSpatialIndexTool(
           type: "action",
         });
         if (isRecord(aliased)) {
-          const rawSchema =
+          const rawSchema = coerceSingleString(
             aliased["schema"] ??
-            aliased["database"] ??
-            aliased["db"] ??
-            aliased["alias"];
+              aliased["database"] ??
+              aliased["db"] ??
+              aliased["alias"],
+          );
           if (typeof rawSchema === "string") {
             const trimmedSchema = rawSchema.trim();
             const normSchema = unquoteIdentifier(trimmedSchema).trim().toLowerCase();

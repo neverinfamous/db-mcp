@@ -196,83 +196,31 @@ export const coerceBindParams = (val: unknown): unknown => {
 };
 
 export const VALID_GEOMETRY_TYPES = [
-  "POINT",
-  "LINESTRING",
-  "POLYGON",
-  "MULTIPOINT",
-  "MULTILINESTRING",
-  "MULTIPOLYGON",
-  "GEOMETRY",
-  "GEOMETRYCOLLECTION",
+  "POINT", "LINESTRING", "POLYGON", "MULTIPOINT",
+  "MULTILINESTRING", "MULTIPOLYGON", "GEOMETRY", "GEOMETRYCOLLECTION",
 ] as const;
 export const VALID_ANALYSIS_TYPES = [
-  "nearest_neighbor",
-  "point_in_polygon",
-  "distance_matrix",
-  "spatial_extent",
+  "nearest_neighbor", "point_in_polygon", "distance_matrix", "spatial_extent",
 ] as const;
 export const VALID_INDEX_ACTIONS = ["create", "drop", "check"] as const;
 export const VALID_FORMATS = ["wkt", "geojson"] as const;
 export const VALID_OPERATIONS = [
-  "buffer",
-  "intersection",
-  "union",
-  "difference",
-  "centroid",
-  "envelope",
-  "simplify",
+  "buffer", "intersection", "union", "difference", "centroid", "envelope", "simplify",
 ] as const;
 
 export const VALID_COLUMN_TYPES = [
-  "TEXT",
-  "INTEGER",
-  "INT",
-  "BIGINT",
-  "SMALLINT",
-  "TINYINT",
-  "REAL",
-  "FLOAT",
-  "DOUBLE",
-  "DECIMAL",
-  "NUMBER",
-  "BLOB",
-  "NUMERIC",
-  "VARCHAR",
-  "NVARCHAR",
-  "CHAR",
-  "CLOB",
-  "BOOLEAN",
-  "BOOL",
-  "DATE",
-  "DATETIME",
-  "TIMESTAMP",
-  "JSON",
-  "JSONB",
-  "UUID",
-  "ANY",
+  "TEXT", "INTEGER", "INT", "BIGINT", "SMALLINT", "TINYINT",
+  "REAL", "FLOAT", "DOUBLE", "DECIMAL", "NUMBER", "BLOB", "NUMERIC",
+  "VARCHAR", "NVARCHAR", "CHAR", "CLOB", "BOOLEAN", "BOOL",
+  "DATE", "DATETIME", "TIMESTAMP", "JSON", "JSONB", "UUID", "ANY",
 ] as const;
 
 const COLUMN_ITEM_NAME_KEYS = [
-  "name",
-  "column",
-  "col",
-  "field",
-  "columnName",
-  "column_name",
-  "colName",
-  "col_name",
+  "name", "column", "col", "field", "columnName", "column_name", "colName", "col_name",
 ] as const;
 const COLUMN_ITEM_TYPE_KEYS = [
-  "type",
-  "dataType",
-  "data_type",
-  "colType",
-  "col_type",
-  "columnType",
-  "column_type",
-  "kind",
-  "sqlType",
-  "sql_type",
+  "type", "dataType", "data_type", "colType", "col_type",
+  "columnType", "column_type", "kind", "sqlType", "sql_type",
 ] as const;
 const COLUMN_ITEM_ALL_KEYS = new Set<string>([
   ...COLUMN_ITEM_NAME_KEYS,
@@ -470,9 +418,20 @@ export const coerceAdditionalColumns = (val: unknown): unknown => {
  */
 export const coerceGeometryData = (val: unknown): unknown => {
   if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    const arr = Array.from(val as Iterable<unknown>);
+    if (arr.length === 1) return coerceGeometryData(arr[0]);
+    return val;
+  }
+  if (Array.isArray(val)) {
+    if (val.length === 1) return coerceGeometryData(val[0]);
+    return val;
+  }
+  if (
     typeof val === "object" &&
     val !== null &&
-    !Array.isArray(val) &&
     Object.prototype.toString.call(val) === "[object Object]" &&
     !Buffer.isBuffer(val) &&
     !ArrayBuffer.isView(val)

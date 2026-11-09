@@ -11,6 +11,7 @@ import {
 } from "./import-helpers.js";
 import { rowStringOrNull } from "../../../../utils/row-accessors.js";
 import { isRecord } from "../../../../utils/type-guards.js";
+import { coerceSingleString } from "./schema-coercers.js";
 import { GeometryTransformSchema, VALID_OPERATIONS } from "./schemas.js";
 
 interface PreparedGeometryInput {
@@ -31,9 +32,13 @@ function prepareGeometryInput(
     let geoJsonStr = trimmed;
     try {
       const parsed: unknown = JSON.parse(trimmed);
+      const parsedType =
+        isRecord(parsed) && typeof parsed["type"] === "string"
+          ? parsed["type"].trim().toLowerCase()
+          : "";
       if (
         isRecord(parsed) &&
-        parsed["type"] === "Feature" &&
+        parsedType === "feature" &&
         isRecord(parsed["geometry"])
       ) {
         geoJsonStr = JSON.stringify(
@@ -41,7 +46,7 @@ function prepareGeometryInput(
         );
       } else if (
         isRecord(parsed) &&
-        parsed["type"] === "FeatureCollection" &&
+        parsedType === "featurecollection" &&
         Array.isArray(parsed["features"]) &&
         parsed["features"].length > 0
       ) {
@@ -130,7 +135,17 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
     handler: async (params: unknown, _context: RequestContext) => {
       const queryParams: unknown[] = [];
       try {
-        const aliased = resolveAliases(params, {
+        let rawParams: unknown = params;
+        if (
+          rawParams instanceof Set ||
+          Object.prototype.toString.call(rawParams) === "[object Set]"
+        ) {
+          const setArr = Array.from(rawParams as Iterable<unknown>);
+          if (setArr.length === 1) rawParams = setArr[0];
+        } else if (Array.isArray(rawParams) && rawParams.length === 1) {
+          rawParams = rawParams[0];
+        }
+        const aliased = resolveAliases(rawParams, {
           op: "operation",
           type: "operation",
           action: "operation",
@@ -157,28 +172,38 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
           srs: "srid",
           simplify: "simplifyTolerance",
         });
+        if (isRecord(aliased) && aliased["operation"] !== undefined) {
+          const unwrappedOp = coerceSingleString(aliased["operation"]);
+          if (typeof unwrappedOp === "string") {
+            aliased["operation"] = unwrappedOp;
+          }
+        }
         if (
           isRecord(aliased) &&
           aliased["simplifyTolerance"] === undefined &&
           aliased["distance"] !== undefined &&
-          isRecord(params) &&
-          params["tolerance"] !== undefined &&
-          (params["distance"] !== undefined ||
-            params["radius"] !== undefined ||
-            params["width"] !== undefined)
+          isRecord(rawParams) &&
+          rawParams["tolerance"] !== undefined &&
+          (rawParams["distance"] !== undefined ||
+            rawParams["radius"] !== undefined ||
+            rawParams["width"] !== undefined)
         ) {
-          aliased["simplifyTolerance"] = params["tolerance"];
+          aliased["simplifyTolerance"] = rawParams["tolerance"];
         }
+        const rawSridVal = isRecord(aliased)
+          ? coerceSingleString(aliased["srid"])
+          : undefined;
         const sridWasExplicit =
-          isRecord(aliased) &&
-          aliased["srid"] !== undefined &&
-          aliased["srid"] !== null &&
-          aliased["srid"] !== "";
+          rawSridVal !== undefined &&
+          rawSridVal !== null &&
+          !(typeof rawSridVal === "string" && rawSridVal.trim() === "");
+        const rawDistVal = isRecord(aliased)
+          ? coerceSingleString(aliased["distance"])
+          : undefined;
         const distanceWasExplicit =
-          isRecord(aliased) &&
-          (aliased["distance"] !== undefined &&
-            aliased["distance"] !== null &&
-            aliased["distance"] !== "");
+          rawDistVal !== undefined &&
+          rawDistVal !== null &&
+          !(typeof rawDistVal === "string" && rawDistVal.trim() === "");
         const input = GeometryTransformSchema.parse(aliased);
 
         ensureSpatialite(adapter);

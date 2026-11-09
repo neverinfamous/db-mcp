@@ -19,55 +19,61 @@ export function normalizeGeoSpatialiteTransformAndIndex(
     methodName === "transform" ||
     scopedKey === "geo.transform"
   ) {
-    const normalizeTransformOp = (v: unknown): string => {
-      if (typeof v !== "string") return "";
-      const s = v
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim()
-        .toLowerCase();
-      return s.replace(/^st[_-]/, "");
-    };
+    const isGeoJsonRecord = (v: unknown): boolean =>
+      isRecord(v) &&
+      !Array.isArray(v) &&
+      ("coordinates" in v ||
+        "geometries" in v ||
+        "features" in v ||
+        ("type" in v &&
+          typeof v["type"] === "string" &&
+          /^(point|linestring|polygon|multipoint|multilinestring|multipolygon|geometrycollection|feature|featurecollection)$/i.test(
+            v["type"].trim(),
+          )));
+    if (
+      args.length >= 2 &&
+      isRecord(args[0]) &&
+      !Array.isArray(args[0]) &&
+      !isGeoJsonRecord(args[0])
+    ) {
+      args = [...args.slice(1), args[0]];
+    } else if (
+      args.length >= 2 &&
+      (args[0] === null ||
+        args[0] === undefined ||
+        (typeof args[0] === "string" && args[0].trim() === "")) &&
+      args[1] !== null &&
+      args[1] !== undefined
+    ) {
+      args = args.slice(1);
+    }
+    const normalizeTransformOp = (v: unknown): string =>
+      typeof v === "string"
+        ? v
+            .trim()
+            .replace(/^["'`[]|["'`\]]$/g, "")
+            .trim()
+            .toLowerCase()
+            .replace(/^st[_-]/, "")
+        : "";
     const knownTransformOps = [
-      "buffer",
-      "intersection",
-      "union",
-      "difference",
-      "centroid",
-      "envelope",
-      "simplify",
+      "buffer", "intersection", "union", "difference", "centroid", "envelope", "simplify",
     ];
     const normOp0 = normalizeTransformOp(args[0]);
     const normOp1 = normalizeTransformOp(args[1]);
     const normOp2 = normalizeTransformOp(args[2]);
     const isNonIntegerDecimalArg = (v: unknown): boolean => {
-      if (typeof v === "number") {
-        return Number.isFinite(v) && !Number.isInteger(v);
-      }
+      if (typeof v === "number") return Number.isFinite(v) && !Number.isInteger(v);
       if (typeof v === "string") {
-        const trimmed = v
-          .trim()
-          .replace(/^["'`]+|["'`]+$/g, "")
-          .trim();
-        if (!/^[-+]?(?:\d+\.\d*|\.\d+)(?:[eE][-+]?\d+)?$/.test(trimmed)) {
-          return false;
-        }
+        const trimmed = v.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+        if (!/^[-+]?(?:\d+\.\d*|\.\d+)(?:[eE][-+]?\d+)?$/.test(trimmed)) return false;
         const num = Number(trimmed);
         return Number.isFinite(num) && !Number.isInteger(num);
       }
       return false;
     };
     const lastArg = args.length >= 2 ? args[args.length - 1] : undefined;
-    const isLastArgGeoJson =
-      isRecord(lastArg) &&
-      ("coordinates" in lastArg ||
-        "geometries" in lastArg ||
-        "features" in lastArg ||
-        ("type" in lastArg &&
-          typeof lastArg["type"] === "string" &&
-          /^(point|linestring|polygon|multipoint|multilinestring|multipolygon|geometrycollection|feature|featurecollection)$/i.test(
-            lastArg["type"].trim(),
-          )));
+    const isLastArgGeoJson = isGeoJsonRecord(lastArg);
     const normOpLastObj =
       isRecord(lastArg) && !isLastArgGeoJson
         ? normalizeTransformOp(
@@ -91,20 +97,9 @@ export function normalizeGeoSpatialiteTransformAndIndex(
       } else if (["centroid", "envelope"].includes(normOp1)) {
         effectiveParamMapping = ["geometry1", "operation", "srid"];
       } else if (fourthArgIsSimplifyTolerance) {
-        effectiveParamMapping = [
-          "geometry1",
-          "operation",
-          "distance",
-          "simplifyTolerance",
-        ];
+        effectiveParamMapping = ["geometry1", "operation", "distance", "simplifyTolerance"];
       } else {
-        effectiveParamMapping = [
-          "geometry1",
-          "operation",
-          "distance",
-          "srid",
-          "simplifyTolerance",
-        ];
+        effectiveParamMapping = ["geometry1", "operation", "distance", "srid", "simplifyTolerance"];
       }
     } else if (
       !knownTransformOps.includes(normOp0) &&
@@ -116,30 +111,16 @@ export function normalizeGeoSpatialiteTransformAndIndex(
       !knownTransformOps.includes(normOp0) &&
       knownTransformOps.includes(normOpLastObj)
     ) {
-      if (
-        args.length >= 3 &&
-        ["intersection", "union", "difference"].includes(normOpLastObj)
-      ) {
-        effectiveParamMapping = ["geometry1", "geometry2", "operation", "srid"];
-      } else {
-        effectiveParamMapping = [
-          "geometry1",
-          "distance",
-          "srid",
-          "simplifyTolerance",
-        ];
-      }
+      effectiveParamMapping =
+        args.length >= 3 && ["intersection", "union", "difference"].includes(normOpLastObj)
+          ? ["geometry1", "geometry2", "operation", "srid"]
+          : ["geometry1", "distance", "srid", "simplifyTolerance"];
     } else if (["intersection", "union", "difference"].includes(normOp0)) {
       effectiveParamMapping = ["operation", "geometry1", "geometry2", "srid"];
     } else if (["centroid", "envelope"].includes(normOp0)) {
       effectiveParamMapping = ["operation", "geometry1", "srid"];
     } else if (fourthArgIsSimplifyTolerance) {
-      effectiveParamMapping = [
-        "operation",
-        "geometry1",
-        "distance",
-        "simplifyTolerance",
-      ];
+      effectiveParamMapping = ["operation", "geometry1", "distance", "simplifyTolerance"];
     }
   }
 
@@ -148,20 +129,25 @@ export function normalizeGeoSpatialiteTransformAndIndex(
     scopedKey === "geo.spatialiteIndex" ||
     (groupName === "geo" && methodName === "index")
   ) {
+    if (args.length >= 2 && isRecord(args[0]) && !Array.isArray(args[0])) {
+      args = [...args.slice(1), args[0]];
+    } else if (
+      args.length >= 2 &&
+      (args[0] === null ||
+        args[0] === undefined ||
+        (typeof args[0] === "string" && args[0].trim() === "")) &&
+      typeof args[1] === "string" &&
+      args[1].trim() !== ""
+    ) {
+      args = args.slice(1);
+    }
     const isIndexAction = (v: unknown): boolean =>
       typeof v === "string" &&
       ["create", "drop", "check"].includes(
-        v
-          .trim()
-          .replace(/^["'`[]|["'`\]]$/g, "")
-          .trim()
-          .toLowerCase(),
+        v.trim().replace(/^["'`[]|["'`\]]$/g, "").trim().toLowerCase(),
       );
     const cleanSchemaPrefix = (v: string): string =>
-      v
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim();
+      v.trim().replace(/^["'`[]|["'`\]]$/g, "").trim();
     const isSchemaPrefix = (v: unknown): boolean =>
       typeof v === "string" &&
       ["main", "temp"].includes(cleanSchemaPrefix(v).toLowerCase());
@@ -173,11 +159,7 @@ export function normalizeGeoSpatialiteTransformAndIndex(
       typeof args[2] === "string" &&
       !isIndexAction(args[2])
     ) {
-      args = [
-        args[1],
-        `${cleanSchemaPrefix(args[0])}.${args[2].trim()}`,
-        ...args.slice(3),
-      ];
+      args = [args[1], `${cleanSchemaPrefix(args[0])}.${args[2].trim()}`, ...args.slice(3)];
     } else if (
       args.length >= 3 &&
       isIndexAction(args[0]) &&
@@ -186,11 +168,7 @@ export function normalizeGeoSpatialiteTransformAndIndex(
       typeof args[2] === "string" &&
       !isIndexAction(args[2])
     ) {
-      args = [
-        args[0],
-        `${cleanSchemaPrefix(args[1])}.${args[2].trim()}`,
-        ...args.slice(3),
-      ];
+      args = [args[0], `${cleanSchemaPrefix(args[1])}.${args[2].trim()}`, ...args.slice(3)];
     } else if (
       args.length >= 2 &&
       typeof args[0] === "string" &&
@@ -198,20 +176,11 @@ export function normalizeGeoSpatialiteTransformAndIndex(
       typeof args[1] === "string" &&
       !isIndexAction(args[1]) &&
       (args.length >= 3 ||
-        ![
-          "geom",
-          "geometry",
-          "wkt",
-          "point",
-          "location",
-          "the_geom",
-          "shape",
-        ].includes(args[1].trim().toLowerCase()))
+        !["geom", "geometry", "wkt", "point", "location", "the_geom", "shape"].includes(
+          args[1].trim().toLowerCase(),
+        ))
     ) {
-      args = [
-        `${cleanSchemaPrefix(args[0])}.${args[1].trim()}`,
-        ...args.slice(2),
-      ];
+      args = [`${cleanSchemaPrefix(args[0])}.${args[1].trim()}`, ...args.slice(2)];
     } else if (
       args.length >= 2 &&
       typeof args[0] === "string" &&
@@ -220,10 +189,7 @@ export function normalizeGeoSpatialiteTransformAndIndex(
       typeof args[1] === "string" &&
       isSchemaPrefix(args[1])
     ) {
-      args = [
-        `${cleanSchemaPrefix(args[1])}.${args[0].trim()}`,
-        ...args.slice(2),
-      ];
+      args = [`${cleanSchemaPrefix(args[1])}.${args[0].trim()}`, ...args.slice(2)];
     }
     if (
       args.length >= 2 &&
@@ -231,9 +197,11 @@ export function normalizeGeoSpatialiteTransformAndIndex(
       ((typeof args[1] === "string" && !isIndexAction(args[1])) ||
         isRecord(args[1]))
     ) {
-      effectiveParamMapping = ["action", "tableName", "geometryColumn"];
+      effectiveParamMapping = ["action", "tableName", "geometryColumn", "schema"];
     } else if (args.length >= 2 && isIndexAction(args[1])) {
-      effectiveParamMapping = ["tableName", "action", "geometryColumn"];
+      effectiveParamMapping = ["tableName", "action", "geometryColumn", "schema"];
+    } else if (args.length >= 4 && typeof args[3] === "string") {
+      effectiveParamMapping = ["tableName", "geometryColumn", "action", "schema"];
     }
   }
 

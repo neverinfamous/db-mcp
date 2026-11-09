@@ -1089,6 +1089,60 @@ describe("createSpatialIndexTool", () => {
       expect.stringContaining("CheckSpatialIndex"),
       ["places", "location_pt"],
     );
+
+    // 8. 1-element Set/Array unwrapping, empty collection defaults, and Code Mode leading options/placeholder normalization
+    const setIdxRes = (await aliasIdxTool.handler(
+      new Set([
+        {
+          tableName: new Set(["places"]),
+          geometryColumn: [],
+          action: new Set(["check"]),
+          schema: ["main"],
+        },
+      ]),
+      ctx,
+    )) as any;
+    expect(setIdxRes.success).toBe(true);
+    expect(setIdxRes.action).toBe("check");
+    expect(aliasAdapter.executeReadQuery).toHaveBeenLastCalledWith(
+      expect.stringContaining("CheckSpatialIndex"),
+      ["places", "geom"],
+    );
+
+    expect(
+      normalizeParams(
+        "spatialiteIndex",
+        [{ tableName: "places", geometryColumn: "geom" }, "check"],
+        "geo",
+      ),
+    ).toEqual({
+      action: "check",
+      tableName: "places",
+      geometryColumn: "geom",
+    });
+    expect(
+      normalizeParams(
+        "spatialiteIndex",
+        [undefined, "places", "geom", "check"],
+        "geo",
+      ),
+    ).toEqual({
+      tableName: "places",
+      geometryColumn: "geom",
+      action: "check",
+    });
+    expect(
+      normalizeParams(
+        "spatialiteIndex",
+        ["places", "geom", "check", "main"],
+        "geo",
+      ),
+    ).toEqual({
+      tableName: "places",
+      geometryColumn: "geom",
+      action: "check",
+      schema: "main",
+    });
   });
 });
 
@@ -2123,6 +2177,62 @@ describe("createGeometryTransformTool", () => {
       expect.stringContaining("Centroid("),
       ['{"type":"Point","coordinates":[10,-20,0]}', 4326],
     );
+
+    // 1-element Set/Array unwrapping, blank/empty-collection geometry2 coercion, case-insensitive GeoJSON type, and Code Mode leading options/placeholder
+    adapter.executeReadQuery.mockResolvedValueOnce({
+      rows: [{ result: "POINT(1 2)" }],
+    });
+    const setTransRes = (await tool.handler(
+      new Set([
+        {
+          operation: new Set(["centroid"]),
+          geometry1: [{ type: "point", coordinates: [1, 2] }],
+          geometry2: "   ",
+          distance: null,
+          srid: new Set([4326]),
+        },
+      ]),
+      ctx,
+    )) as any;
+    expect(setTransRes.success).toBe(true);
+    expect(setTransRes.operation).toBe("centroid");
+    expect(adapter.executeReadQuery).toHaveBeenLastCalledWith(
+      expect.stringContaining("Centroid("),
+      ['{"type":"Point","coordinates":[1,2]}', 4326],
+    );
+
+    const blankG2BinRes = (await tool.handler(
+      {
+        operation: ["intersection"],
+        geometry1: ["POINT(0 0)"],
+        geometry2: [],
+      },
+      ctx,
+    )) as any;
+    expect(blankG2BinRes.success).toBe(false);
+    expect(blankG2BinRes.code).toBe("VALIDATION_ERROR");
+    expect(String(blankG2BinRes.error)).toContain("requires 'geometry2'");
+
+    expect(
+      normalizeParams(
+        "spatialiteTransform",
+        [{ geometry1: "POINT(1 2)" }, "centroid"],
+        "geo",
+      ),
+    ).toEqual({
+      operation: "centroid",
+      geometry1: "POINT(1 2)",
+    });
+    expect(
+      normalizeParams(
+        "spatialiteTransform",
+        [undefined, "centroid", "POINT(1 2)"],
+        "geo",
+      ),
+    ).toEqual({
+      operation: "centroid",
+      geometry1: "POINT(1 2)",
+    });
   });
 });
 

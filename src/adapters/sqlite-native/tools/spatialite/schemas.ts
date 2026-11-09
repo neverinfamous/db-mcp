@@ -177,10 +177,7 @@ export const SpatialAnalysisSchema = z.object({
 export const SpatialIndexSchema = z.object({
   tableName: z.string().describe("Name of the spatial table"),
   geometryColumn: z.preprocess(
-    (val: unknown): unknown =>
-      val === null || (typeof val === "string" && val.trim() === "")
-        ? undefined
-        : val,
+    coerceOptionalString,
     z
       .string()
       .optional()
@@ -188,10 +185,7 @@ export const SpatialIndexSchema = z.object({
       .describe("Geometry column name"),
   ),
   action: z.preprocess(
-    (val: unknown): unknown =>
-      val === null || (typeof val === "string" && val.trim() === "")
-        ? undefined
-        : val,
+    coerceOptionalString,
     z
       .string()
       .optional()
@@ -204,12 +198,20 @@ export const GeometryTransformSchema = z.preprocess(
   (raw: unknown): unknown => {
     if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
       const record: Record<string, unknown> = { ...raw };
-      if (!("distance" in record)) {
-        if ("tolerance" in record) {
+      const hasDistance =
+        "distance" in record &&
+        record["distance"] !== undefined &&
+        record["distance"] !== null &&
+        !(
+          typeof record["distance"] === "string" &&
+          record["distance"].trim() === ""
+        );
+      if (!hasDistance) {
+        if ("tolerance" in record && record["tolerance"] !== undefined) {
           record["distance"] = record["tolerance"];
-        } else if ("radius" in record) {
+        } else if ("radius" in record && record["radius"] !== undefined) {
           record["distance"] = record["radius"];
-        } else if ("width" in record) {
+        } else if ("width" in record && record["width"] !== undefined) {
           record["distance"] = record["width"];
         }
       } else if (!("simplifyTolerance" in record) && "tolerance" in record) {
@@ -233,7 +235,22 @@ export const GeometryTransformSchema = z.preprocess(
         .describe("First geometry (WKT format)"),
     ),
     geometry2: z.preprocess(
-      (val: unknown): unknown => (val === null ? undefined : coerceGeometryData(val)),
+      (val: unknown): unknown => {
+        if (val === null) return undefined;
+        if (
+          val instanceof Set ||
+          Object.prototype.toString.call(val) === "[object Set]"
+        ) {
+          const arr = Array.from(val as Iterable<unknown>);
+          if (arr.length === 0) return undefined;
+        }
+        if (Array.isArray(val) && val.length === 0) return undefined;
+        const coerced = coerceGeometryData(val);
+        if (typeof coerced === "string" && coerced.trim() === "") {
+          return undefined;
+        }
+        return coerced;
+      },
       z
         .string()
         .max(50000, "WKT geometry exceeds maximum length of 50,000 characters")

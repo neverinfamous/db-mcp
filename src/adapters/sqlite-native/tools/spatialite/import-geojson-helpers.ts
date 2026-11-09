@@ -114,11 +114,14 @@ function normalizeGeoJsonCoordinates(coords: unknown): unknown {
 export function sanitizeGeoJsonGeometry(
   geom: Record<string, unknown>,
 ): Record<string, unknown> {
-  const typeVal = geom["type"];
-  if (
-    typeof typeVal !== "string" ||
-    !VALID_GEOJSON_GEOMETRY_TYPES.some((t) => t === typeVal)
-  ) {
+  const rawTypeVal = geom["type"];
+  const typeVal =
+    typeof rawTypeVal === "string"
+      ? VALID_GEOJSON_GEOMETRY_TYPES.find(
+          (t) => t.toLowerCase() === rawTypeVal.trim().toLowerCase(),
+        )
+      : undefined;
+  if (typeVal === undefined) {
     throw new Error("Invalid or missing GeoJSON type");
   }
   if (typeVal === "GeometryCollection") {
