@@ -603,6 +603,65 @@ describe("createJsonDiffTool", () => {
     expect(cmSchema2Arg.success).toBe(true);
     const cmSchema2Diffs = cmSchema2Arg.diffs as Array<Record<string, unknown>>;
     expect(cmSchema2Diffs.map((d) => d.rowid)).toEqual([201, 203]);
+
+    // Code Mode single-arg Map, tuple array, Set tuple, trailing Map options, and swapped dotted-table attached schema
+    const cmMapSingle = await diffFn(
+      new Map<string, unknown>([
+        ["table", "test_json"],
+        ["column", "data"],
+        ["path1", "$.p1"],
+        ["path2", "$.p2"],
+        ["whereClause", "id >= 201 AND id <= 204"],
+        ["onlyDifferences", true],
+      ]),
+    );
+    expect(cmMapSingle.success).toBe(true);
+    expect(
+      (cmMapSingle.diffs as Array<Record<string, unknown>>).map((d) => d.rowid),
+    ).toEqual([201, 203]);
+
+    const cmTupleSingle = await diffFn([
+      "test_json",
+      "data",
+      "$.p1",
+      "$.p2",
+      new Map<string, unknown>([
+        ["whereClause", "id >= 201 AND id <= 204"],
+        ["limit", 2n],
+        ["onlyDifferences", "true"],
+      ]),
+    ]);
+    expect(cmTupleSingle.success).toBe(true);
+    expect(
+      (cmTupleSingle.diffs as Array<Record<string, unknown>>).map(
+        (d) => d.rowid,
+      ),
+    ).toEqual([201, 203]);
+
+    const cmTrailingPath2Opts = await diffFn("test_json", "data", "$.p1", {
+      path2: "$.p2",
+      whereClause: "id = 201",
+    });
+    expect(cmTrailingPath2Opts.success).toBe(true);
+    expect(cmTrailingPath2Opts.rowCount).toBe(1);
+
+    adapter.getDatabase().exec("ATTACH DATABASE ':memory:' AS aux_diff");
+    await adapter.executeQuery(
+      'CREATE TABLE aux_diff."dot.tbl" (id INTEGER PRIMARY KEY, "my.col" TEXT)',
+    );
+    await adapter.executeWriteQuery(
+      'INSERT INTO aux_diff."dot.tbl" VALUES (1, \'{"a": 10, "b": 20}\')',
+    );
+    const cmSwappedAttachedDotted = await diffFn(
+      "dot.tbl",
+      "aux_diff",
+      "my.col",
+      "$.a",
+      "$.b",
+    );
+    expect(cmSwappedAttachedDotted.success).toBe(true);
+    expect(cmSwappedAttachedDotted.rowCount).toBe(1);
+    adapter.getDatabase().exec("DETACH DATABASE aux_diff");
   });
 });
 

@@ -60,11 +60,14 @@ export function normalizeJsonDiff(
         !rawArg0.startsWith("$") &&
         !rawTbl.startsWith("$")
       ) {
-        const isSwappedBuiltin =
-          ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
-          !["main", "temp"].includes(cleanArg0.toLowerCase());
-        const schemaPart = isSwappedBuiltin ? cleanArg1 : cleanArg0;
-        const tblPart = isSwappedBuiltin ? rawArg0 : rawTbl;
+        const isSwappedSchema =
+          (["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+            !["main", "temp"].includes(cleanArg0.toLowerCase())) ||
+          (!["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+            !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1));
+        const schemaPart = isSwappedSchema ? cleanArg1 : cleanArg0;
+        const tblPart = isSwappedSchema ? rawArg0 : rawTbl;
         const combinedTbl =
           /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(tblPart) ||
           /^["'`[].*["'`\]]$/.test(tblPart)
@@ -109,11 +112,14 @@ export function normalizeJsonDiff(
         !rawCol.startsWith("$") &&
         !rawCol.startsWith("[")
       ) {
-        const isSwappedBuiltin =
-          ["main", "temp"].includes(cleanArg1.toLowerCase()) &&
-          !["main", "temp"].includes(cleanArg0.toLowerCase());
-        const schemaPart = isSwappedBuiltin ? cleanArg1 : cleanArg0;
-        const tblPart = isSwappedBuiltin ? rawArg0 : rawTbl;
+        const isSwappedSchema =
+          (["main", "temp"].includes(cleanArg1.toLowerCase()) &&
+            !["main", "temp"].includes(cleanArg0.toLowerCase())) ||
+          (!["main", "temp"].includes(cleanArg0.toLowerCase()) &&
+            !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg0) &&
+            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanArg1));
+        const schemaPart = isSwappedSchema ? cleanArg1 : cleanArg0;
+        const tblPart = isSwappedSchema ? rawArg0 : rawTbl;
         const combinedTbl =
           /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(tblPart) ||
           /^["'`[].*["'`\]]$/.test(tblPart)
@@ -178,25 +184,42 @@ export function normalizeJsonDiff(
       args.length === 3 &&
       typeof args[1] === "string" &&
       args[1].trim().startsWith("$") &&
-      isRecord(args[2]);
+      (isRecord(args[2]) ||
+        args[2] instanceof Map ||
+        Object.prototype.toString.call(args[2]) === "[object Map]");
     const isPathsTuple =
       !isArg1PathsTuple &&
       !isArg1AndArg2Paths &&
       !isArg1Path1AndArg2Opts &&
       isPathsTupleCandidate(args[2]);
+    const isArg2Path1AndArg3Opts =
+      !isArg1PathsTuple &&
+      !isArg1AndArg2Paths &&
+      !isArg1Path1AndArg2Opts &&
+      !isPathsTuple &&
+      args.length === 4 &&
+      typeof args[1] === "string" &&
+      !args[1].trim().startsWith("$") &&
+      typeof args[2] === "string" &&
+      args[2].trim().startsWith("$") &&
+      (isRecord(args[3]) ||
+        args[3] instanceof Map ||
+        Object.prototype.toString.call(args[3]) === "[object Map]");
     const dynamicMapping: string[] = isArg1PathsTuple
       ? ["table", "paths"]
       : isArg1Path1AndArg2Opts
         ? ["table", "path1"]
-        : isArg1AndArg2Paths
-          ? ["table", "path1", "path2"]
-          : isPathsTuple
-            ? ["table", "column", "paths"]
-            : ["table", "column", "path1", "path2"];
+        : isArg2Path1AndArg3Opts
+          ? ["table", "column", "path1"]
+          : isArg1AndArg2Paths
+            ? ["table", "path1", "path2"]
+            : isPathsTuple
+              ? ["table", "column", "paths"]
+              : ["table", "column", "path1", "path2"];
     const startIdx =
       isArg1PathsTuple || isArg1Path1AndArg2Opts
         ? 2
-        : isArg1AndArg2Paths || isPathsTuple
+        : isArg1AndArg2Paths || isPathsTuple || isArg2Path1AndArg3Opts
           ? 3
           : 4;
     const restKeys = ["conditions", "limit", "onlyDifferences", "offset"];

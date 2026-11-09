@@ -20,6 +20,7 @@ import { isJsonbSupported } from "../../json-utils.js";
 import { resolveAliases } from "../../types.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import {
+  unwrapJsonTupleOrMapParams,
   resolveConditionsPolymorphism,
   unwrapSingleStringFields,
   resolveDottedTableColumnParam,
@@ -102,7 +103,12 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         let aliasedParams = preprocessTableParams(
-          resolveConditionsPolymorphism(resolveAliases(params, DIFF_ALIAS_MAP)),
+          resolveConditionsPolymorphism(
+            resolveAliases(
+              unwrapJsonTupleOrMapParams(params, "diff"),
+              DIFF_ALIAS_MAP,
+            ),
+          ),
         );
         aliasedParams = await resolveDottedTableColumnParam(
           adapter,
