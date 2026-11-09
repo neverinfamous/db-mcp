@@ -684,6 +684,24 @@ describe("createVirtualTableInfoTool", () => {
     expect(quotedQualWithSchemaRes.success).toBe(true);
     expect(quotedQualWithSchemaRes.name).toBe("ext_db.ext_vt");
 
+    // Map, Set, Array, and single-element collection field inputs
+    for (const collectionInput of [
+      new Map<string, unknown>([
+        ["tableName", "ext_vt"],
+        ["schema", "ext_db"],
+      ]),
+      new Set(["ext_db", "ext_vt"]),
+      ["ext_db", "ext_vt"],
+      { tableName: ["ext_vt"], schema: new Set(["ext_db"]) },
+    ]) {
+      const colRes = (await tool.handler(collectionInput, ctx)) as {
+        success: boolean;
+        name?: string;
+      };
+      expect(colRes.success).toBe(true);
+      expect(colRes.name).toBe("ext_db.ext_vt");
+    }
+
     for (const invalidInput of [
       { tableName: '""."my_vt"' },
       { tableName: '"" .my_vt' },
@@ -878,6 +896,25 @@ describe("createDropVirtualTableTool", () => {
     expect(quotedQualMissingIfExists.message).toBe(
       "Virtual table 'main.missing_vtbl' did not exist (no action taken)",
     );
+
+    // Map, Set, Array, and single-element collection field inputs
+    for (const collectionInput of [
+      new Map<string, unknown>([
+        ["tableName", "missing_vtbl"],
+        ["ifExists", "yes"],
+      ]),
+      new Set(["missing_vtbl", true]),
+      [true, "main", "missing_vtbl"],
+      ["main", "missing_vtbl", "on"],
+      { tableName: ["missing_vtbl"], ifExists: new Set([true]) },
+    ]) {
+      const colRes = (await tool.handler(collectionInput, ctx)) as {
+        success: boolean;
+        message?: string;
+      };
+      expect(colRes.success).toBe(true);
+      expect(colRes.message).toContain("did not exist");
+    }
 
     for (const invalidInput of [
       { tableName: '""."vtbl"', ifExists: true },

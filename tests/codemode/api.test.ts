@@ -7047,6 +7047,24 @@ describe("codemode api", () => {
         { tableName: "missing_vt", schema: "main", ifExists: true },
         expect.any(Object),
       );
+
+      await adminApi["virtualTableInfo"]?.(["main", "test_articles_fts"]);
+      expect(vtableInfoTool.handler).toHaveBeenLastCalledWith(
+        { schema: "main", tableName: "test_articles_fts" },
+        expect.any(Object),
+      );
+
+      await adminApi["dropVirtualTable"]?.("missing_vt", "yes");
+      expect(dropVtableTool.handler).toHaveBeenLastCalledWith(
+        { tableName: "missing_vt", ifExists: "yes" },
+        expect.any(Object),
+      );
+
+      await adminApi["dropVirtualTable"]?.(["temp", "missing_vt", "on"]);
+      expect(dropVtableTool.handler).toHaveBeenLastCalledWith(
+        { schema: "temp", tableName: "missing_vt", ifExists: "on" },
+        expect.any(Object),
+      );
     });
 
     it("normalizes vector.search positional (minSimilarity, maxDistance, limit) when maxDistance is an integer-valued float and quoted boolean/numeric strings", async () => {

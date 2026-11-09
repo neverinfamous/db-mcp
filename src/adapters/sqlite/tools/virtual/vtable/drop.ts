@@ -140,7 +140,7 @@ export function createDropVirtualTableTool(
                   "\\$&",
                 );
                 const dmlTargetRegex = new RegExp(
-                  `\\b(?:INTO|FROM|UPDATE)\\s+(?:(?:[a-zA-Z0-9_]+|"[^"]*"|\`[^\`]*\`|\\[[^\\]]*\\])\\s*\\.\\s*)?${escapedBase}\\b`,
+                  `\\b(?:INTO|FROM|UPDATE)\\s+(?:(?:[a-zA-Z0-9_$]+|"[^"]*"|\`[^\`]*\`|\\[[^\\]]*\\])\\s*\\.\\s*)?${escapedBase}(?![a-zA-Z0-9_$])`,
                   "i",
                 );
 

@@ -37,6 +37,19 @@ export function normalizeAdminVirtualTables(
     (isListVirtualTables || isVirtualTableInfo || isDropVirtualTable) &&
     args.length >= 2
   ) {
+    args = args.map((a): unknown => {
+      if (a instanceof Set || Object.prototype.toString.call(a) === "[object Set]") {
+        const setArr = Array.from(a as Iterable<unknown>);
+        return setArr.length === 1 ? setArr[0] : a;
+      }
+      if (Array.isArray(a) && a.length === 1) {
+        return (a as unknown[])[0];
+      }
+      if (a instanceof Map || Object.prototype.toString.call(a) === "[object Map]") {
+        return Object.fromEntries(a as Iterable<[PropertyKey, unknown]>);
+      }
+      return a;
+    });
     if (args.some((a) => a !== undefined && a !== null)) {
       args = args.filter((a) => a !== undefined && a !== null);
     }
@@ -175,7 +188,7 @@ export function normalizeAdminVirtualTables(
       v === 1n ||
       v === 0n ||
       (typeof v === "string" &&
-        ["true", "false", "1", "0"].includes(
+        ["true", "false", "1", "0", "yes", "no", "on", "off"].includes(
           v
             .trim()
             .replace(/^["'`]|["'`]$/g, "")

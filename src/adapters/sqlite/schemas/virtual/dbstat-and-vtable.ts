@@ -8,8 +8,13 @@ import { resolveAliasesMoved } from "../../types.js";
 import {
   coerceBoolean,
   coerceNumber,
+  stripBlankVtableOptionalAliases,
   stripNullOptionalFields,
+  unwrapDropVtableInput,
+  unwrapListVtableInput,
   unwrapSingleCollectionItem,
+  unwrapVtableInfoInput,
+  vtableTableAliasKeys,
 } from "./outputs-and-helpers.js";
 
 const dbStatOptionalKeys = [
@@ -176,46 +181,6 @@ export const listVtableSchemaField = z.preprocess(
     .optional(),
 );
 
-const unwrapListVtableInput = (val: unknown): unknown => {
-  if (val instanceof Map || Object.prototype.toString.call(val) === "[object Map]") {
-    return Object.fromEntries(val as Iterable<[unknown, unknown]>);
-  }
-  const listVal =
-    val instanceof Set || Object.prototype.toString.call(val) === "[object Set]"
-      ? Array.from(val as Iterable<unknown>)
-      : Array.isArray(val)
-        ? (val as unknown[])
-        : undefined;
-  if (listVal !== undefined) {
-    if (listVal.length === 0) return {};
-    if (listVal.length === 1) {
-      if (isRecord(listVal[0])) return listVal[0];
-      if (
-        typeof listVal[0] === "string" &&
-        ["main", "temp"].includes(listVal[0].trim().replace(/^["'`[]|["'`\]]$/g, "").trim().toLowerCase())
-      ) {
-        return { schema: listVal[0] };
-      }
-      return { pattern: listVal[0] };
-    }
-    if (listVal.length >= 2) {
-      const s0 = typeof listVal[0] === "string" ? listVal[0].trim().replace(/^["'`[]|["'`\]]$/g, "").trim().toLowerCase() : "";
-      const s1 = typeof listVal[1] === "string" ? listVal[1].trim().replace(/^["'`[]|["'`\]]$/g, "").trim().toLowerCase() : "";
-      const isSchemaFirst =
-        typeof listVal[0] === "string" &&
-        typeof listVal[1] === "string" &&
-        (((s0 === "main" || s0 === "temp") && s1 !== "main" && s1 !== "temp") ||
-          (!listVal[0].includes("%") && !listVal[0].includes("*") && (listVal[1].includes("%") || listVal[1].includes("*"))) ||
-          (!s0.includes(".") && s1.includes(".")));
-      if (isSchemaFirst) {
-        return { schema: listVal[0], pattern: listVal[1] };
-      }
-      return { pattern: listVal[0], ...(isRecord(listVal[1]) ? listVal[1] : { schema: listVal[1] }) };
-    }
-  }
-  return val;
-};
-
 const listVtablePatternAliasKeys = [
   "filter", "like", "query", "search",
   "name", "tableName", "table_name", "table", "tbl",
@@ -291,55 +256,23 @@ export const ListVirtualTablesSchema = z.preprocess(
     .strict(),
 );
 
-export const vtableNameField = z
-  .string()
-  .trim()
-  .min(1, "Table name cannot be empty")
-  .max(100, "Table name exceeds maximum allowed length of 100 characters");
-
-const vtableTableAliasKeys = [
-  "table_name", "table", "tbl", "name",
-  "vtable", "virtualTable", "virtual_table", "target",
-] as const;
-
-const stripBlankVtableOptionalAliases = (
-  val: unknown,
-  tableAliasKeys: readonly string[] = vtableTableAliasKeys,
-  primaryTableKey = "tableName",
-): unknown => {
-  if (!isRecord(val)) return val;
-  const copy: Record<string, unknown> = { ...val };
-  const allTableKeys = [primaryTableKey, ...tableAliasKeys];
-  const hasValidTable = allTableKeys.some(
-    (k) => typeof copy[k] === "string" && copy[k].trim() !== "",
-  );
-  if (hasValidTable) {
-    for (const k of tableAliasKeys) {
-      if (typeof copy[k] === "string" && copy[k].trim() === "") {
-        Reflect.deleteProperty(copy, k);
-      }
-    }
-  }
-  const hasValidSchema = ["schema", "database", "db", "alias"].some(
-    (k) => typeof copy[k] === "string" && copy[k].trim() !== "",
-  );
-  if (hasValidSchema || (hasValidTable && copy["schema"] === undefined)) {
-    for (const k of ["database", "db", "alias"]) {
-      if (typeof copy[k] === "string" && copy[k].trim() === "") {
-        Reflect.deleteProperty(copy, k);
-      }
-    }
-  }
-  return copy;
-};
+export const vtableNameField = z.preprocess(
+  unwrapSingleCollectionItem,
+  z
+    .string()
+    .trim()
+    .min(1, "Table name cannot be empty")
+    .max(100, "Table name exceeds maximum allowed length of 100 characters"),
+);
 
 const vtableInfoOptionalKeys = [
   "tableName", ...vtableTableAliasKeys, "schema", "database", "db", "alias",
 ] as const;
 
 export const VirtualTableInfoSchema = z.preprocess(
-  (val) =>
-    stripNullOptionalFields(
+  (rawVal) => {
+    const val = unwrapVtableInfoInput(rawVal);
+    return stripNullOptionalFields(
       resolveAliasesMoved(
         stripBlankVtableOptionalAliases(
           stripNullOptionalFields(val, vtableInfoOptionalKeys),
@@ -359,7 +292,8 @@ export const VirtualTableInfoSchema = z.preprocess(
         },
       ),
       vtableInfoOptionalKeys,
-    ),
+    );
+  },
   z
     .object({
       tableName: vtableNameField.describe("Name of the virtual table"),
@@ -385,8 +319,9 @@ const dropVtableOptionalKeys = [
 ] as const;
 
 export const DropVirtualTableSchema = z.preprocess(
-  (val) =>
-    stripNullOptionalFields(
+  (rawVal) => {
+    const val = unwrapDropVtableInput(rawVal);
+    return stripNullOptionalFields(
       resolveAliasesMoved(
         stripBlankVtableOptionalAliases(
           stripNullOptionalFields(val, dropVtableOptionalKeys),
@@ -409,7 +344,8 @@ export const DropVirtualTableSchema = z.preprocess(
         },
       ),
       dropVtableOptionalKeys,
-    ),
+    );
+  },
   z
     .object({
       tableName: vtableNameField.describe("Name of the virtual table to drop"),
