@@ -10,10 +10,7 @@ import {
   unquoteIdentifier,
   validateSafeExpression,
 } from "../../../../utils/index.js";
-import {
-  preprocessTableParams,
-  validateConvenienceTableExists,
-} from "../core/convenience-schemas.js";
+import { validateConvenienceTableExists } from "../core/convenience-schemas.js";
 import { validateColumnExists } from "../column-validation.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import {
@@ -21,6 +18,7 @@ import {
   isRowidAlias,
   resolveAndValidateGroupColumn,
 } from "./helpers.js";
+import { resolveOmittedTableFromDottedCol } from "./group-object-resolution.js";
 
 export function normalizeExpressionTableReferences(
   expr: string,
@@ -213,6 +211,28 @@ export async function isActualTableColumn(
   }
 }
 
+export async function resolveDottedColumnOnTable(
+  adapter: SqliteAdapter,
+  candidateTbl: string,
+  colPrefix: string,
+  colSuffix: string,
+): Promise<string | null> {
+  if ((await validateConvenienceTableExists(adapter, candidateTbl)) !== null) {
+    return null;
+  }
+  const candidateCol = `${unquoteIdentifier(colPrefix)}.${unquoteIdentifier(colSuffix)}`;
+  try {
+    const matched = await validateColumnExists(
+      adapter,
+      candidateTbl,
+      quoteSingleIdentifier(candidateCol),
+    );
+    return quoteSingleIdentifier(matched);
+  } catch {
+    return null;
+  }
+}
+
 export async function resolveGroupArrayTableAndColumns(
   adapter: SqliteAdapter,
   params: unknown,
@@ -220,37 +240,10 @@ export async function resolveGroupArrayTableAndColumns(
   if (!isRecord(params)) return params;
   const rawTable = params["table"];
   if (typeof rawTable !== "string" || rawTable.trim() === "") {
-    for (const colField of ["valueColumn", "groupByColumn"] as const) {
-      const rawCol = params[colField];
-      if (typeof rawCol === "string" && rawCol.trim() !== "") {
-        const trimmedCol = rawCol.trim();
-        const unquotedCol = unquoteIdentifier(trimmedCol);
-        const colSplit =
-          splitLastUnquotedDotInRef(trimmedCol) ??
-          (unquotedCol !== trimmedCol
-            ? splitLastUnquotedDotInRef(unquotedCol)
-            : null);
-        if (colSplit !== null) {
-          const candidateParams = preprocessTableParams({
-            ...params,
-            table: colSplit.prefix,
-            [colField]: colSplit.suffix,
-          });
-          const candidateTable =
-            isRecord(candidateParams) &&
-            typeof candidateParams["table"] === "string"
-              ? candidateParams["table"]
-              : colSplit.prefix;
-          if (
-            (await validateConvenienceTableExists(adapter, candidateTable)) ===
-            null
-          ) {
-            return candidateParams;
-          }
-        }
-      }
-    }
-    return params;
+    return resolveOmittedTableFromDottedCol(adapter, params, [
+      "valueColumn",
+      "groupByColumn",
+    ]);
   }
 
   const trimmedRawTable = rawTable.trim();
@@ -316,6 +309,22 @@ export async function resolveGroupArrayTableAndColumns(
           ) {
             resolvedPrefix = candidatePrefix;
             resolvedSuffix = innerSplit.suffix;
+            prefixExists = null;
+          }
+        }
+      }
+      if (prefixExists !== null) {
+        const innerPrefixSplit = splitLastUnquotedDotInRef(split.prefix);
+        if (innerPrefixSplit !== null) {
+          const matchedCol = await resolveDottedColumnOnTable(
+            adapter,
+            innerPrefixSplit.prefix,
+            innerPrefixSplit.suffix,
+            split.suffix,
+          );
+          if (matchedCol !== null) {
+            resolvedPrefix = innerPrefixSplit.prefix;
+            resolvedSuffix = matchedCol;
             prefixExists = null;
           }
         }
@@ -439,28 +448,15 @@ export async function resolveGroupArrayTableAndColumns(
       }
       const innerValSplit = splitLastUnquotedDotInRef(valSplit.prefix);
       if (innerValSplit !== null) {
-        const candidateTbl = formatSchemaTableCombo(
-          rawTable,
-          innerValSplit.prefix,
+        const candidateTbl = formatSchemaTableCombo(rawTable, innerValSplit.prefix);
+        const matchedCol = await resolveDottedColumnOnTable(
+          adapter,
+          candidateTbl,
+          innerValSplit.suffix,
+          valSplit.suffix,
         );
-        const candidateCol = `${unquoteIdentifier(innerValSplit.suffix)}.${unquoteIdentifier(valSplit.suffix)}`;
-        if (
-          (await validateConvenienceTableExists(adapter, candidateTbl)) === null
-        ) {
-          try {
-            const matched = await validateColumnExists(
-              adapter,
-              candidateTbl,
-              quoteSingleIdentifier(candidateCol),
-            );
-            return {
-              ...params,
-              table: candidateTbl,
-              valueColumn: quoteSingleIdentifier(matched),
-            };
-          } catch {
-            // Ignore if dotted column does not exist on candidateTbl
-          }
+        if (matchedCol !== null) {
+          return { ...params, table: candidateTbl, valueColumn: matchedCol };
         }
       }
     }

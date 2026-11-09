@@ -95,7 +95,10 @@ export function normalizeJsonGroupArray(
           } else {
             const combinedTbl =
               /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
-              /^["'`[].*["'`\]]$/.test(rawTbl)
+              /^["'`[].*["'`\]]$/.test(rawTbl) ||
+              /^(?:[a-zA-Z_][a-zA-Z0-9_]*|"(?:[^"]|"")+"|'[^']*'|`(?:[^`]|``)+`|\[[^\]]+\])\./.test(
+                rawTbl,
+              )
                 ? `${cleanArg0}.${rawTbl}`
                 : `"${cleanArg0}"."${rawTbl.replace(/"/g, '""')}"`;
             args = [combinedTbl, ...args.slice(2)];
@@ -127,7 +130,10 @@ export function normalizeJsonGroupArray(
           } else {
             const combinedTbl =
               /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawArg0) ||
-              /^["'`[].*["'`\]]$/.test(rawArg0)
+              /^["'`[].*["'`\]]$/.test(rawArg0) ||
+              /^(?:[a-zA-Z_][a-zA-Z0-9_]*|"(?:[^"]|"")+"|'[^']*'|`(?:[^`]|``)+`|\[[^\]]+\])\./.test(
+                rawArg0,
+              )
                 ? `${cleanArg1}.${rawArg0}`
                 : `"${cleanArg1}"."${rawArg0.replace(/"/g, '""')}"`;
             args = [combinedTbl, ...args.slice(2)];

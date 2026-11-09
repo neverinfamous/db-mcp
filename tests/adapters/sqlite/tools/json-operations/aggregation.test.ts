@@ -542,6 +542,64 @@ describe("JSON Operations Tools - Aggregation", () => {
         k2: 20,
       });
 
+      const unquotedDottedColOneArg = (await groupObjFn?.(
+        '"dot.obj".my.val',
+      )) as {
+        success: boolean;
+        rows: Record<string, unknown>[];
+      };
+      expect(unquotedDottedColOneArg.success).toBe(true);
+      expect(unquotedDottedColOneArg.rows[0]?.object_result).toEqual({
+        "1": 10,
+        "2": 20,
+        "3": 30,
+      });
+
+      const schemaUnquotedDottedColAgg = (await groupObjFn?.(
+        "main",
+        '"dot.obj".my.key',
+        "SUM(my.val)",
+      )) as {
+        success: boolean;
+        rows: Record<string, unknown>[];
+      };
+      expect(schemaUnquotedDottedColAgg.success).toBe(true);
+      expect(schemaUnquotedDottedColAgg.rows[0]?.object_result).toEqual({
+        k1: 40,
+        k2: 20,
+      });
+
+      const omittedTableUnquotedDottedCol = (await tools.get(
+        "sqlite_json_group_object",
+      )?.({
+        valueColumn: '"dot.obj".my.val',
+      })) as {
+        success: boolean;
+        rows: Record<string, unknown>[];
+      };
+      expect(omittedTableUnquotedDottedCol.success).toBe(true);
+      expect(omittedTableUnquotedDottedCol.rows[0]?.object_result).toEqual({
+        "1": 10,
+        "2": 20,
+        "3": 30,
+      });
+
+      const schemaTableKeyDottedCol = (await tools.get(
+        "sqlite_json_group_object",
+      )?.({
+        table: "main",
+        keyColumn: '"dot.obj".my.key',
+        aggregateFunction: "SUM(my.val)",
+      })) as {
+        success: boolean;
+        rows: Record<string, unknown>[];
+      };
+      expect(schemaTableKeyDottedCol.success).toBe(true);
+      expect(schemaTableKeyDottedCol.rows[0]?.object_result).toEqual({
+        k1: 40,
+        k2: 20,
+      });
+
       await tools.get("sqlite_attach_database")?.({
         path: ":memory:",
         alias: "aux_go",

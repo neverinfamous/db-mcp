@@ -18,7 +18,55 @@ import {
   isWhereLikeSqlString,
   isKnownSchemaName,
   isActualTableColumn,
+  resolveDottedColumnOnTable,
 } from "./aggregation-helpers.js";
+
+export async function resolveOmittedTableFromDottedCol(
+  adapter: SqliteAdapter,
+  params: Record<string, unknown>,
+  colFields: readonly string[],
+): Promise<unknown> {
+  for (const colField of colFields) {
+    const rawCol = params[colField];
+    if (typeof rawCol !== "string" || rawCol.trim() === "") continue;
+    const trimmedCol = rawCol.trim();
+    const unquotedCol = unquoteIdentifier(trimmedCol);
+    const colSplit =
+      splitLastUnquotedDotInRef(trimmedCol) ??
+      (unquotedCol !== trimmedCol ? splitLastUnquotedDotInRef(unquotedCol) : null);
+    if (colSplit === null) continue;
+    const candidateParams = preprocessTableParams({
+      ...params,
+      table: colSplit.prefix,
+      [colField]: colSplit.suffix,
+    });
+    const candidateTable =
+      isRecord(candidateParams) && typeof candidateParams["table"] === "string"
+        ? candidateParams["table"]
+        : colSplit.prefix;
+    if ((await validateConvenienceTableExists(adapter, candidateTable)) === null) {
+      return candidateParams;
+    }
+    const innerColSplit = splitLastUnquotedDotInRef(colSplit.prefix);
+    if (innerColSplit !== null) {
+      const innerParams = preprocessTableParams({ ...params, table: innerColSplit.prefix });
+      const innerTbl =
+        isRecord(innerParams) && typeof innerParams["table"] === "string"
+          ? innerParams["table"]
+          : innerColSplit.prefix;
+      const matchedCol = await resolveDottedColumnOnTable(
+        adapter,
+        innerTbl,
+        innerColSplit.suffix,
+        colSplit.suffix,
+      );
+      if (matchedCol !== null && isRecord(innerParams)) {
+        return { ...innerParams, [colField]: matchedCol };
+      }
+    }
+  }
+  return params;
+}
 
 export function applyGroupObjectSchemaTableShift(
   params: Record<string, unknown>,
@@ -63,41 +111,11 @@ export async function resolveGroupObjectTableAndColumns(
   if (!isRecord(params)) return params;
   const rawTable = params["table"];
   if (typeof rawTable !== "string" || rawTable.trim() === "") {
-    for (const colField of [
+    return resolveOmittedTableFromDottedCol(adapter, params, [
       "keyColumn",
       "valueColumn",
       "groupByColumn",
-    ] as const) {
-      const rawCol = params[colField];
-      if (typeof rawCol === "string" && rawCol.trim() !== "") {
-        const trimmedCol = rawCol.trim();
-        const unquotedCol = unquoteIdentifier(trimmedCol);
-        const colSplit =
-          splitLastUnquotedDotInRef(trimmedCol) ??
-          (unquotedCol !== trimmedCol
-            ? splitLastUnquotedDotInRef(unquotedCol)
-            : null);
-        if (colSplit !== null) {
-          const candidateParams = preprocessTableParams({
-            ...params,
-            table: colSplit.prefix,
-            [colField]: colSplit.suffix,
-          });
-          const candidateTable =
-            isRecord(candidateParams) &&
-            typeof candidateParams["table"] === "string"
-              ? candidateParams["table"]
-              : colSplit.prefix;
-          if (
-            (await validateConvenienceTableExists(adapter, candidateTable)) ===
-            null
-          ) {
-            return candidateParams;
-          }
-        }
-      }
-    }
-    return params;
+    ]);
   }
 
   const trimmedRawTable = rawTable.trim();
@@ -149,6 +167,22 @@ export async function resolveGroupObjectTableAndColumns(
           ) {
             resolvedPrefix = candidatePrefix;
             resolvedSuffix = innerSplit.suffix;
+            prefixExists = null;
+          }
+        }
+      }
+      if (prefixExists !== null) {
+        const innerPrefixSplit = splitLastUnquotedDotInRef(split.prefix);
+        if (innerPrefixSplit !== null) {
+          const matchedCol = await resolveDottedColumnOnTable(
+            adapter,
+            innerPrefixSplit.prefix,
+            innerPrefixSplit.suffix,
+            split.suffix,
+          );
+          if (matchedCol !== null) {
+            resolvedPrefix = innerPrefixSplit.prefix;
+            resolvedSuffix = matchedCol;
             prefixExists = null;
           }
         }
@@ -326,6 +360,26 @@ export async function resolveGroupObjectTableAndColumns(
           keyColumn: keySplit.suffix,
         };
       }
+      const innerKeySplit = splitLastUnquotedDotInRef(keySplit.prefix);
+      if (innerKeySplit !== null) {
+        const candidateTbl = formatSchemaTableCombo(
+          rawTable,
+          innerKeySplit.prefix,
+        );
+        const matchedCol = await resolveDottedColumnOnTable(
+          adapter,
+          candidateTbl,
+          innerKeySplit.suffix,
+          keySplit.suffix,
+        );
+        if (matchedCol !== null) {
+          return {
+            ...params,
+            table: candidateTbl,
+            keyColumn: matchedCol,
+          };
+        }
+      }
     }
   }
 
@@ -354,6 +408,26 @@ export async function resolveGroupObjectTableAndColumns(
           table: dottedCombined,
           valueColumn: valSplit.suffix,
         };
+      }
+      const innerValSplit = splitLastUnquotedDotInRef(valSplit.prefix);
+      if (innerValSplit !== null) {
+        const candidateTbl = formatSchemaTableCombo(
+          rawTable,
+          innerValSplit.prefix,
+        );
+        const matchedCol = await resolveDottedColumnOnTable(
+          adapter,
+          candidateTbl,
+          innerValSplit.suffix,
+          valSplit.suffix,
+        );
+        if (matchedCol !== null) {
+          return {
+            ...params,
+            table: candidateTbl,
+            valueColumn: matchedCol,
+          };
+        }
       }
     }
   }
