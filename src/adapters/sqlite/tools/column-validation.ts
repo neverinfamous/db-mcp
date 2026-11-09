@@ -144,8 +144,9 @@ export async function validateColumnExists(
     colParsed.schema === undefined ||
     colParsed.schema === "" ||
     (table.includes(".") &&
-      colParsed.schema.toLowerCase() !== table.toLowerCase() &&
-      colParsed.schema.toLowerCase() !== schema?.toLowerCase());
+      ((colParsed.schema.toLowerCase() !== table.toLowerCase() &&
+        colParsed.schema.toLowerCase() !== schema?.toLowerCase()) ||
+        unquotedCol.toLowerCase().startsWith(`${table.toLowerCase()}.`)));
   if (preferExactLiteral) {
     const exactParams: unknown[] = schema ? [table, schema, unquotedCol] : [table, unquotedCol];
     const exactResult = await adapter.executeReadQuery(pragmaQuery, exactParams);
@@ -306,8 +307,9 @@ export async function validateColumnsExist(
       colParsed.schema === undefined ||
       colParsed.schema === "" ||
       (table.includes(".") &&
-        colParsed.schema.toLowerCase() !== table.toLowerCase() &&
-        colParsed.schema.toLowerCase() !== schema?.toLowerCase());
+        ((colParsed.schema.toLowerCase() !== table.toLowerCase() &&
+          colParsed.schema.toLowerCase() !== schema?.toLowerCase()) ||
+          unquoted.startsWith(`${table.toLowerCase()}.`)));
     if (preferExactLiteral && existingColumns.has(unquoted)) {
       resolvedColumns.push(existingColumns.get(unquoted) ?? rawUnquoted);
       continue;

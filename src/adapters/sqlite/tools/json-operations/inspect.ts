@@ -64,6 +64,52 @@ export function validateJsonReadPath(path: string, toolName: string): void {
   }
 }
 
+function unwrapInspectTupleParam(params: unknown): unknown {
+  const isSetVal = (v: unknown): v is Iterable<unknown> =>
+    v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
+  const isMapVal = (v: unknown): v is Map<unknown, unknown> =>
+    v instanceof Map || Object.prototype.toString.call(v) === "[object Map]";
+  let tupleArr: unknown[] | undefined;
+  if (Array.isArray(params)) {
+    tupleArr = params;
+  } else if (isSetVal(params)) {
+    tupleArr = Array.from(params);
+  } else if (
+    typeof params === "object" &&
+    params !== null &&
+    Object.keys(params).length === 1 &&
+    "table" in params
+  ) {
+    const tblVal = (params as Record<string, unknown>)["table"];
+    if (Array.isArray(tblVal)) {
+      tupleArr = tblVal;
+    } else if (isSetVal(tblVal)) {
+      tupleArr = Array.from(tblVal);
+    } else if (isMapVal(tblVal)) {
+      return Object.fromEntries(tblVal.entries());
+    }
+  }
+  if (tupleArr === undefined) return params;
+  if (tupleArr.length === 0) return {};
+  if (tupleArr.length === 1) {
+    const single = tupleArr[0];
+    if (isMapVal(single)) return Object.fromEntries(single.entries());
+    if (typeof single === "object" && single !== null && !Array.isArray(single) && !isSetVal(single)) {
+      return single;
+    }
+    return { table: single };
+  }
+  const positionalKeys = ["table", "column", "path", "conditions", "limit", "offset"] as const;
+  const out: Record<string, unknown> = {};
+  for (let i = 0; i < tupleArr.length && i < positionalKeys.length; i++) {
+    const key = positionalKeys[i];
+    if (key !== undefined) {
+      out[key] = tupleArr[i];
+    }
+  }
+  return out;
+}
+
 /**
  * Get JSON value type
  */
@@ -84,7 +130,7 @@ export function createJsonTypeTool(adapter: SqliteAdapter): ToolDefinition {
         let aliasedParams = unwrapSingleStringFields(
           preprocessTableParams(
             resolveConditionsPolymorphism(
-              resolveAliases(params, {
+              resolveAliases(unwrapInspectTupleParam(params), {
                 tableName: "table",
                 name: "table",
                 tbl: "table",
@@ -220,7 +266,7 @@ export function createJsonArrayLengthTool(
         let aliasedParams = unwrapSingleStringFields(
           preprocessTableParams(
             resolveConditionsPolymorphism(
-              resolveAliases(params, {
+              resolveAliases(unwrapInspectTupleParam(params), {
                 tableName: "table",
                 name: "table",
                 tbl: "table",

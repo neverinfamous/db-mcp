@@ -537,6 +537,69 @@ describe("createJsonArrayLengthTool", () => {
     expect(result["success"]).toBe(true);
     expect(result["lengths"]).toEqual([4]);
   });
+
+  it("should support single-arg Array and Set tuple inputs for json_type and json_array_length", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (
+        sql.includes("pragma_table_list") ||
+        sql.includes("pragma_table_info") ||
+        sql.includes("pragma_table_xinfo")
+      ) {
+        return Promise.resolve({ rows: [{ 1: 1, schema: "main", name: "doc" }] });
+      }
+      if (sql.includes("json_type")) {
+        return Promise.resolve({ rows: [{ type: "integer" }] });
+      }
+      return Promise.resolve({ rows: [{ length: 3 }] });
+    });
+    const typeTool = createJsonTypeTool(adapter);
+    const lenTool = createJsonArrayLengthTool(adapter);
+
+    const r1 = (await typeTool.handler(
+      ["test_jsonb_docs", "doc", "$.views"],
+      ctx,
+    )) as Record<string, unknown>;
+    expect(r1["success"]).toBe(true);
+    expect(r1["types"]).toEqual(["integer"]);
+
+    const r2 = (await lenTool.handler(
+      { table: new Set(["test_jsonb_docs", "doc", "$"]) },
+      ctx,
+    )) as Record<string, unknown>;
+    expect(r2["success"]).toBe(true);
+    expect(r2["lengths"]).toEqual([3]);
+  });
+
+  it("should prefer exact literal table-prefixed column on dotted table when both literal and stripped columns exist", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string, params?: unknown[]) => {
+      if (sql.includes("pragma_table_list")) {
+        return Promise.resolve({ rows: [{ 1: 1, schema: "main", name: "main.tbl" }] });
+      }
+      if (sql.includes("pragma_table_xinfo")) {
+        const colCheck = params?.[params.length - 1];
+        if (colCheck === "main.tbl.col") {
+          return Promise.resolve({ rows: [{ name: "main.tbl.col" }] });
+        }
+        if (colCheck === "col") {
+          return Promise.resolve({ rows: [{ name: "col" }] });
+        }
+        return Promise.resolve({ rows: [] });
+      }
+      return Promise.resolve({ rows: [{ type: "array" }] });
+    });
+    const typeTool = createJsonTypeTool(adapter);
+    const res = (await typeTool.handler(
+      { table: '"main.tbl"', column: "main.tbl.col" },
+      ctx,
+    )) as Record<string, unknown>;
+    expect(res["success"]).toBe(true);
+    expect(adapter.executeReadQuery).toHaveBeenCalledWith(
+      expect.stringContaining('json_type("main.tbl.col", ?)'),
+      expect.anything(),
+    );
+  });
 });
 
 // =============================================================================
