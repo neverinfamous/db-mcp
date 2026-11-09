@@ -122,18 +122,27 @@ export function unwrapStatsTupleOrMapParams(
     tupleArr = params;
   } else if (isSetVal(params)) {
     tupleArr = Array.from(params);
-  } else if (
-    isRecord(params) &&
-    Object.keys(params).length === 1 &&
-    "table" in params
-  ) {
+  } else if (isRecord(params) && "table" in params) {
     const tblVal = params["table"];
-    if (Array.isArray(tblVal)) {
-      tupleArr = tblVal;
-    } else if (isSetVal(tblVal)) {
-      tupleArr = Array.from(tblVal);
+    const restKeys = Object.keys(params).filter((k) => k !== "table");
+    if (restKeys.length === 0) {
+      if (Array.isArray(tblVal)) tupleArr = tblVal;
+      else if (isSetVal(tblVal)) tupleArr = Array.from(tblVal);
+      else if (isMapVal(tblVal)) return Object.fromEntries(tblVal.entries());
     } else if (isMapVal(tblVal)) {
-      return Object.fromEntries(tblVal.entries());
+      const rest: Record<string, unknown> = { ...params };
+      delete rest["table"];
+      return { ...Object.fromEntries(tblVal.entries()), ...rest };
+    } else if (Array.isArray(tblVal) || isSetVal(tblVal)) {
+      const arr = Array.isArray(tblVal) ? tblVal : Array.from(tblVal);
+      if (arr.length >= 3 || (arr.length === 2 && !arr.every((x) => typeof x === "string"))) {
+        const unwrapped = unwrapStatsTupleOrMapParams(arr, methodName);
+        if (isRecord(unwrapped)) {
+          const rest: Record<string, unknown> = { ...params };
+          delete rest["table"];
+          return { ...unwrapped, ...rest };
+        }
+      }
     }
   }
   if (tupleArr === undefined) return params;

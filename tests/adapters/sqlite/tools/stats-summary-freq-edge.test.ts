@@ -9,6 +9,21 @@ import {
 } from "../../../utils/test-adapter.js";
 import { createSqliteApi } from "../../../../src/codemode/api.js";
 
+interface SummaryRes {
+  success: boolean;
+  code?: string;
+  table?: string;
+  summaries: { column: string; count: number; avg: number }[];
+}
+
+interface FreqRes {
+  success: boolean;
+  code?: string;
+  column: string;
+  distinctValues: number;
+  distribution: { value: unknown; frequency: number }[];
+}
+
 describe("Statistics Summary & Frequency Edge Cases", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
@@ -66,11 +81,7 @@ describe("Statistics Summary & Frequency Edge Cases", () => {
     const mainRes = (await summaryTool({
       schema: "main",
       columns: ["sales.price"],
-    })) as {
-      success: boolean;
-      table: string;
-      summaries: { column: string; count: number; avg: number }[];
-    };
+    })) as SummaryRes;
     expect(mainRes.success).toBe(true);
     expect(mainRes.summaries).toHaveLength(1);
     expect(mainRes.summaries[0]?.count).toBe(5);
@@ -79,11 +90,7 @@ describe("Statistics Summary & Frequency Edge Cases", () => {
     const tempRes = (await summaryTool({
       schema: "temp",
       columns: ["sales.price"],
-    })) as {
-      success: boolean;
-      table: string;
-      summaries: { column: string; count: number; avg: number }[];
-    };
+    })) as SummaryRes;
     expect(tempRes.success).toBe(true);
     expect(tempRes.summaries).toHaveLength(1);
     expect(tempRes.summaries[0]?.count).toBe(2);
@@ -112,87 +119,46 @@ describe("Statistics Summary & Frequency Edge Cases", () => {
     if (!summaryFn) throw new Error("statsSummary missing");
 
     // 1-arg CSV and JSON array of dotted table.column strings
-    const csvSingle = (await summaryFn("sales.price, sales.quantity")) as {
-      success: boolean;
-      summaries: { column: string; count: number }[];
-    };
+    const csvSingle = (await summaryFn("sales.price, sales.quantity")) as SummaryRes;
     expect(csvSingle.success).toBe(true);
-    expect(csvSingle.summaries.map((s) => s.column)).toEqual([
-      "price",
-      "quantity",
-    ]);
+    expect(csvSingle.summaries.map((s) => s.column)).toEqual(["price", "quantity"]);
 
-    const jsonSingle = (await summaryFn(
-      '["sales.price", "sales.quantity"]',
-    )) as {
-      success: boolean;
-      summaries: { column: string; count: number }[];
-    };
+    const jsonSingle = (await summaryFn('["sales.price", "sales.quantity"]')) as SummaryRes;
     expect(jsonSingle.success).toBe(true);
-    expect(jsonSingle.summaries.map((s) => s.column)).toEqual([
-      "price",
-      "quantity",
-    ]);
+    expect(jsonSingle.summaries.map((s) => s.column)).toEqual(["price", "quantity"]);
 
     // 2-arg ("schema", "table.column") and swapped ("table.column", "schema")
-    const mainDotted = (await summaryFn("main", "sales.price")) as {
-      success: boolean;
-      summaries: { column: string; count: number }[];
-    };
+    const mainDotted = (await summaryFn("main", "sales.price")) as SummaryRes;
     expect(mainDotted.success).toBe(true);
     expect(mainDotted.summaries[0]?.count).toBe(5);
 
-    const dottedMain = (await summaryFn("sales.price", "main")) as {
-      success: boolean;
-      summaries: { column: string; count: number }[];
-    };
+    const dottedMain = (await summaryFn("sales.price", "main")) as SummaryRes;
     expect(dottedMain.success).toBe(true);
     expect(dottedMain.summaries[0]?.count).toBe(5);
 
-    const auxDotted = (await summaryFn("aux_p5", "sales.price")) as {
-      success: boolean;
-      summaries: { column: string; count: number; avg: number }[];
-    };
+    const auxDotted = (await summaryFn("aux_p5", "sales.price")) as SummaryRes;
     expect(auxDotted.success).toBe(true);
     expect(auxDotted.summaries[0]?.count).toBe(2);
     expect(auxDotted.summaries[0]?.avg).toBe(15);
 
-    const dottedAux = (await summaryFn("sales.price", "aux_p5")) as {
-      success: boolean;
-      summaries: { column: string; count: number; avg: number }[];
-    };
+    const dottedAux = (await summaryFn("sales.price", "aux_p5")) as SummaryRes;
     expect(dottedAux.success).toBe(true);
     expect(dottedAux.summaries[0]?.count).toBe(2);
     expect(dottedAux.summaries[0]?.avg).toBe(15);
 
     // 2-arg ("schema", ["table.col1", "table.col2"]) and swapped (["table.col1", "table.col2"], "schema")
-    const schemaArr = (await summaryFn("aux_p5", [
-      "sales.price",
-      "sales.quantity",
-    ])) as {
-      success: boolean;
-      summaries: { column: string; count: number }[];
-    };
+    const schemaArr = (await summaryFn("aux_p5", ["sales.price", "sales.quantity"])) as SummaryRes;
     expect(schemaArr.success).toBe(true);
     expect(schemaArr.summaries).toHaveLength(2);
     expect(schemaArr.summaries[0]?.count).toBe(2);
 
-    const arrSchema = (await summaryFn(
-      ["sales.price", "sales.quantity"],
-      "aux_p5",
-    )) as {
-      success: boolean;
-      summaries: { column: string; count: number }[];
-    };
+    const arrSchema = (await summaryFn(["sales.price", "sales.quantity"], "aux_p5")) as SummaryRes;
     expect(arrSchema.success).toBe(true);
     expect(arrSchema.summaries).toHaveLength(2);
     expect(arrSchema.summaries[0]?.count).toBe(2);
 
     // 2-arg swapped (["col1", "col2"], "table")
-    const colsTable = (await summaryFn(["price", "quantity"], "sales")) as {
-      success: boolean;
-      summaries: { column: string; count: number }[];
-    };
+    const colsTable = (await summaryFn(["price", "quantity"], "sales")) as SummaryRes;
     expect(colsTable.success).toBe(true);
     expect(colsTable.summaries).toHaveLength(2);
     expect(colsTable.summaries[0]?.count).toBe(5);
@@ -402,109 +368,121 @@ describe("Statistics Summary & Frequency Edge Cases", () => {
     }
 
     // 1-arg string and array multi-dot table.column on statsSummary
-    const sumSingleMultiDot = (await summaryFn("dot.aux.col.x")) as {
-      success: boolean;
-      summaries: { column: string; count: number; avg: number }[];
-    };
+    const sumSingleMultiDot = (await summaryFn("dot.aux.col.x")) as SummaryRes;
     expect(sumSingleMultiDot.success).toBe(true);
     expect(sumSingleMultiDot.summaries[0]?.column).toBe("col.x");
     expect(sumSingleMultiDot.summaries[0]?.avg).toBe(15);
 
-    const sumArrMultiDot = (await summaryFn(["dot.aux.col.x"])) as {
-      success: boolean;
-      summaries: { column: string; count: number; avg: number }[];
-    };
+    const sumArrMultiDot = (await summaryFn(["dot.aux.col.x"])) as SummaryRes;
     expect(sumArrMultiDot.success).toBe(true);
     expect(sumArrMultiDot.summaries[0]?.column).toBe("col.x");
     expect(sumArrMultiDot.summaries[0]?.avg).toBe(15);
 
+    // 1-arg array/Set of table name (bare and dotted) and 1-element [optionsObj]/[Map]
+    const sumArrTbl = (await summaryFn(["sales"])) as SummaryRes;
+    expect(sumArrTbl.success).toBe(true);
+    expect(sumArrTbl.summaries).toHaveLength(3);
+
+    const sumSetDottedTbl = (await summaryFn(new Set(["dot.aux"]))) as SummaryRes;
+    expect(sumSetDottedTbl.success).toBe(true);
+    expect(sumSetDottedTbl.summaries).toHaveLength(2);
+
+    const sumArrObj = (await summaryFn([{ table: "sales", columns: ["price"] }])) as SummaryRes;
+    expect(sumArrObj.success).toBe(true);
+    expect(sumArrObj.summaries.map((s) => s.column)).toEqual(["price"]);
+
+    const sumSetMap = (await summaryFn(
+      new Set([new Map<string, unknown>([["table", "sales"], ["columns", ["price"]]])]),
+    )) as SummaryRes;
+    expect(sumSetMap.success).toBe(true);
+    expect(sumSetMap.summaries.map((s) => s.column)).toEqual(["price"]);
+
+    // Tuple/Set/table-prop unwrapping in statsSummary
+    const sumTupleCols = (await summaryFn(["sales", ["price", "quantity"]])) as SummaryRes;
+    expect(sumTupleCols.success).toBe(true);
+    expect(sumTupleCols.summaries.map((s) => s.column)).toEqual(["price", "quantity"]);
+
+    const sumSetTupleCols = (await summaryFn(new Set(["sales", ["price", "quantity"]]))) as SummaryRes;
+    expect(sumSetTupleCols.success).toBe(true);
+    expect(sumSetTupleCols.summaries.map((s) => s.column)).toEqual(["price", "quantity"]);
+
+    const sumTblPropTuple = (await summaryFn({
+      table: ["sales", ["price", "quantity"]],
+      whereClause: "price > 1.0",
+    })) as SummaryRes;
+    expect(sumTblPropTuple.success).toBe(true);
+    expect(sumTblPropTuple.summaries[0]?.count).toBe(3);
+
+    const sumStringTuple = (await summaryFn(["sales", "price", "quantity"])) as SummaryRes;
+    expect(sumStringTuple.success).toBe(true);
+    expect(sumStringTuple.summaries.map((s) => s.column)).toEqual(["price", "quantity"]);
+
+    const sumMainSalesTuple = (await summaryFn(["main", "sales"])) as SummaryRes;
+    expect(sumMainSalesTuple.success).toBe(true);
+    expect(sumMainSalesTuple.summaries).toHaveLength(3);
+
+    // 2-arg ("col1", "table.col2") and multi-dot ("my.val", "aux_metrics.score")
+    const sumColFirst = (await summaryFn("price", "sales.quantity")) as SummaryRes;
+    expect(sumColFirst.success).toBe(true);
+    expect(sumColFirst.summaries.map((s) => s.column)).toEqual(["price", "quantity"]);
+
+    const sumDotColFirst = (await summaryFn("my.val", "aux_metrics.score")) as SummaryRes;
+    expect(sumDotColFirst.success).toBe(true);
+    expect(sumDotColFirst.summaries.map((s) => s.column)).toEqual(["my.val", "score"]);
+
+    // 3-arg ("schema", "table.col1", "col2") and swapped ("table.col1", "schema", "col2")
+    const sumMainDotCol = (await summaryFn("main", "sales.price", "quantity")) as SummaryRes;
+    expect(sumMainDotCol.success).toBe(true);
+    expect(sumMainDotCol.summaries.map((s) => s.column)).toEqual(["price", "quantity"]);
+
+    const sumDotColMain = (await summaryFn("sales.price", "main", "quantity")) as SummaryRes;
+    expect(sumDotColMain.success).toBe(true);
+    expect(sumDotColMain.summaries.map((s) => s.column)).toEqual(["price", "quantity"]);
+
     // 2-arg (schema, dottedTable) and swapped (dottedTable, schema)
-    const sumSchemaDottedTbl = (await summaryFn("aux_p5b", "dot.aux")) as {
-      success: boolean;
-      summaries: { column: string }[];
-    };
+    const sumSchemaDottedTbl = (await summaryFn("aux_p5b", "dot.aux")) as SummaryRes;
     expect(sumSchemaDottedTbl.success).toBe(true);
     expect(sumSchemaDottedTbl.summaries).toHaveLength(2);
 
-    const sumDottedTblSchema = (await summaryFn("dot.aux", "aux_p5b")) as {
-      success: boolean;
-      summaries: { column: string }[];
-    };
+    const sumDottedTblSchema = (await summaryFn("dot.aux", "aux_p5b")) as SummaryRes;
     expect(sumDottedTblSchema.success).toBe(true);
     expect(sumDottedTblSchema.summaries).toHaveLength(2);
 
     // 3-arg (schema, dottedTable, [cols]) and swapped (dottedTable, schema, [cols])
-    const sum3SchemaDot = (await summaryFn("aux_p5b", "dot.aux", [
-      "col.x",
-    ])) as {
-      success: boolean;
-      summaries: { column: string; avg: number }[];
-    };
+    const sum3SchemaDot = (await summaryFn("aux_p5b", "dot.aux", ["col.x"])) as SummaryRes;
     expect(sum3SchemaDot.success).toBe(true);
     expect(sum3SchemaDot.summaries[0]?.column).toBe("col.x");
     expect(sum3SchemaDot.summaries[0]?.avg).toBe(15);
 
-    const sum3DotSchema = (await summaryFn("dot.aux", "aux_p5b", [
-      "col.x",
-    ])) as {
-      success: boolean;
-      summaries: { column: string; avg: number }[];
-    };
+    const sum3DotSchema = (await summaryFn("dot.aux", "aux_p5b", ["col.x"])) as SummaryRes;
     expect(sum3DotSchema.success).toBe(true);
     expect(sum3DotSchema.summaries[0]?.column).toBe("col.x");
     expect(sum3DotSchema.summaries[0]?.avg).toBe(15);
 
     // 3-arg ("table.col1", "col2", "schema") trailing schema
-    const sumTrailingSchema = (await summaryFn(
-      "aux_metrics.score",
-      "my.val",
-      "aux_p5b",
-    )) as {
-      success: boolean;
-      summaries: { column: string; count: number }[];
-    };
+    const sumTrailingSchema = (await summaryFn("aux_metrics.score", "my.val", "aux_p5b")) as SummaryRes;
     expect(sumTrailingSchema.success).toBe(true);
-    expect(sumTrailingSchema.summaries.map((s) => s.column)).toEqual([
-      "score",
-      "my.val",
-    ]);
+    expect(sumTrailingSchema.summaries.map((s) => s.column)).toEqual(["score", "my.val"]);
 
-    // statsFrequency 2-arg (schema, multiDotCol) & swapped (multiDotCol, schema) & 3-arg swapped (dottedTable, schema, col)
-    const freqSchemaMultiDot = (await freqFn(
-      "aux_p5b",
-      "dot.aux.col.x",
-    )) as {
-      success: boolean;
-      column: string;
-      distinctValues: number;
-    };
+    // statsFrequency 2-arg (schema, multiDotCol), swapped (multiDotCol, schema), 3-arg swapped, and table-prop tuple
+    const freqSchemaMultiDot = (await freqFn("aux_p5b", "dot.aux.col.x")) as FreqRes;
     expect(freqSchemaMultiDot.success).toBe(true);
     expect(freqSchemaMultiDot.column).toBe("col.x");
     expect(freqSchemaMultiDot.distinctValues).toBe(3);
 
-    const freqMultiDotSchema = (await freqFn(
-      "dot.aux.col.x",
-      "aux_p5b",
-    )) as {
-      success: boolean;
-      column: string;
-      distinctValues: number;
-    };
+    const freqMultiDotSchema = (await freqFn("dot.aux.col.x", "aux_p5b")) as FreqRes;
     expect(freqMultiDotSchema.success).toBe(true);
     expect(freqMultiDotSchema.column).toBe("col.x");
     expect(freqMultiDotSchema.distinctValues).toBe(3);
 
-    const freqSwappedDotTbl = (await freqFn(
-      "dot.aux",
-      "aux_p5b",
-      "tag",
-    )) as {
-      success: boolean;
-      column: string;
-      distinctValues: number;
-    };
+    const freqSwappedDotTbl = (await freqFn("dot.aux", "aux_p5b", "tag")) as FreqRes;
     expect(freqSwappedDotTbl.success).toBe(true);
     expect(freqSwappedDotTbl.column).toBe("tag");
     expect(freqSwappedDotTbl.distinctValues).toBe(2);
+
+    const freqTblTuple = (await freqFn({ table: ["aux_p5b", "dot.aux", "tag"], limit: 1 })) as FreqRes;
+    expect(freqTblTuple.success).toBe(true);
+    expect(freqTblTuple.column).toBe("tag");
+    expect(freqTblTuple.distribution).toHaveLength(1);
   });
 });

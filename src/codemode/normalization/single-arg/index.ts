@@ -58,43 +58,30 @@ export function normalizeSingleArg(
 ): unknown {
   if (
     arg !== null &&
-    (arg instanceof Map ||
-      Object.prototype.toString.call(arg) === "[object Map]") &&
+    (arg instanceof Map || Object.prototype.toString.call(arg) === "[object Map]") &&
     paramMapping !== "json" &&
-    methodName !== "valid" &&
-    scopedKey !== "json.valid" &&
-    methodName !== "pretty" &&
-    scopedKey !== "json.pretty" &&
-    methodName !== "format" &&
-    scopedKey !== "json.format" &&
-    methodName !== "prettyPrint" &&
-    scopedKey !== "json.prettyPrint"
+    !["valid", "pretty", "format", "prettyPrint"].includes(methodName) &&
+    !["json.valid", "json.pretty", "json.format", "json.prettyPrint"].includes(scopedKey ?? "")
   ) {
     arg = Object.fromEntries(arg as Iterable<[unknown, unknown]>);
   }
+  const isNonStringTuple = (items: unknown[]): boolean =>
+    items.length === 0 || !items.every((item) => typeof item === "string");
   if (
     arg !== null &&
-    (arg instanceof Set ||
-      Object.prototype.toString.call(arg) === "[object Set]") &&
+    (arg instanceof Set || Object.prototype.toString.call(arg) === "[object Set]") &&
     (groupName === "admin" || groupName === "schema" ||
       (groupName === "monitoring" &&
-        (methodName !== "pragmaCompileOptions" &&
-        methodName !== "compileOptions"
+        (methodName !== "pragmaCompileOptions" && methodName !== "compileOptions"
           ? true
           : Array.from(arg as Iterable<unknown>).every(
-              (item) =>
-                item === null ||
-                item === undefined ||
-                (typeof item === "object" && !Array.isArray(item)),
+              (item) => item === null || item === undefined || (typeof item === "object" && !Array.isArray(item)),
             ))) ||
       (groupName === "json" && Array.isArray(paramMapping)) ||
       (groupName === "stats" &&
-        !COLUMNS_ARRAY_METHODS.has(methodName) &&
+        (!COLUMNS_ARRAY_METHODS.has(methodName) || isNonStringTuple(Array.from(arg as Iterable<unknown>))) &&
         !ORDER_BY_SET_METHODS.has(methodName)) ||
-      (groupName === "geo" &&
-        methodName !== "distance" &&
-        methodName !== "dist" &&
-        methodName !== "geoDistance") ||
+      (groupName === "geo" && !["distance", "dist", "geoDistance"].includes(methodName)) ||
       CSV_ADMIN_METHODS.has(methodName))
   ) {
     const setArr = Array.from(arg as Iterable<unknown>);
@@ -102,11 +89,7 @@ export function normalizeSingleArg(
       arg = {};
     } else if (setArr.length === 1) {
       arg = setArr[0] ?? {};
-      if (
-        arg !== null &&
-        (arg instanceof Map ||
-          Object.prototype.toString.call(arg) === "[object Map]")
-      ) {
+      if (arg !== null && (arg instanceof Map || Object.prototype.toString.call(arg) === "[object Map]")) {
         arg = Object.fromEntries(arg as Iterable<[unknown, unknown]>);
       }
     } else {
@@ -399,7 +382,9 @@ export function normalizeSingleArg(
           groupName === "geo" ||
           groupName === "json" ||
           (groupName === "stats" &&
-            !COLUMNS_ARRAY_METHODS.has(methodName) &&
+            (!COLUMNS_ARRAY_METHODS.has(methodName) ||
+              arg.length === 0 ||
+              !arg.every((item) => typeof item === "string")) &&
             !ORDER_BY_SET_METHODS.has(methodName)))
       ) {
         if (arg.length === 0) return {};
