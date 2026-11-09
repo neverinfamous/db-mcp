@@ -9,13 +9,21 @@
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import {
+  parseTableReference,
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
-import { ResourceNotFoundError } from "../../../../utils/errors/index.js";
+import {
+  ResourceNotFoundError,
+  ValidationError,
+} from "../../../../utils/errors/index.js";
 import { SQLITE_PRAGMA_INDEX_UNIQUE } from "../../../../constants/sqlite-pragmas.js";
 import { rowNumber, rowString, rowStringOrNull } from "../../../../utils/row-accessors.js";
-import { resolveExplicitSchema } from "./system-filters.js";
+import {
+  isEntirelyQuotedIdentifier,
+  resolveExplicitSchema,
+  validateTargetIdentifier,
+} from "./system-filters.js";
 
 export async function resolveSwappedSchemaAndTable(
   adapter: SqliteAdapter,
@@ -37,16 +45,26 @@ export async function resolveSwappedSchemaAndTable(
       schemaInput: rawSchemaInput,
     };
   } catch (error: unknown) {
-    if (error instanceof ResourceNotFoundError) {
+    const isUnquotedDotSchemaErr =
+      error instanceof ValidationError &&
+      error.message.includes("Schema name cannot contain unquoted dots");
+    if (error instanceof ResourceNotFoundError || isUnquotedDotSchemaErr) {
       try {
+        validateTargetIdentifier(rawSchemaInput, "Table");
         const swappedSchema = await resolveExplicitSchema(
           adapter,
           rawTableInput,
         );
         const swappedTableCandidate = rawSchemaInput;
+        const parsedSwapped = parseTableReference(swappedTableCandidate.trim());
+        const swappedLookupName =
+          isEntirelyQuotedIdentifier(swappedTableCandidate.trim()) ||
+          parsedSwapped.schema === ""
+            ? unquoteIdentifier(swappedTableCandidate.trim())
+            : parsedSwapped.table;
         const checkRes = await adapter.executeReadQuery(
           `SELECT 1 FROM ${quoteSingleIdentifier(swappedSchema)}.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
-          [unquoteIdentifier(swappedTableCandidate)],
+          [swappedLookupName],
         );
         let shouldSwap = (checkRes.rows?.length ?? 0) > 0;
         if (!shouldSwap) {

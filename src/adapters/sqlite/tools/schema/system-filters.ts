@@ -103,6 +103,7 @@ export function validateTargetIdentifier(raw: string, label: string): void {
   if (label.toLowerCase() === "schema" && parsed.schema !== undefined) {
     throw new Error("Schema name cannot contain unquoted dots");
   }
+  const entirelyQuoted = isEntirelyQuotedIdentifier(trimmedRaw);
   const cleanSchema =
     parsed.schema !== undefined
       ? unquoteIdentifier(parsed.schema.trim())
@@ -113,7 +114,7 @@ export function validateTargetIdentifier(raw: string, label: string): void {
       parsed.schema !== "" ||
       !trimmedRaw.startsWith(".") ||
       rawUnquoted.slice(1).trim() === "" ||
-      (!isEntirelyQuotedIdentifier(trimmedRaw) &&
+      (!entirelyQuoted &&
         (/^[.\s]+$/.test(rawUnquoted) ||
           rawUnquoted.endsWith(".") ||
           rawUnquoted.includes("..")))
@@ -122,14 +123,23 @@ export function validateTargetIdentifier(raw: string, label: string): void {
     }
   } else if (
     cleanSchema !== undefined &&
-    !isEntirelyQuotedIdentifier(trimmedRaw) &&
+    !entirelyQuoted &&
     /^[.\s]+$/.test(cleanSchema)
   ) {
     throw new Error(`Schema or ${label.toLowerCase()} name cannot be empty`);
   }
+  const dotIdx = parsed.schema !== undefined ? trimmedRaw.indexOf(".") : -1;
+  const tablePartQuoted =
+    dotIdx >= 0 &&
+    isEntirelyQuotedIdentifier(trimmedRaw.slice(dotIdx + 1).trim());
   if (
     cleanTable.trim() === "" ||
-    (!isEntirelyQuotedIdentifier(trimmedRaw) && /^[.\s]+$/.test(cleanTable))
+    (!entirelyQuoted &&
+      !tablePartQuoted &&
+      (/^[.\s]+$/.test(cleanTable) ||
+        (parsed.schema !== undefined && cleanTable.trim().startsWith(".")) ||
+        cleanTable.trim().endsWith(".") ||
+        cleanTable.trim().includes("..")))
   ) {
     throw new Error(`${label} name cannot be empty or whitespace`);
   }

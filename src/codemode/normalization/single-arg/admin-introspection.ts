@@ -80,7 +80,7 @@ export function normalizeSingleArgAdminIntrospection(
       arg === 1n ||
       arg === 0n ||
       (typeof arg === "string" &&
-        ["true", "false", "1", "0"].includes(
+        ["true", "false", "1", "0", "yes", "no", "on", "off"].includes(
           arg
             .trim()
             .replace(/^["'`]|["'`]$/g, "")
@@ -130,7 +130,7 @@ export function normalizeSingleArgAdminIntrospection(
     }
     if (
       typeof arg === "string" &&
-      ["true", "false", "1", "0"].includes(
+      ["true", "false", "1", "0", "yes", "no", "on", "off"].includes(
         arg
           .trim()
           .replace(/^["'`]|["'`]$/g, "")
@@ -144,7 +144,11 @@ export function normalizeSingleArgAdminIntrospection(
         .trim()
         .toLowerCase();
       return {
-        excludeSystemIndexes: lower === "true" || lower === "1",
+        excludeSystemIndexes:
+          lower === "true" ||
+          lower === "1" ||
+          lower === "yes" ||
+          lower === "on",
       };
     }
     if (

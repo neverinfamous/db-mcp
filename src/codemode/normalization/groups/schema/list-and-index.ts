@@ -171,7 +171,7 @@ export function normalizeSchemaListTablesIndexesTriggers(
       val === 1n ||
       val === 0n ||
       (typeof val === "string" &&
-        ["true", "false", "1", "0"].includes(
+        ["true", "false", "1", "0", "yes", "no", "on", "off"].includes(
           val
             .trim()
             .replace(/^["'`]|["'`]$/g, "")

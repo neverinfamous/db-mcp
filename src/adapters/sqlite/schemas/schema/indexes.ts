@@ -1,42 +1,21 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { resolveAliasesMoved } from "../../types.js";
+import {
+  coerceBoolean,
+  stripBlankTableAliases,
+  stripNullFields,
+} from "./tables-preprocess.js";
+import {
+  unwrapDropObjectParams,
+  unwrapListByTableParams,
+  unwrapManageTableFields,
+  unwrapManageTargetFields,
+} from "./tables-manage-preprocess.js";
 
 /**
  * Index entry for get_indexes
  */
-
-const coerceBoolean = (val: unknown): unknown => {
-  if (typeof val === "string") {
-    const trimmed = val
-      .trim()
-      .replace(/^["'`]|["'`]$/g, "")
-      .trim()
-      .toLowerCase();
-    if (trimmed === "true" || trimmed === "1") return true;
-    if (trimmed === "false" || trimmed === "0") return false;
-  }
-  if (typeof val === "number") {
-    if (val === 1) return true;
-    if (val === 0) return false;
-  }
-  if (typeof val === "bigint") {
-    if (val === 1n) return true;
-    if (val === 0n) return false;
-  }
-  return val;
-};
-
-const stripNullFields = (
-  rec: Record<string, unknown>,
-  keys: readonly string[],
-): void => {
-  for (const k of keys) {
-    if (rec[k] === null) {
-      rec[k] = undefined;
-    }
-  }
-};
 
 const IndexEntrySchema = z.object({
   name: z.string(),
@@ -252,7 +231,8 @@ export const CreateIndexSchema = z.preprocess(
 
 export const GetIndexesSchema = z.preprocess(
   (val) => {
-    const resolved = resolveAliasesMoved(val, {
+    const unwrapped = unwrapListByTableParams(val, "excludeSystemIndexes");
+    const resolved = resolveAliasesMoved(unwrapped, {
       tableName: "table",
       table_name: "table",
       name: "table",
@@ -286,14 +266,15 @@ export const GetIndexesSchema = z.preprocess(
         "include_system_indexes",
         "include_system",
       ]);
-      if (
-        typeof rec["table"] === "string" &&
-        rec["table"].trim() !== "" &&
-        typeof rec["tableName"] === "string" &&
-        rec["tableName"].trim() === ""
-      ) {
-        rec["tableName"] = undefined;
-      }
+      unwrapManageTableFields(rec, [
+        "table",
+        "tableName",
+        "name",
+        "tbl",
+        "schema",
+        "excludeSystemIndexes",
+      ]);
+      stripBlankTableAliases(rec);
       if (rec["excludeSystemIndexes"] === undefined) {
         const inc =
           rec["includeSystemIndexes"] ??
@@ -326,12 +307,19 @@ export const GetIndexesSchema = z.preprocess(
 
 export const DropIndexSchema = z.preprocess(
   (val) => {
-    const resolved = resolveAliasesMoved(val, {
+    const unwrapped = unwrapDropObjectParams(val, "indexName", [
+      "indexName",
+      "index_name",
+      "index",
+      "name",
+    ]);
+    const resolved = resolveAliasesMoved(unwrapped, {
       name: "indexName",
       index: "indexName",
       index_name: "indexName",
       if_exists: "ifExists",
       ignoreMissing: "ifExists",
+      ignore_missing: "ifExists",
       database: "schema",
       db: "schema",
       alias: "schema",
@@ -353,7 +341,26 @@ export const DropIndexSchema = z.preprocess(
         "ifExists",
         "if_exists",
         "ignoreMissing",
+        "ignore_missing",
       ]);
+      unwrapManageTargetFields(rec, "indexName", [
+        "indexName",
+        "name",
+        "index",
+        "index_name",
+        "schema",
+        "ifExists",
+      ]);
+      if (
+        typeof rec["indexName"] === "string" &&
+        rec["indexName"].trim() !== ""
+      ) {
+        for (const k of ["name", "index", "index_name"]) {
+          if (typeof rec[k] === "string" && rec[k].trim() === "") {
+            rec[k] = undefined;
+          }
+        }
+      }
       return rec;
     }
     return resolved;

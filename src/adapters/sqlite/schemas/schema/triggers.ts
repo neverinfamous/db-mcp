@@ -1,38 +1,17 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { resolveAliasesMoved } from "../../types.js";
-
-const coerceBoolean = (val: unknown): unknown => {
-  if (typeof val === "string") {
-    const trimmed = val
-      .trim()
-      .replace(/^["'`]|["'`]$/g, "")
-      .trim()
-      .toLowerCase();
-    if (trimmed === "true" || trimmed === "1") return true;
-    if (trimmed === "false" || trimmed === "0") return false;
-  }
-  if (typeof val === "number") {
-    if (val === 1) return true;
-    if (val === 0) return false;
-  }
-  if (typeof val === "bigint") {
-    if (val === 1n) return true;
-    if (val === 0n) return false;
-  }
-  return val;
-};
-
-const stripNullFields = (
-  rec: Record<string, unknown>,
-  keys: readonly string[],
-): void => {
-  for (const k of keys) {
-    if (rec[k] === null) {
-      rec[k] = undefined;
-    }
-  }
-};
+import {
+  coerceBoolean,
+  stripBlankTableAliases,
+  stripNullFields,
+} from "./tables-preprocess.js";
+import {
+  unwrapDropObjectParams,
+  unwrapListByTableParams,
+  unwrapManageTableFields,
+  unwrapManageTargetFields,
+} from "./tables-manage-preprocess.js";
 
 // =============================================================================
 // List Triggers Schema
@@ -40,11 +19,15 @@ const stripNullFields = (
 
 export const ListTriggersSchema = z.preprocess(
   (val) => {
-    const resolved = resolveAliasesMoved(val, {
+    const unwrapped = unwrapListByTableParams(val, "excludeSystemTriggers");
+    const resolved = resolveAliasesMoved(unwrapped, {
       tableName: "table",
+      table_name: "table",
       name: "table",
       tbl: "table",
       excludeSystem: "excludeSystemTriggers",
+      exclude_system: "excludeSystemTriggers",
+      exclude_system_triggers: "excludeSystemTriggers",
       database: "schema",
       db: "schema",
       alias: "schema",
@@ -68,9 +51,24 @@ export const ListTriggersSchema = z.preprocess(
         "excludeSystem",
         "includeSystemTriggers",
         "includeSystem",
+        "include_system_triggers",
+        "include_system",
       ]);
+      unwrapManageTableFields(rec, [
+        "table",
+        "tableName",
+        "name",
+        "tbl",
+        "schema",
+        "excludeSystemTriggers",
+      ]);
+      stripBlankTableAliases(rec);
       if (rec["excludeSystemTriggers"] === undefined) {
-        const inc = rec["includeSystemTriggers"] ?? rec["includeSystem"];
+        const inc =
+          rec["includeSystemTriggers"] ??
+          rec["includeSystem"] ??
+          rec["include_system_triggers"] ??
+          rec["include_system"];
         if (inc !== undefined) {
           const coerced = coerceBoolean(inc);
           rec["excludeSystemTriggers"] =
@@ -348,11 +346,19 @@ export const CreateTriggerOutputSchema = z
 
 export const DropTriggerSchema = z.preprocess(
   (val) => {
-    const resolved = resolveAliasesMoved(val, {
+    const unwrapped = unwrapDropObjectParams(val, "name", [
+      "name",
+      "triggerName",
+      "trigger_name",
+      "trigger",
+    ]);
+    const resolved = resolveAliasesMoved(unwrapped, {
       triggerName: "name",
+      trigger_name: "name",
       trigger: "name",
       if_exists: "ifExists",
       ignoreMissing: "ifExists",
+      ignore_missing: "ifExists",
       database: "schema",
       db: "schema",
       alias: "schema",
@@ -363,7 +369,34 @@ export const DropTriggerSchema = z.preprocess(
       !Array.isArray(resolved)
     ) {
       const rec: Record<string, unknown> = { ...resolved };
-      stripNullFields(rec, ["triggerName", "trigger", "schema", "ifExists"]);
+      stripNullFields(rec, [
+        "triggerName",
+        "trigger_name",
+        "trigger",
+        "schema",
+        "database",
+        "db",
+        "alias",
+        "ifExists",
+        "if_exists",
+        "ignoreMissing",
+        "ignore_missing",
+      ]);
+      unwrapManageTargetFields(rec, "name", [
+        "name",
+        "triggerName",
+        "trigger_name",
+        "trigger",
+        "schema",
+        "ifExists",
+      ]);
+      if (typeof rec["name"] === "string" && rec["name"].trim() !== "") {
+        for (const k of ["triggerName", "trigger_name", "trigger"]) {
+          if (typeof rec[k] === "string" && rec[k].trim() === "") {
+            rec[k] = undefined;
+          }
+        }
+      }
       return rec;
     }
     return resolved;

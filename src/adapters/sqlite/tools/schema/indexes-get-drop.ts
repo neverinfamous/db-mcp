@@ -210,13 +210,6 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
         const reason = err instanceof Error ? err.message : "must be a valid identifier";
         return formatHandlerError(new ValidationError(`Invalid index name '${truncated}': ${reason}`));
       }
-      if (input.schema !== undefined) {
-        try {
-          validateTargetIdentifier(input.schema, "Schema");
-        } catch (err: unknown) {
-          return formatHandlerError(new ValidationError(err instanceof Error ? err.message : "Invalid schema name"));
-        }
-      }
 
       const schemas = await getDatabaseSchemas(adapter);
       const isKnownSchema = (name: string | null): boolean =>
@@ -238,15 +231,37 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
           : null;
 
       if (input.schema !== undefined) {
-        let rawSchema = unquoteIdentifier(input.schema.trim()).trim();
+        const schemaArg = input.schema;
+        let rawSchema = unquoteIdentifier(schemaArg.trim()).trim();
+        let didSwap = false;
         if (!isKnownSchema(rawSchema) && schemaPrefix === null && rawSchema !== "") {
           const indexAsSchema = schemas.find(
             (s) => s.toLowerCase() === rawUnquotedIndex.trim().toLowerCase(),
           );
           if (indexAsSchema !== undefined) {
+            const swappedIndexInput = schemaArg;
+            try {
+              validateTargetIdentifier(swappedIndexInput, "Index");
+            } catch (err: unknown) {
+              const truncated =
+                swappedIndexInput.length > 50
+                  ? swappedIndexInput.substring(0, 50) + "..."
+                  : swappedIndexInput;
+              const reason =
+                err instanceof Error ? err.message : "must be a valid identifier";
+              return formatHandlerError(
+                new ValidationError(`Invalid index name '${truncated}': ${reason}`),
+              );
+            }
+            const swappedParsed = parseTableReference(swappedIndexInput.trim());
+            const swappedTargetName =
+              isEntirelyQuotedIdentifier(swappedIndexInput.trim()) ||
+              swappedParsed.schema === ""
+                ? unquoteIdentifier(swappedIndexInput.trim())
+                : swappedParsed.table;
             const existsInSwapped = await adapter.executeReadQuery(
               buildSchemaQuery(indexAsSchema),
-              [rawSchema],
+              [swappedTargetName],
             );
             const existsAsIndex = await adapter.executeReadQuery(
               buildAllSchemasQuery(),
@@ -256,7 +271,6 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
               (existsInSwapped.rows?.length ?? 0) > 0 ||
               (existsAsIndex.rows?.length ?? 0) === 0
             ) {
-              const swappedIndexInput = input.schema;
               input = {
                 ...input,
                 indexName: swappedIndexInput,
@@ -277,6 +291,7 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
                   ? parsed.schema
                   : null;
               rawSchema = indexAsSchema;
+              didSwap = true;
             }
           } else {
             const schemaArgIsKnownIndex =
@@ -302,6 +317,17 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
                 databaseNotFoundError(rawUnquotedIndex.trim()),
               );
             }
+          }
+        }
+        if (!didSwap) {
+          try {
+            validateTargetIdentifier(schemaArg, "Schema");
+          } catch (err: unknown) {
+            return formatHandlerError(
+              new ValidationError(
+                err instanceof Error ? err.message : "Invalid schema name",
+              ),
+            );
           }
         }
         if (!isKnownSchema(rawSchema)) {

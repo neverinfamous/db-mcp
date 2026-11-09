@@ -140,6 +140,20 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
               schemaPrefix !== null && !hasKnownTableSchema
                 ? `${quoteSingleIdentifier(schemaPrefix)}.${quoteSingleIdentifier(unquoteIdentifier(input.table))}`
                 : input.table;
+            const rawTableForError = input.table;
+            const normalizeTableNotFoundError = (err: unknown): unknown =>
+              err instanceof ResourceNotFoundError && err.code === "TABLE_NOT_FOUND"
+                ? new ResourceNotFoundError(
+                    `Table '${rawTableForError}' does not exist`,
+                    "TABLE_NOT_FOUND",
+                    {
+                      suggestion:
+                        "Table not found. Run sqlite_list_tables to see available tables.",
+                      resourceType: "table",
+                      resourceName: rawTableForError,
+                    },
+                  )
+                : err;
 
             try {
               const resolved = await validateTableExists(adapter, tableRefToValidate);
@@ -168,7 +182,7 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
                   const resolvedFallback = await validateTableExists(adapter, input.table);
                   actualTableName = resolvedFallback.table;
                 } catch {
-                  return formatHandlerError(error);
+                  return formatHandlerError(normalizeTableNotFoundError(error));
                 }
               } else if (
                 error instanceof ResourceNotFoundError &&
@@ -204,7 +218,7 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
                       schemaPrefix = resolvedUnquoted.schema;
                     }
                   } catch {
-                    return formatHandlerError(error);
+                    return formatHandlerError(normalizeTableNotFoundError(error));
                   }
                 } else if (
                   unquotedSchemaMatched !== undefined &&
@@ -224,10 +238,10 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
                     schemaPrefix = matchedDb;
                     actualTableName = undefined;
                   } else {
-                    return formatHandlerError(error);
+                    return formatHandlerError(normalizeTableNotFoundError(error));
                   }
                 } else {
-                  return formatHandlerError(error);
+                  return formatHandlerError(normalizeTableNotFoundError(error));
                 }
               } else if (
                 error instanceof ResourceNotFoundError &&
@@ -242,7 +256,7 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
                   schemaPrefix = matchedDb;
                   actualTableName = undefined;
                 } else {
-                  return formatHandlerError(error);
+                  return formatHandlerError(normalizeTableNotFoundError(error));
                 }
               } else if (
                 error instanceof ResourceNotFoundError &&
@@ -259,7 +273,7 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
                   ),
                 );
               } else {
-                return formatHandlerError(error);
+                return formatHandlerError(normalizeTableNotFoundError(error));
               }
             }
           }

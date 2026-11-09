@@ -82,21 +82,39 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
         schemas.map(buildSchemaQuery).join(" UNION ALL ");
 
       if (input.schema !== undefined) {
-        try {
-          validateTargetIdentifier(input.schema, "Schema");
-        } catch (err: unknown) {
-          const reason = err instanceof Error ? err.message : "must be a valid identifier";
-          return formatHandlerError(new ValidationError(`Invalid schema name '${input.schema}': ${reason}`));
-        }
-        let rawSchema = unquoteIdentifier(input.schema).trim();
+        const schemaArg = input.schema;
+        let rawSchema = unquoteIdentifier(schemaArg.trim()).trim();
+        let didSwap = false;
         if (!isKnownSchema(rawSchema) && schemaPrefix === null && rawSchema !== "") {
           const triggerAsSchema = schemas.find(
             (s) => s.toLowerCase() === rawUnquotedTrigger.trim().toLowerCase(),
           );
           if (triggerAsSchema !== undefined) {
+            const swappedTriggerInput = schemaArg;
+            try {
+              validateTargetIdentifier(swappedTriggerInput, "Trigger");
+            } catch (err: unknown) {
+              const truncatedName =
+                swappedTriggerInput.length > 50
+                  ? swappedTriggerInput.substring(0, 50) + "..."
+                  : swappedTriggerInput;
+              const reason =
+                err instanceof Error ? err.message : "must be a valid identifier";
+              return formatHandlerError(
+                new ValidationError(
+                  `Invalid trigger name '${truncatedName}': ${reason}`,
+                ),
+              );
+            }
+            const swappedParsed = parseTableReference(swappedTriggerInput.trim());
+            const swappedTargetName =
+              isEntirelyQuotedIdentifier(swappedTriggerInput.trim()) ||
+              swappedParsed.schema === ""
+                ? unquoteIdentifier(swappedTriggerInput.trim())
+                : swappedParsed.table;
             const existsInSwapped = await adapter.executeReadQuery(
               buildSchemaQuery(triggerAsSchema),
-              [rawSchema],
+              [swappedTargetName],
             );
             const existsAsTrigger = await adapter.executeReadQuery(
               buildAllSchemasQuery(),
@@ -106,15 +124,14 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
               (existsInSwapped.rows?.length ?? 0) > 0 ||
               (existsAsTrigger.rows?.length ?? 0) === 0
             ) {
-              const swappedTriggerInput = input.schema;
               input = {
                 ...input,
                 name: swappedTriggerInput,
                 schema: triggerAsSchema,
               };
-              rawUnquotedTrigger = unquoteIdentifier(swappedTriggerInput);
+              rawUnquotedTrigger = unquoteIdentifier(swappedTriggerInput.trim());
               entirelyQuoted = isEntirelyQuotedIdentifier(swappedTriggerInput.trim());
-              parsed = parseTableReference(swappedTriggerInput);
+              parsed = parseTableReference(swappedTriggerInput.trim());
               actualTriggerName =
                 entirelyQuoted || parsed.schema === ""
                   ? rawUnquotedTrigger
@@ -126,7 +143,19 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
                   ? parsed.schema
                   : null;
               rawSchema = triggerAsSchema;
+              didSwap = true;
             }
+          }
+        }
+        if (!didSwap) {
+          try {
+            validateTargetIdentifier(schemaArg, "Schema");
+          } catch (err: unknown) {
+            const reason =
+              err instanceof Error ? err.message : "must be a valid identifier";
+            return formatHandlerError(
+              new ValidationError(`Invalid schema name '${schemaArg}': ${reason}`),
+            );
           }
         }
         if (!isKnownSchema(rawSchema)) {
