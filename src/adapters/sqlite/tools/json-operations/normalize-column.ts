@@ -29,6 +29,7 @@ import {
 import { isJsonbSupported } from "../../json-utils.js";
 import { resolveAliases } from "../../types.js";
 import {
+  unwrapJsonTupleOrMapParams,
   resolveConditionsPolymorphism,
   unwrapSingleStringFields,
   resolveAttachedSchemaPositionalShift,
@@ -75,7 +76,9 @@ export function createJsonNormalizeColumnTool(
             unwrapSingleStringFields(
               preprocessTableParams(
                 resolveConditionsPolymorphism(
-                  resolveAliases(params, {
+                  resolveAliases(
+                    unwrapJsonTupleOrMapParams(params, "normalizeColumn"),
+                    {
                     tableName: "table",
                     name: "table",
                     tbl: "table",

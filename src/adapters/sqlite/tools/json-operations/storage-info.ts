@@ -20,6 +20,7 @@ import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { isJsonbSupported } from "../../json-utils.js";
 import { resolveAliases } from "../../types.js";
 import {
+  unwrapJsonTupleOrMapParams,
   resolveConditionsPolymorphism,
   unwrapSingleStringFields,
   resolveAttachedSchemaPositionalShift,
@@ -58,7 +59,9 @@ export function createJsonStorageInfoTool(
             unwrapSingleStringFields(
               preprocessTableParams(
                 resolveConditionsPolymorphism(
-                  resolveAliases(params, {
+                  resolveAliases(
+                    unwrapJsonTupleOrMapParams(params, "storageInfo"),
+                    {
                     tableName: "table",
                     name: "table",
                     tbl: "table",

@@ -23,6 +23,7 @@ import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { resolveAliases } from "../../types.js";
 import {
+  unwrapJsonTupleOrMapParams,
   resolveConditionsPolymorphism,
   unwrapSingleStringFields,
   resolveAttachedSchemaPositionalShift,
@@ -110,7 +111,9 @@ export function createJsonSecurityScanTool(
             unwrapSingleStringFields(
               preprocessTableParams(
                 resolveConditionsPolymorphism(
-                  resolveAliases(params, {
+                  resolveAliases(
+                    unwrapJsonTupleOrMapParams(params, "securityScan"),
+                    {
                     tableName: "table",
                     name: "table",
                     tbl: "table",

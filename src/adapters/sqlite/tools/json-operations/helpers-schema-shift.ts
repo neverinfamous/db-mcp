@@ -432,7 +432,10 @@ export async function resolveSecondaryDottedSchemaSwaps(
       }
     }
   }
-  if (rawTable === undefined && typeof rawCol === "string") {
+  if (
+    (rawTable === undefined || rawTable === null) &&
+    typeof rawCol === "string"
+  ) {
     const trimmedRawCol = rawCol.trim();
     const unquotedRawCol = unquoteIdentifier(trimmedRawCol);
     const split =

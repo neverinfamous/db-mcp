@@ -5,6 +5,49 @@
 import { isRecord } from "../../../../utils/type-guards.js";
 import type { PositionalNormalizationState } from "../../types.js";
 
+export function splitArg0UnquotedDots(arg0: unknown): string[] {
+  if (typeof arg0 !== "string") return [];
+  const trimmed = arg0.trim();
+  const topDots = trimmed
+    .replace(/"[^"]*"|'[^']*'|`[^`]*`|\[[^\]]*\]/g, "x")
+    .split(".");
+  if (topDots.length > 1) return topDots;
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+    (trimmed.startsWith("`") && trimmed.endsWith("`")) ||
+    (trimmed.startsWith("[") && trimmed.endsWith("]"))
+  ) {
+    const inner = trimmed.slice(1, -1).trim();
+    const innerDots = inner
+      .replace(/"[^"]*"|'[^']*'|`[^`]*`|\[[^\]]*\]/g, "x")
+      .split(".");
+    if (innerDots.length > 1) return innerDots;
+  }
+  return topDots;
+}
+
+export function isWhereConditionObject(v: unknown): boolean {
+  return (
+    isRecord(v) &&
+    ("column" in v ||
+      "field" in v ||
+      "col" in v ||
+      "columnName" in v ||
+      "column_name" in v) &&
+    ("operator" in v ||
+      "op" in v ||
+      "value" in v ||
+      "val" in v ||
+      "values" in v ||
+      "isExpression" in v ||
+      "is_expression" in v ||
+      "rawExpression" in v ||
+      "raw_expression" in v) &&
+    !Object.keys(v).some((k) => k.trim().startsWith("$"))
+  );
+}
+
 export function normalizeJsonNormalizeColumn(
   state: PositionalNormalizationState,
   methodName: string,
@@ -40,6 +83,7 @@ export function normalizeJsonNormalizeColumn(
       args.length === 2 &&
       typeof args[0] === "string" &&
       isRecord(args[1]) &&
+      !isWhereConditionObject(args[1]) &&
       ("table" in args[1] ||
         "tableName" in args[1] ||
         "table_name" in args[1] ||
@@ -123,6 +167,7 @@ export function normalizeJsonNormalizeColumn(
         } else if (
           args.length === 3 &&
           isRecord(args[2]) &&
+          !isWhereConditionObject(args[2]) &&
           ("column" in args[2] ||
             "columnName" in args[2] ||
             "column_name" in args[2] ||
@@ -170,13 +215,7 @@ export function normalizeJsonNormalizeColumn(
           }
         }
       }
-      const arg0UnquotedDots =
-        typeof args[0] === "string"
-          ? args[0]
-              .trim()
-              .replace(/"[^"]*"|'[^']*'|`[^`]*`|\[[^\]]*\]/g, "x")
-              .split(".")
-          : [];
+      const arg0UnquotedDots = splitArg0UnquotedDots(args[0]);
       const hasDottedArg0 =
         arg0UnquotedDots.length >= 3 ||
         (arg0UnquotedDots.length === 2 &&
@@ -204,17 +243,18 @@ export function normalizeJsonNormalizeColumn(
               isRecord(e),
             )) ||
           (isRecord(args[1]) &&
-            !(
-              "column" in args[1] ||
-              "columnName" in args[1] ||
-              "column_name" in args[1] ||
-              "col" in args[1] ||
-              "field" in args[1] ||
-              "jsonColumn" in args[1] ||
-              "json_column" in args[1] ||
-              "dataColumn" in args[1] ||
-              "data_column" in args[1]
-            )));
+            (isWhereConditionObject(args[1]) ||
+              !(
+                "column" in args[1] ||
+                "columnName" in args[1] ||
+                "column_name" in args[1] ||
+                "col" in args[1] ||
+                "field" in args[1] ||
+                "jsonColumn" in args[1] ||
+                "json_column" in args[1] ||
+                "dataColumn" in args[1] ||
+                "data_column" in args[1]
+              ))));
       const dynamicMapping: string[] = isArg1NonColumn
         ? ["table"]
         : ["table", "column"];

@@ -25,6 +25,7 @@ import {
 import { isJsonbSupported } from "../../json-utils.js";
 import { resolveAliases } from "../../types.js";
 import {
+  unwrapJsonTupleOrMapParams,
   resolveConditionsPolymorphism,
   unwrapSingleStringFields,
   resolveAttachedSchemaPositionalShift,
@@ -61,7 +62,9 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
             unwrapSingleStringFields(
               preprocessTableParams(
                 resolveConditionsPolymorphism(
-                  resolveAliases(params, {
+                  resolveAliases(
+                    unwrapJsonTupleOrMapParams(params, "jsonbConvert"),
+                    {
                     tableName: "table",
                     name: "table",
                     tbl: "table",

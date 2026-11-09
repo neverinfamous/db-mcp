@@ -791,6 +791,41 @@ describe("JSON Operations Tools - Utility", () => {
       })) as { success: boolean; rowsAffected: number };
       expect(collAliasConvRes.success).toBe(true);
       expect(collAliasConvRes.rowsAffected).toBe(1);
+
+      // Single WhereCondition object in 3-arg and 2-arg dotted positional calls, tuple/Map unwrapping, and table: null fallback
+      await adapter.executeWriteQuery(
+        `INSERT INTO strict_conv_j11 VALUES (4, '{"a":4}', '{"b":5}'), (5, '{"a":5}', '{"b":6}'), (6, '{"a":6}', '{"b":7}'), (7, '{"a":7}', '{"b":8}')`,
+      );
+      const wc3ArgConvRes = (await api.json["jsonbConvert"]?.(
+        "strict_conv_j11",
+        "any_doc",
+        { column: "id", operator: "=", value: 4 },
+      )) as { success: boolean; rowsAffected: number };
+      expect(wc3ArgConvRes.success).toBe(true);
+      expect(wc3ArgConvRes.rowsAffected).toBe(1);
+
+      const wc2ArgDottedConvRes = (await api.json["jsonbConvert"]?.(
+        '"strict_conv_j11.any_doc"',
+        { column: "id", operator: "=", value: 5 },
+      )) as { success: boolean; rowsAffected: number };
+      expect(wc2ArgDottedConvRes.success).toBe(true);
+      expect(wc2ArgDottedConvRes.rowsAffected).toBe(1);
+
+      const tupleConvRes = (await api.json["jsonbConvert"]?.([
+        "strict_conv_j11",
+        "any_doc",
+        { id: 6 },
+      ])) as { success: boolean; rowsAffected: number };
+      expect(tupleConvRes.success).toBe(true);
+      expect(tupleConvRes.rowsAffected).toBe(1);
+
+      const nullTblDottedConvRes = (await api.json["jsonbConvert"]?.({
+        table: null,
+        column: "strict_conv_j11.any_doc",
+        where: { id: 7 },
+      })) as { success: boolean; rowsAffected: number };
+      expect(nullTblDottedConvRes.success).toBe(true);
+      expect(nullTblDottedConvRes.rowsAffected).toBe(1);
     });
   });
 
@@ -1027,6 +1062,37 @@ describe("JSON Operations Tools - Utility", () => {
       })) as { success: boolean; sampleSize: number };
       expect(colOnlyDottedInfoRes.success).toBe(true);
       expect(colOnlyDottedInfoRes.sampleSize).toBe(1);
+
+      // Single WhereCondition object in 3-arg and 2-arg dotted positional calls, tuple/Map unwrapping, and table: null fallback
+      const wc3ArgInfoRes = (await api.json["storageInfo"]?.(
+        "strict_info_j11",
+        "doc",
+        { column: "id", operator: "=", value: 1 },
+      )) as { success: boolean; sampleSize: number };
+      expect(wc3ArgInfoRes.success).toBe(true);
+      expect(wc3ArgInfoRes.sampleSize).toBe(1);
+
+      const wc2ArgDottedInfoRes = (await api.json["storageInfo"]?.(
+        '"strict_info_j11.doc"',
+        { column: "id", operator: "=", value: 1 },
+      )) as { success: boolean; sampleSize: number };
+      expect(wc2ArgDottedInfoRes.success).toBe(true);
+      expect(wc2ArgDottedInfoRes.sampleSize).toBe(1);
+
+      const tupleInfoRes = (await api.json["storageInfo"]?.([
+        "strict_info_j11",
+        "doc",
+        5,
+      ])) as { success: boolean; sampleSize: number };
+      expect(tupleInfoRes.success).toBe(true);
+      expect(tupleInfoRes.sampleSize).toBe(1);
+
+      const nullTblDottedInfoRes = (await api.json["storageInfo"]?.({
+        table: null,
+        column: "strict_info_j11.doc",
+      })) as { success: boolean; sampleSize: number };
+      expect(nullTblDottedInfoRes.success).toBe(true);
+      expect(nullTblDottedInfoRes.sampleSize).toBe(1);
     });
   });
 
