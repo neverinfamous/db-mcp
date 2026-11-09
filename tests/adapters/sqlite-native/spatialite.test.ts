@@ -108,6 +108,101 @@ describe("createLoadSpatialiteTool", () => {
     expect(result.success).toBe(false);
     expect(result.code).toBe("SPATIALITE_LOAD_FAILED");
   });
+
+  it("should coerce Set, Array, yes/no/on/off strings, and normalize positional load args", async () => {
+    const adapter = createMockAdapter();
+    const tool = createLoadSpatialiteTool(adapter);
+
+    const resYes = (await tool.handler(
+      normalizeParams("spatialiteLoad", ["yes"]),
+      ctx,
+    )) as any;
+    expect(resYes.success).toBe(true);
+    expect(resYes.alreadyLoaded).toBeUndefined();
+
+    const resSetNo = (await tool.handler(
+      normalizeParams("spatialiteLoad", [new Set(["no"])]),
+      ctx,
+    )) as any;
+    expect(resSetNo.success).toBe(true);
+    expect(resSetNo.alreadyLoaded).toBe(true);
+
+    const resArrOff = (await tool.handler(
+      normalizeParams("spatialiteLoad", [["off"]]),
+      ctx,
+    )) as any;
+    expect(resArrOff.success).toBe(true);
+    expect(resArrOff.alreadyLoaded).toBe(true);
+
+    const resMultiNull = (await tool.handler(
+      normalizeParams("spatialiteLoad", [null, "on"]),
+      ctx,
+    )) as any;
+    expect(resMultiNull.success).toBe(true);
+    expect(resMultiNull.alreadyLoaded).toBeUndefined();
+
+    const resMultiObj = (await tool.handler(
+      normalizeParams("spatialiteLoad", [{ reloadExtension: false }, null]),
+      ctx,
+    )) as any;
+    expect(resMultiObj.success).toBe(true);
+    expect(resMultiObj.alreadyLoaded).toBe(true);
+  });
+
+  it("should normalise swapped positional args and omitted tableName from additionalColumns in createSpatialTableTool", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("sqlite_master")) return Promise.resolve({ rows: [] });
+      if (sql.includes("AddGeometryColumn"))
+        return Promise.resolve({ rows: [{ res: 1 }] });
+      if (sql.includes("pragma_table_info"))
+        return Promise.resolve({ rows: [{ name: "geom" }] });
+      return Promise.resolve({ rows: [] });
+    });
+    adapter.executeWriteQuery.mockResolvedValue({ rows: [] });
+
+    const tool = createSpatialTableTool(adapter);
+
+    const resSwappedType = (await tool.handler(
+      normalizeParams("spatialiteCreateTable", ["POINT", "places_swap", 4326]),
+      ctx,
+    )) as any;
+    expect(resSwappedType.success).toBe(true);
+    expect(resSwappedType.tableName).toBe("places_swap");
+    expect(resSwappedType.geometryType).toBe("POINT");
+    expect(resSwappedType.srid).toBe(4326);
+
+    const resSwappedSrid = (await tool.handler(
+      normalizeParams("spatialiteCreateTable", [3857, "places_srid", "POLYGON"]),
+      ctx,
+    )) as any;
+    expect(resSwappedSrid.success).toBe(true);
+    expect(resSwappedSrid.tableName).toBe("places_srid");
+    expect(resSwappedSrid.geometryType).toBe("POLYGON");
+    expect(resSwappedSrid.srid).toBe(3857);
+
+    const resLeadOpt = (await tool.handler(
+      normalizeParams("spatialiteCreateTable", [
+        { srid: new Set([4326]), dimension: ["3D"] },
+        new Set(["places_opt"]),
+        "LINESTRING",
+      ]),
+      ctx,
+    )) as any;
+    expect(resLeadOpt.success).toBe(true);
+    expect(resLeadOpt.tableName).toBe("places_opt");
+    expect(resLeadOpt.geometryType).toBe("LINESTRING");
+
+    const resDerivedFromCols = (await tool.handler(
+      {
+        geometryType: "POINT",
+        additionalColumns: ["main.places_from_col.label TEXT"],
+      },
+      ctx,
+    )) as any;
+    expect(resDerivedFromCols.success).toBe(true);
+    expect(resDerivedFromCols.tableName).toBe("places_from_col");
+  });
 });
 
 // =============================================================================

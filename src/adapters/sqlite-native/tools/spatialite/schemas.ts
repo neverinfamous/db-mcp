@@ -12,6 +12,7 @@ import {
   coerceBoolean,
   coerceGeometryData,
   coerceNumber,
+  coerceSingleString,
   VALID_ANALYSIS_TYPES,
   VALID_COLUMN_TYPES,
   VALID_FORMATS,
@@ -48,7 +49,7 @@ export const LoadSpatialiteSchema = z.object({
 export const CreateSpatialTableSchema = z.object({
   tableName: z.string().describe("Name of the spatial table to create"),
   geometryColumn: z.preprocess(
-    (val: unknown): unknown => (val === null ? undefined : val),
+    coerceSingleString,
     z
       .string()
       .optional()
@@ -56,7 +57,7 @@ export const CreateSpatialTableSchema = z.object({
       .describe("Name of the geometry column"),
   ),
   geometryType: z.preprocess(
-    (val: unknown): unknown => (val === null ? undefined : val),
+    coerceSingleString,
     z
       .string()
       .optional()
@@ -77,7 +78,7 @@ export const CreateSpatialTableSchema = z.object({
       .describe("Spatial Reference System ID (4326 for WGS84)"),
   ),
   dimension: z.preprocess(
-    (val: unknown): unknown => (val === null ? undefined : val),
+    coerceSingleString,
     z
       .string()
       .optional()

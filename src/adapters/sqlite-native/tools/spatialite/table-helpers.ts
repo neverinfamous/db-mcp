@@ -49,6 +49,31 @@ export function deriveTableNameFromGeometryColumn(
   aliased: Record<string, unknown>,
   rawSchema: unknown,
 ): void {
+  const unwrapSingleToken = (val: unknown): unknown => {
+    if (
+      val instanceof Set ||
+      Object.prototype.toString.call(val) === "[object Set]"
+    ) {
+      const arr = Array.from(val as Iterable<unknown>);
+      return arr.length === 1 ? unwrapSingleToken(arr[0]) : val;
+    }
+    if (Array.isArray(val)) {
+      return val.length === 1 ? unwrapSingleToken(val[0]) : val;
+    }
+    return val;
+  };
+  if (aliased["tableName"] !== undefined) {
+    const unwrappedTbl = unwrapSingleToken(aliased["tableName"]);
+    if (typeof unwrappedTbl === "string") {
+      aliased["tableName"] = unwrappedTbl;
+    }
+  }
+  if (aliased["geometryColumn"] !== undefined) {
+    const unwrappedGeom = unwrapSingleToken(aliased["geometryColumn"]);
+    if (typeof unwrappedGeom === "string") {
+      aliased["geometryColumn"] = unwrappedGeom;
+    }
+  }
   const rawTblVal = aliased["tableName"];
   const rawTblSchema =
     typeof rawTblVal === "string"
@@ -57,8 +82,9 @@ export function deriveTableNameFromGeometryColumn(
   const isTblSchemaPrefix =
     rawSchema === undefined &&
     (rawTblSchema === "main" || rawTblSchema === "temp") &&
-    typeof aliased["geometryColumn"] === "string" &&
-    aliased["geometryColumn"].includes(".");
+    ((typeof aliased["geometryColumn"] === "string" &&
+      aliased["geometryColumn"].includes(".")) ||
+      aliased["additionalColumns"] !== undefined);
   const hasTableName =
     typeof rawTblVal === "string" &&
     rawTblVal.trim() !== "" &&
@@ -87,6 +113,59 @@ export function deriveTableNameFromGeometryColumn(
           ? `${rawTblSchema}.${firstRef.schema.trim()}`
           : firstRef.schema.trim();
         aliased["geometryColumn"] = firstRef.table.trim();
+      }
+      return;
+    }
+  }
+  if (!hasTableName && aliased["additionalColumns"] !== undefined) {
+    const rawAddCols = aliased["additionalColumns"];
+    const firstColCandidate: unknown = Array.isArray(rawAddCols)
+      ? (rawAddCols as unknown[])[0]
+      : rawAddCols instanceof Set ||
+          Object.prototype.toString.call(rawAddCols) === "[object Set]"
+        ? Array.from(rawAddCols as Iterable<unknown>)[0]
+        : typeof rawAddCols === "string"
+          ? rawAddCols.split(",")[0]
+          : typeof rawAddCols === "object" && rawAddCols !== null
+            ? (rawAddCols as Record<string, unknown>)["name"] ??
+              (rawAddCols as Record<string, unknown>)["column"] ??
+              (rawAddCols as Record<string, unknown>)["col"] ??
+              (rawAddCols as Record<string, unknown>)["field"] ??
+              Object.keys(rawAddCols)[0]
+            : undefined;
+    const rawColName =
+      typeof firstColCandidate === "string"
+        ? firstColCandidate.trim().split(/\s+/)[0]
+        : Array.isArray(firstColCandidate) &&
+            typeof firstColCandidate[0] === "string"
+          ? firstColCandidate[0].trim()
+          : typeof firstColCandidate === "object" &&
+              firstColCandidate !== null &&
+              typeof (firstColCandidate as Record<string, unknown>)["name"] ===
+                "string"
+            ? ((firstColCandidate as Record<string, unknown>)["name"] as string)
+            : undefined;
+    if (typeof rawColName === "string" && rawColName.includes(".")) {
+      let trimmedCol = rawColName.trim().replace(/\s*\.\s*/g, ".");
+      const outerUnquoted = unquoteIdentifier(trimmedCol);
+      if (outerUnquoted !== trimmedCol && outerUnquoted.trim() !== "") {
+        trimmedCol = outerUnquoted.trim().replace(/\s*\.\s*/g, ".");
+      }
+      const firstRef = parseTableReference(trimmedCol);
+      if (firstRef.schema !== undefined && firstRef.table.trim() !== "") {
+        const secondRef = parseTableReference(firstRef.table.trim());
+        if (secondRef.schema !== undefined && secondRef.table.trim() !== "") {
+          const effectiveSchema =
+            isTblSchemaPrefix && rawTblSchema !== "main"
+              ? rawTblSchema
+              : firstRef.schema.trim();
+          aliased["tableName"] =
+            `${effectiveSchema}.${secondRef.schema.trim()}`;
+        } else {
+          aliased["tableName"] = isTblSchemaPrefix
+            ? `${rawTblSchema}.${firstRef.schema.trim()}`
+            : firstRef.schema.trim();
+        }
       }
     }
   }

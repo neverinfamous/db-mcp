@@ -44,9 +44,40 @@ export function createLoadSpatialiteTool(
     annotations: admin("SpatiaLite Load"),
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
-        const aliased = resolveAliases(_params, {
+        let rawParams: unknown = _params;
+        if (
+          rawParams instanceof Set ||
+          Object.prototype.toString.call(rawParams) === "[object Set]"
+        ) {
+          const setArr = Array.from(rawParams as Iterable<unknown>);
+          rawParams =
+            setArr.length === 0
+              ? {}
+              : setArr.length === 1
+                ? setArr[0]
+                : setArr;
+        }
+        if (Array.isArray(rawParams)) {
+          rawParams =
+            rawParams.length === 0
+              ? {}
+              : rawParams.length === 1
+                ? rawParams[0]
+                : rawParams;
+        }
+        if (
+          typeof rawParams === "boolean" ||
+          typeof rawParams === "number" ||
+          typeof rawParams === "bigint" ||
+          typeof rawParams === "string"
+        ) {
+          rawParams = { forceReload: rawParams };
+        }
+        const aliased = resolveAliases(rawParams, {
           force: "forceReload",
           reload: "forceReload",
+          reloadExtension: "forceReload",
+          reload_extension: "forceReload",
         });
         const input = LoadSpatialiteSchema.parse(aliased);
 

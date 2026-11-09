@@ -92,6 +92,9 @@ export function normalizeSingleArg(
       methodName === "backup" ||
       methodName === "restore" ||
       methodName === "load" ||
+      methodName === "spatialiteLoad" ||
+      methodName === "spatialiteCreateTable" ||
+      methodName === "createTable" ||
       methodName === "restoreBackup")
   ) {
     const setArr = Array.from(arg as Iterable<unknown>);
@@ -367,6 +370,31 @@ export function normalizeSingleArg(
                 ? filtered[1]
                 : filtered[0],
           };
+        }
+      }
+      if (
+        Array.isArray(arg) &&
+        (methodName === "spatialiteLoad" ||
+          methodName === "load" ||
+          scopedKey === "geo.spatialiteLoad" ||
+          scopedKey === "geo.load")
+      ) {
+        if (arg.length === 0) return {};
+        const filtered = arg.some((a) => a !== null && a !== undefined)
+          ? arg.filter((a) => a !== null && a !== undefined)
+          : arg;
+        if (filtered.length >= 1) {
+          return normalizeSingleArg(
+            filtered[0],
+            methodName,
+            scopedKey,
+            groupName,
+            paramMapping,
+            preserveFilter,
+            isListTables,
+            isListViews,
+            isListVirtualTables,
+          );
         }
       }
       const singleRes: Record<string, unknown> = { [paramMapping]: arg };

@@ -4,11 +4,55 @@
 
 import { z } from "zod";
 
+export const coerceSingleString = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    const arr = Array.from(val as Iterable<unknown>);
+    if (arr.length === 0) return undefined;
+    if (arr.length === 1) return coerceSingleString(arr[0]);
+    return val;
+  }
+  if (Array.isArray(val)) {
+    if (val.length === 0) return undefined;
+    if (val.length === 1) return coerceSingleString(val[0]);
+    return val;
+  }
+  return val;
+};
+
 /**
  * Coerce string-typed numbers to actual numbers, rejecting hex/binary/octal literals.
  */
 export const coerceNumber = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    const arr = Array.from(val as Iterable<unknown>);
+    if (arr.length === 0) return undefined;
+    if (arr.length === 1) return coerceNumber(arr[0]);
+    return val;
+  }
+  if (Array.isArray(val)) {
+    if (val.length === 0) return undefined;
+    if (val.length === 1) return coerceNumber(val[0]);
+    return val;
+  }
+  if (
+    ArrayBuffer.isView(val) &&
+    !(val instanceof DataView) &&
+    !(typeof Buffer !== "undefined" && Buffer.isBuffer(val)) &&
+    !(val instanceof Uint8Array)
+  ) {
+    const arr = Array.from(val as unknown as ArrayLike<unknown>);
+    if (arr.length === 0) return undefined;
+    if (arr.length === 1) return coerceNumber(arr[0]);
+    return val;
+  }
   if (typeof val === "bigint") {
     const num = Number(val);
     return Number.isSafeInteger(num) ? num : val;
@@ -22,7 +66,8 @@ export const coerceNumber = (val: unknown): unknown => {
     const unquoted =
       (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
       (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
-      (trimmed.startsWith("`") && trimmed.endsWith("`"))
+      (trimmed.startsWith("`") && trimmed.endsWith("`")) ||
+      (trimmed.startsWith("[") && trimmed.endsWith("]"))
         ? trimmed.slice(1, -1).trim()
         : trimmed;
     if (unquoted === "") return undefined;
@@ -41,6 +86,20 @@ export const coerceNumber = (val: unknown): unknown => {
  */
 export const coerceBoolean = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    const arr = Array.from(val as Iterable<unknown>);
+    if (arr.length === 0) return undefined;
+    if (arr.length === 1) return coerceBoolean(arr[0]);
+    return val;
+  }
+  if (Array.isArray(val)) {
+    if (val.length === 0) return undefined;
+    if (val.length === 1) return coerceBoolean(val[0]);
+    return val;
+  }
   if (typeof val === "number") {
     if (val === 1) return true;
     if (val === 0) return false;
@@ -55,12 +114,27 @@ export const coerceBoolean = (val: unknown): unknown => {
     const unquoted =
       (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
       (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
-      (trimmed.startsWith("`") && trimmed.endsWith("`"))
+      (trimmed.startsWith("`") && trimmed.endsWith("`")) ||
+      (trimmed.startsWith("[") && trimmed.endsWith("]"))
         ? trimmed.slice(1, -1).trim().toLowerCase()
         : trimmed.toLowerCase();
     if (unquoted === "") return undefined;
-    if (unquoted === "true" || unquoted === "1") return true;
-    if (unquoted === "false" || unquoted === "0") return false;
+    if (
+      unquoted === "true" ||
+      unquoted === "1" ||
+      unquoted === "yes" ||
+      unquoted === "on"
+    ) {
+      return true;
+    }
+    if (
+      unquoted === "false" ||
+      unquoted === "0" ||
+      unquoted === "no" ||
+      unquoted === "off"
+    ) {
+      return false;
+    }
   }
   return val;
 };
