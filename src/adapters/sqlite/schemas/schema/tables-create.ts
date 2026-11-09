@@ -1,6 +1,25 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { resolveAliasesMoved } from "../../types.js";
+import {
+  coerceBoolean,
+  stripNullFields,
+  stripBlankTableAliases,
+  preprocessCreateColumn,
+  normalizeFkAction,
+  unwrapCreateTableParams,
+  preprocessCreateTableInput,
+} from "./tables-preprocess.js";
+
+export {
+  coerceBoolean,
+  stripNullFields,
+  stripBlankTableAliases,
+  preprocessCreateColumn,
+  normalizeFkAction,
+  unwrapCreateTableParams,
+  preprocessCreateTableInput,
+};
 
 /**
  * sqlite_create_table output
@@ -13,159 +32,8 @@ export const CreateTableOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-export const coerceBoolean = (val: unknown): unknown => {
-  if (typeof val === "string") {
-    const lower = val
-      .trim()
-      .replace(/^["'`]|["'`]$/g, "")
-      .trim()
-      .toLowerCase();
-    if (lower === "true" || lower === "1") return true;
-    if (lower === "false" || lower === "0") return false;
-  }
-  if (typeof val === "number") {
-    if (val === 1) return true;
-    if (val === 0) return false;
-  }
-  if (typeof val === "bigint") {
-    if (val === 1n) return true;
-    if (val === 0n) return false;
-  }
-  return val;
-};
-
-export const stripNullFields = (
-  rec: Record<string, unknown>,
-  keys: readonly string[],
-): void => {
-  for (const k of keys) {
-    if (rec[k] === null) {
-      rec[k] = undefined;
-    }
-  }
-};
-
-export const stripBlankTableAliases = (rec: Record<string, unknown>): void => {
-  if (typeof rec["table"] === "string" && rec["table"].trim() !== "") {
-    for (const k of ["tableName", "name", "tbl"]) {
-      if (typeof rec[k] === "string" && rec[k].trim() === "") {
-        rec[k] = undefined;
-      }
-    }
-  }
-};
-
-export const preprocessCreateColumn = (val: unknown): unknown => {
-  const resolved = resolveAliasesMoved(val, {
-    col: "name",
-    column: "name",
-    columnName: "name",
-    column_name: "name",
-    dataType: "type",
-    columnType: "type",
-    data_type: "type",
-    column_type: "type",
-    pk: "primaryKey",
-    primary_key: "primaryKey",
-    autoincrement: "autoIncrement",
-    auto_increment: "autoIncrement",
-    default: "defaultValue",
-    default_value: "defaultValue",
-    as: "generatedAs",
-    generated_as: "generatedAs",
-    expression: "generatedAs",
-    generated_type: "generatedType",
-  });
-  if (
-    typeof resolved === "object" &&
-    resolved !== null &&
-    !Array.isArray(resolved)
-  ) {
-    const rec: Record<string, unknown> = { ...resolved };
-    stripNullFields(rec, [
-      "nullable",
-      "primaryKey",
-      "autoIncrement",
-      "unique",
-      "check",
-      "generatedAs",
-      "generatedType",
-    ]);
-    if (rec["nullable"] === undefined) {
-      const notNullVal = rec["notNull"] ?? rec["not_null"];
-      const coerced = coerceBoolean(notNullVal);
-      if (typeof coerced === "boolean") {
-        rec["nullable"] = !coerced;
-      }
-    }
-    if (typeof rec["generatedType"] === "string") {
-      rec["generatedType"] = rec["generatedType"].trim().toUpperCase();
-    }
-    return rec;
-  }
-  return resolved;
-};
-
-export const normalizeFkAction = (val: unknown): unknown => {
-  if (typeof val === "string") {
-    return val.trim().toUpperCase().replace(/[\s_-]+/g, " ");
-  }
-  return val;
-};
-
 export const CreateTableSchema = z.preprocess(
-  (val) => {
-    const resolved = resolveAliasesMoved(val, {
-      tableName: "table",
-      name: "table",
-      tbl: "table",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-      temp: "temporary",
-      if_not_exists: "ifNotExists",
-      without_rowid: "withoutRowid",
-      primary_key: "primaryKey",
-      foreign_keys: "foreignKeys",
-      check_constraints: "checkConstraints",
-      checks: "checkConstraints",
-    });
-    if (
-      typeof resolved === "object" &&
-      resolved !== null &&
-      !Array.isArray(resolved)
-    ) {
-      const rec: Record<string, unknown> = { ...resolved };
-      stripNullFields(rec, [
-        "tableName",
-        "schema",
-        "temporary",
-        "foreignKeys",
-        "checkConstraints",
-        "primaryKey",
-        "ifNotExists",
-        "strict",
-        "withoutRowid",
-      ]);
-      for (const arrayKey of [
-        "columns",
-        "foreignKeys",
-        "checkConstraints",
-        "primaryKey",
-      ]) {
-        const fieldVal = rec[arrayKey];
-        if (
-          fieldVal instanceof Set ||
-          Object.prototype.toString.call(fieldVal) === "[object Set]"
-        ) {
-          rec[arrayKey] = Array.from(fieldVal as Iterable<unknown>);
-        }
-      }
-      stripBlankTableAliases(rec);
-      return rec;
-    }
-    return resolved;
-  },
+  preprocessCreateTableInput,
   z
     .object({
       table: z

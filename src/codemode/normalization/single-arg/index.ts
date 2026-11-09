@@ -73,7 +73,7 @@ export function normalizeSingleArg(
     arg !== null &&
     (arg instanceof Set ||
       Object.prototype.toString.call(arg) === "[object Set]") &&
-    (groupName === "admin" ||
+    (groupName === "admin" || groupName === "schema" ||
       (groupName === "monitoring" &&
         (methodName !== "pragmaCompileOptions" &&
         methodName !== "compileOptions"
@@ -401,6 +401,7 @@ export function normalizeSingleArg(
       if (
         Array.isArray(arg) &&
         (CSV_ADMIN_METHODS.has(methodName) ||
+          groupName === "schema" ||
           groupName === "geo" ||
           groupName === "json")
       ) {

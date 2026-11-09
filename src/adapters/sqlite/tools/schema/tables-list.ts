@@ -25,6 +25,7 @@ import {
   ListTablesSchema,
   ListTablesOutputSchema,
 } from "../../schemas/schema.js";
+import { unwrapListTablesParams } from "../../schemas/schema/tables-preprocess.js";
 import { collectVirtualAndShadowTables } from "../introspection/diagnostics/helpers.js";
 import { extractVirtualTableModule } from "../virtual/helpers.js";
 import {
@@ -52,7 +53,7 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
       let input;
       try {
         input = ListTablesSchema.parse(
-          resolveAliases(params, {
+          resolveAliases(unwrapListTablesParams(params), {
             pattern: "search",
             filter: "search",
             like: "search",
@@ -93,8 +94,10 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
         try {
           explicitSchema = await resolveExplicitSchema(adapter, input.schema);
         } catch (error: unknown) {
+          const rawSchemaTrimmed = unquoteIdentifier(input.schema.trim()).trim();
           if (
-            error instanceof ResourceNotFoundError &&
+            (error instanceof ResourceNotFoundError ||
+              (error instanceof ValidationError && rawSchemaTrimmed !== "")) &&
             effectiveSearch !== undefined
           ) {
             try {
@@ -121,13 +124,14 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
         }
       }
 
-      if (
-        explicitSchema === undefined &&
-        effectiveSearch !== undefined &&
-        !isEntirelyQuotedIdentifier(effectiveSearch.trim())
-      ) {
+      if (explicitSchema === undefined && effectiveSearch !== undefined) {
         const trimmedSearch = effectiveSearch.trim();
-        const parsedSearch = parseTableReference(trimmedSearch);
+        const entirelyQuotedSearch = isEntirelyQuotedIdentifier(trimmedSearch);
+        const parsedSearch = parseTableReference(
+          entirelyQuotedSearch
+            ? unquoteIdentifier(trimmedSearch).trim()
+            : trimmedSearch,
+        );
         if (
           parsedSearch.schema !== undefined &&
           parsedSearch.schema.trim() !== "" &&
@@ -154,6 +158,7 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
             // ignore and treat as regular search
           }
         } else if (
+          !entirelyQuotedSearch &&
           !trimmedSearch.includes("%") &&
           !trimmedSearch.includes("*")
         ) {
@@ -285,12 +290,13 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
         });
       }
 
-      if (
-        explicitSchema !== undefined &&
-        effectiveSearch !== undefined &&
-        !isEntirelyQuotedIdentifier(effectiveSearch.trim())
-      ) {
-        const parsedSearch = parseTableReference(effectiveSearch.trim());
+      if (explicitSchema !== undefined && effectiveSearch !== undefined) {
+        const trimmedEff = effectiveSearch.trim();
+        const parsedSearch = parseTableReference(
+          isEntirelyQuotedIdentifier(trimmedEff)
+            ? unquoteIdentifier(trimmedEff).trim()
+            : trimmedEff,
+        );
         const searchSchemaLower = unquoteIdentifier(parsedSearch.schema ?? "")
           .trim()
           .toLowerCase();

@@ -24,6 +24,7 @@ import {
   CreateTableSchema,
   CreateTableOutputSchema,
 } from "../../schemas/schema.js";
+import { unwrapCreateTableParams } from "../../schemas/schema/tables-preprocess.js";
 import {
   isSpatialiteSystemTable,
   resolveExplicitSchema,
@@ -54,7 +55,7 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
       let input;
       try {
         input = CreateTableSchema.parse(
-          resolveAliases(params, {
+          resolveAliases(unwrapCreateTableParams(params), {
             tableName: "table",
             name: "table",
             tbl: "table",
@@ -74,8 +75,10 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
           try {
             explicitSchema = await resolveExplicitSchema(adapter, input.schema);
           } catch (err: unknown) {
+            const rawSchemaTrimmed = unquoteIdentifier(input.schema.trim()).trim();
             if (
-              err instanceof ResourceNotFoundError &&
+              (err instanceof ResourceNotFoundError ||
+                (err instanceof ValidationError && rawSchemaTrimmed !== "")) &&
               parseTableReference(input.table).schema === undefined
             ) {
               try {
@@ -119,14 +122,18 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
         quoteSingleIdentifier(rawUnquotedTable);
         quoteIdentifier(input.table);
 
+        const trimmedInputTable = input.table.trim();
+        const entirelyQuoted = isEntirelyQuotedIdentifier(trimmedInputTable);
         parsed = parseTableReference(input.table);
         if (parsed.schema?.trim() === "") {
           if (
             parsed.schema === "" &&
-            input.table.trim().startsWith(".") &&
+            trimmedInputTable.startsWith(".") &&
             rawUnquotedTable.slice(1).trim() !== "" &&
-            (isEntirelyQuotedIdentifier(input.table.trim()) ||
-              !/^[.\s]+$/.test(rawUnquotedTable))
+            (entirelyQuoted ||
+              (!/^[.\s]+$/.test(rawUnquotedTable) &&
+                !rawUnquotedTable.endsWith(".") &&
+                !rawUnquotedTable.includes("..")))
           ) {
             parsed = { table: rawUnquotedTable };
           } else {
@@ -134,15 +141,24 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
           }
         } else if (
           parsed.schema !== undefined &&
-          !isEntirelyQuotedIdentifier(input.table.trim()) &&
+          !entirelyQuoted &&
           /^[.\s]+$/.test(parsed.schema)
         ) {
           throw new Error("Schema or table name cannot be empty");
         }
+        const dotIdx =
+          parsed.schema !== undefined ? trimmedInputTable.indexOf(".") : -1;
+        const tablePartQuoted =
+          dotIdx >= 0 &&
+          isEntirelyQuotedIdentifier(trimmedInputTable.slice(dotIdx + 1).trim());
         if (
           parsed.table.trim() === "" ||
-          (!isEntirelyQuotedIdentifier(input.table.trim()) &&
-            /^[.\s]+$/.test(parsed.table))
+          (!entirelyQuoted &&
+            !tablePartQuoted &&
+            (/^[.\s]+$/.test(parsed.table) ||
+              (parsed.schema !== undefined && parsed.table.startsWith(".")) ||
+              parsed.table.endsWith(".") ||
+              parsed.table.includes("..")))
         ) {
           throw new Error("Table name cannot be empty or whitespace");
         }

@@ -76,6 +76,11 @@ export function normalizeSchemaListTablesIndexesTriggers(
         dynamicMapping.push("limit");
       } else if (isNumLike && !dynamicMapping.includes("offset")) {
         dynamicMapping.push("offset");
+      } else if (
+        (arg === 0 || arg === 1 || arg === 0n || arg === 1n) &&
+        !dynamicMapping.includes("excludeSystemTables")
+      ) {
+        dynamicMapping.push("excludeSystemTables");
       } else if (typeof arg === "string") {
         const cleaned = arg
           .trim()

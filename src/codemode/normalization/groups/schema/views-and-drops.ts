@@ -2,6 +2,42 @@ import type { PositionalNormalizationState } from "../../types.js";
 import { isSetOrMap } from "../../primitives.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 
+const cleanIdStr = (v: unknown): string =>
+  typeof v === "string"
+    ? v
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toLowerCase()
+    : "";
+
+const cleanUnquotedLower = (v: string): string =>
+  v
+    .trim()
+    .replace(/^["'`]|["'`]$/g, "")
+    .trim()
+    .toLowerCase();
+
+const isBoolStr01 = (v: string): boolean =>
+  ["true", "false", "1", "0"].includes(cleanUnquotedLower(v));
+
+const hasAnyKey = (
+  rec: Record<string, unknown> | undefined,
+  keys: readonly string[],
+): boolean => rec !== undefined && keys.some((k) => k in rec);
+
+const SCHEMA_KEYS = ["schema", "database", "db", "alias"] as const;
+const VIEW_KEYS = [
+  "viewName",
+  "view_name",
+  "view",
+  "name",
+  "tableName",
+  "table_name",
+  "table",
+  "tbl",
+] as const;
+
 export function normalizeSchemaViewsAndCreateTable(
   state: PositionalNormalizationState,
   methodName: string,
@@ -23,29 +59,17 @@ export function normalizeSchemaViewsAndCreateTable(
     const trailingOpts =
       args.length >= 2 && isRecord(lastArg) ? lastArg : undefined;
     const posArgs = trailingOpts !== undefined ? args.slice(0, -1) : args;
-    const hasSchemaKey =
-      trailingOpts !== undefined &&
-      ("schema" in trailingOpts ||
-        "database" in trailingOpts ||
-        "db" in trailingOpts ||
-        "alias" in trailingOpts);
-    const hasPatternKey =
-      trailingOpts !== undefined &&
-      ("pattern" in trailingOpts ||
-        "filter" in trailingOpts ||
-        "like" in trailingOpts ||
-        "query" in trailingOpts ||
-        "search" in trailingOpts ||
-        "name" in trailingOpts ||
-        "view" in trailingOpts ||
-        "viewName" in trailingOpts ||
-        "view_name" in trailingOpts ||
-        "table" in trailingOpts ||
-        "tableName" in trailingOpts ||
-        "table_name" in trailingOpts ||
-        "tbl" in trailingOpts ||
-        "where" in trailingOpts ||
-        "whereClause" in trailingOpts);
+    const hasSchemaKey = hasAnyKey(trailingOpts, SCHEMA_KEYS);
+    const hasPatternKey = hasAnyKey(trailingOpts, [
+      "pattern",
+      "filter",
+      "like",
+      "query",
+      "search",
+      ...VIEW_KEYS,
+      "where",
+      "whereClause",
+    ]);
     const dynamicMapping: string[] = [];
     for (let i = 0; i < posArgs.length; i++) {
       const arg = posArgs[i];
@@ -57,24 +81,13 @@ export function normalizeSchemaViewsAndCreateTable(
       const isBoolLike =
         typeof arg === "boolean" ||
         (typeof arg === "string" &&
-          ["true", "false"].includes(
-            arg
-              .trim()
-              .replace(/^["'`]|["'`]$/g, "")
-              .trim()
-              .toLowerCase(),
-          ));
+          ["true", "false"].includes(cleanUnquotedLower(arg)));
       const isNumLike =
         typeof arg === "number" ||
         typeof arg === "bigint" ||
         (typeof arg === "string" &&
           arg.trim() !== "" &&
-          /^-?\d+$/.test(
-            arg
-              .trim()
-              .replace(/^["'`]|["'`]$/g, "")
-              .trim(),
-          ));
+          /^-?\d+$/.test(cleanUnquotedLower(arg)));
       if (isBoolLike && !dynamicMapping.includes("excludeSystemViews")) {
         dynamicMapping.push("excludeSystemViews");
       } else if (isNumLike && !dynamicMapping.includes("limit")) {
@@ -82,29 +95,14 @@ export function normalizeSchemaViewsAndCreateTable(
       } else if (isNumLike && !dynamicMapping.includes("offset")) {
         dynamicMapping.push("offset");
       } else if (typeof arg === "string") {
-        const cleaned = arg
-          .trim()
-          .replace(/^["'`[]|["'`\]]$/g, "")
-          .trim()
-          .toLowerCase();
+        const cleaned = cleanIdStr(arg);
         const nextStrArg = posArgs
           .slice(i + 1)
           .find(
             (a): a is string =>
               typeof a === "string" &&
-              !["true", "false"].includes(
-                a
-                  .trim()
-                  .replace(/^["'`]|["'`]$/g, "")
-                  .trim()
-                  .toLowerCase(),
-              ) &&
-              !/^-?\d+$/.test(
-                a
-                  .trim()
-                  .replace(/^["'`]|["'`]$/g, "")
-                  .trim(),
-              ),
+              !["true", "false"].includes(cleanUnquotedLower(a)) &&
+              !/^-?\d+$/.test(cleanUnquotedLower(a)),
           );
         const thisHasMultiWildcard = arg.includes("%") || arg.includes("*");
         const nextHasMultiWildcard =
@@ -119,9 +117,7 @@ export function normalizeSchemaViewsAndCreateTable(
             cleaned === "temp" ||
             (!thisHasMultiWildcard && nextHasMultiWildcard) ||
             (!thisHasAnyWildcard && nextHasAnyWildcard) ||
-            (trailingOpts !== undefined &&
-              !hasSchemaKey &&
-              hasPatternKey)) &&
+            (trailingOpts !== undefined && !hasSchemaKey && hasPatternKey)) &&
           !dynamicMapping.includes("schema")
         ) {
           dynamicMapping.push("schema");
@@ -153,47 +149,18 @@ export function normalizeSchemaViewsAndCreateTable(
     const trailingOpts =
       args.length >= 2 && isRecord(lastArg) ? lastArg : undefined;
     const posArgs = trailingOpts !== undefined ? args.slice(0, -1) : args;
-    const hasSchemaKey =
-      trailingOpts !== undefined &&
-      ("schema" in trailingOpts ||
-        "database" in trailingOpts ||
-        "db" in trailingOpts ||
-        "alias" in trailingOpts);
-    const hasViewKey =
-      trailingOpts !== undefined &&
-      ("viewName" in trailingOpts ||
-        "view_name" in trailingOpts ||
-        "view" in trailingOpts ||
-        "name" in trailingOpts ||
-        "tableName" in trailingOpts ||
-        "table_name" in trailingOpts ||
-        "table" in trailingOpts ||
-        "tbl" in trailingOpts);
-    const hasQueryKey =
-      trailingOpts !== undefined &&
-      ("selectQuery" in trailingOpts ||
-        "select_query" in trailingOpts ||
-        "query" in trailingOpts ||
-        "sql" in trailingOpts ||
-        "select" in trailingOpts);
+    const hasSchemaKey = hasAnyKey(trailingOpts, SCHEMA_KEYS);
+    const hasViewKey = hasAnyKey(trailingOpts, VIEW_KEYS);
+    const hasQueryKey = hasAnyKey(trailingOpts, [
+      "selectQuery",
+      "select_query",
+      "query",
+      "sql",
+      "select",
+    ]);
 
     const isBuiltinSchemaName = (v: unknown): boolean =>
-      typeof v === "string" &&
-      ["main", "temp"].includes(
-        v
-          .trim()
-          .replace(/^["'`[]|["'`\]]$/g, "")
-          .trim()
-          .toLowerCase(),
-      );
-    const isBoolString = (v: string): boolean =>
-      ["true", "false", "1", "0"].includes(
-        v
-          .trim()
-          .replace(/^["'`]|["'`]$/g, "")
-          .trim()
-          .toLowerCase(),
-      );
+      ["main", "temp"].includes(cleanIdStr(v));
 
     if (
       posArgs.length === 1 &&
@@ -240,7 +207,7 @@ export function normalizeSchemaViewsAndCreateTable(
         const arg = posArgs[i];
         if (
           typeof arg === "string" &&
-          !isBoolString(arg) &&
+          !isBoolStr01(arg) &&
           !dynamicMapping.includes("schema")
         ) {
           dynamicMapping.push("schema");
@@ -274,27 +241,64 @@ export function normalizeSchemaViewsAndCreateTable(
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
       (Array.isArray(args[2]) || isRecord(args[2]) || isSetOrMap(args[2]));
-    const cleanFirst =
-      typeof args[0] === "string"
-        ? args[0]
-            .trim()
-            .replace(/^["'`[]|["'`\]]$/g, "")
-            .trim()
-            .toLowerCase()
-        : "";
-    const cleanSecond =
-      typeof args[1] === "string"
-        ? args[1]
-            .trim()
-            .replace(/^["'`[]|["'`\]]$/g, "")
-            .trim()
-            .toLowerCase()
-        : "";
+    const cleanFirst = cleanIdStr(args[0]);
+    const cleanSecond = cleanIdStr(args[1]);
     const isTableThenSchema =
       isTwoStringsBeforeCols &&
       (cleanSecond === "main" || cleanSecond === "temp") &&
       cleanFirst !== "main" &&
       cleanFirst !== "temp";
+    const colsArgIdx = isTwoStringsBeforeCols ? 2 : 1;
+    const rawColsCandidate = args[colsArgIdx];
+    if (
+      rawColsCandidate !== undefined &&
+      rawColsCandidate !== null &&
+      typeof rawColsCandidate === "object" &&
+      !Array.isArray(rawColsCandidate) &&
+      !(
+        rawColsCandidate instanceof Set ||
+        Object.prototype.toString.call(rawColsCandidate) === "[object Set]"
+      )
+    ) {
+      const colRec =
+        rawColsCandidate instanceof Map ||
+        Object.prototype.toString.call(rawColsCandidate) === "[object Map]"
+          ? (Object.fromEntries(
+              (rawColsCandidate as Map<unknown, unknown>).entries(),
+            ) as Record<string, unknown>)
+          : (rawColsCandidate as Record<string, unknown>);
+      const isTrailingTableOpts = hasAnyKey(colRec, [
+        "columns",
+        "table",
+        "tableName",
+        "tbl",
+        ...SCHEMA_KEYS,
+      ]);
+      if (!isTrailingTableOpts && Object.keys(colRec).length > 0) {
+        const hasColName = [
+          "name",
+          "col",
+          "column",
+          "columnName",
+          "column_name",
+        ].some((k) => typeof colRec[k] === "string");
+        const hasColType = [
+          "type",
+          "dataType",
+          "columnType",
+          "data_type",
+          "column_type",
+        ].some((k) => typeof colRec[k] === "string");
+        args[colsArgIdx] =
+          hasColName && hasColType
+            ? [colRec]
+            : Object.entries(colRec).map(([cName, cSpec]) =>
+                isRecord(cSpec)
+                  ? { name: cName, ...cSpec }
+                  : { name: cName, type: cSpec },
+              );
+      }
+    }
     const boolKeys = ["ifNotExists", "strict", "withoutRowid", "temporary"];
     const dynamicMapping: string[] = isTwoStringsBeforeCols
       ? isTableThenSchema
@@ -302,20 +306,12 @@ export function normalizeSchemaViewsAndCreateTable(
         : ["schema", "table", "columns"]
       : ["table", "columns"];
     const startIdx = isTwoStringsBeforeCols ? 3 : 2;
-    const isBoolStr = (v: string): boolean =>
-      ["true", "false", "1", "0"].includes(
-        v
-          .trim()
-          .replace(/^["'`]|["'`]$/g, "")
-          .trim()
-          .toLowerCase(),
-      );
     let boolIdx = 0;
     for (let i = startIdx; i < args.length; i++) {
       const arg = args[i];
       if (
         typeof arg === "string" &&
-        !isBoolStr(arg) &&
+        !isBoolStr01(arg) &&
         !dynamicMapping.includes("schema")
       ) {
         dynamicMapping.push("schema");
@@ -338,22 +334,7 @@ export function normalizeSchemaViewsAndCreateTable(
       v === 0 ||
       v === 1n ||
       v === 0n ||
-      (typeof v === "string" &&
-        ["true", "false", "1", "0"].includes(
-          v
-            .trim()
-            .replace(/^["'`]|["'`]$/g, "")
-            .trim()
-            .toLowerCase(),
-        ));
-    const cleanStr = (v: unknown): string =>
-      typeof v === "string"
-        ? v
-            .trim()
-            .replace(/^["'`[]|["'`\]]$/g, "")
-            .trim()
-            .toLowerCase()
-        : "";
+      (typeof v === "string" && isBoolStr01(v));
     const isSchemaFirstPair = (s0: string, s1: string): boolean =>
       ((s0 === "main" || s0 === "temp") && s1 !== "main" && s1 !== "temp") ||
       (!s0.includes(".") && s1.includes("."));
@@ -362,28 +343,14 @@ export function normalizeSchemaViewsAndCreateTable(
     const trailingOpts =
       args.length >= 2 && isRecord(lastArg) ? lastArg : undefined;
     const posArgs = trailingOpts !== undefined ? args.slice(0, -1) : args;
-    const hasSchemaKey =
-      trailingOpts !== undefined &&
-      ("schema" in trailingOpts ||
-        "database" in trailingOpts ||
-        "db" in trailingOpts ||
-        "alias" in trailingOpts);
-    const hasViewKey =
-      trailingOpts !== undefined &&
-      ("viewName" in trailingOpts ||
-        "view_name" in trailingOpts ||
-        "view" in trailingOpts ||
-        "name" in trailingOpts ||
-        "tableName" in trailingOpts ||
-        "table_name" in trailingOpts ||
-        "table" in trailingOpts ||
-        "tbl" in trailingOpts);
-    const hasIfExistsKey =
-      trailingOpts !== undefined &&
-      ("ifExists" in trailingOpts ||
-        "if_exists" in trailingOpts ||
-        "ignoreMissing" in trailingOpts ||
-        "ignore_missing" in trailingOpts);
+    const hasSchemaKey = hasAnyKey(trailingOpts, SCHEMA_KEYS);
+    const hasViewKey = hasAnyKey(trailingOpts, VIEW_KEYS);
+    const hasIfExistsKey = hasAnyKey(trailingOpts, [
+      "ifExists",
+      "if_exists",
+      "ignoreMissing",
+      "ignore_missing",
+    ]);
 
     if (posArgs.length >= 3) {
       if (
@@ -392,8 +359,8 @@ export function normalizeSchemaViewsAndCreateTable(
         typeof posArgs[2] === "string"
       ) {
         effectiveParamMapping = isSchemaFirstPair(
-          cleanStr(posArgs[1]),
-          cleanStr(posArgs[2]),
+          cleanIdStr(posArgs[1]),
+          cleanIdStr(posArgs[2]),
         )
           ? ["ifExists", "schema", "viewName"]
           : ["ifExists", "viewName", "schema"];
@@ -403,8 +370,8 @@ export function normalizeSchemaViewsAndCreateTable(
         typeof posArgs[2] === "string"
       ) {
         effectiveParamMapping = isSchemaFirstPair(
-          cleanStr(posArgs[0]),
-          cleanStr(posArgs[2]),
+          cleanIdStr(posArgs[0]),
+          cleanIdStr(posArgs[2]),
         )
           ? ["schema", "ifExists", "viewName"]
           : ["viewName", "ifExists", "schema"];
@@ -413,15 +380,15 @@ export function normalizeSchemaViewsAndCreateTable(
         typeof posArgs[1] === "string"
       ) {
         effectiveParamMapping = isSchemaFirstPair(
-          cleanStr(posArgs[0]),
-          cleanStr(posArgs[1]),
+          cleanIdStr(posArgs[0]),
+          cleanIdStr(posArgs[1]),
         )
           ? ["schema", "viewName", "ifExists"]
           : ["viewName", "schema", "ifExists"];
       }
     } else if (posArgs.length === 2) {
       if (isBoolLikeArg(posArgs[0]) && typeof posArgs[1] === "string") {
-        const s1 = cleanStr(posArgs[1]);
+        const s1 = cleanIdStr(posArgs[1]);
         effectiveParamMapping =
           trailingOpts !== undefined &&
           !hasSchemaKey &&
@@ -429,7 +396,7 @@ export function normalizeSchemaViewsAndCreateTable(
             ? ["ifExists", "schema", "viewName"]
             : ["ifExists", "viewName", "schema"];
       } else if (typeof posArgs[0] === "string" && isBoolLikeArg(posArgs[1])) {
-        const s0 = cleanStr(posArgs[0]);
+        const s0 = cleanIdStr(posArgs[0]);
         effectiveParamMapping =
           trailingOpts !== undefined &&
           !hasSchemaKey &&
@@ -442,8 +409,8 @@ export function normalizeSchemaViewsAndCreateTable(
         !isBoolLikeArg(posArgs[1])
       ) {
         effectiveParamMapping = isSchemaFirstPair(
-          cleanStr(posArgs[0]),
-          cleanStr(posArgs[1]),
+          cleanIdStr(posArgs[0]),
+          cleanIdStr(posArgs[1]),
         )
           ? ["schema", "viewName", "ifExists"]
           : ["viewName", "schema", "ifExists"];
@@ -454,7 +421,7 @@ export function normalizeSchemaViewsAndCreateTable(
           effectiveParamMapping = ["ifExists", "viewName", "schema"];
         }
       } else if (typeof posArgs[0] === "string") {
-        const s0 = cleanStr(posArgs[0]);
+        const s0 = cleanIdStr(posArgs[0]);
         if (!hasSchemaKey && (s0 === "main" || s0 === "temp" || hasViewKey)) {
           effectiveParamMapping = ["schema", "viewName", "ifExists"];
         }

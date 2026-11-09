@@ -5,7 +5,10 @@ import {
   coerceBoolean,
   stripBlankTableAliases,
   stripNullFields,
-} from "./tables-create.js";
+  unwrapListTablesParams,
+} from "./tables-preprocess.js";
+
+export { unwrapListTablesParams };
 
 /**
  * Table entry for list_tables
@@ -159,7 +162,8 @@ export const coerceDecimalNumber = (val: unknown): unknown => {
 
 export const ListTablesSchema = z.preprocess(
   (val) => {
-    const resolved = resolveAliasesMoved(val, {
+    const unwrapped = unwrapListTablesParams(val);
+    const resolved = resolveAliasesMoved(unwrapped, {
       pattern: "search",
       filter: "search",
       like: "search",
@@ -188,6 +192,31 @@ export const ListTablesSchema = z.preprocess(
         "search",
         "schema",
       ]);
+      const isSetLike = (v: unknown): v is Iterable<unknown> =>
+        v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
+      const unpackedSearch = isSetLike(rec["search"])
+        ? Array.from(rec["search"])
+        : rec["search"];
+      if (
+        rec["schema"] === undefined &&
+        Array.isArray(unpackedSearch) &&
+        unpackedSearch.length === 2 &&
+        typeof unpackedSearch[0] === "string" &&
+        typeof unpackedSearch[1] === "string"
+      ) {
+        rec["schema"] = unpackedSearch[0];
+        rec["search"] = unpackedSearch[1];
+      }
+      for (const k of ["schema", "search"] as const) {
+        const kVal = isSetLike(rec[k]) ? Array.from(rec[k]) : rec[k];
+        if (
+          Array.isArray(kVal) &&
+          kVal.length === 1 &&
+          typeof kVal[0] === "string"
+        ) {
+          rec[k] = kVal[0];
+        }
+      }
       if (rec["excludeSystemTables"] === undefined) {
         const inc = rec["includeSystemTables"] ?? rec["includeSystem"];
         if (inc !== undefined) {
