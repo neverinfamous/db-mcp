@@ -23,6 +23,12 @@ export const coerceSingleString = (val: unknown): unknown => {
   return val;
 };
 
+export const coerceOptionalString = (val: unknown): unknown => {
+  const coerced = coerceSingleString(val);
+  if (typeof coerced === "string" && coerced.trim() === "") return undefined;
+  return coerced;
+};
+
 /**
  * Coerce string-typed numbers to actual numbers, rejecting hex/binary/octal literals.
  */
@@ -166,6 +172,9 @@ export const coerceBindParams = (val: unknown): unknown => {
   }
   if (typeof val === "string") {
     const trimmed = val.trim();
+    if (trimmed === "" || /^(['"`])\s*\1$/.test(trimmed)) {
+      return undefined;
+    }
     if (
       (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
       (trimmed.startsWith("{") && trimmed.endsWith("}"))

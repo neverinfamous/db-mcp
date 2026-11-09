@@ -255,6 +255,24 @@ export function normalizeGeoSpatialiteAnalyze(
     scopedKey === "geo.spatialiteAnalyze" ||
     (groupName === "geo" && methodName === "analyze")
   ) {
+    if (
+      args.length >= 2 &&
+      isRecord(args[0]) &&
+      !Array.isArray(args[0])
+    ) {
+      args = [...args.slice(1), args[0]];
+      state.args = args;
+    } else if (
+      args.length >= 2 &&
+      (args[0] === null ||
+        args[0] === undefined ||
+        (typeof args[0] === "string" && args[0].trim() === "")) &&
+      typeof args[1] === "string" &&
+      args[1].trim() !== ""
+    ) {
+      args = args.slice(1);
+      state.args = args;
+    }
     const cleanAnalysisToken = (v: unknown): string =>
       typeof v === "string"
         ? v
@@ -390,14 +408,6 @@ export function normalizeGeoSpatialiteAnalyze(
     const analysisArg = cleanAnalysisToken(args[0]);
     const isExtent = analysisArg === "spatial_extent";
     const isPip = analysisArg === "point_in_polygon";
-    const dynamicMapping: string[] = ["analysisType", "sourceTable"];
-    const stringKeys = isExtent
-      ? ["geometryColumn", "targetGeometryColumn"]
-      : ["targetTable", "geometryColumn", "targetGeometryColumn"];
-    const boolKeys =
-      isPip || isExtent
-        ? ["includeGeometry", "excludeSelf"]
-        : ["excludeSelf", "includeGeometry"];
     const unquoteArg = (s: string): string =>
       s.trim().replace(/^["'`]|["'`]$/g, "").trim();
     const isIntegerLikeArg = (v: unknown): boolean =>
@@ -413,6 +423,36 @@ export function normalizeGeoSpatialiteAnalyze(
       v === 0n ||
       v === 1n ||
       (typeof v === "string" && /^(?:0|1)$/.test(unquoteArg(v)));
+    const nonOptArgs =
+      args.length >= 2 &&
+      isRecord(args[args.length - 1]) &&
+      !Array.isArray(args[args.length - 1])
+        ? args.slice(2, -1)
+        : args.slice(2);
+    const extraStringArgCount = nonOptArgs.filter(
+      (a) =>
+        typeof a === "string" &&
+        !isIntegerLikeArg(a) &&
+        !isStrictBoolLiteralArg(a),
+    ).length;
+    const hasLeadingSchemaPositional = !isExtent && extraStringArgCount >= 4;
+    const dynamicMapping: string[] = hasLeadingSchemaPositional
+      ? ["analysisType", "schema"]
+      : ["analysisType", "sourceTable"];
+    const stringKeys = isExtent
+      ? ["geometryColumn", "targetGeometryColumn"]
+      : hasLeadingSchemaPositional
+        ? [
+            "sourceTable",
+            "targetTable",
+            "geometryColumn",
+            "targetGeometryColumn",
+          ]
+        : ["targetTable", "geometryColumn", "targetGeometryColumn"];
+    const boolKeys =
+      isPip || isExtent
+        ? ["includeGeometry", "excludeSelf"]
+        : ["excludeSelf", "includeGeometry"];
     for (let i = 2; i < args.length; i++) {
       const arg = args[i];
       const hasBoolMapped = dynamicMapping.some((k) => boolKeys.includes(k));

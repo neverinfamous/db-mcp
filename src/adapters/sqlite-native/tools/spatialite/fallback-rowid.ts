@@ -7,9 +7,14 @@
  */
 
 import { ResourceNotFoundError } from "../../../../utils/errors/index.js";
-import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
+import {
+  parseTableReference,
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/identifiers.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import {
+  getKnownSchemas,
   getSpatialTableColumnNames,
   normalizeShiftedSchemaArgs,
   trySplitTableAndColumnShorthand,
@@ -19,11 +24,118 @@ import {
   resolveSpatialTable,
   type ResolvedSpatialTable,
 } from "./identifiers.js";
+import { coerceSingleString } from "./schema-coercers.js";
 
 export {
   getSpatialTableColumnNames,
   trySplitTableAndColumnShorthand,
 } from "./analysis-targets.js";
+
+function splitQualifiedColumnRef(
+  rawCol: string,
+): { table: string; column: string } | null {
+  let trimmed = rawCol.trim().replace(/\s*\.\s*/g, ".");
+  const outer = unquoteIdentifier(trimmed);
+  if (outer !== trimmed && outer.trim() !== "") {
+    trimmed = outer.trim().replace(/\s*\.\s*/g, ".");
+  }
+  const ref1 = parseTableReference(trimmed);
+  if (ref1.schema !== undefined && ref1.table.trim() !== "") {
+    const ref2 = parseTableReference(ref1.table.trim());
+    return ref2.schema !== undefined && ref2.table.trim() !== ""
+      ? {
+          table: `${ref1.schema.trim()}.${ref2.schema.trim()}`,
+          column: ref2.table.trim(),
+        }
+      : { table: ref1.schema.trim(), column: ref1.table.trim() };
+  }
+  return null;
+}
+
+export async function deriveAnalysisTablesFromColumns(
+  aliased: Record<string, unknown>,
+  adapter: NativeSqliteAdapter,
+): Promise<void> {
+  for (const key of [
+    "analysisType", "sourceTable", "targetTable", "geometryColumn",
+    "targetGeometryColumn", "schema", "database", "db", "alias",
+    "sourceSchema", "targetSchema",
+  ]) {
+    const unwrapped = coerceSingleString(aliased[key]);
+    if (typeof unwrapped === "string") aliased[key] = unwrapped;
+  }
+  const rawSchemaVal =
+    aliased["schema"] ?? aliased["database"] ?? aliased["db"] ?? aliased["alias"];
+  if (
+    typeof rawSchemaVal === "string" &&
+    typeof aliased["sourceTable"] === "string" &&
+    rawSchemaVal.trim() !== "" &&
+    aliased["sourceTable"].trim() !== ""
+  ) {
+    const sClean = unquoteIdentifier(rawSchemaVal.trim()).trim().toLowerCase();
+    const tClean = unquoteIdentifier(aliased["sourceTable"].trim()).trim().toLowerCase();
+    if (sClean !== "" && tClean !== "" && sClean !== tClean) {
+      const known = await getKnownSchemas(adapter);
+      if (!known.includes(sClean) && known.includes(tClean)) {
+        aliased["schema"] = aliased["sourceTable"];
+        aliased["sourceTable"] = rawSchemaVal;
+      }
+    }
+  }
+  const isBlank = (v: unknown): boolean =>
+    v === undefined || v === null || (typeof v === "string" && v.trim() === "");
+  if (isBlank(aliased["sourceTable"]) && typeof aliased["geometryColumn"] === "string") {
+    const split = splitQualifiedColumnRef(aliased["geometryColumn"]);
+    if (split !== null) {
+      aliased["sourceTable"] = split.table;
+      aliased["geometryColumn"] = split.column;
+    }
+  }
+  if (isBlank(aliased["targetTable"]) && typeof aliased["targetGeometryColumn"] === "string") {
+    const split = splitQualifiedColumnRef(aliased["targetGeometryColumn"]);
+    if (split !== null) {
+      aliased["targetTable"] = split.table;
+      aliased["targetGeometryColumn"] = split.column;
+    }
+  }
+}
+
+export async function hasShadowedRowid(
+  adapter: NativeSqliteAdapter,
+  tInfo: ResolvedSpatialTable,
+): Promise<boolean> {
+  try {
+    let pRes = await adapter.executeReadQuery(
+      "SELECT name, pk FROM pragma_table_xinfo(?, ?)",
+      [tInfo.pragmaTable, tInfo.pragmaSchema],
+    );
+    if (
+      (pRes.rows?.length ?? 0) === 0 &&
+      !tInfo.hasExplicitSchema &&
+      tInfo.pragmaSchema === "main"
+    ) {
+      try {
+        const tempRes = await adapter.executeReadQuery(
+          "SELECT name, pk FROM pragma_table_xinfo(?, 'temp')",
+          [tInfo.pragmaTable],
+        );
+        if ((tempRes.rows?.length ?? 0) > 0) {
+          pRes = tempRes;
+        }
+      } catch {
+        // Ignore temp fallback failure
+      }
+    }
+    return (pRes.rows ?? []).some(
+      (r) =>
+        typeof r["name"] === "string" &&
+        r["name"].toLowerCase() === "rowid" &&
+        Number(r["pk"] ?? 0) === 0,
+    );
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Resolve source/target table and geometry column identifiers for `sqlite_spatialite_analyze`,
@@ -131,14 +243,14 @@ export async function resolveSpatialAnalysisTargets(
         srcTableInfo.pragmaTable,
         srcTableInfo.pragmaSchema,
       );
-      const srcAllCols =
-        srcCols.length > 0 || srcTableInfo.hasExplicitSchema
-          ? srcCols
-          : await getSpatialTableColumnNames(
-              adapter,
-              srcTableInfo.pragmaTable,
-              "temp",
-            );
+      const srcTempCols = srcTableInfo.hasExplicitSchema
+        ? []
+        : await getSpatialTableColumnNames(
+            adapter,
+            srcTableInfo.pragmaTable,
+            "temp",
+          );
+      const srcAllCols = [...srcCols, ...srcTempCols];
       if (srcAllCols.includes(tgtTableInfo.pragmaTable.toLowerCase())) {
         geomColInfo = resolveSpatialColumn(
           tgtTableInfo.pragmaTable,
@@ -174,23 +286,38 @@ export async function resolveFallbackRowIdExpr(
     [tableInfo.pragmaTable, tableInfo.pragmaSchema],
   );
   let rows = pragmaRes.rows ?? [];
-  if (
-    rows.length === 0 &&
-    !tableInfo.hasExplicitSchema &&
-    tableInfo.pragmaSchema === "main"
-  ) {
-    try {
-      const tempPragmaRes = await adapter.executeReadQuery(
-        "SELECT name, pk FROM pragma_table_info(?, 'temp')",
-        [tableInfo.pragmaTable],
-      );
-      if ((tempPragmaRes.rows?.length ?? 0) > 0) {
-        rows = tempPragmaRes.rows ?? [];
-        tableInfo.pragmaSchema = "temp";
-        tableInfo.canonicalKey = `temp.${tableInfo.pragmaTable.toLowerCase()}`;
+  if (!tableInfo.hasExplicitSchema && tableInfo.pragmaSchema === "main") {
+    const mainHasGeom = rows.some(
+      (r) =>
+        typeof r["name"] === "string" &&
+        r["name"].toLowerCase() === expectedGeomCol.toLowerCase(),
+    );
+    let checkTemp = rows.length === 0 || !mainHasGeom;
+    if (!checkTemp) {
+      try {
+        const tempCheck = await adapter.executeReadQuery(
+          "SELECT name FROM sqlite_temp_master WHERE type IN ('table', 'view') AND LOWER(name) = LOWER(?)",
+          [tableInfo.pragmaTable],
+        );
+        checkTemp = (tempCheck.rows?.length ?? 0) > 0;
+      } catch {
+        // Ignore temp catalog check failure
       }
-    } catch {
-      // Ignore temp fallback failure
+    }
+    if (checkTemp) {
+      try {
+        const tempPragmaRes = await adapter.executeReadQuery(
+          "SELECT name, pk FROM pragma_table_info(?, 'temp')",
+          [tableInfo.pragmaTable],
+        );
+        if ((tempPragmaRes.rows?.length ?? 0) > 0) {
+          rows = tempPragmaRes.rows ?? [];
+          tableInfo.pragmaSchema = "temp";
+          tableInfo.canonicalKey = `temp.${tableInfo.pragmaTable.toLowerCase()}`;
+        }
+      } catch {
+        // Ignore temp fallback failure
+      }
     }
   }
 
@@ -333,8 +460,12 @@ export async function resolveFallbackRowIdExpr(
   }
   if (nonGeomCols.length > 1) {
     return {
-      exprForAlias: (a: string) =>
-        `json_array(${nonGeomCols.map((c) => `${a}.${quoteSingleIdentifier(c)}`).join(", ")})`,
+      exprForAlias: (a: string) => {
+        const colRefs = nonGeomCols
+          .map((c) => `${a}.${quoteSingleIdentifier(c)}`)
+          .join(", ");
+        return `CASE WHEN COALESCE(${colRefs}) IS NOT NULL THEN json_array(${colRefs}) ELSE NULL END`;
+      },
     };
   }
 

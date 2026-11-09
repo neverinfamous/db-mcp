@@ -1523,6 +1523,221 @@ describe("createSpatialAnalysisTool", () => {
       includeGeometry: 1n,
     });
   });
+
+  it("should handle views with all-NULL or duplicate non-PK columns, temp table shadowing when main table exists, omitted sourceTable/targetTable shorthands, 1-element Set/Array coercion, and 6-arg/leading-options positional normalization", async () => {
+    // 1. View with multiple all-NULL non-PK columns uses CASE WHEN COALESCE(...) IS NOT NULL and falls back to AsText(geom)
+    const adapterNullView = createMockAdapter();
+    adapterNullView.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("s.rowid")) {
+        return Promise.reject(new Error("no such column: s.rowid"));
+      }
+      if (sql.includes("pragma_table_info")) {
+        return Promise.resolve({
+          rows: [
+            { name: "category", pk: 0 },
+            { name: "tag", pk: 0 },
+            { name: "geom", pk: 0 },
+          ],
+        });
+      }
+      if (sql.includes("COALESCE(CASE WHEN COALESCE(")) {
+        return Promise.resolve({
+          rows: [
+            {
+              source_id: "POINT(0 0)",
+              target_id: "POINT(1 1)",
+              distance: 1.41,
+            },
+          ],
+        });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+    const toolNullView = createSpatialAnalysisTool(adapterNullView);
+    const nullViewRes = (await toolNullView.handler(
+      {
+        analysisType: new Set(["nearest_neighbor"]),
+        sourceTable: ["view_null_cols"],
+        geometryColumn: "",
+        targetTable: "   ",
+        targetGeometryColumn: "",
+      },
+      ctx,
+    )) as any;
+    expect(nullViewRes.success).toBe(true);
+    expect(nullViewRes.rowCount).toBe(1);
+    expect(nullViewRes.results[0].source_id).toBe("POINT(0 0)");
+
+    // 2. View with single duplicate non-PK column falls back to AsText(geom) when COALESCE retry returns 0 rows
+    const adapterDupView = createMockAdapter();
+    adapterDupView.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("s.rowid")) {
+        return Promise.reject(new Error("no such column: s.rowid"));
+      }
+      if (sql.includes("pragma_table_info")) {
+        return Promise.resolve({
+          rows: [
+            { name: "category", pk: 0 },
+            { name: "geom", pk: 0 },
+          ],
+        });
+      }
+      if (sql.includes('WHERE AsText(s."geom") != AsText(t."geom")')) {
+        return Promise.resolve({
+          rows: [
+            {
+              source_id: "POINT(0 0)",
+              target_id: "POINT(3 4)",
+              distance: 5,
+            },
+          ],
+        });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+    const toolDupView = createSpatialAnalysisTool(adapterDupView);
+    const dupViewRes = (await toolDupView.handler(
+      {
+        analysisType: "nearest_neighbor",
+        sourceTable: "view_dup_col",
+      },
+      ctx,
+    )) as any;
+    expect(dupViewRes.success).toBe(true);
+    expect(dupViewRes.rowCount).toBe(1);
+    expect(dupViewRes.results[0].source_id).toBe("POINT(0 0)");
+
+    // 3. Unqualified table shadowed by temp WITHOUT ROWID table when main also has a table with the same name
+    const adapterTempShadow = createMockAdapter();
+    adapterTempShadow.executeReadQuery.mockImplementation(
+      (sql: string, params?: unknown[]) => {
+        if (sql.includes("s.rowid")) {
+          return Promise.reject(new Error("no such column: s.rowid"));
+        }
+        if (
+          sql.includes("pragma_table_xinfo") ||
+          sql.includes("pragma_table_info")
+        ) {
+          if (Array.isArray(params) && params[0] === "temp_geom") {
+            return Promise.resolve({ rows: [] });
+          }
+          if (Array.isArray(params) && params[1] === "main") {
+            return Promise.resolve({
+              rows: [
+                { name: "id", pk: 1, hidden: 0 },
+                { name: "geom", pk: 0, hidden: 0 },
+              ],
+            });
+          }
+          return Promise.resolve({
+            rows: [
+              { name: "temp_code", pk: 1, hidden: 0 },
+              { name: "temp_geom", pk: 0, hidden: 0 },
+            ],
+          });
+        }
+        return Promise.resolve({
+          rows: [{ source_id: "TC1", target_id: "TC2", distance: 5 }],
+        });
+      },
+    );
+    const toolTempShadow = createSpatialAnalysisTool(adapterTempShadow);
+    const tempShadowRes = (await toolTempShadow.handler(
+      normalizeParams(
+        "spatialiteAnalyze",
+        ["nearest_neighbor", "pts_shadowed", "temp_geom"],
+        "geo",
+      ),
+      ctx,
+    )) as any;
+    expect(tempShadowRes.success).toBe(true);
+    expect(tempShadowRes.results[0].source_id).toBe("TC1");
+
+    // 4. Derive omitted sourceTable and targetTable from qualified geometryColumn and targetGeometryColumn
+    const adapterOmit = createMockAdapter();
+    adapterOmit.executeReadQuery.mockResolvedValue({
+      rows: [{ source_id: 1, target_id: 10 }],
+    });
+    const toolOmit = createSpatialAnalysisTool(adapterOmit);
+    const omitBothRes = (await toolOmit.handler(
+      {
+        analysisType: "point_in_polygon",
+        geometryColumn: "pts.pt_geom",
+        targetGeometryColumn: "polys.poly_geom",
+      },
+      ctx,
+    )) as any;
+    expect(omitBothRes.success).toBe(true);
+    expect(adapterOmit.executeReadQuery).toHaveBeenLastCalledWith(
+      expect.stringContaining('FROM "pts" s, "polys" t'),
+      [],
+    );
+
+    // 5. spatialiteQuery 1-element Set query, empty string params coercion, variadic scalar bind params, and leading options
+    const adapterQuery = createMockAdapter();
+    adapterQuery.executeReadQuery.mockResolvedValue({ rows: [{ pt: "POINT(1 2)" }] });
+    const toolQuery = createSpatialQueryTool(adapterQuery);
+    const qSetRes = (await toolQuery.handler(
+      {
+        query: new Set(["SELECT 1 AS pt"]),
+        params: "   ",
+      },
+      ctx,
+    )) as any;
+    expect(qSetRes.success).toBe(true);
+
+    expect(
+      normalizeParams(
+        "spatialiteQuery",
+        ["SELECT AsText(MakePoint(?, ?, ?)) AS pt", -73.99, 40.75, 4326],
+        "geo",
+      ),
+    ).toEqual({
+      query: "SELECT AsText(MakePoint(?, ?, ?)) AS pt",
+      params: [-73.99, 40.75, 4326],
+    });
+    expect(
+      normalizeParams(
+        "spatialiteQuery",
+        [{ limit: 1 }, "SELECT 1 UNION ALL SELECT 2"],
+        "geo",
+      ),
+    ).toEqual({
+      query: "SELECT 1 UNION ALL SELECT 2",
+      limit: 1,
+    });
+    expect(
+      normalizeParams(
+        "spatialiteAnalyze",
+        [{ sourceTable: "pts" }, "spatial_extent"],
+        "geo",
+      ),
+    ).toEqual({
+      analysisType: "spatial_extent",
+      sourceTable: "pts",
+    });
+    expect(
+      normalizeParams(
+        "spatialiteAnalyze",
+        [
+          "point_in_polygon",
+          "aux_geo4",
+          "aux_pts",
+          "aux_polys",
+          "geom",
+          "poly_geom",
+        ],
+        "geo",
+      ),
+    ).toEqual({
+      analysisType: "point_in_polygon",
+      schema: "aux_geo4",
+      sourceTable: "aux_pts",
+      targetTable: "aux_polys",
+      geometryColumn: "geom",
+      targetGeometryColumn: "poly_geom",
+    });
+  });
 });
 
 // =============================================================================

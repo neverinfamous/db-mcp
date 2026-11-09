@@ -31,6 +31,10 @@ import {
   resolveSpatialAnalysisTargets,
   type ResolvedSpatialTable,
 } from "./identifiers.js";
+import {
+  deriveAnalysisTablesFromColumns,
+  hasShadowedRowid,
+} from "./fallback-rowid.js";
 import { ensureSpatialite } from "./loader.js";
 import {
   SpatialAnalysisSchema,
@@ -58,19 +62,31 @@ export function createSpatialAnalysisTool(
         const aliased = resolveAliases(params, {
           type: "analysisType",
           analysis: "analysisType",
+          op: "analysisType",
+          operation: "analysisType",
+          action: "analysisType",
+          mode: "analysisType",
           table: "sourceTable",
           tableName: "sourceTable",
+          tbl: "sourceTable",
           source: "sourceTable",
           target: "targetTable",
           geomColumn: "geometryColumn",
           column: "geometryColumn",
+          col: "geometryColumn",
+          geom: "geometryColumn",
+          geometry: "geometryColumn",
           sourceGeometryColumn: "geometryColumn",
           sourceColumn: "geometryColumn",
           targetGeomColumn: "targetGeometryColumn",
           targetColumn: "targetGeometryColumn",
+          targetCol: "targetGeometryColumn",
+          targetGeom: "targetGeometryColumn",
           maxRows: "limit",
+          maxResults: "limit",
         });
         if (isRecord(aliased)) {
+          await deriveAnalysisTablesFromColumns(aliased, adapter);
           const qualifyTableWithSchema = (
             rawTbl: string,
             rawSchemaVal: unknown,
@@ -318,45 +334,10 @@ export function createSpatialAnalysisTool(
         let usedFallbackId = false;
 
         if (analysisType !== "spatial_extent") {
-          const hasShadowedRowid = async (
-            tInfo: ResolvedSpatialTable,
-          ): Promise<boolean> => {
-            try {
-              let pRes = await adapter.executeReadQuery(
-                "SELECT name, pk FROM pragma_table_xinfo(?, ?)",
-                [tInfo.pragmaTable, tInfo.pragmaSchema],
-              );
-              if (
-                (pRes.rows?.length ?? 0) === 0 &&
-                !tInfo.hasExplicitSchema &&
-                tInfo.pragmaSchema === "main"
-              ) {
-                try {
-                  const tempRes = await adapter.executeReadQuery(
-                    "SELECT name, pk FROM pragma_table_xinfo(?, 'temp')",
-                    [tInfo.pragmaTable],
-                  );
-                  if ((tempRes.rows?.length ?? 0) > 0) {
-                    pRes = tempRes;
-                  }
-                } catch {
-                  // Ignore temp fallback failure
-                }
-              }
-              return (pRes.rows ?? []).some(
-                (r) =>
-                  typeof r["name"] === "string" &&
-                  r["name"].toLowerCase() === "rowid" &&
-                  Number(r["pk"] ?? 0) === 0,
-              );
-            } catch {
-              return false;
-            }
-          };
-          const srcShadowed = await hasShadowedRowid(srcTableInfo);
+          const srcShadowed = await hasShadowedRowid(adapter, srcTableInfo);
           const tgtShadowed = sameTable
             ? srcShadowed
-            : await hasShadowedRowid(effectiveTgtTable);
+            : await hasShadowedRowid(adapter, effectiveTgtTable);
           if (srcShadowed) {
             srcIdFn = (
               await resolveFallbackRowIdExpr(
@@ -459,6 +440,19 @@ export function createSpatialAnalysisTool(
             buildQuery(coalesceSrc, coalesceTgt),
             queryParams,
           );
+          if (
+            (result.rows?.length ?? 0) === 0 &&
+            sameTable &&
+            input.excludeSelf
+          ) {
+            result = await adapter.executeReadQuery(
+              buildQuery(
+                (a: string) => `AsText(${a}.${geomCol})`,
+                (a: string) => `AsText(${a}.${tgtGeomCol})`,
+              ),
+              queryParams,
+            );
+          }
         }
 
         return {

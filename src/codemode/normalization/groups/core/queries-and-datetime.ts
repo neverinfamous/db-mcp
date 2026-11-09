@@ -13,8 +13,7 @@ export function normalizeCoreQueries(
   scopedKey: string | undefined,
   _groupName?: string,
 ): Record<string, unknown> | undefined {
-  const { args } = state;
-  let { effectiveParamMapping } = state;
+  let { args, effectiveParamMapping } = state;
   if (
     (methodName === "readQuery" ||
       scopedKey === "core.readQuery" ||
@@ -25,6 +24,68 @@ export function normalizeCoreQueries(
       scopedKey === "geo.query") &&
     args.length >= 2
   ) {
+    if (
+      isRecord(args[0]) &&
+      !Array.isArray(args[0]) &&
+      typeof args[1] === "string" &&
+      !(
+        "query" in args[0] ||
+        "sql" in args[0] ||
+        "statement" in args[0] ||
+        "q" in args[0] ||
+        "sqlQuery" in args[0] ||
+        "sql_query" in args[0]
+      )
+    ) {
+      args = [...args.slice(1), args[0]];
+    } else if (
+      (args[0] === null ||
+        args[0] === undefined ||
+        (typeof args[0] === "string" && args[0].trim() === "")) &&
+      typeof args[1] === "string" &&
+      args[1].trim() !== ""
+    ) {
+      args = args.slice(1);
+    }
+    const isCollectionOrJsonParamsArg = (v: unknown): boolean =>
+      Array.isArray(v) ||
+      v instanceof Set ||
+      v instanceof Map ||
+      Object.prototype.toString.call(v) === "[object Set]" ||
+      Object.prototype.toString.call(v) === "[object Map]" ||
+      (ArrayBuffer.isView(v) &&
+        !(v instanceof DataView) &&
+        !(typeof Buffer !== "undefined" && Buffer.isBuffer(v)) &&
+        !(v instanceof Uint8Array)) ||
+      (isRecord(v) && !Array.isArray(v)) ||
+      (typeof v === "string" && /^(\[[\s\S]*\]|\{[\s\S]*\})$/.test(v.trim()));
+    if (typeof args[0] === "string" && args.length >= 2) {
+      const unquotedSql = args[0].replace(
+        /'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|\/\*[\s\S]*?\*\/|--[^\r\n]*/g,
+        " ",
+      );
+      const qCount = (unquotedSql.match(/\?/g) ?? []).length;
+      const restArgs = args.slice(1);
+      if (
+        qCount >= 2 &&
+        restArgs.length >= qCount &&
+        !restArgs.slice(0, qCount).some(isCollectionOrJsonParamsArg)
+      ) {
+        args = [
+          args[0],
+          restArgs.slice(0, qCount),
+          ...restArgs.slice(qCount),
+        ];
+      } else if (
+        qCount === 1 &&
+        restArgs.length === 1 &&
+        typeof restArgs[0] === "number" &&
+        Number.isFinite(restArgs[0]) &&
+        !Number.isInteger(restArgs[0])
+      ) {
+        args = [args[0], [restArgs[0]]];
+      }
+    }
     const isReadQueryTool =
       methodName === "readQuery" ||
       scopedKey === "core.readQuery" ||
@@ -43,7 +104,7 @@ export function normalizeCoreQueries(
       !isNumericLimitArg(v) &&
       !isJsonParamsStringArg(v);
 
-    if (isNumericLimitArg(args[1])) {
+    if (args.length >= 2 && isNumericLimitArg(args[1])) {
       if (isReadQueryTool && args.length >= 3 && isCursorStringArg(args[2])) {
         effectiveParamMapping = ["query", "limit", "cursor", "params"];
       } else {

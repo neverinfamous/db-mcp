@@ -12,6 +12,7 @@ import {
   coerceBoolean,
   coerceGeometryData,
   coerceNumber,
+  coerceOptionalString,
   coerceSingleString,
   VALID_ANALYSIS_TYPES,
   VALID_COLUMN_TYPES,
@@ -124,7 +125,7 @@ export const SpatialAnalysisSchema = z.object({
     ),
   sourceTable: z.string().describe("Source table for analysis"),
   targetTable: z.preprocess(
-    (val: unknown): unknown => (val === null ? undefined : val),
+    coerceOptionalString,
     z
       .string()
       .optional()
@@ -133,7 +134,7 @@ export const SpatialAnalysisSchema = z.object({
       ),
   ),
   geometryColumn: z.preprocess(
-    (val: unknown): unknown => (val === null ? undefined : val),
+    coerceOptionalString,
     z
       .string()
       .optional()
@@ -141,7 +142,7 @@ export const SpatialAnalysisSchema = z.object({
       .describe("Geometry column name for source table"),
   ),
   targetGeometryColumn: z.preprocess(
-    (val: unknown): unknown => (val === null ? undefined : val),
+    coerceOptionalString,
     z
       .string()
       .optional()

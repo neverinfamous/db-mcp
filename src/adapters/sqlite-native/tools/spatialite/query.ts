@@ -23,6 +23,8 @@ import { readOnly } from "../../../../utils/annotations.js";
 import {
   SpatialQuerySchema,
 } from "./schemas.js";
+import { coerceSingleString } from "./schema-coercers.js";
+import { isRecord } from "../../../../utils/type-guards.js";
 import {
   ensureSpatialite,
 } from "./loader.js";
@@ -70,6 +72,12 @@ export function createSpatialQueryTool(
           maxResults: "limit",
           max_results: "limit",
         });
+        if (isRecord(aliased) && aliased["query"] !== undefined) {
+          const unwrappedQuery = coerceSingleString(aliased["query"]);
+          if (typeof unwrappedQuery === "string") {
+            aliased["query"] = unwrappedQuery;
+          }
+        }
         const input = SpatialQuerySchema.parse(aliased);
 
         ensureSpatialite(adapter);
