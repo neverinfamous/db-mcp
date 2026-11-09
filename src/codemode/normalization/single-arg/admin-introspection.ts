@@ -322,25 +322,29 @@ export function normalizeSingleArgAdminIntrospection(
     return { includeTableDetails: arg };
   }
   if (
-    (methodName === "detectSchemaRisks" ||
-      methodName === "schemaRisks" ||
-      methodName === "risks" ||
-      methodName === "detectBloatRisk" ||
-      methodName === "bloatRisk" ||
-      methodName === "bloat" ||
-      methodName === "detectBloat" ||
-      methodName === "statsDetectBloat" ||
-      methodName === "statsDetectSchemaRisks" ||
-      scopedKey === "performance.detectSchemaRisks" ||
-      scopedKey === "performance.schemaRisks" ||
-      scopedKey === "performance.risks" ||
-      scopedKey === "performance.detectBloatRisk" ||
-      scopedKey === "performance.bloatRisk" ||
-      scopedKey === "performance.bloat" ||
-      scopedKey === "performance.detectBloat") &&
-    (typeof arg === "boolean" || ["true", "false"].includes(cleanUnquoted(arg)))
+    methodName === "detectSchemaRisks" ||
+    methodName === "schemaRisks" ||
+    (methodName === "risks" && groupName === "performance") ||
+    methodName === "detectBloatRisk" ||
+    methodName === "bloatRisk" ||
+    methodName === "bloat" ||
+    methodName === "detectBloat" ||
+    methodName === "statsDetectBloat" ||
+    methodName === "statsDetectSchemaRisks" ||
+    scopedKey === "performance.detectSchemaRisks" ||
+    scopedKey === "performance.schemaRisks" ||
+    scopedKey === "performance.risks" ||
+    scopedKey === "performance.detectBloatRisk" ||
+    scopedKey === "performance.bloatRisk" ||
+    scopedKey === "performance.bloat" ||
+    scopedKey === "performance.detectBloat"
   ) {
-    return { includeZeroRisk: arg };
+    if (
+      typeof arg === "boolean" ||
+      ["true", "false", "yes", "no", "on", "off"].includes(cleanUnquoted(arg))
+    ) {
+      return { includeZeroRisk: arg };
+    }
   }
   if (
     (methodName === "queryPlan" ||

@@ -68,42 +68,12 @@ export function createDetectBloatRiskTool(adapter: SqliteAdapter): ToolDefinitio
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = DetectBloatSchema.parse(params ?? undefined);
-        const isExplicitVal = (val: unknown): boolean => {
-          if (val === undefined || val === null) return false;
-          if (typeof val === "string") {
-            return (
-              val
-                .trim()
-                .replace(/^([`"'])(.*)\1$/, "$2")
-                .trim() !== ""
-            );
-          }
-          return true;
-        };
-        const hasExplicitLimit =
-          typeof params === "object" &&
-          params !== null &&
-          "limit" in params &&
-          isExplicitVal(params.limit);
-        const limit = hasExplicitLimit
-          ? input.limit
-          : (input.maxTables ??
-            input.maxResults ??
-            input.maxRows ??
-            input.limit);
+        const { limit, includeZeroRisk } = input;
         const rawIncludeSys = input.includeSystemTables ?? input.includeSystem;
         const excludeSystem =
           input.excludeSystemTables ??
           input.excludeSystem ??
           (rawIncludeSys !== undefined ? !rawIncludeSys : true);
-        const hasExplicitIncludeZeroRisk =
-          typeof params === "object" &&
-          params !== null &&
-          "includeZeroRisk" in params &&
-          isExplicitVal(params.includeZeroRisk);
-        const includeZeroRisk = hasExplicitIncludeZeroRisk
-          ? input.includeZeroRisk
-          : (input.includeZero ?? input.includeZeroRisk);
 
         // Database-level metrics
         const pageSize = await getPragmaNumber(adapter, "page_size");

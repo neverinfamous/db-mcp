@@ -34,19 +34,6 @@ import { collectSchemaRiskMetadata } from "./schema-risks-collector.js";
 
 const BASE_TABLES_WHERE = `type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_mcp\\_%' ESCAPE '\\'`;
 
-const isNonEmptyParam = (val: unknown): boolean => {
-  if (val === undefined || val === null) return false;
-  if (typeof val === "string") {
-    return (
-      val
-        .trim()
-        .replace(/^([`"'])(.*)\1$/, "$2")
-        .trim() !== ""
-    );
-  }
-  return true;
-};
-
 export function createDetectSchemaRisksTool(
   adapter: SqliteAdapter,
 ): ToolDefinition {
@@ -65,24 +52,12 @@ export function createDetectSchemaRisksTool(
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = DetectSchemaRisksSchema.parse(params ?? undefined);
-        const rec =
-          typeof params === "object" && params !== null
-            ? (params as Record<string, unknown>)
-            : {};
-        const limit = isNonEmptyParam(rec["limit"])
-          ? input.limit
-          : (input.maxTables ??
-            input.maxResults ??
-            input.maxRows ??
-            input.limit);
+        const { limit, includeZeroRisk } = input;
         const rawIncludeSys = input.includeSystemTables ?? input.includeSystem;
         const excludeSystem =
           input.excludeSystemTables ??
           input.excludeSystem ??
           (rawIncludeSys !== undefined ? !rawIncludeSys : true);
-        const includeZeroRisk = isNonEmptyParam(rec["includeZeroRisk"])
-          ? input.includeZeroRisk
-          : (input.includeZero ?? input.includeZeroRisk);
 
         // Get all user tables in main schema (excluding sqlite_* and internal _mcp_* metadata tables)
         const tablesResult = await adapter.executeReadQuery(
@@ -112,6 +87,10 @@ export function createDetectSchemaRisksTool(
           await collectVirtualAndShadowTables(adapter, "main.");
 
         const tablesToAnalyze: string[] = [];
+        const excludedTables = new Set<string>([
+          ...virtualTables,
+          ...shadowTables,
+        ]);
         for (const row of tablesResult.rows ?? []) {
           const name = rowString(row, "name");
           if (
@@ -122,15 +101,16 @@ export function createDetectSchemaRisksTool(
               shadowTables,
             )
           ) {
+            excludedTables.add(name);
             continue;
           }
           tablesToAnalyze.push(name);
         }
 
-        const excludedVtables = [...virtualTables, ...shadowTables];
+        const excludedList = [...excludedTables];
         const excludeVtableSql =
-          excludedVtables.length > 0
-            ? ` AND name NOT IN (${excludedVtables.map((n) => `'${n.replace(/'/g, "''")}'`).join(", ")})`
+          excludedList.length > 0
+            ? ` AND name NOT IN (${excludedList.map((n) => `'${n.replace(/'/g, "''")}'`).join(", ")})`
             : "";
         const userTablesCte = `WITH user_tables AS (
   SELECT name FROM main.sqlite_master

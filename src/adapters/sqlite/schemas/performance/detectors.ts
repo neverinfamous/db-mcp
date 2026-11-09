@@ -11,94 +11,256 @@ import {
 // Performance Detector Inputs
 // =============================================================================
 
-export const DetectSchemaRisksSchema = z
-  .object({
-    limit: z.preprocess(
-      coerceNumber,
-      z
-        .number()
-        .int()
-        .min(1)
-        .max(500)
-        .optional()
-        .default(50)
+const unquoteRiskStr = (v: unknown): string =>
+  typeof v === "string"
+    ? v
+        .trim()
+        .replace(/^([`"'])(.*)\1$/, "$2")
+        .trim()
+    : "";
+
+const isRiskBoolStr = (v: unknown): boolean =>
+  typeof v === "boolean" ||
+  (typeof v === "string" &&
+    ["true", "false", "yes", "no", "on", "off"].includes(
+      unquoteRiskStr(v).toLowerCase(),
+    ));
+
+const isRiskNumArg = (v: unknown): boolean => {
+  if (typeof v === "number" || typeof v === "bigint") return true;
+  const u = unquoteRiskStr(v);
+  return u !== "" && !isRiskBoolStr(v) && /^-?\d+$/.test(u);
+};
+
+export const unwrapRiskDetectorInput = (val: unknown): unknown => {
+  if (val === null || val === undefined) return {};
+  if (
+    val instanceof Map ||
+    Object.prototype.toString.call(val) === "[object Map]"
+  ) {
+    return unwrapRiskDetectorInput(
+      Object.fromEntries(val as Iterable<[unknown, unknown]>),
+    );
+  }
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    return unwrapRiskDetectorInput(Array.from(val as Iterable<unknown>));
+  }
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (
+      (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+      (trimmed.startsWith("[") && trimmed.endsWith("]"))
+    ) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (
+          Array.isArray(parsed) ||
+          (typeof parsed === "object" && parsed !== null)
+        ) {
+          return unwrapRiskDetectorInput(parsed);
+        }
+      } catch {
+        // Fall through
+      }
+    }
+    return isRiskBoolStr(val) ? { includeZeroRisk: val } : { limit: val };
+  }
+  if (Array.isArray(val)) {
+    const arr = val as unknown[];
+    if (arr.length === 0) return {};
+    if (arr.length === 1) {
+      const first = arr[0];
+      if (first === null || first === undefined) return {};
+      if (typeof first === "object" || typeof first === "string") {
+        return unwrapRiskDetectorInput(first);
+      }
+      return typeof first === "boolean"
+        ? { includeZeroRisk: first }
+        : { limit: first };
+    }
+    const mergedOpts: Record<string, unknown> = {};
+    const posItems: unknown[] = [];
+    for (let item of arr) {
+      if (
+        item instanceof Set ||
+        Object.prototype.toString.call(item) === "[object Set]"
+      ) {
+        const sArr = Array.from(item as Iterable<unknown>);
+        if (sArr.length === 1) item = sArr[0];
+      } else if (Array.isArray(item) && item.length === 1) {
+        item = item[0];
+      }
+      if (
+        item instanceof Map ||
+        Object.prototype.toString.call(item) === "[object Map]"
+      ) {
+        Object.assign(
+          mergedOpts,
+          Object.fromEntries(item as Iterable<[unknown, unknown]>),
+        );
+      } else if (
+        typeof item === "object" &&
+        item !== null &&
+        !Array.isArray(item) &&
+        !(item instanceof Date) &&
+        Object.prototype.toString.call(item) !== "[object Date]" &&
+        !(item instanceof RegExp) &&
+        !ArrayBuffer.isView(item)
+      ) {
+        Object.assign(mergedOpts, item as Record<string, unknown>);
+      } else {
+        posItems.push(item);
+      }
+    }
+    const boolKeys = ["includeZeroRisk", "excludeSystemTables"];
+    const defaultRest = ["limit", "includeZeroRisk", "excludeSystemTables"];
+    const dynamicMapping: string[] = [];
+    const isZero = (v: unknown): boolean =>
+      v === 0 || v === 0n || unquoteRiskStr(v) === "0";
+    const isZeroOrOne = (v: unknown): boolean =>
+      isZero(v) || v === 1 || v === 1n || unquoteRiskStr(v) === "1";
+    const hasNonBoolNum = posItems.some(
+      (a) => isRiskNumArg(a) && !isZeroOrOne(a),
+    );
+    const hasPositiveNum = posItems.some((a) => isRiskNumArg(a) && !isZero(a));
+    for (let i = 0; i < posItems.length; i++) {
+      const arg = posItems[i];
+      const treatNumericAsBool =
+        isZeroOrOne(arg) &&
+        (dynamicMapping.includes("limit") ||
+          hasNonBoolNum ||
+          (isZero(arg) && hasPositiveNum));
+      if (
+        isRiskNumArg(arg) &&
+        !treatNumericAsBool &&
+        !dynamicMapping.includes("limit")
+      ) {
+        dynamicMapping.push("limit");
+      } else if (isRiskBoolStr(arg) || treatNumericAsBool) {
+        const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
+        dynamicMapping.push(
+          nextBool ??
+            defaultRest.find((k) => !dynamicMapping.includes(k)) ??
+            "limit",
+        );
+      } else if (
+        (arg === undefined || arg === null) &&
+        !dynamicMapping.includes("limit") &&
+        posItems.slice(i + 1).some(isRiskNumArg)
+      ) {
+        const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
+        dynamicMapping.push(nextBool ?? "limit");
+      } else {
+        dynamicMapping.push(
+          defaultRest.find((k) => !dynamicMapping.includes(k)) ?? "limit",
+        );
+      }
+    }
+    const out: Record<string, unknown> = { ...mergedOpts };
+    for (let i = 0; i < posItems.length && i < dynamicMapping.length; i++) {
+      const k = dynamicMapping[i];
+      if (k !== undefined && posItems[i] !== undefined) {
+        out[k] = posItems[i];
+      }
+    }
+    return unwrapRiskDetectorInput(out);
+  }
+  if (typeof val === "object") {
+    const raw = val as Record<string, unknown>;
+    if (Object.keys(raw).length === 1 && typeof raw["limit"] === "string") {
+      const trimmedLimit = raw["limit"].trim();
+      if (
+        (trimmedLimit.startsWith("{") && trimmedLimit.endsWith("}")) ||
+        (trimmedLimit.startsWith("[") && trimmedLimit.endsWith("]"))
+      ) {
+        try {
+          const parsed: unknown = JSON.parse(trimmedLimit);
+          if (
+            Array.isArray(parsed) ||
+            (typeof parsed === "object" && parsed !== null)
+          ) {
+            return unwrapRiskDetectorInput(parsed);
+          }
+        } catch {
+          // Leave as string so Zod reports validation error
+        }
+      }
+    }
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(raw)) {
+      const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>
+        letter.toUpperCase(),
+      );
+      if (out[camelKey] === undefined || k === camelKey) {
+        out[camelKey] = v;
+      }
+    }
+    const isEmptyVal = (v: unknown): boolean =>
+      v === undefined ||
+      v === null ||
+      (typeof v === "string" && unquoteRiskStr(v) === "");
+    if (isEmptyVal(out["limit"])) {
+      const fallbackLimit =
+        out["maxTables"] ?? out["maxResults"] ?? out["maxRows"];
+      if (!isEmptyVal(fallbackLimit)) {
+        out["limit"] = fallbackLimit;
+      }
+    }
+    if (isEmptyVal(out["includeZeroRisk"])) {
+      if (!isEmptyVal(out["includeZero"])) {
+        out["includeZeroRisk"] = out["includeZero"];
+      }
+    }
+    return out;
+  }
+  return val;
+};
+
+const riskLimitAliasField = z
+  .preprocess(coerceNumber, z.number().int().min(1).max(500).optional())
+  .describe("Alias for limit");
+
+const riskBoolFields = {
+  maxTables: riskLimitAliasField,
+  maxResults: riskLimitAliasField,
+  maxRows: riskLimitAliasField,
+  excludeSystemTables: z
+    .preprocess(coerceBoolean, z.boolean().optional())
+    .describe("Exclude SpatiaLite system tables (default: true)"),
+  excludeSystem: z
+    .preprocess(coerceBoolean, z.boolean().optional())
+    .describe("Alias for excludeSystemTables"),
+  includeSystemTables: z
+    .preprocess(coerceBoolean, z.boolean().optional())
+    .describe("Inverted alias for excludeSystemTables"),
+  includeSystem: z
+    .preprocess(coerceBoolean, z.boolean().optional())
+    .describe("Inverted alias for excludeSystemTables"),
+  includeZeroRisk: z
+    .preprocess(coerceBoolean, z.boolean().optional().default(false))
+    .describe("Include tables with 0 risk score (default: false)"),
+  includeZero: z
+    .preprocess(coerceBoolean, z.boolean().optional())
+    .describe("Alias for includeZeroRisk"),
+};
+
+export const DetectSchemaRisksSchema = z.preprocess(
+  unwrapRiskDetectorInput,
+  z
+    .object({
+      limit: z
+        .preprocess(
+          coerceNumber,
+          z.number().int().min(1).max(500).optional().default(50),
+        )
         .describe("Maximum tables to analyze (default: 50)"),
-    ),
-    maxTables: z.preprocess(
-      coerceNumber,
-      z
-        .number()
-        .int()
-        .min(1)
-        .max(500)
-        .optional()
-        .describe("Alias for limit"),
-    ),
-    maxResults: z.preprocess(
-      coerceNumber,
-      z
-        .number()
-        .int()
-        .min(1)
-        .max(500)
-        .optional()
-        .describe("Alias for limit"),
-    ),
-    maxRows: z.preprocess(
-      coerceNumber,
-      z
-        .number()
-        .int()
-        .min(1)
-        .max(500)
-        .optional()
-        .describe("Alias for limit"),
-    ),
-    excludeSystemTables: z.preprocess(
-      coerceBoolean,
-      z
-        .boolean()
-        .optional()
-        .describe("Exclude SpatiaLite system tables (default: true)"),
-    ),
-    excludeSystem: z.preprocess(
-      coerceBoolean,
-      z
-        .boolean()
-        .optional()
-        .describe("Alias for excludeSystemTables"),
-    ),
-    includeSystemTables: z.preprocess(
-      coerceBoolean,
-      z
-        .boolean()
-        .optional()
-        .describe("Inverted alias for excludeSystemTables"),
-    ),
-    includeSystem: z.preprocess(
-      coerceBoolean,
-      z
-        .boolean()
-        .optional()
-        .describe("Inverted alias for excludeSystemTables"),
-    ),
-    includeZeroRisk: z.preprocess(
-      coerceBoolean,
-      z
-        .boolean()
-        .optional()
-        .default(false)
-        .describe("Include tables with 0 risk score (default: false)"),
-    ),
-    includeZero: z.preprocess(
-      coerceBoolean,
-      z
-        .boolean()
-        .optional()
-        .describe("Alias for includeZeroRisk"),
-    ),
-  })
-  .default(() => ({ limit: 50, includeZeroRisk: false }));
+      ...riskBoolFields,
+    })
+    .default(() => ({ limit: 50, includeZeroRisk: false })),
+);
 export type DetectSchemaRisksInput = z.infer<typeof DetectSchemaRisksSchema>;
 
 export const DetectAnomaliesSchema = z.object({
@@ -118,32 +280,14 @@ export const DetectAnomaliesSchema = z.object({
   columns: z
     .preprocess(nullToUndefined, z.array(z.string()).optional())
     .describe("Numeric columns to analyze (default: all numeric columns)"),
-  threshold: z.preprocess(
-    coerceNumber,
-    z
-      .number()
-      .min(0.5)
-      .max(100)
-      .optional()
-      .default(2.0)
-      .describe("Z-score threshold for flagging anomalies (default: 2.0)"),
-  ),
-  limit: z.preprocess(
-    coerceNumber,
-    z
-      .number()
-      .int()
-      .min(1)
-      .max(500)
-      .optional()
-      .default(50)
-      .describe("Maximum anomalies to return per column (default: 50)"),
-  ),
+  threshold: z
+    .preprocess(coerceNumber, z.number().min(0.5).max(100).optional().default(2.0))
+    .describe("Z-score threshold for flagging anomalies (default: 2.0)"),
+  limit: z
+    .preprocess(coerceNumber, z.number().int().min(1).max(500).optional().default(50))
+    .describe("Maximum anomalies to return per column (default: 50)"),
   conditions: z
-    .preprocess(
-      normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
-    )
+    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
     .describe("Optional WHERE conditions"),
   condition: z.unknown().optional().describe("Alias for conditions"),
   filter: z.unknown().optional().describe("Alias for conditions"),
@@ -154,94 +298,20 @@ export const DetectAnomaliesSchema = z.object({
 });
 export type DetectAnomaliesInput = z.infer<typeof DetectAnomaliesSchema>;
 
-export const DetectBloatSchema = z
-  .object({
-    limit: z.preprocess(
-      coerceNumber,
-      z
-        .number()
-        .int()
-        .min(1)
-        .max(500)
-        .optional()
-        .default(25)
+export const DetectBloatSchema = z.preprocess(
+  unwrapRiskDetectorInput,
+  z
+    .object({
+      limit: z
+        .preprocess(
+          coerceNumber,
+          z.number().int().min(1).max(500).optional().default(25),
+        )
         .describe("Maximum tables to analyze (default: 25)"),
-    ),
-    maxTables: z.preprocess(
-      coerceNumber,
-      z
-        .number()
-        .int()
-        .min(1)
-        .max(500)
-        .optional()
-        .describe("Alias for limit"),
-    ),
-    maxResults: z.preprocess(
-      coerceNumber,
-      z
-        .number()
-        .int()
-        .min(1)
-        .max(500)
-        .optional()
-        .describe("Alias for limit"),
-    ),
-    maxRows: z.preprocess(
-      coerceNumber,
-      z
-        .number()
-        .int()
-        .min(1)
-        .max(500)
-        .optional()
-        .describe("Alias for limit"),
-    ),
-    excludeSystemTables: z.preprocess(
-      coerceBoolean,
-      z
-        .boolean()
-        .optional()
-        .describe("Exclude SpatiaLite system tables (default: true)"),
-    ),
-    excludeSystem: z.preprocess(
-      coerceBoolean,
-      z
-        .boolean()
-        .optional()
-        .describe("Alias for excludeSystemTables"),
-    ),
-    includeSystemTables: z.preprocess(
-      coerceBoolean,
-      z
-        .boolean()
-        .optional()
-        .describe("Inverted alias for excludeSystemTables"),
-    ),
-    includeSystem: z.preprocess(
-      coerceBoolean,
-      z
-        .boolean()
-        .optional()
-        .describe("Inverted alias for excludeSystemTables"),
-    ),
-    includeZeroRisk: z.preprocess(
-      coerceBoolean,
-      z
-        .boolean()
-        .optional()
-        .default(false)
-        .describe("Include tables with 0 risk score (default: false)"),
-    ),
-    includeZero: z.preprocess(
-      coerceBoolean,
-      z
-        .boolean()
-        .optional()
-        .describe("Alias for includeZeroRisk"),
-    ),
-  })
-  .default(() => ({ limit: 25, includeZeroRisk: false }));
+      ...riskBoolFields,
+    })
+    .default(() => ({ limit: 25, includeZeroRisk: false })),
+);
 export type DetectBloatInput = z.infer<typeof DetectBloatSchema>;
 
 // =============================================================================

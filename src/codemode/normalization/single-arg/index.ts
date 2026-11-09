@@ -29,6 +29,8 @@ const CSV_ADMIN_METHODS = new Set([
   "attachDatabase", "attach", "detachDatabase", "detach", "vacuumInto", "compact",
   "dump", "sqlDump", "exportSql", "exportDump", "reindex", "wal", "indexHitRate", "hitRate",
   "detectQueryAnomalies", "anomalies", "detectAnomalies", "queryAnomalies", "statsDetectAnomalies",
+  "detectBloatRisk", "bloatRisk", "bloat", "detectBloat", "statsDetectBloat",
+  "detectSchemaRisks", "schemaRisks", "risks", "statsDetectSchemaRisks",
 ]);
 const COLUMNS_ARRAY_METHODS = new Set([
   "statsSummary", "summary", "describe", "statsCorrelation", "correlation", "correlate", "corr",

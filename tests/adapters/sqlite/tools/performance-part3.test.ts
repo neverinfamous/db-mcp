@@ -19,28 +19,21 @@ import {
 } from "../../../utils/test-adapter.js";
 import { SqliteApi } from "../../../../src/codemode/api.js";
 
-interface SchemaRiskTableEntry {
-  name: string;
-  rowCount: number;
-  columnCount: number;
-  indexCount: number;
-  hasPrimaryKey: boolean;
-  foreignKeyCount: number;
-  unindexedForeignKeys: string[];
-  riskScore: number;
-  riskLevel: string;
-  factors: {
-    missingFkIndexes: number;
-    wideTable: number;
-    noPrimaryKey: number;
-    largeUnindexed: number;
-  };
-  recommendations: string[];
-}
-
 interface SchemaRisksResponse {
   success: boolean;
-  tables: SchemaRiskTableEntry[];
+  tables: {
+    name: string;
+    rowCount: number;
+    columnCount: number;
+    indexCount: number;
+    hasPrimaryKey: boolean;
+    foreignKeyCount: number;
+    unindexedForeignKeys: string[];
+    riskScore: number;
+    riskLevel: string;
+    factors: Record<string, number>;
+    recommendations: string[];
+  }[];
   highRiskCount: number;
   totalAnalyzed: number;
   summary: string;
@@ -48,35 +41,20 @@ interface SchemaRisksResponse {
   code?: string;
 }
 
-interface BloatTableEntry {
-  name: string;
-  sizeBytes: number;
-  pageCount: number;
-  rowCount: number;
-  pctOfTotal: number;
-  riskScore: number;
-  riskLevel: string;
-  factors: {
-    fragmentation: number;
-    tableSizeImpact: number;
-    autoVacuumStatus: number;
-    journalMode: number;
-  };
-  recommendations: string[];
-}
-
 interface BloatResponse {
   success: boolean;
-  database: {
-    totalSizeBytes: number;
-    pageSize: number;
-    totalPages: number;
-    freePages: number;
-    fragmentationPct: number;
-    journalMode: string;
-    autoVacuum: string;
-  };
-  tables: BloatTableEntry[];
+  database: Record<string, unknown>;
+  tables: {
+    name: string;
+    sizeBytes: number;
+    pageCount: number;
+    rowCount: number;
+    pctOfTotal: number;
+    riskScore: number;
+    riskLevel: string;
+    factors: Record<string, number>;
+    recommendations: string[];
+  }[];
   highRiskCount: number;
   totalAnalyzed: number;
   summary: string;
@@ -91,24 +69,13 @@ describe("Performance Part 3 Tools", () => {
 
   beforeEach(async () => {
     adapter = createTestAdapter();
-    await adapter.connect({
-      type: "sqlite",
-      connectionString: ":memory:",
-    });
-
-    await adapter.executeWriteQuery(`
-      CREATE TABLE parent_composite (
-        org_id INTEGER,
-        dept_id INTEGER,
-        name TEXT,
-        PRIMARY KEY (org_id, dept_id)
-      )
-    `);
-
+    await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+    await adapter.executeWriteQuery(
+      "CREATE TABLE parent_composite (org_id INTEGER, dept_id INTEGER, name TEXT, PRIMARY KEY (org_id, dept_id))",
+    );
     tools = new Map();
     const toolDefs = adapter.getToolDefinitions();
     const context = { scopes: ["read", "write", "admin"] };
-
     for (const tool of toolDefs) {
       tools.set(tool.name, (params) => tool.handler(params, context as never));
     }
@@ -122,64 +89,34 @@ describe("Performance Part 3 Tools", () => {
   describe("sqlite_detect_schema_risks", () => {
     it("should detect unindexed composite foreign keys and require full prefix coverage on non-partial indexes", async () => {
       // 1. Unindexed composite FK
-      await adapter.executeWriteQuery(`
-        CREATE TABLE child_unindexed (
-          id INTEGER PRIMARY KEY,
-          org_id INTEGER,
-          dept_id INTEGER,
-          FOREIGN KEY (org_id, dept_id) REFERENCES parent_composite(org_id, dept_id)
-        )
-      `);
-
+      await adapter.executeWriteQuery(
+        "CREATE TABLE child_unindexed (id INTEGER PRIMARY KEY, org_id INTEGER, dept_id INTEGER, FOREIGN KEY (org_id, dept_id) REFERENCES parent_composite(org_id, dept_id))",
+      );
       // 2. Single-column index on leading FK column only (insufficient for 2-col FK)
-      await adapter.executeWriteQuery(`
-        CREATE TABLE child_half_indexed (
-          id INTEGER PRIMARY KEY,
-          org_id INTEGER,
-          dept_id INTEGER,
-          FOREIGN KEY (org_id, dept_id) REFERENCES parent_composite(org_id, dept_id)
-        )
-      `);
+      await adapter.executeWriteQuery(
+        "CREATE TABLE child_half_indexed (id INTEGER PRIMARY KEY, org_id INTEGER, dept_id INTEGER, FOREIGN KEY (org_id, dept_id) REFERENCES parent_composite(org_id, dept_id))",
+      );
       await adapter.executeWriteQuery(
         "CREATE INDEX idx_half_org ON child_half_indexed(org_id)",
       );
-
       // 3. Partial (WHERE) index on both FK columns (insufficient for general FK checks)
-      await adapter.executeWriteQuery(`
-        CREATE TABLE child_partial_idx (
-          id INTEGER PRIMARY KEY,
-          org_id INTEGER,
-          dept_id INTEGER,
-          FOREIGN KEY (org_id, dept_id) REFERENCES parent_composite(org_id, dept_id)
-        )
-      `);
+      await adapter.executeWriteQuery(
+        "CREATE TABLE child_partial_idx (id INTEGER PRIMARY KEY, org_id INTEGER, dept_id INTEGER, FOREIGN KEY (org_id, dept_id) REFERENCES parent_composite(org_id, dept_id))",
+      );
       await adapter.executeWriteQuery(
         "CREATE INDEX idx_partial_fk ON child_partial_idx(org_id, dept_id) WHERE org_id > 0",
       );
-
       // 4. Full non-partial composite index covering (org_id, dept_id)
-      await adapter.executeWriteQuery(`
-        CREATE TABLE child_covered_idx (
-          id INTEGER PRIMARY KEY,
-          org_id INTEGER,
-          dept_id INTEGER,
-          FOREIGN KEY (org_id, dept_id) REFERENCES parent_composite(org_id, dept_id)
-        )
-      `);
+      await adapter.executeWriteQuery(
+        "CREATE TABLE child_covered_idx (id INTEGER PRIMARY KEY, org_id INTEGER, dept_id INTEGER, FOREIGN KEY (org_id, dept_id) REFERENCES parent_composite(org_id, dept_id))",
+      );
       await adapter.executeWriteQuery(
         "CREATE INDEX idx_full_fk ON child_covered_idx(org_id, dept_id)",
       );
-
       // 5. Composite PRIMARY KEY covering (org_id, dept_id) as leading prefix
-      await adapter.executeWriteQuery(`
-        CREATE TABLE child_covered_pk (
-          org_id INTEGER,
-          dept_id INTEGER,
-          seq_no INTEGER,
-          PRIMARY KEY (org_id, dept_id, seq_no),
-          FOREIGN KEY (org_id, dept_id) REFERENCES parent_composite(org_id, dept_id)
-        )
-      `);
+      await adapter.executeWriteQuery(
+        "CREATE TABLE child_covered_pk (org_id INTEGER, dept_id INTEGER, seq_no INTEGER, PRIMARY KEY (org_id, dept_id, seq_no), FOREIGN KEY (org_id, dept_id) REFERENCES parent_composite(org_id, dept_id))",
+      );
 
       const res = (await tools.get("sqlite_detect_schema_risks")?.({
         includeZeroRisk: true,
@@ -288,30 +225,15 @@ describe("Performance Part 3 Tools", () => {
     });
 
     it("should not treat an expression-prefixed index as covering a foreign key column", async () => {
-      await adapter.executeWriteQuery(`
-        CREATE TABLE child_expr_prefix (
-          id INTEGER PRIMARY KEY,
-          label TEXT,
-          org_id INTEGER,
-          dept_id INTEGER,
-          FOREIGN KEY (org_id, dept_id) REFERENCES parent_composite(org_id, dept_id)
-        )
-      `);
-      // Expression at seqno 0 shifts org_id, dept_id to seqno 1, 2 -> does NOT cover FK
+      await adapter.executeWriteQuery(
+        "CREATE TABLE child_expr_prefix (id INTEGER PRIMARY KEY, label TEXT, org_id INTEGER, dept_id INTEGER, FOREIGN KEY (org_id, dept_id) REFERENCES parent_composite(org_id, dept_id))",
+      );
       await adapter.executeWriteQuery(
         "CREATE INDEX idx_expr_first ON child_expr_prefix(lower(label), org_id, dept_id)",
       );
-
-      await adapter.executeWriteQuery(`
-        CREATE TABLE child_col_prefix (
-          id INTEGER PRIMARY KEY,
-          label TEXT,
-          org_id INTEGER,
-          dept_id INTEGER,
-          FOREIGN KEY (org_id, dept_id) REFERENCES parent_composite(org_id, dept_id)
-        )
-      `);
-      // FK columns at seqno 0, 1 followed by expression at seqno 2 -> DOES cover FK
+      await adapter.executeWriteQuery(
+        "CREATE TABLE child_col_prefix (id INTEGER PRIMARY KEY, label TEXT, org_id INTEGER, dept_id INTEGER, FOREIGN KEY (org_id, dept_id) REFERENCES parent_composite(org_id, dept_id))",
+      );
       await adapter.executeWriteQuery(
         "CREATE INDEX idx_col_first ON child_col_prefix(org_id, dept_id, lower(label))",
       );
@@ -319,32 +241,22 @@ describe("Performance Part 3 Tools", () => {
       const res = (await tools.get("sqlite_detect_schema_risks")?.({
         includeZeroRisk: true,
       })) as SchemaRisksResponse;
-
       expect(res.success).toBe(true);
-
       const exprFirst = res.tables.find((t) => t.name === "child_expr_prefix");
       expect(exprFirst?.unindexedForeignKeys).toEqual(["org_id", "dept_id"]);
       expect(exprFirst?.riskScore).toBeGreaterThan(0);
-
       const colFirst = res.tables.find((t) => t.name === "child_col_prefix");
       expect(colFirst?.unindexedForeignKeys).toEqual([]);
       expect(colFirst?.riskScore).toBe(0);
     });
 
     it("should not allow a temp table with the same name to shadow main table metadata or row counts", async () => {
-      await adapter.executeWriteQuery(`
-        CREATE TABLE shadow_victim (
-          id INTEGER PRIMARY KEY,
-          org_id INTEGER,
-          dept_id INTEGER,
-          FOREIGN KEY (org_id, dept_id) REFERENCES parent_composite(org_id, dept_id)
-        )
-      `);
+      await adapter.executeWriteQuery(
+        "CREATE TABLE shadow_victim (id INTEGER PRIMARY KEY, org_id INTEGER, dept_id INTEGER, FOREIGN KEY (org_id, dept_id) REFERENCES parent_composite(org_id, dept_id))",
+      );
       await adapter.executeWriteQuery(
         "INSERT INTO main.shadow_victim (id, org_id, dept_id) VALUES (1, null, null), (2, null, null)",
       );
-
-      // Create a shadowing temp table with 1 column, no PK, no FK, and 5 rows
       await adapter.executeWriteQuery(
         "CREATE TEMP TABLE shadow_victim (only_col TEXT)",
       );
@@ -355,7 +267,6 @@ describe("Performance Part 3 Tools", () => {
       const res = (await tools.get("sqlite_detect_schema_risks")?.({
         includeZeroRisk: true,
       })) as SchemaRisksResponse;
-
       expect(res.success).toBe(true);
       const victim = res.tables.find((t) => t.name === "shadow_victim");
       expect(victim).toBeDefined();
@@ -367,14 +278,9 @@ describe("Performance Part 3 Tools", () => {
     });
 
     it("should not falsely exclude regular B-tree tables whose DDL contains 'virtual table' in string literals or comments", async () => {
-      await adapter.executeWriteQuery(`
-        CREATE TABLE btree_with_vtable_literal (
-          note TEXT DEFAULT 'not a virtual table',
-          org_id INTEGER,
-          dept_id INTEGER,
-          FOREIGN KEY (org_id, dept_id) REFERENCES parent_composite(org_id, dept_id)
-        )
-      `);
+      await adapter.executeWriteQuery(
+        "CREATE TABLE btree_with_vtable_literal (note TEXT DEFAULT 'not a virtual table', org_id INTEGER, dept_id INTEGER, FOREIGN KEY (org_id, dept_id) REFERENCES parent_composite(org_id, dept_id))",
+      );
       await adapter.executeWriteQuery(
         "CREATE VIRTUAL TABLE real_vtable_fts USING fts5(content)",
       );
@@ -382,10 +288,8 @@ describe("Performance Part 3 Tools", () => {
       const res = (await tools.get("sqlite_detect_schema_risks")?.({
         includeZeroRisk: true,
       })) as SchemaRisksResponse;
-
       expect(res.success).toBe(true);
       expect(res.tables.find((t) => t.name === "real_vtable_fts")).toBeUndefined();
-
       const btreeTbl = res.tables.find((t) => t.name === "btree_with_vtable_literal");
       expect(btreeTbl).toBeDefined();
       expect(btreeTbl?.hasPrimaryKey).toBe(false);
@@ -549,6 +453,47 @@ describe("Performance Part 3 Tools", () => {
       expect(risksIncSys.success).toBe(true);
       expect(risksIncSys.totalAnalyzed).toBe(3);
       expect(risksIncSys.tables.length).toBe(2);
+
+      // Map, Set, Array, JSON string, "yes"/"no"/"on"/"off", and leading options object
+      const bloatMap = (await api.performance.detectBloatRisk(
+        new Map<string, unknown>([
+          ["maxTables", 2],
+          ["includeZeroRisk", "yes"],
+          ["excludeSystemTables", "no"],
+        ]),
+      )) as BloatResponse;
+      expect(bloatMap.success).toBe(true);
+      expect(bloatMap.totalAnalyzed).toBe(3);
+      expect(bloatMap.tables.length).toBe(2);
+
+      const risksSet = (await api.performance.detectSchemaRisks(
+        new Set([2, "on", "off"]),
+      )) as SchemaRisksResponse;
+      expect(risksSet.success).toBe(true);
+      expect(risksSet.totalAnalyzed).toBe(3);
+      expect(risksSet.tables.length).toBe(2);
+
+      const bloatArr = (await api.performance.detectBloatRisk([
+        "yes",
+        2,
+      ])) as BloatResponse;
+      expect(bloatArr.success).toBe(true);
+      expect(bloatArr.tables.length).toBe(2);
+
+      const risksLeadingOpts = (await api.performance.detectSchemaRisks(
+        { includeZeroRisk: new Set(["yes"]), includeSystemTables: [true] },
+        2,
+      )) as SchemaRisksResponse;
+      expect(risksLeadingOpts.success).toBe(true);
+      expect(risksLeadingOpts.totalAnalyzed).toBe(3);
+      expect(risksLeadingOpts.tables.length).toBe(2);
+
+      const bloatJsonStr = (await api.performance.detectBloatRisk(
+        '{"max_results": 2, "include_zero_risk": "on", "exclude_system_tables": "off"}',
+      )) as BloatResponse;
+      expect(bloatJsonStr.success).toBe(true);
+      expect(bloatJsonStr.totalAnalyzed).toBe(3);
+      expect(bloatJsonStr.tables.length).toBe(2);
     });
   });
 });

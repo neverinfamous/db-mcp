@@ -50,6 +50,17 @@ export const coerceBindParams = (val: unknown): unknown => {
 
 export const coerceNumber = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    val = Array.from(val as Iterable<unknown>);
+  }
+  if (Array.isArray(val)) {
+    if (val.length === 0) return undefined;
+    if (val.length === 1) return coerceNumber(val[0]);
+    return val;
+  }
   if (typeof val === "number") {
     return Object.is(val, -0) ? 0 : val;
   }
@@ -77,6 +88,17 @@ export const coerceNumber = (val: unknown): unknown => {
 
 export const coerceBoolean = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    val = Array.from(val as Iterable<unknown>);
+  }
+  if (Array.isArray(val)) {
+    if (val.length === 0) return undefined;
+    if (val.length === 1) return coerceBoolean(val[0]);
+    return val;
+  }
   if (typeof val === "string") {
     const lower = val
       .trim()
@@ -84,8 +106,15 @@ export const coerceBoolean = (val: unknown): unknown => {
       .trim()
       .toLowerCase();
     if (lower === "") return undefined;
-    if (lower === "true" || lower === "1") return true;
-    if (lower === "false" || lower === "0") return false;
+    if (lower === "true" || lower === "1" || lower === "yes" || lower === "on")
+      return true;
+    if (
+      lower === "false" ||
+      lower === "0" ||
+      lower === "no" ||
+      lower === "off"
+    )
+      return false;
   }
   if (typeof val === "number") {
     if (val === 1) return true;
