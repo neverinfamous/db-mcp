@@ -5,11 +5,12 @@
  * load, create table, query, analyze, index, transform, import.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   createTestAdapter,
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
 
 describe("SpatiaLite Tools", () => {
   let adapter: TestAdapter;
@@ -678,6 +679,117 @@ describe("SpatiaLite Tools", () => {
       })) as { success: boolean; rowsAffected?: number };
       expect(gcM.success).toBe(true);
       expect(gcM.rowsAffected).toBe(1);
+    });
+
+    it("should support blank geometryColumn, JSON-string additionalData, 1-element Array/Set data with omitted format, and dotted geometryColumn shorthands", async () => {
+      const loadRes = (await tools.get("sqlite_spatialite_load")?.({})) as {
+        success: boolean;
+      };
+      if (!loadRes.success) return;
+
+      await tools.get("sqlite_spatialite_create_table")?.({
+        tableName: "imp_coerce_tbl",
+        geometryColumn: "geom",
+        geometryType: "GEOMETRY",
+        srid: 4326,
+        additionalColumns: [
+          { name: "label", type: "TEXT" },
+          { name: "big_id", type: "INTEGER" },
+        ],
+      });
+
+      // 1. Blank geometryColumn defaults to "geom" & JSON-string additionalData with 64-bit BigInt
+      const rBlankAndJson = (await tools.get("sqlite_spatialite_import")?.({
+        tableName: ["imp_coerce_tbl"],
+        geometryColumn: "",
+        format: ["wkt"],
+        data: "POINT(1 2)",
+        additionalData: '{"label": "from_json", "big_id": 9007199254740993}',
+      })) as { success: boolean; rowsAffected?: number };
+      expect(rBlankAndJson.success).toBe(true);
+      expect(rBlankAndJson.rowsAffected).toBe(1);
+
+      // 2. 1-element Array/Set data with omitted format auto-infers WKT
+      const rArrData = (await tools.get("sqlite_spatialite_import")?.({
+        tableName: new Set(["imp_coerce_tbl"]),
+        data: ["POINT(3 4)"],
+        additionalData: "",
+      })) as { success: boolean; rowsAffected?: number };
+      expect(rArrData.success).toBe(true);
+      expect(rArrData.rowsAffected).toBe(1);
+
+      // 3. Omitted tableName with quoted dotted table + dotted geometryColumn shorthand
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.imp_tbl" (id INTEGER PRIMARY KEY AUTOINCREMENT, "my.geom" BLOB, label TEXT)',
+      );
+      const rDotShorthand = (await tools.get("sqlite_spatialite_import")?.({
+        geometryColumn: '"dot.imp_tbl"."my.geom"',
+        data: "POINT(5 6)",
+        additionalData: { label: "dotted_shorthand" },
+      })) as { success: boolean; rowsAffected?: number };
+      expect(rDotShorthand.success).toBe(true);
+      expect(rDotShorthand.rowsAffected).toBe(1);
+
+      // 4. Code Mode positional normalization: leading options with tableName, 5-arg attached schema + custom_geom, and Set<Map>
+      const mockImportHandler = vi.fn().mockResolvedValue({ success: true });
+      const api = createSqliteApi([
+        {
+          name: "sqlite_spatialite_import",
+          description: "Import geometry",
+          group: "geo",
+          handler: mockImportHandler,
+        },
+      ]);
+
+      await api.geo.spatialiteImport(
+        { tableName: "imp_coerce_tbl", srid: 4326 },
+        "wkt",
+        "POINT(7 8)",
+      );
+      expect(mockImportHandler).toHaveBeenLastCalledWith(
+        {
+          tableName: "imp_coerce_tbl",
+          format: "wkt",
+          data: "POINT(7 8)",
+          srid: 4326,
+        },
+        expect.any(Object),
+      );
+
+      await api.geo.spatialiteImport(
+        "att_geo6",
+        "places_custom",
+        "wkt",
+        "POINT(1 2)",
+        "custom_geom",
+      );
+      expect(mockImportHandler).toHaveBeenLastCalledWith(
+        {
+          tableName: "att_geo6.places_custom",
+          format: "wkt",
+          data: "POINT(1 2)",
+          geometryColumn: "custom_geom",
+        },
+        expect.any(Object),
+      );
+
+      await api.geo.spatialiteImport(
+        new Set([
+          new Map<string, unknown>([
+            ["tableName", "imp_coerce_tbl"],
+            ["format", "wkt"],
+            ["data", "POINT(9 10)"],
+          ]),
+        ]),
+      );
+      expect(mockImportHandler).toHaveBeenLastCalledWith(
+        {
+          tableName: "imp_coerce_tbl",
+          format: "wkt",
+          data: "POINT(9 10)",
+        },
+        expect.any(Object),
+      );
     });
   });
 });

@@ -102,6 +102,13 @@ export function normalizeSingleArg(
       arg = {};
     } else if (setArr.length === 1) {
       arg = setArr[0];
+      if (
+        arg !== null &&
+        (arg instanceof Map ||
+          Object.prototype.toString.call(arg) === "[object Map]")
+      ) {
+        arg = Object.fromEntries(arg as Iterable<[unknown, unknown]>);
+      }
     } else {
       arg = setArr;
     }

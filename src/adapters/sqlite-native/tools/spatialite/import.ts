@@ -22,8 +22,24 @@ import { VALID_WKT_TYPES } from "./import-helpers.js";
 import { executeGeoJsonImport } from "./import-geojson.js";
 import { executeWktImport } from "./import-wkt.js";
 import { ensureSpatialite } from "./loader.js";
+import { coerceSingleString } from "./schema-coercers.js";
 import { SpatialImportSchema, VALID_FORMATS } from "./schemas.js";
 import { deriveTableNameFromGeometryColumn } from "./table-helpers.js";
+
+const unwrapSingleCollectionItem = (val: unknown): unknown => {
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    const arr = Array.from(val as Iterable<unknown>);
+    if (arr.length === 1) return unwrapSingleCollectionItem(arr[0]);
+    return val;
+  }
+  if (Array.isArray(val) && val.length === 1) {
+    return unwrapSingleCollectionItem(val[0]);
+  }
+  return val;
+};
 
 /**
  * Import spatial data
@@ -42,7 +58,16 @@ export function createSpatialImportTool(
     annotations: writeFs("SpatiaLite Import"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const aliased = resolveAliases(params, {
+        let rawParams: unknown = unwrapSingleCollectionItem(params);
+        if (
+          rawParams instanceof Map ||
+          Object.prototype.toString.call(rawParams) === "[object Map]"
+        ) {
+          rawParams = Object.fromEntries(
+            (rawParams as Map<unknown, unknown>).entries(),
+          );
+        }
+        const aliased = resolveAliases(rawParams, {
           table: "tableName",
           tbl: "tableName",
           name: "tableName",
@@ -76,11 +101,18 @@ export function createSpatialImportTool(
           otherColumns: "additionalData",
         });
         if (isRecord(aliased)) {
-          const rawSchema =
+          if (aliased["data"] !== undefined) {
+            aliased["data"] = unwrapSingleCollectionItem(aliased["data"]);
+          }
+          if (aliased["format"] !== undefined) {
+            aliased["format"] = coerceSingleString(aliased["format"]);
+          }
+          const rawSchema = coerceSingleString(
             aliased["schema"] ??
-            aliased["database"] ??
-            aliased["db"] ??
-            aliased["alias"];
+              aliased["database"] ??
+              aliased["db"] ??
+              aliased["alias"],
+          );
           deriveTableNameFromGeometryColumn(aliased, rawSchema);
           if (typeof rawSchema === "string") {
             const trimmedSchema = rawSchema.trim();
@@ -136,10 +168,10 @@ export function createSpatialImportTool(
             (typeof aliased["format"] === "string" &&
               aliased["format"].trim() === ""))
         ) {
-          if (isRecord(params) && params["wkt"] !== undefined) {
+          if (isRecord(rawParams) && rawParams["wkt"] !== undefined) {
             aliased["format"] = "wkt";
           } else if (
-            (isRecord(params) && params["geojson"] !== undefined) ||
+            (isRecord(rawParams) && rawParams["geojson"] !== undefined) ||
             rawDataRecord !== undefined
           ) {
             aliased["format"] = "geojson";

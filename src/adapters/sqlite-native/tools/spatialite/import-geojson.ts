@@ -49,12 +49,25 @@ export async function tryResolveShiftedSchemaTable(
       return null;
     }
     const knownSchemas = new Set(["main", "temp", ...dbNames]);
+    const tableExistsInMainOrTemp = async (tblName: string): Promise<boolean> => {
+      for (const s of ["main", "temp"]) {
+        const res = await adapter.executeReadQuery(
+          "SELECT name FROM pragma_table_info(?, ?)",
+          [tblName, s],
+        );
+        if ((res.rows?.length ?? 0) > 0) return true;
+      }
+      return false;
+    };
     if (knownSchemas.has(tableInfo.pragmaTable.toLowerCase())) {
       const checkRes = await adapter.executeReadQuery(
         "SELECT name FROM pragma_table_info(?, ?)",
         [geomColInfo.colName, tableInfo.pragmaTable],
       );
-      if ((checkRes.rows?.length ?? 0) > 0) {
+      if (
+        (checkRes.rows?.length ?? 0) > 0 ||
+        !(await tableExistsInMainOrTemp(tableInfo.pragmaTable))
+      ) {
         const quotedTbl =
           geomColInfo.colName.includes(".") ||
           geomColInfo.colName.startsWith(".")
@@ -79,7 +92,10 @@ export async function tryResolveShiftedSchemaTable(
         "SELECT name FROM pragma_table_info(?, ?)",
         [tableInfo.pragmaTable, geomColInfo.colName],
       );
-      if ((checkRes.rows?.length ?? 0) > 0) {
+      if (
+        (checkRes.rows?.length ?? 0) > 0 ||
+        !(await tableExistsInMainOrTemp(tableInfo.pragmaTable))
+      ) {
         const quotedTbl =
           tableInfo.pragmaTable.includes(".") ||
           tableInfo.pragmaTable.startsWith(".")

@@ -78,7 +78,7 @@ export function normalizeGeoSpatialiteImport(
       return `${schemaPrefix}.${quotedTbl}`;
     };
     if (isRecord(args[0]) && !isGeoJsonDataRecord(args[0]) && args.length >= 2) {
-      const opt0 = args[0];
+      const opt0 = { ...args[0] };
       let restArgs = args.slice(1);
       const opt0Tbl =
         opt0["tableName"] ??
@@ -96,11 +96,28 @@ export function normalizeGeoSpatialiteImport(
               isGeoJsonDataRecord(restArgs[1]))))
       ) {
         restArgs = [opt0Tbl, ...restArgs];
+        delete opt0["tableName"];
+        delete opt0["table_name"];
+        delete opt0["table"];
+        delete opt0["tbl"];
+        delete opt0["name"];
       }
-      args = [...restArgs, opt0];
+      args = Object.keys(opt0).length > 0 ? [...restArgs, opt0] : restArgs;
     }
+    const isSchemaIdentCandidate = (v: unknown): v is string =>
+      typeof v === "string" &&
+      /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
+        v.trim().replace(/^["'`[]|["'`\]]$/g, ""),
+      );
     if (args.length >= 3 && isFormatArg(args[0])) {
-      if (isMainOrTempToken(args[1]) && isNonDataTableToken(args[2])) {
+      if (
+        (isMainOrTempToken(args[1]) ||
+          (args.length >= 5 &&
+            isSchemaIdentCandidate(args[1]) &&
+            isNonDataTableToken(args[3]) &&
+            (isSpatialDataString(args[4]) || isGeoJsonDataRecord(args[4])))) &&
+        isNonDataTableToken(args[2])
+      ) {
         args = [joinSchemaTbl(args[1], args[2]), args[0], ...args.slice(3)];
       } else if (isNonDataTableToken(args[1])) {
         args = [args[1], args[0], ...args.slice(2)];
@@ -112,7 +129,10 @@ export function normalizeGeoSpatialiteImport(
       }
     } else if (
       args.length >= 3 &&
-      isMainOrTempToken(args[0]) &&
+      (isMainOrTempToken(args[0]) ||
+        (args.length >= 4 &&
+          isSchemaIdentCandidate(args[0]) &&
+          (isSpatialDataString(args[3]) || isGeoJsonDataRecord(args[3])))) &&
       isFormatArg(args[1]) &&
       isNonDataTableToken(args[2])
     ) {
@@ -142,13 +162,19 @@ export function normalizeGeoSpatialiteImport(
       isNonDataTableToken(args[1]) &&
       (isMainOrTempToken(args[0]) ||
         (args.length >= 4 &&
-          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
-            args[0].trim().replace(/^["'`[]|["'`\]]$/g, ""),
-          ) &&
-          isNonDataTableToken(args[2]) &&
-          (isFormatArg(args[3]) ||
-            isSpatialDataString(args[3]) ||
-            isGeoJsonDataRecord(args[3]))))
+          isSchemaIdentCandidate(args[0]) &&
+          ((isNonDataTableToken(args[2]) &&
+            (isFormatArg(args[3]) ||
+              isSpatialDataString(args[3]) ||
+              isGeoJsonDataRecord(args[3]))) ||
+            (args.length >= 5 &&
+              ((isFormatArg(args[2]) &&
+                (isSpatialDataString(args[3]) ||
+                  isGeoJsonDataRecord(args[3]))) ||
+                ((isSpatialDataString(args[2]) ||
+                  isGeoJsonDataRecord(args[2])) &&
+                  isFormatArg(args[3]))) &&
+              args.slice(4).some((a) => isNonDataTableToken(a))))))
     ) {
       args = [joinSchemaTbl(args[0], args[1]), ...args.slice(2)];
     }

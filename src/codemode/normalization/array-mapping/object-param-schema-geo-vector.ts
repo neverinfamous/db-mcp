@@ -308,6 +308,19 @@ export function shouldBreakSchemaGeoVectorObjectParam(
     const isImportOptionKey = (k: string): boolean => {
       const val: unknown = Reflect.get(arg, k);
       if (
+        k === "tableName" ||
+        k === "table_name" ||
+        k === "table" ||
+        k === "tbl" ||
+        k === "sourceTable" ||
+        k === "source_table" ||
+        k === "targetTable" ||
+        k === "target_table" ||
+        k === "target"
+      ) {
+        return typeof val === "string" || val === null;
+      }
+      if (
         k === "schema" ||
         k === "database" ||
         k === "db" ||

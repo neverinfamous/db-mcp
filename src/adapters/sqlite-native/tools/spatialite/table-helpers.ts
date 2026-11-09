@@ -45,6 +45,92 @@ export function normalizeSpatialTableName(raw: string): string {
   return trimmed;
 }
 
+function quoteIfDottedSegment(ident: string): string {
+  return ident.includes(".") || ident.startsWith(".")
+    ? `"${ident.replace(/"/g, '""')}"`
+    : ident;
+}
+
+function splitTopLevelUnquotedDots(raw: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let quoteChar: string | null = null;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i] ?? "";
+    if (quoteChar !== null) {
+      current += ch;
+      if (
+        (quoteChar === "[" && ch === "]") ||
+        (quoteChar !== "[" && ch === quoteChar)
+      ) {
+        if (quoteChar !== "[" && raw[i + 1] === quoteChar) {
+          current += raw[i + 1] ?? "";
+          i++;
+        } else {
+          quoteChar = null;
+        }
+      }
+    } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+      quoteChar = ch;
+      current += ch;
+    } else if (ch === ".") {
+      parts.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  parts.push(current.trim());
+  return parts;
+}
+
+function resolveDottedParts(
+  raw: string,
+  isTblSchemaPrefix: boolean,
+  rawTblSchema: string,
+): { tableName: string; colName: string } | null {
+  let trimmed = raw.trim().replace(/\s*\.\s*/g, ".");
+  const outerUnquoted = unquoteIdentifier(trimmed);
+  if (outerUnquoted !== trimmed && outerUnquoted.trim() !== "") {
+    trimmed = outerUnquoted.trim().replace(/\s*\.\s*/g, ".");
+  }
+  const dotParts = splitTopLevelUnquotedDots(trimmed).filter((p) => p !== "");
+  if (dotParts.length === 3) {
+    const [p0, p1, p2] = dotParts;
+    if (p0 !== undefined && p1 !== undefined && p2 !== undefined) {
+      const cleanSchema = unquoteIdentifier(p0).trim();
+      const cleanTbl = unquoteIdentifier(p1).trim();
+      const cleanCol = unquoteIdentifier(p2).trim();
+      if (cleanSchema !== "" && cleanTbl !== "" && cleanCol !== "") {
+        const effectiveSchema =
+          isTblSchemaPrefix && rawTblSchema !== "main"
+            ? rawTblSchema
+            : cleanSchema;
+        return {
+          tableName: `${effectiveSchema}.${quoteIfDottedSegment(cleanTbl)}`,
+          colName: quoteIfDottedSegment(cleanCol),
+        };
+      }
+    }
+  } else if (dotParts.length === 2) {
+    const [p0, p1] = dotParts;
+    if (p0 !== undefined && p1 !== undefined) {
+      const cleanTbl = unquoteIdentifier(p0).trim();
+      const cleanCol = unquoteIdentifier(p1).trim();
+      if (cleanTbl !== "" && cleanCol !== "") {
+        const quotedTbl = quoteIfDottedSegment(cleanTbl);
+        return {
+          tableName: isTblSchemaPrefix
+            ? `${rawTblSchema}.${quotedTbl}`
+            : quotedTbl,
+          colName: quoteIfDottedSegment(cleanCol),
+        };
+      }
+    }
+  }
+  return null;
+}
+
 export function deriveTableNameFromGeometryColumn(
   aliased: Record<string, unknown>,
   rawSchema: unknown,
@@ -62,16 +148,10 @@ export function deriveTableNameFromGeometryColumn(
     }
     return val;
   };
-  if (aliased["tableName"] !== undefined) {
-    const unwrappedTbl = unwrapSingleToken(aliased["tableName"]);
-    if (typeof unwrappedTbl === "string") {
-      aliased["tableName"] = unwrappedTbl;
-    }
-  }
-  if (aliased["geometryColumn"] !== undefined) {
-    const unwrappedGeom = unwrapSingleToken(aliased["geometryColumn"]);
-    if (typeof unwrappedGeom === "string") {
-      aliased["geometryColumn"] = unwrappedGeom;
+  for (const key of ["tableName", "geometryColumn"] as const) {
+    const unwrapped = unwrapSingleToken(aliased[key]);
+    if (typeof unwrapped === "string") {
+      aliased[key] = unwrapped;
     }
   }
   const rawTblVal = aliased["tableName"];
@@ -90,30 +170,14 @@ export function deriveTableNameFromGeometryColumn(
     rawTblVal.trim() !== "" &&
     !isTblSchemaPrefix;
   if (!hasTableName && typeof aliased["geometryColumn"] === "string") {
-    let trimmedGeom = aliased["geometryColumn"]
-      .trim()
-      .replace(/\s*\.\s*/g, ".");
-    const outerUnquoted = unquoteIdentifier(trimmedGeom);
-    if (outerUnquoted !== trimmedGeom && outerUnquoted.trim() !== "") {
-      trimmedGeom = outerUnquoted.trim().replace(/\s*\.\s*/g, ".");
-    }
-    const firstRef = parseTableReference(trimmedGeom);
-    if (firstRef.schema !== undefined && firstRef.table.trim() !== "") {
-      const secondRef = parseTableReference(firstRef.table.trim());
-      if (secondRef.schema !== undefined && secondRef.table.trim() !== "") {
-        const effectiveSchema =
-          isTblSchemaPrefix && rawTblSchema !== "main"
-            ? rawTblSchema
-            : firstRef.schema.trim();
-        aliased["tableName"] =
-          `${effectiveSchema}.${secondRef.schema.trim()}`;
-        aliased["geometryColumn"] = secondRef.table.trim();
-      } else {
-        aliased["tableName"] = isTblSchemaPrefix
-          ? `${rawTblSchema}.${firstRef.schema.trim()}`
-          : firstRef.schema.trim();
-        aliased["geometryColumn"] = firstRef.table.trim();
-      }
+    const resolved = resolveDottedParts(
+      aliased["geometryColumn"],
+      isTblSchemaPrefix,
+      rawTblSchema,
+    );
+    if (resolved !== null) {
+      aliased["tableName"] = resolved.tableName;
+      aliased["geometryColumn"] = resolved.colName;
       return;
     }
   }
@@ -146,26 +210,13 @@ export function deriveTableNameFromGeometryColumn(
             ? ((firstColCandidate as Record<string, unknown>)["name"] as string)
             : undefined;
     if (typeof rawColName === "string" && rawColName.includes(".")) {
-      let trimmedCol = rawColName.trim().replace(/\s*\.\s*/g, ".");
-      const outerUnquoted = unquoteIdentifier(trimmedCol);
-      if (outerUnquoted !== trimmedCol && outerUnquoted.trim() !== "") {
-        trimmedCol = outerUnquoted.trim().replace(/\s*\.\s*/g, ".");
-      }
-      const firstRef = parseTableReference(trimmedCol);
-      if (firstRef.schema !== undefined && firstRef.table.trim() !== "") {
-        const secondRef = parseTableReference(firstRef.table.trim());
-        if (secondRef.schema !== undefined && secondRef.table.trim() !== "") {
-          const effectiveSchema =
-            isTblSchemaPrefix && rawTblSchema !== "main"
-              ? rawTblSchema
-              : firstRef.schema.trim();
-          aliased["tableName"] =
-            `${effectiveSchema}.${secondRef.schema.trim()}`;
-        } else {
-          aliased["tableName"] = isTblSchemaPrefix
-            ? `${rawTblSchema}.${firstRef.schema.trim()}`
-            : firstRef.schema.trim();
-        }
+      const resolved = resolveDottedParts(
+        rawColName,
+        isTblSchemaPrefix,
+        rawTblSchema,
+      );
+      if (resolved !== null) {
+        aliased["tableName"] = resolved.tableName;
       }
     }
   }
