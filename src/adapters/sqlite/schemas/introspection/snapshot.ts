@@ -1,5 +1,9 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
+import {
+  parseTableReference,
+  unquoteIdentifier,
+} from "../../../../utils/identifiers-quoting.js";
 
 export const coerceBoolean = (val: unknown): unknown => {
   if (val === null) return undefined;
@@ -104,6 +108,13 @@ export const normalizeSnapshotTable = (val: unknown): unknown => {
     return val;
   }
   const obj: Record<string, unknown> = { ...resolved };
+  const isFromDescribeOrList =
+    typeof obj["type"] === "string" ||
+    typeof obj["table"] === "string" ||
+    typeof obj["tableName"] === "string" ||
+    typeof obj["strict"] === "boolean" ||
+    typeof obj["withoutRowid"] === "boolean" ||
+    typeof obj["success"] === "boolean";
   if (obj["name"] === undefined) {
     if (typeof obj["table"] === "string") {
       obj["name"] = obj["table"];
@@ -114,16 +125,18 @@ export const normalizeSnapshotTable = (val: unknown): unknown => {
   if (typeof obj["table"] === "string") delete obj["table"];
   if (typeof obj["tableName"] === "string") delete obj["tableName"];
   if (typeof obj["success"] === "boolean") delete obj["success"];
-  if (typeof obj["type"] === "string") {
-    if (
-      typeof obj["name"] === "string" &&
-      obj["name"].length >= 2 &&
-      obj["name"].startsWith('"') &&
-      obj["name"].endsWith('"')
-    ) {
-      obj["name"] = obj["name"].slice(1, -1).replace(/""/g, '"');
+  if (typeof obj["type"] === "string") delete obj["type"];
+  if (isFromDescribeOrList && typeof obj["name"] === "string") {
+    const trimmed = obj["name"].trim();
+    const unquoted = unquoteIdentifier(trimmed);
+    if (unquoted !== trimmed) {
+      obj["name"] = unquoted;
+    } else if (trimmed.includes(".")) {
+      const parsed = parseTableReference(trimmed);
+      if (parsed.schema?.toLowerCase() === "main" && parsed.table.trim() !== "") {
+        obj["name"] = parsed.table;
+      }
     }
-    delete obj["type"];
   }
   if (typeof obj["strict"] === "boolean") delete obj["strict"];
   if (typeof obj["withoutRowid"] === "boolean") delete obj["withoutRowid"];
@@ -140,6 +153,18 @@ export const normalizeSnapshotView = (val: unknown): unknown => {
     return val;
   }
   const obj: Record<string, unknown> = { ...resolved };
+  if (typeof obj["name"] === "string") {
+    const trimmed = obj["name"].trim();
+    const unquoted = unquoteIdentifier(trimmed);
+    if (unquoted !== trimmed) {
+      obj["name"] = unquoted;
+    } else if (trimmed.includes(".")) {
+      const parsed = parseTableReference(trimmed);
+      if (parsed.schema?.toLowerCase() === "main" && parsed.table.trim() !== "") {
+        obj["name"] = parsed.table;
+      }
+    }
+  }
   if (typeof obj["type"] === "string") delete obj["type"];
   if (Array.isArray(obj["columns"])) delete obj["columns"];
   if (obj["sql"] === null) obj["sql"] = "";

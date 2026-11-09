@@ -62,6 +62,12 @@ export function inspectRawDiffEndpoint(raw: unknown): {
     }
   }
   if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    val = Array.from(val as Iterable<unknown>);
+  }
+  if (
     val instanceof Map ||
     Object.prototype.toString.call(val) === "[object Map]"
   ) {

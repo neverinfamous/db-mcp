@@ -368,6 +368,48 @@ describe("Introspection Tools - Schema Diff", () => {
       };
       expect(schemaToolSnapshotRes.success).toBe(true);
       expect(schemaToolSnapshotRes.summary.totalChanges).toBe(0);
+
+      // Should normalize quoted and main-qualified describeTable outputs and quoted listViews outputs
+      await adapter.executeWriteQuery('CREATE TABLE "dot.test" (id INTEGER PRIMARY KEY)');
+      await adapter.executeWriteQuery('CREATE VIEW "_quoted_view" AS SELECT 1 AS x');
+
+      const dtQuotedDot = await tools.get("sqlite_describe_table")?.({
+        table: '"dot.test"',
+      });
+      const diffQuotedDot = (await tools.get("sqlite_schema_diff")?.({
+        baseline: dtQuotedDot,
+        target: "current",
+      })) as { success: boolean; summary: { totalChanges: number } };
+      expect(diffQuotedDot.success).toBe(true);
+      expect(diffQuotedDot.summary.totalChanges).toBe(0);
+
+      const dtBracket = await tools.get("sqlite_describe_table")?.({
+        table: "[users]",
+      });
+      const diffBracket = (await tools.get("sqlite_schema_diff")?.({
+        baseline: dtBracket,
+        target: "current",
+      })) as { success: boolean; summary: { totalChanges: number } };
+      expect(diffBracket.success).toBe(true);
+      expect(diffBracket.summary.totalChanges).toBe(0);
+
+      const dtMain = await tools.get("sqlite_describe_table")?.({
+        table: "main.users",
+      });
+      const diffMain = (await tools.get("sqlite_schema_diff")?.({
+        baseline: dtMain,
+        target: "current",
+      })) as { success: boolean; summary: { totalChanges: number } };
+      expect(diffMain.success).toBe(true);
+      expect(diffMain.summary.totalChanges).toBe(0);
+
+      const lvQuoted = await tools.get("sqlite_list_views")?.({});
+      const diffLvQuoted = (await tools.get("sqlite_schema_diff")?.({
+        baseline: lvQuoted,
+        target: "current",
+      })) as { success: boolean; summary: { totalChanges: number } };
+      expect(diffLvQuoted.success).toBe(true);
+      expect(diffLvQuoted.summary.totalChanges).toBe(0);
     });
   });
 });
