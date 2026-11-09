@@ -17,6 +17,53 @@ import {
   normalizeConvenienceConditions,
 } from "../core/convenience.js";
 import { isRecord } from "../../../../utils/type-guards.js";
+import { normalizeParams } from "../../../../codemode/normalization/index.js";
+
+export function unwrapJsonTupleOrMapParams(
+  params: unknown,
+  methodName: string,
+): unknown {
+  const isSetVal = (v: unknown): v is Iterable<unknown> =>
+    v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
+  const isMapVal = (v: unknown): v is Map<unknown, unknown> =>
+    v instanceof Map || Object.prototype.toString.call(v) === "[object Map]";
+  if (isMapVal(params)) {
+    return Object.fromEntries(params.entries());
+  }
+  let tupleArr: unknown[] | undefined;
+  if (Array.isArray(params)) {
+    tupleArr = params;
+  } else if (isSetVal(params)) {
+    tupleArr = Array.from(params);
+  } else if (
+    isRecord(params) &&
+    Object.keys(params).length === 1 &&
+    "table" in params
+  ) {
+    const tblVal = params["table"];
+    if (Array.isArray(tblVal)) {
+      tupleArr = tblVal;
+    } else if (isSetVal(tblVal)) {
+      tupleArr = Array.from(tblVal);
+    } else if (isMapVal(tblVal)) {
+      return Object.fromEntries(tblVal.entries());
+    }
+  }
+  if (tupleArr === undefined) return params;
+  if (tupleArr.length === 0) return {};
+  if (tupleArr.length === 1) {
+    const single = tupleArr[0];
+    if (isMapVal(single)) return Object.fromEntries(single.entries());
+    if (Array.isArray(single) || isSetVal(single)) {
+      return unwrapJsonTupleOrMapParams(single, methodName);
+    }
+    if (isRecord(single)) {
+      return single;
+    }
+    return { table: single };
+  }
+  return normalizeParams(methodName, tupleArr, "json");
+}
 
 export function stripTablePrefix(
   colRef: string,

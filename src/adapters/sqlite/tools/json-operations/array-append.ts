@@ -35,6 +35,7 @@ import {
 } from "../core/convenience-schemas.js";
 import { quoteTableColumn } from "../core/convenience.js";
 import {
+  unwrapJsonTupleOrMapParams,
   findInvalidJsonJsValue,
   resolveConditionsPolymorphism,
   unwrapSinglePathParam,
@@ -48,7 +49,7 @@ import { validateNoNullByteKeys } from "./set.js";
 export function validateJsonArrayAppendPath(path: string): string {
   validateJsonPath(path);
   const unquotedPath = path.replace(
-    /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'/g,
+    /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'|\["(?:[^"\\]|\\.)*"\]|\['(?:[^'\\]|\\.)*'\]/g,
     "",
   );
   if (unquotedPath.includes("[*]")) {
@@ -69,7 +70,7 @@ export function validateJsonArrayAppendPath(path: string): string {
     if (cleanPath === "") cleanPath = "$";
   }
   const unquotedClean = cleanPath.replace(
-    /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'/g,
+    /\."(?:[^"\\]|\\.)*"|\.'(?:[^'\\]|\\.)*'|\["(?:[^"\\]|\\.)*"\]|\['(?:[^'\\]|\\.)*'\]/g,
     "",
   );
   if (unquotedClean.includes("[#]")) {
@@ -102,7 +103,9 @@ export function createJsonArrayAppendTool(
         let aliasedParams = unwrapSingleStringFields(
           preprocessTableParams(
             resolveConditionsPolymorphism(
-              resolveAliases(params, {
+              resolveAliases(
+                unwrapJsonTupleOrMapParams(params, "arrayAppend"),
+                {
                 tableName: "table",
                 name: "table",
                 tbl: "table",

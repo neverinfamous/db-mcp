@@ -11,6 +11,7 @@ import { isRecord } from "../../../../utils/type-guards.js";
 import { isDateObject } from "../json-helpers/helpers.js";
 
 export {
+  unwrapJsonTupleOrMapParams,
   stripTablePrefix,
   isRowidAlias,
   unwrapSinglePathParam,

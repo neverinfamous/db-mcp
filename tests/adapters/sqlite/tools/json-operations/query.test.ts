@@ -278,6 +278,87 @@ describe("createJsonKeysTool", () => {
       expect(appendRes["success"]).toBe(true);
     }
   });
+
+  it("should unwrap single-arg Array, Set, and Map inputs for json_keys and json_array_append", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation(
+      (sql: string, params?: unknown[]) => {
+        if (
+          sql.includes("pragma_table_list") ||
+          sql.includes("pragma_table_info") ||
+          sql.includes("pragma_table_xinfo")
+        ) {
+          if (params?.[params.length - 1] === "_version") {
+            return Promise.resolve({ rows: [] });
+          }
+          return Promise.resolve({
+            rows: [{ 1: 1, schema: "main", name: "data", type: "TEXT" }],
+          });
+        }
+        return Promise.resolve({ rows: [{ key: "k1" }] });
+      },
+    );
+    adapter.executeWriteQuery.mockResolvedValue({ rowsAffected: 1 });
+
+    const keysTool = createJsonKeysTool(adapter);
+    const appendTool = createJsonArrayAppendTool(adapter);
+
+    for (const keysInput of [
+      new Map([
+        ["table", "users"],
+        ["column", "data"],
+        ["path", '$."a.b"'],
+      ]),
+      {
+        table: new Map([
+          ["table", "users"],
+          ["column", "data"],
+          ["path", '$."a.b"'],
+        ]),
+      },
+      new Set([{ table: "users", column: "data" }]),
+      { table: new Set([{ table: "users", column: "data" }]) },
+      ["users", "data", "$.meta"],
+      { table: new Set(["users", "data", "$.meta"]) },
+    ]) {
+      const res = (await keysTool.handler(keysInput, ctx)) as Record<
+        string,
+        unknown
+      >;
+      expect(res["success"]).toBe(true);
+      expect(res["keys"]).toEqual(["k1"]);
+    }
+
+    for (const appendInput of [
+      new Set([
+        new Map<string, unknown>([
+          ["table", "users"],
+          ["column", "data"],
+          ["path", "$.tags"],
+          ["value", "x"],
+        ]),
+      ]),
+      {
+        table: new Set([
+          new Map<string, unknown>([
+            ["table", "users"],
+            ["column", "data"],
+            ["path", '$."[*]"."[-1]"."[#]"'],
+            ["value", "x"],
+          ]),
+        ]),
+      },
+      ["users", "data", "$.tags", "x", { id: 1 }],
+      { table: ["users", "data", "x", { id: 1 }] },
+    ]) {
+      const res = (await appendTool.handler(appendInput, ctx)) as Record<
+        string,
+        unknown
+      >;
+      expect(res["success"]).toBe(true);
+      expect(res["rowsAffected"]).toBe(1);
+    }
+  });
 });
 
 // =============================================================================

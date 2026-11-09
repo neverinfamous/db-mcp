@@ -28,6 +28,7 @@ import {
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
 import {
+  unwrapJsonTupleOrMapParams,
   resolveConditionsPolymorphism,
   validateJsonKeysPath,
   validateJsonEachPath,
@@ -56,7 +57,7 @@ export function createJsonKeysTool(adapter: SqliteAdapter): ToolDefinition {
         let aliasedParams = unwrapSingleStringFields(
           preprocessTableParams(
             resolveConditionsPolymorphism(
-              resolveAliases(params, {
+              resolveAliases(unwrapJsonTupleOrMapParams(params, "keys"), {
                 tableName: "table",
                 name: "table",
                 tbl: "table",
@@ -200,7 +201,7 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
         let aliasedParams = unwrapSingleStringFields(
           preprocessTableParams(
             resolveConditionsPolymorphism(
-              resolveAliases(params, {
+              resolveAliases(unwrapJsonTupleOrMapParams(params, "each"), {
                 tableName: "table",
                 name: "table",
                 tbl: "table",
