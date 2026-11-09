@@ -218,6 +218,12 @@ describe("Performance Part 2 Tools", () => {
       expect(emptyFallback.success && emptyFallback.hitRates[0]?.table === "sales").toBe(true);
       const bigintBool = (await api.performance["indexHitRate"]?.("sales", 1n)) as { success: boolean; hitRates: { table: string }[] };
       expect(bigintBool.success && bigintBool.hitRates[0]?.table === "sales").toBe(true);
+      const setHit = (await api.performance["indexHitRate"]?.(new Set(["sales"]))) as { success: boolean; hitRates: { table: string }[] };
+      const tupleHit = (await api.performance["indexHitRate"]?.(["main", "sales"])) as { success: boolean; hitRates: { table: string }[] };
+      const fieldSetHit = (await api.performance["indexHitRate"]?.({ table: new Set(["sales"]) })) as { success: boolean; hitRates: { table: string }[] };
+      const ghostSchemaSwap = (await api.performance["indexHitRate"]?.("ghost_schema", "sales")) as { success: boolean; code?: string; details?: { resourceName?: string } };
+      expect(setHit.success && tupleHit.success && fieldSetHit.success).toBe(true);
+      expect(ghostSchemaSwap.code === "DATABASE_NOT_FOUND" && ghostSchemaSwap.details?.resourceName === "ghost_schema").toBe(true);
     });
   });
 
@@ -470,8 +476,20 @@ describe("Performance Part 2 Tools", () => {
       const shorthandSwap2 = (await api.performance["detectQueryAnomalies"]?.("sales.price", "main")) as { success: boolean; totalColumnsAnalyzed: number };
       const shorthandOmitTbl = (await api.performance["detectQueryAnomalies"]?.({ column: "sales.price" })) as { success: boolean; totalColumnsAnalyzed: number };
       const shorthandArr1 = (await api.performance["detectQueryAnomalies"]?.(["sales.price", "sales.quantity"])) as { success: boolean; totalColumnsAnalyzed: number };
+      const shorthandDotArr = (await api.performance["detectQueryAnomalies"]?.("sales.price", ["quantity"])) as { success: boolean; totalColumnsAnalyzed: number };
+      const shorthandDotStr = (await api.performance["detectQueryAnomalies"]?.("sales.price", "quantity")) as { success: boolean; totalColumnsAnalyzed: number };
+      const shorthandSchemaArr = (await api.performance["detectQueryAnomalies"]?.("main", ["sales.price", "quantity"])) as { success: boolean; totalColumnsAnalyzed: number };
+      const shorthandArrSchema = (await api.performance["detectQueryAnomalies"]?.(["sales.price", "quantity"], "main")) as { success: boolean; totalColumnsAnalyzed: number };
+      const singleTblSet = (await api.performance["detectQueryAnomalies"]?.(new Set(["sales"]))) as { success: boolean; totalColumnsAnalyzed: number };
+      const tupleTblCol = (await api.performance["detectQueryAnomalies"]?.(["sales", "price"])) as { success: boolean; totalColumnsAnalyzed: number };
+      const blankColCollision = (await api.performance["detectQueryAnomalies"]?.({ table: "sales", column: "", columns: ["price"] })) as { success: boolean; totalColumnsAnalyzed: number };
+      const blankColsCollision = (await api.performance["detectQueryAnomalies"]?.({ table: "sales", column: ["price"], columns: "" })) as { success: boolean; totalColumnsAnalyzed: number };
+      const ghostAnomSchema = (await api.performance["detectQueryAnomalies"]?.("ghost_schema", "sales")) as { success: boolean; code?: string; details?: { resourceName?: string } };
+      const ghostAnomSwap3 = (await api.performance["detectQueryAnomalies"]?.("sales", "ghost_schema", "price")) as { success: boolean; code?: string; details?: { resourceName?: string } };
       expect(swapMainCol.totalColumnsAnalyzed === 1 && swapMainArr.totalColumnsAnalyzed === 1 && swapMainObj.totalColumnsAnalyzed === 1 && quotedBoolHit.success).toBe(true);
       expect(shorthand2Part.totalColumnsAnalyzed === 1 && shorthand3Part.totalColumnsAnalyzed === 1 && shorthandSchema2.totalColumnsAnalyzed === 1 && shorthandSwap2.totalColumnsAnalyzed === 1 && shorthandOmitTbl.totalColumnsAnalyzed === 1 && shorthandArr1.totalColumnsAnalyzed === 2).toBe(true);
+      expect(shorthandDotArr.totalColumnsAnalyzed === 2 && shorthandDotStr.totalColumnsAnalyzed === 2 && shorthandSchemaArr.totalColumnsAnalyzed === 2 && shorthandArrSchema.totalColumnsAnalyzed === 2 && singleTblSet.totalColumnsAnalyzed === 3 && tupleTblCol.totalColumnsAnalyzed === 1 && blankColCollision.totalColumnsAnalyzed === 1 && blankColsCollision.totalColumnsAnalyzed === 1).toBe(true);
+      expect(ghostAnomSchema.code === "DATABASE_NOT_FOUND" && ghostAnomSchema.details?.resourceName === "ghost_schema" && ghostAnomSwap3.code === "DATABASE_NOT_FOUND" && ghostAnomSwap3.details?.resourceName === "ghost_schema").toBe(true);
     }, 60000);
   });
 });

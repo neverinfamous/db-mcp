@@ -67,6 +67,42 @@ export function splitTopLevelCsv(input: string): string[] {
  * Normalize parameter aliases and polymorphism for detectQueryAnomalies before Zod parsing.
  */
 export function preprocessDetectAnomaliesInput(params: unknown): unknown {
+  if (
+    params !== null &&
+    (params instanceof Map ||
+      Object.prototype.toString.call(params) === "[object Map]")
+  ) {
+    params = Object.fromEntries(params as Iterable<[unknown, unknown]>);
+  }
+  if (
+    params !== null &&
+    (params instanceof Set ||
+      Object.prototype.toString.call(params) === "[object Set]")
+  ) {
+    params = Array.from(params as Iterable<unknown>);
+  }
+  if (Array.isArray(params)) {
+    const arr = params as unknown[];
+    if (arr.length === 1) {
+      const first = arr[0];
+      if (
+        isRecord(first) ||
+        (first !== null &&
+          (first instanceof Map ||
+            Object.prototype.toString.call(first) === "[object Map]"))
+      ) {
+        return preprocessDetectAnomaliesInput(first);
+      }
+      if (typeof first === "string") {
+        return preprocessDetectAnomaliesInput({ table: first });
+      }
+    } else if (
+      arr.length >= 2 &&
+      arr.every((item) => typeof item === "string")
+    ) {
+      return preprocessDetectAnomaliesInput({ columns: arr });
+    }
+  }
   if (!isRecord(params)) return params;
   const normalized: Record<string, unknown> = {};
   for (const [key, val] of Object.entries(params)) {
@@ -109,6 +145,66 @@ export function preprocessDetectAnomaliesInput(params: unknown): unknown {
     "selectColumns",
     "select_columns",
   ]);
+  if (
+    normalized["schema"] instanceof Set ||
+    Object.prototype.toString.call(normalized["schema"]) === "[object Set]"
+  ) {
+    normalized["schema"] = Array.from(
+      normalized["schema"] as Iterable<unknown>,
+    );
+  }
+  if (
+    Array.isArray(normalized["schema"]) &&
+    normalized["schema"].length === 1
+  ) {
+    normalized["schema"] = normalized["schema"][0];
+  }
+  if (
+    normalized["table"] instanceof Set ||
+    Object.prototype.toString.call(normalized["table"]) === "[object Set]"
+  ) {
+    normalized["table"] = Array.from(normalized["table"] as Iterable<unknown>);
+  }
+  if (Array.isArray(normalized["table"])) {
+    const tblArr = normalized["table"] as unknown[];
+    if (tblArr.length === 1) {
+      normalized["table"] = tblArr[0];
+    } else if (
+      tblArr.length >= 2 &&
+      tblArr.every((item): item is string => typeof item === "string")
+    ) {
+      const firstStr = tblArr[0] ?? "";
+      const cleanFirst = unquoteIdentifier(firstStr).trim().toLowerCase();
+      if (
+        tblArr.length === 2 &&
+        ["main", "temp"].includes(cleanFirst) &&
+        normalized["schema"] === undefined
+      ) {
+        normalized["schema"] = firstStr;
+        normalized["table"] = tblArr[1];
+      } else if (
+        normalized["column"] === undefined &&
+        normalized["columns"] === undefined
+      ) {
+        const unqFirst = unquoteIdentifier(firstStr.trim());
+        const splitFirst =
+          splitDottedTableColumn(firstStr.trim()) ??
+          (unqFirst !== firstStr.trim()
+            ? splitDottedTableColumn(unqFirst)
+            : null);
+        if (splitFirst !== null) {
+          normalized["columns"] = tblArr;
+          Reflect.deleteProperty(normalized, "table");
+        } else if (tblArr.length === 2) {
+          normalized["table"] = firstStr;
+          normalized["column"] = tblArr[1];
+        } else {
+          normalized["table"] = firstStr;
+          normalized["columns"] = tblArr.slice(1);
+        }
+      }
+    }
+  }
   normalized["threshold"] ??=
     normalized["zScore"] ??
     normalized["zscore"] ??
@@ -138,6 +234,20 @@ export function preprocessDetectAnomaliesInput(params: unknown): unknown {
     normalized["columns"] = Array.from(
       normalized["columns"] as Iterable<unknown>,
     );
+  }
+  if (
+    typeof normalized["columns"] === "string" &&
+    unquoteIdentifier(normalized["columns"]).trim() === "" &&
+    normalized["column"] !== undefined
+  ) {
+    Reflect.deleteProperty(normalized, "columns");
+  }
+  if (
+    typeof normalized["column"] === "string" &&
+    unquoteIdentifier(normalized["column"]).trim() === "" &&
+    normalized["columns"] !== undefined
+  ) {
+    Reflect.deleteProperty(normalized, "column");
   }
   if (
     Array.isArray(normalized["column"]) &&
@@ -203,6 +313,14 @@ export function preprocessDetectAnomaliesInput(params: unknown): unknown {
         (unqFirst !== firstCol ? splitDottedTableColumn(unqFirst) : null);
       if (split !== null) {
         normalized["table"] = split.table;
+      } else if (normalized["columns"].length === 1) {
+        normalized["table"] = normalized["columns"][0];
+        Reflect.deleteProperty(normalized, "columns");
+      } else if (
+        normalized["columns"].every((item) => typeof item === "string")
+      ) {
+        normalized["table"] = normalized["columns"][0];
+        normalized["columns"] = normalized["columns"].slice(1);
       }
     }
   }

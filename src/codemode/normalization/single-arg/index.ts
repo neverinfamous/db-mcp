@@ -27,7 +27,8 @@ const CSV_ADMIN_METHODS = new Set([
   "createRtreeTable", "createRtree", "rtreeTable", "rtree", "createSeriesTable", "createSeries", "seriesTable",
   "listVirtualTables", "virtualTables", "vtables", "virtualTableInfo", "vtableInfo", "dropVirtualTable", "dropVtable",
   "attachDatabase", "attach", "detachDatabase", "detach", "vacuumInto", "compact",
-  "dump", "sqlDump", "exportSql", "exportDump", "reindex", "wal",
+  "dump", "sqlDump", "exportSql", "exportDump", "reindex", "wal", "indexHitRate", "hitRate",
+  "detectQueryAnomalies", "anomalies", "detectAnomalies", "queryAnomalies", "statsDetectAnomalies",
 ]);
 const COLUMNS_ARRAY_METHODS = new Set([
   "statsSummary", "summary", "describe", "statsCorrelation", "correlation", "correlate", "corr",
@@ -291,17 +292,13 @@ export function normalizeSingleArg(
     }
     if (
       Array.isArray(arg) &&
+      arg.length > 0 &&
+      arg.every((item) => typeof item === "string") &&
       (methodName === "detectQueryAnomalies" ||
         methodName === "anomalies" ||
         methodName === "detectAnomalies" ||
         methodName === "queryAnomalies" ||
-        methodName === "statsDetectAnomalies" ||
-        scopedKey === "performance.detectQueryAnomalies" ||
-        scopedKey === "performance.anomalies" ||
-        scopedKey === "performance.detectAnomalies" ||
-        scopedKey === "performance.queryAnomalies" ||
-        scopedKey === "stats.statsDetectAnomalies" ||
-        scopedKey === "stats.detectAnomalies")
+        methodName === "statsDetectAnomalies")
     ) {
       return { columns: arg };
     }

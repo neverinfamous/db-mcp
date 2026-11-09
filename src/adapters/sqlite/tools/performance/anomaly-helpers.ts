@@ -73,28 +73,27 @@ export async function resolveAnomalyTargetInput(
       validatedSchema = res.validatedSchema;
       matchedTable = res.matchedTable;
     } catch (err: unknown) {
-      if (effectiveColumn === undefined) {
-        const rawUnq = unquoteIdentifier(effectiveTable);
-        const split =
-          splitDottedTableColumn(effectiveTable) ??
-          (rawUnq !== effectiveTable.trim()
-            ? splitDottedTableColumn(rawUnq)
-            : null);
-        if (split !== null) {
-          try {
-            const splitRes = await resolveValidatedSchemaAndTable(
-              adapter,
-              schemaInput,
-              split.table,
-            );
-            validatedSchema = splitRes.validatedSchema;
-            matchedTable = splitRes.matchedTable;
-            effectiveTable = split.table;
-            effectiveColumn = split.column;
-          } catch {
-            throw err;
-          }
-        } else {
+      const rawUnq = unquoteIdentifier(effectiveTable);
+      const split =
+        splitDottedTableColumn(effectiveTable) ??
+        (rawUnq !== effectiveTable.trim()
+          ? splitDottedTableColumn(rawUnq)
+          : null);
+      if (split !== null) {
+        try {
+          const splitRes = await resolveValidatedSchemaAndTable(
+            adapter,
+            schemaInput,
+            split.table,
+          );
+          validatedSchema = splitRes.validatedSchema;
+          matchedTable = splitRes.matchedTable;
+          effectiveTable = split.table;
+          effectiveColumn =
+            effectiveColumn !== undefined
+              ? `${split.column},${effectiveColumn}`
+              : split.column;
+        } catch {
           throw err;
         }
       } else {
@@ -226,7 +225,7 @@ export async function resolveAnomalyTargetInput(
       tableValidationErr = null;
     }
   }
-  if (tableValidationErr !== null && effectiveColumn === undefined) {
+  if (tableValidationErr !== null) {
     const split =
       splitDottedTableColumn(effectiveTable) ??
       (rawTableUnquoted !== effectiveTable.trim()
@@ -237,8 +236,26 @@ export async function resolveAnomalyTargetInput(
       (await validateConvenienceTableExists(adapter, split.table)) === null
     ) {
       effectiveTable = split.table;
-      effectiveColumn = split.column;
+      effectiveColumn =
+        effectiveColumn !== undefined
+          ? `${split.column},${effectiveColumn}`
+          : split.column;
       tableValidationErr = null;
+    } else if (
+      effectiveColumn !== undefined &&
+      !effectiveTable.trim().includes(".") &&
+      rawTableUnquoted.trim() !== ""
+    ) {
+      const rawColUnq = unquoteIdentifier(effectiveColumn);
+      const splitCol =
+        splitDottedTableColumn(effectiveColumn) ??
+        (rawColUnq !== effectiveColumn.trim()
+          ? splitDottedTableColumn(rawColUnq)
+          : null);
+      const candTbl = splitCol !== null ? splitCol.table : effectiveColumn;
+      if ((await validateConvenienceTableExists(adapter, candTbl)) === null) {
+        await resolveValidatedSchemaAndTable(adapter, effectiveTable, candTbl);
+      }
     }
   }
   if (tableValidationErr !== null) {
@@ -369,29 +386,8 @@ export async function resolveAnomalyTargets(
   };
 
   let columnsToAnalyze: string[];
-  if (columnInput !== undefined) {
-    const rawUnquotedCol = unquoteIdentifier(columnInput);
-    const exactMatch = (tableInfo.columns ?? []).some(
-      (c) =>
-        c.name.toLowerCase() === rawUnquotedCol.toLowerCase() ||
-        c.name.toLowerCase() === columnInput.trim().toLowerCase(),
-    );
-    const seenLower = new Set<string>();
-    columnsToAnalyze = [];
-    if (!exactMatch && columnInput.includes(",")) {
-      const parts = splitTopLevelCsv(columnInput);
-      if (parts.length > 1) {
-        for (const col of parts) {
-          await appendTargetColumn(col, columnsToAnalyze, seenLower);
-        }
-      } else {
-        await appendTargetColumn(columnInput, columnsToAnalyze, seenLower);
-      }
-    } else {
-      await appendTargetColumn(columnInput, columnsToAnalyze, seenLower);
-    }
-  } else if (columnsInput !== undefined) {
-    if (columnsInput.length === 0) {
+  if (columnInput !== undefined || columnsInput !== undefined) {
+    if (columnsInput?.length === 0 && columnInput === undefined) {
       throw new ValidationError(
         "columns: Array must contain at least 1 element(s)",
         "VALIDATION_ERROR",
@@ -399,8 +395,30 @@ export async function resolveAnomalyTargets(
     }
     const seenLower = new Set<string>();
     columnsToAnalyze = [];
-    for (const col of columnsInput) {
-      await appendTargetColumn(col, columnsToAnalyze, seenLower);
+    if (columnInput !== undefined) {
+      const rawUnquotedCol = unquoteIdentifier(columnInput);
+      const exactMatch = (tableInfo.columns ?? []).some(
+        (c) =>
+          c.name.toLowerCase() === rawUnquotedCol.toLowerCase() ||
+          c.name.toLowerCase() === columnInput.trim().toLowerCase(),
+      );
+      if (!exactMatch && columnInput.includes(",")) {
+        const parts = splitTopLevelCsv(columnInput);
+        if (parts.length > 1) {
+          for (const col of parts) {
+            await appendTargetColumn(col, columnsToAnalyze, seenLower);
+          }
+        } else {
+          await appendTargetColumn(columnInput, columnsToAnalyze, seenLower);
+        }
+      } else {
+        await appendTargetColumn(columnInput, columnsToAnalyze, seenLower);
+      }
+    }
+    if (columnsInput !== undefined) {
+      for (const col of columnsInput) {
+        await appendTargetColumn(col, columnsToAnalyze, seenLower);
+      }
     }
   } else {
     columnsToAnalyze = [];

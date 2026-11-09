@@ -100,7 +100,21 @@ export function normalizeStatsAnomalies(
             "columnNames" in arg2 ||
             "fields" in arg2 ||
             "selectColumns" in arg2)));
+    const isSchemaWithColumnsArray =
+      args.length >= 2 &&
+      typeof args[0] === "string" &&
+      ["main", "temp"].includes(clean0.toLowerCase()) &&
+      isStringSetOrArray(args[1]);
+    const isColumnsArrayWithSecondStr =
+      args.length >= 2 &&
+      isStringSetOrArray(args[0]) &&
+      typeof args[1] === "string" &&
+      clean1 !== "" &&
+      !isNumStr(clean1) &&
+      !isConditionStr(args[1]);
     const isLeadingSchemaArg =
+      !isSchemaWithColumnsArray &&
+      !isColumnsArrayWithSecondStr &&
       args.length >= 2 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
@@ -108,18 +122,32 @@ export function normalizeStatsAnomalies(
       (["main", "temp"].includes(clean0.toLowerCase()) ||
         arg2IndicatesColumnAfterSchemaTable);
     const isSecondSchemaArg =
+      !isSchemaWithColumnsArray &&
+      !isColumnsArrayWithSecondStr &&
       !isLeadingSchemaArg &&
       args.length >= 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
       !["main", "temp"].includes(clean0.toLowerCase()) &&
       ["main", "temp"].includes(clean1.toLowerCase());
-    const dynamicMapping: string[] = isLeadingSchemaArg
-      ? ["schema", "table"]
-      : isSecondSchemaArg
-        ? ["table", "schema"]
-        : ["table"];
-    const startIdx = isLeadingSchemaArg || isSecondSchemaArg ? 2 : 1;
+    const dynamicMapping: string[] = isSchemaWithColumnsArray
+      ? ["schema", "columns"]
+      : isColumnsArrayWithSecondStr
+        ? ["main", "temp"].includes(clean1.toLowerCase())
+          ? ["columns", "schema"]
+          : ["columns", "table"]
+        : isLeadingSchemaArg
+          ? ["schema", "table"]
+          : isSecondSchemaArg
+            ? ["table", "schema"]
+            : ["table"];
+    const startIdx =
+      isSchemaWithColumnsArray ||
+      isColumnsArrayWithSecondStr ||
+      isLeadingSchemaArg ||
+      isSecondSchemaArg
+        ? 2
+        : 1;
     const restKeys = ["column", "threshold", "limit", "conditions"];
     for (let i = startIdx; i < args.length; i++) {
       const arg = args[i];

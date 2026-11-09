@@ -84,18 +84,35 @@ export async function resolveValidatedSchemaAndTable(
   );
   if (
     matchedDb === undefined &&
-    targetTable !== undefined &&
-    !targetTable.trim().includes(".")
+    prelimRawSchema !== "" &&
+    targetTable !== undefined
   ) {
     const rawTargetTable = unquoteIdentifier(targetTable).trim();
-    const targetAsDb = dbNames.find(
-      (name) => name.toLowerCase() === rawTargetTable.toLowerCase(),
-    );
+    const targetAsDb = !targetTable.trim().includes(".")
+      ? dbNames.find(
+          (name) => name.toLowerCase() === rawTargetTable.toLowerCase(),
+        )
+      : undefined;
     if (targetAsDb !== undefined) {
       const prevSchema = targetSchema;
       targetSchema = targetAsDb;
       targetTable = prevSchema;
       matchedDb = targetAsDb;
+    } else if (rawTargetTable !== "") {
+      const schemaExistsAsTable =
+        (await checkTableExistsInSchema(adapter, "main", prelimRawSchema)) ??
+        (await checkTableExistsInSchema(adapter, "temp", prelimRawSchema));
+      const tableExistsAsTable =
+        (await checkTableExistsInSchema(adapter, "main", rawTargetTable)) ??
+        (await checkTableExistsInSchema(adapter, "temp", rawTargetTable));
+      if (
+        schemaExistsAsTable !== undefined &&
+        tableExistsAsTable === undefined
+      ) {
+        const prevSchema = targetSchema;
+        targetSchema = targetTable;
+        targetTable = prevSchema;
+      }
     }
   }
 
