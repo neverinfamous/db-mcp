@@ -11,6 +11,45 @@ export function normalizeSingleArgAdminIntrospection(
   groupName: string | undefined,
 ): Record<string, unknown> | undefined {
   if (
+    (methodName === "restore" ||
+      methodName === "load" ||
+      methodName === "restoreBackup" ||
+      scopedKey === "admin.restore" ||
+      scopedKey === "admin.load" ||
+      scopedKey === "admin.restoreBackup") &&
+    Array.isArray(arg)
+  ) {
+    const arr = arg as unknown[];
+    if (arr.length === 1) {
+      return typeof arr[0] === "object" && arr[0] !== null && !Array.isArray(arr[0])
+        ? (arr[0] as Record<string, unknown>)
+        : { sourcePath: arr[0] };
+    }
+    if (arr.length >= 2) {
+      const isBoolLikeItem = (v: unknown): boolean =>
+        typeof v === "boolean" ||
+        v === 1 ||
+        v === 0 ||
+        v === 1n ||
+        v === 0n ||
+        (typeof v === "string" &&
+          ["true", "false", "1", "0", "yes", "no", "on", "off"].includes(
+            v.trim().replace(/^["'`]|["'`]$/g, "").trim().toLowerCase(),
+          ));
+      if (isBoolLikeItem(arr[0]) && typeof arr[1] === "string") {
+        return { allowTriggers: arr[0], sourcePath: arr[1] };
+      }
+      if (
+        typeof arr[1] === "object" &&
+        arr[1] !== null &&
+        !Array.isArray(arr[1])
+      ) {
+        return { sourcePath: arr[0], ...(arr[1] as Record<string, unknown>) };
+      }
+      return { sourcePath: arr[0], allowTriggers: arr[1] };
+    }
+  }
+  if (
     (methodName === "vacuum" || scopedKey === "admin.vacuum") &&
     (typeof arg === "boolean" ||
       typeof arg === "number" ||

@@ -344,13 +344,19 @@ export function normalizeAdminRestore(
     v === 1n ||
     v === 0n ||
     (typeof v === "string" &&
-      ["true", "false", "1", "0"].includes(
+      ["true", "false", "1", "0", "yes", "no", "on", "off"].includes(
         v
           .trim()
           .replace(/^["'`]|["'`]$/g, "")
           .trim()
           .toLowerCase(),
       ));
+  const isBlankStr = (v: unknown): boolean =>
+    typeof v === "string" &&
+    v
+      .trim()
+      .replace(/^["'`]|["'`]$/g, "")
+      .trim() === "";
 
   if (methodName === "vacuum" || scopedKey === "admin.vacuum") {
     if (args.length >= 2) {
@@ -384,22 +390,43 @@ export function normalizeAdminRestore(
   if (
     (methodName === "restore" ||
       methodName === "load" ||
+      methodName === "restoreBackup" ||
       scopedKey === "admin.restore" ||
-      scopedKey === "admin.load") &&
+      scopedKey === "admin.load" ||
+      scopedKey === "admin.restoreBackup") &&
     args.length >= 2
   ) {
-    if (
-      (args[0] === undefined || args[0] === null) &&
-      typeof args[1] === "string"
+    const definedArgs = args.filter((a) => a !== undefined && a !== null);
+    if (definedArgs.length > 0) {
+      args = definedArgs;
+    }
+    while (
+      args.length >= 2 &&
+      isBlankStr(args[0]) &&
+      ((typeof args[1] === "string" && !isBlankStr(args[1])) ||
+        isRecord(args[1]))
     ) {
-      args = [args[1], ...args.slice(2)];
+      args = args.slice(1);
+    }
+    if (args.length >= 2 && isRecord(args[0]) && isRecord(args[1])) {
+      args = [{ ...args[0], ...args[1] }, ...args.slice(2)];
     } else if (
+      args.length >= 2 &&
       isRecord(args[0]) &&
-      (typeof args[1] === "string" || isBoolLike(args[1]))
+      ((typeof args[1] === "string" && !isBlankStr(args[1])) ||
+        isBoolLike(args[1]))
     ) {
       args = [args[1], args[0], ...args.slice(2)];
+    } else if (
+      args.length >= 2 &&
+      isRecord(args[0]) &&
+      typeof args[1] === "string" &&
+      isBlankStr(args[1])
+    ) {
+      args = [args[0], ...args.slice(2)];
     }
     if (
+      args.length >= 2 &&
       isBoolLike(args[0]) &&
       (typeof args[1] === "string" || isRecord(args[1]))
     ) {

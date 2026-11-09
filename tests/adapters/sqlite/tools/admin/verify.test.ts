@@ -263,6 +263,126 @@ describe("createVerifyBackupTool", () => {
     ).toEqual({
       backupPath: "/tmp/backup.db",
     });
+    expect(
+      VerifyBackupSchema.parse(
+        normalizeParams("verifyBackup", ["", "/tmp/backup.db"], "admin"),
+      ),
+    ).toEqual({
+      backupPath: "/tmp/backup.db",
+    });
+    expect(
+      VerifyBackupSchema.parse(
+        normalizeParams(
+          "verifyBackup",
+          [{ backupPath: "/tmp/backup.db" }, undefined],
+          "admin",
+        ),
+      ),
+    ).toEqual({
+      backupPath: "/tmp/backup.db",
+    });
+    expect(
+      VerifyBackupSchema.parse(
+        normalizeParams(
+          "verifyBackup",
+          [new Map([["backup_path", "/tmp/backup.db"]])],
+          "admin",
+        ),
+      ),
+    ).toEqual({
+      backupPath: "/tmp/backup.db",
+    });
+    expect(
+      VerifyBackupSchema.parse(
+        normalizeParams("verifyBackup", [new Set(["/tmp/backup.db"])], "admin"),
+      ),
+    ).toEqual({
+      backupPath: "/tmp/backup.db",
+    });
+    expect(
+      RestoreSchema.parse(
+        normalizeParams(
+          "restore",
+          [new Map<string, unknown>([["source_path", "/tmp/backup.db"], ["allow_triggers", "yes"]])],
+          "admin",
+        ),
+      ),
+    ).toEqual({
+      sourcePath: "/tmp/backup.db",
+      allowTriggers: true,
+    });
+    expect(
+      RestoreSchema.parse(
+        normalizeParams("restore", [new Set(["/tmp/backup.db"])], "admin"),
+      ),
+    ).toEqual({
+      sourcePath: "/tmp/backup.db",
+      allowTriggers: false,
+    });
+    expect(
+      RestoreSchema.parse(
+        normalizeParams("restore", [["/tmp/backup.db", "on"]], "admin"),
+      ),
+    ).toEqual({
+      sourcePath: "/tmp/backup.db",
+      allowTriggers: true,
+    });
+    expect(
+      RestoreSchema.parse(
+        normalizeParams(
+          "restore",
+          ["/tmp/backup.db", undefined, true],
+          "admin",
+        ),
+      ),
+    ).toEqual({
+      sourcePath: "/tmp/backup.db",
+      allowTriggers: true,
+    });
+    expect(
+      RestoreSchema.parse(
+        normalizeParams(
+          "restore",
+          [{ sourcePath: "/tmp/backup.db" }, undefined],
+          "admin",
+        ),
+      ),
+    ).toEqual({
+      sourcePath: "/tmp/backup.db",
+      allowTriggers: false,
+    });
+  });
+
+  it("should fall back to quick_check when integrity_check fails on contentless FTS4 table", async () => {
+    vi.mocked(fs.existsSync).mockReturnValue(true);
+    const adapter = createMockAdapter();
+    adapter.rawQuery.mockResolvedValue({ rows: [] });
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("page_count"))
+        return Promise.resolve({ rows: [{ page_count: 12 }] });
+      if (sql.includes("page_size"))
+        return Promise.resolve({ rows: [{ page_size: 4096 }] });
+      if (sql.includes("integrity_check")) {
+        return Promise.reject(
+          new Error(
+            "unable to validate the inverted index for FTS4 table backup_verify.fts4_cl: SQL logic error",
+          ),
+        );
+      }
+      if (sql.includes("quick_check")) {
+        return Promise.resolve({ rows: [{ quick_check: "ok" }] });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+
+    const tool = createVerifyBackupTool(adapter);
+    const result = (await tool.handler(
+      { backupPath: "/tmp/fts4_backup.db" },
+      ctx,
+    )) as any;
+    expect(result.success).toBe(true);
+    expect(result.valid).toBe(true);
+    expect(result.integrity).toBe("ok");
   });
 });
 

@@ -97,22 +97,36 @@ export function normalizeParams(
         scopedKey === "admin.verifyBackup" ||
         methodName === "verify" ||
         scopedKey === "admin.verify" ||
+        methodName === "checkBackup" ||
+        scopedKey === "admin.checkBackup" ||
         methodName === "backup" ||
         scopedKey === "admin.backup") &&
-      args.length >= 2 &&
-      typeof args[1] === "string"
+      args.length >= 2
     ) {
-      if (args[0] === undefined || args[0] === null) {
-        result[paramMapping] = args[1];
+      const isBlankPathStr = (v: unknown): boolean =>
+        typeof v === "string" &&
+        v.trim().replace(/^["'`]|["'`]$/g, "").trim() === "";
+      if (args[0] === undefined || args[0] === null || isBlankPathStr(args[0])) {
+        const nextStr = args.slice(1).find((a): a is string => typeof a === "string" && !isBlankPathStr(a));
+        if (nextStr !== undefined) {
+          result[paramMapping] = nextStr;
+        } else if (typeof args[1] === "string") {
+          result[paramMapping] = args[1];
+        } else if (isRecord(args[1])) {
+          Reflect.deleteProperty(result, paramMapping);
+        }
       } else if (isRecord(args[0])) {
-        result[paramMapping] = args[1];
+        Reflect.deleteProperty(result, paramMapping);
         for (const [key, value] of Object.entries(args[0])) {
           const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
             letter.toUpperCase(),
           );
-          if (camelKey !== paramMapping && value !== undefined) {
+          if (value !== undefined) {
             result[camelKey] = value;
           }
+        }
+        if (typeof args[1] === "string" && !isBlankPathStr(args[1])) {
+          result[paramMapping] = args[1];
         }
       }
     }

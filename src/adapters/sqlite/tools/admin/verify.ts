@@ -21,12 +21,15 @@ import {
   ValidationError,
   PermissionError,
 } from "../../../../utils/errors/index.js";
-import { rowNumber, rowString } from "../../../../utils/row-accessors.js";
+import { rowNumber } from "../../../../utils/row-accessors.js";
 import {
   VerifyBackupOutputSchema,
   VerifyBackupSchema,
 } from "../../schemas/admin.js";
-import { assertNoActiveTransaction } from "./backup/restore-helpers.js";
+import {
+  assertNoActiveTransaction,
+  runAttachedIntegrityCheck,
+} from "./backup/restore-helpers.js";
 
 export { createIndexStatsTool } from "./index-stats.js";
 
@@ -218,20 +221,11 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
             // Corrupt page 1 or unreadable header; integrity_check below will capture the error
           }
 
-          let isOk = false;
-          let messages: string[] = [];
-          try {
-            const integrityResult = await adapter.executeQuery(
-              `PRAGMA ${alias}.integrity_check(10)`,
-            );
-            messages = (integrityResult.rows ?? []).map((r) =>
-              rowString(r, "integrity_check"),
-            );
-            isOk = messages.length === 1 && messages[0] === "ok";
-          } catch (e: unknown) {
-            messages = [e instanceof Error ? e.message : String(e)];
-            isOk = false;
-          }
+          const { isOk, messages } = await runAttachedIntegrityCheck(
+            adapter,
+            alias,
+            10,
+          );
 
           return {
             success: true,

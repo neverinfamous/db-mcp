@@ -31,6 +31,14 @@ export function normalizeSingleArg(
     (paramMapping === "query" ||
       paramMapping === "sql" ||
       groupName === "introspection" ||
+      groupName === "admin" ||
+      methodName === "verifyBackup" ||
+      methodName === "verify" ||
+      methodName === "checkBackup" ||
+      methodName === "backup" ||
+      methodName === "restore" ||
+      methodName === "load" ||
+      methodName === "restoreBackup" ||
       methodName === "dependencyGraph" ||
       methodName === "deps" ||
       methodName === "topologicalSort" ||
@@ -41,6 +49,26 @@ export function normalizeSingleArg(
         (paramMapping[0] === "query" || paramMapping[0] === "sql")))
   ) {
     arg = Object.fromEntries(arg as Iterable<[unknown, unknown]>);
+  }
+  if (
+    arg !== null &&
+    (arg instanceof Set ||
+      Object.prototype.toString.call(arg) === "[object Set]") &&
+    (groupName === "admin" ||
+      methodName === "verifyBackup" ||
+      methodName === "verify" ||
+      methodName === "checkBackup" ||
+      methodName === "backup" ||
+      methodName === "restore" ||
+      methodName === "load" ||
+      methodName === "restoreBackup")
+  ) {
+    const setArr = Array.from(arg as Iterable<unknown>);
+    if (setArr.length === 1) {
+      arg = setArr[0];
+    } else if (setArr.length >= 2) {
+      arg = setArr;
+    }
   }
   if (arg === null || isBinaryOrDateValue(arg)) {
     if (

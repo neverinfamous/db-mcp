@@ -23,6 +23,7 @@ import {
   setNativeUnsafeMode,
   resolveRestoreSourcePath,
   restoreSystemTables,
+  runAttachedIntegrityCheck,
   copyContentlessFts5ShadowTables,
   quoteColumnIdentifier,
   hasTrailingLineComment,
@@ -102,18 +103,12 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       try {
-        let messages: string[] = [];
-        try {
-          const integrityResult = await adapter.executeQuery(
-            `PRAGMA ${alias}.integrity_check(1)`,
-          );
-          messages = (integrityResult.rows ?? []).map((r) =>
-            rowString(r, "integrity_check"),
-          );
-        } catch (e: unknown) {
-          messages = [e instanceof Error ? e.message : String(e)];
-        }
-        if (messages.length === 0 || messages[0] !== "ok") {
+        const { isOk, messages } = await runAttachedIntegrityCheck(
+          adapter,
+          alias,
+          1,
+        );
+        if (!isOk) {
           return {
             ...formatHandlerError(
               new ValidationError(
@@ -145,36 +140,20 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           const allMainObjects = await adapter.executeQuery(
             `SELECT type, name FROM sqlite_master
              WHERE type IN ('table', 'view', 'index', 'trigger')
-             AND name NOT LIKE 'sqlite_%'`,
+             AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'`,
           );
 
-          for (const row of allMainObjects.rows ?? []) {
-            const type = rowString(row, "type");
-            const name = rowString(row, "name");
-            if (type !== "table") {
+          for (const dropTablesPass of [false, true]) {
+            for (const row of allMainObjects.rows ?? []) {
+              const type = rowString(row, "type");
+              if ((type === "table") !== dropTablesPass) continue;
+              const name = rowString(row, "name");
               await adapter
                 .rawQuery(
                   `DROP ${type.toUpperCase()} IF EXISTS main.${quoteSingleIdentifier(name)}`,
                   undefined,
                 )
-                .catch(() => {
-                  /* ignore */
-                });
-            }
-          }
-
-          for (const row of allMainObjects.rows ?? []) {
-            const type = rowString(row, "type");
-            const name = rowString(row, "name");
-            if (type === "table") {
-              await adapter
-                .rawQuery(
-                  `DROP TABLE IF EXISTS main.${quoteSingleIdentifier(name)}`,
-                  undefined,
-                )
-                .catch(() => {
-                  /* ignore */
-                });
+                .catch(() => undefined);
             }
           }
 
@@ -183,7 +162,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           allBackupTables = await adapter.executeQuery(
             `SELECT name, sql FROM ${alias}.sqlite_master
              WHERE type='table'
-             AND name NOT LIKE 'sqlite_%'
+             AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'
              ORDER BY name`,
           );
 
@@ -203,20 +182,22 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
 
+          const shadowTableNames = new Set<string>();
+          const tableListRes = await adapter
+            .executeQuery(`PRAGMA ${alias}.table_list`)
+            .catch(() => ({ rows: [] }));
+          for (const r of tableListRes.rows ?? []) {
+            if (rowString(r, "type") === "shadow") {
+              shadowTableNames.add(rowString(r, "name"));
+            }
+          }
           const shadowSuffixes = [
-            "_data",
-            "_idx",
-            "_content",
-            "_docsize",
-            "_config",
-            "_node",
-            "_rowid",
-            "_parent",
-            "_segments",
-            "_segdir",
-            "_stat",
+            "_data", "_idx", "_content", "_docsize", "_config",
+            "_node", "_rowid", "_parent", "_segments", "_segdir",
+            "_stat", "_matchinfo",
           ];
           const isShadowTable = (name: string): boolean => {
+            if (shadowTableNames.has(name)) return true;
             for (const vt of virtualTableNames) {
               if (shadowSuffixes.some((sfx) => name === `${vt}${sfx}`)) {
                 return true;
@@ -231,66 +212,6 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
               backupVirtualTables.rows.push(row);
             } else if (!isShadowTable(name)) {
               tablesResult.rows.push(row);
-            }
-          }
-
-          for (const row of backupVirtualTables.rows) {
-            const tableName = rowString(row, "name");
-            const createSql = rowString(row, "sql");
-            const quotedName = quoteSingleIdentifier(tableName);
-            const cleanVtSql = stripSqlCommentsAndLiterals(createSql, false);
-            const rawModuleName =
-              /\bUSING\s+(\w+)/i.exec(cleanVtSql)?.[1] ?? "unknown";
-            const moduleName = rawModuleName.toLowerCase();
-
-            try {
-              validateDdl(createSql, "table", tableName);
-              await adapter
-                .rawQuery(`DROP TABLE IF EXISTS main.${quotedName}`, undefined)
-                .catch(() => {
-                  /* ignore */
-                });
-
-              await adapter.rawQuery(createSql, undefined);
-
-              // Read-only virtual tables (like csv) do not support or need data insertion
-              if (moduleName !== "csv") {
-                const isContentFts5 =
-                  moduleName === "fts5" && /\bcontent\s*=/i.test(cleanVtSql);
-
-                if (isContentFts5) {
-                  await copyContentlessFts5ShadowTables(
-                    adapter,
-                    alias,
-                    tableName,
-                  );
-                } else {
-                  const escapedTableName = tableName.replace(/'/g, "''");
-                  const xinfoResult = await adapter.executeQuery(
-                    `PRAGMA ${alias}.table_xinfo('${escapedTableName}')`,
-                  );
-                  const validColumns = (xinfoResult.rows ?? [])
-                    .filter((col) => col["hidden"] === 0)
-                    .map((col) => quoteColumnIdentifier(rowString(col, "name")));
-
-                  if (validColumns.length > 0) {
-                    const cols = validColumns.join(", ");
-                    await adapter.rawQuery(
-                      `INSERT INTO main.${quotedName} (rowid, ${cols}) SELECT rowid, ${cols} FROM ${alias}.${quotedName}`,
-                    );
-                  } else {
-                    await adapter.rawQuery(
-                      `INSERT INTO main.${quotedName} SELECT * FROM ${alias}.${quotedName}`,
-                    );
-                  }
-                }
-              }
-            } catch (error: unknown) {
-              const errMsg =
-                error instanceof Error ? error.message : String(error);
-              skippedTables.push(
-                `${tableName} (${rawModuleName}: ${errMsg.substring(0, 50)})`,
-              );
             }
           }
 
@@ -357,12 +278,74 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
             await adapter.executeScript(tablesScript);
           }
 
+          for (const row of backupVirtualTables.rows) {
+            const tableName = rowString(row, "name");
+            const createSql = rowString(row, "sql");
+            const quotedName = quoteSingleIdentifier(tableName);
+            const cleanVtSql = stripSqlCommentsAndLiterals(createSql, false);
+            const rawModuleName =
+              /\bUSING\s+(\w+)/i.exec(cleanVtSql)?.[1] ?? "unknown";
+            const moduleName = rawModuleName.toLowerCase();
+
+            try {
+              validateDdl(createSql, "table", tableName);
+              await adapter
+                .rawQuery(`DROP TABLE IF EXISTS main.${quotedName}`, undefined)
+                .catch(() => {
+                  /* ignore */
+                });
+
+              await adapter.rawQuery(createSql, undefined);
+
+              // Read-only virtual tables (like csv) do not support or need data insertion
+              if (moduleName !== "csv") {
+                const isContentFts =
+                  (moduleName === "fts5" || moduleName === "fts4") &&
+                  /\bcontent\s*=/i.test(cleanVtSql);
+
+                if (isContentFts) {
+                  await copyContentlessFts5ShadowTables(
+                    adapter,
+                    alias,
+                    tableName,
+                    moduleName,
+                  );
+                } else {
+                  const escapedTableName = tableName.replace(/'/g, "''");
+                  const xinfoResult = await adapter.executeQuery(
+                    `PRAGMA ${alias}.table_xinfo('${escapedTableName}')`,
+                  );
+                  const validColumns = (xinfoResult.rows ?? [])
+                    .filter((col) => col["hidden"] === 0)
+                    .map((col) => quoteColumnIdentifier(rowString(col, "name")));
+
+                  if (validColumns.length > 0) {
+                    const cols = validColumns.join(", ");
+                    await adapter.rawQuery(
+                      `INSERT INTO main.${quotedName} (rowid, ${cols}) SELECT rowid, ${cols} FROM ${alias}.${quotedName}`,
+                    );
+                  } else {
+                    await adapter.rawQuery(
+                      `INSERT INTO main.${quotedName} SELECT * FROM ${alias}.${quotedName}`,
+                    );
+                  }
+                }
+              }
+            } catch (error: unknown) {
+              const errMsg =
+                error instanceof Error ? error.message : String(error);
+              skippedTables.push(
+                `${tableName} (${rawModuleName}: ${errMsg.substring(0, 50)})`,
+              );
+            }
+          }
+
           // Restore user-created indexes before restoring sqlite_stat1/sqlite_sequence
           const indexesResult = await adapter.executeQuery(
             `SELECT name, sql FROM ${alias}.sqlite_master
              WHERE type='index'
              AND sql IS NOT NULL
-             AND name NOT LIKE 'sqlite_%'
+             AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'
              ORDER BY name`,
           );
 
@@ -391,7 +374,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           const viewsResult = await adapter.executeQuery(
             `SELECT name, sql FROM ${alias}.sqlite_master
              WHERE type='view'
-             AND name NOT LIKE 'sqlite_%'
+             AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'
              ORDER BY name`,
           );
 
@@ -417,7 +400,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           const triggersResult = await adapter.executeQuery(
             `SELECT name, sql FROM ${alias}.sqlite_master
              WHERE type='trigger'
-             AND name NOT LIKE 'sqlite_%'
+             AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'
              ORDER BY name`,
           );
 

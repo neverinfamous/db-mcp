@@ -4,21 +4,44 @@ import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
 
-const unwrapPathQuotes = (val: unknown): unknown => {
+const unwrapSingleCollectionItem = (val: unknown): unknown => {
+  if (val instanceof Set || Object.prototype.toString.call(val) === "[object Set]") {
+    const arr = Array.from(val as Iterable<unknown>);
+    return arr.length === 1 ? arr[0] : val;
+  }
+  return Array.isArray(val) && val.length === 1 ? (val as unknown[])[0] : val;
+};
+
+const unwrapPathQuotes = (rawVal: unknown): unknown => {
+  const val = unwrapSingleCollectionItem(rawVal);
   if (typeof val !== "string") return val;
-  const trimmed = val.trim();
+  const t = val.trim();
+  const q = t.slice(0, 1);
   const hasBalancedQuotes =
-    trimmed.length >= 2 &&
-    ((trimmed.startsWith('"') &&
-      trimmed.endsWith('"') &&
-      !trimmed.slice(1, -1).includes('"')) ||
-      (trimmed.startsWith("'") &&
-        trimmed.endsWith("'") &&
-        !trimmed.slice(1, -1).includes("'")) ||
-      (trimmed.startsWith("`") &&
-        trimmed.endsWith("`") &&
-        !trimmed.slice(1, -1).includes("`")));
-  return hasBalancedQuotes ? trimmed.slice(1, -1).trim() : trimmed;
+    t.length >= 2 && (q === '"' || q === "'" || q === "`") && t.endsWith(q) && !t.slice(1, -1).includes(q);
+  return hasBalancedQuotes ? t.slice(1, -1).trim() : t;
+};
+
+const unwrapBackupSchemaInput = (val: unknown, primaryKey: string, secondaryKey?: string): unknown => {
+  if (val instanceof Map || Object.prototype.toString.call(val) === "[object Map]") {
+    return Object.fromEntries(val as Iterable<[unknown, unknown]>);
+  }
+  const listVal =
+    val instanceof Set || Object.prototype.toString.call(val) === "[object Set]"
+      ? Array.from(val as Iterable<unknown>)
+      : Array.isArray(val)
+        ? (val as unknown[])
+        : undefined;
+  if (listVal !== undefined) {
+    if (listVal.length === 1) return isRecord(listVal[0]) ? listVal[0] : { [primaryKey]: listVal[0] };
+    if (listVal.length === 2 && secondaryKey !== undefined) {
+      if (typeof coerceBoolean(listVal[0]) === "boolean" && typeof listVal[1] === "string") {
+        return { [primaryKey]: listVal[1], [secondaryKey]: listVal[0] };
+      }
+      return { [primaryKey]: listVal[0], ...(isRecord(listVal[1]) ? listVal[1] : { [secondaryKey]: listVal[1] }) };
+    }
+  }
+  return val;
 };
 
 const isNonBlankAliasVal = (v: unknown): boolean =>
@@ -66,7 +89,7 @@ const backupPathField = z.preprocess(
 export const BackupSchema = z.preprocess(
   (val) =>
     stripNullAliasFields(
-      resolveAliasesMoved(val, {
+      resolveAliasesMoved(unwrapBackupSchemaInput(val, "targetPath"), {
         backupPath: "targetPath",
         outputPath: "targetPath",
         filePath: "targetPath",
@@ -99,8 +122,8 @@ const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
     const lower = String(unwrapPathQuotes(val)).trim().toLowerCase();
     if (lower === "") return undefined;
-    if (lower === "true" || lower === "1") return true;
-    if (lower === "false" || lower === "0") return false;
+    if (lower === "true" || lower === "1" || lower === "yes" || lower === "on") return true;
+    if (lower === "false" || lower === "0" || lower === "no" || lower === "off") return false;
   }
   if (typeof val === "number") {
     if (val === 1) return true;
@@ -131,10 +154,13 @@ const RESTORE_PATH_ALIASES = [
 export const RestoreSchema = z.preprocess(
   (val) =>
     stripNullAliasFields(
-      resolveAliasesMoved(val, {
-        ...Object.fromEntries(RESTORE_PATH_ALIASES.map((k) => [k, "sourcePath"])),
-        allow_triggers: "allowTriggers",
-      }),
+      resolveAliasesMoved(
+        unwrapBackupSchemaInput(val, "sourcePath", "allowTriggers"),
+        {
+          ...Object.fromEntries(RESTORE_PATH_ALIASES.map((k) => [k, "sourcePath"])),
+          allow_triggers: "allowTriggers",
+        },
+      ),
       [...RESTORE_PATH_ALIASES, "allow_triggers"],
       "sourcePath",
     ),
@@ -184,7 +210,7 @@ export const VerifyBackupSchema = z.preprocess(
   (val) =>
     stripNullAliasFields(
       resolveAliasesMoved(
-        val,
+        unwrapBackupSchemaInput(val, "backupPath"),
         Object.fromEntries(VERIFY_PATH_ALIASES.map((k) => [k, "backupPath"])),
       ),
       VERIFY_PATH_ALIASES,
@@ -462,12 +488,8 @@ export const DetachDatabaseOutputSchema = z
   .extend(ErrorResponseFields.shape);
 
 export type BackupInput = z.infer<typeof BackupSchema>;
-
 export type RestoreInput = z.infer<typeof RestoreSchema>;
-
 export type VerifyBackupInput = z.infer<typeof VerifyBackupSchema>;
-
 export type AttachDatabaseInput = z.infer<typeof AttachDatabaseSchema>;
-
 export type DetachDatabaseInput = z.infer<typeof DetachDatabaseSchema>;
 

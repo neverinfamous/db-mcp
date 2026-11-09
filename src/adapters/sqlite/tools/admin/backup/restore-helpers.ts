@@ -162,52 +162,19 @@ export function resolveRestoreSourcePath(
 ): string {
   const allowedIoRoots = adapter.getAllowedIoRoots();
   const configuredPath = nodePath.resolve(adapter.getConfiguredPath());
+  let resolvedPath = nodePath.resolve(sourcePath);
 
   if (allowedIoRoots !== undefined) {
-    let resolvedPath: string;
     try {
       assertSafeIoPath(sourcePath, allowedIoRoots);
-      resolvedPath = nodePath.resolve(sourcePath);
     } catch (error: unknown) {
       throw new PermissionError(
         error instanceof Error ? error.message : "Security error",
         "SECURITY_ERROR",
       );
     }
-
-    const isSamePath =
-      process.platform === "win32"
-        ? resolvedPath.toLowerCase() === configuredPath.toLowerCase()
-        : resolvedPath === configuredPath;
-    if (isSamePath) {
-      throw new ValidationError(
-        "Source path cannot be the same as the active database.",
-        "INVALID_SOURCE",
-      );
-    }
-    if (!fs.existsSync(resolvedPath)) {
-      throw new ValidationError(
-        `Source file not found: ${sourcePath}`,
-        "FILE_NOT_FOUND",
-      );
-    }
-    const stat = fs.statSync(resolvedPath, { throwIfNoEntry: false });
-    if (stat?.isDirectory()) {
-      throw new ValidationError(
-        `Source path must be a file, not a directory: ${sourcePath}`,
-        "FILE_NOT_FOUND",
-      );
-    }
-    if (stat?.size === 0) {
-      throw new ValidationError(
-        `Backup database file is empty (0 bytes): ${sourcePath}`,
-        "CORRUPT_BACKUP",
-      );
-    }
-    return resolvedPath.replace(/'/g, "''");
   }
 
-  const resolvedPath = nodePath.resolve(sourcePath);
   const isSamePath =
     process.platform === "win32"
       ? resolvedPath.toLowerCase() === configuredPath.toLowerCase()
@@ -219,13 +186,17 @@ export function resolveRestoreSourcePath(
     );
   }
 
-  const pathCheck = validateSameDirPath(
-    sourcePath,
-    adapter.getConfiguredPath(),
-  );
-  if (!pathCheck.valid) {
-    throw new ValidationError(pathCheck.error);
+  if (allowedIoRoots === undefined) {
+    const pathCheck = validateSameDirPath(
+      sourcePath,
+      adapter.getConfiguredPath(),
+    );
+    if (!pathCheck.valid) {
+      throw new ValidationError(pathCheck.error);
+    }
+    resolvedPath = pathCheck.resolvedPath;
   }
+
   if (!fs.existsSync(resolvedPath)) {
     throw new ValidationError(
       `Source file not found: ${sourcePath}`,
@@ -246,7 +217,7 @@ export function resolveRestoreSourcePath(
     );
   }
 
-  return pathCheck.resolvedPath.replace(/'/g, "''");
+  return resolvedPath.replace(/'/g, "''");
 }
 
 /**
@@ -297,16 +268,68 @@ export async function restoreSystemTables(
 }
 
 /**
- * Copy shadow tables directly for contentless or external-content FTS5 virtual tables.
+ * Run PRAGMA integrity_check on an attached backup schema, falling back to
+ * PRAGMA quick_check if FTS4 contentless/external-content inverted index
+ * validation throws "unable to validate the inverted index for FTS4 table".
+ */
+export async function runAttachedIntegrityCheck(
+  adapter: SqliteAdapter,
+  alias: string,
+  maxErrors: number,
+): Promise<{ isOk: boolean; messages: string[] }> {
+  try {
+    const integrityResult = await adapter.executeQuery(
+      `PRAGMA ${alias}.integrity_check(${String(maxErrors)})`,
+    );
+    const messages = (integrityResult.rows ?? []).map((r) =>
+      rowString(r, "integrity_check"),
+    );
+    return {
+      isOk: messages.length === 1 && messages[0] === "ok",
+      messages,
+    };
+  } catch (e: unknown) {
+    const errMsg = e instanceof Error ? e.message : String(e);
+    if (/unable to validate the inverted index for FTS4 table/i.test(errMsg)) {
+      try {
+        const quickResult = await adapter.executeQuery(
+          `PRAGMA ${alias}.quick_check(${String(maxErrors)})`,
+        );
+        const quickMessages = (quickResult.rows ?? []).map((r) =>
+          rowString(r, "quick_check"),
+        );
+        return {
+          isOk: quickMessages.length === 1 && quickMessages[0] === "ok",
+          messages: quickMessages,
+        };
+      } catch (qe: unknown) {
+        return {
+          isOk: false,
+          messages: [qe instanceof Error ? qe.message : String(qe)],
+        };
+      }
+    }
+    return { isOk: false, messages: [errMsg] };
+  }
+}
+
+/**
+ * Copy shadow tables directly for contentless or external-content FTS4/FTS5 virtual tables.
  */
 export async function copyContentlessFts5ShadowTables(
   adapter: SqliteAdapter,
   alias: string,
   tableName: string,
+  moduleName = "fts5",
 ): Promise<void> {
-  for (const suffix of ["data", "idx", "docsize", "config"]) {
+  const suffixes =
+    moduleName === "fts4"
+      ? ["segdir", "segments", "stat", "docsize", "matchinfo"]
+      : ["data", "idx", "docsize", "config"];
+  const optionalSuffixes = new Set(["docsize", "matchinfo", "stat"]);
+  for (const suffix of suffixes) {
     const shadow = quoteSingleIdentifier(`${tableName}_${suffix}`);
-    if (suffix === "docsize") {
+    if (optionalSuffixes.has(suffix)) {
       try {
         await adapter.rawQuery(`DELETE FROM main.${shadow}`, undefined);
         await adapter.rawQuery(
@@ -314,7 +337,7 @@ export async function copyContentlessFts5ShadowTables(
           undefined,
         );
       } catch {
-        // FTS5 tables created with columnsize=0 do not have a _docsize shadow table
+        // Optional shadow tables (e.g. _docsize when columnsize=0, _matchinfo) may not exist
       }
     } else {
       await adapter.rawQuery(`DELETE FROM main.${shadow}`, undefined);
@@ -431,46 +454,39 @@ export async function collectDumpTableMetadata(
   const runMeta = (sql: string): ReturnType<typeof adapter.executeQuery> =>
     isMain ? adapter.executeReadQuery(sql) : adapter.executeQuery(sql);
 
+  const recordTableCols = (
+    tableName: string,
+    rows: Record<string, unknown>[],
+    filterHidden: boolean,
+  ): void => {
+    const cols: string[] = [];
+    const lowerCols = new Set<string>();
+    const pks: { name: string; pk: number }[] = [];
+    for (const r of rows) {
+      const colName = rowString(r, "name");
+      lowerCols.add(colName.toLowerCase());
+      if (!filterHidden || Number(r["hidden"] ?? 0) === 0) cols.push(colName);
+      const pk = Number(r["pk"] ?? 0);
+      if (pk > 0) pks.push({ name: colName, pk });
+    }
+    allColumnsByTable.set(tableName, cols);
+    allColNamesLowerByTable.set(tableName, lowerCols);
+    pks.sort((a, b) => a.pk - b.pk);
+    pkColumnsByTable.set(tableName, pks.map((c) => c.name));
+  };
+
   for (const t of tables) {
     try {
       const xinfo = await runMeta(
         `PRAGMA ${quotedSchema}.table_xinfo(${quoteSingleIdentifier(t.name)})`,
       );
-      const xRows = xinfo.rows ?? [];
-      const cols: string[] = [];
-      const lowerCols = new Set<string>();
-      const pks: { name: string; pk: number }[] = [];
-      for (const r of xRows) {
-        const colName = rowString(r, "name");
-        lowerCols.add(colName.toLowerCase());
-        if (Number(r["hidden"] ?? 0) === 0) cols.push(colName);
-        const pk = Number(r["pk"] ?? 0);
-        if (pk > 0) pks.push({ name: colName, pk });
-      }
-      allColumnsByTable.set(t.name, cols);
-      allColNamesLowerByTable.set(t.name, lowerCols);
-      pks.sort((a, b) => a.pk - b.pk);
-      pkColumnsByTable.set(t.name, pks.map((c) => c.name));
+      recordTableCols(t.name, xinfo.rows ?? [], true);
     } catch {
       try {
         const ti = await runMeta(
           `PRAGMA ${quotedSchema}.table_info(${quoteIdentifier(t.name)})`,
         );
-        const tRows = ti.rows ?? [];
-        const cols: string[] = [];
-        const lowerCols = new Set<string>();
-        const pks: { name: string; pk: number }[] = [];
-        for (const r of tRows) {
-          const colName = rowString(r, "name");
-          cols.push(colName);
-          lowerCols.add(colName.toLowerCase());
-          const pk = Number(r["pk"] ?? 0);
-          if (pk > 0) pks.push({ name: colName, pk });
-        }
-        allColumnsByTable.set(t.name, cols);
-        allColNamesLowerByTable.set(t.name, lowerCols);
-        pks.sort((a, b) => a.pk - b.pk);
-        pkColumnsByTable.set(t.name, pks.map((c) => c.name));
+        recordTableCols(t.name, ti.rows ?? [], false);
       } catch {
         // Ignore if metadata query fails
       }

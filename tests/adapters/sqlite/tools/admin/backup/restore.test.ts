@@ -646,6 +646,82 @@ describe("restore - successful flow", () => {
       expect.stringContaining('CREATE TRIGGER main.tr_dotted_main AFTER INSERT ON "main.orders"'),
     );
   });
+
+  it("should escape underscore in NOT LIKE 'sqlite\\_%' and restore contentless FTS4 shadow tables", async () => {
+    vi.mocked(fs.existsSync).mockReturnValue(true);
+    const adapter = createMockAdapter(true);
+    const queries: string[] = [];
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      queries.push(sql);
+      if (sql.includes("integrity_check")) {
+        return Promise.reject(
+          new Error(
+            "unable to validate the inverted index for FTS4 table backup_source.fts4_cl: SQL logic error",
+          ),
+        );
+      }
+      if (sql.includes("quick_check")) {
+        return Promise.resolve({ rows: [{ quick_check: "ok" }] });
+      }
+      if (sql.includes("table_list")) {
+        return Promise.resolve({
+          rows: [
+            { name: "fts4_cl_segdir", type: "shadow" },
+            { name: "fts4_cl_segments", type: "shadow" },
+            { name: "fts4_cl_stat", type: "shadow" },
+            { name: "fts4_cl_matchinfo", type: "shadow" },
+          ],
+        });
+      }
+      if (sql.includes("table_xinfo('sqlite3_logs')")) {
+        return Promise.resolve({ rows: [{ name: "id", hidden: 0 }] });
+      }
+      if (
+        sql.includes("backup_source") &&
+        sql.includes("type='table'") &&
+        sql.includes("NOT LIKE")
+      ) {
+        return Promise.resolve({
+          rows: [
+            {
+              name: "sqlite3_logs",
+              sql: "CREATE TABLE sqlite3_logs (id INTEGER PRIMARY KEY)",
+            },
+            {
+              name: "fts4_cl",
+              sql: "CREATE VIRTUAL TABLE fts4_cl USING fts4(content='', body)",
+            },
+            {
+              name: "fts4_cl_matchinfo",
+              sql: "CREATE TABLE 'fts4_cl_matchinfo'(id INTEGER PRIMARY KEY, info BLOB)",
+            },
+          ],
+        });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+
+    const tool = createRestoreTool(adapter);
+    const result = (await tool.handler(
+      { sourcePath: "/tmp/backup.db" },
+      ctx,
+    )) as any;
+    expect(result.success).toBe(true);
+    expect(result.skippedTables).toBeUndefined();
+    expect(
+      queries.some((q) => q.includes("NOT LIKE 'sqlite\\_%' ESCAPE '\\'")),
+    ).toBe(true);
+    expect(adapter.executeScript).toHaveBeenCalledWith(
+      expect.stringContaining('CREATE TABLE sqlite3_logs (id INTEGER PRIMARY KEY);'),
+    );
+    expect(adapter.executeScript).not.toHaveBeenCalledWith(
+      expect.stringContaining("fts4_cl_matchinfo"),
+    );
+    expect(adapter.rawQuery).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO main."fts4_cl_segdir"'),
+      undefined,
+    );
+  });
 });
 
 
