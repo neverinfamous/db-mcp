@@ -45,6 +45,8 @@ const CSV_ADMIN_METHODS = new Set([
   "sqlDump",
   "exportSql",
   "exportDump",
+  "reindex",
+  "wal",
 ]);
 
 export function normalizeSingleArg(

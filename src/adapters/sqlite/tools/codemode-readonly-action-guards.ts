@@ -10,9 +10,33 @@ export function createWalReadonlyGuard(
   originalMethod: ((...args: unknown[]) => Promise<unknown>) | undefined,
   fallbackGuard: (...args: unknown[]) => Promise<unknown>,
 ): (...args: unknown[]) => Promise<unknown> {
-  const extractWalActionFromObj = (obj: object): unknown => {
-    const rawAction = "action" in obj ? obj.action : undefined;
-    const rawOp = "operation" in obj ? obj.operation : undefined;
+  const unwrapSingleVal = (val: unknown): unknown => {
+    if (
+      val instanceof Set ||
+      Object.prototype.toString.call(val) === "[object Set]"
+    ) {
+      const arr = Array.from(val as Iterable<unknown>);
+      return arr.length === 1 ? arr[0] : arr;
+    }
+    return Array.isArray(val) && val.length === 1 ? (val as unknown[])[0] : val;
+  };
+
+  const toRecordIfMap = (val: unknown): unknown => {
+    if (
+      val instanceof Map ||
+      Object.prototype.toString.call(val) === "[object Map]"
+    ) {
+      return Object.fromEntries(val as Iterable<[unknown, unknown]>);
+    }
+    return val;
+  };
+
+  const extractWalActionFromObj = (rawObj: object): unknown => {
+    const obj = toRecordIfMap(rawObj) as Record<string, unknown>;
+    const rawAction =
+      "action" in obj ? unwrapSingleVal(obj["action"]) : undefined;
+    const rawOp =
+      "operation" in obj ? unwrapSingleVal(obj["operation"]) : undefined;
     if (
       rawAction !== undefined &&
       rawAction !== null &&
@@ -31,21 +55,33 @@ export function createWalReadonlyGuard(
     return rawAction;
   };
 
-  const normalizeWalActionStr = (val: unknown): string =>
-    typeof val === "string"
-      ? val
+  const normalizeWalActionStr = (val: unknown): string => {
+    const unwrapped = unwrapSingleVal(val);
+    return typeof unwrapped === "string"
+      ? unwrapped
           .trim()
           .replace(/^["'`[]|["'`\]]$/g, "")
           .trim()
           .toLowerCase()
       : "";
+  };
 
   const isRecognizedWalAction = (val: unknown): boolean =>
     ["status", "enable", "disable", "checkpoint"].includes(
       normalizeWalActionStr(val),
     );
 
-  return (...args: unknown[]) => {
+  return (...rawArgs: unknown[]) => {
+    const args: unknown[] = [];
+    for (const rawArg of rawArgs) {
+      const mapped = toRecordIfMap(rawArg);
+      const unwrapped = unwrapSingleVal(mapped);
+      if (Array.isArray(unwrapped)) {
+        args.push(...(unwrapped as unknown[]));
+      } else {
+        args.push(unwrapped);
+      }
+    }
     let action: unknown = undefined;
     const matchedPosAction = args.find((a) => isRecognizedWalAction(a));
     if (matchedPosAction !== undefined) {
@@ -78,9 +114,9 @@ export function createWalReadonlyGuard(
       });
     }
     if (originalMethod !== undefined) {
-      return originalMethod(...args);
+      return originalMethod(...rawArgs);
     }
-    return Promise.resolve(fallbackGuard(...args));
+    return Promise.resolve(fallbackGuard(...rawArgs));
   };
 }
 

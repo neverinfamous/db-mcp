@@ -44,50 +44,72 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
       let resolvedSchema: string | undefined;
       try {
         const start = Date.now();
-        let normalizedParams = params;
+        let normalizedParams: unknown =
+          params instanceof Map ||
+          Object.prototype.toString.call(params) === "[object Map]"
+            ? Object.fromEntries(params as Iterable<[PropertyKey, unknown]>)
+            : params;
+        const unwrapSingleStr = (v: unknown): string | undefined => {
+          const item =
+            v instanceof Set ||
+            Object.prototype.toString.call(v) === "[object Set]"
+              ? (() => {
+                  const arr = Array.from(v as Iterable<unknown>);
+                  return arr.length === 1 ? arr[0] : v;
+                })()
+              : Array.isArray(v) && v.length === 1
+                ? (v as unknown[])[0]
+                : v;
+          return typeof item === "string" && item.trim() !== ""
+            ? item
+            : undefined;
+        };
         if (
-          typeof params === "object" &&
-          params !== null &&
-          !Array.isArray(params)
+          typeof normalizedParams === "object" &&
+          normalizedParams !== null &&
+          !Array.isArray(normalizedParams) &&
+          !(normalizedParams instanceof Set) &&
+          Object.prototype.toString.call(normalizedParams) !== "[object Set]"
         ) {
           const rawAction =
-            "action" in params &&
-            typeof params.action === "string" &&
-            params.action.trim() !== ""
-              ? params.action
-              : "operation" in params &&
-                  typeof params.operation === "string" &&
-                  params.operation.trim() !== ""
-                ? params.operation
-                : undefined;
+            ("action" in normalizedParams
+              ? unwrapSingleStr(normalizedParams.action)
+              : undefined) ??
+            ("operation" in normalizedParams
+              ? unwrapSingleStr(normalizedParams.operation)
+              : undefined);
           const hasNonEmptyStr = (obj: object, key: string): boolean => {
             if (!(key in obj)) return false;
             const v: unknown = Reflect.get(obj, key);
-            return typeof v === "string" ? v.trim() !== "" : v !== undefined && v !== null;
+            const strVal = unwrapSingleStr(v);
+            return strVal !== undefined
+              ? true
+              : typeof v !== "string" &&
+                  !Array.isArray(v) &&
+                  !(v instanceof Set) &&
+                  Object.prototype.toString.call(v) !== "[object Set]" &&
+                  v !== undefined &&
+                  v !== null;
           };
           const hasExplicitSchema =
-            hasNonEmptyStr(params, "schema") ||
-            hasNonEmptyStr(params, "database") ||
-            hasNonEmptyStr(params, "db") ||
-            hasNonEmptyStr(params, "alias");
-          const hasCheckpointMode =
-            "checkpointMode" in params &&
-            typeof params.checkpointMode === "string" &&
-            params.checkpointMode.trim() !== "";
-          const hasSnakeCheckpointMode =
-            !hasCheckpointMode &&
-            "checkpoint_mode" in params &&
-            typeof params.checkpoint_mode === "string" &&
-            params.checkpoint_mode.trim() !== "";
-          const rawMode = hasCheckpointMode
-            ? params.checkpointMode
-            : hasSnakeCheckpointMode
-              ? params.checkpoint_mode
-              : "mode" in params &&
-                  typeof params.mode === "string" &&
-                  params.mode.trim() !== ""
-                ? params.mode
-                : undefined;
+            hasNonEmptyStr(normalizedParams, "schema") ||
+            hasNonEmptyStr(normalizedParams, "database") ||
+            hasNonEmptyStr(normalizedParams, "db") ||
+            hasNonEmptyStr(normalizedParams, "alias");
+          const modeVal =
+            "checkpointMode" in normalizedParams
+              ? unwrapSingleStr(normalizedParams.checkpointMode)
+              : undefined;
+          const snakeModeVal =
+            modeVal === undefined && "checkpoint_mode" in normalizedParams
+              ? unwrapSingleStr(normalizedParams.checkpoint_mode)
+              : undefined;
+          const rawMode =
+            modeVal ??
+            snakeModeVal ??
+            ("mode" in normalizedParams
+              ? unwrapSingleStr(normalizedParams.mode)
+              : undefined);
           if (
             rawAction !== undefined &&
             unquoteIdentifier(rawAction.trim()).trim().toLowerCase() ===
@@ -105,10 +127,10 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
                 (n) => n.toLowerCase() === cleanCandidate.toLowerCase(),
               );
               if (matchedDb !== undefined) {
-                const clone: Record<string, unknown> = { ...params };
-                if (hasCheckpointMode) {
+                const clone: Record<string, unknown> = { ...normalizedParams };
+                if (modeVal !== undefined) {
                   delete clone["checkpointMode"];
-                } else if (hasSnakeCheckpointMode) {
+                } else if (snakeModeVal !== undefined) {
                   delete clone["checkpoint_mode"];
                 } else {
                   delete clone["mode"];
