@@ -319,5 +319,120 @@ describe("Geo Tools - Core", () => {
       expect(missingLonRes.success).toBe(false);
       expect(missingLonRes.code).toBe("VALIDATION_ERROR");
     });
+
+    it("should project implicit _rowid_/oid as latColumn/lonColumn when returnColumns is omitted or wildcard", async () => {
+      const api = new SqliteApi(tools, mockContext);
+
+      const omittedColsRes = (await api.geo.nearby({
+        table: "locations",
+        latColumn: "_rowid_",
+        lonColumn: "longitude",
+        centerLat: 1,
+        centerLon: -73.985,
+        radius: 10,
+      })) as {
+        success: boolean;
+        rowCount: number;
+        results: Record<string, unknown>[];
+      };
+      expect(omittedColsRes.success).toBe(true);
+      expect(omittedColsRes.rowCount).toBe(1);
+      expect(omittedColsRes.results[0]).not.toHaveProperty("_rowid_");
+      expect(omittedColsRes.results[0]).toHaveProperty("name", "Times Square");
+
+      const wildcardColsRes = (await api.geo.nearby({
+        table: "locations",
+        latColumn: "_rowid_",
+        lonColumn: "longitude",
+        centerLat: 1,
+        centerLon: -73.985,
+        radius: 10,
+        returnColumns: ["*"],
+      })) as {
+        success: boolean;
+        rowCount: number;
+        results: Record<string, unknown>[];
+      };
+      expect(wildcardColsRes.success).toBe(true);
+      expect(wildcardColsRes.rowCount).toBe(1);
+      expect(wildcardColsRes.results[0]).not.toHaveProperty("_rowid_");
+
+      const explicitRowidWildcardRes = (await api.geo.nearby({
+        table: "locations",
+        latColumn: "_rowid_",
+        lonColumn: "longitude",
+        centerLat: 1,
+        centerLon: -73.985,
+        radius: 10,
+        returnColumns: ["*", "_rowid_"],
+      })) as {
+        success: boolean;
+        rowCount: number;
+        results: Record<string, unknown>[];
+      };
+      expect(explicitRowidWildcardRes.success).toBe(true);
+      expect(explicitRowidWildcardRes.results[0]).toHaveProperty("_rowid_", 1);
+    });
+
+    it("should support Map, JSON string, CSV, 1-element Set/Array, null/empty alias fallback, and swapped schema + options in distance and nearby", async () => {
+      const api = new SqliteApi(tools, mockContext);
+
+      const mapDistRes = (await api.geo.distance(
+        new Map<string, unknown>([
+          ["lat", [40.7128]],
+          ["lon", new Set([-74.006])],
+        ]),
+        '{"latitude": 34.0522, "longitude": -118.2437}',
+        new Set(["miles"]),
+      )) as { success: boolean; distance: number; unit: string };
+      expect(mapDistRes.success).toBe(true);
+      expect(mapDistRes.unit).toBe("miles");
+      expect(mapDistRes.distance).toBeCloseTo(2445.71, 2);
+
+      const nullFallbackDistRes = (await api.geo.distance({
+        lat1: null,
+        lon1: "",
+        lat2: null,
+        lon2: null,
+        points: [
+          [40.7128, -74.006],
+          [34.0522, -118.2437],
+        ],
+        unit: ["km"],
+      })) as { success: boolean; distance: number; unit: string };
+      expect(nullFallbackDistRes.success).toBe(true);
+      expect(nullFallbackDistRes.unit).toBe("km");
+      expect(nullFallbackDistRes.distance).toBeCloseTo(3935.75, 2);
+
+      const csvCoordRes = (await api.geo.nearby(
+        "locations",
+        "latitude, longitude",
+        "40.758, -73.985",
+        [10],
+        new Set(["km"]),
+        [2],
+      )) as { success: boolean; rowCount: number };
+      expect(csvCoordRes.success).toBe(true);
+      expect(csvCoordRes.rowCount).toBe(2);
+
+      const swappedOptsRes = (await api.geo.nearby(
+        "locations",
+        "main",
+        new Set(["latitude"]),
+        ["longitude"],
+        {
+          centerLat: null,
+          centerLon: "",
+          center: new Map([
+            ["lat", 40.758],
+            ["lon", -73.985],
+          ]),
+          radius: 10,
+          limit: 1,
+        },
+      )) as { success: boolean; rowCount: number };
+      expect(swappedOptsRes.success).toBe(true);
+      expect(swappedOptsRes.rowCount).toBe(1);
+    });
   });
 });

@@ -75,10 +75,32 @@ export const GeoClusterOutputSchema = z
 // Input Schemas
 // =============================================================================
 
+const unwrapSingleElement = (val: unknown): unknown => {
+  if (Array.isArray(val) && val.length === 1) return val[0];
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    const arr = Array.from(val as Iterable<unknown>);
+    if (arr.length === 1) return arr[0];
+  }
+  if (
+    ArrayBuffer.isView(val) &&
+    !(val instanceof DataView) &&
+    !(val instanceof Uint8Array) &&
+    !(typeof Buffer !== "undefined" && Buffer.isBuffer(val))
+  ) {
+    const arr = Array.from(val as unknown as ArrayLike<unknown>);
+    if (arr.length === 1) return arr[0];
+  }
+  return val;
+};
+
 /**
  * Coerce string-typed numbers to actual numbers, rejecting hex/binary/octal literals.
  */
-const coerceNumber = (val: unknown): unknown => {
+const coerceNumber = (rawVal: unknown): unknown => {
+  const val = unwrapSingleElement(rawVal);
   if (typeof val === "number") {
     return Object.is(val, -0) ? 0 : val;
   }
@@ -106,13 +128,16 @@ const coerceNumber = (val: unknown): unknown => {
   return val;
 };
 
-const coerceOptionalNumber = (val: unknown): unknown => {
+const coerceOptionalNumber = (rawVal: unknown): unknown => {
+  const val = unwrapSingleElement(rawVal);
   if (val === null || val === undefined) return undefined;
   return coerceNumber(val);
 };
 
-const coerceOptionalString = (val: unknown): unknown =>
-  val === null ? undefined : val;
+const coerceOptionalString = (rawVal: unknown): unknown => {
+  const val = unwrapSingleElement(rawVal);
+  return val === null ? undefined : val;
+};
 
 const coerceOptionalConditions = (val: unknown): unknown =>
   val === null ? undefined : val;
@@ -138,7 +163,8 @@ const UNIT_ALIASES: Record<string, string> = {
  * Coerce empty string or null units to undefined, normalize common unit aliases,
  * and keep invalid units so Zod can reject them.
  */
-const coerceUnit = (val: unknown): unknown => {
+const coerceUnit = (rawVal: unknown): unknown => {
+  const val = unwrapSingleElement(rawVal);
   if (val === null || val === undefined) return undefined;
   if (typeof val === "string") {
     const trimmed = val

@@ -284,6 +284,7 @@ export async function resolveGeoTableAndColumns(
     return `CASE WHEN typeof(${q}) = 'integer' AND (${q} > 9007199254740991 OR ${q} < -9007199254740991) THEN CAST(${q} AS TEXT) ELSE ${q} END AS ${q}`;
   };
 
+  const visibleColsLower = new Set(visibleCols.map((c) => c.toLowerCase()));
   let selectCols =
     visibleCols.length > 0 ? visibleCols.map(formatSafeSelectCol).join(", ") : "*";
   let stripLat = false;
@@ -294,8 +295,8 @@ export async function resolveGeoTableAndColumns(
     const colsToResolve = nonWildcardCols.filter((c) => !isDistanceSyntheticRef(c));
     const resolvedReturnActual = colsToResolve.map((c) => resolveActualColumn(c));
     const hasWildcard = returnColumns.some((c) => isWildcardRef(c));
+    const requestedLower = new Set(resolvedReturnActual.map((c) => c.toLowerCase()));
     if (!hasWildcard) {
-      const requestedLower = new Set(resolvedReturnActual.map((c) => c.toLowerCase()));
       const colsToSelect = includeCoordColsInSelect
         ? [...resolvedReturnActual, actualLatKey, actualLonKey]
         : resolvedReturnActual;
@@ -316,11 +317,23 @@ export async function resolveGeoTableAndColumns(
         selectCols = selectActual.join(", ");
       }
     } else {
-      const implicitRowidCols = resolvedReturnActual.filter((c) => !colMap.has(c.toLowerCase()));
-      if (implicitRowidCols.length > 0) {
+      const extraWildcardCols = resolvedReturnActual.filter(
+        (c) => !visibleColsLower.has(c.toLowerCase()),
+      );
+      if (includeCoordColsInSelect) {
+        if (!visibleColsLower.has(actualLatKey.toLowerCase())) {
+          extraWildcardCols.push(actualLatKey);
+          stripLat = !requestedLower.has(actualLatKey.toLowerCase());
+        }
+        if (!visibleColsLower.has(actualLonKey.toLowerCase())) {
+          extraWildcardCols.push(actualLonKey);
+          stripLon = !requestedLower.has(actualLonKey.toLowerCase());
+        }
+      }
+      if (extraWildcardCols.length > 0) {
         const seenImplicit = new Set<string>();
         const uniqueImplicitCols: string[] = [];
-        for (const col of implicitRowidCols) {
+        for (const col of extraWildcardCols) {
           const lower = col.toLowerCase();
           if (!seenImplicit.has(lower)) {
             seenImplicit.add(lower);
@@ -334,6 +347,29 @@ export async function resolveGeoTableAndColumns(
           ...uniqueImplicitCols.map(formatSafeSelectCol),
         ].join(", ");
       }
+    }
+  } else if (includeCoordColsInSelect) {
+    const extraCoordCols: string[] = [];
+    if (!visibleColsLower.has(actualLatKey.toLowerCase())) {
+      extraCoordCols.push(actualLatKey);
+      stripLat = true;
+    }
+    if (
+      !visibleColsLower.has(actualLonKey.toLowerCase()) &&
+      actualLonKey.toLowerCase() !== actualLatKey.toLowerCase()
+    ) {
+      extraCoordCols.push(actualLonKey);
+      stripLon = true;
+    } else if (!visibleColsLower.has(actualLonKey.toLowerCase())) {
+      stripLon = true;
+    }
+    if (extraCoordCols.length > 0) {
+      const baseSelect =
+        visibleCols.length > 0 ? visibleCols.map(formatSafeSelectCol) : ["*"];
+      selectCols = [
+        ...baseSelect,
+        ...extraCoordCols.map(formatSafeSelectCol),
+      ].join(", ");
     }
   }
 

@@ -88,6 +88,10 @@ export function normalizeArrayParamMapping(
       typeof arg === "object" &&
       arg !== null &&
       !Array.isArray(arg) &&
+      !(
+        arg instanceof Set ||
+        Object.prototype.toString.call(arg) === "[object Set]"
+      ) &&
       !ArrayBuffer.isView(arg) &&
       !isBinaryOrDateValue(arg)
     ) {
@@ -179,10 +183,20 @@ export function normalizeArrayParamMapping(
       typeof lastArg === "object" &&
       lastArg !== null &&
       !Array.isArray(lastArg) &&
+      !(
+        lastArg instanceof Set ||
+        Object.prototype.toString.call(lastArg) === "[object Set]"
+      ) &&
       !ArrayBuffer.isView(lastArg) &&
       !isBinaryOrDateValue(lastArg)
     ) {
-      const options: Record<string, unknown> = { ...lastArg };
+      const options: Record<string, unknown> =
+        lastArg instanceof Map ||
+        Object.prototype.toString.call(lastArg) === "[object Map]"
+          ? (Object.fromEntries(
+              (lastArg as Map<unknown, unknown>).entries(),
+            ) as Record<string, unknown>)
+          : { ...(lastArg as Record<string, unknown>) };
       const restOptions: Record<string, unknown> = {};
       const mappedKeys = effectiveParamMapping.slice(0, posCount);
       const primaryTableKey =
