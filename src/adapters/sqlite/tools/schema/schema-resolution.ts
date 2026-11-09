@@ -1,6 +1,7 @@
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import {
   parseTableReference,
+  quoteIdentifier,
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/identifiers.js";
@@ -267,6 +268,136 @@ export function databaseNotFoundError(
 export function dottedNameSuggestion(prefix: string, name: string): string {
   const literal = `${prefix}.${name}`.replace(/"/g, '""');
   return `'${prefix}' is not an attached database (see sqlite_pragma_database_list). To create a table whose name literally contains a dot, quote it: '"${literal}"'.`;
+}
+
+export function parseAndValidateTableRef(rawTable: string): {
+  parsed: { schema?: string; table: string };
+  rawUnquotedTable: string;
+} {
+  const trimmedInputTable = rawTable.trim();
+  const entirelyQuoted = isEntirelyQuotedIdentifier(trimmedInputTable);
+  const rawUnquotedTable = unquoteIdentifier(trimmedInputTable);
+  if (rawUnquotedTable.trim() === "") {
+    throw new Error("Identifier cannot be empty or whitespace");
+  }
+  quoteSingleIdentifier(rawUnquotedTable);
+  quoteIdentifier(trimmedInputTable);
+
+  let parsed = parseTableReference(trimmedInputTable);
+  if (!entirelyQuoted) {
+    if (parsed.schema !== undefined) {
+      parsed = {
+        schema: unquoteIdentifier(parsed.schema.trim()),
+        table: unquoteIdentifier(parsed.table.trim()),
+      };
+    } else {
+      parsed = {
+        table: unquoteIdentifier(parsed.table.trim()),
+      };
+    }
+  }
+  if (parsed.schema?.trim() === "") {
+    if (
+      parsed.schema === "" &&
+      trimmedInputTable.startsWith(".") &&
+      rawUnquotedTable.slice(1).trim() !== "" &&
+      (entirelyQuoted ||
+        (!/^[.\s]+$/.test(rawUnquotedTable) &&
+          !rawUnquotedTable.endsWith(".") &&
+          !rawUnquotedTable.includes("..")))
+    ) {
+      parsed = { table: rawUnquotedTable };
+    } else {
+      throw new Error("Schema or table name cannot be empty");
+    }
+  } else if (
+    parsed.schema !== undefined &&
+    !entirelyQuoted &&
+    /^[.\s]+$/.test(parsed.schema)
+  ) {
+    throw new Error("Schema or table name cannot be empty");
+  }
+  const dotIdx =
+    parsed.schema !== undefined ? trimmedInputTable.indexOf(".") : -1;
+  const tablePartQuoted =
+    dotIdx >= 0 &&
+    isEntirelyQuotedIdentifier(trimmedInputTable.slice(dotIdx + 1).trim());
+  if (
+    parsed.table.trim() === "" ||
+    (!entirelyQuoted &&
+      !tablePartQuoted &&
+      (/^[.\s]+$/.test(parsed.table) ||
+        (parsed.schema !== undefined && parsed.table.startsWith(".")) ||
+        parsed.table.endsWith(".") ||
+        parsed.table.includes("..")))
+  ) {
+    throw new Error("Table name cannot be empty or whitespace");
+  }
+  return { parsed, rawUnquotedTable };
+}
+
+export async function resolveSwappedSchemaTableInput<
+  T extends { table: string; schema?: string | undefined },
+>(
+  adapter: ReadAdapter,
+  input: T,
+  parsed: { schema?: string; table: string },
+  rawUnquotedTable: string,
+  checkExists: (schemaName: string, tblName: string) => Promise<boolean>,
+): Promise<{
+  input: T;
+  schemaArg: string;
+  parsed: { schema?: string; table: string };
+  rawUnquotedTable: string;
+}> {
+  const schemaArg = input.schema ?? "";
+  try {
+    const schemas = await getDatabaseSchemas(adapter);
+    const rawSchemaInput = unquoteIdentifier(schemaArg.trim()).trim();
+    const isSchemaValid = schemas.some(
+      (s) => s.toLowerCase() === rawSchemaInput.toLowerCase(),
+    );
+    if (!isSchemaValid && parsed.schema === undefined && rawSchemaInput !== "") {
+      const tableAsSchema = schemas.find(
+        (s) => s.toLowerCase() === rawUnquotedTable.trim().toLowerCase(),
+      );
+      if (
+        tableAsSchema !== undefined &&
+        ((await checkExists(tableAsSchema, rawSchemaInput)) ||
+          (!(await checkExists("main", rawUnquotedTable)) &&
+            !(await checkExists("temp", rawUnquotedTable))))
+      ) {
+        const swappedValidated = parseAndValidateTableRef(schemaArg);
+        return {
+          input: { ...input, table: schemaArg, schema: tableAsSchema },
+          schemaArg: tableAsSchema,
+          parsed: swappedValidated.parsed,
+          rawUnquotedTable: swappedValidated.rawUnquotedTable,
+        };
+      }
+      if (tableAsSchema === undefined) {
+        const schemaIsKnownTable =
+          (await checkExists("main", rawSchemaInput)) ||
+          (await checkExists("temp", rawSchemaInput));
+        const tableIsKnownTable =
+          (await checkExists("main", rawUnquotedTable)) ||
+          (await checkExists("temp", rawUnquotedTable));
+        if (schemaIsKnownTable && !tableIsKnownTable) {
+          const swappedValidated = parseAndValidateTableRef(schemaArg);
+          const swappedSchema = input.table;
+          return {
+            input: { ...input, table: schemaArg, schema: swappedSchema },
+            schemaArg: swappedSchema,
+            parsed: swappedValidated.parsed,
+            rawUnquotedTable: swappedValidated.rawUnquotedTable,
+          };
+        }
+      }
+    }
+  } catch {
+    // Fall through to resolveExplicitSchema validation
+  }
+  return { input, schemaArg, parsed, rawUnquotedTable };
 }
 
 export async function validateExistingIndexTarget(

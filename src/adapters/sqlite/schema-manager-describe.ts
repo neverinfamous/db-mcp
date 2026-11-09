@@ -20,10 +20,16 @@ export async function describeTableMetadata(
   executor: QueryExecutor,
   tableName: string,
 ): Promise<TableInfo> {
-  const unquoted = unquoteIdentifier(tableName);
-  let parsed = parseTableReference(tableName);
+  const trimmedTableName = tableName.trim();
+  const unquoted = unquoteIdentifier(trimmedTableName);
+  let parsed = parseTableReference(trimmedTableName);
   if (parsed.schema === "") {
     parsed = { table: unquoted };
+  } else if (parsed.schema !== undefined) {
+    parsed = {
+      schema: unquoteIdentifier(parsed.schema.trim()),
+      table: unquoteIdentifier(parsed.table.trim()),
+    };
   }
 
   const queryPragma = async (target: {

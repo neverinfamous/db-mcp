@@ -6,21 +6,25 @@ import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import {
-  quoteIdentifier,
   parseTableReference,
   quoteSingleIdentifier,
-  unquoteIdentifier,
 } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
 import { rowNumber, rowString } from "../../../../utils/row-accessors.js";
-import { DescribeTableSchema, DescribeTableOutputSchema } from "../../schemas/schema.js";
+import {
+  DescribeTableSchema,
+  DescribeTableOutputSchema,
+  unwrapDescribeTableParams,
+} from "../../schemas/schema.js";
 import {
   resolveExplicitSchema,
   getDatabaseSchemas,
   databaseNotFoundError,
   dottedNameSuggestion,
   isEntirelyQuotedIdentifier,
+  parseAndValidateTableRef,
+  resolveSwappedSchemaTableInput,
 } from "./system-filters.js";
 import {
   SQLITE_PRAGMA_COLUMN_HIDDEN_VIRTUAL,
@@ -176,7 +180,7 @@ export function createDescribeTableTool(adapter: SqliteAdapter): ToolDefinition 
       let input;
       try {
         input = DescribeTableSchema.parse(
-          resolveAliases(params, {
+          resolveAliases(unwrapDescribeTableParams(params), {
             tableName: "table",
             name: "table",
             tbl: "table",
@@ -192,40 +196,7 @@ export function createDescribeTableTool(adapter: SqliteAdapter): ToolDefinition 
       let parsed: { schema?: string; table: string };
       let rawUnquotedTable: string;
       try {
-        rawUnquotedTable = unquoteIdentifier(input.table);
-        if (rawUnquotedTable.trim() === "") {
-          throw new Error("Identifier cannot be empty or whitespace");
-        }
-        quoteSingleIdentifier(rawUnquotedTable);
-        quoteIdentifier(input.table);
-
-        parsed = parseTableReference(input.table);
-        if (parsed.schema?.trim() === "") {
-          if (
-            parsed.schema === "" &&
-            input.table.trim().startsWith(".") &&
-            rawUnquotedTable.slice(1).trim() !== "" &&
-            (isEntirelyQuotedIdentifier(input.table.trim()) ||
-              (!/^[.\s]+$/.test(rawUnquotedTable) &&
-                !rawUnquotedTable.endsWith(".") &&
-                !rawUnquotedTable.includes("..")))
-          ) {
-            parsed = { table: rawUnquotedTable };
-          } else {
-            throw new Error("Schema or table name cannot be empty");
-          }
-        } else if (
-          parsed.schema !== undefined &&
-          !isEntirelyQuotedIdentifier(input.table.trim()) &&
-          /^[.\s]+$/.test(parsed.schema)
-        ) {
-          throw new Error("Schema or table name cannot be empty");
-        } else if (
-          parsed.table.trim() === "" ||
-          (!isEntirelyQuotedIdentifier(input.table.trim()) && /^[.\s]+$/.test(parsed.table))
-        ) {
-          throw new Error("Table name cannot be empty or whitespace");
-        }
+        ({ parsed, rawUnquotedTable } = parseAndValidateTableRef(input.table));
       } catch (err: unknown) {
         return {
           ...formatHandlerError(
@@ -237,37 +208,18 @@ export function createDescribeTableTool(adapter: SqliteAdapter): ToolDefinition 
       }
 
       try {
-        let targetTableRef = input.table;
+        let targetTableRef = input.table.trim();
 
         if (input.schema !== undefined) {
-          let schemaArg = input.schema;
-          try {
-            const schemas = await getDatabaseSchemas(adapter);
-            const rawSchemaInput = unquoteIdentifier(schemaArg.trim()).trim();
-            const isSchemaValid = schemas.some((s) => s.toLowerCase() === rawSchemaInput.toLowerCase());
-            if (!isSchemaValid && parsed.schema === undefined && rawSchemaInput !== "") {
-              const tableAsSchema = schemas.find((s) => s.toLowerCase() === rawUnquotedTable.trim().toLowerCase());
-              if (
-                tableAsSchema !== undefined &&
-                ((await checkTableOrViewInSchema(adapter, tableAsSchema, rawSchemaInput)) ||
-                  (!(await checkTableOrViewInSchema(adapter, "main", rawUnquotedTable)) &&
-                    !(await checkTableOrViewInSchema(adapter, "temp", rawUnquotedTable))))
-              ) {
-                const swappedTable = schemaArg;
-                schemaArg = tableAsSchema;
-                input = { ...input, table: swappedTable, schema: tableAsSchema };
-                rawUnquotedTable = unquoteIdentifier(swappedTable);
-                quoteSingleIdentifier(rawUnquotedTable);
-                quoteIdentifier(swappedTable);
-                parsed = parseTableReference(swappedTable);
-                if (parsed.schema === "" && swappedTable.trim().startsWith(".") && rawUnquotedTable.slice(1).trim() !== "") {
-                  parsed = { table: rawUnquotedTable };
-                }
-              }
-            }
-          } catch {
-            // Fall through to resolveExplicitSchema validation
-          }
+          let schemaArg: string;
+          ({ input, schemaArg, parsed, rawUnquotedTable } =
+            await resolveSwappedSchemaTableInput(
+              adapter,
+              input,
+              parsed,
+              rawUnquotedTable,
+              (s, t) => checkTableOrViewInSchema(adapter, s, t),
+            ));
           const explicitSchema = await resolveExplicitSchema(adapter, schemaArg);
           if (parsed.schema !== undefined) {
             if (parsed.schema.toLowerCase() !== explicitSchema.toLowerCase()) {
@@ -319,6 +271,7 @@ export function createDescribeTableTool(adapter: SqliteAdapter): ToolDefinition 
 
           if (existsQualified) {
             parsed = { schema: matchedSchema, table: parsed.table };
+            targetTableRef = `${quoteSingleIdentifier(matchedSchema)}.${quoteSingleIdentifier(parsed.table)}`;
           } else {
             let foundLiteralSchema: string | undefined;
             const searchOrder = ["temp", "main", ...schemas.filter((s) => s.toLowerCase() !== "temp" && s.toLowerCase() !== "main")];

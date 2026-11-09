@@ -237,4 +237,84 @@ describe("Drop tools: unknown schema handling and alias normalization", () => {
 
     await adapter.rawQuery("DETACH DATABASE aux_p4");
   });
+
+  it("describeTable and dropTable handle unquoted double-dot validation, outer-whitespace quoted identifiers, swapped schema validation, and Set/Map unwrapping", async () => {
+    await adapter.rawQuery("ATTACH DATABASE ':memory:' AS aux_p2");
+    await adapter.executeWriteQuery("CREATE TABLE main.p2_users (id INTEGER PRIMARY KEY, name TEXT)");
+    await adapter.executeWriteQuery('CREATE TABLE aux_p2."dot.tbl" (id INTEGER PRIMARY KEY)');
+    await adapter.executeWriteQuery("CREATE TABLE main.p2_drop_ws (id INTEGER)");
+    await adapter.executeWriteQuery("CREATE TABLE main.p2_drop_set (id INTEGER)");
+
+    for (const badName of ["foo..bar", "main.foo..bar", "main.foo."]) {
+      const descBad = await call("sqlite_describe_table", { table: badName });
+      expect(descBad.success).toBe(false);
+      expect(descBad.code).toBe("VALIDATION_ERROR");
+
+      const dropBad = await call("sqlite_drop_table", { table: badName, ifExists: true });
+      expect(dropBad.success).toBe(false);
+      expect(dropBad.code).toBe("VALIDATION_ERROR");
+    }
+
+    for (const wsName of [' "p2_users" ', ' "main"."p2_users" ', ' "main.p2_users" ']) {
+      const descWs = await call("sqlite_describe_table", { table: wsName });
+      expect(descWs.success).toBe(true);
+    }
+
+    const dropWs = await call("sqlite_drop_table", { table: ' "p2_drop_ws" ' });
+    expect(dropWs.success).toBe(true);
+
+    const descSwappedBadSchema = await call("sqlite_describe_table", {
+      table: "main",
+      schema: ".",
+    });
+    expect(descSwappedBadSchema.success).toBe(false);
+    expect(descSwappedBadSchema.code).toBe("VALIDATION_ERROR");
+
+    const dropSwappedBadSchema = await call("sqlite_drop_table", {
+      table: "main",
+      schema: ".",
+      ifExists: true,
+    });
+    expect(dropSwappedBadSchema.success).toBe(false);
+    expect(dropSwappedBadSchema.code).toBe("VALIDATION_ERROR");
+
+    const api = createSqliteApi(adapter.getToolDefinitions()) as {
+      schema: {
+        describeTable: (...args: unknown[]) => Promise<ToolResult & { details?: { resourceName?: string } }>;
+        dropTable: (...args: unknown[]) => Promise<ToolResult & { details?: { resourceName?: string } }>;
+      };
+    };
+
+    const descSwappedUnknown = await api.schema.describeTable("no_such_schema", "p2_users");
+    expect(descSwappedUnknown.success).toBe(false);
+    expect(descSwappedUnknown.code).toBe("DATABASE_NOT_FOUND");
+    expect(descSwappedUnknown.details?.resourceName).toBe("no_such_schema");
+
+    const dropSwappedUnknown = await api.schema.dropTable("no_such_schema", "p2_users");
+    expect(dropSwappedUnknown.success).toBe(false);
+    expect(dropSwappedUnknown.code).toBe("DATABASE_NOT_FOUND");
+    expect(dropSwappedUnknown.details?.resourceName).toBe("no_such_schema");
+
+    const descAuxDotted = await api.schema.describeTable("aux_p2", '"dot.tbl"');
+    expect(descAuxDotted.success).toBe(true);
+
+    const descSetTuple = await api.schema.describeTable(new Set(["main", "p2_users"]));
+    expect(descSetTuple.success).toBe(true);
+
+    const descMap = await api.schema.describeTable(
+      new Map([
+        ["table", "p2_users"],
+        ["schema", "main"],
+      ]),
+    );
+    expect(descMap.success).toBe(true);
+
+    const dropSetField = await api.schema.dropTable({
+      table: new Set(["p2_drop_set"]),
+      ifExists: "yes",
+    });
+    expect(dropSetField.success).toBe(true);
+
+    await adapter.rawQuery("DETACH DATABASE aux_p2");
+  });
 });

@@ -7,8 +7,17 @@ import {
   stripNullFields,
   unwrapListTablesParams,
 } from "./tables-preprocess.js";
+import {
+  unwrapDescribeTableParams,
+  unwrapDropTableParams,
+  unwrapManageTableFields,
+} from "./tables-manage-preprocess.js";
 
-export { unwrapListTablesParams };
+export {
+  unwrapDescribeTableParams,
+  unwrapDropTableParams,
+  unwrapListTablesParams,
+};
 
 /**
  * Table entry for list_tables
@@ -71,7 +80,8 @@ export const DropTableOutputSchema = z
 
 export const DescribeTableSchema = z.preprocess(
   (val) => {
-    const resolved = resolveAliasesMoved(val, {
+    const unwrapped = unwrapDescribeTableParams(val);
+    const resolved = resolveAliasesMoved(unwrapped, {
       tableName: "table",
       name: "table",
       tbl: "table",
@@ -86,6 +96,7 @@ export const DescribeTableSchema = z.preprocess(
     ) {
       const rec: Record<string, unknown> = { ...resolved };
       stripNullFields(rec, ["tableName", "name", "schema"]);
+      unwrapManageTableFields(rec, ["table", "tableName", "name", "schema"]);
       stripBlankTableAliases(rec);
       return rec;
     }
@@ -101,7 +112,8 @@ export const DescribeTableSchema = z.preprocess(
 
 export const DropTableSchema = z.preprocess(
   (val) => {
-    const resolved = resolveAliasesMoved(val, {
+    const unwrapped = unwrapDropTableParams(val);
+    const resolved = resolveAliasesMoved(unwrapped, {
       tableName: "table",
       name: "table",
       tbl: "table",
@@ -118,6 +130,13 @@ export const DropTableSchema = z.preprocess(
     ) {
       const rec: Record<string, unknown> = { ...resolved };
       stripNullFields(rec, ["tableName", "name", "ifExists", "schema"]);
+      unwrapManageTableFields(rec, [
+        "table",
+        "tableName",
+        "name",
+        "ifExists",
+        "schema",
+      ]);
       stripBlankTableAliases(rec);
       return rec;
     }

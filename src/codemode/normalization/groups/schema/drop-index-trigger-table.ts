@@ -314,8 +314,9 @@ export function normalizeSchemaDescribeAndDropTable(
         .trim()
         .toLowerCase();
       if (
-        (firstLower === "main" || firstLower === "temp") &&
-        !["main", "temp"].includes(secondLower)
+        ((firstLower === "main" || firstLower === "temp") &&
+          !["main", "temp"].includes(secondLower)) ||
+        (!firstLower.includes(".") && secondLower.includes("."))
       ) {
         effectiveParamMapping = ["schema", "table"];
       }

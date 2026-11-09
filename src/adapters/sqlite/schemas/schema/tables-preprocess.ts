@@ -107,13 +107,15 @@ export const normalizeFkAction = (val: unknown): unknown => {
   return val;
 };
 
-const isSetLike = (v: unknown): v is Iterable<unknown> =>
+export const isSetLike = (v: unknown): v is Iterable<unknown> =>
   v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
 
-const isMapLike = (v: unknown): v is Map<unknown, unknown> =>
+export const isMapLike = (v: unknown): v is Map<unknown, unknown> =>
   v instanceof Map || Object.prototype.toString.call(v) === "[object Map]";
 
-const mapToRecord = (m: Map<unknown, unknown>): Record<string, unknown> => {
+export const mapToRecord = (
+  m: Map<unknown, unknown>,
+): Record<string, unknown> => {
   const rec: Record<string, unknown> = {};
   for (const [k, v] of m.entries()) {
     rec[String(k)] = v;
@@ -121,7 +123,7 @@ const mapToRecord = (m: Map<unknown, unknown>): Record<string, unknown> => {
   return rec;
 };
 
-const cleanSchemaStr = (v: unknown): string =>
+export const cleanSchemaStr = (v: unknown): string =>
   typeof v === "string"
     ? v.trim().replace(/^["'`[]|["'`\]]$/g, "").trim().toLowerCase()
     : "";
