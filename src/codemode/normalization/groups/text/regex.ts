@@ -51,7 +51,7 @@ export function normalizeTextRegex(
     const isBoolArg = (v: unknown): boolean =>
       typeof v === "boolean" ||
       (typeof v === "string" &&
-        ["true", "false"].includes(
+        ["true", "false", "yes", "no", "on", "off"].includes(
           v
             .trim()
             .replace(/^["'`]+|["'`]+$/g, "")
@@ -157,15 +157,24 @@ export function normalizeTextRegex(
         (isSchemaIdentifier(args[0]) &&
           isSchemaIdentifier(args[1]) &&
           hasPatternOpt(args[2])));
-    const hasSchemaTableColOptionsOnly =
+    const hasSwappedBuiltInSchemaTableColOptionsOnly =
       args.length === 4 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
-      !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+      !["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+      ["main", "temp"].includes(cleanSchemaStr(args[1])) &&
       typeof args[2] === "string" &&
-      hasPatternOpt(args[3]) &&
-      (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
-        (isSchemaIdentifier(args[0]) && isColIdentifier(args[2])));
+      hasPatternOpt(args[3]);
+    const hasSchemaTableColOptionsOnly =
+      hasSwappedBuiltInSchemaTableColOptionsOnly ||
+      (args.length === 4 &&
+        typeof args[0] === "string" &&
+        typeof args[1] === "string" &&
+        !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+        typeof args[2] === "string" &&
+        hasPatternOpt(args[3]) &&
+        (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
+          (isSchemaIdentifier(args[0]) && isColIdentifier(args[2]))));
     const hasLeadingSchema =
       hasSchemaTableOptionsOnly ||
       hasSchemaTableColOptionsOnly ||
@@ -204,8 +213,17 @@ export function normalizeTextRegex(
       }
       return rawParts;
     })();
+    const hasDottedColSchemaOptionsOnly =
+      !hasLeadingSchema &&
+      args.length === 3 &&
+      firstArgDotParts.length === 2 &&
+      typeof args[1] === "string" &&
+      isSchemaIdentifier(args[1]) &&
+      hasPatternOpt(args[2]) &&
+      !hasColumnOpt(args[2]);
     const hasTwoArgQualifiedCol =
       !hasLeadingSchema &&
+      !hasDottedColSchemaOptionsOnly &&
       args.length >= 2 &&
       firstArgDotParts.length >= 2 &&
       (typeof args[1] === "string" || isRegExpValue(args[1])) &&
@@ -217,26 +235,36 @@ export function normalizeTextRegex(
         ) &&
           (!isColIdentifier(args[1]) || isWhereString(args[2]))) ||
         (typeof args[2] !== "string" && !isRegExpValue(args[2])));
-    const startIdx = hasSchemaTableOptionsOnly
-      ? 2
-      : hasSchemaTableColOptionsOnly
-        ? 3
-        : hasLeadingSchema
-          ? 4
-          : hasTwoArgQualifiedCol
-            ? 2
-            : 3;
+    const startIdx =
+      hasSchemaTableOptionsOnly || hasDottedColSchemaOptionsOnly
+        ? 2
+        : hasSchemaTableColOptionsOnly
+          ? 3
+          : hasLeadingSchema
+            ? 4
+            : hasTwoArgQualifiedCol
+              ? 2
+              : 3;
 
-    if (hasLeadingSchema || hasTwoArgQualifiedCol || args.length > 3) {
+    if (
+      hasLeadingSchema ||
+      hasDottedColSchemaOptionsOnly ||
+      hasTwoArgQualifiedCol ||
+      args.length > 3
+    ) {
       const dynamicMapping: string[] = hasSchemaTableOptionsOnly
         ? ["schema", "table"]
-        : hasSchemaTableColOptionsOnly
-          ? ["schema", "table", "column"]
-          : hasLeadingSchema
-            ? ["schema", "table", "column", "pattern"]
-            : hasTwoArgQualifiedCol
-              ? ["column", "pattern"]
-              : ["table", "column", "pattern"];
+        : hasDottedColSchemaOptionsOnly
+          ? ["column", "schema"]
+          : hasSwappedBuiltInSchemaTableColOptionsOnly
+            ? ["table", "schema", "column"]
+            : hasSchemaTableColOptionsOnly
+              ? ["schema", "table", "column"]
+              : hasLeadingSchema
+                ? ["schema", "table", "column", "pattern"]
+                : hasTwoArgQualifiedCol
+                  ? ["column", "pattern"]
+                  : ["table", "column", "pattern"];
       const restKeys = isExtract
         ? [
             "groupIndex",

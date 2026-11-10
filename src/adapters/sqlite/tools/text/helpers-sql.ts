@@ -269,17 +269,18 @@ export function sanitizeCleanRow(cleanRow: Record<string, unknown>): void {
 export function extractCellStringValues(
   rawRows: Record<string, unknown>[],
   colName: string,
+  regexColAlias = "__mcp_regex_col__",
 ): (string | null)[] {
   return rawRows.map((row) => {
     const colKey =
       Object.keys(row).find(
         (k) =>
-          k !== "__mcp_regex_col__" &&
+          k !== regexColAlias &&
           k.toLowerCase() === colName.toLowerCase(),
       ) ?? colName;
     const rawValue =
-      row["__mcp_regex_col__"] !== undefined
-        ? row["__mcp_regex_col__"]
+      row[regexColAlias] !== undefined
+        ? row[regexColAlias]
         : row[colKey];
     if (rawValue === null || rawValue === undefined) {
       return null;

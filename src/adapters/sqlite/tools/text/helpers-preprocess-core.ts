@@ -10,6 +10,7 @@ import {
   unquoteIdentifier,
 } from "../../../../utils/identifiers.js";
 import { isRecord } from "../../../../utils/type-guards.js";
+import { normalizeParams } from "../../../../codemode/normalization/index.js";
 
 /**
  * Valid enum values for handler-side validation.
@@ -208,10 +209,57 @@ function expandConditionEntries(record: Record<string, unknown>): Record<string,
   });
 }
 
+export function unwrapTextTupleOrMapParams(
+  params: unknown,
+  methodName: string,
+): unknown {
+  const isMapVal = (v: unknown): v is Map<unknown, unknown> =>
+    v instanceof Map || Object.prototype.toString.call(v) === "[object Map]";
+  if (isMapVal(params)) return Object.fromEntries(params.entries());
+  let tupleArr: unknown[] | undefined;
+  if (Array.isArray(params)) {
+    tupleArr = params;
+  } else if (isSetInstance(params)) {
+    tupleArr = Array.from(params);
+  } else if (
+    isRecord(params) &&
+    Object.keys(params).length === 1 &&
+    "table" in params
+  ) {
+    const tblVal = params["table"];
+    if (Array.isArray(tblVal)) {
+      tupleArr = tblVal;
+    } else if (isSetInstance(tblVal)) {
+      tupleArr = Array.from(tblVal);
+    } else if (isMapVal(tblVal)) {
+      return Object.fromEntries(tblVal.entries());
+    }
+  }
+  if (tupleArr === undefined) return params;
+  if (tupleArr.length === 0) return {};
+  if (tupleArr.length === 1) {
+    const single = tupleArr[0];
+    if (isMapVal(single)) return Object.fromEntries(single.entries());
+    if (Array.isArray(single) || isSetInstance(single)) {
+      return unwrapTextTupleOrMapParams(single, methodName);
+    }
+    if (isRecord(single)) return single;
+    return { table: single };
+  }
+  return normalizeParams(methodName, tupleArr, "text");
+}
+
 export function preprocessTextToolParams(
   params: unknown,
   aliasMap: Record<string, string>,
 ): unknown {
+  if (
+    params !== null &&
+    (params instanceof Map ||
+      Object.prototype.toString.call(params) === "[object Map]")
+  ) {
+    params = Object.fromEntries(params as Iterable<[unknown, unknown]>);
+  }
   if (!isRecord(params)) return params;
   const normalized: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(params)) {

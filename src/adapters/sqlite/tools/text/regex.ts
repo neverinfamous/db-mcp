@@ -57,9 +57,14 @@ export function executeRegexSafely(
   let effectiveFlags = flags;
   if (!effectiveFlags.includes("u") && !effectiveFlags.includes("v")) {
     const hasUnicodeEscape =
-      /\\[pP]\{[^}]+\}/.test(pattern) || /\\u\{[0-9a-fA-F]+\}/.test(pattern);
+      /(?<!\\)(?:\\\\)*\\(?:[pP]\{[^}]+\}|u\{[0-9a-fA-F]+\})/.test(pattern);
     if (hasUnicodeEscape) {
-      effectiveFlags += "u";
+      try {
+        new RegExp(pattern, effectiveFlags + "u");
+        effectiveFlags += "u";
+      } catch {
+        // Leave effectiveFlags unchanged if valid without "u" or let VM report error
+      }
     } else {
       try {
         new RegExp(pattern, effectiveFlags);
@@ -167,7 +172,7 @@ export function executeRegexSafely(
     ) {
       // Strip V8's `/pattern/flags:` segment so DbMcpError path sanitization does not mistake it for a file path
       const cleanErrorMsg = errorMsg.replace(
-        /Invalid regular expression:\s*\/.*\/[a-z]*:\s*/i,
+        /Invalid regular expression:\s*\/.*\/[a-z]*:\s*/is,
         "Invalid regular expression: ",
       );
       throw new ValidationError(
@@ -232,9 +237,12 @@ async function runChunkedRegexOperation(
     ["rowid", "_rowid_", "oid"].includes(colName.toLowerCase())
       ? colName.toLowerCase()
       : quoteSingleIdentifier(colName);
+  const regexColAlias = existingColumns.has("__mcp_regex_col__")
+    ? "__mcp_internal_regex_col_99__"
+    : "__mcp_regex_col__";
   const colExpr = `CASE WHEN typeof(${quotedCol}) = 'blob' AND COALESCE(json_valid(${quotedCol}, 8), 0) = 1 THEN json(${quotedCol}) WHEN typeof(${quotedCol}) = 'integer' AND (${quotedCol} > 9007199254740991 OR ${quotedCol} < -9007199254740991) THEN CAST(${quotedCol} AS TEXT) ELSE ${quotedCol} END`;
   const selectCols = input.includeRowData
-    ? `*, ${colExpr} AS __mcp_regex_col__`
+    ? `*, ${colExpr} AS ${regexColAlias}`
     : `${colExpr} AS ${quotedCol}`;
   let sql = await buildRegexSelectSql(adapter, table, tableCheck, selectCols);
 
@@ -269,7 +277,7 @@ async function runChunkedRegexOperation(
     const rawRows = result.rows ?? [];
     if (rawRows.length === 0) break;
 
-    const values = extractCellStringValues(rawRows, colName);
+    const values = extractCellStringValues(rawRows, colName, regexColAlias);
     const remainingNeeded = totalMatchesNeeded - matchesFound;
     const evalResults = executeRegexSafely(
       input.pattern,
@@ -291,15 +299,15 @@ async function runChunkedRegexOperation(
         matchesFound++;
         if (matchesFound > targetOffset) {
           const cleanRow = { ...row };
-          if (cleanRow["__mcp_regex_col__"] !== undefined) {
+          if (cleanRow[regexColAlias] !== undefined) {
             const colKey =
               Object.keys(cleanRow).find(
                 (k) =>
-                  k !== "__mcp_regex_col__" &&
+                  k !== regexColAlias &&
                   k.toLowerCase() === colName.toLowerCase(),
               ) ?? colName;
             if (
-              (typeof cleanRow["__mcp_regex_col__"] === "string" &&
+              (typeof cleanRow[regexColAlias] === "string" &&
                 (typeof cleanRow[colKey] === "number" ||
                   cleanRow[colKey] instanceof Uint8Array ||
                   (typeof Buffer !== "undefined" &&
@@ -307,16 +315,19 @@ async function runChunkedRegexOperation(
               (cleanRow[colKey] === undefined &&
                 colKey.toLowerCase() !== "rowid")
             ) {
-              cleanRow[colKey] = cleanRow["__mcp_regex_col__"];
+              cleanRow[colKey] = cleanRow[regexColAlias];
             }
-            delete cleanRow["__mcp_regex_col__"];
+            Reflect.deleteProperty(cleanRow, regexColAlias);
           }
           if (cleanRow["__mcp_internal_rowid_99__"] !== undefined) {
             if (cleanRow["rowid"] === undefined) {
               cleanRow["rowid"] = cleanRow["__mcp_internal_rowid_99__"];
             }
             delete cleanRow["__mcp_internal_rowid_99__"];
-          } else if (cleanRow["__mcp_rowid__"] !== undefined) {
+          } else if (
+            !existingColumns.has("__mcp_rowid__") &&
+            cleanRow["__mcp_rowid__"] !== undefined
+          ) {
             if (cleanRow["rowid"] === undefined) {
               cleanRow["rowid"] = cleanRow["__mcp_rowid__"];
             }
@@ -359,7 +370,9 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Regex Extract"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = RegexExtractSchema.parse(preprocessRegexParams(params));
+        const input = RegexExtractSchema.parse(
+          preprocessRegexParams(params, "regexExtract"),
+        );
         return await runChunkedRegexOperation(adapter, input, "extract");
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -383,7 +396,9 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Regex Match"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = RegexMatchSchema.parse(preprocessRegexParams(params));
+        const input = RegexMatchSchema.parse(
+          preprocessRegexParams(params, "regexMatch"),
+        );
         return await runChunkedRegexOperation(adapter, input, "match");
       } catch (error: unknown) {
         return formatHandlerError(error);

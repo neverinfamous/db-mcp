@@ -15,14 +15,19 @@ import {
   CASE_PARAM_ALIASES,
   SUBSTRING_PARAM_ALIASES,
   splitUnquotedDots,
+  unwrapTextTupleOrMapParams,
   preprocessTextToolParams,
 } from "./helpers-preprocess-core.js";
 
 /**
  * Preprocess parameters for regex tools (snake_case, aliases, conditions/whereClause polymorphism).
  */
-export function preprocessRegexParams(params: unknown): unknown {
-  const result = preprocessTextToolParams(params, REGEX_PARAM_ALIASES);
+export function preprocessRegexParams(
+  params: unknown,
+  methodName: "regexExtract" | "regexMatch" = "regexMatch",
+): unknown {
+  const unwrapped = unwrapTextTupleOrMapParams(params, methodName);
+  const result = preprocessTextToolParams(unwrapped, REGEX_PARAM_ALIASES);
   if (
     isRecord(result) &&
     (result["pattern"] === undefined ||
@@ -30,7 +35,8 @@ export function preprocessRegexParams(params: unknown): unknown {
       (typeof result["pattern"] === "string" &&
         result["pattern"].trim() === "") ||
       typeof result["pattern"] === "number" ||
-      typeof result["pattern"] === "bigint") &&
+      typeof result["pattern"] === "bigint" ||
+      typeof result["pattern"] === "boolean") &&
     typeof result["table"] === "string" &&
     result["column"] !== undefined &&
     result["column"] !== null
@@ -56,6 +62,11 @@ export function preprocessRegexParams(params: unknown): unknown {
         (result["groupIndex"] === undefined || result["groupIndex"] === null)
       ) {
         result["groupIndex"] = result["pattern"];
+      } else if (
+        typeof result["pattern"] === "boolean" &&
+        (result["invertMatch"] === undefined || result["invertMatch"] === null)
+      ) {
+        result["invertMatch"] = result["pattern"];
       }
       const shiftedPattern = result["column"];
       result["table"] =

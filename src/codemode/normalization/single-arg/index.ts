@@ -88,7 +88,10 @@ export function normalizeSingleArg(
           : Array.from(arg as Iterable<unknown>).every(
               (item) => item === null || item === undefined || (typeof item === "object" && !Array.isArray(item)),
             ))) ||
-      (groupName === "json" && Array.isArray(paramMapping)) ||
+      ((groupName === "json" ||
+        (groupName === "text" &&
+          (!COLUMNS_ARRAY_METHODS.has(methodName) || isNonColumnsTuple(Array.from(arg as Iterable<unknown>))))) &&
+        Array.isArray(paramMapping)) ||
       (groupName === "stats" &&
         (!COLUMNS_ARRAY_METHODS.has(methodName) || isNonColumnsTuple(Array.from(arg as Iterable<unknown>))) &&
         (!ORDER_BY_SET_METHODS.has(methodName) || isNonOrderByTuple(Array.from(arg as Iterable<unknown>)))) ||
@@ -396,6 +399,8 @@ export function normalizeSingleArg(
           groupName === "schema" ||
           groupName === "geo" ||
           groupName === "json" ||
+          (groupName === "text" &&
+            (!COLUMNS_ARRAY_METHODS.has(methodName) || isNonColumnsTuple(arg))) ||
           (groupName === "stats" &&
             (!COLUMNS_ARRAY_METHODS.has(methodName) ||
               isNonColumnsTuple(arg)) &&
