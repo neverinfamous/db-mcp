@@ -103,7 +103,30 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
               tableStr = parsedTbl.schema;
               tableCheck = fallbackCheck;
             } catch {
-              throw err;
+              const innerCol = parseTableReference(parsedTbl.table);
+              if (
+                innerCol.schema !== undefined &&
+                innerCol.schema !== "" &&
+                innerCol.table !== ""
+              ) {
+                try {
+                  const threePartTbl = `${quoteSingleIdentifier(parsedTbl.schema)}.${quoteSingleIdentifier(innerCol.schema)}`;
+                  const fallback3Check = await validateTableExists(
+                    adapter,
+                    threePartTbl,
+                  );
+                  expectedVersion = Number(cleanedVer);
+                  replaceStr = searchStr;
+                  searchStr = columnStr;
+                  columnStr = innerCol.table;
+                  tableStr = threePartTbl;
+                  tableCheck = fallback3Check;
+                } catch {
+                  throw err;
+                }
+              } else {
+                throw err;
+              }
             }
           } else {
             throw err;

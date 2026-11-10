@@ -117,29 +117,50 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
                 candidateMode as (typeof VALID_TRIM_MODES)[number],
               )
             ) {
+              let resolved: { schema: string; table: string } | undefined;
+              let nextTable = parsedTable.schema;
+              let nextCol = parsedTable.table;
               try {
-                const resolved = await validateTableExists(
+                resolved = await validateTableExists(
                   adapter,
                   parsedTable.schema,
                 );
-                effectiveTable = parsedTable.schema;
-                effectiveColumn = parsedTable.table;
-                normalizedMode = candidateMode;
-                if (
-                  input.mode !== undefined &&
-                  effectiveCharacters === undefined &&
-                  !VALID_TRIM_MODES.includes(
-                    normalizeTrimModeString(
-                      input.mode,
-                    ) as (typeof VALID_TRIM_MODES)[number],
-                  )
-                ) {
-                  effectiveCharacters = input.mode;
-                }
-                return resolved;
               } catch {
-                return undefined;
+                const innerCol = parseTableReference(parsedTable.table);
+                if (
+                  innerCol.schema !== undefined &&
+                  innerCol.schema !== "" &&
+                  innerCol.table !== ""
+                ) {
+                  try {
+                    nextTable = buildAttachedCandidateTable(
+                      parsedTable.schema,
+                      innerCol.schema,
+                    );
+                    nextCol = innerCol.table;
+                    resolved = await validateTableExists(adapter, nextTable);
+                  } catch {
+                    return undefined;
+                  }
+                } else {
+                  return undefined;
+                }
               }
+              effectiveTable = nextTable;
+              effectiveColumn = nextCol;
+              normalizedMode = candidateMode;
+              if (
+                input.mode !== undefined &&
+                effectiveCharacters === undefined &&
+                !VALID_TRIM_MODES.includes(
+                  normalizeTrimModeString(
+                    input.mode,
+                  ) as (typeof VALID_TRIM_MODES)[number],
+                )
+              ) {
+                effectiveCharacters = input.mode;
+              }
+              return resolved;
             }
             return undefined;
           }

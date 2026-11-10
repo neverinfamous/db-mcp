@@ -140,7 +140,7 @@ export function normalizeTextReplace(
       ].some((k) => k in v);
     const hasSearchOrReplaceOpt = (v: unknown): boolean =>
       hasSearchOpt(v) || hasReplaceOpt(v);
-    const isQualifiedColRef = (s: string): boolean => {
+    const getQualifiedColParts = (s: string): string[] => {
       const trimmed = s.trim();
       let parts = splitUnquotedDotsLocal(trimmed).filter((p) => p !== "");
       if (
@@ -155,6 +155,10 @@ export function normalizeTextReplace(
           (p) => p !== "",
         );
       }
+      return parts;
+    };
+    const isQualifiedColRef = (s: string): boolean => {
+      const parts = getQualifiedColParts(s);
       return (
         (parts.length === 2 &&
           parts[0] !== undefined &&
@@ -255,8 +259,7 @@ export function normalizeTextReplace(
             (hasSearchOrReplaceOpt(args[3]) || hasColumnOpt(args[3]))
           )) ||
         isWhereString(args[3]) ||
-        (splitUnquotedDotsLocal(args[0].trim()).filter((p) => p !== "")
-          .length >= 3 &&
+        (getQualifiedColParts(args[0]).length >= 3 &&
           isNumericArg(args[3])));
     const startIdx = hasOneArgQualifiedColOptions
       ? 1

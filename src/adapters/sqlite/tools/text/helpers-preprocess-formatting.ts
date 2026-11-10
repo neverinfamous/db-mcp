@@ -218,7 +218,8 @@ export function preprocessConcatParams(params: unknown): unknown {
  * Preprocess parameters for sqlite_text_replace.
  */
 export function preprocessReplaceParams(params: unknown): unknown {
-  const result = preprocessTextToolParams(params, REPLACE_PARAM_ALIASES);
+  const unwrapped = unwrapTextTupleOrMapParams(params, "replace");
+  const result = preprocessTextToolParams(unwrapped, REPLACE_PARAM_ALIASES);
   if (isRecord(result) && typeof result["table"] === "string") {
     const rawTblTrimmed = result["table"].trim();
     let dotParts = splitUnquotedDots(rawTblTrimmed).filter((p) => p !== "");
@@ -277,7 +278,8 @@ export function preprocessReplaceParams(params: unknown): unknown {
  * Preprocess parameters for sqlite_text_trim.
  */
 export function preprocessTrimParams(params: unknown): unknown {
-  const result = preprocessTextToolParams(params, TRIM_PARAM_ALIASES);
+  const unwrapped = unwrapTextTupleOrMapParams(params, "trim");
+  const result = preprocessTextToolParams(unwrapped, TRIM_PARAM_ALIASES);
   if (isRecord(result) && typeof result["table"] === "string") {
     const rawTblTrimmed = result["table"].trim();
     let dotParts = splitUnquotedDots(rawTblTrimmed).filter((p) => p !== "");

@@ -915,6 +915,30 @@ describe("Text Transform Tools", () => {
         "SELECT name FROM aux_rep.items WHERE id = 1",
       );
       expect(verifyAuxRep.rows?.[0]?.name).toBe("final_val");
+
+      // Tuple unwrapping in { table: [...] } and outer-quoted 3-part OCC string version
+      const repTupleInTable = (await tools.get("sqlite_text_replace")?.({
+        table: ["aux_rep.items", "name", "final", "tuple"],
+      })) as { success: boolean; rowsAffected: number };
+      expect(repTupleInTable.success).toBe(true);
+      expect(repTupleInTable.rowsAffected).toBe(1);
+
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      });
+      const textApi = api.createSandboxBindings()["text"] as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+      const cmRepOuterQuoted3PartVer = (await textApi["replace"]?.(
+        '"main.occ_rep.val"',
+        "final",
+        "quoted3",
+        "2",
+        { id: 1 },
+      )) as { success: boolean; rowsAffected: number };
+      expect(cmRepOuterQuoted3PartVer.success).toBe(true);
+      expect(cmRepOuterQuoted3PartVer.rowsAffected).toBe(1);
     });
   });
 
@@ -1156,6 +1180,31 @@ describe("Text Transform Tools", () => {
       expect(trim2PartTableColModeAndCharsShift.results[0]?.trimmed).toBe(
         "lice Smith",
       );
+
+      const trim3PartTableColModeAndCharsShift = (await tools.get(
+        "sqlite_text_trim",
+      )?.({
+        table: '"main.texts.name"',
+        column: "left",
+        mode: "A",
+        conditions: { id: 1 },
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; trimmed: string }[];
+      };
+      expect(trim3PartTableColModeAndCharsShift.success).toBe(true);
+      expect(trim3PartTableColModeAndCharsShift.results[0]?.trimmed).toBe(
+        "lice Smith",
+      );
+
+      const trimTupleInTable = (await tools.get("sqlite_text_trim")?.({
+        table: ["texts", "description", "left", " ", { id: 5 }],
+      })) as {
+        success: boolean;
+        results: { rowid: number | string; trimmed: string }[];
+      };
+      expect(trimTupleInTable.success).toBe(true);
+      expect(trimTupleInTable.results[0]?.trimmed).toBe("Needs Trimming  ");
     });
   });
 
