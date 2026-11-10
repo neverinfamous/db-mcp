@@ -58,8 +58,9 @@ docs/
 
 # Node and caching
 .npm/
-.eslintcache/
+.eslintcache
 .nyc_output/
+.test-output/
 
 # Config files not needed in container
 eslint.config.js
