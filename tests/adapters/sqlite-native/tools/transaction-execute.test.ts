@@ -582,6 +582,65 @@ describe("sqlite_transaction_execute", () => {
     };
     expect(cmJsonRes.success).toBe(true);
     expect(cmJsonRes.statementsExecuted).toBe(2);
+
+    const tx = api.createSandboxBindings()["transactions"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+    for (const [call, expectedCount] of [
+      [
+        () =>
+          tx["execute"]?.(
+            new Map<string, unknown>([
+              ["statements", ["SELECT 1 AS a"]],
+              ["rollbackOnError", "yes"],
+            ]),
+          ),
+        1,
+      ],
+      [
+        () =>
+          tx["execute"]?.({
+            statements: [["SELECT 1 AS a"], ["SELECT 2 AS b"]],
+            rollbackOnError: "on",
+          }),
+        2,
+      ],
+      [
+        () =>
+          tx["execute"]?.({
+            statements: ['["SELECT 1 AS a", "SELECT 2 AS b"]'],
+            rollbackOnError: [true],
+          }),
+        2,
+      ],
+      [
+        () =>
+          tx["execute"]?.({
+            statements: "   ",
+            query: "SELECT 1 AS a",
+            rollbackOnError: "   ",
+            atomic: new Set([true]),
+          }),
+        1,
+      ],
+      [() => tx["execute"]?.(null, ["SELECT 1 AS a", "SELECT 2 AS b"]), 2],
+      [() => tx["execute"]?.("", "SELECT 1 AS a"), 1],
+      [() => tx["execute"]?.({ statements: ["SELECT 1 AS a"] }, false), 1],
+      [() => tx["execute"]?.(false, ["SELECT 1 AS a", "SELECT 2 AS b"]), 2],
+      [() => tx["execute"]?.([["SELECT 1 AS a", "SELECT 2 AS b"], "no"]), 2],
+      [
+        () =>
+          tx["exec"]?.(
+            ["SELECT 1 AS a", "SELECT * FROM nonexistent_yes_no_tbl"],
+            "off",
+          ),
+        2,
+      ],
+    ] as const) {
+      const res = (await call()) as { statementsExecuted: number };
+      expect(res.statementsExecuted).toBe(expectedCount);
+    }
   });
 });
 

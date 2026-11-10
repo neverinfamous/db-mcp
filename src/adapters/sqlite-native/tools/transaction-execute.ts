@@ -3,19 +3,36 @@ import type { RequestContext, ToolDefinition } from "../../../types/index.js";
 import { write } from "../../../utils/annotations.js";
 import { formatHandlerError, ValidationError, TransactionError } from "../../../utils/errors/index.js";
 import { unquoteIdentifier } from "../../../utils/identifiers.js";
+import {
+  flattenTxStatementItems,
+  hasNonEmptyTxStatements,
+  isBlankTxStr,
+  isSetLike,
+  isTxBoolLiteral,
+  normalizeSingleArgTransactionExecute,
+} from "../../../codemode/normalization/groups/transactions.js";
 import { TransactionExecuteOutputSchema } from "../../sqlite/schemas/index.js";
 import { validateQuery } from "../../query-validation.js";
 import type { NativeSqliteAdapter } from "../native-sqlite-adapter.js";
 
-const isSetInstance = (val: unknown): val is Set<unknown> =>
-  val instanceof Set || Object.prototype.toString.call(val) === "[object Set]";
-
 const coerceBoolean = (val: unknown): unknown => {
-  if (val === null) return undefined;
+  if (val === null || val === undefined || isBlankTxStr(val)) return undefined;
+  const listVal = Array.isArray(val)
+    ? (val as unknown[])
+    : isSetLike(val)
+      ? Array.from(val)
+      : undefined;
+  if (listVal !== undefined) {
+    if (listVal.length === 0) return undefined;
+    if (listVal.length === 1) return coerceBoolean(listVal[0]);
+    const validBool = listVal.find((item) => isTxBoolLiteral(item));
+    if (validBool !== undefined) return coerceBoolean(validBool);
+    return val;
+  }
   if (typeof val === "string") {
     const lower = unquoteIdentifier(val.trim()).trim().toLowerCase();
-    if (lower === "true" || lower === "1") return true;
-    if (lower === "false" || lower === "0") return false;
+    if (lower === "true" || lower === "1" || lower === "yes" || lower === "on") return true;
+    if (lower === "false" || lower === "0" || lower === "no" || lower === "off") return false;
   }
   if (typeof val === "number") {
     if (val === 1) return true;
@@ -28,43 +45,12 @@ const coerceBoolean = (val: unknown): unknown => {
   return val;
 };
 
-const hasNonEmptyStatements = (v: unknown): boolean => {
-  if (Array.isArray(v)) return v.length > 0;
-  if (isSetInstance(v)) return v.size > 0;
-  if (typeof v === "string") {
-    const trimmed = v.trim();
-    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (Array.isArray(parsed)) {
-          return parsed.length > 0;
-        }
-      } catch {
-        // Not a valid JSON array
-      }
-    }
-    return trimmed.length > 0;
-  }
-  return false;
-};
-
 const parseStatementArrayInput = (val: unknown): unknown => {
   if (typeof val === "string") {
-    const trimmed = val.trim();
-    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (Array.isArray(parsed)) {
-          return parsed;
-        }
-      } catch {
-        // Treat as single SQL string
-      }
-    }
-    return [val];
+    return flattenTxStatementItems([val]);
   }
-  if (Array.isArray(val)) return val as unknown[];
-  if (isSetInstance(val)) return Array.from(val);
+  if (Array.isArray(val)) return flattenTxStatementItems(val as unknown[]);
+  if (isSetLike(val)) return flattenTxStatementItems(val);
   if (val === undefined) return [];
   return val;
 };
@@ -81,13 +67,14 @@ function truncateStatementSnippet(statement: string, maxLen = 100): string {
 }
 
 const ExecuteInTransactionSchema = z.preprocess(
-  (val) => {
-    if (typeof val === "object" && val !== null && !Array.isArray(val) && !isSetInstance(val)) {
-      const obj = { ...(val as Record<string, unknown>) };
-      if (!hasNonEmptyStatements(obj["statements"])) {
+  (rawVal) => {
+    const unwrapped = normalizeSingleArgTransactionExecute(rawVal) ?? rawVal;
+    if (typeof unwrapped === "object" && unwrapped !== null && !Array.isArray(unwrapped) && !isSetLike(unwrapped)) {
+      const obj = { ...(unwrapped as Record<string, unknown>) };
+      if (!hasNonEmptyTxStatements(obj["statements"])) {
         const stmtAliases = ["queries", "sql", "query", "statement"];
         const nonEmptyAlias = stmtAliases.find((k) =>
-          hasNonEmptyStatements(obj[k]),
+          hasNonEmptyTxStatements(obj[k]),
         );
         if (nonEmptyAlias !== undefined) {
           obj["statements"] = obj[nonEmptyAlias];
@@ -105,10 +92,14 @@ const ExecuteInTransactionSchema = z.preprocess(
       delete obj["query"];
       delete obj["statement"];
 
-      if (obj["rollbackOnError"] === undefined || obj["rollbackOnError"] === null) {
+      if (
+        obj["rollbackOnError"] === undefined ||
+        obj["rollbackOnError"] === null ||
+        isBlankTxStr(obj["rollbackOnError"])
+      ) {
         const rbAliases = ["rollback_on_error", "atomic", "allOrNothing", "all_or_nothing"];
         const definedRb = rbAliases.find(
-          (k) => obj[k] !== undefined && obj[k] !== null,
+          (k) => obj[k] !== undefined && obj[k] !== null && !isBlankTxStr(obj[k]),
         );
         if (definedRb !== undefined) {
           obj["rollbackOnError"] = obj[definedRb];
@@ -120,7 +111,7 @@ const ExecuteInTransactionSchema = z.preprocess(
       delete obj["all_or_nothing"];
       return obj;
     }
-    return val;
+    return unwrapped;
   },
   z
     .object({

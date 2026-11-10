@@ -728,6 +728,27 @@ describe("Transaction Tools", () => {
       expect(res4.success).toBe(true);
       expect(res4.savepoint).toBe("sp_target");
 
+      const api = createSqliteApi(tools);
+      const tx = api.createSandboxBindings()["transactions"] as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+      for (const call of [
+        () => tx["rollbackTo"]?.(new Map([["to", "sp_target"]])),
+        () => tx["rollbackTo"]?.(new Set(["sp_target"])),
+        () => tx["rollbackTo"]?.(["sp_target"]),
+        () => tx["rollbackTo"]?.([null, "sp_target"]),
+        () => tx["rollbackTo"]?.(["", "sp_target"]),
+        () => tx["rollbackTo"]?.({ to: ["sp_target"] }),
+        () => tx["rollbackTo"]?.({ target: new Set(["sp_target"]) }),
+        () => tx["rollbackTo"]?.(null, "sp_target"),
+        () => tx["rollbackTo"]?.("", { to: "sp_target" }),
+        () => tx["rollbackToSavepoint"]?.({ name: "" }, "sp_target"),
+      ]) {
+        const rbRes = await call();
+        expect(rbRes).toMatchObject({ success: true, savepoint: "sp_target" });
+      }
+
       adapter.rollbackTransaction();
     });
   });

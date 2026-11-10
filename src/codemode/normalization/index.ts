@@ -6,11 +6,15 @@
 
 import { POSITIONAL_PARAM_MAP } from "../api-constants.js";
 import { ValidationError } from "../../utils/errors/index.js";
-import { isRecord } from "../../utils/type-guards.js";
 import { isZeroArgMethod, mergeZeroArgOptions } from "./primitives.js";
 import { normalizeSingleArg } from "./single-arg/index.js";
 import { normalizeStringParamMapping } from "./single-param-mapping.js";
 import { normalizeTextSentiment } from "./groups/text/sentiment.js";
+import {
+  isTransactionExecuteMethod,
+  normalizeSingleArgTransactionExecute,
+  normalizeTransactionExecuteArgs,
+} from "./groups/transactions.js";
 import { normalizeArrayParamMapping } from "./array-mapping/index.js";
 
 /**
@@ -61,6 +65,12 @@ export function normalizeParams(
     (Array.isArray(paramMapping) && paramMapping.includes("filter"));
 
   if (args.length === 1) {
+    if (isTransactionExecuteMethod(methodName, scopedKey, groupName)) {
+      const txExecRes = normalizeSingleArgTransactionExecute(args[0]);
+      if (txExecRes !== undefined) {
+        return txExecRes;
+      }
+    }
     return normalizeSingleArg(
       args[0],
       methodName,
@@ -108,98 +118,10 @@ export function normalizeParams(
   }
 
   if (
-    (methodName === "execute" ||
-      methodName === "transactionExecute" ||
-      (methodName === "exec" && groupName !== "core") ||
-      scopedKey === "transactions.execute" ||
-      scopedKey === "transactions.exec" ||
-      scopedKey === "transactions.transactionExecute") &&
-    (typeof args[0] === "string" ||
-      Array.isArray(args[0]) ||
-      args[0] instanceof Set ||
-      Object.prototype.toString.call(args[0]) === "[object Set]") &&
+    isTransactionExecuteMethod(methodName, scopedKey, groupName) &&
     args.length >= 2
   ) {
-    const isSetArg = (v: unknown): v is Iterable<unknown> =>
-      v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
-    const isTrailingBoolLiteral = (v: unknown): boolean =>
-      typeof v === "boolean" ||
-      v === 1 ||
-      v === 0 ||
-      v === 1n ||
-      v === 0n ||
-      (typeof v === "string" &&
-        /^(?:true|false|1|0)$/i.test(
-          v
-            .trim()
-            .replace(/^["'`]|["'`]$/g, "")
-            .trim(),
-        ));
-    const hasMultipleStatementArgs =
-      (typeof args[0] === "string" &&
-        (typeof args[1] === "string" ||
-          Array.isArray(args[1]) ||
-          isSetArg(args[1])) &&
-        !isTrailingBoolLiteral(args[1])) ||
-      ((Array.isArray(args[0]) || isSetArg(args[0])) &&
-        (typeof args[1] === "string" ||
-          Array.isArray(args[1]) ||
-          isSetArg(args[1])) &&
-        !isTrailingBoolLiteral(args[1]));
-    if (hasMultipleStatementArgs) {
-      const stmts: unknown[] = [];
-      const result: Record<string, unknown> = { statements: stmts };
-      for (let i = 0; i < args.length; i++) {
-        const a = args[i];
-        if (
-          i === args.length - 1 &&
-          isTrailingBoolLiteral(a) &&
-          result["rollbackOnError"] === undefined
-        ) {
-          result["rollbackOnError"] = a;
-        } else if (typeof a === "string") {
-          const trimmedStmt = a.trim();
-          if (trimmedStmt.startsWith("[") && trimmedStmt.endsWith("]")) {
-            try {
-              const parsedStmts = JSON.parse(trimmedStmt) as unknown;
-              if (Array.isArray(parsedStmts)) {
-                stmts.push(...(parsedStmts as unknown[]));
-                continue;
-              }
-            } catch {
-              // Treat as single statement string
-            }
-          }
-          stmts.push(a);
-        } else if (Array.isArray(a)) {
-          stmts.push(...(a as unknown[]));
-        } else if (isSetArg(a)) {
-          stmts.push(...Array.from(a));
-        } else if (
-          typeof a === "boolean" &&
-          result["rollbackOnError"] === undefined
-        ) {
-          result["rollbackOnError"] = a;
-        } else if (i === args.length - 1 && isRecord(a)) {
-          for (const [k, v] of Object.entries(a)) {
-            const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>
-              letter.toUpperCase(),
-            );
-            if (camelKey !== "statements") {
-              result[camelKey] = v;
-            }
-          }
-        } else if (
-          i === args.length - 1 &&
-          result["rollbackOnError"] === undefined
-        ) {
-          result["rollbackOnError"] = a;
-        } else {
-          stmts.push(a);
-        }
-      }
-      return result;
-    }
+    return normalizeTransactionExecuteArgs(args);
   }
 
   return normalizeArrayParamMapping(
