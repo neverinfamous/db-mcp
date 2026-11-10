@@ -2,13 +2,19 @@ import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
 import {
   parseTableReference,
+  quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
 import { resolveAliases } from "../../../sqlite/types.js";
-import { splitDottedTableColumn } from "../../../sqlite/tools/stats/helpers.js";
+import {
+  splitDottedTableColumn,
+  unwrapStatsTupleOrMapParams,
+} from "../../../sqlite/tools/stats/helpers.js";
 import {
   resolveNativeWindowSplitTableOrSwapped,
+  splitWindowTargetWithOuterUnwrap,
   tryResolveNativeWindowDottedSwappedOrSchemaCol,
+  tryValidateWindowTable,
   validateColumnInTable,
   validateOrderByColumns,
   validatePartitionByColumns,
@@ -40,8 +46,10 @@ export interface ResolvedCumulativeWindowTarget {
 
 export function preprocessCumulativeWindowParams(
   params: unknown,
+  methodName = "windowRunningTotal",
 ): PreprocessedCumulativeParams {
-  const aliasedParams = resolveAliases(params, {
+  const unwrapped = unwrapStatsTupleOrMapParams(params, methodName);
+  const aliasedParams = resolveAliases(unwrapped, {
     tableName: "table",
     name: "table",
     tbl: "table",
@@ -85,12 +93,17 @@ export function preprocessCumulativeWindowParams(
       rec["sortBy"] !== undefined ||
       rec["orderColumn"] !== undefined ||
       rec["sortColumn"] !== undefined;
+    const buildUnsplitCand = (tbl: string): string => {
+      const rawSchema =
+        rec["schema"] ?? rec["database"] ?? rec["db"] ?? rec["alias"];
+      return typeof rawSchema === "string" && rawSchema.trim() !== ""
+        ? `${unquoteIdentifier(rawSchema.trim())}.${quoteSingleIdentifier(unquoteIdentifier(tbl))}`
+        : tbl;
+    };
     if (typeof rec["table"] === "string" && rec["column"] === undefined) {
-      const split =
-        splitDottedTableColumn(rec["table"]) ??
-        splitDottedTableColumn(unquoteIdentifier(rec["table"]));
+      const split = splitWindowTargetWithOuterUnwrap(rec["table"]);
       if (split !== null) {
-        unsplitTableCandidate = rec["table"];
+        unsplitTableCandidate = buildUnsplitCand(rec["table"]);
         unsplitMissingField = "column";
         rec["table"] = split.table;
         rec["column"] = split.column;
@@ -99,9 +112,7 @@ export function preprocessCumulativeWindowParams(
       typeof rec["column"] === "string" &&
       rec["table"] === undefined
     ) {
-      const split =
-        splitDottedTableColumn(rec["column"]) ??
-        splitDottedTableColumn(unquoteIdentifier(rec["column"]));
+      const split = splitWindowTargetWithOuterUnwrap(rec["column"]);
       if (split !== null) {
         rec["table"] = split.table;
         rec["column"] = split.column;
@@ -111,11 +122,9 @@ export function preprocessCumulativeWindowParams(
       typeof rec["column"] === "string" &&
       !hasOrderBy
     ) {
-      const split =
-        splitDottedTableColumn(rec["table"]) ??
-        splitDottedTableColumn(unquoteIdentifier(rec["table"]));
+      const split = splitWindowTargetWithOuterUnwrap(rec["table"]);
       if (split !== null) {
-        unsplitTableCandidate = rec["table"];
+        unsplitTableCandidate = buildUnsplitCand(rec["table"]);
         unsplitMissingField = "orderBy";
         rec["table"] = split.table;
         rec["orderBy"] = rec["column"];
@@ -241,72 +250,115 @@ export async function resolveCumulativeWindowTarget(
           // fall through to dotted table.column check
         }
       }
+      const splitTblCol =
+        splitDottedTableColumn(input.table) ??
+        splitDottedTableColumn(unquoteIdentifier(input.table));
+      if (!recovered && splitTblCol !== null) {
+        const cleanColSchema = unquoteIdentifier(input.column.trim());
+        if (
+          input.partitionBy === undefined &&
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanColSchema)
+        ) {
+          const schemaTableCandidate = `${cleanColSchema}.${splitTblCol.table}`;
+          const candCheck = await tryValidateWindowTable(
+            adapter,
+            schemaTableCandidate,
+          );
+          if (candCheck) {
+            tableCheck = candCheck;
+            input.table = schemaTableCandidate;
+            input.column = splitTblCol.column;
+            recovered = true;
+          }
+        }
+        if (!recovered && input.partitionBy !== undefined) {
+          const cleanSplitTable = unquoteIdentifier(splitTblCol.table);
+          const recombinedCandidates = [
+            ...(/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSplitTable)
+              ? [
+                  `${cleanSplitTable}.${quoteSingleIdentifier(`${unquoteIdentifier(splitTblCol.column)}.${unquoteIdentifier(input.column.trim())}`)}`,
+                ]
+              : []),
+            quoteSingleIdentifier(
+              `${unquoteIdentifier(input.table.trim())}.${unquoteIdentifier(input.column.trim())}`,
+            ),
+          ];
+          for (const recombinedTable of recombinedCandidates) {
+            const recombinedCheck = await tryValidateWindowTable(
+              adapter,
+              recombinedTable,
+            );
+            if (recombinedCheck) {
+              tableCheck = recombinedCheck;
+              await applySchemaShift(recombinedTable);
+              recovered = true;
+              break;
+            }
+          }
+        }
+      }
       if (
         !recovered &&
+        splitTblCol !== null &&
         (input.partitionBy === undefined || input.selectColumns === undefined)
       ) {
-        const splitTblCol =
-          splitDottedTableColumn(input.table) ??
-          splitDottedTableColumn(unquoteIdentifier(input.table));
-        if (splitTblCol !== null) {
-          const splitRes = await resolveNativeWindowSplitTableOrSwapped(
-            adapter,
-            splitTblCol.table,
-          );
-          const resolvedSplitTable = splitRes?.resolvedTable;
-          if (splitRes !== undefined) {
-            tableCheck = splitRes.tableCheck;
-          }
-          if (resolvedSplitTable !== undefined && tableCheck !== undefined) {
-            try {
-              await validateColumnInTable(
-                adapter,
-                resolvedSplitTable,
-                splitTblCol.column,
-              );
-              if (
-                input.partitionBy !== undefined &&
-                input.selectColumns === undefined
-              ) {
-                const extraSelect = input.partitionBy
-                  .split(",")
-                  .map((s) => s.trim())
-                  .filter((s) => s.length > 0);
-                if (extraSelect.length > 0) {
-                  input.selectColumns = extraSelect;
-                }
+        const splitRes = await resolveNativeWindowSplitTableOrSwapped(
+          adapter,
+          splitTblCol.table,
+        );
+        const resolvedSplitTable = splitRes?.resolvedTable;
+        if (splitRes !== undefined) {
+          tableCheck = splitRes.tableCheck;
+        }
+        if (resolvedSplitTable !== undefined && tableCheck !== undefined) {
+          try {
+            await validateColumnInTable(
+              adapter,
+              resolvedSplitTable,
+              splitTblCol.column,
+            );
+            if (
+              input.partitionBy !== undefined &&
+              input.selectColumns === undefined
+            ) {
+              const extraSelect = input.partitionBy
+                .split(",")
+                .map((s) => s.trim())
+                .filter((s) => s.length > 0);
+              if (extraSelect.length > 0) {
+                input.selectColumns = extraSelect;
               }
-              const maskedCol = input.column
-                .trim()
-                .replace(
-                  /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
-                  "col",
-                );
-              const colHasModifier = /\S+\s+(?:asc|desc|nulls)\b/i.test(
-                maskedCol,
-              );
-              const maskedOrd = input.orderBy
-                .trim()
-                .replace(
-                  /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
-                  "col",
-                );
-              const ordHasModifier = /\S+\s+(?:asc|desc|nulls)\b/i.test(
-                maskedOrd,
-              );
-              input.table = resolvedSplitTable;
-              if (!colHasModifier && ordHasModifier) {
-                input.partitionBy = input.column;
-                input.column = splitTblCol.column;
-              } else {
-                input.partitionBy = input.orderBy;
-                input.orderBy = input.column;
-                input.column = splitTblCol.column;
-              }
-              recovered = true;
-            } catch {
-              // ignore
             }
+            const maskedCol = input.column
+              .trim()
+              .replace(
+                /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+                "col",
+              );
+            const colHasModifier = /\S+\s+(?:asc|desc|nulls)\b/i.test(
+              maskedCol,
+            );
+            const maskedOrd = input.orderBy
+              .trim()
+              .replace(
+                /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+                "col",
+              );
+            const ordHasModifier = /\S+\s+(?:asc|desc|nulls)\b/i.test(
+              maskedOrd,
+            );
+            input.table = resolvedSplitTable;
+            if (!colHasModifier && ordHasModifier) {
+              input.partitionBy = input.column;
+              input.column = splitTblCol.column;
+            } else {
+              input.partitionBy = input.orderBy;
+              input.orderBy = input.column;
+              input.column = splitTblCol.column;
+            }
+            recovered = true;
+          } catch {
+            // ignore
           }
         }
       }

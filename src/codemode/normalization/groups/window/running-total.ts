@@ -58,6 +58,7 @@ export function normalizeWindowRunningTotal(
           .trim()
           .toLowerCase();
         const isThreePart =
+          splitUnquotedDottedRunningTotal(args[0], false) !== null &&
           splitUnquotedDottedRunningTotal(split0.table, false) !== null;
         const hasColKeyInArg1 =
           isRecord(args[1]) &&

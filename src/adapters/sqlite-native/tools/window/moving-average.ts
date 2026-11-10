@@ -45,7 +45,10 @@ export function createMovingAverageTool(
     handler: async (params: unknown, _context: RequestContext) => {
       const queryParams: unknown[] = [];
       try {
-        const preprocessed = preprocessCumulativeWindowParams(params);
+        const preprocessed = preprocessCumulativeWindowParams(
+          params,
+          "windowMovingAvg",
+        );
         const input = MovingAverageSchema.parse(preprocessed.aliasedParams);
 
         const {

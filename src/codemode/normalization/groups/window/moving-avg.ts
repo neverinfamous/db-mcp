@@ -60,6 +60,7 @@ export function normalizeWindowMovingAvg(
           .trim()
           .toLowerCase();
         const isThreePart =
+          splitUnquotedDottedMovingAvg(args[0], false) !== null &&
           splitUnquotedDottedMovingAvg(split0.table, false) !== null;
         const hasColKeyInArg1 =
           isRecord(args[1]) &&

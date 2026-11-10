@@ -2,7 +2,7 @@ import {
   formatCellValue,
   formatStatTable,
   buildStatWhereClause,
-  splitDottedTableColumn,
+  unwrapStatsTupleOrMapParams,
 } from "../helpers.js";
 import {
   ROWID_ALIASES,
@@ -12,6 +12,7 @@ import {
   getWindowColumnList,
 } from "./helpers.js";
 import { resolveValueColumnWindowTarget } from "./resolution.js";
+import { splitWindowTargetWithOuterUnwrap } from "../../../../sqlite-native/tools/window/helpers.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import { resolveAliases } from "../../../types.js";
 import type { ToolDefinition } from "../../../../../types/index.js";
@@ -37,7 +38,11 @@ export function createWindowRunningTotalTool(
     annotations: readOnly("Window Running Total"),
     handler: async (params: unknown) => {
       try {
-        const aliasedParams = resolveAliases(params, {
+        const unwrapped = unwrapStatsTupleOrMapParams(
+          params,
+          "windowRunningTotal",
+        );
+        const aliasedParams = resolveAliases(unwrapped, {
           tableName: "table",
           name: "table",
           tbl: "table",
@@ -81,12 +86,17 @@ export function createWindowRunningTotalTool(
             rec["sortBy"] !== undefined ||
             rec["orderColumn"] !== undefined ||
             rec["sortColumn"] !== undefined;
+          const buildUnsplitCand = (tbl: string): string => {
+            const rawSchema =
+              rec["schema"] ?? rec["database"] ?? rec["db"] ?? rec["alias"];
+            return typeof rawSchema === "string" && rawSchema.trim() !== ""
+              ? `${unquoteIdentifier(rawSchema.trim())}.${quoteSingleIdentifier(unquoteIdentifier(tbl))}`
+              : tbl;
+          };
           if (typeof rec["table"] === "string" && rec["column"] === undefined) {
-            const split =
-              splitDottedTableColumn(rec["table"]) ??
-              splitDottedTableColumn(unquoteIdentifier(rec["table"]));
+            const split = splitWindowTargetWithOuterUnwrap(rec["table"]);
             if (split !== null) {
-              unsplitTableCandidate = rec["table"];
+              unsplitTableCandidate = buildUnsplitCand(rec["table"]);
               unsplitMissingField = "column";
               rec["table"] = split.table;
               rec["column"] = split.column;
@@ -95,9 +105,7 @@ export function createWindowRunningTotalTool(
             typeof rec["column"] === "string" &&
             rec["table"] === undefined
           ) {
-            const split =
-              splitDottedTableColumn(rec["column"]) ??
-              splitDottedTableColumn(unquoteIdentifier(rec["column"]));
+            const split = splitWindowTargetWithOuterUnwrap(rec["column"]);
             if (split !== null) {
               rec["table"] = split.table;
               rec["column"] = split.column;
@@ -107,11 +115,9 @@ export function createWindowRunningTotalTool(
             typeof rec["column"] === "string" &&
             !hasOrderBy
           ) {
-            const split =
-              splitDottedTableColumn(rec["table"]) ??
-              splitDottedTableColumn(unquoteIdentifier(rec["table"]));
+            const split = splitWindowTargetWithOuterUnwrap(rec["table"]);
             if (split !== null) {
-              unsplitTableCandidate = rec["table"];
+              unsplitTableCandidate = buildUnsplitCand(rec["table"]);
               unsplitMissingField = "orderBy";
               rec["table"] = split.table;
               rec["orderBy"] = rec["column"];

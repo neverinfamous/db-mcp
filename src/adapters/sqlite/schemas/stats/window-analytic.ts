@@ -234,8 +234,18 @@ export const WindowNtileSchema = z.preprocess(
 );
 
 export const resolveWindowRunningTotalAliases = (raw: unknown): unknown => {
-  if (typeof raw !== "object" || raw === null) return raw;
-  const obj = { ...(raw as Record<string, unknown>) };
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return raw;
+  if (raw instanceof Set || Object.prototype.toString.call(raw) === "[object Set]") {
+    return raw;
+  }
+  const obj: Record<string, unknown> = {};
+  if (raw instanceof Map || Object.prototype.toString.call(raw) === "[object Map]") {
+    for (const [k, v] of (raw as Map<unknown, unknown>).entries()) {
+      obj[String(k)] = v;
+    }
+  } else {
+    Object.assign(obj, raw as Record<string, unknown>);
+  }
   if (obj["tableName"] !== undefined && obj["table"] === undefined) obj["table"] = obj["tableName"];
   if (obj["name"] !== undefined && obj["table"] === undefined) obj["table"] = obj["name"];
   if (obj["tbl"] !== undefined && obj["table"] === undefined) obj["table"] = obj["tbl"];
@@ -334,7 +344,10 @@ export const resolveWindowRunningTotalAliases = (raw: unknown): unknown => {
 
 export const resolveWindowMovingAvgAliases = (raw: unknown): unknown => {
   const base = resolveWindowRunningTotalAliases(raw);
-  if (typeof base !== "object" || base === null) return base;
+  if (typeof base !== "object" || base === null || Array.isArray(base)) return base;
+  if (base instanceof Set || Object.prototype.toString.call(base) === "[object Set]") {
+    return base;
+  }
   const obj = { ...(base as Record<string, unknown>) };
   if (obj["window"] !== undefined && obj["windowSize"] === undefined) obj["windowSize"] = obj["window"];
   if (obj["size"] !== undefined && obj["windowSize"] === undefined) obj["windowSize"] = obj["size"];

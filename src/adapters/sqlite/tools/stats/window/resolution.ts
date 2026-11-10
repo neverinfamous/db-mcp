@@ -43,10 +43,7 @@ async function tryValidateTable(
 async function resolveFirstExistingTable(
   adapter: SqliteAdapter,
   candidates: string[],
-): Promise<
-  | { resolvedTable: string; tableCheck: { schema: string; table: string } }
-  | undefined
-> {
+): Promise<{ resolvedTable: string; tableCheck: { schema: string; table: string } } | undefined> {
   for (const cand of candidates) {
     const check = await tryValidateTable(adapter, cand);
     if (check) return { resolvedTable: cand, tableCheck: check };
@@ -57,18 +54,13 @@ async function resolveFirstExistingTable(
 export async function resolveSplitTableOrSwapped(
   adapter: SqliteAdapter,
   tableRef: string,
-): Promise<
-  | { resolvedTable: string; tableCheck: { schema: string; table: string } }
-  | undefined
-> {
+): Promise<{ resolvedTable: string; tableCheck: { schema: string; table: string } } | undefined> {
   const direct = await tryValidateTable(adapter, tableRef);
   if (direct) return { resolvedTable: tableRef, tableCheck: direct };
   if (tableRef.includes(".")) {
     const parsedSub = parseTableReference(tableRef);
     if (parsedSub.schema !== undefined && parsedSub.schema !== "" && IDENT_RE.test(parsedSub.table)) {
-      const swappedSubPart = IDENT_RE.test(parsedSub.schema)
-        ? parsedSub.schema
-        : quoteSingleIdentifier(parsedSub.schema);
+      const swappedSubPart = IDENT_RE.test(parsedSub.schema) ? parsedSub.schema : quoteSingleIdentifier(parsedSub.schema);
       const swappedSub = `${parsedSub.table}.${swappedSubPart}`;
       const swappedCheck = await tryValidateTable(adapter, swappedSub);
       if (swappedCheck) return { resolvedTable: swappedSub, tableCheck: swappedCheck };
@@ -81,34 +73,20 @@ export async function tryResolveDottedSwappedOrSchemaCol(
   adapter: SqliteAdapter,
   rawTable: string,
   otherCol: string,
-): Promise<{
-  tableCheck: { schema: string; table: string };
-  resolvedTable: string;
-  swappedCol?: string;
-} | undefined> {
+): Promise<{ tableCheck: { schema: string; table: string }; resolvedTable: string; swappedCol?: string } | undefined> {
   const parsedFailed = parseTableReference(rawTable);
   if (parsedFailed.schema === undefined || parsedFailed.schema === "" || !IDENT_RE.test(parsedFailed.table)) {
     return undefined;
   }
-  const swappedTablePart = IDENT_RE.test(parsedFailed.schema)
-    ? parsedFailed.schema
-    : quoteSingleIdentifier(parsedFailed.schema);
+  const swappedTablePart = IDENT_RE.test(parsedFailed.schema) ? parsedFailed.schema : quoteSingleIdentifier(parsedFailed.schema);
   const swappedSchemaTable = `${parsedFailed.table}.${swappedTablePart}`;
   const swappedCheck = await tryValidateTable(adapter, swappedSchemaTable);
-  if (swappedCheck) {
-    return { tableCheck: swappedCheck, resolvedTable: swappedSchemaTable };
-  }
+  if (swappedCheck) return { tableCheck: swappedCheck, resolvedTable: swappedSchemaTable };
   const cleanOtherSchema = unquoteIdentifier(otherCol.trim());
   if (IDENT_RE.test(cleanOtherSchema)) {
     const otherSchemaTable = `${cleanOtherSchema}.${swappedTablePart}`;
     const otherCheck = await tryValidateTable(adapter, otherSchemaTable);
-    if (otherCheck) {
-      return {
-        tableCheck: otherCheck,
-        resolvedTable: otherSchemaTable,
-        swappedCol: parsedFailed.table,
-      };
-    }
+    if (otherCheck) return { tableCheck: otherCheck, resolvedTable: otherSchemaTable, swappedCol: parsedFailed.table };
   }
   return undefined;
 }
@@ -404,39 +382,59 @@ export async function resolveValueColumnWindowTarget(
           } catch { /* ignore */ }
         }
       }
-      if (!recovered && (input.partitionBy === undefined || input.selectColumns === undefined)) {
-        const splitTblCol =
-          splitDottedTableColumn(input.table) ??
-          splitDottedTableColumn(unquoteIdentifier(input.table));
-        if (splitTblCol !== null) {
-          const splitRes = await resolveSplitTableOrSwapped(adapter, splitTblCol.table);
-          if (splitRes !== undefined) {
-            try {
-              await validateColumnExists(adapter, splitRes.resolvedTable, splitTblCol.column);
-              tableCheck = splitRes.tableCheck;
-              if (input.partitionBy !== undefined && input.selectColumns === undefined) {
-                const extraSelect = input.partitionBy
-                  .split(",")
-                  .map((s) => s.trim())
-                  .filter((s) => s.length > 0);
-                if (extraSelect.length > 0) input.selectColumns = extraSelect;
-              }
-              const colHasModifier = hasOrderModifier(input.column);
-              const ordHasModifier = hasOrderModifier(input.orderBy);
-              input.table = splitRes.resolvedTable;
-              if (!colHasModifier && ordHasModifier) {
-                input.partitionBy = input.column;
-                input.column = splitTblCol.column;
-              } else {
-                input.partitionBy = input.orderBy;
-                input.orderBy = input.column;
-                input.column = splitTblCol.column;
-              }
-              recovered = true;
-            } catch {
-              // ignore
-            }
+      const splitTblCol =
+        splitDottedTableColumn(input.table) ??
+        splitDottedTableColumn(unquoteIdentifier(input.table));
+      if (!recovered && splitTblCol !== null) {
+        const cleanColSchema = unquoteIdentifier(input.column.trim());
+        if (input.partitionBy === undefined && IDENT_RE.test(cleanColSchema)) {
+          const schemaTableCandidate = `${cleanColSchema}.${splitTblCol.table}`;
+          const candCheck = await tryValidateTable(adapter, schemaTableCandidate);
+          if (candCheck) {
+            tableCheck = candCheck;
+            input.table = schemaTableCandidate;
+            input.column = splitTblCol.column;
+            recovered = true;
           }
+        }
+        if (!recovered && input.partitionBy !== undefined) {
+          const cleanSplitTbl = unquoteIdentifier(splitTblCol.table);
+          const found = await resolveFirstExistingTable(adapter, [
+            ...(IDENT_RE.test(cleanSplitTbl)
+              ? [`${cleanSplitTbl}.${quoteSingleIdentifier(`${unquoteIdentifier(splitTblCol.column)}.${unquoteIdentifier(input.column.trim())}`)}`]
+              : []),
+            quoteSingleIdentifier(`${unquoteIdentifier(input.table.trim())}.${unquoteIdentifier(input.column.trim())}`),
+          ]);
+          if (found) {
+            tableCheck = found.tableCheck;
+            await applyValueColumnSchemaShift(found.resolvedTable);
+            recovered = true;
+          }
+        }
+      }
+      if (!recovered && splitTblCol !== null && (input.partitionBy === undefined || input.selectColumns === undefined)) {
+        const splitRes = await resolveSplitTableOrSwapped(adapter, splitTblCol.table);
+        if (splitRes !== undefined) {
+          try {
+            await validateColumnExists(adapter, splitRes.resolvedTable, splitTblCol.column);
+            tableCheck = splitRes.tableCheck;
+            if (input.partitionBy !== undefined && input.selectColumns === undefined) {
+              const extraSelect = input.partitionBy.split(",").map((s) => s.trim()).filter((s) => s.length > 0);
+              if (extraSelect.length > 0) input.selectColumns = extraSelect;
+            }
+            const colHasModifier = hasOrderModifier(input.column);
+            const ordHasModifier = hasOrderModifier(input.orderBy);
+            input.table = splitRes.resolvedTable;
+            if (!colHasModifier && ordHasModifier) {
+              input.partitionBy = input.column;
+              input.column = splitTblCol.column;
+            } else {
+              input.partitionBy = input.orderBy;
+              input.orderBy = input.column;
+              input.column = splitTblCol.column;
+            }
+            recovered = true;
+          } catch { /* ignore */ }
         }
       }
       if (!recovered) throw err;
