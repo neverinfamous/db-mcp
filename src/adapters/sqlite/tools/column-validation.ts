@@ -145,6 +145,7 @@ export async function validateColumnExists(
     colParsed.schema === "" ||
     (table.includes(".") &&
       colParsed.schema.toLowerCase() !== table.toLowerCase() &&
+      !colNameToCheck.includes(".") &&
       (colParsed.schema.toLowerCase() !== schema?.toLowerCase() ||
         unquotedCol.toLowerCase().startsWith(`${table.toLowerCase()}.`)));
   if (preferExactLiteral) {
@@ -308,8 +309,8 @@ export async function validateColumnsExist(
       colParsed.schema === "" ||
       (table.includes(".") &&
         colParsed.schema.toLowerCase() !== table.toLowerCase() &&
-        (colParsed.schema.toLowerCase() !== schema?.toLowerCase() ||
-          unquoted.startsWith(`${table.toLowerCase()}.`)));
+        colParsed.schema.toLowerCase() !== schema?.toLowerCase() &&
+        !unquoted.startsWith(`${table.toLowerCase()}.`));
     if (preferExactLiteral && existingColumns.has(unquoted)) {
       resolvedColumns.push(existingColumns.get(unquoted) ?? rawUnquoted);
       continue;
