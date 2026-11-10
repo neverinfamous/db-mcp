@@ -364,6 +364,35 @@ export async function resolveTextValidateTableExists(
           }
         }
       }
+      const rawTblUnquoted = unquoteIdentifier(input.table.trim());
+      const tblDotParts = splitUnquotedDots(rawTblUnquoted).filter(
+        (p) => p !== "",
+      );
+      if (tblDotParts.length >= 2) {
+        const cleanOrigCol = unquoteIdentifier(input.column.trim());
+        const origColSuffix = cleanOrigCol
+          .toLowerCase()
+          .startsWith(`${rawTblUnquoted.toLowerCase()}.`)
+          ? unquoteIdentifier(cleanOrigCol.slice(rawTblUnquoted.length + 1))
+          : cleanOrigCol;
+        for (let idx = tblDotParts.length - 1; idx >= 1; idx--) {
+          const candidateTbl = tblDotParts.slice(0, idx).join(".");
+          const colPrefix = tblDotParts
+            .slice(idx)
+            .map((p) => unquoteIdentifier(p))
+            .join(".");
+          const candidateCol = `${colPrefix}.${origColSuffix}`;
+          try {
+            const tableCheck = await validateTableExists(adapter, candidateTbl);
+            await validateColumnExists(adapter, candidateTbl, candidateCol);
+            input.table = candidateTbl;
+            input.column = quoteSingleIdentifier(candidateCol);
+            return tableCheck;
+          } catch {
+            // Try next split point
+          }
+        }
+      }
     }
     throw err;
   }

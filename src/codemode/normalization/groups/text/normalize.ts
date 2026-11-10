@@ -139,12 +139,16 @@ export function normalizeTextNormalize(
       ["main", "temp"].includes(cleanSchemaStr(args[1]));
     const hasBuiltInSchemaPair =
       isFirstBuiltInSchema !== isSecondBuiltInSchema;
+    const hasAllowedSchemaTableDots =
+      hasBuiltInSchemaPair
+        ? firstArgDotParts.length < 2 || secondArgDotParts.length < 2
+        : firstArgDotParts.length < 2;
     const hasSchemaTableOptionsOnly =
       args.length === 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
-      firstArgDotParts.length < 2 &&
-      secondArgDotParts.length < 2 &&
+      hasAllowedSchemaTableDots &&
+      !isNormalizeModeStr(args[1]) &&
       isRecord(args[2]) &&
       (hasBuiltInSchemaPair ||
         (isSchemaIdentifier(args[0]) &&
@@ -154,8 +158,8 @@ export function normalizeTextNormalize(
       args.length === 4 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
-      firstArgDotParts.length < 2 &&
-      secondArgDotParts.length < 2 &&
+      hasAllowedSchemaTableDots &&
+      !isNormalizeModeStr(args[1]) &&
       typeof args[2] === "string" &&
       !isNormalizeModeStr(args[2]) &&
       isRecord(args[3]) &&
@@ -168,13 +172,20 @@ export function normalizeTextNormalize(
       (args.length >= 4 &&
         typeof args[0] === "string" &&
         typeof args[1] === "string" &&
-        firstArgDotParts.length < 2 &&
-        secondArgDotParts.length < 2 &&
+        hasAllowedSchemaTableDots &&
+        !isNormalizeModeStr(args[1]) &&
         typeof args[2] === "string" &&
         !isNormalizeModeStr(args[2]) &&
         (hasBuiltInSchemaPair
           ? typeof args[3] === "string"
-          : isSchemaIdentifier(args[0]) && isNormalizeModeStr(args[3])));
+          : isSchemaIdentifier(args[0]) &&
+            (isNormalizeModeStr(args[3]) ||
+              (secondArgDotParts.length < 2 &&
+                isSchemaIdentifier(args[1]) &&
+                typeof args[3] === "string" &&
+                args[3].trim() !== "" &&
+                !isWhereString(args[3]) &&
+                !isNumericArg(args[3])))));
     const firstArgQualifiedParts = (() => {
       if (hasLeadingSchema || typeof args[0] !== "string") return [];
       const trimmedFirst = args[0].trim();

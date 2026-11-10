@@ -2,7 +2,16 @@ import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 
-const coerceNumber = (val: unknown): unknown => {
+const unwrapSingleElement = (val: unknown): unknown => {
+  if (val instanceof Set || Object.prototype.toString.call(val) === "[object Set]") {
+    const arr = Array.from(val as Iterable<unknown>);
+    return arr.length === 1 ? arr[0] : val;
+  }
+  return Array.isArray(val) && val.length === 1 ? val[0] : val;
+};
+
+const coerceNumber = (rawVal: unknown): unknown => {
+  const val = unwrapSingleElement(rawVal);
   if (val === null) return undefined;
   if (typeof val === "number") {
     return Number.isFinite(val)
@@ -34,7 +43,8 @@ const coerceNumber = (val: unknown): unknown => {
 };
 const nullToUndefined = (val: unknown): unknown =>
   val === null ? undefined : val;
-const coerceFlags = (val: unknown): unknown => {
+const coerceFlags = (rawVal: unknown): unknown => {
+  const val = unwrapSingleElement(rawVal);
   if (val === null) return undefined;
   if (typeof val === "string") {
     const cleaned = val

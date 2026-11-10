@@ -197,11 +197,15 @@ export function preprocessNormalizeParams(params: unknown): unknown {
         (p) => p !== "",
       );
     }
-    if (
-      (dotParts.length === 2 || dotParts.length === 3) &&
-      dotParts[0] &&
-      dotParts[1]
-    ) {
+    const isQualifiedTableCol =
+      (dotParts.length === 2 &&
+        dotParts[0] !== undefined &&
+        dotParts[1] !== undefined &&
+        !["main", "temp"].includes(
+          unquoteIdentifier(dotParts[0]).toLowerCase(),
+        )) ||
+      (dotParts.length >= 3 && dotParts.every((p) => p !== ""));
+    if (isQualifiedTableCol && dotParts[0] && dotParts[1]) {
       if (
         (typeof result["mode"] === "number" ||
           typeof result["mode"] === "bigint") &&
@@ -211,9 +215,11 @@ export function preprocessNormalizeParams(params: unknown): unknown {
       }
       result["mode"] = result["column"];
       result["table"] =
-        dotParts.length === 2 ? dotParts[0] : `${dotParts[0]}.${dotParts[1]}`;
+        dotParts.length === 2 ? dotParts[0] : dotParts.slice(0, -1).join(".");
       result["column"] =
-        dotParts.length === 2 ? dotParts[1] : (dotParts[2] ?? "");
+        dotParts.length === 2
+          ? dotParts[1]
+          : (dotParts[dotParts.length - 1] ?? "");
     }
   }
   return result;
@@ -253,11 +259,15 @@ export function preprocessValidateParams(params: unknown): unknown {
         (p) => p !== "",
       );
     }
-    if (
-      (dotParts.length === 2 || dotParts.length === 3) &&
-      dotParts[0] &&
-      dotParts[1]
-    ) {
+    const isQualifiedTableCol =
+      (dotParts.length === 2 &&
+        dotParts[0] !== undefined &&
+        dotParts[1] !== undefined &&
+        !["main", "temp"].includes(
+          unquoteIdentifier(dotParts[0]).toLowerCase(),
+        )) ||
+      (dotParts.length >= 3 && dotParts.every((p) => p !== ""));
+    if (isQualifiedTableCol && dotParts[0] && dotParts[1]) {
       if (
         (typeof result["pattern"] === "number" ||
           typeof result["pattern"] === "bigint") &&
@@ -269,9 +279,11 @@ export function preprocessValidateParams(params: unknown): unknown {
       result["table"] =
         dotParts.length === 2
           ? dotParts[0]
-          : `${dotParts[0]}.${dotParts[1]}`;
+          : dotParts.slice(0, -1).join(".");
       result["column"] =
-        dotParts.length === 2 ? dotParts[1] : (dotParts[2] ?? "");
+        dotParts.length === 2
+          ? dotParts[1]
+          : (dotParts[dotParts.length - 1] ?? "");
       if (
         typeof shiftedPattern === "object" &&
         (shiftedPattern instanceof RegExp ||

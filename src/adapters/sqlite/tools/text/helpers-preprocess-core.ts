@@ -179,17 +179,16 @@ function isSetInstance(val: unknown): val is Iterable<unknown> {
 function unwrapSingleStringEntry(
   normalized: Record<string, unknown>,
   key: string,
-  aliasKeyToDelete: string,
+  aliasKeyToDelete?: string,
 ): void {
   const raw = normalized[key];
   if (raw === undefined) return;
-  if (isSetInstance(raw)) {
-    const arr = Array.from(raw);
-    if (arr.length === 1 && typeof arr[0] === "string") normalized[key] = arr[0];
-  } else if (Array.isArray(raw) && raw.length === 1 && typeof raw[0] === "string") {
-    normalized[key] = raw[0];
+  const arr = isSetInstance(raw) ? Array.from(raw) : Array.isArray(raw) ? raw : undefined;
+  if (arr?.length === 1 && (typeof arr[0] === "string" || arr[0] instanceof RegExp || Object.prototype.toString.call(arr[0]) === "[object RegExp]")) {
+    normalized[key] = arr[0];
   }
   if (
+    aliasKeyToDelete !== undefined &&
     typeof normalized[key] === "string" &&
     normalized[aliasKeyToDelete] !== undefined &&
     typeof normalized[aliasKeyToDelete] !== "string"
@@ -222,27 +221,20 @@ export function unwrapTextTupleOrMapParams(
     tupleArr = params;
   } else if (isSetInstance(params)) {
     tupleArr = Array.from(params);
-  } else if (isRecord(params) && "table" in params) {
-    const tblVal = params["table"];
-    const rest = Object.fromEntries(
-      Object.entries(params).filter(([k]) => k !== "table"),
-    );
-    const hasRest = Object.keys(rest).length > 0;
-    if (Array.isArray(tblVal) && (tblVal.length > 1 || !hasRest)) {
-      tupleArr = tblVal;
-      if (hasRest) extraProps = rest;
-    } else if (isSetInstance(tblVal)) {
-      const arr = Array.from(tblVal);
-      if (arr.length > 1 || !hasRest) {
+  } else if (isRecord(params)) {
+    const tblKey = ["table", "tableName", "table_name", "tbl"].find((k) => k in params);
+    if (tblKey !== undefined) {
+      const tblVal = params[tblKey];
+      const rest = Object.fromEntries(Object.entries(params).filter(([k]) => k !== tblKey));
+      const hasRest = Object.keys(rest).length > 0;
+      const arr = Array.isArray(tblVal) ? tblVal : isSetInstance(tblVal) ? Array.from(tblVal) : undefined;
+      if (arr !== undefined && (arr.length > 1 || !hasRest)) {
         tupleArr = arr;
         if (hasRest) extraProps = rest;
+      } else if (isMapVal(tblVal)) {
+        const mapObj = Object.fromEntries(tblVal.entries()) as Record<string, unknown>;
+        return hasRest ? { ...mapObj, ...rest } : mapObj;
       }
-    } else if (isMapVal(tblVal)) {
-      const mapObj = Object.fromEntries(tblVal.entries()) as Record<
-        string,
-        unknown
-      >;
-      return hasRest ? { ...mapObj, ...rest } : mapObj;
     }
   }
   if (tupleArr === undefined) return params;
@@ -260,7 +252,15 @@ export function unwrapTextTupleOrMapParams(
     if (isRecord(single)) return mergeExtra(single);
     return mergeExtra({ table: single });
   }
-  return mergeExtra(normalizeParams(methodName, tupleArr, "text"));
+  return mergeExtra(
+    normalizeParams(
+      methodName,
+      extraProps !== undefined && !isRecord(tupleArr[tupleArr.length - 1])
+        ? [...tupleArr, extraProps]
+        : tupleArr,
+      "text",
+    ),
+  );
 }
 
 export function preprocessTextToolParams(
@@ -312,6 +312,9 @@ export function preprocessTextToolParams(
   unwrapSingleStringEntry(normalized, "table", "tableName");
   if (aliasMap !== CONCAT_PARAM_ALIASES) {
     unwrapSingleStringEntry(normalized, "column", "columnName");
+  }
+  for (const k of ["schema", "mode", "algorithm", "pattern", "customPattern", "customFlags", "flags", "search"]) {
+    unwrapSingleStringEntry(normalized, k);
   }
 
   for (const regexKey of ["pattern", "customPattern"] as const) {

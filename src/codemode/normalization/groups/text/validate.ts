@@ -166,12 +166,15 @@ export function normalizeTextValidate(
       ["main", "temp"].includes(cleanSchemaStr(args[1]));
     const hasBuiltInSchemaPair =
       isFirstBuiltInSchema !== isSecondBuiltInSchema;
+    const hasAllowedSchemaTableDots =
+      hasBuiltInSchemaPair
+        ? firstArgDotParts.length < 2 || secondArgDotParts.length < 2
+        : firstArgDotParts.length < 2;
     const hasSchemaTableOptionsOnly =
       args.length === 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
-      firstArgDotParts.length < 2 &&
-      secondArgDotParts.length < 2 &&
+      hasAllowedSchemaTableDots &&
       isRecord(args[2]) &&
       !isRegExpValue(args[2]) &&
       (hasBuiltInSchemaPair ||
@@ -182,8 +185,7 @@ export function normalizeTextValidate(
       args.length === 4 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
-      firstArgDotParts.length < 2 &&
-      secondArgDotParts.length < 2 &&
+      hasAllowedSchemaTableDots &&
       typeof args[2] === "string" &&
       !isCustomKeywordStr(args[2]) &&
       isRecord(args[3]) &&
@@ -199,8 +201,7 @@ export function normalizeTextValidate(
       (args.length >= 4 &&
         typeof args[0] === "string" &&
         typeof args[1] === "string" &&
-        firstArgDotParts.length < 2 &&
-        secondArgDotParts.length < 2 &&
+        hasAllowedSchemaTableDots &&
         typeof args[2] === "string" &&
         !isCustomKeywordStr(args[2]) &&
         (hasBuiltInSchemaPair
@@ -209,6 +210,13 @@ export function normalizeTextValidate(
             ((args[3] === undefined || args[3] === null) && args.length >= 5)
           : isSchemaIdentifier(args[0]) &&
             (isValidatePatternVal(args[3]) ||
+              (secondArgDotParts.length < 2 &&
+                isSchemaIdentifier(args[1]) &&
+                typeof args[3] === "string" &&
+                args[3].trim() !== "" &&
+                !isValidatePatternVal(args[2]) &&
+                !isWhereString(args[3]) &&
+                !isNumericArg(args[3])) ||
               ((args[3] === undefined || args[3] === null) &&
                 args.length >= 5 &&
                 (isRegExpValue(args[4]) ||
