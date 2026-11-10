@@ -516,6 +516,69 @@ describe("Transaction Tools", () => {
       expect(res3.success).toBe(true);
       expect(res3.savepoint).toBe("sp_alias_3");
 
+      const api = createSqliteApi(tools);
+      const tx = api.createSandboxBindings()["transactions"] as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+      for (const [saveCall, relCall, expectedName] of [
+        [
+          () => tx["savepoint"]?.(new Map([["name", "sp_map"]])),
+          () => tx["release"]?.(new Map([["savepoint", "sp_map"]])),
+          "sp_map",
+        ],
+        [
+          () => tx["savepoint"]?.(new Set(["sp_set"])),
+          () => tx["release"]?.(new Set(["sp_set"])),
+          "sp_set",
+        ],
+        [
+          () => tx["savepoint"]?.(["sp_arr"]),
+          () => tx["release"]?.(["sp_arr"]),
+          "sp_arr",
+        ],
+        [
+          () => tx["savepoint"]?.(["", "sp_arr_fallback"]),
+          () => tx["release"]?.([null, "sp_arr_fallback"]),
+          "sp_arr_fallback",
+        ],
+        [
+          () => tx["savepoint"]?.({ name: ["sp_field_arr"] }),
+          () => tx["release"]?.({ savepoint: new Set(["sp_field_arr"]) }),
+          "sp_field_arr",
+        ],
+        [
+          () => tx["savepoint"]?.({ name: { savepointName: "sp_nested" } }),
+          () => tx["release"]?.({ name: { to: "sp_nested" } }),
+          "sp_nested",
+        ],
+        [
+          () => tx["savepoint"]?.(null, "sp_multi_null"),
+          () => tx["release"]?.(undefined, "sp_multi_null"),
+          "sp_multi_null",
+        ],
+        [
+          () => tx["savepoint"]?.("", "sp_multi_blank"),
+          () => tx["release"]?.('""', "sp_multi_blank"),
+          "sp_multi_blank",
+        ],
+        [
+          () => tx["savepoint"]?.({ name: "" }, "sp_obj_blank"),
+          () => tx["release"]?.({ savepoint: "sp_obj_blank" }, { name: "" }),
+          "sp_obj_blank",
+        ],
+        [
+          () => tx["save"]?.({ name: "sp_alias_fn" }, null),
+          () => tx["releaseSavepoint"]?.("", { target: "sp_alias_fn" }),
+          "sp_alias_fn",
+        ],
+      ] as const) {
+        const cRes = await saveCall();
+        expect(cRes).toMatchObject({ success: true, savepoint: expectedName });
+        const rRes = await relCall();
+        expect(rRes).toMatchObject({ success: true, savepoint: expectedName });
+      }
+
       adapter.rollbackTransaction();
     });
 

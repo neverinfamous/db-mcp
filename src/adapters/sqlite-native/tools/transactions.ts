@@ -37,25 +37,35 @@ const BEGIN_ALIAS_KEYS = [
 ] as const;
 const BEGIN_MODE_KEYS = ["mode", ...BEGIN_ALIAS_KEYS] as const;
 
-const hasNonEmptyBeginString = (v: unknown): boolean =>
+const SAVEPOINT_ALIAS_KEYS = [
+  "savepoint", "savepointName", "savepoint_name", "target", "to",
+] as const;
+const SAVEPOINT_NAME_KEYS = ["name", ...SAVEPOINT_ALIAS_KEYS] as const;
+
+const hasNonEmptyUnquotedString = (v: unknown): boolean =>
   typeof v === "string" && unquoteIdentifier(v.trim()).trim().length > 0;
 
-const unwrapSingleBeginModeValue = (val: unknown): unknown => {
-  if (isMapInstance(val)) return unwrapSingleBeginModeValue(Object.fromEntries(val));
+const unwrapSingleFieldValue = (
+  val: unknown,
+  allKeys: readonly string[],
+): unknown => {
+  if (isMapInstance(val)) {
+    return unwrapSingleFieldValue(Object.fromEntries(val), allKeys);
+  }
   if (
     isRecord(val) &&
-    Object.keys(val).every((k) => (BEGIN_MODE_KEYS as readonly string[]).includes(k))
+    Object.keys(val).every((k) => allKeys.includes(k))
   ) {
-    for (const k of BEGIN_MODE_KEYS) {
-      const innerVal = unwrapSingleBeginModeValue(val[k]);
-      if (hasNonEmptyBeginString(innerVal)) return innerVal;
+    for (const k of allKeys) {
+      const innerVal = unwrapSingleFieldValue(val[k], allKeys);
+      if (hasNonEmptyUnquotedString(innerVal)) return innerVal;
     }
-    for (const k of BEGIN_MODE_KEYS) {
-      const innerVal = unwrapSingleBeginModeValue(val[k]);
+    for (const k of allKeys) {
+      const innerVal = unwrapSingleFieldValue(val[k], allKeys);
       if (typeof innerVal === "string") return innerVal;
     }
-    for (const k of BEGIN_MODE_KEYS) {
-      const innerVal = unwrapSingleBeginModeValue(val[k]);
+    for (const k of allKeys) {
+      const innerVal = unwrapSingleFieldValue(val[k], allKeys);
       if (innerVal !== undefined && innerVal !== null) return innerVal;
     }
     return undefined;
@@ -68,11 +78,11 @@ const unwrapSingleBeginModeValue = (val: unknown): unknown => {
   if (items !== undefined) {
     if (items.length === 0) return undefined;
     if (items.length === 1) {
-      return items[0] === null ? undefined : unwrapSingleBeginModeValue(items[0]);
+      return items[0] === null ? undefined : unwrapSingleFieldValue(items[0], allKeys);
     }
-    const unwrappedItems = items.map((item) => unwrapSingleBeginModeValue(item));
+    const unwrappedItems = items.map((item) => unwrapSingleFieldValue(item, allKeys));
     return (
-      unwrappedItems.find((item): item is string => hasNonEmptyBeginString(item)) ??
+      unwrappedItems.find((item): item is string => hasNonEmptyUnquotedString(item)) ??
       unwrappedItems.find((item): item is string => typeof item === "string") ??
       unwrappedItems.find((item) => item !== undefined && item !== null)
     );
@@ -80,8 +90,13 @@ const unwrapSingleBeginModeValue = (val: unknown): unknown => {
   return val;
 };
 
-const unwrapBeginCollectionInput = (rawVal: unknown): unknown => {
-  if (rawVal === undefined || rawVal === null) return {};
+const unwrapTxCollectionInput = (
+  rawVal: unknown,
+  primaryKey: string,
+  allowNullTopLevel: boolean,
+): unknown => {
+  if (rawVal === undefined || (allowNullTopLevel && rawVal === null)) return {};
+  if (rawVal === null) return null;
   if (isMapInstance(rawVal)) return Object.fromEntries(rawVal);
   const topList = isSetInstance(rawVal)
     ? Array.from(rawVal)
@@ -94,7 +109,7 @@ const unwrapBeginCollectionInput = (rawVal: unknown): unknown => {
       const first = topList[0];
       if (first === undefined || first === null) return {};
       if (isMapInstance(first)) return Object.fromEntries(first);
-      return isRecord(first) ? first : { mode: first };
+      return isRecord(first) ? first : { [primaryKey]: first };
     }
     const merged: Record<string, unknown> = {};
     for (const item of topList) {
@@ -105,9 +120,9 @@ const unwrapBeginCollectionInput = (rawVal: unknown): unknown => {
         }
       } else if (
         typeof unwrappedItem === "string" &&
-        (merged["mode"] === undefined || !hasNonEmptyBeginString(merged["mode"]))
+        (merged[primaryKey] === undefined || !hasNonEmptyUnquotedString(merged[primaryKey]))
       ) {
-        merged["mode"] = unwrappedItem;
+        merged[primaryKey] = unwrappedItem;
       }
     }
     return merged;
@@ -115,31 +130,46 @@ const unwrapBeginCollectionInput = (rawVal: unknown): unknown => {
   return rawVal;
 };
 
+const preprocessSingleStringTxSchema = (
+  rawVal: unknown,
+  primaryKey: string,
+  aliasKeys: readonly string[],
+  allKeys: readonly string[],
+  allowNullTopLevel: boolean,
+): unknown => {
+  const unwrapped = unwrapTxCollectionInput(rawVal, primaryKey, allowNullTopLevel);
+  if (isRecord(unwrapped)) {
+    const obj: Record<string, unknown> = { ...unwrapped };
+    for (const k of allKeys) {
+      if (k in obj) obj[k] = unwrapSingleFieldValue(obj[k], allKeys);
+    }
+    if (obj[primaryKey] === undefined || !hasNonEmptyUnquotedString(obj[primaryKey])) {
+      const nonEmptyAlias = aliasKeys.find((k) => hasNonEmptyUnquotedString(obj[k]));
+      if (nonEmptyAlias !== undefined) {
+        obj[primaryKey] = obj[nonEmptyAlias];
+      } else if (obj[primaryKey] === undefined || obj[primaryKey] === null) {
+        const definedAlias = aliasKeys.find(
+          (k) => obj[k] !== undefined && obj[k] !== null,
+        );
+        if (definedAlias !== undefined) obj[primaryKey] = obj[definedAlias];
+      }
+    }
+    for (const k of aliasKeys) Reflect.deleteProperty(obj, k);
+    return obj;
+  }
+  return unwrapped;
+};
+
 // Schemas
 const BeginTransactionSchema = z.preprocess(
-  (val) => {
-    const unwrapped = unwrapBeginCollectionInput(val);
-    if (isRecord(unwrapped)) {
-      const obj: Record<string, unknown> = { ...unwrapped };
-      for (const k of BEGIN_MODE_KEYS) {
-        if (k in obj) obj[k] = unwrapSingleBeginModeValue(obj[k]);
-      }
-      if (obj["mode"] === undefined || !hasNonEmptyBeginString(obj["mode"])) {
-        const nonEmptyAlias = BEGIN_ALIAS_KEYS.find((k) => hasNonEmptyBeginString(obj[k]));
-        if (nonEmptyAlias !== undefined) {
-          obj["mode"] = obj[nonEmptyAlias];
-        } else if (obj["mode"] === undefined || obj["mode"] === null) {
-          const definedAlias = BEGIN_ALIAS_KEYS.find(
-            (k) => obj[k] !== undefined && obj[k] !== null,
-          );
-          if (definedAlias !== undefined) obj["mode"] = obj[definedAlias];
-        }
-      }
-      for (const k of BEGIN_ALIAS_KEYS) Reflect.deleteProperty(obj, k);
-      return obj;
-    }
-    return unwrapped;
-  },
+  (val) =>
+    preprocessSingleStringTxSchema(
+      val,
+      "mode",
+      BEGIN_ALIAS_KEYS,
+      BEGIN_MODE_KEYS,
+      true,
+    ),
   z
     .object({
       mode: z
@@ -178,34 +208,14 @@ const StatusTransactionSchema = z.preprocess(
 );
 
 const SavepointSchema = z.preprocess(
-  (val) => {
-    if (typeof val === "object" && val !== null && !Array.isArray(val)) {
-      const obj = { ...(val as Record<string, unknown>) };
-      const hasNonEmptyString = (v: unknown): boolean =>
-        typeof v === "string" && unquoteIdentifier(v.trim()).trim().length > 0;
-      if (obj["name"] === undefined || !hasNonEmptyString(obj["name"])) {
-        const aliasKeys = ["savepoint", "savepointName", "savepoint_name", "target", "to"];
-        const nonEmptyAlias = aliasKeys.find((k) => hasNonEmptyString(obj[k]));
-        if (nonEmptyAlias !== undefined) {
-          obj["name"] = obj[nonEmptyAlias];
-        } else if (obj["name"] === undefined || obj["name"] === null) {
-          const definedAlias = aliasKeys.find(
-            (k) => obj[k] !== undefined && obj[k] !== null,
-          );
-          if (definedAlias !== undefined) {
-            obj["name"] = obj[definedAlias];
-          }
-        }
-      }
-      delete obj["savepoint"];
-      delete obj["savepointName"];
-      delete obj["savepoint_name"];
-      delete obj["target"];
-      delete obj["to"];
-      return obj;
-    }
-    return val;
-  },
+  (val) =>
+    preprocessSingleStringTxSchema(
+      val,
+      "name",
+      SAVEPOINT_ALIAS_KEYS,
+      SAVEPOINT_NAME_KEYS,
+      false,
+    ),
   z.object({
     name: z
       .string()

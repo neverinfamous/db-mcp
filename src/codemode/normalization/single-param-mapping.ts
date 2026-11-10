@@ -4,6 +4,19 @@
 
 import { isRecord } from "../../utils/type-guards.js";
 
+const SINGLE_STRING_MULTI_ARG_METHODS = new Set([
+  "walSize", "monitoring.walSize", "monitoring.wal",
+  "memoryUsage", "memUsage", "monitoring.memoryUsage", "monitoring.memory", "monitoring.memUsage",
+  "databaseStats", "dbStats", "monitoring.databaseStats", "monitoring.stats", "monitoring.dbStats",
+  "pragmaCompileOptions", "compileOptions", "monitoring.pragmaCompileOptions", "monitoring.compileOptions",
+  "begin", "start", "transactionBegin", "transactions.begin", "transactions.start", "transactions.transactionBegin",
+  "savepoint", "save", "transactionSavepoint", "transactions.savepoint", "transactions.save", "transactions.transactionSavepoint",
+  "release", "releaseSavepoint", "transactionRelease", "transactions.release", "transactions.releaseSavepoint", "transactions.transactionRelease",
+  "rollbackTo", "rollbackToSavepoint", "transactionRollbackTo", "rollback_to", "rollback_to_savepoint",
+  "transactions.rollbackTo", "transactions.rollbackToSavepoint", "transactions.transactionRollbackTo",
+  "transactions.rollback_to", "transactions.rollback_to_savepoint",
+]);
+
 export function normalizeStringParamMapping(
   paramMapping: string,
   args: unknown[],
@@ -207,29 +220,8 @@ export function normalizeStringParamMapping(
     }
   }
   if (
-    (methodName === "walSize" ||
-      scopedKey === "monitoring.walSize" ||
-      scopedKey === "monitoring.wal" ||
-      methodName === "memoryUsage" ||
-      methodName === "memUsage" ||
-      scopedKey === "monitoring.memoryUsage" ||
-      scopedKey === "monitoring.memory" ||
-      scopedKey === "monitoring.memUsage" ||
-      methodName === "databaseStats" ||
-      methodName === "dbStats" ||
-      scopedKey === "monitoring.databaseStats" ||
-      scopedKey === "monitoring.stats" ||
-      scopedKey === "monitoring.dbStats" ||
-      methodName === "pragmaCompileOptions" ||
-      methodName === "compileOptions" ||
-      scopedKey === "monitoring.pragmaCompileOptions" ||
-      scopedKey === "monitoring.compileOptions" ||
-      methodName === "begin" ||
-      methodName === "start" ||
-      methodName === "transactionBegin" ||
-      scopedKey === "transactions.begin" ||
-      scopedKey === "transactions.start" ||
-      scopedKey === "transactions.transactionBegin") &&
+    (SINGLE_STRING_MULTI_ARG_METHODS.has(methodName) ||
+      (scopedKey !== undefined && SINGLE_STRING_MULTI_ARG_METHODS.has(scopedKey))) &&
     args.length >= 2
   ) {
     const mArgs = args.map((a): unknown => {
@@ -293,47 +285,12 @@ export function normalizeStringParamMapping(
       const arg0 = mArgs[0];
       const candidateKeys =
         paramMapping === "mode"
-          ? [
-              "mode",
-              "type",
-              "transactionMode",
-              "transaction_mode",
-              "lockMode",
-              "lock_mode",
-              "isolation",
-              "isolationLevel",
-              "isolation_level",
-            ]
-          : paramMapping === "filter"
-            ? [
-                "filter",
-                "pattern",
-                "search",
-                "query",
-                "option",
-                "name",
-                "like",
-                "filterPattern",
-                "filter_pattern",
-                "compileOption",
-                "compile_option",
-                "optionName",
-                "option_name",
-              ]
-            : [
-                "database",
-                "schema",
-                "alias",
-                "db",
-                "name",
-                "target",
-                "databaseName",
-                "database_name",
-                "dbName",
-                "db_name",
-                "schemaName",
-                "schema_name",
-              ];
+          ? ["mode", "type", "transactionMode", "transaction_mode", "lockMode", "lock_mode", "isolation", "isolationLevel", "isolation_level"]
+          : paramMapping === "name"
+            ? ["name", "savepoint", "savepointName", "savepoint_name", "target", "to"]
+            : paramMapping === "filter"
+              ? ["filter", "pattern", "search", "query", "option", "name", "like", "filterPattern", "filter_pattern", "compileOption", "compile_option", "optionName", "option_name"]
+              : ["database", "schema", "alias", "db", "name", "target", "databaseName", "database_name", "dbName", "db_name", "schemaName", "schema_name"];
       const hasValidKey = candidateKeys.some(
         (k) => typeof arg0[k] === "string" && !isBlankSingleString(arg0[k]),
       );
