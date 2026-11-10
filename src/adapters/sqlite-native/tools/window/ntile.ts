@@ -37,6 +37,7 @@ import {
   formatCellValue,
   formatStatTable,
   splitDottedTableColumn,
+  unwrapStatsTupleOrMapParams,
 } from "../../../sqlite/tools/stats/helpers.js";
 
 /**
@@ -54,7 +55,7 @@ export function createNtileTool(adapter: NativeSqliteAdapter): ToolDefinition {
     requiredScopes: ["read"],
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const aliasedParams = resolveAliases(params, {
+        const aliasedParams = resolveAliases(unwrapStatsTupleOrMapParams(params, "windowNtile"), {
           tableName: "table", name: "table", tbl: "table",
           numBuckets: "buckets", tiles: "buckets", bucketCount: "buckets",
           ntiles: "buckets", quantiles: "buckets", groups: "buckets",

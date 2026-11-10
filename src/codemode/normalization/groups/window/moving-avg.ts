@@ -362,7 +362,6 @@ export function normalizeWindowMovingAvg(
         !isWindowNumericArg(args[3]) &&
         !isWindowWhereString(args[3]) &&
         !hasWindowOrderModifier(args[3]) &&
-        !isWindowDirectionOnly(args[3]) &&
         ((typeof args[4] === "string" &&
           !isWindowNumericArg(args[4]) &&
           !isWindowWhereString(args[4]) &&
@@ -379,7 +378,6 @@ export function normalizeWindowMovingAvg(
         !isWindowNumericArg(args[2]) &&
         !isWindowWhereString(args[2]) &&
         !hasWindowOrderModifier(args[2]) &&
-        !isWindowDirectionOnly(args[2]) &&
         ((typeof args[3] === "string" &&
           !isWindowNumericArg(args[3]) &&
           !isWindowWhereString(args[3]) &&
@@ -392,7 +390,6 @@ export function normalizeWindowMovingAvg(
         !isWindowNumericArg(args[2]) &&
         !isWindowWhereString(args[2]) &&
         !hasWindowOrderModifier(args[2]) &&
-        !isWindowDirectionOnly(args[2]) &&
         isWindowNumericArg(args[3]) &&
         ((typeof args[4] === "string" &&
           !isWindowNumericArg(args[4]) &&

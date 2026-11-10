@@ -14,30 +14,40 @@ export const ROWID_ALIASES = new Set(["rowid", "_rowid_", "oid"]);
  * Returns the original string for non-numeric strings so Zod validation fails.
  */
 export const coerceNumber = (val: unknown): unknown => {
-  if (val === null) return undefined;
-  if (typeof val === "bigint") {
+  let target = val;
+  if (
+    target instanceof Set ||
+    Object.prototype.toString.call(target) === "[object Set]"
+  ) {
+    const arr = Array.from(target as Iterable<unknown>);
+    if (arr.length === 1) target = arr[0];
+  } else if (Array.isArray(target) && target.length === 1) {
+    target = target[0];
+  }
+  if (target === null) return undefined;
+  if (typeof target === "bigint") {
     if (
-      val >= BigInt(Number.MIN_SAFE_INTEGER) &&
-      val <= BigInt(Number.MAX_SAFE_INTEGER)
+      target >= BigInt(Number.MIN_SAFE_INTEGER) &&
+      target <= BigInt(Number.MAX_SAFE_INTEGER)
     ) {
-      return Number(val);
+      return Number(target);
     }
-    return val;
+    return target;
   }
-  if (typeof val === "number") {
-    return Object.is(val, -0) ? 0 : val;
+  if (typeof target === "number") {
+    return Object.is(target, -0) ? 0 : target;
   }
-  if (typeof val === "string") {
-    const trimmed = val
+  if (typeof target === "string") {
+    const trimmed = target
       .trim()
       .replace(/^["'`]+|["'`]+$/g, "")
       .trim();
     if (trimmed === "") return undefined;
-    if (/^0[xbo]/i.test(trimmed)) return val;
+    if (/^0[xbo]/i.test(trimmed)) return target;
     const num = Number(trimmed);
-    return Number.isFinite(num) ? (Object.is(num, -0) ? 0 : num) : val;
+    return Number.isFinite(num) ? (Object.is(num, -0) ? 0 : num) : target;
   }
-  return val;
+  return target;
 };
 
 /**

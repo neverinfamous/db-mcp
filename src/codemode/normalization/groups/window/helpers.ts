@@ -42,10 +42,11 @@ export function isWindowStringArray(v: unknown): boolean {
 
 export function isWindowDirectionOnly(v: unknown): boolean {
   if (typeof v !== "string") return false;
-  const clean = v
-    .trim()
-    .replace(/^["'`]|["'`]$/g, "")
-    .trim();
+  const trimmed = v.trim();
+  if (/^(?:"(?:asc|desc)"|`(?:asc|desc)`|\[(?:asc|desc)\])$/i.test(trimmed)) {
+    return false;
+  }
+  const clean = trimmed.replace(/^["'`]|["'`]$/g, "").trim();
   return /^(?:(?:asc|desc)(?:\s+nulls\s+(?:first|last))?|nulls\s+(?:first|last))$/i.test(
     clean,
   );
@@ -135,6 +136,37 @@ export function hasWindowOrderByProp(v: unknown): boolean {
       "columnName" in v ||
       "column_name" in v ||
       "field" in v)
+  );
+}
+
+export function hasWindowPartitionByProp(v: unknown): boolean {
+  return (
+    isRecord(v) &&
+    ("partitionBy" in v ||
+      "partition_by" in v ||
+      "partition" in v ||
+      "partitionColumn" in v ||
+      "partition_column" in v ||
+      "groupBy" in v ||
+      "group_by" in v ||
+      "groupColumn" in v ||
+      "group_column" in v)
+  );
+}
+
+export function hasWindowNtileBucketsProp(v: unknown): boolean {
+  return (
+    isRecord(v) &&
+    ("buckets" in v ||
+      "numBuckets" in v ||
+      "num_buckets" in v ||
+      "tiles" in v ||
+      "bucketCount" in v ||
+      "bucket_count" in v ||
+      "ntiles" in v ||
+      "quantiles" in v ||
+      "groups" in v ||
+      "n" in v)
   );
 }
 

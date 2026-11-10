@@ -100,8 +100,12 @@ export const parseSelectColumnsString = (raw: string): unknown => {
 };
 
 export const resolveSampleAliases = (raw: unknown): unknown => {
-  if (typeof raw !== "object" || raw === null) return raw;
-  const obj = { ...(raw as Record<string, unknown>) };
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return raw;
+  if (raw instanceof Set || Object.prototype.toString.call(raw) === "[object Set]") return raw;
+  const obj =
+    raw instanceof Map || Object.prototype.toString.call(raw) === "[object Map]"
+      ? (Object.fromEntries((raw as Map<unknown, unknown>).entries()) as Record<string, unknown>)
+      : { ...(raw as Record<string, unknown>) };
   if (obj["size"] !== undefined && obj["sampleSize"] === undefined) obj["sampleSize"] = obj["size"];
   if (obj["n"] !== undefined && obj["sampleSize"] === undefined) obj["sampleSize"] = obj["n"];
   if (obj["count"] !== undefined && obj["sampleSize"] === undefined) obj["sampleSize"] = obj["count"];
@@ -239,6 +243,16 @@ export const resolveSampleAliases = (raw: unknown): unknown => {
   }
   if (typeof obj["selectColumns"] === "string") {
     obj["selectColumns"] = parseSelectColumnsString(obj["selectColumns"]);
+  } else if (
+    Array.isArray(obj["selectColumns"]) &&
+    obj["selectColumns"].every((v) => typeof v === "string")
+  ) {
+    obj["selectColumns"] = obj["selectColumns"].flatMap((item) => {
+      const parsed = parseSelectColumnsString(item);
+      return Array.isArray(parsed) && parsed.length > 1
+        ? (parsed as string[])
+        : [item];
+    });
   }
   for (const k of [
     "table",

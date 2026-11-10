@@ -37,6 +37,7 @@ import {
   formatCellValue,
   formatStatTable,
   splitDottedTableColumn,
+  unwrapStatsTupleOrMapParams,
 } from "../../../sqlite/tools/stats/helpers.js";
 
 /**
@@ -56,7 +57,7 @@ export function createLagLeadTool(
     requiredScopes: ["read"],
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const aliasedParams = resolveAliases(params, {
+        const aliasedParams = resolveAliases(unwrapStatsTupleOrMapParams(params, "windowLagLead"), {
           tableName: "table",
           name: "table",
           tbl: "table",

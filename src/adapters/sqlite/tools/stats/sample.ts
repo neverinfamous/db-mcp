@@ -199,7 +199,8 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
           if (input.percentage !== undefined)
             emptyResponse["percentage"] = input.percentage;
           if (input.strataColumn !== undefined)
-            emptyResponse["strataColumn"] = input.strataColumn;
+            emptyResponse["strataColumn"] =
+              resolvedStrataCol ?? input.strataColumn;
           if (input.seed !== undefined) emptyResponse["seed"] = input.seed;
           if (hint !== undefined) emptyResponse["hint"] = hint;
           return emptyResponse;
@@ -344,7 +345,7 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.percentage !== undefined)
           response["percentage"] = input.percentage;
         if (input.strataColumn !== undefined)
-          response["strataColumn"] = input.strataColumn;
+          response["strataColumn"] = resolvedStrataCol ?? input.strataColumn;
         if (input.seed !== undefined) response["seed"] = input.seed;
         if (hint !== undefined) {
           response["hint"] = hint;

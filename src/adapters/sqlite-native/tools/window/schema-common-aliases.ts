@@ -5,27 +5,16 @@ import {
 } from "../../../../utils/index.js";
 
 export const RANK_TYPE_MAP: Record<string, string> = {
-  rank: "rank",
-  dense_rank: "dense_rank",
-  denserank: "dense_rank",
-  "dense-rank": "dense_rank",
-  dense: "dense_rank",
-  percent_rank: "percent_rank",
-  percentrank: "percent_rank",
-  "percent-rank": "percent_rank",
-  percent: "percent_rank",
-  pct_rank: "percent_rank",
-  pctrank: "percent_rank",
-  "pct-rank": "percent_rank",
-  pct: "percent_rank",
-  cume_dist: "cume_dist",
-  cumedist: "cume_dist",
-  "cume-dist": "cume_dist",
-  cume: "cume_dist",
-  cumulative: "cume_dist",
-  cumulative_dist: "cume_dist",
-  "cumulative-dist": "cume_dist",
-  cumulativedist: "cume_dist",
+  rank: "rank", dense_rank: "dense_rank", denserank: "dense_rank",
+  "dense-rank": "dense_rank", dense: "dense_rank",
+  percent_rank: "percent_rank", percentrank: "percent_rank",
+  "percent-rank": "percent_rank", percent: "percent_rank",
+  pct_rank: "percent_rank", pctrank: "percent_rank",
+  "pct-rank": "percent_rank", pct: "percent_rank",
+  cume_dist: "cume_dist", cumedist: "cume_dist",
+  "cume-dist": "cume_dist", cume: "cume_dist",
+  cumulative: "cume_dist", cumulative_dist: "cume_dist",
+  "cumulative-dist": "cume_dist", cumulativedist: "cume_dist",
   cumulative_distribution: "cume_dist",
   "cumulative-distribution": "cume_dist",
   cumulativedistribution: "cume_dist",
@@ -383,9 +372,33 @@ export const deriveTableFromColumnOrOrderBy = (obj: Record<string, unknown>): vo
   deriveTableFromOrderBy(obj);
 };
 
+export const normalizeSelectColumnsInput = (val: unknown): unknown => {
+  let target = val;
+  if (target instanceof Set || Object.prototype.toString.call(target) === "[object Set]") {
+    target = Array.from(target as Iterable<unknown>);
+  }
+  if (typeof target === "string") return parseSelectColumnsString(target);
+  if (Array.isArray(target) && target.every((v) => typeof v === "string")) {
+    return target.flatMap((item) => {
+      const parsed = parseSelectColumnsString(item);
+      return Array.isArray(parsed) && parsed.length > 1 ? (parsed as string[]) : [item];
+    });
+  }
+  return target;
+};
+
+export const toWindowAliasRecord = (raw: unknown): Record<string, unknown> | null => {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  if (raw instanceof Set || Object.prototype.toString.call(raw) === "[object Set]") return null;
+  if (raw instanceof Map || Object.prototype.toString.call(raw) === "[object Map]") {
+    return Object.fromEntries((raw as Map<unknown, unknown>).entries()) as Record<string, unknown>;
+  }
+  return { ...(raw as Record<string, unknown>) };
+};
+
 export const resolveRowNumberAliases = (raw: unknown): unknown => {
-  if (typeof raw !== "object" || raw === null) return raw;
-  const obj = { ...(raw as Record<string, unknown>) };
+  const obj = toWindowAliasRecord(raw);
+  if (obj === null) return raw;
   if (obj["tableName"] !== undefined && obj["table"] === undefined) obj["table"] = obj["tableName"];
   if (obj["name"] !== undefined && obj["table"] === undefined) obj["table"] = obj["name"];
   if (obj["tbl"] !== undefined && obj["table"] === undefined) obj["table"] = obj["tbl"];
@@ -449,15 +462,7 @@ export const resolveRowNumberAliases = (raw: unknown): unknown => {
   obj["orderBy"] = appendOrderDirection(obj["orderBy"], dir);
   deriveTableFromOrderBy(obj);
   obj["partitionBy"] = normalizeWindowClauseList(obj["partitionBy"]);
-  if (
-    obj["selectColumns"] instanceof Set ||
-    Object.prototype.toString.call(obj["selectColumns"]) === "[object Set]"
-  ) {
-    obj["selectColumns"] = Array.from(obj["selectColumns"] as Iterable<unknown>);
-  }
-  if (typeof obj["selectColumns"] === "string") {
-    obj["selectColumns"] = parseSelectColumnsString(obj["selectColumns"]);
-  }
+  obj["selectColumns"] = normalizeSelectColumnsInput(obj["selectColumns"]);
   for (const k of ["partitionBy", "selectColumns", "whereClause", "conditions", "limit", "offset"]) {
     if (obj[k] === null) obj[k] = undefined;
   }
@@ -468,8 +473,8 @@ export const resolveRowNumberAliases = (raw: unknown): unknown => {
 
 export const resolveRankAliases = (raw: unknown): unknown => {
   const base = resolveRowNumberAliases(raw);
-  if (typeof base !== "object" || base === null) return base;
-  const obj = { ...(base as Record<string, unknown>) };
+  const obj = toWindowAliasRecord(base);
+  if (obj === null) return base;
   if (obj["valueColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["valueColumn"];
   if (obj["targetColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["targetColumn"];
   if (obj["rankColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["rankColumn"];

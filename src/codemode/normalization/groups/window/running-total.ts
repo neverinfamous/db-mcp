@@ -345,7 +345,6 @@ export function normalizeWindowRunningTotal(
       !isWindowNumericArg(args[2]) &&
       !isWindowWhereString(args[2]) &&
       !hasWindowOrderModifier(args[2]) &&
-      !isWindowDirectionOnly(args[2]) &&
       ((typeof args[3] === "string" &&
         !isWindowNumericArg(args[3]) &&
         !isWindowWhereString(args[3]) &&

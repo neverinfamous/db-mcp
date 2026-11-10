@@ -7,8 +7,10 @@ import { isBinaryOrDateValue } from "../../primitives.js";
 import type { PositionalNormalizationState } from "../../types.js";
 import {
   canAppendWindowOrderDirection,
+  hasWindowNtileBucketsProp,
   hasWindowOrderByProp,
   hasWindowOrderModifier,
+  hasWindowPartitionByProp,
   isWindowDirectionWithNulls,
   isWindowNumericArg,
   isWindowStringArray,
@@ -230,23 +232,27 @@ export function normalizeWindowNtile(
         ((args.length === 3 &&
           isRecord(args[2]) &&
           hasWindowOrderByProp(args[2]) &&
-          ("buckets" in args[2] ||
-            "numBuckets" in args[2] ||
-            "num_buckets" in args[2] ||
-            "tiles" in args[2] ||
-            "bucketCount" in args[2] ||
-            "bucket_count" in args[2] ||
-            "ntiles" in args[2] ||
-            "quantiles" in args[2] ||
-            "groups" in args[2] ||
-            "n" in args[2])) ||
+          hasWindowNtileBucketsProp(args[2])) ||
           (args.length >= 5 &&
             isWindowNumericArg(args[2]) &&
             typeof args[3] === "string" &&
             !isWindowNumericArg(args[3]) &&
             typeof args[4] === "string" &&
             !isWindowNumericArg(args[4]) &&
-            !isWindowWhereString(args[4])));
+            !isWindowWhereString(args[4])) ||
+          (args.length >= 5 &&
+            ((typeof args[2] === "string" && !isWindowNumericArg(args[2])) ||
+              isWindowStringArray(args[2])) &&
+            ((typeof args[3] === "string" &&
+              !isWindowNumericArg(args[3]) &&
+              !isWindowDirectionWithNulls(args[2]) &&
+              !isWindowDirectionWithNulls(args[3]) &&
+              isWindowNumericArg(args[4])) ||
+              (isWindowNumericArg(args[3]) &&
+                typeof args[4] === "string" &&
+                !isWindowNumericArg(args[4]) &&
+                !isWindowWhereString(args[4]) &&
+                !isWindowDirectionWithNulls(args[4])))));
       if (
         (isKnownSchema || isCustomSchemaWithFullNtile) &&
         cleanArg1 !== "" &&
@@ -282,17 +288,7 @@ export function normalizeWindowNtile(
     const hasOrderByOptionAt = (idx: number): boolean =>
       isRecord(args[idx]) &&
       hasWindowOrderByProp(args[idx]) &&
-      !(
-        "partitionBy" in args[idx] ||
-        "partition_by" in args[idx] ||
-        "partition" in args[idx] ||
-        "partitionColumn" in args[idx] ||
-        "partition_column" in args[idx] ||
-        "groupBy" in args[idx] ||
-        "group_by" in args[idx] ||
-        "groupColumn" in args[idx] ||
-        "group_column" in args[idx]
-      );
+      !hasWindowPartitionByProp(args[idx]);
 
     let dynamicMapping: string[];
     let startIdx: number;
@@ -336,11 +332,30 @@ export function normalizeWindowNtile(
       isWindowNumericArg(args[3])
     ) {
       dynamicMapping =
-        didSplitDottedOrderArg &&
-        !(hasWindowOrderModifier(args[2]) && !hasWindowOrderModifier(args[1]))
+        (didSplitDottedOrderArg &&
+          !(hasWindowOrderModifier(args[2]) && !hasWindowOrderModifier(args[1]))) ||
+        (hasWindowOrderModifier(args[1]) && !hasWindowOrderModifier(args[2]))
           ? ["table", "orderBy", "partitionBy", "buckets"]
           : ["table", "partitionBy", "orderBy", "buckets"];
       startIdx = 4;
+    } else if (
+      args.length >= 5 &&
+      typeof args[1] === "string" &&
+      !isWindowNumericArg(args[1]) &&
+      typeof args[2] === "string" &&
+      !isWindowNumericArg(args[2]) &&
+      typeof args[3] === "string" &&
+      !isWindowNumericArg(args[3]) &&
+      isWindowNumericArg(args[4])
+    ) {
+      if (isWindowDirectionWithNulls(args[2]) && !hasWindowOrderModifier(args[1])) {
+        dynamicMapping = ["table", "orderBy", "direction", "partitionBy", "buckets"];
+      } else if (isWindowDirectionWithNulls(args[3]) && !hasWindowOrderModifier(args[2])) {
+        dynamicMapping = ["table", "partitionBy", "orderBy", "direction", "buckets"];
+      } else {
+        dynamicMapping = ["table", "orderBy", "partitionBy", "buckets"];
+      }
+      startIdx = 5;
     } else if (
       args.length === 3 &&
       ((typeof args[1] === "string" && !isWindowNumericArg(args[1])) ||

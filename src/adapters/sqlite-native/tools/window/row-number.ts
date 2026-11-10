@@ -33,6 +33,7 @@ import {
   formatCellValue,
   formatStatTable,
   splitDottedTableColumn,
+  unwrapStatsTupleOrMapParams,
 } from "../../../sqlite/tools/stats/helpers.js";
 
 /**
@@ -53,7 +54,7 @@ export function createRowNumberTool(
     handler: async (params: unknown, _context: RequestContext) => {
       const queryParams: unknown[] = [];
       try {
-        const aliasedParams = resolveAliases(params, {
+        const aliasedParams = resolveAliases(unwrapStatsTupleOrMapParams(params, "windowRowNumber"), {
           tableName: "table",
           name: "table",
           tbl: "table",

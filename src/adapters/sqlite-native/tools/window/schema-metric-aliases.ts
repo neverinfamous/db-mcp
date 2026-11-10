@@ -3,15 +3,16 @@ import {
   applySchemaQualification,
   deriveTableFromColumnOrOrderBy,
   deriveTableFromOrderBy,
+  normalizeSelectColumnsInput,
   normalizeWindowClauseList,
-  parseSelectColumnsString,
   resolveRowNumberAliases,
+  toWindowAliasRecord,
   unwrapTableAndSchemaTargets,
 } from "./schema-common-aliases.js";
 
 export const resolveLagLeadAliases = (raw: unknown): unknown => {
-  if (typeof raw !== "object" || raw === null) return raw;
-  const obj = { ...(raw as Record<string, unknown>) };
+  const obj = toWindowAliasRecord(raw);
+  if (obj === null) return raw;
   if (obj["tableName"] !== undefined && obj["table"] === undefined) obj["table"] = obj["tableName"];
   if (obj["name"] !== undefined && obj["table"] === undefined) obj["table"] = obj["name"];
   if (obj["tbl"] !== undefined && obj["table"] === undefined) obj["table"] = obj["tbl"];
@@ -108,15 +109,7 @@ export const resolveLagLeadAliases = (raw: unknown): unknown => {
     (isOrderDir(obj["dir"]) ? obj["dir"] : undefined);
   obj["orderBy"] = appendOrderDirection(obj["orderBy"], orderDir);
   obj["partitionBy"] = normalizeWindowClauseList(obj["partitionBy"]);
-  if (
-    obj["selectColumns"] instanceof Set ||
-    Object.prototype.toString.call(obj["selectColumns"]) === "[object Set]"
-  ) {
-    obj["selectColumns"] = Array.from(obj["selectColumns"] as Iterable<unknown>);
-  }
-  if (typeof obj["selectColumns"] === "string") {
-    obj["selectColumns"] = parseSelectColumnsString(obj["selectColumns"]);
-  }
+  obj["selectColumns"] = normalizeSelectColumnsInput(obj["selectColumns"]);
   for (const k of ["partitionBy", "selectColumns", "whereClause", "conditions", "limit", "offset", "pageOffset", "direction"]) {
     if (obj[k] === null) obj[k] = undefined;
   }
@@ -217,15 +210,7 @@ export const resolveRunningTotalAliases = (raw: unknown): unknown => {
       : undefined);
   obj["orderBy"] = appendOrderDirection(obj["orderBy"], dir);
   obj["partitionBy"] = normalizeWindowClauseList(obj["partitionBy"]);
-  if (
-    obj["selectColumns"] instanceof Set ||
-    Object.prototype.toString.call(obj["selectColumns"]) === "[object Set]"
-  ) {
-    obj["selectColumns"] = Array.from(obj["selectColumns"] as Iterable<unknown>);
-  }
-  if (typeof obj["selectColumns"] === "string") {
-    obj["selectColumns"] = parseSelectColumnsString(obj["selectColumns"]);
-  }
+  obj["selectColumns"] = normalizeSelectColumnsInput(obj["selectColumns"]);
   for (const k of ["partitionBy", "selectColumns", "whereClause", "conditions", "limit", "offset"]) {
     if (obj[k] === null) obj[k] = undefined;
   }
@@ -261,8 +246,8 @@ export const resolveMovingAverageAliases = (raw: unknown): unknown => {
 };
 
 export const resolveNtileAliases = (raw: unknown): unknown => {
-  if (typeof raw !== "object" || raw === null) return raw;
-  const copy = { ...(raw as Record<string, unknown>) };
+  const copy = toWindowAliasRecord(raw);
+  if (copy === null) return raw;
   if (copy["numBuckets"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["numBuckets"];
   if (copy["tiles"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["tiles"];
   if (copy["bucketCount"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["bucketCount"];

@@ -37,6 +37,7 @@ import {
   formatCellValue,
   formatStatTable,
   splitDottedTableColumn,
+  unwrapStatsTupleOrMapParams,
 } from "../../../sqlite/tools/stats/helpers.js";
 
 /**
@@ -55,7 +56,7 @@ export function createRankTool(adapter: NativeSqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       const queryParams: unknown[] = [];
       try {
-        const aliasedParams = resolveAliases(params, {
+        const aliasedParams = resolveAliases(unwrapStatsTupleOrMapParams(params, "windowRank"), {
           tableName: "table",
           name: "table",
           tbl: "table",

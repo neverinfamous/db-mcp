@@ -3,6 +3,7 @@ import {
   validateColumnExists,
   extractBareColumnName,
   splitDottedTableColumn,
+  unwrapStatsTupleOrMapParams,
 } from "./helpers.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import {
@@ -108,13 +109,13 @@ export async function resolveSampleInputAndTarget(
   resolvedStrataCol: string | undefined;
 }> {
   let unsplitTableCandidate: string | undefined;
-  let resolvedParams = params;
+  let resolvedParams = unwrapStatsTupleOrMapParams(params, "statsSample");
   if (
-    typeof params === "object" &&
-    params !== null &&
-    !Array.isArray(params)
+    typeof resolvedParams === "object" &&
+    resolvedParams !== null &&
+    !Array.isArray(resolvedParams)
   ) {
-    const rec = { ...(params as Record<string, unknown>) };
+    const rec = { ...(resolvedParams as Record<string, unknown>) };
     const tableCandidate =
       rec["table"] ?? rec["tableName"] ?? rec["name"] ?? rec["tbl"];
     const strataCandidate =

@@ -746,6 +746,22 @@ describe("Window Function Tools - Ranking", () => {
       };
       expect(swappedPartRes.success).toBe(true);
       expect(swappedPartRes.rowCount).toBe(4);
+
+      const tupleTblRes = (await getTool().handler(
+        {
+          table: ["sales", "amount DESC", 2],
+          selectColumns: ["id, amount"],
+          limit: [3],
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        rowCount: number;
+        rows: { id: number; amount: number; ntile: number }[];
+      };
+      expect(tupleTblRes.success).toBe(true);
+      expect(tupleTblRes.rowCount).toBe(3);
+      expect(tupleTblRes.rows[0]?.amount).toBe(200);
     });
   });
 });
