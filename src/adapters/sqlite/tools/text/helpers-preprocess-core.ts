@@ -217,36 +217,50 @@ export function unwrapTextTupleOrMapParams(
     v instanceof Map || Object.prototype.toString.call(v) === "[object Map]";
   if (isMapVal(params)) return Object.fromEntries(params.entries());
   let tupleArr: unknown[] | undefined;
+  let extraProps: Record<string, unknown> | undefined;
   if (Array.isArray(params)) {
     tupleArr = params;
   } else if (isSetInstance(params)) {
     tupleArr = Array.from(params);
-  } else if (
-    isRecord(params) &&
-    Object.keys(params).length === 1 &&
-    "table" in params
-  ) {
+  } else if (isRecord(params) && "table" in params) {
     const tblVal = params["table"];
-    if (Array.isArray(tblVal)) {
+    const rest = Object.fromEntries(
+      Object.entries(params).filter(([k]) => k !== "table"),
+    );
+    const hasRest = Object.keys(rest).length > 0;
+    if (Array.isArray(tblVal) && (tblVal.length > 1 || !hasRest)) {
       tupleArr = tblVal;
+      if (hasRest) extraProps = rest;
     } else if (isSetInstance(tblVal)) {
-      tupleArr = Array.from(tblVal);
+      const arr = Array.from(tblVal);
+      if (arr.length > 1 || !hasRest) {
+        tupleArr = arr;
+        if (hasRest) extraProps = rest;
+      }
     } else if (isMapVal(tblVal)) {
-      return Object.fromEntries(tblVal.entries());
+      const mapObj = Object.fromEntries(tblVal.entries()) as Record<
+        string,
+        unknown
+      >;
+      return hasRest ? { ...mapObj, ...rest } : mapObj;
     }
   }
   if (tupleArr === undefined) return params;
-  if (tupleArr.length === 0) return {};
+  const mergeExtra = (res: unknown): unknown =>
+    extraProps !== undefined && isRecord(res) ? { ...res, ...extraProps } : res;
+  if (tupleArr.length === 0) return mergeExtra({});
   if (tupleArr.length === 1) {
     const single = tupleArr[0];
-    if (isMapVal(single)) return Object.fromEntries(single.entries());
-    if (Array.isArray(single) || isSetInstance(single)) {
-      return unwrapTextTupleOrMapParams(single, methodName);
+    if (isMapVal(single)) {
+      return mergeExtra(Object.fromEntries(single.entries()));
     }
-    if (isRecord(single)) return single;
-    return { table: single };
+    if (Array.isArray(single) || isSetInstance(single)) {
+      return mergeExtra(unwrapTextTupleOrMapParams(single, methodName));
+    }
+    if (isRecord(single)) return mergeExtra(single);
+    return mergeExtra({ table: single });
   }
-  return normalizeParams(methodName, tupleArr, "text");
+  return mergeExtra(normalizeParams(methodName, tupleArr, "text"));
 }
 
 export function preprocessTextToolParams(
@@ -357,9 +371,11 @@ export function preprocessTextToolParams(
       if (dotParts.length === 2 && dotParts[0] && dotParts[1]) {
         normalized["table"] = dotParts[0];
         if (wasOuterQuotedCol && typeof normalized["column"] === "string") normalized["column"] = dotParts[1];
-      } else if (dotParts.length === 3 && dotParts[0] && dotParts[1] && dotParts[2]) {
-        normalized["table"] = `${dotParts[0]}.${dotParts[1]}`;
-        if (wasOuterQuotedCol && typeof normalized["column"] === "string") normalized["column"] = dotParts[2];
+      } else if (dotParts.length >= 3 && dotParts.every((p) => p !== "")) {
+        normalized["table"] = dotParts.slice(0, -1).join(".");
+        if ((wasOuterQuotedCol || dotParts.length >= 4) && typeof normalized["column"] === "string") {
+          normalized["column"] = dotParts[dotParts.length - 1];
+        }
       }
     }
   }
@@ -379,9 +395,9 @@ export function preprocessTextToolParams(
     if (tblDotParts.length === 2 && tblDotParts[0] && tblDotParts[1] && !["main", "temp"].includes(unquoteIdentifier(tblDotParts[0]).toLowerCase())) {
       normalized["table"] = tblDotParts[0];
       normalized["column"] = tblDotParts[1];
-    } else if (tblDotParts.length === 3 && tblDotParts[0] && tblDotParts[1] && tblDotParts[2]) {
-      normalized["table"] = `${tblDotParts[0]}.${tblDotParts[1]}`;
-      normalized["column"] = tblDotParts[2];
+    } else if (tblDotParts.length >= 3 && tblDotParts.every((p) => p !== "")) {
+      normalized["table"] = tblDotParts.slice(0, -1).join(".");
+      normalized["column"] = tblDotParts[tblDotParts.length - 1];
     }
   }
 

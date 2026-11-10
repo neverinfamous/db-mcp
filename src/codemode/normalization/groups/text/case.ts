@@ -181,29 +181,39 @@ export function normalizeTextCase(
       }
       return true;
     };
+    const isTableIdentifierArg = (v: unknown): v is string =>
+      typeof v === "string" &&
+      v.trim() !== "" &&
+      !isNumericArg(v) &&
+      !isWhereString(v);
+    const hasMainOrTempPair =
+      isTableIdentifierArg(args[0]) &&
+      isTableIdentifierArg(args[1]) &&
+      ((isSinglePartIdentifier(args[0]) &&
+        ["main", "temp"].includes(cleanSchemaStr(args[0]))) ||
+        (isSinglePartIdentifier(args[1]) &&
+          ["main", "temp"].includes(cleanSchemaStr(args[1]))));
     const hasSchemaTableOptionsOnly =
       args.length === 3 &&
-      isSinglePartIdentifier(args[0]) &&
-      isSinglePartIdentifier(args[1]) &&
       hasColumnOpt(args[2]) &&
-      (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
-        ["main", "temp"].includes(cleanSchemaStr(args[1])) ||
-        ((isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
+      (hasMainOrTempPair ||
+        (isSinglePartIdentifier(args[0]) &&
+          isSinglePartIdentifier(args[1]) &&
+          (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
           (isFixedModeMethod || hasCaseModeOpt(args[2]))));
     const hasLeadingSchema =
       hasSchemaTableOptionsOnly ||
       (args.length >= 3 &&
-        isSinglePartIdentifier(args[0]) &&
-        isSinglePartIdentifier(args[1]) &&
         typeof args[2] === "string" &&
         !isNumericArg(args[2]) &&
         !isWhereString(args[2]) &&
-        (((["main", "temp"].includes(cleanSchemaStr(args[0])) ||
-          ["main", "temp"].includes(cleanSchemaStr(args[1]))) &&
+        ((hasMainOrTempPair &&
           (!isCaseModeStr(args[2]) ||
             (args.length >= 4 &&
               (isCaseModeStr(args[3]) || hasCaseModeOpt(args[3]))))) ||
-          ((isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
+          (isSinglePartIdentifier(args[0]) &&
+            isSinglePartIdentifier(args[1]) &&
+            (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
             isColIdentifier(args[2]) &&
             !isCaseModeStr(args[2]) &&
             (isFixedModeMethod ||
@@ -221,7 +231,6 @@ export function normalizeTextCase(
       (isFixedModeMethod
         ? args.length === 1 ||
           (typeof args[1] !== "string" && !hasColumnOpt(args[1])) ||
-          isCaseModeStr(args[1]) ||
           isWhereString(args[1]) ||
           isNumericArg(args[1])
         : (isCaseModeStr(args[1]) &&

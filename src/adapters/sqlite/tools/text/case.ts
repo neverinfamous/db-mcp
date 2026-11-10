@@ -10,7 +10,11 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
+import {
+  parseTableReference,
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/identifiers.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -21,6 +25,7 @@ import {
 } from "../../schemas/text.js";
 import {
   VALID_TEXT_CASE_MODES,
+  validateTableExists,
   resolveTextValidateTableExists,
   validateColumnExists,
   preprocessCaseParams,
@@ -31,7 +36,28 @@ import {
   buildRegexSelectSql,
   buildRegexWhereClause,
   truncateSurrogateSafe,
+  buildAttachedCandidateTable,
 } from "./helpers.js";
+import { splitUnquotedDots } from "./helpers-preprocess-core.js";
+
+function normalizeCaseModeString(modeVal: string | undefined): string {
+  const rawMode = modeVal
+    ? modeVal
+        .trim()
+        .replace(/^["'`]|["'`]$/g, "")
+        .trim()
+        .toLowerCase()
+    : "";
+  return rawMode === "uppercase" ||
+    rawMode === "touppercase" ||
+    rawMode === "to_upper"
+    ? "upper"
+    : rawMode === "lowercase" ||
+        rawMode === "tolowercase" ||
+        rawMode === "to_lower"
+      ? "lower"
+      : rawMode;
+}
 
 /**
  * Change text case
@@ -50,23 +76,98 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
         const input = TextCaseSchema.parse(preprocessCaseParams(params));
         const queryParams: unknown[] = [];
 
-        const rawMode = input.mode
-          ? input.mode
-              .trim()
-              .replace(/^["'`]|["'`]$/g, "")
-              .trim()
-              .toLowerCase()
-          : "";
-        const normalizedMode =
-          rawMode === "uppercase" ||
-          rawMode === "touppercase" ||
-          rawMode === "to_upper"
-            ? "upper"
-            : rawMode === "lowercase" ||
-                rawMode === "tolowercase" ||
-                rawMode === "to_lower"
-              ? "lower"
-              : rawMode;
+        let effectiveTable = input.table;
+        let effectiveColumn = input.column;
+        let normalizedMode = normalizeCaseModeString(input.mode);
+        let preValidatedTableCheck: { schema: string; table: string } | undefined;
+
+        const tryShiftSchemaTable = async (): Promise<
+          { schema: string; table: string } | undefined
+        > => {
+          let parsedTable = parseTableReference(effectiveTable);
+          if (
+            parsedTable.schema === undefined &&
+            unquoteIdentifier(effectiveTable.trim()) !== effectiveTable.trim()
+          ) {
+            const innerTbl = parseTableReference(
+              unquoteIdentifier(effectiveTable.trim()),
+            );
+            if (innerTbl.schema !== undefined && innerTbl.schema !== "") {
+              parsedTable = innerTbl;
+            }
+          }
+          if (parsedTable.schema !== undefined) {
+            const candidateMode = normalizeCaseModeString(effectiveColumn);
+            if (
+              VALID_TEXT_CASE_MODES.includes(
+                candidateMode as (typeof VALID_TEXT_CASE_MODES)[number],
+              )
+            ) {
+              let resolved: { schema: string; table: string } | undefined;
+              let nextTable = parsedTable.schema;
+              let nextCol = parsedTable.table;
+              try {
+                resolved = await validateTableExists(
+                  adapter,
+                  parsedTable.schema,
+                );
+              } catch {
+                const cleanTbl = unquoteIdentifier(effectiveTable.trim());
+                const tblParts = splitUnquotedDots(cleanTbl).filter(
+                  (p) => p !== "",
+                );
+                if (tblParts.length >= 2) {
+                  const candidateTblPart = tblParts.slice(0, -1).join(".");
+                  const candidateColPart = tblParts[tblParts.length - 1] ?? "";
+                  try {
+                    nextTable = candidateTblPart;
+                    nextCol = candidateColPart;
+                    resolved = await validateTableExists(adapter, nextTable);
+                  } catch {
+                    const innerCol = parseTableReference(parsedTable.table);
+                    if (
+                      innerCol.schema !== undefined &&
+                      innerCol.schema !== "" &&
+                      innerCol.table !== ""
+                    ) {
+                      try {
+                        nextTable = buildAttachedCandidateTable(
+                          parsedTable.schema,
+                          innerCol.schema,
+                        );
+                        nextCol = innerCol.table;
+                        resolved = await validateTableExists(
+                          adapter,
+                          nextTable,
+                        );
+                      } catch {
+                        return undefined;
+                      }
+                    } else {
+                      return undefined;
+                    }
+                  }
+                } else {
+                  return undefined;
+                }
+              }
+              effectiveTable = nextTable;
+              effectiveColumn = nextCol;
+              normalizedMode = candidateMode;
+              return resolved;
+            }
+          }
+          return undefined;
+        };
+
+        if (
+          !normalizedMode ||
+          !VALID_TEXT_CASE_MODES.includes(
+            normalizedMode as (typeof VALID_TEXT_CASE_MODES)[number],
+          )
+        ) {
+          preValidatedTableCheck = await tryShiftSchemaTable();
+        }
 
         // Handler-side enum validation (schema uses z.string() to provide friendly error messages)
         if (
@@ -81,21 +182,50 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate and quote identifiers, then verify column exists
-        const resolvedTarget = {
-          table: input.table,
-          column: input.column,
-        };
-        const tableCheck = await resolveTextValidateTableExists(
-          adapter,
-          resolvedTarget,
-        );
-        const effectiveTable = resolvedTarget.table;
-        const effectiveColumn = resolvedTarget.column;
-        const resolvedCol = await validateColumnExists(
-          adapter,
-          effectiveTable,
-          effectiveColumn,
-        );
+        let tableCheck: { schema: string; table: string };
+        if (preValidatedTableCheck !== undefined) {
+          tableCheck = preValidatedTableCheck;
+        } else {
+          const resolvedTarget = {
+            table: effectiveTable,
+            column: effectiveColumn,
+          };
+          try {
+            tableCheck = await resolveTextValidateTableExists(
+              adapter,
+              resolvedTarget,
+            );
+            effectiveTable = resolvedTarget.table;
+            effectiveColumn = resolvedTarget.column;
+          } catch (err: unknown) {
+            const shifted = await tryShiftSchemaTable();
+            if (shifted !== undefined) {
+              tableCheck = shifted;
+            } else {
+              throw err;
+            }
+          }
+        }
+        let resolvedCol: string;
+        try {
+          resolvedCol = await validateColumnExists(
+            adapter,
+            effectiveTable,
+            effectiveColumn,
+          );
+        } catch (colErr: unknown) {
+          const shifted = await tryShiftSchemaTable();
+          if (shifted !== undefined) {
+            tableCheck = shifted;
+            resolvedCol = await validateColumnExists(
+              adapter,
+              effectiveTable,
+              effectiveColumn,
+            );
+          } else {
+            throw colErr;
+          }
+        }
 
         const table = formatRegexTable(effectiveTable, tableCheck);
         const existingColumns = await getTableColumnSet(adapter, tableCheck);

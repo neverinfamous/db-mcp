@@ -334,7 +334,8 @@ export function preprocessTrimParams(params: unknown): unknown {
  * Preprocess parameters for sqlite_text_case.
  */
 export function preprocessCaseParams(params: unknown): unknown {
-  const result = preprocessTextToolParams(params, CASE_PARAM_ALIASES);
+  const unwrapped = unwrapTextTupleOrMapParams(params, "case");
+  const result = preprocessTextToolParams(unwrapped, CASE_PARAM_ALIASES);
   if (isRecord(result) && typeof result["table"] === "string") {
     const rawTblTrimmed = result["table"].trim();
     let dotParts = splitUnquotedDots(rawTblTrimmed).filter((p) => p !== "");
@@ -353,15 +354,16 @@ export function preprocessCaseParams(params: unknown): unknown {
         !["main", "temp"].includes(
           unquoteIdentifier(dotParts[0]).toLowerCase(),
         )) ||
-      (dotParts.length === 3 &&
-        dotParts[0] !== undefined &&
-        dotParts[1] !== undefined &&
-        dotParts[2] !== undefined);
+      (dotParts.length >= 3 && dotParts.every((p) => p !== ""));
     if (isQualifiedTableCol && dotParts[0] && dotParts[1]) {
       const resolvedTable =
-        dotParts.length === 2 ? dotParts[0] : `${dotParts[0]}.${dotParts[1]}`;
+        dotParts.length === 2
+          ? dotParts[0]
+          : dotParts.slice(0, -1).join(".");
       const resolvedCol =
-        dotParts.length === 2 ? dotParts[1] : (dotParts[2] ?? "");
+        dotParts.length === 2
+          ? dotParts[1]
+          : (dotParts[dotParts.length - 1] ?? "");
       if (result["column"] === undefined || result["column"] === null) {
         result["table"] = resolvedTable;
         result["column"] = resolvedCol;
@@ -384,7 +386,8 @@ export function preprocessCaseParams(params: unknown): unknown {
  * Preprocess parameters for sqlite_text_substring.
  */
 export function preprocessSubstringParams(params: unknown): unknown {
-  const result = preprocessTextToolParams(params, SUBSTRING_PARAM_ALIASES);
+  const unwrapped = unwrapTextTupleOrMapParams(params, "substring");
+  const result = preprocessTextToolParams(unwrapped, SUBSTRING_PARAM_ALIASES);
   if (isRecord(result) && typeof result["table"] === "string") {
     const rawTblTrimmed = result["table"].trim();
     let dotParts = splitUnquotedDots(rawTblTrimmed).filter((p) => p !== "");
@@ -403,15 +406,16 @@ export function preprocessSubstringParams(params: unknown): unknown {
         !["main", "temp"].includes(
           unquoteIdentifier(dotParts[0]).toLowerCase(),
         )) ||
-      (dotParts.length === 3 &&
-        dotParts[0] !== undefined &&
-        dotParts[1] !== undefined &&
-        dotParts[2] !== undefined);
+      (dotParts.length >= 3 && dotParts.every((p) => p !== ""));
     if (isQualifiedTableCol && dotParts[0] && dotParts[1]) {
       const resolvedTable =
-        dotParts.length === 2 ? dotParts[0] : `${dotParts[0]}.${dotParts[1]}`;
+        dotParts.length === 2
+          ? dotParts[0]
+          : dotParts.slice(0, -1).join(".");
       const resolvedCol =
-        dotParts.length === 2 ? dotParts[1] : (dotParts[2] ?? "");
+        dotParts.length === 2
+          ? dotParts[1]
+          : (dotParts[dotParts.length - 1] ?? "");
       if (result["column"] === undefined || result["column"] === null) {
         result["table"] = resolvedTable;
         result["column"] = resolvedCol;

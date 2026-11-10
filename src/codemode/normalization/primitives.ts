@@ -267,30 +267,44 @@ export function applyMethodAliasDefaults(
     (methodName === "upper" ||
       methodName === "uppercase" ||
       methodName === "toUpperCase") &&
-    target["mode"] === undefined &&
-    target["caseMode"] === undefined &&
-    target["case"] === undefined &&
-    target["type"] === undefined &&
-    target["operation"] === undefined &&
-    target["action"] === undefined &&
-    target["format"] === undefined &&
-    target["to"] === undefined &&
-    target["direction"] === undefined
+    [
+      "mode",
+      "caseMode",
+      "case",
+      "type",
+      "operation",
+      "action",
+      "format",
+      "to",
+      "direction",
+    ].every(
+      (k) =>
+        target[k] === undefined ||
+        target[k] === null ||
+        (typeof target[k] === "string" && target[k].trim() === ""),
+    )
   ) {
     target["mode"] = "upper";
   } else if (
     (methodName === "lower" ||
       methodName === "lowercase" ||
       methodName === "toLowerCase") &&
-    target["mode"] === undefined &&
-    target["caseMode"] === undefined &&
-    target["case"] === undefined &&
-    target["type"] === undefined &&
-    target["operation"] === undefined &&
-    target["action"] === undefined &&
-    target["format"] === undefined &&
-    target["to"] === undefined &&
-    target["direction"] === undefined
+    [
+      "mode",
+      "caseMode",
+      "case",
+      "type",
+      "operation",
+      "action",
+      "format",
+      "to",
+      "direction",
+    ].every(
+      (k) =>
+        target[k] === undefined ||
+        target[k] === null ||
+        (typeof target[k] === "string" && target[k].trim() === ""),
+    )
   ) {
     target["mode"] = "lower";
   }

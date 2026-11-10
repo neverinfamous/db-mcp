@@ -11,7 +11,10 @@ import {
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/identifiers.js";
-import { VALID_PHONETIC_ALGORITHMS } from "./helpers-preprocess-core.js";
+import {
+  VALID_PHONETIC_ALGORITHMS,
+  splitUnquotedDots,
+} from "./helpers-preprocess-core.js";
 import {
   validateTableExists,
   validateColumnExists,
@@ -158,7 +161,29 @@ export async function resolveTextValidateTableExists(
           return tableCheck;
         }
       } catch {
-        // Fall through
+        try {
+          const cleanCol = unquoteIdentifier(input.column.trim());
+          const colParts = splitUnquotedDots(cleanCol).filter((p) => p !== "");
+          if (colParts.length >= 2) {
+            const tablePart = colParts.slice(0, -1).join(".");
+            const colPart = colParts[colParts.length - 1] ?? "";
+            if (tablePart !== "" && colPart !== "") {
+              const candidateTable = buildAttachedCandidateTable(
+                input.table,
+                tablePart,
+              );
+              const tableCheck = await validateTableExists(
+                adapter,
+                candidateTable,
+              );
+              input.table = candidateTable;
+              input.column = colPart;
+              return tableCheck;
+            }
+          }
+        } catch {
+          // Fall through
+        }
       }
     } else if (
       parsedTbl.schema === undefined &&
@@ -234,14 +259,41 @@ export async function resolveTextValidateTableExists(
           [cleanColSchema],
         );
         if ((dbListCol.rows ?? []).length > 0) {
-          const candidateTable = buildAttachedCandidateTable(
-            cleanColSchema,
-            parsedTbl.schema,
-          );
-          const tableCheck = await validateTableExists(adapter, candidateTable);
-          input.table = candidateTable;
-          input.column = parsedTbl.table;
-          return tableCheck;
+          try {
+            const candidateTable = buildAttachedCandidateTable(
+              cleanColSchema,
+              parsedTbl.schema,
+            );
+            const tableCheck = await validateTableExists(
+              adapter,
+              candidateTable,
+            );
+            input.table = candidateTable;
+            input.column = parsedTbl.table;
+            return tableCheck;
+          } catch {
+            const cleanTbl = unquoteIdentifier(input.table.trim());
+            const tblParts = splitUnquotedDots(cleanTbl).filter(
+              (p) => p !== "",
+            );
+            if (tblParts.length >= 2) {
+              const tablePart = tblParts.slice(0, -1).join(".");
+              const colPart = tblParts[tblParts.length - 1] ?? "";
+              if (tablePart !== "" && colPart !== "") {
+                const candidateTable = buildAttachedCandidateTable(
+                  cleanColSchema,
+                  tablePart,
+                );
+                const tableCheck = await validateTableExists(
+                  adapter,
+                  candidateTable,
+                );
+                input.table = candidateTable;
+                input.column = colPart;
+                return tableCheck;
+              }
+            }
+          }
         }
       } catch {
         // Fall through

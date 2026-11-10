@@ -149,27 +149,37 @@ export function normalizeTextSubstring(
       }
       return true;
     };
+    const isTableIdentifierArg = (v: unknown): v is string =>
+      typeof v === "string" &&
+      v.trim() !== "" &&
+      !isNumericArg(v) &&
+      !isWhereString(v);
+    const hasMainOrTempPair =
+      isTableIdentifierArg(args[0]) &&
+      isTableIdentifierArg(args[1]) &&
+      ((isSinglePartIdentifier(args[0]) &&
+        ["main", "temp"].includes(cleanSchemaStr(args[0]))) ||
+        (isSinglePartIdentifier(args[1]) &&
+          ["main", "temp"].includes(cleanSchemaStr(args[1]))));
     const hasSchemaTableOptionsOnly =
       args.length === 3 &&
-      isSinglePartIdentifier(args[0]) &&
-      isSinglePartIdentifier(args[1]) &&
       hasColumnOpt(args[2]) &&
-      (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
-        ["main", "temp"].includes(cleanSchemaStr(args[1])) ||
-        ((isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
+      (hasMainOrTempPair ||
+        (isSinglePartIdentifier(args[0]) &&
+          isSinglePartIdentifier(args[1]) &&
+          (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
           hasStartOpt(args[2])));
     const hasLeadingSchema =
       hasSchemaTableOptionsOnly ||
       (args.length >= 4 &&
-        isSinglePartIdentifier(args[0]) &&
-        isSinglePartIdentifier(args[1]) &&
         typeof args[2] === "string" &&
         !isNumericArg(args[2]) &&
         !isWhereString(args[2]) &&
-        (((["main", "temp"].includes(cleanSchemaStr(args[0])) ||
-          ["main", "temp"].includes(cleanSchemaStr(args[1]))) &&
+        ((hasMainOrTempPair &&
           (isNumericArg(args[3]) || isRecord(args[3]))) ||
-          ((isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
+          (isSinglePartIdentifier(args[0]) &&
+            isSinglePartIdentifier(args[1]) &&
+            (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
             isColIdentifier(args[2]) &&
             (isNumericArg(args[3]) || hasStartOpt(args[3])))));
     const hasOneArgQualifiedCol =
